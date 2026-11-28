@@ -22,8 +22,8 @@ Timeout 300 s per run, `--memory 12GiB`, `RDRA_JOBS=1`.
 
 ## Results
 
-**Whole model, no cone.** On every domain model BFS on the whole model passes 10 million states
-without finishing (patent-ops in 77 s, food-permit-ops in 86 s, insurance-claim-ops in 102 s,
+**Whole model, no cone.** On no domain model does BFS on the whole model finish. Four pass 10
+million states (patent-ops in 77 s, food-permit-ops in 86 s, insurance-claim-ops in 102 s,
 oidc-auth at 1 instance in 98 s). clinic-ops did not reach the cap within 400 s. ec-site passes 20
 million states in 83 s, while all of its cones together hold 711 states. Only the three smallest
 models finish whole (personal-info 209 states, incremental-order 36, api-contract 1).
@@ -86,7 +86,7 @@ the `cone` run, and shows `-` where that run timed out.
 - One run per cell, on a 4-core VM. The CPU and RSS columns would move between runs; the states
   and verdict columns would not ([determinism.md](./determinism.md)).
 - The timeout hides how far the unreduced runs are from finishing. The whole-model column shows
-  the scale: more than 10 million states on every domain model.
+  the scale: more than 10 million states on four domain models, and a 400 s timeout on clinic-ops.
 - The `perf` build adds counters to every BFS run. It changes no verdict and no state count.
 
 ## Full table

@@ -356,8 +356,8 @@ The same script on the 31 `samples.txt` roots under `samples/formal-verification
 cases of the engine corpus, each at its header's flags: 122 runs. Seven print no cone that both
 engines decide: five corpus cases whose header expects the build to refuse the model (a conflicting
 effect, a domain past 256 values, a default outside its column's values or range), one run under a
-2 KiB memory limit, and the scoped sample `partial_scope.rdra`. The other 115 runs give 179 cones
-decided by both engines. Data: [data/tlc-local-rest.tsv](./data/tlc-local-rest.tsv).
+2 KiB memory limit, and the scoped sample `partial_scope.rdra`. The other 115 runs print output, and 106 of
+them give the 179 cones decided by both engines. Data: [data/tlc-local-rest.tsv](./data/tlc-local-rest.tsv).
 
 - **Verdicts.** All 179 cones get the same verdict from both engines.
 - **State counts.** 157 of 179 are equal. The 22 that differ are of two kinds. 15 are counterexample

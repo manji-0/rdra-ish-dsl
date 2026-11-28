@@ -14,15 +14,16 @@ translation to TLA+ and a z3 encoding. Each has its own argument for being right
 none. We report on rdra-ish, a requirements-model checker, whose documentation states each
 guarantee as one of 83 claims. Each claim is tagged with the kind of evidence behind it: a paper
 proof, a mechanized proof, a differential test, a run-time check, or an assumption. Each claim also
-records an open gap, and a test keeps the user-facing list of known limitations in sync with
-those gaps. We then ask what each kind of evidence actually found. In the project's history, 74
+records an open gap, and a test keeps the "Known limitations" of the theory index
+(`docs/theory/README.md`) in sync with those gaps. We then ask what each kind of evidence actually found. In the project's history, 74
 defects of the verification pipeline are recorded, and 30 of them printed a wrong verdict on some
 model. Writing and auditing the paper proofs found 19 defects. 13 of these were wrong verdicts. 6 of
 those were a wrong `ok` or `proved` that the native checker and TLC agreed on, or that no
 comparison with BFS reached.
-Differential testing against TLC found 7 defects, mostly in the TLA+ printer. The mechanized
-proofs, the reference interpreter, mutation runs, run-time certificates and reference twins found
-none that was not already known. They were added late, and the history shows them catching planted
+Differential testing against TLC and the engine corpus found 7 defects: 3 in the TLA+ printer, 2 in
+the reduction, 1 in the driver and 1 in the builder. The mechanized proofs, the reference
+interpreter, mutation runs, run-time certificates and reference twins found none that was not
+already known; Kani found one overflow that no reachable state exercises. They were added late, and the history shows them catching planted
 defects. We argue that per-claim evidence is worth its cost because writing the claims finds
 common-mode defects that engine agreement cannot see. The mechanical evidence classes then keep
 those defects from coming back.
@@ -46,8 +47,8 @@ over mined lemmas). Paper 1 presents the reductions.
 and reductions), B1–B18 (the prover), N1–N18 (the native checker) and T1–T16 (agreement with TLC).
 Each row states a guarantee as a proposition over the semantics, and lists its evidence classes,
 the code that implements it, the tests that check it, and its *open gap*. A test
-(`cli/tests/export_gate.rs`) fails when a row with an open gap has no bullet in the README's
-"Known limitations", or a bullet names a row with no gap.
+(`cli/tests/export_gate.rs`) fails when a row with an open gap has no bullet in the "Known
+limitations" of the theory index (`docs/theory/README.md`), or a bullet names a row with no gap.
 
 **Contributions.**
 
@@ -137,23 +138,24 @@ or `proved` was one that BFS and TLC agreed on, or one that no comparison with B
 
 Each was found when a proof step needed a fact that the code did not provide.
 
-**Differential testing finds disagreements, not shared errors.** The 7 class-4 defects are in the
-TLA+ printer and the driver. For example, TLC with `-continue` reports one violated check per
+**Differential testing finds disagreements, not shared errors.** Of the 7 class-4 defects, 3 are in the
+TLA+ printer, 2 in the reduction (found before merge), 1 in the driver and 1 in the builder. For example, TLC with `-continue` reports one violated check per
 state, so `verify` missed a rule that fails only where another rule fails too. The one common-mode
 defect in class 4 (an out-of-range Int default silently read as 0 by every engine) was caught by a
 *hand-written* corpus header, not by agreement.
 
 **Mechanical evidence was added after the defects it targets.** The Lean development, the reference
-interpreter, the shadow twins, the Kani harnesses and the mutation runs all date from the last weeks
-of the record. The history shows each one failing on a planted defect or on the pre-fix build of a
+interpreter, the shadow twins and the mutation runs all date from the last weeks of the record.
+(The Kani harnesses are as recent; they found one defect, an overflow that no reachable state
+exercises, D45.) The history shows each one failing on a planted defect or on the pre-fix build of a
 known one: the reference interpreter "fails on P40/P54 and P43 before their fixes", and the Lean
 example `stub_bug` restates P67 after its fix. They found no new defect. This is not evidence that
 they are useless. Their role is regression: they turn a fact that a proof needed into a check that
 runs on every commit or every run. For P67 that check is the binding check of the extended system
 (`StubCheck`), which every build now runs.
 
-**Unstated discoveries.** A third of the defects (24) have no recorded discovery method. Most are
-early fixes committed straight to main. The record is more complete after the theory documents
+**Unstated discoveries.** A third of the defects (24) have no recorded discovery method. Most were
+fixed in releases up to v1.2.0 (20 of 24), though 12 are dated 2026-11. The record is more complete after the theory documents
 were written, which inflates class 2 relative to early classes (Section 6).
 
 # 5 Costs and lessons

@@ -166,7 +166,7 @@ language's rule forms that the pilot surfaced.
 
 **Round 2, a harder task** ([round2/](./eval/t18-pilot/round2/)). The ACME status rules of RFC 8555
 in prose ([round2/spec.md](./eval/t18-pilot/round2/spec.md)), the task on which the project's own
-first translation was refuted twice (T9 below). Same arms, two agents each, same instructions. The
+first translation was refuted three times (T9 below). Same arms, two agents each, same instructions. The
 hidden checks ([round2/hidden.rdra](./eval/t18-pilot/round2/hidden.rdra)) are the three rules and the
 liveness property of the verified ACME model, `verify`'s own deadlock and never-runs findings, and a
 `precedes` check of rule 2: only a `valid` authorization becomes `expired`, `deactivated` or
@@ -243,7 +243,8 @@ behind Let's Encrypt. The requirements (states, transitions, the conditions on t
 authors'. Each line of the model cites the RFC text it encodes, and the model's header lists the
 simplifications: one order per authorization, no accounts, expiry as a use case.
 
-The checker refuted the first translation twice:
+The checker refuted the first translation twice, and a third time after a check against the RFC's
+prose (below):
 
 1. `Quantifier_Order_1`, "a ready order has no pending authorization", was violated. The translation
    let an authorization be added to an order that was already ready. RFC 8555 section 7.4 creates the

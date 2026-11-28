@@ -63,7 +63,7 @@ alongside the prover, so this is not evidence about models in general.
 ## Corpus
 
 The corpus includes cases written to defeat the prover (`z3_*`) and cases whose rule fails only
-with more rows. Over its 91 cases, 118 rule verdicts:
+with more rows. Over its 91 cases, 105 rules (the 13 escalations below are second verdicts on unproved rules):
 
 | Verdict | Rules |
 |---|--:|
@@ -94,8 +94,9 @@ Each unproved rule is escalated: BFS runs its cone at one and two more instances
   default of 2 instances and fail at 3 (four rules) or 4 (one rule): `Quantifier_Member_0`,
   `Quantifier_Member_1`, `Quantifier_Member_2`, `MaxCard_Copy_Shelf` and `Forbidden_Order_0` of
   `z3_two_ok_three_fails`. For these the prover's `unproved` is the right answer, and escalation
-  turns it into a counterexample. These are cardinality and counting rules (`at_most`,
-  `exactly`, maximum cardinality), which need more rows than the bound they count to.
+  turns it into a counterexample. Four of the five are cardinality and counting rules (`at_most`,
+  `exactly`, maximum cardinality), which need more rows than the bound they count to; the fifth is
+  a forbidden-state rule whose guard needs three rows.
 - **Six rules hold at every bound tried and stay unproved.** The encoding widens the system (any
   absent row may be created, and Int terms are unbounded), and Houdini's candidate shapes do not hold
   an inductive strengthening. Three of the six are `not decided` at the larger bound.
@@ -107,8 +108,8 @@ Each unproved rule is escalated: BFS runs its cone at one and two more instances
 - On adversarial inputs, 13 of 66 rules that BFS passes at the header's bounds (20%) are not proved.
   For 7 of them the prover is right and the bounded verdict was wrong (more rows break the rule). For
   6 the prover is incomplete.
-- The bounded checker's default of 2 instances is not enough for counting rules: the seven above fail
-  first at 3 or 4 instances. [minimal.md](./minimal.md) measured the corpus's *expected*
+- The bounded checker's default of 2 instances is not enough for counting rules: five of the seven
+  above are `ok` at 2 instances and fail first at 3 or 4, and four of those five are counting rules. [minimal.md](./minimal.md) measured the corpus's *expected*
   counterexamples at their header bounds. This table adds counterexamples that no header expects,
   found by escalation. Together they say that 2 instances find the known counterexamples of most
   rule kinds, while counting rules need the prover or escalation.

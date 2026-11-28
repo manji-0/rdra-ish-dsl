@@ -5776,7 +5776,7 @@ alongside the prover, so this is not evidence about models in general.
 ### Corpus
 
 The corpus includes cases written to defeat the prover (`z3_*`) and cases whose rule fails only
-with more rows. Over its 91 cases, 118 rule verdicts:
+with more rows. Over its 91 cases, 105 rules (the 13 escalations below are second verdicts on unproved rules):
 
 | Verdict | Rules |
 |---|--:|
@@ -5807,8 +5807,9 @@ Each unproved rule is escalated: BFS runs its cone at one and two more instances
   default of 2 instances and fail at 3 (four rules) or 4 (one rule): `Quantifier_Member_0`,
   `Quantifier_Member_1`, `Quantifier_Member_2`, `MaxCard_Copy_Shelf` and `Forbidden_Order_0` of
   `z3_two_ok_three_fails`. For these the prover's `unproved` is the right answer, and escalation
-  turns it into a counterexample. These are cardinality and counting rules (`at_most`,
-  `exactly`, maximum cardinality), which need more rows than the bound they count to.
+  turns it into a counterexample. Four of the five are cardinality and counting rules (`at_most`,
+  `exactly`, maximum cardinality), which need more rows than the bound they count to; the fifth is
+  a forbidden-state rule whose guard needs three rows.
 - **Six rules hold at every bound tried and stay unproved.** The encoding widens the system (any
   absent row may be created, and Int terms are unbounded), and Houdini's candidate shapes do not hold
   an inductive strengthening. Three of the six are `not decided` at the larger bound.
@@ -5820,8 +5821,8 @@ Each unproved rule is escalated: BFS runs its cone at one and two more instances
 - On adversarial inputs, 13 of 66 rules that BFS passes at the header's bounds (20%) are not proved.
   For 7 of them the prover is right and the bounded verdict was wrong (more rows break the rule). For
   6 the prover is incomplete.
-- The bounded checker's default of 2 instances is not enough for counting rules: the seven above fail
-  first at 3 or 4 instances. [minimal.md](eval/minimal.md) measured the corpus's *expected*
+- The bounded checker's default of 2 instances is not enough for counting rules: five of the seven
+  above are `ok` at 2 instances and fail first at 3 or 4, and four of those five are counting rules. [minimal.md](eval/minimal.md) measured the corpus's *expected*
   counterexamples at their header bounds. This table adds counterexamples that no header expects,
   found by escalation. Together they say that 2 instances find the known counterexamples of most
   rule kinds, while counting rules need the prover or escalation.
@@ -7226,8 +7227,8 @@ The same script on the 31 `samples.txt` roots under `samples/formal-verification
 cases of the engine corpus, each at its header's flags: 122 runs. Seven print no cone that both
 engines decide: five corpus cases whose header expects the build to refuse the model (a conflicting
 effect, a domain past 256 values, a default outside its column's values or range), one run under a
-2 KiB memory limit, and the scoped sample `partial_scope.rdra`. The other 115 runs give 179 cones
-decided by both engines. Data: [data/tlc-local-rest.tsv](eval/data/tlc-local-rest.tsv).
+2 KiB memory limit, and the scoped sample `partial_scope.rdra`. The other 115 runs print output, and 106 of
+them give the 179 cones decided by both engines. Data: [data/tlc-local-rest.tsv](eval/data/tlc-local-rest.tsv).
 
 - **Verdicts.** All 179 cones get the same verdict from both engines.
 - **State counts.** 157 of 179 are equal. The 22 that differ are of two kinds. 15 are counterexample
@@ -9456,8 +9457,8 @@ Timeout 300 s per run, `--memory 12GiB`, `RDRA_JOBS=1`.
 
 ### Results
 
-**Whole model, no cone.** On every domain model BFS on the whole model passes 10 million states
-without finishing (patent-ops in 77 s, food-permit-ops in 86 s, insurance-claim-ops in 102 s,
+**Whole model, no cone.** On no domain model does BFS on the whole model finish. Four pass 10
+million states (patent-ops in 77 s, food-permit-ops in 86 s, insurance-claim-ops in 102 s,
 oidc-auth at 1 instance in 98 s). clinic-ops did not reach the cap within 400 s. ec-site passes 20
 million states in 83 s, while all of its cones together hold 711 states. Only the three smallest
 models finish whole (personal-info 209 states, incremental-order 36, api-contract 1).
@@ -9520,7 +9521,7 @@ the `cone` run, and shows `-` where that run timed out.
 - One run per cell, on a 4-core VM. The CPU and RSS columns would move between runs; the states
   and verdict columns would not ([determinism.md](eval/determinism.md)).
 - The timeout hides how far the unreduced runs are from finishing. The whole-model column shows
-  the scale: more than 10 million states on every domain model.
+  the scale: more than 10 million states on four domain models, and a 400 s timeout on clinic-ops.
 - The `perf` build adds counters to every BFS run. It changes no verdict and no state count.
 
 ### Full table
@@ -9714,8 +9715,8 @@ Main at `9e4a123`.
 
 - No expected counterexample needs three uniform instances where two do not suffice. This covers only
   the counterexamples that the headers expect at their own bounds. The prover's escalation finds five
-  more corpus rules that are `ok` at 2 instances and fail at 3 or 4, all of them counting rules
-  ([prove.md](eval/prove.md)).
+  more corpus rules that are `ok` at 2 instances and fail at 3 or 4, four of them counting rules
+  and one a forbidden-state rule whose guard needs three rows ([prove.md](eval/prove.md)).
 - The two not found are expected. `safety_count_per_entity` / `Quantifier_Member_0` needs the
   header's per-entity count `--instances Loan=4`, which a uniform count of 3 does not reach.
   `cap_memory_limit` / `NoShip` is a case about the memory cap: its header sets
@@ -9730,7 +9731,8 @@ Main at `9e4a123`.
   those at two instances 4.1 steps (17 traces). Deadlock and witness findings print no step count.
 
 **Reading.** On these models, two instances find every expected counterexample that a uniform bound
-finds. Counting rules are the exception: [prove.md](eval/prove.md) shows five that need 3 or 4. This is evidence about a corpus written to exercise the checker, not a small-scope theorem.
+finds. Counting rules are the exception: [prove.md](eval/prove.md) shows five rules, four of them counting
+rules, that need 3 or 4. This is evidence about a corpus written to exercise the checker, not a small-scope theorem.
 The corpus cases are adversarial by design, so they over-represent the two-row cases. The domain
 samples have one expected counterexample (`insurance-claim-ops`,
 `Deadlock_ClaimCase_status_assessed` at 2 instances), outside this table.
@@ -10115,7 +10117,7 @@ language's rule forms that the pilot surfaced.
 
 **Round 2, a harder task** ([round2/](eval/t18-pilot/round2)). The ACME status rules of RFC 8555
 in prose ([round2/spec.md](eval/t18-pilot/round2/spec.md)), the task on which the project's own
-first translation was refuted twice (T9 below). Same arms, two agents each, same instructions. The
+first translation was refuted three times (T9 below). Same arms, two agents each, same instructions. The
 hidden checks ([round2/hidden.rdra](eval/t18-pilot/round2/hidden.rdra)) are the three rules and the
 liveness property of the verified ACME model, `verify`'s own deadlock and never-runs findings, and a
 `precedes` check of rule 2: only a `valid` authorization becomes `expired`, `deactivated` or
@@ -10192,7 +10194,8 @@ behind Let's Encrypt. The requirements (states, transitions, the conditions on t
 authors'. Each line of the model cites the RFC text it encodes, and the model's header lists the
 simplifications: one order per authorization, no accounts, expiry as a use case.
 
-The checker refuted the first translation twice:
+The checker refuted the first translation twice, and a third time after a check against the RFC's
+prose (below):
 
 1. `Quantifier_Order_1`, "a ready order has no pending authorization", was violated. The translation
    let an authorization be added to an order that was already ready. RFC 8555 section 7.4 creates the
