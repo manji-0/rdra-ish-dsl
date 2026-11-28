@@ -296,7 +296,7 @@ Lean join of `Monotone.lean` to the action model is separate Lean work, not a ce
 **Done (5b).** As built: `split.rs::write_graphs` holds the graph `monotone_vars` tests;
 `acyclic` returns the reversed post-order of its depth-first search, and `split_faults`
 holds it to `split.rs::respects` for every input (`Clause::Order`). `Extended::input_graphs`
-keeps each raw input's graph in the cone, and the cache key holds it too. `rise_faults` now
+keeps each raw input's graph in the cone, and the cache key holds it too. `rise_faults`
 reads both ends of every rise edge when `X` has a raw input, not the representatives'
 alone, and checks that each raw byte that changes moves along an edge of its graph, which
 is `succ_covers`' conclusion (`Hypothesis::Monotone`); a missing graph is a fault, not a
@@ -306,14 +306,15 @@ so a var set both ways is an input and a rise lowers it) and `acyclic_cycles` (a
 search blind to a cycle), each caught; with each check disabled, its test fails. What the
 check walks: on samples and corpus at `Bounds::STATES` (the walk of
 `every_quotient_passes_the_checks_of_its_hypotheses`), 10,547 rise edges, 499 of them with
-raw inputs, 137 raw bytes moved; at default `verify`, patent-ops reaches no rise, clinic-ops
+raw inputs, 137 raw bytes moved; at default `verify`, patent-ops reaches no rise edge, clinic-ops
 1,401 rise edges in 2 quotients, 465 with raw inputs, 465 bytes moved, and the engine corpus
-23,521 rise edges in 13 quotients, 12,729 with raw inputs, 7,586 bytes moved; no fault.
-Measured at `RDRA_JOBS=1` `verify`, three interleaved runs each, stdout and stderr
-byte-identical with main: patent-ops 84.26–84.36 → 84.24–84.28 G instructions, max RSS
-196–200 → 199–201 MB; clinic-ops 245.79–245.91 → 245.62–245.73 G, max RSS 995–1008 →
-996–1003 MB. Both are within the run-to-run spread (patent-ops makes no call, so its
-difference is code layout). Not covered: `Pre` itself, the bit slots (no write graph),
+(`RDRA_JOBS=4`, no case near its 60 s cap) 23,521 rise edges in 13 quotients, 12,729 with raw inputs, 7,586 bytes moved; no fault.
+Measured at `RDRA_JOBS=1` `verify`, five interleaved runs each on a quiet machine, stdout
+and stderr byte-identical with main: patent-ops 84.26–84.29 → 84.23–84.26 G instructions
+(−0.04%), max RSS median 196.8 → 196.7 MB (196.1–202.6 and 196.2–204.7); clinic-ops
+245.82–245.88 → 245.58–245.64 G (−0.1%), max RSS median 1002.8 → 995.3 MB. Both are within
+the run-to-run spread (patent-ops reaches no rise edge,
+so its difference is code layout). Not covered: `Pre` itself, the bit slots (no write graph),
 silent steps (which write no input), an unobserved `S` (not explored), and `s_cycles`, which
 reads `monotone_vars` of `X` without the witness (A15, C14).
 
@@ -779,7 +780,7 @@ and the planted-bug test that every certificate needs (as
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
 | 4 | 4b liveness witness, orbit (**Done**) | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a; runs only up to symmetry, and no sample sets `symmetry`, so only `--symmetry always` reaches it: of the samples with liveness properties, patent-ops (60,626 pairs) and food-permit-ops (176 pairs) call the orbit search once each, insurance-claim-ops not at all. Measured at `RDRA_JOBS=1` `verify --symmetry always`, main → branch: 82.99–83.04 → 83.24–83.27 G instructions on patent-ops (+0.3%), 290.92–290.93 → 290.69–290.74 G on food-permit-ops (−0.1%), 668.80–668.88 → 668.34 G on insurance-claim-ops (−0.1%); default `verify` on patent-ops, which makes no call, 83.08 → 82.99–83.00 G (−0.1%), so the last three are code layout; max RSS within the run-to-run spread (patent-ops 195–196 MB, food-permit-ops 1,215–1,218 MB, insurance-claim-ops 1,134–1,191 MB on both); stdout and stderr byte-identical | A23 search code → W; LiveEqui partially R (initial states, lasso states); π per edge stays read off counterexamples (needs a second expansion) | 3b, 4a |
 | 5 | 5a fold exactness (**Done**) | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / nothing kept; measured at `RDRA_JOBS=1` `verify`: within run-to-run spread on patent-ops and clinic-ops (−0.02% to 0% instructions), max RSS within 0.1% | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
-| 5 | 5b input monotonicity on rises (**Done**) | C6 | R | 2 d | per rise edge with a raw input (both ends read) / 0; measured at `RDRA_JOBS=1` `verify`: within run-to-run spread on patent-ops (84.26–84.36 → 84.24–84.28 G, no rise reached) and clinic-ops (245.79–245.91 → 245.62–245.73 G, 465 raw-input rise edges), max RSS within the spread, stdout and stderr byte-identical | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
+| 5 | 5b input monotonicity on rises (**Done**) | C6 | R | 2 d | per rise edge with a raw input (both ends read) / 0; measured at `RDRA_JOBS=1` `verify`: −0.04% on patent-ops (84.26–84.29 → 84.23–84.26 G, no rise edge reached) and −0.1% on clinic-ops (245.82–245.88 → 245.58–245.64 G, 465 raw-input rise edges), so code layout; max RSS median 196.8 → 196.7 MB and 1002.8 → 995.3 MB, stdout and stderr byte-identical | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
 | 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
 | 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |

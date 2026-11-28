@@ -546,10 +546,11 @@ An accepted dump does not establish these:
   `monotone_vars`. `FoldData` is not checked here, nor the acyclicity behind `monotone_vars`;
   the run checks the latter for the inputs of each split, by the order `acyclic` gives as a
   witness (`split_faults`, `Clause::Order`).
-- **Three clauses of `split_faults` that `Lemma5` does not state.** The first is the side rule
+- **Four clauses of `split_faults` that `Lemma5` does not state.** The first is the side rule
   of Definition 3 (`Clause::Sides`). The second is that every fold is of an `S_a` action. The
   third is that a `T_v` variable an `S_a` action reads outside its fold (`raw_reads`) is an
-  input.
+  input. The fourth is (d)'s witness, an order of each input's write graph that every edge
+  respects (`Clause::Order`); the certificate's `mono` is `monotone_vars`' answer alone.
 - **The tools.** The Lean compiler, `Lean.Json` and the Rust dump are trusted.
 
 ### The partitions and the shape of `X`
