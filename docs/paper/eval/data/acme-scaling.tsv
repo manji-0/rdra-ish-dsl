@@ -1,0 +1,7 @@
+spec	config	status	result	wall_s	user_s	bfs_cpu_s	runs	states	edges	largest	peak_store_mb	peak_live_mb	rss_mb	same_verdicts
+docs/paper/eval/models/acme-rfc8555.rdra	n=1 sym=never	0	ok	0.02	0.01	0.0	6	197	408	43	0.0	0.9	15	-
+docs/paper/eval/models/acme-rfc8555.rdra	n=2 sym=never	0	ok	0.14	0.12	0.07	6	62499	283040	16563	0.9	7.8	21	-
+docs/paper/eval/models/acme-rfc8555.rdra	n=3 sym=never	timeout	timeout	300.17	288.52	170.17	5	65579248	445580985	18673375	1021.8	5577.7	4755	-
+docs/paper/eval/models/acme-rfc8555.rdra	n=1 sym=always	0	ok	0.02	0.01	0.0	6	197	408	43	0.0	0.9	15	-
+docs/paper/eval/models/acme-rfc8555.rdra	n=2 sym=always	0	ok	0.14	0.12	0.07	6	62499	283040	16563	0.9	7.8	21	-
+docs/paper/eval/models/acme-rfc8555.rdra	n=3 sym=always	timeout	timeout	300.15	288.33	173.75	5	65579248	445580985	18673375	1021.8	5577.7	4755	-

@@ -9625,39 +9625,47 @@ nixpkgs.
   `Decl`, `Init`, every `Step_a`, and the kept set `K`, with one initiation and one consecution query
   per member of `K`. Its size is about one Houdini round instead of the whole search.
 
-#### BFS `ok`: a reachable-set certificate (investigated, not built)
+#### BFS `ok`: a reachable-set certificate (built for unreduced cones)
 
-The certificate would be the set `R` of states a run stored, with a checker of three facts: every
-initial state is in `R`; every successor of a state of `R` is in `R`; every state of `R` satisfies the
-checked rules. Then `Reach ⊆ R`, so the rules hold. For a reduced cone the facts are about `R` of the
-reduced system, and the partition and split certificates (already checked on every run) carry it
-to the cone.
+The certificate is the set `R` of states a complete run stored.
+`crates/rdra-ish-core/src/lifecycle/certificate.rs` writes it (`ReachCertificate::write`: a magic
+line, the width, the count, then the raw states), reads it back, and checks three facts with the
+step relation alone (`TransitionSystem::check_reach_certificate`): every initial state is in `R`;
+every successor of every state of `R` is in `R`; every invariant holds in every state of `R`. Then
+`Reach ⊆ R`, so the invariants hold. The checker uses none of the search's code: no frontier, no
+parents, no packed store, no table, no threads. It refuses a reduced cone (`CertFault::Reduced`),
+whose class moves are not a cone's steps, and a run that stopped (`CertFault::Incomplete`).
 
-| Model (2 instances) | States in all BFS runs | Packed size of all runs | Largest run | Bits per state (largest) |
-|---|--:|--:|--:|--:|
-| patent-ops | 2,017,009 | 17.6 MB | 1,341,707 | 76 |
-| clinic-ops | 5,617,011 | 45.5 MB | 2,238,170 | 68 |
-| food-permit-ops | 7,009,703 | 79.1 MB | 4,846,569 | 106 |
-| insurance-claim-ops | 13,499,587 | 150.6 MB | 4,580,087 | 94 |
+`crates/rdra-ish-core/examples/paper_certify.rs` certifies every distinct safety cone of a sample,
+unreduced. It writes each certificate to a file, reads it back, checks it, and then plants two
+faults in the largest certificate, which the check must reject. Data:
+[eval/data/certificates.tsv](eval/data/certificates.tsv).
 
-(From the `perf-run` lines of a `perf` build: states times `bits_packed`.)
+| Run | Cones certified | `ok` | Largest certificate | Its check |
+|---|--:|--:|---|--:|
+| five domain models, 1 instance | 51 | 51 | 30,277 states, 113,434 moves, 1.5 MB (oidc-auth) | 57 ms (run: 23 ms) |
+| patent-ops, 2 instances | 11 | 10 | 1,494,339 states, 9,285,628 moves, 66 MB | 3.8 s (run: 1.6 s) |
+| `formal-verification-fail/order.rdra`, 2 instances | 1 | 0 | 7 states | rejected: `Violated { invariant: "Inv_Order_0" }`, as the sample expects |
 
-- **Size.** 18 to 151 MB, before compression, for the domain models at the default bound. That is
-  small enough to write.
-- **Checking cost.** One successor computation per state: about the cost of one BFS pass, without
-  the frontier, the parents or the reductions' bookkeeping. It parallelizes trivially.
-- **What it would and would not catch.** A checker that recomputes successors with the same step
-  relation shares the builder, so it catches faults in the search, the store, the reductions' tables
-  and the canonical form, but not in the builder (residual risk 1). A checker with its own step
-  function, for example the reference interpreter of `core/tests/reference/` on its subset of the
-  language, would also catch builder faults.
-- **Liveness.** An `ok` for `eventually` or `leads_to` needs, beyond `R`, a certificate that no fair
-  lasso violates the property: a ranking over the goal-free part of the graph, or the component
-  decomposition with the fair-instance bits per component, re-checked by a small program. This is
-  open.
-
-**Status.** The `proved` cross-check is done for four of five domain models. The `ok` certificate is
-designed and sized here, not built.
+- Every certificate of a cone whose rules hold checks `ok`. The certificate of the failing sample is
+  rejected for the invariant that `verify` reports violated.
+- patent-ops' `Forbidden_OfficeAction_3` cone has more than 20 million states unreduced, so its run
+  stops at the example's cap and it gets no certificate. `verify` decides that cone reduced
+  (1,341,707 states). A certificate of a reduced cone would be the reduced run's states plus the
+  split and partition certificates that every build already checks, read by a checker of the class
+  moves. That checker is not built.
+- **Planted faults.** On every sample run, dropping one state from the largest certificate fails
+  with `SuccessorMissing` (patent-ops at 2 instances: a successor of state 1,494,178 by
+  `DecideFiling`). Adding a state with one changed byte fails too, since its successors are not
+  certified.
+- **Cost.** The check takes 2 to 3 times the run of the same cone. Raw certificates are 66 MB for
+  1.5 million states. Packing them as the store does (46 bytes to 76 bits per state on patent-ops) would make them
+  about 5 times smaller.
+- **Limits.** The checker computes successors with the same step relation as the run, so it does
+  not catch a fault in the builder (residual risk 1). It catches faults in the search, the store,
+  the parallel exploration and the caps. It covers state rules, not `after` assertions or
+  properties. It is an example, not a flag of `verify`: wiring it in as `verify --certify DIR` is
+  the remaining step.
 
 ### T17: the requirements-to-code chain
 
@@ -9702,41 +9710,98 @@ ran first on Rust. The same planted omissions and faults for TypeScript
 compiled for every sample) also pass: 17 of 17 with `tsc` and `go` required, 175 s. Paper 1 and Paper 2 make no claim about
 the code chain. A paper on it would need models and services from outside the project (T9).
 
-### T18: agent feedback study (protocol only)
+### T18: agent feedback study (protocol and a pilot)
 
-Kept separate from the papers, as the issue asks. A protocol for a later short paper:
+Kept separate from the papers, as the issue asks.
+
+**Protocol** for a later short paper:
 
 - **Question.** Do coding agents write correct lifecycle models more often when they see the
-  verifier's output (shortest counterexamples, `not decided` notes) than when they see only parse
-  and type errors?
-- **Tasks.** The five domain models' PRDs (`samples/*/prd.md`) with the model removed. Each task asks
-  for the model and its rules.
-- **Arms.** (A) agent with `rdra-ish check` only; (B) agent with `check` and `verify`, whose shortest
-  counterexamples it may read; (C) B plus the `rdra-ish-verify` skill of `skills/`.
-- **Measures.** Rules that hold in the reference model and fail in the agent's (found by running
-  the reference model's `verify` on the agent's model, and the converse), the number of iterations,
-  and tokens.
-- **Threats.** Contamination: the samples are public. Use held-out PRDs written for the study.
+  verifier's output (shortest counterexamples, `not decided` notes) than when they see only static
+  diagnostics?
+- **Arms.** (A) the agent may run `rdra-ish lint` and `fmt` only; (B) it may also run `check` and
+  `verify`, and read their counterexamples.
+- **Scoring.** The task fixes the identifiers, so hidden acceptance rules can be appended to the
+  agent's model and decided by `verify`. Also scored: the agent's own rules, use cases that never
+  run, and tool runs.
 
-Not run.
+**Pilot** ([eval/t18-pilot/](eval/t18-pilot)). One task, a bike rental desk with five business
+rules ([spec.md](eval/t18-pilot/spec.md)), not modelled anywhere in the repository. Hidden checks
+([hidden.rdra](eval/t18-pilot/hidden.rdra)): three cross-entity state rules, a `stable` property
+for "only a reserved rental can be cancelled", and the fair `leads_to`. A reference model
+([reference.rdra](eval/t18-pilot/reference.rdra)) passes them. The task's trap is two
+reservations of one bike, which only a run at 2 instances exercises. Four agents ran it (the same
+model as this session), two per arm, each from the same prompt except the arm's rules.
+
+| Run | Arm | Tool runs | Own model, `verify` | Hidden checks | Rule statements |
+|---|---|---|---|---|--:|
+| A1 | lint only | 3 (`lint` 1, `fmt` 2) | ok | all pass | 7 |
+| A2 | lint only | 4 (`lint` 3, `fmt` 1) | ok | all pass | 8 |
+| B1 | verify | 6 (`check` 1, `lint` 2, `verify` 1, `fmt` 2) | ok | all pass | 6 |
+| B2 | verify | 12 (`check` 1, `lint` 2, `verify` 3, `fmt` 6) | ok | all pass | 6 |
+
+**Reading.** No difference between the arms: all four models pass every hidden check. The task is
+too easy to separate them, a ceiling effect. Each agent guarded `StartRental` by the bike's state,
+which defuses the two-reservation trap. The arms differ in what the agents could *say*: the arm-A
+agents reported their rules as unverified, and the arm-B agents as verified at 2 instances. All four
+named rule 4 ("only a reserved rental can be cancelled") as the requirement that no state rule can
+state, because it reads the state before a step. This is a limit of the language's rule forms that
+the study surfaced. The study proper needs tasks where a plausible first model is wrong, for example
+the ACME model below, whose first version the checker refuted twice. It also needs more runs per
+arm and held-out tasks.
 
 ### T9: models not written by the authors
 
 All nine sample models and the 91 corpus cases were written by the project's authors. The five
 domain models cite public sources for their business rules (statutes, official guidance, the
-OpenID specifications), but the modelling choices are the authors'. Paper 1 states this as threat
-T1.
+OpenID specifications), but the modelling choices are the authors'.
 
-What would close it:
+**A model of someone else's requirements: ACME (RFC 8555).**
+[eval/models/acme-rfc8555.rdra](eval/models/acme-rfc8555.rdra) translates the status changes of
+RFC 8555 (IETF, 2019), section 7.1.6, with the order flow of section 7.4. These are the protocol
+behind Let's Encrypt. The requirements (states, transitions, the conditions on them) are the IETF
+authors'. Each line of the model cites the RFC text it encodes, and the model's header lists the
+simplifications: one order per authorization, no accounts, expiry as a use case.
 
-1. **Outside modellers.** Ask modellers outside the project to write models from the same PRDs
-   (`samples/*/prd.md`), and run the evaluation on their models. This needs contributors, who
-   cannot be recruited from this repository.
-2. **Published case studies.** Translate published lifecycle case studies from the artifact-centric
-   literature (for example the BPM benchmarks VERIFAS was evaluated on) into rdra-ish. The
-   translation is still done by the authors, but the requirements are someone else's.
+The checker refuted the first translation twice:
 
-Neither was done. T9 remains open, and the papers say so.
+1. `Quantifier_Order_1`, "a ready order has no pending authorization", was violated. The translation
+   let an authorization be added to an order that was already ready. RFC 8555 section 7.4 creates the
+   authorizations with the order, and the fix is a guard: only a pending order gets an authorization.
+2. `Deadlock_Order_status_pending`: an order whose authorizations never resolve stays pending
+   forever. RFC 8555 section 7.1.3 gives orders an `expires` time after which the server considers
+   them invalid. The translation had left it out, and the fix is the use case `ExpireOrder`.
+
+A check of the translation against the RFC's text then corrected one more point, and the checker
+caught the consequence. The prose of section 7.1.6 lets only a *valid* authorization expire or be
+deactivated; the first translation had followed an ambiguous connector of the diagram and allowed it
+from *pending* too. With the prose followed, `verify` reported
+`Deadlock_Authorization_status_pending`: an authorization whose challenge the client never answers
+stays pending forever. Section 7.1.4 resolves it. An authorization's `expires` is "the timestamp after
+which the server will consider this authorization invalid", and the field is optional for pending
+authorizations. The model now has `TimeOutPendingAuthorization` (`pending -> invalid`).
+
+A third result corrected the translation's own comment. The property "a processing challenge is
+eventually decided" holds even without fairness on the decisions. A retry (`processing ->
+processing`, section 7.1.6: "the server may attempt to validate the challenge multiple times")
+changes no state in this model, so it is a stutter, which `WF_vars(Next)` does not count as progress.
+
+| Measurement | Result |
+|---|---|
+| `verify`, 2 instances | ok: 3 state rules, 3 properties, no deadlock, no use case that never runs |
+| Ablation | cone 66,252 states, 0.13 s; cone and reduction 62,499 states, 0.12 s; symmetry changes nothing |
+| Whole model, 2 instances | 16,563 states (10 ms) |
+| Scaling | 197 states at 1 instance, 62,499 at 2; timeout at 300 s at 3 (65.6 million states), with or without symmetry |
+| TLC 1.7.4 | same verdict on all 4 runs; same state count on the 3 cones TLC checked as printed; `ChallengeDecidedUnfair` was decided natively on the reduced cone (117 states) and by TLC on the whole model (16,563) |
+| `--prove` | 2 of 3 rules proved for any number of rows; "an issued order has an authorization" is not inductive, and escalation leaves it `not decided` at 3 instances |
+
+Data: [eval/data/acme-ablation.tsv](eval/data/acme-ablation.tsv),
+[acme-scaling.tsv](eval/data/acme-scaling.tsv), [acme-tlc.tsv](eval/data/acme-tlc.tsv).
+
+**What remains.** The translation is still the authors' work. ACME is a protocol, not a business
+lifecycle with many entities. Models written by modellers outside the project, from the same PRDs
+(`samples/*/prd.md`) or from their own requirements, would close T9. That needs contributors from
+outside the project.
 
 
 # Chapter A Defect record

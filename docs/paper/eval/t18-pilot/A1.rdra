@@ -1,0 +1,110 @@
+// Bike rental desk.
+
+business BikeRental "Bike rental"
+
+actor Customer "Customer"
+actor DeskStaff "Desk staff"
+
+buc BucRental "Rent a bike"
+belongs(BucRental, BikeRental)
+buc BucFleet "Keep the fleet in service"
+belongs(BucFleet, BikeRental)
+
+usecase Reserve "Reserve a bike"
+usecase PayDeposit "Pay the deposit"
+usecase StartRental "Hand the bike over"
+usecase ReturnBike "Return the bike"
+usecase CancelRental "Cancel a reservation"
+usecase SendToMaintenance "Send a bike to maintenance"
+usecase Repair "Repair a bike"
+
+contains(BucRental, Reserve)
+contains(BucRental, PayDeposit)
+contains(BucRental, StartRental)
+contains(BucRental, ReturnBike)
+contains(BucRental, CancelRental)
+contains(BucFleet, SendToMaintenance)
+contains(BucFleet, Repair)
+
+performs(Customer, Reserve)
+performs(Customer, PayDeposit)
+performs(Customer, ReturnBike)
+performs(Customer, CancelRental)
+performs(DeskStaff, StartRental)
+performs(DeskStaff, SendToMaintenance)
+performs(DeskStaff, Repair)
+
+entity Bike "Bike" {
+  id: Int @pk
+  state: Enum(available, rented, maintenance) @default(available)
+}
+
+entity Rental "Rental" {
+  id: Int @pk
+  status: Enum(reserved, active, returned, cancelled) @default(reserved)
+  deposit_paid: Bool @default(false)
+}
+
+relate(Rental, Bike, N:1)
+
+// Reserve: a customer reserves an available bike; a rental for that bike is created.
+reads(Reserve, Bike)
+creates(Reserve, Rental)
+condition BikeAvailable "The bike is available"
+holds(BikeAvailable, Bike.state == available)
+applies_to(BikeAvailable, Reserve)
+
+// PayDeposit: the deposit of a reserved rental is paid.
+updates(PayDeposit, Rental)
+sets(PayDeposit, Rental.deposit_paid == true)
+condition ReservedUnpaid "The rental is reserved and its deposit is not paid yet"
+holds(ReservedUnpaid, Rental.status == reserved, Rental.deposit_paid == false)
+applies_to(ReservedUnpaid, PayDeposit)
+
+// StartRental: the rental becomes active and its bike rented.
+updates(StartRental, Rental)
+updates(StartRental, Bike)
+transitions(StartRental, Rental.status, reserved -> active)
+transitions(StartRental, Bike.state, available -> rented)
+condition DepositPaid "The deposit of the rental has been paid"
+holds(DepositPaid, Rental.deposit_paid == true)
+applies_to(DepositPaid, StartRental)
+
+// ReturnBike: the rental becomes returned and its bike available.
+updates(ReturnBike, Rental)
+updates(ReturnBike, Bike)
+transitions(ReturnBike, Rental.status, active -> returned)
+transitions(ReturnBike, Bike.state, rented -> available)
+
+// CancelRental: only a reserved rental is cancelled.
+updates(CancelRental, Rental)
+transitions(CancelRental, Rental.status, reserved -> cancelled)
+condition RentalReserved "The rental is still a reservation"
+holds(RentalReserved, Rental.status == reserved)
+applies_to(RentalReserved, CancelRental)
+
+// SendToMaintenance and Repair.
+updates(SendToMaintenance, Bike)
+transitions(SendToMaintenance, Bike.state, available -> maintenance)
+updates(Repair, Bike)
+transitions(Repair, Bike.state, maintenance -> available)
+
+// Rule 1: a rental starts only after its deposit has been paid.
+invariant(Rental).when(status in (active, returned)).then(deposit_paid == true).label("A rental that has started has its deposit paid")
+after(StartRental).assert(Rental.status == active, Rental.deposit_paid == true).label("A rental starts only with its deposit paid")
+
+// Rule 2: while a rental is active, its bike is rented.
+invariant(Rental, Bike).along(Rental, Bike).when(Rental.status == active).then(Bike.state == rented).label("The bike of an active rental is rented")
+
+// Rule 3: a bike in maintenance never has an active rental.
+forbidden(Rental, Bike, Rental.status == active, Bike.state == maintenance).along(Rental, Bike).label("A bike in maintenance has no active rental")
+
+// Rule 4: only a reserved rental can be cancelled. Cancelling is guarded by RentalReserved
+// and moves only reserved -> cancelled; a cancelled rental never started, so a rented bike
+// always has an active rental and a cancelled rental leaves no bike rented.
+after(CancelRental).assert(Rental.status == cancelled).label("Cancelling leaves the reservation cancelled")
+invariant(Bike).when(state == rented).has(Rental.status == active).label("A rented bike has an active rental, so no started rental is cancelled")
+
+// Rule 5: every active rental is eventually returned, provided returning is not starved.
+property ActiveEventuallyReturned "every active rental is eventually returned"
+  leads_to(Rental.status == active, Rental.status == returned).fair(ReturnBike)

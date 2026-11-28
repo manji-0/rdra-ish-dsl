@@ -1,0 +1,137 @@
+// ACME certificate issuance: the status changes of RFC 8555 (Barnes, Hoffman-Andrews, McCarney,
+// Kasten; IETF, March 2019), section 7.1.6 "Status Changes", with the order flow of section 7.4
+// and the challenge statuses of section 7.1.6. #594 T9: a model whose requirements were written
+// outside the project. The translation is the project's; each line cites the RFC text it encodes.
+//
+// Simplifications, each one a choice of this translation:
+// - An authorization belongs to one order (relate N:1). In the RFC an authorization can serve
+//   several orders of the same account.
+// - Accounts (section 7.1.6, "account objects") and certificate revocation (section 7.6) are left
+//   out: no order rule reads them.
+// - "Time after expires" is a use case the server runs, not a clock.
+// - Retried validation (7.1.6: "the server may attempt to validate the challenge multiple times
+//   (see Section 8.2)") is the use case RetryChallenge, processing -> processing.
+
+entity Order "注文" {
+  id: Int @pk
+  status: Enum(pending, ready, processing, valid, invalid) @default(pending)
+}
+entity Authorization "認可" {
+  id: Int @pk
+  status: Enum(pending, valid, invalid, deactivated, expired, revoked) @default(pending)
+}
+entity Challenge "チャレンジ" {
+  id: Int @pk
+  status: Enum(pending, processing, valid, invalid) @default(pending)
+}
+relate(Authorization, Order, N:1)
+relate(Challenge, Authorization, N:1)
+
+usecase NewOrder "注文作成"
+usecase AddAuthorization "認可作成"
+usecase AddChallenge "チャレンジ作成"
+usecase RespondToChallenge "チャレンジ応答"
+usecase RetryChallenge "検証再試行"
+usecase ValidateChallenge "検証成功"
+usecase FailChallenge "検証失敗"
+usecase AuthorizeByChallenge "認可確定"
+usecase FailAuthorization "認可失敗"
+usecase DeactivateAuthorization "認可無効化"
+usecase ExpireAuthorization "認可期限切れ"
+usecase RevokeAuthorization "認可取消"
+usecase TimeOutPendingAuthorization "保留認可の期限切れ"
+usecase MarkReady "注文準備完了"
+usecase Finalize "最終化要求"
+usecase IssueCertificate "証明書発行"
+usecase FailOrder "注文失敗"
+usecase ExpireOrder "注文期限切れ"
+
+// 7.4: the client submits a newOrder request; the server creates the order and its authorizations.
+creates(NewOrder, Order)
+creates(AddAuthorization, Authorization)
+creates(AddChallenge, Challenge)
+
+// 7.1.6, challenge objects: pending -> processing (the client responds), processing -> processing
+// (retry), processing -> valid, processing -> invalid.
+transitions(RespondToChallenge, Challenge.status, pending -> processing)
+transitions(RetryChallenge, Challenge.status, processing -> processing)
+transitions(ValidateChallenge, Challenge.status, processing -> valid)
+transitions(FailChallenge, Challenge.status, processing -> invalid)
+
+// 7.1.6, authorization objects: pending -> valid ("Challenge valid"), pending -> invalid
+// ("Challenge failure or Error"), and valid -> deactivated (client), expired (time after
+// "expires"), revoked (server). The prose names these three from "valid" only; the diagram's
+// connector from "pending" is ambiguous, and this translation follows the prose.
+transitions(AuthorizeByChallenge, Authorization.status, pending -> valid)
+transitions(FailAuthorization, Authorization.status, pending -> invalid)
+transitions(DeactivateAuthorization, Authorization.status, valid -> deactivated)
+transitions(ExpireAuthorization, Authorization.status, valid -> expired)
+transitions(RevokeAuthorization, Authorization.status, valid -> revoked)
+// 7.1.4, authorization "expires": "the timestamp after which the server will consider this
+// authorization invalid". Added after the RFC check: a pending authorization past it is invalid.
+transitions(TimeOutPendingAuthorization, Authorization.status, pending -> invalid)
+
+// 7.1.6, order objects: pending -> ready ("All authz valid"), ready -> processing ("Receive
+// finalize request"), processing -> valid ("Certificate issued"), and pending, ready or
+// processing -> invalid ("Error or Authorization failure").
+transitions(MarkReady, Order.status, pending -> ready)
+transitions(Finalize, Order.status, ready -> processing)
+transitions(IssueCertificate, Order.status, processing -> valid)
+transitions(FailOrder, Order.status, (pending, ready, processing) -> invalid)
+// 7.1.3, order "expires": the time after which the server considers a pending order invalid.
+// Added after the first run: without it, an order whose authorizations stay pending is stuck.
+transitions(ExpireOrder, Order.status, (pending, ready) -> invalid)
+
+// 7.1.6: an authorization becomes valid when one of its challenges is valid, and invalid when a
+// challenge fails.
+condition HasValidChallenge "有効なチャレンジがある"
+holds(HasValidChallenge, Authorization.status == pending).has(Challenge.status == valid)
+applies_to(HasValidChallenge, AuthorizeByChallenge)
+
+condition HasFailedChallenge "失敗したチャレンジがある"
+holds(HasFailedChallenge, Authorization.status == pending).has(Challenge.status == invalid)
+applies_to(HasFailedChallenge, FailAuthorization)
+
+// 7.1.6: the order becomes ready once all its authorizations are valid. An order with no
+// authorization cannot become ready (7.4: the server lists the authorizations the order needs).
+condition AllAuthorizationsValid "全ての認可が有効"
+holds(AllAuthorizationsValid, Order.status == pending).has(Authorization).none(Authorization.status != valid)
+applies_to(AllAuthorizationsValid, MarkReady)
+
+// 7.1.6: the order becomes invalid on an authorization failure.
+condition SomeAuthorizationFailed "失敗した認可がある"
+holds(SomeAuthorizationFailed, Order.status in (pending, ready, processing)).has(Authorization.status in (invalid, deactivated, expired, revoked))
+applies_to(SomeAuthorizationFailed, FailOrder)
+
+// 7.4: the server creates the authorizations with the order, so only a pending order gets one.
+// Added after the first run: without it, a ready order could gain a pending authorization.
+condition OrderPending "注文が保留中"
+holds(OrderPending, Order.status == pending)
+applies_to(OrderPending, AddAuthorization)
+
+// 7.4: a finalize request is accepted only on a ready order, and the certificate is issued only
+// while every authorization of the order is still valid.
+condition AuthorizationsStillValid "認可が有効なまま"
+holds(AuthorizationsStillValid, Order.status == processing).none(Authorization.status != valid)
+applies_to(AuthorizationsStillValid, IssueCertificate)
+
+// Rules the RFC states or implies.
+// 7.1.6: "valid" for an authorization follows a valid challenge.
+invariant(Authorization).when(status == valid).has(Challenge.status == valid).label("a valid authorization has a valid challenge")
+// 7.1.6: a ready order has no pending authorization.
+invariant(Order).when(status == ready).none(Authorization.status == pending).label("a ready order has no pending authorization")
+// 7.4: a certificate is issued only for an order whose authorizations are all valid at issue time.
+invariant(Order).when(status == valid).has(Authorization).label("an issued order has an authorization")
+
+// Liveness. A finalized order is eventually valid or invalid, provided the server does not starve
+// issuing or failing it (7.4: "the server ... issues the certificate").
+property FinalizedEnds "a processing order ends valid or invalid"
+  leads_to(Order.status == processing, Order.status in (valid, invalid)).fair(IssueCertificate, FailOrder)
+// A responded challenge is eventually decided, provided validation is not starved (7.1.6: the
+// server may attempt validation multiple times). In this model a retry changes no state, so it is a stutter, and even the
+// version without fairness holds under the specification's WF_vars(Next): a retry loop that
+// changes nothing does not count as progress. A model with a retry counter would need the fairness.
+property ChallengeDecided "a processing challenge is eventually valid or invalid"
+  leads_to(Challenge.status == processing, Challenge.status in (valid, invalid)).fair(ValidateChallenge, FailChallenge)
+property ChallengeDecidedUnfair "the same without fairness on the decisions"
+  leads_to(Challenge.status == processing, Challenge.status in (valid, invalid))

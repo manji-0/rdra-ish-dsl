@@ -564,14 +564,19 @@ run. Paper 2 studies this in detail.
 
 **Limitations and threats.**
 
-- *(T1) Models.* The models were written by the tool's authors. Five are written from public
-  normative texts, but none comes from an outside modeler (roadmap T9).
+- *(T1) Models.* The models were written by the tool's authors. Five cite public sources for their
+  business rules. A tenth model translates the status changes of RFC 8555 (ACME), requirements
+  written outside the project; the checker refuted the translation three times before it verified
+  (technical report, Chapter 11). No model comes from an outside modeler (roadmap T9).
 - *(T2) The code link.* The theorems are about LC. The implementation is checked against the
   hypotheses at run time and tested differentially, but eight facts of the restriction to `X`, the
   syntactic scan, the canonical form and the search's data structures are read from the code
   (Section 6). The nested reduction and the run of `S` up to a subgroup are argued on paper.
-- *(T3) No run-time check of `ok`.* A counterexample is replayed, but an `ok` is not checked. A fault
-  outside the checked hypotheses that gives a wrong `ok` passes unnoticed in the run.
+- *(T3) No run-time check of `ok`.* A counterexample is replayed, but `verify` does not check an
+  `ok`. A fault outside the checked hypotheses that gives a wrong `ok` passes unnoticed in the run.
+  An offline reach certificate checks a safety `ok` on an unreduced cone with the step relation
+  alone, and a second solver re-checks every query behind a `proved` (technical report,
+  Chapter 11). Neither covers reduced cones or liveness, and neither is a flag of `verify` yet.
 - *(T4) Symmetry is experimental.* `--symmetry always` is not the default, and no scan rule fires
   on the samples, so the hypotheses' necessity is shown on unit witnesses only.
 - *(T5) Bounded results.* Every verdict is at a bound. Section 7.3 is evidence about these models.

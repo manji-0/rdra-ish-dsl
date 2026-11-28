@@ -1,0 +1,8 @@
+spec	cone	native_verdict	native_states	tlc_verdict	tlc_states	tlc_s	run_wall_s	native_only_wall_s	result	tlc_result
+docs/paper/eval/models/acme-rfc8555.rdra	Cone_Quantifier_Authorization_0	ok	16563	ok	16563	10.4	20.9	0.09	ok	ok
+docs/paper/eval/models/acme-rfc8555.rdra	Cone_FinalizedEnds	ok	2817	ok	2817	10.7	20.9	0.09	ok	ok
+docs/paper/eval/models/acme-rfc8555.rdra	Cone_ChallengeDecided	ok	117	ok	117	9.7	20.9	0.09	ok	ok
+docs/paper/eval/models/acme-rfc8555.rdra	Cone_ChallengeDecidedUnfair	ok	117	ok	16563	14.2	20.9	0.09	ok	ok
+docs/paper/eval/models/acme-rfc8555.rdra	StateModel_Authorization	-	-	state model	16563	-	20.9	0.09	ok	ok
+docs/paper/eval/models/acme-rfc8555.rdra	StateModel_Challenge	-	-	state model	117	-	20.9	0.09	ok	ok
+docs/paper/eval/models/acme-rfc8555.rdra	StateModel_Order	-	-	state model	2817	-	20.9	0.09	ok	ok

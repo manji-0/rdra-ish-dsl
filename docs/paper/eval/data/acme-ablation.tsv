@@ -1,0 +1,5 @@
+spec	config	status	result	wall_s	user_s	bfs_cpu_s	runs	states	edges	largest	peak_store_mb	peak_live_mb	rss_mb	same_verdicts
+docs/paper/eval/models/acme-rfc8555.rdra	cone	0	ok	1.08	0.13	0.08	4	66252	294244	16563	0.9	4.1	16	yes
+docs/paper/eval/models/acme-rfc8555.rdra	cone+reduce	0	ok	0.14	0.12	0.07	6	62499	283040	16563	0.9	7.8	21	yes
+docs/paper/eval/models/acme-rfc8555.rdra	cone+sym	0	ok	0.14	0.13	0.08	4	66252	294244	16563	0.9	4.1	16	yes
+docs/paper/eval/models/acme-rfc8555.rdra	cone+reduce+sym	0	ok	0.14	0.12	0.07	6	62499	283040	16563	0.9	7.8	21	yes

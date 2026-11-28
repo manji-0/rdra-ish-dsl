@@ -1,0 +1,43 @@
+entity Bike "自転車" { id: Int @pk  state: Enum(available, rented, maintenance) @default(available) }
+entity Rental "貸出" {
+  id: Int @pk
+  status: Enum(reserved, active, returned, cancelled) @default(reserved)
+  deposit_paid: Bool @default(false)
+}
+relate(Rental, Bike, N:1)
+
+usecase Reserve "予約"
+usecase PayDeposit "保証金支払"
+usecase StartRental "貸出開始"
+usecase ReturnBike "返却"
+usecase CancelRental "取消"
+usecase SendToMaintenance "整備へ"
+usecase Repair "修理完了"
+
+creates(Reserve, Rental)
+sets(PayDeposit, Rental.deposit_paid == true)
+transitions(StartRental, Rental.status, reserved -> active)
+transitions(StartRental, Bike.state, available -> rented)
+transitions(ReturnBike, Rental.status, active -> returned)
+transitions(ReturnBike, Bike.state, rented -> available)
+transitions(CancelRental, Rental.status, reserved -> cancelled)
+transitions(SendToMaintenance, Bike.state, available -> maintenance)
+transitions(Repair, Bike.state, maintenance -> available)
+
+condition BikeAvailable "自転車が空いている"
+holds(BikeAvailable, Bike.state == available)
+applies_to(BikeAvailable, Reserve)
+
+condition Reserved "予約中"
+holds(Reserved, Rental.status == reserved)
+applies_to(Reserved, PayDeposit)
+
+condition Paid "保証金支払済"
+holds(Paid, Rental.deposit_paid == true)
+applies_to(Paid, StartRental)
+
+forbidden(Rental, Rental.status == active, Rental.deposit_paid == false)
+forbidden(Rental, Bike, Rental.status == active, Bike.state != rented).along(Rental, Bike)
+forbidden(Rental, Bike, Bike.state == maintenance, Rental.status == active).along(Rental, Bike)
+property ActiveReturns "an active rental is eventually returned"
+  leads_to(Rental.status == active, Rental.status == returned).fair(ReturnBike)

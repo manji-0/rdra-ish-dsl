@@ -1,0 +1,104 @@
+// Bike rental desk.
+
+entity Bike "自転車" {
+  id: Int @pk
+  state: Enum(available, rented, maintenance) @default(available)
+}
+
+entity Rental "貸出" {
+  id: Int @pk
+  status: Enum(reserved, active, returned, cancelled) @default(reserved)
+  deposit_paid: Bool @default(false)
+}
+
+relate(Rental, Bike, N:1)
+
+actor Customer "顧客"
+actor Desk "受付"
+performs(Customer, Reserve)
+performs(Customer, PayDeposit)
+performs(Customer, ReturnBike)
+performs(Customer, CancelRental)
+performs(Desk, StartRental)
+performs(Desk, SendToMaintenance)
+performs(Desk, Repair)
+
+usecase Reserve "予約"
+usecase PayDeposit "保証金支払"
+usecase StartRental "貸出開始"
+usecase ReturnBike "返却"
+usecase CancelRental "予約取消"
+usecase SendToMaintenance "整備へ回す"
+usecase Repair "整備完了"
+
+buc BucRental "Bike rental"
+contains(BucRental, Reserve)
+contains(BucRental, PayDeposit)
+contains(BucRental, StartRental)
+contains(BucRental, ReturnBike)
+contains(BucRental, CancelRental)
+
+buc BucMaintenance "Bike maintenance"
+contains(BucMaintenance, SendToMaintenance)
+contains(BucMaintenance, Repair)
+
+// Reserve: a customer reserves an available bike, creating a rental for it.
+creates(Reserve, Rental)
+condition BikeAvailable "予約できるのは貸出可能な自転車だけ"
+holds(BikeAvailable, Bike.state == available)
+applies_to(BikeAvailable, Reserve)
+
+// PayDeposit: the deposit of a reserved rental is paid.
+updates(PayDeposit, Rental)
+sets(PayDeposit, Rental.deposit_paid == true)
+condition ReservedUnpaid "保証金未払いの予約"
+holds(ReservedUnpaid, Rental.status == reserved, Rental.deposit_paid == false)
+applies_to(ReservedUnpaid, PayDeposit)
+
+// StartRental: the bike is handed over; rule 1 guards it.
+updates(StartRental, Rental)
+updates(StartRental, Bike)
+transitions(StartRental, Rental.status, reserved -> active)
+transitions(StartRental, Bike.state, available -> rented)
+condition DepositPaid "保証金支払済み"
+holds(DepositPaid, Rental.deposit_paid == true)
+applies_to(DepositPaid, StartRental)
+
+// ReturnBike: the rental is returned and the bike available again.
+updates(ReturnBike, Rental)
+updates(ReturnBike, Bike)
+transitions(ReturnBike, Rental.status, active -> returned)
+transitions(ReturnBike, Bike.state, rented -> available)
+
+// CancelRental: only a reserved rental can be cancelled (rule 4).
+updates(CancelRental, Rental)
+transitions(CancelRental, Rental.status, reserved -> cancelled)
+condition Reserved "予約中の貸出"
+holds(Reserved, Rental.status == reserved)
+applies_to(Reserved, CancelRental)
+
+// Maintenance.
+updates(SendToMaintenance, Bike)
+transitions(SendToMaintenance, Bike.state, available -> maintenance)
+updates(Repair, Bike)
+transitions(Repair, Bike.state, maintenance -> available)
+
+// Rule 1: a rental can only start after its deposit has been paid.
+invariant(Rental).when(status in (active, returned)).then(deposit_paid == true).label("A rental starts only after its deposit has been paid")
+
+// Rule 2: while a rental is active, its bike is rented.
+invariant(Rental, Bike).along(Rental, Bike).when(Rental.status == active).then(Bike.state == rented).label("While a rental is active, its bike is rented")
+
+// Rule 3: a bike in maintenance never has an active rental.
+invariant(Bike).when(state == maintenance).none(Rental.status == active).label("A bike in maintenance never has an active rental")
+
+// Rule 4: only a reserved rental can be cancelled.
+// The guard `Reserved` and the single arm reserved -> cancelled enforce it; the rule below
+// fails if an active rental could be cancelled, which would leave its bike rented with no
+// active rental.
+invariant(Bike).when(state == rented).has(Rental.status == active).label("A rented bike has an active rental, so an active rental is never cancelled")
+after(CancelRental).assert(Rental.status == cancelled).label("Cancelling a reservation leaves it cancelled")
+
+// Rule 5: every active rental is eventually returned, provided returning is not starved.
+property ActiveEventuallyReturned "every active rental is eventually returned"
+  leads_to(Rental.status == active, Rental.status == returned).fair(ReturnBike)

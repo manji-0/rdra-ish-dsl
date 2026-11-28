@@ -1,0 +1,9 @@
+
+// ---- hidden acceptance checks (not shown to the agents) ----
+forbidden(Rental, Rental.status == active, Rental.deposit_paid == false)
+forbidden(Rental, Bike, Rental.status == active, Bike.state != rented).along(Rental, Bike)
+forbidden(Rental, Bike, Bike.state == maintenance, Rental.status == active).along(Rental, Bike)
+property HiddenNoCancelAfterStart "an active or returned rental is never cancelled"
+  stable(Rental.status in (active, returned))
+property HiddenReturns "every active rental is eventually returned"
+  leads_to(Rental.status == active, Rental.status == returned).fair(ReturnBike)
