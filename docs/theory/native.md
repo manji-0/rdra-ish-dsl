@@ -890,8 +890,9 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   edge index are checked (N2). The narrowing casts of the lifecycle code go through the
   checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap. Every build, the
   `release` profile users run included, compiles with `overflow-checks` (workspace
-  `Cargo.toml`), so an arithmetic overflow panics rather than wraps; the panic carries Rust's
-  default message, not a tool-error label.
+  `Cargo.toml`), so an arithmetic overflow panics rather than wraps. The panic prints under the
+  tool-bug label `tool error: rdra-ish <version> panicked at ...` and exits 101
+  (`crates/rdra-ish-cli/src/panic_report.rs`, [CLI reference](../cli-reference.md#conventions)).
 - **Fairness reading.** Every liveness `ok` rests on N9's (⇒) direction, hence on
   [assumption τ](#the-fairness-model).
 - **Determinism of memory stops beside other runs** rests on the reruns of N4.

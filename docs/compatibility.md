@@ -50,6 +50,8 @@ page describes `main`, so it changes in the same change as the behavior it descr
 - **Exit status.** `0` is a clean run. `1` is a run that found errors, failed to load a
   model, or could not run a tool it needs (such as `verify --with-tlc` without `tlc`). `2`
   is a usage error: an unknown subcommand or flag, or a `--format` the kind does not take.
+  `101` is a tool bug: the run panicked. stderr then holds a `tool error:` line that says
+  so, whose wording may change between releases; only the exit code is kept.
 - **Machine-readable output.** The `--format json` keys of `lint`, `next`, `list`, and
   `states`, and the `--format csv` columns of `lint`, `list`, `states`, and `csv`, as the
   CLI reference and [Output formats](./state-derivation.md#output-formats) document them. A

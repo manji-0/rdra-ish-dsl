@@ -213,6 +213,15 @@
 
 ### Changed
 
+- Every command: a panic (an integer overflow, a failed internal check, a `shadow:` twin that
+  disagrees) prints a first line `tool error: rdra-ish <version> panicked at <file:line:col>
+  (a tool bug, not a finding about the model); please report it at
+  https://github.com/manji-0/rdra-ish-dsl/issues with the command and the model`, then Rust's
+  usual panic text with the message verbatim and the backtrace `RUST_BACKTRACE` asks for. Only
+  the first panic of a run prints, so a worker's panic, which the main thread passes on,
+  prints once. The exit code stays 101, now documented in the
+  [CLI reference](./docs/cli-reference.md#conventions). `rdra-ish lsp` keeps Rust's default
+  hook: it answers a request whose handler panicked with an internal error and goes on.
 - Release builds, the PyPI wheels and the nix package included, compile with overflow checks:
   an integer overflow stops the run with a panic instead of wrapping into a wrong verdict.
   `verify` takes about 10% longer on the samples; memory use does not change.
