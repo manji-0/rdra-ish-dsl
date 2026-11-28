@@ -481,12 +481,16 @@ impl Native {
         self
     }
 
-    /// A counterexample that failed its own check, or a search whose witness of no
-    /// counterexample failed its certificate.
+    /// A counterexample that failed its own check, a search whose witness of no
+    /// counterexample failed its certificate, or a property that read otherwise on a state
+    /// and its image under the run's permutation.
     fn faulty(mut self, fault: &LassoFault) -> Native {
         self.fault = Some(match fault {
             LassoFault::Search(why) => {
                 format!("the search's witness of no counterexample fails its certificate ({why})")
+            }
+            LassoFault::Equivariance(why) => {
+                format!("the property reads otherwise on a state and its image ({why})")
             }
             _ => format!("the counterexample fails its own check ({fault:?})"),
         });

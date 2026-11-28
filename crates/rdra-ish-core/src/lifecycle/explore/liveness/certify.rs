@@ -49,9 +49,60 @@ pub enum SearchClause {
     Closure,
     /// A state with a walk toward an end is triggered with the cause.
     Start,
+    /// On a run up to symmetry: a component of more than one pair whose fair flag is off is
+    /// not strongly connected.
+    Strong,
+    /// On a run up to symmetry: a permutation's table moves a binding or a fair instance
+    /// otherwise than the permutation does.
+    Moved,
 }
 
-const CLAUSES: usize = 6;
+const CLAUSES: usize = 8;
+
+/// The first fault per clause, as a checker meets them.
+#[derive(Default)]
+pub(crate) struct Faults([Option<String>; CLAUSES]);
+
+impl Faults {
+    /// Keeps `what` when `clause` has no fault yet.
+    pub(crate) fn add(&mut self, clause: SearchClause, what: impl FnOnce() -> String) {
+        self.0[clause as usize].get_or_insert_with(what);
+    }
+
+    /// At most one fault per clause, in clause order.
+    pub(crate) fn into_vec(self) -> Vec<SearchFault> {
+        collect(self.0)
+    }
+}
+
+/// What a property's trigger, cause or goal reads otherwise on a state and its image
+/// (`EquiFault`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquiPart {
+    /// The trigger of the binding and that of its image differ.
+    Trigger,
+    /// Where the trigger holds, the cause of the binding and that of its image differ.
+    Cause,
+    /// Where the goal is read, it differs.
+    Goal,
+    /// Along a lifted lasso, the concrete binding the pairs stand for changes.
+    Binding,
+}
+
+/// A state, a permutation of the group and a binding on which a property reads otherwise
+/// than on their images: the part of (LiveEqui) (docs/theory/cones.md, Theorem A23) that a
+/// run up to symmetry checks. A tool bug, or a group the scan should have narrowed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EquiFault {
+    pub part: EquiPart,
+    pub(crate) what: String,
+}
+
+impl fmt::Display for EquiFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}: {}", self.part, self.what)
+    }
+}
 
 /// One fault of a search's witness: its clause and the first place that breaks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -205,6 +256,8 @@ fn collect(first: [Option<String>; CLAUSES]) -> Vec<SearchFault> {
         SearchClause::End,
         SearchClause::Closure,
         SearchClause::Start,
+        SearchClause::Strong,
+        SearchClause::Moved,
     ];
     ORDER
         .into_iter()

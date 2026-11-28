@@ -25,7 +25,8 @@ use super::symmetry::dropped;
 use super::{ComponentRun, Edge, PropertyVerdict};
 
 mod certify;
-pub use certify::{SearchClause, SearchFault};
+pub(crate) use certify::Faults;
+pub use certify::{EquiFault, EquiPart, SearchClause, SearchFault};
 
 /// Why a lasso the search built did not certify itself: a bug in the tool, never a finding
 /// about the model.
@@ -46,6 +47,10 @@ pub enum LassoFault {
     /// A binding's search found no counterexample, and its witness fails the certificate of
     /// that (`liveness/certify.rs`), so the `ok` it would give is not printed.
     Search(SearchFault),
+    /// On a run up to symmetry, a property reads otherwise on a state and its image under the
+    /// permutation the run holds for it (`orbit/liveness/certify.rs`): the search's reading of
+    /// the property on stored states is not shown, so no verdict is printed.
+    Equivariance(EquiFault),
 }
 
 const NONE: u32 = u32::MAX;
