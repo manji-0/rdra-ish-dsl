@@ -22,6 +22,19 @@
 //! The same walk counts `|Aut(s)|`, the elements of `G_s` that leave `s` as it is: every
 //! placement that reaches the least layout, with the tied rows no child names in any order.
 //! The orbit of `s` then has `|G_s| / |Aut(s)|` states.
+//!
+//! Every call checks its result against the group, from the state and the group alone
+//! (claim A21 of docs/theory/claims.md). In every build, the permutation it reports is an
+//! element of `G_s`: a permutation of each class's slots that fixes a class the group leaves
+//! out and every absent row (`perm_fault`). The form is `Group::apply` of that permutation,
+//! the last thing the search writes; a debug or `shadow` build checks that too
+//! (`member_fault`). A fault stores the state as itself, which is a member of its orbit, and
+//! counts it as cut, with a warning; a debug or `shadow` build panics. That the form is a
+//! function of the state, the scratch kept between calls notwithstanding, is read from the
+//! code.
+
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::Value;
@@ -44,6 +57,117 @@ impl Canonical {
         orbit: 1,
     };
 }
+
+/// The condition of membership in the orbit a canonical form fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemberClause {
+    /// The permutation is not one of some class's slots.
+    Bijection,
+    /// The permutation moves a slot `G_s` fixes: one of a class the group leaves out, or an
+    /// absent row.
+    Fixed,
+    /// The form is not `Group::apply` of the permutation to the state.
+    Image,
+}
+
+/// A canonical form that is not shown to be a member of its state's orbit, and where.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MemberFault {
+    pub(crate) clause: MemberClause,
+    /// The class, for `Bijection` and `Fixed`; the state byte, for `Image`.
+    at: usize,
+}
+
+impl fmt::Display for MemberFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.clause {
+            MemberClause::Bijection => {
+                write!(f, "the permutation of class {} is not one", self.at)
+            }
+            MemberClause::Fixed => write!(f, "class {} moves a slot its group fixes", self.at),
+            MemberClause::Image => write!(f, "byte {} is not the state's under it", self.at),
+        }
+    }
+}
+
+/// Whether `out` is shown to be a member of the orbit of `s` under `G_s`, by `perm`: the
+/// first clause it fails. Read from `s` and `g` alone, nothing of the search.
+pub(crate) fn member_fault(g: &Group, s: &[u8], perm: &[u8], out: &[u8]) -> Option<MemberFault> {
+    perm_fault(g, s, perm).or_else(|| image_fault(g, s, perm, out))
+}
+
+/// Whether `perm` is an element of `G_s`: the first of `Bijection` and `Fixed` it fails.
+#[inline(never)]
+pub(crate) fn perm_fault(g: &Group, s: &[u8], perm: &[u8]) -> Option<MemberFault> {
+    let fault = |clause, at| Some(MemberFault { clause, at });
+    if perm.len() != g.slots {
+        return fault(MemberClause::Bijection, 0);
+    }
+    for (c, class) in g.classes.iter().enumerate() {
+        let mut seen = [0u64; 4];
+        for (old, &new) in perm[class.first..class.first + class.slots]
+            .iter()
+            .enumerate()
+        {
+            let new = usize::from(new);
+            if new >= class.slots || seen[new / 64] & (1 << (new % 64)) != 0 {
+                return fault(MemberClause::Bijection, c);
+            }
+            seen[new / 64] |= 1 << (new % 64);
+            if new != old
+                && !(class.moves && class.exists.iter().all(|&e| s[e + old] != Value::ABSENT.0))
+            {
+                return fault(MemberClause::Fixed, c);
+            }
+        }
+    }
+    None
+}
+
+/// Whether `out` is `Group::apply(perm, s)`, for a `perm` that passes `perm_fault`: `Image`
+/// at the first byte it is not.
+#[inline(never)]
+fn image_fault(g: &Group, s: &[u8], perm: &[u8], out: &[u8]) -> Option<MemberFault> {
+    let fault = |at| {
+        Some(MemberFault {
+            clause: MemberClause::Image,
+            at,
+        })
+    };
+    if out.len() != s.len() {
+        return fault(0);
+    }
+    // Every byte is a free var's or one of a class's rows, and a permutation writes each
+    // row once, so this reads every byte of `out`.
+    for &off in &g.free {
+        if out[off] != s[off] {
+            return fault(off);
+        }
+    }
+    for class in &g.classes {
+        let p = &perm[class.first..class.first + class.slots];
+        for col in &class.cols {
+            let exists = class.exists[col.ent];
+            for (old, &new) in p.iter().enumerate() {
+                let v = s[col.off + old];
+                let v = match col.owner {
+                    Some((pc, optional)) if s[exists + old] != Value::ABSENT.0 => {
+                        g.relabel(perm, pc, optional, v)
+                    }
+                    _ => v,
+                };
+                let at = col.off + usize::from(new);
+                if out[at] != v {
+                    return fault(at);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A canonical form has failed `member_fault` in this process: the warning is printed once.
+static WARNED: AtomicBool = AtomicBool::new(false);
 
 /// A worker's scratch for canonical forms: every buffer is kept between calls.
 #[derive(Default)]
@@ -87,12 +211,71 @@ pub(crate) struct Canon {
     merge_keep: Vec<(usize, u128)>,
     /// The injections of `j` rows into `k` places, flat, `j` bytes each, per `(j, k)` seen.
     placements: Vec<((usize, usize), Vec<u8>)>,
+    /// The clauses `member_fault` found, call by call, for the planted-fault tests.
+    #[cfg(test)]
+    pub(super) faults: Vec<MemberClause>,
 }
 
 impl Canon {
     /// Writes the canonical form of `s` into `out` (the same width) and says what it found.
-    /// `perm` then holds the permutation that takes `s` to it.
+    /// `perm` then holds the permutation that takes `s` to it. The permutation is checked
+    /// to be an element of `G_s` (`perm_fault`; a debug or `shadow` build checks the form
+    /// against it too, `member_fault`); on a fault the form is `s` itself, counted as cut.
     pub(crate) fn canonical(&mut self, g: &Group, s: &[u8], out: &mut [u8]) -> Canonical {
+        let found = self.search(g, s, out);
+        let fault = match crate::SHADOW || cfg!(debug_assertions) {
+            true => member_fault(g, s, self.perm(), out),
+            false => perm_fault(g, s, self.perm()),
+        };
+        match fault {
+            None => found,
+            Some(fault) => self.fall_back(g, s, out, fault),
+        }
+    }
+
+    /// `s` as its own form, which is a member of its orbit, cut so that its count is
+    /// `|G_s|`: what a call whose form fails `member_fault` returns.
+    #[cold]
+    fn fall_back(&mut self, g: &Group, s: &[u8], out: &mut [u8], fault: MemberFault) -> Canonical {
+        #[cfg(test)]
+        self.faults.push(fault.clause);
+        crate::shadow_assert!(
+            planted(),
+            "shadow: Canon::canonical({s:?}): {fault}, form {out:?}, perm {:?}",
+            self.perm()
+        );
+        if !WARNED.swap(true, Ordering::Relaxed) {
+            eprintln!(
+                "warning: a canonical form failed its check ({fault}); storing such states as they are, which keeps the verdicts and makes the count an upper bound (a tool bug)"
+            );
+        }
+        out.copy_from_slice(s);
+        self.pos.clear();
+        for class in &g.classes {
+            self.pos.extend((0..class.slots).map(|s| id8(s)));
+        }
+        self.mult.clear();
+        self.mult.push(1);
+        self.width = g.slots;
+        let size = g
+            .classes
+            .iter()
+            .filter(|c| c.moves)
+            .map(|c| {
+                let m = (0..c.slots)
+                    .filter(|&x| c.exists.iter().all(|&e| s[e + x] != Value::ABSENT.0))
+                    .count();
+                factorial(m)
+            })
+            .fold(1u128, u128::saturating_mul);
+        Canonical {
+            cut: true,
+            orbit: size,
+        }
+    }
+
+    /// The search: the canonical form of `s` into `out`, unchecked.
+    fn search(&mut self, g: &Group, s: &[u8], out: &mut [u8]) -> Canonical {
         let n = g.slots;
         self.named.clear();
         self.named.resize(n, false);
@@ -164,7 +347,18 @@ impl Canon {
             }
         }
         cut |= self.dropped;
+        #[cfg(test)]
+        self.plant_perm(g, s);
         g.apply(&self.pos[..n], s, out);
+        #[cfg(test)]
+        if super::dropped("canon_image") {
+            let at = g
+                .classes
+                .iter()
+                .find(|c| c.moves)
+                .map_or(0, |c| c.exists[0]);
+            out[at] ^= 1;
+        }
         let size = g
             .classes
             .iter()
@@ -181,6 +375,30 @@ impl Canon {
                 true => size,
                 false => size / aut.max(1),
             },
+        }
+    }
+
+    /// The faults a test plants in the permutation before it is applied
+    /// (`witnesses::dropping`): `canon_bijection` sends two slots of the first class that
+    /// moves to one place, `canon_fixed` swaps an absent row of a class that moves with
+    /// another of its rows.
+    #[cfg(test)]
+    fn plant_perm(&mut self, g: &Group, s: &[u8]) {
+        if super::dropped("canon_bijection") {
+            if let Some(c) = g.classes.iter().find(|c| c.moves) {
+                self.pos[c.first + 1] = self.pos[c.first];
+            }
+        }
+        if super::dropped("canon_fixed") {
+            for c in g.classes.iter().filter(|c| c.moves) {
+                let absent =
+                    (0..c.slots).find(|&x| c.exists.iter().any(|&e| s[e + x] == Value::ABSENT.0));
+                if let Some(x) = absent {
+                    let y = usize::from(x == 0);
+                    self.pos.swap(c.first + x, c.first + y);
+                    return;
+                }
+            }
         }
     }
 
@@ -531,6 +749,14 @@ impl Canon {
         }
         self.merge_keep = keep;
     }
+}
+
+/// Whether a test planted the fault `member_fault` found (`witnesses::dropping`), or a
+/// `shadow` build's `RDRA_ISH_DROP_RULE` did.
+fn planted() -> bool {
+    ["canon_bijection", "canon_fixed", "canon_image"]
+        .iter()
+        .any(|name| super::dropped(name))
 }
 
 /// The index in `memo` of the injections of `j` items into `k` places, flat, `j` bytes

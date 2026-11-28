@@ -3,7 +3,8 @@
 Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10), 1b
 (C1, C7, C8, C15), 1c (C11, C3's R half, C33) and 2a (C22, C24, C25) are implemented and
 measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
-(**Done**); its whole-state form is measured over budget and not used. Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+(**Done**); its whole-state form is measured over budget and not used. Phase 7b (C34, C35,
+C36) is implemented and measured (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -100,9 +101,9 @@ implementation gives a wrong verdict that nothing in the run sees.
 | C31 | N8, N17 | `can_reach` reports the first state in BFS order; output is independent of `RDRA_JOBS` | `reach.rs`, `bfs.rs` | proof / empirical | no (choice of trace only) | D |
 | C32 | native.md:848 | `lift_stop` finds a stop whenever one exists | `reduce/lift.rs::lift_stop` | not argued | no (completeness; failure is a fault, not a wrong trace) | D |
 | C33 | T1 | no two params of one action that can bind one slot write one variable (`ConflictingEffects` does not enforce it) | `build/mod.rs::Builder::finish`, `Action::slots_written_twice` | **R (1c): build refusal, `ConflictingEffects` (`build/syntax.rs::TransitionSystem::shared_slot_writes`)** | under `--with-tlc` the engines may disagree (`tool_error`); natively the effect order decides | T, D |
-| C34 | T1 | the printed module denotes the cone's system (per construct; the reduced step `bits`, `rise_expr` has no argument). TLC's distinct-state count is parsed (`StateModelRan::states`) and printed, but `state_model_disagreements` compares only witnesses and deadlocks | `emit/tla/module.rs::action`, `::effects`, `::bits`, `::rise_expr`; `emit/tla/pred.rs`; `cli/src/verify/state_models.rs` | P-sketch; D; TLC refinement on 21 corpus cones (`emit/tla/refine.rs`) | only if both engines are wrong the same way | T |
-| C35 | residual risk 1 | `TlaNames` maps native states to TLA+ names injectively and totally | `emit/tla/names.rs::TlaNames`, `::decoder` | test `tla_names_cover_every_slot` | could hide a disagreement | T |
-| C36 | residual risk 1 | the quotient tables the TLA+ module prints are the `Reduction`'s | `module.rs::reduction`, `Reduction::tla_cells`, `ClassTable` | read | could hide a disagreement | T |
+| C34 | T1 | the printed module denotes the cone's system (per construct; the reduced step `bits`, `rise_expr` has no argument). TLC's distinct-state count is parsed (`StateModelRan::states`) and printed, but `state_model_disagreements` compares only witnesses and deadlocks | `emit/tla/module.rs::action`, `::effects`, `::bits`, `::rise_expr`; `emit/tla/pred.rs`; `cli/src/verify/state_models.rs` | P-sketch; D; TLC refinement on 21 corpus cones (`emit/tla/refine.rs`); **TV (7b) on unreduced state-model cones: TLC's distinct-state count against BFS's (`state_model_disagreements`, `[states]`)** | only if both engines are wrong the same way | T |
+| C35 | residual risk 1 | `TlaNames` maps native states to TLA+ names injectively and totally | `emit/tla/names.rs::TlaNames`, `::decoder` | test `tla_names_cover_every_slot`; **R (7b): `TlaNames::faults` on every printed module** | could hide a disagreement | T |
+| C36 | residual risk 1 | the quotient tables the TLA+ module prints are the `Reduction`'s | `module.rs::reduction`, `Reduction::tla_cells`, `ClassTable` | **R (7b): `emit/tla/tables.rs::faults` reads the printed tables back on every printed module** | could hide a disagreement | T |
 
 ## 2. Certificate per point
 
@@ -386,6 +387,33 @@ symmetry. The other half of A21's reading, that the result is a function of the 
 read: `Canon` reuses scratch between calls. Add a K harness that calls `canonical` twice on
 one state with the scratch left dirty by a different state in between, on 2+2 slots, with
 the cut forced, and one for invariance (T13's gap). Invariance affects state counts only.
+As built for 3b: every `Canon::canonical`, in every build, checks that its permutation is an
+element of `G_s` (`canon.rs::perm_fault`: a permutation of each class's slots that fixes the
+classes left out and every absent row), O(slots) per call. The image clause, that the form is
+`Group::apply` of that permutation, runs in debug and `shadow` builds only
+(`::member_fault`): the search writes the form with `apply` as its last step. A fault stores
+the state as itself, a member of its orbit, counted as cut, with one warning per process (a
+debug or `shadow` build panics), which A21 already covers. That is neither a `tool_error`
+nor a rerun. A planted fault per clause is caught
+(`symmetry/tests.rs::a_planted_canonical_form_fails_the_membership_clause_it_breaks`).
+Measured (release builds, `RDRA_JOBS=1`, `verify` at the default bounds, which are the
+`// expect` headers' flags; stdout and stderr byte-identical with main). No sample sets
+`symmetry` in its `rdra.toml`, so only `--symmetry always` (CI's `shadow` job) canonicalizes.
+With it, patent-ops goes from 74.53–74.57 to 75.07–75.10 G instructions retired (+0.7%) and
+clinic-ops from 223.36–223.40 to 224.68–224.75 G (+0.6%). Without it, which makes no call,
+patent-ops goes from 74.77 to 75.23–75.26 G and clinic-ops from 223.90–223.94 to
+225.21–225.23 G (+0.6%): nearly all of the difference is code layout, and the check itself
+is under 0.1%. Max RSS stays in the run-to-run spread: patent-ops 195.1–196.0 MB,
+clinic-ops 995–1010 MB on both. An earlier form that checked the image in release builds too
+cost +1.6% on patent-ops and +1.0% on clinic-ops, about 0.8% of it the image clause itself,
+so the image clause is not in release builds. The K
+harnesses were not shipped. On the 2+2 layout, a harness over one `canonical` call on any
+state did not finish CBMC's symbolic execution in 3 minutes. On 2+1 slots it did not finish
+in 2 minutes, with the placements memo filled in advance and the standard sorts replaced by
+insertion sorts. Each two-call harness ran past 15 minutes. CBMC unwinds every loop whose
+trip count depends on the state bytes (the tie walk in `split`, the sorts, `factorial`'s
+range) to its bound at every nesting level. The `kani` job has 45 minutes for every harness.
+So "a function of the state" and invariance stay read from the code, as A21 and T13 say.
 
 **C17, L, plus an R re-check written from the definitions.** L: dump each corpus cone's
 group, actions and checks in the slot grammar, and run `SymCheck.lean`, a decidable (G1)–(G6)
@@ -559,9 +587,33 @@ and it turns T1's per-construct sketch into a per-run graph-size check on those 
 reduced cone, compare with the class count if the printed module's states are the classes.
 Check this in `module.rs::reduction` before enabling it there.
 
+*Done (7b), unreduced cones only.* `state_model_disagreements` adds a `[states]` line when
+TLC's count is not `job.states` on a module whose system has no `Reduction`. The count is
+the first deadlocks run's, as the `tlc:` line prints it, so a module with no `Deadlock_`
+check has no comparison. The cone need not be non-symmetric: a state-model cone is one BFS explored to
+the end, and a cone runs up to symmetry only after its plain run stopped, so `job.states` is
+always the plain count, and the module prints no `SYMMETRY`. Reduced cones are not compared:
+BFS's states there are a T state and a representative, and whether their number is TLC's
+`(T state, class)` count is not argued. A mismatch is an `EngineDisagreement` like the
+witness lines beside it, with no `shadow` panic, since neither engine is the reference.
+
 **C35, C36, R at print time.** Check that `TlaNames` is injective and total over the
 slots it prints. Re-read the printed class tables from the `Reduction` and compare them.
 Both are free and matter under `--with-tlc` only.
+
+*Done (7b).* `emit/tla/mod.rs::certified` runs both on every module `print`, `print_bound`
+and `print_state_models` write. `TlaNames::faults` (C35) checks four clauses against the
+system: `Total` (each item named, and an optional name present exactly where the system
+needs it), `Distinct` (identifiers, none reserved or a binder, pairwise distinct), `Keys` (one
+key per printed slot, all distinct) and `Values` (no two values of a domain print alike, so
+the decoder's text-to-value map loses none). `tables::faults` (C36) parses the printed
+`TypeOK` range, the `Init` classes, each `Rep_`, `Succ_` and `Rise` line with a small parser of
+tuples, sets and `:>`/`@@` functions, decodes each cell by its var's domain, and holds it to
+`Reduction::classes`, `initial_classes`, `rep_value`, `class_moves` and `rises_from`. A fault
+gives the module a comment per fault and `ASSUME FALSE`, so TLC stops before it checks
+anything and every run of the module is a tool error; `export --kind tla` writes nothing and
+names the faults; a debug or `shadow` build panics with `shadow: tla::print(<module>)`. Since
+`verify` prints its cone modules with or without TLC, the checks run on every `verify`.
 
 ## 3. Phases
 
@@ -577,7 +629,7 @@ and the planted-bug test that every certificate needs (as
 | 1 | 1c cone and build syntax (**Done**) | C11, C3 (R half), C33 | TV, R | 3 d | once per cone/build, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.2% instructions on patent-ops, +0.04% on clinic-ops, max RSS within the spread a one-string change to main gives | residual risk 1 "cone choice" → TV; A8/A18 syntax tie → R; T1 aliasing assumption → R | none |
 | 2 | 2a prover TVs (**Done**) | C22, C25, C24 | TV, W | 5 d | `--prove` only: ms + two builds already made + states × helper lemmas / 0 | B1 compare → TV; B2 Lemma U, B3 → TV; false helper lemmas → W on explored states (B16 unchanged) | none |
 | 3 | 3a step writes in release, per write (**Done**) | C4 | R | 2 d + measure | per write a step makes, target < 1% / 0 (per-action byte mask); measured at `RDRA_JOBS=1` `verify`: +0.41% instructions on patent-ops, +0.31% on clinic-ops, max RSS unchanged, stdout and stderr byte-identical (the whole-state form: +1.45% and +2.05%, not used) | A1's step-writes half and B6 → R (per write; `Successor`'s start and own writes read) | none |
-| 3 | 3b canonical membership | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker | A21 "member of the orbit" → R, "function of the state" → K; T13 canonical gap → K | none |
+| 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.7% instructions on patent-ops, +0.6% on clinic-ops, of which the check itself is under 0.1% (a run without symmetry, which makes no call, shows +0.6%: code layout), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
 | 4 | 4b liveness witness, orbit | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a | A23 search code → W; LiveEqui partially R | 3b, 4a |
 | 5 | 5a fold exactness | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / table freed after | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
@@ -585,7 +637,7 @@ and the planted-bug test that every certificate needs (as
 | 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
 | 7 | 7a encoding step on mining twin | C23 | W/TV | 6 d | `--prove`: one graph of the 1-instance twin / bounded | B1 Prop. 2 → TV at 1 instance; P-sketch elsewhere. The only check here that bears on a wrong `proved` itself | 2a |
-| 7 | 7b TLC-side cheap checks | C34, C35, C36 | TV, R | 2 d | 0 | T1 → per-run state-count TV on plain cones | none |
+| 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on unreduced state-model cones; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
 | 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
 | 9 | optional | C26, C27, C30 | CI diversity, K | 5 d | CI | H1 → two solvers on CI data; N2 → K | 2a |

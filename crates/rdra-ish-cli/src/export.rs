@@ -96,6 +96,16 @@ pub(crate) fn run_export(
                 state_models,
             } = tla_export(&model, bounds, &module_name)?;
             gate(&Lifecycle::new(&program, &model, caps), Reads::System)?;
+            // A module the print-time checks fault (`TlaBundle::faults`) is not written.
+            for b in std::iter::once(&bundle).chain(state_models.iter().map(|(b, _)| b)) {
+                if !b.faults.is_empty() {
+                    bail!(
+                        "the TLA+ module {} does not print the system (a tool bug): {}",
+                        b.module_name,
+                        b.faults.join("; ")
+                    );
+                }
+            }
             write_tla(out, bundle, state_models)
         }
     }

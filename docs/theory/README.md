@@ -190,9 +190,19 @@ Every run, in every build:
   re-derived from the goal), and stops as a tool error when the witness fails, so no `ok`
   or `not decided` prints (`explore/liveness/certify.rs::ComponentRun::search_faults`, N9,
   N10); the run up to instance symmetry is not checked;
+- checks, up to symmetry, that the permutation every canonical form reports is an element of
+  `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
+  A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
 - uses a cached certificate only after it re-checks (B15);
-- with TLC, replays every TLC trace through BFS's step relation (T2).
+- checks every TLA+ module it prints, which `verify` does with or without TLC: its names
+  must be injective and total over what it prints (`TlaNames::faults`), and a reduced
+  cone's class tables must read back from the printed text as the `Reduction`'s
+  (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, so no TLC run of
+  it is decided, and `export` writes nothing (T1);
+- with TLC, replays every TLC trace through BFS's step relation (T2), and holds TLC's count
+  of distinct states on each state-model module of an unreduced cone to BFS's, a difference
+  being an engine disagreement (T1).
 
 The internal invariants left as `expect`s and `panic!`s on a lift's way stop the run and
 print no wrong trace; they are listed, with the reason each holds, in
@@ -211,7 +221,10 @@ documents arrive at them from their own side.
 1. **Common-mode faults.** The builder (I1), the choice of a cone, the staging of a property
    cone's runs, the quotient tables of a reduced cone, and the names that map native states
    to TLA+ ones (`TlaNames`) are read by both engines, so a fault in any of them moves the
-   native verifier and TLC alike, and agreement with TLC cannot show it. A fault of the
+   native verifier and TLC alike, and agreement with TLC cannot show it. Every print holds
+   the printed quotient tables to the `Reduction` and checks that `TlaNames` is injective
+   and total (T1), so of those two a wrong `Reduction` and a renaming the printer and the
+   decoder share remain. A fault of the
    prover's encoding that no sample or corpus case exercises is not common-mode, but no
    comparison of a proof with BFS meets it either. The reference interpreter checks the
    builder without reading its output, on a subset of the language, and checks z3's
@@ -221,7 +234,7 @@ documents arrive at them from their own side.
    Definition 2 lists (A1). That check shares the actions' read and write sets
    (`plain_reads`, `mark_reads`, `copy_reads`, `action_writes`, `pred_reads`) with the
    choice, so a fault in those is still common-mode. Outside the interpreter's subset, and
-   for those sets, the property-cone ladder, the quotient tables, and `TlaNames`, only
+   for those sets, the property-cone ladder, the `Reduction`, and that shared renaming, only
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
@@ -329,8 +342,9 @@ not a bound on what exists.
   shows only that dropping one changes which entities a cone's group leaves out. That `Hyp`
   holds when a class is marked as not moving is read off its definition, with no Lean theorem.
 - **A21.** Deadlocks past the branch cap rest on the entity-cone findings of A23, which have no
-  theorem. That `Canon::canonical` returns a member of the orbit as a function of the state
-  past the cap is read from the code.
+  theorem. That `Canon::canonical` chooses its member of the orbit as a function of the state
+  is read from the code; no Kani harness over it finished in minutes. A release build does
+  not check that the form is the state under the permutation it checks.
 - **A23.** The entity-cone findings up to symmetry have no theorem: that the deadlock criterion
   reads the same on a (state, slot) pair and its image is not derived. The orbit run's search
   is proved by its acceptance criterion, not by its code: Tarjan's components, N10's cut,

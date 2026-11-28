@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rdra_ish_core::lifecycle::{
-    ActId, EntId, Ltl, ModelState, State, StateSlice, TransitionSystem, Value, VarId, VarKind,
+    ActId, Domain, EntId, Ltl, ModelState, State, StateSlice, TransitionSystem, Value, VarId,
+    VarKind,
 };
 
 use super::{render_value, sanitize_ident};
@@ -519,6 +520,223 @@ impl TlaNames {
             latches: self.seen.iter().flatten().map(|(v, _)| v.clone()).collect(),
         }
     }
+
+    /// What makes these names no injective and total naming of what the module of `ts`
+    /// prints (C35 of docs/design/certificate-plan.md), one line per fault, each starting
+    /// with its clause; empty when there is none. It reads the system, not how
+    /// `with_state_models` chose the names:
+    ///
+    /// - `Total`: each item of the system has a name, and an optional name (a `Fair_`, a
+    ///   latch, the class var and its tables, `Rise`, an `<E>_vars`) is there exactly where
+    ///   the system needs it;
+    /// - `Distinct`: each name is an identifier that is neither reserved nor one of the
+    ///   printer's binders, and no two items share one;
+    /// - `Keys`: each printed slot has a key of its own, one key per slot;
+    /// - `Values`: no two values of a var's domain print as one text, so the decoder, which
+    ///   keeps the first value per text, reads each back as itself.
+    pub fn faults(&self, ts: &TransitionSystem) -> Vec<String> {
+        let mut out = self.total_faults(ts);
+        if !out.is_empty() {
+            // The other clauses index the names by the system's items.
+            return out;
+        }
+        out.extend(self.distinct_faults(ts));
+        out.extend(self.key_faults(ts));
+        out.extend(self.value_faults(ts));
+        out
+    }
+
+    fn total_faults(&self, ts: &TransitionSystem) -> Vec<String> {
+        let r = ts.reduction();
+        let properties = ts.properties();
+        let mut members = vec![0usize; ts.entities().len()];
+        for v in ts.var_ids().filter(|v| !r.is_some_and(|r| r.is_s_var(*v))) {
+            if let Some(e) = owner_entity(&ts.var(v).kind) {
+                members[e.index()] += 1;
+            }
+        }
+        let checks = [
+            ("a var", self.vars.len() == ts.vars().len()),
+            ("an `<E>_Ids` set", self.ids.len() == ts.entities().len()),
+            ("an action", self.actions.len() == ts.actions().len()),
+            (
+                "an invariant",
+                self.invariants.len() == ts.invariants().len(),
+            ),
+            (
+                "an after-assert",
+                self.after.len() == ts.after_asserts().len(),
+            ),
+            ("a property", self.properties.len() == properties.len()),
+            (
+                "a `Fair_` operator",
+                self.fair.len() == properties.len()
+                    && (properties.iter().zip(&self.fair))
+                        .all(|(p, f)| f.is_some() != p.fair.is_empty()),
+            ),
+            (
+                "a `precedes` latch",
+                self.seen.len() == properties.len()
+                    && (properties.iter().zip(&self.seen))
+                        .all(|(p, s)| s.is_some() == matches!(p.formula, Ltl::Precedes(..))),
+            ),
+            ("the class var", self.class.is_some() == r.is_some()),
+            (
+                "a `Rep_` table",
+                self.rep.len() == ts.vars().len()
+                    && ts.var_ids().all(|v| {
+                        self.rep[v.index()].is_some() == r.is_some_and(|r| r.obs().contains(&v))
+                    }),
+            ),
+            (
+                "a `Succ_` table",
+                self.succ.len() == ts.actions().len()
+                    && ts.action_ids().all(|a| {
+                        self.succ[a.index()].is_some()
+                            == r.is_some_and(|r| r.s_actions().contains(&a))
+                    }),
+            ),
+            (
+                "the `Rise` table",
+                self.rise.is_some()
+                    == r.is_some_and(|r| !r.inputs().is_empty() || !r.bits().is_empty()),
+            ),
+            (
+                "an `<E>_vars` tuple",
+                self.groups.len() == members.len()
+                    && (self.groups.iter().zip(&members)).all(|(g, n)| g.is_some() == (*n >= 2)),
+            ),
+        ];
+        checks
+            .into_iter()
+            .filter(|(_, ok)| !ok)
+            .map(|(what, _)| format!("Total: the name of {what} is missing or extra"))
+            .collect()
+    }
+
+    fn distinct_faults(&self, ts: &TransitionSystem) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut all: Vec<(&str, &str)> = Vec::new();
+        for (v, n) in ts.var_ids().zip(&self.vars) {
+            match ts.var(v).kind {
+                // The clock is the one var the printer spells itself.
+                VarKind::Now if n != "now" => {
+                    out.push(format!("Distinct: the clock var is `{n}`, not `now`"));
+                }
+                VarKind::Now => {}
+                _ => all.push(("var", n)),
+            }
+        }
+        fn named<'n>(
+            what: &'static str,
+            names: &'n [String],
+        ) -> impl Iterator<Item = (&'static str, &'n str)> + 'n {
+            names.iter().map(move |n| (what, n.as_str()))
+        }
+        all.extend(named("`<E>_Ids` set", &self.ids));
+        all.extend(named("action", &self.actions));
+        all.extend(named("invariant", &self.invariants));
+        all.extend(named("after-assert", &self.after));
+        all.extend(named("property", &self.properties));
+        all.extend(
+            self.fair
+                .iter()
+                .flatten()
+                .map(|n| ("`Fair_` operator", n.as_str())),
+        );
+        for (v, l) in self.seen.iter().flatten() {
+            all.extend([("latch", v.as_str()), ("latch step", l.as_str())]);
+        }
+        all.extend(self.class.iter().map(|n| ("class var", n.as_str())));
+        all.extend(
+            self.rep
+                .iter()
+                .flatten()
+                .map(|n| ("`Rep_` table", n.as_str())),
+        );
+        all.extend(
+            self.succ
+                .iter()
+                .flatten()
+                .map(|n| ("`Succ_` table", n.as_str())),
+        );
+        all.extend(self.rise.iter().map(|n| ("`Rise` table", n.as_str())));
+        for s in &self.states {
+            all.push(("witness", s.witness.as_str()));
+            all.extend(s.deadlock.iter().map(|d| ("deadlock", d.as_str())));
+        }
+        all.extend(
+            self.groups
+                .iter()
+                .flatten()
+                .map(|n| ("var tuple", n.as_str())),
+        );
+        let mut seen: HashMap<&str, &str> = HashMap::new();
+        for (what, n) in all {
+            let ident = n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && n.chars().any(|c| c.is_ascii_alphabetic());
+            if !ident || RESERVED.contains(&n) || is_binder(n) {
+                out.push(format!("Distinct: the {what} `{n}` is no free identifier"));
+            }
+            if let Some(other) = seen.insert(n, what) {
+                out.push(format!("Distinct: a {other} and a {what} are both `{n}`"));
+            }
+        }
+        out
+    }
+
+    fn key_faults(&self, ts: &TransitionSystem) -> Vec<String> {
+        let r = ts.reduction();
+        let mut out = Vec::new();
+        let keys = self.slot_keys(ts);
+        let width = ts
+            .var_ids()
+            .filter(|v| !r.is_some_and(|r| r.is_s_var(*v)))
+            .map(|v| ts.slots_of(&ts.var(v).kind))
+            .sum::<usize>()
+            + usize::from(r.is_some());
+        if keys.len() != width {
+            out.push(format!(
+                "Keys: {} keys for {width} printed slots",
+                keys.len()
+            ));
+        }
+        let mut unique = HashSet::new();
+        for k in &keys {
+            if !unique.insert(k.as_str()) {
+                out.push(format!("Keys: two slots have the key `{k}`"));
+            }
+        }
+        out
+    }
+
+    fn value_faults(&self, ts: &TransitionSystem) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut domains: Vec<&Domain> = Vec::new();
+        for v in ts.var_ids() {
+            let d = &ts.var(v).domain;
+            if domains.contains(&d) {
+                continue;
+            }
+            domains.push(d);
+            if let Some(text) = shared_text(d, d.size(ts)) {
+                out.push(format!(
+                    "Values: two values of the domain of `{}` print as {text}",
+                    self.vars[v.index()]
+                ));
+            }
+        }
+        out
+    }
+}
+
+/// A text two of the first `size` values of `domain` print as, if any.
+fn shared_text(domain: &Domain, size: usize) -> Option<String> {
+    let mut texts = HashSet::new();
+    (0..size)
+        .map(|v| render_value(domain, Value::at(v)))
+        .find(|text| !texts.insert(text.clone()))
 }
 
 /// `TlaNames::decode` with its tables built.
@@ -567,5 +785,59 @@ impl Decoder<'_> {
             values.get(text).copied()
         })?;
         (used == canon.len()).then_some(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::tla::tests::{reduced_job_cone, system, FAIR, GATE};
+
+    /// The clause each fault starts with.
+    fn clauses(faults: &[String]) -> BTreeSet<&str> {
+        (faults.iter())
+            .map(|f| f.split_once(':').map_or(f.as_str(), |(c, _)| c))
+            .collect()
+    }
+
+    #[test]
+    fn the_names_of_a_system_and_of_a_reduced_cone_have_no_fault() {
+        for ts in [system(FAIR), reduced_job_cone(GATE)] {
+            assert_eq!(TlaNames::new(&ts).faults(&ts), Vec::<String>::new());
+        }
+    }
+
+    /// A fault planted in the names fails the clause it breaks (C35). `Keys` follows from
+    /// `Distinct` on any names, so only a fault in `slot_keys` itself fails it.
+    #[test]
+    fn a_planted_name_fault_fails_the_clause_it_breaks() {
+        let ts = system(FAIR);
+        let names = TlaNames::new(&ts);
+        let planted = |plant: &dyn Fn(&mut TlaNames)| {
+            let mut n = names.clone();
+            plant(&mut n);
+            n.faults(&ts)
+        };
+        // Total: a `.fair` property without its operator, and a reduced cone without its
+        // class var.
+        let f = planted(&|n| n.fair[0] = None);
+        assert_eq!(clauses(&f), BTreeSet::from(["Total"]), "{f:?}");
+        let reduced = reduced_job_cone(GATE);
+        let mut n = TlaNames::new(&reduced);
+        n.class = None;
+        let f = n.faults(&reduced);
+        assert_eq!(clauses(&f), BTreeSet::from(["Total"]), "{f:?}");
+        // Distinct: an action spelled as a var, and one spelled as a word the module defines.
+        let var = names.vars[1].clone();
+        let f = planted(&|n| n.actions[0] = var.clone());
+        assert_eq!(clauses(&f), BTreeSet::from(["Distinct"]), "{f:?}");
+        let f = planted(&|n| n.actions[0] = "Init".to_string());
+        assert_eq!(clauses(&f), BTreeSet::from(["Distinct"]), "{f:?}");
+        // Values: an Enum whose two values print alike.
+        let twice = Domain::Enum(vec!["a".to_string(), "a".to_string()]);
+        assert_eq!(shared_text(&twice, 2), Some("\"a\"".to_string()));
+        assert_eq!(shared_text(&Domain::Existence, 3), None);
     }
 }
