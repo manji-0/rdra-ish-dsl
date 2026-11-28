@@ -144,9 +144,9 @@ verifies:
   [summary by evidence class](./claims.md#summary-by-evidence-class).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
   M evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23 and N9 cites ([proofs/lean](../../proofs/lean/README.md)).
-- **Kani** and the Rust compiler. CI's verification jobs build with overflow checks (profile
-  `ci-checked`), so a fixed-width integer that wraps panics there; release builds wrap
-  silently.
+- **Kani** and the Rust compiler. Every build, release included, compiles with overflow
+  checks (the `release` profile of the workspace `Cargo.toml`), so a fixed-width integer that
+  wraps panics instead.
 
 ## What every run checks
 
@@ -246,8 +246,8 @@ documents arrive at them from their own side.
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
    wrong `ok` or `proved` passes unnoticed in the run. The evidence against it is offline:
-   the corpus, the reference interpreter, and the differential tests, which CI's
-   verification jobs run with overflow checks. A wrong `proved` can also make a cone stopped
+   the corpus, the reference interpreter, and the differential tests, which run with overflow
+   checks as every build does. A wrong `proved` can also make a cone stopped
    at the memory limit print `ok` (B16).
 
 ## Known limitations

@@ -885,13 +885,13 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   `moves` and `Property::fair_instance`; `explain_property` and `liveness_search` both use
   `holds_bound` and `triggers` (N11). Self-certification catches a fault in the search, not in
   these.
-- **Fixed-width integers.** A value that wraps silently in a release build gives a wrong verdict
-  within the documented bounds, which is why the value encoding, the bit offsets of the packing,
-  and the edge index are checked (N2). The narrowing casts of the lifecycle code go through the
-  checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap. The CI jobs that verify
-  the samples, the corpus and engine agreement build with the `ci-checked` profile of the
-  workspace `Cargo.toml` (release with `overflow-checks`), so an arithmetic overflow panics
-  there; the `release` profile, which users run, wraps silently.
+- **Fixed-width integers.** A value that wrapped would give a wrong verdict within the
+  documented bounds, which is why the value encoding, the bit offsets of the packing, and the
+  edge index are checked (N2). The narrowing casts of the lifecycle code go through the
+  checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap. Every build, the
+  `release` profile users run included, compiles with `overflow-checks` (workspace
+  `Cargo.toml`), so an arithmetic overflow panics rather than wraps; the panic carries Rust's
+  default message, not a tool-error label.
 - **Fairness reading.** Every liveness `ok` rests on N9's (⇒) direction, hence on
   [assumption τ](#the-fairness-model).
 - **Determinism of memory stops beside other runs** rests on the reruns of N4.

@@ -213,6 +213,9 @@
 
 ### Changed
 
+- Release builds, the PyPI wheels and the nix package included, compile with overflow checks:
+  an integer overflow stops the run with a panic instead of wrapping into a wrong verdict.
+  `verify` takes about 10% longer on the samples; memory use does not change.
 - `verify` (behavior change): the proof for any number of rows runs by default, as `--prove`
   ran it; it is no longer experimental in the help. A run prints the `proof (...)`,
   `proved:` and `lemma:` lines, the `OK:` line gains `; N of M rules proved ...`, a rule the
