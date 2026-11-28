@@ -314,6 +314,31 @@ symmetry. The other half of A21's reading, that the result is a function of the 
 read: `Canon` reuses scratch between calls. Add a K harness that calls `canonical` twice on
 one state with the scratch left dirty by a different state in between, on 2+2 slots, with
 the cut forced, and one for invariance (T13's gap). Invariance affects state counts only.
+As built for 3b: every `Canon::canonical`, in every build, checks that its permutation is an
+element of `G_s` (`canon.rs::perm_fault`: a permutation of each class's slots that fixes the
+classes left out and every absent row), O(slots) per call. The image clause, that the form is
+`Group::apply` of that permutation, runs in debug and `shadow` builds only
+(`::member_fault`): the search writes the form with `apply` as its last step. A fault stores
+the state as itself, a member of its orbit, counted as cut, with one warning per process (a
+debug or `shadow` build panics), which A21 already covers. That is neither a `tool_error`
+nor a rerun. A planted fault per clause is caught
+(`symmetry/tests.rs::a_planted_canonical_form_fails_the_membership_clause_it_breaks`).
+Measured (release builds, `RDRA_JOBS=1`, `verify` at the default bounds, which are the
+`// expect` headers' flags; stdout and stderr byte-identical with main). No sample sets
+`symmetry` in its `rdra.toml`, so only `--symmetry always` (CI's `shadow` job) canonicalizes.
+With it, patent-ops goes from 45.21–45.22 to 45.37–45.40 G instructions retired (+0.4%) and
+clinic-ops from 140.58–140.62 to 140.94–141.00 G (+0.3%). Without it, which makes no call,
+patent-ops goes from 45.19–45.24 to 45.28 G and clinic-ops from 141.14–141.23 to 141.48 G
+(+0.2%, code layout). Max RSS stays in the run-to-run spread: patent-ops 187.7–188.4 MB,
+clinic-ops 996–1006 MB. The image clause in release cost +1.6% on patent-ops and +1.0% on
+clinic-ops, about 0.8% of it the clause itself, so it is not in release builds. The K
+harnesses were not shipped. On the 2+2 layout, a harness over one `canonical` call on any
+state did not finish CBMC's symbolic execution in 3 minutes. On 2+1 slots it did not finish
+in 2 minutes, with the placements memo filled in advance and the standard sorts replaced by
+insertion sorts. Each two-call harness ran past 15 minutes. CBMC unwinds every loop whose
+trip count depends on the state bytes (the tie walk in `split`, the sorts, `factorial`'s
+range) to its bound at every nesting level. The `kani` job has 45 minutes for every harness.
+So "a function of the state" and invariance stay read from the code, as A21 and T13 say.
 
 **C17, L, plus an R re-check written from the definitions.** L: dump each corpus cone's
 group, actions and checks in the slot grammar, and run `SymCheck.lean`, a decidable (G1)–(G6)
@@ -499,7 +524,7 @@ and the planted-bug test that every certificate needs (as
 | 1 | 1c cone and build syntax (**Done**) | C11, C3 (R half), C33 | TV, R | 3 d | once per cone/build, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.2% instructions on patent-ops, +0.04% on clinic-ops, max RSS within the spread a one-string change to main gives | residual risk 1 "cone choice" → TV; A8/A18 syntax tie → R; T1 aliasing assumption → R | none |
 | 2 | 2a prover TVs | C22, C25, C24 | TV, W | 5 d | `--prove` only: ms + two builds already made + states × helper lemmas / 0 | B1 compare → TV; B2 Lemma U, B3 → TV; false helper lemmas → W on explored states (B16 unchanged) | none |
 | 3 | 3a step writes in release | C4 | R | 2 d + measure | per successor, target < 1% / 0 (per-action mask) | A1, B6 → R | none |
-| 3 | 3b canonical membership | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker | A21 "member of the orbit" → R, "function of the state" → K; T13 canonical gap → K | none |
+| 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.4% instructions on patent-ops, +0.3% on clinic-ops (+0.2% of it code layout, which a run without symmetry shows too), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
 | 4 | 4a liveness witness, plain | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
 | 4 | 4b liveness witness, orbit | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a | A23 search code → W; LiveEqui partially R | 3b, 4a |
 | 5 | 5a fold exactness | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / table freed after | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |

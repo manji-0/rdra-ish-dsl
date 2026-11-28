@@ -182,6 +182,9 @@ Every run, in every build:
   `::marking_splits_nothing`, A8, A9);
 - lifts a reduced trace only through an extended sub-lifecycle that rebuilds as it was
   built (`Extended::rebuild_checked`, N16);
+- checks, up to symmetry, that the permutation every canonical form reports is an element of
+  `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
+  A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
 - uses a cached certificate only after it re-checks (B15);
 - with TLC, replays every TLC trace through BFS's step relation (T2).
@@ -316,8 +319,9 @@ not a bound on what exists.
   shows only that dropping one changes which entities a cone's group leaves out. That `Hyp`
   holds when a class is marked as not moving is read off its definition, with no Lean theorem.
 - **A21.** Deadlocks past the branch cap rest on the entity-cone findings of A23, which have no
-  theorem. That `Canon::canonical` returns a member of the orbit as a function of the state
-  past the cap is read from the code.
+  theorem. That `Canon::canonical` chooses its member of the orbit as a function of the state
+  is read from the code; no Kani harness over it finished in minutes. A release build does
+  not check that the form is the state under the permutation it checks.
 - **A23.** The entity-cone findings up to symmetry have no theorem: that the deadlock criterion
   reads the same on a (state, slot) pair and its image is not derived. The orbit run's search
   is proved by its acceptance criterion, not by its code: Tarjan's components, N10's cut,

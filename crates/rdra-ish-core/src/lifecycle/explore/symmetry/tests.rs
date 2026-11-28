@@ -337,3 +337,57 @@ creates(Place, Order)",
         "the form is the image of the state under perm()"
     );
 }
+
+/// Each clause of `member_fault` fails on a fault planted in the search to break it, and the
+/// call then stores the state as itself, cut; unplanted, the same state passes. A class the
+/// group leaves out fails `Fixed` under any permutation that moves it.
+#[test]
+fn a_planted_canonical_form_fails_the_membership_clause_it_breaks() {
+    use super::canon::{member_fault, MemberClause};
+    use super::witnesses::dropping;
+    let ts = system(
+        "entity Item \"品\" { id: Int @pk  st: Enum(a, b) @default(a) }
+usecase Make \"作\"
+usecase Turn \"回\"
+creates(Make, Item)
+transitions(Turn, Item.st, a -> b)",
+        bounds(3, &[]),
+    );
+    let g = Group::of(&ts);
+    // Slot 0 at b, slot 1 at a, slot 2 absent: the form swaps the two present rows.
+    let exists = ts.entities[0].exists;
+    let st = ts.entities[0].columns[0];
+    let mut s = ts.base_state();
+    for slot in 0..2 {
+        s.set(&ts, exists, slot, Value::PRESENT);
+    }
+    s.set(&ts, st, 0, Value(1));
+    let mut canon = Canon::default();
+    let mut out = vec![0u8; ts.width];
+    let found = canon.canonical(&g, &s.0, &mut out);
+    assert!(canon.faults.is_empty(), "the unplanted form passes");
+    assert!(!found.cut);
+    assert_ne!(out, s.0.to_vec(), "the form moves the rows");
+    for (name, clause) in [
+        ("canon_bijection", MemberClause::Bijection),
+        ("canon_fixed", MemberClause::Fixed),
+        ("canon_image", MemberClause::Image),
+    ] {
+        canon.faults.clear();
+        let found = dropping(name, || canon.canonical(&g, &s.0, &mut out));
+        assert_eq!(canon.faults, [clause], "{name}");
+        assert!(found.cut, "{name}: the fallback is counted as cut");
+        assert_eq!(found.orbit, 2, "{name}: |G_s| of two present rows");
+        assert_eq!(out, s.0.to_vec(), "{name}: the fallback is the state");
+        assert_eq!(canon.perm(), g.identity(), "{name}: by the identity");
+    }
+    // A class the group leaves out keeps its rows, whatever the search says.
+    let mut fixed = g.clone();
+    fixed.classes[0].moves = false;
+    let mut image = vec![0u8; ts.width];
+    let swap = [1u8, 0, 2];
+    fixed.apply(&swap, &s.0, &mut image);
+    let fault = member_fault(&fixed, &s.0, &swap, &image).expect("a fixed class moved");
+    assert_eq!(fault.clause, MemberClause::Fixed);
+    assert!(member_fault(&g, &s.0, &swap, &image).is_none());
+}
