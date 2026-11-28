@@ -93,7 +93,7 @@ fn tape() -> Result<Option<BufWriter<File>>, SolverError> {
     let n = SESSIONS.fetch_add(1, Ordering::Relaxed);
     let path = dir.join(format!("{}-{n}.smt2", std::process::id()));
     std::fs::create_dir_all(dir)
-        .and_then(|()| File::create(&path))
+        .and_then(|()| File::create_new(&path))
         .map(|f| Some(BufWriter::new(f)))
         .map_err(|e| SolverError(format!("cannot write {}: {e}", path.display())))
 }

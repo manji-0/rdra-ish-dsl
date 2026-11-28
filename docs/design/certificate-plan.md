@@ -582,7 +582,10 @@ replay with `DISAGREEMENT <file>:125274: query 5039: z3 sat, cvc5 unsat`. Cost t
 measurable; `verify --instance-count 1 --prove --deny-undecided` on oidc-auth at `RDRA_JOBS=1`,
 empty proof cache, retires 84.08–84.12 G instructions on main and 83.86–83.87 G with the
 recorder unset (z3 included; stdout byte-identical). The replay of that run's 8,455 queries
-takes 8 s on 8 cores: 8,412 agree, 43 are `unknown` to z3 and none to cvc5. H1 becomes "z3 and
+takes 8 s on 8 cores: 8,412 agree, 43 are `unknown` to z3 and none to cvc5. On the PR
+run: samples 24,674 queries, 24,356 agreed, 318 `unknown` to z3, 0 to cvc5, 0 disagreed,
+3 min 18 s in `formal-verify`; corpus 13,761, 13,425, 336, 0, 0, 17 s in
+`engine-equivalence`; floors 20,000 and 11,000. H1 becomes "z3 and
 cvc5 are not wrong the same way" on CI's queries; users' queries are not replayed. H2 gains
 only its parsing half: both solvers read the same text, so a printer bug that changes the
 text's meaning passes (docs/theory/z3.md, "A second solver in CI").
