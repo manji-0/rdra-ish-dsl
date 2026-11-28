@@ -23,9 +23,9 @@ pub(crate) struct Plan {
     #[cfg(feature = "perf")]
     pub pre_kinds: Box<[super::perf::Kind]>,
     /// Per state byte, whether a var of `action_writes` holds it: the cells a step of the
-    /// action may change. A debug or `shadow` build checks every step against it
+    /// action may change. Every write of a step is held to it (`successor::Successor`); a
+    /// debug or `shadow` build also holds every whole step to it
     /// (`TransitionSystem::check_writes`).
-    #[cfg(any(debug_assertions, feature = "shadow"))]
     pub writes: Box<[bool]>,
 }
 
@@ -134,16 +134,17 @@ impl TransitionSystem {
             pre_kinds: pre.iter().map(super::perf::Kind::of).collect(),
             pre: pre.into(),
             post: post.into(),
-            #[cfg(any(debug_assertions, feature = "shadow"))]
             writes: self.written_cells(action),
         }
     }
 
-    /// The state bytes the vars of `action_writes(action)` hold.
-    #[cfg(any(debug_assertions, feature = "shadow"))]
+    /// The state bytes the vars of `action_writes(action)` hold. A test that plants a writer
+    /// `action_writes` misses (`dropped("action_writes")`) leaves the first var of each
+    /// action's set out.
     fn written_cells(&self, action: &Action) -> Box<[bool]> {
         let mut cells = vec![false; self.width];
-        for var in self.action_writes(action).iter() {
+        let planted = usize::from(super::symmetry::dropped("action_writes"));
+        for var in self.action_writes(action).iter().skip(planted) {
             let at = self.offset(*var);
             let n = self.slots_of(&self.var(*var).kind);
             cells[at..at + n].fill(true);

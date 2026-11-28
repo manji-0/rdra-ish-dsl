@@ -23,6 +23,7 @@ mod reach;
 mod scan;
 mod segments;
 mod store;
+mod successor;
 pub(crate) mod symmetry;
 mod table;
 mod views;

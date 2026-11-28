@@ -566,3 +566,21 @@ fn a_step_that_changes_a_var_its_action_does_not_write_is_caught() {
     next.0[cell] ^= 1;
     ts.check_writes(step.act, &s, &next);
 }
+
+/// A writer `action_writes` misses (planted: each action's cells leave out the first var of
+/// its set) stops a run, in every build, at the first write a step makes to that var: as a
+/// tool error naming the action and the var (a debug or `shadow` build panics with
+/// `shadow:`; claims A1, B6).
+#[test]
+#[should_panic(expected = "which action_writes leaves out")]
+fn a_run_stops_at_a_write_action_writes_misses() {
+    crate::lifecycle::explore::symmetry::witnesses::dropping("action_writes", || {
+        let ts = TransitionSystem::build(
+            &load("samples/formal-verification/order.rdra"),
+            Bounds::STATES,
+            &Scope::ALL,
+        )
+        .ts;
+        ts.run(Caps::new(usize::MAX, 100_000))
+    });
+}
