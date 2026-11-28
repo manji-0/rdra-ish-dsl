@@ -10,6 +10,7 @@ use crate::lifecycle::types::{
 use crate::lifecycle::TransitionSystem;
 
 use super::plan::Plan;
+use super::successor::Successor;
 use super::{Move, Moves};
 
 #[cfg(any(debug_assertions, feature = "shadow"))]
@@ -268,30 +269,29 @@ impl TransitionSystem {
         plan.pre.iter().all(|pred| self.eval(pred, state, &mut env))
     }
 
-    pub(super) fn successors(&self, action: &Action, params: &[u8], s: &StateSlice) -> Vec<State> {
+    pub(super) fn successors(&self, act: ActId, params: &[u8], s: &StateSlice) -> Vec<State> {
+        let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
         let mut out = Vec::new();
         let mut scratch = s.to_owned();
-        self.each_successor(action, params, s, &mut scratch, |next| {
+        let next = Successor::start(s, &mut scratch, action, plan, |next: &mut State| {
             out.push(next.clone())
         });
+        self.each_successor(action, params, s, next);
         out
     }
 
-    /// Calls `found` with each successor of `s` under `action` bound to `params`, before the
-    /// post-guards: one, or one per value of each choice the effects leave open. `found` may
-    /// change the successor it is given. The one successor of a step without a choice is
-    /// built in `scratch`, a state of the same system.
-    fn each_successor(
+    /// Applies the effects of `action` bound to `params` to `next`, a successor of `s`, and
+    /// hands it on before the post-guards: one, or one per value of each choice the effects
+    /// leave open. `next` is the only handle this function has that can write a state, and
+    /// it holds every write to the cells of `action_writes` (`Successor`).
+    fn each_successor<F: FnMut(&mut State)>(
         &self,
         action: &Action,
         params: &[u8],
         s: &StateSlice,
-        scratch: &mut State,
-        mut found: impl FnMut(&mut State),
+        mut next: Successor<'_, F>,
     ) {
         let slot = |p: u8| usize::from(params[usize::from(p)]);
-        scratch.0.copy_from_slice(&s.0);
-        let next = scratch;
         let mut deleted: Vec<u8> = Vec::new();
         let mut choices: Vec<(VarId, u8, Vec<Value>)> = Vec::new();
         for eff in &action.effects {
@@ -348,23 +348,12 @@ impl TransitionSystem {
         }
         choices.retain(|(_, p, _)| !deleted.contains(p));
         if choices.is_empty() {
-            return found(next);
+            return next.finish();
         }
-        let mut out = vec![next.clone()];
-        for (var, p, values) in choices {
-            let sl = slot(p);
-            out = out
-                .into_iter()
-                .flat_map(|st| {
-                    values.iter().map(move |v| {
-                        let mut st = st.clone();
-                        st.set(self, var, sl, *v);
-                        st
-                    })
-                })
-                .collect();
-        }
-        out.iter_mut().for_each(found);
+        let choices = (choices.into_iter())
+            .map(|(var, p, values)| (var, slot(p), values))
+            .collect();
+        next.fork(self, choices);
     }
 
     /// Every move from `s`, in BFS order: actions by index, then `bindings`, then the
@@ -399,7 +388,7 @@ impl TransitionSystem {
                 continue;
             }
             self.each_enabled(action, plan, s, |params| {
-                self.each_successor(action, params, s, scratch, |next| {
+                let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
                     let holds = {
                         let mut env = Env {
                             next: Some(next),
@@ -420,6 +409,7 @@ impl TransitionSystem {
                         found(act, params, next);
                     }
                 });
+                self.each_successor(action, params, s, next);
             });
         }
     }

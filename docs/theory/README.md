@@ -169,6 +169,9 @@ Every run, in every build:
   and decides on the whole system when one fails, and checks every restriction to a cone
   against what Definition 2 lets it drop, stopping the run as a tool error when one does not
   (`cone_check.rs`, A1);
+- holds each write a step makes to the state bytes of its action's `Wr(a)`, through
+  `explore/successor.rs::Successor`, the only handle through which `each_successor` can write
+  the successor, and stops as a tool error on a write outside them (A1, B6);
 - panics on an edge number past `u32` instead of wrapping it (`core/explore/edges.rs::edge_number`,
   and the orbit self-edge index of `core/explore/bfs.rs::Bfs::take`, N1);
 - checks the split of a reduced cone against Lemma 5 and the counted rule
@@ -182,6 +185,11 @@ Every run, in every build:
   `::marking_splits_nothing`, A8, A9);
 - lifts a reduced trace only through an extended sub-lifecycle that rebuilds as it was
   built (`Extended::rebuild_checked`, N16);
+- holds every liveness search that finds no counterexample for a binding to N9's criterion
+  on the recorded graph (its components, fair flags, stops and backward walk, with `N`
+  re-derived from the goal), and stops as a tool error when the witness fails, so no `ok`
+  or `not decided` prints (`explore/liveness/certify.rs::ComponentRun::search_faults`, N9,
+  N10); the run up to instance symmetry is not checked;
 - checks, up to symmetry, that the permutation every canonical form reports is an element of
   `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
   A21);
@@ -220,7 +228,11 @@ documents arrive at them from their own side.
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
-   before it prints (N16); an `ok` and a `proved` are not. The causes of a wrong one that
+   before it prints (N16); a `proved` and a safety `ok` are not. A liveness `ok` of a plain
+   run is: every run holds the search's witness to N9's criterion on the recorded graph. That
+   check shares the run's states and edges, the goal, trigger and cause predicates, and the
+   fair instances with the search, so a fault in those still passes it, and a liveness `ok`
+   up to instance symmetry is not checked. The causes of a wrong one that
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
    wrong `ok` or `proved` passes unnoticed in the run. The evidence against it is offline:
@@ -254,8 +266,9 @@ not a bound on what exists.
 
 **Cones, the reduction, and symmetry**
 
-- **A1.** A release build does not check that a step changes only the variables `Wr(a)`
-  names; debug and `shadow` builds do. No Kani harness proves it.
+- **A1.** A release build checks each write a step makes against `Wr(a)`, not the whole
+  step: that the successor starts as the pre-state and that `Successor` writes only what it
+  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves it.
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
   a step's action by name and the use case's name with the list it checks. That every caller
   that reads `Trace::vouched` annotates the trace first is a reading of the code. No walked
@@ -344,8 +357,8 @@ not a bound on what exists.
 - **B2.** A proof compares with its own system only the builds its printed `--int-range-max`
   range was found by, the two ends among them; between them Lemma U is a reading of the code,
   checked by the reference interpreter on its subset.
-- **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked in debug and
-  `shadow` builds only.
+- **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked write by
+  write on the native step in every build (A1), and read on the encoding.
 - **B7.** No test checks that an unstateable rule is `out of scope`, that a guard is dropped or
   a write havocked, or the `note:` line.
 - **B9.** No test plants a false or capped mined lemma.
@@ -368,10 +381,12 @@ not a bound on what exists.
 - **N8.** TLC cannot state `can_reach`. The naive oracle shares the step relation and the
   evaluator, and does not cover entity cones up to symmetry. That the reported state is the
   first in BFS order rests on the proof alone.
-- **N9.** The Lean proof states the acceptance criterion, not `avoid`'s code: Tarjan's
-  components, the bit sets, the choice of binding and start, and N10's cut are read from the
+- **N9.** The Lean proof states the acceptance criterion, not `avoid`'s code, and the
+  run-time certificate's argument is on paper; what the certificate shares with the search
+  (the run's graph, the predicates, `fair_steps`, `expanded`) and the choice of binding and
+  start are read from the code.
+- **N10.** No Lean theorem covers a stopped graph: the value of `expanded` is read from the
   code.
-- **N10.** No Lean theorem covers a stopped graph: the cut at `expanded` is read from the code.
 - **N11.** The lasso checks share code with the search they certify (`moves` and
   `Property::fair_instance`; `holds_bound` and `triggers`), so a fault there passes both.
 - **N13.** The second half of `a_path_that_does_not_replay_is_a_fault` never runs.
@@ -392,7 +407,8 @@ not a bound on what exists.
   roots shares its variables with an invariant's cone, and so meets TLC there, is open.
 - **T6.** TLC's deadlock check is one-sided.
 - **T7.** Each corpus header checks only the model it names.
-- **T8.** A wrong `ok` is not checked at run time (residual risk 2).
+- **T8.** A wrong safety `ok`, or a liveness `ok` up to instance symmetry, is not checked at
+  run time (residual risk 2).
 - **T9.** The random-model comparison is no required check (Process, below).
 - **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and
   in no required check.

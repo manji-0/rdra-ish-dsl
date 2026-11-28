@@ -75,8 +75,11 @@ Kani harnesses in `cone.rs` prove that it covers what `eval` reads: two states, 
 successors, that agree on `pred_reads(e)` give `e` the same value under any binding, for atoms,
 `Not`, `And` and `Or` of at most one part, and one quantifier, on a system of 11 state bytes
 ([engine-agreement.md, Kani harnesses](../engine-agreement.md#kani-harnesses)). That a step
-changes only `Wr(a)`, and that what it writes is a function of `Rd(a) ∪ Wr(a)`, has no harness:
-debug and `shadow` builds check the first on every step they take (`check_writes`, claim A1).
+changes only `Wr(a)`, and that what it writes is a function of `Rd(a) ∪ Wr(a)`, has no harness.
+Every build checks each write a step makes against the bytes of `Wr(a)`
+(`explore/successor.rs::Successor`, the only handle through which `each_successor` can write
+the successor), and debug and `shadow` builds also compare every whole step with them
+(`check_writes`, claim A1).
 
 For `W ⊆ V`, `π_W : S → S|W` projects a state onto `W` (`TransitionSystem::project`), and
 `π_W(σ)` applies it to each state of a trace or behavior. Two behaviors are *stutter
@@ -2462,11 +2465,15 @@ Evidence: none beyond the reading of `escalate` and the guide.
   the only check of it against the running code.
 - **Syntactic over-approximations.** `Wr` lists a deleted entity's owners although D8 keeps them.
   This only adds actions and variables to cones and makes owners non-monotone; every proof above
-  tolerates it, and a change that made `Wr` an under-approximation would break Lemma 2. A debug or
-  `shadow` build holds every step to it: `TransitionSystem::check_writes` panics when a step
-  changes a byte of a variable `action_writes` leaves out, so every debug test that explores and
-  CI's shadow job (the `writes` twin, on the samples and the corpus) check `Wr` against the steps
-  they take. A release build does not check it, and a step no run takes is not checked.
+  tolerates it, and a change that made `Wr` an under-approximation would break Lemma 2. Every
+  build holds each write a step makes to it: `each_successor` writes the successor only through
+  `explore/successor.rs::Successor`, which stops the run as a tool error on a write to a byte of a
+  variable `action_writes` leaves out. A debug or `shadow` build also holds every whole step to
+  it: `TransitionSystem::check_writes` panics when a step changes such a byte, so every debug
+  test that explores and CI's shadow job (the `writes` twin, on the samples and the corpus)
+  compare `Wr` with the steps they take. In a release build, that the successor starts as the
+  pre-state and that `Successor` writes only what it checks is read, and a step no run takes is
+  not checked.
 - **Partition and Lemma 6.** A8, A15, and every reduced cone's verdict rest on (B1)–(B3), which
   every build certifies on the partition it uses (that the check gives (B1)–(B3) is proved in
   Lean over a model of it, `proofs/lean/RdraIsh/Sweep.lean::stable_of_cert`, given that the
