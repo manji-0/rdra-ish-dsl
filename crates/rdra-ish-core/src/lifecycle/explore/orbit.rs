@@ -242,6 +242,14 @@ impl TransitionSystem {
                 }
             };
             let last = steps.last().map_or(&start, |s| &s.2);
+            // The last state breaks the reference's rule too (C20).
+            if let Reach::State { inv, .. } = reach {
+                if let Some(e) = ts.reference_violation(*inv, last) {
+                    let reduced = &run.diags[*at].diag;
+                    run.diags[*at].diag = super::faulted(reduced, LassoFault::Replay(e));
+                    continue;
+                }
+            }
             // The diagnostic names the binding the concrete last state violates.
             let rebuilt = match reach {
                 Reach::State { inv, .. } => ts.invariant_violation(*inv, last),

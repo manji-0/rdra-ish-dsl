@@ -1651,7 +1651,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
                 [--plan <FILE>]] [-o <DIR>]
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
                 [--max-states <N>] [--max-patterns <N>] [--memory <SIZE>] [--symmetry never|always]
-                [--temporal-budget <SECS>] [--deny-undecided]
+                [--temporal-budget <SECS>] [--deny-undecided] [--certify]
                 [--no-prove | [--prove] [--deny-unproved] [--z3 <PATH>]]
                 [--buc <ID>]... [--entity <ID>]... [--without-usecase <ID>]...
                 [--without-buc <ID>]... [--actor <ID>]...
@@ -1671,6 +1671,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 | `--symmetry` | `symmetry` under `[verify]`, else `never` | Experimental. `always` explores cones up to instance symmetry; see [Instance symmetry](#instance-symmetry). |
 | `--temporal-budget <SECS>` | `300` | Seconds a property's whole-model run gets when its cone does not decide it. Past them (or `--max-states`, or `--memory`) the property is `not decided` unless a counterexample was found. Under `--with-tlc`, TLC's whole-model run gets the same. |
 | `--deny-undecided` | off | Exit 1 when a finding is left undecided: a property past the budget, or a check, state, deadlock, or use case a cone left at a cap. What `--buc` or `--entity` leaves open does not count. |
+| `--certify` | off | Compare the built system, and the exact cone of each check and entity, with the semantic reference: an interpreter of a subset of the language that reads the model without the builder. Each of them of at most 20,000 states is explored by both again, so the run costs about twice as much on those. Prints `certify: <k> of <n> systems (the whole system and its cones) equal the semantic reference (<s> states, <e> edges)`, with `; not compared: <count> <why>` for the rest, or `certify: not compared with the semantic reference: <why>` for a model outside the subset, a scope, or a clock. A difference prints `error[ReferenceFault]: <system>: <difference>`, and the run ends `tool_error` before any check runs. Without the flag every run on the subset still probes the first two steps and checks every printed trace against the reference ([What verify checks](./formal-verification.md#what-verify-checks)). |
 | `--no-prove` | off: the proof runs | Run no proof. Without it `verify` also tries to prove each selected state rule (`forbidden`, `invariant`, `required`, `@check`, quantifiers, `Unique_*`, `MinCard_*`) for any number of rows and every Int range the model builds at, with z3; see [Proofs](#proofs). Without z3 ([Getting z3](#getting-z3)) the run prints a `note:`, skips the proof, and prints and exits as under `--no-prove`. With `--prove`, `--deny-unproved`, or `--z3`: a usage error (exit 2). |
 | `--prove` | off | Accepted for scripts; the proof runs anyway. With it a missing z3 is an error (exit 1), not a note. |
 | `--deny-unproved` | off | Exit 1 when a rule is unproved. A rule out of scope, or one BFS refuted (already an error), does not count. A missing z3 is an error (exit 1), as under `--prove`. |
@@ -1748,7 +1749,7 @@ nothing undecided, otherwise on stderr.
 | `ok` | Every check holds and nothing is undecided. | `0` |
 | `not decided` | Nothing failed, but a cap, the budget, or `--deny-unproved` left something open. stderr: `warning: <what> undecided; the OK line holds only for what was decided (--deny-undecided fails the run)`. | `0`; `1` under `--deny-undecided` or `--deny-unproved` |
 | `counterexample` | A check or property is violated, or a state-model finding fails (a deadlock, a state with no witness, a `can_reach` error). Ends `Error: verification failed: <n> invariant or after-assert violation(s)` and/or `<n> property violation(s)`. | `1` |
-| `tool_error` | A native counterexample failed its own check, a TLA+ module failed its print-time checks, the engines disagree, or a TLC run failed without a model violation. | `1` |
+| `tool_error` | A native counterexample failed its own check, a TLA+ module failed its print-time checks, `--certify` found a system that differs from the semantic reference, the engines disagree, or a TLC run failed without a model violation. | `1` |
 
 Usage errors exit 2.
 

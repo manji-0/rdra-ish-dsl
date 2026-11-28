@@ -31,10 +31,12 @@ impl TransitionSystem {
     /// needs a present row never binds here; the extended sub-lifecycle of `reduced` binds
     /// such params to any slot (`Extended::build`, claim A11 of docs/theory/claims.md).
     pub fn restrict_to(&self, vars: &VarSet, keep: &BTreeSet<ActId>) -> TransitionSystem {
-        let (out, map) = self.restrict_to_mapped(vars, keep, true);
+        let (mut out, map) = self.restrict_to_mapped(vars, keep, true);
         // Every cone a verdict reads comes through here: its restriction is checked against
         // what Theorem A2 lets it drop (`cone_check.rs`).
         self.certify_restriction(vars, keep, &out, &map);
+        // The cone's traces are held to the reference, projected (`refcheck.rs`).
+        out.set_reference(self.reference_handle());
         out
     }
 

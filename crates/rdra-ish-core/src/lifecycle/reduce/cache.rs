@@ -175,6 +175,7 @@ fn same_runs(a: &TransitionSystem, b: &TransitionSystem) -> bool {
         api_ids,
         reduction,
         plans,
+        reference: _,
     } = a;
     let same_action = |(x, y): (&Action, &Action)| {
         let Action {

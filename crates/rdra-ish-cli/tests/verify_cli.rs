@@ -2463,3 +2463,37 @@ fn a_state_past_bit_65535_keeps_its_verdicts() {
         );
     }
 }
+
+/// `--certify` compares the built system and its exact cones with the semantic reference and
+/// says so on one line, which leaves the verdict to the checks; a model outside the
+/// reference's subset says why it was not compared.
+#[test]
+fn certify_compares_the_system_and_its_cones_with_the_reference() {
+    let tmp = scratch("verify_cli_certify");
+    let run = |sample: &str| {
+        let path = repo().join(sample);
+        let output = verify(&repo(), &tmp, &["--certify", path.to_str().unwrap()]);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), stdout, stderr)
+    };
+    let (code, stdout, stderr) = run("samples/formal-verification-fail/order.rdra");
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(
+        stdout.lines().any(|l| l
+            == "certify: 2 of 2 systems (the whole system and its cones) equal the semantic reference (14 states, 16 edges)"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.lines().any(|l| l == "result: counterexample"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("ReferenceFault"), "{stderr}");
+    let (_, stdout, _) = run("samples/formal-verification/one_to_one_shared.rdra");
+    assert!(
+        stdout.lines().any(|l| l
+            == "certify: not compared with the semantic reference: outside the subset: a foreign key"),
+        "{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}

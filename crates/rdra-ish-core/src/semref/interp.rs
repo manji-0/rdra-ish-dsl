@@ -222,27 +222,57 @@ impl RefModel {
             model,
             int_max,
             ent_of: HashMap::new(),
-            numeric: numbers(model),
+            numeric: HashSet::new(),
         }
         .read(slots)
     }
 
+    /// The initial rows of entity `e`: present for a pre-existing entity, else absent, every
+    /// column at its base value (D3, D4).
+    pub fn initial_rows(&self, e: usize) -> Vec<Row> {
+        let e = &self.ents[e];
+        let ex = if e.pre_existing {
+            Ex::Present
+        } else {
+            Ex::Absent
+        };
+        let row = Row {
+            ex,
+            vals: e.cols.iter().map(|c| c.base.clone()).collect(),
+        };
+        vec![row; e.slots]
+    }
+
+    /// The one initial state (D4).
+    pub fn initial(&self) -> RState {
+        (0..self.ents.len()).map(|e| self.initial_rows(e)).collect()
+    }
+
+    /// Every step from `s`: the use case, and the state it leads to, by action then slot.
+    pub fn steps(&self, s: &RState) -> Vec<(String, RState)> {
+        (self.acts.iter())
+            .flat_map(|act| {
+                (self.successors(act, s).into_iter()).map(move |t| (act.name.clone(), t))
+            })
+            .collect()
+    }
+
+    /// Every state one step of use case `name` leads to from `s`; `None` when no use case of
+    /// the subset has that name.
+    pub fn steps_of(&self, name: &str, s: &RState) -> Option<Vec<RState>> {
+        let act = self.acts.iter().find(|a| a.name == name)?;
+        Some(self.successors(act, s))
+    }
+
+    /// Whether some present row of `s` breaks rule `name`; `None` when no rule has that name.
+    pub fn breaks(&self, name: &str, s: &RState) -> Option<bool> {
+        let r = self.rules.iter().find(|r| r.name == name)?;
+        Some((s[r.ent].iter()).any(|row| row.ex == Ex::Present && !holds(&r.body, row)))
+    }
+
     /// Explores every reachable state; `None` past `cap` states.
     pub fn explore(&self, cap: usize) -> Option<Explored> {
-        let init: RState = (self.ents.iter())
-            .map(|e| {
-                let ex = if e.pre_existing {
-                    Ex::Present
-                } else {
-                    Ex::Absent
-                };
-                let row = Row {
-                    ex,
-                    vals: e.cols.iter().map(|c| c.base.clone()).collect(),
-                };
-                vec![row; e.slots]
-            })
-            .collect();
+        let init = self.initial();
         let mut seen: BTreeSet<RState> = BTreeSet::new();
         let mut edges = BTreeSet::new();
         let mut queue = VecDeque::new();
@@ -262,11 +292,7 @@ impl RefModel {
             }
         }
         let violated = (self.rules.iter())
-            .filter(|r| {
-                seen.iter().any(|s| {
-                    (s[r.ent].iter()).any(|row| row.ex == Ex::Present && !holds(&r.body, row))
-                })
-            })
+            .filter(|r| seen.iter().any(|s| self.breaks(&r.name, s) == Some(true)))
             .map(|r| r.name.clone())
             .collect();
         Some(Explored {
@@ -434,6 +460,8 @@ impl Reader<'_> {
     fn read(mut self, slots: impl Fn(&str) -> usize) -> Result<RefModel, Why> {
         let m = self.model;
         self.refuse_lists()?;
+        // After the refusals, so a model outside the subset costs only them.
+        self.numeric = numbers(m);
         let writes = self.writes()?;
         let mut ents = Vec::new();
         for (key, e) in &m.entities {

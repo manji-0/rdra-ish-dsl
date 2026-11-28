@@ -230,6 +230,17 @@ by BFS, side by side:
   should run ([Use cases that never run](./state-derivation.md#use-cases-that-never-run)).
   A state with no witness or a deadlock fails `verify` even when every check holds. A use
   case that never runs and a deadlock at the bound are warnings.
+- **The semantic reference.** A model in the reference interpreter's subset (entities of
+  Enum, Bool and Int-like columns, use cases that write one entity, `sets`, `transitions`,
+  `applies_to` and the single-entity rules; claim I1 of
+  [theory/claims.md](./theory/claims.md#0-the-build) lists it), checked at the whole scope
+  without `now`, is read a second time without the builder. Every build probes the system
+  against it: the initial states and the steps from them and from their successors must be
+  the reference's. Every counterexample and lasso that prints, on an unreduced cone or the whole
+  model, must be a run of the reference too, and an invariant's last state must break its rule
+  there. Either failure is a tool error. With `--certify`, the whole system and each exact
+  cone of at most 20,000 states are explored again by both and compared state by state and
+  edge by edge, which doubles the cost of those runs; the run prints a `certify:` line.
 
 ```
 $ rdra-ish verify samples/formal-verification/order.rdra

@@ -106,6 +106,8 @@ const CHECK_READERS: &[(&str, &str)] = &[
         "rdra-ish-core/src/lifecycle/guards.rs",
         "guard_dependencies",
     ),
+    // Reads the violated set of a plain `run`, which evaluates every check, for `--certify`.
+    ("rdra-ish-core/src/lifecycle/refcheck.rs", "compare_run"),
     // Reads the verdicts of each check target, which its own cone evaluated.
     (
         "rdra-ish-core/src/lifecycle/states.rs",

@@ -369,6 +369,7 @@ pub fn run() -> Result<()> {
             max_states,
             temporal_budget,
             deny_undecided,
+            certify,
             no_prove,
             prove,
             deny_unproved,
@@ -442,6 +443,7 @@ pub fn run() -> Result<()> {
                     }),
                     memory,
                     symmetry,
+                    certify,
                 },
                 with_tlc.then_some(verify::WithTlc {
                     jar: tlc_jar,
