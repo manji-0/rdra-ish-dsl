@@ -53,7 +53,7 @@
 //! beside it does not change; and the cache is dropped when that pass, the last to reduce,
 //! ends, before the runs that follow.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -230,6 +230,8 @@ struct Key {
     obs: VarSet,
     inputs: VarSet,
     rise: Vec<bool>,
+    /// The raw inputs' write graphs, which the check of the rises reads.
+    input_graphs: Vec<BTreeSet<(u8, u8)>>,
     stops: Stops,
     /// The group is part of the key: a quotient from a plain run of S is never served to a
     /// call that may run S up to `H`, or the reverse.
@@ -244,6 +246,7 @@ impl Key {
             obs: ext.obs_local.clone(),
             inputs: ext.inputs_local.clone(),
             rise: ext.rise.clone(),
+            input_graphs: ext.input_graphs.clone(),
             stops: Stops::of(caps),
             s_up_to_h: caps.s_up_to_h,
             force_s_up_to_h: caps.force_s_up_to_h,
@@ -256,6 +259,7 @@ impl Key {
             obs,
             inputs,
             rise,
+            input_graphs,
             stops,
             s_up_to_h,
             force_s_up_to_h,
@@ -266,6 +270,7 @@ impl Key {
             && *rise == ext.rise
             && *obs == ext.obs_local
             && *inputs == ext.inputs_local
+            && *input_graphs == ext.input_graphs
             && *system == ext.system
     }
 }

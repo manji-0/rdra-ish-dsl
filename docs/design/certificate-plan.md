@@ -3,7 +3,7 @@
 Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10), 1b
 (C1, C7, C8, C15), 1c (C11, C3's R half, C33) and 2a (C22, C24, C25) are implemented and
 measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
-(**Done**); its whole-state form is measured over budget and not used. Phase 7b (C34, C35,
+(**Done**); its whole-state form is measured over budget and not used. Phase 5b (C6) is implemented and measured (**Done**). Phase 7b (C34, C35,
 C36) is implemented and measured (**Done**), and so is phase 9's C26 (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
@@ -58,7 +58,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 | C3 | A8 (`local_`, `shape`, `new_writes`), A18 (`Built`, `WF`) | the code's actions are in the slot syntax of `SymActModel.lean`; `candidate_slots` filters by role first; a `New` row has its `Create`; an `Earlier` param has a run-mark conjunct; every term reads its own entity's row | `build/actions.rs`; `explore/moves.rs::candidate_slots`; `types.rs::Action`, `Pred`, `Effect` | **R (1c): `build/syntax.rs::TransitionSystem::slot_syntax_faults`** (`WF`, `Built`, the roles' `Rows.cand`); M on the model; `candidate_slots`' order read | yes, but only through other points: if the syntax is wrong, the Lean theorems do not apply | D |
 | C4 | A1, B6, `Local` (2) | a step changes only `Wr(a)` | `explore/successor.rs::Successor`; `explore/plan.rs::check_writes`, `Plan::writes`; `moves.rs::each_successor`; `cone.rs::action_writes` | **Done (3a):** R per write in every build (`Successor`); M per whole step in debug/shadow (`Twin::Writes`); that `Successor` is the only writer and starts from `s` read | yes: an unlisted write lets a cone drop a writer, giving a wrong `ok` | D, P (step pruning) |
 | C5 | `Local` (3) | what a step writes is a function of `Rd(a) ∪ Wr(a)` | `each_successor`, `Plan` | read; no harness (Kani on `each_successor` did not finish) | yes | D |
-| C6 | A10 | the guards give `Pre` at each step; `Monotone.lean`'s write graph is not joined to the action model; `split.rs::acyclic` decides `Acyclic` | `split.rs::monotone_vars`, `::acyclic`; `narrow.rs`; `Reduction::rises_from` | read; R checks 5(d) statically, but with `monotone_vars` itself | yes: a non-monotone input breaks the quotient (wrong `ok`) | D |
+| C6 | A10 | the guards give `Pre` at each step; `Monotone.lean`'s write graph is not joined to the action model; `split.rs::acyclic` decides `Acyclic` | `split.rs::monotone_vars`, `::acyclic`; `narrow.rs`; `Reduction::rises_from` | **Done (5b):** R on every explored rise edge of `X` (`hypotheses.rs::rise_faults`: each raw input byte a rise changes moves along an edge of the cone's write graph) and on each split's inputs (`split_faults`, `Clause::Order`: `acyclic`'s topological order as a witness); `Pre` itself, the bits, an unobserved `S` and `s_cycles`' use stay read | yes: a non-monotone input breaks the quotient (wrong `ok`) | D |
 | C7 | A9 | the sweeps' fallback partition meets `Sweep.Cert`; `stuttering_blocks` computes the marked set | `partition.rs::quotient_blocks`; `partition/reference.rs::stable`, `::stuttering_blocks`, `::same_partition` | **Done (1b):** R on the fallback (`stable` and `marking_splits_nothing`); the main path's marking stays read, twin in debug/`shadow` | yes, on the fallback only | D |
 | C8 | A12, A3 | no counter is an input; a counted mark keeps its raiser and handler out of `S` | `split.rs::split_at`, `::monotone_vars`; `cone.rs::plain_reads`; `build/events.rs::count_up`, `::count_down` | **Done (1b):** R (`split_faults`, `Clause::Counter`); P-full; M (`Split.lean`) | yes, in principle | D |
 | C9 | A2 | `Trace::free_triggers` lists every step that runs an action reading a mark outside the cone; the exact cone's counterexample is vouched for | `trace.rs::free_triggers`, `::vouched`; `targets.rs::recheck_on`; `cone.rs::exact_target_cone` | **Done (1a):** TV + R, `vouch.rs` | **yes: a spurious counterexample prints as real**; replay inside the cone cannot see it | D |
@@ -293,6 +293,29 @@ recomputed as `split_faults` does). The cost is per rise edge, which is already 
 `acyclic`: have it return a topological order of the write graph (self-loops aside) as a
 witness, and check that every edge respects it. That is linear and once per split. The
 Lean join of `Monotone.lean` to the action model is separate Lean work, not a certificate.
+**Done (5b).** As built: `split.rs::write_graphs` holds the graph `monotone_vars` tests;
+`acyclic` returns the reversed post-order of its depth-first search, and `split_faults`
+holds it to `split.rs::respects` for every input (`Clause::Order`). `Extended::input_graphs`
+keeps each raw input's graph in the cone, and the cache key holds it too. `rise_faults` now
+reads both ends of every rise edge when `X` has a raw input, not the representatives'
+alone, and checks that each raw byte that changes moves along an edge of its graph, which
+is `succ_covers`' conclusion (`Hypothesis::Monotone`); a missing graph is a fault, not a
+skipped check. Either fault decides the cone unreduced with a warning, and a debug or
+`shadow` build panics. Planted: `writes_from_base` (every write read as starting from base,
+so a var set both ways is an input and a rise lowers it) and `acyclic_cycles` (a depth-first
+search blind to a cycle), each caught; with each check disabled, its test fails. What the
+check walks: on samples and corpus at `Bounds::STATES` (the walk of
+`every_quotient_passes_the_checks_of_its_hypotheses`), 10,547 rise edges, 499 of them with
+raw inputs, 137 raw bytes moved; at default `verify`, patent-ops reaches no rise, clinic-ops
+1,401 rise edges in 2 quotients, 465 with raw inputs, 465 bytes moved, and the engine corpus
+23,521 rise edges in 13 quotients, 12,729 with raw inputs, 7,586 bytes moved; no fault.
+Measured at `RDRA_JOBS=1` `verify`, three interleaved runs each, stdout and stderr
+byte-identical with main: patent-ops 84.26–84.36 → 84.24–84.28 G instructions, max RSS
+196–200 → 199–201 MB; clinic-ops 245.79–245.91 → 245.62–245.73 G, max RSS 995–1008 →
+996–1003 MB. Both are within the run-to-run spread (patent-ops makes no call, so its
+difference is code layout). Not covered: `Pre` itself, the bit slots (no write graph),
+silent steps (which write no input), an unobserved `S` (not explored), and `s_cycles`, which
+reads `monotone_vars` of `X` without the witness (A15, C14).
 
 **C7, R. Done (1b).** Run `partition/reference.rs::stable` on the sweeps' partition too when the
 fast one falls back. If that fails, the cone is unreduced. This runs only on the fallback
@@ -756,7 +779,7 @@ and the planted-bug test that every certificate needs (as
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
 | 4 | 4b liveness witness, orbit (**Done**) | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a; runs only up to symmetry, and no sample sets `symmetry`, so only `--symmetry always` reaches it: of the samples with liveness properties, patent-ops (60,626 pairs) and food-permit-ops (176 pairs) call the orbit search once each, insurance-claim-ops not at all. Measured at `RDRA_JOBS=1` `verify --symmetry always`, main → branch: 82.99–83.04 → 83.24–83.27 G instructions on patent-ops (+0.3%), 290.92–290.93 → 290.69–290.74 G on food-permit-ops (−0.1%), 668.80–668.88 → 668.34 G on insurance-claim-ops (−0.1%); default `verify` on patent-ops, which makes no call, 83.08 → 82.99–83.00 G (−0.1%), so the last three are code layout; max RSS within the run-to-run spread (patent-ops 195–196 MB, food-permit-ops 1,215–1,218 MB, insurance-claim-ops 1,134–1,191 MB on both); stdout and stderr byte-identical | A23 search code → W; LiveEqui partially R (initial states, lasso states); π per edge stays read off counterexamples (needs a second expansion) | 3b, 4a |
 | 5 | 5a fold exactness (**Done**) | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / nothing kept; measured at `RDRA_JOBS=1` `verify`: within run-to-run spread on patent-ops and clinic-ops (−0.02% to 0% instructions), max RSS within 0.1% | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
-| 5 | 5b input monotonicity on rises | C6 | R | 2 d | per rise edge, already walked / 0 | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
+| 5 | 5b input monotonicity on rises (**Done**) | C6 | R | 2 d | per rise edge with a raw input (both ends read) / 0; measured at `RDRA_JOBS=1` `verify`: within run-to-run spread on patent-ops (84.26–84.36 → 84.24–84.28 G, no rise reached) and clinic-ops (245.79–245.91 → 245.62–245.73 G, 465 raw-input rise edges), max RSS within the spread, stdout and stderr byte-identical | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
 | 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
 | 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |
@@ -767,7 +790,7 @@ and the planted-bug test that every certificate needs (as
 
 Total: about 75–80 agent-days (phases 1–4: 27; 5: 6; 6: 11; 7: 8; 8: 18–23; 9: 5).
 Phases 1–4 cover the default-path points where a silent wrong verdict rests on a reading,
-except C2 and C6 (phase 5), C5, C12, C14, C17 and the builder (C28). What remains for them is
+except C2 and C6 (phase 5, done), C5, C12, C14, C17 and the builder (C28). What remains for them is
 listed in §4.
 
 Why this order. Phase 1 is free at run time. It closes the main silent wrong-counterexample

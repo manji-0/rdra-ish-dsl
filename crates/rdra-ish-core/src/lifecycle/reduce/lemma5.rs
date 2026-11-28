@@ -2,14 +2,16 @@
 //! `split_with` chose before the reduction uses it. The check reads the split's sets (`T_v`,
 //! `T_a`, `S_v`, `S_a`, `obs`, the inputs and the folds) and the seeds, and nothing else of
 //! `split_at`'s work: it computes each action's reads (mark reads and copy reads included)
-//! and writes afresh from the action, and monotonicity afresh with `monotone_vars`. It also
+//! and writes afresh from the action, and monotonicity afresh with `monotone_vars`' graph and
+//! test, holding the topological order that test finds for each input's graph as a witness
+//! (every edge of the graph goes forward in it). It also
 //! checks the counted rule of docs/design/counted-events.md ("The reduction", claims A3 and
 //! A12): a counted mark is in `T` and no input, and every action that writes one is in `T_a`.
 //! A fault makes `reduced_with` decide the cone unreduced.
 
 use std::fmt;
 
-use super::split::Split;
+use super::split::{acyclic, respects, Split};
 use crate::lifecycle::cone::{Seed, VarSet};
 use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
@@ -29,6 +31,9 @@ pub(in crate::lifecycle) enum Clause {
     C,
     /// (d) an input is not monotone.
     D,
+    /// (d)'s witness: the topological order `acyclic` gives an input's write graph puts an
+    /// edge's end before its start, or names a value twice.
+    Order,
     /// (e) a seed reads an `S_v` var outside `obs`, or a kept action is outside `T_a`.
     E,
     /// A var and its entity's existence are on different sides (Definition 3).
@@ -53,6 +58,7 @@ impl fmt::Display for SplitFault {
             Clause::B => "Lemma 5b",
             Clause::C => "Lemma 5c",
             Clause::D => "Lemma 5d",
+            Clause::Order => "Lemma 5d's order",
             Clause::E => "Lemma 5e",
             Clause::Sides => "a var and its existence on two sides",
             Clause::Counter => "a counted mark in the sub-lifecycle",
@@ -219,10 +225,24 @@ impl TransitionSystem {
                 }
             }
         }
+        // (d), with `monotone_vars`' graph and test, and the order `acyclic` finds as its
+        // witness: an order that every edge of the graph respects shows the graph holds no
+        // cycle (claim A10).
         if !split.inputs.is_empty() {
-            let monotone = self.monotone_vars();
-            for v in split.inputs.iter().filter(|v| !monotone[v.index()]) {
-                fault(Clause::D, format!("the input {} is not monotone", var(v)));
+            let (graphs, cyclic) = self.write_graphs();
+            for v in &split.inputs {
+                let graph = &graphs[v.index()];
+                match acyclic(graph).filter(|_| !cyclic[v.index()]) {
+                    None => fault(Clause::D, format!("the input {} is not monotone", var(v))),
+                    Some(order) if !respects(&order, graph) => fault(
+                        Clause::Order,
+                        format!(
+                            "the order {order:?} of the input {}'s write graph does not order its edges {graph:?}",
+                            var(v)
+                        ),
+                    ),
+                    Some(_) => {}
+                }
             }
         }
         for (seed, kept) in seeds {
@@ -273,6 +293,7 @@ mod tests {
     use crate::lifecycle::cone::{Cone, Seed, VarSet};
     use crate::lifecycle::explore::symmetry::witnesses::dropping;
     use crate::lifecycle::explore::Caps;
+    use crate::lifecycle::reduce::hypotheses::tests::plant_cones;
     use crate::lifecycle::reduce::partition::tests::model;
     use crate::lifecycle::reduce::split::Split;
     use crate::lifecycle::tests::model_from;
@@ -335,9 +356,9 @@ applies_to(GateOpen, Start)
     }
 
     /// Each clause of Lemma 5, and the side rule, fails on a split planted to break it: the
-    /// split `split_with` chose with one set changed, or, for the side rule, the split
-    /// `split_at` makes without it, on which the cone is decided unreduced. The splits as
-    /// chosen pass.
+    /// split `split_with` chose with one set changed, or, for the side rule and (d)'s order,
+    /// the split `split_at` makes without the side rule or with `acyclic` blind to a cycle, on
+    /// which the cone is decided unreduced. The splits as chosen pass.
     #[test]
     fn a_planted_split_fails_the_clause_it_breaks() {
         let mut fired: BTreeSet<Clause> = BTreeSet::new();
@@ -428,6 +449,24 @@ applies_to(GateOpen, Start)
                 assert!(planted == sys, "the cone is decided unreduced");
             }
         }
+        // A cycle the depth-first search of `acyclic` misses (`acyclic_cycles`), on the gate
+        // and the corpus cases with raw inputs: a var some action lowers reads as monotone and
+        // becomes an input, its order puts an edge backwards, and the cone is decided
+        // unreduced.
+        for (sys, seeds) in cone_systems().into_iter().chain(plant_cones()) {
+            let (faults, planted) = dropping("acyclic_cycles", || {
+                let split = sys.split_with(&seeds, true);
+                let faults = sys.split_faults(&seeds, &split);
+                let clauses: Vec<Clause> = faults.iter().map(|f| f.clause).collect();
+                (clauses, sys.reduced(&seeds, caps))
+            });
+            if !faults.contains(&Clause::Order) {
+                continue;
+            }
+            assert!(!faults.contains(&Clause::D), "{faults:?}");
+            fired.insert(Clause::Order);
+            assert!(planted == sys, "the cone is decided unreduced");
+        }
         // The counted rule, on a gate whose crack's event is counted: the counter planted
         // among the inputs, and a writer of it planted in S_a.
         let counted = model_from(COUNTED_GATE);
@@ -474,6 +513,7 @@ applies_to(GateOpen, Start)
             Clause::B,
             Clause::C,
             Clause::D,
+            Clause::Order,
             Clause::E,
             Clause::Sides,
             Clause::Counter,
