@@ -52,6 +52,24 @@ this page shortens it.
 | `0` | Success. Warnings and info findings do not change it. |
 | `1` | The command failed: a load error, an error finding, a refused output, a failed `--check`, or a malformed `rdra.toml`. |
 | `2` | Usage error: an unknown flag, a bad flag value, a removed value (its message names the replacement), or two flags that do not go together. |
+| `101` | A tool bug: the run panicked, on an integer overflow or a failed internal check. |
+
+**A tool bug** that stops the run (a panic) prints to stderr one label line, then Rust's panic
+text: the thread, the place, and the message verbatim on its own line, and a backtrace under
+`RUST_BACKTRACE=1`. Only the first panic of a run prints, wherever it happened:
+
+```
+tool error: rdra-ish <version> panicked at <file>:<line>:<col> (a tool bug, not a finding about the model); please report it at https://github.com/manji-0/rdra-ish-dsl/issues with the command and the model
+
+thread '<unnamed>' (<id>) panicked at <file>:<line>:<col>:
+attempt to add with overflow
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+```
+
+A fault a run catches without stopping, such as a counterexample that fails its own check,
+is a `tool error: ...` diagnostic or a `tool_error` result and exits 1
+([`verify`](#verify)). `rdra-ish lsp` prints a handler's panic with Rust's default text and
+answers the request with an internal error.
 
 Every generator refuses to write when the model has parse or resolve errors. `fmt` needs
 only a parseable file and runs no analysis. `files` and `fmt` read no manifest.
