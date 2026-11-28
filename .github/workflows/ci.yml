@@ -248,6 +248,11 @@ jobs:
         # flags (#305); such a run must also print tlc_result: and report no
         # error[EngineDisagreement]. engine_equivalence compares every other root's cones
         # with TLC's state graph. The run with no JVM on PATH is the shadow job's.
+        # RDRA_ISH_CHECK_LEMMAS=1 checks the kept lemmas on explored states and holds each
+        # proof's encoding to 1,000,000 native moves at one instance, not 20,000 (claim B1):
+        # about 11 s more at RDRA_JOBS=1 over the samples, most on oidc-auth and patent-ops.
+        env:
+          RDRA_ISH_CHECK_LEMMAS: "1"
         run: scripts/verify-samples.sh --with-tlc --tlc-roots scripts/tlc-roots.txt target/release/rdra-ish
         timeout-minutes: 20
       - name: A reduced cone decides what its cone decides on the domain samples

@@ -9,7 +9,7 @@
 //! states and steps of `twin`, the same model built at one instance per entity
 //! (`prove::mining_twin`, or the run's own system when it already has one). It explores
 //! `twin` from its initial states on one thread, and expands no state once it has checked
-//! `MOVE_CAP` moves. The graph at one instance is far larger than that on the large samples
+//! `MOVE_CAP` moves, or `DEEP_MOVE_CAP` where `check_lemmas` is on (tests and CI). The graph at one instance is far larger than that on the large samples
 //! (over a million states), so the order matters: the next state expanded is one found by the
 //! action that had made the fewest moves when it was found, so the moves spread over the
 //! actions, deep ones included, rather than over the states near the start. Which states are
@@ -31,7 +31,7 @@
 //! It shows over-approximation on the moves it checks only: at more instances, past the cap,
 //! and for an action that makes no move there, it rests on the reading of Proposition 2. An
 //! action of `twin` whose name or params differ from the run's action of the same index is
-//! not checked, and neither is a twin whose `Start::Any` columns give more than `MOVE_CAP`
+//! not checked, and neither is a twin whose `Start::Any` columns give more than the cap
 //! initial states.
 
 use std::cmp::Reverse;
@@ -45,10 +45,16 @@ use crate::lifecycle::prove::smt::{Command, Expr};
 use crate::lifecycle::types::{Birth, Domain, EntId, Start, VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
 
-/// The check expands no state once it has checked this many moves. A move costs about as much
-/// as the explorer's own expansion of it plus an evaluation of the step's terms: 20,000 cost
-/// 25 to 55 ms on the large samples at `RDRA_JOBS=1`, about 1% of their `verify`.
+/// The check expands no state once it has checked this many moves, on users' runs. A move costs
+/// about as much as the explorer's own expansion of it plus an evaluation of the step's terms:
+/// 20,000 cost 25 to 55 ms on the large samples at `RDRA_JOBS=1`, about 1% of their `verify`.
 pub(in crate::lifecycle::prove) const MOVE_CAP: usize = 20_000;
+
+/// The cap where `check_lemmas` is on: in tests, and in the CI step that sets
+/// `RDRA_ISH_CHECK_LEMMAS=1`. At 1,000,000 moves oidc-auth still leaves 12 of its 61 actions
+/// without a move (27 at `MOVE_CAP`), food-permit-ops the same 3 of 51; each run costs 1.5 to
+/// 2.5 s at `RDRA_JOBS=1`.
+pub(in crate::lifecycle::prove) const DEEP_MOVE_CAP: usize = 1_000_000;
 
 /// What the check saw, and the faults it found: each a line naming the state or step and the
 /// command that does not hold of it.
@@ -84,12 +90,13 @@ struct Prepared {
 pub(in crate::lifecycle::prove) fn step_faults(
     ts: &TransitionSystem,
     twin: &TransitionSystem,
+    cap: usize,
 ) -> StepCheck {
     let mut out = StepCheck {
         moves: vec![0; ts.actions().len()],
         ..StepCheck::default()
     };
-    if twin.reduction().is_some() || start_choices(twin) > MOVE_CAP {
+    if twin.reduction().is_some() || start_choices(twin) > cap {
         return out;
     }
     let enc = Enc { ts };
@@ -136,7 +143,7 @@ pub(in crate::lifecycle::prove) fn step_faults(
     }
     let mut scratch = twin.base_state();
     while let Some(Reverse((_, _, s))) = frontier.pop() {
-        if out.moves.iter().sum::<usize>() >= MOVE_CAP {
+        if out.moves.iter().sum::<usize>() >= cap {
             break;
         }
         out.states += 1;
@@ -528,7 +535,7 @@ applies_to(Small, Drop)
     #[test]
     fn every_initial_state_and_step_at_one_instance_is_a_model_of_the_encoding() {
         let ts = system_from(ALL, one());
-        let check = step_faults(&ts, &ts);
+        let check = step_faults(&ts, &ts, MOVE_CAP);
         assert!(check.faults.is_empty(), "{:?}", check.faults);
         assert_eq!(check.initial, 3, "the three starts of `Box.tag`");
         for (a, n) in ts.actions().iter().zip(&check.moves) {
@@ -540,7 +547,7 @@ applies_to(Small, Drop)
         let big = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
         let twin = crate::lifecycle::prove::mining_twin(&model, &Scope::ALL, &big)
             .expect("the model builds at one instance");
-        let check = step_faults(&big, &twin);
+        let check = step_faults(&big, &twin, MOVE_CAP);
         assert!(check.faults.is_empty(), "{:?}", check.faults);
         assert!(check.moves.iter().all(|n| *n > 0), "{:?}", check.moves);
     }
@@ -558,7 +565,7 @@ applies_to(Small, Drop)
             ("prove_fork", "the step Move"),
             ("prove_one_of", "the step "),
         ] {
-            let check = dropping(plant, || step_faults(&ts, &ts));
+            let check = dropping(plant, || step_faults(&ts, &ts, MOVE_CAP));
             assert_eq!(check.faults.len(), 1, "{plant}: {:?}", check.faults);
             assert!(
                 check.faults[0].contains(says),
@@ -575,7 +582,7 @@ applies_to(Small, Drop)
                 .retain(|e| !matches!(e, Effect::Choose { numbers: None, .. }));
         }
         bump.plans = Default::default();
-        let check = dropping("prove_one_of", || step_faults(&bump, &bump));
+        let check = dropping("prove_one_of", || step_faults(&bump, &bump, MOVE_CAP));
         assert!(
             check.faults.iter().any(|f| f.contains("the step Bump")),
             "{:?}",
@@ -607,10 +614,10 @@ applies_to(Small, Drop)
         ts.plans = Default::default();
         let terms = Enc { ts: &ts }.step_terms(&ts.actions()[pick]);
         assert!(!terms.loose.is_empty(), "the write is not encoded");
-        let check = step_faults(&ts, &ts);
+        let check = step_faults(&ts, &ts, MOVE_CAP);
         assert!(check.faults.is_empty(), "{:?}", check.faults);
         assert!(check.moves[pick] > 0);
-        let check = dropping("prove_havoc", || step_faults(&ts, &ts));
+        let check = dropping("prove_havoc", || step_faults(&ts, &ts, MOVE_CAP));
         assert!(
             check.faults.iter().any(|f| f.contains("the step Pick")),
             "{:?}",

@@ -548,7 +548,13 @@ The twin's graph is not small: it passes a million states on clinic-ops. So the 
 expanding at 20,000 checked moves (`MOVE_CAP`) and takes next the state found by the action
 with the fewest checked moves. Breadth first over 2,000 states (25,769 moves) left 42 of
 clinic-ops' 90 actions without a move; this order leaves none on clinic-ops, insurance-claim-ops and
-patent-ops, 3 of 51 on food-permit-ops and 27 of 61 on oidc-auth. The check certifies
+patent-ops, 3 of 51 on food-permit-ops and 27 of 61 on oidc-auth. Under
+`RDRA_ISH_CHECK_LEMMAS=1` (core tests, `prove_cli`, and CI's `verify-samples.sh --with-tlc`
+step) the cap is 1,000,000 moves (`DEEP_MOVE_CAP`): oidc-auth then leaves 12, food-permit-ops
+the same 3. Its unmoved count fell at every cap measured (27, 22, 20, 19, 18, 12 at 20k, 50k,
+100k, 200k, 500k, 1M), food-permit-ops' at none, so 1M is the bound. It costs 1.5 s on
+food-permit-ops and 2.4 s on oidc-auth at `RDRA_JOBS=1`, about 11 s over all the samples'
+runs, with stdout byte-identical; users' runs keep 20,000. The check certifies
 over-approximation on the moves it checks only. At more instances, past the cap, and for an
 action with no move, it stays P-sketch. Nothing is printed about that: stdout does not change,
 and the docs carry the scope. One planted narrowing per clause is caught
