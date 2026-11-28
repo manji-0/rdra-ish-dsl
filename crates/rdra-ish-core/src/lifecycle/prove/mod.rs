@@ -387,6 +387,7 @@ pub fn prove_offered<S: Solver + Send>(
             #[cfg(not(kani))]
             certify(
                 ts,
+                twin,
                 rules,
                 refuted,
                 &mined,
@@ -416,16 +417,35 @@ fn check_lemmas() -> bool {
     cfg!(test) || std::env::var(CHECK_LEMMAS_ENV).is_ok_and(|v| v == "1")
 }
 
+/// The faults a test may plant in the proof (`symmetry::dropped`): a wrong comparison, a false
+/// lemma kept, and the encoding narrowed below the native step (`encode::step_faults`).
+#[cfg(not(kani))]
+const PLANTS: &[&str] = &[
+    "prove_compare",
+    "prove_false_lemma",
+    "prove_domain",
+    "prove_initial",
+    "prove_delete",
+    "prove_order",
+    "prove_fork",
+    "prove_one_of",
+    "prove_havoc",
+];
+
 /// The checks of a proof's own output, on every proof that proves a rule or keeps a lemma
 /// (claims B1 and B16 of docs/theory/claims.md): each comparison the encoding states agrees
 /// with the native one on every value at the run's bounds (`encode::compare_faults`), and, when
 /// `check_lemmas` turns it on, each kept helper lemma holds on every state the miner's cones
-/// reach (`explored::lemma_faults`). A failure is a tool bug, so the proof proves nothing
+/// reach (`explored::lemma_faults`), and the declarations, initial states and steps sent to z3
+/// hold of the native states and steps of the system at one instance, `twin` or `ts` itself,
+/// up to a cap (`encode::step_faults`). A failure is a tool bug, so the proof proves nothing
 /// (`Proof::fault`); a debug or `shadow` build stops, unless a test planted the fault
 /// (`dropped`).
 #[cfg(not(kani))]
+#[allow(clippy::too_many_arguments)]
 fn certify(
     ts: &TransitionSystem,
+    twin: Option<&TransitionSystem>,
     rules: &[usize],
     refuted: &BTreeSet<usize>,
     mined: &[(Origin, Formula, u8)],
@@ -495,11 +515,11 @@ fn certify(
     if check_lemmas() || dropped("prove_false_lemma") {
         faults.extend(explored::lemma_faults(ts, &kept, rules));
     }
+    if let Some(one) = twin.or((ts.most_slots() == 1).then_some(ts)) {
+        faults.extend(encode::step_faults(ts, one).faults);
+    }
     for fault in faults {
-        crate::shadow_assert!(
-            dropped("prove_compare") || dropped("prove_false_lemma"),
-            "shadow: prove: {fault}"
-        );
+        crate::shadow_assert!(PLANTS.iter().any(|p| dropped(p)), "shadow: prove: {fault}");
         proof.fault(fault);
     }
 }

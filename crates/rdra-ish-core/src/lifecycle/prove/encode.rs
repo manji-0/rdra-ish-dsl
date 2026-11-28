@@ -27,6 +27,22 @@ use crate::lifecycle::TransitionSystem;
 mod compare_tv;
 #[cfg(not(kani))]
 pub(super) use compare_tv::{compare_faults, Encoded};
+#[cfg(not(kani))]
+mod step_tv;
+#[cfg(not(kani))]
+pub(super) use step_tv::step_faults;
+
+/// Whether a test planted the fault `name` in the encoding, for the tests of `step_tv`. A
+/// release build plants nothing.
+#[cfg(not(kani))]
+fn planted(name: &str) -> bool {
+    crate::lifecycle::explore::symmetry::dropped(name)
+}
+
+#[cfg(kani)]
+fn planted(_: &str) -> bool {
+    false
+}
 
 /// Which state a function name reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +76,14 @@ pub(super) struct Formula {
 pub(super) struct Step {
     pub commands: Script,
     pub loose: Vec<String>,
+}
+
+/// A step's commands before they are printed, for `step_tv` to read: what `Step` prints, and
+/// the var and param of each fresh constant (`c<k>` is entry `k`).
+pub(super) struct StepTerms {
+    pub commands: Vec<Command>,
+    pub loose: Vec<String>,
+    pub fresh: Vec<(VarId, u8)>,
 }
 
 pub(super) struct Enc<'a> {
@@ -140,7 +164,9 @@ impl Enc<'_> {
         match domain.is_numeric() {
             true => from_zero,
             false => {
-                let size = Expr::int(domain.size(self.ts) as i64);
+                // A planted fault for `step_tv`: a finite domain one value short.
+                let short = i64::from(planted("prove_domain"));
+                let size = Expr::int(domain.size(self.ts) as i64 - short);
                 and(vec![from_zero, smt::rel(Rel::Lt, term.clone(), size)])
             }
         }
@@ -215,8 +241,13 @@ impl Enc<'_> {
     /// The sorts, the pre-state functions, and the facts every state of the system has: each
     /// var stays in its domain, `nil` is never a row, and a non-optional key is never `nil`.
     pub(super) fn declarations(&self) -> Script {
+        self.declaration_terms().into_iter().collect()
+    }
+
+    /// `declarations`, before it is printed.
+    pub(super) fn declaration_terms(&self) -> Vec<Command> {
         let ts = self.ts;
-        let mut out = Script::default();
+        let mut out = Vec::new();
         for e in ts.entity_ids() {
             out.push(Command::DeclareSort(e));
             out.push(Command::DeclareConst(nil(e)));
@@ -256,8 +287,13 @@ impl Enc<'_> {
     /// The initial states: every var at base, except that each slot of a pre-existing entity
     /// is present and its columns and keys start as `Start` says.
     pub(super) fn initial(&self) -> R<Script> {
+        Ok(self.initial_terms()?.into_iter().collect())
+    }
+
+    /// `initial`, before it is printed.
+    pub(super) fn initial_terms(&self) -> R<Vec<Command>> {
         let ts = self.ts;
-        let mut out = Script::default();
+        let mut out = Vec::new();
         for v in ts.var_ids() {
             let decl = ts.var(v);
             let base = self.value(v, decl.base)?;
@@ -275,6 +311,9 @@ impl Enc<'_> {
                 (Birth::PreExisting, _) if ent.columns.contains(&v) || ent.owners.contains(&v) => {
                     match decl.start {
                         Start::Base => None,
+                        // A planted fault for `step_tv`: a column that starts at any value
+                        // starts at base.
+                        Start::Any if planted("prove_initial") => None,
                         Start::Any => Some(Expr::bool(true)),
                         Start::Identity => {
                             let (parent, _) = self.key(v).ok_or_else(|| {
@@ -350,8 +389,17 @@ impl Enc<'_> {
     /// One step of `action` from the pre-state to the successor (`moves.rs`): params bound
     /// by role, guards on both states, effects in order, deletes, then the choices.
     pub(super) fn step(&self, action: &Action) -> Step {
+        let terms = self.step_terms(action);
+        Step {
+            commands: terms.commands.into_iter().collect(),
+            loose: terms.loose,
+        }
+    }
+
+    /// `step`, before it is printed, with the var and param each fresh constant is for.
+    pub(super) fn step_terms(&self, action: &Action) -> StepTerms {
         let ts = self.ts;
-        let mut cmds = Script::default();
+        let mut cmds: Vec<Command> = Vec::new();
         let mut loose = Vec::new();
         let entities: Vec<EntId> = action.params.iter().map(|p| p.entity).collect();
         let row = |p: u8| param(usize::from(p), entities[usize::from(p)]);
@@ -371,10 +419,10 @@ impl Enc<'_> {
 
         // The successor of each var, as a term over the row `x`, built in effect order.
         let mut next: BTreeMap<VarId, Expr> = BTreeMap::new();
-        let mut extra = 0usize;
-        let mut fresh = |cmds: &mut Script, sort: Sort| {
-            let c = Expr::sym(format!("c{extra}"), sort);
-            extra += 1;
+        let mut fresh_of: Vec<(VarId, u8)> = Vec::new();
+        let mut fresh = |cmds: &mut Vec<Command>, var: VarId, p: u8| {
+            let c = Expr::sym(format!("c{}", fresh_of.len()), self.var_sort(var));
+            fresh_of.push((var, p));
             cmds.push(Command::DeclareConst(c.clone()));
             c
         };
@@ -393,6 +441,27 @@ impl Enc<'_> {
                 };
                 next.insert(v, smt::ite(when, val, old));
             };
+        // A deleted row's columns go to base and its existence to `deleted`; it keeps its
+        // keys, as in the native step.
+        let delete = |next: &mut BTreeMap<VarId, Expr>, p: u8| {
+            let decl = ts.entity(entities[usize::from(p)]);
+            for &v in &decl.columns {
+                match self.value(v, ts.var(v).base) {
+                    Ok(base) => set(next, v, p, None, base),
+                    Err(_) => unreachable!("a base value is always expressible"),
+                }
+            }
+            set(next, decl.exists, p, None, Expr::int(2));
+        };
+        // Planted faults for `step_tv`: deletes dropped, or applied before the other effects.
+        let (no_deletes, deletes_first) = (planted("prove_delete"), planted("prove_order"));
+        if deletes_first {
+            for eff in &action.effects {
+                if let Effect::Delete { param: p } = eff {
+                    delete(&mut next, *p);
+                }
+            }
+        }
         let mut now_next = now(Frame::Pre);
         let mut deleted: Vec<u8> = Vec::new();
         // Choices fork after the other effects: (var, param, condition, choice).
@@ -418,7 +487,7 @@ impl Enc<'_> {
                         Ok(val) => set(&mut next, *var, *p, None, val),
                         Err(Unsupported(why)) => {
                             loose.push(format!("{} of {}: {why}", ts.var_name(*var), action.name));
-                            let h = self.havoc(&mut cmds, &mut fresh, *var);
+                            let h = self.havoc(&mut cmds, &mut fresh, *var, *p);
                             set(&mut next, *var, *p, None, h);
                         }
                     }
@@ -436,25 +505,31 @@ impl Enc<'_> {
                     }
                     let mut multi = Vec::new();
                     for (f, ts_) in &tos {
-                        let (Ok(fv), Ok(tvs)) = (
+                        let (Ok(fv), Ok(mut tvs)) = (
                             self.value(*var, *f),
                             ts_.iter()
                                 .map(|t| self.value(*var, *t))
                                 .collect::<R<Vec<_>>>(),
                         ) else {
                             loose.push(format!("{} of {}", ts.var_name(*var), action.name));
-                            let h = self.havoc(&mut cmds, &mut fresh, *var);
+                            let h = self.havoc(&mut cmds, &mut fresh, *var, *p);
                             set(&mut next, *var, *p, None, h);
                             continue;
                         };
                         let cond = eq(from.clone(), fv);
+                        // A planted fault for `step_tv`: a fork loses its last target.
+                        if tvs.len() > 1 && planted("prove_fork") {
+                            tvs.pop();
+                        }
                         match &tvs[..] {
-                            [to] => set(&mut next, *var, *p, Some(cond), to.clone()),
+                            [to] if ts_.len() == 1 => {
+                                set(&mut next, *var, *p, Some(cond), to.clone())
+                            }
                             _ => multi.push((cond, tvs)),
                         }
                     }
                     if !multi.is_empty() {
-                        let c = fresh(&mut cmds, self.var_sort(*var));
+                        let c = fresh(&mut cmds, *var, *p);
                         let when = or(multi.iter().map(|(cond, _)| cond.clone()).collect());
                         let pick = multi
                             .into_iter()
@@ -478,29 +553,23 @@ impl Enc<'_> {
                     .collect::<R<Vec<_>>>()
                 {
                     Ok(vals) => {
-                        let c = fresh(&mut cmds, self.var_sort(*var));
+                        let c = fresh(&mut cmds, *var, *p);
                         cmds.push(Command::Assert(Self::one_of(numbers, vals, &c)));
                         forks.push((*var, *p, None, c));
                     }
                     Err(Unsupported(why)) => {
                         loose.push(format!("{} of {}: {why}", ts.var_name(*var), action.name));
-                        let h = self.havoc(&mut cmds, &mut fresh, *var);
+                        let h = self.havoc(&mut cmds, &mut fresh, *var, *p);
                         forks.push((*var, *p, None, h));
                     }
                 },
                 Effect::Tick => now_next = smt::add(now(Frame::Pre), Expr::int(1)),
             }
         }
-        for &p in &deleted {
-            let decl = ts.entity(entities[usize::from(p)]);
-            // A deleted row keeps its keys, as in the native step.
-            for &v in &decl.columns {
-                match self.value(v, ts.var(v).base) {
-                    Ok(base) => set(&mut next, v, p, None, base),
-                    Err(_) => unreachable!("a base value is always expressible"),
-                }
+        if !no_deletes && !deletes_first {
+            for &p in &deleted {
+                delete(&mut next, p);
             }
-            set(&mut next, decl.exists, p, None, Expr::int(2));
         }
         for (v, p, cond, c) in forks {
             if !deleted.contains(&p) {
@@ -537,9 +606,10 @@ impl Enc<'_> {
                 Err(Unsupported(why)) => loose.push(format!("a guard of {}: {why}", action.name)),
             }
         }
-        Step {
+        StepTerms {
             commands: cmds,
             loose,
+            fresh: fresh_of,
         }
     }
 
@@ -549,32 +619,48 @@ impl Enc<'_> {
     /// Int range. A value below `from` is one a `.when`-guarded line of the same column
     /// asks for beside the numbers, as `null` beside `present` (`build/sets.rs::guarded_set`),
     /// which the step must still be able to write.
-    fn one_of(numbers: &Option<Numbers>, listed: Vec<(Value, Expr)>, c: &Expr) -> Expr {
+    fn one_of(numbers: &Option<Numbers>, mut listed: Vec<(Value, Expr)>, c: &Expr) -> Expr {
         let is = |t: Expr| eq(c.clone(), t);
+        // A planted fault for `step_tv`: a choice loses its last value, or its numbers start
+        // one higher.
+        let narrow = planted("prove_one_of");
         match numbers {
             Some(n) => {
-                let every = smt::rel(Rel::Le, Expr::int(i64::from(n.from.0)), c.clone());
+                let from = i64::from(n.from.0) + i64::from(narrow);
+                let every = smt::rel(Rel::Le, Expr::int(from), c.clone());
                 let below = listed.into_iter().filter(|(v, _)| *v < n.from);
                 any(std::iter::once(every)
                     .chain(below.map(|(_, t)| is(t)))
                     .collect())
             }
-            None => any(listed.into_iter().map(|(_, t)| is(t)).collect()),
+            None => {
+                if narrow {
+                    listed.pop();
+                }
+                any(listed.into_iter().map(|(_, t)| is(t)).collect())
+            }
         }
     }
 
-    /// A fresh constant of `var`'s domain.
+    /// A fresh constant of `var`'s domain, for param `p`'s row.
     fn havoc(
         &self,
-        cmds: &mut Script,
-        fresh: &mut impl FnMut(&mut Script, Sort) -> Expr,
+        cmds: &mut Vec<Command>,
+        fresh: &mut impl FnMut(&mut Vec<Command>, VarId, u8) -> Expr,
         var: VarId,
+        p: u8,
     ) -> Expr {
-        let h = fresh(cmds, self.var_sort(var));
+        let h = fresh(cmds, var, p);
         match self.key(var) {
             None => cmds.push(Command::Assert(self.in_domain(var, &h))),
             Some((parent, false)) => cmds.push(Command::Assert(not(eq(h.clone(), nil(parent))))),
             Some((_, true)) => {}
+        }
+        // A planted fault for `step_tv`: a havocked write held to the var's base.
+        if planted("prove_havoc") {
+            if let Ok(base) = self.value(var, self.ts.var(var).base) {
+                cmds.push(Command::Assert(eq(h.clone(), base)));
+            }
         }
         h
     }

@@ -45,7 +45,7 @@ says which direction a fault at that point takes.
 
 ## 1. Inventory
 
-"Path": D = default `verify`/`check`; P = `--prove`; T = `--with-tlc` only; S = symmetric
+"Path": D = default `verify`/`check`; P = the proof, which `verify` runs unless `--no-prove`; T = `--with-tlc` only; S = symmetric
 runs. "Today": what backs the fact now (R/M/D/A/K/read). "Silent?": whether a wrong
 implementation gives a wrong verdict that nothing in the run sees.
 
@@ -85,7 +85,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 | # | Claim(s) | Fact now read from the code | Rust items | Today | Silent? | Path |
 |---|---|---|---|---|---|---|
 | C22 | B1 | `Enc::compare` agrees with `expr.rs::compare` (nulls, two-valued reading) | `prove/encode.rs::Enc::compare`; `expr.rs::compare`, `::compare_numbers` | read; differential tests | **yes: a wrong `proved`** | P |
-| C23 | B1 (Prop. 2) | the encoding over-approximates: every native init/step satisfies `Enc::initial`/`Enc::step` (effect order, deletes, forks, `Choose`) | `Enc::initial`, `::step`, `::in_domain`, `::one_of`, `::havoc`; `moves.rs::each_successor`, `::initial_states` | P-sketch; K for `one_of`; D (`proof_equivalence`) | **yes: a wrong `proved`** | P |
+| C23 | B1 (Prop. 2) | the encoding over-approximates: every native init/step satisfies `Enc::initial`/`Enc::step` (effect order, deletes, forks, `Choose`) | `Enc::initial`, `::step`, `::in_domain`, `::one_of`, `::havoc`; `moves.rs::each_successor`, `::initial_states` | **Done (7a):** R on every proof, at one instance, on up to 20,000 moves (`prove/encode/step_tv.rs::step_faults`); P-sketch past them; K for `one_of`; D (`proof_equivalence`) | **yes: a wrong `proved`** | P |
 | C24 | B16, residual risk 2 | a wrong `proved` decides a memory-capped cone `ok`, and nothing at run time sees it | `cli/src/verify/bfs.rs::decide_by_proof`, `BfsCone::decided_by_proof` | nothing at run time | **yes** | P |
 | C25 | B2 (Lemma U), B3 | every bound in the printed `--int-range-max` range builds the same system; folding does not depend on `β` | `core/build` (`int_max` sites, `scripts/check-int-bound-sites.py`); `build/preds/atoms.rs::lists_whole_domain`; `cli/src/prove.rs::int_range` | read; reference interpreter on its subset | **yes: `proved` claimed for a bound it does not hold at** | P |
 | C26 | H1, H2 | z3 is sound and the printed SMT means the `Expr` | `prove/smt.rs`, `solver.rs` | **Done (9):** H1 tested in CI by a second solver (cvc5 replays every query of the samples' and the corpus's proofs); H2's meaning half A | yes (trust base) | P |
@@ -517,7 +517,7 @@ along it (`Product::lasso_faults`). A fault is `LassoFault::Equivariance`, a too
 full check per edge needs each edge's concrete successor, so like π per edge it costs a second
 expansion of every stored state, and is not made.
 
-**C22, TV, every `--prove` run. Done (2a).** (`prove/encode/compare_tv.rs`,
+**C22, TV, every proof. Done (2a).** (`prove/encode/compare_tv.rs`,
 `prove/smt/eval.rs`; claim B1 has the details). It runs on every proof that proves a rule, over
 the comparisons of the rules, all candidate lemmas and the guards. The literal encoding is
 `encode.rs::value_term`, shared by `Enc::value` and `Enc::compare`; a fault is
@@ -533,15 +533,38 @@ function, `value_term`, shared with `Enc`, which is the residual trust), and req
 `eval(Enc::compare(..)) == expr::compare(..)`. This takes milliseconds. A failure makes the
 prover output `tool_error`. B1's "tied by reading" goes to TV for comparisons.
 
-**C23, W/TV, sampled honestly.** With the C22 evaluator extended to the step fragment
-(selects over row arrays, quantifier-free after fixing `n`), check that every initial state
-of the 1-instance mining twin (`mining_twin`, already built) satisfies `Enc::initial`
-instantiated at its slots, and that every edge of that twin's graph satisfies `Enc::step`.
-That twin is small by construction, so the cost is bounded. This certifies
-over-approximation on that graph only; at larger instance counts it stays P-sketch, and the
-output says so. Use z3 itself as the evaluator only in CI, since one query per edge is too
-slow for every run. The encoding's universal rows make full instantiation the main effort
-here.
+**C23, W/TV, every proof, bounded. Done (7a).** (`prove/encode/step_tv.rs::step_faults`,
+called from `prove/mod.rs::certify`; claim B1 and z3.md, "The encoding against the native
+steps"). The system is the mining twin, or the run's own when it has one instance. The commands
+are the ones the proof sent z3, built as data (`Enc::declaration_terms`, `::initial_terms`,
+`::step_terms`) and printed from it. The evaluator is the C22 one, extended with function
+application, `let`, and quantifiers over an entity's slots and `nil` (`smt/eval.rs::eval_in`),
+not z3. The checks: every initial state of the twin satisfies `Decl` and `Init`, every state
+expanded satisfies `Decl`, and every move the native step makes from one, with values found
+for the fresh constants (the successor's cell first, then the var's domain; the search is
+untrusted), gives the successor that `Step_a`'s functions define on every row and satisfies
+its asserts. A function equal to the var's own pre-state function is compared byte for byte.
+The twin's graph is not small: it passes a million states on clinic-ops. So the search stops
+expanding at 20,000 checked moves (`MOVE_CAP`) and takes next the state found by the action
+with the fewest checked moves. Breadth first over 2,000 states (25,769 moves) left 42 of
+clinic-ops' 90 actions without a move; this order leaves none on clinic-ops, insurance-claim-ops and
+patent-ops, 3 of 51 on food-permit-ops and 27 of 61 on oidc-auth. The check certifies
+over-approximation on the moves it checks only. At more instances, past the cap, and for an
+action with no move, it stays P-sketch. Nothing is printed about that: stdout does not change,
+and the docs carry the scope. One planted narrowing per clause is caught
+(`step_tv.rs::tests`, and `tests/prove.rs::a_narrowed_step_proves_nothing` under z3).
+
+Its cost, `verify` at the `// expect` header flags of every verify-samples run (43 runs,
+TLC off), `RDRA_JOBS=1`, release builds, main → branch: 1433.4 → 1440.8 G instructions in
+total (+0.5%). On the large runs, two runs each: clinic-ops 244.74–244.80 → 245.81–245.83 G
+(+0.4%), patent-ops 83.06–83.09 → 84.22 G (+1.4%), food-permit-ops 290.73–290.75 →
+291.59–291.61 G (+0.3%), insurance-claim-ops 665.05–665.07 → 666.86 G (+0.3%), oidc-auth
+`--instance-count 1 --prove --deny-undecided` 81.72–81.75 → 83.03–83.04 G (+1.6%), oidc-auth
+`--deny-undecided --entity …` 65.35–65.36 → 66.60–66.62 G (+1.9%). The small samples add
+0 to 3% (ec-site 15 M instructions, +7%). Wall time and max RSS are within the run-to-run
+spread, stdout is byte-identical on all 43 runs, and the SMT-LIB transcript
+(`examples/prove_transcript.rs`) is byte-identical on four roots. With breadth-first order
+and a cap of 20,000 states the same check cost +8% on clinic-ops and +18% on oidc-auth.
 
 **C24, W, narrow. Done (2a), in tests only.** (`prove/explored.rs`; claim B16 and z3.md, "The kept lemmas
 on explored states"). The states are those of the miner's cones, which the check runs again
@@ -553,7 +576,7 @@ whole system's ids and are remapped per cone (`Remap::pred`), only where the con
 var they read. CTI clauses are `Formula`s like the others and need no evaluator of their own.
 B16 is unchanged. It runs only with `RDRA_ISH_CHECK_LEMMAS=1` or in a test build of
 `rdra-ish-core`; `cli/tests/prove_cli.rs` sets the variable on every `verify`, so CI runs it
-there and in the core tests, and no user's `--prove` run does.
+there and in the core tests, and no user's run does.
 
 Phase 2a's cost, on the one sample whose `// expect` header runs `--prove`
 (`samples/oidc-auth`, `verify --instance-count 1 --prove --deny-undecided`, `RDRA_JOBS=1`, no
@@ -569,11 +592,11 @@ lemma survive Houdini, so every `proved` of that proof becomes a `tool_error`. T
 mined lemmas are mined on `mining_twin` (one instance per entity), so check that their var
 ids are the cone's, and remap them if not. CTI-strengthening clauses (`strengthen.rs`) may
 exist only as `Expr`, and need C22's evaluator. It costs states × lemmas evaluations,
-streamed, with no RSS, under `--prove` only. It does **not** close B16 or residual risk 2:
+streamed, with no RSS, on the proof only. It does **not** close B16 or residual risk 2:
 a wrong `proved` on a memory-capped cone whose explored states all satisfy the lemmas still
 prints `ok`. C23 is the check that bears on a wrong `proved`.
 
-**C25, TV, every `--prove` run. Done (2a).** (`prove/uniform.rs::same_up_to_bound`, called
+**C25, TV, every proof. Done (2a).** (`prove/uniform.rs::same_up_to_bound`, called
 from `cli/src/prove.rs::int_range`; claim B2). Every build `int_range` makes without an error
 is compared as it is made and then dropped, so the ends of the printed range are compared on
 the guess path and on the bisection path alike. A mismatch is a `tool_error`; the range is not
@@ -702,7 +725,7 @@ and the planted-bug test that every certificate needs (as
 | 1 | 1a counterexample vouching (**Done**) | C9, C10 | TV, R | 2 d | 0 off counterexamples / 0 | A2 gap closed; A16 "lifted start" closed | none |
 | 1 | 1b reduction syntax (**Done**) | C1, C7, C8, C15 | R | 5 d | once per reduction, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.4% instructions on patent-ops, +0.1% on clinic-ops (code layout: the checks themselves retire under 2.5M), max RSS within run-to-run spread | A8's 8 fields, half of `cover` and `X`'s initial states move from read to R (`FoldKey::Param` folds); A9 fallback and marking, A12, A3 → R; N16's two internal facts → R | none |
 | 1 | 1c cone and build syntax (**Done**) | C11, C3 (R half), C33 | TV, R | 3 d | once per cone/build, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.2% instructions on patent-ops, +0.04% on clinic-ops, max RSS within the spread a one-string change to main gives | residual risk 1 "cone choice" → TV; A8/A18 syntax tie → R; T1 aliasing assumption → R | none |
-| 2 | 2a prover TVs (**Done**) | C22, C25, C24 | TV, W | 5 d | `--prove` only: ms + two builds already made + states × helper lemmas / 0 | B1 compare → TV; B2 Lemma U, B3 → TV; false helper lemmas → W on explored states (B16 unchanged) | none |
+| 2 | 2a prover TVs (**Done**) | C22, C25, C24 | TV, W | 5 d | on the proof only (every default `verify`): ms + two builds already made / 0; C24's states × helper lemmas in tests only | B1 compare → TV; B2 Lemma U, B3 → TV; false helper lemmas → W on explored states (B16 unchanged) | none |
 | 3 | 3a step writes in release, per write (**Done**) | C4 | R | 2 d + measure | per write a step makes, target < 1% / 0 (per-action byte mask); measured at `RDRA_JOBS=1` `verify`: +0.41% instructions on patent-ops, +0.31% on clinic-ops, max RSS unchanged, stdout and stderr byte-identical (the whole-state form: +1.45% and +2.05%, not used) | A1's step-writes half and B6 → R (per write; `Successor`'s start and own writes read) | none |
 | 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.7% instructions on patent-ops, +0.6% on clinic-ops, of which the check itself is under 0.1% (a run without symmetry, which makes no call, shows +0.6%: code layout), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
@@ -711,7 +734,7 @@ and the planted-bug test that every certificate needs (as
 | 5 | 5b input monotonicity on rises | C6 | R | 2 d | per rise edge, already walked / 0 | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
 | 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
-| 7 | 7a encoding step on mining twin | C23 | W/TV | 6 d | `--prove`: one graph of the 1-instance twin / bounded | B1 Prop. 2 → TV at 1 instance; P-sketch elsewhere. The only check here that bears on a wrong `proved` itself | 2a |
+| 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on unreduced state-model cones; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
 | 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
@@ -724,7 +747,7 @@ listed in §4.
 
 Why this order. Phase 1 is free at run time. It closes the main silent wrong-counterexample
 path (C9) and the largest block of A8 readings. Phase 2 is nearly free and only under
-`--prove`, so it ranks below phase 1 by risk but above 3 and 4 by cost. It does not
+the proof, so it ranks below phase 1 by risk but above 3 and 4 by cost. It does not
 yet touch a wrong `proved` on a capped cone; 7a does, partly. Phases 3 and 4 put work on hot
 paths, so each waits on a measurement. Phase 4 gives the liveness `ok` (T8) its first
 run-time check. Phases 6–8 are larger and mostly help CI or opt-in runs.
@@ -774,7 +797,7 @@ The exit criterion for any phase that touches a per-state or per-edge path (3a, 
   name. Either the check gets cheaper, or the point stays "read" and the docs say so.
 
 The phases that run once per build, cone, reduction or fold, or only on counterexamples
-or under `--prove`, need only a planted-bug test and a note that they add no per-state
+or on the proof, need only a planted-bug test and a note that they add no per-state
 work. None needs a heavy local run: CI's `shadow` job and the samples cover them.
 
 ## 6. Docs changes per phase

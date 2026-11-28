@@ -211,6 +211,12 @@ Every run, in every build:
   `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
   A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
+- on every proof that proves a rule or keeps a lemma (`verify` proves unless `--no-prove`),
+  checks each comparison the encoding states against the native one at the run's bounds
+  (`prove/encode/compare_tv.rs`), and evaluates the declarations, initial states and steps
+  it sent z3 on native states and steps of the system at one instance per entity, up to
+  20,000 moves (`prove/encode/step_tv.rs`), so that an encoding that loses a native step
+  there proves nothing and the run is a tool error (B1);
 - uses a cached certificate only after it re-checks (B15);
 - checks every TLA+ module it prints, which `verify` does with or without TLC: its names
   must be injective and total over what it prints (`TlaNames::faults`), and a reduced
@@ -266,7 +272,9 @@ documents arrive at them from their own side.
    causes of a wrong one that
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
-   wrong `ok` or `proved` passes unnoticed in the run. The evidence against it is offline:
+   wrong `ok` or `proved` passes unnoticed in the run, but for a `proved` that rests on an
+   encoding that loses a native step at one instance on the moves the proof's step check
+   reaches. The evidence against it is offline:
    the corpus, the reference interpreter, and the differential tests, which run with overflow
    checks as every build does. A wrong `proved` can also make a cone stopped
    at the memory limit print `ok` (B16).
@@ -384,8 +392,10 @@ not a bound on what exists.
 **Proofs with z3**
 
 - **B1.** Every proof checks `Enc::compare` against `expr.rs::compare` at the run's bounds
-  only; the rest of the encoding is tied to the native step by reading and differential tests,
-  under `core/prove/` only `Enc::one_of` has a Kani harness, and no code has a twin.
+  only, and the rest of the encoding against the native step at one instance on up to
+  20,000 moves only, which leave some actions without a move; elsewhere it is tied to the
+  native step by reading and differential tests, under `core/prove/` only `Enc::one_of` has a
+  Kani harness, and no code has a twin.
   `proof_equivalence` skips 130 comparisons on the samples. The header of
   `z3_guarded_null_beside_present` says BFS breaks its rule at `--int-range-max 6`, which no
   test runs.

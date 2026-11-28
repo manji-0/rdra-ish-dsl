@@ -356,6 +356,16 @@ impl Script {
     }
 }
 
+impl FromIterator<Command> for Script {
+    fn from_iter<I: IntoIterator<Item = Command>>(cs: I) -> Script {
+        let mut s = Script::default();
+        for c in cs {
+            s.push(c);
+        }
+        s
+    }
+}
+
 impl<const N: usize> From<[Command; N]> for Script {
     fn from(cs: [Command; N]) -> Script {
         let mut s = Script::default();
