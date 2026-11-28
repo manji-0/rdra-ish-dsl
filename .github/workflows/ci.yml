@@ -235,7 +235,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # On main the job takes over 40 minutes: the TLC seeds (about 9), the samples with TLC (8),
+    # the cvc5 replay (4) and the domain-sample reductions (7) among its steps.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
