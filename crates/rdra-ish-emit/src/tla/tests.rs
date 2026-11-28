@@ -3,7 +3,7 @@ use rdra_ish_core::analysis::build_model;
 use rdra_ish_core::lifecycle::{has_errors, Bounds, Caps, Scope, Target};
 use rdra_ish_syntax::parse;
 
-fn system(src: &str) -> TransitionSystem {
+pub(super) fn system(src: &str) -> TransitionSystem {
     let (ast, parse_errors) = parse(src);
     assert!(parse_errors.is_empty(), "parse errors: {parse_errors:?}");
     let (model, diags) = build_model(&ast);
@@ -629,7 +629,7 @@ forbidden(Order, status in (paid, cancelled), qty in (1, 2))
     assert!(tla.contains(r#"Order_qty[b0] \in {1, 2}"#), "{tla}");
 }
 
-const FAIR: &str = r#"
+pub(super) const FAIR: &str = r#"
 entity App "App" { id: Int @pk  status: Enum(granted, registered) @default(granted) }
 entity Patent "Patent" { id: Int @pk }
 usecase File "File"
@@ -930,7 +930,7 @@ invariant(Coupon).when(expires_at < now).none(Handler.busy == true)
 
 /// A gate with an unobserved latch and a key behind it; a job starts only at an open gate.
 /// The job's cone reduces the gate and the key (#74).
-const GATE: &str = r#"
+pub(super) const GATE: &str = r#"
 entity Key "鍵" { id: Int @pk  status: Enum(locked, unlocked) @default(locked) }
 entity Gate "門" { id: Int @pk  status: Enum(shut, half, open) @default(shut)  latch: Bool @default(false) }
 entity Job "作業" { id: Int @pk  status: Enum(waiting, running) @default(waiting) }
@@ -963,7 +963,7 @@ applies_to(GateOpen, Start)
 /// representative's value per observed var, which the var's name reads, and a successor
 /// table per class move, which steps the class and leaves the target side unchanged.
 /// The Job view's cone of `src`, reduced.
-fn reduced_job_cone(src: &str) -> TransitionSystem {
+pub(super) fn reduced_job_cone(src: &str) -> TransitionSystem {
     let ts = system(src);
     let job = ts
         .targets()
@@ -1461,4 +1461,21 @@ fn arms_to_one_state_write_it_and_params_are_named() {
     ] {
         assert!(tla.contains(line), "missing {line}\n{tla}");
     }
+}
+
+/// A module a print-time check faults ends in `ASSUME FALSE`, so TLC stops before it checks
+/// anything, and its comments name each fault.
+#[test]
+fn a_faulted_module_assumes_false() {
+    let tla = print(&system(TWO_ENTITIES), PrintMode::Check, "M").tla;
+    let faults = ["Rep: one".to_string(), "Succ: two".to_string()];
+    let out = poisoned(tla.clone(), &faults);
+    assert_eq!(
+        out.strip_suffix("ASSUME FALSE\n====\n")
+            .map(|s| s.starts_with(tla.trim_end_matches("====\n"))),
+        Some(true),
+        "{out}"
+    );
+    assert!(out.contains("\\*   Rep: one\n\\*   Succ: two\n"), "{out}");
+    assert_eq!(out.matches("====").count(), 1);
 }

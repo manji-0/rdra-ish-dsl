@@ -420,7 +420,14 @@ fn scan_run(
 
 /// Each check of a run that the two engines decide differently, as an
 /// `error[EngineDisagreement]` line: a `Witness_` one engine finds a state for and the other
-/// not, or a `Deadlock_` TLC reports and BFS does not.
+/// not, a `Deadlock_` TLC reports and BFS does not, or, on a cone BFS explored unreduced, a
+/// count of distinct states TLC gives that is not BFS's (`[states]`, C34 of
+/// docs/design/certificate-plan.md). The module prints the system BFS explored, with no
+/// latch and no symmetry, and BFS ran on it plainly (a cone runs up to symmetry only once
+/// its plain run stopped, and a stopped cone has no module here), so where the module
+/// denotes that system the two graphs have one size. A reduced cone's module prints its
+/// sub-lifecycle as classes, whose count against BFS's states is not argued, so it is not
+/// compared.
 pub(super) fn state_model_disagreements(
     models: &StateModels,
     jobs: &[StateModelJob],
@@ -449,6 +456,85 @@ pub(super) fn state_model_disagreements(
         for d in r.deadlocks.iter().filter(|d| !models.found.contains(*d)) {
             out.push(line(&job.module, d, "ok", "counterexample"));
         }
+        match r.states {
+            Some(n) if job.system.reduction().is_none() && n != job.states as u64 => {
+                let states = |n| format!("{n} distinct states");
+                out.push(line(
+                    &job.module,
+                    "states",
+                    &states(job.states as u64),
+                    &states(n),
+                ));
+            }
+            _ => {}
+        }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rdra_ish_core::lifecycle::{Bounds, Caps, Scope, Target};
+
+    /// The system of the corpus case `name`, and its `Order` cone reduced.
+    fn order_cone(name: &str) -> (TransitionSystem, TransitionSystem) {
+        let case =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/engine_corpus/{name}.rdra"));
+        let model = rdra_ish_core::load_project(&[case], None)
+            .expect("the case loads")
+            .model;
+        let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+        let order = (ts.targets().into_iter())
+            .find(|t| matches!(t, Target::Entity(e) if ts.entity(*e).id == "Order"))
+            .expect("Order's view");
+        let reduced = ts.reduced_cone(
+            &ts.target_cone(order),
+            [ts.target_seed(order)],
+            Caps::VERIFY,
+        );
+        (ts, reduced)
+    }
+
+    fn job(system: TransitionSystem, states: usize) -> StateModelJob {
+        StateModelJob {
+            module: "StateModel_Order".to_string(),
+            witnesses_cfg: "StateModel_Order_witnesses".to_string(),
+            names: TlaNames::new(&system),
+            system,
+            deadlocks: Vec::new(),
+            witnesses: Vec::new(),
+            states,
+            module_bytes: 0,
+        }
+    }
+
+    fn ran(states: Option<u64>) -> StateModelRan {
+        StateModelRan {
+            states,
+            deadlocks: BTreeSet::new(),
+            witnessed: BTreeSet::new(),
+            error: None,
+        }
+    }
+
+    /// TLC's count of distinct states on an unreduced cone is BFS's, or the run is a
+    /// disagreement (C34); a reduced cone's count, and a run TLC did not count, compare
+    /// nothing.
+    #[test]
+    fn a_state_count_tlc_does_not_share_is_a_disagreement() {
+        let (plain, reduced) = order_cone("cone_fold_key_dropped");
+        assert!(reduced.reduction().is_some());
+        let models = StateModels::default();
+        let lines = |system: &TransitionSystem, tlc: Option<u64>| {
+            state_model_disagreements(&models, &[job(system.clone(), 12)], &[ran(tlc)])
+        };
+        assert_eq!(lines(&plain, Some(12)), Vec::<String>::new());
+        assert_eq!(
+            lines(&plain, Some(13)),
+            vec!["error[EngineDisagreement]: StateModel_Order [states]: native 12 distinct states, TLC 13 distinct states; one engine is wrong (a tool bug, not a finding about the model)".to_string()]
+        );
+        assert_eq!(lines(&plain, None), Vec::<String>::new());
+        assert_eq!(lines(&reduced, Some(13)), Vec::<String>::new());
+    }
 }

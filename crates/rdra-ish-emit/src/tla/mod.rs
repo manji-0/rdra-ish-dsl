@@ -9,6 +9,7 @@ mod module;
 mod names;
 mod pred;
 mod refine;
+mod tables;
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +55,10 @@ pub struct TlaBundle {
     /// The `Witnesses` cfg of a `print_state_models` module.
     pub witness_cfg: Option<String>,
     pub names: TlaNames,
+    /// What the print-time checks found wrong with the module (`certified`): empty unless
+    /// the printer has a bug, and then the module's `ASSUME FALSE` stops TLC before it
+    /// checks anything.
+    pub faults: Vec<String>,
 }
 
 pub fn print(ts: &TransitionSystem, mode: PrintMode, module_name: &str) -> TlaBundle {
@@ -78,6 +83,7 @@ fn print_with(ts: &TransitionSystem, mode: PrintMode, module_name: &str, bound: 
         .filter(|i| names.seen(*i).is_some())
         .collect();
     let tla = module::render(ts, &names, &module_name, (wf_next, bound), &latched);
+    let (tla, faults) = certified(ts, &names, &module_name, tla);
     let cfg = cfg_without(ts, &names, mode, &BTreeSet::new());
     TlaBundle {
         module_name,
@@ -85,6 +91,7 @@ fn print_with(ts: &TransitionSystem, mode: PrintMode, module_name: &str, bound: 
         cfg,
         witness_cfg: None,
         names,
+        faults,
     }
 }
 
@@ -101,6 +108,7 @@ pub fn print_state_models(
     let module_name = module_name_of(module_name);
     let names = TlaNames::with_state_models(ts, entities);
     let tla = module::render(ts, &names, &module_name, (false, false), &[]);
+    let (tla, faults) = certified(ts, &names, &module_name, tla);
     let none = BTreeSet::new();
     TlaBundle {
         cfg: cfg_without(ts, &names, PrintMode::Deadlocks, &none),
@@ -108,7 +116,44 @@ pub fn print_state_models(
         module_name,
         tla,
         names,
+        faults,
     }
+}
+
+/// The print-time checks of a module (C35 and C36 of docs/design/certificate-plan.md):
+/// `TlaNames::faults`, which holds the names to the system, and `tables::faults`, which
+/// reads the class tables of a reduced cone back from `tla` and holds them to its
+/// `Reduction`. A module with a fault gets `ASSUME FALSE`, so TLC reports an error before it
+/// checks anything and no run of it is decided; a debug or `shadow` build panics instead.
+fn certified(
+    ts: &TransitionSystem,
+    names: &TlaNames,
+    module_name: &str,
+    tla: String,
+) -> (String, Vec<String>) {
+    let mut faults = names.faults(ts);
+    faults.extend(tables::faults(ts, names, &tla));
+    if faults.is_empty() {
+        return (tla, faults);
+    }
+    rdra_ish_core::shadow_assert!(
+        false,
+        "shadow: tla::print({module_name}): {}",
+        faults.join("; ")
+    );
+    (poisoned(tla, &faults), faults)
+}
+
+/// `tla` with a comment per fault and `ASSUME FALSE` before its last line.
+fn poisoned(tla: String, faults: &[String]) -> String {
+    let body = tla.strip_suffix("====\n").unwrap_or(&tla);
+    let mut out = body.to_string();
+    out.push_str("\\* rdra-ish printed this module wrong, so TLC must not check it:\n");
+    for f in faults {
+        out.push_str(&format!("\\*   {f}\n"));
+    }
+    out.push_str("ASSUME FALSE\n====\n");
+    out
 }
 
 /// A value as TLA+ text, which is also how TLC prints it.

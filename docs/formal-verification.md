@@ -110,8 +110,9 @@ passes. A deadlock that only the instance bound causes is a warning in `check` a
 violation in TLC.
 
 Under `--with-tlc`, `verify` runs these specs on each entity cone BFS explored to the end, up
-to 100,000 states. TLC must name the same states without a witness, and each deadlock it
-reports must be one BFS reports. Any other difference is `error[EngineDisagreement]`. One
+to 100,000 states. TLC must name the same states without a witness, each deadlock it
+reports must be one BFS reports, and on a cone `verify` did not reduce it must count as many
+distinct states as BFS. A run that breaks any of these prints `error[EngineDisagreement]`. One
 line per module says what TLC found:
 
 ```
