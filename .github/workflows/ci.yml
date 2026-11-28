@@ -381,7 +381,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The job takes 22 to 29 minutes on the runner since verify runs the proof by default.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
