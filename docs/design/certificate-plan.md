@@ -446,10 +446,8 @@ checks five things:
 shares `holds_bound`, `triggers`, `fair_instance`, `fair.enabled` and the edge list. A
 failure is a `tool_error`. The cost is O(V+E) per binding that finds no start. Estimating it
 against `avoid`'s own passes (the adjacency build, Tarjan, `taken`, the BFS) is part of
-phase 4's measurement. The orbit search (`orbit/liveness.rs::OrbitRun::decide_liveness`) was
-not opened for this plan. That it has the same shape, with `is_real` and π per edge, is to be
-confirmed in 4b, and π is checked by `Group::apply(π, ·)` against the stored state. N9, N10
-and the plain search's code move from read to W; A23's code moves after 4b.
+phase 4's measurement. N9, N10 and the plain search's code move from read to W, and so does
+A23's search code with 4b.
 
 4a implements the plain half in `explore/liveness/certify.rs::ComponentRun::search_faults`, with
 the stop check split from the end check: six clauses (`Order`, `FairComponent`, `Stop`, `End`,
@@ -457,15 +455,38 @@ the stop check split from the end check: six clauses (`Order`, `FairComponent`, 
 and on the reduced search with looping classes, until a binding finds a start. Its main cost is
 the second evaluation of the goal per state (`holds_bound`).
 
+4b implements the orbit half in `explore/orbit/liveness/certify.rs::Product::search_faults`.
+The orbit search (`Product::search`) has the plain one's shape on (stored state, binding)
+pairs: one search for all bindings, pair edges through each edge's permutation (`is_real`,
+the binding and instance tables of `Product::new`), and fair flags by union-find over thread
+pieces. The checker runs once per call that finds no start, with eight clauses: the six of 4a
+on pairs, `Moved` (the binding and instance tables are what each permutation does, by
+`Group::map_slot`), and `Strong` (a component of more than one pair whose flag is off is
+strongly connected, by a walk forward and one backward inside it). `Strong` is needed because
+the criterion of the pieces is not monotone in the component, as N9's flag is: a coarser set
+can hold an uncovered piece of another component. The fair flag is recomputed with union-find
+over all threads of a component at once and the inverse of the instance table for the third
+mark. Each clause is caught on a planted witness in its tests, and on a planted fault in the
+search code (`orbit_fair_components` stays as a test). The plan's check of π per edge by
+`Group::apply(π, t)` against the stored target is not in it: it needs the concrete successor
+`t`, so a second expansion of every stored state. π
+stays checked at canonicalization (`perm_fault`, 3b), on the edges of a counterexample by the
+lasso lift, and on every edge by `Twin::OrbitLiveness`.
+
 **C20, TV on counterexamples.** Validate each printed lasso and trace with an independent
 evaluator, the reference interpreter of C28 linked into the binary for models in its subset.
 It costs only on counterexamples. Outside the subset it stays as today (R, shared).
 
-**C21, R, gated on measurement.** On orbit runs, for each stored state `s` that is the
-canonical form of a successor `t`, check that `holds_bound(goal, t, b) == holds_bound(goal,
-s, π(b))` and the same for the trigger. This is per edge per property, so it could be
-expensive. Start with the initial states and the states on each reported lasso, which is
-cheap but partial, and measure the full check.
+**C21, R, gated on measurement. Done (4b) on the initial states and the lasso states.** On
+orbit runs, for each stored state `s` that is the canonical form of a successor `t`, check
+that `holds_bound(goal, t, b) == holds_bound(goal, s, π(b))` and the same for the trigger. 4b
+checks it on every initial state against its canonical form (`Product::initial_faults`: the
+trigger for every binding, the cause and the goal where the trigger holds, since (LiveEqui)
+grants the goal only on `after(b)`), and on every state of a lifted lasso from its start
+against its pair's stored state under the `τ` the lift carries, with one concrete binding
+along it (`Product::lasso_faults`). A fault is `LassoFault::Equivariance`, a tool error. The
+full check per edge needs each edge's concrete successor, so like π per edge it costs a second
+expansion of every stored state, and is not made.
 
 **C22, TV, every `--prove` run. Done (2a).** (`prove/encode/compare_tv.rs`,
 `prove/smt/eval.rs`; claim B1 has the details). It runs on every proof that proves a rule, over
@@ -653,7 +674,7 @@ and the planted-bug test that every certificate needs (as
 | 3 | 3a step writes in release, per write (**Done**) | C4 | R | 2 d + measure | per write a step makes, target < 1% / 0 (per-action byte mask); measured at `RDRA_JOBS=1` `verify`: +0.41% instructions on patent-ops, +0.31% on clinic-ops, max RSS unchanged, stdout and stderr byte-identical (the whole-state form: +1.45% and +2.05%, not used) | A1's step-writes half and B6 → R (per write; `Successor`'s start and own writes read) | none |
 | 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.7% instructions on patent-ops, +0.6% on clinic-ops, of which the check itself is under 0.1% (a run without symmetry, which makes no call, shows +0.6%: code layout), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
-| 4 | 4b liveness witness, orbit | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a | A23 search code → W; LiveEqui partially R | 3b, 4a |
+| 4 | 4b liveness witness, orbit (**Done**) | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a; runs only up to symmetry, and no sample sets `symmetry`, so only `--symmetry always` reaches it: of the samples with liveness properties, patent-ops (60,626 pairs) and food-permit-ops (176 pairs) call the orbit search once each, insurance-claim-ops not at all. Measured at `RDRA_JOBS=1` `verify --symmetry always`, main → branch: 82.99–83.04 → 83.24–83.27 G instructions on patent-ops (+0.3%), 290.92–290.93 → 290.69–290.74 G on food-permit-ops (−0.1%), 668.80–668.88 → 668.34 G on insurance-claim-ops (−0.1%); default `verify` on patent-ops, which makes no call, 83.08 → 82.99–83.00 G (−0.1%), so the last three are code layout; max RSS within the run-to-run spread (patent-ops 195–196 MB, food-permit-ops 1,215–1,218 MB, insurance-claim-ops 1,134–1,191 MB on both); stdout and stderr byte-identical | A23 search code → W; LiveEqui partially R (initial states, lasso states); π per edge stays read off counterexamples (needs a second expansion) | 3b, 4a |
 | 5 | 5a fold exactness | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / table freed after | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
 | 5 | 5b input monotonicity on rises | C6 | R | 2 d | per rise edge, already walked / 0 | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
 | 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
