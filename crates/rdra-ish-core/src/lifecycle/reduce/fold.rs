@@ -133,7 +133,7 @@ impl Fold {
     /// `holds` without an allocation per call: the params in a buffer on the stack for up to
     /// `MAX` of them, and each binding of the free T params decoded from its number by
     /// walking `t_params`, with the radix of each read off its entity's slots.
-    fn holds_fast(&self, ts: &TransitionSystem, s: &StateSlice, c: u8) -> bool {
+    pub(super) fn holds_fast(&self, ts: &TransitionSystem, s: &StateSlice, c: u8) -> bool {
         const MAX: usize = 16;
         let a = &ts.actions[self.act.index()];
         let mut stack = [0u8; MAX];
@@ -691,6 +691,25 @@ mod proofs {
     /// The system is built whole, its layout written out rather than computed (the tests check
     /// it is `layout`'s), so that CBMC unwinds no drop of the empty system's lists.
     fn system(pick: &Pick, linked: bool) -> TransitionSystem {
+        system_of(pick, Shape::Pair { linked })
+    }
+
+    /// The action of each harness.
+    #[derive(Clone, Copy, Debug)]
+    // `Three` is built in a test only.
+    #[cfg_attr(kani, allow(dead_code))]
+    enum Shape {
+        /// `system`'s.
+        Pair { linked: bool },
+        /// `node_system`'s.
+        Node,
+        /// `three_system`'s, with the role of `t3`.
+        Three(ParamRole),
+    }
+
+    /// The system of the action of `shape`, built whole as `system` says, with no list
+    /// changed after it is built.
+    fn system_of(pick: &Pick, shape: Shape) -> TransitionSystem {
         let entity = |id: &str, slots: u8, exists: u16, columns: Vec<VarId>| EntityDecl {
             key: EntityKey::default(),
             id: id.to_owned(),
@@ -764,40 +783,63 @@ mod proofs {
             site: Site::bare(ModelRef::Synthesized),
         };
         let set = |k: usize| pick.sets[k].iter().map(|v| Term::Lit(Value(*v))).collect();
-        let mut guards = Vec::with_capacity(4);
-        guards.push(guard(
-            Pred::In(slot(T1_COL, 1), set(0)),
-            GuardWhy::TransitionFrom,
-        ));
-        guards.push(guard(
-            Pred::In(slot(T2_COL, 2), set(1)),
-            GuardWhy::TransitionFrom,
-        ));
-        guards.push(guard(
-            Pred::Cmp(slot(T1_COL, 1), pick.op, slot(T2_COL, 2)),
-            GuardWhy::TransitionFrom,
-        ));
-        if linked {
-            guards.push(guard(
-                Pred::Cmp(slot(S_OWNER, 0), CmpOp::Eq, Term::Index(At::Param(1))),
-                GuardWhy::Link,
-            ));
-        }
         let param = |entity: EntId, role: ParamRole| Param {
             entity,
             role,
             via_api: None,
         };
+        let link = |at: At| Pred::Cmp(slot(S_OWNER, 0), CmpOp::Eq, Term::Index(at));
+        let mut guards = Vec::with_capacity(4);
+        let mut params = Vec::with_capacity(4);
+        params.push(param(S, ParamRole::Existing));
+        match shape {
+            Shape::Node => {
+                let bound = |var: VarId| Term::Slot {
+                    var,
+                    at: At::Bound(0),
+                };
+                let body = Pred::And(vec![
+                    link(At::Bound(0)),
+                    Pred::Cmp(bound(T1_COL), pick.op, Term::Lit(Value(LIT))),
+                ]);
+                guards.push(guard(
+                    Pred::Exists {
+                        entity: T1,
+                        body: Box::new(body),
+                    },
+                    GuardWhy::TransitionFrom,
+                ));
+            }
+            Shape::Pair { .. } | Shape::Three(_) => {
+                params.push(param(T1, pick.roles[0]));
+                params.push(param(T2, pick.roles[1]));
+                guards.push(guard(
+                    Pred::In(slot(T1_COL, 1), set(0)),
+                    GuardWhy::TransitionFrom,
+                ));
+                guards.push(guard(
+                    Pred::In(slot(T2_COL, 2), set(1)),
+                    GuardWhy::TransitionFrom,
+                ));
+                let third = match shape {
+                    Shape::Three(t3) => {
+                        params.push(param(T2, t3));
+                        Pred::Cmp(slot(T2_COL, 2), pick.op, slot(T2_COL, 3))
+                    }
+                    _ => Pred::Cmp(slot(T1_COL, 1), pick.op, slot(T2_COL, 2)),
+                };
+                guards.push(guard(third, GuardWhy::TransitionFrom));
+                if matches!(shape, Shape::Pair { linked: true } | Shape::Three(_)) {
+                    guards.push(guard(link(At::Param(1)), GuardWhy::Link));
+                }
+            }
+        }
         let actions = vec![Action {
             name: "A".to_owned(),
             source: ActId(0),
             origin: ActionOrigin::Clock,
             site: Site::bare(ModelRef::Synthesized),
-            params: vec![
-                param(S, ParamRole::Existing),
-                param(T1, pick.roles[0]),
-                param(T2, pick.roles[1]),
-            ],
+            params,
             guards,
             effects: Vec::new(),
         }];
@@ -829,6 +871,62 @@ mod proofs {
             t_params: vec![(1, needs_row(pick.roles[0])), (2, needs_row(pick.roles[1]))],
             guards: vec![0, 1, 2],
         }
+    }
+
+    /// The literal the node fold's body compares its row's column with.
+    const LIT: u8 = 1;
+
+    /// The action `A(s: S Existing)` whose one guard is the node `∃ t ∈ T1: s.owner = t ∧
+    /// t.c op LIT`: `node_fold_of` folds it keyed by the `T1` row the link
+    /// names (`fold_of_folds_the_node_and_three_param_harness_actions`).
+    fn node_system(pick: &Pick) -> TransitionSystem {
+        system_of(pick, Shape::Node)
+    }
+
+    /// The node fold `node_fold_of` gives `node_system`'s action: its body is the node's with
+    /// the link replaced by `True`.
+    fn node_fold(pick: &Pick) -> Fold {
+        let bound = Term::Slot {
+            var: T1_COL,
+            at: At::Bound(0),
+        };
+        let body = Pred::And(vec![
+            Pred::True,
+            Pred::Cmp(bound, pick.op, Term::Lit(Value(LIT))),
+        ]);
+        node_fold_with(body)
+    }
+
+    /// A node fold of `node_system`'s action with `body`.
+    fn node_fold_with(body: Pred) -> Fold {
+        Fold {
+            act: ActId(0),
+            key: FoldKey::Linked {
+                guard: 0,
+                entity: T1,
+                link_var: S_OWNER,
+                s_param: 0,
+                body,
+            },
+            t_params: Vec::new(),
+            guards: vec![0],
+        }
+    }
+
+    /// The action of `system` keyed by `t1` through the link, with a third `T` param `t3` on
+    /// `T2` and the third folded guard `t2.c op t3.c` in place of `t1.c op t2.c`: the key
+    /// fixed at the slot, `t2` and `t3` ranging.
+    #[cfg(test)]
+    fn three_system(pick: &Pick, t3: ParamRole) -> TransitionSystem {
+        system_of(pick, Shape::Three(t3))
+    }
+
+    /// The fold `fold_of` gives `three_system`'s action.
+    #[cfg(test)]
+    fn three_fold(pick: &Pick, t3: ParamRole) -> Fold {
+        let mut f = fold(pick, true);
+        f.t_params.push((3, needs_row(t3)));
+        f
     }
 
     /// The T side of the cone: both T entities.
@@ -893,6 +991,31 @@ mod proofs {
             for i in 0..usize::from(pick.n1) {
                 for j in 0..usize::from(pick.n2) {
                     found |= (!linked || i == c) && self.binds(pick, i, j);
+                }
+            }
+            found
+        }
+
+        /// The bit of the node fold at slot `c`: the `T1` row at `c` is present, and its column
+        /// stands in `op` to `LIT`.
+        fn node_bit(&self, pick: &Pick, c: usize) -> bool {
+            self.exists1[c] == Value::PRESENT.0 && cmp(self.col1[c], pick.op, LIT)
+        }
+
+        /// The bit of `three_fold` at slot `c` of `t1`: some `t2` at `j` and `t3` at `k`, each
+        /// on a candidate slot of its role, with `t1.c in sets[0]`, `t2.c in sets[1]` and
+        /// `t2.c op t3.c`.
+        #[cfg(test)]
+        fn three_bit(&self, pick: &Pick, t3: ParamRole, c: usize) -> bool {
+            let mut found = false;
+            for j in 0..usize::from(pick.n2) {
+                for k in 0..usize::from(pick.n2) {
+                    found |= (!needs_row(pick.roles[0]) || self.exists1[c] == Value::PRESENT.0)
+                        && (!needs_row(pick.roles[1]) || self.exists2[j] == Value::PRESENT.0)
+                        && (!needs_row(t3) || self.exists2[k] == Value::PRESENT.0)
+                        && pick.sets[0].contains(&self.col1[c])
+                        && pick.sets[1].contains(&self.col2[j])
+                        && cmp(self.col2[j], pick.op, self.col2[k]);
                 }
             }
             found
@@ -1008,6 +1131,53 @@ mod proofs {
             };
             check(true, vary);
         }
+
+        /// The key is the acting S row, as in the first harness, at every operator of the third
+        /// guard: `<`, `=` and `!=` between the two columns among them.
+        #[kani::proof]
+        #[kani::unwind(5)]
+        fn a_fold_keyed_by_its_s_row_holds_at_every_operator() {
+            let vary = Vary {
+                most: 2,
+                any_slots: false,
+                any_op: true,
+            };
+            check(false, vary);
+        }
+
+        /// A node fold (`FoldKey::Linked`): the bit at slot `c` of `T1` is the node with its
+        /// link naming row `c`, on entities of 1 to 3 slots, at every operator. The harness
+        /// takes the body `t.c op LIT` without the `True` that `node_fold_of` leaves for the
+        /// link (`node_fold`): CBMC does not resolve which kind of `Pred` a conjunct of an
+        /// `And` is and unwinds `eval` through every kind, past 15 minutes even at an unwind
+        /// of 3. That `True ∧ x` is `x` is read from `eval`.
+        #[kani::proof]
+        #[kani::unwind(4)]
+        fn a_node_fold_holds_where_its_row_is_present_and_its_body_holds() {
+            let pick = any_pick(Vary {
+                most: T_SLOTS,
+                any_slots: true,
+                any_op: true,
+            });
+            let ts = node_system(&pick);
+            let bound = Term::Slot {
+                var: T1_COL,
+                at: At::Bound(0),
+            };
+            let fold = node_fold_with(Pred::Cmp(bound, pick.op, Term::Lit(Value(LIT))));
+            let bytes: [u8; WIDTH] = kani::any::<u128>().to_le_bytes();
+            let state = &bytes[..ts.width];
+            let rows = Rows::of(&pick, state);
+            kani::assume(rows.col1.iter().all(|v| *v < VALUES));
+            let c: u8 = kani::any();
+            kani::assume(c < pick.n1);
+            let held = fold.holds(&ts, StateSlice::new(state), c);
+            assert_eq!(held, rows.node_bit(&pick, usize::from(c)));
+            kani::cover!(held);
+            kani::cover!(!held && rows.exists1[usize::from(c)] == Value::PRESENT.0);
+            std::mem::forget(fold);
+            std::mem::forget(ts);
+        }
     }
 
     #[cfg(test)]
@@ -1049,6 +1219,81 @@ mod proofs {
                 laid.layout();
                 assert_eq!((&laid.offsets, laid.width), (&ts.offsets, ts.width));
             }
+        }
+
+        /// The node harness takes the fold `node_fold_of` gives, and the three-param harness the
+        /// one `fold_of` gives, at every slot count, role and operator.
+        #[test]
+        fn fold_of_folds_the_node_and_three_param_harness_actions() {
+            for (pick, linked) in picks() {
+                for op in OPS {
+                    let pick = Pick { op, ..pick };
+                    if !linked {
+                        let ts = node_system(&pick);
+                        let got = ts.fold_of(ActId(0), &t_vars()).expect("the node folds");
+                        assert_eq!(got, node_fold(&pick), "{pick:?}");
+                        continue;
+                    }
+                    for t3 in roles() {
+                        let ts = three_system(&pick, t3);
+                        let got = ts.fold_of(ActId(0), &t_vars()).expect("the action folds");
+                        assert_eq!(got, three_fold(&pick, t3), "{pick:?}, {t3:?}");
+                    }
+                }
+            }
+        }
+
+        /// The node and three-param specs agree with `holds` on sampled sets, operators and
+        /// states, and both values of the node bit occur.
+        #[test]
+        fn the_node_and_three_param_specs_are_the_bit() {
+            let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+            let mut next = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let small = |r: u64, shift: u32, n: u64| u8::try_from((r >> shift) % n).unwrap();
+            let (mut held, mut not_held) = (0, 0);
+            for (base, _) in picks() {
+                for _ in 0..50 {
+                    let r = next();
+                    let pick = Pick {
+                        sets: [0, 1].map(|k| [0, 1].map(|v| small(r, 8 * k + 2 * v, 4))),
+                        op: OPS[usize::from(small(r, 24, 6))],
+                        ..base
+                    };
+                    let r = next();
+                    let mut bytes = [0u8; WIDTH];
+                    for (k, b) in (0u32..).zip(bytes.iter_mut()) {
+                        *b = small(r, 2 * k, 4);
+                    }
+                    let (n1, n2) = (usize::from(pick.n1), usize::from(pick.n2));
+                    for k in (n1..2 * n1).chain(2 * n1 + n2..2 * (n1 + n2)) {
+                        bytes[k] %= VALUES;
+                    }
+                    let node = node_system(&pick);
+                    let rows = Rows::of(&pick, &bytes[..node.width]);
+                    for c in 0..n1 {
+                        let state = StateSlice::new(&bytes[..node.width]);
+                        let got = node_fold(&pick).holds(&node, state, id8(c));
+                        assert_eq!(got, rows.node_bit(&pick, c), "{pick:?}, {bytes:?}, {c}");
+                        match got {
+                            true => held += 1,
+                            false => not_held += 1,
+                        }
+                        for t3 in roles() {
+                            let three = three_system(&pick, t3);
+                            let state = StateSlice::new(&bytes[..three.width]);
+                            let got = three_fold(&pick, t3).holds(&three, state, id8(c));
+                            let want = rows.three_bit(&pick, t3, c);
+                            assert_eq!(got, want, "{pick:?}, {t3:?}, {bytes:?}, {c}");
+                        }
+                    }
+                }
+            }
+            assert!(held > 0 && not_held > 0, "{held} true, {not_held} false");
         }
 
         /// The spec and `holds` agree on sampled operators, literals and states of every

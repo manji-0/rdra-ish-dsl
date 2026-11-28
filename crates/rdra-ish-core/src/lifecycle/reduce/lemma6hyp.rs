@@ -190,7 +190,7 @@ pub(super) fn effect_params(eff: &Effect) -> Vec<u8> {
 }
 
 /// `needsPresent`: a role that binds a present row.
-fn needs_present(role: ParamRole) -> bool {
+pub(super) fn needs_present(role: ParamRole) -> bool {
     match role {
         ParamRole::Existing | ParamRole::Parent { .. } | ParamRole::Triggered => true,
         ParamRole::New | ParamRole::Earlier { .. } => false,
@@ -518,7 +518,7 @@ impl TransitionSystem {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeSet;
 
     use super::Field;
@@ -595,7 +595,7 @@ holds(NonePending, Case.status == open).none(Claim.status == open)
     /// Every target and property cone of the gate model (`partition::tests::model`), with and
     /// without the key's relock, of `TRIGGERED` and of `FLAGGED`, as cone systems with their
     /// seeds.
-    fn cone_systems() -> Vec<(TransitionSystem, Vec<Seed>)> {
+    pub(in crate::lifecycle::reduce) fn cone_systems() -> Vec<(TransitionSystem, Vec<Seed>)> {
         let sources = [
             model(false),
             model(true),
