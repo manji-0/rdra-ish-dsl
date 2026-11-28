@@ -62,8 +62,7 @@ pub(super) struct StateModelJob {
 
 /// What TLC found on one `StateModel_` module.
 pub(super) struct StateModelRan {
-    /// TLC's distinct states, from the first deadlocks run, else from the first witnesses
-    /// run; `None` when neither explored every state.
+    /// TLC's distinct states, from the first deadlocks run.
     pub(super) states: Option<u64>,
     /// The `Deadlock_` invariants TLC reports violated: each a deadlock.
     pub(super) deadlocks: BTreeSet<String>,
@@ -114,8 +113,8 @@ impl StateModelRan {
     }
 
     pub(super) fn line(&self, job: &StateModelJob) -> String {
-        // TLC counts the states in a run that explored them all; a module with none reports
-        // BFS's count.
+        // TLC counts the states in its deadlocks run; a module with no deadlock check
+        // reports BFS's count.
         let states = match self.states {
             Some(n) => format!(" ({n} states)"),
             None => format!(" ({} states by BFS)", job.states),
@@ -295,9 +294,6 @@ fn run_one(
     )?;
     ran.witnessed = witnesses.violated;
     ran.error = witnesses.error;
-    // A module with no `Deadlock_` check is counted by its first witnesses run, when that
-    // run explored every state (`-continue`).
-    ran.states = ran.states.or(witnesses.states);
     Ok(ran)
 }
 

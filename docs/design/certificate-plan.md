@@ -561,10 +561,9 @@ reduced cone, compare with the class count if the printed module's states are th
 Check this in `module.rs::reduction` before enabling it there.
 
 *Done (7b), unreduced cones only.* `state_model_disagreements` adds a `[states]` line when
-TLC's count is not `job.states` on a module whose system has no `Reduction`. TLC's count now
-also comes from the first witnesses run when a module has no `Deadlock_` check and that run
-explored every state (`-continue`, up to 1,000 states); a module with neither has no
-comparison. The cone need not be non-symmetric: a state-model cone is one BFS explored to
+TLC's count is not `job.states` on a module whose system has no `Reduction`. The count is
+the first deadlocks run's, as the `tlc:` line prints it, so a module with no `Deadlock_`
+check has no comparison. The cone need not be non-symmetric: a state-model cone is one BFS explored to
 the end, and a cone runs up to symmetry only after its plain run stopped, so `job.states` is
 always the plain count, and the module prints no `SYMMETRY`. Reduced cones are not compared:
 BFS's states there are a T state and a representative, and whether their number is TLC's

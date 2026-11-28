@@ -376,11 +376,10 @@ impl Parser<'_> {
 mod tests {
     use super::*;
     use crate::tla::tests::{reduced_job_cone, system, GATE};
-    use crate::tla::{print, PrintMode};
+    use crate::tla::{print, print_bound, PrintMode};
     use rdra_ish_core::lifecycle::{Caps, Target};
 
-    /// The module of `ts` with the first `from` of the line that starts with `line` replaced
-    /// by `to`.
+    /// `tla` with the first `from` on the line that starts with `line` replaced by `to`.
     fn tampered(tla: &str, line: &str, from: &str, to: &str) -> String {
         let at = tla.find(&format!("\n{line}")).expect("the line") + 1;
         let end = at + tla[at..].find('\n').expect("a line end");
@@ -420,6 +419,8 @@ mod tests {
         let gate = reduced_job_cone(GATE);
         let b = print(&gate, PrintMode::Safety, "Cone");
         assert!(b.faults.is_empty(), "{:?}", b.faults);
+        let bound = print_bound(&gate, PrintMode::Explore, "Cone");
+        assert!(bound.faults.is_empty(), "{:?}", bound.faults);
         let (ts, n, tla) = (&gate, &b.names, b.tla.as_str());
         let one = |c: &str| BTreeSet::from([c.to_string()]);
         let range = "  /\\ S_class \\in ";
@@ -444,6 +445,8 @@ mod tests {
         assert!(!rising.reduction().expect("reduced").inputs().is_empty());
         let b = print(&rising, PrintMode::Safety, "Cone");
         assert!(b.faults.is_empty(), "{:?}", b.faults);
+        let bound = print_bound(&rising, PrintMode::Explore, "Cone");
+        assert!(bound.faults.is_empty(), "{:?}", bound.faults);
         let rise = tampered(&b.tla, "Rise ==", ":> 2)", ":> 3)");
         assert_eq!(clauses(&rising, &b.names, &rise), one("Rise"));
         let key = tampered(&b.tla, "Rise ==", "\"present\"", "\"absent\"");

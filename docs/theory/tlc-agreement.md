@@ -493,8 +493,7 @@ reduced cone prints with no params, so its edges compare by action alone.
 
 **The size of each state-model graph [runtime; paper].** On a `StateModel_` module whose
 cone is not reduced, `state_model_disagreements` also compares TLC's count of distinct
-states, from the first deadlocks run or, for a module with no `Deadlock_` check, from the
-first witnesses run when it explored every state, with BFS's, and a difference is
+states in the first deadlocks run with BFS's, and a difference is
 `error[EngineDisagreement]` (`[states]`). The module has no latch (`print_state_models`
 latches nothing) and no `SYMMETRY`, and BFS explored the very system it prints with a plain
 run (a cone runs up to symmetry only after its plain run stopped, and a stopped cone has no
@@ -503,7 +502,7 @@ reachable sets and the counts are equal; a difference shows that T1 fails for th
 that BFS or TLC missed or added states, or that a count was misread. Equal counts do not
 show equal graphs. A reduced cone's module is not compared, since its states pair a T state
 with a class and BFS's pair it with a representative, a correspondence not argued here; a
-module neither run counted is not compared either.
+module with no `Deadlock_` check, which has no deadlocks run, is not compared either.
 
 **Every TLC trace replays [runtime].** `compare.rs::unreplayed` replays every TLC trace of
 every job, whatever the native verdict, and a job with one that does not replay prints
