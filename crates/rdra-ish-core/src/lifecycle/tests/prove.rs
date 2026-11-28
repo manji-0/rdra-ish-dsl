@@ -155,3 +155,42 @@ fn a_planted_fault_in_the_proof_proves_nothing() {
         );
     }
 }
+
+/// The encoding's steps against the native ones at one instance (claim B1, C23): a proof at
+/// the run's bounds is checked on the twin's graph. Nothing planted, the rule is proved; a
+/// choice of every number narrowed in `Enc::one_of` (the numbers start one higher, so the
+/// encoding loses a step the explorer makes) is caught, and the proof then proves nothing.
+#[test]
+fn a_narrowed_step_proves_nothing() {
+    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    let Some(z3) = z3() else { return };
+    let model = model_from(FILL);
+    let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+    let twin = prove::mining_twin(&model, &Scope::ALL, &ts).expect("a twin at one instance");
+    let rules: Vec<usize> = (0..ts.invariants().len()).collect();
+    let solve = || {
+        let mut solvers = [Z3::start(&z3).expect("z3 starts")];
+        prove::prove(
+            &ts,
+            Some(&twin),
+            &rules,
+            &BTreeSet::new(),
+            &mut solvers,
+            ProveOptions::default(),
+        )
+        .expect("z3 answers")
+    };
+    let proof = solve();
+    assert_eq!(proof.proved(), rules.len(), "{proof:?}");
+    assert!(proof.faults.is_empty(), "{:?}", proof.faults);
+    let proof = dropping("prove_one_of", solve);
+    assert_eq!(proof.proved(), 0, "{proof:?}");
+    assert!(
+        proof
+            .faults
+            .iter()
+            .any(|f| f.contains("the step Bump") && f.contains("no model of `Enc::step`")),
+        "{:?}",
+        proof.faults
+    );
+}

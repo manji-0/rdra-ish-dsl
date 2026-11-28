@@ -1,0 +1,620 @@
+//! Translation validation of the encoding's states and steps against the native ones, on a
+//! system at one instance per entity (claim B1 of docs/theory/claims.md, Proposition 2 of
+//! docs/theory/z3.md).
+//!
+//! The encoding over-approximates the explorer: every state the explorer reaches is a model of
+//! the declarations (F1), every initial state one of the initial states (F2), and every step
+//! one of that action's step (F3). This check holds the commands the proof sent z3,
+//! `Enc::declarations`, `Enc::initial` and `Enc::step` of the run's system, to the native
+//! states and steps of `twin`, the same model built at one instance per entity
+//! (`prove::mining_twin`, or the run's own system when it already has one). It explores
+//! `twin` from its initial states on one thread, and expands no state once it has checked
+//! `MOVE_CAP` moves. The graph at one instance is far larger than that on the large samples
+//! (over a million states), so the order matters: the next state expanded is one found by the
+//! action that had made the fewest moves when it was found, so the moves spread over the
+//! actions, deep ones included, rather than over the states near the start. Which states are
+//! expanded is not trusted: it decides only what is checked. Each state is read as the structure `𝔄(s)` of z3.md's Definition 1: an
+//! entity's sort is its slots and `nil`, `zero` is slot 0, a var's function gives the domain
+//! index of a slot (a key's gives the row of the slot it names, or `nil`) and the base value
+//! on `nil`. A step `s →(a, b) t` adds the params (`p<i>` is the slot `b` binds), the
+//! successor's functions read from `t`, and one value per fresh constant (`c<k>`).
+//!
+//! Then each assert of the declarations must hold in every expanded state, each assert of the
+//! initial states in every initial state, and for every move the explorer makes, each
+//! successor function `Enc::step` defines must give `t`'s value on every row, `nil` included,
+//! and each assert of the step must hold. The terms are evaluated by `smt/eval.rs::eval_in`, not
+//! by z3. A fresh constant is existential: the value `t` holds in the cell it is chosen for is
+//! tried first, then every value of that var's domain, and the first that satisfies the
+//! asserts naming it is kept. That search is not trusted: a wrong choice can only raise a false
+//! alarm, since the asserts and successor functions are then checked with the value chosen.
+//!
+//! It shows over-approximation on the moves it checks only: at more instances, past the cap,
+//! and for an action that makes no move there, it rests on the reading of Proposition 2. An
+//! action of `twin` whose name or params differ from the run's action of the same index is
+//! not checked, and neither is a twin whose `Start::Any` columns give more than `MOVE_CAP`
+//! initial states.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashSet};
+
+use super::compare_tv::ground;
+use super::Enc;
+use crate::lifecycle::expr::{State, StateSlice};
+use crate::lifecycle::prove::smt::eval::{eval_in, mentions, Structure, Val, NIL};
+use crate::lifecycle::prove::smt::{Command, Expr};
+use crate::lifecycle::types::{Birth, Domain, EntId, Start, VarId, VarKind};
+use crate::lifecycle::TransitionSystem;
+
+/// The check expands no state once it has checked this many moves. A move costs about as much
+/// as the explorer's own expansion of it plus an evaluation of the step's terms: 20,000 cost
+/// 25 to 55 ms on the large samples at `RDRA_JOBS=1`, about 1% of their `verify`.
+pub(in crate::lifecycle::prove) const MOVE_CAP: usize = 20_000;
+
+/// What the check saw, and the faults it found: each a line naming the state or step and the
+/// command that does not hold of it.
+#[derive(Debug, Default)]
+pub(in crate::lifecycle::prove) struct StepCheck {
+    pub faults: Vec<String>,
+    /// The states expanded, and the initial states checked.
+    pub states: usize,
+    pub initial: usize,
+    /// The moves checked, per action of the run's system.
+    pub moves: Vec<usize>,
+}
+
+/// One action's step as the proof sent it: its commands, read for the check.
+struct Prepared {
+    /// The run's action of the same index, when `twin`'s matches it.
+    paired: bool,
+    /// Each fresh constant's var and param (`c<k>` is entry `k`).
+    fresh: Vec<(VarId, u8)>,
+    /// Per fresh constant, the asserts that name it.
+    own: Vec<Vec<usize>>,
+    asserts: Vec<Expr>,
+    /// The successor functions: a row var's body over `x`, or `now`'s (`None`). A function
+    /// whose body is the var's own pre-state function (`(v<i> x)`, or `now`) is not here.
+    defs: Vec<(Option<VarId>, Expr)>,
+    /// The state bytes of the vars whose successor function is their pre-state function, as
+    /// ranges: that function gives `t`'s value on every row exactly when `s` and `t` agree
+    /// there (on `nil` both give the base value).
+    same: Vec<std::ops::Range<usize>>,
+}
+
+/// Checks the encoding of `ts` against the states and steps of `twin` (module doc).
+pub(in crate::lifecycle::prove) fn step_faults(
+    ts: &TransitionSystem,
+    twin: &TransitionSystem,
+) -> StepCheck {
+    let mut out = StepCheck {
+        moves: vec![0; ts.actions().len()],
+        ..StepCheck::default()
+    };
+    if twin.reduction().is_some() || start_choices(twin) > MOVE_CAP {
+        return out;
+    }
+    let enc = Enc { ts };
+    let decl = asserts(&enc.declaration_terms());
+    let init = enc.initial_terms().ok().map(|c| asserts(&c));
+    let steps: Vec<Prepared> = ts
+        .actions()
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let terms = enc.step_terms(a);
+            let paired = twin.actions().get(i).is_some_and(|b| {
+                b.name == a.name
+                    && b.params.len() == a.params.len()
+                    && (b.params.iter().zip(&a.params))
+                        .all(|(p, q)| p.entity == q.entity && p.role == q.role)
+            });
+            prepare(twin, paired, terms.commands, terms.fresh)
+        })
+        .collect();
+
+    let initial = twin.initial_states();
+    out.initial = initial.len();
+    // The frontier, least first: a state comes after those whose action had made fewer
+    // moves when they were found, then in the order found, so the moves spread over the
+    // actions rather than over the states near the start.
+    let mut seen: HashSet<State> = HashSet::new();
+    let mut frontier: BinaryHeap<Reverse<(usize, usize, State)>> = BinaryHeap::new();
+    let mut found = 0usize;
+    for s in initial {
+        if let Some(init) = &init {
+            let at = Model::of(twin, &s);
+            if let Some(f) = failing(init, &at) {
+                out.faults.push(format!(
+                    "an initial state is no model of `Enc::initial`: {f}"
+                ));
+                return out;
+            }
+        }
+        if seen.insert(s.clone()) {
+            frontier.push(Reverse((0, found, s)));
+            found += 1;
+        }
+    }
+    let mut scratch = twin.base_state();
+    while let Some(Reverse((_, _, s))) = frontier.pop() {
+        if out.moves.iter().sum::<usize>() >= MOVE_CAP {
+            break;
+        }
+        out.states += 1;
+        if let Some(f) = failing(&decl, &Model::of(twin, &s)) {
+            out.faults.push(format!(
+                "a state the explorer reached at one instance is no model of `Enc::declarations`: {f}"
+            ));
+            return out;
+        }
+        let mut fault: Option<String> = None;
+        twin.each_raw_move(
+            &s,
+            |_| false,
+            &mut scratch,
+            |act, params, t| {
+                let a = act.index();
+                if !steps[a].paired || fault.is_some() {
+                    return;
+                }
+                if let Err(f) = check_move(twin, &steps[a], &s, params, t) {
+                    let name = &ts.actions()[a].name;
+                    fault = Some(format!(
+                        "the step {name}{params:?} the explorer made at one instance is no model of `Enc::step`: {f}"
+                    ));
+                }
+                if !seen.contains(&**t) {
+                    seen.insert(t.clone());
+                    frontier.push(Reverse((out.moves[a], found, t.clone())));
+                    found += 1;
+                }
+                out.moves[a] += 1;
+            },
+        );
+        if let Some(f) = fault {
+            out.faults.push(f);
+            return out;
+        }
+    }
+    out
+}
+
+/// How many initial states the `Start::Any` columns of pre-existing entities give, saturating.
+fn start_choices(ts: &TransitionSystem) -> usize {
+    let mut n: usize = 1;
+    for e in ts.entity_ids() {
+        let decl = ts.entity(e);
+        if decl.birth != Birth::PreExisting {
+            continue;
+        }
+        for &v in decl.columns.iter().chain(&decl.owners) {
+            if ts.var(v).start == Start::Any {
+                let size = ts.var(v).domain.size(ts).max(1);
+                let slots = u32::try_from(ts.slots(e)).unwrap_or(u32::MAX);
+                n = n.saturating_mul(size.saturating_pow(slots));
+            }
+        }
+    }
+    n
+}
+
+fn asserts(commands: &[Command]) -> Vec<Expr> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Assert(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn prepare(
+    twin: &TransitionSystem,
+    paired: bool,
+    commands: Vec<Command>,
+    fresh: Vec<(VarId, u8)>,
+) -> Prepared {
+    let mut asserts = Vec::new();
+    let mut defs = Vec::new();
+    let mut same: Vec<std::ops::Range<usize>> = Vec::new();
+    for c in commands {
+        match c {
+            Command::Assert(p) => asserts.push(p),
+            Command::DefineFun(f, _, body) => {
+                let var = f
+                    .name
+                    .strip_prefix('v')
+                    .and_then(|r| r.strip_suffix("_n"))
+                    .and_then(|i| i.parse::<usize>().ok())
+                    .map(VarId::at);
+                let (own, var_id) = match var {
+                    Some(v) => (format!("(v{} x)", v.index()), Some(v)),
+                    None => ("now".to_string(), twin.now()),
+                };
+                match var_id.filter(|v| v.index() < twin.vars().len()) {
+                    Some(v) if body.to_string() == own => {
+                        let at = twin.offset(v);
+                        let bytes = at..at + twin.slots_of(&twin.var(v).kind);
+                        match same.last_mut() {
+                            Some(last) if last.end == bytes.start => last.end = bytes.end,
+                            _ => same.push(bytes),
+                        }
+                    }
+                    _ => defs.push((var, body)),
+                }
+            }
+            _ => {}
+        }
+    }
+    let own = (0..fresh.len())
+        .map(|k| {
+            let name = format!("c{k}");
+            (0..asserts.len())
+                .filter(|&i| mentions(&asserts[i], &name))
+                .collect()
+        })
+        .collect();
+    Prepared {
+        paired,
+        fresh,
+        own,
+        asserts,
+        defs,
+        same,
+    }
+}
+
+/// The first of `asserts` that does not hold in `at`, printed with why.
+fn failing(asserts: &[Expr], at: &Model) -> Option<String> {
+    asserts
+        .iter()
+        .find_map(|p| match eval_in(p, at, &mut Vec::new()) {
+            Ok(Val::Bool(true)) => None,
+            Ok(v) => Some(format!("{} is {v:?}", short(p))),
+            Err(why) => Some(format!("{} cannot be evaluated: {why}", short(p))),
+        })
+}
+
+/// A term's text, cut to a line.
+fn short(e: &Expr) -> String {
+    let text = e.to_string();
+    match text.char_indices().nth(300) {
+        Some((i, _)) => format!("{}…", &text[..i]),
+        None => text,
+    }
+}
+
+/// One move `s →(a, params) t` against the action's step: a value for each fresh constant,
+/// then every successor function and every assert.
+fn check_move(
+    twin: &TransitionSystem,
+    step: &Prepared,
+    s: &StateSlice,
+    params: &[u8],
+    t: &StateSlice,
+) -> Result<(), String> {
+    let mut at = Model {
+        twin,
+        s,
+        t: Some(t),
+        params,
+        fresh: Vec::with_capacity(step.fresh.len()),
+    };
+    // Each fresh constant starts at the value the successor holds in its cell.
+    for &(var, p) in &step.fresh {
+        let row = i64::from(params[usize::from(p)]);
+        at.fresh
+            .push(at.value(t, var, row).unwrap_or(Val::Row(NIL)));
+    }
+    for (k, &(var, _)) in step.fresh.iter().enumerate() {
+        let holds = |at: &Model| {
+            step.own[k].iter().all(|&i| {
+                matches!(
+                    eval_in(&step.asserts[i], at, &mut Vec::new()),
+                    Ok(Val::Bool(true))
+                )
+            })
+        };
+        if holds(&at) {
+            continue;
+        }
+        let found = domain_values(twin, var).into_iter().find(|v| {
+            at.fresh[k] = *v;
+            holds(&at)
+        });
+        if found.is_none() {
+            let p = &step.asserts[step.own[k][0]];
+            return Err(format!(
+                "no value of c{k} ({}) satisfies {}",
+                twin.var_name(var),
+                short(p)
+            ));
+        }
+    }
+    if let Some(r) = step
+        .same
+        .iter()
+        .find(|r| s.0[(*r).clone()] != t.0[(*r).clone()])
+    {
+        return Err(format!(
+            "a var the step leaves alone changed, in state bytes {r:?}"
+        ));
+    }
+    for (var, body) in &step.defs {
+        match var {
+            None => {
+                let want = at.now(t);
+                let got = eval_in(body, &at, &mut Vec::new())?;
+                if Some(got) != want {
+                    return Err(format!(
+                        "now_n is {got:?}, the native successor has {want:?}"
+                    ));
+                }
+            }
+            Some(v) => {
+                let e = twin.var_entity(*v).expect("a row var has an entity");
+                for row in std::iter::once(NIL).chain(0..twin.slots(e) as i64) {
+                    let mut env = vec![("x", Val::Row(row))];
+                    let got = eval_in(body, &at, &mut env)?;
+                    let want = at.value(t, *v, row);
+                    if Some(got) != want {
+                        return Err(format!(
+                            "v{}_n ({}) at row {row} is {got:?}, the native successor has {want:?}",
+                            v.index(),
+                            twin.var_name(*v)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    match failing(&step.asserts, &at) {
+        None => Ok(()),
+        Some(f) => Err(f),
+    }
+}
+
+/// Every value of `var`'s domain as its function gives it: a key's rows and `nil`, else the
+/// indices at `ts`'s bounds.
+fn domain_values(ts: &TransitionSystem, var: VarId) -> Vec<Val> {
+    match ts.var(var).domain {
+        Domain::Instance { parent, .. } => std::iter::once(NIL)
+            .chain(0..ts.slots(parent) as i64)
+            .map(Val::Row)
+            .collect(),
+        ref d => (0..d.size(ts) as i64).map(Val::Int).collect(),
+    }
+}
+
+/// The structure of a state, or of a step (z3.md, Definition 1).
+struct Model<'a> {
+    twin: &'a TransitionSystem,
+    s: &'a StateSlice,
+    t: Option<&'a StateSlice>,
+    params: &'a [u8],
+    fresh: Vec<Val>,
+}
+
+impl<'a> Model<'a> {
+    fn of(twin: &'a TransitionSystem, s: &'a StateSlice) -> Model<'a> {
+        Model {
+            twin,
+            s,
+            t: None,
+            params: &[],
+            fresh: Vec::new(),
+        }
+    }
+
+    /// `var` of `row` in `state`: its value, or its base on `nil`.
+    fn value(&self, state: &StateSlice, var: VarId, row: i64) -> Option<Val> {
+        let decl = self.twin.var(var);
+        let e = self.twin.var_entity(var)?;
+        let v = match row {
+            NIL => decl.base,
+            r => {
+                let slot = usize::try_from(r).ok()?;
+                if slot >= self.twin.slots(e) {
+                    return None;
+                }
+                state.get(self.twin, var, slot)
+            }
+        };
+        Some(ground(&decl.domain, v))
+    }
+
+    fn now(&self, state: &StateSlice) -> Option<Val> {
+        let now = self.twin.now()?;
+        Some(Val::Int(i64::from(state.get(self.twin, now, 0).0)))
+    }
+}
+
+/// The number a name has after `prefix`, when it is all digits.
+fn numbered(name: &str, prefix: &str) -> Option<usize> {
+    let rest = name.strip_prefix(prefix)?;
+    (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| rest.parse().ok())
+        .flatten()
+}
+
+impl Structure for Model<'_> {
+    fn constant(&self, name: &str) -> Option<Val> {
+        match name {
+            "now" => self.now(self.s),
+            "now_n" => self.now(self.t?),
+            _ if numbered(name, "nil").is_some() => Some(Val::Row(NIL)),
+            _ if numbered(name, "zero").is_some() => Some(Val::Row(0)),
+            _ => {
+                if let Some(p) = numbered(name, "p") {
+                    return self.params.get(p).map(|s| Val::Row(i64::from(*s)));
+                }
+                numbered(name, "c").and_then(|k| self.fresh.get(k).copied())
+            }
+        }
+    }
+
+    fn apply(&self, name: &str, args: &[Val]) -> Option<Val> {
+        let [Val::Row(row)] = args else { return None };
+        let (state, var) = match name.strip_suffix("_n") {
+            Some(pre) => (self.t?, numbered(pre, "v")?),
+            None => (self.s, numbered(name, "v")?),
+        };
+        let var = VarId::at(var);
+        if var.index() >= self.twin.vars().len() || matches!(self.twin.var(var).kind, VarKind::Now)
+        {
+            return None;
+        }
+        self.value(state, var, *row)
+    }
+
+    fn slots(&self, e: EntId) -> Option<usize> {
+        Some(self.twin.slots(e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU8;
+
+    use super::*;
+    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    use crate::lifecycle::tests::{model_from, system_from};
+    use crate::lifecycle::types::{Bounds, Effect, ModelRef, Rhs, Site, Value};
+    use crate::lifecycle::Scope;
+
+    /// Every clause the check holds the encoding to, each reached at one instance: a
+    /// pre-existing `Box` whose variation starts at any value; an `Item` created with a choice
+    /// of its kind, chosen again (`Pick`), given any number (`Bump`), moved by two arms from one
+    /// state (`Move`), and moved and deleted by one step (`Drop`).
+    const ALL: &str = r#"
+variation Kind "種別" { a "A"  b "B"  c "C" }
+entity Box "箱" { id: Int @pk  tag: Kind }
+entity Item "品" { id: Int @pk  kind: Kind  state: Enum(open, mid, done) @default(open)  n: Int @null }
+relate(Item, Box, 0..*:1).optional()
+usecase Add "追加"
+usecase Pick "選ぶ"
+usecase Bump "数える"
+usecase Move "動かす"
+usecase Drop "消す"
+usecase Look "見る"
+creates(Add, Item)
+chooses(Pick, Item.kind)
+sets(Bump, Item.n == present)
+transitions(Move, Item.state, open -> mid)
+transitions(Move, Item.state, open -> done)
+transitions(Drop, Item.state, mid -> done)
+deletes(Drop, Item)
+updates(Look, Box)
+condition Tagged "印"
+holds(Tagged, Box.tag != c)
+applies_to(Tagged, Look)
+condition Kinded "種"
+holds(Kinded, Item.kind != c)
+applies_to(Kinded, Move)
+condition Small "小"
+holds(Small, Item.n < 2)
+applies_to(Small, Drop)
+"#;
+
+    fn one() -> Bounds {
+        Bounds::uniform(NonZeroU8::MIN, 2)
+    }
+
+    fn act(ts: &TransitionSystem, name: &str) -> usize {
+        (ts.actions().iter())
+            .position(|a| a.name == name)
+            .unwrap_or_else(|| panic!("no action {name}"))
+    }
+
+    #[test]
+    fn every_initial_state_and_step_at_one_instance_is_a_model_of_the_encoding() {
+        let ts = system_from(ALL, one());
+        let check = step_faults(&ts, &ts);
+        assert!(check.faults.is_empty(), "{:?}", check.faults);
+        assert_eq!(check.initial, 3, "the three starts of `Box.tag`");
+        for (a, n) in ts.actions().iter().zip(&check.moves) {
+            assert!(*n > 0, "{} made no move", a.name);
+        }
+        // The run's system at more instances, against its twin at one: the encoding the proof
+        // sends is the run's.
+        let model = model_from(ALL);
+        let big = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+        let twin = crate::lifecycle::prove::mining_twin(&model, &Scope::ALL, &big)
+            .expect("the model builds at one instance");
+        let check = step_faults(&big, &twin);
+        assert!(check.faults.is_empty(), "{:?}", check.faults);
+        assert!(check.moves.iter().all(|n| *n > 0), "{:?}", check.moves);
+    }
+
+    /// Each planted fault narrows one clause of the encoding below the native step, and the
+    /// check names the clause it breaks.
+    #[test]
+    fn a_planted_narrowing_fails_the_clause_it_breaks() {
+        let ts = system_from(ALL, one());
+        for (plant, says) in [
+            ("prove_domain", "no model of `Enc::declarations`"),
+            ("prove_initial", "no model of `Enc::initial`"),
+            ("prove_delete", "the step Drop"),
+            ("prove_order", "the step Drop"),
+            ("prove_fork", "the step Move"),
+            ("prove_one_of", "the step "),
+        ] {
+            let check = dropping(plant, || step_faults(&ts, &ts));
+            assert_eq!(check.faults.len(), 1, "{plant}: {:?}", check.faults);
+            assert!(
+                check.faults[0].contains(says),
+                "{plant}: {:?}",
+                check.faults
+            );
+        }
+        // The numbers of a choice alone: `Bump` is the only choice of every number, and the
+        // other choices are dropped.
+        let mut bump = ts.clone();
+        bump.actions.retain(|a| a.name == "Bump" || a.name == "Add");
+        for a in &mut bump.actions {
+            a.effects
+                .retain(|e| !matches!(e, Effect::Choose { numbers: None, .. }));
+        }
+        bump.plans = Default::default();
+        let check = dropping("prove_one_of", || step_faults(&bump, &bump));
+        assert!(
+            check.faults.iter().any(|f| f.contains("the step Bump")),
+            "{:?}",
+            check.faults
+        );
+    }
+
+    /// A write the encoding cannot state is havocked: any value of the var's domain. Here an
+    /// optional key set to a fixed slot, which `value_term` does not name; the havoc must admit
+    /// the slot the native step writes, and one held to the base value does not.
+    #[test]
+    fn a_havocked_write_admits_what_the_native_step_writes() {
+        let mut ts = system_from(ALL, one());
+        let item = ts
+            .entity_ids()
+            .find(|e| ts.entity(*e).id == "Item")
+            .unwrap();
+        let key = ts.entity(item).owners[0];
+        let pick = act(&ts, "Pick");
+        ts.actions[pick].effects.push(Effect::Assign {
+            var: key,
+            param: 0,
+            rhs: Rhs::Lit(Value(1)),
+            site: Site {
+                fact: ModelRef::ColumnEffect(0),
+                span: None,
+            },
+        });
+        ts.plans = Default::default();
+        let terms = Enc { ts: &ts }.step_terms(&ts.actions()[pick]);
+        assert!(!terms.loose.is_empty(), "the write is not encoded");
+        let check = step_faults(&ts, &ts);
+        assert!(check.faults.is_empty(), "{:?}", check.faults);
+        assert!(check.moves[pick] > 0);
+        let check = dropping("prove_havoc", || step_faults(&ts, &ts));
+        assert!(
+            check.faults.iter().any(|f| f.contains("the step Pick")),
+            "{:?}",
+            check.faults
+        );
+    }
+}
