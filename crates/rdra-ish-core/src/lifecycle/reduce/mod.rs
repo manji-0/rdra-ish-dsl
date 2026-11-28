@@ -35,6 +35,7 @@ use super::types::{ActId, EntId, Pred, Value, VarId};
 use super::TransitionSystem;
 
 mod cache;
+pub(in crate::lifecycle) mod exact;
 mod extended;
 mod fold;
 mod hypotheses;
@@ -833,6 +834,27 @@ impl TransitionSystem {
             );
             return Err(Unreduced::Untrusted);
         }
+        // Lemma 6's step (a) (`exact.rs`): each small `Param` fold's bit against the bit its
+        // conditions define, at every point of its read projection. A fault is a tool bug; a
+        // debug or `shadow` build stops here unless a test planted it (`dropped`).
+        // The plant `fold_presence` drops the presence rule of every `T` param.
+        let planted = dropped("fold_presence");
+        let bit = |f: &Fold, s: &StateSlice, c: u8| match planted {
+            true => Fold {
+                t_params: f.t_params.iter().map(|(p, _)| (*p, false)).collect(),
+                ..f.clone()
+            }
+            .holds_fast(self, s, c),
+            false => f.holds_fast(self, s, c),
+        };
+        let (exact_faults, exact_seen) = self.exact_faults(&split, &ext, &bit);
+        if let Some(fault) = exact_faults.first() {
+            crate::shadow_assert!(dropped("fold_presence"), "shadow: exact_faults: {fault}");
+            eprintln!(
+                "warning: a fold's bit failed its check of Lemma 6's step (a) ({fault}); deciding the cone unreduced (a tool bug)"
+            );
+            return Err(Unreduced::Untrusted);
+        }
         // Past the budget, the split without inputs is worth a try when this one had any.
         let over_budget = || match split.inputs.is_empty() && split.folds.is_empty() {
             true => Unreduced::Nothing,
@@ -938,7 +960,9 @@ impl TransitionSystem {
         if std::env::var_os("RDRA_ISH_REDUCTION_SHAPE_STATS").is_some() {
             let chain = std::iter::successors(Some(&reduction), |r| r.inner.as_deref());
             let (depth, up_to_h) = chain.fold((0, false), |(d, h), r| (d + 1, h || r.up_to_h));
-            eprintln!("reduction-shape: depth={depth} up_to_h={up_to_h} {stub_params}");
+            eprintln!(
+                "reduction-shape: depth={depth} up_to_h={up_to_h} {stub_params} {exact_seen}"
+            );
         }
         let mut out = self.clone();
         out.reduction = Some(Arc::new(reduction));
@@ -982,6 +1006,29 @@ impl TransitionSystem {
             return None;
         }
         let (faults, seen) = self.lemma6_faults(&split, &ext);
+        Some((seen, faults.iter().map(ToString::to_string).collect()))
+    }
+
+    /// The check of Lemma 6's step (a) (`exact.rs`) on the extended sub-lifecycle
+    /// `reduced_with` builds for `seeds`, with or without the inputs of S, on `holds_fast`:
+    /// `None` when that attempt builds none or its stub check fails, else what the check read
+    /// and its faults.
+    #[cfg(test)]
+    pub(in crate::lifecycle) fn exact_check(
+        &self,
+        seeds: &[Seed],
+        inputs: bool,
+    ) -> Option<(exact::Seen, Vec<String>)> {
+        let split = self.split_with(seeds, inputs);
+        if split.s.is_empty() || split.s.is_subset(&split.obs) {
+            return None;
+        }
+        let ext = Extended::of(self, &split);
+        if ext.stubs.fault.is_some() {
+            return None;
+        }
+        let bit = |f: &Fold, s: &StateSlice, c: u8| f.holds_fast(self, s, c);
+        let (faults, seen) = self.exact_faults(&split, &ext, &bit);
         Some((seen, faults.iter().map(ToString::to_string).collect()))
     }
 

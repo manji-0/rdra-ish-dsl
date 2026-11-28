@@ -54,7 +54,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 | # | Claim(s) | Fact now read from the code | Rust items | Today | Silent? | Path |
 |---|---|---|---|---|---|---|
 | C1 | A8 (A5, A6, A10, A11, A15) | `Lemma6Hyp` syntactic fields: `kept_rd`, `folded_og`, `folded_names`, `other_names`, `eff_names`, `cover` (the "names" half), `eff_s`, `rise_eff`; and, outside the Lean model, `X`'s initial states are `C`'s projections and each bit starts where `C` starts (`fold_initial`) | `restrict.rs::restrict_to`; `reduce/fold.rs::TransitionSystem::fold_of` (`s_keys`, `touched_t`), `::fold_initial`; `reduce/extended.rs::Extended::build` | **Done (1b):** R (`reduce/lemma6hyp.rs::lemma6_faults`, `FoldKey::Param` folds); D via `lemma6.rs::check` on test cones | yes: a kept guard reading `T`, an effect naming a free `T` param, or a wrong start makes `X` lose steps or states, giving a wrong `ok` | D |
-| C2 | A8 `exact`, A11 | `holds_fast` computes the bit `holdsB` (step (a)); node folds and bit groups are on paper | `fold.rs::Fold::holds`, `::holds_fast`, `::as_node`, `::strip_links`, `push_bits` | K (one action, small bounds); debug/shadow twin `fold/reference.rs` | yes: a bit that is false where it should be true drops an `S` step, giving a wrong `ok` | D |
+| C2 | A8 `exact`, A11 | `holds_fast` computes the bit `holdsB` (step (a)); node folds and bit groups are on paper | `fold.rs::Fold::holds`, `::holds_fast`, `::as_node`, `::strip_links`, `push_bits` | **R (5a): `reduce/exact.rs::exact_faults`** on `Param` folds of at most 2^16 points; K (four harnesses, a node fold's among them); debug/shadow twin `fold/reference.rs` | yes: a bit that is false where it should be true drops an `S` step, giving a wrong `ok` | D |
 | C3 | A8 (`local_`, `shape`, `new_writes`), A18 (`Built`, `WF`) | the code's actions are in the slot syntax of `SymActModel.lean`; `candidate_slots` filters by role first; a `New` row has its `Create`; an `Earlier` param has a run-mark conjunct; every term reads its own entity's row | `build/actions.rs`; `explore/moves.rs::candidate_slots`; `types.rs::Action`, `Pred`, `Effect` | **R (1c): `build/syntax.rs::TransitionSystem::slot_syntax_faults`** (`WF`, `Built`, the roles' `Rows.cand`); M on the model; `candidate_slots`' order read | yes, but only through other points: if the syntax is wrong, the Lean theorems do not apply | D |
 | C4 | A1, B6, `Local` (2) | a step changes only `Wr(a)` | `explore/successor.rs::Successor`; `explore/plan.rs::check_writes`, `Plan::writes`; `moves.rs::each_successor`; `cone.rs::action_writes` | **Done (3a):** R per write in every build (`Successor`); M per whole step in debug/shadow (`Twin::Writes`); that `Successor` is the only writer and starts from `s` read | yes: an unlisted write lets a cone drop a writer, giving a wrong `ok` | D, P (step pruning) |
 | C5 | `Local` (3) | what a step writes is a function of `Rd(a) ∪ Wr(a)` | `each_successor`, `Plan` | read; no harness (Kani on `each_successor` did not finish) | yes | D |
@@ -144,6 +144,35 @@ fold past the limit gets the
 widened Kani harnesses (node folds, `<`/`=`/`!=` between columns, 3 `T` params, slot count 3,
 a group's disjunction); the check stays read there, and the run says so through a counter
 (`RDRA_ISH_SHADOW_STATS`-style).
+
+*Done (5a).* `reduce/exact.rs::TransitionSystem::exact_faults` runs in `reduced_with` after
+`lemma6_faults`. For each `FoldKey::Param` fold of `X` whose projection (each value of each
+slot of the vars `Fold::reads` names, the other bytes at the cone's first initial state, times
+the key's slots) has at most 2^16 points, it walks the points with one state buffer, nothing
+kept, and compares `holds_fast` with `holdsB`: the `T` params and their presence rule are
+recomputed from the roles and `S_v`, every binding is walked by an odometer with the key at
+`c`, and the folded guards are evaluated with `eval`. Each fold of a group must also be keyed
+over as many slots as the group's bit var (the width `push_bits` reads). A fault warns and
+decides the cone unreduced; a debug or `shadow` build panics with `shadow: exact_faults`. Node
+folds and folds past the limit stay read, and `RDRA_ISH_REDUCTION_SHAPE_STATS` counts them
+on its `reduction-shape:` line (`exact_enumerated`, `exact_too_large`, `exact_linked`). On
+the samples, the domain samples and the corpus at `Bounds::STATES` and `Bounds::VERIFY`, the
+top-level attempts enumerate 176 `Param` folds (18,909 points in all), none is too large, and
+6 are node folds (`every_fold_bit_meets_lemma_6s_step_a`). The planted bits of
+`exact.rs::tests` (key free, presence dropped, any guard, first binding only) and a widened
+bit var each fail the check. A release build with the key left at slot 0 in `holds_fast`
+warns on clinic-ops and decides that cone unreduced. Kani gained
+`a_fold_keyed_by_its_s_row_holds_at_every_operator` (92 s, 9.4 GB) and
+`a_node_fold_holds_where_its_row_is_present_and_its_body_holds` (14 s, 1.2 GB, on the body
+without the link's `True`: with the conjunction, CBMC unwinds `eval` through every kind of
+`Pred` and does not finish in 25 minutes). Each fails on a planted bug: `rest /= n` dropped, and the
+row's presence skipped. A harness for three `T` params does not finish in 10 minutes at 2 slots,
+so the unit tests alone take that action. No harness takes a slot count of 3 with the `S`
+key (CBMC's symbolic execution alone passes ten minutes) or a group's disjunction, which is
+`any` over folds the run-time check certifies one by one. Measured at `RDRA_JOBS=1` `verify`, three runs each, stdout and
+stderr byte-identical with main: patent-ops 45.16–45.19 → 45.15–45.17 G instructions, max
+RSS 187.7–187.8 → 187.6 MB; clinic-ops 141.19–141.23 → 141.18–141.22 G, max RSS 1004.7–1005.2
+→ 1005.3–1005.7 MB. Those samples' reductions reach 0 and 1 `Param` folds.
 
 **C3, R and L.** R: `slot_syntax_faults(&TransitionSystem)` at the end of `build`. It
 checks that each action is in the grammar `SymActModel.lean` takes: role conjuncts first,
@@ -678,7 +707,7 @@ and the planted-bug test that every certificate needs (as
 | 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.7% instructions on patent-ops, +0.6% on clinic-ops, of which the check itself is under 0.1% (a run without symmetry, which makes no call, shows +0.6%: code layout), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
 | 4 | 4b liveness witness, orbit (**Done**) | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a; runs only up to symmetry, and no sample sets `symmetry`, so only `--symmetry always` reaches it: of the samples with liveness properties, patent-ops (60,626 pairs) and food-permit-ops (176 pairs) call the orbit search once each, insurance-claim-ops not at all. Measured at `RDRA_JOBS=1` `verify --symmetry always`, main → branch: 82.99–83.04 → 83.24–83.27 G instructions on patent-ops (+0.3%), 290.92–290.93 → 290.69–290.74 G on food-permit-ops (−0.1%), 668.80–668.88 → 668.34 G on insurance-claim-ops (−0.1%); default `verify` on patent-ops, which makes no call, 83.08 → 82.99–83.00 G (−0.1%), so the last three are code layout; max RSS within the run-to-run spread (patent-ops 195–196 MB, food-permit-ops 1,215–1,218 MB, insurance-claim-ops 1,134–1,191 MB on both); stdout and stderr byte-identical | A23 search code → W; LiveEqui partially R (initial states, lasso states); π per edge stays read off counterexamples (needs a second expansion) | 3b, 4a |
-| 5 | 5a fold exactness | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / table freed after | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
+| 5 | 5a fold exactness (**Done**) | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / nothing kept; measured at `RDRA_JOBS=1` `verify`: within run-to-run spread on patent-ops and clinic-ops (−0.02% to 0% instructions), max RSS within 0.1% | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
 | 5 | 5b input monotonicity on rises | C6 | R | 2 d | per rise edge, already walked / 0 | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
 | 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |

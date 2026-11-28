@@ -183,6 +183,10 @@ Every run, in every build:
   the syntactic fields of `Lemma6Hyp` and its initial states
   (`reduce/lemma6hyp.rs::lemma6_faults`, A8, A11), and decides the cone unreduced on a
   fault;
+- checks each `FoldKey::Param` fold's bit whose read projection has at most 2^16 points at
+  every point of it against the bit Lemma 6's step (a) defines (`Lemma6Hyp.exact`), and each
+  group of folds sharing a bit for the bit's width (`reduce/exact.rs::exact_faults`, A8,
+  A11), and decides the cone unreduced on a fault;
 - certifies the stability of the reduction's partition and falls back to the sweeps'
   partition when the certificate fails, which it certifies the same way and by a marking of
   its own, or decides the cone unreduced (`partition/reference.rs::stable`,
@@ -324,11 +328,13 @@ not a bound on what exists.
 - **A10.** Rests on A8 (its nested case and the run up to `H` are sketched; its flat case rests on the facts read
   from the code). That the guards give `Pre` at each step is read from the code, and the
   write-graph model of `monotone_vars` is not joined to the action model of Lemma 5.
-- **A11.** The fold equivalence is read from `fold_of` and `holds_fast`, not derived in Lean
-  (`Lemma6Hyp.exact`); Kani proves it for one action at small bounds (`reduce/fold.rs::proofs`),
-  and it is tested on the models and bounds of the fold tests otherwise; node
-  folds and bit groups are argued on paper, outside the Lean model; the nested case and the
-  run up to `H` are sketched (A8).
+- **A11.** The fold equivalence (`Lemma6Hyp.exact`) is checked at run time for every
+  `Param` fold whose read projection has at most 2^16 points (`reduce/exact.rs`), which
+  every `Param` fold of the samples and the corpus is at the tested bounds; past that, and for node folds, it is
+  read from `fold_of` and `holds_fast`, with Kani proofs for the harnesses' folds at small
+  bounds (`reduce/fold.rs::proofs`) and the fold tests' models otherwise; node folds and bit
+  groups are argued on paper, outside the Lean model; the nested case and the run up to `H`
+  are sketched (A8).
 - **A13.** No test makes `reduced_with` reject a reduction past the TLA+ cell budget; that
   rejection is read from the code only.
 - **A14.** No test targets the cone of its own that a dropped check gets.

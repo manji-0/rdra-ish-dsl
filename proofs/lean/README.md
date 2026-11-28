@@ -305,8 +305,9 @@ The proofs assume the following hypotheses and do not derive them:
     ([below](#definition-3-and-lemma-5-over-actions)). Lemma 6's model reads a param fold's
     bit and takes `Fold::holds` computing it exactly as the hypothesis `Lemma6Hyp.exact`.
     Over the slot model `exact_holdsB` proves it for the bit `holdsB` that the fold's
-    conditions define, so what is read from the code is that `holds_fast` computes
-    `holdsB`. Node folds and groups of folds that share a bit are not modelled. Lemma 5 (e) enters
+    conditions define, so what is left is that `holds_fast` computes `holdsB`. Every build
+    checks that on each `Param` fold whose read projection has at most 2^16 points, at every
+    point (`reduce/exact.rs::exact_faults`); past that it is read from the code. Node folds and groups of folds that share a bit are not modelled. Lemma 5 (e) enters
     `a15` and `a8_plain_iff` as fair instances given on `T_a` labels.
 - **A15, the rest of the theorem.**
   - The run's search is the abstract one of
@@ -710,10 +711,11 @@ the code:
   `S_v ∪ inputs`.
 - `fold_sa`, `folded_og` (R): a fold belongs to an `S_a` action, and its folded guards are
   conjuncts of it.
-- `exact`: step (a), `Fold::holds` computes the bit exactly. The bit at slot `c` holds at
-  `t` iff some binding with the key at `c` puts each `T` parameter whose role needs a
-  present row on one and makes every folded guard true. It is stated for every slot number,
-  where the code has bits only for the key entity's slots.
+- `exact` (R on a `Param` fold whose read projection has at most 2^16 points,
+  `reduce/exact.rs::exact_faults`; read past it): step (a), `Fold::holds` computes the bit
+  exactly. The bit at slot `c` holds at `t` iff some binding with the key at `c` puts each
+  `T` parameter whose role needs a present row on one and makes every folded guard true. It
+  is stated for every slot number, where the code has bits only for the key entity's slots.
 - `folded_names` (R, with `FoldSpec.no_next`): the folded guards name only `T` parameters
   and the key (`fold_of` lets them name at most one `S` parameter, which is then the key).
 - `other_names`, `eff_names` (R): no other conjunct and no effect names a `T` parameter but
@@ -939,8 +941,9 @@ reads holds neither, and `inputs_col` holds by the construction of the inputs al
 
 What stays a hypothesis: `lemma5`, Lemma 5 (a)(b), which Definition 3 gives
 (`lemma5ab_of_closed`) and `split_faults` checks; `Inputs`; and step (a), which
-`exact_holdsB` proves for `holdsB`, so what is read from the code is that `Fold::holds` is
-`holdsB`. `Built` is what the builder gives. `bind` holds as `ext` runs `bind_stub_params`,
+`exact_holdsB` proves for `holdsB`, so what is left is that `Fold::holds` is `holdsB`,
+which every build checks on each `Param` fold whose read projection has at most 2^16 points
+(`reduce/exact.rs::exact_faults`) and which is read from the code past it. `Built` is what the builder gives. `bind` holds as `ext` runs `bind_stub_params`,
 `keyOf` keeps only a fold whose key `restrict_to` keeps, and `StubCheck` is not read. `WF` is
 not used.
 
