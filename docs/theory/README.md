@@ -169,6 +169,9 @@ Every run, in every build:
   and decides on the whole system when one fails, and checks every restriction to a cone
   against what Definition 2 lets it drop, stopping the run as a tool error when one does not
   (`cone_check.rs`, A1);
+- holds each write a step makes to the state bytes of its action's `Wr(a)`, through
+  `explore/successor.rs::Successor`, the only handle through which `each_successor` can write
+  the successor, and stops as a tool error on a write outside them (A1, B6);
 - panics on an edge number past `u32` instead of wrapping it (`core/explore/edges.rs::edge_number`,
   and the orbit self-edge index of `core/explore/bfs.rs::Bfs::take`, N1);
 - checks the split of a reduced cone against Lemma 5 and the counted rule
@@ -260,8 +263,9 @@ not a bound on what exists.
 
 **Cones, the reduction, and symmetry**
 
-- **A1.** A release build does not check that a step changes only the variables `Wr(a)`
-  names; debug and `shadow` builds do. No Kani harness proves it.
+- **A1.** A release build checks each write a step makes against `Wr(a)`, not the whole
+  step: that the successor starts as the pre-state and that `Successor` writes only what it
+  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves it.
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
   a step's action by name and the use case's name with the list it checks. That every caller
   that reads `Trace::vouched` annotates the trace first is a reading of the code. No walked
@@ -349,8 +353,8 @@ not a bound on what exists.
 - **B2.** A proof compares with its own system only the builds its printed `--int-range-max`
   range was found by, the two ends among them; between them Lemma U is a reading of the code,
   checked by the reference interpreter on its subset.
-- **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked in debug and
-  `shadow` builds only.
+- **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked write by
+  write on the native step in every build (A1), and read on the encoding.
 - **B7.** No test checks that an unstateable rule is `out of scope`, that a guard is dropped or
   a write havocked, or the `note:` line.
 - **B9.** No test plants a false or capped mined lemma.

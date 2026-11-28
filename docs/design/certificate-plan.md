@@ -2,8 +2,8 @@
 
 Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10), 1b
 (C1, C7, C8, C15), 1c (C11, C3's R half, C33) and 2a (C22, C24, C25) are implemented and
-measured (marked **Done** below). Phase 3a (C4) is measured and over its budget, so it is not
-implemented. Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
+(**Done**); its whole-state form is measured over budget and not used. Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -55,7 +55,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 | C1 | A8 (A5, A6, A10, A11, A15) | `Lemma6Hyp` syntactic fields: `kept_rd`, `folded_og`, `folded_names`, `other_names`, `eff_names`, `cover` (the "names" half), `eff_s`, `rise_eff`; and, outside the Lean model, `X`'s initial states are `C`'s projections and each bit starts where `C` starts (`fold_initial`) | `restrict.rs::restrict_to`; `reduce/fold.rs::TransitionSystem::fold_of` (`s_keys`, `touched_t`), `::fold_initial`; `reduce/extended.rs::Extended::build` | **Done (1b):** R (`reduce/lemma6hyp.rs::lemma6_faults`, `FoldKey::Param` folds); D via `lemma6.rs::check` on test cones | yes: a kept guard reading `T`, an effect naming a free `T` param, or a wrong start makes `X` lose steps or states, giving a wrong `ok` | D |
 | C2 | A8 `exact`, A11 | `holds_fast` computes the bit `holdsB` (step (a)); node folds and bit groups are on paper | `fold.rs::Fold::holds`, `::holds_fast`, `::as_node`, `::strip_links`, `push_bits` | K (one action, small bounds); debug/shadow twin `fold/reference.rs` | yes: a bit that is false where it should be true drops an `S` step, giving a wrong `ok` | D |
 | C3 | A8 (`local_`, `shape`, `new_writes`), A18 (`Built`, `WF`) | the code's actions are in the slot syntax of `SymActModel.lean`; `candidate_slots` filters by role first; a `New` row has its `Create`; an `Earlier` param has a run-mark conjunct; every term reads its own entity's row | `build/actions.rs`; `explore/moves.rs::candidate_slots`; `types.rs::Action`, `Pred`, `Effect` | **R (1c): `build/syntax.rs::TransitionSystem::slot_syntax_faults`** (`WF`, `Built`, the roles' `Rows.cand`); M on the model; `candidate_slots`' order read | yes, but only through other points: if the syntax is wrong, the Lean theorems do not apply | D |
-| C4 | A1, B6, `Local` (2) | a step changes only `Wr(a)` | `explore/plan.rs::check_writes`, `Plan::writes`; `moves.rs::each_successor`; `cone.rs::action_writes` | M in debug/shadow only (`Twin::Writes`); release unchecked | yes: an unlisted write lets a cone drop a writer, giving a wrong `ok` | D, P (step pruning) |
+| C4 | A1, B6, `Local` (2) | a step changes only `Wr(a)` | `explore/successor.rs::Successor`; `explore/plan.rs::check_writes`, `Plan::writes`; `moves.rs::each_successor`; `cone.rs::action_writes` | **Done (3a):** R per write in every build (`Successor`); M per whole step in debug/shadow (`Twin::Writes`); that `Successor` is the only writer and starts from `s` read | yes: an unlisted write lets a cone drop a writer, giving a wrong `ok` | D, P (step pruning) |
 | C5 | `Local` (3) | what a step writes is a function of `Rd(a) ∪ Wr(a)` | `each_successor`, `Plan` | read; no harness (Kani on `each_successor` did not finish) | yes | D |
 | C6 | A10 | the guards give `Pre` at each step; `Monotone.lean`'s write graph is not joined to the action model; `split.rs::acyclic` decides `Acyclic` | `split.rs::monotone_vars`, `::acyclic`; `narrow.rs`; `Reduction::rises_from` | read; R checks 5(d) statically, but with `monotone_vars` itself | yes: a non-monotone input breaks the quotient (wrong `ok`) | D |
 | C7 | A9 | the sweeps' fallback partition meets `Sweep.Cert`; `stuttering_blocks` computes the marked set | `partition.rs::quotient_blocks`; `partition/reference.rs::stable`, `::stuttering_blocks`, `::same_partition` | **Done (1b):** R on the fallback (`stable` and `marking_splits_nothing`); the main path's marking stays read, twin in debug/`shadow` | yes, on the fallback only | D |
@@ -171,33 +171,75 @@ check. Still read: that `candidate_slots` filters by role before any guard (the 
 executes the syntax as Lean's semantics does (C4, C5, C28). The walk over the samples, the
 domain samples and the corpus at two bounds finds no fault.
 
-**C4, R, gated on measurement.** Keep `Plan::writes` in release builds as a word mask
-(`Vec<u64>`, one bit per byte, so RSS stays flat: it is per action, not per state). In
-`each_raw_move`, after `holds`, check that `(s ^ next) & !mask` is zero word by word. The
-successor and `s` are hot in cache, since the table hashes `next` next. Expect less than 1% of
-instructions; the measurement decides. A failure is a `tool_error` for the cone (no
-fallback: the whole system runs the same step). It shares only the packing. Classes
-change: A1 and B6 go from M (debug) to R.
+**C4, R per write (Done, 3a).** `each_successor` gets the successor only as an
+`explore/successor.rs::Successor`. Its state is a private field, so the effects can write it
+only through `Successor::set` and `::fork`. Each of those checks the target byte
+(`offset + slot`) against the action's bytes of `action_writes` (`Plan::writes`, one `bool`
+per state byte per action, kept in every build) before it writes. A byte outside them stops
+the run as a tool error that names the action and the var (`tool error: a step of … changes
+…, which action_writes leaves out`). A debug or `shadow` build panics with `shadow:` first.
+The check catches:
 
-*Measured (3a): over budget, so C4 stays read.* The form above, built with the mask kept
-beside the plans in every build and checked in `each_raw_move` after `holds`, costs more than
-the 1% target. Every edge of a run comes through `each_raw_move` (`each_successor` has no
-other caller that makes edges; `scan_guards` reads successors only for guard diagnostics).
-The check reads the raw step, before `moves_of_into` moves a reduced representative.
-The measurement used release builds of main and the branch, `RDRA_JOBS=1`, and `verify` at
-the default bounds. There were 3 interleaved runs each. Stdout and stderr were
+- a write to a var `action_writes` misses;
+- a slot past its var's last that lands on a byte the action does not write;
+- a write past the state's end;
+- a write that leaves an unwritten byte's value as it was.
+
+A slot overrun onto another byte of `action_writes` passes. The step then still changes only
+`Wr(a)`, which is all that A1 and B6 take. Its value is C5's and C28's concern. A debug or
+`shadow` build also keeps the whole-state check: `check_writes` compares every whole step
+with the same bytes (`Twin::Writes`).
+
+Compared with a whole-state check, three facts stay read:
+
+- `Successor::start` copies `s` into the successor;
+- `Successor`'s own methods write only the bytes they check (under 100 lines, no `unsafe`);
+- what the caller's `found` does with the successor after the hand-off (canonicalization in
+  `moves_of_into`) is not a step write.
+
+That `each_successor` has no other writable handle is structural. It holds no `&mut State`,
+and it cannot reach `found` (a private field of `Successor`) or the scratch state (borrowed by
+`Successor`). `s` is a `&StateSlice`, and `moves.rs` has no `unsafe`. A direct write to
+`next.next.0` or a call to `next.found` in `each_successor` does not compile (E0616). Every
+edge of a run comes through `each_raw_move`. `scan_guards` reads its successors through the
+same `Successor`.
+
+Planted faults: a `Create` that also writes a column is caught as a release tool error and as
+a debug `shadow:` panic. So are a slot past the existence var's last and a slot past the
+state's end. The direct write does not compile. The tests are
+`successor.rs::tests::a_write_is_caught_exactly_when_its_action_does_not_write_the_cell`
+(every var and slot, one past each var, and past the end, on order.rdra and ec-site),
+`::a_choice_is_held_to_the_cells_its_action_writes`, and
+`tests/cone.rs::a_run_stops_at_a_write_action_writes_misses` (a planted `action_writes`
+writer stops a run, in debug and release).
+
+*Measured.* The measurement used release builds of main and the branch, `RDRA_JOBS=1`, and
+`verify` at the default bounds. There were 3 interleaved runs each. Stdout and stderr were
 byte-identical.
 
-| Sample | Steps checked | Mean width | Instructions, main | Instructions, with C4 | Max RSS median, main → C4 |
+| Sample | Instructions, main | Instructions, per-write C4 | Max RSS median, main → C4 |
+|---|---|---|---|
+| patent-ops | 45.28–45.29 G | 45.46–45.48 G (+0.41%) | 187.9 → 187.7 MB |
+| clinic-ops | 140.64–140.74 G | 141.08–141.15 G (+0.31%) | 1006.3 → 1004.5 MB |
+
+That is about 31 instructions per step on patent-ops and 12 on clinic-ops, against the 6.1 M
+and 36.4 M steps below. The cost grows with the effects a step applies, not with the state's
+width.
+
+*The whole-state form, measured over budget and not used.* That form checks every successor
+in `each_raw_move`, after `holds`: `(s ^ next) & !mask` must be zero word by word. It needs
+no reading of `Successor`. The measurement setup was the same as above.
+
+| Sample | Steps checked | Mean width | Instructions, main | Instructions, whole-state | Max RSS median, main → whole-state |
 |---|---|---|---|---|---|
 | patent-ops | 6.1 M | 44 B | 45.08–45.11 G | 45.76 G (+1.45%) | 191.7 → 190.7 MB |
 | clinic-ops | 36.4 M | 40.5 B | 141.23–141.31 G | 144.14–144.19 G (+2.05%) | 1008.4 → 1007.7 MB |
 
-RSS does not rise. The check costs about 66–78 instructions per step, against about 7,300
-(patent-ops) and 3,900 (clinic-ops) per step for the whole run. Those 66–78 instructions
-include the mask's code-shape effect. A build that keeps the mask but never calls the check
-already retires +0.6% on patent-ops, and that share moves by ±0.4% with how the mask is
-stored. The other variants measured on patent-ops:
+It costs about 66–78 instructions per step, against about 7,300 (patent-ops) and 3,900
+(clinic-ops) per step for the whole run. That count includes the mask's code-shape effect. A
+build that keeps the word mask but never calls the check already retires +0.6% on
+patent-ops. That share moves by ±0.4% with how the mask is stored. The other variants
+measured on patent-ops:
 
 | Variant | patent-ops |
 |---|---|
@@ -207,19 +249,7 @@ stored. The other variants measured on patent-ops:
 | 16-byte words, masks in an array beside the plans | +2.0% |
 
 A tighter loop saves perhaps 20 instructions a step, about 0.3%, and does not bring the cost
-under 1%. The implementation and its tests are on the branch `cert/phase-3a-release-check`.
-The tests are: the byte test over whole, last and short words; the planted `action_writes`
-writer that stops a run; and the direct step test.
-
-*Proposed cheaper form (a different certificate, not yet measured).* Test each write that
-`each_successor` makes, not each successor. Each `State::set` target cell
-(`offset + slot`) is tested against the action's cell mask, so the cost scales with the
-effects a step applies, not with the state's width. The same test catches a slot out of
-range. One fact stays read: that `each_successor` writes the successor only through that
-setter. A wrapper type around the successor that exposes only the checked setter would make
-that fact structural. It is a weaker claim than C4's, which compares whole states, so it would
-get its own row and its own measurement, and A1 and B6 would keep their present classes until
-then.
+under 1%. Its implementation and tests are on the branch `cert/phase-3a-release-check`.
 
 **C5, not certifiable at run time.** The functional dependence on `Rd ∪ Wr` needs two
 states that agree on `Rd ∪ Wr` and differ elsewhere. C28's independent step comparison
@@ -546,7 +576,7 @@ and the planted-bug test that every certificate needs (as
 | 1 | 1b reduction syntax (**Done**) | C1, C7, C8, C15 | R | 5 d | once per reduction, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.4% instructions on patent-ops, +0.1% on clinic-ops (code layout: the checks themselves retire under 2.5M), max RSS within run-to-run spread | A8's 8 fields, half of `cover` and `X`'s initial states move from read to R (`FoldKey::Param` folds); A9 fallback and marking, A12, A3 → R; N16's two internal facts → R | none |
 | 1 | 1c cone and build syntax (**Done**) | C11, C3 (R half), C33 | TV, R | 3 d | once per cone/build, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.2% instructions on patent-ops, +0.04% on clinic-ops, max RSS within the spread a one-string change to main gives | residual risk 1 "cone choice" → TV; A8/A18 syntax tie → R; T1 aliasing assumption → R | none |
 | 2 | 2a prover TVs (**Done**) | C22, C25, C24 | TV, W | 5 d | `--prove` only: ms + two builds already made + states × helper lemmas / 0 | B1 compare → TV; B2 Lemma U, B3 → TV; false helper lemmas → W on explored states (B16 unchanged) | none |
-| 3 | 3a step writes in release (measured, over budget: stays read) | C4 | R | 2 d + measure | per successor, target < 1% / 0 (per-action mask); measured at `RDRA_JOBS=1` `verify`: +1.45% instructions on patent-ops, +2.05% on clinic-ops (66–78 per step), max RSS unchanged | none until a cheaper form passes (see C4) | none |
+| 3 | 3a step writes in release, per write (**Done**) | C4 | R | 2 d + measure | per write a step makes, target < 1% / 0 (per-action byte mask); measured at `RDRA_JOBS=1` `verify`: +0.41% instructions on patent-ops, +0.31% on clinic-ops, max RSS unchanged, stdout and stderr byte-identical (the whole-state form: +1.45% and +2.05%, not used) | A1's step-writes half and B6 → R (per write; `Successor`'s start and own writes read) | none |
 | 3 | 3b canonical membership | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker | A21 "member of the orbit" → R, "function of the state" → K; T13 canonical gap → K | none |
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
 | 4 | 4b liveness witness, orbit | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a | A23 search code → W; LiveEqui partially R | 3b, 4a |
@@ -576,8 +606,8 @@ run-time check. Phases 6–8 are larger and mostly help CI or opt-in runs.
 
 - **Shared primitives** that the checkers read too: the parser, `build_model`, the AST types,
   `eval` / `holds_bound`, `pred_reads` (Kani on depth-1 shapes), `action_reads` /
-  `action_writes` (held to every step in debug and `shadow` builds only, since C4 is over
-  budget in release), `fair_instance`, the packing (Kani),
+  `action_writes` (held to every write of a step in every build, and to every whole step in
+  debug and `shadow` builds), `fair_instance`, the packing (Kani),
   and the edge list. Each certificate above names which of them it uses.
 - **The builder outside the reference subset** (C28), and the functional-dependence half of
   `Local` (C5). The only independent check of these is the reference interpreter. The
