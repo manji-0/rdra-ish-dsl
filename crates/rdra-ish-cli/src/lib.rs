@@ -14,6 +14,7 @@ mod list_output;
 mod load;
 mod memory;
 mod next;
+pub mod panic_report;
 mod paths;
 pub mod property_cone;
 mod prove;
@@ -321,7 +322,10 @@ pub fn run() -> Result<()> {
             }
         }
 
-        Commands::Lsp => rdra_ish_lsp::run_stdio(),
+        Commands::Lsp => {
+            panic_report::uninstall();
+            rdra_ish_lsp::run_stdio()
+        }
 
         Commands::Fmt {
             inputs,

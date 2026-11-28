@@ -891,7 +891,9 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap. The CI jobs that verify
   the samples, the corpus and engine agreement build with the `ci-checked` profile of the
   workspace `Cargo.toml` (release with `overflow-checks`), so an arithmetic overflow panics
-  there; the `release` profile, which users run, wraps silently.
+  there; the `release` profile, which users run, wraps silently. A panic of the CLI prints
+  under the label `tool error: rdra-ish <version> panicked at ...` and exits 101
+  (`crates/rdra-ish-cli/src/panic_report.rs`, [CLI reference](../cli-reference.md#conventions)).
 - **Fairness reading.** Every liveness `ok` rests on N9's (⇒) direction, hence on
   [assumption τ](#the-fairness-model).
 - **Determinism of memory stops beside other runs** rests on the reruns of N4.
