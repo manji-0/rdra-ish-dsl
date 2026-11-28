@@ -111,8 +111,11 @@ violation in TLC.
 
 Under `--with-tlc`, `verify` runs these specs on each entity cone BFS explored to the end, up
 to 100,000 states. TLC must name the same states without a witness, each deadlock it
-reports must be one BFS reports, and on a cone `verify` did not reduce it must count as many
-distinct states as BFS. A run that breaks any of these prints `error[EngineDisagreement]`. One
+reports must be one BFS reports, and it must count as many distinct states as BFS, wherever
+it counts them: in the deadlocks run, or, on a module with no `Deadlock_` check, in a
+witnesses run of up to 1,000 states. A run that breaks any of these prints
+`error[EngineDisagreement]`. A module the print-time checks fault is not run, and `verify`
+prints `error[TlaPrintFault]` for it. One
 line per module says what TLC found:
 
 ```

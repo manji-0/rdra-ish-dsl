@@ -460,7 +460,7 @@ struct Observed {
     escalated: BTreeMap<String, Vec<(Option<u8>, V)>>,
     /// Errors found by the escalation: their trace header says `at <n> instances`.
     escalated_errors: BTreeSet<String>,
-    /// `error[EngineDisagreement]` and `error[LassoFault]` lines.
+    /// `error[EngineDisagreement]`, `error[LassoFault]` and `error[TlaPrintFault]` lines.
     faults: Vec<String>,
     /// The `M` of `can_reach (BFS on N cones): N checked, M violated`, which may end in
     /// `, K not decided`.
@@ -572,7 +572,9 @@ impl Observed {
                 }
                 if escalated {
                     out.escalated_errors.insert(name);
-                } else if name == "EngineDisagreement" || name == "LassoFault" {
+                } else if ["EngineDisagreement", "LassoFault", "TlaPrintFault"]
+                    .contains(&name.as_str())
+                {
                     if !out.faults.iter().any(|f| f == line) {
                         out.faults.push(line.to_string());
                     }

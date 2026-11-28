@@ -96,16 +96,6 @@ pub(crate) fn run_export(
                 state_models,
             } = tla_export(&model, bounds, &module_name)?;
             gate(&Lifecycle::new(&program, &model, caps), Reads::System)?;
-            // A module the print-time checks fault (`TlaBundle::faults`) is not written.
-            for b in std::iter::once(&bundle).chain(state_models.iter().map(|(b, _)| b)) {
-                if !b.faults.is_empty() {
-                    bail!(
-                        "the TLA+ module {} does not print the system (a tool bug): {}",
-                        b.module_name,
-                        b.faults.join("; ")
-                    );
-                }
-            }
             write_tla(out, bundle, state_models)
         }
     }
@@ -130,7 +120,17 @@ pub(crate) fn tla_file(out: &Path) -> Option<(PathBuf, String)> {
 
 /// Write the bundle where `-o` points: `X.tla` and its `X.cfg`, `X.cfg` and its `X.tla`, or
 /// the bundle's own module name under a directory. The state-model modules go beside it.
+/// When the print-time checks fault any module (`TlaBundle::faults`), nothing is written.
 fn write_tla(out: &Path, bundle: TlaBundle, state_models: Vec<(TlaBundle, String)>) -> Result<()> {
+    for b in std::iter::once(&bundle).chain(state_models.iter().map(|(b, _)| b)) {
+        if !b.faults.is_empty() {
+            bail!(
+                "the TLA+ module {} does not print the system (a tool bug): {}",
+                b.module_name,
+                b.faults.join("; ")
+            );
+        }
+    }
     let ext = out.extension();
     let (tla_path, cfg_path) = if ext.is_some_and(|e| e == "tla") {
         (out.to_path_buf(), out.with_extension("cfg"))
@@ -414,4 +414,46 @@ pub fn checked_system(model: &SemanticModel, bounds: Bounds, scope: &Scope) -> R
         bail!("the lifecycle model has errors; no TLA+ written");
     }
     Ok(built)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A module the print-time checks fault is not written, nor any module beside it, and the
+    /// error names the module and its faults. A debug build panics at the print itself, so
+    /// the fault is set by hand on a module that printed without one.
+    #[test]
+    fn export_writes_nothing_when_a_module_is_faulted() {
+        let case = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/engine_corpus/cone_fold_key_dropped.rdra");
+        let model = rdra_ish_core::load_project(&[case], None)
+            .expect("the case loads")
+            .model;
+        let export = |faulted: bool| {
+            let mut e = tla_export(&model, Bounds::VERIFY, "RdraSpec").expect("it prints");
+            assert!(e.whole.faults.is_empty());
+            assert!(e.state_models.iter().all(|(b, _)| b.faults.is_empty()));
+            if faulted {
+                let (last, _) = e.state_models.last_mut().expect("a state-model module");
+                last.faults
+                    .push("Succ: cell 13 of Succ_Use is not class 12's moves".to_string());
+            }
+            e
+        };
+        let dir = std::env::temp_dir().join(format!("rdra-ish-export-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let e = export(true);
+        let module = e.state_models.last().expect("one").0.module_name.clone();
+        let err = write_tla(&dir, e.whole, e.state_models).expect_err("a faulted module");
+        assert_eq!(
+            err.to_string(),
+            format!("the TLA+ module {module} does not print the system (a tool bug): Succ: cell 13 of Succ_Use is not class 12's moves")
+        );
+        assert!(!dir.exists(), "nothing is written");
+        let e = export(false);
+        write_tla(&dir, e.whole, e.state_models).expect("no fault, so it writes");
+        assert!(dir.join("RdraSpec.tla").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

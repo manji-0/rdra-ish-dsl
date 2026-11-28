@@ -151,3 +151,91 @@ pub(super) fn report_properties(
     out.capped = capped;
     out
 }
+
+/// The modules of a run that the print-time checks fault (`TlaBundle::faults`, C35 and C36
+/// of docs/design/certificate-plan.md), by module, each fault as its module printed it. A
+/// module printed twice (the whole-model module of a property, for `-o` and for TLC) is
+/// listed once.
+#[derive(Default)]
+pub(super) struct PrintFaults(std::collections::BTreeMap<String, Vec<String>>);
+
+impl PrintFaults {
+    pub(super) fn add<'a>(&mut self, modules: impl IntoIterator<Item = (&'a str, &'a [String])>) {
+        for (module, faults) in modules {
+            if !faults.is_empty() {
+                self.0.insert(module.to_string(), faults.to_vec());
+            }
+        }
+    }
+
+    /// One `error[TlaPrintFault]` line per module and clause, `<module> [<clause>]: <the
+    /// first fault>`, with how many more the clause has; the module's comments list them all.
+    pub(super) fn lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (module, faults) in &self.0 {
+            // Each clause's faults in the order the checks found them, the clauses too.
+            let mut clauses: Vec<(&str, Vec<&str>)> = Vec::new();
+            for f in faults {
+                let (clause, what) = f.split_once(": ").unwrap_or(("?", f));
+                match clauses.iter_mut().find(|(c, _)| *c == clause) {
+                    Some((_, whats)) => whats.push(what),
+                    None => clauses.push((clause, vec![what])),
+                }
+            }
+            for (clause, whats) in clauses {
+                let more = match whats.len() {
+                    1 => String::new(),
+                    n => format!(" (and {} more)", n - 1),
+                };
+                out.push(format!(
+                    "error[TlaPrintFault]: {module} [{clause}]: {}{more}; the module does not print the system, so TLC does not run it (a tool bug, not a finding about the model)",
+                    whats[0]
+                ));
+            }
+        }
+        out
+    }
+
+    /// The modules with a fault.
+    pub(super) fn modules(&self) -> usize {
+        self.0.len()
+    }
+}
+
+#[cfg(test)]
+mod print_fault_tests {
+    use super::PrintFaults;
+
+    /// Each clause a module fails prints as a tool error that names the module, the clause
+    /// and its first fault; a module listed twice counts once, and a module without a fault
+    /// not at all.
+    #[test]
+    fn a_print_fault_names_its_module_and_clause() {
+        let succ = vec![
+            "Succ: cell 13 of Succ_Use is not class 12's moves".to_string(),
+            "Succ: cell 14 of Succ_Use is not class 13's moves".to_string(),
+            "Succ: cell 3 of Succ_Issue is not class 2's moves".to_string(),
+        ];
+        let two = vec![
+            "Total: the name of the class var is missing or extra".to_string(),
+            "Keys: two slots have the key `x[1]`".to_string(),
+        ];
+        let mut faults = PrintFaults::default();
+        faults.add([
+            ("StateModel_Order", succ.as_slice()),
+            ("Cone_P", two.as_slice()),
+            ("Cone_Q", &[][..]),
+        ]);
+        faults.add([("StateModel_Order", succ.as_slice())]);
+        assert_eq!(faults.modules(), 2);
+        let tail = "; the module does not print the system, so TLC does not run it (a tool bug, not a finding about the model)";
+        assert_eq!(
+            faults.lines(),
+            vec![
+                format!("error[TlaPrintFault]: Cone_P [Total]: the name of the class var is missing or extra{tail}"),
+                format!("error[TlaPrintFault]: Cone_P [Keys]: two slots have the key `x[1]`{tail}"),
+                format!("error[TlaPrintFault]: StateModel_Order [Succ]: cell 13 of Succ_Use is not class 12's moves (and 2 more){tail}"),
+            ]
+        );
+    }
+}
