@@ -179,6 +179,10 @@ Every run, in every build:
   the syntactic fields of `Lemma6Hyp` and its initial states
   (`reduce/lemma6hyp.rs::lemma6_faults`, A8, A11), and decides the cone unreduced on a
   fault;
+- checks each `FoldKey::Param` fold's bit whose read projection has at most 2^16 points at
+  every point of it against the bit Lemma 6's step (a) defines (`Lemma6Hyp.exact`), and each
+  group of folds sharing a bit for the bit's width (`reduce/exact.rs::exact_faults`, A8,
+  A11), and decides the cone unreduced on a fault;
 - certifies the stability of the reduction's partition and falls back to the sweeps'
   partition when the certificate fails, which it certifies the same way and by a marking of
   its own, or decides the cone unreduced (`partition/reference.rs::stable`,
@@ -189,11 +193,26 @@ Every run, in every build:
   on the recorded graph (its components, fair flags, stops and backward walk, with `N`
   re-derived from the goal), and stops as a tool error when the witness fails, so no `ok`
   or `not decided` prints (`explore/liveness/certify.rs::ComponentRun::search_faults`, N9,
-  N10); the run up to instance symmetry is not checked;
+  N10), and, up to instance symmetry, holds the search on (stored state, binding) pairs to
+  the criterion of Theorem A23 for the search in the same way, with each pair edge read
+  through the run's permutation tables, which it checks too, and each component whose fair
+  flag is off checked to be strongly connected
+  (`explore/orbit/liveness/certify.rs::Product::search_faults`, A23);
+- checks, up to symmetry, that a liveness property's trigger reads the same on every initial
+  state and its canonical form, with the binding moved, and the cause and the goal where the
+  trigger holds; and on every state of a lifted lasso from its start against the stored
+  state it stands for, with one concrete binding along it, stopping as a tool error on a
+  fault (`Product::initial_faults`, `::lasso_faults`, part of (LiveEqui), A23);
 - checks, up to symmetry, that the permutation every canonical form reports is an element of
   `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
   A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
+- on every proof that proves a rule or keeps a lemma (`verify` proves unless `--no-prove`),
+  checks each comparison the encoding states against the native one at the run's bounds
+  (`prove/encode/compare_tv.rs`), and evaluates the declarations, initial states and steps
+  it sent z3 on native states and steps of the system at one instance per entity, up to
+  20,000 moves (`prove/encode/step_tv.rs`), so that an encoding that loses a native step
+  there proves nothing and the run is a tool error (B1);
 - uses a cached certificate only after it re-checks (B15);
 - checks every TLA+ module it prints, which `verify` does with or without TLC: its names
   must be injective and total over what it prints (`TlaNames::faults`), and a reduced
@@ -242,11 +261,17 @@ documents arrive at them from their own side.
    before it prints (N16); a `proved` and a safety `ok` are not. A liveness `ok` of a plain
    run is: every run holds the search's witness to N9's criterion on the recorded graph. That
    check shares the run's states and edges, the goal, trigger and cause predicates, and the
-   fair instances with the search, so a fault in those still passes it, and a liveness `ok`
-   up to instance symmetry is not checked. The causes of a wrong one that
+   fair instances with the search, so a fault in those still passes it. Up to instance
+   symmetry the run holds the search on (stored state, binding) pairs to the criterion of
+   Theorem A23 for the search the same way. That check also shares the permutation stored per
+   edge, whose image of the edge's successor no release run checks off a counterexample, and
+   (LiveEqui), which the run checks only on the initial states and a lasso's states. The
+   causes of a wrong one that
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
-   wrong `ok` or `proved` passes unnoticed in the run. The evidence against it is offline:
+   wrong `ok` or `proved` passes unnoticed in the run, but for a `proved` that rests on an
+   encoding that loses a native step at one instance on the moves the proof's step check
+   reaches. The evidence against it is offline:
    the corpus, the reference interpreter, and the differential tests, which run with overflow
    checks as every build does. A wrong `proved` can also make a cone stopped
    at the memory limit print `ok` (B16).
@@ -308,11 +333,13 @@ not a bound on what exists.
 - **A10.** Rests on A8 (its nested case and the run up to `H` are sketched; its flat case rests on the facts read
   from the code). That the guards give `Pre` at each step is read from the code, and the
   write-graph model of `monotone_vars` is not joined to the action model of Lemma 5.
-- **A11.** The fold equivalence is read from `fold_of` and `holds_fast`, not derived in Lean
-  (`Lemma6Hyp.exact`); Kani proves it for one action at small bounds (`reduce/fold.rs::proofs`),
-  and it is tested on the models and bounds of the fold tests otherwise; node
-  folds and bit groups are argued on paper, outside the Lean model; the nested case and the
-  run up to `H` are sketched (A8).
+- **A11.** The fold equivalence (`Lemma6Hyp.exact`) is checked at run time for every
+  `Param` fold whose read projection has at most 2^16 points (`reduce/exact.rs`), which
+  every `Param` fold of the samples and the corpus is at the tested bounds; past that, and for node folds, it is
+  read from `fold_of` and `holds_fast`, with Kani proofs for the harnesses' folds at small
+  bounds (`reduce/fold.rs::proofs`) and the fold tests' models otherwise; node folds and bit
+  groups are argued on paper, outside the Lean model; the nested case and the run up to `H`
+  are sketched (A8).
 - **A13.** No test makes `reduced_with` reject a reduction past the TLA+ cell budget; that
   rejection is read from the code only.
 - **A14.** No test targets the cone of its own that a dropped check gets.
@@ -348,11 +375,13 @@ not a bound on what exists.
   not check that the form is the state under the permutation it checks.
 - **A23.** The entity-cone findings up to symmetry have no theorem: that the deadlock criterion
   reads the same on a (state, slot) pair and its image is not derived. The orbit run's search
-  is proved by its acceptance criterion, not by its code: Tarjan's components, N10's cut,
-  `is_real` as `t ≠ r`, the permutation stored per edge, the bit sets, the choice of binding
-  and start, and the lasso the code builds are read from the code. (LiveEqui), that the trigger
-  and goal read the same on a state and its image, is argued on paper only. The orbit search on
-  a reduced cone and A22's run up to `H` are not modelled.
+  is proved by its acceptance criterion and checked against it on every run, but the checker
+  shares with it the stored edges, `is_real` as `t ≠ r`, the permutation stored per edge,
+  the lists of enabled instances and the value of `expanded`, which are read from the code,
+  as are the choice of binding and start and the lasso the code builds. (LiveEqui), that the
+  trigger and goal read the same on a state and its image, is checked on the initial states
+  and the states of a printed lasso only, and argued on paper elsewhere. The orbit search on a
+  reduced cone and A22's run up to `H` are not modelled.
 - **A24.** That a counterexample a cap-stopped safety cone finds is real has no test.
 - **A26.** The memory limit does not bound the process.
 - **A27.** Covered cones have no test of their own.
@@ -360,8 +389,10 @@ not a bound on what exists.
 **Proofs with z3**
 
 - **B1.** Every proof checks `Enc::compare` against `expr.rs::compare` at the run's bounds
-  only; the rest of the encoding is tied to the native step by reading and differential tests,
-  under `core/prove/` only `Enc::one_of` has a Kani harness, and no code has a twin.
+  only, and the rest of the encoding against the native step at one instance on up to
+  20,000 moves only, which leave some actions without a move; elsewhere it is tied to the
+  native step by reading and differential tests, under `core/prove/` only `Enc::one_of` has a
+  Kani harness, and no code has a twin.
   `proof_equivalence` skips 130 comparisons on the samples. The header of
   `z3_guarded_null_beside_present` says BFS breaks its rule at `--int-range-max 6`, which no
   test runs.
@@ -418,8 +449,7 @@ not a bound on what exists.
   roots shares its variables with an invariant's cone, and so meets TLC there, is open.
 - **T6.** TLC's deadlock check is one-sided.
 - **T7.** Each corpus header checks only the model it names.
-- **T8.** A wrong safety `ok`, or a liveness `ok` up to instance symmetry, is not checked at
-  run time (residual risk 2).
+- **T8.** A wrong safety `ok` is not checked at run time (residual risk 2).
 - **T9.** The random-model comparison is no required check (Process, below).
 - **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and
   in no required check.

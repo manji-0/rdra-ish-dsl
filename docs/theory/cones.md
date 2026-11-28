@@ -843,7 +843,7 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 | `rise_eff` | a `T_a` action's value on an input depends only on `S_v ∪ inputs` | R: a transition's source, a tick's clock and a copy's reads, for every effect or copy onto an input, lie in `S_v ∪ inputs` (`reduce/lemma6hyp.rs::lemma6_faults`); step (c) below says why the other effects read nothing |
 | `fold_sa` | a fold is of an `S_a` action | R: `split_faults` |
 | `folded_og` | a fold's folded guards are guards of its action | R: each is an index into its action's guards (`reduce/lemma6hyp.rs::lemma6_faults`) |
-| `exact` | the bit at slot `c` holds at `t` iff some binding with the key at `c` puts each `T` parameter whose role needs a present row on one and makes every folded guard true; stated for every slot number, where the code has bits for the key entity's slots alone | read: step (a) below; M: `Twin::FoldHolds` checks `holds_fast` against its reference |
+| `exact` | the bit at slot `c` holds at `t` iff some binding with the key at `c` puts each `T` parameter whose role needs a present row on one and makes every folded guard true; stated for every slot number, where the code has bits for the key entity's slots alone | R for a `FoldKey::Param` fold whose read projection has at most 2^16 points (every value of every slot of the variables `Fold::reads` names, times the key's slots): every build enumerates the projection and compares `holds_fast` at each point with the bit these conditions define, its `T` parameters and their roles recomputed from `S_v` and every binding walked with the key at `c` (`reduce/exact.rs::exact_faults`, after `Lemma6Syntax.lean::holdsB`), and checks that each fold of a group of folds sharing a bit is keyed over as many slots as the bit; every `Param` fold of the samples, the domain samples and the corpus is that small at `Bounds::STATES` and `Bounds::VERIFY`. Read: step (a) below, for a larger `Param` fold and for node folds; M: Kani proves step (a) on the Rust code for the harnesses' folds, a node fold among them (A11); `Twin::FoldHolds` checks `holds_fast` against its reference |
 | `folded_names` | the folded guards depend only on the slots of the `T` parameters and the key | R: a folded guard names only the action's `T` parameters, recomputed from `S_v`, and the key, and no folded guard reads a successor (`reduce/lemma6hyp.rs::lemma6_faults`, `Lemma6Syntax.lean::FoldSpec` `folded`, `no_next`) |
 | `other_names` | no other guard depends on a free `T` parameter's slot | R: no other guard of a folded action names a `T` parameter but the key (`reduce/lemma6hyp.rs::lemma6_faults`); `fold_of` gives up on any other guard that names a `T` parameter, unless it is the link `v[k] = Index(p)`, and then `p` is the key |
 | `eff_names` | no effect depends on a free `T` parameter's slot | R: no effect of a folded action names a `T` parameter but the key (`reduce/lemma6hyp.rs::lemma6_faults`, after `effPs`) |
@@ -2195,19 +2195,86 @@ the enabled nodes at an edge whose enabled end the code marks in its second or t
 Conversely, each mark of the code is a covered node of the full thread graph, or one edge away
 from one.
 
+*Certificate.* Every build holds the search's witness of no counterexample to the criterion
+above on the recorded pairs before an `ok` or a `not decided` prints
+(`explore/orbit/liveness/certify.rs::Product::search_faults`). The witness is what
+`Product::search` leaves: the component of each pair, the fair flag per component, the stop
+pairs and the backward walk `toward`. The checker re-derives `PN` from the goal on each pair,
+reads each pair edge through the edge's permutation, and builds no adjacency over all pairs,
+only the inner edges of one component at a time. It checks
+eight clauses:
+
+1. `Moved`: per permutation of the run, the tables `Product::new` built say what the
+   permutation does to each binding and each fair instance (`Group::map_slot` on the binders
+   and on the instance's keying slots), and no two instances go to one.
+2. `Order`: every pair edge of `PN` goes from a component to one numbered no higher.
+3. `Strong`: every component of more than one pair whose fair flag is off is strongly
+   connected: its first pair reaches every pair of it, and every pair of it reaches the first,
+   by pair edges inside it.
+4. `FairComponent`: each component's fair flag is the one recomputed from its pairs: a cycle
+   (`Candidate`), no pair at or past `expanded`, and every piece covered, with the three
+   marks of `threads_covered` and union-find over the threads of the component at once. The
+   third mark reads the instance an enabled one comes from by the inverse of the instance
+   table.
+5. `Stop`: each pair's stop flag is `PStop` under the stop rule, with the cut at `expanded`.
+6. `End`: every stop pair and every pair of a fair component has `toward ≠ NONE`.
+7. `Closure`: for every pair edge `u → v` of `PN`, `toward(v) ≠ NONE` gives `toward(u) ≠ NONE`.
+8. `Start`: no pair with `toward ≠ NONE` has the trigger and the cause.
+
+If every clause holds, the search does not accept (`OAccepts`) on the recorded pairs. Let a
+pair with the trigger and the cause reach an end `e` by pair edges. If `e` is a stop pair,
+clauses 5 and 6 set `toward` at `e`. Otherwise `e` lies in a fair component `S` in the sense of
+`FairPComp`, a set of mutually reachable pairs. The numbers of the computed components never
+rise along a cycle (clause 2) and come back, so `S` lies in one computed component `D`. If
+`D`'s flag were off, `D` would hold one pair (and then `D = S`) or be strongly connected
+(clause 3), and so equal `S`, which is a maximal set of mutually reachable pairs. Its
+recomputed flag is then `S`'s, which is set, against clause 4. So `D`'s flag is on and clause 6
+sets `toward` at `e`. Clause 7 carries it back along the path, and clause 8 leaves no start.
+Clause 3 is needed because, unlike N9's flag, the criterion of the pieces is not monotone in
+the component: a set that also holds pairs of another component can hold a piece no edge
+covers, and so lose a flag its strongly connected part has.
+
+The checker shares with the search the stored states and edges, `is_real`, the permutations,
+the property's bindings, the fair instances of the run's bindings, the sorted list of enabled
+instances and `moves_on` per stored state (`Product::new`), `holds_bound`, `triggers` and
+`expanded`. That each edge's permutation takes the edge's concrete successor to its target is
+not checked here: it needs the successor, so a second expansion of every stored state. The run
+checks at canonicalization that the permutation lies in `G_t` (A21), the lasso lift checks
+each edge of a counterexample, and `Twin::OrbitLiveness` checks every edge in a `shadow`
+build. A fault is `LassoFault::Search`: the CLI reports a tool error for the property, prints
+no verdict, and a debug or `shadow` build panics with a message that starts `shadow:`. The
+cost is one evaluation of the goal per pair, the trigger and the cause only where
+`toward ≠ NONE`, one pass over the real edges times the bindings, and, per component with a
+cycle, its inner edges and threads, which are freed before the next component. At
+`RDRA_JOBS=1` it retires about 0.3% of the instructions of `verify --symmetry always` on
+patent-ops, the sample whose orbit search is largest
+([certificate-plan.md](../design/certificate-plan.md#3-phases)).
+
+*(LiveEqui) on the run.* `OrbitRun::decide_liveness` also checks part of (LiveEqui), in every
+build (`Product::initial_faults`, `Product::lasso_faults`). On every initial state `c`, with
+`π = π(c)` from `Canon::canonical`, the trigger reads the same on `(c, b)` and `(π(c), π(b))`
+for every binding `b`, and so do the cause and the goal where the trigger holds, which lies
+in `after(b)`. On a counterexample, every state of the lifted lasso from its start on is
+`τ_j(r_j)` for the stored state `r_j` of its pair and the permutation `τ_j` the lift carries.
+The trigger and the goal read the same on `(r_j, b_j)` and `(τ_j(r_j), τ_j(b_j))`, the cause
+where the trigger holds, and `τ_j(b_j)` is one binding for every `j`, as step 3 of the proof
+above has it. The goal is compared at every such state, since each lies in `after(b)` once the
+trigger held at the start. A fault is `LassoFault::Equivariance`: a tool error, no verdict,
+and a panic in a debug or `shadow` build. This is (LiveEqui) on those states only. On the
+other stored states, and for the other elements of `G_s`, it rests on the discharge above.
+
 *Read from the code, not derived.* The theorem states the search's acceptance criterion on a
 complete graph. These steps from it to the code are read from the code:
 
-- Tarjan's algorithm (`explore/graph.rs::Adjacency::components`) computes the sets of mutually
-  reachable pairs.
-- The graph is complete. N10's cut at `expanded` on a capped graph is not modelled.
+- The graph is complete. N10's cut at `expanded` on a capped graph is not modelled; the
+  certificate recomputes it from the value of `expanded`, which is read from the code.
 - `OrbitRun::is_real` is `REdge`'s `t ≠ r`. `explore/probe.rs::Probe` classifies a move as a
   stutter (`Loop`) exactly when its successor is its source, and as an orbit self-edge
   (`OrbitSelf`) when its canonical form is the source.
 - The permutation the run stores for an edge is `π(t)` of the edge's concrete successor
   (`RunOf`), and `Canon::canonical` is a function of the state.
-- The bit sets and sorted lists that hold `always`, `taken` and the enabled instances, and the
-  choice of binding and start, are not modelled: the verdicts quantify over all.
+- The lists of the fair instances enabled at each stored state, which the certificate shares,
+  and the choice of binding and start of a counterexample, are not modelled.
 - The counterexample the code builds (the walk, the fair loop, the lasso lift and its
   `MOST_COPIES`) is not modelled. It certifies itself at run time (N11, N16).
 
