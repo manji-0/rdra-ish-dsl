@@ -513,7 +513,7 @@ Lean project are built, this part takes about 3 seconds, and `lemma5-check` itse
 0.03 s of CPU. A cold run adds the build of rdra-ish-core's test binary. The script then runs
 `scripts/check-lean-partitions.sh`
 ([below](#the-partitions-and-the-shape-of-x)). CI's `formal-verify` job runs both, with the
-`ci-checked` test binary it has already built.
+release test binary it has already built.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
@@ -599,7 +599,7 @@ with each run of `X` capped at `RDRA_LEAN_RUNS_CAP` states (200,000 by default).
 The walk partitions 182 flat runs, 60 of them distinct, 344,409 states in all, the largest
 85,154. It leaves out 78 nested runs, 24 identity partitions, 36 runs stopped at the cap and
 6 unobserved sub-lifecycles; no run is up to `H`. The dump is about 27 MB, most of it
-silent edges. `partition-check` takes 1.0 s of CPU on it. In a `ci-checked` build the dump
+silent edges. `partition-check` takes 1.0 s of CPU on it. In a release build the dump
 takes about 7 s, and the walk peaks at about 2.9 GB of memory; a debug build is much slower
 (about 170 s), so `RDRA_LEAN_RUNS_CAP=50000` suits a quick local run.
 

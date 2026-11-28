@@ -213,6 +213,9 @@
 
 ### Changed
 
+- Release builds, the PyPI wheels and the nix package included, compile with overflow checks:
+  an integer overflow stops the run with a panic instead of wrapping into a wrong verdict.
+  `verify` takes about 10% longer on the samples; memory use does not change.
 - `codegen` (output text only): the generated header, entry-point docs and skip reasons no
   longer carry plan words. The header says `Use cases with no function`, an entry point says
   the generator prints no function for its action (no `(#335)`), and reasons drop `(phase 5)`
