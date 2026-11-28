@@ -37,3 +37,6 @@ import RdraIsh.PartitionCert
 import RdraIsh.PartitionCheck
 import RdraIsh.Lemma6Syntax
 import RdraIsh.Lemma6SyntaxExample
+import RdraIsh.SyntaxCert
+import RdraIsh.SyntaxCheck
+import RdraIsh.SymFix

@@ -296,6 +296,14 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Cert.Data.split_of_check
 #print axioms RdraIsh.Cert.Data.fits_model
 #print axioms RdraIsh.Cert.Data.check_lemma5
+#print axioms RdraIsh.SymAct.Fits.check_sound
+#print axioms RdraIsh.SymAct.Fits.local_of_check
+#print axioms RdraIsh.SymAct.fits_sysOf
+#print axioms RdraIsh.SymAct.Sys.hyp_fix
+#print axioms RdraIsh.SymAct.Sys.fix
+#print axioms RdraIsh.SymAct.Fits.wf_of
+#print axioms RdraIsh.SymAct.Fits.built_of
+#print axioms RdraIsh.SymAct.Fits.hyp_of
 #print axioms RdraIsh.Sweep.marked_iff
 #print axioms RdraIsh.Sweep.stable_of_cert
 #print axioms RdraIsh.Sweep.cert_of_stable

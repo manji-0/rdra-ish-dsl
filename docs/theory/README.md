@@ -323,7 +323,9 @@ not a bound on what exists.
   sharing a bit, the syntactic fields are read too, and the check's tie of `cover` to `X`
   counts guards rather than matching each one. That the code's actions
   are the slot syntax over which `local_`, `shape` and `new_writes` are proved is checked
-  in every build for `WF` and `Built`, while that `candidate_slots` filters by role before
+  in every build for `WF` and `Built`, and decided by a checker proved sound in Lean on the
+  systems of the samples and the corpus, in CI only, through a dump whose renaming into the
+  Lean syntax is read (`scripts/check-lean-syntax.sh`); that `candidate_slots` filters by role before
   any guard, and takes the lowest absent slot for `New`, and that `each_successor` executes
   the syntax as the Lean semantics does, are read.
   The Lean model has one bit per fold, no node fold, and the cone's parameter positions;
@@ -358,7 +360,10 @@ not a bound on what exists.
 - **A18.** No Kani harness proves the canonical form invariant under the group; it rests on an
   exhaustive unit test and the `Canonical` twin. The `g6.rs` test has no `always` or
   `unchanged`. The build checks `WF` and the builder's two facts on the whole system, and a
-  cone keeps them by the restriction's check (A1), not by a check of its own; the extended
+  cone keeps them by the restriction's check (A1), not by a check of its own. A checker proved
+  sound in Lean decides `WF`, `Built` and `Hyp` on the whole systems of the samples and the
+  corpus with their groups, in CI only; a cone's own group, which can let move a class the
+  whole system's scan leaves out, is not checked against `Hyp`. The extended
   sub-lifecycle's `Earlier { step: 0 }` parameters carry no run-mark conjunct. The Lean model
   has action guards only, so (G6) outside guards is a paper step, and `a18_holds_iff` takes the
   invariant's invariance as a hypothesis. The model reads effects in list order, where
@@ -371,8 +376,7 @@ not a bound on what exists.
   step only.
 - **A20.** Whether each symmetry rule is needed is open: eleven reasons have no
   witness of their own: the seven of `Reduced` and four of the six of `Observed`; the snapshot
-  shows only that dropping one changes which entities a cone's group leaves out. That `Hyp`
-  holds when a class is marked as not moving is read off its definition, with no Lean theorem.
+  shows only that dropping one changes which entities a cone's group leaves out.
 - **A21.** Deadlocks past the branch cap rest on the entity-cone findings of A23, which have no
   theorem. That `Canon::canonical` chooses its member of the orbit as a function of the state
   is read from the code; no Kani harness over it finished in minutes. A release build does
