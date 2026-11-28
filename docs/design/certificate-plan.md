@@ -398,12 +398,14 @@ nor a rerun. A planted fault per clause is caught
 Measured (release builds, `RDRA_JOBS=1`, `verify` at the default bounds, which are the
 `// expect` headers' flags; stdout and stderr byte-identical with main). No sample sets
 `symmetry` in its `rdra.toml`, so only `--symmetry always` (CI's `shadow` job) canonicalizes.
-With it, patent-ops goes from 45.21–45.22 to 45.37–45.40 G instructions retired (+0.4%) and
-clinic-ops from 140.58–140.62 to 140.94–141.00 G (+0.3%). Without it, which makes no call,
-patent-ops goes from 45.19–45.24 to 45.28 G and clinic-ops from 141.14–141.23 to 141.48 G
-(+0.2%, code layout). Max RSS stays in the run-to-run spread: patent-ops 187.7–188.4 MB,
-clinic-ops 996–1006 MB. The image clause in release cost +1.6% on patent-ops and +1.0% on
-clinic-ops, about 0.8% of it the clause itself, so it is not in release builds. The K
+With it, patent-ops goes from 74.53–74.57 to 75.07–75.10 G instructions retired (+0.7%) and
+clinic-ops from 223.36–223.40 to 224.68–224.75 G (+0.6%). Without it, which makes no call,
+patent-ops goes from 74.77 to 75.23–75.26 G and clinic-ops from 223.90–223.94 to
+225.21–225.23 G (+0.6%): nearly all of the difference is code layout, and the check itself
+is under 0.1%. Max RSS stays in the run-to-run spread: patent-ops 195.1–196.0 MB,
+clinic-ops 995–1010 MB on both. An earlier form that checked the image in release builds too
+cost +1.6% on patent-ops and +1.0% on clinic-ops, about 0.8% of it the image clause itself,
+so the image clause is not in release builds. The K
 harnesses were not shipped. On the 2+2 layout, a harness over one `canonical` call on any
 state did not finish CBMC's symbolic execution in 3 minutes. On 2+1 slots it did not finish
 in 2 minutes, with the placements memo filled in advance and the standard sorts replaced by
@@ -602,7 +604,7 @@ and the planted-bug test that every certificate needs (as
 | 1 | 1c cone and build syntax (**Done**) | C11, C3 (R half), C33 | TV, R | 3 d | once per cone/build, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.2% instructions on patent-ops, +0.04% on clinic-ops, max RSS within the spread a one-string change to main gives | residual risk 1 "cone choice" → TV; A8/A18 syntax tie → R; T1 aliasing assumption → R | none |
 | 2 | 2a prover TVs (**Done**) | C22, C25, C24 | TV, W | 5 d | `--prove` only: ms + two builds already made + states × helper lemmas / 0 | B1 compare → TV; B2 Lemma U, B3 → TV; false helper lemmas → W on explored states (B16 unchanged) | none |
 | 3 | 3a step writes in release, per write (**Done**) | C4 | R | 2 d + measure | per write a step makes, target < 1% / 0 (per-action byte mask); measured at `RDRA_JOBS=1` `verify`: +0.41% instructions on patent-ops, +0.31% on clinic-ops, max RSS unchanged, stdout and stderr byte-identical (the whole-state form: +1.45% and +2.05%, not used) | A1's step-writes half and B6 → R (per write; `Successor`'s start and own writes read) | none |
-| 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.4% instructions on patent-ops, +0.3% on clinic-ops (+0.2% of it code layout, which a run without symmetry shows too), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
+| 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.7% instructions on patent-ops, +0.6% on clinic-ops, of which the check itself is under 0.1% (a run without symmetry, which makes no call, shows +0.6%: code layout), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
 | 4 | 4b liveness witness, orbit | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a | A23 search code → W; LiveEqui partially R | 3b, 4a |
 | 5 | 5a fold exactness | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / table freed after | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
