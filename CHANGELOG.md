@@ -213,8 +213,8 @@
 
 ### Changed
 
-- Every command: a panic (an integer overflow, a failed internal check, a `shadow:` twin that
-  disagrees) prints a first line `tool error: rdra-ish <version> panicked at <file:line:col>
+- Every command: a panic (a failed internal check, an integer overflow in a build that checks
+  for one, a `shadow:` twin that disagrees) prints a first line `tool error: rdra-ish <version> panicked at <file:line:col>
   (a tool bug, not a finding about the model); please report it at
   https://github.com/manji-0/rdra-ish-dsl/issues with the command and the model`, then Rust's
   usual panic text with the message verbatim and the backtrace `RUST_BACKTRACE` asks for. Only
