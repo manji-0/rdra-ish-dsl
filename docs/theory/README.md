@@ -144,9 +144,9 @@ verifies:
   [summary by evidence class](./claims.md#summary-by-evidence-class).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
   M evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23 and N9 cites ([proofs/lean](../../proofs/lean/README.md)).
-- **Kani** and the Rust compiler. CI's verification jobs build with overflow checks (profile
-  `ci-checked`), so a fixed-width integer that wraps panics there; release builds wrap
-  silently.
+- **Kani** and the Rust compiler. Every build, release included, compiles with overflow
+  checks (the `release` profile of the workspace `Cargo.toml`), so a fixed-width integer that
+  wraps panics instead.
 
 ## What every run checks
 
@@ -195,7 +195,14 @@ Every run, in every build:
   A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
 - uses a cached certificate only after it re-checks (B15);
-- with TLC, replays every TLC trace through BFS's step relation (T2).
+- checks every TLA+ module it prints, which `verify` does with or without TLC: its names
+  must be injective and total over what it prints (`TlaNames::faults`), and a reduced
+  cone's class tables must read back from the printed text as the `Reduction`'s
+  (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, so no TLC run of
+  it is decided, and `export` writes nothing (T1);
+- with TLC, replays every TLC trace through BFS's step relation (T2), and holds TLC's count
+  of distinct states on each state-model module of an unreduced cone to BFS's, a difference
+  being an engine disagreement (T1).
 
 The internal invariants left as `expect`s and `panic!`s on a lift's way stop the run and
 print no wrong trace; they are listed, with the reason each holds, in
@@ -214,7 +221,10 @@ documents arrive at them from their own side.
 1. **Common-mode faults.** The builder (I1), the choice of a cone, the staging of a property
    cone's runs, the quotient tables of a reduced cone, and the names that map native states
    to TLA+ ones (`TlaNames`) are read by both engines, so a fault in any of them moves the
-   native verifier and TLC alike, and agreement with TLC cannot show it. A fault of the
+   native verifier and TLC alike, and agreement with TLC cannot show it. Every print holds
+   the printed quotient tables to the `Reduction` and checks that `TlaNames` is injective
+   and total (T1), so of those two a wrong `Reduction` and a renaming the printer and the
+   decoder share remain. A fault of the
    prover's encoding that no sample or corpus case exercises is not common-mode, but no
    comparison of a proof with BFS meets it either. The reference interpreter checks the
    builder without reading its output, on a subset of the language, and checks z3's
@@ -224,7 +234,7 @@ documents arrive at them from their own side.
    Definition 2 lists (A1). That check shares the actions' read and write sets
    (`plain_reads`, `mark_reads`, `copy_reads`, `action_writes`, `pred_reads`) with the
    choice, so a fault in those is still common-mode. Outside the interpreter's subset, and
-   for those sets, the property-cone ladder, the quotient tables, and `TlaNames`, only
+   for those sets, the property-cone ladder, the `Reduction`, and that shared renaming, only
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
@@ -236,8 +246,8 @@ documents arrive at them from their own side.
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
    wrong `ok` or `proved` passes unnoticed in the run. The evidence against it is offline:
-   the corpus, the reference interpreter, and the differential tests, which CI's
-   verification jobs run with overflow checks. A wrong `proved` can also make a cone stopped
+   the corpus, the reference interpreter, and the differential tests, which run with overflow
+   checks as every build does. A wrong `proved` can also make a cone stopped
    at the memory limit print `ok` (B16).
 
 ## Known limitations
