@@ -405,9 +405,11 @@ pub fn prove_offered<S: Solver + Send>(
 }
 
 /// The env variable that turns on the check of the kept lemmas on explored states
-/// (`explored::lemma_faults`). It is off on users' runs, which it would cost a run of the
-/// miner's cones; the tests turn it on: every core test build, and `cli/tests/prove_cli.rs`
-/// for each run it makes.
+/// (`explored::lemma_faults`) and the deeper bound of the step check (`encode::DEEP_MOVE_CAP`).
+/// It is off on users' runs, which the first would cost a run of the miner's cones and the
+/// second a second or two; the tests turn it on: every core test build,
+/// `cli/tests/prove_cli.rs` for each run it makes, and CI's `verify-samples.sh --with-tlc`
+/// step.
 pub const CHECK_LEMMAS_ENV: &str = "RDRA_ISH_CHECK_LEMMAS";
 
 /// Whether the kept lemmas are checked on explored states: in a test build of this crate, or
@@ -438,7 +440,7 @@ const PLANTS: &[&str] = &[
 /// `check_lemmas` turns it on, each kept helper lemma holds on every state the miner's cones
 /// reach (`explored::lemma_faults`), and the declarations, initial states and steps sent to z3
 /// hold of the native states and steps of the system at one instance, `twin` or `ts` itself,
-/// up to a cap (`encode::step_faults`). A failure is a tool bug, so the proof proves nothing
+/// up to a cap, deeper when `check_lemmas` is on (`encode::step_faults`). A failure is a tool bug, so the proof proves nothing
 /// (`Proof::fault`); a debug or `shadow` build stops, unless a test planted the fault
 /// (`dropped`).
 #[cfg(not(kani))]
@@ -516,7 +518,12 @@ fn certify(
         faults.extend(explored::lemma_faults(ts, &kept, rules));
     }
     if let Some(one) = twin.or((ts.most_slots() == 1).then_some(ts)) {
-        faults.extend(encode::step_faults(ts, one).faults);
+        // Deeper where the tests and CI turn it on: users' runs keep the cheap cap.
+        let cap = match check_lemmas() {
+            true => encode::DEEP_MOVE_CAP,
+            false => encode::MOVE_CAP,
+        };
+        faults.extend(encode::step_faults(ts, one, cap).faults);
     }
     for fault in faults {
         crate::shadow_assert!(PLANTS.iter().any(|p| dropped(p)), "shadow: prove: {fault}");
