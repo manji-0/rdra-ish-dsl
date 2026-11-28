@@ -230,7 +230,10 @@ The proofs assume the following hypotheses and do not derive them:
   - The reachable states lie in a list (`L`, `LM`). The orbit search also needs every `G_s`
     finite and, at each state, the fair instances enabled there in a list (`hΦ`); the code
     keys a finite set of instances (`Product::keys`).
-  - The canonical form is a `Canon`: `can s = π(s)(s)` with `π(s) ∈ G_s`.
+  - The canonical form is a `Canon`: `can s = π(s)(s)` with `π(s) ∈ G_s`. Every call of
+    `Canon::canonical` checks that the `π(s)` it reports is in `G_s`
+    (`canon.rs::perm_fault`); that `π(s)` is a function of `s` is read from the code
+    (claims.md A21).
   - The orbit search's theorems take the commutation on every state (`Sym`); their `_on`
     forms (`oAccepts_on_iff`, `not_oAccepts_on_iff_lassos`) take it on a closed set `W` only
     (`SymOn`), as `a23_on` does for `a23`.
