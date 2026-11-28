@@ -105,7 +105,7 @@ struct Sides<'d> {
 
 /// The value a var's function takes for `v`: the domain index, or for a key the row of its
 /// slot (`nil` when it names none).
-fn ground(domain: &Domain, v: Value) -> Val {
+pub(super) fn ground(domain: &Domain, v: Value) -> Val {
     match domain {
         Domain::Instance { .. } => Val::Row(domain.slot(v).map_or(NIL, i64::from)),
         _ => Val::Int(i64::from(v.0)),
