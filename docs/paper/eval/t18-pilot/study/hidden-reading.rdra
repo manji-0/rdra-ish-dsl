@@ -1,0 +1,2 @@
+property HiddenOnlyValidEnds "hidden: only a valid authorization becomes expired, deactivated or revoked"
+  precedes(Authorization.status == valid, Authorization.status in (expired, deactivated, revoked))

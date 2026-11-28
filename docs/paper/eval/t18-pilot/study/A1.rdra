@@ -1,0 +1,187 @@
+// ACME (RFC 8555) order, authorization and challenge status lifecycle.
+// Sources: RFC 8555 sections 7.1.3, 7.1.4, 7.1.6, 7.4, 7.5.1, 7.5.2.
+
+business CertificateIssuance "Certificate issuance (ACME)"
+
+buc BucIssueCertificate "Issue a certificate through an ACME order"
+belongs(BucIssueCertificate, CertificateIssuance)
+
+actor AcmeClient "ACME client (account holder)"
+actor CaOperator "CA operator"
+
+// ---------------------------------------------------------------- data
+
+entity Order "ACME order" {
+  id: Int @pk
+  status: Enum(pending, ready, processing, valid, invalid) @default(pending) @index
+}
+
+entity Authorization "ACME authorization" {
+  id: Int @pk
+  status: Enum(pending, valid, invalid, deactivated, expired, revoked) @default(pending) @index
+}
+
+entity Challenge "ACME challenge" {
+  id: Int @pk
+  status: Enum(pending, processing, valid, invalid) @default(pending)
+  error: String @null
+}
+
+relate(Authorization, Order, N:1)
+relate(Challenge, Authorization, N:1)
+
+// ---------------------------------------------------------------- use cases
+
+usecase NewOrder "Submit a newOrder request"
+usecase AddAuthorization "Server attaches an authorization for an identifier of the order"
+usecase AddChallenge "Server offers a challenge for an authorization"
+usecase RespondToChallenge "Client responds to a challenge"
+usecase RetryChallenge "Validation attempt fails and is retried"
+usecase ValidateChallenge "Server validates the challenge response"
+usecase FailChallenge "Server gives up validating the challenge"
+usecase AuthorizeByChallenge "Authorization becomes valid through a valid challenge"
+usecase FailAuthorization "Authorization fails (challenge failure or error)"
+usecase DeactivateAuthorization "Client deactivates an authorization"
+usecase ExpireAuthorization "Authorization passes its expires time"
+usecase RevokeAuthorization "Server revokes an authorization"
+usecase MarkReady "Order becomes ready once all its authorizations are valid"
+usecase Finalize "Client submits the finalize request with a CSR"
+usecase IssueCertificate "Server issues the certificate"
+usecase FailOrder "Order fails through an error or an authorization failure"
+usecase ExpireOrder "Order passes its expires time before being finalized"
+
+contains(BucIssueCertificate, NewOrder)
+contains(BucIssueCertificate, AddAuthorization)
+contains(BucIssueCertificate, AddChallenge)
+contains(BucIssueCertificate, RespondToChallenge)
+contains(BucIssueCertificate, RetryChallenge)
+contains(BucIssueCertificate, ValidateChallenge)
+contains(BucIssueCertificate, FailChallenge)
+contains(BucIssueCertificate, AuthorizeByChallenge)
+contains(BucIssueCertificate, FailAuthorization)
+contains(BucIssueCertificate, DeactivateAuthorization)
+contains(BucIssueCertificate, ExpireAuthorization)
+contains(BucIssueCertificate, RevokeAuthorization)
+contains(BucIssueCertificate, MarkReady)
+contains(BucIssueCertificate, Finalize)
+contains(BucIssueCertificate, IssueCertificate)
+contains(BucIssueCertificate, FailOrder)
+contains(BucIssueCertificate, ExpireOrder)
+
+performs(AcmeClient, NewOrder)
+performs(AcmeClient, RespondToChallenge)
+performs(AcmeClient, DeactivateAuthorization)
+performs(AcmeClient, Finalize)
+performs(CaOperator, RevokeAuthorization)
+
+timer AuthorizationExpiry "Authorization expires timestamp passes"
+triggers(AuthorizationExpiry, ExpireAuthorization)
+timer OrderExpiry "Order expires timestamp passes"
+triggers(OrderExpiry, ExpireOrder)
+
+// ---------------------------------------------------------------- order lifecycle (7.1.3, 7.1.6, 7.4)
+
+// Orders are created pending.
+creates(NewOrder, Order)
+
+// The server lists one authorization per identifier when it creates the order (7.4).
+condition OrderPending "The order is still pending"
+holds(OrderPending, Order.status == pending)
+creates(AddAuthorization, Authorization)
+reads(AddAuthorization, Order)
+applies_to(OrderPending, AddAuthorization)
+
+// pending -> ready once all authorizations of the order are valid.
+condition HasAuthorization "The order lists at least one authorization"
+holds(HasAuthorization, Order.status in (pending, ready, processing)).has(Authorization)
+condition AllAuthorizationsValid "Every authorization of the order is valid"
+holds(AllAuthorizationsValid, Order.status in (pending, ready, processing)).none(Authorization.status in (pending, invalid, deactivated, expired, revoked))
+updates(MarkReady, Order)
+transitions(MarkReady, Order.status, pending -> ready)
+applies_to(HasAuthorization, MarkReady)
+applies_to(AllAuthorizationsValid, MarkReady)
+
+// ready -> processing on a finalize request; a non-ready order gets orderNotReady (no move).
+// A deactivated (or otherwise no longer valid) authorization is not sufficient for issuance (7.5.2).
+updates(Finalize, Order)
+transitions(Finalize, Order.status, ready -> processing)
+applies_to(AllAuthorizationsValid, Finalize)
+
+// processing -> valid when the certificate is issued.
+updates(IssueCertificate, Order)
+transitions(IssueCertificate, Order.status, processing -> valid)
+applies_to(AllAuthorizationsValid, IssueCertificate)
+
+// An error at any stage, or an authorization failure, makes the order invalid.
+updates(FailOrder, Order)
+transitions(FailOrder, Order.status, (pending, ready, processing) -> invalid)
+
+// The client did not complete the required actions before the order's expires time (7.4).
+updates(ExpireOrder, Order)
+transitions(ExpireOrder, Order.status, (pending, ready) -> invalid)
+
+// ---------------------------------------------------------------- authorization lifecycle (7.1.4, 7.1.6, 7.5)
+
+condition AuthorizationPending "The authorization is still pending"
+holds(AuthorizationPending, Authorization.status == pending)
+creates(AddChallenge, Challenge)
+reads(AddChallenge, Authorization)
+applies_to(AuthorizationPending, AddChallenge)
+
+// pending -> valid when one of its challenges is valid.
+condition HasValidChallenge "One of the authorization's challenges is valid"
+holds(HasValidChallenge, Authorization.status == pending).has(Challenge.status == valid)
+updates(AuthorizeByChallenge, Authorization)
+transitions(AuthorizeByChallenge, Authorization.status, pending -> valid)
+applies_to(HasValidChallenge, AuthorizeByChallenge)
+
+// pending -> invalid when the client fails a challenge or an error occurs while pending.
+updates(FailAuthorization, Authorization)
+transitions(FailAuthorization, Authorization.status, pending -> invalid)
+
+// The 7.1.6 diagram feeds revoked, deactivated and expired from valid and, by the line on
+// its right side, from pending.
+updates(DeactivateAuthorization, Authorization)
+transitions(DeactivateAuthorization, Authorization.status, (pending, valid) -> deactivated)
+updates(ExpireAuthorization, Authorization)
+transitions(ExpireAuthorization, Authorization.status, (pending, valid) -> expired)
+updates(RevokeAuthorization, Authorization)
+transitions(RevokeAuthorization, Authorization.status, (pending, valid) -> revoked)
+
+// ---------------------------------------------------------------- challenge lifecycle (7.1.6, 7.5.1)
+
+updates(RespondToChallenge, Challenge)
+transitions(RespondToChallenge, Challenge.status, pending -> processing)
+// A failed validation query records an error entry and the server tries again (7.5.1, 8.2);
+// the client may also request a retry.
+updates(RetryChallenge, Challenge)
+transitions(RetryChallenge, Challenge.status, processing -> processing)
+sets(RetryChallenge, Challenge.error == present)
+updates(ValidateChallenge, Challenge)
+transitions(ValidateChallenge, Challenge.status, processing -> valid)
+updates(FailChallenge, Challenge)
+transitions(FailChallenge, Challenge.status, processing -> invalid)
+sets(FailChallenge, Challenge.error == present)
+
+// ---------------------------------------------------------------- rules and properties
+
+invariant(Authorization).when(status == valid).has(Challenge.status == valid).label("A valid authorization has a valid challenge")
+invariant(Order).when(status == ready).none(Authorization.status == pending).label("A ready order has no pending authorization")
+invariant(Order).when(status == ready).has(Authorization).label("A ready order has at least one authorization")
+
+invariant(Challenge).when(status == invalid).then(error == present).label("An invalid challenge records the error")
+
+property ProcessingOrderEnds "A processing order eventually becomes valid or invalid"
+  leads_to(Order.status == processing, Order.status in (valid, invalid)).fair(IssueCertificate, FailOrder)
+
+property OrderCanFinish "Every order can still reach a final status"
+  can_reach(Order.status in (valid, invalid))
+
+property AuthorizationCanFinish "Every authorization can still reach a final status"
+  can_reach(Authorization.status in (valid, invalid, deactivated, expired, revoked))
+
+property ChallengeCanFinish "Every challenge can still reach a final status"
+  can_reach(Challenge.status in (valid, invalid))
+
+property ValidOrderStaysValid "An issued order stays valid"
+  stable(Order.status == valid)

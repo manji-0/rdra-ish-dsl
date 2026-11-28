@@ -9710,7 +9710,7 @@ ran first on Rust. The same planted omissions and faults for TypeScript
 compiled for every sample) also pass: 17 of 17 with `tsc` and `go` required, 175 s. Paper 1 and Paper 2 make no claim about
 the code chain. A paper on it would need models and services from outside the project (T9).
 
-### T18: agent feedback study (protocol and a two-round pilot)
+### T18: agent feedback study (protocol, two-round pilot, study on the RFC text)
 
 Kept separate from the papers, as the issue asks.
 
@@ -9772,13 +9772,49 @@ translation (an authorization added to a ready order, a pending order with no wa
 prose spec states them. In the project's own translation, the checker found them in the RFC text,
 which does not state them as rules.
 
-**What the pilot says.** With four runs per round, nothing can be concluded about the effect of
-verifier feedback. Three observations for the study proper. (1) Hidden checks must state the spec's
-rules, not only the model's internal consistency: A2 is consistent and wrong. (2) Agents with the
-verifier use it to confirm, and once (B1) to test that a guard is necessary. (3) The informative
-tasks are those where the requirements leave gaps that only a run exposes, such as the RFC text
-itself rather than a prose spec that already states the gaps. The study proper would give agents the
-RFC sections and many more runs per arm.
+**Study on the RFC text** ([study/](eval/t18-pilot/study)). The pilot's third lesson asked for a
+task whose gaps only a run exposes. The study gives the agents RFC 8555 itself (sections 7.1 and 7.4,
+fetched from rfc-editor.org), with the identifiers fixed and no prose hints
+([study/spec.md](eval/t18-pilot/study/spec.md)). Three agents per arm. Scoring is
+`scripts/paper/t18-score.py`, with two hidden files. [hidden-core.rdra](eval/t18-pilot/study/hidden-core.rdra)
+holds the three state rules and the liveness property of the verified ACME model, plus `verify`'s own
+deadlock and never-runs findings. [hidden-reading.rdra](eval/t18-pilot/study/hidden-reading.rdra)
+holds the `precedes` check that only a `valid` authorization ends as `expired`, `deactivated` or
+`revoked`, which is the prose's reading of section 7.1.6. The reference model passes both.
+
+| Run | Arm | Own `verify` | Core checks | Reading check | What `verify` changed |
+|---|---|---|---|---|---|
+| A1 | lint only | ok | pass | fails | (not allowed) |
+| A2 | lint only | ok | pass | fails | (not allowed) |
+| A3 | lint only | ok | pass | fails | (not allowed) |
+| B1 | verify | ok | pass | fails | nothing |
+| B2 | verify | ok | pass | fails | nothing; 5 more runs on edited copies showed each guard is needed |
+| B3 | verify | ok | pass | fails | nothing; one run on an edited copy showed the guards are needed |
+
+Data: [score-core.tsv](eval/t18-pilot/study/score-core.tsv), [score-reading.tsv](eval/t18-pilot/study/score-reading.tsv),
+and the six models.
+
+**Result.**
+
+1. On this task, verifier feedback did not change the outcome. Both arms pass every core check, 3 of
+   3 each (Fisher exact p = 1). Every arm-A model also passes its own `verify`, which its author never
+   ran. A second batch of six runs was not started. With no failure in either arm, it could not
+   separate the arms unless failures appeared, and the models are at the ceiling.
+2. All six agents, in both arms, read the diagram of section 7.1.6 as letting a *pending*
+   authorization be deactivated, expire or be revoked. The RFC's prose names only *valid*. The
+   project's own translation first made the same reading, and corrected it only by checking the
+   prose. A checker cannot settle this: both readings give consistent models. It is a property of
+   the source, and the study found it six times out of six.
+3. The verifier arm used `verify` to confirm, and in two of three runs to test their own guards, by
+   removing a guard in a copy and watching a rule fail. That is a use of the tool that static checks
+   cannot offer, and it did not change the final models.
+
+**What follows for Paper 2 and for the tool.** On well-specified lifecycle tasks, current agents
+write models that the verifier finds nothing wrong with, with or without its feedback. Their errors
+are in reading the requirements, which a checker sees only as far as the requirements are stated as
+rules. The study gives no evidence that verifier feedback improves agent-written models, and no
+evidence against it on harder tasks. A follow-up would need tasks whose first plausible model is
+inconsistent, not just ambiguous.
 
 ### T9: models not written by the authors
 

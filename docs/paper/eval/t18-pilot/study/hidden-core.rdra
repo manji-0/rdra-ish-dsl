@@ -1,0 +1,7 @@
+
+// ---- hidden acceptance checks ----
+invariant(Authorization).when(status == valid).has(Challenge.status == valid).label("hidden: a valid authorization has a valid challenge")
+invariant(Order).when(status == ready).none(Authorization.status == pending).label("hidden: a ready order has no pending authorization")
+invariant(Order).when(status in (ready, processing, valid)).has(Authorization).label("hidden: a ready, processing or issued order has an authorization")
+property HiddenFinalizedEnds "hidden: a processing order ends valid or invalid"
+  leads_to(Order.status == processing, Order.status in (valid, invalid)).fair(IssueCertificate, FailOrder)
