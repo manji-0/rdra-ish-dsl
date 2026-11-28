@@ -378,7 +378,9 @@ Not modelled:
 - Tarjan's algorithm (`graph.rs::Adjacency::components`): a component is mutual
   reachability. Each run checks the plain search's components, fair flags, stops and
   backward walk against the criterion instead (`liveness/certify.rs::ComponentRun::search_faults`,
-  N9's certificate), an argument on paper only.
+  N9's certificate), and the orbit search's the same way on pairs, with each component whose
+  flag is off checked to be strongly connected (`orbit/liveness/certify.rs::Product::search_faults`,
+  A23's certificate), an argument on paper only.
 - N10, the cut at `expanded` of a capped graph (`open`, `s < expanded`): the graph is complete.
   The certificate recomputes the cut from `expanded`.
 - The choice of binding (the first triggered state in BFS order) and of start: the

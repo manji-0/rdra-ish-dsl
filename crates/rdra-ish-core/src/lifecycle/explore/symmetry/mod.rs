@@ -72,7 +72,11 @@ impl std::str::FromStr for Symmetry {
 /// unreduced: `rise_table_by_source` keys a rise by the inputs it leaves,
 /// `stages_raw_always` adds the raw inputs as a stage to every stage list the check reads,
 /// `divergence_back_edges` marks no class on a back edge, `s_cycles` says nothing loops, and
-/// `inner_seed_empty` gives the inner split a seed that reads and keeps nothing. A test-only
+/// `inner_seed_empty` gives the inner split a seed that reads and keeps nothing. Three plant a
+/// fault that a liveness certificate finds, so that the property is a tool error:
+/// `fair_components` and `orbit_fair_components` make the plain search and the search up to
+/// symmetry mark no component fair, and `orbit_lasso_tau` makes the lasso lift up to symmetry
+/// lose the permutation it carries. A test-only
 /// switch that plants a bug per rule, so that a witness can show the rule is needed
 /// (`witnesses`, and engine_corpus under `shadow`); a unit test sets it per thread. A release
 /// build drops nothing.

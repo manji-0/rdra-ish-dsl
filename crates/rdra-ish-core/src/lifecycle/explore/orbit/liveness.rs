@@ -34,13 +34,19 @@ use crate::lifecycle::types::{ActId, Ltl, Pred};
 use crate::lifecycle::ReplayError;
 
 use super::super::graph::Adjacency;
+use super::super::symmetry::dropped;
 use super::super::{LassoFault, PropertyVerdict};
 use super::{concrete, EdgePerms, OrbitRun};
+
+mod certify;
 
 const NONE: u32 = u32::MAX;
 
 /// Per thread a walk reached: the thread and edge it came from.
 type ThreadVia = FastMap<(u32, u32), Option<(u32, u32, usize)>>;
+
+/// A lifted walk: its first concrete state, its steps, the last `τ`, and the `τ` after each step.
+type Lifted = (State, Vec<Step>, Vec<u8>, Vec<Vec<u8>>);
 
 /// The most copies of a loop the lift tries before it gives up: far more than the order of
 /// any permutation of the slots a bound allows in practice.
@@ -50,6 +56,8 @@ const MOST_COPIES: usize = 10_000;
 pub(super) struct Product<'r> {
     pub(super) run: &'r OrbitRun,
     perms: &'r EdgePerms,
+    /// The property, by its index in `properties()`.
+    property: usize,
     /// The property's bindings, `binder_slots` order.
     pub(super) bindings: Vec<Vec<u8>>,
     /// Per permutation id: binding `k` to the binding `σ` takes it to.
@@ -181,6 +189,7 @@ impl<'r> Product<'r> {
         Product {
             run,
             perms,
+            property: i,
             bindings,
             bmap,
             instance,
@@ -374,7 +383,7 @@ impl<'r> Product<'r> {
         let mut parent: Vec<u32> = Vec::new();
         (0..count)
             .map(|c| {
-                if !candidate[c] {
+                if !candidate[c] || dropped("orbit_fair_components") {
                     return false;
                 }
                 let of = &members[start[c] as usize..start[c + 1] as usize];
@@ -460,6 +469,7 @@ impl<'r> Product<'r> {
                     .expect("a parent edge is an edge of its source")
             })
             .collect();
+        let before_start = path.len();
         let mut walk = path;
         let mut at = start;
         // Unchecked internal invariant (claims.md, "Panics left on a lift's way"): `search` set
@@ -485,11 +495,13 @@ impl<'r> Product<'r> {
             }
         };
         let (states, actions, tail) = {
-            let (start_state, mut steps, tau) = self
+            let (start_state, mut steps, tau, mut taus) = self
                 .lift(first, &walk, None, 0)
                 .map_err(LassoFault::Replay)?;
+            let mut ks = walk.clone();
             match cycle {
                 None => {
+                    self.check_lasso(&start_state, &steps, &taus, &ks, before_start, start)?;
                     let mut states = vec![start_state];
                     states.extend(steps.iter().map(|s| s.2.clone()));
                     let actions = steps.iter().map(|s| s.0).collect::<Vec<_>>();
@@ -500,11 +512,13 @@ impl<'r> Product<'r> {
                     let mut tau = tau;
                     let mut copies = 0;
                     loop {
-                        let (_, more, next) = self
+                        let (_, more, next, more_taus) = self
                             .lift(first, &cycle, Some(tau), steps.len())
                             .map_err(LassoFault::Replay)?;
                         tau = next;
                         steps.extend(more);
+                        taus.extend(more_taus);
+                        ks.extend_from_slice(&cycle);
                         copies += 1;
                         if steps.last().is_some_and(|s| s.2 == back) {
                             break;
@@ -513,6 +527,7 @@ impl<'r> Product<'r> {
                             return Err(LassoFault::Unclosed);
                         }
                     }
+                    self.check_lasso(&start_state, &steps, &taus, &ks, before_start, start)?;
                     let mut states = vec![start_state];
                     let actions = steps.iter().map(|s| s.0).collect::<Vec<_>>();
                     steps.pop();
@@ -534,10 +549,48 @@ impl<'r> Product<'r> {
         Ok(PropertyVerdict::Violated(Box::new(diag)))
     }
 
+    /// (LiveEqui) on the lifted lasso from its start on (`lasso_faults`): `steps` and `taus`
+    /// lift the edges `ks`, the first `before` of which lead to the start's state, and `start`
+    /// is the pair the lasso starts from. A fault is `LassoFault::Equivariance`; a debug or
+    /// `shadow` build stops at it.
+    fn check_lasso(
+        &self,
+        first: &State,
+        steps: &[Step],
+        taus: &[Vec<u8>],
+        ks: &[usize],
+        before: usize,
+        start: u32,
+    ) -> Result<(), LassoFault> {
+        let identity = self.run.group.identity();
+        let at_start = match before {
+            0 => (&first.0[..], &identity[..]),
+            j => (&steps[j - 1].2 .0[..], &taus[j - 1][..]),
+        };
+        let mut pair = start;
+        let rest = (before..steps.len()).map(|j| {
+            pair = self.target(pair, ks[j]);
+            (&steps[j].2 .0[..], &taus[j][..], pair)
+        });
+        let positions = std::iter::once((at_start.0, at_start.1, start)).chain(rest);
+        match self.lasso_faults(positions) {
+            None => Ok(()),
+            Some(fault) => {
+                let name = &self.run.system().properties()[self.property].name;
+                crate::shadow_assert!(
+                    dropped("orbit_lasso_tau"),
+                    "shadow: OrbitRun::decide_liveness({name}): the lasso: {fault}"
+                );
+                Err(LassoFault::Equivariance(fault))
+            }
+        }
+    }
+
     /// The edges `ks`, a walk of stored edges from stored state `first`, lifted to concrete
     /// states from `τ` (the identity when `None`): each edge's concrete successor is the move
     /// at its place among its source's moves, read through `τ`, and `τ` becomes `τ ∘ σ⁻¹`.
-    /// Also returns the first concrete state and the last `τ`. `before` is the number of steps
+    /// Also returns the first concrete state, the last `τ`, and the `τ` after each step, which
+    /// takes the step's stored target to its concrete state. `before` is the number of steps
     /// the lasso has before these, so a fault names the lasso's state. An edge that is not the
     /// move at its place, or whose permutation does not take that move to its target, is a
     /// `ReplayError::NoMove` (claim N13), as `orbit::lift_path` reports a stored edge it cannot
@@ -548,7 +601,7 @@ impl<'r> Product<'r> {
         ks: &[usize],
         tau: Option<Vec<u8>>,
         before: usize,
-    ) -> Result<(State, Vec<Step>, Vec<u8>), ReplayError> {
+    ) -> Result<Lifted, ReplayError> {
         let (run, g) = (&self.run.run, &self.run.group);
         let ts = &run.system;
         let mut tau = tau.unwrap_or_else(|| g.identity());
@@ -558,6 +611,7 @@ impl<'r> Product<'r> {
             State(out.into_boxed_slice())
         };
         let mut steps = Vec::with_capacity(ks.len());
+        let mut taus = Vec::with_capacity(ks.len());
         let mut stored = vec![0u8; ts.width];
         for &k in ks {
             let e = run.edges().get(k);
@@ -577,8 +631,13 @@ impl<'r> Product<'r> {
             }
             steps.push(concrete(ts, g, &tau, act, params, &m.next));
             tau = g.compose(&tau, &g.inverse(sigma));
+            // A test plants a lift that loses track of `τ` (`dropped("orbit_lasso_tau")`).
+            taus.push(match dropped("orbit_lasso_tau") {
+                true => g.identity(),
+                false => tau.clone(),
+            });
         }
-        Ok((start, steps, tau))
+        Ok((start, steps, tau, taus))
     }
 
     /// A walk of edges inside `end`'s component from `end` back to it that covers, for every
@@ -729,7 +788,25 @@ impl OrbitRun {
         fairness: Fairness,
     ) -> Result<PropertyVerdict, LassoFault> {
         let product = Product::new(self, i);
+        let name = &self.system().properties()[i].name;
+        if let Some(fault) = product.initial_faults() {
+            crate::shadow_assert!(
+                false,
+                "shadow: OrbitRun::decide_liveness({name}): an initial state: {fault}"
+            );
+            return Err(LassoFault::Equivariance(fault));
+        }
         let search = product.search(i, fairness);
+        if search.start.is_none() {
+            let faults = product.search_faults(i, fairness, &search);
+            if let Some(fault) = faults.into_iter().next() {
+                crate::shadow_assert!(
+                    dropped("orbit_fair_components"),
+                    "shadow: OrbitRun::decide_liveness({name}): {fault}"
+                );
+                return Err(LassoFault::Search(fault));
+            }
+        }
         #[cfg(feature = "shadow")]
         super::reference::check_liveness(&product, &search, i, fairness);
         let Some(start) = search.start else {
