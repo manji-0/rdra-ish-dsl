@@ -695,15 +695,16 @@ domain samples and the engine corpus cases build, at `Bounds::STATES` and `Bound
    one written from a literal row, an identity start across two classes, a create's owner
    writes dropped, a guard reading a `New` row's owner, a param's entity out of range, and an
    `outside` entry. Each must be rejected, and the rejection must name its clause
-   (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Hyp.g1` to `Hyp.g6`,
+   (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Hyp.g1` to `Hyp.g4`, `Hyp.g6`,
    `well-formed`, `syntax`).
 
-The walk builds 242 systems of 121 models. The dump has 224 distinct certificates, with 1,598
+The walk builds 242 systems of 121 models: 30 samples and domain samples, and the 91 engine
+corpus cases that build one. The dump has 224 distinct certificates, with 1,598
 actions, 1,672 guards and 2,690 effects, about 250 KB. 112 certificates have a class that
 moves, so the dump does not meet `Hyp` only by every class standing still. 12 guards read the
 slot of a quantifier other than the innermost, where the two counting orders differ, and the
 plant that flips one is rejected. Once the Rust test binary and the Lean project are built,
-the script takes about 3 seconds; the files it adds take about 5 seconds of a cold Lean build.
+the script takes about 7 seconds; the files it adds take about 5 seconds of a cold Lean build.
 `scripts/check-lean-certificates.sh` runs it last, so CI's `formal-verify` job runs it with
 the release test binary it has already built.
 
@@ -721,7 +722,10 @@ of the `check` defined there.
 An accepted dump does not establish these:
 
 - **`Fits` of the code.** That a certificate is the built system, renamed as listed above, is
-  read from the dump code. It shares the AST and `Group::of` with the run.
+  read from the dump code. It shares the AST and `Group::of` with the run. `fits_sysOf`
+  shows a system over numbers fits; that the code's system, over its finite types of
+  entities, columns, owners and actions, fits (what `local_of_check` needs) is part of that
+  reading.
 - **The semantics.** That `each_successor` executes the syntax as `SymActions.lean`'s `lts`
   does, that `candidate_slots` filters by role before any guard, and that `Group::apply` is
   `act` are read from the code. [Theorem A18 over slots](#theorem-a18-over-slots) lists where

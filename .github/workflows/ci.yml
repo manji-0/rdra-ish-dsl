@@ -335,7 +335,7 @@ jobs:
         # partitions (`dump_partition_certificates`; PartitionCheck.lean): (B1)-(B3), the
         # representatives and X's shape. Last, scripts/check-lean-syntax.sh: each system the
         # samples and the corpus build, at two bounds (`dump_syntax_certificates`), against
-        # `WF`, `Built` and `Hyp` (SyntaxCheck.lean); about 5 s past the test binary the
+        # `WF`, `Built` and `Hyp` (SyntaxCheck.lean); about 7 s past the test binary the
         # dumps above already built. Only elan's wrappers go on PATH: the
         # toolchain's own bin holds a clang and a linker that break cargo's link.
         run: PATH="$HOME/.elan/bin:$PATH" scripts/check-lean-certificates.sh --profile release
