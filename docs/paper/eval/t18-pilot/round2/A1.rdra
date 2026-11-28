@@ -1,0 +1,153 @@
+// Certificate issuance (ACME, RFC 8555 sections 7.1 and 7.4): how a CA processes orders.
+
+business CertificateAuthority "Certificate authority"
+
+buc BucCertificateIssuance "Issue a certificate for an order"
+belongs(BucCertificateIssuance, CertificateAuthority)
+
+requirement ReqAcmeStatus "Orders, authorizations and challenges follow the RFC 8555 status rules"
+  source "RFC 8555 7.1, 7.4"
+motivates(ReqAcmeStatus, BucCertificateIssuance)
+
+actor AcmeClient "ACME client"
+
+// ---------------------------------------------------------------- Data
+
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(pending, ready, processing, valid, invalid) @default(pending) @index
+}
+
+entity Authorization "Authorization" {
+  id: Int @pk
+  status: Enum(pending, valid, invalid, deactivated, expired, revoked) @default(pending) @index
+}
+
+entity Challenge "Challenge" {
+  id: Int @pk
+  status: Enum(pending, processing, valid, invalid) @default(pending)
+}
+
+relate(Authorization, Order, N:1)
+relate(Challenge, Authorization, N:1)
+
+// ---------------------------------------------------------------- Use cases
+
+usecase NewOrder "Create a new order"
+usecase AddAuthorization "Create an authorization of a pending order"
+usecase AddChallenge "Create a challenge of a pending authorization"
+usecase RespondToChallenge "Client responds to a challenge"
+usecase RetryChallenge "Server retries validating a challenge"
+usecase ValidateChallenge "Challenge validation succeeds"
+usecase FailChallenge "Challenge validation fails"
+usecase AuthorizeByChallenge "Authorization becomes valid through a valid challenge"
+usecase FailAuthorization "Authorization becomes invalid through an invalid challenge"
+usecase DeactivateAuthorization "Client deactivates an authorization"
+usecase ExpireAuthorization "Authorization passes its expiry time"
+usecase RevokeAuthorization "Server revokes an authorization"
+usecase MarkReady "Order becomes ready"
+usecase Finalize "Client finalizes the order"
+usecase IssueCertificate "Server issues the certificate"
+usecase FailOrder "Order fails"
+usecase ExpireOrder "Order passes its expiry time"
+
+contains(BucCertificateIssuance, NewOrder)
+contains(BucCertificateIssuance, AddAuthorization)
+contains(BucCertificateIssuance, AddChallenge)
+contains(BucCertificateIssuance, RespondToChallenge)
+contains(BucCertificateIssuance, RetryChallenge)
+contains(BucCertificateIssuance, ValidateChallenge)
+contains(BucCertificateIssuance, FailChallenge)
+contains(BucCertificateIssuance, AuthorizeByChallenge)
+contains(BucCertificateIssuance, FailAuthorization)
+contains(BucCertificateIssuance, DeactivateAuthorization)
+contains(BucCertificateIssuance, ExpireAuthorization)
+contains(BucCertificateIssuance, RevokeAuthorization)
+contains(BucCertificateIssuance, MarkReady)
+contains(BucCertificateIssuance, Finalize)
+contains(BucCertificateIssuance, IssueCertificate)
+contains(BucCertificateIssuance, FailOrder)
+contains(BucCertificateIssuance, ExpireOrder)
+
+// The client's own actions; every other use case is the server's work.
+performs(AcmeClient, NewOrder)
+performs(AcmeClient, RespondToChallenge)
+performs(AcmeClient, DeactivateAuthorization)
+performs(AcmeClient, Finalize)
+
+timer AuthorizationExpiry "Authorization expiry time"
+triggers(AuthorizationExpiry, ExpireAuthorization)
+timer OrderExpiry "Order expiry time"
+triggers(OrderExpiry, ExpireOrder)
+
+// ---------------------------------------------------------------- Creation
+
+creates(NewOrder, Order)
+
+// Rule 3: authorizations are created with the order, while it is pending.
+creates(AddAuthorization, Authorization)
+condition OrderPending "The order is pending"
+holds(OrderPending, Order.status == pending)
+applies_to(OrderPending, AddAuthorization)
+
+// Challenges are offered while their authorization is pending.
+creates(AddChallenge, Challenge)
+condition AuthorizationPending "The authorization is pending"
+holds(AuthorizationPending, Authorization.status == pending)
+applies_to(AuthorizationPending, AddChallenge)
+
+// ---------------------------------------------------------------- Challenge (rule 1)
+
+transitions(RespondToChallenge, Challenge.status, pending -> processing)
+transitions(RetryChallenge, Challenge.status, processing -> processing)
+transitions(ValidateChallenge, Challenge.status, processing -> valid)
+transitions(FailChallenge, Challenge.status, processing -> invalid)
+// A challenge validates only while its authorization still waits for it.
+applies_to(AuthorizationPending, ValidateChallenge)
+
+// ---------------------------------------------------------------- Authorization (rule 2)
+
+condition HasValidChallenge "One of the authorization's challenges is valid"
+holds(HasValidChallenge, Authorization.status == pending).has(Challenge.status == valid)
+transitions(AuthorizeByChallenge, Authorization.status, pending -> valid)
+applies_to(HasValidChallenge, AuthorizeByChallenge)
+
+condition HasInvalidChallenge "One of the authorization's challenges is invalid"
+holds(HasInvalidChallenge, Authorization.status == pending).has(Challenge.status == invalid)
+transitions(FailAuthorization, Authorization.status, pending -> invalid)
+applies_to(HasInvalidChallenge, FailAuthorization)
+
+transitions(DeactivateAuthorization, Authorization.status, valid -> deactivated)
+transitions(RevokeAuthorization, Authorization.status, valid -> revoked)
+// After its expiry time a valid authorization is expired and a pending one invalid.
+transitions(ExpireAuthorization, Authorization.status, valid -> expired)
+transitions(ExpireAuthorization, Authorization.status, pending -> invalid)
+
+// ---------------------------------------------------------------- Order (rule 4)
+
+condition HasAuthorization "The order has authorizations"
+holds(HasAuthorization, Order.status == pending).has(Authorization)
+condition AllAuthorizationsValid "No authorization of the order is other than valid"
+holds(AllAuthorizationsValid, Order.status in (pending, processing)).none(Authorization.status in (pending, invalid, deactivated, expired, revoked))
+
+transitions(MarkReady, Order.status, pending -> ready)
+applies_to(HasAuthorization, MarkReady)
+applies_to(AllAuthorizationsValid, MarkReady)
+
+transitions(Finalize, Order.status, ready -> processing)
+
+transitions(IssueCertificate, Order.status, processing -> valid)
+applies_to(AllAuthorizationsValid, IssueCertificate)
+
+// An authorization of the order failed, or an error occurred: either can happen at any time.
+transitions(FailOrder, Order.status, (pending, ready, processing) -> invalid)
+
+transitions(ExpireOrder, Order.status, (pending, ready) -> invalid)
+
+// ---------------------------------------------------------------- Properties
+
+invariant(Authorization).when(status == valid).has(Challenge.status == valid).label("A valid authorization has a valid challenge")
+invariant(Order).when(status == ready).none(Authorization.status == pending).label("A ready order has no pending authorization")
+
+property ProcessingOrderFinishes "A processing order eventually becomes valid or invalid"
+  leads_to(Order.status == processing, Order.status in (valid, invalid)).fair(IssueCertificate, FailOrder)

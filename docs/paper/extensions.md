@@ -126,7 +126,7 @@ ran first on Rust. The same planted omissions and faults for TypeScript
 compiled for every sample) also pass: 17 of 17 with `tsc` and `go` required, 175 s. Paper 1 and Paper 2 make no claim about
 the code chain. A paper on it would need models and services from outside the project (T9).
 
-## T18: agent feedback study (protocol and a pilot)
+## T18: agent feedback study (protocol and a two-round pilot)
 
 Kept separate from the papers, as the issue asks.
 
@@ -141,7 +141,7 @@ Kept separate from the papers, as the issue asks.
   agent's model and decided by `verify`. Also scored: the agent's own rules, use cases that never
   run, and tool runs.
 
-**Pilot** ([eval/t18-pilot/](./eval/t18-pilot/)). One task, a bike rental desk with five business
+**Pilot, round 1** ([eval/t18-pilot/](./eval/t18-pilot/)). One task, a bike rental desk with five business
 rules ([spec.md](./eval/t18-pilot/spec.md)), not modelled anywhere in the repository. Hidden checks
 ([hidden.rdra](./eval/t18-pilot/hidden.rdra)): three cross-entity state rules, a `stable` property
 for "only a reserved rental can be cancelled", and the fair `leads_to`. A reference model
@@ -156,15 +156,45 @@ model as this session), two per arm, each from the same prompt except the arm's 
 | B1 | verify | 6 (`check` 1, `lint` 2, `verify` 1, `fmt` 2) | ok | all pass | 6 |
 | B2 | verify | 12 (`check` 1, `lint` 2, `verify` 3, `fmt` 6) | ok | all pass | 6 |
 
-**Reading.** No difference between the arms: all four models pass every hidden check. The task is
-too easy to separate them, a ceiling effect. Each agent guarded `StartRental` by the bike's state,
-which defuses the two-reservation trap. The arms differ in what the agents could *say*: the arm-A
-agents reported their rules as unverified, and the arm-B agents as verified at 2 instances. All four
-named rule 4 ("only a reserved rental can be cancelled") as the requirement that no state rule can
-state, because it reads the state before a step. This is a limit of the language's rule forms that
-the study surfaced. The study proper needs tasks where a plausible first model is wrong, for example
-the ACME model below, whose first version the checker refuted twice. It also needs more runs per
-arm and held-out tasks.
+**Reading of round 1.** No difference between the arms: all four models pass every hidden check.
+The task is too easy to separate them, a ceiling effect. Each agent guarded `StartRental` by the
+bike's state, which defuses the two-reservation trap. The arms differ in what the agents could
+*say*: the arm-A agents reported their rules as unverified, and the arm-B agents as verified at 2
+instances. All four named rule 4 ("only a reserved rental can be cancelled") as the requirement that
+no state rule can state, because it reads the state before a step. This is a limit of the
+language's rule forms that the pilot surfaced.
+
+**Round 2, a harder task** ([round2/](./eval/t18-pilot/round2/)). The ACME status rules of RFC 8555
+in prose ([round2/spec.md](./eval/t18-pilot/round2/spec.md)), the task on which the project's own
+first translation was refuted twice (T9 below). Same arms, two agents each, same instructions. The
+hidden checks ([round2/hidden.rdra](./eval/t18-pilot/round2/hidden.rdra)) are the three rules and the
+liveness property of the verified ACME model, `verify`'s own deadlock and never-runs findings, and a
+`precedes` check of rule 2: only a `valid` authorization becomes `expired`, `deactivated` or
+`revoked`. The reference model passes all of them.
+
+| Run | Arm | Tool runs | What `verify` made the agent change | Hidden checks |
+|---|---|---|---|---|
+| A1 | lint only | 4 (`lint` 3, `fmt` 1) | (not allowed) | all pass |
+| A2 | lint only | 3 (`lint` 2, `fmt` 1) | (not allowed) | **fails** `HiddenOnlyValidEnds`: a pending authorization can become `expired` |
+| B1 | verify | 7 (`check` 1, `lint` 3, `verify` 2, `fmt` 1) | nothing; it used one `verify` run to confirm that removing its own guard breaks a rule | all pass |
+| B2 | verify | 11 (`check` 1, `lint` 3, `verify` 4, `fmt` 3) | nothing; `verify` passed on the first run | all pass |
+
+**Reading of round 2.** Arm A 1 of 2, arm B 2 of 2. The difference cannot be credited to the
+verifier. Both arm-B agents changed nothing because of `verify`. A2's deviation contradicts the
+spec, not A2's own rules, so `verify` on A2's model would not have reported it. Its source is the
+reading of rule 2: A2 let expiry move a pending authorization to `expired`, where the spec says the
+server considers it invalid. The agents avoided both traps that refuted the project's first
+translation (an authorization added to a ready order, a pending order with no way out), because the
+prose spec states them. In the project's own translation, the checker found them in the RFC text,
+which does not state them as rules.
+
+**What the pilot says.** With four runs per round, nothing can be concluded about the effect of
+verifier feedback. Three observations for the study proper. (1) Hidden checks must state the spec's
+rules, not only the model's internal consistency: A2 is consistent and wrong. (2) Agents with the
+verifier use it to confirm, and once (B1) to test that a guard is necessary. (3) The informative
+tasks are those where the requirements leave gaps that only a run exposes, such as the RFC text
+itself rather than a prose spec that already states the gaps. The study proper would give agents the
+RFC sections and many more runs per arm.
 
 ## T9: models not written by the authors
 

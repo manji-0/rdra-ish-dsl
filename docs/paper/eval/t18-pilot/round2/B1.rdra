@@ -1,0 +1,143 @@
+// Certificate issuance (ACME, RFC 8555 sections 7.1 and 7.4): how a CA processes orders.
+
+actor Client "ACME client"
+
+timer AuthorizationExpiry "Authorization expiry time"
+timer OrderExpiry "Order expiry time"
+
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(pending, ready, processing, valid, invalid) @default(pending) @index
+}
+
+entity Authorization "Authorization" {
+  id: Int @pk
+  status: Enum(pending, valid, invalid, deactivated, expired, revoked) @default(pending) @index
+}
+
+entity Challenge "Challenge" {
+  id: Int @pk
+  status: Enum(pending, processing, valid, invalid) @default(pending) @index
+}
+
+relate(Authorization, Order, N:1)
+relate(Challenge, Authorization, N:1)
+
+usecase NewOrder "Create an order"
+usecase AddAuthorization "Create an authorization of an order"
+usecase AddChallenge "Create a challenge of an authorization"
+usecase RespondToChallenge "Respond to a challenge"
+usecase RetryChallenge "Retry challenge validation"
+usecase ValidateChallenge "Validate a challenge"
+usecase FailChallenge "Fail a challenge"
+usecase AuthorizeByChallenge "Authorize by a valid challenge"
+usecase FailAuthorization "Fail an authorization by an invalid challenge"
+usecase DeactivateAuthorization "Deactivate an authorization"
+usecase ExpireAuthorization "Expire an authorization"
+usecase RevokeAuthorization "Revoke an authorization"
+usecase MarkReady "Mark an order ready"
+usecase Finalize "Finalize an order"
+usecase IssueCertificate "Issue the certificate"
+usecase FailOrder "Fail an order"
+usecase ExpireOrder "Expire an order"
+
+buc BucOrderIssuance "Order and certificate issuance"
+contains(BucOrderIssuance, NewOrder)
+contains(BucOrderIssuance, AddAuthorization)
+contains(BucOrderIssuance, MarkReady)
+contains(BucOrderIssuance, Finalize)
+contains(BucOrderIssuance, IssueCertificate)
+contains(BucOrderIssuance, FailOrder)
+contains(BucOrderIssuance, ExpireOrder)
+
+buc BucAuthorization "Identifier authorization"
+contains(BucAuthorization, AddChallenge)
+contains(BucAuthorization, RespondToChallenge)
+contains(BucAuthorization, RetryChallenge)
+contains(BucAuthorization, ValidateChallenge)
+contains(BucAuthorization, FailChallenge)
+contains(BucAuthorization, AuthorizeByChallenge)
+contains(BucAuthorization, FailAuthorization)
+contains(BucAuthorization, DeactivateAuthorization)
+contains(BucAuthorization, ExpireAuthorization)
+contains(BucAuthorization, RevokeAuthorization)
+
+performs(Client, NewOrder)
+performs(Client, RespondToChallenge)
+performs(Client, DeactivateAuthorization)
+performs(Client, Finalize)
+
+triggers(AuthorizationExpiry, ExpireAuthorization)
+triggers(OrderExpiry, ExpireOrder)
+
+// ---- Orders and their authorizations (rule 3) ----
+creates(NewOrder, Order)
+
+// The server creates an order's authorizations while the order is pending.
+creates(AddAuthorization, Authorization)
+reads(AddAuthorization, Order)
+condition OrderPending "The order is pending"
+holds(OrderPending, Order.status == pending)
+applies_to(OrderPending, AddAuthorization)
+
+// ---- Challenges (rule 1) ----
+creates(AddChallenge, Challenge)
+reads(AddChallenge, Authorization)
+condition AuthorizationPending "The authorization is pending"
+holds(AuthorizationPending, Authorization.status == pending)
+applies_to(AuthorizationPending, AddChallenge)
+
+transitions(RespondToChallenge, Challenge.status, pending -> processing)
+transitions(RetryChallenge, Challenge.status, processing -> processing)
+transitions(ValidateChallenge, Challenge.status, processing -> valid)
+transitions(FailChallenge, Challenge.status, processing -> invalid)
+
+// ---- Authorizations (rule 2) ----
+condition HasValidChallenge "One of the authorization's challenges is valid"
+holds(HasValidChallenge, Authorization.status == pending).has(Challenge.status == valid)
+applies_to(HasValidChallenge, AuthorizeByChallenge)
+transitions(AuthorizeByChallenge, Authorization.status, pending -> valid)
+
+condition HasInvalidChallenge "One of the authorization's challenges is invalid"
+holds(HasInvalidChallenge, Authorization.status == pending).has(Challenge.status == invalid)
+applies_to(HasInvalidChallenge, FailAuthorization)
+transitions(FailAuthorization, Authorization.status, pending -> invalid)
+
+transitions(DeactivateAuthorization, Authorization.status, valid -> deactivated)
+transitions(RevokeAuthorization, Authorization.status, valid -> revoked)
+// After its expiry time the server considers the authorization invalid:
+// a valid one becomes expired, a pending one invalid.
+transitions(ExpireAuthorization, Authorization.status, valid -> expired)
+transitions(ExpireAuthorization, Authorization.status, pending -> invalid)
+
+// ---- Orders (rule 4) ----
+condition HasAuthorizations "The order has authorizations"
+holds(HasAuthorizations, Order.status == pending).has(Authorization)
+condition AllAuthorizationsValid "Every authorization of the order is valid"
+holds(AllAuthorizationsValid, Order.status in (pending, processing)).none(Authorization.status in (pending, invalid, deactivated, expired, revoked))
+
+applies_to(HasAuthorizations, MarkReady)
+applies_to(AllAuthorizationsValid, MarkReady)
+transitions(MarkReady, Order.status, pending -> ready)
+
+transitions(Finalize, Order.status, ready -> processing)
+
+applies_to(AllAuthorizationsValid, IssueCertificate)
+transitions(IssueCertificate, Order.status, processing -> valid)
+
+// An authorization of the order failed, or an error occurred: no guard, since an error may
+// occur at any time.
+transitions(FailOrder, Order.status, (pending, ready, processing) -> invalid)
+
+// After its expiry time the server considers a pending or ready order invalid.
+transitions(ExpireOrder, Order.status, (pending, ready) -> invalid)
+
+// ---- Properties ----
+invariant(Authorization).when(status == valid).has(Challenge.status == valid).label("A valid authorization has a valid challenge")
+
+invariant(Order).when(status == ready).none(Authorization.status == pending).label("A ready order has no pending authorization")
+
+invariant(Order).when(status == valid).none(Authorization.status == pending).label("A valid order has no pending authorization")
+
+property ProcessingEnds "A processing order eventually becomes valid or invalid"
+  leads_to(Order.status == processing, Order.status in (valid, invalid)).fair(IssueCertificate, FailOrder)
