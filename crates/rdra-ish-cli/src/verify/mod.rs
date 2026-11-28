@@ -48,7 +48,7 @@ use self::compare::{disagreements, unreplayed};
 use self::end::{End, TlcEnd};
 use self::jobs::{cone_jobs, explored_jobs, property_jobs, Job, JobKind};
 use self::native::{native_properties, native_wholes, Native, Natives};
-use self::report::{print_plan, report_properties, Temporal};
+use self::report::{print_plan, report_properties, PrintFaults, Temporal};
 use self::schedule::{Machine, Pool};
 use self::shared::Shared;
 use self::specs::{out_names, spec_dir, write_specs_and_index, write_whole_specs};
@@ -435,7 +435,17 @@ pub fn run(
         deny_undecided,
         proof: proof.map(|run| run.tally),
         escalated,
+        print_faults: 0,
     };
+    // Every module the run printed, with or without TLC, that the print-time checks fault
+    // (C35, C36): reported before `result:`, and TLC runs none of them.
+    let mut print_faults = PrintFaults::default();
+    for job in &jobs {
+        print_faults.add(job.faulted());
+    }
+    if let Some(w) = &whole {
+        print_faults.add([(w.module_name.as_str(), w.faults.as_slice())]);
+    }
     end.bfs.trace_faults += escalated_faults;
 
     let mut index = match written {
@@ -459,13 +469,14 @@ pub fn run(
     // written, for a run by hand, as TLC's whole-model run writes it.
     if let (true, Some(dir), Some((index, index_path))) = (keep, &dir, &mut index) {
         let open: Vec<usize> = natives.wholes.iter().map(|(i, _)| *i).collect();
-        write_whole_specs(
+        let faulted = write_whole_specs(
             dir,
             (index, index_path),
             (&ts, &names),
             &whole_modules,
             &open,
         )?;
+        print_faults.add(faulted.iter().map(|(m, f)| (m.as_str(), f.as_slice())));
     }
 
     if let (Some(path), Some(dir)) = (&plan, &dir) {
@@ -500,6 +511,7 @@ pub fn run(
         // whose memory share they take.
         let models = &end.bfs.models;
         let model_jobs = state_model_jobs(dir, &mut modules, models, (index, index_path))?;
+        print_faults.add((model_jobs.iter()).map(|j| (j.module.as_str(), j.faults.as_slice())));
         let model_ran = run_state_models(&tlc, dir, &modules, &model_jobs, memory.cones)?;
         for (job, r) in model_jobs.iter().zip(&model_ran) {
             println!("tlc: {}", r.line(job));
@@ -516,6 +528,9 @@ pub fn run(
             (&ran, &whole_ran),
         );
         disagreed.extend(state_model_disagreements(models, &model_jobs, &model_ran));
+        for job in &wholes {
+            print_faults.add(job.faulted());
+        }
         let all_jobs: Vec<&Job> = jobs.iter().chain(&wholes).collect();
         let all_ran: Vec<&Ran> = ran.iter().chain(&whole_ran).collect();
         disagreed.extend(unreplayed((&ts, &names), (&all_jobs, &all_ran)));
@@ -546,6 +561,10 @@ pub fn run(
         }
         tlc_outcome = Some(outcome);
     }
+    for line in print_faults.lines() {
+        eprintln!("{line}");
+    }
+    end.print_faults = print_faults.modules();
     for d in &disagreed {
         eprintln!("{d}");
     }

@@ -251,10 +251,23 @@ jobs:
         # RDRA_ISH_CHECK_LEMMAS=1 checks the kept lemmas on explored states and holds each
         # proof's encoding to 1,000,000 native moves at one instance, not 20,000 (claim B1):
         # about 11 s more at RDRA_JOBS=1 over the samples, most on oidc-auth and patent-ops.
+        # RDRA_ISH_SMT_DUMP: every z3 session of the samples' proofs writes its transcript
+        # for the next step (prove/solver.rs::SMT_DUMP_ENV).
         env:
           RDRA_ISH_CHECK_LEMMAS: "1"
+          RDRA_ISH_SMT_DUMP: ${{ runner.temp }}/smt-samples
         run: scripts/verify-samples.sh --with-tlc --tlc-roots scripts/tlc-roots.txt target/release/rdra-ish
         timeout-minutes: 20
+      - name: cvc5 answers every query of the samples' proofs that z3 and it both decide as z3 does
+        # docs/theory/z3.md, "A second solver in CI" (H1). cvc5 is the flake.lock nixpkgs'
+        # (1.4.0, from cache.nixos.org). The step fails on a sat/unsat disagreement, a query
+        # cvc5 cannot read, or fewer agreed answers than the floor, and prints the counts.
+        # --self-check compares once more with one agreed answer of z3 flipped and fails
+        # unless that query is named.
+        run: |
+          nix shell --inputs-from . nixpkgs#cvc5 --command \
+            python3 -I scripts/smt-replay.py --self-check --min-agreed 20000 "$RUNNER_TEMP/smt-samples"
+        timeout-minutes: 10
       - name: A reduced cone decides what its cone decides on the domain samples
         run: |
           cargo test --release -p rdra-ish-core --lib reduced_domain_cones_decide_what_the_cones_decide
@@ -358,8 +371,17 @@ jobs:
         run: RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --test proof_equivalence
       - name: The adversarial corpus gives its stated verdicts, and native, TLC and z3 agree on it
         # docs/engine-agreement.md: each case under crates/rdra-ish-cli/tests/engine_corpus/
-        # states every engine's verdict; about 45 s locally.
+        # states every engine's verdict; about 45 s locally. RDRA_ISH_SMT_DUMP: as in
+        # formal-verify, for the next step.
+        env:
+          RDRA_ISH_SMT_DUMP: ${{ runner.temp }}/smt-corpus
         run: RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --test engine_corpus
+      - name: cvc5 answers every query of the corpus's proofs that z3 and it both decide as z3 does
+        # As the samples' step in formal-verify (docs/theory/z3.md, "A second solver in CI").
+        run: |
+          nix shell --inputs-from . nixpkgs#cvc5 --command \
+            python3 -I scripts/smt-replay.py --self-check --min-agreed 11000 "$RUNNER_TEMP/smt-corpus"
+        timeout-minutes: 10
 
   tlc-batch-both:
     # On main only (scheduled or by hand): engine_equivalence once more with every TLC job
@@ -386,7 +408,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The job takes 22 to 29 minutes on the runner since verify runs the proof by default.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31

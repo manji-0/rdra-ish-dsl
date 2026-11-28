@@ -1735,6 +1735,9 @@ the trigger holds). An `always` counterexample ends at the breaking state. An `e
 step K` or `then nothing changes forever`. A native counterexample that does not replay, does
 not violate the property, or loops unfairly prints `error[LassoFault]: <module> [<P>]: ...; a
 tool bug, not a finding about the model` ([What verify checks](./formal-verification.md#what-verify-checks)).
+A TLA+ module the print-time checks fault prints `error[TlaPrintFault]: <module> [<clause>]:
+...; the module does not print the system, so TLC does not run it (a tool bug, not a finding
+about the model)`, one line per clause, with or without `--with-tlc`.
 
 **Result line.** Every run that reaches its checks prints `result:
 ok|not decided|counterexample|tool_error`: `ok` on stdout only when the run exits 0 with
@@ -1745,7 +1748,7 @@ nothing undecided, otherwise on stderr.
 | `ok` | Every check holds and nothing is undecided. | `0` |
 | `not decided` | Nothing failed, but a cap, the budget, or `--deny-unproved` left something open. stderr: `warning: <what> undecided; the OK line holds only for what was decided (--deny-undecided fails the run)`. | `0`; `1` under `--deny-undecided` or `--deny-unproved` |
 | `counterexample` | A check or property is violated, or a state-model finding fails (a deadlock, a state with no witness, a `can_reach` error). Ends `Error: verification failed: <n> invariant or after-assert violation(s)` and/or `<n> property violation(s)`. | `1` |
-| `tool_error` | A native counterexample failed its own check, the engines disagree, or a TLC run failed without a model violation. | `1` |
+| `tool_error` | A native counterexample failed its own check, a TLA+ module failed its print-time checks, the engines disagree, or a TLC run failed without a model violation. | `1` |
 
 Usage errors exit 2.
 

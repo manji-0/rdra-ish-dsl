@@ -25,7 +25,7 @@ mod uniform;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub use solver::{Sat, Solver, SolverError, Z3};
+pub use solver::{Sat, Solver, SolverError, SMT_DUMP_ENV, Z3};
 #[cfg(not(kani))]
 pub use uniform::same_up_to_bound;
 

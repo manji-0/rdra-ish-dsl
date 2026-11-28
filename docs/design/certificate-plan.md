@@ -4,7 +4,7 @@ Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10
 (C1, C7, C8, C15), 1c (C11, C3's R half, C33) and 2a (C22, C24, C25) are implemented and
 measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
 (**Done**); its whole-state form is measured over budget and not used. Phase 7b (C34, C35,
-C36) is implemented and measured (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+C36) is implemented and measured (**Done**), and so is phase 9's C26 (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -88,7 +88,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 | C23 | B1 (Prop. 2) | the encoding over-approximates: every native init/step satisfies `Enc::initial`/`Enc::step` (effect order, deletes, forks, `Choose`) | `Enc::initial`, `::step`, `::in_domain`, `::one_of`, `::havoc`; `moves.rs::each_successor`, `::initial_states` | **Done (7a):** R on every proof, at one instance, on up to 20,000 moves (`prove/encode/step_tv.rs::step_faults`); P-sketch past them; K for `one_of`; D (`proof_equivalence`) | **yes: a wrong `proved`** | P |
 | C24 | B16, residual risk 2 | a wrong `proved` decides a memory-capped cone `ok`, and nothing at run time sees it | `cli/src/verify/bfs.rs::decide_by_proof`, `BfsCone::decided_by_proof` | nothing at run time | **yes** | P |
 | C25 | B2 (Lemma U), B3 | every bound in the printed `--int-range-max` range builds the same system; folding does not depend on `β` | `core/build` (`int_max` sites, `scripts/check-int-bound-sites.py`); `build/preds/atoms.rs::lists_whole_domain`; `cli/src/prove.rs::int_range` | read; reference interpreter on its subset | **yes: `proved` claimed for a bound it does not hold at** | P |
-| C26 | H1, H2 | z3 is sound and the printed SMT means the `Expr` | `prove/smt.rs`, `solver.rs` | A | yes (trust base) | P |
+| C26 | H1, H2 | z3 is sound and the printed SMT means the `Expr` | `prove/smt.rs`, `solver.rs` | **Done (9):** H1 tested in CI by a second solver (cvc5 replays every query of the samples' and the corpus's proofs); H2's meaning half A | yes (trust base) | P |
 | C27 | H4, B12 | each answer is read for the check that asked it | `solver.rs::Z3::exec`, `Solver::check_sat` | A; no test | yes (fails closed on unknown lines) | P |
 
 ### 1d. Native store and build, TLC
@@ -101,9 +101,9 @@ implementation gives a wrong verdict that nothing in the run sees.
 | C31 | N8, N17 | `can_reach` reports the first state in BFS order; output is independent of `RDRA_JOBS` | `reach.rs`, `bfs.rs` | proof / empirical | no (choice of trace only) | D |
 | C32 | native.md:848 | `lift_stop` finds a stop whenever one exists | `reduce/lift.rs::lift_stop` | not argued | no (completeness; failure is a fault, not a wrong trace) | D |
 | C33 | T1 | no two params of one action that can bind one slot write one variable (`ConflictingEffects` does not enforce it) | `build/mod.rs::Builder::finish`, `Action::slots_written_twice` | **R (1c): build refusal, `ConflictingEffects` (`build/syntax.rs::TransitionSystem::shared_slot_writes`)** | under `--with-tlc` the engines may disagree (`tool_error`); natively the effect order decides | T, D |
-| C34 | T1 | the printed module denotes the cone's system (per construct; the reduced step `bits`, `rise_expr` has no argument). TLC's distinct-state count is parsed (`StateModelRan::states`) and printed, but `state_model_disagreements` compares only witnesses and deadlocks | `emit/tla/module.rs::action`, `::effects`, `::bits`, `::rise_expr`; `emit/tla/pred.rs`; `cli/src/verify/state_models.rs` | P-sketch; D; TLC refinement on 21 corpus cones (`emit/tla/refine.rs`); **TV (7b) on unreduced state-model cones: TLC's distinct-state count against BFS's (`state_model_disagreements`, `[states]`)** | only if both engines are wrong the same way | T |
-| C35 | residual risk 1 | `TlaNames` maps native states to TLA+ names injectively and totally | `emit/tla/names.rs::TlaNames`, `::decoder` | test `tla_names_cover_every_slot`; **R (7b): `TlaNames::faults` on every printed module** | could hide a disagreement | T |
-| C36 | residual risk 1 | the quotient tables the TLA+ module prints are the `Reduction`'s | `module.rs::reduction`, `Reduction::tla_cells`, `ClassTable` | **R (7b): `emit/tla/tables.rs::faults` reads the printed tables back on every printed module** | could hide a disagreement | T |
+| C34 | T1 | the printed module denotes the cone's system (per construct; the reduced step `bits`, `rise_expr` has no argument). TLC's distinct-state count is parsed (`StateModelRan::states`) and printed, but `state_model_disagreements` compares only witnesses and deadlocks | `emit/tla/module.rs::action`, `::effects`, `::bits`, `::rise_expr`; `emit/tla/pred.rs`; `cli/src/verify/state_models.rs` | P-sketch; D; TLC refinement on 21 corpus cones (`emit/tla/refine.rs`); **TV (7b) on state-model cones, reduced or not: TLC's distinct-state count against BFS's (`state_model_disagreements`, `[states]`), from the deadlocks run, or the witnesses run of a module with no `Deadlock_` check up to 1,000 states** | only if both engines are wrong the same way | T |
+| C35 | residual risk 1 | `TlaNames` maps native states to TLA+ names injectively and totally | `emit/tla/names.rs::TlaNames`, `::decoder` | test `tla_names_cover_every_slot`; **R (7b): `TlaNames::faults` on every printed module; `verify` prints `error[TlaPrintFault]` and runs no TLC on a faulted one** | could hide a disagreement | T |
+| C36 | residual risk 1 | the quotient tables the TLA+ module prints are the `Reduction`'s | `module.rs::reduction`, `Reduction::tla_cells`, `ClassTable` | **R (7b): `emit/tla/tables.rs::faults` reads the printed tables back on every printed module; `verify` prints `error[TlaPrintFault]` and runs no TLC on a faulted one** | could hide a disagreement | T |
 
 ## 2. Certificate per point
 
@@ -619,9 +619,34 @@ the printed range shrinks to the bounds that match, or the run reports a `tool_e
 Lemma U and B3 go from read to TV. The comparator is new trusted code, but it is written
 against the lemma's text.
 
-**C26, CI diversity, optional.** Dump the final round's initiation and consecution
-queries as SMT-LIB (`--emit-proof-smt`) and re-check them with cvc5 in CI on the samples
-and the corpus. This lowers H1 to "z3 and cvc5 are not both wrong" and does not touch H2.
+**C26, CI diversity. Done (9).** No flag: with `RDRA_ISH_SMT_DUMP=DIR`
+(`prove/solver.rs::SMT_DUMP_ENV`) every `Z3` session writes its whole transcript, each batch
+as sent and the lines z3 printed for it (`Z3::record`, flushed per batch), and
+`scripts/smt-replay.py` replays every session with cvc5 1.4.0 (the `flake.lock` nixpkgs, run
+through `nix shell --inputs-from .`, so pinned and fetched from cache.nixos.org, not added to
+the devShell). It compares cvc5's answer to every `check-sat` with z3's and fails on a
+`sat`/`unsat` disagreement, on any error or missing answer, on an empty dump, and below a
+floor of agreed answers; an `unknown` from either is counted. Every query is compared, not
+only the final round's: the final round's queries are among them, and tagging them would have
+put code into `prove/mod.rs`. The replay drops `:smt.mbqi`, `:rlimit` and `get-value`, sets
+`(set-logic ALL)` after each `(reset)` (the queries are quantified UFLIA), runs cvc5 with
+`--finite-model-find` and `--rlimit-per` (resource units, so its `unknown`s do not depend on
+load), and cuts a session into pieces of 50 queries, each opened with the assertion stack in
+force at its first query, which run in parallel. CI: the `formal-verify` job sets the variable
+on the samples' `verify-samples.sh` run and `engine-equivalence` on `engine_corpus`, each with
+a replay step after it; `--self-check` flips one agreed answer and fails unless the replay
+names it. Planted: flipping one recorded `unsat` to `sat` in oidc-auth's transcript fails the
+replay with `DISAGREEMENT <file>:125274: query 5039: z3 sat, cvc5 unsat`. Cost to users: none
+measurable; `verify --instance-count 1 --prove --deny-undecided` on oidc-auth at `RDRA_JOBS=1`,
+empty proof cache, retires 84.08–84.12 G instructions on main and 83.86–83.87 G with the
+recorder unset (z3 included; stdout byte-identical). The replay of that run's 8,455 queries
+takes 8 s on 8 cores: 8,412 agree, 43 are `unknown` to z3 and none to cvc5. On the PR
+run: samples 24,674 queries, 24,356 agreed, 318 `unknown` to z3, 0 to cvc5, 0 disagreed,
+3 min 18 s in `formal-verify`; corpus 13,761, 13,425, 336, 0, 0, 17 s in
+`engine-equivalence`; floors 20,000 and 11,000. H1 becomes "z3 and
+cvc5 are not wrong the same way" on CI's queries; users' queries are not replayed. H2 gains
+only its parsing half: both solvers read the same text, so a printer bug that changes the
+text's meaning passes (docs/theory/z3.md, "A second solver in CI").
 
 **C28, TV, three tiers.** (a) CI: widen `tests/reference/interp.rs`'s subset (the
 refusals in `RefModel::read`) construct by construct, with each widening a PR. (b)
@@ -666,15 +691,30 @@ and it turns T1's per-construct sketch into a per-run graph-size check on those 
 reduced cone, compare with the class count if the printed module's states are the classes.
 Check this in `module.rs::reduction` before enabling it there.
 
-*Done (7b), unreduced cones only.* `state_model_disagreements` adds a `[states]` line when
-TLC's count is not `job.states` on a module whose system has no `Reduction`. The count is
-the first deadlocks run's, as the `tlc:` line prints it, so a module with no `Deadlock_`
-check has no comparison. The cone need not be non-symmetric: a state-model cone is one BFS explored to
-the end, and a cone runs up to symmetry only after its plain run stopped, so `job.states` is
-always the plain count, and the module prints no `SYMMETRY`. Reduced cones are not compared:
-BFS's states there are a T state and a representative, and whether their number is TLC's
-`(T state, class)` count is not argued. A mismatch is an `EngineDisagreement` like the
-witness lines beside it, with no `shadow` panic, since neither engine is the reference.
+*Done (7b).* `state_model_disagreements` adds a `[states]` line when TLC's count
+(`StateModelRan::counted`) is not `job.states`. The count is the first deadlocks run's, as
+the `tlc:` line prints it; on a module with no `Deadlock_` check, which has no deadlocks run,
+it is the first witnesses run's when that run had `-continue` (up to `CONTINUE_STATES`, 1,000
+states by BFS), which reaches every state. The `tlc:` line of such a module keeps printing
+BFS's count. A larger module with no `Deadlock_` check has no comparison, since its
+witnesses run stops at the first state with a witness. The corpus case
+`safety_state_model_no_deadlock_check` has such a module. The cone need not be
+non-symmetric: a state-model cone is one BFS explored to the end, and a cone runs up to
+symmetry only after its plain run stopped, so `job.states` is always the plain count, and the
+module prints no `SYMMETRY`. Reduced cones are compared too. The printed module's states are
+not the classes alone but pairs of a T state and a class var. BFS's are a T state with its
+class's representative in S: `Reduction::canonical_initial` puts it there, `moves_of_into`
+writes it after each rise and class move, and no T action writes S. No two classes share a
+representative, so the two sets are in one-to-one correspondence, the decoder's. This
+covers the printed reduced step (`bits`, `rise_expr`), which C36 does not read back: a
+wrong bit or rise that changes the reachable set changes the count. A mismatch is an
+`EngineDisagreement` like the witness lines beside it, with no `shadow` panic, since neither
+engine is the reference. Comparing these counts, and reading the print-time faults in
+`verify` (C35, C36), costs nothing measurable at `RDRA_JOBS=1`: `verify` on patent-ops (no
+TLC) 83.06–83.10 → 83.07–83.11 G instructions, max RSS 195.6–196.2 → 195.8–198.7 MB;
+`verify --with-tlc` on `cone_fold_key_dropped` (two reduced state-model modules now
+compared) 1.863–1.873 → 1.868–1.877 G, on `safety_state_model_no_deadlock_check` 69.6–71.8
+→ 69.3–71.8 M; stdout byte-identical but for TLC's wall times.
 
 **C35, C36, R at print time.** Check that `TlaNames` is injective and total over the
 slots it prints. Re-read the printed class tables from the `Reduction` and compare them.
@@ -692,7 +732,11 @@ tuples, sets and `:>`/`@@` functions, decodes each cell by its var's domain, and
 gives the module a comment per fault and `ASSUME FALSE`, so TLC stops before it checks
 anything and every run of the module is a tool error; `export --kind tla` writes nothing and
 names the faults; a debug or `shadow` build panics with `shadow: tla::print(<module>)`. Since
-`verify` prints its cone modules with or without TLC, the checks run on every `verify`.
+`verify` prints its cone modules with or without TLC, the checks run on every `verify`. A
+release `verify` reads each printed module's faults: it prints `error[TlaPrintFault]:
+<module> [<clause>]: …` per fault and ends `tool_error`, with or without TLC (`End`'s
+`print_faults`), and under `--with-tlc` it starts no TLC run of a job or state model with a
+faulted module, whose run line says `tool_error (not run: …)`.
 
 ## 3. Phases
 
@@ -716,10 +760,10 @@ and the planted-bug test that every certificate needs (as
 | 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
 | 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |
-| 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on unreduced state-model cones; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
+| 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
 | 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
-| 9 | optional | C26, C27, C30 | CI diversity, K | 5 d | CI | H1 → two solvers on CI data; N2 → K | 2a |
+| 9 | optional | C26 (**Done**), C27, C30 | CI diversity, K | 5 d | CI | H1 → two solvers on CI data (C26, done); N2 → K | 2a |
 
 Total: about 75–80 agent-days (phases 1–4: 27; 5: 6; 6: 11; 7: 8; 8: 18–23; 9: 5).
 Phases 1–4 cover the default-path points where a silent wrong verdict rests on a reading,
@@ -749,7 +793,7 @@ run-time check. Phases 6–8 are larger and mostly help CI or opt-in runs.
   enumeration limit (C2); (G6) outside guards and least BFS depth (C17).
 - **Checker code**: about 1,500 new lines in total, each checker small, written from the
   Lean or semantics text, and each with a planted-bug test.
-- **Tools**: Lean 4.36.0 kernel; z3 (H1, H2, H4; cvc5 if C26 lands); TLC 1.8.0 and the
+- **Tools**: Lean 4.36.0 kernel; z3 (H1, H2, H4; cvc5 1.4.0 beside it in CI, C26); TLC 1.8.0 and the
   JVM; Kani; rustc. Release builds still wrap integers silently (no change proposed).
 - **CI-only coverage**: every L certificate (C3-L, C17-L, and the existing Lemma 5 and
   partition checks) covers the corpus and samples, not users' runs, unless the checker is

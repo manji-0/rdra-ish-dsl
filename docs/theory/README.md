@@ -133,7 +133,11 @@ verifies:
 - **z3** answers `unsat` only for unsatisfiable queries (H1), the SMT text the prover prints
   means the `Expr` it was built from (H2), and the prover takes each answer for the check that
   asked it (H4); z3 5.1.0 is deterministic under a fixed resource limit (B13, B15). Every (b)
-  row assumes H1, H2 and H4.
+  row assumes H1, H2 and H4. In CI, cvc5 1.4.0 answers every query of the samples' and the
+  corpus's proofs again and must agree with z3 on each that both decide
+  ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes "z3 and cvc5 are
+  not wrong the same way"; users' queries, the meaning of the printed text (H2) and H4 stay
+  assumed.
 - **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row assumes it; CI runs the
   devShell's 1.8.0 pre-release on JDK 25.
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the
@@ -217,11 +221,12 @@ Every run, in every build:
 - checks every TLA+ module it prints, which `verify` does with or without TLC: its names
   must be injective and total over what it prints (`TlaNames::faults`), and a reduced
   cone's class tables must read back from the printed text as the `Reduction`'s
-  (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, so no TLC run of
-  it is decided, and `export` writes nothing (T1);
+  (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, `verify` prints
+  `error[TlaPrintFault]` for it, ends `tool_error` and starts no TLC run of it, and `export`
+  writes nothing (T1);
 - with TLC, replays every TLC trace through BFS's step relation (T2), and holds TLC's count
-  of distinct states on each state-model module of an unreduced cone to BFS's, a difference
-  being an engine disagreement (T1).
+  of distinct states on each state-model module, reduced or not, to BFS's wherever TLC
+  counts them, a difference being an engine disagreement (T1).
 
 The internal invariants left as `expect`s and `panic!`s on a lift's way stop the run and
 print no wrong trace; they are listed, with the reason each holds, in

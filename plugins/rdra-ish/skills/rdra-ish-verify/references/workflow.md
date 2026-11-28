@@ -95,8 +95,8 @@ result: counterexample
 `Deadlock_*` error fails the run even when every check holds; read them as
 `../../rdra-ish-buc-analyze/references/state-patterns.md` describes.
 
-`error[EngineDisagreement]`, `error[LassoFault]`, and `TLC step <n> ... matches no move of
-the cone` are bugs in rdra-ish, not model defects (`result: tool_error`). Report them with
+`error[EngineDisagreement]`, `error[LassoFault]`, `error[TlaPrintFault]`, and `TLC step <n>
+... matches no move of the cone` are bugs in rdra-ish, not model defects (`result: tool_error`). Report them with
 the output and, under `--with-tlc`, the specs directory the run names.
 
 ## Scoped runs

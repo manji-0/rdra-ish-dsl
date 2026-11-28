@@ -2,6 +2,7 @@ use super::jobs::{whole_job, ConeSystem, Job, JobKind};
 use super::report::run_line;
 use super::schedule::{Machine, Pool, Rank, Slot};
 use super::specs::write_whole_specs;
+use super::state_models::NOT_RUN;
 use super::tlc_tool::Tlc;
 use super::{WholeRun, WHOLE_MODEL_STATE_CAP};
 use crate::export::Modules;
@@ -158,6 +159,20 @@ impl Ran {
             .chain(self.cost.notes())
             .collect();
         run_line(module, checks, self.decision.as_str(), states, &notes)
+    }
+
+    /// A job with a module the print-time checks fault (`Job::faulted`): a tool error with
+    /// no run, since TLC would only stop at the module's `ASSUME FALSE`.
+    fn faulted() -> Ran {
+        Ran {
+            decision: Decision::Decided(Outcome::ToolError),
+            run: TlcRun::parse(""),
+            log: String::new(),
+            notes: vec![NOT_RUN.to_string()],
+            runs: Vec::new(),
+            unrun: Some(NOT_RUN.to_string()),
+            cost: Cost::default(),
+        }
     }
 
     /// A job whose module needs more heap than the share holds: a tool error with no run.
@@ -718,6 +733,9 @@ fn run_some(
     };
     let done = pool.run(only, want, |started, slot| {
         let (job, share) = (&jobs[started.job], started.share);
+        if !job.faulted().is_empty() {
+            return Ok(Ran::faulted());
+        }
         let heap = sized(started.job, share, started.states);
         let workers = started.workers.to_string();
         run_sized(job, heap, (share, slot), |bytes| {
@@ -804,7 +822,8 @@ pub(super) fn run_tlc_wholes(
     if open.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    // A whole-model module `-o` already wrote for the native run is run as it is.
+    // A whole-model module `-o` already wrote for the native run is run as it is. The
+    // modules it writes are the ones `wholes` prints again, whose faults the jobs carry.
     write_whole_specs(dir, index, (ts, names), whole_modules, &open)?;
     let wholes: Vec<Job> = open
         .iter()
@@ -874,6 +893,45 @@ mod hint_tests {
         let hint = undecided_hint(Stop::Memory);
         assert!(hint.starts_with("raise --memory"), "{hint}");
         assert!(hint.contains(".fair(UseCase, ...)"), "{hint}");
+    }
+}
+
+#[cfg(test)]
+mod fault_tests {
+    use super::super::jobs::{Job, JobKind};
+    use super::super::schedule::{Machine, Pool};
+    use super::super::tlc_tool::Tlc;
+    use super::*;
+
+    /// A job whose module the print-time checks fault starts no TLC: its run is a tool error
+    /// with no launch.
+    #[test]
+    fn a_faulted_job_starts_no_tlc() {
+        let job = Job {
+            module: "Cone_P".to_string(),
+            tla: String::new(),
+            cfg: String::new(),
+            checks: vec!["P".to_string()],
+            kind: JobKind::Whole(0),
+            faults: vec!["Rise: cell 2 of Rise is not class 1's rises".to_string()],
+        };
+        // A TLC that cannot start: a launch would be an error of its own, not this one.
+        let dir = std::env::temp_dir().join(format!("rdra-ish-faulted-job-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a temp dir");
+        let jar = dir.join("not-tla2tools.jar");
+        fs::write(&jar, "").expect("a stand-in jar");
+        let tlc = Tlc::find(Some(jar)).expect("the stand-in is a file");
+        let pool = Pool::new(Machine::here(Some(1), Some(1)), 1 << 30, 1, true);
+        let jobs = [job];
+        let ran = run_cones(&tlc, &dir, &Modules::default(), &jobs, &pool).expect("no run starts");
+        let _ = fs::remove_dir_all(&dir);
+        let r = &ran[0];
+        assert_eq!(r.cost.launches, 0);
+        assert_eq!(r.decision.outcome(), Outcome::ToolError);
+        assert_eq!(
+            r.line(&jobs[0].module, &jobs[0].checks),
+            "Cone_P [P]: tool_error (not run: the print-time checks fault the module (a tool bug))"
+        );
     }
 }
 
