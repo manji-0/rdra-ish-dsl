@@ -9830,7 +9830,7 @@ Data: [eval/data/acme-ablation.tsv](eval/data/acme-ablation.tsv),
 
 **What remains.** The translation is still the authors' work. ACME is a protocol, not a business
 lifecycle with many entities. Models written by modellers outside the project, from the same PRDs
-(`samples/*/prd.md`) or from their own requirements, would close T9. That needs contributors from
+(`samples/*/prd.md`) or from their own requirements, would complete the issue's second route for T9, "contributed case studies". That needs contributors from
 outside the project.
 
 
