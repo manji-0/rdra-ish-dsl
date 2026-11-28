@@ -64,14 +64,15 @@ pub(super) fn write_specs_and_index<'a>(
 }
 
 /// Writes the whole-model module of each property in `open` that `cones.txt` does not list
-/// yet, and the index with them.
+/// yet, and the index with them. Returns each written module the print-time checks fault,
+/// with its faults.
 pub(super) fn write_whole_specs(
     dir: &Path,
     (index, index_path): (&mut String, &Path),
     (ts, names): (&TransitionSystem, &TlaNames),
     whole_modules: &[String],
     open: &[usize],
-) -> Result<()> {
+) -> Result<Vec<(String, Vec<String>)>> {
     let wholes: Vec<Job> = open
         .iter()
         .filter(|&&i| {
@@ -88,5 +89,9 @@ pub(super) fn write_whole_specs(
         fs::write(index_path, &index)
             .with_context(|| format!("failed to write {}", index_path.display()))?;
     }
-    Ok(())
+    Ok(wholes
+        .into_iter()
+        .filter(|job| !job.faults.is_empty())
+        .map(|job| (job.module, job.faults))
+        .collect())
 }

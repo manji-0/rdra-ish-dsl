@@ -57,6 +57,9 @@ pub(super) struct End {
     /// Rules BFS violated at more instances than the run's, checked there because the proof
     /// left them unproved (`escalate`).
     pub(super) escalated: usize,
+    /// Modules the print-time checks fault (`report::PrintFaults`): a tool bug, whether or
+    /// not TLC was to run them.
+    pub(super) print_faults: usize,
 }
 
 impl End {
@@ -82,7 +85,7 @@ impl End {
     }
 
     /// Each count that fails the run, in the order the failure message lists them.
-    fn failures(&self) -> [Failure; 9] {
+    fn failures(&self) -> [Failure; 10] {
         let failure = |count, tool, what| Failure { count, tool, what };
         [
             failure(
@@ -117,6 +120,11 @@ impl End {
                     + self.bfs.trace_faults,
                 true,
                 "counterexample(s) or trace(s) that fail their own check (a tool bug)",
+            ),
+            failure(
+                self.print_faults,
+                true,
+                "TLA+ module(s) the print-time checks fault (a tool bug)",
             ),
             failure(
                 self.tlc.disagreements,
@@ -225,7 +233,28 @@ mod tests {
             deny_undecided: false,
             proof: None,
             escalated: 0,
+            print_faults: 0,
         }
+    }
+
+    /// A module the print-time checks fault is a tool error, with or without TLC.
+    #[test]
+    fn a_print_fault_is_a_tool_error() {
+        let mut faulty = end();
+        faulty.print_faults = 1;
+        faulty.bfs.errors = 1;
+        assert_eq!(faulty.result(0), RunResult::ToolError);
+        let err = faulty
+            .finish(
+                &BoundsLine::verify(rdra_ish_core::lifecycle::Bounds::VERIFY, None),
+                &[],
+            )
+            .expect_err("the run fails");
+        assert!(
+            err.to_string()
+                .contains("1 TLA+ module(s) the print-time checks fault (a tool bug)"),
+            "{err}"
+        );
     }
 
     /// A deadlock's, a `can_reach` failure's, or a witness's trace that fails to replay is a

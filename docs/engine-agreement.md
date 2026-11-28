@@ -37,8 +37,9 @@ case, whatever the case's header says.
      TLC must name the same states without a witness as BFS. A deadlock TLC reports must be
      one BFS reports, as an error or, at the instance bound, as a warning. A deadlock TLC does
      not report has no TLC verdict, since a cycle in the column's cone hides it; the corpus
-     states it as `tlc=none`. On a cone that is not reduced, TLC's count of distinct states
-     must be BFS's.
+     states it as `tlc=none`. TLC's count of distinct states must be BFS's, on a reduced cone
+     too, wherever TLC counts them: in the deadlocks run, or, on a module with no `Deadlock_`
+     check, in a witnesses run of up to 1,000 states.
 2. The rule holds per run as well as for the final verdict. Each property line names its runs
    (`Cone_P`, `Cone_P_Full`, `Cone_P_WF`, `RdraSpec_P`), and the two engines must agree on
    each run both decided on the same system: the same graph, reduced or not, under the same
@@ -48,9 +49,9 @@ case, whatever the case's header says.
    whose checks the header gives a TLC verdict needs TLC's line for the same module; a
    native `RdraSpec_` line may stand alone, since TLC's cone may decide what the native cone
    left to the whole model.
-3. The run prints no `error[EngineDisagreement]` and no `error[LassoFault]`. A native
-   counterexample replays through the step relation, fails its formula, and passes its
-   fairness check before it prints.
+3. The run prints no `error[EngineDisagreement]`, no `error[LassoFault]` and no
+   `error[TlaPrintFault]`. A native counterexample replays through the step relation, fails
+   its formula, and passes its fairness check before it prints.
 
 **Native against z3**, on `verify --prove` and BFS at 1, 2, and 3 instances:
 
@@ -207,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 91 cases with 218 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 92 cases with 219 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -273,6 +274,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `safety_precedes_latch` | `precedes` reads a latch, not the current state |  | `ShippedAfterPaid` ok; `ShippedAfterAudit` cex |
 | `safety_stable_across_delete` | `stable` and `unchanged` across delete and create |  | `CapturedStays`, `AmountKept` ok; `PendingStays` cex |
 | `safety_stable_frees_slots` | `stable` and `unchanged` on a cone that frees slots |  | `StaysBeforeD`, `CKept` ok |
+| `safety_state_model_no_deadlock_check` | a state model with no `Deadlock_` check, which TLC counts by its witnesses run alone |  | `Witness_Doc_status_lost` cex |
 | `safety_unique_sets` | A unique column set over column vars and owner vars, nulls apart |  | `Unique_Badge_color`, `Unique_Enrollment_course_id_student_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot`, `Unique_Pass_seat`, `Forbidden_Pass_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_vacuity` | A property whose trigger never holds passes on every engine |  | `DoneOpenCloses` ok; `AlwaysDone` cex |
 | `sym_arm_reorders` | A guarded arm whose every move swaps the stored rows | `--instances Board=1` | `Forbidden_Job_0` ok, z3 proved, BFS ok/ok/ok |

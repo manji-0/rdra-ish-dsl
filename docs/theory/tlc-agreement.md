@@ -80,6 +80,10 @@ the module text, decodes each cell by its var's domain, and holds it to the `Red
 (`classes`, `initial_classes`, `rep_value`, `class_moves`, `rises_from`). A module that fails
 either gets `ASSUME FALSE`, so TLC stops before it checks anything and every run of it is a
 tool error; `export --kind tla` refuses to write it, and a debug or `shadow` build panics.
+`verify` prints `error[TlaPrintFault]: <module> [<clause>]: …` for each fault of each module
+it printed, with or without TLC, and ends `tool_error`; under `--with-tlc` it starts no TLC
+run of a job or state model with a faulted module, whose run line says `tool_error (not run:
+…)` (`verify/tlc.rs::run_some`, `verify/state_models.rs::run_state_models`).
 
 **Decided [read].** A run is decided when its verdict is `ok` or `counterexample` (D23). TLC
 runs are read in two ways (`cli/src/tlc_output.rs`):
@@ -423,7 +427,10 @@ representative, the class successors per action of the sub-lifecycle, and the `R
 from inputs and bits to the next class. TLC therefore explores the quotient as the Rust
 code computed it. Every print reads those tables back from the module text and holds them to
 the `Reduction` [runtime] ([print-time checks](#terms)), so the printed tables are the
-`Reduction`'s; the `bits` operators and the `rise_expr` staging are not read back. It checks the native exploration of that quotient, not the quotient's
+`Reduction`'s; the `bits` operators and the `rise_expr` staging are not read back. Under
+`--with-tlc` the number of states TLC reaches on a reduced state-model module is held to
+BFS's [runtime] ([§2](#2-the-agreement-rules)), which a wrong bit or rise that changes the
+reachable set fails. It checks the native exploration of that quotient, not the quotient's
 soundness (A8). This document gives no paper argument that the printed class move (the
 `is_class_move` branch of `action`), the `Rise` lookup, and the bits denote the native
 reduced step (`moves_of_into` with a reduction). Step 3 on reduced systems therefore rests on the graph comparison
@@ -452,8 +459,8 @@ invariants of `print_state_models`, which are one-sided by design (T6).
 
 | Step of T1 | Paper argument | Test | Assumed |
 |---|---|---|---|
-| 1, 2, 3 (states, init, steps) on unreduced systems | above; step 3 for multi-target transitions under the builder's effect-order invariant, which the build enforces (`ConflictingEffects`), and for every effect under the builder's rule, which the build enforces too, that no two params of one action that can bind one slot write one variable there with values that can differ | graph equality on every sample cone under 300,000 states, at 1 and 2 instances, edges with their params; the 36 `bfs_and_tlc_*` tests of `engine_equivalence.rs`; at run time under `--with-tlc`, the number of reachable states of each unreduced state-model cone ([§2](#2-the-agreement-rules)) | TLC's `-dump dot` lists every edge, self-loops included |
-| 3 on reduced systems | none (not argued here) | graph equality on reduced sample cones, class moves by action alone; the reduced cone's violated set against the unreduced one's; on the 21 reduced corpus cones, every step of the unreduced cone a step of the reduced module or a stutter ([The reduction, step by step](#the-reduction-step-by-step)) | the quotient tables (common-mode) outside the corpus |
+| 1, 2, 3 (states, init, steps) on unreduced systems | above; step 3 for multi-target transitions under the builder's effect-order invariant, which the build enforces (`ConflictingEffects`), and for every effect under the builder's rule, which the build enforces too, that no two params of one action that can bind one slot write one variable there with values that can differ | graph equality on every sample cone under 300,000 states, at 1 and 2 instances, edges with their params; the 36 `bfs_and_tlc_*` tests of `engine_equivalence.rs`; at run time under `--with-tlc`, the number of reachable states of each state-model cone TLC counts ([§2](#2-the-agreement-rules)) | TLC's `-dump dot` lists every edge, self-loops included |
+| 3 on reduced systems | none (not argued here) | graph equality on reduced sample cones, class moves by action alone; the reduced cone's violated set against the unreduced one's; on the 21 reduced corpus cones, every step of the unreduced cone a step of the reduced module or a stutter ([The reduction, step by step](#the-reduction-step-by-step)); at run time under `--with-tlc`, the number of reachable states of each reduced state-model cone TLC counts ([§2](#2-the-agreement-rules)) | the quotient tables (common-mode) outside the corpus |
 | 4, state rules and `after` | above, with D17's stuttering exemption | verdict and violated-set comparison on every compared cone; each TLC trace replayed through the native step relation | TLC |
 | 4, temporal properties and fairness | above | verdicts only: 23 `TEMPORAL_CASES` at 2 instances (under `-lncheck final`, [Batch JVMs](#batch-jvms)) and the corpus at each case's flags | TLC's liveness checking under quantified weak fairness |
 | 5, latch | above | verdicts only: `explored_along` (a `TEMPORAL_CASES` fixture) and the corpus case `safety_precedes_latch`. The graph comparison prints `PrintMode::Safety` modules, which declare no latch (`mod.rs::checked_properties` checks no property in that mode), so it never sees one | |
@@ -491,18 +498,25 @@ reduced cone prints with no params, so its edges compare by action alone.
 `result:` `tool_error` (`cli/src/verify/mod.rs`). State models are compared separately
 (`state_models.rs::state_model_disagreements`, one-sided for deadlocks).
 
-**The size of each state-model graph [runtime; paper].** On a `StateModel_` module whose
-cone is not reduced, `state_model_disagreements` also compares TLC's count of distinct
-states in the first deadlocks run with BFS's, and a difference is
-`error[EngineDisagreement]` (`[states]`). The module has no latch (`print_state_models`
-latches nothing) and no `SYMMETRY`, and BFS explored the very system it prints with a plain
-run (a cone runs up to symmetry only after its plain run stopped, and a stopped cone has no
-state-model module). So where T1 (1) to (3) hold, `dec` is a bijection between the two
-reachable sets and the counts are equal; a difference shows that T1 fails for this module,
-that BFS or TLC missed or added states, or that a count was misread. Equal counts do not
-show equal graphs. A reduced cone's module is not compared, since its states pair a T state
-with a class and BFS's pair it with a representative, a correspondence not argued here; a
-module with no `Deadlock_` check, which has no deadlocks run, is not compared either.
+**The size of each state-model graph [runtime; paper].** On each `StateModel_` module,
+`state_model_disagreements` also compares TLC's count of distinct states with BFS's, and a
+difference is `error[EngineDisagreement]` (`[states]`). TLC's count is that of the first
+deadlocks run; a module with no `Deadlock_` check has no deadlocks run, and its count is
+that of the first witnesses run when that run had `-continue` (at most 1,000 states by BFS,
+`CONTINUE_STATES`), which keeps TLC going past each violated `Witness_` to the end of the
+reachable set (`StateModelRan::counted`). A larger module with no `Deadlock_` check is not
+compared: its witnesses run stops at the first state it reaches that has a witness. The
+module has no latch (`print_state_models` latches nothing) and no `SYMMETRY`, and BFS
+explored the very system it prints with a plain run (a cone runs up to symmetry only after
+its plain run stopped, and a stopped cone has no state-model module). On a reduced cone
+BFS's state holds the T state and, in S, the representative of its class: the initial state
+gets it (`Reduction::canonical_initial`), a rise and a class move write it
+(`moves_of_into`), and a T action writes no S var. No two classes share a representative
+(`Reduction::class` reads the class back from it), so BFS's states and the module's pairs of
+a T state and a class var are in one-to-one correspondence, which `dec` is. So where T1 (1)
+to (3) hold, on the reduced step too, `dec` is a bijection between the two reachable sets
+and the counts are equal; a difference shows that T1 fails for this module, that BFS or TLC
+missed or added states, or that a count was misread. Equal counts do not show equal graphs.
 
 **Every TLC trace replays [runtime].** `compare.rs::unreplayed` replays every TLC trace of
 every job, whatever the native verdict, and a job with one that does not replay prints
@@ -555,8 +569,8 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 91 cases with 218 `expect` lines; families `cap` 2, `cone` 16, `fair` 9,
-  `presence` 9, `safety` 25, `sym` 10, `width` 2, `z3` 18. One case (`cap_memory_limit`)
+- **Inputs.** 92 cases with 219 `expect` lines; families `cap` 2, `cone` 16, `fair` 9,
+  `presence` 9, `safety` 26, `sym` 10, `width` 2, `z3` 18. One case (`cap_memory_limit`)
   skips TLC. 38 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
   in the seven cases with `--instance-count 1`; per-entity counts above 2 in three cases

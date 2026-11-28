@@ -58,12 +58,19 @@ pub(super) struct StateModelJob {
     states: usize,
     /// The bytes of the module: TLC's heap follows it (`TlcHeap::of`).
     module_bytes: u64,
+    /// What the print-time checks found wrong with the module (`TlaBundle::faults`): TLC
+    /// does not run a module with one.
+    pub(super) faults: Vec<String>,
 }
 
 /// What TLC found on one `StateModel_` module.
 pub(super) struct StateModelRan {
     /// TLC's distinct states, from the first deadlocks run.
     pub(super) states: Option<u64>,
+    /// TLC's distinct states from the first witnesses run, when it ran with `-continue` and
+    /// so reached every state: the count C34 compares on a module with no `Deadlock_` check,
+    /// which has no deadlocks run. The run line keeps printing BFS's count for such a module.
+    pub(super) witnessed_states: Option<u64>,
     /// The `Deadlock_` invariants TLC reports violated: each a deadlock.
     pub(super) deadlocks: BTreeSet<String>,
     /// The `Witness_` invariants TLC reports violated: each a state some instance reaches.
@@ -77,10 +84,17 @@ impl StateModelRan {
     fn failed(why: String) -> Self {
         StateModelRan {
             states: None,
+            witnessed_states: None,
             deadlocks: BTreeSet::new(),
             witnessed: BTreeSet::new(),
             error: Some(why),
         }
+    }
+
+    /// TLC's count of the module's distinct states: the deadlocks run's, else the witnesses
+    /// run's when it reached every state.
+    pub(super) fn counted(&self) -> Option<u64> {
+        self.states.or(self.witnessed_states)
     }
 
     /// Whether a run of the job stopped because the JVM ran out of memory.
@@ -133,6 +147,10 @@ impl StateModelRan {
         format!("{}{states}: {checks}; {said}", job.module)
     }
 }
+
+/// Why TLC did not run a module the print-time checks fault, as its run line says it; the
+/// `error[TlaPrintFault]` lines name the faults.
+pub(super) const NOT_RUN: &str = "not run: the print-time checks fault the module (a tool bug)";
 
 /// Prints each cone's module and cfgs into `dir`, names them as `export` does, and lists them
 /// in the index.
@@ -196,6 +214,7 @@ pub(super) fn state_model_jobs(
             witnesses,
             states: *states,
             module_bytes: bundle.tla.len() as u64,
+            faults: bundle.faults,
         });
     }
     if !out.is_empty() {
@@ -233,6 +252,9 @@ pub(super) fn run_state_models(
         |k| heaps[k].charge(),
         |k, hold, in_flight| {
             let (job, heap) = (&jobs[k], heaps[k]);
+            if !job.faults.is_empty() {
+                return Ok(StateModelRan::failed(NOT_RUN.to_string()));
+            }
             // As in `tlc::run_some`: the runs that fit the share divide the cores.
             let fit = usize::try_from(share / heap.charge().max(1)).unwrap_or(usize::MAX);
             let workers = tlc_workers(cores, in_flight.min(fit.max(1))).to_string();
@@ -268,6 +290,7 @@ fn run_one(
 ) -> Result<StateModelRan> {
     let mut ran = StateModelRan {
         states: None,
+        witnessed_states: None,
         deadlocks: BTreeSet::new(),
         witnessed: BTreeSet::new(),
         error: None,
@@ -293,6 +316,7 @@ fn run_one(
         continued,
     )?;
     ran.witnessed = witnesses.violated;
+    ran.witnessed_states = witnesses.states.filter(|_| continued);
     ran.error = witnesses.error;
     Ok(ran)
 }
@@ -420,13 +444,16 @@ fn scan_run(
 
 /// Each check of a run that the two engines decide differently, as an
 /// `error[EngineDisagreement]` line: a `Witness_` one engine finds a state for and the other
-/// not, a `Deadlock_` TLC reports and BFS does not, or, on a cone BFS explored unreduced, a
-/// count of distinct states TLC gives that is not BFS's (`[states]`, C34 of
-/// docs/design/certificate-plan.md). The module prints the system BFS explored, with no
-/// latch and no symmetry, and BFS ran on it plainly (a cone runs up to symmetry only once
-/// its plain run stopped, and a stopped cone has no module here), so where the module
-/// denotes that system the two graphs have one size. A reduced cone's module prints its
-/// sub-lifecycle as classes, whose count against BFS's states is not argued, so it is not
+/// not, a `Deadlock_` TLC reports and BFS does not, or a count of distinct states TLC gives
+/// that is not BFS's (`[states]`, C34 of docs/design/certificate-plan.md). The module prints
+/// the system BFS explored, with no latch and no symmetry, and BFS ran on it plainly (a cone
+/// runs up to symmetry only once its plain run stopped, and a stopped cone has no module
+/// here), so where the module denotes that system the two graphs have one size. On a reduced
+/// cone too: BFS keeps each reached state's S part at its class's representative
+/// (`Reduction::canonical_initial`, and `moves_of_into` after a rise and a class move), and
+/// no two classes share one, so its states and the module's (T state, class) pairs are in
+/// one-to-one correspondence. TLC's count is its deadlocks run's, else its witnesses run's
+/// when that ran with `-continue` (`StateModelRan::counted`); a module with neither is not
 /// compared.
 pub(super) fn state_model_disagreements(
     models: &StateModels,
@@ -456,8 +483,8 @@ pub(super) fn state_model_disagreements(
         for d in r.deadlocks.iter().filter(|d| !models.found.contains(*d)) {
             out.push(line(&job.module, d, "ok", "counterexample"));
         }
-        match r.states {
-            Some(n) if job.system.reduction().is_none() && n != job.states as u64 => {
+        match r.counted() {
+            Some(n) if n != job.states as u64 => {
                 let states = |n| format!("{n} distinct states");
                 out.push(line(
                     &job.module,
@@ -506,21 +533,22 @@ mod tests {
             witnesses: Vec::new(),
             states,
             module_bytes: 0,
+            faults: Vec::new(),
         }
     }
 
     fn ran(states: Option<u64>) -> StateModelRan {
         StateModelRan {
             states,
+            witnessed_states: None,
             deadlocks: BTreeSet::new(),
             witnessed: BTreeSet::new(),
             error: None,
         }
     }
 
-    /// TLC's count of distinct states on an unreduced cone is BFS's, or the run is a
-    /// disagreement (C34); a reduced cone's count, and a run TLC did not count, compare
-    /// nothing.
+    /// TLC's count of distinct states is BFS's, on an unreduced cone and on a reduced one, or
+    /// the run is a disagreement (C34); a run TLC did not count compares nothing.
     #[test]
     fn a_state_count_tlc_does_not_share_is_a_disagreement() {
         let (plain, reduced) = order_cone("cone_fold_key_dropped");
@@ -529,12 +557,68 @@ mod tests {
         let lines = |system: &TransitionSystem, tlc: Option<u64>| {
             state_model_disagreements(&models, &[job(system.clone(), 12)], &[ran(tlc)])
         };
-        assert_eq!(lines(&plain, Some(12)), Vec::<String>::new());
+        let disagreement = vec!["error[EngineDisagreement]: StateModel_Order [states]: native 12 distinct states, TLC 13 distinct states; one engine is wrong (a tool bug, not a finding about the model)".to_string()];
+        for system in [&plain, &reduced] {
+            assert_eq!(lines(system, Some(12)), Vec::<String>::new());
+            assert_eq!(lines(system, Some(13)), disagreement);
+            assert_eq!(lines(system, None), Vec::<String>::new());
+        }
+    }
+
+    /// A module with no `Deadlock_` check has no deadlocks run, so the count C34 compares is
+    /// the witnesses run's, when that run reached every state (`-continue`).
+    #[test]
+    fn a_module_without_a_deadlock_check_is_counted_by_its_witnesses_run() {
+        let (plain, _) = order_cone("cone_fold_key_dropped");
+        let models = StateModels::default();
+        let witnessed = |n: Option<u64>| StateModelRan {
+            witnessed_states: n,
+            ..ran(None)
+        };
+        let lines =
+            |r: StateModelRan| state_model_disagreements(&models, &[job(plain.clone(), 12)], &[r]);
+        assert_eq!(lines(witnessed(Some(12))), Vec::<String>::new());
         assert_eq!(
-            lines(&plain, Some(13)),
+            lines(witnessed(Some(13))),
             vec!["error[EngineDisagreement]: StateModel_Order [states]: native 12 distinct states, TLC 13 distinct states; one engine is wrong (a tool bug, not a finding about the model)".to_string()]
         );
-        assert_eq!(lines(&plain, None), Vec::<String>::new());
-        assert_eq!(lines(&reduced, Some(13)), Vec::<String>::new());
+        // The deadlocks run's count comes first; the run line keeps BFS's count.
+        let both = StateModelRan {
+            states: Some(12),
+            ..witnessed(Some(13))
+        };
+        assert_eq!(lines(both), Vec::<String>::new());
+        let r = witnessed(Some(12));
+        assert_eq!(
+            r.line(&job(plain.clone(), 12)),
+            "StateModel_Order (12 states by BFS): 0 deadlock and 0 witness checks; found none"
+        );
+    }
+
+    /// A module the print-time checks fault is not run: its run is a tool error, which
+    /// compares nothing.
+    #[test]
+    fn a_faulted_module_is_not_run() {
+        let (plain, _) = order_cone("cone_fold_key_dropped");
+        let faulted = StateModelJob {
+            faults: vec!["Succ: cell 3 of Succ_Use is not class 2's moves".to_string()],
+            ..job(plain.clone(), 12)
+        };
+        // A TLC that cannot start: a launch would be an error of its own, not this one.
+        let dir = std::env::temp_dir().join(format!("rdra-ish-faulted-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a temp dir");
+        let jar = dir.join("not-tla2tools.jar");
+        fs::write(&jar, "").expect("a stand-in jar");
+        let tlc = Tlc::find(Some(jar)).expect("the stand-in is a file");
+        let ran = run_state_models(&tlc, &dir, &Modules::default(), &[faulted], 1 << 30)
+            .expect("no run starts");
+        let _ = fs::remove_dir_all(&dir);
+        let r = &ran[0];
+        let line = r.line(&job(plain.clone(), 12));
+        assert_eq!(line, "StateModel_Order (12 states by BFS): 0 deadlock and 0 witness checks; tool_error (not run: the print-time checks fault the module (a tool bug))");
+        assert_eq!(r.outcome(), Outcome::ToolError);
+        let models = StateModels::default();
+        let lines = state_model_disagreements(&models, &[job(plain, 12)], &ran);
+        assert_eq!(lines, Vec::<String>::new());
     }
 }

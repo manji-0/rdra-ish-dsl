@@ -198,11 +198,12 @@ Every run, in every build:
 - checks every TLA+ module it prints, which `verify` does with or without TLC: its names
   must be injective and total over what it prints (`TlaNames::faults`), and a reduced
   cone's class tables must read back from the printed text as the `Reduction`'s
-  (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, so no TLC run of
-  it is decided, and `export` writes nothing (T1);
+  (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, `verify` prints
+  `error[TlaPrintFault]` for it, ends `tool_error` and starts no TLC run of it, and `export`
+  writes nothing (T1);
 - with TLC, replays every TLC trace through BFS's step relation (T2), and holds TLC's count
-  of distinct states on each state-model module of an unreduced cone to BFS's, a difference
-  being an engine disagreement (T1).
+  of distinct states on each state-model module, reduced or not, to BFS's wherever TLC
+  counts them, a difference being an engine disagreement (T1).
 
 The internal invariants left as `expect`s and `panic!`s on a lift's way stop the run and
 print no wrong trace; they are listed, with the reason each holds, in

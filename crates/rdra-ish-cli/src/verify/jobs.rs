@@ -12,6 +12,8 @@ pub(super) struct Spec {
     pub(super) module: String,
     pub(super) tla: String,
     pub(super) cfg: String,
+    /// What the print-time checks found wrong with the module (`TlaBundle::faults`).
+    pub(super) faults: Vec<String>,
 }
 
 /// One TLC run: a module, its cfg, and the checks it answers.
@@ -21,6 +23,9 @@ pub(super) struct Job {
     pub(super) cfg: String,
     pub(super) checks: Vec<String>,
     pub(super) kind: JobKind,
+    /// What the print-time checks found wrong with `module` (`TlaBundle::faults`): empty
+    /// unless the printer has a bug.
+    pub(super) faults: Vec<String>,
 }
 
 /// What a run's counterexamples replay on.
@@ -109,6 +114,22 @@ impl PropertyJob {
 }
 
 impl Job {
+    /// Each module of the job the print-time checks fault, the `_Full` and `_WF` ones of a
+    /// property included, with its faults. TLC runs no job with one (`tlc::run_some`).
+    pub(super) fn faulted(&self) -> Vec<(&str, &[String])> {
+        let extra: &[&Option<Spec>] = match &self.kind {
+            JobKind::PropertyCone(p) => &[&p.full, &p.wf],
+            JobKind::Cone(_) | JobKind::Explored(_) | JobKind::Whole(_) => &[],
+        };
+        std::iter::once((self.module.as_str(), self.faults.as_slice()))
+            .chain(
+                (extra.iter().filter_map(|s| s.as_ref()))
+                    .map(|s| (s.module.as_str(), s.faults.as_slice())),
+            )
+            .filter(|(_, f)| !f.is_empty())
+            .collect()
+    }
+
     /// A guess at how long the run takes, to start the long ones first: a temporal property
     /// before a safety cone, since TLC also searches its behavior graph, then the system with
     /// more variables.
@@ -230,6 +251,7 @@ pub(super) fn cone_jobs(
             module: bundle.module_name,
             tla: bundle.tla,
             cfg: bundle.cfg,
+            faults: bundle.faults,
             checks,
             kind: JobKind::Cone(Box::new(ConeSystem {
                 steps: ts
@@ -282,6 +304,7 @@ pub(super) fn property_jobs(
                 module: b.module_name,
                 tla: b.tla,
                 cfg: b.cfg,
+                faults: b.faults,
             };
             let mut names = plain.names;
             let full = cone.is_reduced().then(|| {
@@ -297,6 +320,7 @@ pub(super) fn property_jobs(
                 module: plain.module_name,
                 tla: plain.tla,
                 cfg: plain.cfg,
+                faults: plain.faults,
                 checks: vec![name.to_string()],
                 kind: JobKind::PropertyCone(Box::new(PropertyJob {
                     index: i,
@@ -337,6 +361,7 @@ pub(super) fn explored_jobs(
                 module: bundle.module_name,
                 tla: bundle.tla,
                 cfg: bundle.cfg,
+                faults: bundle.faults,
                 checks: vec![name.to_string()],
                 kind: JobKind::Explored(Box::new(ExploredJob {
                     index: i,
@@ -360,6 +385,7 @@ pub(super) fn whole_job(ts: &TransitionSystem, names: &TlaNames, module: &str, i
         module: bundle.module_name,
         tla: bundle.tla,
         cfg: bundle.cfg,
+        faults: bundle.faults,
         checks: vec![name.to_string()],
         kind: JobKind::Whole(i),
     }
