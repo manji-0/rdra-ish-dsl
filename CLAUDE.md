@@ -14,6 +14,8 @@ list. Run it only when an item says it is needed, and say which item that was.
    `nix build`, `verify-samples.sh --with-tlc --tlc-roots scripts/tlc-roots.txt`, reduced
    cones, the `reduction-diff.py` seeds (without TLC on a PR, with it on main),
    `engine_equivalence`, `proof_equivalence`, `engine_corpus`,
+   the cvc5 replay of the samples' and the corpus's z3 queries (`scripts/smt-replay.py`, in
+   formal-verify and engine-equivalence),
    the `shadow` run of the samples and the corpus, and the Kani harnesses (the last ones
    only when a change can reach them; see `scripts/verify-relevant.sh` and
    `scripts/kani-relevant.sh`), and the Lean proofs under `proofs/lean/` (`lean` job,
