@@ -37,7 +37,8 @@ case, whatever the case's header says.
      TLC must name the same states without a witness as BFS. A deadlock TLC reports must be
      one BFS reports, as an error or, at the instance bound, as a warning. A deadlock TLC does
      not report has no TLC verdict, since a cycle in the column's cone hides it; the corpus
-     states it as `tlc=none`.
+     states it as `tlc=none`. On a cone that is not reduced, TLC's count of distinct states
+     must be BFS's.
 2. The rule holds per run as well as for the final verdict. Each property line names its runs
    (`Cone_P`, `Cone_P_Full`, `Cone_P_WF`, `RdraSpec_P`), and the two engines must agree on
    each run both decided on the same system: the same graph, reduced or not, under the same

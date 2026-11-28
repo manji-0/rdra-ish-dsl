@@ -75,8 +75,11 @@ Kani harnesses in `cone.rs` prove that it covers what `eval` reads: two states, 
 successors, that agree on `pred_reads(e)` give `e` the same value under any binding, for atoms,
 `Not`, `And` and `Or` of at most one part, and one quantifier, on a system of 11 state bytes
 ([engine-agreement.md, Kani harnesses](../engine-agreement.md#kani-harnesses)). That a step
-changes only `Wr(a)`, and that what it writes is a function of `Rd(a) ∪ Wr(a)`, has no harness:
-debug and `shadow` builds check the first on every step they take (`check_writes`, claim A1).
+changes only `Wr(a)`, and that what it writes is a function of `Rd(a) ∪ Wr(a)`, has no harness.
+Every build checks each write a step makes against the bytes of `Wr(a)`
+(`explore/successor.rs::Successor`, the only handle through which `each_successor` can write
+the successor), and debug and `shadow` builds also compare every whole step with them
+(`check_writes`, claim A1).
 
 For `W ⊆ V`, `π_W : S → S|W` projects a state onto `W` (`TransitionSystem::project`), and
 `π_W(σ)` applies it to each state of a trace or behavior. Two behaviors are *stutter
@@ -1906,8 +1909,19 @@ permutations. For liveness, Theorem A23 takes (Canon), any member of the orbit a
 the state, which `Canon::canonical` still is past the cap: it keeps the first branch. So A23
 gives liveness past the cap, P-full relative to A23's hypotheses. Deadlocks are entity-cone
 findings, which A23 covers only by a sketch, so their soundness past the cap is P-sketch.
+R: every call checks, from the state and the group alone, that the permutation it reports
+is an element of `G_s`: a permutation of each class's slots that fixes the classes the group
+leaves out and every absent row (`canon.rs::perm_fault`). The form is `apply` of that
+permutation, the last thing the search writes, and a debug or `shadow` build checks that too
+(`::member_fault`). So every stored state is a member of its orbit, which is all A18 needs,
+on every run and past the cap too. A fault stores the state as itself, which is a member,
+and counts it as cut, so the count reads `about`; it prints a warning, and a debug or
+`shadow` build panics. Each clause fails on a fault planted in the search
+(`explore/symmetry/tests.rs::a_planted_canonical_form_fails_the_membership_clause_it_breaks`).
 M: `Twin::Canonical` compares the canonical form with the least layout over every element of
-`G_s` when `|G_s| ≤ 6^4 = 1,296`; D: `explore/symmetry/tests.rs::past_the_branch_cap_a_state_is_cut_and_stays_in_its_orbit`,
+`G_s` when `|G_s| ≤ 6^4 = 1,296`. The other half of (Canon), that the member is a function of
+the state though `Canon` keeps its scratch between calls, is read from the code; the
+exhaustive tests reuse one `Canon` over every state of their layouts. D: `explore/symmetry/tests.rs::past_the_branch_cap_a_state_is_cut_and_stays_in_its_orbit`,
 `explore/symmetry/witnesses.rs::past_the_branch_cap_the_verdict_stands` (release jobs: `formal-verify`).
 
 **Which checks read a run up to symmetry soundly.** A check whose value on a state is invariant under
@@ -2070,10 +2084,11 @@ it, and it is read where the trigger holds, where the rows of `b` are present. O
 `apply` relabels (G5), so by (G1) it reads the same. (G6) above argues this for every read of a
 property. The stop rule of `Plain` is `True`; that of `WfNext` is step 2's `¬Moves`. This
 discharge is paper only: the Lean model has no properties, and
-`SymActSearch.lean::orbit_verdict` takes (LiveEqui) as a hypothesis. (Canon) is read from the
-code. `explore/symmetry/canon.rs::Canon::canonical` returns `apply(π, s)` for a `π ∈ G_s` that it
-computes from `s` alone; past `BRANCH_CAP` it keeps the first branch. `Twin::Canonical` checks
-the least layout when `|G_s| ≤ 1,296`. (Finite): the domains are bounded, and `G_s` is a product
+`SymActSearch.lean::orbit_verdict` takes (LiveEqui) as a hypothesis. (Canon) has two halves.
+That `explore/symmetry/canon.rs::Canon::canonical` returns `apply(π, s)` for a `π ∈ G_s` is
+checked on every call for `π` (`perm_fault`, A21), and for the form in a debug or `shadow`
+build. That it computes `π` from `s` alone, past `BRANCH_CAP` keeping the first branch, is
+read from the code. `Twin::Canonical` checks the least layout when `|G_s| ≤ 1,296`. (Finite): the domains are bounded, and `G_s` is a product
 of permutation groups of finitely many slots. The fair instances enabled at a state are
 finitely many, since each is an action and a tuple of slots.
 
@@ -2282,7 +2297,8 @@ choices last. It does not model owner `Transition`s, which the scan leaves out w
 It covers neither the reduced cone nor the extended sub-lifecycle (A22). Kani: the harness
 `explore/symmetry/mod.rs::apply_of_a_composition_is_the_composition_of_applies` proves that `apply` is a group
 action on a 2-slot parent and a 2-slot child; it does not call `canonical`, and no Kani harness
-covers the canonical form. `Twin::Canonical`,
+covers the canonical form: one over a single call on a 2-slot parent and a 1-slot child did
+not finish in minutes. `Twin::Canonical`,
 `Twin::OrbitRun`, `Twin::ReducedOrbitRun` (up to 200,000 states). D: corpus `sym_*` cases, rule 8;
 for (G6) outside guards, `explore/symmetry/g6.rs::reads_outside_guards_meet_no_absent_owner`.
 
@@ -2449,11 +2465,15 @@ Evidence: none beyond the reading of `escalate` and the guide.
   the only check of it against the running code.
 - **Syntactic over-approximations.** `Wr` lists a deleted entity's owners although D8 keeps them.
   This only adds actions and variables to cones and makes owners non-monotone; every proof above
-  tolerates it, and a change that made `Wr` an under-approximation would break Lemma 2. A debug or
-  `shadow` build holds every step to it: `TransitionSystem::check_writes` panics when a step
-  changes a byte of a variable `action_writes` leaves out, so every debug test that explores and
-  CI's shadow job (the `writes` twin, on the samples and the corpus) check `Wr` against the steps
-  they take. A release build does not check it, and a step no run takes is not checked.
+  tolerates it, and a change that made `Wr` an under-approximation would break Lemma 2. Every
+  build holds each write a step makes to it: `each_successor` writes the successor only through
+  `explore/successor.rs::Successor`, which stops the run as a tool error on a write to a byte of a
+  variable `action_writes` leaves out. A debug or `shadow` build also holds every whole step to
+  it: `TransitionSystem::check_writes` panics when a step changes such a byte, so every debug
+  test that explores and CI's shadow job (the `writes` twin, on the samples and the corpus)
+  compare `Wr` with the steps they take. In a release build, that the successor starts as the
+  pre-state and that `Successor` writes only what it checks is read, and a step no run takes is
+  not checked.
 - **Partition and Lemma 6.** A8, A15, and every reduced cone's verdict rest on (B1)–(B3), which
   every build certifies on the partition it uses (that the check gives (B1)–(B3) is proved in
   Lean over a model of it, `proofs/lean/RdraIsh/Sweep.lean::stable_of_cert`, given that the

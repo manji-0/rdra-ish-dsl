@@ -144,9 +144,9 @@ verifies:
   [summary by evidence class](./claims.md#summary-by-evidence-class).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
   M evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23 and N9 cites ([proofs/lean](../../proofs/lean/README.md)).
-- **Kani** and the Rust compiler. CI's verification jobs build with overflow checks (profile
-  `ci-checked`), so a fixed-width integer that wraps panics there; release builds wrap
-  silently.
+- **Kani** and the Rust compiler. Every build, release included, compiles with overflow
+  checks (the `release` profile of the workspace `Cargo.toml`), so a fixed-width integer that
+  wraps panics instead.
 
 ## What every run checks
 
@@ -169,6 +169,9 @@ Every run, in every build:
   and decides on the whole system when one fails, and checks every restriction to a cone
   against what Definition 2 lets it drop, stopping the run as a tool error when one does not
   (`cone_check.rs`, A1);
+- holds each write a step makes to the state bytes of its action's `Wr(a)`, through
+  `explore/successor.rs::Successor`, the only handle through which `each_successor` can write
+  the successor, and stops as a tool error on a write outside them (A1, B6);
 - panics on an edge number past `u32` instead of wrapping it (`core/explore/edges.rs::edge_number`,
   and the orbit self-edge index of `core/explore/bfs.rs::Bfs::take`, N1);
 - checks the split of a reduced cone against Lemma 5 and the counted rule
@@ -186,9 +189,24 @@ Every run, in every build:
   `::marking_splits_nothing`, A8, A9);
 - lifts a reduced trace only through an extended sub-lifecycle that rebuilds as it was
   built (`Extended::rebuild_checked`, N16);
+- holds every liveness search that finds no counterexample for a binding to N9's criterion
+  on the recorded graph (its components, fair flags, stops and backward walk, with `N`
+  re-derived from the goal), and stops as a tool error when the witness fails, so no `ok`
+  or `not decided` prints (`explore/liveness/certify.rs::ComponentRun::search_faults`, N9,
+  N10); the run up to instance symmetry is not checked;
+- checks, up to symmetry, that the permutation every canonical form reports is an element of
+  `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
+  A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
 - uses a cached certificate only after it re-checks (B15);
-- with TLC, replays every TLC trace through BFS's step relation (T2).
+- checks every TLA+ module it prints, which `verify` does with or without TLC: its names
+  must be injective and total over what it prints (`TlaNames::faults`), and a reduced
+  cone's class tables must read back from the printed text as the `Reduction`'s
+  (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, so no TLC run of
+  it is decided, and `export` writes nothing (T1);
+- with TLC, replays every TLC trace through BFS's step relation (T2), and holds TLC's count
+  of distinct states on each state-model module of an unreduced cone to BFS's, a difference
+  being an engine disagreement (T1).
 
 The internal invariants left as `expect`s and `panic!`s on a lift's way stop the run and
 print no wrong trace; they are listed, with the reason each holds, in
@@ -207,7 +225,10 @@ documents arrive at them from their own side.
 1. **Common-mode faults.** The builder (I1), the choice of a cone, the staging of a property
    cone's runs, the quotient tables of a reduced cone, and the names that map native states
    to TLA+ ones (`TlaNames`) are read by both engines, so a fault in any of them moves the
-   native verifier and TLC alike, and agreement with TLC cannot show it. A fault of the
+   native verifier and TLC alike, and agreement with TLC cannot show it. Every print holds
+   the printed quotient tables to the `Reduction` and checks that `TlaNames` is injective
+   and total (T1), so of those two a wrong `Reduction` and a renaming the printer and the
+   decoder share remain. A fault of the
    prover's encoding that no sample or corpus case exercises is not common-mode, but no
    comparison of a proof with BFS meets it either. The reference interpreter checks the
    builder without reading its output, on a subset of the language, and checks z3's
@@ -217,16 +238,20 @@ documents arrive at them from their own side.
    Definition 2 lists (A1). That check shares the actions' read and write sets
    (`plain_reads`, `mark_reads`, `copy_reads`, `action_writes`, `pred_reads`) with the
    choice, so a fault in those is still common-mode. Outside the interpreter's subset, and
-   for those sets, the property-cone ladder, the quotient tables, and `TlaNames`, only
+   for those sets, the property-cone ladder, the `Reduction`, and that shared renaming, only
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
-   before it prints (N16); an `ok` and a `proved` are not. The causes of a wrong one that
+   before it prints (N16); a `proved` and a safety `ok` are not. A liveness `ok` of a plain
+   run is: every run holds the search's witness to N9's criterion on the recorded graph. That
+   check shares the run's states and edges, the goal, trigger and cause predicates, and the
+   fair instances with the search, so a fault in those still passes it, and a liveness `ok`
+   up to instance symmetry is not checked. The causes of a wrong one that
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
    wrong `ok` or `proved` passes unnoticed in the run. The evidence against it is offline:
-   the corpus, the reference interpreter, and the differential tests, which CI's
-   verification jobs run with overflow checks. A wrong `proved` can also make a cone stopped
+   the corpus, the reference interpreter, and the differential tests, which run with overflow
+   checks as every build does. A wrong `proved` can also make a cone stopped
    at the memory limit print `ok` (B16).
 
 ## Known limitations
@@ -255,8 +280,9 @@ not a bound on what exists.
 
 **Cones, the reduction, and symmetry**
 
-- **A1.** A release build does not check that a step changes only the variables `Wr(a)`
-  names; debug and `shadow` builds do. No Kani harness proves it.
+- **A1.** A release build checks each write a step makes against `Wr(a)`, not the whole
+  step: that the successor starts as the pre-state and that `Successor` writes only what it
+  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves it.
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
   a step's action by name and the use case's name with the list it checks. That every caller
   that reads `Trace::vouched` annotates the trace first is a reading of the code. No walked
@@ -322,8 +348,9 @@ not a bound on what exists.
   shows only that dropping one changes which entities a cone's group leaves out. That `Hyp`
   holds when a class is marked as not moving is read off its definition, with no Lean theorem.
 - **A21.** Deadlocks past the branch cap rest on the entity-cone findings of A23, which have no
-  theorem. That `Canon::canonical` returns a member of the orbit as a function of the state
-  past the cap is read from the code.
+  theorem. That `Canon::canonical` chooses its member of the orbit as a function of the state
+  is read from the code; no Kani harness over it finished in minutes. A release build does
+  not check that the form is the state under the permutation it checks.
 - **A23.** The entity-cone findings up to symmetry have no theorem: that the deadlock criterion
   reads the same on a (state, slot) pair and its image is not derived. The orbit run's search
   is proved by its acceptance criterion, not by its code: Tarjan's components, N10's cut,
@@ -346,8 +373,8 @@ not a bound on what exists.
 - **B2.** A proof compares with its own system only the builds its printed `--int-range-max`
   range was found by, the two ends among them; between them Lemma U is a reading of the code,
   checked by the reference interpreter on its subset.
-- **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked in debug and
-  `shadow` builds only.
+- **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked write by
+  write on the native step in every build (A1), and read on the encoding.
 - **B7.** No test checks that an unstateable rule is `out of scope`, that a guard is dropped or
   a write havocked, or the `note:` line.
 - **B9.** No test plants a false or capped mined lemma.
@@ -370,10 +397,12 @@ not a bound on what exists.
 - **N8.** TLC cannot state `can_reach`. The naive oracle shares the step relation and the
   evaluator, and does not cover entity cones up to symmetry. That the reported state is the
   first in BFS order rests on the proof alone.
-- **N9.** The Lean proof states the acceptance criterion, not `avoid`'s code: Tarjan's
-  components, the bit sets, the choice of binding and start, and N10's cut are read from the
+- **N9.** The Lean proof states the acceptance criterion, not `avoid`'s code, and the
+  run-time certificate's argument is on paper; what the certificate shares with the search
+  (the run's graph, the predicates, `fair_steps`, `expanded`) and the choice of binding and
+  start are read from the code.
+- **N10.** No Lean theorem covers a stopped graph: the value of `expanded` is read from the
   code.
-- **N10.** No Lean theorem covers a stopped graph: the cut at `expanded` is read from the code.
 - **N11.** The lasso checks share code with the search they certify (`moves` and
   `Property::fair_instance`; `holds_bound` and `triggers`), so a fault there passes both.
 - **N13.** The second half of `a_path_that_does_not_replay_is_a_fault` never runs.
@@ -394,7 +423,8 @@ not a bound on what exists.
   roots shares its variables with an invariant's cone, and so meets TLC there, is open.
 - **T6.** TLC's deadlock check is one-sided.
 - **T7.** Each corpus header checks only the model it names.
-- **T8.** A wrong `ok` is not checked at run time (residual risk 2).
+- **T8.** A wrong safety `ok`, or a liveness `ok` up to instance symmetry, is not checked at
+  run time (residual risk 2).
 - **T9.** The random-model comparison is no required check (Process, below).
 - **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and
   in no required check.

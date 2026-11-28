@@ -4,6 +4,8 @@
 static COUNTING: rdra_ish_core::perf::Counting = rdra_ish_core::perf::Counting;
 
 fn main() -> anyhow::Result<()> {
+    rdra_ish_cli::panic_report::install();
+    rdra_ish_cli::panic_report::planted();
     #[cfg(feature = "shadow")]
     shadow_report_at_exit();
     #[cfg(feature = "perf")]

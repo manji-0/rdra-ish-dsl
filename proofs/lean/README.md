@@ -230,7 +230,10 @@ The proofs assume the following hypotheses and do not derive them:
   - The reachable states lie in a list (`L`, `LM`). The orbit search also needs every `G_s`
     finite and, at each state, the fair instances enabled there in a list (`hΦ`); the code
     keys a finite set of instances (`Product::keys`).
-  - The canonical form is a `Canon`: `can s = π(s)(s)` with `π(s) ∈ G_s`.
+  - The canonical form is a `Canon`: `can s = π(s)(s)` with `π(s) ∈ G_s`. Every call of
+    `Canon::canonical` checks that the `π(s)` it reports is in `G_s`
+    (`canon.rs::perm_fault`); that `π(s)` is a function of `s` is read from the code
+    (claims.md A21).
   - The orbit search's theorems take the commutation on every state (`Sym`); their `_on`
     forms (`oAccepts_on_iff`, `not_oAccepts_on_iff_lassos`) take it on a closed set `W` only
     (`SymOn`), as `a23_on` does for `a23`.
@@ -373,8 +376,11 @@ an instance is a bijection, so this is the pair where the instance's preimage is
 Not modelled:
 
 - Tarjan's algorithm (`graph.rs::Adjacency::components`): a component is mutual
-  reachability.
+  reachability. Each run checks the plain search's components, fair flags, stops and
+  backward walk against the criterion instead (`liveness/certify.rs::ComponentRun::search_faults`,
+  N9's certificate), an argument on paper only.
 - N10, the cut at `expanded` of a capped graph (`open`, `s < expanded`): the graph is complete.
+  The certificate recomputes the cut from `expanded`.
 - The choice of binding (the first triggered state in BFS order) and of start: the
   verdicts quantify over all.
 - The bit sets and sorted lists that hold `always`, `taken` and the enabled instances.
@@ -511,7 +517,7 @@ Lean project are built, this part takes about 3 seconds, and `lemma5-check` itse
 0.03 s of CPU. A cold run adds the build of rdra-ish-core's test binary. The script then runs
 `scripts/check-lean-partitions.sh`
 ([below](#the-partitions-and-the-shape-of-x)). CI's `formal-verify` job runs both, with the
-`ci-checked` test binary it has already built.
+release test binary it has already built.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
@@ -597,7 +603,7 @@ with each run of `X` capped at `RDRA_LEAN_RUNS_CAP` states (200,000 by default).
 The walk partitions 182 flat runs, 60 of them distinct, 344,409 states in all, the largest
 85,154. It leaves out 78 nested runs, 24 identity partitions, 36 runs stopped at the cap and
 6 unobserved sub-lifecycles; no run is up to `H`. The dump is about 27 MB, most of it
-silent edges. `partition-check` takes 1.0 s of CPU on it. In a `ci-checked` build the dump
+silent edges. `partition-check` takes 1.0 s of CPU on it. In a release build the dump
 takes about 7 s, and the walk peaks at about 2.9 GB of memory; a debug build is much slower
 (about 170 s), so `RDRA_LEAN_RUNS_CAP=50000` suits a quick local run.
 

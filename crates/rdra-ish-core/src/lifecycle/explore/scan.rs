@@ -54,7 +54,7 @@ impl TransitionSystem {
                         continue;
                     }
                     held[g] = if guard.reads_successor() {
-                        self.successors(action, &params, s).iter().any(|next| {
+                        self.successors(act, &params, s).iter().any(|next| {
                             let mut env = Env {
                                 next: Some(next),
                                 ..Env::new(&params)

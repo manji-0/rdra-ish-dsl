@@ -50,6 +50,8 @@ page describes `main`, so it changes in the same change as the behavior it descr
 - **Exit status.** `0` is a clean run. `1` is a run that found errors, failed to load a
   model, or could not run a tool it needs (such as `verify --with-tlc` without `tlc`). `2`
   is a usage error: an unknown subcommand or flag, or a `--format` the kind does not take.
+  `101` is a tool bug: the run panicked. stderr then holds a `tool error:` line that says
+  so, whose wording may change between releases; only the exit code is kept.
 - **Machine-readable output.** The `--format json` keys of `lint`, `next`, `list`, and
   `states`, and the `--format csv` columns of `lint`, `list`, `states`, and `csv`, as the
   CLI reference and [Output formats](./state-derivation.md#output-formats) document them. A
@@ -292,9 +294,10 @@ minor release.
   its Rust and Go output, the parts of the TypeScript output that the section excludes, and
   `--format json`. So are `check --code`, the `[code]` tables of `rdra.toml`, and the
   `Code*` findings. Any of them may change or be removed in any release.
-- **`verify --prove` and `.lemma()`.** The flag and its companions `--deny-unproved` and
-  `--z3` are experimental: the `proved:` / `unproved:` / `lemma:` lines, which rules prove,
-  and the clause the `OK:` line gains may change or go away in any release. So is the
+- **The proof of `verify` and `.lemma()`.** `verify` runs the proof unless `--no-prove`;
+  `--no-prove`, `--prove`, `--deny-unproved` and `--z3` keep their meaning. What the proof
+  prints is experimental: the `proved:` / `unproved:` / `lemma:` lines, which rules prove,
+  and the clause the `OK:` line gains may change in any release. So is the
   `.lemma()` marker: `check` checks a lemma like any rule, but `verify` runs no cone of its
   own for one, so a lemma that only fails at two instances can pass `verify`. Do not mark a
   rule the model must keep as a lemma.

@@ -48,16 +48,14 @@ dunce        = "1"
 insta        = { version = "1", features = ["toml"] }
 tempfile     = "3"
 
-# cargo mutants (.cargo/mutants.toml): release, with incremental builds, since each mutant
-# rebuilds only the crate it changed and what depends on it.
-# The profile of the CI jobs that verify samples, the corpus and engine agreement: release
-# with overflow-checks, so a fixed-width integer that wraps (claims N1 and N2 of
-# docs/theory/claims.md) panics there instead of giving a wrong verdict. The release and
-# PyPI builds keep `release`, which wraps silently.
-[profile.ci-checked]
-inherits = "release"
+# Overflow checks in release too: a fixed-width integer that wraps would give a wrong
+# verdict (claims N1 and N2 of docs/theory/claims.md), so it panics instead. Every profile
+# that inherits `release` (`mutants`, the PyPI wheels, the nix package, the CI jobs) gets them.
+[profile.release]
 overflow-checks = true
 
+# cargo mutants (.cargo/mutants.toml): release, with incremental builds, since each mutant
+# rebuilds only the crate it changed and what depends on it.
 [profile.mutants]
 inherits = "release"
 incremental = true

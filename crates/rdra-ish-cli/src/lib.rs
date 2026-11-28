@@ -14,6 +14,7 @@ mod list_output;
 mod load;
 mod memory;
 mod next;
+pub mod panic_report;
 mod paths;
 pub mod property_cone;
 mod prove;
@@ -321,7 +322,10 @@ pub fn run() -> Result<()> {
             }
         }
 
-        Commands::Lsp => rdra_ish_lsp::run_stdio(),
+        Commands::Lsp => {
+            panic_report::uninstall();
+            rdra_ish_lsp::run_stdio()
+        }
 
         Commands::Fmt {
             inputs,
@@ -365,6 +369,7 @@ pub fn run() -> Result<()> {
             max_states,
             temporal_budget,
             deny_undecided,
+            no_prove,
             prove,
             deny_unproved,
             z3,
@@ -430,7 +435,11 @@ pub fn run() -> Result<()> {
                     max_patterns,
                     max_states,
                     deny_undecided,
-                    prove: prove.then_some(verify::Prove { z3, deny_unproved }),
+                    prove: (!no_prove).then_some(verify::Prove {
+                        z3,
+                        deny_unproved,
+                        required: prove || deny_unproved,
+                    }),
                     memory,
                     symmetry,
                 },
