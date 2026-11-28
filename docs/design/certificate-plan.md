@@ -165,9 +165,11 @@ warns on clinic-ops and decides that cone unreduced. Kani gained
 `a_fold_keyed_by_its_s_row_holds_at_every_operator` (92 s, 9.4 GB) and
 `a_node_fold_holds_where_its_row_is_present_and_its_body_holds` (14 s, 1.2 GB, on the body
 without the link's `True`: with the conjunction, CBMC unwinds `eval` through every kind of
-`Pred` and ran past 25 minutes). Each fails on a planted bug: `rest /= n` dropped, and the
-row's presence skipped. A harness for three `T` params ran past 10 minutes at 2 slots and was
-left to the unit tests. Measured at `RDRA_JOBS=1` `verify`, three runs each, stdout and
+`Pred` and does not finish in 25 minutes). Each fails on a planted bug: `rest /= n` dropped, and the
+row's presence skipped. A harness for three `T` params does not finish in 10 minutes at 2 slots,
+so the unit tests alone take that action. No harness takes a slot count of 3 with the `S`
+key (CBMC's symbolic execution alone passes ten minutes) or a group's disjunction, which is
+`any` over folds the run-time check certifies one by one. Measured at `RDRA_JOBS=1` `verify`, three runs each, stdout and
 stderr byte-identical with main: patent-ops 45.16–45.19 → 45.15–45.17 G instructions, max
 RSS 187.7–187.8 → 187.6 MB; clinic-ops 141.19–141.23 → 141.18–141.22 G, max RSS 1004.7–1005.2
 → 1005.3–1005.7 MB. Those samples' reductions reach 0 and 1 `Param` folds.

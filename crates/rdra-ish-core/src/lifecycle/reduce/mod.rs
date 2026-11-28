@@ -838,7 +838,8 @@ impl TransitionSystem {
         // conditions define, at every point of its read projection. A fault is a tool bug; a
         // debug or `shadow` build stops here unless a test planted it (`dropped`).
         // The plant `fold_presence` drops the presence rule of every `T` param.
-        let bit = |f: &Fold, s: &StateSlice, c: u8| match dropped("fold_presence") {
+        let planted = dropped("fold_presence");
+        let bit = |f: &Fold, s: &StateSlice, c: u8| match planted {
             true => Fold {
                 t_params: f.t_params.iter().map(|(p, _)| (*p, false)).collect(),
                 ..f.clone()

@@ -1221,8 +1221,9 @@ mod proofs {
             }
         }
 
-        /// The node harness takes the fold `node_fold_of` gives, and the three-param harness the
-        /// one `fold_of` gives, at every slot count, role and operator.
+        /// `node_fold_of` gives `node_fold` for the node harness's action, and `fold_of` gives
+        /// `three_fold` for the action with a third `T` param, at every slot count, role and
+        /// operator.
         #[test]
         fn fold_of_folds_the_node_and_three_param_harness_actions() {
             for (pick, linked) in picks() {
@@ -1244,7 +1245,8 @@ mod proofs {
         }
 
         /// The node and three-param specs agree with `holds` on sampled sets, operators and
-        /// states, and both values of the node bit occur.
+        /// states, and both values of the node bit occur. The node harness's fold, the body
+        /// without the link's `True`, holds where `node_fold` does.
         #[test]
         fn the_node_and_three_param_specs_are_the_bit() {
             let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
@@ -1279,6 +1281,13 @@ mod proofs {
                         let state = StateSlice::new(&bytes[..node.width]);
                         let got = node_fold(&pick).holds(&node, state, id8(c));
                         assert_eq!(got, rows.node_bit(&pick, c), "{pick:?}, {bytes:?}, {c}");
+                        let bound = Term::Slot {
+                            var: T1_COL,
+                            at: At::Bound(0),
+                        };
+                        let atom = Pred::Cmp(bound, pick.op, Term::Lit(Value(LIT)));
+                        let harness = node_fold_with(atom).holds(&node, state, id8(c));
+                        assert_eq!(harness, got, "{pick:?}, {bytes:?}, {c}");
                         match got {
                             true => held += 1,
                             false => not_held += 1,
