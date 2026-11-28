@@ -1,10 +1,17 @@
 //! The solver the prover talks to: an SMT-LIB 2 session that takes commands and returns
 //! what they print. `Z3` runs `z3 -in` as a child process and keeps it for the whole proof,
 //! so scopes (`push` / `pop`) replace process starts.
+//!
+//! With `RDRA_ISH_SMT_DUMP=DIR` each session also writes what it sends and what z3 prints to
+//! a file of its own in `DIR`, which `scripts/smt-replay.py` replays with cvc5 in CI
+//! (docs/theory/z3.md, "A second solver in CI"). Unset, a session reads the variable once,
+//! when it starts.
 
-use std::io::{BufRead, BufReader, Write};
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::smt::{Command as Smt, Opt, Script};
 
@@ -61,10 +68,35 @@ pub struct Z3 {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    /// The session's transcript, under `RDRA_ISH_SMT_DUMP`.
+    tape: Option<BufWriter<File>>,
 }
 
 /// Printed after every batch of commands, so a reader knows where their output ends.
 const MARK: &str = "@@rdra-ish-done@@";
+
+/// The env variable naming a directory where every z3 session writes its transcript: each
+/// batch of commands as sent, then each line z3 printed for it after `;; > `, then `;; end`.
+/// The file is `<pid>-<n>.smt2`, one per session. It is for CI's second-solver replay
+/// (`scripts/smt-replay.py`); no user run sets it.
+pub const SMT_DUMP_ENV: &str = "RDRA_ISH_SMT_DUMP";
+
+/// Sessions this process started, for the transcript's file name.
+static SESSIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// A new transcript file when `RDRA_ISH_SMT_DUMP` is set.
+fn tape() -> Result<Option<BufWriter<File>>, SolverError> {
+    let Some(dir) = std::env::var_os(SMT_DUMP_ENV) else {
+        return Ok(None);
+    };
+    let dir = Path::new(&dir);
+    let n = SESSIONS.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("{}-{n}.smt2", std::process::id()));
+    std::fs::create_dir_all(dir)
+        .and_then(|()| File::create_new(&path))
+        .map(|f| Some(BufWriter::new(f)))
+        .map_err(|e| SolverError(format!("cannot write {}: {e}", path.display())))
+}
 
 impl Z3 {
     pub fn start(binary: &Path) -> Result<Z3, SolverError> {
@@ -81,6 +113,7 @@ impl Z3 {
             child,
             stdin,
             stdout,
+            tape: tape()?,
         })
     }
 
@@ -96,6 +129,36 @@ impl Z3 {
 
 impl Solver for Z3 {
     fn exec(&mut self, commands: &str) -> Result<Vec<String>, SolverError> {
+        let out = self.send(commands);
+        if self.tape.is_some() {
+            let lines = match &out {
+                Ok(lines) => lines.as_slice(),
+                Err(e) => std::slice::from_ref(&e.0),
+            };
+            self.record(commands, lines)?;
+        }
+        out
+    }
+}
+
+impl Z3 {
+    /// Writes one batch and what z3 printed for it (or the error that ended it) to the
+    /// transcript, flushed, so a process that exits without dropping the session loses none.
+    fn record(&mut self, commands: &str, out: &[String]) -> Result<(), SolverError> {
+        let Some(tape) = &mut self.tape else {
+            return Ok(());
+        };
+        let io = |e: std::io::Error| SolverError(format!("smt dump: {e}"));
+        writeln!(tape, "{commands}").map_err(io)?;
+        for l in out {
+            writeln!(tape, ";; > {l}").map_err(io)?;
+        }
+        writeln!(tape, ";; end").map_err(io)?;
+        tape.flush().map_err(io)
+    }
+
+    /// Sends `commands` and reads what z3 prints for them, up to the marker.
+    fn send(&mut self, commands: &str) -> Result<Vec<String>, SolverError> {
         let io = |e: std::io::Error| SolverError(format!("z3 i/o: {e}"));
         writeln!(self.stdin, "{commands}\n(echo \"{MARK}\")").map_err(io)?;
         self.stdin.flush().map_err(io)?;
