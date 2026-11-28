@@ -493,9 +493,10 @@ such promise about its state numbering or its counterexample.
 
 ## 7.5 Agreement with TLC (RQ5)
 
-We ran `verify --with-tlc` locally on eight models with TLC 1.7.4
-([eval/tlc-baseline.md](./eval/tlc-baseline.md)). On all 50 cones and whole-model property runs that
-both engines decided, they report the same verdict and the same number of states. TLC's 36
+We ran `verify --with-tlc` locally with TLC 1.7.4 on every sample root, the 91 corpus cases and the
+ACME model ([eval/tlc-baseline.md](./eval/tlc-baseline.md)). Across 124 models, the two engines give
+the same verdict on all 233 cones and whole-model property runs that both decided. On the eight
+models of the table below, the state counts are equal as well, on all 50 of their cones. TLC's 36
 entity-cone state models agree as well. The one difference is the deadlock on insurance-claim-ops,
 which the native checker reports and TLC's one-sided deadlock check does not (claim T6). CI runs
 the same comparison with TLC 1.8.0 on every pull request, and on 45 random models checked

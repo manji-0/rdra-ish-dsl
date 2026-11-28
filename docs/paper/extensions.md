@@ -191,39 +191,37 @@ which does not state them as rules.
 **Study on the RFC text** ([study/](./eval/t18-pilot/study/)). The pilot's third lesson asked for a
 task whose gaps only a run exposes. The study gives the agents RFC 8555 itself (sections 7.1 and 7.4,
 fetched from rfc-editor.org), with the identifiers fixed and no prose hints
-([study/spec.md](./eval/t18-pilot/study/spec.md)). Three agents per arm. Scoring is
-`scripts/paper/t18-score.py`, with two hidden files. [hidden-core.rdra](./eval/t18-pilot/study/hidden-core.rdra)
-holds the three state rules and the liveness property of the verified ACME model, plus `verify`'s own
-deadlock and never-runs findings. [hidden-reading.rdra](./eval/t18-pilot/study/hidden-reading.rdra)
-holds the `precedes` check that only a `valid` authorization ends as `expired`, `deactivated` or
-`revoked`, which is the prose's reading of section 7.1.6. The reference model passes both.
+([study/spec.md](./eval/t18-pilot/study/spec.md)). Six agents per arm, in two batches of three per
+arm, all from the same instructions except the arm's rules. Scoring is `scripts/paper/t18-score.py`,
+with two hidden files. [hidden-core.rdra](./eval/t18-pilot/study/hidden-core.rdra) holds the three
+state rules and the liveness property of the verified ACME model, plus `verify`'s own deadlock and
+never-runs findings. [hidden-reading.rdra](./eval/t18-pilot/study/hidden-reading.rdra) holds the
+`precedes` check that only a `valid` authorization ends as `expired`, `deactivated` or `revoked`,
+which is the prose's reading of section 7.1.6. The reference model passes both.
 
-| Run | Arm | Own `verify` | Core checks | Reading check | What `verify` changed |
-|---|---|---|---|---|---|
-| A1 | lint only | ok | pass | fails | (not allowed) |
-| A2 | lint only | ok | pass | fails | (not allowed) |
-| A3 | lint only | ok | pass | fails | (not allowed) |
-| B1 | verify | ok | pass | fails | nothing |
-| B2 | verify | ok | pass | fails | nothing; 5 more runs on edited copies showed each guard is needed |
-| B3 | verify | ok | pass | fails | nothing; one run on an edited copy showed the guards are needed |
+| Arm | Runs | Own `verify` ok | Core checks pass | Reading check passes | Final model changed because of `verify` | Used `verify` on edited copies to test its guards |
+|---|--:|--:|--:|--:|--:|--:|
+| A (lint only) | 6 | 6 | 6 | 0 | (not allowed) | (not allowed) |
+| B (verify) | 6 | 6 | 6 | 0 | 0 | 5 |
 
-Data: [score-core.tsv](./eval/t18-pilot/study/score-core.tsv), [score-reading.tsv](./eval/t18-pilot/study/score-reading.tsv),
-and the six models.
+Per run: [score-core.tsv](./eval/t18-pilot/study/score-core.tsv),
+[score-reading.tsv](./eval/t18-pilot/study/score-reading.tsv), and the twelve models
+`A1.rdra` to `B6.rdra`.
 
 **Result.**
 
-1. On this task, verifier feedback did not change the outcome. Both arms pass every core check, 3 of
-   3 each (Fisher exact p = 1). Every arm-A model also passes its own `verify`, which its author never
-   ran. A second batch of six runs was not started. With no failure in either arm, it could not
-   separate the arms unless failures appeared, and the models are at the ceiling.
-2. All six agents, in both arms, read the diagram of section 7.1.6 as letting a *pending*
+1. On this task, verifier feedback did not change the outcome. Both arms pass every core check, 6 of
+   6 each (Fisher exact p = 1). Every arm-A model also passes its own `verify`, which its author never
+   ran. No arm-B agent changed its final model because of a `verify` result.
+2. All twelve agents, in both arms, read the diagram of section 7.1.6 as letting a *pending*
    authorization be deactivated, expire or be revoked. The RFC's prose names only *valid*. The
    project's own translation first made the same reading, and corrected it only by checking the
    prose. A checker cannot settle this: both readings give consistent models. It is a property of
-   the source, and the study found it six times out of six.
-3. The verifier arm used `verify` to confirm, and in two of three runs to test their own guards, by
-   removing a guard in a copy and watching a rule fail. That is a use of the tool that static checks
-   cannot offer, and it did not change the final models.
+   the source, and the study found it twelve times out of twelve.
+3. Five of the six arm-B agents used `verify` to test their own guards, by removing a guard in a copy
+   and watching a rule fail. That is a use of the tool that static checks cannot offer, and it did
+   not change the final models. Two of them also found that the liveness property holds without its
+   fairness clause, so the clause does no work in their models.
 
 **What follows for Paper 2 and for the tool.** On well-specified lifecycle tasks, current agents
 write models that the verifier finds nothing wrong with, with or without its feedback. Their errors

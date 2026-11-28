@@ -349,3 +349,368 @@ written by hand. The TLA+ printer alone is 2,632 lines of Rust, which bounds the
 | samples/oidc-auth --instance-count 1 | StateModel_OpSession | - | - | state model | 7 | - |
 | samples/oidc-auth --instance-count 1 | StateModel_RefreshToken | - | - | state model | 30277 | - |
 | samples/oidc-auth --instance-count 1 | StateModel_SigningKey | - | - | state model | 4 | - |
+
+## Local run with TLC on every other sample root and every corpus case
+
+The same script on the 31 `samples.txt` roots under `samples/formal-verification*/` and on the 91
+cases of the engine corpus, each at its header's flags: 122 runs. Seven print no cone that both
+engines decide: five corpus cases whose header expects the build to refuse the model (a conflicting
+effect, a domain past 256 values, a default outside its column's values or range), one run under a
+2 KiB memory limit, and the scoped sample `partial_scope.rdra`. The other 115 runs give 179 cones
+decided by both engines. Data: [data/tlc-local-rest.tsv](./data/tlc-local-rest.tsv).
+
+- **Verdicts.** All 179 cones get the same verdict from both engines.
+- **State counts.** 157 of 179 are equal. The 22 that differ are of two kinds. 15 are counterexample
+  runs, where each engine stops at its first violation, so the counts are stop points, not system
+  sizes. 7 are property cones of the reduction corpus (`cone_reduced_*`, one of them capped by
+  `--max-states 300`): `verify` prints the native count of the reduced or capped run, and TLC's count
+  is that of the unreduced module it checks for the same property.
+- **Result lines.** On 18 models the native `result` and the `tlc_result` differ. In each case the
+  native checker fails a check that TLC does not decide: a deadlock in the sense of D25, an
+  unwitnessed value, a `can_reach` goal (`OrderCanPay`, `OrderCanFinish`), or, under
+  `--temporal-budget 0`, a property it leaves `not decided`. None of them is a cone both engines
+  decided differently. A disagreement on such a cone would end the run as a `tool_error`.
+
+**In total**, with the eight models above and the ACME model, the local runs compare 233 cones across
+124 models, and the two engines give the same verdict on all 233.
+
+### Table
+
+| Model | Cone | Native | Native states | TLC | TLC states | TLC time (s) |
+|---|---|---|--:|---|--:|--:|
+| samples/formal-verification/after_assert_unmet.rdra | Cone_AfterAssert_DeliverOrder_0 | counterexample | 31 | counterexample | 31 | 1.6 |
+| samples/formal-verification/after_assert_unmet.rdra | StateModel_Order | - | - | state model | 31 | - |
+| samples/formal-verification/can_reach_met.rdra | StateModel_Order | - | - | state model | 273 | - |
+| samples/formal-verification/can_reach_unmet.rdra | StateModel_Order | - | - | state model | 273 | - |
+| samples/formal-verification/check_met.rdra | Cone_Forbidden_CartLine_0 | ok | 7 | ok | 7 | 0.7 |
+| samples/formal-verification/check_unmet.rdra | Cone_Check_CartLine_qty_0 | counterexample | 7 | counterexample | 7 | 1.4 |
+| samples/formal-verification/cross_order_payment.rdra | Cone_MultiForbidden_Order_0 | ok | 13 | ok | 13 | 0.7 |
+| samples/formal-verification/cross_order_payment.rdra | StateModel_Order | - | - | state model | 13 | - |
+| samples/formal-verification/cross_order_payment_split.rdra | Cone_MultiForbidden_Order_0 | counterexample | 31 | counterexample | 31 | 1.4 |
+| samples/formal-verification/cross_order_payment_split.rdra | StateModel_Order | - | - | state model | 31 | - |
+| samples/formal-verification/cross_order_payment_split.rdra | StateModel_Payment | - | - | state model | 31 | - |
+| samples/formal-verification/deadlock.rdra | StateModel_Order | - | - | state model | 13 | - |
+| samples/formal-verification/event_order.rdra | Cone_AfterAssert_IssueCert_0 | ok | 19 | ok | 19 | 0.7 |
+| samples/formal-verification/event_order.rdra | StateModel_CertificateOrder | - | - | state model | 7 | - |
+| samples/formal-verification/int_stock.rdra | Cone_Forbidden_Item_0 | ok | 21 | ok | 21 | 0.8 |
+| samples/formal-verification/int_stock.rdra | Cone_StockCoversSelling | ok | 21 | ok | 21 | 0.8 |
+| samples/formal-verification/int_stock.rdra | StateModel_Item | - | - | state model | 21 | - |
+| samples/formal-verification/min_card_met.rdra | Cone_MinCard_OrderLine_Order | ok | 4 | ok | 4 | 0.7 |
+| samples/formal-verification/min_card_unmet.rdra | Cone_MinCard_OrderLine_Order | counterexample | 2 | counterexample | 11 | 1.4 |
+| samples/formal-verification/none_any_child.rdra | Cone_Unique_Invoice_Order | ok | 25 | ok | 25 | 0.7 |
+| samples/formal-verification/none_any_child.rdra | StateModel_Invoice | - | - | state model | 109 | - |
+| samples/formal-verification/none_any_child.rdra | StateModel_Order | - | - | state model | 7 | - |
+| samples/formal-verification/none_any_child_bypassed.rdra | Cone_Unique_Invoice_Order | counterexample | 14 | counterexample | 30 | 1.4 |
+| samples/formal-verification/none_any_child_bypassed.rdra | StateModel_Invoice | - | - | state model | 154 | - |
+| samples/formal-verification/none_any_child_bypassed.rdra | StateModel_Order | - | - | state model | 7 | - |
+| samples/formal-verification/now_coupon.rdra | Cone_Forbidden_Coupon_0 | counterexample | 5 | counterexample | 18 | 1.4 |
+| samples/formal-verification/now_coupon.rdra | StateModel_Coupon | - | - | state model | 7 | - |
+| samples/formal-verification/one_to_one_shared.rdra | Cone_Unique_Shipment_Order | counterexample | 7 | counterexample | 23 | 1.4 |
+| samples/formal-verification/one_to_one_shared.rdra | StateModel_Order | - | - | state model | 7 | - |
+| samples/formal-verification/order.rdra | Cone_Forbidden_Order_0 | ok | 31 | ok | 31 | 0.9 |
+| samples/formal-verification/order.rdra | Cone_PaidLeadsToShipped | not decided | 31 | not decided | 31 | 1.8 |
+| samples/formal-verification/order.rdra | Cone_EventuallyTerminal | not decided | 31 | not decided | 31 | 1.8 |
+| samples/formal-verification/order.rdra | RdraSpec_PaidLeadsToShipped | ok | 31 | ok | 31 | 1.0 |
+| samples/formal-verification/order.rdra | RdraSpec_EventuallyTerminal | ok | 31 | ok | 31 | 1.0 |
+| samples/formal-verification/order.rdra | StateModel_Order | - | - | state model | 31 | - |
+| samples/formal-verification/quantifier_none.rdra | Cone_Quantifier_Cert_0 | counterexample | 3 | counterexample | 21 | 1.4 |
+| samples/formal-verification/quantifier_none.rdra | StateModel_Assign | - | - | state model | 7 | - |
+| samples/formal-verification/quantifier_none.rdra | StateModel_Cert | - | - | state model | 7 | - |
+| samples/formal-verification/quantifier_guard.rdra | Cone_Quantifier_ClientCertificate_0 | ok | 65 | ok | 65 | 0.7 |
+| samples/formal-verification/quantifier_guard.rdra | StateModel_ClientCertificate | - | - | state model | 65 | - |
+| samples/formal-verification/quantifier_guard.rdra | StateModel_TerminalCertAssignment | - | - | state model | 65 | - |
+| samples/formal-verification/split_run_order.rdra | Cone_MultiForbidden_Claim_0 | ok | 82 | ok | 82 | 0.9 |
+| samples/formal-verification/split_run_order.rdra | Cone_Ends | ok | 82 | ok | 82 | 1.0 |
+| samples/formal-verification/split_run_order.rdra | StateModel_Claim | - | - | state model | 82 | - |
+| samples/formal-verification/split_run_order.rdra | StateModel_Settlement | - | - | state model | 82 | - |
+| samples/formal-verification/temporal_fair.rdra | Cone_GrantEnds | ok | 43 | ok | 43 | 0.9 |
+| samples/formal-verification/temporal_fair.rdra | Cone_GrantEndsUnfair | counterexample | 43 | counterexample | 43 | 1.7 |
+| samples/formal-verification/temporal_fair.rdra | StateModel_Application | - | - | state model | 43 | - |
+| samples/formal-verification/temporal_along.rdra | Cone_CapturedPaid | ok | 98 | ok | 98 | 0.9 |
+| samples/formal-verification/temporal_along.rdra | Cone_CapturedPaidAnyOrder | counterexample | 98 | counterexample | 98 | 0.9 |
+| samples/formal-verification/temporal_along.rdra | StateModel_Order | - | - | state model | 98 | - |
+| samples/formal-verification/temporal_along.rdra | StateModel_Payment | - | - | state model | 98 | - |
+| samples/formal-verification/order_stability.rdra | Cone_ShippedStaysShipped | - | - | ok | 57 | 1.2 |
+| samples/formal-verification/order_stability.rdra | Cone_CancelledStaysCancelled | - | - | counterexample | 8 | 0.8 |
+| samples/formal-verification/order_stability.rdra | Cone_AmountKeptOnceApproved | - | - | ok | 211 | 1.1 |
+| samples/formal-verification/order_stability.rdra | Cone_AmountKeptOnceDecided | - | - | counterexample | 35 | 1.1 |
+| samples/formal-verification/order_stability.rdra | Cone_ShippedAfterPaid | - | - | ok | 57 | 0.8 |
+| samples/formal-verification/order_stability.rdra | Cone_ShippedAfterInvoiced | - | - | counterexample | 23 | 1.1 |
+| samples/formal-verification/order_stability.rdra | StateModel_Order | - | - | state model | 813 | - |
+| samples/formal-verification/temporal_unmet.rdra | Cone_NeverShipped | counterexample | 31 | counterexample | 31 | 0.9 |
+| samples/formal-verification/temporal_unmet.rdra | Cone_PendingLeadsToDelivered | counterexample | 31 | counterexample | 31 | 1.7 |
+| samples/formal-verification/temporal_unmet.rdra | StateModel_Order | - | - | state model | 31 | - |
+| samples/formal-verification/untriggered_sets.rdra | Cone_Forbidden_Order_0 | counterexample | 21 | counterexample | 21 | 1.5 |
+| samples/formal-verification/untriggered_sets.rdra | StateModel_Order | - | - | state model | 21 | - |
+| samples/formal-verification/unwitnessed_state.rdra | Cone_Forbidden_Order_0 | ok | 13 | ok | 13 | 0.7 |
+| samples/formal-verification/unwitnessed_state.rdra | StateModel_Order | - | - | state model | 13 | - |
+| samples/formal-verification/unique_double_booking.rdra | Cone_Unique_Booking_room_id_slot | counterexample | 6 | counterexample | 21 | 1.5 |
+| samples/formal-verification/unique_booking_guarded.rdra | Cone_Unique_Booking_room_id_slot | ok | 17 | ok | 17 | 0.8 |
+| samples/formal-verification/counting_rules.rdra | Cone_Quantifier_Member_0 | ok | 99 | ok | 99 | 0.8 |
+| samples/formal-verification/counting_rules.rdra | StateModel_Loan | - | - | state model | 99 | - |
+| samples/formal-verification/counting_rules.rdra | StateModel_Member | - | - | state model | 35 | - |
+| samples/formal-verification-fail/order.rdra | Cone_Inv_Order_0 | counterexample | 7 | counterexample | 7 | 1.5 |
+| samples/formal-verification-fail/order.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cap_temporal_budget_zero.rdra --temporal-budget 0 | Cone_PaidShipsUnfair | not decided | 13 | not decided | 13 | 1.5 |
+| crates/rdra-ish-cli/tests/engine_corpus/cap_temporal_budget_zero.rdra --temporal-budget 0 | Cone_PaidShips | ok | 13 | ok | 13 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cap_temporal_budget_zero.rdra --temporal-budget 0 | StateModel_Order | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cap_temporal_budget_zero.rdra --temporal-budget 0 | StateModel_Ticket | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_always_frees_slots.rdra | Cone_NeverD | not decided | 21 | not decided | 21 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_always_frees_slots.rdra | RdraSpec_NeverD | ok | 11 | ok | 11 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_always_frees_slots.rdra | StateModel_Order | - | - | state model | 21 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_copy_from_parent.rdra | Cone_IssueEventually | ok | 29 | ok | 29 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_copy_from_parent.rdra | Cone_IssueEventuallyPlain | not decided | 29 | not decided | 29 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_copy_from_parent.rdra | RdraSpec_IssueEventuallyPlain | ok | 29 | ok | 29 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_copy_from_parent.rdra | StateModel_Permit | - | - | state model | 29 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_entity_mark_left_out.rdra | StateModel_Notice | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_entity_mark_left_out.rdra | StateModel_Order | - | - | state model | 11 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_entity_mark_left_out.rdra | StateModel_Payment | - | - | state model | 11 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra | Cone_Forbidden_Order_0 | counterexample | 477 | counterexample | 477 | 1.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra | StateModel_Order | - | - | state model | 477 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra | StateModel_Ticket | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra | StateModel_Voucher | - | - | state model | 81 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_handler_mark_left_out.rdra | Cone_ShipsUnfair | not decided | 13 | not decided | 13 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_handler_mark_left_out.rdra | Cone_ShipsFair | counterexample | 57 | counterexample | 57 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_handler_mark_left_out.rdra | RdraSpec_ShipsUnfair | counterexample | 57 | counterexample | 57 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_handler_mark_left_out.rdra | StateModel_Order | - | - | state model | 57 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_independent_loop.rdra | Cone_PaidShipsUnfair | not decided | 13 | not decided | 13 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_independent_loop.rdra | Cone_PaidShips | ok | 13 | ok | 13 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_independent_loop.rdra | RdraSpec_PaidShipsUnfair | counterexample | 91 | counterexample | 91 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_independent_loop.rdra | StateModel_Order | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_independent_loop.rdra | StateModel_Ticket | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_outside_monotone.rdra | Cone_PaidShipsStamp | not decided | 13 | not decided | 13 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_outside_monotone.rdra | Cone_PaidShipsNotes | not decided | 13 | not decided | 13 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_outside_monotone.rdra | RdraSpec_PaidShipsStamp | ok | 3913 | ok | 3913 | 2.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_outside_monotone.rdra | RdraSpec_PaidShipsNotes | ok | 3913 | ok | 3913 | 1.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_outside_monotone.rdra | StateModel_Bill | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_outside_monotone.rdra | StateModel_Order | - | - | state model | 43 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_receipt_frees_slots.rdra | Cone_PendingPays | not decided | 7 | not decided | 7 | 1.3 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_receipt_frees_slots.rdra | RdraSpec_PendingPays | counterexample | 23 | counterexample | 23 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_receipt_frees_slots.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_class_loops.rdra | Cone_JobStarts | counterexample | 54 | counterexample | 1784 | 4.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_class_loops.rdra | Cone_JobStartsUnfair | counterexample | 54 | counterexample | 1784 | 3.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_class_loops.rdra | Cone_JobWaits | counterexample | 54 | counterexample | 1784 | 2.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_class_loops.rdra | StateModel_Gate | - | - | state model | 152 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_class_loops.rdra | StateModel_Job | - | - | state model | 54 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_class_loops.rdra | StateModel_Key | - | - | state model | 4 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_inner_class_loops.rdra --instance-count 1 | Cone_JobStarts | counterexample | 5 | counterexample | 14 | 2.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_inner_class_loops.rdra --instance-count 1 | StateModel_Gate | - | - | state model | 3 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_inner_class_loops.rdra --instance-count 1 | StateModel_Job | - | - | state model | 5 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_inner_class_loops.rdra --instance-count 1 | StateModel_Key | - | - | state model | 4 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_fair_enabled.rdra --instance-count 1 | Cone_JobStarts | ok | 8 | ok | 11 | 2.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_fair_enabled.rdra --instance-count 1 | StateModel_Gate | - | - | state model | 4 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_fair_enabled.rdra --instance-count 1 | StateModel_Job | - | - | state model | 8 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_unreached.rdra --instance-count 1 | Cone_SeenFinishes | ok | 10 | ok | 18 | 2.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_unreached.rdra --instance-count 1 | StateModel_Gate | - | - | state model | 6 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_unreached.rdra --instance-count 1 | StateModel_Job | - | - | state model | 10 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_no_loop_capped.rdra --max-states 300 | Cone_JobStarts | ok | 54 | ok | 326 | 2.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_no_loop_capped.rdra --max-states 300 | StateModel_Gate | - | - | state model | 36 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_no_loop_capped.rdra --max-states 300 | StateModel_Job | - | - | state model | 54 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_names_a_dropped_new_row.rdra | Cone_Forbidden_Order_0 | counterexample | 307 | counterexample | 307 | 2.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_names_a_dropped_new_row.rdra | StateModel_Order | - | - | state model | 307 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_names_a_dropped_new_row.rdra | StateModel_Ticket | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_names_a_dropped_new_row.rdra | StateModel_Voucher | - | - | state model | 289 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra | Cone_Forbidden_Order_0 | counterexample | 1141 | counterexample | 1141 | 2.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra | StateModel_Order | - | - | state model | 1141 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra | StateModel_Ticket | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra | StateModel_Voucher | - | - | state model | 197 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_triggered_param_on_a_stub.rdra | Cone_Forbidden_Order_0 | counterexample | 143 | counterexample | 143 | 2.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_triggered_param_on_a_stub.rdra | StateModel_Order | - | - | state model | 143 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_triggered_param_on_a_stub.rdra | StateModel_Ticket | - | - | state model | 37 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/cone_triggered_param_on_a_stub.rdra | StateModel_Voucher | - | - | state model | 145 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_counted_exposes_lost_run.rdra | Cone_EventOverflow_Order_EvDispatched_Deliver | ok | 13 | ok | 13 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_counted_exposes_lost_run.rdra | Cone_OrderComplete | counterexample | 13 | counterexample | 13 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_counted_exposes_lost_run.rdra | Cone_ParcelComplete | ok | 21 | ok | 21 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_counted_exposes_lost_run.rdra | StateModel_Order | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_counted_exposes_lost_run.rdra | StateModel_Parcel | - | - | state model | 21 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_creating_use_case.rdra | Cone_PendingPays | counterexample | 23 | counterexample | 23 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_creating_use_case.rdra | Cone_BillPays | ok | 8 | ok | 8 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_creating_use_case.rdra | StateModel_Bill | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_creating_use_case.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_enabled_by_leaving_step.rdra | Cone_PaidShips | ok | 73 | ok | 73 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_enabled_by_leaving_step.rdra | StateModel_Order | - | - | state model | 73 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_enabled_disabled_forever.rdra | Cone_PaidShips | counterexample | 43 | counterexample | 43 | 1.5 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_enabled_disabled_forever.rdra | StateModel_Order | - | - | state model | 43 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_same_edge_two_bindings.rdra | Cone_LoopsForever | counterexample | 13 | counterexample | 13 | 1.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_same_edge_two_bindings.rdra | StateModel_Order | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_selfloop_not_enabling.rdra | Cone_PaidShips | counterexample | 7 | counterexample | 7 | 1.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_selfloop_not_enabling.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_split_use_case.rdra | Cone_Unique_Settlement_Claim | ok | 40 | ok | 40 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_split_use_case.rdra | Cone_Ends | ok | 40 | ok | 40 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_split_use_case.rdra | Cone_EndsUnfairSplit | not decided | 40 | not decided | 40 | 1.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_split_use_case.rdra | RdraSpec_EndsUnfairSplit | counterexample | 280 | counterexample | 280 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_split_use_case.rdra | StateModel_Bell | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_split_use_case.rdra | StateModel_Claim | - | - | state model | 40 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_split_use_case.rdra | StateModel_Settlement | - | - | state model | 40 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_stop_vs_wf_next.rdra | Cone_PaidShips | ok | 13 | ok | 13 | 1.5 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_stop_vs_wf_next.rdra | Cone_ShippedReopens | counterexample | 13 | counterexample | 13 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_stop_vs_wf_next.rdra | StateModel_Order | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_triggered_handler.rdra | Cone_PostedFair | ok | 65 | ok | 65 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_triggered_handler.rdra | Cone_PostedUnfair | not decided | 65 | not decided | 65 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_triggered_handler.rdra | RdraSpec_PostedUnfair | counterexample | 455 | counterexample | 455 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_triggered_handler.rdra | StateModel_Bell | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_triggered_handler.rdra | StateModel_Ledger | - | - | state model | 65 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/fair_triggered_handler.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_along_key_moves.rdra | Cone_CapturedPaid | counterexample | 225 | counterexample | 225 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_along_key_moves.rdra | StateModel_Order | - | - | state model | 225 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_along_key_moves.rdra | StateModel_Payment | - | - | state model | 43 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_created_later.rdra | Cone_EventuallyDone | ok | 7 | ok | 7 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_created_later.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_deleted_row_owes_goal.rdra | Cone_PendingPays | counterexample | 13 | counterexample | 13 | 1.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_deleted_row_owes_goal.rdra | StateModel_Order | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_first_absent_asymmetry.rdra | Cone_RushFinishes | counterexample | 41 | counterexample | 41 | 1.5 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_first_absent_asymmetry.rdra | StateModel_Gate | - | - | state model | 41 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_first_absent_asymmetry.rdra | StateModel_Order | - | - | state model | 41 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_on_base_values.rdra | Cone_HeldReleased | ok | 13 | ok | 13 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_present_both_ok.rdra | Cone_ReviewApproved | ok | 21 | ok | 21 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_present_both_ok.rdra | Cone_ReviewApprovedPresent | ok | 21 | ok | 21 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_present_both_ok.rdra | Cone_EventuallyApproved | ok | 21 | ok | 21 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_present_both_ok.rdra | Cone_EventuallyApprovedPresent | ok | 21 | ok | 21 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_present_both_ok.rdra | StateModel_Doc | - | - | state model | 21 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_present_modifier.rdra | Cone_HeldReleased | ok | 13 | ok | 13 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_goal_present_modifier.rdra | Cone_HeldReleasedPresent | counterexample | 13 | counterexample | 13 | 1.5 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_no_slot_reuse.rdra | Cone_PaidShips | not decided | 13 | not decided | 13 | 1.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_no_slot_reuse.rdra | RdraSpec_PaidShips | ok | 91 | ok | 91 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_no_slot_reuse.rdra | StateModel_Order | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_per_entity_slots.rdra --instance-count 1 --instances Loan=3 --instances Room=3 | Cone_Unique_Booking_tag | ok | 6 | ok | 6 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_per_entity_slots.rdra --instance-count 1 --instances Loan=3 --instances Room=3 | Cone_Unique_Loan_tag | counterexample | 5 | counterexample | 5 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_per_entity_slots.rdra --instance-count 1 --instances Loan=3 --instances Room=3 | Cone_Unique_Member_tag | ok | 2 | ok | 2 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/presence_per_entity_slots.rdra --instance-count 1 --instances Loan=3 --instances Room=3 | Cone_Unique_Room_tag | counterexample | 1 | counterexample | 1 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_least_guard.rdra | Cone_Quantifier_Claim_0 | counterexample | 41 | counterexample | 41 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_least_guard.rdra | Cone_Quantifier_Order_1 | ok | 14 | ok | 14 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_least_guard.rdra | StateModel_Claim | - | - | state model | 41 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_least_guard.rdra | StateModel_Order | - | - | state model | 14 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_most_bound.rdra | Cone_Quantifier_Member_0 | ok | 29 | ok | 29 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_most_bound.rdra | Cone_Quantifier_Shelf_1 | ok | 29 | ok | 29 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_most_bound.rdra | StateModel_Copy | - | - | state model | 29 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_at_most_bound.rdra | StateModel_Loan | - | - | state model | 15 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_can_reach_frees_slots.rdra | StateModel_Bill | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_can_reach_frees_slots.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_count_guard_order.rdra | Cone_Forbidden_Shelf_0 | ok | 35 | ok | 35 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_count_guard_order.rdra | StateModel_Shelf | - | - | state model | 35 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_count_per_entity.rdra --instances Loan=4 --instances Shelf=3 | Cone_Quantifier_Member_0 | counterexample | 25 | counterexample | 373 | 1.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_count_per_entity.rdra --instances Loan=4 --instances Shelf=3 | Cone_Quantifier_Shelf_1 | counterexample | 5 | counterexample | 24 | 1.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_count_per_entity.rdra --instances Loan=4 --instances Shelf=3 | StateModel_Loan | - | - | state model | 63 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_counted_once_per_raise.rdra | Cone_Forbidden_Box_0 | ok | 43 | ok | 43 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_counted_once_per_raise.rdra | Cone_Forbidden_Crate_1 | counterexample | 57 | counterexample | 57 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_counted_once_per_raise.rdra | Cone_BoxBothIn | ok | 43 | ok | 43 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_counted_once_per_raise.rdra | StateModel_Box | - | - | state model | 43 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_counted_once_per_raise.rdra | StateModel_Crate | - | - | state model | 57 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_delete_cascade.rdra | Cone_Forbidden_OrderLine_0 | counterexample | 26 | counterexample | 26 | 1.5 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_delete_restrict.rdra | Cone_DanglingKey_OrderLine_Order | ok | 257 | ok | 257 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_delete_restrict.rdra | StateModel_Order | - | - | state model | 797 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_delete_set_null.rdra | Cone_Forbidden_OrderLine_0 | counterexample | 44 | counterexample | 44 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra | Cone_Forbidden_Ticket_0 | counterexample | 7 | counterexample | 7 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra | Cone_AfterAssert_Deliver_0 | ok | 13 | ok | 13 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra | Cone_AfterAssert_Refund_1 | ok | 13 | ok | 13 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra | StateModel_Order | - | - | state model | 43 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_edge_free_cone.rdra | StateModel_Ticket | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_event_overflow.rdra | Cone_EventOverflow_Inbox_EvNoted_Read | counterexample | 183 | counterexample | 183 | 1.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_event_overflow.rdra | Cone_EventOverflow_Outbox_EvQueued_Send | ok | 111 | ok | 111 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_event_overflow.rdra | StateModel_Inbox | - | - | state model | 183 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_event_overflow.rdra | StateModel_Outbox | - | - | state model | 111 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_exactly_along.rdra | Cone_Quantifier_Member_0 | ok | 66 | ok | 66 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_exactly_along.rdra | StateModel_Member | - | - | state model | 66 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_max_card_range.rdra | Cone_MaxCard_Copy_Shelf | ok | 29 | ok | 29 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_cross.rdra | Cone_MultiForbidden_Line_0 | counterexample | 11 | counterexample | 11 | 2.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_cross.rdra | Cone_MultiForbidden_Line_2 | counterexample | 21 | counterexample | 99 | 1.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_eq.rdra | Cone_Forbidden_Item_0 | ok | 3 | ok | 3 | 1.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_eq.rdra | Cone_Forbidden_Item_1 | counterexample | 21 | counterexample | 21 | 1.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_eq.rdra | Cone_Forbidden_Item_2 | ok | 3 | ok | 3 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_eq.rdra | Cone_LimNeverMet | ok | 3 | ok | 3 | 1.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_eq.rdra | Cone_ABNeverMet | counterexample | 21 | counterexample | 21 | 1.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_ne.rdra | Cone_Forbidden_Item_0 | counterexample | 3 | counterexample | 3 | 1.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_derived_in.rdra | Cone_Forbidden_Item_0 | counterexample | 7 | counterexample | 7 | 2.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_derived_in.rdra | Cone_Forbidden_Item_3 | ok | 7 | ok | 7 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_derived_in.rdra | Cone_Forbidden_Box_6 | ok | 13 | ok | 13 | 1.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_derived_in.rdra | Cone_Forbidden_Box_7 | counterexample | 5 | counterexample | 21 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_columns.rdra | Cone_Forbidden_Item_0 | counterexample | 3 | counterexample | 3 | 1.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_columns.rdra | Cone_Forbidden_Item_1 | counterexample | 2 | counterexample | 3 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_columns.rdra | Cone_Forbidden_Item_3 | counterexample | 10 | counterexample | 21 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_columns.rdra | Cone_Forbidden_Item_4 | counterexample | 4 | counterexample | 7 | 1.2 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_literals.rdra | Cone_Forbidden_Item_0 | counterexample | 7 | counterexample | 7 | 3.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_literals.rdra | Cone_Forbidden_Item_1 | ok | 3 | ok | 3 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_literals.rdra | Cone_Required_Item_1 | ok | 3 | ok | 3 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_literals.rdra | Cone_Required_Item_2 | ok | 3 | ok | 3 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_null_enum_bool_literals.rdra | Cone_Unique_Tag_color | ok | 3 | ok | 3 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_precedes_latch.rdra | Cone_ShippedAfterPaid | - | - | ok | 31 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_precedes_latch.rdra | Cone_ShippedAfterAudit | - | - | counterexample | 16 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_precedes_latch.rdra | StateModel_Order | - | - | state model | 31 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_across_delete.rdra | Cone_CapturedStays | - | - | ok | 13 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_across_delete.rdra | Cone_AmountKept | - | - | ok | 31 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_across_delete.rdra | Cone_PendingStays | - | - | counterexample | 3 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_across_delete.rdra | StateModel_Payment | - | - | state model | 31 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_frees_slots.rdra | Cone_StaysBeforeD | - | - | not decided | 12 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_frees_slots.rdra | Cone_CKept | - | - | not decided | 12 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_frees_slots.rdra | RdraSpec_StaysBeforeD | - | - | ok | 11 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_frees_slots.rdra | RdraSpec_CKept | - | - | ok | 11 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_stable_frees_slots.rdra | StateModel_Order | - | - | state model | 21 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_unique_sets.rdra | Cone_Forbidden_Pass_0 | ok | 3 | ok | 3 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_unique_sets.rdra | Cone_Unique_Badge_color | counterexample | 3 | counterexample | 3 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_unique_sets.rdra | Cone_Unique_Booking_room_id_slot | ok | 5 | ok | 5 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_unique_sets.rdra | Cone_Unique_Enrollment_course_id_student_id | counterexample | 6 | counterexample | 21 | 1.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_vacuity.rdra | Cone_DoneOpenCloses | ok | 7 | ok | 7 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_vacuity.rdra | Cone_AlwaysDone | counterexample | 7 | counterexample | 7 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/safety_vacuity.rdra | StateModel_Order | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_arm_reorders.rdra --instances Board=1 | Cone_Forbidden_Job_0 | ok | 10 | ok | 10 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_arm_reorders.rdra --instances Board=1 | StateModel_Job | - | - | state model | 10 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_deleted_row_owner.rdra --instances Mall=1 | Cone_Quantifier_Mall_0 | counterexample | 28 | counterexample | 28 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_deleted_row_owner.rdra --instances Mall=1 | Cone_DanglingKey_Item_Shop | ok | 137 | ok | 137 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_deleted_row_owner.rdra --instances Mall=1 | StateModel_Shop | - | - | state model | 137 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_first_absent.rdra | Cone_Forbidden_Ticket_0 | ok | 21 | ok | 21 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_first_absent.rdra | StateModel_Ticket | - | - | state model | 21 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_identity_pair.rdra | Cone_MultiForbidden_Account_0 | counterexample | 16 | counterexample | 16 | 2.1 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_identity_pair.rdra | Cone_Unique_Balance_Account | ok | 1 | ok | 1 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_identity_pair.rdra | StateModel_Account | - | - | state model | 4 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_lift_compose.rdra --instances Queue=1 | Cone_Quantifier_Queue_0 | counterexample | 13 | counterexample | 13 | 1.5 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_lift_compose.rdra --instances Queue=1 | StateModel_Job | - | - | state model | 13 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_master_ties.rdra | Cone_MultiForbidden_Visit_0 | counterexample | 84 | counterexample | 84 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_master_ties.rdra | StateModel_Visit | - | - | state model | 84 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_owner_coupled.rdra | Cone_MultiForbidden_Order_0 | ok | 147 | ok | 147 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_owner_coupled.rdra | StateModel_Shop | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_per_entity_bounds.rdra --instances Room=3 --instances Booking=2 | Cone_MultiForbidden_Booking_0 | ok | 31 | ok | 31 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_per_entity_bounds.rdra --instances Room=3 --instances Booking=2 | StateModel_Booking | - | - | state model | 31 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_relink_loop.rdra --instances Ticket=1 | Cone_TicketCloses | counterexample | 9 | counterexample | 9 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_relink_loop.rdra --instances Ticket=1 | Cone_TicketClosesFair | counterexample | 9 | counterexample | 9 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_relink_loop.rdra --instances Ticket=1 | StateModel_Ticket | - | - | state model | 9 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_self_owned.rdra | Cone_Forbidden_Task_0 | ok | 43 | ok | 43 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/sym_self_owned.rdra | StateModel_Task | - | - | state model | 43 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_cti_true_rule.rdra | Cone_MultiForbidden_Light_0 | ok | 51 | ok | 51 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_cti_true_rule.rdra | StateModel_Door | - | - | state model | 51 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_cti_true_rule.rdra | StateModel_Light | - | - | state model | 51 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_guarded_null_beside_present.rdra --int-range-max 5 --instance-count 1 | Cone_Forbidden_Item_0 | ok | 38 | ok | 38 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_guarded_present_past_the_top.rdra --int-range-max 5 --instance-count 1 | Cone_Forbidden_Item_0 | ok | 8 | ok | 8 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_inductive.rdra | Cone_Forbidden_Order_0 | ok | 31 | ok | 31 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_inductive.rdra | Cone_Forbidden_Order_1 | counterexample | 111 | counterexample | 111 | 2.3 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_inductive.rdra | StateModel_Order | - | - | state model | 111 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_and_now_boundary.rdra | Cone_Forbidden_Item_0 | counterexample | 7 | counterexample | 7 | 1.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_and_now_boundary.rdra | Cone_Forbidden_Coupon_2 | ok | 42 | ok | 42 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_and_now_boundary.rdra | Cone_Forbidden_Coupon_3 | ok | 18 | ok | 18 | 1.0 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_and_now_boundary.rdra | StateModel_Coupon | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_listing_guard.rdra | Cone_Forbidden_Item_0 | ok | 57 | ok | 57 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_listing_guard.rdra | StateModel_Item | - | - | state model | 57 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_listing_past_the_top.rdra --int-range-max 7 | Cone_Forbidden_Item_0 | counterexample | 91 | counterexample | 91 | 1.6 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_int_listing_whole_range.rdra | Cone_Forbidden_Item_0 | ok | 57 | ok | 57 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_lemma.rdra | Cone_MultiForbidden_Light_0 | ok | 51 | ok | 51 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_lemma.rdra | StateModel_Door | - | - | state model | 51 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_lemma.rdra | StateModel_Light | - | - | state model | 51 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_lemma_run_mark.rdra | Cone_MultiForbidden_Light_0 | ok | 240 | ok | 240 | 0.9 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_lemma_run_mark.rdra | StateModel_Door | - | - | state model | 258 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_lemma_run_mark.rdra | StateModel_Light | - | - | state model | 240 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_lemma_run_mark.rdra | StateModel_Sign | - | - | state model | 258 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_count.rdra | Cone_Forbidden_Shelf_0 | ok | 35 | ok | 35 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_count.rdra | StateModel_Shelf | - | - | state model | 35 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists.rdra | Cone_Quantifier_Order_0 | ok | 77 | ok | 77 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists.rdra | StateModel_Order | - | - | state model | 77 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists.rdra | StateModel_Shipment | - | - | state model | 15 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists_global.rdra | Cone_Quantifier_Gate_0 | ok | 61 | ok | 61 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists_global.rdra | StateModel_Gate | - | - | state model | 61 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists_global.rdra | StateModel_Guard | - | - | state model | 61 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_run_mark.rdra | Cone_MultiForbidden_Light_0 | ok | 240 | ok | 240 | 0.8 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_run_mark.rdra | StateModel_Door | - | - | state model | 258 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_run_mark.rdra | StateModel_Light | - | - | state model | 240 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_needs_run_mark.rdra | StateModel_Sign | - | - | state model | 258 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_now_past_the_top.rdra --int-range-max 6 | Cone_Forbidden_Coupon_0 | counterexample | 40 | counterexample | 49 | 1.4 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_now_past_the_top.rdra --int-range-max 6 | StateModel_Coupon | - | - | state model | 7 | - |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_two_ok_three_fails.rdra | Cone_Forbidden_Order_0 | ok | 13 | ok | 13 | 0.7 |
+| crates/rdra-ish-cli/tests/engine_corpus/z3_two_ok_three_fails.rdra | StateModel_Order | - | - | state model | 13 | - |

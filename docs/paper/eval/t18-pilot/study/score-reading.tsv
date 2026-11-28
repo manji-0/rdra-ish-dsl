@@ -2,6 +2,12 @@ run	own_result	hidden_result	failing	deadlocks	never_run
 A1	ok	counterexample	HiddenOnlyValidEnds	0	0
 A2	ok	counterexample	HiddenOnlyValidEnds	0	0
 A3	ok	counterexample	HiddenOnlyValidEnds	0	0
+A4	ok	counterexample	HiddenOnlyValidEnds	0	0
+A5	ok	counterexample	HiddenOnlyValidEnds	0	0
+A6	ok	counterexample	HiddenOnlyValidEnds	0	0
 B1	ok	counterexample	HiddenOnlyValidEnds	0	0
 B2	ok	counterexample	HiddenOnlyValidEnds	0	0
 B3	ok	counterexample	HiddenOnlyValidEnds	0	0
+B4	ok	counterexample	HiddenOnlyValidEnds	0	0
+B5	ok	counterexample	HiddenOnlyValidEnds	0	0
+B6	ok	counterexample	HiddenOnlyValidEnds	0	0
