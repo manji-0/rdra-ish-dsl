@@ -2678,6 +2678,48 @@ fn every_extended_sub_lifecycle_meets_lemma_6s_syntactic_hypotheses() {
     );
 }
 
+/// Every fold bit of every extended sub-lifecycle `reduced_with` builds passes the check of
+/// Lemma 6's step (a) (`reduce/exact.rs`) on the samples, the domain samples, and the engine
+/// corpus cases that build a model, at `Bounds::STATES` and `Bounds::VERIFY`: for every target
+/// and property cone, with and without the inputs of S. The counts, per attempt, show the
+/// check enumerated `Param` folds; the folds past its limit and the node folds are counted.
+/// Only the top level is walked here; a nested one goes through the same check in every run.
+#[test]
+fn every_fold_bit_meets_lemma_6s_step_a() {
+    let (mut built, mut total) = (0, crate::lifecycle::reduce::exact::Seen::default());
+    for (name, model) in &walked_models() {
+        for bounds in [Bounds::STATES, Bounds::VERIFY] {
+            let ts = TransitionSystem::build(model, bounds, &Scope::ALL).ts;
+            for (cone, seed) in cones_with_seeds(&ts) {
+                let (sys, local) = ts.cone_system(&cone, [seed]);
+                for inputs in [true, false] {
+                    let Some((seen, faults)) = sys.exact_check(&local, inputs) else {
+                        continue;
+                    };
+                    assert!(
+                        faults.is_empty(),
+                        "{name}: a cone of {:?}: {faults:?}",
+                        cone.vars
+                    );
+                    built += 1;
+                    total.enumerated += seen.enumerated;
+                    total.too_large += seen.too_large;
+                    total.linked += seen.linked;
+                    total.points += seen.points;
+                }
+            }
+        }
+    }
+    eprintln!(
+        "{built} built: {} param folds enumerated ({} points), {} too large, {} node folds",
+        total.enumerated, total.points, total.too_large, total.linked
+    );
+    assert!(
+        built > 0 && total.enumerated > 0,
+        "{built} built: {total:?}"
+    );
+}
+
 /// The split `split_with` chooses passes its check (Lemma 5 of docs/theory/cones.md,
 /// `reduce/lemma5.rs`) on the samples, the domain samples, and the engine corpus cases that
 /// build a model: for every target and property cone, with and without the inputs of S.
