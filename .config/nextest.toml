@@ -99,6 +99,7 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::input_rows_bind_where_the_cone_binds_them))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::the_reduction_models_bind_where_their_cones_bind))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::stub_and_dropped_rows_bind_where_the_cone_binds_them))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::tests::certify::a_planted_cone_fails_the_clause_it_breaks))
 )
 """
 # Every failure, not only the first, and the slow tests again at the end of the log.
