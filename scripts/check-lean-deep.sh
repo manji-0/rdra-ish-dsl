@@ -38,7 +38,7 @@ RDRA_LEAN_DEEP="$dump" cargo test -q --profile "$profile" -p rdra-ish-core --lib
 cd "$root/proofs/lean"
 # The linker's warnings about libgmp's macOS version say nothing about the build, so the
 # log is shown without them.
-if ! lake build deep-check >"$work/lake.log" 2>&1; then
+if ! lake build deep-check deep-compile-check >"$work/lake.log" 2>&1; then
   grep -v 'ld64.lld: warning' "$work/lake.log" >&2
   echo "check-lean-deep: lake build failed" >&2
   exit 1
@@ -46,6 +46,10 @@ fi
 check=./.lake/build/bin/deep-check
 echo "dump: $(wc -l <"$dump" | tr -d ' ') models, $(wc -c <"$dump" | tr -d ' ') bytes"
 "$check" "$dump"
+# The built systems themselves: each replayed by the Lean model of the explorer's step, and
+# each model of Core₀ held to it by the local check (Deep/Local.lean), with no exploration.
+compile=./.lake/build/bin/deep-compile-check
+"$compile" "$dump"
 
 # Each plant changes the first line where its change applies, as a builder fault would, and
 # writes the part of the comparison `deep-check` must report for it.
@@ -123,4 +127,37 @@ for planted in "$work"/planted-*.jsonl; do
   fi
   echo "planted ($name): ${differs:0:160}"
 done
+# A fault planted in a built system of Core₀: an effect of an action dropped, as a builder that
+# lost a write would. The local check must report it.
+python3 -I - "$dump" "$work/planted-ts.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+for l in lines:
+    m = l["model"]
+    core0 = not m["splits"] and all(not e["keys"] for e in m["ents"])
+    acts = [a for a in l["ts"]["acts"] if any(list(e)[0] in ("assign", "trans", "choose") for e in a["effects"] if isinstance(e, dict))]
+    if core0 and acts:
+        a = acts[0]
+        a["effects"] = [e for e in a["effects"] if not (isinstance(e, dict) and list(e)[0] in ("assign", "trans", "choose"))]
+        planted = l["name"]
+        break
+else:
+    sys.exit("check-lean-deep: no built system of Core₀ to plant a dropped write in")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted)
+PY
+if out=$("$compile" "$work/planted-ts.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped write in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core₀ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped write was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped write): $(grep -m1 'local check' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"

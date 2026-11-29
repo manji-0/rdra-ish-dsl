@@ -41,6 +41,7 @@ fn line(name: &str, model: &SemanticModel, b: &Bounds) -> Result<serde_json::Val
         "states": states(&run.states),
         "edges": run.edges.iter().map(|(f, a, t)| json!([f, [a, t]])).collect::<Vec<_>>(),
         "violated": run.violated,
+        "ts": built.ts.ts_dump(),
     }))
 }
 
