@@ -1801,3 +1801,96 @@ theorem act_step {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T �
     hy (fun r hr => Option.isSome_iff_exists.mp (hposts r hr).2.2.1) hsame t
 
 end RdraIsh.Deep
+
+/-! ## The theorem: successors and the invariant -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+/-- Part 2 of the theorem: from the encoding of a state satisfying `Inv`, the built system's
+successors are the encodings of the model's. -/
+theorem succ_enc {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T β.intMax s)
+    (t : Built.State) :
+    (∃ j, (j, t) ∈ T.succ (enc M T s)) ↔
+      ∃ l t0, (l, t0) ∈ M.succ β.intMax s ∧ t = enc M T t0 := by
+  have hmem : ∀ j, (j, t) ∈ T.succ (enc M T s) ↔ ∃ b, T.acts[j]? = some b ∧
+      t ∈ (T.bindings (enc M T s) b.params).flatMap (fun bd =>
+        (T.effects b bd (enc M T s)).filter fun t =>
+          b.guards.all fun g => T.eval (enc M T s) t bd [] g) := by
+    intro j
+    simp only [TS.succ, List.mem_flatMap, List.mem_map, List.mem_filter, Prod.mk.injEq,
+      Prod.exists, List.mem_zipIdx_iff_getElem?]
+    constructor
+    · rintro ⟨b, i, hb, bd, hbd, t', ⟨ht', hg⟩, rfl, rfl⟩
+      exact ⟨b, hb, bd, hbd, ht', hg⟩
+    · rintro ⟨b, hb, bd, hbd, ht', hg⟩
+      exact ⟨b, j, hb, bd, hbd, t, ⟨ht', hg⟩, rfl, rfl⟩
+  constructor
+  · rintro ⟨j, hj⟩
+    obtain ⟨b, hb, ht⟩ := (hmem j).mp hj
+    have hbm := List.mem_of_getElem? hb
+    obtain ⟨a, ha, han⟩ := hc.named b hbm
+    obtain ⟨b', hf, hab⟩ := hc.acts a ha
+    rw [han, find?_name (name := (·.name)) hc.anames hbm] at hf
+    cases hf
+    obtain ⟨e, he, k, hk, r, hr, rfl⟩ := (act_step hc hI hab t).mp ht
+    obtain ⟨l, hl⟩ := (succ_core0 hc.core).mpr ⟨a, ha, e, he, k, hk, r, hr, rfl⟩
+    exact ⟨l, _, hl, rfl⟩
+  · rintro ⟨l, t0, hl, rfl⟩
+    obtain ⟨a, ha, e, he, k, hk, r, hr, rfl⟩ := (succ_core0 hc.core).mp ⟨l, hl⟩
+    obtain ⟨b, hf, hab⟩ := hc.acts a ha
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (List.mem_of_find?_eq_some hf)
+    exact ⟨j, (hmem j).mpr ⟨b, hj, (act_step hc hI hab _).mpr ⟨e, he, k, hk, r, hr, rfl⟩⟩⟩
+
+theorem mem_rows_iff {s : State} {i : Nat} {r : Row} :
+    r ∈ s.rows i ↔ ∃ k, k < (s.rows i).length ∧ s.row i k = r := by
+  rw [List.mem_iff_getElem]
+  constructor
+  · rintro ⟨k, hk, rfl⟩
+    exact ⟨k, hk, by simp [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk]⟩
+  · rintro ⟨k, hk, rfl⟩
+    exact ⟨k, hk, by simp [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk]⟩
+
+/-- Lemma I1, the step: `Inv` holds of every successor of a state satisfying it. -/
+theorem inv_succ {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T β.intMax s)
+    {l : Label} {t : State} (hl : (l, t) ∈ M.succ β.intMax s) : Inv M T β.intMax t := by
+  obtain ⟨a, ha, e, he, k, hk, r, hr, rfl⟩ := (succ_core0 hc.core).mp ⟨l, hl⟩
+  obtain ⟨b, -, hab⟩ := hc.acts a ha
+  have hab' := hab
+  unfold actOk at hab'
+  cases hbi : bent M T a.ent with
+  | none => simp [he, hbi] at hab'
+  | some bi =>
+  cases hen : T.ent? bi with
+  | none => simp [he, hbi, hen] at hab'
+  | some en =>
+  have hm := ment_of_bent hc.mnames hbi
+  obtain ⟨hlt, hlen, hrowsI⟩ := hI bi en a.ent e hen hm he
+  obtain ⟨hkl, hkex⟩ := Act.ex_of_mem_slots hk
+  obtain ⟨hxo, hxr, -, hxp, hxa⟩ := hrowsI _ (row_mem hkl)
+  have hxv : (s.row a.ent k).vals ∈
+      (if a.kind = .create then [e.baseVals] else rowVals T β.intMax bi e) := by
+    split
+    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa hkex]
+    · rename_i hcr; rw [if_neg hcr] at hkex; exact hxp hkex
+  obtain ⟨-, -, -, -, hposts, -⟩ := actOk_row hab he hbi hen hxo hxr hxv hkex
+  have hr9 := hposts r hr
+  intro bi' en' i' e' hen' hm' he'
+  obtain ⟨hlt', hlen', hrows'⟩ := hI bi' en' i' e' hen' hm' he'
+  refine ⟨by simpa [State.put] using hlt', by rw [State.length_rows_put]; exact hlen',
+    fun r' hr' => ?_⟩
+  obtain ⟨k', hk', rfl⟩ := mem_rows_iff.mp hr'
+  rw [State.length_rows_put] at hk'
+  by_cases hik : i' = a.ent ∧ k' = k
+  · obtain ⟨rfl, rfl⟩ := hik
+    have : bi' = bi := ment_inj hc.tnames hm' hm
+    subst this
+    rw [hen] at hen'; cases hen'
+    rw [he] at he'; cases he'
+    rw [State.row_put_same s _ _ r hlt hkl]
+    exact hr9
+  · rw [State.row_put_other s a.ent k i' k' r (by omega)]
+    exact hrows' _ (row_mem hk')
+
+end RdraIsh.Deep
