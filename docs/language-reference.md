@@ -205,8 +205,9 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 - A step removes one child row per run, so at two instances an Order with two lines still
   blocks the delete, where one SQL statement could remove both.
 - A parent with a `@soft_delete` column is marked, not removed: no guard, no `DanglingKey_*`.
-- A pre-existing child of a created parent starts naming a parent that does not exist
-  (`PreExistingChildOfCreatedParent`), so its key gets no `DanglingKey_*`.
+- A pre-existing child of a created parent on a mandatory key starts naming a parent that
+  does not exist (`PreExistingChildOfCreatedParent`), so its key gets no `DanglingKey_*`.
+  Under `.optional()` the child starts unlinked, and the key gets the rule.
 - `.on_update` is not read.
 - The SQL export writes the action (`ON DELETE CASCADE`, `SET NULL`, `SET DEFAULT`), so a
   database built from it runs what verification does not: there the children go, or their

@@ -267,7 +267,10 @@ through that API, in every use case that invokes it. The body's atoms read rows 
 
 With `.along(A, B, …)`, each path entity the step does not bind is such a row, linked by each
 hop's join key. `.has` and `.none` quantify over the related rows present in the pre-state
-([state-derivation.md, "Conditions as guards"](../state-derivation.md#actions)).
+([state-derivation.md, "Conditions as guards"](../state-derivation.md#actions)). Without
+`.along`, a quantifier counts from the row the body's comparisons read, which are all on one
+entity: the rows the join key between the two links to that row, or every present row when no
+key joins them, the compared row itself included when the two are one entity.
 `applies_to(Cond, System)` adds no guard.
 
 *Implemented by* `lifecycle::types::Action` (`ActionOrigin::UseCase`, `Action::guards`,
@@ -477,6 +480,21 @@ ranging over present slots
 
 `.along(A, B, …)` conjoins the owner equalities of the path to the guard side, so the rule
 speaks only of linked rows. A `.when(Cond)` adds the comparisons of `Cond`'s `holds` body.
+
+The rules a key adds are named `<Kind>_<Child>_<role>`, with the key's `.role` or, without
+one, its parent's id. Every slot below is present, and an unlinked owner (`⊥`) names no slot:
+
+| Key | Rule | Body |
+|---|---|---|
+| 1:1, `1..1:1` | `Unique_<Child>_<role>` | no two children name one parent slot |
+| a child-side minimum of 1 (`1..*:1`, `1..1:1`) | `MinCard_<Child>_<role>` | every parent slot has a child that names it |
+| a child-side maximum `hi` from 2 to 255 | `MaxCard_<Child>_<role>` | no parent slot has more than `hi` children that name it |
+| `.on_delete` unset, `restrict` or `no_action`, whose parent some use case deletes | `DanglingKey_<Child>_<role>` | every child names a present parent slot, or none under `.optional()` |
+
+A key has no `DanglingKey_*` when its parent has a `@soft_delete` column, or when it is
+mandatory, its child pre-existing and its parent created: that child starts naming a parent
+slot that is absent (D4). Under `.optional()` such a child starts unlinked, and the key has
+the rule.
 
 *Implemented by* `lifecycle::types::Invariant`, `InvKind`, and
 `expr.rs::find_violation`.

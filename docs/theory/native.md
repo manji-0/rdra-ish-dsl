@@ -899,7 +899,7 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   checks I1 without reading the build's output, on a subset of the language: it explores the
   model on its own and compares initial states, reachable states, labelled edges and broken
   rules with the native run of the whole model, on the engine corpus and on random models;
-  every run on the subset probes the build to two steps and holds each printed trace and
+  every run on the subset of at most 1,024 initial states probes the build to two steps and holds each printed trace and
   lasso to it, and `verify --certify` makes the whole comparison on the user's model.
 - **Bounded mechanical evidence.** The Kani harnesses cover widths far below 65,536 bits and no
   domain of more than 256 values; the store's bounds are pinned by the tests named in N2, not by

@@ -959,8 +959,8 @@ the sections it cites, and carries the tag of the statements it rests on.
    states, reachable states, edges, rule names and violated rules with the native run of the
    whole model. Its subset of the language is the one claim
    [I1](./claims.md#0-the-build) lists. It runs on the corpus cases and formal-verification samples in the subset at
-   three bounds, on 300 random models of the subset in every pull request and 2,700 more on
-   main. With z3 present (CI requires it) it also checks the rules z3 proves at `m`, with
+   three bounds, on 300 random models of the subset and 200 with keys and quantifiers in
+   every pull request, and 2,700 and 2,800 more on main. With z3 present (CI requires it) it also checks the rules z3 proves at `m`, with
    lemmas mined without a twin, against the reference at `m + 1` and `m + 3`: two fixed models
    per pull request and 200 random models on main.
 
@@ -972,8 +972,9 @@ the sections it cites, and carries the tag of the statements it rests on.
 
    What it leaves to the `expect` lines: every construct outside the subset
    ([claims.md, I1](./claims.md#0-the-build) lists what `RefModel::read` refuses; among it
-   owners and keys, split use cases, triggers, copies, `chooses`, `drives`, `now`,
-   multi-entity rules, quantifiers, `after` assertions, property verdicts); and, since it
+   N:M keys, several keys between two entities, split use cases, triggers, copies, `chooses`,
+   `drives`, `now`, multi-entity rules, `.along`, `after` assertions, property verdicts); and,
+   since it
    compares whole-model runs, the cone choice, the ladder, the quotient tables and `TlaNames`.
    Of the cone choice, every run checks what Theorems A1 and A2 need: each cone is closed,
    holds its seed and is exact where its use needs it, and its restriction drops only what
