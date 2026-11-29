@@ -65,8 +65,8 @@ pub struct Proof {
 pub struct Held {
     /// The formulas of K.
     pub formulas: usize,
-    /// The formulas of K that neither check read on any state, by text: no mining run holds
-    /// every var they read, and the one-instance check did not run.
+    /// The formulas of K that no check read on any state, by text: no mining run holds every
+    /// var they read, and neither check at one instance ran.
     pub unread: Vec<String>,
     /// The evaluations on the miner's states, and whether `explored::KEPT_EVALS` cut them.
     pub mined_evals: usize,
@@ -74,12 +74,54 @@ pub struct Held {
     /// The most states at one instance a formula of K was read on; 0 when that check did not
     /// run.
     pub one_states: usize,
+    /// K's inductiveness at one instance, by enumeration (`encode::inductive_faults`).
+    pub inductive: Inductive,
 }
 
 impl Held {
     /// Every formula of K was read on at least one explored state.
     pub fn complete(&self) -> bool {
         self.unread.is_empty()
+    }
+}
+
+/// What the check of K's inductiveness at one instance read (`encode::inductive_faults`,
+/// docs/design/positive-verdicts.md, stage 4 (b)). A move it found that leaves K by a step of
+/// the encoding is a fault, so only a proof without one has its `held` read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Inductive {
+    /// The check ran: a system at one instance, not reduced, whose initial states the cap
+    /// admits, every one of which satisfies K.
+    pub ran: bool,
+    /// The initial states at one instance every formula of K was evaluated on.
+    pub initial: usize,
+    /// The slices K's inductiveness splits into (per action, the vars a move reads and those
+    /// of the formulas it may break), and those that finished within their share of the cap.
+    pub slices: usize,
+    pub checked: usize,
+    /// The assignments of the slices' cells under which the formulas of K within them hold,
+    /// and the native moves taken from them.
+    pub states: usize,
+    pub moves: usize,
+    /// Moves from a state of K that leave K by a step of the encoding: each a fault, and a
+    /// slice stops at its first.
+    pub broken: usize,
+    /// Moves from a state of K that leave K and are no step of the encoding.
+    pub escapes: usize,
+    /// Candidate moves out of K neither confirmed nor ruled out: from the whole state of K
+    /// found around one, no move leaves K, so the slicing missed a read.
+    pub open: usize,
+}
+
+impl Inductive {
+    /// Every slice was enumerated and no native move from a state of K left K: K, as the
+    /// encoding reads it, is an inductive invariant of the system at one instance.
+    pub fn closed(&self) -> bool {
+        self.ran
+            && self.checked == self.slices
+            && self.broken == 0
+            && self.escapes == 0
+            && self.open == 0
     }
 }
 
@@ -459,13 +501,14 @@ fn check_lemmas() -> bool {
 }
 
 /// The faults a test may plant in the proof (`symmetry::dropped`): a wrong comparison, a false
-/// lemma kept, a refuted rule kept as if proved, and the encoding narrowed below the native
-/// step (`encode::step_faults`).
+/// lemma kept, a refuted rule kept as if proved, the kept lemmas left out of K, and the
+/// encoding narrowed below the native step (`encode::step_faults`).
 #[cfg(not(kani))]
 const PLANTS: &[&str] = &[
     "prove_compare",
     "prove_false_lemma",
     "prove_false_rule",
+    "prove_drop_lemmas",
     "prove_domain",
     "prove_initial",
     "prove_delete",
@@ -578,12 +621,18 @@ fn certify(
     if dropped("prove_false_rule") {
         set.extend(refuted.iter().map(|&i| rule(i)));
     }
-    set.extend(kept);
+    // A planted K that is not inductive: the proved rules without the lemmas they need, true
+    // on every reachable state, which only the enumeration at one instance reads past.
+    if !dropped("prove_drop_lemmas") {
+        set.extend(kept);
+    }
     let started = std::time::Instant::now();
     let on_mined = explored::kept_faults(ts, &set, reached);
     let mined_ms = started.elapsed().as_millis();
     faults.extend(on_mined.faults);
     let mut one_states = 0;
+    let mut inductive = Inductive::default();
+    let mut inductive_ms = 0;
     let mut read = on_mined.read;
     if let Some(one) = twin.or((ts.most_slots() == 1).then_some(ts)) {
         // Deeper where the tests and CI turn it on: users' runs keep the cheap cap.
@@ -597,6 +646,13 @@ fn certify(
         read.iter_mut()
             .zip(&check.kept_read)
             .for_each(|(n, m)| *n += m);
+        let begun = std::time::Instant::now();
+        let check = encode::inductive_faults(ts, one, encode::INDUCTIVE_NODES, &set);
+        inductive_ms = begun.elapsed().as_millis();
+        faults.extend(check.faults);
+        // Every formula of K was read on each initial state the check read in full.
+        read.iter_mut().for_each(|n| *n += check.read.initial);
+        inductive = check.read;
     }
     let held = Held {
         formulas: set.len(),
@@ -607,14 +663,16 @@ fn certify(
         mined_evals: on_mined.evals,
         mined_capped: on_mined.capped,
         one_states,
+        inductive,
     };
     if std::env::var(KEPT_STATS_ENV).is_ok_and(|v| v == "1") {
         eprintln!(
-            "kept set: {} formulas, {} unread; {} evaluations on the miner's states{} in {mined_ms} ms; read on up to {one_states} states at one instance; {} ms in all",
+            "kept set: {} formulas, {} unread; {} evaluations on the miner's states{} in {mined_ms} ms; read on up to {one_states} states at one instance; inductive at one instance: {}; {} ms in all",
             held.formulas,
             held.unread.len(),
             held.mined_evals,
             if held.mined_capped { " (capped)" } else { "" },
+            inductive_stats(&held.inductive, inductive_ms),
             started.elapsed().as_millis()
         );
     }
@@ -623,6 +681,22 @@ fn certify(
         crate::shadow_assert!(PLANTS.iter().any(|p| dropped(p)), "shadow: prove: {fault}");
         proof.fault(fault);
     }
+}
+
+/// `RDRA_ISH_KEPT_STATS`'s account of the check of K's inductiveness at one instance.
+#[cfg(not(kani))]
+fn inductive_stats(i: &Inductive, ms: u128) -> String {
+    if !i.ran {
+        return "not run".to_string();
+    }
+    let verdict = match i.closed() {
+        true => "closed",
+        false => "not shown",
+    };
+    format!(
+        "{verdict}, {} of {} slices, {} states, {} moves, {} broken, {} escapes, {} open, in {ms} ms",
+        i.checked, i.slices, i.states, i.moves, i.broken, i.escapes, i.open
+    )
 }
 
 /// The canary of every proof: the candidate `false`, which must fall at initiation. It holds
@@ -1710,14 +1784,7 @@ forbidden(Order, status == approved).label("NeverApproved")
         #[test]
         fn a_true_kept_set_passes_and_is_read_in_full() {
             let (ts, twin, good, bad) = order();
-            let helper = lemmas(&ts)
-                .into_iter()
-                .map(|(o, f)| match o {
-                    Origin::Lemma(t) => (t, f),
-                    Origin::Rule(_) => unreachable!(),
-                })
-                .next()
-                .expect("a helper lemma");
+            let helper = absent_rows(&ts);
             let proof = certified(
                 &ts,
                 &twin,
@@ -1732,6 +1799,86 @@ forbidden(Order, status == approved).label("NeverApproved")
             assert_eq!(held.formulas, 2);
             assert!(held.complete(), "{held:?}");
             assert!(held.mined_evals > 0 && held.one_states > 0, "{held:?}");
+            // Stage 4 (b): every state at one instance where K holds, reached or not, steps
+            // into K.
+            let i = held.inductive;
+            assert!(i.closed(), "{i:?}");
+            assert!(i.slices > 0 && i.states > 0 && i.moves > 0, "{i:?}");
+        }
+
+        /// The helper lemma for the true rule.
+        fn absent_rows(ts: &TransitionSystem) -> (String, Formula) {
+            lemmas(ts)
+                .into_iter()
+                .map(|(o, f)| match o {
+                    Origin::Lemma(t) => (t, f),
+                    Origin::Rule(_) => unreachable!(),
+                })
+                .next()
+                .expect("a helper lemma")
+        }
+
+        /// A K true on every reachable state but not inductive: `ShippedPaid` without the
+        /// lemma that absent rows hold base values (`prove_drop_lemmas`). An absent order
+        /// that holds `shipped` and is unpaid satisfies K, and `Place` makes it a present one
+        /// that breaks the rule. No run reaches that state, so the checks of reached states
+        /// pass, and only the enumeration at one instance finds it: the proof proves nothing.
+        #[test]
+        fn a_kept_set_true_but_not_inductive_proves_nothing() {
+            let (ts, twin, good, bad) = order();
+            let helper = absent_rows(&ts);
+            let proof = dropping("prove_drop_lemmas", || {
+                certified(
+                    &ts,
+                    &twin,
+                    &[good, bad],
+                    &[good],
+                    &BTreeSet::from([bad]),
+                    &[helper],
+                )
+            });
+            let name = format!("rule {}", ts.invariants()[good].name);
+            assert_eq!(proof.faults.len(), 1, "{:?}", proof.faults);
+            let fault = &proof.faults[0];
+            assert!(
+                fault.contains(&name) && fault.contains("after the step Place"),
+                "{fault}"
+            );
+            assert!(
+                !fault.contains("Order._exists[0]"),
+                "absent is base: {fault}"
+            );
+            assert!(fault.contains("Order.status[0]=2"), "{fault}");
+            assert!(matches!(
+                proof.rules[0].verdict,
+                Verdict::Unproved(Unproved::Uncertified(_))
+            ));
+            let held = proof.held.expect("the kept set was checked");
+            assert_eq!(held.formulas, 1);
+            assert!(!held.inductive.closed(), "{:?}", held.inductive);
+        }
+
+        /// Past the cap the slices are skipped, recorded, and fail nothing: the K of
+        /// `a_kept_set_true_but_not_inductive_proves_nothing` passes with no slice read.
+        #[test]
+        fn slices_past_the_cap_are_skipped_and_recorded() {
+            let (ts, twin, good, _) = order();
+            let rule = &ts.invariants()[good];
+            let f = Formula {
+                binders: rule.binders.clone(),
+                body: rule.body.clone(),
+                all_rows: false,
+            };
+            let set = [("rule".to_string(), f)];
+            let check = encode::inductive_faults(&ts, &twin, 1, &set);
+            assert!(check.faults.is_empty(), "{:?}", check.faults);
+            let i = check.read;
+            assert!(i.ran && i.slices > 0, "{i:?}");
+            assert_eq!((i.checked, i.states, i.moves), (0, 0, 0), "{i:?}");
+            assert!(!i.closed());
+            // Under the cap the same K is caught.
+            let check = encode::inductive_faults(&ts, &twin, encode::INDUCTIVE_NODES, &set);
+            assert_eq!(check.faults.len(), 1, "{:?}", check.faults);
         }
 
         /// A wrong `proved`: a rule BFS refutes, kept as if the proof had proved it. The

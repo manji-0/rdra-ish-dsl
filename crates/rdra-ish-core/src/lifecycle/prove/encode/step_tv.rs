@@ -121,9 +121,9 @@ impl Kept<'_> {
 }
 
 /// One action's step as the proof sent it: its commands, read for the check.
-struct Prepared {
+pub(super) struct Prepared {
     /// The run's action of the same index, when `twin`'s matches it.
-    paired: bool,
+    pub(super) paired: bool,
     /// Each fresh constant's var and param (`c<k>` is entry `k`).
     fresh: Vec<(VarId, u8)>,
     /// Per fresh constant, the asserts that name it.
@@ -174,21 +174,7 @@ pub(in crate::lifecycle::prove) fn step_faults(
     };
     let decl = asserts(&enc.declaration_terms());
     let init = enc.initial_terms().ok().map(|c| asserts(&c));
-    let steps: Vec<Prepared> = ts
-        .actions()
-        .iter()
-        .enumerate()
-        .map(|(i, a)| {
-            let terms = enc.step_terms(a);
-            let paired = twin.actions().get(i).is_some_and(|b| {
-                b.name == a.name
-                    && b.params.len() == a.params.len()
-                    && (b.params.iter().zip(&a.params))
-                        .all(|(p, q)| p.entity == q.entity && p.role == q.role)
-            });
-            prepare(twin, paired, terms.commands, terms.fresh)
-        })
-        .collect();
+    let steps = prepared(ts, twin);
 
     let initial = twin.initial_states();
     out.initial = initial.len();
@@ -272,8 +258,27 @@ pub(in crate::lifecycle::prove) fn step_faults(
     out
 }
 
+/// Each action of `ts` as the proof sent it, read against `twin` (`Prepared`).
+pub(super) fn prepared(ts: &TransitionSystem, twin: &TransitionSystem) -> Vec<Prepared> {
+    let enc = Enc { ts };
+    ts.actions()
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let terms = enc.step_terms(a);
+            let paired = twin.actions().get(i).is_some_and(|b| {
+                b.name == a.name
+                    && b.params.len() == a.params.len()
+                    && (b.params.iter().zip(&a.params))
+                        .all(|(p, q)| p.entity == q.entity && p.role == q.role)
+            });
+            prepare(twin, paired, terms.commands, terms.fresh)
+        })
+        .collect()
+}
+
 /// How many initial states the `Start::Any` columns of pre-existing entities give, saturating.
-fn start_choices(ts: &TransitionSystem) -> usize {
+pub(super) fn start_choices(ts: &TransitionSystem) -> usize {
     let mut n: usize = 1;
     for e in ts.entity_ids() {
         let decl = ts.entity(e);
@@ -379,7 +384,7 @@ fn short(e: &Expr) -> String {
 
 /// One move `s →(a, params) t` against the action's step: a value for each fresh constant,
 /// then every successor function and every assert.
-fn check_move(
+pub(super) fn check_move(
     twin: &TransitionSystem,
     step: &Prepared,
     s: &StateSlice,
@@ -480,7 +485,7 @@ fn domain_values(ts: &TransitionSystem, var: VarId) -> Vec<Val> {
 }
 
 /// The structure of a state, or of a step (z3.md, Definition 1).
-struct Model<'a> {
+pub(super) struct Model<'a> {
     twin: &'a TransitionSystem,
     s: &'a StateSlice,
     t: Option<&'a StateSlice>,
@@ -489,7 +494,7 @@ struct Model<'a> {
 }
 
 impl<'a> Model<'a> {
-    fn of(twin: &'a TransitionSystem, s: &'a StateSlice) -> Model<'a> {
+    pub(super) fn of(twin: &'a TransitionSystem, s: &'a StateSlice) -> Model<'a> {
         Model {
             twin,
             s,
