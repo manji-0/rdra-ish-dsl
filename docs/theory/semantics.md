@@ -132,9 +132,10 @@ expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)
 
 *Choice.* Two points follow the code (`build/naming.rs::Named`), because the notes say only
 that such a column "exists when something names it". First, which columns are read as a
-number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. One
-consequence: an `==` between two columns in a temporal property names them but does not
-read them as numbers. The reference interpreter (`crates/rdra-ish-core/src/semref/`) shares this
+number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. An
+`==` or `!=` between two Int-like columns in a temporal property reads both as numbers, as
+in a rule (it named them only, and so read `false`, before claim F3 of
+[frontend.md](./frontend.md) found it). The reference interpreter (`crates/rdra-ish-core/src/semref/`) shares this
 reading with the build, so claim I1 has no independent evidence for it.
 
 *Implemented by* `lifecycle::types::VarKind`, `Domain`, `Domain::size`, and

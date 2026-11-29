@@ -392,3 +392,14 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.ExampleLemma6Syntax.note_key
 #print axioms RdraIsh.ExampleLemma6Syntax.mark_unfolded
 #print axioms RdraIsh.ExampleLemma6Syntax.open_shop
+#print axioms RdraIsh.Deep.deleted_stays
+#print axioms RdraIsh.Deep.reach_unlive_at_base
+#print axioms RdraIsh.Deep.State.row_put_same
+#print axioms RdraIsh.Deep.State.row_put_other
+#print axioms RdraIsh.Deep.State.length_rows_put
+#print axioms RdraIsh.Deep.Act.post_shape
+#print axioms RdraIsh.Deep.Act.ex_of_mem_slots
+#print axioms RdraIsh.Deep.Model.mem_succ
+#print axioms RdraIsh.Deep.Model.init_row_vals
+#print axioms RdraIsh.Deep.ExampleShop.explored_states
+#print axioms RdraIsh.Deep.ExampleShop.violated_rules

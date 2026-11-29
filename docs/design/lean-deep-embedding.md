@@ -1,0 +1,69 @@
+# A deep embedding of the language in Lean
+
+<!-- derived-from ../theory/semantics.md -->
+
+The Lean proofs under `proofs/lean/` are stated over abstract transition systems and over
+models of a cone that the code's sets are read into. That a model of the language denotes
+the system they talk about is read from the code, not proved: proofs/lean/README.md says
+"Reading the builder itself would need a deep embedding of it". This note plans that
+embedding: the language as Lean data, its meaning as a Lean function, and the checks and
+theorems that then become possible.
+
+## What it is for
+
+1. **Theorems over every model.** A fact of docs/theory/semantics.md that its prose states
+   (a deleted slot stays deleted; an absent slot holds its base values; every value stays in
+   its domain) becomes a theorem over the semantics, for every model of the fragment.
+2. **A third reading of the definitions.** The builder (`lifecycle/build`) and the semantic
+   reference (`semref/`) read D1 to D16 twice in Rust; PR #630 found a fault both shared,
+   because the reference restated the builder's rule. A Lean reading, written from
+   semantics.md and run on the same models, is checked by Lean's kernel where it is proved
+   and shares no Rust code.
+3. **The bridge to the abstract theorems.** `Model.lts` is an `LTS`, the structure A8, A15,
+   A18 and the rest are stated over, so their hypotheses can later be discharged from the
+   syntax of a model instead of being read from the code.
+
+## Fragments, in order
+
+| Fragment | Adds | Definitions | Status |
+|---|---|---|---|
+| `Core₀` | entities with Enum, Bool, Int and `{null, present}` columns; one action per use case on one entity: `creates`, `updates`, `deletes`, `sets` (value, `present`, `.when`), `transitions` arms, row guards; row rules | D1 to D5, D6 to D8 for one row, D13, D16 for row rules | `proofs/lean/RdraIsh/Deep/` |
+| `Core₁` | `relate` keys of shape N:1, 1:N, 1:1: owners, their start, the parent a create binds, delete guards, the key rules | D2 owners, D4 clause 3, D7 `Parent`, D8 owner effects, D9, D16 key rules | next |
+| `Core₂` | conditions on other rows: parents, children, free rows; quantifiers `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` and the quantifier rules | D5 quantifiers, D6 "Conditions as guards", D16 `Quantifier_*` | |
+| `Core₃` | variations and `chooses`, copies, use cases over two entities one key joins | D4 clause 2, D8 copies and choices, D6 groups | |
+| `Core₄` | split use cases and run marks, events and counted triggers, `drives`, the clock | D10, D11, D12 | |
+| Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
+
+Each fragment keeps the shapes of `semref/interp.rs::RefModel` where it has them, so that a
+model can be carried from Rust to Lean without a second reading of the `SemanticModel`.
+
+## Checking the Rust code against it
+
+The step after `Core₁` is an executable, as `syntax-check` is one: Rust writes each model of
+the corpus and the samples that is in the fragment as JSON (the reference's `RefModel`,
+which `semref` already reads from the `SemanticModel`), together with the graph the native
+checker explores; the Lean executable reads both, explores the model with `Model.explore`,
+and compares states, edges and violated rules by names. It would hold the builder and the
+reference to a third, independent reading on every model CI runs, as `certify` holds the
+builder to the reference today.
+
+## Theorems to come
+
+- **Domains.** Every reachable value lies in its column's domain (D2), given a model whose
+  literals do: the semantic counterpart of N2's "no value wraps".
+- **Exploration.** `Model.explore` returns only reachable states, and with enough fuel all of
+  them (D13), so a verdict computed by it is the semantics' verdict.
+- **Cones from syntax.** A cone closed under the reads of its actions (D15) reaches the
+  projection of the whole system's states (A1), proved over the deep model instead of over
+  read and write sets taken from the code.
+
+## Decisions
+
+- **No Mathlib**, as the rest of the project: core Lean, `List`-based states, functions that
+  run.
+- **Indices, not names**, for entities and columns, as `RefModel` does; names stay for
+  printing and comparing.
+- **One initial state in `Core₀`.** D4 lets only variation columns and owners range; the
+  fragment has neither. `Model.init` becomes a list when `Core₁` adds owners.
+- **`decide`, not `native_decide`,** for the example's figures, so that they rest on Lean's
+  standard axioms only and `scripts/check-lean-proofs.sh` accepts them.
