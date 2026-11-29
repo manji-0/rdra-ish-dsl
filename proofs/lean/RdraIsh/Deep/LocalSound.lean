@@ -923,3 +923,169 @@ theorem Both.mem_left {α β : Type} {R : α → β → Prop} :
   | _ :: _, [], h, _, _ => by simp [Both] at h
 
 end RdraIsh.Deep
+
+/-! ## The encoding -/
+
+namespace RdraIsh.Deep
+
+/-- The last value a list of writes gives var `v`. -/
+def lastVal (xs : List (Nat × Nat)) (v : Nat) : Option Nat :=
+  xs.foldl (fun acc (w, x) => if w = v then some x else acc) none
+
+theorem getV_foldl_pairs : ∀ (xs : List (Nat × Nat)) (t : Built.State) {v k : Nat},
+    v < t.length → k < (t.getD v []).length →
+    getV (xs.foldl (fun t (w, x) => setV t w k x) t) v k =
+      (xs.foldl (fun acc (w, x) => if w = v then some x else acc) (some (getV t v k))).getD 0
+  | [], t, v, k, _, _ => by simp
+  | (w, x) :: xs, t, v, k, hv, hk => by
+    simp only [List.foldl_cons]
+    rw [getV_foldl_pairs xs _ (by rw [length_setV]; exact hv) (by rw [inner_length_setV]; exact hk)]
+    congr 2
+    by_cases hw : w = v
+    · subst hw; simp [getV_setV_same hv hk]
+    · simp [hw, getV_setV_ne (Or.inl hw)]
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+/-- The built entity a var belongs to: its existence's or its column's entity. -/
+def varEnt (x : Var) : Option Nat :=
+  match x.kind with
+  | .exists e => some e
+  | .column e _ _ => some e
+  | _ => none
+
+/-- The model entity of built entity `bi`: the one of its name. -/
+def ment (M : Model) (T : TS) (bi : Nat) : Option Nat :=
+  (T.ent? bi).bind fun en => M.ents.findIdx? (·.name == en.name)
+
+/-- The value var `v` (record `x`, of built entity `en`) holds when row `(ex, xs)` is put at
+its slot: the last value `xs` gives it, else `ex` for the existence and the base otherwise. -/
+def rowValue (en : Built.Ent) (x : Var) (v ex : Nat) (xs : List (Nat × Nat)) : Nat :=
+  (xs.foldl (fun acc (w, y) => if w = v then some y else acc)
+    (some (if v = en.exists then ex else x.base))).getD 0
+
+/-- The encoding of a model state (docs/theory/local-check.md, "The encoding"): every var of a
+built entity, at each of its slots, the value the encoding of the model row of that entity and
+slot gives it (`encRow`); any other var at its base. -/
+def enc (M : Model) (T : TS) (s : State) : Built.State :=
+  T.vars.zipIdx.map fun (x, v) =>
+    match varEnt x with
+    | some bi =>
+      match T.ent? bi with
+      | some en => (List.range en.slots).map fun k =>
+          match (ment M T bi).bind fun i => (M.ents[i]?).bind fun e => encRow T bi e (s.row i k) with
+          | some (ex, xs) => rowValue en x v ex xs
+          | none => x.base
+      | none => [x.base]
+    | none => [x.base]
+
+theorem getV_enc {M : Model} {T : TS} {s : State} {v bi k : Nat} {x : Var} {en : Built.Ent}
+    (hx : T.var? v = some x) (hb : varEnt x = some bi) (hen : T.ent? bi = some en)
+    (hk : k < en.slots) :
+    getV (enc M T s) v k =
+      match (ment M T bi).bind fun i => (M.ents[i]?).bind fun e => encRow T bi e (s.row i k) with
+      | some (ex, xs) => rowValue en x v ex xs
+      | none => x.base := by
+  have hv : v < T.vars.length := (List.getElem?_eq_some_iff.mp hx).1
+  have hxv : T.vars[v] = x := (List.getElem?_eq_some_iff.mp hx).2
+  simp only [getV, enc, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_zipIdx,
+    List.getElem?_eq_getElem hv, Option.map_some, Option.getD_some, hxv, hb, hen,
+    List.getElem?_range hk]
+  split <;> simp_all
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS}
+
+/-- A var of built entity `bi` has that entity. -/
+theorem varEnt_of_ofEnt {bi v : Nat} (h : OfEnt T bi v) :
+    ∃ x, T.var? v = some x ∧ varEnt x = some bi := by
+  obtain ⟨x, hx, hk⟩ := h
+  refine ⟨x, hx, ?_⟩
+  rcases hk with hk | ⟨n, b, hk⟩ <;> simp [varEnt, hk]
+
+theorem baseState_length : (baseState T).length = T.vars.length := by simp [baseState]
+
+theorem baseState_var {v bi : Nat} {x : Var} {en : Built.Ent} (hx : T.var? v = some x)
+    (hb : varEnt x = some bi) (hen : T.ent? bi = some en) :
+    (baseState T).getD v [] = List.replicate en.slots x.base := by
+  have hv : v < T.vars.length := (List.getElem?_eq_some_iff.mp hx).1
+  have hxv : T.vars[v] = x := (List.getElem?_eq_some_iff.mp hx).2
+  simp only [baseState, List.getD_eq_getElem?_getD, List.getElem?_map,
+    List.getElem?_eq_getElem hv, Option.map_some, Option.getD_some, hxv]
+  unfold varEnt at hb
+  split at hb <;> simp_all
+
+/-- The base state holds every var of a built entity, with its slots. -/
+theorem baseState_sh {bi : Nat} {en : Built.Ent} (hen : T.ent? bi = some en) {k : Nat}
+    (hk : k < en.slots) : Sh T bi (baseState T) k := by
+  intro v hv
+  obtain ⟨x, hx, hb⟩ := varEnt_of_ofEnt hv
+  refine ⟨baseState_length ▸ (List.getElem?_eq_some_iff.mp hx).1, ?_⟩
+  rw [baseState_var hx hb hen]
+  simpa using hk
+
+theorem getV_baseState {v bi : Nat} {x : Var} {en : Built.Ent} (hx : T.var? v = some x)
+    (hb : varEnt x = some bi) (hen : T.ent? bi = some en) {j : Nat} (hj : j < en.slots) :
+    getV (baseState T) v j = x.base := by
+  simp only [getV]
+  rw [baseState_var hx hb hen]
+  simp [hj]
+
+/-- The value a var of built entity `bi` holds at slot 0 of `oneRow`. -/
+theorem getV_oneRow {bi v : Nat} {x : Var} {en : Built.Ent} (hx : T.var? v = some x)
+    (hb : varEnt x = some bi) (hen : T.ent? bi = some en) (hex : OfEnt T bi en.exists)
+    (h0 : 0 < en.slots) {ex : Nat} {xs : List (Nat × Nat)} :
+    getV (oneRow T bi en ex xs) v 0 = rowValue en x v ex xs := by
+  have hsh := baseState_sh hen h0
+  have hv : v < (baseState T).length := baseState_length ▸ (List.getElem?_eq_some_iff.mp hx).1
+  have hk : 0 < ((baseState T).getD v []).length := by
+    rw [baseState_var hx hb hen]; simpa using h0
+  simp only [oneRow, putRow, rowValue]
+  rw [getV_foldl_pairs xs _ (by rw [length_setV]; exact hv) (by rw [inner_length_setV]; exact hk)]
+  congr 3
+  by_cases he : v = en.exists
+  · subst he
+    simp [getV_setV_same (hsh _ hex).1 (hsh _ hex).2]
+  · rw [getV_setV_ne (Or.inl (Ne.symm he)), getV_baseState hx hb hen h0]
+    simp [he]
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS} {s : State}
+
+theorem enc_length : (enc M T s).length = T.vars.length := by simp [enc]
+
+theorem enc_var {v bi : Nat} {x : Var} {en : Built.Ent} (hx : T.var? v = some x)
+    (hb : varEnt x = some bi) (hen : T.ent? bi = some en) :
+    ((enc M T s).getD v []).length = en.slots := by
+  have hv : v < T.vars.length := (List.getElem?_eq_some_iff.mp hx).1
+  have hxv : T.vars[v] = x := (List.getElem?_eq_some_iff.mp hx).2
+  simp [enc, List.getD_eq_getElem?_getD, List.getElem?_zipIdx, List.getElem?_eq_getElem hv,
+    hxv, hb, hen]
+
+theorem enc_sh {bi : Nat} {en : Built.Ent} (hen : T.ent? bi = some en) {k : Nat}
+    (hk : k < en.slots) : Sh T bi (enc M T s) k := by
+  intro v hv
+  obtain ⟨x, hx, hb⟩ := varEnt_of_ofEnt hv
+  exact ⟨enc_length ▸ (List.getElem?_eq_some_iff.mp hx).1, by rw [enc_var hx hb hen]; exact hk⟩
+
+/-- Slot `k` of built entity `bi` in `enc s` holds the row `oneRow` holds at slot 0, when the
+model row encodes to it. -/
+theorem enc_agree_oneRow {bi : Nat} {en : Built.Ent} (hen : T.ent? bi = some en)
+    (hex : OfEnt T bi en.exists) {k : Nat} (hk : k < en.slots) {ex : Nat}
+    {xs : List (Nat × Nat)}
+    (hrow : ((ment M T bi).bind fun i => (M.ents[i]?).bind fun e => encRow T bi e (s.row i k)) =
+      some (ex, xs)) :
+    Agree T bi (enc M T s) (oneRow T bi en ex xs) k 0 := by
+  intro v hv
+  obtain ⟨x, hx, hb⟩ := varEnt_of_ofEnt hv
+  rw [getV_enc hx hb hen hk, hrow, getV_oneRow hx hb hen hex (by omega)]
+
+end RdraIsh.Deep
