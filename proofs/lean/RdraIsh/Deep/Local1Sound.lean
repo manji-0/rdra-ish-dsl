@@ -242,4 +242,182 @@ theorem fold_owners {bi : Nat} {b : Action} {bd : List Nat} {k : Nat} {S : Built
       simp only at this
       exact this
 
+/-- A var setting an owner never touches. -/
+def OffOwners (T : TS) (os : List Eff) (w : Nat) : Prop :=
+  ∀ o ∈ os, ∀ v p rhs, o = .assign v p rhs → v ≠ w
+
+theorem setOwners_setV (bd : List Nat) (k : Nat) :
+    ∀ (os : List Eff) {w j x : Nat}, OffOwners T os w → ∀ t : Built.State,
+      setOwners T bd k os (setV t w j x) = setV (setOwners T bd k os t) w j x
+  | [], _, _, _, _, _ => rfl
+  | o :: os, w, j, x, h, t => by
+    have h' : OffOwners T os w := fun o' ho' => h o' (List.mem_cons_of_mem _ ho')
+    cases o with
+    | assign v p rhs =>
+      rw [setOwners_cons, setOwners_cons, ← setOwners_setV bd k os h',
+        setV_comm (h _ (List.mem_cons_self ..) v p rhs rfl).symm]
+    | _ => exact setOwners_setV bd k os h' t
+
+/-- A column var of built entity `bi`. -/
+def ColVar (T : TS) (bi v : Nat) : Prop :=
+  ∃ y, T.var? v = some y ∧ ∃ n b', y.kind = .column bi n b'
+
+/-- The fold of local effects deletes only param 0 and leaves choices on param 0 of column
+vars. -/
+theorem fold_inv {bi : Nat} {a : Action} {bd : List Nat} {S : Built.State} :
+    ∀ (E : List Eff), (∀ e ∈ E, Built.Eff.local T bi e) → ∀ (t : Built.State) del ch,
+      (∀ p ∈ del, p = 0) → (∀ c ∈ ch, c.2.1 = 0 ∧ ColVar T bi c.1) →
+      (∀ p ∈ (E.foldl (T.effStep a bd S) (t, del, ch)).2.1, p = 0) ∧
+        ∀ c ∈ (E.foldl (T.effStep a bd S) (t, del, ch)).2.2, c.2.1 = 0 ∧ ColVar T bi c.1
+  | [], _, _, _, _, hd, hc => ⟨hd, hc⟩
+  | e :: E, hl, t, del, ch, hd, hc => by
+    have hl' := fun e he => hl e (List.mem_cons_of_mem _ he)
+    have he := hl e (List.mem_cons_self ..)
+    simp only [List.foldl_cons]
+    have hcolv : ∀ v, (match T.var? v with
+        | some x => match x.kind with
+          | .column e' _ _ => e' == bi
+          | _ => false
+        | none => false) = true → ColVar T bi v := by
+      intro v hv
+      cases hx : T.var? v with
+      | none => simp [hx] at hv
+      | some x =>
+        simp only [hx] at hv
+        split at hv
+        · rename_i e' n b' hk
+          simp only [beq_iff_eq] at hv
+          subst hv
+          exact ⟨x, hx, n, b', hk⟩
+        · cases hv
+    match e, he with
+    | .create 0, _ =>
+      simp only [TS.effStep]
+      split <;> exact fold_inv E hl' _ _ _ hd hc
+    | .delete 0, _ =>
+      exact fold_inv E hl' _ _ _ (fun p hp => by
+        rcases List.mem_append.mp hp with hp | hp
+        · exact hd p hp
+        · simpa using hp) hc
+    | .assign v 0 (.lit y), _ => exact fold_inv E hl' _ _ _ hd hc
+    | .trans v 0 arms, he =>
+      simp only [TS.effStep]
+      split
+      · exact fold_inv E hl' _ _ _ hd hc
+      · exact fold_inv E hl' _ _ _ hd hc
+      · exact fold_inv E hl' _ _ _ hd (fun c hc' => by
+          rcases List.mem_append.mp hc' with hc' | hc'
+          · exact hc c hc'
+          · simp at hc'; subst hc'; exact ⟨rfl, hcolv v he⟩)
+    | .choose v 0 vs, he =>
+      exact fold_inv E hl' _ _ _ hd (fun c hc' => by
+        rcases List.mem_append.mp hc' with hc' | hc'
+        · exact hc c hc'
+        · simp at hc'; subst hc'; exact ⟨rfl, hcolv v he⟩)
+
+theorem applyPick_setOwners (bd : List Nat) (k : Nat) (os : List Eff) :
+    ∀ (pk : List (Nat × Nat × Nat)), (∀ q ∈ pk, OffOwners T os q.1) → ∀ t : Built.State,
+      TS.applyPick (setOwners T bd k os t) pk = setOwners T bd k os (TS.applyPick t pk)
+  | [], _, _ => rfl
+  | (v, j, x) :: pk, h, t => by
+    simp only [TS.applyPick, List.foldl_cons] at *
+    rw [← setOwners_setV bd k os (h _ (List.mem_cons_self ..))]
+    exact applyPick_setOwners bd k os pk (fun q hq => h q (List.mem_cons_of_mem _ hq)) _
+
+
+theorem foldl_setV_setOwners (bd : List Nat) (k : Nat) (os : List Eff) (j : Nat) (val : Nat → Nat) :
+    ∀ (cs : List Nat), (∀ c ∈ cs, OffOwners T os c) → ∀ t : Built.State,
+      cs.foldl (fun t v => setV t v j (val v)) (setOwners T bd k os t) =
+        setOwners T bd k os (cs.foldl (fun t v => setV t v j (val v)) t)
+  | [], _, _ => rfl
+  | c :: cs, h, t => by
+    simp only [List.foldl_cons]
+    rw [← setOwners_setV bd k os (h c (List.mem_cons_self ..))]
+    exact foldl_setV_setOwners bd k os j val cs (fun c hc => h c (List.mem_cons_of_mem _ hc)) _
+
+/-- No owner assignment names an existence or a column var. -/
+def OwnersApart (T : TS) (os : List Eff) : Prop :=
+  ∀ e' en, T.ent? e' = some en → OffOwners T os en.exists ∧ ∀ c ∈ en.columns, OffOwners T os c
+
+theorem delStep_setOwners {a : Action} {bd : List Nat} (k : Nat) {os : List Eff}
+    (hoff : OwnersApart T os) (p : Nat) (t : Built.State) :
+    T.delStep a bd (setOwners T bd k os t) p = setOwners T bd k os (T.delStep a bd t p) := by
+  simp only [TS.delStep]
+  split
+  · rename_i en hen
+    rw [foldl_setV_setOwners bd k os _ _ en.columns (hoff _ en hen).2,
+      ← setOwners_setV bd k os (hoff _ en hen).1]
+  · rfl
+
+theorem delStep_strip {b : Action} {bd : List Nat} {k : Nat} (hp : b.params ≠ [])
+    (hk : bd.getD 0 0 = k) (t : Built.State) :
+    T.delStep b bd t 0 = T.delStep (strip T b) [k] t 0 := by
+  have hpar : (b.params.getD 0 ⟨0, .existing⟩) = ((strip T b).params.getD 0 ⟨0, .existing⟩) := by
+    cases hb : b.params with
+    | nil => exact absurd hb hp
+    | cons p ps => simp [strip, hb]
+  simp only [TS.delStep, hpar, hk]
+  rfl
+
+theorem dels_setOwners {b : Action} {bd : List Nat} {k : Nat} (hp : b.params ≠ [])
+    (hk : bd.getD 0 0 = k) {os : List Eff} (hoff : OwnersApart T os) :
+    ∀ (del : List Nat), (∀ p ∈ del, p = 0) → ∀ t : Built.State,
+      del.foldl (T.delStep b bd) (setOwners T bd k os t) =
+        setOwners T bd k os (del.foldl (T.delStep (strip T b) [k]) t)
+  | [], _, _ => rfl
+  | p :: del, hd, t => by
+    obtain rfl := hd p (List.mem_cons_self ..)
+    simp only [List.foldl_cons]
+    rw [delStep_setOwners k hoff, delStep_strip hp hk]
+    exact dels_setOwners hp hk hoff del (fun q hq => hd q (List.mem_cons_of_mem _ hq)) _
+
+/-- The successors of an action are those of its row part, with its owner assignments
+applied. -/
+theorem effects_owners {bi : Nat} {b : Action} {bd : List Nat} {k : Nat} {S : Built.State}
+    (hp : b.params ≠ []) (hk : bd.getD 0 0 = k)
+    (hl : ∀ e ∈ b.effects, isOwnerAssign T e = false → Built.Eff.local T bi e)
+    (ho : ∀ e ∈ b.effects, isOwnerAssign T e = true → OwnerEff T e)
+    (hoff : OwnersApart T (b.effects.filter (isOwnerAssign T)))
+    (hcol : ∀ v, ColVar T bi v → OffOwners T (b.effects.filter (isOwnerAssign T)) v) :
+    T.effects b bd S =
+      (T.effects (strip T b) [k] S).map (setOwners T bd k (b.effects.filter (isOwnerAssign T))) := by
+  have hf := fold_owners (S := S) hp hk b.effects hl ho [] (fun _ h => by simp at h) S [] []
+  rw [show setOwners T bd k [] S = S from rfl] at hf
+  have hloc : ∀ e ∈ (strip T b).effects, Built.Eff.local T bi e := by
+    intro e he
+    simp only [strip, List.mem_filter] at he
+    exact hl e he.1 (by simpa using he.2)
+  obtain ⟨hd, hc⟩ := fold_inv (a := strip T b) (bd := [k]) (S := S) (strip T b).effects hloc S [] []
+    (by simp) (by simp)
+  have hstrip : (strip T b).effects = b.effects.filter (fun e => !isOwnerAssign T e) := rfl
+  simp only [TS.effects]
+  rw [hf, hstrip]
+  simp only [List.nil_append]
+  generalize hr : List.foldl (T.effStep (strip T b) [k] S) (S, [], [])
+    (List.filter (fun e => !isOwnerAssign T e) b.effects) = r
+  rw [hstrip, hr] at hd hc
+  obtain ⟨t₀, del₀, ch₀⟩ := r
+  simp only at hd hc ⊢
+  rw [dels_setOwners hp hk hoff del₀ hd, List.map_map]
+  have hch : (List.filter (fun x => !del₀.contains x.2.1) ch₀).map
+      (fun x => (x.1, bd.getD x.2.1 0, x.2.2)) =
+      (List.filter (fun x => !del₀.contains x.2.1) ch₀).map
+      (fun x => (x.1, [k].getD x.2.1 0, x.2.2)) := by
+    apply List.map_congr_left
+    intro c hcm
+    have := (hc c (List.mem_filter.mp hcm).1).1
+    have hk' : bd[0]?.getD 0 = k := by simpa [List.getD_eq_getElem?_getD] using hk
+    simp [this, hk']
+  rw [hch]
+  apply List.map_congr_left
+  intro pk hpk
+  simp only [Function.comp]
+  apply applyPick_setOwners
+  intro q hq
+  obtain ⟨c', hc', h1⟩ := mem_picks_var _ pk hpk q hq
+  simp only [List.mem_map, List.mem_filter] at hc'
+  obtain ⟨c, ⟨hcm, -⟩, rfl⟩ := hc'
+  rw [h1]
+  exact hcol _ (hc c hcm).2
+
 end RdraIsh.Deep
