@@ -1739,7 +1739,11 @@ binding `p` to `g(p)`.
   trigger, where a row present then is present or deleted, since a slot never becomes absent
   again; `can_reach` reads its link and goal only where the bound rows are present
   (`reach.rs`). An owner on a present or deleted row is one `apply` relabels (G5), so these
-  reads take the same value on `s` and `g(s)`. A goal is still *evaluated* on a slot whatever
+  reads take the same value on `s` and `g(s)`. Over the slot model this is
+  `proofs/lean/RdraIsh/SymCheck.lean::SymAct.Fits.check_inv`: a predicate outside guards that
+  is well typed and meets (G1) keeps its value under every `g ∈ G_s` at any two states in
+  which every row it reads is not absent. The certificate check decides `WF` and (G1) of each
+  such predicate of the samples and the corpus; the gates themselves are read from the code. A goal is still *evaluated* on a slot whatever
   its existence (native.md, "The goal on absent rows"), but that value reaches no verdict
   unless the rows were present at the trigger. Test:
   `explore/symmetry/g6.rs::reads_outside_guards_meet_no_absent_owner`, on a model of shops and
@@ -1797,7 +1801,11 @@ That the builder's typing gives `WF` is read from the code; every build checks `
 samples, the domain samples and the corpus build a checker proved sound in Lean decides `WF`,
 `Built` and `Hyp`, with the classes `Group::of` lets move
 (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `scripts/check-lean-syntax.sh`
-in CI's `formal-verify`). No such system has the guard read step 4 covers. `Built`: the two
+in CI's `formal-verify`), on the whole system and on every cone of it a run reads, each with
+its own group. No such system has the guard read step 4 covers. Every group is also checked
+once, in every build, against (G1)–(G4) and (G6) as stated here
+(`explore/symmetry/spec.rs::faults`, written from this list and sharing no code with the
+scan): a debug or `shadow` build stops at a fault, and a release build lets no class move. `Built`: the two
 facts of the builder above. (G5) is the
 semantics of a delete: it resets the row's columns, not its run marks, and keeps its owners.
 
@@ -1811,7 +1819,10 @@ the slot model, where (G1)–(G6), `WF` and `Built` are the hypotheses above; st
 `proofs/lean/RdraIsh/Symmetry.lean`.
 
 1. *The group* (`SymActions.lean::act_mul`, `SymActions.lean::mem_act`,
-   `SymActions.lean::mem_step`). `apply` composes: `(gh)(s) = g(h(s))`. A `g ∈ G_s` fixes the absent
+   `SymActions.lean::mem_step`). The model's `act` is `Group::apply`: on eight sampled pairs
+   of a state and a permutation per system and cone of the samples and the corpus, the
+   certificate check holds `apply`'s image to `act` byte by byte through the state's layout
+   (`SymCheck.lean::SymAct.act_tie`). `apply` composes: `(gh)(s) = g(h(s))`. A `g ∈ G_s` fixes the absent
    slots of `s` and maps present and deleted slots to slots of the same existence, so `g(s)` has
    the absent set of `s` and `G_{g(s)} = G_s`. Absent slots of `t` are absent in `s`, since a slot
    leaves `absent` only, so `g` fixes them and `g ∈ G_t`. So `≈` is reflexive (the identity),
@@ -1871,10 +1882,13 @@ the slot model, where (G1)–(G6), `WF` and `Built` are the hypotheses above; st
    (G3) makes each stored initial state an initial state itself, which the replay of a lifted
    counterexample needs (`PinnedStart`). Both hold on the system restricted
    to `W`, whose reachable states are `T`'s and whose stored states lie in `W` (step 2), and
-   `SymOn.quotient_reach_iff` transfers them to `T`. *Depth.* By induction on `d`, the classes
-   of the states at depth `≤ d` are the classes the search stores at depth `≤ d`, since `≈` maps
-   each step to one step in both directions; so each class is first stored at its least depth.
-   This step has no Lean theorem. ∎
+   `SymOn.quotient_reach_iff` transfers them to `T`. *Depth* (`SymDepth.lean::Sym.quotient_depth`,
+   `SymDepth.lean::SymAct.Sys.a18_depth`). By induction on `d`, the class of a state holds a
+   state the quotient reaches in at most `d` steps exactly when it holds a state `T` reaches in
+   at most `d` steps, since `≈` maps each step to one step in both directions
+   (`SymDepth.lean::quotient_covers_in`, `SymDepth.lean::quotient_sound_in`); so a search that
+   stores the quotient layer by layer stores each class first at its least depth. That
+   `bfs.rs` stores it so is read from the code. ∎
 
 **Leaving a class out (A20).** Let `G'_s ⊆ G_s` be the group when the scan leaves out more
 classes: the permutations of the slots not absent in `s` of the classes it keeps. `G'_s` is
@@ -2371,9 +2385,12 @@ self-edge stands for a concrete cycle inside its class and marks it (Definition 
 `cli/tests/engine_corpus.rs::each_h_reason_a_case_shows_has_a_witness` (shadow builds only).
 
 *Evidence for A18.* P-full given (G1)–(G6) in the form `breaks.rs::scan` states them, `WF`,
-and the two facts of the builder (`Built`), by the proof above. Three of its parts are paper
-only: the step on least depth, (G6) outside guards, and a guard's read of a `New` row's owner
-whose parent's class does not move. M: the Lean proof
+and the two facts of the builder (`Built`), by the proof above. One of its parts is paper
+only: a guard's read of a `New` row's owner whose parent's class does not move. (G6) outside
+guards rests on the evaluators' presence gates, read from the code, and the least depth on
+the search storing the quotient by depth, read from `bfs.rs`. R: every group is held once,
+in every build, to (G1)–(G4) and (G6) as stated above (`explore/symmetry/spec.rs::faults`).
+M: the Lean proof
 `proofs/lean/RdraIsh/SymActions.lean::step_comm` derives the commutation on `W` over a slot-level
 model of the cone system. In that model (G1)–(G4) and (G6) are conditions on the syntax of guards
 and effects, as `breaks.rs::scan` states them, (G5) is the semantics of a delete, and `WF` and
@@ -2383,7 +2400,12 @@ model, read as an action model (`proofs/lean/RdraIsh/SymActModel.lean::model`), 
 locality `Local` that Lemmas 5 and 6 assume (`local_`). The model
 reads an action's effects in list order, where `each_successor` applies the deletes and then the
 choices last. It does not model owner `Transition`s, which the scan leaves out with `OwnerChoice`.
-It covers neither the reduced cone nor the extended sub-lifecycle (A22). Kani: the harness
+It covers neither the reduced cone nor the extended sub-lifecycle (A22). The certificate
+check of `scripts/check-lean-syntax.sh` decides `WF`, `Built` and `Hyp` on the systems of the
+samples and the corpus and on their cones, each with its own group, `WF` and (G1) of their
+predicates outside guards (`SymCheck.lean::SymAct.Fits.check_inv`), and `Group::apply` on
+sampled states against the model's `act` (`SymCheck.lean::SymAct.act_tie`);
+`SymDepth.lean::SymAct.Sys.a18_depth` is the least depth. Kani: the harness
 `explore/symmetry/mod.rs::apply_of_a_composition_is_the_composition_of_applies` proves that `apply` is a group
 action on a 2-slot parent and a 2-slot child; it does not call `canonical`, and no Kani harness
 covers the canonical form: one over a single call on a 2-slot parent and a 1-slot child did
