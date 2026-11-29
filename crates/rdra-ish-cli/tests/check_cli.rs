@@ -549,7 +549,7 @@ exposes(Shop, Receipt).append()
     assert_eq!(output.status.code(), Some(0));
     let stderr = String::from_utf8_lossy(&output.stderr);
     for warning in [
-        "warning: usecase 'PlaceOrder' writes 'Cart' in its own transaction after the FK-grouped writes",
+        "warning: usecase 'PlaceOrder' writes 'Cart' in its own transaction, transaction 2 of PlaceOrder (2 of 2)",
         "warning: api 'Lonely' is declared but never invoked by any use case",
         "warning: api 'Lonely' belongs to multiple systems (Back, Shop)",
     ] {

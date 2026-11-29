@@ -1064,8 +1064,8 @@ updates(LedgerApi, Receipt)
         );
     }
 
-    /// The transactions of a split use case play in transaction order, not `invokes` order:
-    /// an API that writes two entities is a group and runs before an API that writes one.
+    /// The transactions of a split use case play in transaction order, the `invokes` order:
+    /// an API that writes one entity, invoked first, runs before an API that writes two.
     #[test]
     fn a_split_use_case_plays_its_transactions_in_transaction_order() {
         let model = model_from(
@@ -1094,16 +1094,16 @@ creates(LedgerApi, Line)
         has_in_order(
             &text,
             &[
-                "  participant api__LedgerApi as Ledger API\n",
                 "  participant api__NoteApi as Note API\n",
+                "  participant api__LedgerApi as Ledger API\n",
+                "  screen__DeskScreen ->> api__NoteApi: Note API\n",
+                "  Note over api__NoteApi: transaction 1 of Close (1 of 2)\n",
+                "  api__NoteApi ->> entity__Memo: update\n",
                 "  screen__DeskScreen ->> api__LedgerApi: Ledger API\n",
-                "  Note over api__LedgerApi: transaction 1 of Close (1 of 2, API atomic boundary)\n",
+                "  Note over api__LedgerApi: transaction 2 of Close (2 of 2, API atomic boundary)\n",
                 "  api__LedgerApi ->> entity__Ledger: update\n",
                 "  api__LedgerApi ->> entity__Line: create\n",
-                "  screen__DeskScreen ->> api__NoteApi: Note API\n",
-                "  Note over api__NoteApi: transaction 2 of Close (2 of 2)\n",
-                "  api__NoteApi ->> entity__Memo: update\n",
-                "  api__LedgerApi -->> screen__DeskScreen: done\n",
+                "  api__NoteApi -->> screen__DeskScreen: done\n",
             ],
         );
     }

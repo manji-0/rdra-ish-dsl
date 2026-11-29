@@ -88,8 +88,10 @@ pub struct UsecaseTx {
 }
 
 impl UsecaseTx {
-    /// The use case's transactions in transaction order (vision rule 6): the API-bounded and
-    /// FK-connected groups, then each isolated write. Never empty.
+    /// The use case's transactions in transaction order (vision rule 6): one per invoked API,
+    /// in the order of the use case's `invokes` lines, whether the API writes one entity or
+    /// several; then the FK-connected groups of the direct writes; then each isolated direct
+    /// write; then each published write that joins no internal transaction. Never empty.
     pub fn groups(&self) -> impl Iterator<Item = &TxGroup> {
         self.groups.iter()
     }
@@ -99,8 +101,8 @@ impl UsecaseTx {
         self.groups().flat_map(|g| g.ordered_writes.iter())
     }
 
-    /// Entities written in their own transaction after an FK-inferred group: the
-    /// `SeparateTxInferred` warning and the sequence diagram's note.
+    /// Entities written in a transaction of their own, when the use case also has an
+    /// FK-inferred group: the `SeparateTxInferred` warning and the sequence diagram's note.
     pub fn separate_writes(&self) -> impl Iterator<Item = EntityKey> + '_ {
         let fk_inferred = self.groups().any(|g| g.kind == TxKind::Fk);
         self.groups()
@@ -128,13 +130,21 @@ impl UsecaseTx {
 ///    transactions it stays on its own, and `PublishedNotInSourceTx` reports it. A write
 ///    through an API stays in that API's transaction (rule 1), so an API that writes only
 ///    published entities is reported the same way.
+///
+/// Order: the API transactions in the order of the use case's `invokes` lines, an API that
+/// writes one entity in its place like one that writes several; then the FK groups of the
+/// direct writes; then each isolated direct write; then the published writes that joined no
+/// transaction. A run of the use case takes them in this order (docs/state-derivation.md,
+/// "Runs of a split use case").
 pub fn infer_usecase_transactions(model: &SemanticModel) -> Vec<UsecaseTx> {
     let mut result = Vec::new();
     let published = |w: &UcWrite| model.publication.is_published(w.entity);
 
     for (uc_key, _uc) in model.use_cases.iter() {
-        let mut grouped: Vec<TxGroup> = Vec::new();
-        let mut isolated: Vec<TxGroup> = Vec::new();
+        // The API transactions in `invokes` order, then the direct writes' FK groups and
+        // isolated writes. FK inference reads only the direct writes, so no transaction holds
+        // the writes of two APIs.
+        let mut groups: Vec<TxGroup> = Vec::new();
         let mut floating: Vec<UcWrite> = Vec::new();
         let mut api_written_entities: HashSet<EntityKey> = HashSet::new();
 
@@ -172,7 +182,7 @@ pub fn infer_usecase_transactions(model: &SemanticModel) -> Vec<UsecaseTx> {
             }
             dedup_writes(&mut api_writes, model);
             if api_writes.len() >= 2 {
-                grouped.push(TxGroup {
+                groups.push(TxGroup {
                     kind: TxKind::Api,
                     ordered_writes: topological_sort_writes(
                         api_writes,
@@ -181,7 +191,7 @@ pub fn infer_usecase_transactions(model: &SemanticModel) -> Vec<UsecaseTx> {
                     ),
                 });
             } else {
-                isolated.extend(api_writes.into_iter().map(isolated_group));
+                groups.extend(api_writes.into_iter().map(isolated_group));
             }
         }
 
@@ -217,24 +227,22 @@ pub fn infer_usecase_transactions(model: &SemanticModel) -> Vec<UsecaseTx> {
         floating.extend(direct_writes.iter().filter(|w| published(w)).cloned());
         direct_writes.retain(|w| !published(w));
         let (fk, singles) = infer_fk_transactions_for_writes(direct_writes, model);
-        grouped.extend(fk);
-        isolated.extend(singles);
+        groups.extend(fk);
+        groups.extend(singles);
 
         dedup_writes(&mut floating, model);
-        if grouped.len() + isolated.len() == 1 {
-            let only = grouped.first_mut().or(isolated.first_mut());
-            only.unwrap().ordered_writes.extend(floating);
+        if let [only] = groups.as_mut_slice() {
+            only.ordered_writes.extend(floating);
         } else {
-            isolated.extend(floating.into_iter().map(isolated_group));
+            groups.extend(floating.into_iter().map(isolated_group));
         }
 
-        if grouped.is_empty() && isolated.is_empty() {
+        if groups.is_empty() {
             continue;
         }
-        grouped.extend(isolated);
         result.push(UsecaseTx {
             usecase: uc_key,
-            groups: grouped,
+            groups,
         });
     }
 
@@ -305,10 +313,24 @@ pub fn tx_diagnostics(model: &SemanticModel, txs: &[UsecaseTx]) -> Vec<Diagnosti
     let mut diags = Vec::new();
     for utx in txs {
         let uc_id = model.use_cases[utx.usecase].id.clone();
+        // Numbered as the lifecycle numbers its steps: a transaction of published rows alone
+        // is no step.
+        let steps: Vec<&TxGroup> = utx
+            .groups()
+            .filter(|g| {
+                g.ordered_writes
+                    .iter()
+                    .any(|w| !model.publication.is_published(w.entity))
+            })
+            .collect();
         for ek in utx.separate_writes() {
             if model.publication.is_published(ek) {
                 continue;
             }
+            let step = 1 + steps
+                .iter()
+                .position(|g| g.ordered_writes.iter().any(|w| w.entity == ek))
+                .expect("a separate write is in a step");
             let entity_id = model.entities[ek].id.clone();
             push_model_decl_diagnostic(
                 model,
@@ -318,6 +340,8 @@ pub fn tx_diagnostics(model: &SemanticModel, txs: &[UsecaseTx]) -> Vec<Diagnosti
                 RdraError::SeparateTxInferred {
                     usecase: uc_id.clone(),
                     entity: entity_id,
+                    step,
+                    count: steps.len(),
                 },
                 true,
             );
@@ -652,7 +676,7 @@ updates(DoSomething, B)
         let msg = diags[0].error.to_string();
         assert!(
             msg.starts_with(
-                "usecase 'PlaceOrder' writes 'Cart' in its own transaction after the FK-grouped writes"
+                "usecase 'PlaceOrder' writes 'Cart' in its own transaction, transaction 2 of PlaceOrder (2 of 2)"
             ),
             "{msg}"
         );
@@ -777,7 +801,8 @@ creates(StoreParentOrgApi, StoreOrgAssignmentHistory)
         assert_eq!(g[0].1.len(), 2);
     }
 
-    /// API-bounded and FK groups come first, then the isolated writes.
+    /// Each API's transaction in `invokes` order, a one-write API's too, then the FK groups,
+    /// then the isolated direct writes.
     #[test]
     fn groups_are_in_transaction_order() {
         let src = r#"
@@ -803,11 +828,23 @@ updates(Place, Audit)
             groups(src),
             vec![
                 (TxKind::Api, ids(&["Audit", "Ledger"])),
-                (TxKind::Fk, ids(&["Order", "OrderLine"])),
                 (TxKind::Isolated, ids(&["Mail"])),
+                (TxKind::Fk, ids(&["Order", "OrderLine"])),
             ]
         );
         assert_eq!(separate(src), ids(&["Mail"]));
+        // The warning names the transaction's real place, before the FK group.
+        let model = model_from(src);
+        let diags = tx_diagnostics(&model, &infer_usecase_transactions(&model));
+        let msgs: Vec<String> = diags.iter().map(|d| d.error.to_string()).collect();
+        assert_eq!(msgs.len(), 1, "{msgs:?}");
+        assert!(
+            msgs[0].starts_with(
+                "usecase 'Place' writes 'Mail' in its own transaction, transaction 2 of Place (2 of 3)"
+            ),
+            "{}",
+            msgs[0]
+        );
     }
 
     fn writes_of(model: &SemanticModel, txs: &[UsecaseTx]) -> Vec<(String, String, &'static str)> {
