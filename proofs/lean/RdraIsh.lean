@@ -40,3 +40,5 @@ import RdraIsh.Lemma6SyntaxExample
 import RdraIsh.SyntaxCert
 import RdraIsh.SyntaxCheck
 import RdraIsh.SymFix
+import RdraIsh.SymDepth
+import RdraIsh.SymCheck
