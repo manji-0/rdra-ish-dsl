@@ -569,9 +569,9 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 92 cases with 219 `expect` lines; families `cap` 2, `cone` 16, `fair` 9,
-  `presence` 9, `safety` 26, `sym` 10, `width` 2, `z3` 18. One case (`cap_memory_limit`)
-  skips TLC. 38 cases carry a `bfs=` list.
+- **Inputs.** 93 cases with 224 `expect` lines; families `cap` 2, `cone` 16, `fair` 9,
+  `presence` 9, `safety` 27, `sym` 10, `width` 2, `z3` 18. One case (`cap_memory_limit`)
+  skips TLC. 39 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
   in the seven cases with `--instance-count 1`; per-entity counts above 2 in three cases
   (`presence_per_entity_slots`: Loan and Room at 3 over `--instance-count 1`;
