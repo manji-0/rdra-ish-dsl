@@ -11,6 +11,12 @@
 //! write nothing, a deleting use case, `applies_to` guards, and one to three rules of each
 //! entity of the four written forms. Bounds: one to three instances, Int range 0..=1 to
 //! 0..=3.
+//!
+//! `variant_model` draws as `model` does, with variation columns among the columns and
+//! `chooses` lines among the writes.
+//! `split_model` adds to it a use case that writes two unjoined entities, split into two
+//! steps (D10); `copy_model` draws as `keyed_model` does, with variations, `chooses` and
+//! copies.
 
 use std::fmt::Write as _;
 use std::num::NonZeroU8;
@@ -51,6 +57,8 @@ impl Rng {
 #[derive(Clone)]
 enum Ty {
     Enum(usize),
+    /// A column typed by a variation of this many values, `x0`, `x1`, ..
+    Var(usize),
     Bool,
     Int,
     Str,
@@ -68,6 +76,10 @@ struct Gen {
     int_max: usize,
     src: String,
     conds: usize,
+    /// Draw variation columns and `chooses` (`variant_model`); off, the draws are `model`'s.
+    variants: bool,
+    /// The `variation` declarations, written ahead of the entities.
+    vars: String,
 }
 
 impl Gen {
@@ -85,15 +97,16 @@ impl Gen {
             return format!("{name} {op} {v}");
         }
         match c.ty {
-            Ty::Enum(k) => {
+            Ty::Enum(k) | Ty::Var(k) => {
+                let p = if matches!(c.ty, Ty::Var(_)) { "x" } else { "v" };
                 let v = self.rng.below(k);
                 match self.rng.below(3) {
-                    0 => format!("{name} == v{v}"),
-                    1 => format!("{name} != v{v}"),
+                    0 => format!("{name} == {p}{v}"),
+                    1 => format!("{name} != {p}{v}"),
                     _ => {
                         let w = (v + 1) % k;
                         let op = if self.rng.chance(50) { "in" } else { "not in" };
-                        format!("{name} {op} (v{v}, v{w})")
+                        format!("{name} {op} ({p}{v}, {p}{w})")
                     }
                 }
             }
@@ -132,6 +145,9 @@ impl Gen {
 
     /// A value `sets` may write to `c`.
     fn value(&mut self, c: &Col) -> String {
+        if let Ty::Var(k) = c.ty {
+            return format!("x{}", self.rng.below(k));
+        }
         if c.null && self.rng.chance(25) {
             return "null".into();
         }
@@ -141,13 +157,79 @@ impl Gen {
             Ty::Int if c.null && self.rng.chance(30) => "present".into(),
             Ty::Int => self.rng.below(self.int_max + 1).to_string(),
             Ty::Str => "present".into(),
+            Ty::Var(_) => unreachable!("a variation value is drawn above"),
         }
     }
 
-    /// `sets` lines for one column of `ent` by `uc`: one, or two guarded ones.
-    fn sets(&mut self, uc: &str, ent: &str, cols: &[Col], writable: &[Col]) {
-        if writable.is_empty() {
+    /// `chooses` lines for a variation column of `ent` by `uc` that `taken` (the column its
+    /// `sets` write) is not: the value-less form, or one or two values, each with a `.when`
+    /// at times.
+    fn chooses(&mut self, uc: &str, ent: &str, cols: &[Col], taken: Option<&str>) {
+        let vars: Vec<Col> = (cols.iter())
+            .filter(|c| matches!(c.ty, Ty::Var(_)) && Some(c.name.as_str()) != taken)
+            .cloned()
+            .collect();
+        if vars.is_empty() || !self.rng.chance(50) {
             return;
+        }
+        let c = self.rng.pick(&vars).clone();
+        let Ty::Var(k) = c.ty else { unreachable!() };
+        if self.rng.chance(40) {
+            let _ = writeln!(self.src, "chooses({uc}, {ent}.{})", c.name);
+            return;
+        }
+        let first = self.rng.below(k);
+        for v in [first, (first + 1) % k].iter().take(1 + self.rng.below(2)) {
+            let when = if self.rng.chance(30) {
+                format!(".when({})", self.condition(ent, cols))
+            } else {
+                String::new()
+            };
+            let _ = writeln!(self.src, "chooses({uc}, {ent}.{}, x{v}){when}", c.name);
+        }
+    }
+
+    /// At times, a copy `sets(uc, ent.t == F.s)` into a column `t` of `cols` other than
+    /// `taken`, from a column of the same type of a source in `from` (not `t` itself).
+    fn copy(
+        &mut self,
+        uc: &str,
+        ent: &str,
+        cols: &[Col],
+        taken: Option<&str>,
+        from: &[(&str, &Vec<Col>)],
+    ) {
+        if !self.rng.chance(50) {
+            return;
+        }
+        let same = |a: &Ty, b: &Ty| match (a, b) {
+            (Ty::Enum(x), Ty::Enum(y)) => x == y,
+            (Ty::Int, Ty::Int) | (Ty::Bool, Ty::Bool) | (Ty::Str, Ty::Str) => true,
+            _ => false,
+        };
+        let mut pairs = Vec::new();
+        for t in cols.iter().filter(|t| Some(t.name.as_str()) != taken) {
+            for (f, fcols) in from {
+                for sc in fcols.iter() {
+                    // The analysis refuses a nullable source into a non-null target.
+                    let fits = t.null || !sc.null;
+                    if same(&t.ty, &sc.ty) && fits && !(*f == ent && sc.name == t.name) {
+                        pairs.push((t.name.clone(), f.to_string(), sc.name.clone()));
+                    }
+                }
+            }
+        }
+        if pairs.is_empty() {
+            return;
+        }
+        let (t, f, sc) = self.rng.pick(&pairs).clone();
+        let _ = writeln!(self.src, "sets({uc}, {ent}.{t} == {f}.{sc})");
+    }
+
+    /// `sets` lines for one column of `ent` by `uc`: one, or two guarded ones.
+    fn sets(&mut self, uc: &str, ent: &str, cols: &[Col], writable: &[Col]) -> Option<String> {
+        if writable.is_empty() {
+            return None;
         }
         let c = self.rng.pick(writable).clone();
         let lines = if self.rng.chance(30) { 2 } else { 1 };
@@ -160,6 +242,7 @@ impl Gen {
             };
             let _ = writeln!(self.src, "sets({uc}, {ent}.{} == {v}){when}", c.name);
         }
+        Some(c.name)
     }
 
     /// Declares entity `name` with one to three columns.
@@ -171,6 +254,7 @@ impl Gen {
         let _ = writeln!(g.src, "entity {name} \"{name}\" {{\n  id: Int @pk");
         for i in 0..ncols {
             let ty = match g.rng.below(4) {
+                _ if g.variants && g.rng.chance(45) => Ty::Var(2 + g.rng.below(2)),
                 0 | 1 => Ty::Enum(2 + g.rng.below(2)),
                 2 => Ty::Int,
                 _ if g.rng.chance(50) => Ty::Bool,
@@ -187,6 +271,15 @@ impl Gen {
                     let vs: Vec<String> = (0..*k).map(|v| format!("v{v}")).collect();
                     format!("Enum({})", vs.join(", "))
                 }
+                Ty::Var(k) => {
+                    let v = format!("V{name}{i}");
+                    let _ = writeln!(g.vars, "variation {v} \"{v}\" {{");
+                    for x in 0..*k {
+                        let _ = writeln!(g.vars, "  x{x} \"x{x}\"");
+                    }
+                    let _ = writeln!(g.vars, "}}");
+                    v
+                }
                 Ty::Bool => "Bool".into(),
                 Ty::Int => "Int".into(),
                 Ty::Str => "String".into(),
@@ -200,6 +293,7 @@ impl Gen {
             if !matches!(ty, Ty::Str) && g.rng.chance(25) {
                 let v = match &ty {
                     Ty::Enum(k) => format!("v{}", g.rng.below(*k)),
+                    Ty::Var(k) => format!("x{}", g.rng.below(*k)),
                     Ty::Bool => "true".into(),
                     _ => g.rng.below(int_max + 1).to_string(),
                 };
@@ -246,14 +340,34 @@ impl Gen {
 
 /// The model of `seed`, and the bounds to compare it at.
 pub(super) fn model(seed: u64) -> (String, Bounds) {
-    let mut rng = Rng::new(seed);
+    model_with(Rng::new(seed), false, false)
+}
+
+/// A random model as `model` draws it, with variation columns (some `@null`, some with a
+/// `@default`) and `chooses` lines: the value-less form, or values with `.when` guards, on a
+/// created or an updated row. A pre-existing entity's variation columns start at any value
+/// (D4), and a created row's unwritten ones fork (D8).
+pub(super) fn variant_model(seed: u64) -> (String, Bounds) {
+    model_with(Rng::new(seed ^ 0x5641_5249), true, false)
+}
+
+/// A random model as `variant_model` draws it, with two entities and a use case `Both` that
+/// writes both: no key joins them, so it is split into two transaction groups (D10), each a
+/// step with its own `sets`, the second binding the row the first left by its run mark.
+pub(super) fn split_model(seed: u64) -> (String, Bounds) {
+    model_with(Rng::new(seed ^ 0x5350_4C54), true, true)
+}
+
+fn model_with(mut rng: Rng, variants: bool, split: bool) -> (String, Bounds) {
     let int_max = 1 + rng.below(3);
-    let ents = 1 + rng.below(2);
+    let ents = if split { 2 } else { 1 + rng.below(2) };
     let mut g = Gen {
         rng,
         int_max,
         src: String::new(),
         conds: 0,
+        variants,
+        vars: String::new(),
     };
     let mut per_entity = Vec::new();
     for e in 0..ents {
@@ -277,8 +391,12 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
         if g.rng.chance(65) {
             let uc = format!("Make{name}");
             let _ = writeln!(g.src, "usecase {uc} \"make\"\ncreates({uc}, {name})");
-            if g.rng.chance(40) {
-                g.sets(&uc, name, cols, &writable);
+            let taken = match g.rng.chance(40) {
+                true => g.sets(&uc, name, cols, &writable),
+                false => None,
+            };
+            if g.variants {
+                g.chooses(&uc, name, cols, taken.as_deref());
             }
             if g.rng.chance(20) {
                 let c = g.condition(name, cols);
@@ -288,8 +406,9 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
         for u in 0..1 + g.rng.below(3) {
             let uc = format!("Up{name}{u}");
             let _ = writeln!(g.src, "usecase {uc} \"up\"\nupdates({uc}, {name})");
+            let mut taken = None;
             match (g.rng.below(5), &lifecycle) {
-                (0 | 1, _) => g.sets(&uc, name, cols, &writable),
+                (0 | 1, _) => taken = g.sets(&uc, name, cols, &writable),
                 (2 | 3, Some((col, k))) => {
                     let (col, k) = (col.clone(), *k);
                     for _ in 0..1 + g.rng.below(2) {
@@ -305,6 +424,9 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
                 }
                 _ => {}
             }
+            if g.variants {
+                g.chooses(&uc, name, cols, taken.as_deref());
+            }
             if g.rng.chance(25) {
                 let c = g.condition(name, cols);
                 let _ = writeln!(g.src, "applies_to({c}, {uc})");
@@ -318,6 +440,16 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
             g.rule(name, cols);
         }
     }
+    if split {
+        let _ = writeln!(g.src, "usecase Both \"both\"");
+        for (name, cols) in &per_entity {
+            let kind = *g.rng.pick(&["creates", "updates", "updates", "deletes"]);
+            let _ = writeln!(g.src, "{kind}(Both, {name})");
+            if kind != "deletes" && g.rng.chance(60) {
+                g.sets("Both", name, cols, cols);
+            }
+        }
+    }
     let n = |g: &mut Gen| {
         let most = if ents == 1 { 3 } else { 2 };
         NonZeroU8::new(1 + g.rng.below(most) as u8).expect("n > 0")
@@ -326,7 +458,7 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
     if ents == 2 && g.rng.chance(30) {
         bounds.per_entity.insert("B".into(), n(&mut g));
     }
-    (g.src, bounds)
+    (g.vars + &g.src, bounds)
 }
 
 /// A random model with keys and quantifiers: a parent `A`, a child `B` of it by one `relate`
@@ -337,13 +469,25 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
 /// row they compare; rules include quantifier rules. Bounds: one to three instances, Int range
 /// 0..=1 or 0..=2.
 pub(super) fn keyed_model(seed: u64) -> (String, Bounds) {
-    let mut rng = Rng::new(seed ^ 0x4B45_5953);
+    keyed_with(Rng::new(seed ^ 0x4B45_5953), false)
+}
+
+/// A random model as `keyed_model` draws it, with variation columns, `chooses`, and copies
+/// `sets(UC, E.c == F.d)` from the row itself, from the parent its key names, or from the
+/// other row a two-entity step writes.
+pub(super) fn copy_model(seed: u64) -> (String, Bounds) {
+    keyed_with(Rng::new(seed ^ 0x434F_5059), true)
+}
+
+fn keyed_with(mut rng: Rng, copies: bool) -> (String, Bounds) {
     let int_max = 1 + rng.below(2);
     let mut g = Gen {
         rng,
         int_max,
         src: String::new(),
         conds: 0,
+        variants: copies,
+        vars: String::new(),
     };
     let three = g.rng.chance(40);
     let names: &[&str] = if three { &["A", "B", "C"] } else { &["A", "B"] };
@@ -410,8 +554,15 @@ pub(super) fn keyed_model(seed: u64) -> (String, Bounds) {
         if g.rng.chance(60) {
             let uc = format!("Make{name}");
             let _ = writeln!(g.src, "usecase {uc} \"make\"\ncreates({uc}, {name})");
-            if g.rng.chance(30) {
-                g.sets(&uc, name, col, col);
+            let taken = match g.rng.chance(30) {
+                true => g.sets(&uc, name, col, col),
+                false => None,
+            };
+            if copies {
+                let mut from = vec![(names[e], &cols[e])];
+                from.extend(parent_of(e).map(|p| (names[p], &cols[p])));
+                g.copy(&uc, name, col, taken.as_deref(), &from);
+                g.chooses(&uc, name, col, taken.as_deref());
             }
             if g.rng.chance(30) {
                 guard(&mut g, &uc, e);
@@ -420,7 +571,13 @@ pub(super) fn keyed_model(seed: u64) -> (String, Bounds) {
         for u in 0..1 + g.rng.below(2) {
             let uc = format!("Up{name}{u}");
             let _ = writeln!(g.src, "usecase {uc} \"up\"\nupdates({uc}, {name})");
-            g.sets(&uc, name, col, col);
+            let taken = g.sets(&uc, name, col, col);
+            if copies {
+                let mut from = vec![(names[e], &cols[e])];
+                from.extend(parent_of(e).map(|p| (names[p], &cols[p])));
+                g.copy(&uc, name, col, taken.as_deref(), &from);
+                g.chooses(&uc, name, col, taken.as_deref());
+            }
             if g.rng.chance(40) {
                 guard(&mut g, &uc, e);
             }
@@ -461,6 +618,23 @@ pub(super) fn keyed_model(seed: u64) -> (String, Bounds) {
                 g.sets(uc, child, &cols[c], &cols[c]);
             }
         }
+        // A copy into the child, from its own row or the parent the step writes, when the
+        // step writes the child and leaves the column to the copy.
+        let pair = g
+            .src
+            .rsplit("usecase Pair")
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let written = |e: &str, c: &str| pair.contains(&format!("{e}.{c} =="));
+        if copies && !pair.contains(&format!("deletes({uc}, {child})")) {
+            let free: Vec<Col> = (cols[c].iter())
+                .filter(|x| !written(child, &x.name))
+                .cloned()
+                .collect();
+            let from = [(parent, &cols[p]), (child, &cols[c])];
+            g.copy(uc, child, &free, None, &from);
+        }
         if g.rng.chance(30) {
             guard(&mut g, uc, c);
         }
@@ -490,7 +664,7 @@ pub(super) fn keyed_model(seed: u64) -> (String, Bounds) {
             NonZeroU8::new(1 + g.rng.below(3) as u8).expect("n > 0"),
         );
     }
-    (g.src, bounds)
+    (g.vars + &g.src, bounds)
 }
 
 impl Gen {

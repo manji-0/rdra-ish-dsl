@@ -112,13 +112,21 @@ fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
     Ok(Value::Array(out))
 }
 
-fn choice(act: &Act, c: &Choice) -> Result<Value, String> {
+fn choice(act: &Act, param: usize, c: &Choice) -> Result<Value, String> {
+    let copy = match (&c.copy, param) {
+        (None, _) => Value::Null,
+        (Some((At::Param(0), col)), 0) => json!({ "own": { "col": col } }),
+        (Some((At::Parent(j), col)), 0) if act.parents[*j].param == 0 => {
+            json!({ "parent": { "key": act.parents[*j].key, "col": col } })
+        }
+        _ => return Err("a copy into or from the other row".into()),
+    };
     Ok(json!({
         "val": val(&c.val),
         "isPresent": false,
         "guard": c.guard.as_ref().map(|g| guard(act, g)).transpose()?,
         "source": c.from.as_ref().map(val),
-        "copy": null,
+        "copy": copy,
     }))
 }
 
@@ -130,7 +138,7 @@ fn writes(act: &Act, param: usize) -> Result<Value, String> {
             continue;
         }
         let choices = (choices.iter())
-            .map(|c| choice(act, c))
+            .map(|c| choice(act, param, c))
             .collect::<Result<Vec<_>, _>>()?;
         out.push(json!({ "col": col, "choices": choices }));
     }
@@ -175,6 +183,7 @@ impl RefModel {
                 .map(|c| {
                     let ty = match &c.ty {
                         Ty::Enum(vs) => json!({ "enum": { "values": vs } }),
+                        Ty::Variation(vs) => json!({ "variation": { "values": vs } }),
                         Ty::Bool => json!("bool"),
                         Ty::Int => json!("int"),
                         Ty::Opaque => json!("opaque"),
@@ -207,7 +216,25 @@ impl RefModel {
                 .collect();
             ents.push(json!({ "name": e.name, "cols": cols, "keys": keys }));
         }
-        let acts = self.acts.iter().map(act).collect::<Result<Vec<_>, _>>()?;
+        let mut acts = Vec::new();
+        let mut splits: Vec<Value> = (self.splits.iter())
+            .map(|id| json!({ "name": id, "steps": [] }))
+            .collect();
+        for a in &self.acts {
+            let Some(r) = &a.run else {
+                acts.push(act(a)?);
+                continue;
+            };
+            // Lean's `Split` steps each write one entity.
+            if a.params.len() != 1 {
+                return Err("a step of a split use case that writes two entities".into());
+            }
+            let steps = splits[r.split]["steps"].as_array_mut().expect("steps");
+            if steps.len() != r.step {
+                return Err("split steps out of order".into());
+            }
+            steps.push(act(a)?);
+        }
         let rules: Vec<Value> = (self.rules.iter())
             .filter_map(|r| {
                 let body = match &r.body {
@@ -220,10 +247,10 @@ impl RefModel {
                 Some(json!({ "name": r.name, "body": body }))
             })
             .collect();
-        Ok(json!({ "ents": ents, "acts": acts, "rules": rules, "splits": [] }))
+        Ok(json!({ "ents": ents, "acts": acts, "rules": rules, "splits": splits }))
     }
 
-    /// A state as Lean's `State`: per entity, per slot, a `Row` with no run marks.
+    /// A state as Lean's `State`: per entity, per slot, a `Row`.
     pub fn state_json(s: &super::RState) -> Value {
         let rows = |rows: &Vec<super::Row>| -> Value {
             (rows.iter())
@@ -233,11 +260,13 @@ impl RefModel {
                         super::Ex::Present => "present",
                         super::Ex::Deleted => "deleted",
                     };
+                    // Lean leaves trailing zeros out (`Row.setRun`).
+                    let n = r.runs.iter().rposition(|&m| m != 0).map_or(0, |i| i + 1);
                     json!({
                         "ex": ex,
                         "vals": r.vals.iter().map(val).collect::<Vec<_>>(),
                         "owners": r.owners,
-                        "runs": [],
+                        "runs": &r.runs[..n],
                     })
                 })
                 .collect()

@@ -64,7 +64,14 @@ def check (l : Line) : List String := Id.run do
         match ids.get? t with
         | none => outside := outside ++ [t]
         | some to =>
-          let name := (M.acts[lab.act]?.map (·.name)).getD "?"
+          -- A split step's label is its split use case and `1000 + n` for step `n`
+          -- (`Model.splitSucc`); any other label's action is one of `Model.acts`.
+          let name := match lab.slot2 with
+            | some k =>
+              if k ≥ 1000 then
+                ((M.splits[lab.act]?.bind (·.steps[k - 1000]?)).map (·.name)).getD "?"
+              else (M.acts[lab.act]?.map (·.name)).getD "?"
+            | none => (M.acts[lab.act]?.map (·.name)).getD "?"
           edges := edges.insert (f, name, to)
         if !seen.contains t then
           seen := seen.insert t
