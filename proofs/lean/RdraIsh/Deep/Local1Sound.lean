@@ -1303,4 +1303,49 @@ theorem d9_iff {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
     rw [this] at hmem
     simp at hmem
 
+/-! ## The encoding reads a row's existence and values only -/
+
+theorem encRow_ev {bi : Nat} {e : Ent} {x y : Row} (h1 : x.ex = y.ex) (h2 : x.vals = y.vals) :
+    encRow T bi e x = encRow T bi e y := by
+  simp [encRow, h1, h2]
+
+theorem enc_ev {M : Model} {s s' : State}
+    (h : ∀ i j, (s.row i j).ex = (s'.row i j).ex ∧ (s.row i j).vals = (s'.row i j).vals) :
+    enc M T s = enc M T s' := by
+  unfold enc
+  apply List.map_congr_left
+  intro ⟨x, v⟩ _
+  simp only
+  split
+  · split
+    · apply List.map_congr_left
+      intro j _
+      have hrow : ∀ bi i e, encRow T bi e (s.row i j) = encRow T bi e (s'.row i j) :=
+        fun bi i e => encRow_ev (h i j).1 (h i j).2
+      simp only [hrow]
+    · rfl
+  · rfl
+
+/-- `s` with slot `(i, k)` replaced by two rows of one existence and values reads alike. -/
+theorem put_ev (s : State) (i k : Nat) {r r' : Row} (h1 : r.ex = r'.ex) (h2 : r.vals = r'.vals) :
+    ∀ i' j, ((s.put i k r).row i' j).ex = ((s.put i k r').row i' j).ex ∧
+      ((s.put i k r).row i' j).vals = ((s.put i k r').row i' j).vals := by
+  intro i' j
+  by_cases hij : i' = i ∧ j = k
+  · obtain ⟨rfl, rfl⟩ := hij
+    by_cases hlt : i' < s.length ∧ j < (s.rows i').length
+    · rw [State.row_put_same s i' j r hlt.1 hlt.2, State.row_put_same s i' j r' hlt.1 hlt.2]
+      exact ⟨h1, h2⟩
+    · -- out of range: both reads see the same thing
+      unfold State.put State.row State.rows
+      by_cases hi : i' < s.length
+      · have hj : ¬ j < (s.getD i' []).length := by
+          intro hj; exact hlt ⟨hi, by simpa [State.rows] using hj⟩
+        have hj' : ¬ j < s[i'].length := by
+          simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi] using hj
+        simp [List.getD_eq_getElem?_getD, List.getElem?_set, hi, hj']
+      · simp [List.getD_eq_getElem?_getD, List.getElem?_set, Nat.le_of_not_lt hi]
+  · rw [State.row_put_other s i k i' j r (by omega), State.row_put_other s i k i' j r' (by omega)]
+    exact ⟨rfl, rfl⟩
+
 end RdraIsh.Deep
