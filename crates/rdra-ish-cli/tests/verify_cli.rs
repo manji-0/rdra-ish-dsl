@@ -2230,7 +2230,7 @@ fn symmetry_always_decides_a_cone_the_memory_limit_stopped_at_any_jobs() {
 /// findings stay open than under `never`, and every error `never` reports is reported.
 /// Thread equality of a symmetry decision under the memory limit is
 /// `symmetry_always_decides_a_cone_the_memory_limit_stopped_at_any_jobs`, and of the BFS
-/// itself `a_run_up_to_symmetry_is_the_same_on_any_number_of_threads`.
+/// itself `a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_0` to `_shard_5`.
 #[test]
 fn symmetry_always_decides_entity_cones_the_memory_limit_stopped_at_any_jobs() {
     let tmp = scratch("verify_cli_symmetry_entity_memory");

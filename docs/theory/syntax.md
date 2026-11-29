@@ -557,8 +557,9 @@ checks the same property, with comments, bare metadata values and idempotence, o
 and skill file. The generator draws a third of its identifiers at random
 (`[A-Za-z_][A-Za-z0-9_]{0,7}`, none of the words with a role of their own).
 
-`::format_source_keeps_bare_values_and_comments_and_is_idempotent` adds what `format_ast` never
-writes from a generated AST: it prints 1,500 generated programs, unquotes metadata values that
+`::format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_0` to `_shard_5`, each
+formatting every sixth program, add what `format_ast` never writes from a generated AST: they
+print 1,500 generated programs, unquotes metadata values that
 are a word or a number, and puts block and line comments in the whitespace between tokens; then
 `format_source` must keep the declarations and the comments, and be idempotent. It found two
 faults of the printer, now fixed: a comment trailing a predicate or property whose string spans

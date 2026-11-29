@@ -427,35 +427,69 @@ fn first_difference(a: &Canon, b: &Canon) -> String {
         .unwrap_or_default()
 }
 
-/// Claim F2: `build_model` returns without panicking on every AST the parser returns, the
-/// best-effort AST of an input with errors included, which the language server builds as the
-/// user types; and the build returns on every model without an error. The inputs are a prefix
-/// and a mutation of every sample and corpus file under 20 KB, as in claim S2's test
-/// (`syntax/tests/totality.rs`), each call under a watchdog.
-#[test]
-fn the_model_and_the_build_return_on_truncated_and_mutated_samples() {
-    use std::sync::mpsc;
-    use std::time::Duration;
-
+/// Every sample and corpus file under 20 KB, each with its path from the repository root, in
+/// one order on every machine.
+fn small_sources() -> Vec<(String, String)> {
     let mut sources = Vec::new();
     let mut stack = vec![
-        repo_root().join("samples"),
-        repo_root().join("crates/rdra-ish-cli/tests/engine_corpus"),
+        "samples".to_string(),
+        "crates/rdra-ish-cli/tests/engine_corpus".to_string(),
     ];
     while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).expect("a directory") {
+        for entry in std::fs::read_dir(repo_root().join(&dir)).expect("a directory") {
             let path = entry.expect("an entry").path();
+            let file = path.file_name().expect("a name").to_string_lossy();
+            let key = format!("{dir}/{file}");
             if path.is_dir() {
-                stack.push(path);
+                stack.push(key);
             } else if path.extension().is_some_and(|e| e == "rdra") {
                 let src = std::fs::read_to_string(&path).expect("a file");
                 if src.len() < 20_000 {
-                    sources.push(src);
+                    sources.push((key, src));
                 }
             }
         }
     }
+    sources.sort();
+    sources
+}
+
+// The files in shards by path, so that each test stays in a pull request's 10 s a test.
+shards!(model_and_build_return, of 6:
+    the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0 = 0,
+    the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_1 = 1,
+    the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_2 = 2,
+    the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_3 = 3,
+    the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_4 = 4,
+    the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_5 = 5,
+);
+
+/// The shard count of the test above, for `every_small_source_is_in_one_shard`.
+const RETURN_SHARDS: usize = 6;
+
+/// The shards above partition the files under 20 KB: each is in exactly one shard.
+#[test]
+fn every_small_source_is_in_one_shard() {
+    let sources = small_sources();
+    super::assert_keys_partition(sources.iter().map(|(key, _)| key.as_str()), RETURN_SHARDS);
+}
+
+/// Claim F2: `build_model` returns without panicking on every AST the parser returns, the
+/// best-effort AST of an input with errors included, which the language server builds as the
+/// user types; and the build returns on every model without an error. The inputs are a prefix
+/// and a mutation of every sample and corpus file under 20 KB in shard `shard` of `of`, as in
+/// claim S2's test (`syntax/tests/totality.rs`), each call under a watchdog.
+fn model_and_build_return(shard: usize, of: usize) {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    assert_eq!(of, RETURN_SHARDS);
+    let sources = small_sources();
     assert!(sources.len() > 100, "found only {} files", sources.len());
+    let sources: Vec<_> = (sources.into_iter())
+        .filter(|(key, _)| super::in_shard(key, shard, of))
+        .collect();
+    assert!(!sources.is_empty(), "shard {shard} of {of} holds no file");
     const WORDS: &[&str] = &[
         "entity",
         "usecase",
@@ -476,7 +510,6 @@ fn the_model_and_the_build_return_on_truncated_and_mutated_samples() {
         "N:1",
         "transitions(",
     ];
-    let mut rng = Rng(0x94D0_49BB_1331_11EB);
     // `RDRA_F2_ROUNDS=<n>` draws `n` prefixes and mutations of each file instead of one, for
     // a longer search by hand.
     let rounds: usize = std::env::var("RDRA_F2_ROUNDS")
@@ -484,24 +517,29 @@ fn the_model_and_the_build_return_on_truncated_and_mutated_samples() {
         .and_then(|n| n.parse().ok())
         .unwrap_or(1);
     let mut inputs = Vec::new();
-    for src in sources.iter().flat_map(|s| std::iter::repeat_n(s, rounds)) {
-        let mut cut = rng.below(src.len() + 1);
-        while !src.is_char_boundary(cut) {
-            cut -= 1;
+    for (key, src) in &sources {
+        // A generator of each file's own, drawn from its path, so that its inputs are the same
+        // whatever shard it is in and whatever files are added beside it.
+        let mut rng = Rng(0x94D0_49BB_1331_11EB ^ super::fnv1a(key));
+        for _ in 0..rounds {
+            let mut cut = rng.below(src.len() + 1);
+            while !src.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            inputs.push(src[..cut].to_string());
+            let mut end = (cut + rng.below(40)).min(src.len());
+            while !src.is_char_boundary(end) {
+                end -= 1;
+            }
+            let mut mutated = src[..cut].to_string();
+            match rng.below(3) {
+                0 => {}
+                1 => mutated.push_str(&src[cut..end].repeat(2)),
+                _ => mutated.push_str(WORDS[rng.below(WORDS.len())]),
+            }
+            mutated.push_str(&src[end..]);
+            inputs.push(mutated);
         }
-        inputs.push(src[..cut].to_string());
-        let mut end = (cut + rng.below(40)).min(src.len());
-        while !src.is_char_boundary(end) {
-            end -= 1;
-        }
-        let mut mutated = src[..cut].to_string();
-        match rng.below(3) {
-            0 => {}
-            1 => mutated.push_str(&src[cut..end].repeat(2)),
-            _ => mutated.push_str(WORDS[rng.below(WORDS.len())]),
-        }
-        mutated.push_str(&src[end..]);
-        inputs.push(mutated);
     }
     let total = inputs.len();
     let (tx, rx) = mpsc::channel();

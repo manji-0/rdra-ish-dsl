@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use super::reduce::walked_models;
+use super::reduce::{walked_models, walked_models_in};
 use super::*;
 use crate::lifecycle::cone::{Cone, VarSet};
 use crate::lifecycle::cone_check::{ConeClause, Exactness};
@@ -45,14 +45,23 @@ fn cones(ts: &TransitionSystem) -> Vec<(VarSet, Cone, Exactness)> {
 }
 
 fn systems() -> Vec<(String, TransitionSystem)> {
+    systems_in(|_| true)
+}
+
+/// The samples `walked_models` leaves out that [`systems`] builds.
+const REST: [&str; 3] = [
+    "samples/oidc-auth",
+    "samples/api-contract",
+    "samples/incremental-order",
+];
+
+/// The systems of [`systems`] of the models whose name `keep` admits, the others left unread:
+/// each model at `Bounds::STATES`, then at `Bounds::VERIFY`.
+fn systems_in(keep: impl Fn(&str) -> bool) -> Vec<(String, TransitionSystem)> {
     let mut out = Vec::new();
-    let rest = [
-        "samples/oidc-auth",
-        "samples/api-contract",
-        "samples/incremental-order",
-    ];
-    let models = (walked_models().into_iter())
-        .chain(rest.iter().map(|s| (s.to_string(), super::cone::load(s))));
+    let rest = (REST.iter()).filter(|s| keep(s));
+    let models = (walked_models_in(&keep).into_iter())
+        .chain(rest.map(|s| (s.to_string(), super::cone::load(s))));
     for (name, model) in models {
         for bounds in [Bounds::STATES, Bounds::VERIFY] {
             out.push((
@@ -64,14 +73,68 @@ fn systems() -> Vec<(String, TransitionSystem)> {
     out
 }
 
-/// Every cone the samples, the domain samples and the corpus read passes its check, and so
-/// does its restriction; every built system is in the slot syntax, and no action has two
-/// params that can bind one slot and write one var. The cone builders call the check
-/// themselves, and a debug build stops at a fault, so this also shows none fell back.
+// [`check_cones_and_builds`] on the systems in shards by model name, so that each test stays in
+// a pull request's 10 s a test; the floors over all of them on main
+// (`every_cone_and_build_passes_its_certificate_on_the_whole_corpus`).
+shards!(cones_and_builds_pass, of 4:
+    every_cone_and_build_passes_its_certificate_shard_0 = 0,
+    every_cone_and_build_passes_its_certificate_shard_1 = 1,
+    every_cone_and_build_passes_its_certificate_shard_2 = 2,
+    every_cone_and_build_passes_its_certificate_shard_3 = 3,
+);
+
+/// The shard count of the test above, for `every_system_is_in_one_shard`.
+const CERTIFICATE_SHARDS: usize = 4;
+
+fn cones_and_builds_pass(shard: usize, of: usize) {
+    assert_eq!(of, CERTIFICATE_SHARDS);
+    let seen = check_cones_and_builds(systems_in(|name| in_shard(name, shard, of)));
+    assert!(seen.systems >= 1, "shard {shard} of {of} checked no system");
+}
+
+/// Every system, on main only (.config/nextest.toml): the floors over the whole corpus, which
+/// no shard can hold without breaking when a case is added.
 #[test]
-fn every_cone_and_build_passes_its_certificate() {
+fn every_cone_and_build_passes_its_certificate_on_the_whole_corpus() {
+    let CertificateCounts {
+        checked,
+        exact,
+        separated,
+        ..
+    } = check_cones_and_builds(systems());
+    assert!(
+        checked > 1000 && exact > 100,
+        "{checked} cones, {exact} exact"
+    );
+    assert!(separated > 0, "some action has two params of one entity");
+}
+
+/// The shards above partition the models of the systems: each is in exactly one shard.
+#[test]
+fn every_system_is_in_one_shard() {
+    let names: Vec<String> = (walked_models().into_iter().map(|(name, _)| name))
+        .chain(REST.map(String::from))
+        .collect();
+    assert_keys_partition(names.iter().map(String::as_str), CERTIFICATE_SHARDS);
+}
+
+/// What [`check_cones_and_builds`] checked: the systems, their cones, the cones held to exact
+/// marks, and the pairs of params of one entity on one action.
+struct CertificateCounts {
+    systems: usize,
+    checked: usize,
+    exact: usize,
+    separated: usize,
+}
+
+/// Every cone of `systems` (built from the samples, the domain samples and the corpus) passes
+/// its check, and so does its restriction; every system is in the slot syntax, and no action
+/// has two params that can bind one slot and write one var. The cone builders call the check
+/// themselves, and a debug build stops at a fault, so this also shows none fell back.
+fn check_cones_and_builds(systems: Vec<(String, TransitionSystem)>) -> CertificateCounts {
     let (mut checked, mut exact, mut separated) = (0, 0, 0);
-    for (name, ts) in systems() {
+    let count = systems.len();
+    for (name, ts) in systems {
         let faults = ts.slot_syntax_faults();
         assert!(faults.is_empty(), "{name}: {}", faults[0]);
         for a in &ts.actions {
@@ -92,11 +155,12 @@ fn every_cone_and_build_passes_its_certificate() {
             exact += usize::from(need.marks);
         }
     }
-    assert!(
-        checked > 1000 && exact > 100,
-        "{checked} cones, {exact} exact"
-    );
-    assert!(separated > 0, "some action has two params of one entity");
+    CertificateCounts {
+        systems: count,
+        checked,
+        exact,
+        separated,
+    }
 }
 
 /// Each clause of the cone check fails on a cone planted to break it: a var taken out of a
@@ -470,7 +534,7 @@ fn outer_bound_reads(p: &Pred, depth: u8) -> bool {
     }
 }
 
-/// Writes every system `every_cone_and_build_passes_its_certificate` builds, in the slot
+/// Writes every system [`systems`] builds, in the slot
 /// syntax of the Lean proofs (`build/syntax_dump.rs`), one JSON certificate per line, to the
 /// file `RDRA_LEAN_SYNTAX` names, for the Lean checker of proofs/lean
 /// (`scripts/check-lean-syntax.sh` runs both). Equal certificates are written once.
