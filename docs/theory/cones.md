@@ -747,7 +747,7 @@ are that syntax is read from the code. That `raw_reads` and the folds
 meet `FoldData` is a hypothesis. M also: `scripts/check-lean-certificates.sh` dumps every
 top-level split of the samples, the domain samples and the corpus with its actions' reads and
 writes, and runs on each a checker proved sound for `Lemma5` in Lean
-(`proofs/lean/RdraIsh/Lemma5Check.lean::check_sound`); it runs by hand, not in CI.
+(`proofs/lean/RdraIsh/Lemma5Check.lean::check_sound`); CI's `formal-verify` runs it.
 
 **Definition 4 (extended sub-lifecycle and quotient).** `X` is
 `reduce/extended.rs::Extended::build`: `restrict_to(S_v ∪ inputs)` without the havoc of `Triggered`
@@ -834,7 +834,7 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 
 | Field | Fact | How the code meets it |
 |---|---|---|
-| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); a debug or `shadow` build holds every step to `Wr(a)` (A1). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error); that `each_successor` executes the syntax as the Lean semantics does is read |
+| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); a debug or `shadow` build holds every step to `Wr(a)` (A1). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error). M also: `scripts/check-lean-syntax.sh` dumps every system the samples, the domain samples and the corpus build and decides `WF`, `Built` and `Hyp` on each with a checker proved sound in Lean (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `::SymAct.Fits.local_of_check`), in CI's `formal-verify`; that the dump renames the built system into the Lean syntax faithfully, and that `each_successor` executes the syntax as the Lean semantics does, are read |
 | `lemma5` | Lemma 5 (a)(b) | R: `split_faults`; the proof of Lemma 5 above |
 | `reads` | Lemma 5 (c), with a fold's reads those of `Fold::reads` | R: `split_faults` checks (c) with `Fold::reads` |
 | `shape` | `a`'s guard is its role conjuncts followed by its other conjuncts `og` | M: proved for the slot model (`SymActModel.lean::shape`); R: every build checks that each role binds what `Rows.cand` says (`ParamRole::binds_exists`, `build/syntax.rs`); that `candidate_slots` applies it before the guards is read |
@@ -1792,8 +1792,13 @@ class the scan leaves out. The Lean model's `G6` does not mention the group. A g
 the pre-state owner of a `New` row whose parent's class does not move is outside the Lean model,
 and step 4 covers it on paper. Two more hypotheses enter. `WF`: a term reads, and an effect
 writes, a column or an owner on a row of its own entity, and every parameter it names exists.
-That the builder's typing gives `WF` is read from the code. `Built`: the two facts of the
-builder above. (G5) is the
+That the builder's typing gives `WF` is read from the code; every build checks `WF` and
+`Built` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`), and on every system the
+samples, the domain samples and the corpus build a checker proved sound in Lean decides `WF`,
+`Built` and `Hyp`, with the classes `Group::of` lets move
+(`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `scripts/check-lean-syntax.sh`
+in CI's `formal-verify`). No such system has the guard read step 4 covers. `Built`: the two
+facts of the builder above. (G5) is the
 semantics of a delete: it resets the row's columns, not its run marks, and keeps its owners.
 
 Outside `W` the commutation can fail. Take an absent row whose optional owner names a row, and a
@@ -1880,8 +1885,10 @@ step 1 of the proof keeps the rest. These are the hypotheses of
 since every `g ∈ G'_s` is in `G_s`. Over the slot model, the hypotheses of A18 reach the same
 end another way. Each of (G1)–(G4) in `Hyp` holds of a class that does not move, and `G6` does
 not mention the group. So marking more classes as not moving keeps `Hyp`, and
-`SymActions.lean::symOn` holds of the system with the smaller group. That `Hyp` keeps under marking a class as not moving is read off its definition,
-case by case. No Lean theorem states it. So the scan can always leave a class out and lose only
+`SymActions.lean::symOn` holds of the system with the smaller group. That `Hyp` keeps under
+marking a class as not moving is `proofs/lean/RdraIsh/SymFix.lean::SymAct.Sys.hyp_fix`: `Hyp`
+holds of the system with `moves` replaced by any choice that lets move only classes that
+moved. So the scan can always leave a class out and lose only
 reduction (**A20**, P-full). A *witness*
 shows that a rule is needed. It is a model on which dropping the rule (`explore/symmetry/mod.rs::dropped`,
 set per test or by `RDRA_ISH_DROP_RULE` in a `shadow` build) breaks the bisimulation or the

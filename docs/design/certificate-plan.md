@@ -4,7 +4,8 @@ Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10
 (C1, C7, C8, C15), 1c (C11, C3's R half, C33) and 2a (C22, C24, C25) are implemented and
 measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
 (**Done**); its whole-state form is measured over budget and not used. Phase 5b (C6) is implemented and measured (**Done**). Phase 7b (C34, C35,
-C36) is implemented and measured (**Done**), and so is phase 9's C26 (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+C36) is implemented and measured (**Done**), and so are phase 9's C26 and phase 6a (C3's L
+half, C18) (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -55,7 +56,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 |---|---|---|---|---|---|---|
 | C1 | A8 (A5, A6, A10, A11, A15) | `Lemma6Hyp` syntactic fields: `kept_rd`, `folded_og`, `folded_names`, `other_names`, `eff_names`, `cover` (the "names" half), `eff_s`, `rise_eff`; and, outside the Lean model, `X`'s initial states are `C`'s projections and each bit starts where `C` starts (`fold_initial`) | `restrict.rs::restrict_to`; `reduce/fold.rs::TransitionSystem::fold_of` (`s_keys`, `touched_t`), `::fold_initial`; `reduce/extended.rs::Extended::build` | **Done (1b):** R (`reduce/lemma6hyp.rs::lemma6_faults`, `FoldKey::Param` folds); D via `lemma6.rs::check` on test cones | yes: a kept guard reading `T`, an effect naming a free `T` param, or a wrong start makes `X` lose steps or states, giving a wrong `ok` | D |
 | C2 | A8 `exact`, A11 | `holds_fast` computes the bit `holdsB` (step (a)); node folds and bit groups are on paper | `fold.rs::Fold::holds`, `::holds_fast`, `::as_node`, `::strip_links`, `push_bits` | **R (5a): `reduce/exact.rs::exact_faults`** on `Param` folds of at most 2^16 points; K (four harnesses, a node fold's among them); debug/shadow twin `fold/reference.rs` | yes: a bit that is false where it should be true drops an `S` step, giving a wrong `ok` | D |
-| C3 | A8 (`local_`, `shape`, `new_writes`), A18 (`Built`, `WF`) | the code's actions are in the slot syntax of `SymActModel.lean`; `candidate_slots` filters by role first; a `New` row has its `Create`; an `Earlier` param has a run-mark conjunct; every term reads its own entity's row | `build/actions.rs`; `explore/moves.rs::candidate_slots`; `types.rs::Action`, `Pred`, `Effect` | **R (1c): `build/syntax.rs::TransitionSystem::slot_syntax_faults`** (`WF`, `Built`, the roles' `Rows.cand`); M on the model; `candidate_slots`' order read | yes, but only through other points: if the syntax is wrong, the Lean theorems do not apply | D |
+| C3 | A8 (`local_`, `shape`, `new_writes`), A18 (`Built`, `WF`) | the code's actions are in the slot syntax of `SymActModel.lean`; `candidate_slots` filters by role first; a `New` row has its `Create`; an `Earlier` param has a run-mark conjunct; every term reads its own entity's row | `build/actions.rs`; `explore/moves.rs::candidate_slots`; `types.rs::Action`, `Pred`, `Effect` | **R (1c): `build/syntax.rs::TransitionSystem::slot_syntax_faults`** (`WF`, `Built`, the roles' `Rows.cand`); **L (6a): `scripts/check-lean-syntax.sh`** (`WF`, `Built`, `Hyp` on the samples and the corpus, `SyntaxCheck.lean::check_sound`); M on the model; `candidate_slots`' order read | yes, but only through other points: if the syntax is wrong, the Lean theorems do not apply | D |
 | C4 | A1, B6, `Local` (2) | a step changes only `Wr(a)` | `explore/successor.rs::Successor`; `explore/plan.rs::check_writes`, `Plan::writes`; `moves.rs::each_successor`; `cone.rs::action_writes` | **Done (3a):** R per write in every build (`Successor`); M per whole step in debug/shadow (`Twin::Writes`); that `Successor` is the only writer and starts from `s` read | yes: an unlisted write lets a cone drop a writer, giving a wrong `ok` | D, P (step pruning) |
 | C5 | `Local` (3) | what a step writes is a function of `Rd(a) ∪ Wr(a)` | `each_successor`, `Plan` | read; no harness (Kani on `each_successor` did not finish) | yes | D |
 | C6 | A10 | the guards give `Pre` at each step; `Monotone.lean`'s write graph is not joined to the action model; `split.rs::acyclic` decides `Acyclic` | `split.rs::monotone_vars`, `::acyclic`; `narrow.rs`; `Reduction::rises_from` | **Done (5b):** R on every explored rise edge of `X` (`hypotheses.rs::rise_faults`: each raw input byte a rise changes moves along an edge of the cone's write graph) and on each split's inputs (`split_faults`, `Clause::Order`: `acyclic`'s topological order as a witness); `Pre` itself, the bits, an unobserved `S` and `s_cycles`' use stay read | yes: a non-monotone input breaks the quotient (wrong `ok`) | D |
@@ -75,7 +76,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 |---|---|---|---|---|---|---|
 | C16 | A18, A21, T13 | `Canon::canonical` returns a member of the orbit as a function of the state (past `BRANCH_CAP` too); invariance under the group | `symmetry/canon.rs::Canon::canonical` (writes `perm`); `symmetry/mod.rs::Group::apply` | exhaustive unit test, `Twin::Canonical` (groups ≤ 1,296) | membership: **yes** (a non-member merges unrelated states, giving a wrong `ok`); invariance: no (only the state count changes; A21 needs a member chosen as a function of the state) | S |
 | C17 | A18 | the Lean model is `Group::apply`, `breaks.rs::scan`, `each_successor`; (G6) outside guards; least BFS depth | `symmetry/breaks.rs::scan`, `Group::apply` | read; paper steps | yes: a missed break gives a wrong `ok` | S |
-| C18 | A20 | `Hyp` holds when a class is marked as not moving | `breaks.rs`, `reduce/mod.rs::fixed_why` | read off the definition | no (marking more classes fixed is always sound if `Hyp` holds) | S |
+| C18 | A20 | `Hyp` holds when a class is marked as not moving | `breaks.rs`, `reduce/mod.rs::fixed_why` | **Done (6a): M, `SymFix.lean::hyp_fix`** | no (marking more classes fixed is always sound if `Hyp` holds) | S |
 | C19 | N9, N10, A23 | `avoid`'s code meets the Lean acceptance criterion: Tarjan's components, fair-component bits, stops, the backward walk, the cut at `expanded`; orbit version: `is_real`, π per edge | `explore/liveness.rs::ComponentRun::avoid`, `::expanded`, `::fair_steps`; `graph.rs::Adjacency::components`; `orbit/liveness.rs::OrbitRun::decide_liveness` | M on the criterion; code read | **yes: a missed fair cycle is a wrong `ok`**; a wrong extra one is a lasso that replay rejects | D, S |
 | C20 | N11 | lasso checks share `moves`, `fair_instance`, `holds_bound`, `triggers` with the search | `lasso.rs::replay_lasso`, `::explain_property`, `::unfair_loop` | R, but shared | no for `ok`; yes for a lasso both sides misread | D |
 | C21 | A23 (LiveEqui) | trigger and goal read the same on a state and its image | `lasso.rs::triggers`; `build/preds/temporal.rs::goal` | paper | yes, on symmetric liveness runs | S |
@@ -200,6 +201,37 @@ check. Still read: that `candidate_slots` filters by role before any guard (the 
 `each_planned` compares the fast path with it, not it with Lean) and that `each_successor`
 executes the syntax as Lean's semantics does (C4, C5, C28). The walk over the samples, the
 domain samples and the corpus at two bounds finds no fault.
+
+*Done (6a), L half.* The test `tests/certify.rs::dump_syntax_certificates` writes every
+system `every_cone_and_build_passes_its_certificate` builds (the samples, the domain samples
+and the corpus at `Bounds::STATES` and `Bounds::VERIFY`) as one JSON certificate per line, by
+`build/syntax_dump.rs::TransitionSystem::syntax_certificate`: each action's params, guards and
+effects in the syntax of `SymActions.lean`, the classes `Group::of` forms with their slot
+counts and whether they move, and what `Hyp` reads of the entities and owners. The dump
+renames and does not judge: it calls none of `slot_syntax_faults`' helpers, turns
+`At::Bound`'s outermost-first count into `refEnt`'s innermost-first one, nests `And` and
+`Or`, swaps `Gt` and `Ge`, and decodes an optional owner's `k + 1`; what the syntax has no
+form for (an existence or the clock in a slot term or a write, an owner `Transition`, a
+negative `Int`) goes to an `outside` list the checker rejects. `lake exe syntax-check`
+(`SyntaxCheckMain.lean`) runs `SCert.Data.check` (`SyntaxCert.lean`, no imports) on each, and
+`SyntaxCheck.lean::SymAct.Fits.check_sound` proves that a system over any types that fits an
+accepted certificate (injective numberings, every field the three predicates read the
+certificate's) meets `WF`, `Built` and `Hyp`; `Fits.local_of_check` gives `local_` of its
+action model, and `fits_sysOf` shows `Fits` is not vacuous. `scripts/check-lean-syntax.sh`
+runs it and plants twelve faults, one per clause (`WF.guards` twice, one of them the bound
+order, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Hyp.g1` to `Hyp.g4`, `Hyp.g6`, the
+well-formed part, `outside`); each is rejected with its clause named.
+`scripts/check-lean-certificates.sh` runs it last, in CI's `formal-verify` step, with the
+release test binary it has built. Coverage: 121 models, 242 systems, 224 distinct
+certificates, 1,598 actions, 1,672 guards, 2,690 effects; 112 certificates have a class that
+moves, and 12 guards read an outer quantifier's slot, where the two counting orders differ.
+Cost: CI only. The script takes about 7 s once the test binary and the Lean project are built,
+and the new Lean files add about 5 s to a cold Lean build. No user run changes. Still read:
+the dump's renaming, the semantics (C4, C5, C28), cones' own groups (a cone's scan can let a
+class move that the whole system's leaves out; only the whole system's group is checked), `X`
+and the groups `G_T` and `H`. 6b keeps from C17 what this leaves: the cones' own groups, the
+tie of the model to `Group::apply` and `breaks.rs::scan`, (G6) outside guards, least BFS
+depth, and the R pass; (G1)–(G4) and (G6) on whole systems are decided here.
 
 **C4, R per write (Done, 3a).** `each_successor` gets the successor only as an
 `explore/successor.rs::Successor`. Its state is a private field, so the effects can write it
@@ -402,10 +434,14 @@ by the restriction check. Cost: once per cone and per restriction, no per-state 
 Partial R: each property cone passes C11 against `property_seed`. The order of the runs stays
 argued. A Lean model of the staging table, a small finite case split, would make it M.
 
-**C13, C18, C27, C29, C31, C32: no certificate.** C13 is a performance knob (A14 is
-covered by 5(e)). C18 needs a small Lean theorem (`Hyp` is monotone in the set of fixed
-classes). C27 (H4) wants fuzzing of the answer reader, and H4 stays in the trust base. C29
+**C13, C27, C29, C31, C32: no certificate.** C13 is a performance knob (A14 is
+covered by 5(e)). C27 (H4) wants fuzzing of the answer reader, and H4 stays in the trust base. C29
 is a definition. C31 and C32 affect only which trace is printed, or completeness.
+
+**C18, M. Done (6a).** `SymFix.lean::SymAct.Sys.hyp_fix`: if `S` meets `Hyp`, so does `S.fix m`,
+`S` with `moves` replaced by any `m` that lets move only classes `S` lets move. Each clause of
+(G1)–(G4) that a class breaks holds once the class does not move, and (G6) does not read
+`moves`.
 
 **C14, not feasible as a certificate.** A run-time check would need the unreduced `C`,
 which the reduction exists to avoid. What remains is Lean work (the nested induction) and
@@ -781,7 +817,7 @@ and the planted-bug test that every certificate needs (as
 | 4 | 4b liveness witness, orbit (**Done**) | C19 (orbit), C21 (initial + lasso states) | W, R | 3 d (after reading `orbit/liveness.rs`) | as 4a; runs only up to symmetry, and no sample sets `symmetry`, so only `--symmetry always` reaches it: of the samples with liveness properties, patent-ops (60,626 pairs) and food-permit-ops (176 pairs) call the orbit search once each, insurance-claim-ops not at all. Measured at `RDRA_JOBS=1` `verify --symmetry always`, main → branch: 82.99–83.04 → 83.24–83.27 G instructions on patent-ops (+0.3%), 290.92–290.93 → 290.69–290.74 G on food-permit-ops (−0.1%), 668.80–668.88 → 668.34 G on insurance-claim-ops (−0.1%); default `verify` on patent-ops, which makes no call, 83.08 → 82.99–83.00 G (−0.1%), so the last three are code layout; max RSS within the run-to-run spread (patent-ops 195–196 MB, food-permit-ops 1,215–1,218 MB, insurance-claim-ops 1,134–1,191 MB on both); stdout and stderr byte-identical | A23 search code → W; LiveEqui partially R (initial states, lasso states); π per edge stays read off counterexamples (needs a second expansion) | 3b, 4a |
 | 5 | 5a fold exactness (**Done**) | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / nothing kept; measured at `RDRA_JOBS=1` `verify`: within run-to-run spread on patent-ops and clinic-ops (−0.02% to 0% instructions), max RSS within 0.1% | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
 | 5 | 5b input monotonicity on rises (**Done**) | C6 | R | 2 d | per rise edge with a raw input (both ends read) / 0; measured at `RDRA_JOBS=1` `verify`: −0.04% on patent-ops (84.26–84.29 → 84.23–84.26 G, no rise edge reached) and −0.1% on clinic-ops (245.82–245.88 → 245.58–245.64 G, 465 raw-input rise edges), so code layout; max RSS median 196.8 → 196.7 MB and 1002.8 → 995.3 MB, stdout and stderr byte-identical | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
-| 6 | 6a Lean grammar checker | C3 (L), C18 | L, M | 5 d | CI only | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
+| 6 | 6a Lean grammar checker (**Done**) | C3 (L), C18 | L, M | 5 d | CI only; measured: the script about 7 s past the test binary, the new Lean files about 5 s of a cold Lean build | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
 | 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |

@@ -16,6 +16,8 @@
 #
 # 4. scripts/check-lean-partitions.sh, with the same profile: the partitions of the runs
 #    of the extended sub-lifecycle and the shape of those runs, with their own checker.
+# 5. scripts/check-lean-syntax.sh, with the same profile: every built system in the slot
+#    syntax the Lean proofs assume (`WF`, `Built`, `Hyp`), with its own checker.
 #
 # Needs `lake` on PATH, as scripts/check-lean-proofs.sh does.
 set -euo pipefail
@@ -171,3 +173,4 @@ for planted in "$work"/planted-*.jsonl; do
 done
 echo "check-lean-certificates: every certificate accepted, every planted fault rejected"
 "$root/scripts/check-lean-partitions.sh" --profile "$profile"
+"$root/scripts/check-lean-syntax.sh" --profile "$profile"

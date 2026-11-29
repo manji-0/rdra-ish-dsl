@@ -23,10 +23,12 @@ hypotheses but Lemma 5 (a)(b), the split's inputs and step (a)
 [native.md](../../docs/theory/native.md#the-check), the liveness search by fair components,
 and the same search on the pairs of a run up to symmetry are stated over abstract
 transition systems too ([The liveness searches](#the-liveness-searches)). None of them reads
-the Rust code. Two executables check what the code computes
+the Rust code. Three executables check what the code computes
 ([Checking the code's sets with Lean](#checking-the-codes-sets-with-lean)): `lemma5-check`
-checks the sets of each split against Lemma 5, and `partition-check` checks each partition
-of a flat run of `X` against (B1)–(B3) and the run against the shape of `X`.
+checks the sets of each split against Lemma 5, `partition-check` checks each partition
+of a flat run of `X` against (B1)–(B3) and the run against the shape of `X`, and
+`syntax-check` checks each built system's actions against the slot syntax the proofs of A8
+and A18 assume (`WF`, `Built`, `Hyp`).
 
 ## Building
 
@@ -64,8 +66,8 @@ The toolchain is pinned in [lean-toolchain](./lean-toolchain) (`leanprover/lean4
 elan installs it on the first build. `nix develop` provides elan; `nix shell nixpkgs#elan`
 does too.
 
-**No Mathlib.** The project imports only Lean's core, and the executable `lemma5-check` also
-imports `Lean.Data.Json`, which ships with Lean. The proofs need five things:
+**No Mathlib.** The project imports only Lean's core, and the executables `lemma5-check` and
+`syntax-check` also import `Lean.Data.Json`, which ships with Lean. The proofs need five things:
 
 - reachability as an inductive predicate;
 - paths through a set of states;
@@ -257,6 +259,9 @@ The proofs assume the following hypotheses and do not derive them:
     ([below](#theorem-a18-over-slots)). That the model's `act`, hypotheses and effects are
     `Group::apply`, `breaks::scan` and `each_successor`, and that its read and write sets
     are those of `action_reads` and `effect_writes`, is read from the code, not derived.
+    That each system the samples and the corpus build, numbered, is in that syntax and
+    meets `WF`, `Built` and `Hyp` with the classes `Group::of` lets move is checked by
+    `syntax-check` ([below](#the-slot-syntax-of-each-built-system)).
   - (B1)–(B3) are certified at run time on each partition (claim A8, R).
     `Sweep.stable_of_cert` proves that a partition that passes the certificate is `Stable`,
     over a model of the check ([below](#the-partition-certificate-and-monotone-variables)).
@@ -646,6 +651,101 @@ An accepted dump does not establish these:
   imports `PartitionCert.lean`, and `PartitionCheck.lean` proves the theorems of the `check`
   defined there.
 
+### The slot syntax of each built system
+
+<!-- constrained-by #theorem-a18-over-slots -->
+
+```sh
+scripts/check-lean-syntax.sh
+```
+
+`WF`, `Built` and `Hyp` ([Theorem A18 over slots](#theorem-a18-over-slots)) are predicates on
+the syntax of a system's actions, so the systems the code builds can be checked against them.
+Every build checks `WF` and `Built` in Rust (`build/syntax.rs::slot_syntax_faults`). The
+script decides all three with a checker proved sound in Lean, on every system the samples, the
+domain samples and the engine corpus cases build, at `Bounds::STATES` and `Bounds::VERIFY`
+(the walk of `every_cone_and_build_passes_its_certificate`):
+
+1. The ignored Rust test `dump_syntax_certificates` writes one certificate per built system,
+   one JSON object per line, equal certificates once (`build/syntax_dump.rs`). A certificate
+   holds the classes `Group::of` forms, with their slot counts and whether they move; each
+   entity's class and birth; each column's entity and base (a column is every var of a row
+   but its existence: `Column`, `Prop`, `Run`, `Raised`); each owner's child, parent,
+   optionality, base and start; and each action's params, guards and effects in the syntax
+   of `SymActions.lean`, every id a position. The dump renames and does not judge. It calls
+   none of `slot_syntax_faults`' helpers, and the checker computes each reference's entity
+   itself. The renaming:
+   - `At::Bound(b)` under `d` quantifiers becomes the reference `d - 1 - b`: the code counts
+     outermost first, `refEnt` innermost first;
+   - `And` and `Or` of a list become right-nested binary ones, `True` or `False` when empty;
+   - `Gt` and `Ge` become `Lt` and `Le` with the operands swapped, and a `Count` with `Ge`
+     or `Gt` becomes the `Not` of one with `Lt` or `Le`;
+   - `Term::Index(at)` names the entity of the param or quantifier `at` names;
+   - an optional owner holds `null` as value 0 and slot `k` as `k + 1`: its base, a literal
+     compared with it, a literal written to it and a value chosen for it become `null` or
+     `k`;
+   - `Assign` becomes `setCol`, `copyCol`, `setOwnLit` or `setOwn`, `Choose` becomes
+     `chooseCol` or `chooseOwn`, and a column's `Transition` becomes `trans`.
+
+   What the syntax has no form for goes to the certificate's `outside` list, which the
+   checker rejects: a slot term or a write of an existence or the clock, an owner
+   `Transition`, and a negative `Int` literal.
+2. `lake build` checks the soundness proof below and builds the executable `syntax-check`
+   (`SyntaxCheckMain.lean`). It reads the file with `Lean.Json` and runs `SCert.Data.check`,
+   a Boolean function over numbers (`RdraIsh/SyntaxCert.lean`), on each certificate. It
+   fails unless it accepts all of them.
+3. Twelve faults are planted in copies of the dump: a guard's column moved to another
+   entity's, an outer quantifier's slot read at the innermost one (the reading of `At::Bound`
+   in the wrong order), an effect's column moved to another entity's, a `New` param's create
+   dropped, a run mark compared with its base, an owner of a moving class compared by `<`,
+   one written from a literal row, an identity start across two classes, a create's owner
+   writes dropped, a guard reading a `New` row's owner, a param's entity out of range, and an
+   `outside` entry. Each must be rejected, and the rejection must name its clause
+   (`WF.guards`, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Hyp.g1` to `Hyp.g4`, `Hyp.g6`,
+   `well-formed`, `syntax`).
+
+The walk builds 242 systems of 121 models: 30 samples and domain samples, and the 91 engine
+corpus cases that build one. The dump has 224 distinct certificates, with 1,598
+actions, 1,672 guards and 2,690 effects, about 250 KB. 112 certificates have a class that
+moves, so the dump does not meet `Hyp` only by every class standing still. 12 guards read the
+slot of a quantifier other than the innermost, where the two counting orders differ, and the
+plant that flips one is rejected. Once the Rust test binary and the Lean project are built,
+the script takes about 7 seconds; the files it adds take about 5 seconds of a cold Lean build.
+`scripts/check-lean-certificates.sh` runs it last, so CI's `formal-verify` job runs it with
+the release test binary it has already built.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `SymAct.Fits.check_sound` | `SyntaxCheck.lean` | A8, A18 | A system over any types that fits a certificate `check` accepts meets `WF`, `Built` and `Hyp`. `Fits`: the numberings of its classes, entities, columns and owners are injective, and under them every field the three predicates read (`n`, `moves`, `cls`, `pre`, `cent`, `cbase`, `child`, `par`, `opt`, `obase`, `ostart`, each action's params, guards and effects) is the certificate's. |
+| `SymAct.Fits.local_of_check` | `SyntaxCheck.lean` | A8, `Local` | So its action model, over any lists of its entities, columns, owners and actions, meets `Local` (`Sys.local_`). `shape` and `new_writes` follow from the same `Built`, and `symOn` from `WF`, `Built` and `Hyp`. |
+| `SymAct.fits_sysOf` | `SyntaxCheck.lean` | none | The system `sysOf` read off a certificate fits it under the identity numberings, so `check_sound` is not vacuous. |
+| `SymAct.Fits.wf_of`, `SymAct.Fits.built_of`, `SymAct.Fits.hyp_of` | `SyntaxCheck.lean` | A8, A18 | The three parts of `check_sound`. `hyp_of` reads one clause of the well-formed part: every param's entity is in range, so an owner past the last names no row a create makes. |
+
+`check` is ordinary compiled code that the kernel never evaluates on the dump.
+`SyntaxCheckMain.lean` imports `SyntaxCert.lean`, and `SyntaxCheck.lean` proves the theorems
+of the `check` defined there.
+
+An accepted dump does not establish these:
+
+- **`Fits` of the code.** That a certificate is the built system, renamed as listed above, is
+  read from the dump code. It shares the AST and `Group::of` with the run. `fits_sysOf`
+  shows a system over numbers fits; that the code's system, over its finite types of
+  entities, columns, owners and actions, fits (what `local_of_check` needs) is part of that
+  reading.
+- **The semantics.** That `each_successor` executes the syntax as `SymActions.lean`'s `lts`
+  does, that `candidate_slots` filters by role before any guard, and that `Group::apply` is
+  `act` are read from the code. [Theorem A18 over slots](#theorem-a18-over-slots) lists where
+  the model differs from the code.
+- **Cones, `X` and the groups of runs.** Only whole built systems are dumped. A cone keeps
+  `WF` and `Built` through the restriction check every run makes (claim A1). Its group comes
+  from a scan of its own actions, which can let move a class that the whole system's scan
+  leaves out, and that group is not checked against `Hyp`. `X`, whose `Earlier { step: 0 }`
+  parameters carry no run mark, and the groups `G_T` and `H` are not dumped. `hyp_fix` covers
+  a group that leaves out more classes than one that meets `Hyp`.
+- **The runs left out.** User runs, and every model outside this walk, are not checked.
+- **The tools.** The Lean compiler, `Lean.Json`, the parser of `SyntaxCheckMain.lean` and the
+  Rust dump are trusted.
+
 ## Definition 4 and Lemma 6 over actions
 
 <!-- constrained-by #definition-3-and-lemma-5-over-actions -->
@@ -789,6 +889,7 @@ from (G1)–(G6). The model (`SymAct.Sys`):
 | `SymAct.Sys.symOn` | `SymActions.lean` | A18, A23 | These give the `SymOn` of `a23_on`, with `W` the base-absent states. |
 | `SymOn.quotient_reach_iff`, `SymAct.Sys.a18_holds_iff` | `SymActions.lean` | A18, A21 | The canonical quotient of a system reaches what the quotient of its restriction to `W` reaches; so an invariant that `G_s` preserves gets the plain run's verdict on the canonical quotient of the cone system. |
 | `SymAct.Sys.orbit_verdict`, `SymAct.Sys.orbit_accepts_iff`, `SymAct.Sys.orbit_verdict_wfNext` | `SymActSearch.lean` | A18, A23, N9 | Under `WF`, `Built` and `Hyp`, with the `SymOn` of `symOn`: the property holds on the cone system for every binding under `Fair_P` and a stop rule iff the orbit search does not accept, iff N9's search on the cone system accepts for no binding; under `WF_vars(Next)` too. No commutation outside `W` is assumed. |
+| `SymAct.Sys.fix`, `SymAct.Sys.hyp_fix` | `SymFix.lean` | A20 | `S.fix m` is `S` with the classes that move replaced by `m`. If `S` meets `Hyp` and `m` lets move only classes `S` lets move, `S.fix m` meets `Hyp`: each clause of (G1)–(G4) that a class breaks holds once the class does not move, and (G6) does not read `moves`. |
 | `ExampleOffW.off_W_counterexample` | `SymActionsExample.lean` | none | Shops and orders, a creation that does not write the order's optional owner: every hypothesis of `step_comm` holds, and a step from a state outside `W`, with the absent order's owner on shop 0, has no image under the swap of the shops. |
 
 ### What these hypotheses are
@@ -813,6 +914,11 @@ from (G1)–(G6). The model (`SymAct.Sys`):
   on paper (Theorem A18, step 4).
 - **(G5)** is the semantics: a delete resets the row's columns (not its run marks) and keeps
   its owners.
+- **Leaving a class out keeps `Hyp`** (`SymFix.lean::hyp_fix`): a system that meets `Hyp`
+  meets it with `moves` replaced by any `m` that lets move only classes it lets move. So the
+  classes `Group::leaving_out` leaves out on top of the scan's (`Rule::Reduced`,
+  `Rule::Observed`) keep `Hyp`, and with `WF` and `Built` the commutation of `step_comm`
+  holds for the smaller group (A20).
 - **Guards only.** Invariants, `after` assertions and properties are not in the model, so
   (G6) outside guards is not derived; `a18_holds_iff` takes the invariance of its invariant
   under `G_s` as a hypothesis. For the same reason `orbit_verdict` takes `LiveEqui`'s trigger

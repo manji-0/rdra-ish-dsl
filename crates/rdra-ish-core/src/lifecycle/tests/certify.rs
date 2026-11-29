@@ -445,3 +445,79 @@ fn two_params_that_can_share_a_slot_and_write_one_var_fail_the_build() {
         "some model has two present params of one entity"
     );
 }
+
+/// The deepest nesting of quantifiers in `p` whose body reads a quantifier's slot other than
+/// the innermost one's: the case where the code's outermost-first `At::Bound` and Lean's
+/// innermost-first `refEnt` differ.
+fn outer_bound_reads(p: &Pred, depth: u8) -> bool {
+    use crate::lifecycle::types::{At, Term};
+    let outer = |t: &Term| match t {
+        Term::Slot {
+            at: At::Bound(b), ..
+        }
+        | Term::Index(At::Bound(b)) => depth >= 2 && *b + 1 < depth,
+        _ => false,
+    };
+    match p {
+        Pred::True | Pred::False => false,
+        Pred::Cmp(x, _, y) => outer(x) || outer(y),
+        Pred::In(x, ys) => outer(x) || ys.iter().any(outer),
+        Pred::Not(q) => outer_bound_reads(q, depth),
+        Pred::And(ps) | Pred::Or(ps) => ps.iter().any(|q| outer_bound_reads(q, depth)),
+        Pred::Forall { body, .. } | Pred::Exists { body, .. } | Pred::Count { body, .. } => {
+            outer_bound_reads(body, depth + 1)
+        }
+    }
+}
+
+/// Writes every system `every_cone_and_build_passes_its_certificate` builds, in the slot
+/// syntax of the Lean proofs (`build/syntax_dump.rs`), one JSON certificate per line, to the
+/// file `RDRA_LEAN_SYNTAX` names, for the Lean checker of proofs/lean
+/// (`scripts/check-lean-syntax.sh` runs both). Equal certificates are written once.
+#[test]
+#[ignore = "run by scripts/check-lean-syntax.sh"]
+fn dump_syntax_certificates() {
+    use std::io::Write;
+    let path = std::env::var("RDRA_LEAN_SYNTAX").expect("RDRA_LEAN_SYNTAX names the output");
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&path).expect("create"));
+    let mut seen = std::collections::HashSet::new();
+    let (mut built, mut written, mut actions, mut outer, mut moving) = (0, 0, 0, 0, 0);
+    let mut models = BTreeSet::new();
+    for (name, ts) in systems() {
+        built += 1;
+        // `systems` builds each model at `Bounds::STATES`, then at `Bounds::VERIFY`.
+        let label = if models.insert(name.clone()) {
+            "states"
+        } else {
+            "verify"
+        };
+        let mut cert = ts.syntax_certificate();
+        if !seen.insert(cert.to_string()) {
+            continue;
+        }
+        cert["name"] = format!("{name} {label}").into();
+        writeln!(out, "{cert}").expect("write");
+        written += 1;
+        actions += ts.actions.len();
+        outer += (ts.actions.iter())
+            .flat_map(|a| &a.guards)
+            .filter(|g| outer_bound_reads(&g.pred, 0))
+            .count();
+        moving += usize::from(
+            cert["moves"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|b| b == true)),
+        );
+    }
+    out.flush().expect("flush");
+    eprintln!(
+        "{} models, {built} systems, {written} distinct certificates ({actions} actions, \
+         {outer} guards reading an outer quantifier's slot, {moving} with a class that moves) \
+         written to {path}",
+        models.len()
+    );
+    assert!(
+        written > 0 && moving > 0,
+        "{written} certificates, {moving} with a moving class"
+    );
+}
