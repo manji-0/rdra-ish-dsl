@@ -1610,7 +1610,7 @@ def Inv (M : Model) (T : TS) (m : Nat) (s : State) : Prop :=
   ∀ bi en i e, T.ent? bi = some en → ment M T bi = some i → M.ents[i]? = some e →
     i < s.length ∧ (s.rows i).length = en.slots ∧
     ∀ r ∈ s.rows i, r.owners = [] ∧ r.runs = [] ∧ (encRow T bi e r).isSome ∧
-      (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex = .absent → r.vals = e.baseVals)
+      (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex ≠ .present → r.vals = e.baseVals)
 
 end RdraIsh.Deep
 
@@ -1704,6 +1704,7 @@ structure Checked (M : Model) (T : TS) (β : Bounds) : Prop where
   ents : entsOk T = true
   vars : varsOk M T = true
   named : ∀ b ∈ T.acts, ∃ a ∈ M.acts, a.name = b.name
+  cnames : ∀ e ∈ M.ents, (e.cols.map (·.name)).Nodup' = true
   acts : ∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧
     actOk M T β.intMax a b = true
   init : initOk M T β = true
@@ -1711,10 +1712,10 @@ structure Checked (M : Model) (T : TS) (β : Bounds) : Prop where
 theorem Checked.of {β : Bounds} (h : check M T β = true) : Checked M T β := by
   simp only [check, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true,
     beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, -⟩, hn⟩, hmn⟩, he⟩, hi⟩, hv⟩, -⟩, hnamed⟩, hacts⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, -⟩, hn⟩, hmn⟩, he⟩, hi⟩, hv⟩, -⟩, hnamed⟩, hcn⟩, hacts⟩ := h
   have hn' := hn
   simp only [namesOk, Bool.and_eq_true] at hn'
-  refine ⟨Core0.of hc, hn, hn'.1.1.1, hn'.2, hmn, he, hv, hnamed, fun a ha => ?_, hi⟩
+  refine ⟨Core0.of hc, hn, hn'.1.1.1, hn'.2, hmn, he, hv, hnamed, hcn, fun a ha => ?_, hi⟩
   have := hacts a ha
   split at this
   · exact ⟨_, by assumption, this⟩
@@ -1738,7 +1739,7 @@ theorem actOk_row {m : Nat} {a : Act} {b : Built.Action} (hab : actOk M T m a b 
     Built.Action.local T bi a.kind b = true ∧ ∃ ex xs, encRow T bi e x = some (ex, xs) ∧
       (∀ r ∈ a.post m e rowHolds (fun _ _ _ => none) [] x,
         r.owners = [] ∧ r.runs = [] ∧ (encRow T bi e r).isSome ∧
-        (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex = .absent → r.vals = e.baseVals)) ∧
+        (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex ≠ .present → r.vals = e.baseVals)) ∧
       sameSet (((a.post m e rowHolds (fun _ _ _ => none) [] x).map (encRow T bi e)).filterMap id)
         (builtPosts T bi en (e.cols.filterMap fun c => colVar T bi c.name) b
           (oneRow T bi en ex xs)) = true := by
@@ -1767,7 +1768,7 @@ theorem actOk_row {m : Nat} {a : Act} {b : Built.Action} (hab : actOk M T m a b 
       · exact absurd hpr hp
       · exact hp
     · rcases hab with hab | hab
-      · exact absurd har hab
+      · exact absurd hab har
       · exact hab
 
 /-- The successors of a model action's built action from `enc s`, over all its bindings, are
@@ -1807,7 +1808,7 @@ theorem act_step {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T �
   have hxv : (s.row a.ent k).vals ∈
       (if a.kind = .create then [e.baseVals] else rowVals T β.intMax bi e) := by
     split
-    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa hkex]
+    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa (by rw [hkex]; decide)]
     · rename_i hcr; rw [if_neg hcr] at hkex; exact hxp hkex
   obtain ⟨-, ex, xs, hy, hposts, hsame⟩ := actOk_row hab he hbi hen hxo hxr hxv hkex
   exact slot_step (entVars_of_entsOk hc.ents bi) hc.tnames hen
@@ -1892,7 +1893,7 @@ theorem inv_succ {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T �
   have hxv : (s.row a.ent k).vals ∈
       (if a.kind = .create then [e.baseVals] else rowVals T β.intMax bi e) := by
     split
-    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa hkex]
+    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa (by rw [hkex]; decide)]
     · rename_i hcr; rw [if_neg hcr] at hkex; exact hxp hkex
   obtain ⟨-, -, -, -, hposts, -⟩ := actOk_row hab he hbi hen hxo hxr hxv hkex
   have hr9 := hposts r hr

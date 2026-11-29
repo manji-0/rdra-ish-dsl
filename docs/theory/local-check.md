@@ -57,8 +57,8 @@ of entity `i`'s rows.
   its columns is a column var of it (`entsOk`); no other var is an existence var of it
   (`namesOk`).
 - **C4 (vars).** Every built var is an existence or a column of a model entity's column
-  (`varsOk`), and at most one built var per (entity, column name) (`namesOk`), so `ν` is a
-  function and injective.
+  (`varsOk`), and at most one built var per (entity, column name) (`namesOk`); a model
+  entity's column names are distinct (`check`); so `ν` is a function and injective.
 - **C5 (initial values).** For every model entity `i`: `ι(i)` has `β.slots i` slots, is
   pre-existing iff no action of `M` creates `i`, and has no owners; every var starts at its base
   (`Start.base`); for every column `c` with a var, `encVal(dom ν(i,c), c.base) = base ν(i,c)`, and the
@@ -80,7 +80,7 @@ of entity `i`'s rows.
   built state `oneRow(x)`, whose every slot is at base but slot 0 of `ι(i)`, which holds the
   encoding of `x` (`actOk`).
 - **C9 (closure).** Every row `Act.post` leaves from a row of `V(i)` has no owners and no run
-  marks, holds values of `V(i)`'s columns when present, and base values when absent
+  marks, holds values of `V(i)`'s columns when present, and base values otherwise
   (`actOk`).
 
 Here `V(i)` is the set of rows of entity `i` the check ranges over (`rowVals`): for an action
@@ -270,19 +270,21 @@ steps by the action of a name are the encodings of the model's steps by the acti
 | S2 | `LocalSound.lean::bindings_enc` |
 | The theorem, 1 | `LocalInit.lean::inits_sound`, `inits_enc` |
 | The theorem, 2 | `LocalSound.lean::act_step`, `succ_enc` |
-| The isomorphism | `LocalSound.lean::reach_enc`, `LocalInit.lean::check_sound` |
+| E1 | `LocalInj.lean::enc_inj`, with `length_reach` |
+| The isomorphism | `LocalSound.lean::reach_enc`, `LocalInit.lean::check_sound`, `LocalInj.lean::check_iso` |
 
 The Lean `Inv` (`LocalSound.lean::Inv`) asks of every row that it has an encoding (`encRow` is
-`some`), in place of the prose's domains, and says nothing of a deleted row's values, which no
-step reads. E1 is not formalized: the Lean theorem shows that `enc` maps the model's reachable
-states onto the built system's and matches the steps, action by name, which is what holds a
-verdict on built states to the model; that the map is one to one is the prose's E1 alone.
+`some`), in place of the prose's domains: `encVal` is injective on every value it encodes
+(`LocalInj.lean::encVal_inj`), so E1 needs no domain. E1 also reads that a model entity's
+column names are distinct, which the check now tests, and that a reachable state has one row
+list per model entity (`length_reach`).
 
 Writing the proof found five facts the check had not tested, now part of it: the built entity
 names, the column vars per (entity, name), the existence vars per entity and the built action
 names are each distinct (`namesOk`), the model entity names too, every built action has a model
 action of its name, a create is checked on the base row (C8), the base values are a row of
-`V(i)` (C5), and a row `Act.post` leaves stays in `V(i)`, absent rows at base (C9).
+`V(i)` (C5), a row `Act.post` leaves stays in `V(i)`, rows not present at base (C9), and
+a model entity's column names are distinct (C4, for E1).
 
 ## What the proof assumes
 

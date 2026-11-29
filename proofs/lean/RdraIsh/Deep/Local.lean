@@ -196,7 +196,7 @@ def actOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Built.Action) : Bool :=
           -- C9: a row the step leaves is one the check ranges over (its values in the domains).
           posts.all (fun r => r.owners.isEmpty && r.runs.isEmpty &&
             (r.ex != .present || (rowVals T m bi e).contains r.vals) &&
-            (r.ex != .absent || r.vals == e.baseVals)) &&
+            (r.ex == .present || r.vals == e.baseVals)) &&
           want.all Option.isSome &&
             sameSet (want.filterMap id) (builtPosts T bi en vars b (oneRow T bi en ex xs))
   | _, _ => false
@@ -255,6 +255,7 @@ def check (M : Model) (T : TS) (β : Bounds) : Bool :=
     initOk M T β && varsOk M T &&
     M.acts.length == T.acts.length &&
     T.acts.all (fun b => M.acts.any (·.name == b.name)) &&
+    M.ents.all (fun e => (e.cols.map (·.name)).Nodup') &&
     M.acts.all fun a =>
       match T.acts.find? (·.name == a.name) with
       | some b => actOk M T β.intMax a b
@@ -270,6 +271,8 @@ def checkWhy (M : Model) (T : TS) (β : Bounds) : String :=
   else if M.acts.length != T.acts.length then s!"{M.acts.length} actions, {T.acts.length} built"
   else if !T.acts.all (fun b => M.acts.any (·.name == b.name)) then
     "a built action no action of the model names"
+  else if !M.ents.all (fun e => (e.cols.map (·.name)).Nodup') then
+    "two columns of one name in a model entity"
   else match M.acts.find? fun a => match T.acts.find? (·.name == a.name) with
       | some b => !actOk M T β.intMax a b
       | none => true with
