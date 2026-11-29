@@ -123,6 +123,19 @@ CTI clauses ([z3.md](./z3.md); claims B1 to B18).
   JVMs against processes (T11); the scheduling knobs (T12); Kani harnesses (T13); shadow
   twins (T14); mutation runs (T15); the Int range (T16).
 
+### The syntax
+
+Every engine reads the model through one lexer and parser ([syntax.md](./syntax.md); claims S1
+to S6), so a fault there would be shared by all of them.
+
+- The lexer tiles its input: every byte is whitespace or in exactly one token, comment, or
+  reported error (S1). Parsing and formatting terminate without panicking on every input (S2).
+- An error-free parse covers every token, and a syntax error makes every command that reads the
+  model fail without a verdict (S3).
+- The printer is a right inverse of the parser: a parsed AST prints to text that parses back to
+  it (S4). The grammar is written down as a parsing expression grammar, with the side conditions
+  the parser checks (S5). A legacy form is an error that names its current form (S6).
+
 ## Trust base and assumptions
 
 <a id="trust-base"></a>
@@ -138,7 +151,8 @@ verifies:
   devShell's 1.8.0 pre-release on JDK 25.
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the
   parser, `build_model`, the choice of a cone, the staging of a property cone's runs, the
-  quotient tables of a reduced cone, and `TlaNames`.
+  quotient tables of a reduced cone, and `TlaNames`. The parser's own guarantees, and the
+  libraries it rests on (logos, chumsky), are S1 to S6 of [syntax.md](./syntax.md).
 - **Paper arguments** that are sketches, not proofs: the nested case of the reduction (A8),
   the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
   [summary by evidence class](./claims.md#summary-by-evidence-class).
@@ -366,6 +380,18 @@ not a bound on what exists.
 - **T15.** No TLC-side mutation run has completed, so it has no kill rate; the mutation runs
   start only by hand and are no required check.
 
+**The syntax**
+
+- **S1.** Rests on logos, which the project does not verify.
+- **S2.** The argument is relative to chumsky's documented behaviour; the fuzzing draws a finite
+  set of inputs and mutates no file of 20 KB or more.
+- **S4.** The generator draws names from fixed pools, writes metadata values quoted and writes no
+  comments; bare metadata values and comments are checked on the sample files only.
+- **S5.** Only one direction is tested (what the generator builds, the parser accepts); that the
+  parser accepts nothing outside the written grammar is a reading of the code.
+- **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
+  instead of an error has no live case.
+
 **Process**
 
 - None of the CI checks is required: main has no branch protection and the repository no
@@ -385,6 +411,7 @@ not a bound on what exists.
 | [(b) Theorem proving with z3](./z3.md) | The SMT encoding (`prove/smt.rs`, `prove/encode.rs`), what is folded and how Int terms are bounded; induction with Houdini; the lemma candidate shapes; what `proved` covers for any number of rows and what `.lemma()` adds to the trust base; rlimit determinism; the certificate cache; how proof and BFS refutation interact. Claims B1 to B18. |
 | [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model. Claims N1 to N18. |
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |
+| [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
 
 Each theme document takes its rows of the [claims inventory](./claims.md) as its table of
 contents: it states each of its claims as a proposition in the notation of
