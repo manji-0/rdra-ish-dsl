@@ -28,7 +28,7 @@ list. Run it only when an item says it is needed, and say which item that was.
    runs whole with `cargo test` instead. A pull request that touches codegen (the `codegen`
    output of the `changes` job) also runs the slow `codegen_*` tests. On main (scheduled or by
    hand) the job also runs the slow list and fails on any test outside it that took over
-   10 s (`scripts/check-test-times.py`). The PR's checks,
+   10 s (`scripts/check-test-times.py`); on a pull request the same check only warns. The PR's checks,
    green on a head that contains the latest main, are the merge gate. Do not run these
    locally to gate a merge. Locally run only what Actions cannot: behaviour that differs on
    macOS (Actions runs on ubuntu).
