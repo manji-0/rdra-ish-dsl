@@ -787,9 +787,9 @@ theorem Core0.of {M : Model} (h : M.core0 = true) : Core0 M := by
 
 /-- Lemma S1: in `Core₀`, a successor of `s` is `s` with one row replaced, at a slot an action
 binds, by a row of `Act.post` read with `rowHolds`, no parent and no owners. -/
-theorem succ_core0 {M : Model} (hc : Core0 M) {m : Nat} {s t : State} :
-    (∃ l, (l, t) ∈ M.succ m s) ↔
-      ∃ a ∈ M.acts, ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
+theorem succ_core0_label {M : Model} (hc : Core0 M) {m : Nat} {s t : State} (j : Nat) :
+    (∃ l, (l, t) ∈ M.succ m s ∧ l.act = j) ↔
+      ∃ a, M.acts[j]? = some a ∧ ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
         ∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) [] (s.row a.ent k), t = s.put a.ent k r := by
   -- The model's post with its guard predicate and parent is the check's.
   have hpost : ∀ a ∈ M.acts, ∀ e (k : Nat) os, os = [] →
@@ -811,20 +811,20 @@ theorem succ_core0 {M : Model} (hc : Core0 M) {m : Nat} {s t : State} :
     have : c ∈ M.ents := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hci)
     simp [hc.keys c this]
   constructor
-  · rintro ⟨l, h⟩
+  · rintro ⟨l, h, rfl⟩
     have hsa : (l, t) ∈ M.succActs m s := by
       unfold Model.succ at h
       rw [hc.splits] at h
       simpa using h
-    rcases Model.mem_succActs hsa with ⟨a, e, k, os, r, ha, -, he, hk, hr, rfl, -, hos⟩ |
+    rcases Model.mem_succActs hsa with ⟨a, e, k, os, r, ha, -, he, hk, hr, rfl, -, hos, hj⟩ |
         ⟨a, o, -, -, -, -, -, -, -, -, ha, ho, -⟩
     · have he' : e ∈ M.ents := List.mem_of_getElem? he
       rw [hpost a ha e k os ((hown a e he' os).mp hos)] at hr
-      exact ⟨a, ha, e, he, k, hk, r, hr, rfl⟩
+      exact ⟨a, hj, e, he, k, hk, r, hr, rfl⟩
     · rw [hc.other a ha] at ho; cases ho
-  · rintro ⟨a, ha, e, he, k, hk, r, hr, rfl⟩
-    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp ha
-    refine ⟨{ act := j, slot := k }, ?_⟩
+  · rintro ⟨a, hj, e, he, k, hk, r, hr, rfl⟩
+    have ha := List.mem_of_getElem? hj
+    refine ⟨{ act := j, slot := k }, ?_, rfl⟩
     unfold Model.succ
     rw [hc.splits]
     simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil]
@@ -839,6 +839,20 @@ theorem succ_core0 {M : Model} (hc : Core0 M) {m : Nat} {s t : State} :
     refine ⟨[], (hown a e he' []).mpr rfl, r, ?_, rfl⟩
     rw [hpost a ha e k [] rfl]
     exact hr
+
+/-- Lemma S1 without the label. -/
+theorem succ_core0 {M : Model} (hc : Core0 M) {m : Nat} {s t : State} :
+    (∃ l, (l, t) ∈ M.succ m s) ↔
+      ∃ a ∈ M.acts, ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
+        ∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) [] (s.row a.ent k), t = s.put a.ent k r := by
+  constructor
+  · rintro ⟨l, h⟩
+    obtain ⟨a, hj, rest⟩ := (succ_core0_label hc l.act).mp ⟨l, h, rfl⟩
+    exact ⟨a, List.mem_of_getElem? hj, rest⟩
+  · rintro ⟨a, ha, rest⟩
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp ha
+    obtain ⟨l, h, -⟩ := (succ_core0_label hc j).mpr ⟨a, hj, rest⟩
+    exact ⟨l, h⟩
 
 end RdraIsh.Deep
 
@@ -1808,40 +1822,46 @@ namespace RdraIsh.Deep
 
 variable {M : Model} {T : TS}
 
-/-- Part 2 of the theorem: from the encoding of a state satisfying `Inv`, the built system's
-successors are the encodings of the model's. -/
-theorem succ_enc {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T β.intMax s)
-    (t : Built.State) :
-    (∃ j, (j, t) ∈ T.succ (enc M T s)) ↔
-      ∃ l t0, (l, t0) ∈ M.succ β.intMax s ∧ t = enc M T t0 := by
-  have hmem : ∀ j, (j, t) ∈ T.succ (enc M T s) ↔ ∃ b, T.acts[j]? = some b ∧
-      t ∈ (T.bindings (enc M T s) b.params).flatMap (fun bd =>
-        (T.effects b bd (enc M T s)).filter fun t =>
-          b.guards.all fun g => T.eval (enc M T s) t bd [] g) := by
-    intro j
-    simp only [TS.succ, List.mem_flatMap, List.mem_map, List.mem_filter, Prod.mk.injEq,
-      Prod.exists, List.mem_zipIdx_iff_getElem?]
-    constructor
-    · rintro ⟨b, i, hb, bd, hbd, t', ⟨ht', hg⟩, rfl, rfl⟩
-      exact ⟨b, hb, bd, hbd, ht', hg⟩
-    · rintro ⟨b, hb, bd, hbd, ht', hg⟩
-      exact ⟨b, j, hb, bd, hbd, t, ⟨ht', hg⟩, rfl, rfl⟩
+theorem mem_succ_iff (S : Built.State) (j : Nat) (t : Built.State) :
+    (j, t) ∈ T.succ S ↔ ∃ b, T.acts[j]? = some b ∧
+      t ∈ (T.bindings S b.params).flatMap (fun bd =>
+        (T.effects b bd S).filter fun t => b.guards.all fun g => T.eval S t bd [] g) := by
+  simp only [TS.succ, List.mem_flatMap, List.mem_map, List.mem_filter, Prod.mk.injEq,
+    Prod.exists, List.mem_zipIdx_iff_getElem?]
   constructor
-  · rintro ⟨j, hj⟩
-    obtain ⟨b, hb, ht⟩ := (hmem j).mp hj
+  · rintro ⟨b, i, hb, bd, hbd, t', ⟨ht', hg⟩, rfl, rfl⟩
+    exact ⟨b, hb, bd, hbd, ht', hg⟩
+  · rintro ⟨b, hb, bd, hbd, ht', hg⟩
+    exact ⟨b, j, hb, bd, hbd, t, ⟨ht', hg⟩, rfl, rfl⟩
+
+/-- Part 2 of the theorem: from the encoding of a state satisfying `Inv`, the built system's
+successors by an action of a name are the encodings of the model's by the action of that name. -/
+theorem succ_enc {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T β.intMax s)
+    (t : Built.State) (n : String) :
+    (∃ j b, T.acts[j]? = some b ∧ b.name = n ∧ (j, t) ∈ T.succ (enc M T s)) ↔
+      ∃ l t0 a, (l, t0) ∈ M.succ β.intMax s ∧ M.acts[l.act]? = some a ∧ a.name = n ∧
+        t = enc M T t0 := by
+  constructor
+  · rintro ⟨j, b, hb, rfl, hj⟩
+    obtain ⟨b', hb', ht⟩ := (mem_succ_iff _ j t).mp hj
+    rw [hb] at hb'; cases hb'
     have hbm := List.mem_of_getElem? hb
     obtain ⟨a, ha, han⟩ := hc.named b hbm
     obtain ⟨b', hf, hab⟩ := hc.acts a ha
     rw [han, find?_name (name := (·.name)) hc.anames hbm] at hf
     cases hf
     obtain ⟨e, he, k, hk, r, hr, rfl⟩ := (act_step hc hI hab t).mp ht
-    obtain ⟨l, hl⟩ := (succ_core0 hc.core).mpr ⟨a, ha, e, he, k, hk, r, hr, rfl⟩
-    exact ⟨l, _, hl, rfl⟩
-  · rintro ⟨l, t0, hl, rfl⟩
-    obtain ⟨a, ha, e, he, k, hk, r, hr, rfl⟩ := (succ_core0 hc.core).mp ⟨l, hl⟩
-    obtain ⟨b, hf, hab⟩ := hc.acts a ha
+    obtain ⟨ja, hja⟩ := List.mem_iff_getElem?.mp ha
+    obtain ⟨l, hl, hla⟩ := (succ_core0_label hc.core ja).mpr ⟨a, hja, e, he, k, hk, r, hr, rfl⟩
+    exact ⟨l, _, a, hl, hla ▸ hja, han, rfl⟩
+  · rintro ⟨l, t0, a, hl, hla, rfl, rfl⟩
+    obtain ⟨a', hja, e, he, k, hk, r, hr, rfl⟩ := (succ_core0_label hc.core l.act).mp ⟨l, hl, rfl⟩
+    rw [hla] at hja; cases hja
+    obtain ⟨b, hf, hab⟩ := hc.acts a (List.mem_of_getElem? hla)
+    have hbn : b.name = a.name := by simpa using List.find?_some hf
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (List.mem_of_find?_eq_some hf)
-    exact ⟨j, (hmem j).mpr ⟨b, hj, (act_step hc hI hab _).mpr ⟨e, he, k, hk, r, hr, rfl⟩⟩⟩
+    exact ⟨j, b, hj, hbn,
+      (mem_succ_iff _ j _).mpr ⟨b, hj, (act_step hc hI hab _).mpr ⟨e, he, k, hk, r, hr, rfl⟩⟩⟩
 
 theorem mem_rows_iff {s : State} {i : Nat} {r : Row} :
     r ∈ s.rows i ↔ ∃ k, k < (s.rows i).length ∧ s.row i k = r := by
