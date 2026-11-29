@@ -274,3 +274,37 @@ fn a_chain_that_reads_a_derived_column_twice_per_link_is_refused_by_its_size() {
         "{errs:?}"
     );
 }
+
+#[test]
+fn a_chain_that_asks_each_link_for_null_is_refused_by_its_size() {
+    // The lifecycle reads `d == null` as `d` neither true nor false, through `d`'s expression
+    // twice: sizes 1, 3, 7, 15, 31, 63, then 127 past the limit.
+    let nullable = |len| chain(len, "{p} == null").replace("Bool @derived", "Bool @null @derived");
+    let (model, diags) = build(&nullable(6));
+    assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+    assert!(column(&model, "Order", "d5").derived_expr.is_some());
+    let errs = errors(&nullable(40));
+    assert!(
+        matches!(
+            &errs[..],
+            [RdraError::DerivedChainTooLarge { column, size: 127, limit: 64, .. }] if column == "d6"
+        ),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn a_chain_of_constant_links_still_counts_each_link() {
+    // `d in (true, false, null)` holds whatever `d` is, so the lifecycle reads no
+    // expression through it; the count takes it once per link all the same.
+    let src =
+        chain(5000, "{p} in (true, false, null)").replace("Bool @derived", "Bool @null @derived");
+    let errs = errors(&src);
+    assert!(
+        matches!(
+            &errs[..],
+            [RdraError::DerivedChainTooLarge { column, size: 65, limit: 64, .. }] if column == "d64"
+        ),
+        "{errs:?}"
+    );
+}

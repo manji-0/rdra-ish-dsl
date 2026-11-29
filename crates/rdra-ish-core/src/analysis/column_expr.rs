@@ -98,7 +98,8 @@ pub(super) fn resolve_column_exprs(
 /// predicate per derived column passed through, and a chain of one-comparison links
 /// overflowed a debug build's 2 MiB worker-thread stack between 550 and 700 links (a
 /// three-comparison link near 350). The count also bounds the substitution's size, which
-/// doubles per link when an expression reads one derived column twice.
+/// doubles per link when an expression reads one derived column twice, or reads it through
+/// a comparison the lifecycle expands twice (`d == null`).
 const DERIVED_CHAIN_LIMIT: u64 = 64;
 
 /// The columns `col`'s `@derived` expression reads, one per mention.
@@ -186,7 +187,7 @@ fn check_derived_reads(
             }
             path.pop();
             mark[i] = Mark::Done;
-            size[i] = substituted_size(&columns[i], &size, index);
+            size[i] = substituted_size(columns, &columns[i], &size, index);
             let over = |k: usize| size[k] > DERIVED_CHAIN_LIMIT;
             if !reads[i].is_empty() && over(i) && !reads[i].iter().any(|&k| over(k)) {
                 push_error(
@@ -206,9 +207,20 @@ fn check_derived_reads(
 }
 
 /// The comparisons of `col`'s logical `@derived` expression, each derived column it reads
-/// replaced by its own count: what the lifecycle builds when a predicate reads `col`.
-/// A column on a cycle counts what is known of it so far; the cycle is reported anyway.
-fn substituted_size(col: &ModelColumn, size: &[u64], index: impl Fn(&str) -> Option<usize>) -> u64 {
+/// replaced by its own count as many times as the lifecycle builds it there, and at least
+/// once: what the lifecycle builds when a predicate reads `col`. A comparison of a logical
+/// derived column with values is read through its expression once or twice
+/// (`DerivedReading::most_reads`: once for `d == true`, twice for `d == null`,
+/// `d == present` or `d in (true, false)`), so a chain of those doubles per link. One that
+/// is constant (`d in (true, false, null)`) reads it no time, but counts once, so the limit
+/// still bounds the chain's length. A column on a cycle counts what is known of it so far;
+/// the cycle is reported anyway.
+fn substituted_size(
+    columns: &[ModelColumn],
+    col: &ModelColumn,
+    size: &[u64],
+    index: impl Fn(&str) -> Option<usize>,
+) -> u64 {
     let Some(DerivedExpr::Logical(expr)) = &col.derived_expr else {
         return 0;
     };
@@ -219,10 +231,18 @@ fn substituted_size(col: &ModelColumn, size: &[u64], index: impl Fn(&str) -> Opt
                 CmpRhs::Column(c) => Some(c.as_str()),
                 _ => None,
             };
+            let reads = |j: usize| match (&columns[j].derived_expr, prop.derived_outcomes()) {
+                (Some(DerivedExpr::Logical(_)), Some(outcomes)) => {
+                    DerivedReading::most_reads(outcomes).max(1)
+                }
+                _ => 1,
+            };
             std::iter::once(prop.lhs_column.as_str())
                 .chain(rhs)
                 .filter_map(&index)
-                .fold(1u64, |n, j| n.saturating_add(size[j]))
+                .fold(1u64, |n, j| {
+                    n.saturating_add(reads(j).saturating_mul(size[j]))
+                })
         })
         .fold(0u64, u64::saturating_add)
 }

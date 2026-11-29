@@ -110,6 +110,103 @@ impl ComparisonProp {
     }
 }
 
+/// What a comparison of a logical `@derived` column `d` with values gives where `d` is true,
+/// where it is false, and where it is null: `Some(holds)`, or `None` for unknown.
+pub type DerivedOutcomes = [Option<bool>; 3];
+
+impl ComparisonProp {
+    /// `d op v` over a logical `@derived` column `d` and values (`d == true`, `d != false`,
+    /// `d in (true, present)`, `d == null`): what the comparison gives where `d` is true,
+    /// false, and null. `in` is the `or` of its equalities, `!=` and `not in` their negation:
+    /// a Bool value is unknown on a null `d`, `null` holds there and `present` fails there,
+    /// as for a column with a variable. `None` for any other right-hand side or operator.
+    pub fn derived_outcomes(&self) -> Option<DerivedOutcomes> {
+        let values: &[EffectValue] = match &self.rhs {
+            CmpRhs::Value(v) => std::slice::from_ref(v),
+            CmpRhs::Values(vs) => vs,
+            CmpRhs::Column(_) | CmpRhs::IntLit(_) | CmpRhs::Now => return None,
+        };
+        if !values.iter().all(|v| {
+            matches!(
+                v,
+                EffectValue::Bool(_) | EffectValue::Null | EffectValue::Present
+            )
+        }) {
+            return None;
+        }
+        let negated = match self.op {
+            CmpOpModel::Eq | CmpOpModel::In => false,
+            CmpOpModel::Ne | CmpOpModel::NotIn => true,
+            CmpOpModel::Lt | CmpOpModel::Gt | CmpOpModel::Le | CmpOpModel::Ge => return None,
+        };
+        let present = values.contains(&EffectValue::Present);
+        let on = |b: bool| Some(present || values.contains(&EffectValue::Bool(b)));
+        let on_null = if values.contains(&EffectValue::Null) {
+            Some(true)
+        } else if values.iter().any(|v| matches!(v, EffectValue::Bool(_))) {
+            None
+        } else {
+            Some(false)
+        };
+        Some([on(true), on(false), on_null].map(|o| o.map(|holds| holds != negated)))
+    }
+}
+
+/// How the lifecycle reads a comparison with `outcomes` over `d` at `polarity` (where it is
+/// not `not polarity`), through `passes(e, true)` (`e` is not false) and `passes(e, false)`
+/// (`e` is not true) of `d`'s expression `e`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DerivedReading {
+    /// No read: the comparison is the constant.
+    Const(bool),
+    /// `passes(e, polarity)`, negated when `negated`.
+    One { polarity: bool, negated: bool },
+    /// `passes(e, true) and passes(e, false)` (`d` is null), negated when `negated`.
+    Both { negated: bool },
+}
+
+impl DerivedReading {
+    pub fn of(outcomes: DerivedOutcomes, polarity: bool) -> Self {
+        let fails = outcomes.map(|o| o == Some(!polarity));
+        let one = |polarity, negated| DerivedReading::One { polarity, negated };
+        match fails {
+            [false, false, false] => DerivedReading::Const(true),
+            [true, true, true] => DerivedReading::Const(false),
+            // Not true.
+            [true, false, false] => one(false, false),
+            // Not false.
+            [false, true, false] => one(true, false),
+            // False.
+            [true, false, true] => one(true, true),
+            // True.
+            [false, true, true] => one(false, true),
+            // Null.
+            [true, true, false] => DerivedReading::Both { negated: false },
+            // Not null.
+            [false, false, true] => DerivedReading::Both { negated: true },
+        }
+    }
+
+    /// How many times the reading builds `d`'s expression.
+    pub fn reads(self) -> u64 {
+        match self {
+            DerivedReading::Const(_) => 0,
+            DerivedReading::One { .. } => 1,
+            DerivedReading::Both { .. } => 2,
+        }
+    }
+
+    /// The most times a comparison with `outcomes` builds `d`'s expression at either
+    /// polarity: a `not` around it flips the polarity it is read at.
+    pub fn most_reads(outcomes: DerivedOutcomes) -> u64 {
+        [true, false]
+            .map(|p| DerivedReading::of(outcomes, p).reads())
+            .into_iter()
+            .max()
+            .unwrap_or(0)
+    }
+}
+
 /// `drives(origin, Entity.column op rhs, true/false)` で宣言された
 /// 比較命題の真偽効果（解析後）。
 #[derive(Debug, Clone)]
