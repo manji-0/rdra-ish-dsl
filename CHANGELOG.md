@@ -501,6 +501,12 @@ No sample changes verdict.
 - `@derived` columns that read each other overflowed the stack (exit 134); they are now
   `DerivedColumnCycle`, and a long chain `DerivedChainTooLarge`.
 - A chain of about 7,000 `and`s overflowed the stack of `check`; it is now a syntax error.
+- On Windows, `check` overflowed the 1 MiB stack of the process's first thread on an
+  expression at the 256-level limit, and on a chain past it. The CLI and the language
+  server now run on a thread with 64 MiB of reserved stack, as do the workers of
+  exploration, `verify` and the proof, whatever the OS gives the first thread. A debug build
+  takes about 1.1 MiB at the limit (docs/theory S2). Exit codes, output and the `tool error:`
+  line of a panic are unchanged.
 - A packed state past `u32::MAX` bits panicked; it is now `StateTooWide` (P50).
 - The lifts of a counterexample no longer panic on a path they cannot follow (P20): each
   such path is a fault of the tool.

@@ -116,7 +116,9 @@ impl Adjacency {
         }
         let moves = || moves().filter(|(from, to)| from != to);
         std::thread::scope(|scope| {
-            let preds = scope.spawn(|| Csr::new(n, || moves().map(|(from, to)| (to, from))));
+            let preds = crate::stack::spawn_scoped(scope, || {
+                Csr::new(n, || moves().map(|(from, to)| (to, from)))
+            });
             let succs = Csr::new(n, moves);
             Adjacency {
                 succs,

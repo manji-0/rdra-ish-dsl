@@ -1509,8 +1509,8 @@ fn deep_model(name: &str, body: &str) -> PathBuf {
 
 /// A rule whose `and` chain nests past the parser's limit is a syntax error: `check` and `fmt`
 /// exit 1 with the error at the expression, not 134 (a stack overflow) or 101 (a panic). The
-/// chain is past the 2,500 operands at which a debug build of `check` overflowed its 8 MiB
-/// stack before the limit (claim S2 of docs/theory/syntax.md).
+/// chain is past the 2,500 operands at which a debug build of `check` overflows an 8 MiB stack
+/// without the limit (claim S2 of docs/theory/syntax.md).
 #[test]
 fn a_chain_past_the_nesting_limit_is_a_syntax_error_not_a_crash() {
     let chain = vec!["(Order.status == paid)"; 4_000].join(" and ");
@@ -1542,6 +1542,57 @@ fn a_chain_at_the_nesting_limit_is_checked() {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(0), "{command}: {stdout}{stderr}");
+    }
+}
+
+/// `rdra_ish_cli::run_from` of `rdra-ish <command> <file>` on a thread of `stack` bytes, through
+/// `on_tool_stack` (the CLI's entry, as `main` runs it) or not. A walk that overflows the stack
+/// aborts the test process.
+fn run_in_process(stack: usize, through_tool_stack: bool, command: &str, file: &Path) -> bool {
+    let mut args = vec!["rdra-ish".to_string(), command.to_string()];
+    if command == "verify" {
+        args.push("--no-prove".to_string());
+    }
+    args.push(file.to_str().unwrap().to_string());
+    std::thread::Builder::new()
+        .stack_size(stack)
+        .spawn(move || {
+            if through_tool_stack {
+                rdra_ish_cli::on_tool_stack(move || rdra_ish_cli::run_from(args))
+            } else {
+                rdra_ish_cli::run_from(args)
+            }
+            .is_ok()
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// The CLI does not run on the stack it was started on: from a 1 MiB thread, the stack of a
+/// Windows process's first thread, `check` and `verify` decide the chain at the limit. A debug
+/// build's walks of it take about 1.1 MiB, so in such a build `run_from` on the 1 MiB thread
+/// itself overflows.
+#[test]
+fn a_chain_at_the_nesting_limit_is_checked_from_a_one_mib_thread() {
+    let operands = ["(Order.status == open)", "(Order.status == paid)"];
+    let chain: Vec<&str> = (0..256).map(|i| operands[i % 2]).collect();
+    let file = deep_model("check_cli_limit_chain_1mib", &chain.join(" or "));
+    for command in ["check", "verify"] {
+        assert!(run_in_process(1 << 20, true, command, &file), "{command}");
+    }
+}
+
+/// The CLI's stack holds sixteen times what `check` and `verify` take on the chain at the limit:
+/// both decide it on a sixteenth of `STACK_SIZE`.
+#[test]
+fn the_tool_stack_holds_sixteen_times_the_walks_at_the_nesting_limit() {
+    let operands = ["(Order.status == open)", "(Order.status == paid)"];
+    let chain: Vec<&str> = (0..256).map(|i| operands[i % 2]).collect();
+    let file = deep_model("check_cli_limit_chain_margin", &chain.join(" or "));
+    for command in ["check", "verify"] {
+        let stack = rdra_ish_core::stack::STACK_SIZE / 16;
+        assert!(run_in_process(stack, false, command, &file), "{command}");
     }
 }
 

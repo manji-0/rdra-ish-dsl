@@ -29,6 +29,7 @@ pub mod screen_flow;
 pub mod semref;
 #[cfg(feature = "shadow")]
 pub mod shadow;
+pub mod stack;
 
 /// Whether this build has the `shadow` feature (#275): every fast function with a reference
 /// twin also runs the twin, and `shadow_assert!` checks as in a debug build.

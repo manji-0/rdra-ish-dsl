@@ -8,6 +8,7 @@
 //! chooses the next run and its workers from what is free and what BFS has counted, and `Pool`
 //! runs the jobs one `pick` at a time. The state-model runs keep `run_budgeted`.
 
+use rdra_ish_core::stack::spawn_scoped;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -104,7 +105,7 @@ pub(super) fn run_budgeted<R: Send>(
     let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for _ in 0..threads.clamp(1, order.len().max(1)) {
-            s.spawn(|| {
+            spawn_scoped(s, || {
                 while let Some(&job) = order.get(next.fetch_add(1, Ordering::SeqCst)) {
                     let mut hold = budget.hold(charge(job));
                     let in_flight = order.len() - finished.load(Ordering::SeqCst);
@@ -381,7 +382,7 @@ impl Pool {
         let done: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::new());
         std::thread::scope(|s| {
             for _ in 0..threads {
-                s.spawn(|| {
+                spawn_scoped(s, || {
                     while let Some((started, mut slot)) = self.next(&want) {
                         let job = started.job;
                         let result = run(started, &mut slot);

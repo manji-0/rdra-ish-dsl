@@ -198,11 +198,16 @@ impl Drop for Workspace {
     }
 }
 
-/// A fresh workspace root under the temp directory, with an `rdra.toml` and a `.git`.
+/// A fresh workspace root under the temp directory, with an `rdra.toml` and a `.git`. Each call
+/// of the process gets its own root: the clock alone does not tell apart two tests that start
+/// at once (macOS reads it in microseconds), and the first of them to end would remove the
+/// root under the other's server.
 pub fn workspace(prefix: &str) -> Workspace {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let root = std::env::temp_dir().join(format!(
-        "{prefix}_{}_{}",
+        "{prefix}_{}_{}_{}",
         std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
