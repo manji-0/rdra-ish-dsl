@@ -1,4 +1,5 @@
 import RdraIsh.Deep.Local
+import RdraIsh.Deep.Props
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
@@ -756,5 +757,87 @@ theorem post_parent_congr {a : Act} {m : Nat} {e : Ent} {h : Row → Guard → B
     apply List.map_congr_left
     intro w hw
     rw [options_read_congr (hc w hw)]
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+/-- What `Model.core0` gives, unpacked. -/
+structure Core0 (M : Model) : Prop where
+  splits : M.splits = []
+  keys : ∀ e ∈ M.ents, e.keys = []
+  other : ∀ a ∈ M.acts, a.other = none
+  guards : ∀ a ∈ M.acts, ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []
+  copies : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none
+
+theorem Core0.of {M : Model} (h : M.core0 = true) : Core0 M := by
+  simp only [Model.core0, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨hs, hk⟩, -⟩, ha⟩ := h
+  refine ⟨hs, hk, fun a hm => (ha a hm).1.1, fun a hm g hg rd hrd => ?_,
+    fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1⟩
+  simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
+  rcases hg with rfl | ⟨w, hw, c, hc, hcg⟩
+  · exact (ha a hm).1.2 rd hrd
+  · have := ((ha a hm).2 w hw c hc).2
+    rw [hcg] at this
+    simp only [Option.all_some, List.all_eq_true, Bool.and_eq_true, beq_iff_eq,
+      List.isEmpty_iff] at this
+    exact this rd hrd
+
+/-- Lemma S1: in `Core₀`, a successor of `s` is `s` with one row replaced, at a slot an action
+binds, by a row of `Act.post` read with `rowHolds`, no parent and no owners. -/
+theorem succ_core0 {M : Model} (hc : Core0 M) {m : Nat} {s t : State} :
+    (∃ l, (l, t) ∈ M.succ m s) ↔
+      ∃ a ∈ M.acts, ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
+        ∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) [] (s.row a.ent k), t = s.put a.ent k r := by
+  -- The model's post with its guard predicate and parent is the check's.
+  have hpost : ∀ a ∈ M.acts, ∀ e (k : Nat) os, os = [] →
+      a.post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os (s.row a.ent k) =
+        a.post m e rowHolds (fun _ _ _ => none) [] (s.row a.ent k) := by
+    intro a ha e k os hos
+    subst hos
+    rw [post_congr (h2 := rowHolds) fun x g hg => guardHolds_row M s a.ent k x (hc.guards a ha g hg),
+      post_parent_congr (hc.copies a ha)]
+  have hown : ∀ (a : Act) (e : Ent), e ∈ M.ents → ∀ os, os ∈ a.ownerChoices e s ↔ os = [] := by
+    intro a e he os
+    have hk := hc.keys e he
+    unfold Act.ownerChoices
+    split <;> simp [hk, cartesian, Ent.baseOwners]
+  have hdel : ∀ i k, M.deleteOk s i k = true := by
+    intro i k
+    simp only [Model.deleteOk, List.all_eq_true]
+    intro ⟨c, ci⟩ hci
+    have : c ∈ M.ents := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hci)
+    simp [hc.keys c this]
+  constructor
+  · rintro ⟨l, h⟩
+    have hsa : (l, t) ∈ M.succActs m s := by
+      unfold Model.succ at h
+      rw [hc.splits] at h
+      simpa using h
+    rcases Model.mem_succActs hsa with ⟨a, e, k, os, r, ha, -, he, hk, hr, rfl, -, hos⟩ |
+        ⟨a, o, -, -, -, -, -, -, -, -, ha, ho, -⟩
+    · have he' : e ∈ M.ents := List.mem_of_getElem? he
+      rw [hpost a ha e k os ((hown a e he' os).mp hos)] at hr
+      exact ⟨a, ha, e, he, k, hk, r, hr, rfl⟩
+    · rw [hc.other a ha] at ho; cases ho
+  · rintro ⟨a, ha, e, he, k, hk, r, hr, rfl⟩
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp ha
+    refine ⟨{ act := j, slot := k }, ?_⟩
+    unfold Model.succ
+    rw [hc.splits]
+    simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil]
+    unfold Model.succActs
+    simp only [List.mem_flatMap]
+    refine ⟨(a, j), List.mem_zipIdx_iff_getElem?.mpr hj, ?_⟩
+    simp only [hc.other a ha, he, List.mem_flatMap]
+    refine ⟨k, hk, ?_⟩
+    have he' : e ∈ M.ents := List.mem_of_getElem? he
+    simp only [hdel, Bool.not_true, Bool.and_false, Bool.false_eq_true, ite_false,
+      List.mem_flatMap, List.mem_map]
+    refine ⟨[], (hown a e he' []).mpr rfl, r, ?_, rfl⟩
+    rw [hpost a ha e k [] rfl]
+    exact hr
 
 end RdraIsh.Deep
