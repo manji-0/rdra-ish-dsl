@@ -1031,4 +1031,39 @@ theorem getV_setOwners_one {bd : List Nat} {k w p : Nat} {rhs : Built.Rhs} :
           exact hk
       | _ => exact getV_setOwners_one os h t hw hk
 
+theorem readsParent_core1 {M : Model} (hc : Core1 M) {a : Act} (ha : a ∈ M.acts) (ki : Nat) :
+    a.readsParent ki = false := by
+  simp only [Act.readsParent, Bool.or_eq_false_iff, List.any_eq_false]
+  refine ⟨?_, fun w hw => ?_⟩
+  · intro rd hrd
+    have := (hc.guards a ha a.guard (List.mem_cons_self ..) rd hrd).1
+    simp [this]
+  · intro hany
+    simp only [List.any_eq_true] at hany
+    obtain ⟨c, hc', hcond⟩ := hany
+    have hcopy := hc.copies a ha w hw c hc'
+    simp only [hcopy, Bool.or_false] at hcond
+    cases hg : c.guard with
+    | none => simp [hg] at hcond
+    | some g =>
+      have hmem : g ∈ Act.guards a := by
+        simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap]
+        exact Or.inr ⟨w, hw, c, hc', hg⟩
+      simp only [hg, Option.map_some, Option.getD_some, List.any_eq_true] at hcond
+      obtain ⟨rd, hrd, hp⟩ := hcond
+      have := (hc.guards a ha g hmem rd hrd).1
+      simp [this] at hp
+
+theorem ownerChoices_create {M : Model} (hc : Core1 M) {a : Act} (ha : a ∈ M.acts)
+    (hk : a.kind = .create) (e : Ent) (s : State) :
+    a.ownerChoices e s =
+      (cartesian ((e.keys.filter (!·.optional)).map fun k => s.presentSlots k.parent)).map
+        (fillOwners e.keys) := by
+  rw [← cartesian_fill]
+  simp only [Act.ownerChoices, hk, ↓reduceIte, readsParent_core1 hc ha, Bool.not_false,
+    Bool.and_true]
+  congr 1
+  conv => rhs; rw [← List.zipIdx_map_fst 0 e.keys, List.map_map]
+  rfl
+
 end RdraIsh.Deep
