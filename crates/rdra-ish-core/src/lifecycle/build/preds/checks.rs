@@ -6,12 +6,9 @@ use crate::lifecycle::types::{
     At, CmpOp, InvText, Invariant, ModelRef, Pred, Premise, Site, Term, Value,
 };
 use crate::model::{
-    CheckExpr, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue, EntityKey,
+    CheckExpr, CmpRhs, ComparisonProp, DerivedExpr, DerivedOutcomes, DerivedReading, EffectValue,
+    EntityKey,
 };
-
-/// What a comparison of a logical `@derived` column `d` with values gives where `d` is true,
-/// where it is false, and where it is null: `Some(holds)`, or `None` for unknown.
-type Outcomes = [Option<bool>; 3];
 
 impl<'m> Builder<'m> {
     /// `expr` as every rule reads a comparison: two-valued, so a null operand satisfies no
@@ -79,52 +76,23 @@ impl<'m> Builder<'m> {
         }
     }
 
-    /// `d op v` over a logical `@derived` column `d` and values (`d == true`, `d != false`,
-    /// `d in (true, present)`, `d == null`): `d`'s expression, and what the comparison gives
-    /// where `d` is true, false, and null. `in` is the `or` of its equalities, `!=` and
-    /// `not in` their negation: a Bool value is unknown on a null `d`, `null` holds there and
-    /// `present` fails there, as for a column with a variable. `passes` reads the comparison
-    /// through `d`'s expression, at most twice, which a chain of such columns repeats per link.
+    /// `d op v` over a logical `@derived` column `d` and values: `d`'s expression, and what
+    /// the comparison gives where `d` is true, false, and null
+    /// (`ComparisonProp::derived_outcomes`). `passes` reads the comparison through `d`'s
+    /// expression as `DerivedReading` says, at most twice, which a chain of such columns
+    /// repeats per link; analysis bounds the chain by that count (`DerivedChainTooLarge`).
     fn derived_cmp(
         &self,
         ek: EntityKey,
         prop: &ComparisonProp,
-    ) -> Option<(&'m CheckExpr, Outcomes)> {
+    ) -> Option<(&'m CheckExpr, DerivedOutcomes)> {
         if is_driven(self.model, ek, prop) {
             return None;
         }
         let Some(DerivedExpr::Logical(inner)) = self.derived(ek, &prop.lhs_column) else {
             return None;
         };
-        let values: &[EffectValue] = match &prop.rhs {
-            CmpRhs::Value(v) => std::slice::from_ref(v),
-            CmpRhs::Values(vs) => vs,
-            CmpRhs::Column(_) | CmpRhs::IntLit(_) | CmpRhs::Now => return None,
-        };
-        if !values.iter().all(|v| {
-            matches!(
-                v,
-                EffectValue::Bool(_) | EffectValue::Null | EffectValue::Present
-            )
-        }) {
-            return None;
-        }
-        let negated = match prop.op {
-            CmpOpModel::Eq | CmpOpModel::In => false,
-            CmpOpModel::Ne | CmpOpModel::NotIn => true,
-            CmpOpModel::Lt | CmpOpModel::Gt | CmpOpModel::Le | CmpOpModel::Ge => return None,
-        };
-        let present = values.contains(&EffectValue::Present);
-        let on = |b: bool| Some(present || values.contains(&EffectValue::Bool(b)));
-        let on_null = if values.contains(&EffectValue::Null) {
-            Some(true)
-        } else if values.iter().any(|v| matches!(v, EffectValue::Bool(_))) {
-            None
-        } else {
-            Some(false)
-        };
-        let outcomes = [on(true), on(false), on_null].map(|o| o.map(|holds| holds != negated));
-        Some((inner, outcomes))
+        Some((inner, prop.derived_outcomes()?))
     }
 
     /// `passes` for a comparison `derived_cmp` reads: `d` takes none of the values where the
@@ -135,33 +103,30 @@ impl<'m> Builder<'m> {
         ek: EntityKey,
         at: At,
         inner: &CheckExpr,
-        outcomes: Outcomes,
+        outcomes: DerivedOutcomes,
         polarity: bool,
         site: &Site,
     ) -> Pred {
-        let not = |p: Pred| Pred::Not(Box::new(p));
-        let fails = outcomes.map(|o| o == Some(!polarity));
-        match fails {
-            [false, false, false] => Pred::True,
-            [true, true, true] => Pred::False,
-            // Not true.
-            [true, false, false] => self.passes(ek, at, inner, false, site),
-            // Not false.
-            [false, true, false] => self.passes(ek, at, inner, true, site),
-            // Null.
-            [true, true, false] => Pred::And(vec![
-                self.passes(ek, at, inner, true, site),
-                self.passes(ek, at, inner, false, site),
-            ]),
-            // False.
-            [true, false, true] => not(self.passes(ek, at, inner, true, site)),
-            // True.
-            [false, true, true] => not(self.passes(ek, at, inner, false, site)),
-            // Not null.
-            [false, false, true] => not(Pred::And(vec![
-                self.passes(ek, at, inner, true, site),
-                self.passes(ek, at, inner, false, site),
-            ])),
+        let negate = |p: Pred, negated: bool| {
+            if negated {
+                Pred::Not(Box::new(p))
+            } else {
+                p
+            }
+        };
+        match DerivedReading::of(outcomes, polarity) {
+            DerivedReading::Const(true) => Pred::True,
+            DerivedReading::Const(false) => Pred::False,
+            DerivedReading::One { polarity, negated } => {
+                negate(self.passes(ek, at, inner, polarity, site), negated)
+            }
+            DerivedReading::Both { negated } => negate(
+                Pred::And(vec![
+                    self.passes(ek, at, inner, true, site),
+                    self.passes(ek, at, inner, false, site),
+                ]),
+                negated,
+            ),
         }
     }
 

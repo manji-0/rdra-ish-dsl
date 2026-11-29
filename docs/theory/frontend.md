@@ -65,7 +65,7 @@ renaming that renames every occurrence, and every name derived from it, maps eac
 renamed one.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::layout_and_names_do_not_change_the_built_system`
-builds every corpus case and formal-verification sample that builds without an error (94 at two
+builds every corpus case and formal-verification sample that builds without an error (95 at two
 rows per entity and `Int 0..3`, up to 600 states) and each of its four layouts, explores each
 system naively, and compares them by names. A planted fault, which clears the unique sets of the
 first declared entity, is caught as a difference between the layouts. The test found the fault of

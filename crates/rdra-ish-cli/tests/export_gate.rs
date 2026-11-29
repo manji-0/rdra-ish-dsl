@@ -2,8 +2,9 @@
 //! export writes with one note on stderr; every other output writes without exploring the
 //! lifecycle, so it says nothing about it. `EXPECTED` classifies every `--kind` of `list`,
 //! `csv`, `diagram`, and `export`; the table in docs/cli-reference.md#lifecycle-errors must
-//! say the same. The last two tests hold docs/theory to its claims inventory: the summary by
-//! evidence class recounts the rows, and the index's known limitations name every open gap.
+//! say the same. Two tests hold docs/theory to its claims inventory: the summary by evidence
+//! class recounts the rows, and the index's known limitations name every open gap. The last
+//! holds every count of the engine corpus in docs/ to the corpus.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -473,5 +474,86 @@ fn the_claims_summary_counts_the_classes_of_the_rows() {
     assert_eq!(
         seen, used,
         "claims.md: the summary's classes are the classes the rows use"
+    );
+}
+
+/// Every Markdown file under `dir`, recursively.
+fn markdown_under(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            markdown_under(&path, out);
+        } else if path.extension().is_some_and(|e| e == "md") {
+            out.push(path);
+        }
+    }
+}
+
+/// A count of the engine corpus in docs/ is its count at this commit: `<n> corpus cases`
+/// (but not `<n> corpus cases and formal-verification samples`, a count of models that
+/// build), and `<n> cases with <m> `expect` lines` or `<n> cases (<m> `expect` lines)`, where
+/// `<n>` is the cases `cli/tests/engine_corpus/CASES` lists and `<m>` the `// expect` lines
+/// of their files. The words are read across line breaks.
+#[test]
+fn the_docs_count_the_engine_corpus_as_it_is() {
+    let corpus = repo().join("crates/rdra-ish-cli/tests/engine_corpus");
+    let list = std::fs::read_to_string(corpus.join("CASES")).unwrap();
+    let cases: Vec<&str> = list
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    let expects: usize = cases
+        .iter()
+        .map(|case| {
+            let src = std::fs::read_to_string(corpus.join(format!("{case}.rdra"))).unwrap();
+            src.lines().filter(|l| l.starts_with("// expect ")).count()
+        })
+        .sum();
+    let mut files = vec![repo().join("README.md")];
+    markdown_under(&repo().join("docs"), &mut files);
+    files.sort();
+    let number = |w: &str| w.trim_start_matches('(').parse::<usize>().ok();
+    let (mut found, mut wrong) = (0, Vec::new());
+    for file in &files {
+        let doc = std::fs::read_to_string(file).unwrap();
+        let words: Vec<&str> = doc.split_whitespace().collect();
+        let name = file.strip_prefix(repo()).unwrap().display().to_string();
+        for i in 1..words.len().saturating_sub(1) {
+            let Some(n) = number(words[i - 1]) else {
+                continue;
+            };
+            let next = |k: usize| words.get(i + k).copied().unwrap_or("");
+            if words[i] == "corpus" && next(1).starts_with("cases") {
+                if next(2) == "and" && next(3) == "formal-verification" {
+                    continue;
+                }
+                found += 1;
+                if n != cases.len() {
+                    wrong.push(format!("{name}: {n} corpus cases"));
+                }
+            } else if words[i] == "cases" {
+                let m = match (next(1), next(2), next(3)) {
+                    ("with", m, "`expect`") => number(m),
+                    (m, "`expect`", _) if m.starts_with('(') => number(m),
+                    _ => None,
+                };
+                let Some(m) = m else { continue };
+                found += 1;
+                if (n, m) != (cases.len(), expects) {
+                    wrong.push(format!("{name}: {n} cases with {m} `expect` lines"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "the corpus has {} cases with {expects} `expect` lines; the docs say:\n{}",
+        cases.len(),
+        wrong.join("\n")
+    );
+    assert!(
+        found >= 6,
+        "only {found} counts of the corpus found in docs/"
     );
 }

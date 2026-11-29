@@ -1588,3 +1588,36 @@ fn verify_reads_a_chain_of_derived_columns_at_the_limit() {
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.contains("result: ok"), "{stdout}");
 }
+
+/// A chain whose links ask for null: `verify` reads each `d{i-1} == null` through
+/// `d{i-1}`'s expression twice, so the predicate doubles per link and the limit admits six
+/// links (63 comparisons). At six `verify` decides the rule; at seven (127) it refuses the
+/// last link with `DerivedChainTooLarge` instead of building a predicate that doubles on.
+#[test]
+fn verify_bounds_a_chain_of_derived_columns_that_ask_for_null() {
+    let src = |len: usize| {
+        let mut src = String::from(
+            "entity Order \"注文\" {\n  id: Int @pk\n  status: Enum(open, paid) @default(open)\n  x: Int @null\n  d0: Bool @null @derived(x >= 1)\n",
+        );
+        for i in 1..len {
+            src.push_str(&format!(
+                "  d{i}: Bool @null @derived(d{} == null)\n",
+                i - 1
+            ));
+        }
+        let last = len - 1;
+        src.push_str(&format!("}}\nusecase Pay \"支払う\"\ntransitions(Pay, Order.status, open -> paid)\nforbidden(Order, Order.d{last} == true)\n"));
+        src
+    };
+    let (code, stdout, stderr) = run_on_source("derived-null-chain", &src(6), &["verify"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("result: ok"), "{stdout}");
+    let (code, _, stderr) = run_on_source("derived-null-chain-over", &src(7), &["verify"]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains(
+            "derived-null-chain-over.rdra:11:3: `@derived` of 'Order.d6' reads 127 comparisons"
+        ),
+        "{stderr}"
+    );
+}

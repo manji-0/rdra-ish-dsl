@@ -585,6 +585,17 @@
   or asks for `d0 == null`. No sample or corpus model had such a chain, so their output is
   unchanged; the corpus case
   `safety_null_derived_chain` holds the engines to it.
+- The chain limit of `@derived` columns (`DerivedChainTooLarge`) now counts a derived column
+  as many times as the lifecycle reads its expression. A chain that asks each link for null
+  (`d1: Bool @null @derived(d0 == null)`, `d2: Bool @null @derived(d1 == null)`, ...) reads
+  each link's expression twice, so the built predicate doubled per link while the limit
+  counted it once: 20 links counted 20 comparisons and passed, and `verify` on them took
+  1.4 s at 10 links, 3.7 s at 15 and 112 s at 20 in a debug build. Such a chain now counts
+  1, 3, 7, ..., 63 comparisons, so six links load and `verify` decides them in about a
+  second, and a seventh (127) is `DerivedChainTooLarge`. A chain of `d == true` or
+  `d != false` links counts as before, and so does one whose comparison holds whatever `d`
+  is (`d in (true, false, null)`). No sample or corpus model has a derived column that reads another, so their output
+  is unchanged.
 
 - The lifts of a counterexample no longer panic on a path they cannot follow (P20, after
   #522): a stored edge that is no move of its source up to symmetry, and in the reduced lift a
