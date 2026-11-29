@@ -1289,6 +1289,12 @@ impl Reader<'_> {
                 .or_default()
                 .push((st.entity, Kind::Update));
         }
+        // A `chooses` writes its entity as a `sets` does.
+        for ch in &m.column_choices {
+            crud.entry(ch.origin)
+                .or_default()
+                .push((ch.entity, Kind::Update));
+        }
         let mut writes = BTreeMap::new();
         for (uc, ws) in crud {
             let ents: BTreeSet<EntityKey> = ws.iter().map(|(e, _)| *e).collect();
