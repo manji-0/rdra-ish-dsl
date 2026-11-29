@@ -4,11 +4,12 @@ import RdraIsh.Deep.Syntax
 /-!
 # A deep embedding of the language: semantics
 
-The meaning of a `Core₀` model at a bound, as docs/theory/semantics.md defines it: the
-domains and base values of D2 and D3, the initial state of D4, the predicate reading of D5,
-the bindings of D7 and the successors of D8, assembled into the transition system of D13 as
-an `LTS`, the structure the abstract theorems of this project are stated over. A state rule
-holds as D16 says.
+The meaning of a `Core₁` model at a bound, as docs/theory/semantics.md defines it: the
+domains and base values of D2 and D3, the initial states of D4, the predicate reading of D5,
+the bindings of D7, the successors of D8 and the delete guards of D9, assembled into the
+transition system of D13 as an `LTS`, the structure the abstract theorems of this project are
+stated over. A state rule holds as D16 says, and `Model.keyRules` lists the rules the keys
+add.
 
 Everything here is a function that Lean can run: `Model.succ` lists the successors of a
 state and `Model.explore` the states a bounded search reaches, so a model can be read and
@@ -23,10 +24,12 @@ inductive Ex where
   | absent | present | deleted
   deriving DecidableEq, Repr, Hashable, Inhabited
 
-/-- One slot of an entity: its existence and a value per column, in declaration order. -/
+/-- One slot of an entity: its existence, a value per column in declaration order, and per key
+of the entity (`Ent.keys`) its owner: the parent slot it names, `none` when unlinked (D2). -/
 structure Row where
   ex : Ex
   vals : List Val
+  owners : List (Option Nat) := []
   deriving DecidableEq, Repr, Hashable, Inhabited
 
 /-- A state (D2): per entity, by index, a row per slot. -/
@@ -64,19 +67,40 @@ def Col.base (c : Col) : Val :=
 /-- The values of an absent or deleted slot of `e` (D3). -/
 def Ent.baseVals (e : Ent) : List Val := e.cols.map Col.base
 
-/-! ## Initial state -/
+/-- The base value of an owner (D3): unlinked under `.optional()`, parent slot 0 otherwise. -/
+def Key.base (k : Key) : Option Nat := if k.optional then none else some 0
+
+def Ent.baseOwners (e : Ent) : List (Option Nat) := e.keys.map Key.base
+
+/-! ## Initial states -/
 
 /-- Entity `i` is created: some action creates it (D4). -/
 def Model.created (M : Model) (i : Nat) : Bool :=
   M.acts.any fun a => a.ent == i && a.kind == .create
 
-/-- The initial state (D4): every slot at its base values, absent for a created entity and
-present for a pre-existing one. `Core₀` has no variation columns and no owners, the only
-components D4 lets range, so `I_β(M)` is this one state. -/
-def Model.init (M : Model) (β : Bounds) : State :=
-  M.ents.zipIdx.map fun (e, i) =>
-    List.replicate (β.slots i)
-      { ex := if M.created i then .absent else .present, vals := e.baseVals }
+/-- Every way to pick one element of each list. -/
+def cartesian {α : Type} : List (List α) → List (List α)
+  | [] => [[]]
+  | xs :: rest => xs.flatMap fun x => (cartesian rest).map (x :: ·)
+
+/-- The owners slot `i` of entity `e` may start with on key `k` (D4, clause 3). The owner of
+a created entity, and an `.optional()` owner whose parent is created, start at base
+(**Base**). Otherwise a 1:1 key or one with a child-side minimum of 1 has slot `i` owned by
+parent slot `i` (**Identity**), and any other key takes any parent slot, or `none` under
+`.optional()`, chosen per slot (**Any**). -/
+def Model.starts (M : Model) (β : Bounds) (e i : Nat) (k : Key) : List (Option Nat) :=
+  if M.created e || (k.optional && M.created k.parent) then [k.base]
+  else if k.unique || k.minOne then [some i]
+  else (if k.optional then [none] else []) ++ (List.range (β.slots k.parent)).map some
+
+/-- The initial states (D4): every slot at its base values, absent for a created entity and
+present for a pre-existing one, with every owner by `Model.starts`; `I_β(M)` is the product of
+these choices. `Core₁` has no variation columns, the other component D4 lets range. -/
+def Model.inits (M : Model) (β : Bounds) : List State :=
+  cartesian <| M.ents.zipIdx.map fun (e, ei) =>
+    cartesian <| (List.range (β.slots ei)).map fun i =>
+      (cartesian (e.keys.map (M.starts β ei i))).map fun owners =>
+        { ex := if M.created ei then .absent else .present, vals := e.baseVals, owners }
 
 /-! ## Predicates -/
 
@@ -136,6 +160,28 @@ def State.rows (s : State) (e : Nat) : List Row := s.getD e []
 /-- The row of slot `i` of entity `e`; an absent row past the slots. -/
 def State.row (s : State) (e i : Nat) : Row := (s.rows e).getD i { ex := .absent, vals := [] }
 
+/-- The present slots of entity `p`. -/
+def State.presentSlots (s : State) (p : Nat) : List Nat :=
+  (List.range (s.rows p).length).filter fun j => (s.row p j).ex == .present
+
+/-- The owners a created child's row may take, one list per key in key order (D7 `Parent`,
+D8): on a mandatory key, any present slot of the parent, which the step binds; under
+`.optional()`, unlinked. Rows a step updates or deletes keep their owners, so for them this
+is the base owners, which `Act.post` does not read. -/
+def Act.ownerChoices (a : Act) (e : Ent) (s : State) : List (List (Option Nat)) :=
+  if a.kind = .create then
+    cartesian <| e.keys.map fun k =>
+      if k.optional then [none] else (s.presentSlots k.parent).map some
+  else [e.baseOwners]
+
+/-- The delete guard of D9: no present child names slot `i` of entity `p` on a key that
+restricts the delete. -/
+def Model.deleteOk (M : Model) (s : State) (p i : Nat) : Bool :=
+  M.ents.zipIdx.all fun (c, ci) =>
+    c.keys.zipIdx.all fun (k, ki) =>
+      k.parent != p || !k.restricts ||
+        (s.rows ci).all fun r => r.ex != .present || r.owners.getD ki none != some i
+
 /-- `s` with slot `i` of entity `e` replaced by `r`. -/
 def State.put (s : State) (e i : Nat) (r : Row) : State := s.set e ((s.rows e).set i r)
 
@@ -169,14 +215,17 @@ def product : List (Nat × List (Val × Option Expr)) → List (List (Nat × Val
     opts.flatMap fun (v, g) => (product rest).map fun tail => (col, v, g) :: tail
 
 /-- The successor rows of action `a` on pre-row `r` (D8). A create makes the row present at
-its base values, a delete makes it deleted at its base values, an update keeps the row. The
+its base values, with the owners `owners`; a delete makes it deleted at its base values and
+keeps its owners (language reference, "Deleting a parent"); an update keeps the row. The
 writes then fork the row, one successor per pick, and a pick is kept when its guards and the
 action's guard hold, read on the successor for a created row and on `r` otherwise. -/
-def Act.post (a : Act) (m : Nat) (e : Ent) (r : Row) : List Row :=
+def Act.post (a : Act) (m : Nat) (e : Ent) (owners : List (Option Nat)) (r : Row) : List Row :=
   match a.kind with
-  | .delete => if a.guard.eval r then [{ ex := .deleted, vals := e.baseVals }] else []
+  | .delete =>
+    if a.guard.eval r then [{ ex := .deleted, vals := e.baseVals, owners := r.owners }] else []
   | kind =>
-    let start : Row := if kind = .create then { ex := .present, vals := e.baseVals } else r
+    let start : Row :=
+      if kind = .create then { ex := .present, vals := e.baseVals, owners } else r
     let opts := a.writes.map fun w => (w.col, w.options m e.cols r)
     (product opts).filterMap fun pick =>
       let next : Row := { start with vals := pick.foldl (fun vs (c, v, _) => vs.set c v) start.vals }
@@ -191,30 +240,77 @@ structure Label where
   deriving DecidableEq, Repr
 
 /-- The successors of `s`, each with its label (D13): for every action, every admissible slot
-(D7) and every successor row (D8), `s` with that slot replaced. -/
+(D7), every binding of a created child's parents, and every successor row (D8), `s` with that
+slot replaced, unless the delete guard of D9 fails. -/
 def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
   M.acts.zipIdx.flatMap fun (a, k) =>
     match M.ents[a.ent]? with
     | none => []
     | some e =>
       (a.slots s).flatMap fun i =>
-        (a.post m e (s.row a.ent i)).map fun r => ({ act := k, slot := i }, s.put a.ent i r)
+        if a.kind = .delete && !M.deleteOk s a.ent i then [] else
+        (a.ownerChoices e s).flatMap fun owners =>
+          (a.post m e owners (s.row a.ent i)).map fun r =>
+            ({ act := k, slot := i }, s.put a.ent i r)
 
 /-- The transition system `T_β(M)` of D13, as an `LTS`. -/
 def Model.lts (M : Model) (β : Bounds) : LTS State Label where
-  init s := s = M.init β
+  init s := s ∈ M.inits β
   step s l t := (l, t) ∈ M.succ β.intMax s
 
 /-! ## Rules -/
 
-/-- A row rule holds in `s`: its body holds on every present slot of its entity (D16). -/
-def Rule.holds (ρ : Rule) (s : State) : Bool :=
-  (s.rows ρ.ent).all fun r => r.ex != .present || ρ.body.eval r
+/-- Per present slot of key `k`'s parent, how many present rows of child `c` name it. -/
+def State.children (s : State) (k : Key) (c ki : Nat) : List Nat :=
+  (s.presentSlots k.parent).map fun j =>
+    ((s.rows c).filter fun r => r.ex == .present && r.owners.getD ki none == some j).length
+
+/-- A state rule holds in `s` (D16). -/
+def Model.ruleHolds (M : Model) (s : State) : Body → Bool
+  | .row e φ => (s.rows e).all fun r => r.ex != .present || φ.eval r
+  | .unique c ki =>
+    let named := ((s.rows c).filter (·.ex == .present)).filterMap (·.owners.getD ki none)
+    named.eraseDups.length == named.length
+  | .minCard c ki => match (M.ents[c]?.bind (·.keys[ki]?)) with
+    | some k => (s.children k c ki).all (· ≥ 1)
+    | none => true
+  | .maxCard c ki most => match (M.ents[c]?.bind (·.keys[ki]?)) with
+    | some k => (s.children k c ki).all (· ≤ most)
+    | none => true
+  | .dangling c ki => match (M.ents[c]?.bind (·.keys[ki]?)) with
+    | some k => (s.rows c).all fun r =>
+        r.ex != .present ||
+          match r.owners.getD ki none with
+          | some j => (s.row k.parent j).ex == .present
+          | none => k.optional
+    | none => true
+
+/-- Some action deletes entity `p`. -/
+def Model.deleted (M : Model) (p : Nat) : Bool :=
+  M.acts.any fun a => a.ent == p && a.kind == .delete
+
+/-- The rules the keys add (D16), named `<Kind>_<Child>_<role>` with the key's role or, without
+one, its parent's name. `DanglingKey_*` needs a restricting key whose parent some action
+deletes, and is left out when the key is mandatory, its child pre-existing and its parent
+created: that child starts naming a parent slot that is absent (D4). -/
+def Model.keyRules (M : Model) : List Rule :=
+  M.ents.zipIdx.flatMap fun (c, ci) =>
+    c.keys.zipIdx.flatMap fun (k, ki) =>
+      let role := k.role.getD ((M.ents[k.parent]?.map (·.name)).getD "")
+      let name (kind : String) := s!"{kind}_{c.name}_{role}"
+      let absentStart := !M.created ci && M.created k.parent && !k.optional
+      (if k.unique then [{ name := name "Unique", body := .unique ci ki }] else []) ++
+      (if k.minOne then [{ name := name "MinCard", body := .minCard ci ki }] else []) ++
+      (match k.most with
+       | some hi => [{ name := name "MaxCard", body := .maxCard ci ki hi }]
+       | none => []) ++
+      (if k.restricts && M.deleted k.parent && !absentStart then
+        [{ name := name "DanglingKey", body := .dangling ci ki }] else [])
 
 /-! ## Exploration -/
 
-/-- A breadth-first search from the initial state, for at most `fuel` expansions: the states
-it has seen. A state is expanded once. -/
+/-- A breadth-first search for at most `fuel` expansions: the states it has seen. A state is
+expanded once. -/
 def Model.exploreFrom (M : Model) (m : Nat) : Nat → List State → List State → List State
   | 0, seen, _ => seen
   | _ + 1, seen, [] => seen
@@ -223,12 +319,13 @@ def Model.exploreFrom (M : Model) (m : Nat) : Nat → List State → List State 
       (fun acc t => if t ∈ seen ∨ t ∈ acc then acc else acc ++ [t]) []
     M.exploreFrom m fuel (seen ++ fresh) (queue ++ fresh)
 
-/-- The states a search of `fuel` expansions reaches from the initial state. -/
+/-- The states a search of `fuel` expansions reaches from the initial states. -/
 def Model.explore (M : Model) (β : Bounds) (fuel : Nat) : List State :=
-  M.exploreFrom β.intMax fuel [M.init β] [M.init β]
+  M.exploreFrom β.intMax fuel (M.inits β) (M.inits β)
 
-/-- The rules some explored state breaks, by name. -/
+/-- The rules some explored state breaks, by name: the written rules, then the key rules. -/
 def Model.violated (M : Model) (β : Bounds) (fuel : Nat) : List String :=
-  (M.rules.filter fun ρ => (M.explore β fuel).any fun s => !ρ.holds s).map (·.name)
+  ((M.rules ++ M.keyRules).filter fun ρ =>
+    (M.explore β fuel).any fun s => !M.ruleHolds s ρ.body).map (·.name)
 
 end RdraIsh.Deep

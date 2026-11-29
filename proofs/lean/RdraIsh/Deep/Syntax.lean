@@ -8,7 +8,7 @@ reference of the Rust code (`semref/interp.rs::RefModel`), which reads the same 
 more from the `SemanticModel`; the definitions they denote are D1 to D16 of
 docs/theory/semantics.md.
 
-The fragment, `Core₀`:
+The fragment, `Core₁`:
 
 - entities with Enum, Bool and Int columns, each with or without `@null` and a default, and
   `@null` columns of any other type, which hold only `null` or `present` (D2, D3);
@@ -16,11 +16,18 @@ The fragment, `Core₀`:
   row, and per written column the values it may take: a value or `present` from `sets`, each
   with an optional `.when` guard, or the arms of `transitions` (D6 to D8);
 - the row rules `forbidden`, `invariant(..).when(..).then(..)`, `required` and `exclusive` on
-  one entity (D16).
+  one entity (D16);
+- `relate` keys of shape N:1, 1:N and 1:1, at most one between two entities and none from an
+  entity to itself: the owner of each child slot (D2), how it starts (D4), the parent a
+  created child is bound to on a mandatory key (D7, D8), the delete guard of a restricting key
+  (D9), and the rules `Unique_*`, `MinCard_*`, `MaxCard_*` and `DanglingKey_*` (D16).
 
-Left for later fragments: keys and owners, quantifiers, variations and `chooses`, copies,
-split use cases and run marks, events, `drives`, the clock, multi-entity rules, `after`
-assertions and temporal properties. docs/design/lean-deep-embedding.md gives the order.
+`Core₀`, the fragment without keys, is `Core₁` with no `Ent.keys`.
+
+Left for later fragments: a guard or rule that reads another row, quantifiers, variations and
+`chooses`, copies, split use cases and run marks, events, `drives`, the clock, multi-entity
+rules, `after` assertions and temporal properties.
+docs/design/lean-deep-embedding.md gives the order.
 
 Columns and entities are referred to by their index in the model's lists, as the Rust
 reference does; names are kept for printing and for comparing with the Rust code.
@@ -55,9 +62,31 @@ structure Col where
   default : Option Val := none
   deriving DecidableEq, Repr
 
+/-- A `relate` key of a child entity: its owner (D2). The shape fields are the key's, as the
+language reference reads `relate(Child, Parent, …)`. -/
+structure Key where
+  /-- The parent entity, by index. -/
+  parent : Nat
+  /-- `.optional()`: the owner may be unlinked (`none`). -/
+  optional : Bool := false
+  /-- A 1:1 key: no two children name one parent slot. -/
+  unique : Bool := false
+  /-- A child-side minimum of 1 (`1..*:1`, `1..1:1`): every parent slot has a child. -/
+  minOne : Bool := false
+  /-- A child-side maximum `hi` from 2 to 255. -/
+  most : Option Nat := none
+  /-- `.on_delete` unset, `restrict` or `no_action`: a delete of the parent waits until no
+  present child names it (D9). -/
+  restricts : Bool := true
+  /-- `.role(r)`, which names the key's rules; the parent's name without one. -/
+  role : Option String := none
+  deriving DecidableEq, Repr
+
 structure Ent where
   name : String
   cols : List Col
+  /-- The keys whose child this entity is. -/
+  keys : List Key := []
   deriving DecidableEq, Repr
 
 inductive Op where
@@ -123,34 +152,47 @@ structure Act where
   writes : List Write := []
   deriving DecidableEq, Repr
 
-/-- A row rule: its body holds on every present slot of `ent` (D16). The written forms are
-encoded into `body` by `Rule.forbidden` and the others below. -/
+/-- What a state rule says (D16). `row e φ`: `φ` holds on every present slot of entity `e`.
+The others are the rules key `k` of child entity `c` adds; every slot they count is present,
+and an unlinked owner names no slot. -/
+inductive Body where
+  | row (ent : Nat) (body : Expr)
+  /-- `Unique_*`: no two children name one parent slot. -/
+  | unique (child key : Nat)
+  /-- `MinCard_*`: every parent slot has a child that names it. -/
+  | minCard (child key : Nat)
+  /-- `MaxCard_*`: no parent slot has more than `most` children that name it. -/
+  | maxCard (child key most : Nat)
+  /-- `DanglingKey_*`: every child names a present parent slot, or none under `.optional()`. -/
+  | dangling (child key : Nat)
+  deriving DecidableEq, Repr
+
 structure Rule where
   name : String
-  ent : Nat
-  body : Expr
+  body : Body
   deriving DecidableEq, Repr
 
 /-- `forbidden(E, c₁, …, cᵣ)`: `¬(c₁ ∧ … ∧ cᵣ)` (D16). -/
 def Rule.forbidden (name : String) (ent : Nat) (cs : List Expr) : Rule :=
-  { name, ent, body := .not (cs.foldr .and .tt) }
+  { name, body := .row ent (.not (cs.foldr .and .tt)) }
 
 /-- `required(E, c₁, …, cᵣ)`: `c₁ ∧ … ∧ cᵣ`. -/
 def Rule.required (name : String) (ent : Nat) (cs : List Expr) : Rule :=
-  { name, ent, body := cs.foldr .and .tt }
+  { name, body := .row ent (cs.foldr .and .tt) }
 
 /-- `invariant(E).when(g…).then(r…)`: `(g₁ ∧ …) ⇒ (r₁ ∧ …)`. -/
 def Rule.invariant (name : String) (ent : Nat) (gs rs : List Expr) : Rule :=
-  { name, ent, body := .or (.not (gs.foldr .and .tt)) (rs.foldr .and .tt) }
+  { name, body := .row ent (.or (.not (gs.foldr .and .tt)) (rs.foldr .and .tt)) }
 
 /-- `exclusive(E, c₁, …, cᵣ)`: no two of the conditions hold together. -/
 def Rule.exclusive (name : String) (ent : Nat) (cs : List Expr) : Rule :=
   let pairs := cs.zipIdx.flatMap fun (c, i) =>
     (cs.drop (i + 1)).map fun d => Expr.not (.and c d)
-  { name, ent, body := pairs.foldr .and .tt }
+  { name, body := .row ent (pairs.foldr .and .tt) }
 
 /-- A model of the fragment. An entity is created when some action creates it, and
-pre-existing otherwise (D4). -/
+pre-existing otherwise (D4). `rules` are the written rules; the rules the keys add are
+`Model.keyRules`. -/
 structure Model where
   ents : List Ent
   acts : List Act

@@ -28,8 +28,8 @@ theorems that then become possible.
 | Fragment | Adds | Definitions | Status |
 |---|---|---|---|
 | `Core₀` | entities with Enum, Bool, Int and `{null, present}` columns; one action per use case on one entity: `creates`, `updates`, `deletes`, `sets` (value, `present`, `.when`), `transitions` arms, row guards; row rules | D1 to D5, D6 to D8 for one row, D13, D16 for row rules | `proofs/lean/RdraIsh/Deep/` |
-| `Core₁` | `relate` keys of shape N:1, 1:N, 1:1: owners, their start, the parent a create binds, delete guards, the key rules | D2 owners, D4 clause 3, D7 `Parent`, D8 owner effects, D9, D16 key rules | next |
-| `Core₂` | conditions on other rows: parents, children, free rows; quantifiers `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` and the quantifier rules | D5 quantifiers, D6 "Conditions as guards", D16 `Quantifier_*` | |
+| `Core₁` | `relate` keys of shape N:1, 1:N, 1:1: owners, their start, the parent a create binds, delete guards, the key rules | D2 owners, D4 clause 3, D7 `Parent`, D8 owner effects, D9, D16 key rules | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` |
+| `Core₂` | conditions on other rows: parents, children, free rows; quantifiers `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` and the quantifier rules | D5 quantifiers, D6 "Conditions as guards", D16 `Quantifier_*` | next |
 | `Core₃` | variations and `chooses`, copies, use cases over two entities one key joins | D4 clause 2, D8 copies and choices, D6 groups | |
 | `Core₄` | split use cases and run marks, events and counted triggers, `drives`, the clock | D10, D11, D12 | |
 | Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
@@ -39,7 +39,7 @@ model can be carried from Rust to Lean without a second reading of the `Semantic
 
 ## Checking the Rust code against it
 
-The step after `Core₁` is an executable, as `syntax-check` is one: Rust writes each model of
+The next step is an executable, as `syntax-check` is one: Rust writes each model of
 the corpus and the samples that is in the fragment as JSON (the reference's `RefModel`,
 which `semref` already reads from the `SemanticModel`), together with the graph the native
 checker explores; the Lean executable reads both, explores the model with `Model.explore`,
@@ -63,7 +63,10 @@ builder to the reference today.
   run.
 - **Indices, not names**, for entities and columns, as `RefModel` does; names stay for
   printing and comparing.
-- **One initial state in `Core₀`.** D4 lets only variation columns and owners range; the
-  fragment has neither. `Model.init` becomes a list when `Core₁` adds owners.
+- **Initial states as a list.** D4 lets owners range (and, later, variation columns), so
+  `Model.inits` lists the product of the choices; in `Core₀` it has one element.
+- **Owners as one choice per key.** A created child's owners are a pick of `cartesian` over
+  its keys, a present parent slot on a mandatory key and `none` on an optional one, so each
+  key's owner is read off its position (`Act.owner_of_create`).
 - **`decide`, not `native_decide`,** for the example's figures, so that they rest on Lean's
   standard axioms only and `scripts/check-lean-proofs.sh` accepts them.
