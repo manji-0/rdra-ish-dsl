@@ -87,9 +87,10 @@ pub(crate) enum Twin {
     SideBySideAdjacency,
     LeaveColumns,
     Writes,
+    GroupSpec,
 }
 
-const TWINS: [(Twin, &str); 26] = [
+const TWINS: [(Twin, &str); 27] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
@@ -116,6 +117,7 @@ const TWINS: [(Twin, &str); 26] = [
     (Twin::SideBySideAdjacency, "side_by_side_adjacency"),
     (Twin::LeaveColumns, "leave_columns"),
     (Twin::Writes, "writes"),
+    (Twin::GroupSpec, "group_spec"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];
