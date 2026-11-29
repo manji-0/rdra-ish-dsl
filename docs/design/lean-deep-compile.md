@@ -55,11 +55,12 @@ row's column domains at the bound's Int range, whatever the slots per entity.
 
 ## What it holds, and on what
 
-The soundness theorem to prove (next PR) is: if `check M T β` holds, then under the encoding
-of a deep state as a built one, `Built.TS.inits T` are the encoded `Model.inits M β`, and from
-every reachable state the successors of `Built.TS.succ` are the encoded successors of
-`Model.succ`. With the encoding injective on reachable states, the built system's reachable
-graph is the model's, at every number of slots and the bound's Int range.
+`Deep/LocalInit.lean::check_sound` proves the check sound
+([local-check.md](../theory/local-check.md)): if `check M T β` holds, the states the built
+system reaches under `Built.TS.inits` and `Built.TS.succ` are the encodings of the states
+`Model.lts M β` reaches, and from each, the built steps by an action of a name are the encodings
+of the model's steps by the action of that name, at every number of slots and the bound's Int
+range.
 
 It rests on one link the Lean side does not prove: that `Built.TS.succ` is the explorer's step.
 `deep-compile-check` tests that link on every dumped system: it explores each `Built.TS` with
@@ -73,12 +74,9 @@ write in one built system of `Core₀`, which the local check must report.
 
 ## Next
 
-1. The soundness theorem for `Core₀`: the eval and the effects of a row-local action read and
-   write only its slot (by induction on the predicate and the effect list), the bindings by role
-   are `Act.slots` under the encoding, and the agreement on every row value lifts to every state.
-2. `Core₁`: keys. A step reads the parent its row names (a guard, D7's binding, D9's delete
+1. `Core₁`: keys. A step reads the parent its row names (a guard, D7's binding, D9's delete
    guard over the children); the check ranges over the values of the row and of the rows it
    binds or counts.
-3. Quantifiers (`Core₂`) count rows the step does not bind; a check over one row does not reach
+2. Quantifiers (`Core₂`) count rows the step does not bind; a check over one row does not reach
    them, and needs a symbolic argument (the quantifier's body, compared on one row, and the
    count lifted by the theorem) rather than enumeration.

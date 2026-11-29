@@ -75,6 +75,9 @@ every value of the one row an action reads, the built guards and effects leave t
 `Act.post` leaves. `lake exe deep-compile-check` runs it, and replays every dumped system with
 the model of the step against the builder's own run
 ([docs/design/lean-deep-compile.md](../../docs/design/lean-deep-compile.md)).
+`Deep/LocalSound.lean` and `Deep/LocalInit.lean` prove the check sound
+([docs/theory/local-check.md](../../docs/theory/local-check.md)): a built system that passes
+it has, at every number of slots, the model's reachable graph under the encoding `enc`.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
@@ -91,6 +94,9 @@ the model of the step against the builder's own run
 | `Deep.ExampleLines.violated_rules` | `Deep/Example.lean` | D16 | Only `MaxCard_Line_Order` breaks, as the Rust tool reports. |
 | `Deep.ExampleQuant.explored_states` | `Deep/Example.lean` | D13 | A customer-and-orders model whose `Place` reads the bound customer and counts its open orders (`.none`) reaches 10 states at one customer slot, two order slots and `Int 0..1`, as the Rust tool does. |
 | `Deep.ExampleQuant.violated_rules` | `Deep/Example.lean` | D16 | Its quantifier rule `Quantifier_Customer_0` breaks, as the Rust tool reports. |
+| `Deep.check_sound` | `Deep/LocalInit.lean` | I1 on `Core₀` | If `Local.check M T β` holds, the built system `T` (under `TS.inits` and `TS.succ`, the Lean model of the explorer's step) reaches exactly the encodings `enc M T s` of the states `s` `Model.lts M β` reaches, and from each, its steps by the built action of a name are the encodings of the model's steps by the action of that name. |
+| `Deep.succ_enc` | `Deep/LocalSound.lean` | I1 on `Core₀` | The step: from `enc M T s` with `s` satisfying the invariant `Inv`, the built successors by an action of a name are the encodings of the model's successors by the action of that name. |
+| `Deep.inits_sound` | `Deep/LocalInit.lean` | I1 on `Core₀` | The model has one initial state, the built system one, its encoding, and it satisfies `Inv`; `Deep.inv_succ`: every model step keeps `Inv`. |
 | `Deep.ExampleVariation.initial_states` | `Deep/Example.lean` | D4 | A pre-existing customer with a variation column starts at either value: two initial states. |
 | `Deep.ExampleVariation.explored_states` | `Deep/Example.lean` | D8, D13 | An order that copies its customer's plan, forks over the payment methods it does not write, and is switched by `chooses`: 6 states at one slot each, as the Rust tool reports. |
 | `Deep.ExampleVariation.violated_rules` | `Deep/Example.lean` | D16 | Its rule `Forbidden_Order_0` breaks, as the Rust tool reports. |

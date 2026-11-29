@@ -21,7 +21,8 @@ Code is cited as `File.lean::name`, relative to `proofs/lean/RdraIsh/Deep/`.
 5. [Locality of a row-local action](#locality-of-a-row-local-action)
 6. [The steps of the model in Core₀](#the-steps-of-the-model-in-core0)
 7. [The theorem](#the-theorem)
-8. [What the proof assumes](#what-the-proof-assumes)
+8. [The Lean proof](#the-lean-proof)
+9. [What the proof assumes](#what-the-proof-assumes)
 
 ## The objects
 
@@ -49,19 +50,22 @@ of entity `i`'s rows.
 
 - **C1 (fragment).** `M` is in `Core₀` and `T` has no clock (`Model.core0`, `T.clock = false`).
 - **C2 (entities).** `M` and `T` have the same number of entities, and `ι` is a bijection that
-  keeps names (`initOk`), and the built entity names are distinct (`namesOk`), so `ι` is injective (the
-  model's ids are distinct by the language).
+  keeps names (`initOk`), and the built entity names are distinct (`namesOk`), as are the model's (by
+  the language, and checked), so `ι` is a bijection and the model entity of a built entity is
+  the one of its name (`LocalSound.lean::ment`).
 - **C3 (entity vars).** Each built entity's existence var is an existence var of it, and each of
-  its columns is a column var of it (`entsOk`).
+  its columns is a column var of it (`entsOk`); no other var is an existence var of it
+  (`namesOk`).
 - **C4 (vars).** Every built var is an existence or a column of a model entity's column
   (`varsOk`), and at most one built var per (entity, column name) (`namesOk`), so `ν` is a
   function and injective.
 - **C5 (initial values).** For every model entity `i`: `ι(i)` has `β.slots i` slots, is
   pre-existing iff no action of `M` creates `i`, and has no owners; every var starts at its base
-  (`Start.base`); for every column `c` with a var, `encVal(dom ν(i,c), c.base) = base ν(i,c)`
-  (`initOk`).
+  (`Start.base`); for every column `c` with a var, `encVal(dom ν(i,c), c.base) = base ν(i,c)`, and the
+  base values are a row of `V(i)` (`initOk`).
 - **C6 (actions).** `M` and `T` have the same number of actions, every action of `M` has a
-  built action of its name (`check`), and the built action names are distinct (`namesOk`; the
+  built action of its name and every built action a model action of its name (`check`), and
+  the built action names are distinct (`namesOk`; the
   build names generated actions apart, `build/actions.rs::name_generated_actions_apart`), so the
   map is a bijection.
 - **C7 (row-local).** For each action `a` of `M` on entity `i` with built action `b`: `b` has one
@@ -71,11 +75,13 @@ of entity `i`'s rows.
   and assignments of literals, transitions and choices of column vars of `ι(i)`
   (`Built.Action.local`).
 - **C8 (rows agree).** For each such `a`, `b`, and every row value `x` in `V(i)` (below): the
-  encoded rows `Act.post` leaves from `x` are exactly the rows slot 0 holds after `b` on the
+  encoded rows `Act.post` leaves from `x` (for a create, the absent row at base values alone)
+  are exactly the rows slot 0 holds after `b` on the
   built state `oneRow(x)`, whose every slot is at base but slot 0 of `ι(i)`, which holds the
   encoding of `x` (`actOk`).
 - **C9 (closure).** Every row `Act.post` leaves from a row of `V(i)` has no owners and no run
-  marks, and holds values of `V(i)`'s columns when present (`actOk`).
+  marks, holds values of `V(i)`'s columns when present, and base values when absent
+  (`actOk`).
 
 Here `V(i)` is the set of rows of entity `i` the check ranges over (`rowVals`): for an action
 that creates, the absent row at base values; otherwise present rows whose column `c` holds a
@@ -243,6 +249,40 @@ Summing over the actions, which C6 puts in bijection by name, and their slots gi
 correspond (1); `Inv` holds of every reachable state of the model (I1); from corresponding states
 the successors correspond, action by action (2); and `enc` is injective on states satisfying
 `Inv` (E1), so it maps the model's reachable states one to one onto the built system's. ∎
+
+## The Lean proof
+
+`LocalInit.lean::check_sound` proves the theorem, without `sorry` and on Lean's standard axioms
+(`CheckAxioms.lean`): if `check M T β = true`, the states `builtLts T` reaches are the
+encodings `enc M T s` of the states `Model.lts M β` reaches, and from each such `s` the built
+steps by the action of a name are the encodings of the model's steps by the action of that name
+(`namedLts`). The lemmas map to Lean as follows.
+
+| Prose | Lean |
+|---|---|
+| C1–C9 | `LocalSound.lean::Checked.of` (the Booleans of `check`), `entsOk_spec`, `mem_vars_of_ok`, `ment_of_bent`, `rowLocal_of_local`, `actOk_row` |
+| E2 | `LocalSound.lean::enc_put` |
+| I1 | `LocalInit.lean::inits_inv` (initial states), `LocalSound.lean::inv_succ` (steps), `inv_reach` |
+| L1 | `LocalSound.lean::eval_local` |
+| L2 | `LocalSound.lean::effects_agree`, `effects_touch` |
+| L3 | `LocalSound.lean::posts_agree`, `slot_step` (with C8 and E2) |
+| S1 | `LocalSound.lean::succ_core0_label`, `succ_core0` |
+| S2 | `LocalSound.lean::bindings_enc` |
+| The theorem, 1 | `LocalInit.lean::inits_sound`, `inits_enc` |
+| The theorem, 2 | `LocalSound.lean::act_step`, `succ_enc` |
+| The isomorphism | `LocalSound.lean::reach_enc`, `LocalInit.lean::check_sound` |
+
+The Lean `Inv` (`LocalSound.lean::Inv`) asks of every row that it has an encoding (`encRow` is
+`some`), in place of the prose's domains, and says nothing of a deleted row's values, which no
+step reads. E1 is not formalized: the Lean theorem shows that `enc` maps the model's reachable
+states onto the built system's and matches the steps, action by name, which is what holds a
+verdict on built states to the model; that the map is one to one is the prose's E1 alone.
+
+Writing the proof found five facts the check had not tested, now part of it: the built entity
+names, the column vars per (entity, name), the existence vars per entity and the built action
+names are each distinct (`namesOk`), the model entity names too, every built action has a model
+action of its name, a create is checked on the base row (C8), the base values are a row of
+`V(i)` (C5), and a row `Act.post` leaves stays in `V(i)`, absent rows at base (C9).
 
 ## What the proof assumes
 
