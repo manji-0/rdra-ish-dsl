@@ -329,7 +329,10 @@ The proofs assume the following hypotheses and do not derive them:
     cell of `S` is monotone along the silent edges, `hloop` holds with no class marked).
     `Mono.Sys.succ_covers` shows that the steps of `each_successor` follow the graph
     `monotone_vars` builds, under the pre-state facts `Mono.Sys.Pre`, which the guards are
-    read to give ([below](#the-partition-certificate-and-monotone-variables)). The code's
+    read to give ([below](#the-partition-certificate-and-monotone-variables)); for the raw
+    inputs on the rises a run explores, every build checks the conclusion instead
+    (`reduce/hypotheses.rs::rise_faults`), but `s_cycles` reads `S`'s cells, whose steps it
+    does not check. The code's
     unobserved `S` is one class for all input bytes, which is not (B1); `a15_monotone` holds
     for any partition, and the reading of the code's `R` as the reduced cone of the
     partition by input bytes, whose classes are a function of `T`, is not proved.
@@ -545,11 +548,14 @@ An accepted dump does not establish these:
   they bound what each action looks at is `Local`, which nothing checks.
 - **Nested splits.** A nested split, chosen in `Classes::of`, is not dumped.
 - **The folds and `monotone_vars`.** `folded` is taken to be `Fold::reads`, and `mono` to be
-  `monotone_vars`. `FoldData` and the acyclicity behind `monotone_vars` are not checked.
-- **Three clauses of `split_faults` that `Lemma5` does not state.** The first is the side rule
+  `monotone_vars`. `FoldData` is not checked here, nor the acyclicity behind `monotone_vars`;
+  the run checks the latter for the inputs of each split, by the order `acyclic` gives as a
+  witness (`split_faults`, `Clause::Order`).
+- **Four clauses of `split_faults` that `Lemma5` does not state.** The first is the side rule
   of Definition 3 (`Clause::Sides`). The second is that every fold is of an `S_a` action. The
   third is that a `T_v` variable an `S_a` action reads outside its fold (`raw_reads`) is an
-  input.
+  input. The fourth is (d)'s witness, an order of each input's write graph that every edge
+  respects (`Clause::Order`); the certificate's `mono` is `monotone_vars`' answer alone.
 - **The tools.** The Lean compiler, `Lean.Json` and the Rust dump are trusted.
 
 ### The partitions and the shape of `X`
@@ -1115,8 +1121,10 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
 - **`Mono.Sys`, `Mono.Sys.Succ`**: the effects (`Effect`) and the edges `monotone_vars`
   adds for each, and `each_successor`: the creates, assignments, single-arm transitions and
   ticks in order, then the deletes, then the open choices, a choice of a deleted row dropped.
-  `Acyclic` is the graph with no cycle but self-loops; that the depth-first search of
-  `reduce/split.rs::acyclic` decides it is read from the code.
+  `Acyclic` is the graph with no cycle but self-loops. For a split's inputs, every build holds
+  the topological order the depth-first search of `reduce/split.rs::acyclic` returns to
+  `split.rs::respects` (every edge but a self-loop goes forward), which shows `Acyclic`; for
+  `s_cycles`' use, that the search decides it is read from the code.
 - **`Mono.Sys.Pre`**, of the pre-state of every reachable step, from the guards and roles:
   a created row is absent and every cell an assignment or a choice of the creating action
   writes on it is at base (their `froms` are the base value only; the create's `New`
@@ -1127,6 +1135,10 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
   domain), a slot an assignment names lies among its entity's slots, and the clock ticks
   only below `int_max` (the `Tick` action's guard). With `Pre`, every case of
   `monotone_vars` is sound for the steps; no case computes an edge set the proof cannot use.
+  That the guards give `Pre` is read. Every build checks what `succ_covers` concludes from it
+  for the raw inputs of `X` on each rise edge its run explores: each byte a rise changes moves
+  along an edge of the input's write graph in the cone (`reduce/hypotheses.rs::rise_faults`).
+  The bits, silent steps and an unobserved `S` are not checked this way.
 - **The cells of `S`** (`Mono.no_silentCycle`): `S` is fixed by the cells of the variables
   of `X` that are not inputs, which is what `partition.rs::s_cycles` reads, through
   `monotone_vars` of the extended system. On an explored `X`, `of_graph` leaves every class

@@ -706,8 +706,8 @@ below checks (c) and (d) on the split directly, so a split that reaches the redu
 *Run-time certificate.* Every build checks (a)–(e) and the side rule of Definition 3 on the
 split before the reduction uses it (`reduce/lemma5.rs::split_faults`, called by `reduced_with`).
 The check reads the split's sets and the seeds, and computes from each action its `Rd` (mark reads
-and copy reads included) and `Wr`, and monotonicity with `monotone_vars`; it takes nothing from
-`split_at`. It also checks that the sets are a split: `T_v` and `S_v` partition `V_C`, each
+and copy reads included) and `Wr`, and monotonicity with `monotone_vars`, whose topological order
+of each input's write graph it holds as a witness (A10); it takes nothing from `split_at`. It also checks that the sets are a split: `T_v` and `S_v` partition `V_C`, each
 writing action is in exactly one of `T_a` and `S_a` and no other action is in `S_a`, `inputs ⊆
 T_v`, `obs ⊆ S_v`, and each fold is of an `S_a` action. For (c), a variable an `S_a` action reads
 outside `S_v` and the inputs is one its fold reads (`Fold::reads`), and each `T_v` variable it reads
@@ -715,7 +715,8 @@ outside the fold (`raw_reads`) is an input. On a fault `reduced_with` reduces no
 is decided unreduced, with a warning; a debug or `shadow` build panics. So (a)–(e) hold of every
 split a reduction uses, nested ones included, whatever `split_at` computed. What the check does not
 show is that `action_reads`, `copy_reads` and `action_writes` are the reads and writes of the step
-relation, and that `monotone_vars` is sound (A10).
+relation, and that `monotone_vars` is sound (A10), which the order witness of (d) and the
+check of each explored rise (A10's run-time certificate) cover in part.
 
 *Evidence.* P-full relative to the closure of `split_at`'s result and the three facts of the
 folds (the proof above); R: the certificate above. M: `proofs/lean/RdraIsh/Split.lean` proves the lemma in Lean over an action-level
@@ -1500,6 +1501,20 @@ random-graph test below, which also certifies every worklist partition it builds
   (`Monotone.lean::existence_monotone`). The three properties the claim names of
   `monotone_vars` (a column cyclic when a delete resets it, owners cyclic though a delete keeps
   them, the starting values listed through the checked `narrow::id8`) are read from it.
+
+  *Run-time certificate.* Every build checks both steps on what the reduction uses. For step
+  2, `split_faults` holds the topological order `split.rs::acyclic` finds for each input's
+  write graph to `split.rs::respects`: the order names each value once and every edge but a
+  self-loop goes forward in it, which no graph with a cycle allows (`Clause::Order`). For
+  step 1, `hypotheses.rs::rise_faults` walks every rise edge of the explored run of `X`, not
+  the representatives' alone, and checks that each raw input byte the rise changes moves
+  along an edge of that input's write graph in the cone (`Extended::input_graphs`, built by
+  `write_graphs`, the graph `monotone_vars` tests): the conclusion of `succ_covers` on each
+  step the run takes, whatever the guards give (`Hypothesis::Monotone`). A fault of either
+  decides the cone unreduced, with a warning; a debug or `shadow` build panics. What the
+  certificate does not cover: `Pre` itself; the bits, which have no write graph; silent
+  steps, which write no input (Lemma 5 (a)); an unobserved `S`, which is never explored; and
+  `s_cycles`, which reads `monotone_vars` of `X` without the witness (A15).
 - **A11** (folds): a folded guard is a function of its bit, the fact `exact` of Lemma 6, which
   step (a) derives from a reading of `fold_of` and `Fold::holds`, and which the `Twin::FoldHolds`
   twin checks against its reference. Two Kani harnesses (`reduce/fold.rs::proofs`) prove it

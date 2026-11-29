@@ -29,6 +29,10 @@ pub(super) struct Extended {
     pub(super) inputs_local: VarSet,
     /// The bit vars, in `system`'s ids: the inputs after the raw ones.
     pub(super) bit_vars: VarSet,
+    /// Per raw input, in the order of the input bytes, its write graph in the cone
+    /// (`write_graphs`), the graph Lemma 5 (d) holds acyclic: the moves a rise of `X` may make
+    /// of the input's cells (`hypotheses::rise_faults`).
+    pub(super) input_graphs: Vec<BTreeSet<(u8, u8)>>,
     /// The bit groups, in the cone's ids.
     pub(super) bits: Vec<Vec<Fold>>,
     pub(super) variants: HashMap<ActId, Vec<ActId>>,
@@ -216,6 +220,7 @@ impl Extended {
             &self.obs_local,
             &self.inputs_local,
             &self.bit_vars,
+            &self.input_graphs,
         )
             .hash(&mut h);
         for f in self.bits.iter().flatten() {
@@ -325,6 +330,16 @@ impl Extended {
         let bit_vars: VarSet = groups.vars.iter().copied().collect();
         inputs_local.extend(groups.vars);
         let obs_local: VarSet = obs.iter().map(local).collect();
+        let input_graphs = match inputs.is_empty() {
+            true => Vec::new(),
+            false => {
+                let mut graphs = cone.write_graphs().0;
+                inputs
+                    .iter()
+                    .map(|v| std::mem::take(&mut graphs[v.index()]))
+                    .collect()
+            }
+        };
         // Each reason is one a `shadow` build or a test can drop (`dropped`,
         // `Observed:<reason>`): a dropped reason is not added.
         let mut fixed_why: BTreeMap<EntId, Vec<&'static str>> = BTreeMap::new();
@@ -371,6 +386,7 @@ impl Extended {
             obs_local,
             inputs_local,
             bit_vars,
+            input_graphs,
             bits: groups.bits,
             variants: groups.variants,
             params: map.params,

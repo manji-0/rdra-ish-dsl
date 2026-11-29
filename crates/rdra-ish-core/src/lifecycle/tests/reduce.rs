@@ -2849,10 +2849,11 @@ fn dump_partition_certificates() {
 }
 
 /// The checks of `reduce/hypotheses.rs` (`RiseTable` and the stages of `Lemma6Staged`,
-/// `hloop`, the inner split) pass on the samples, the domain samples, and the engine corpus
-/// cases that build a model: every target and property cone is reduced at `Bounds::STATES`,
-/// where a fault panics in this debug build. The counts show each check ran: on rises, on
-/// runs with a class that can loop, on nested reductions, and on unobserved sub-lifecycles.
+/// `succ_covers` on the raw inputs, `hloop`, the inner split) pass on the samples, the domain
+/// samples, and the engine corpus cases that build a model: every target and property cone is
+/// reduced at `Bounds::STATES`, where a fault panics in this debug build. The counts show each
+/// check ran: on rises, on raw input bytes a rise moves, on runs with a class that can loop,
+/// on nested reductions, and on unobserved sub-lifecycles.
 #[test]
 fn every_quotient_passes_the_checks_of_its_hypotheses() {
     let caps = Caps::new(usize::MAX, 50_000);
@@ -2868,16 +2869,19 @@ fn every_quotient_passes_the_checks_of_its_hypotheses() {
     let after = crate::lifecycle::reduce::CHECKED.with(|c| c.get());
     let got = crate::lifecycle::reduce::Checked {
         rises: after.rises - before.rises,
+        raw_rises: after.raw_rises - before.raw_rises,
+        raw_moves: after.raw_moves - before.raw_moves,
         loop_runs: after.loop_runs - before.loop_runs,
         looping: after.looping - before.looping,
         inner: after.inner - before.inner,
         unobserved: after.unobserved - before.unobserved,
-        faults: [0; 4],
+        faults: [0; 5],
     };
     eprintln!("{reduced} cones reduced; checked {got:?}");
     assert!(
         reduced > 0
             && got.rises > 0
+            && got.raw_moves > 0
             && got.loop_runs > 0
             && got.looping > 0
             && got.inner > 0

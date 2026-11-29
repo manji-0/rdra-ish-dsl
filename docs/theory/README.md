@@ -178,8 +178,9 @@ Every run, in every build:
   the successor, and stops as a tool error on a write outside them (A1, B6);
 - panics on an edge number past `u32` instead of wrapping it (`core/explore/edges.rs::edge_number`,
   and the orbit self-edge index of `core/explore/bfs.rs::Bfs::take`, N1);
-- checks the split of a reduced cone against Lemma 5 and the counted rule
-  (`reduce/lemma5.rs::split_faults`, A8, A12, A3) and the extended sub-lifecycle against
+- checks the split of a reduced cone against Lemma 5 and the counted rule, with the
+  topological order of each input's write graph as the witness that the graph has no cycle
+  (`reduce/lemma5.rs::split_faults`, A8, A10, A12, A3) and the extended sub-lifecycle against
   the syntactic fields of `Lemma6Hyp` and its initial states
   (`reduce/lemma6hyp.rs::lemma6_faults`, A8, A11), and decides the cone unreduced on a
   fault;
@@ -187,6 +188,9 @@ Every run, in every build:
   every point of it against the bit Lemma 6's step (a) defines (`Lemma6Hyp.exact`), and each
   group of folds sharing a bit for the bit's width (`reduce/exact.rs::exact_faults`, A8,
   A11), and decides the cone unreduced on a fault;
+- checks every rise edge of the explored run of the extended sub-lifecycle: each raw input
+  byte the rise changes moves along an edge of that input's write graph in the cone
+  (`reduce/hypotheses.rs::rise_faults`, A10), and decides the cone unreduced on a fault;
 - certifies the stability of the reduction's partition and falls back to the sweeps'
   partition when the certificate fails, which it certifies the same way and by a marking of
   its own, or decides the cone unreduced (`partition/reference.rs::stable`,
@@ -337,8 +341,11 @@ not a bound on what exists.
   (`Local`), Kani proves only that a predicate reads its `pred_reads`, for shapes of depth 1;
   that a step writes only `Wr(a)` and writes a function of `Rd(a) ∪ Wr(a)` has no harness.
 - **A10.** Rests on A8 (its nested case and the run up to `H` are sketched; its flat case rests on the facts read
-  from the code). That the guards give `Pre` at each step is read from the code, and the
-  write-graph model of `monotone_vars` is not joined to the action model of Lemma 5.
+  from the code). That the guards give `Pre` at each step is read from the code; every run
+  checks its consequence on the rises it explores (each raw input byte moves along an edge of
+  its write graph) and the order of each input's graph, but not on an unobserved `S`, on the
+  bits, or for `s_cycles` (A15). The write-graph model of `monotone_vars` is not joined to the
+  action model of Lemma 5.
 - **A11.** The fold equivalence (`Lemma6Hyp.exact`) is checked at run time for every
   `Param` fold whose read projection has at most 2^16 points (`reduce/exact.rs`), which
   every `Param` fold of the samples and the corpus is at the tested bounds; past that, and for node folds, it is
