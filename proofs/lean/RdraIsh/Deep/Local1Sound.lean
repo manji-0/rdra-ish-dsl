@@ -102,7 +102,7 @@ def setOwners (T : TS) (bd : List Nat) (k : Nat) (os : List Eff) (t : Built.Stat
 /-- A var no step of the row part sets: not an entity's existence nor a column. -/
 def NotRowVar (T : TS) (w : Nat) : Prop :=
   (∀ e' en, T.ent? e' = some en → en.exists ≠ w) ∧
-    ∀ x, T.var? w = some x → ∀ e n b', x.kind ≠ .column e n b'
+    ∀ x, T.var? w = some x → (∀ e n b', x.kind ≠ .column e n b') ∧ ∀ e, x.kind ≠ .exists e
 
 /-- A step of the row part commutes with setting a var it does not set. -/
 theorem effStep_setV {bi : Nat} {a : Action} {bd : List Nat} {S : Built.State} {e : Eff}
@@ -114,7 +114,7 @@ theorem effStep_setV {bi : Nat} {a : Action} {bd : List Nat} {S : Built.State} {
       v ≠ w := by
     intro v _ ⟨y, hy, n, b', hk⟩ hvw
     subst hvw
-    exact hw.2 y hy bi n b' hk
+    exact (hw.2 y hy).1 bi n b' hk
   match e, he with
   | .create 0, _ =>
     simp only [TS.effStep]
@@ -419,5 +419,70 @@ theorem effects_owners {bi : Nat} {b : Action} {bd : List Nat} {k : Nat} {S : Bu
   obtain ⟨c, ⟨hcm, -⟩, rfl⟩ := hc'
   rw [h1]
   exact hcol _ (hc c hcm).2
+
+/-! ## Guards: the row part on param 0, D9 on the pre-state -/
+
+theorem operand_params {e : Nat} {x : Built.Term} (hx : Built.Term.local T e x)
+    {s t : Built.State} {bd : List Nat} {bound : List Nat} :
+    T.operand s t bd bound x = T.operand s t [bd.getD 0 0] bound x := by
+  match x, hx with
+  | .slot v (.param 0), _ => simp [TS.operand, TS.slotAt]
+  | .slot v (.next 0), _ => simp [TS.operand, TS.slotAt]
+  | .lit _, _ => rfl
+  | .int _, _ => rfl
+
+theorem eval_params {e : Nat} {s t : Built.State} {bd : List Nat} :
+    ∀ (p : Built.Pred), Built.Pred.local T e p → ∀ bound,
+      T.eval s t bd bound p = T.eval s t [bd.getD 0 0] bound p
+  | .tt, _, _ => by simp [TS.eval]
+  | .ff, _, _ => by simp [TS.eval]
+  | .cmp l op r, h, bound => by
+    simp only [Built.Pred.local, Bool.and_eq_true] at h
+    simp only [TS.eval]
+    rw [operand_params h.1 (bd := bd), operand_params h.2 (bd := bd)]
+  | .inn x ys, h, bound => by
+    simp only [Built.Pred.local, Bool.and_eq_true, List.all_eq_true] at h
+    simp only [TS.eval]
+    rw [operand_params h.1 (bd := bd)]
+    congr 1
+    funext ⟨y, hy⟩
+    rw [operand_params (h.2 y hy) (bd := bd)]
+  | .not p, h, bound => by
+    simp only [Built.Pred.local] at h
+    simp only [TS.eval]
+    rw [eval_params p h bound]
+  | .and ps, h, bound => by
+    simp only [Built.Pred.local, List.all_eq_true] at h
+    simp only [TS.eval]
+    congr 1
+    funext ⟨p, hp⟩
+    exact eval_params p (h ⟨p, hp⟩ (List.mem_attach _ _)) bound
+  | .or ps, h, bound => by
+    simp only [Built.Pred.local, List.all_eq_true] at h
+    simp only [TS.eval]
+    congr 1
+    funext ⟨p, hp⟩
+    exact eval_params p (h ⟨p, hp⟩ (List.mem_attach _ _)) bound
+  | .all _ _, h, _ => by simp [Built.Pred.local] at h
+  | .any _ _, h, _ => by simp [Built.Pred.local] at h
+  | .count _ _ _ _, h, _ => by simp [Built.Pred.local] at h
+
+theorem getV_setOwners_ofEnt {bi : Nat} {bd : List Nat} {k : Nat} {os : List Eff}
+    (hos : ∀ o ∈ os, OwnerEff T o) {v : Nat} (hv : OfEnt T bi v) (j : Nat) :
+    ∀ t : Built.State, getV (setOwners T bd k os t) v j = getV t v j := by
+  induction os with
+  | nil => intro t; rfl
+  | cons o os ih =>
+    intro t
+    obtain ⟨w, rhs, rfl, hw⟩ := hos o (List.mem_cons_self ..)
+    rw [setOwners_cons, ih (fun o ho => hos o (List.mem_cons_of_mem _ ho))]
+    have hne : w ≠ v := by
+      intro hwv
+      subst hwv
+      obtain ⟨y, hy, hk⟩ := hv
+      rcases hk with hk | ⟨n, b', hk⟩
+      · exact (hw.2 y hy).2 bi hk
+      · exact (hw.2 y hy).1 bi n b' hk
+    exact getV_setV_ne (Or.inl hne)
 
 end RdraIsh.Deep
