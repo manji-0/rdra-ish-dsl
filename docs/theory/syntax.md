@@ -461,9 +461,10 @@ methods that can panic, which the lints do not flag. Two more lint sites, in
 
 D, termination and panics: `tests/totality.rs::token_soup_terminates_without_panicking` runs
 1,500 sequences of up to 40 grammar words and junk tokens.
-`::truncated_and_mutated_samples_terminate_without_panicking` runs a prefix and a mutation of
-every sample and corpus file under 20 KB, where a mutation deletes, duplicates or replaces a run
-of bytes. `::truncated_and_mutated_large_samples_terminate_without_panicking` runs three
+`::truncated_and_mutated_samples_terminate_without_panicking_shard_0` to `_shard_5`, the files
+in shards by path, run a prefix and a mutation of every sample and corpus file under 20 KB, where
+a mutation deletes, duplicates or replaces a run of bytes.
+`::truncated_and_mutated_large_samples_terminate_without_panicking` runs three
 prefixes and three mutations of every file of 20 KB or more. Each call runs under a 20-second
 watchdog, so a hang fails the test.
 
@@ -577,11 +578,12 @@ ahead of one that trails its first line, so their order can change.
 document and runs it as a PEG over the tokens of `lex` (memoized; `removed` always fails), so the
 text above is the oracle. `::every_error_free_sample_is_in_the_written_grammar`: every sample and
 corpus file the parser accepts, the grammar accepts.
-`::the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs`: 1,200 programs
-generated from the grammar above, each with three one-token mutations (a deletion, a
+`::the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs_shard_0` to
+`_shard_2`, each every third of 1,200 programs generated from the grammar above, each with three one-token mutations (a deletion, a
 duplication, an insertion, half of them punctuation); on each, the parser accepts only what the
 grammar accepts, and an input the grammar accepts either parses with no error or has an error
-that is a side condition (`Simple::custom`). Every production is used by an input both accept.
+that is a side condition (`Simple::custom`). Every production is used by an input both accept,
+in some shard.
 A planted fault, a trailing comma allowed in `in (...)`, is caught. The test found four places
 where this document was wrong (a cardinality side `1` is an integer token, not a word; `in (...)`
 and a column's type arguments take no trailing comma and may be empty; `PATHWORD` admits

@@ -17,6 +17,12 @@ slow-timeout = "10s"
 # it out of every nextest run and runs it whole through `cargo test`, on a pull request and
 # on main, where its tests share one load of the samples (about 35 s together). Under
 # nextest each would load them again, and nine took over 10 s.
+#
+# A test that runs in shards (`_shard_<n>` in its name, one per n) stays off the list: each
+# shard took well under 8 s. Its floors over all its inputs, which a shard cannot hold without
+# breaking when a case is added, are checked on main by its `_on_the_whole_corpus` test, listed
+# here. Of reference::the_builder_agrees_with_the_reference_on_the_corpus, the two runs of one
+# case at two instances (`MAIN_ONLY`) took about 8 s each, so they run only in that test.
 default-filter = """
 not (
     (binary_id(rdra-ish-cli::codegen_equivalence) & test(=functions_agree_with_the_transition_system))
@@ -91,6 +97,10 @@ not (
       | test(=lifecycle::tests::reference::the_builder_agrees_with_the_reference_on_many_random_models)
       | test(=lifecycle::tests::reference::the_builder_agrees_with_the_reference_on_many_random_keyed_models)
       | test(=lifecycle::tests::reference::certify_finds_no_difference_on_the_corpus_at_two_instances)
+      | test(=lifecycle::tests::reference::the_builder_agrees_with_the_reference_on_the_whole_corpus)
+      | test(=lifecycle::tests::reference::certify_finds_no_difference_on_the_whole_corpus)
+      | test(=lifecycle::tests::frontend::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus)
+      | test(=lifecycle::tests::frontend::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus)
       | test(=lifecycle::tests::reference::proofs::rules_proved_on_random_models_hold_at_wider_int_ranges)))
   | (binary_id(rdra-ish-cli) & test(=verify::bfs::tests::tlc_reads_no_stopped_entity_cone))
   | (binary_id(rdra-ish-emit) & test(=codegen::tests::every_choice_a_function_is_named_for_is_chosen))
