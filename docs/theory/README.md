@@ -249,6 +249,16 @@ Every run, in every build:
   through the run's permutation tables, which it checks too, and each component whose fair
   flag is off checked to be strongly connected
   (`explore/orbit/liveness/certify.rs::Product::search_faults`, A23);
+- holds every complete run of a safety cone, plain or reduced and not up to symmetry, of at
+  most 2^20 states and 2^24 moves, to a closure check on its stored states alone: every
+  initial state is stored, every successor of every stored state, computed again (on an
+  unreduced system from the bindings and guards as D13 states them, not the guard plans), is
+  stored, no state is stored twice, and no stored state or move from one breaks a rule or
+  `after` assertion the run passed, with membership read in a hash set of the unpacked states
+  and not in the run's table; a fault is `error[ClosureFault]` and ends the run
+  `tool_error`, and a run past the cap says `closure not checked` on its cone line
+  (`explore/closure.rs::ComponentRun::closure`, N1, N5, stage 1 of
+  [positive-verdicts.md](../design/positive-verdicts.md));
 - checks, up to symmetry, that a liveness property's trigger reads the same on every initial
   state and its canonical form, with the binding moved, and the cause and the goal where the
   trigger holds; and on every state of a lifted lasso from its start against the stored
@@ -329,7 +339,16 @@ documents arrive at them from their own side.
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
-   before it prints (N16); a `proved` and a safety `ok` are not. A liveness `ok` of a plain
+   before it prints (N16); a `proved` is not, and a safety `ok` only in part. A safety `ok`
+   of a complete run, plain or reduced and not up to symmetry, of at most 2^20 states and
+   2^24 moves, is: every run holds its stored states to a closure check that reads neither
+   the run's state table nor its workers' moves (every initial state and every recomputed
+   successor stored, no state stored twice, every rule and `after` assertion the run passed
+   evaluated again; `explore/closure.rs`, N1, N5). That check shares the built system, `eval`
+   and, on a reduced cone, the reduced step with the run, so a fault in those still passes
+   it, and it says nothing of the reduction's soundness, of a run up to symmetry or past its
+   cap (whose cone line says `closure not checked`), of a covered cone, or of a cone decided
+   by proof ([positive-verdicts.md](../design/positive-verdicts.md)). A liveness `ok` of a plain
    run is: every run holds the search's witness to N9's criterion on the recorded graph. That
    check shares the run's states and edges, the goal, trigger and cause predicates, and the
    fair instances with the search, so a fault in those still passes it. Up to instance
@@ -541,7 +560,11 @@ not a bound on what exists.
   roots shares its variables with an invariant's cone, and so meets TLC there, is open.
 - **T6.** TLC's deadlock check is one-sided.
 - **T7.** Each corpus header checks only the model it names.
-- **T8.** A wrong safety `ok` is not checked at run time (residual risk 2).
+- **T8.** A wrong safety `ok` is not checked at run time when its run is up to symmetry or past
+  the closure check's 2^20 states or 2^24 moves, when its cone is covered by another, or when
+  a proof decided it; where the closure check runs, it shares the built system, `eval` and,
+  on a reduced cone, the reduced step with the run (residual risk 2). A `proved` is not
+  checked at run time either.
 - **T9.** The random-model comparison is no required check (Process, below).
 - **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and
   in no required check.

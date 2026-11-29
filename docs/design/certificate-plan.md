@@ -5,7 +5,9 @@ Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10
 measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
 (**Done**); its whole-state form is measured over budget and not used. Phase 5b (C6) is implemented and measured (**Done**). Phase 7b (C34, C35,
 C36) is implemented and measured (**Done**), and so are phase 9 (C26, C27, C30), phase 6a
-(C3's L half, C18) and phase 6b (C17) (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+(C3's L half, C18) and phase 6b (C17) (**Done**). Outside this plan's phases, stage 1 of
+[positive-verdicts.md](./positive-verdicts.md), the closure check of a complete safety run, is
+implemented and measured; it narrows C30 and residual risk 2 for a safety `ok`, and leaves C24 as it was. Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -98,7 +100,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 |---|---|---|---|---|---|---|
 | C28 | I1 | the build returns `T_β(M)` (semantics.md D1–D13) | `core/build/*`; `moves.rs::initial_states`, `::each_successor` | reference interpreter on a subset, ≤ 20,000 states, CI only; corpus headers | **yes, common mode for every engine** | all |
 | C29 | I1 | semantics.md takes which models are well-formed from the code's error list | `diag.rs` | definitional | n/a | all |
-| C30 | N2 | the state table inserts and looks a row up correctly | `explore/table.rs`, `arena.rs`, `segments.rs` | **Done (9):** K on the shared table's insert and look-up; R on every growth of either table (`check_grown`); M in debug/`shadow` (`Seen::check_rows`, every row at its index); a release look-up stays read | no state skipped (read): a lost row or a missed look-up stores the state again; a duplicate breaks N1's count and T1's | D |
+| C30 | N2 | the state table inserts and looks a row up correctly | `explore/table.rs`, `arena.rs`, `segments.rs` | **Done (9):** K on the shared table's insert and look-up; R on every growth of either table (`check_grown`); M in debug/`shadow` (`Seen::check_rows`, every row at its index); R on every complete safety run, plain or reduced and not up to symmetry, of at most 2^20 states and 2^24 moves: every initial state and recomputed successor is found, and no state twice, in a hash set built apart from the table (`explore/closure.rs`, [positive-verdicts.md](./positive-verdicts.md) stage 1); a release look-up on any other run stays read | no state skipped (read): a lost row or a missed look-up stores the state again; a duplicate breaks N1's count and T1's | D |
 | C31 | N8, N17 | `can_reach` reports the first state in BFS order; output is independent of `RDRA_JOBS` | `reach.rs`, `bfs.rs` | proof / empirical | no (choice of trace only) | D |
 | C32 | native.md:848 | `lift_stop` finds a stop whenever one exists | `reduce/lift.rs::lift_stop` | not argued | no (completeness; failure is a fault, not a wrong trace) | D |
 | C33 | T1 | no two params of one action that can bind one slot write one variable (`ConflictingEffects` does not enforce it) | `build/mod.rs::Builder::finish`, `Action::slots_written_twice` | **R (1c): build refusal, `ConflictingEffects` (`build/syntax.rs::TransitionSystem::shared_slot_writes`)** | under `--with-tlc` the engines may disagree (`tool_error`); natively the effect order decides | T, D |

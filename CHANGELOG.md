@@ -4,6 +4,16 @@
 
 ### Added
 
+- `verify` checks a safety `ok` at run time where the run allows it: every complete run of a
+  safety cone, plain or reduced and not up to `--symmetry`, of at most 2^20 states and 2^24
+  moves, is held to a closure check on its stored states alone. Every initial state and every
+  successor of every stored state, computed again, must be stored, no state twice, and no
+  stored state or move from one may break a rule or `after` assertion the run passed. A fault
+  prints `error[ClosureFault]` and makes the cone a tool error; a run past the cap says
+  `closure not checked` on its cone line. On patent-ops (`--no-prove`) it checks 7 of 8 safety
+  cones and adds about 0.15 to 0.4 s of wall time to a 2 s run (docs/theory N1, N5, T8,
+  residual risk 2; docs/design/positive-verdicts.md, stage 1).
+
 - The reference interpreter, which reads a subset of the language from the model without the
   builder, is part of the binary (`crates/rdra-ish-core/src/semref/`). Every build of a model
   in its subset, at the whole scope and without `now`, probes the built system against it:

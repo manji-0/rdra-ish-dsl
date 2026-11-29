@@ -102,6 +102,9 @@ const CHECK_READERS: &[(&str, &str)] = &[
         "rdra-ish-core/src/lifecycle/explore/bfs.rs",
         "stop_if_all_failed",
     ),
+    // Reads which checks a complete run reported, to hold the rest to every stored state
+    // (the closure check of a safety `ok`); it reads only checks the run evaluated.
+    ("rdra-ish-core/src/lifecycle/explore/closure.rs", "closure"),
     (
         "rdra-ish-core/src/lifecycle/guards.rs",
         "guard_dependencies",
