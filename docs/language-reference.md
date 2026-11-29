@@ -1868,6 +1868,10 @@ property; a rule `check` must enforce is a `forbidden`, `invariant`, or `after` 
 - Atoms are `Entity.column == value` / `!=`, `in (...)` / `not in (...)`, or `<`, `>`, `<=`,
   `>=` over Int, Money, and Decimal columns and literals. Connectives are `and`, `or`, `not`
   (`/\`, `\/`, `~` are aliases).
+- An expression, here or in `@check` and `@derived`, nests at most 256 levels: an `and`, `or`
+  or `not` inside another is a level, so a chain of 257 comparisons joined by `and` is one
+  too many, and so are 257 pairs of parentheses inside each other. Past that it is a syntax
+  error. Use `in (...)` for a list of values.
 - A formula ranges over the present rows of each entity, every combination unless `.along`
   limits it ([Scope](#scope-of-a-property-over-several-entities)).
 - `present` is read where a property starts to speak of a row: all of `always`, the trigger
