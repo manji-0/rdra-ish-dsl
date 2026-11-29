@@ -1584,3 +1584,18 @@ theorem bindings_enc {s : State} {a : Act} {b : Built.Action} {bi i : Nat} {en :
   | cons k ks ih => simp [ih]
 
 end RdraIsh.Deep
+
+/-! ## The invariant -/
+
+namespace RdraIsh.Deep
+
+/-- `Inv` (docs/theory/local-check.md, "The invariant"): every entity a built entity names has
+the built entity's slots, and each of its rows has no owners and no run marks, has an encoding,
+holds values of the check's range when present and base values when absent. -/
+def Inv (M : Model) (T : TS) (m : Nat) (s : State) : Prop :=
+  ∀ bi en i e, T.ent? bi = some en → ment M T bi = some i → M.ents[i]? = some e →
+    i < s.length ∧ (s.rows i).length = en.slots ∧
+    ∀ r ∈ s.rows i, r.owners = [] ∧ r.runs = [] ∧ (encRow T bi e r).isSome ∧
+      (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex = .absent → r.vals = e.baseVals)
+
+end RdraIsh.Deep

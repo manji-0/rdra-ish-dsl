@@ -79,7 +79,8 @@ of entity `i`'s rows.
   built state `oneRow(x)`, whose every slot is at base but slot 0 of `ι(i)`, which holds the
   encoding of `x` (`actOk`).
 - **C9 (closure).** Every row `Act.post` leaves from a row of `V(i)` has no owners and no run
-  marks, and holds values of `V(i)`'s columns when present (`actOk`).
+  marks, holds values of `V(i)`'s columns when present, and base values when absent
+  (`actOk`).
 
 Here `V(i)` is the set of rows of entity `i` the check ranges over (`rowVals`): for an action
 that creates, the absent row at base values; otherwise present rows whose column `c` holds a

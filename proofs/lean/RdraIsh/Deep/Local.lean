@@ -195,7 +195,8 @@ def actOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Built.Action) : Bool :=
           let want := posts.map (encRow T bi e)
           -- C9: a row the step leaves is one the check ranges over (its values in the domains).
           posts.all (fun r => r.owners.isEmpty && r.runs.isEmpty &&
-            (r.ex != .present || (rowVals T m bi e).contains r.vals)) &&
+            (r.ex != .present || (rowVals T m bi e).contains r.vals) &&
+            (r.ex != .absent || r.vals == e.baseVals)) &&
           want.all Option.isSome &&
             sameSet (want.filterMap id) (builtPosts T bi en vars b (oneRow T bi en ex xs))
   | _, _ => false
