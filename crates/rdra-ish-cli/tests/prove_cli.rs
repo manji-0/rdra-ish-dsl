@@ -18,7 +18,8 @@ mod tools;
 use tools::tool;
 
 /// `verify` with no certificate cache: every proof runs its Houdini rounds. Every `verify` here
-/// also checks the kept lemmas on explored states (`CHECK_LEMMAS_ENV`), which users' runs skip.
+/// also holds each proof's encoding to 1,000,000 native moves at one instance
+/// (`CHECK_LEMMAS_ENV`), where users' runs stop at 20,000.
 fn verify(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
         .env(rdra_ish_core::lifecycle::prove::CHECK_LEMMAS_ENV, "1")

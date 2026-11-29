@@ -371,6 +371,12 @@ impl ComponentRun {
         }
     }
 
+    /// The system and the stored states, the rest dropped: what the check of a proof's kept
+    /// set reads of a mining run (`prove/explored.rs`).
+    pub(crate) fn into_states(self) -> (TransitionSystem, States) {
+        (self.system, self.states)
+    }
+
     /// Drops the states, the edges and the views of a stopped run once what it decides was
     /// read, and gives what they held back to `Caps::memory`; the system, the diagnostics and
     /// the end stay. The entity pass of `verify` releases a stopped entity cone after

@@ -357,6 +357,10 @@ pub(super) enum BfsCone {
         /// The closure check of a complete plain run (`ComponentRun::closure`): a fault makes
         /// the verdict a tool error, and a run past its cap says so on the cone's line.
         closure: Closure,
+        /// Why the proof, which proved every check of this cone stopped at the memory limit,
+        /// does not decide it: no explored state was read for part of the proof's kept set
+        /// (`prove::Held`). `None` when the proof was not asked to decide the cone.
+        unchecked_proof: Option<String>,
     },
     /// The cone at this index of the jobs covers this one (`covering`) and passed.
     Covered(usize),
@@ -488,6 +492,7 @@ impl BfsCone {
             orbits: None,
             peak: 0,
             closure: Closure::Skipped(ClosureSkip::Incomplete),
+            unchecked_proof: None,
         }
     }
 
@@ -496,11 +501,16 @@ impl BfsCone {
     /// The proof's encoding allows every step the explorer takes, at any number of rows and
     /// any Int value, so a rule it proves holds at verify's bounds too. An after-assert,
     /// which the proof does not state, leaves the cone undecided.
+    ///
+    /// Only a proof whose kept set was held to explored states decides a cone: `unchecked`
+    /// says why it was not (`prove::Held::complete`), and the cone then stays undecided, its
+    /// line saying why. A proof whose check on explored states failed proves no rule.
     fn decided_by_proof(
         self,
         ts: &TransitionSystem,
         cone: &ConeSystem,
         proved: &BTreeSet<usize>,
+        unchecked: Option<&str>,
     ) -> BfsCone {
         let BfsCone::Ran {
             states,
@@ -531,9 +541,19 @@ impl BfsCone {
                 .invariants()
                 .iter()
                 .all(|inv| is_proved(&inv.name));
-        match found.is_empty() && all_proved {
-            true => BfsCone::Proved { states: *states },
-            false => self,
+        match (found.is_empty() && all_proved, unchecked) {
+            (true, None) => BfsCone::Proved { states: *states },
+            (true, Some(why)) => {
+                let mut out = self;
+                if let BfsCone::Ran {
+                    unchecked_proof, ..
+                } = &mut out
+                {
+                    *unchecked_proof = Some(why.to_string());
+                }
+                out
+            }
+            (false, _) => self,
         }
     }
 
@@ -631,6 +651,7 @@ impl BfsCone {
                 orbits,
                 rechecks,
                 closure,
+                unchecked_proof,
                 ..
             } => {
                 let mut notes = Vec::new();
@@ -648,6 +669,9 @@ impl BfsCone {
                     notes.push(format!(
                         "closure not checked: over {CLOSURE_STATES} states or {CLOSURE_MOVES} moves"
                     ));
+                }
+                if let Some(why) = unchecked_proof {
+                    notes.push(format!("not decided by proof: {why}"));
                 }
                 let mut line = run_line(module, checks, verdict, count, &notes);
                 for (name, recheck) in rechecks {
@@ -695,17 +719,21 @@ impl BfsCone {
 }
 
 /// Each safety cone of `cones` that BFS left undecided at the memory limit, decided by the
-/// rules the proof proved (`BfsCone::decided_by_proof`).
+/// rules the proof proved (`BfsCone::decided_by_proof`), unless `unchecked` says why the
+/// proof's kept set was not held to explored states.
 pub(super) fn decide_by_proof(
     ts: &TransitionSystem,
     jobs: &[Job],
     cones: Vec<Option<BfsCone>>,
     proved: &BTreeSet<usize>,
+    unchecked: Option<&str>,
 ) -> Vec<Option<BfsCone>> {
     jobs.iter()
         .zip(cones)
         .map(|(job, cone)| match (&job.kind, cone) {
-            (JobKind::Cone(system), Some(cone)) => Some(cone.decided_by_proof(ts, system, proved)),
+            (JobKind::Cone(system), Some(cone)) => {
+                Some(cone.decided_by_proof(ts, system, proved, unchecked))
+            }
             (_, cone) => cone,
         })
         .collect()
@@ -1100,6 +1128,7 @@ mod tests {
         };
         let cone = |faults: Vec<Diag>| BfsCone::Ran {
             closure: Closure::Skipped(ClosureSkip::Incomplete),
+            unchecked_proof: None,
             states: 7,
             found: Vec::new(),
             faults,
@@ -1153,6 +1182,7 @@ mod tests {
             memory: false,
             orbits: None,
             peak: 0,
+            unchecked_proof: None,
         };
         let faulty = cone(closure.clone());
         assert_eq!(faulty.verdict(), Some(Outcome::ToolError));
@@ -1191,5 +1221,64 @@ mod tests {
             models.cones.len() + models.skipped.len() <= complete,
             "TLC takes complete cones alone"
         );
+    }
+
+    /// A cone stopped at the memory limit, every check of it proved: the proof decides it
+    /// `ok` only when its kept set was held to explored states (`prove::Held::complete`).
+    /// Otherwise the cone stays undecided, and its line says why.
+    #[test]
+    fn a_proof_decides_a_capped_cone_only_once_its_kept_set_was_checked() {
+        use super::super::jobs::ConeSystem;
+        use super::BfsCone;
+        use crate::tlc_output::Outcome;
+        use rdra_ish_core::lifecycle::{Closure, ClosureSkip, RunEnd};
+        use rdra_ish_emit::tla::{self, PrintMode};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let model = load_project(
+            &[root.join("samples/formal-verification/check_met.rdra")],
+            None,
+        )
+        .expect("load check_met")
+        .model;
+        let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+        // The whole system as the cone: its checks are the whole system's.
+        let cone = ConeSystem {
+            cone: ts.target_cone(Target::Invariant(0)),
+            targets: vec![Target::Invariant(0)],
+            names: tla::print(&ts, PrintMode::Safety, "Cone_Test").names,
+            system: ts.clone(),
+            steps: BTreeMap::new(),
+        };
+        let capped = || BfsCone::Ran {
+            closure: Closure::Skipped(ClosureSkip::Incomplete),
+            unchecked_proof: None,
+            states: 5,
+            found: Vec::new(),
+            faults: Vec::new(),
+            rechecks: Vec::new(),
+            end: RunEnd::Capped,
+            memory: true,
+            orbits: None,
+            peak: 0,
+        };
+        assert!(cone.system.after_asserts().is_empty());
+        let proved: BTreeSet<usize> = (0..ts.invariants().len()).collect();
+        let checked = capped().decided_by_proof(&ts, &cone, &proved, None);
+        assert!(matches!(checked, BfsCone::Proved { states: 5 }));
+        assert_eq!(checked.verdict(), Some(Outcome::Ok));
+        let why = "no explored state was read for 1 of the 3 formulas of the proof's kept set (x)";
+        let unchecked = capped().decided_by_proof(&ts, &cone, &proved, Some(why));
+        assert_eq!(unchecked.verdict(), None);
+        let line = unchecked.line("Cone_Test", &[], &[]);
+        assert!(line.contains(": not decided ("), "{line}");
+        assert!(
+            line.contains(&format!("not decided by proof: {why}")),
+            "{line}"
+        );
+        // A rule left unproved leaves the cone as it was, with no note.
+        let unproved = capped().decided_by_proof(&ts, &cone, &BTreeSet::new(), Some(why));
+        assert!(!unproved.line("Cone_Test", &[], &[]).contains("by proof"));
     }
 }

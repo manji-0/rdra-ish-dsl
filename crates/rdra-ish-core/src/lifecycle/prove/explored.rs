@@ -1,70 +1,152 @@
-//! The kept helper lemmas against explored states, on every proof (docs/theory/z3.md,
-//! "The kept lemmas on explored states").
+//! The kept set against explored states, on every proof (docs/theory/z3.md, "The kept lemmas
+//! on explored states"; docs/design/positive-verdicts.md, stage 4).
 //!
-//! A lemma the proof keeps is inductive in the encoding, so, the encoding over-approximating
-//! the explorer (claim B1), it holds in every state the explorer reaches. This check runs the
-//! cones the miner explores (`mine.rs`: each entity's cone and each rule's, at the run's
-//! bounds, up to `STATE_CAP` states each) once more, one per thread, and evaluates each kept
-//! lemma, with the native evaluator, on every state of one of those cones that holds every var
-//! it reads. A state that breaks one shows the encoding let a false lemma survive
-//! Houdini. It sees only those states: a proof that is wrong past them, the ones a run stopped
-//! at a cap never reached, passes.
+//! The set K a proof keeps, its proved rules and its kept lemmas, is inductive in the
+//! encoding, so, the encoding over-approximating the explorer (claim B1), every formula of it
+//! holds in every state the explorer reaches, at any number of rows. This check reads the
+//! states the miner's runs stored (`mine.rs`: each entity's cone and each rule's, at the run's
+//! bounds and on the twin at one instance, up to `STATE_CAP` states each), which `mine` hands
+//! over, so no cone runs again. It evaluates each formula of K, with the native evaluator, on
+//! the states of one run of each system whose cone holds every var it reads. A state that
+//! breaks one shows the encoding, the solver or the reading of its answers let a false formula
+//! survive Houdini. It sees only those states: a proof that is wrong past them, in states the
+//! capped runs never reached, passes.
 //!
 //! A cone that leaves out a raised mark (`cone_leaves_marks`) runs a use case without its event
-//! and may reach states no run of the whole system reaches, so it is not read. A cone that
-//! frees slots reaches states of the whole system at more instances, where the lemmas hold too,
-//! so it is read.
+//! and may reach states no run of the whole system reaches, so `mine` keeps none of its states.
+//! A cone that frees slots reaches states of the whole system at more instances, where K holds
+//! too, so it is read.
+//!
+//! Past `KEPT_EVALS` evaluations of a formula on a state, each formula is read on the first
+//! states of its runs only, in the order the run found them, as many as the cap shared out
+//! evenly allows.
 
-use crate::lifecycle::cone::{Cone, Target, VarSet};
-use crate::lifecycle::explore::Caps;
+use crate::lifecycle::cone::{Target, VarSet};
 use crate::lifecycle::expr::{Env, StateSlice};
 use crate::lifecycle::types::{EntId, Pred};
 use crate::lifecycle::TransitionSystem;
 use crate::parallel::{in_parallel, jobs};
 
 use super::encode::Formula;
-use super::mine::STATE_CAP;
+use super::mine::Reached;
 
-/// Each lemma of `lemmas` (its text and formula) that a state of a cone of `ts` breaks, as a
-/// line naming the lemma, the cone and the rows. `rules` are the rules the proof was asked
-/// about, whose cones the miner explores too. A lemma no cone that is read holds every var of
-/// is not checked.
-pub(super) fn lemma_faults(
+/// The most evaluations of a formula of K on a stored state one proof makes. One costs 100 to
+/// 300 ns of CPU on the samples' formulas, so at the cap the check takes 65 to 280 ms on 4
+/// threads, a fraction of the mining that stored the states (docs/design/positive-verdicts.md,
+/// stage 4).
+pub(super) const KEPT_EVALS: usize = 1 << 22;
+
+/// What the check read and found.
+#[derive(Debug, Default)]
+pub(super) struct KeptCheck {
+    /// One line per formula a state breaks, naming the formula, the run and the rows.
+    pub faults: Vec<String>,
+    /// Per formula of the kept set, in order: the states it was evaluated on.
+    pub read: Vec<usize>,
+    /// The evaluations made, and whether `KEPT_EVALS` cut the states read.
+    pub evals: usize,
+    pub capped: bool,
+}
+
+/// Each formula of `kept` (its text and formula, in `ts`'s ids) that a state of a run of
+/// `reached` breaks (module doc).
+pub(super) fn kept_faults(
     ts: &TransitionSystem,
-    lemmas: &[(String, Formula)],
-    rules: &[usize],
-) -> Vec<String> {
-    let mut targets: Vec<Target> = ts.entity_ids().map(Target::Entity).collect();
-    targets.extend(rules.iter().map(|&i| Target::Invariant(i)));
-    let reads: Vec<VarSet> = lemmas.iter().map(|(_, f)| reads(ts, f)).collect();
-    let mut cones: Vec<(Target, Cone)> = Vec::new();
-    for target in targets {
-        let cone = ts.target_cone(target);
-        if cones.iter().any(|(_, c)| *c == cone) {
-            continue;
-        }
-        if ts.cone_leaves_marks(&cone) {
-            continue;
-        }
-        cones.push((target, cone));
+    kept: &[(String, Formula)],
+    reached: &[Reached],
+) -> KeptCheck {
+    let reads: Vec<VarSet> = kept.iter().map(|(_, f)| reads(ts, f)).collect();
+    // Per run of `reached`, the formulas read on it: per system, each formula on one run.
+    let mut held: Vec<Vec<usize>> = vec![Vec::new(); reached.len()];
+    for twin in [false, true] {
+        let runs: Vec<usize> = (0..reached.len())
+            .filter(|&r| reached[r].twin == twin)
+            .collect();
+        choose(&reads, reached, &runs, &mut held);
     }
-    // Each lemma is read on one cone that holds every var it reads: a complete run of an exact
-    // cone reaches every reachable state's projection onto its vars, so a second cone would
-    // show the lemma nothing new. A run costs far more per state than a lemma does, so a lemma
-    // goes to a cone already chosen when one holds it, and otherwise to the smallest that
-    // does; the lemmas with the fewest such cones choose first.
+    let pairs: Vec<(usize, usize)> = (0..reached.len())
+        .flat_map(|r| held[r].iter().map(move |&k| (r, k)))
+        .collect();
+    let wanted: usize = pairs.iter().map(|&(r, _)| reached[r].states.len()).sum();
+    let capped = wanted > KEPT_EVALS;
+    let limit = match capped {
+        true => (KEPT_EVALS / pairs.len().max(1)).max(1),
+        false => usize::MAX,
+    };
+    let work: Vec<(usize, &Vec<usize>)> = held
+        .iter()
+        .enumerate()
+        .filter(|(_, h)| !h.is_empty())
+        .collect();
+    let ran = in_parallel(work, jobs(), |(r, held)| {
+        let run = &reached[r];
+        let sub = &run.system;
+        let map = &run.map;
+        let mapped: Vec<(usize, Vec<EntId>, Pred, bool)> = held
+            .iter()
+            .map(|&k| {
+                let f = &kept[k].1;
+                let binders = f.binders.iter().map(|e| map.e(*e)).collect();
+                (k, binders, map.pred(&f.body), f.all_rows)
+            })
+            .collect();
+        let mut broken: Vec<String> = Vec::new();
+        let mut read: Vec<(usize, usize)> = Vec::new();
+        let mut evals = 0usize;
+        for (k, binders, body, all_rows) in &mapped {
+            let mut n = 0usize;
+            for s in run.states.iter().take(limit) {
+                n += 1;
+                if let Some(rows) = violation(sub, binders, body, &s, *all_rows) {
+                    broken.push(format!(
+                        "the kept formula `{}` fails on state {} the miner's BFS reached in the cone of {}{}, at rows {rows:?}",
+                        kept[*k].0,
+                        n - 1,
+                        target_name(ts, run.target),
+                        if run.twin { " at one instance per entity" } else { "" },
+                    ));
+                    break;
+                }
+            }
+            evals += n;
+            read.push((*k, n));
+        }
+        (broken, read, evals)
+    });
+    let mut out = KeptCheck {
+        read: vec![0; kept.len()],
+        capped,
+        ..KeptCheck::default()
+    };
+    for (broken, read, evals) in ran {
+        out.faults.extend(broken);
+        for (k, n) in read {
+            out.read[k] += n;
+        }
+        out.evals += evals;
+    }
+    out
+}
+
+/// Each formula (by what it `reads`) onto one of `runs` whose cone holds every var it reads,
+/// in `held`. A complete run of an exact cone reaches every reachable state's projection onto
+/// its vars, so a second cone would show the formula nothing new. A run's states are unpacked
+/// once for all its formulas, so a formula goes to a run already chosen when one holds it,
+/// and otherwise to the one of the smallest cone that does; the formulas with the fewest such
+/// runs choose first. A formula no run holds is read on none.
+fn choose(reads: &[VarSet], reached: &[Reached], runs: &[usize], held: &mut [Vec<usize>]) {
     let holders: Vec<Vec<usize>> = reads
         .iter()
         .map(|r| {
-            (0..cones.len())
-                .filter(|&c| r.is_subset(&cones[c].1.vars))
+            runs.iter()
+                .copied()
+                .filter(|&c| r.is_subset(&reached[c].cone.vars))
                 .collect()
         })
         .collect();
-    let mut order: Vec<usize> = (0..lemmas.len()).collect();
+    let mut order: Vec<usize> = (0..reads.len()).collect();
     order.sort_by_key(|&k| holders[k].len());
-    let mut held: Vec<Vec<usize>> = vec![Vec::new(); cones.len()];
-    let size = |c: &usize| cones[*c].1.vars.len();
+    let size = |c: &usize| reached[*c].cone.vars.len();
     for k in order {
         let chosen = holders[k]
             .iter()
@@ -74,47 +156,9 @@ pub(super) fn lemma_faults(
             held[c].push(k);
         }
     }
-    let work: Vec<(Target, Cone, Vec<usize>)> = cones
-        .into_iter()
-        .zip(held)
-        .filter(|(_, h)| !h.is_empty())
-        .map(|((t, c), h)| (t, c, h))
-        .collect();
-    let ran = in_parallel(work, jobs(), |(target, cone, held)| {
-        let (sub, map) = ts.restrict_to_mapped(&cone.vars, &cone.keep, true);
-        let mapped: Vec<(usize, Vec<EntId>, Pred, bool)> = held
-            .iter()
-            .map(|&k| {
-                let f = &lemmas[k].1;
-                let binders = f.binders.iter().map(|e| map.e(*e)).collect();
-                (k, binders, map.pred(&f.body), f.all_rows)
-            })
-            .collect();
-        let run = sub.run(Caps::new(usize::MAX, STATE_CAP));
-        let sub = &run.system;
-        let mut broken: Vec<String> = Vec::new();
-        let mut open: Vec<bool> = vec![true; mapped.len()];
-        for (n, s) in run.states.iter().enumerate() {
-            for (j, (k, binders, body, all_rows)) in mapped.iter().enumerate() {
-                if !open[j] {
-                    continue;
-                }
-                if let Some(rows) = violation(sub, binders, body, &s, *all_rows) {
-                    open[j] = false;
-                    broken.push(format!(
-                        "the kept lemma `{}` fails on state {n} BFS reached in the cone of {}, at rows {rows:?}",
-                        lemmas[*k].0,
-                        target_name(ts, target)
-                    ));
-                }
-            }
-        }
-        broken
-    });
-    ran.into_iter().flatten().collect()
 }
 
-/// What a lemma reads: its vars and the existence of every entity it binds or quantifies.
+/// What a formula reads: its vars and the existence of every entity it binds or quantifies.
 fn reads(ts: &TransitionSystem, f: &Formula) -> VarSet {
     let mut out = VarSet::new();
     ts.pred_reads(&f.body, &mut out);

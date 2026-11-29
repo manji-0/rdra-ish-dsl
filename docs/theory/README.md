@@ -279,6 +279,13 @@ Every run, in every build:
   it sent z3 on native states and steps of the system at one instance per entity, up to
   20,000 moves (`prove/encode/step_tv.rs`), so that an encoding that loses a native step
   there proves nothing and the run is a tool error (B1);
+- on every such proof, holds the kept set K, every proved rule and every kept lemma, to the
+  states the explorer reached: natively on the states the miner's runs stored at the run's
+  bounds and at one instance (`prove/explored.rs::kept_faults`, up to 2^22 evaluations), and
+  as encoded, by the ground evaluator `eval_in`, on every state the one-instance step check
+  reaches (`step_tv.rs`, up to 2^18 evaluations); a state that breaks a formula of K makes the
+  proof prove nothing and the run a tool error, and a proof whose K was not read in full
+  decides no cone BFS left open at the memory limit, whose line then says why (B16);
 - uses a cached certificate only after it re-checks (B15);
 - checks every TLA+ module it prints, which `verify` does with or without TLC: its names
   must be injective and total over what it prints (`TlaNames::faults`), and a reduced
@@ -339,7 +346,15 @@ documents arrive at them from their own side.
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
-   before it prints (N16); a `proved` is not, and a safety `ok` only in part. A safety `ok`
+   before it prints (N16); a `proved` and a safety `ok` only in part. A `proved` is held to
+   the states in hand: every formula of the kept set K (the proved rules and the kept lemmas)
+   must hold on the states the miner's runs stored, natively, and, as encoded, by `eval_in`
+   on every state the one-instance step check reaches; and only a proof whose K was read in
+   full decides a cone stopped at the memory limit (`prove/explored.rs`,
+   `prove/encode/step_tv.rs`, B16). That shows no formula of K false on a state the explorer
+   reached. It does not show K inductive: a `proved` that is wrong only on states no run
+   reached, or at more rows than one instance and the run's bounds, still rests on z3's
+   `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
    of a complete run, plain or reduced and not up to symmetry, of at most 2^20 states and
    2^24 moves, is: every run holds its stored states to a closure check that reads neither
    the run's state table nor its workers' moves (every initial state and every recomputed
@@ -363,8 +378,8 @@ documents arrive at them from their own side.
    encoding that loses a native step at one instance on the moves the proof's step check
    reaches. The evidence against it is offline:
    the corpus, the reference interpreter, and the differential tests, which run with overflow
-   checks as every build does. A wrong `proved` can also make a cone stopped
-   at the memory limit print `ok` (B16).
+   checks as every build does. A wrong `proved` that no reached state shows can also make a
+   cone stopped at the memory limit print `ok` (B16).
 
 ## Known limitations
 
@@ -514,9 +529,9 @@ not a bound on what exists.
 - **B13.** No test compares runs on two machines.
 - **B14.** Independence from the solver count is empirical.
 - **B16.** The checks z3 gives up on by itself are counted, not asserted. A wrong `proved`
-  turns a cone stopped at the memory limit into a wrong `ok`, and no run-time check sees it
-  (residual risk 2). The check of the kept lemmas runs in tests only, not on users' runs, and
-  reads only the states the miner's cones reach.
+  that no state the miner's runs or the one-instance step check reached shows turns a cone
+  stopped at the memory limit into a wrong `ok` (residual risk 2): the check of the kept set
+  reads only those states, under its caps, and does not check K's inductiveness.
 - **B18.** No test asserts that `proved` covers state rules only.
 
 **The native verifier**
@@ -563,8 +578,8 @@ not a bound on what exists.
 - **T8.** A wrong safety `ok` is not checked at run time when its run is up to symmetry or past
   the closure check's 2^20 states or 2^24 moves, when its cone is covered by another, or when
   a proof decided it; where the closure check runs, it shares the built system, `eval` and,
-  on a reduced cone, the reduced step with the run (residual risk 2). A `proved` is not
-  checked at run time either.
+  on a reduced cone, the reduced step with the run (residual risk 2). A `proved` is checked
+  at run time only against the states the explorer reached (B16).
 - **T9.** The random-model comparison is no required check (Process, below).
 - **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and
   in no required check.

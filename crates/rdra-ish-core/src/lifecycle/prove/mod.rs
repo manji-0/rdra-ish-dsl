@@ -51,6 +51,36 @@ pub struct Proof {
     /// The checks of the proof's own output that failed (`Proof::fault`): each is a tool bug,
     /// and with any of them no rule is proved.
     pub faults: Vec<String>,
+    /// How the kept set was held to explored states (`certify`); `None` when no check ran,
+    /// as on a proof that proves no rule and keeps no lemma.
+    pub held: Option<Held>,
+}
+
+/// How a proof's kept set K, its proved rules and its kept lemmas, was held to the states the
+/// explorer reached (`certify`): natively on the miner's stored states
+/// (`explored::kept_faults`), and through the encoding by `eval_in` on the states the
+/// one-instance check of the steps reaches (`encode::step_faults`). Only a proof whose checks
+/// all passed has its `held` read: a failure is a fault (`Proof::fault`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    /// The formulas of K.
+    pub formulas: usize,
+    /// The formulas of K that neither check read on any state, by text: no mining run holds
+    /// every var they read, and the one-instance check did not run.
+    pub unread: Vec<String>,
+    /// The evaluations on the miner's states, and whether `explored::KEPT_EVALS` cut them.
+    pub mined_evals: usize,
+    pub mined_capped: bool,
+    /// The most states at one instance a formula of K was read on; 0 when that check did not
+    /// run.
+    pub one_states: usize,
+}
+
+impl Held {
+    /// Every formula of K was read on at least one explored state.
+    pub fn complete(&self) -> bool {
+        self.unread.is_empty()
+    }
 }
 
 impl Proof {
@@ -372,7 +402,10 @@ pub fn prove_offered<S: Solver + Send>(
     if let Some(why) = premise(&mut solvers[0], &Enc { ts }, options.rlimit)? {
         return Ok(unfounded(ts, rules, refuted, why));
     }
-    let mined: Vec<(Origin, Formula, u8)> = mine::mine(ts, twin, rules)
+    let (mined, reached) = mine::mine(ts, twin, rules);
+    #[cfg(kani)]
+    let _ = reached;
+    let mined: Vec<(Origin, Formula, u8)> = mined
         .into_iter()
         .map(|m| (Origin::Lemma(m.text), m.formula, m.wait))
         .collect();
@@ -395,6 +428,7 @@ pub fn prove_offered<S: Solver + Send>(
                 &mined,
                 &extra,
                 &kept,
+                &reached,
                 &mut certified.proof,
             );
             #[cfg(kani)]
@@ -406,27 +440,32 @@ pub fn prove_offered<S: Solver + Send>(
     unreachable!("the rounds are bounded")
 }
 
-/// The env variable that turns on the check of the kept lemmas on explored states
-/// (`explored::lemma_faults`) and the deeper bound of the step check (`encode::DEEP_MOVE_CAP`).
-/// It is off on users' runs, which the first would cost a run of the miner's cones and the
-/// second a second or two; the tests turn it on: every core test build,
-/// `cli/tests/prove_cli.rs` for each run it makes, and CI's `verify-samples.sh --with-tlc`
-/// step.
+/// The env variable that turns on the deeper bound of the step check (`encode::DEEP_MOVE_CAP`).
+/// It is off on users' runs, which it would cost a second or two; the tests turn it on: every
+/// core test build, `cli/tests/prove_cli.rs` for each run it makes, and CI's
+/// `verify-samples.sh --with-tlc` step. The check of the kept set on explored states
+/// (`explored::kept_faults`) runs on every proof, with or without it.
 pub const CHECK_LEMMAS_ENV: &str = "RDRA_ISH_CHECK_LEMMAS";
 
-/// Whether the kept lemmas are checked on explored states: in a test build of this crate, or
-/// with `RDRA_ISH_CHECK_LEMMAS=1`.
+/// The env variable under which each proof prints one line on stderr with what the checks of
+/// its kept set on explored states read and how long they took (`certify`).
+pub const KEPT_STATS_ENV: &str = "RDRA_ISH_KEPT_STATS";
+
+/// Whether the step check takes its deeper bound: in a test build of this crate, or with
+/// `RDRA_ISH_CHECK_LEMMAS=1`.
 #[cfg(not(kani))]
 fn check_lemmas() -> bool {
     cfg!(test) || std::env::var(CHECK_LEMMAS_ENV).is_ok_and(|v| v == "1")
 }
 
 /// The faults a test may plant in the proof (`symmetry::dropped`): a wrong comparison, a false
-/// lemma kept, and the encoding narrowed below the native step (`encode::step_faults`).
+/// lemma kept, a refuted rule kept as if proved, and the encoding narrowed below the native
+/// step (`encode::step_faults`).
 #[cfg(not(kani))]
 const PLANTS: &[&str] = &[
     "prove_compare",
     "prove_false_lemma",
+    "prove_false_rule",
     "prove_domain",
     "prove_initial",
     "prove_delete",
@@ -438,13 +477,17 @@ const PLANTS: &[&str] = &[
 
 /// The checks of a proof's own output, on every proof that proves a rule or keeps a lemma
 /// (claims B1 and B16 of docs/theory/claims.md): each comparison the encoding states agrees
-/// with the native one on every value at the run's bounds (`encode::compare_faults`), and, when
-/// `check_lemmas` turns it on, each kept helper lemma holds on every state the miner's cones
-/// reach (`explored::lemma_faults`), and the declarations, initial states and steps sent to z3
-/// hold of the native states and steps of the system at one instance, `twin` or `ts` itself,
-/// up to a cap, deeper when `check_lemmas` is on (`encode::step_faults`). A failure is a tool bug, so the proof proves nothing
-/// (`Proof::fault`); a debug or `shadow` build stops, unless a test planted the fault
-/// (`dropped`).
+/// with the native one on every value at the run's bounds (`encode::compare_faults`); every
+/// formula of the kept set K (each proved rule and each kept lemma) holds on the states the
+/// miner's runs stored, `reached`, by the native evaluator (`explored::kept_faults`, under
+/// `explored::KEPT_EVALS`); and the declarations, initial states and steps sent to z3 hold of
+/// the native states and steps of the system at one instance, `twin` or `ts` itself, up to a
+/// cap, deeper when `check_lemmas` is on, with K as encoded holding, by `eval_in`, on every
+/// state those steps reach (`encode::step_faults`, under `encode::KEPT_STEP_EVALS`). A failure
+/// is a tool bug, so the proof proves nothing (`Proof::fault`); a debug or `shadow` build
+/// stops, unless a test planted the fault (`dropped`). What the checks of K read is
+/// `proof.held`, which `verify` reads before it lets the proof decide a cone BFS left open
+/// (`cli/verify/bfs.rs::decided_by_proof`).
 #[cfg(not(kani))]
 #[allow(clippy::too_many_arguments)]
 fn certify(
@@ -455,6 +498,7 @@ fn certify(
     mined: &[(Origin, Formula, u8)],
     extra: &[(String, Formula)],
     kept: &[(String, Formula)],
+    reached: &[mine::Reached],
     proof: &mut Proof,
 ) {
     use crate::lifecycle::explore::symmetry::dropped;
@@ -516,17 +560,65 @@ fn certify(
             kept.push(("a planted false lemma".to_string(), planted));
         }
     }
-    if check_lemmas() || dropped("prove_false_lemma") {
-        faults.extend(explored::lemma_faults(ts, &kept, rules));
+    // K: the proved rules, then the kept lemmas. A planted wrong `proved`: each rule BFS
+    // refuted, as if the proof had kept it.
+    let rule = |i: usize| {
+        let inv = &ts.invariants()[i];
+        let f = Formula {
+            binders: inv.binders.clone(),
+            body: inv.body.clone(),
+            all_rows: false,
+        };
+        (format!("rule {}", inv.name), f)
+    };
+    let mut set: Vec<(String, Formula)> = (proof.rules.iter())
+        .filter(|r| matches!(r.verdict, Verdict::Proved))
+        .map(|r| rule(r.inv))
+        .collect();
+    if dropped("prove_false_rule") {
+        set.extend(refuted.iter().map(|&i| rule(i)));
     }
+    set.extend(kept);
+    let started = std::time::Instant::now();
+    let on_mined = explored::kept_faults(ts, &set, reached);
+    let mined_ms = started.elapsed().as_millis();
+    faults.extend(on_mined.faults);
+    let mut one_states = 0;
+    let mut read = on_mined.read;
     if let Some(one) = twin.or((ts.most_slots() == 1).then_some(ts)) {
         // Deeper where the tests and CI turn it on: users' runs keep the cheap cap.
         let cap = match check_lemmas() {
             true => encode::DEEP_MOVE_CAP,
             false => encode::MOVE_CAP,
         };
-        faults.extend(encode::step_faults(ts, one, cap).faults);
+        let check = encode::step_faults(ts, one, cap, &set);
+        faults.extend(check.faults);
+        one_states = check.kept_read.iter().copied().max().unwrap_or(0);
+        read.iter_mut()
+            .zip(&check.kept_read)
+            .for_each(|(n, m)| *n += m);
     }
+    let held = Held {
+        formulas: set.len(),
+        unread: (set.iter().zip(&read))
+            .filter(|(_, n)| **n == 0)
+            .map(|((t, _), _)| t.clone())
+            .collect(),
+        mined_evals: on_mined.evals,
+        mined_capped: on_mined.capped,
+        one_states,
+    };
+    if std::env::var(KEPT_STATS_ENV).is_ok_and(|v| v == "1") {
+        eprintln!(
+            "kept set: {} formulas, {} unread; {} evaluations on the miner's states{} in {mined_ms} ms; read on up to {one_states} states at one instance; {} ms in all",
+            held.formulas,
+            held.unread.len(),
+            held.mined_evals,
+            if held.mined_capped { " (capped)" } else { "" },
+            started.elapsed().as_millis()
+        );
+    }
+    proof.held = Some(held);
     for fault in faults {
         crate::shadow_assert!(PLANTS.iter().any(|p| dropped(p)), "shadow: prove: {fault}");
         proof.fault(fault);
@@ -611,6 +703,7 @@ fn unfounded(
             lemmas: Vec::new(),
             loose,
             faults: Vec::new(),
+            held: None,
         },
         certificate: Certificate {
             digest: String::new(),
@@ -985,6 +1078,7 @@ fn prove_round<S: Solver + Send>(
         lemmas: kept_lemmas,
         loose,
         faults: Vec::new(),
+        held: None,
     };
     Ok((
         Certified {
@@ -1515,6 +1609,190 @@ fn var_label(ts: &TransitionSystem, v: VarId) -> String {
 #[cfg(test)]
 mod tests {
     use super::unverified_z3_note;
+
+    /// The checks of a proof's kept set on explored states (`certify`), without z3: a proof
+    /// is built by hand, as Houdini would leave it, and handed to `certify`.
+    mod kept {
+        use std::collections::BTreeSet;
+
+        use super::super::*;
+        use crate::lifecycle::explore::symmetry::witnesses::dropping;
+        use crate::lifecycle::tests::model_from;
+        use crate::lifecycle::types::Bounds;
+        use crate::lifecycle::Scope;
+
+        /// `ShippedPaid` holds: only a paid order ships. `NeverApproved` fails two steps in.
+        const ORDER: &str = r#"
+entity Order "注文" {
+  id: Int @pk
+  status: Enum(draft, approved, shipped) @default(draft)
+  paid: Bool @default(false)
+}
+usecase Place "注文"
+usecase Approve "承認"
+usecase Pay "支払"
+usecase Ship "出荷"
+creates(Place, Order)
+transitions(Approve, Order.status, draft -> approved)
+sets(Pay, Order.paid == true)
+transitions(Ship, Order.status, approved -> shipped)
+condition Paid "支払済"
+holds(Paid, Order.paid == true)
+applies_to(Paid, Ship)
+forbidden(Order, status == shipped, paid == false).label("ShippedPaid")
+forbidden(Order, status == approved).label("NeverApproved")
+"#;
+
+        /// The system at two instances, its twin at one, and the index of each rule by label
+        /// text in its name.
+        fn order() -> (TransitionSystem, TransitionSystem, usize, usize) {
+            let model = model_from(ORDER);
+            let bounds = Bounds::uniform(std::num::NonZeroU8::new(2).unwrap(), 2);
+            let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
+            let twin = mining_twin(&model, &Scope::ALL, &ts).expect("a twin at one instance");
+            let at = |label: &str| {
+                (ts.invariants().iter())
+                    .position(|inv| inv.label.as_deref() == Some(label))
+                    .unwrap_or_else(|| panic!("no rule {label}"))
+            };
+            let (good, bad) = (at("ShippedPaid"), at("NeverApproved"));
+            (ts, twin, good, bad)
+        }
+
+        /// A proof that proves `proved` and keeps `kept`, checked by `certify` as `prove`
+        /// checks one.
+        fn certified(
+            ts: &TransitionSystem,
+            twin: &TransitionSystem,
+            rules: &[usize],
+            proved: &[usize],
+            refuted: &BTreeSet<usize>,
+            kept: &[(String, Formula)],
+        ) -> Proof {
+            let (mined, reached) = mine::mine(ts, Some(twin), rules);
+            let mined: Vec<(Origin, Formula, u8)> = mined
+                .into_iter()
+                .map(|m| (Origin::Lemma(m.text), m.formula, m.wait))
+                .collect();
+            let mut proof = Proof {
+                rules: rules
+                    .iter()
+                    .map(|&inv| RuleProof {
+                        inv,
+                        verdict: match proved.contains(&inv) {
+                            true => Verdict::Proved,
+                            false if refuted.contains(&inv) => Verdict::Refuted,
+                            false => Verdict::Unproved(Unproved::Initial),
+                        },
+                    })
+                    .collect(),
+                lemmas: kept.iter().map(|(t, _)| t.clone()).collect(),
+                loose: Vec::new(),
+                faults: Vec::new(),
+                held: None,
+            };
+            certify(
+                ts,
+                Some(twin),
+                rules,
+                refuted,
+                &mined,
+                &[],
+                kept,
+                &reached,
+                &mut proof,
+            );
+            proof
+        }
+
+        /// A true rule and a true helper lemma pass both checks, and every formula of the
+        /// kept set is read: the proof keeps its verdicts and may decide a capped cone.
+        #[test]
+        fn a_true_kept_set_passes_and_is_read_in_full() {
+            let (ts, twin, good, bad) = order();
+            let helper = lemmas(&ts)
+                .into_iter()
+                .map(|(o, f)| match o {
+                    Origin::Lemma(t) => (t, f),
+                    Origin::Rule(_) => unreachable!(),
+                })
+                .next()
+                .expect("a helper lemma");
+            let proof = certified(
+                &ts,
+                &twin,
+                &[good, bad],
+                &[good],
+                &BTreeSet::from([bad]),
+                &[helper],
+            );
+            assert!(proof.faults.is_empty(), "{:?}", proof.faults);
+            assert!(matches!(proof.rules[0].verdict, Verdict::Proved));
+            let held = proof.held.expect("the kept set was checked");
+            assert_eq!(held.formulas, 2);
+            assert!(held.complete(), "{held:?}");
+            assert!(held.mined_evals > 0 && held.one_states > 0, "{held:?}");
+        }
+
+        /// A wrong `proved`: a rule BFS refutes, kept as if the proof had proved it. The
+        /// miner's states and the states at one instance both break it, so the proof proves
+        /// nothing, the true rule included.
+        #[test]
+        fn a_planted_wrong_proved_proves_nothing() {
+            let (ts, twin, good, bad) = order();
+            let proof = dropping("prove_false_rule", || {
+                certified(
+                    &ts,
+                    &twin,
+                    &[good, bad],
+                    &[good],
+                    &BTreeSet::from([bad]),
+                    &[],
+                )
+            });
+            let name = format!("rule {}", ts.invariants()[bad].name);
+            let found =
+                |what: &str| (proof.faults.iter()).any(|f| f.contains(&name) && f.contains(what));
+            assert!(found("the miner's BFS reached"), "{:?}", proof.faults);
+            assert!(found("reached at one instance"), "{:?}", proof.faults);
+            assert!(matches!(
+                proof.rules[0].verdict,
+                Verdict::Unproved(Unproved::Uncertified(_))
+            ));
+        }
+
+        /// A false lemma kept beside a true rule (`prove_false_lemma`) makes the proof prove
+        /// nothing, on users' runs too: the check no longer waits for `RDRA_ISH_CHECK_LEMMAS`.
+        #[test]
+        fn a_planted_false_lemma_proves_nothing() {
+            let (ts, twin, good, _) = order();
+            let proof = dropping("prove_false_lemma", || {
+                certified(&ts, &twin, &[good], &[good], &BTreeSet::new(), &[])
+            });
+            assert!(
+                (proof.faults.iter()).any(|f| f.contains("a planted false lemma")),
+                "{:?}",
+                proof.faults
+            );
+            assert!(!matches!(proof.rules[0].verdict, Verdict::Proved));
+        }
+
+        /// A formula no mining run holds, with no system at one instance to read it on, is
+        /// unread: `Held::complete` is false, which keeps the proof from deciding a cone.
+        #[test]
+        fn a_formula_no_run_holds_is_unread() {
+            let (ts, _, good, _) = order();
+            let rule = &ts.invariants()[good];
+            let f = Formula {
+                binders: rule.binders.clone(),
+                body: rule.body.clone(),
+                all_rows: false,
+            };
+            let check = explored::kept_faults(&ts, &[("rule".to_string(), f)], &[]);
+            assert!(check.faults.is_empty());
+            assert_eq!(check.read, vec![0]);
+        }
+    }
 
     #[test]
     fn a_verified_z3_prints_no_note() {

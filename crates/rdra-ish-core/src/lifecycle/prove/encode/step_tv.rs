@@ -33,12 +33,22 @@
 //! action of `twin` whose name or params differ from the run's action of the same index is
 //! not checked, and neither is a twin whose `Start::Any` columns give more than the cap
 //! initial states.
+//!
+//! With the proof's kept set K (its proved rules and kept lemmas), each formula of K, as
+//! `Enc::holds` encodes it over the pre-state, must also hold, by `eval_in`, in every initial
+//! state and in every state a checked move reaches (expanded or not), until the check has made
+//! `KEPT_STEP_EVALS` such evaluations, and in the first initial state whatever the cap. Every
+//! such state is reachable at one instance, and K is claimed for any number of rows, so a
+//! formula that fails shows a wrong `proved`, or an encoding of K that disagrees with the
+//! native states. That is K's inductiveness held to the native moves on the states in hand:
+//! from a state where K holds, every native successor satisfies K. It is not a proof of
+//! inductiveness, which quantifies over states no run reaches.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 use super::compare_tv::ground;
-use super::Enc;
+use super::{Enc, Formula, Frame, Unsupported};
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::prove::smt::eval::{eval_in, mentions, Structure, Val, NIL};
 use crate::lifecycle::prove::smt::{Command, Expr};
@@ -56,6 +66,12 @@ pub(in crate::lifecycle::prove) const MOVE_CAP: usize = 20_000;
 /// 2.5 s at `RDRA_JOBS=1`.
 pub(in crate::lifecycle::prove) const DEEP_MOVE_CAP: usize = 1_000_000;
 
+/// The most evaluations of a formula of the kept set on a state one check makes (module doc).
+/// One costs 0.3 to 0.7 µs at one instance on the samples' formulas, so at the cap the
+/// evaluations add 80 to 190 ms to the check, on one thread (docs/design/positive-verdicts.md,
+/// stage 4).
+pub(in crate::lifecycle::prove) const KEPT_STEP_EVALS: usize = 1 << 18;
+
 /// What the check saw, and the faults it found: each a line naming the state or step and the
 /// command that does not hold of it.
 #[derive(Debug, Default)]
@@ -66,6 +82,42 @@ pub(in crate::lifecycle::prove) struct StepCheck {
     pub initial: usize,
     /// The moves checked, per action of the run's system.
     pub moves: Vec<usize>,
+    /// Per formula of the kept set, in order: the states it was evaluated on.
+    pub kept_read: Vec<usize>,
+}
+
+/// The kept set as the proof encodes it over the pre-state, and the evaluations made of it.
+struct Kept<'k> {
+    names: Vec<&'k str>,
+    terms: Vec<Expr>,
+    read: Vec<usize>,
+    evals: usize,
+}
+
+impl Kept<'_> {
+    /// Each formula in `s`, unless the cap is spent and `s` is not the `first` state read:
+    /// `Err` names the first formula that does not hold there.
+    fn check(
+        &mut self,
+        twin: &TransitionSystem,
+        s: &StateSlice,
+        first: bool,
+    ) -> Result<(), String> {
+        if !first && self.evals + self.terms.len() > KEPT_STEP_EVALS {
+            return Ok(());
+        }
+        let at = Model::of(twin, s);
+        for (k, term) in self.terms.iter().enumerate() {
+            self.evals += 1;
+            self.read[k] += 1;
+            match eval_in(term, &at, &mut Vec::new()) {
+                Ok(Val::Bool(true)) => {}
+                Ok(v) => return Err(format!("`{}` is {v:?}", self.names[k])),
+                Err(why) => return Err(format!("`{}` cannot be evaluated: {why}", self.names[k])),
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One action's step as the proof sent it: its commands, read for the check.
@@ -91,15 +143,35 @@ pub(in crate::lifecycle::prove) fn step_faults(
     ts: &TransitionSystem,
     twin: &TransitionSystem,
     cap: usize,
+    kept: &[(String, Formula)],
 ) -> StepCheck {
     let mut out = StepCheck {
         moves: vec![0; ts.actions().len()],
+        kept_read: vec![0; kept.len()],
         ..StepCheck::default()
     };
     if twin.reduction().is_some() || start_choices(twin) > cap {
         return out;
     }
     let enc = Enc { ts };
+    let mut terms = Vec::with_capacity(kept.len());
+    for (name, f) in kept {
+        match enc.holds(f, Frame::Pre) {
+            Ok(term) => terms.push(term),
+            Err(Unsupported(why)) => {
+                out.faults.push(format!(
+                    "the kept formula `{name}` does not encode, yet the proof kept it: {why}"
+                ));
+                return out;
+            }
+        }
+    }
+    let mut kept = Kept {
+        names: kept.iter().map(|(n, _)| n.as_str()).collect(),
+        terms,
+        read: vec![0; kept.len()],
+        evals: 0,
+    };
     let decl = asserts(&enc.declaration_terms());
     let init = enc.initial_terms().ok().map(|c| asserts(&c));
     let steps: Vec<Prepared> = ts
@@ -137,6 +209,13 @@ pub(in crate::lifecycle::prove) fn step_faults(
             }
         }
         if seen.insert(s.clone()) {
+            if let Err(f) = kept.check(twin, &s, found == 0) {
+                out.faults.push(format!(
+                    "the kept formula {f} in an initial state at one instance"
+                ));
+                out.kept_read = kept.read;
+                return out;
+            }
             frontier.push(Reverse((0, found, s)));
             found += 1;
         }
@@ -170,6 +249,12 @@ pub(in crate::lifecycle::prove) fn step_faults(
                     ));
                 }
                 if !seen.contains(&**t) {
+                    if let Err(f) = kept.check(twin, t, false) {
+                        let name = &ts.actions()[a].name;
+                        fault.get_or_insert(format!(
+                            "the kept formula {f} in the state the step {name}{params:?} reached at one instance"
+                        ));
+                    }
                     seen.insert(t.clone());
                     frontier.push(Reverse((out.moves[a], found, t.clone())));
                     found += 1;
@@ -179,9 +264,11 @@ pub(in crate::lifecycle::prove) fn step_faults(
         );
         if let Some(f) = fault {
             out.faults.push(f);
+            out.kept_read = kept.read;
             return out;
         }
     }
+    out.kept_read = kept.read;
     out
 }
 
@@ -535,7 +622,7 @@ applies_to(Small, Drop)
     #[test]
     fn every_initial_state_and_step_at_one_instance_is_a_model_of_the_encoding() {
         let ts = system_from(ALL, one());
-        let check = step_faults(&ts, &ts, MOVE_CAP);
+        let check = step_faults(&ts, &ts, MOVE_CAP, &[]);
         assert!(check.faults.is_empty(), "{:?}", check.faults);
         assert_eq!(check.initial, 3, "the three starts of `Box.tag`");
         for (a, n) in ts.actions().iter().zip(&check.moves) {
@@ -547,7 +634,7 @@ applies_to(Small, Drop)
         let big = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
         let twin = crate::lifecycle::prove::mining_twin(&model, &Scope::ALL, &big)
             .expect("the model builds at one instance");
-        let check = step_faults(&big, &twin, MOVE_CAP);
+        let check = step_faults(&big, &twin, MOVE_CAP, &[]);
         assert!(check.faults.is_empty(), "{:?}", check.faults);
         assert!(check.moves.iter().all(|n| *n > 0), "{:?}", check.moves);
     }
@@ -565,7 +652,7 @@ applies_to(Small, Drop)
             ("prove_fork", "the step Move"),
             ("prove_one_of", "the step "),
         ] {
-            let check = dropping(plant, || step_faults(&ts, &ts, MOVE_CAP));
+            let check = dropping(plant, || step_faults(&ts, &ts, MOVE_CAP, &[]));
             assert_eq!(check.faults.len(), 1, "{plant}: {:?}", check.faults);
             assert!(
                 check.faults[0].contains(says),
@@ -582,7 +669,7 @@ applies_to(Small, Drop)
                 .retain(|e| !matches!(e, Effect::Choose { numbers: None, .. }));
         }
         bump.plans = Default::default();
-        let check = dropping("prove_one_of", || step_faults(&bump, &bump, MOVE_CAP));
+        let check = dropping("prove_one_of", || step_faults(&bump, &bump, MOVE_CAP, &[]));
         assert!(
             check.faults.iter().any(|f| f.contains("the step Bump")),
             "{:?}",
@@ -614,10 +701,10 @@ applies_to(Small, Drop)
         ts.plans = Default::default();
         let terms = Enc { ts: &ts }.step_terms(&ts.actions()[pick]);
         assert!(!terms.loose.is_empty(), "the write is not encoded");
-        let check = step_faults(&ts, &ts, MOVE_CAP);
+        let check = step_faults(&ts, &ts, MOVE_CAP, &[]);
         assert!(check.faults.is_empty(), "{:?}", check.faults);
         assert!(check.moves[pick] > 0);
-        let check = dropping("prove_havoc", || step_faults(&ts, &ts, MOVE_CAP));
+        let check = dropping("prove_havoc", || step_faults(&ts, &ts, MOVE_CAP, &[]));
         assert!(
             check.faults.iter().any(|f| f.contains("the step Pick")),
             "{:?}",

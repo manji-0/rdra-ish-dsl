@@ -13,8 +13,8 @@
 use crate::lifecycle::narrow::id8;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::lifecycle::cone::Target;
-use crate::lifecycle::explore::{Caps, ComponentRun};
+use crate::lifecycle::cone::{Cone, Target};
+use crate::lifecycle::explore::{Caps, ComponentRun, States};
 use crate::lifecycle::restrict::Remap;
 use crate::lifecycle::types::{
     At, CmpOp, Domain, Effect, EntId, Pred, Rhs, Term, Value, VarId, VarKind,
@@ -75,36 +75,57 @@ pub(super) struct Mined {
 /// `ts`'s ids (`super::mining_twin`). A cone past `STATE_CAP` at the run's bounds often
 /// finishes at one instance, so the twin offers shapes the capped run never reached; the
 /// run's own shapes come first, and a twin's candidate that is one of them is dropped.
+///
+/// Also returns the stored states of each run whose cone leaves no raised mark out
+/// (`cone_leaves_marks`), for the check of the kept set (`explored::kept_faults`): such a
+/// run reaches only projections of states the whole system reaches, at its bound or, in a
+/// cone that frees slots, at more instances.
 pub(super) fn mine(
     ts: &TransitionSystem,
     twin: Option<&TransitionSystem>,
     rules: &[usize],
-) -> Vec<Mined> {
+) -> (Vec<Mined>, Vec<Reached>) {
     let systems: Vec<&TransitionSystem> = std::iter::once(ts).chain(twin).collect();
     let mut cones = Vec::new();
     for (k, sys) in systems.iter().enumerate() {
-        let mut of_sys = BTreeSet::new();
-        for e in sys.entity_ids() {
-            of_sys.insert(sys.target_cone(Target::Entity(e)));
+        // Each cone once, in cone order, under the first target that reads it.
+        let mut of_sys: BTreeMap<Cone, Target> = BTreeMap::new();
+        let targets = (sys.entity_ids().map(Target::Entity))
+            .chain(rules.iter().map(|&i| Target::Invariant(i)));
+        for target in targets {
+            of_sys.entry(sys.target_cone(target)).or_insert(target);
         }
-        for &i in rules {
-            of_sys.insert(sys.target_cone(Target::Invariant(i)));
-        }
-        cones.extend(of_sys.into_iter().map(|cone| (k, cone)));
+        cones.extend(of_sys.into_iter().map(|(cone, target)| (k, target, cone)));
     }
     // The cones are explored side by side; what they reach is gathered in cone order into
     // sets, so the candidates do not depend on the threads.
-    let runs = in_parallel(cones, jobs(), |(k, cone)| {
+    let runs = in_parallel(cones, jobs(), |(k, target, cone)| {
         let (sub, map) = systems[k].restrict_to_mapped(&cone.vars, &cone.keep, true);
-        (k, map, sub.run(Caps::new(usize::MAX, STATE_CAP)))
+        let run = sub.run(Caps::new(usize::MAX, STATE_CAP));
+        (k, target, cone, map, run)
     });
     let counted: BTreeSet<VarId> = quotas(ts).into_iter().map(|q| q.key).collect();
     let mut seen: Vec<Seen> = systems.iter().map(|_| Seen::default()).collect();
-    for (k, map, run) in &runs {
+    for (k, _, _, map, run) in &runs {
         // At one row per entity, every row value goes with the one row of each other entity,
         // so the twin's ∀∃ guesses would be many and mostly false: they come from the run's.
         record(systems[*k], map, run, &counted, *k == 0, &mut seen[*k]);
     }
+    let reached = runs
+        .into_iter()
+        .filter(|(k, _, cone, _, _)| !systems[*k].cone_leaves_marks(cone))
+        .map(|(k, target, cone, map, run)| {
+            let (system, states) = run.into_states();
+            Reached {
+                twin: k == 1,
+                target,
+                cone,
+                system,
+                map,
+                states,
+            }
+        })
+        .collect();
     let mut out = candidates(ts, &seen[0]);
     if let (Some(twin), Some(seen)) = (twin, seen.get(1)) {
         let at = twin.bounds.instances;
@@ -117,7 +138,22 @@ pub(super) fn mine(
             }
         }
     }
-    out
+    (out, reached)
+}
+
+/// One mining run's stored states, kept for the check of the proof's kept set
+/// (`explored::kept_faults`), which so reads them without exploring the cone again.
+pub(super) struct Reached {
+    /// The run is of the twin at one instance per entity, not of the run's own system.
+    pub twin: bool,
+    /// The first target whose cone this is, and the cone, in the whole system's ids.
+    pub target: Target,
+    pub cone: Cone,
+    /// The cone's system, and the map into it from the whole system's ids.
+    pub system: TransitionSystem,
+    pub map: Remap,
+    /// The states the run stored, in discovery order.
+    pub states: States,
 }
 
 /// What one cone's run reached, added to `seen` in `ts`'s ids. Families are kept only for the
@@ -886,6 +922,7 @@ mod tests {
         let ts = system_from(src, Bounds::VERIFY);
         let rules: Vec<usize> = (0..ts.invariants().len()).collect();
         let mut texts: Vec<String> = mine(&ts, None, &rules)
+            .0
             .into_iter()
             .filter(|m| m.text.contains(" has at most ") || m.text.contains(" has at least "))
             .map(|m| {
@@ -932,6 +969,7 @@ mod tests {
         let ts = system_from(src, Bounds::VERIFY);
         let rules: Vec<usize> = (0..ts.invariants().len()).collect();
         let mut texts: Vec<String> = mine(&ts, None, &rules)
+            .0
             .into_iter()
             .filter(|m| m.text.starts_with("while "))
             .map(|m| {
