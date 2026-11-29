@@ -4,6 +4,18 @@
 
 ### Added
 
+- Every proof holds the set it keeps, each proved rule and each kept lemma, to the states it
+  explored, on users' runs too: natively on the states the lemma miner's runs stored (no cone
+  runs again), and as z3 reads it, by the ground evaluator, on every state the one-instance
+  check of the encoding reaches. A state that breaks one is a fault: the proof proves nothing
+  and `verify` ends `tool_error`. A cone stopped at the memory limit is decided by proof only
+  when every formula of that set was read on some state; otherwise its line says
+  `not decided by proof: ...` and the proof prints a `note:`. On the samples the checks cost
+  65 to 280 ms and 80 to 190 ms at their caps (2^22 and 2^18 evaluations) beside 0.8 to 1.9 s
+  of mining, and hold 3 to 11 MB of the miner's states through the rounds
+  (`RDRA_ISH_KEPT_STATS=1` prints what they read; docs/theory B16, residual risk 2;
+  docs/design/positive-verdicts.md, stages 4 and 5).
+
 - `verify` checks a safety `ok` at run time where the run allows it: every complete run of a
   safety cone, plain or reduced and not up to `--symmetry`, of at most 2^20 states and 2^24
   moves, is held to a closure check on its stored states alone. Every initial state and every

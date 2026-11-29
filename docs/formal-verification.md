@@ -763,7 +763,11 @@ Cone_Forbidden_CartLine_0 [Forbidden_CartLine_0, Check_CartLine_qty_0]: ok (16 s
 ```
 
 A cone that also checks an `after` assertion, or a rule left unproved or out of scope, stays
-`not decided`, as does a cone stopped at `--max-states`. A proof changes the exit status
+`not decided`, as does a cone stopped at `--max-states`. Every proof holds the rules it proves
+and the lemmas it keeps to the states it explored, natively and through its own encoding; a
+state that breaks one makes the proof prove nothing and the run a tool error. A proof part of
+whose kept set no explored state was read for decides no cone: the cone stays `not decided`
+and its line ends `not decided by proof: no explored state was read for ...`. A proof changes the exit status
 under `--deny-unproved`, and through the escalation below. A rule that the schema of `export --kind sql` does not
 enforce is marked `[not enforced by the SQL schema: <why>]`, and a `proof: the SQL schema
 leaves <n> rules to the application: ...` line counts them; a proved one is an obligation the

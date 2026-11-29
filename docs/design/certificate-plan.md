@@ -7,7 +7,9 @@ measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write 
 C36) is implemented and measured (**Done**), and so are phase 9 (C26, C27, C30), phase 6a
 (C3's L half, C18) and phase 6b (C17) (**Done**). Outside this plan's phases, stage 1 of
 [positive-verdicts.md](./positive-verdicts.md), the closure check of a complete safety run, is
-implemented and measured; it narrows C30 and residual risk 2 for a safety `ok`, and leaves C24 as it was. Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+implemented and measured; it narrows C30 and residual risk 2 for a safety `ok`. So is part of its
+stage 4 and stage 5, the check of a proof's kept set on explored states and the gate on
+`decided_by_proof`, which turn C24 on in users' runs (below). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -89,7 +91,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 |---|---|---|---|---|---|---|
 | C22 | B1 | `Enc::compare` agrees with `expr.rs::compare` (nulls, two-valued reading) | `prove/encode.rs::Enc::compare`; `expr.rs::compare`, `::compare_numbers` | read; differential tests | **yes: a wrong `proved`** | P |
 | C23 | B1 (Prop. 2) | the encoding over-approximates: every native init/step satisfies `Enc::initial`/`Enc::step` (effect order, deletes, forks, `Choose`) | `Enc::initial`, `::step`, `::in_domain`, `::one_of`, `::havoc`; `moves.rs::each_successor`, `::initial_states` | **Done (7a):** R on every proof, at one instance, on up to 20,000 moves (`prove/encode/step_tv.rs::step_faults`); P-sketch past them; K for `one_of`; D (`proof_equivalence`) | **yes: a wrong `proved`** | P |
-| C24 | B16, residual risk 2 | a wrong `proved` decides a memory-capped cone `ok`, and nothing at run time sees it | `cli/src/verify/bfs.rs::decide_by_proof`, `BfsCone::decided_by_proof` | nothing at run time | **yes** | P |
+| C24 | B16, residual risk 2 | a wrong `proved` decides a memory-capped cone `ok`, and nothing at run time sees it | `cli/src/verify/bfs.rs::decide_by_proof`, `BfsCone::decided_by_proof` | **Done (2a; on users' runs since positive-verdicts stage 4):** W on every proof: K held natively to the miner's stored states and, by `eval_in`, to the states the one-instance step check reaches; a capped cone is decided by proof only when every formula of K was read | **yes, past the states read** | P |
 | C25 | B2 (Lemma U), B3 | every bound in the printed `--int-range-max` range builds the same system; folding does not depend on `β` | `core/build` (`int_max` sites, `scripts/check-int-bound-sites.py`); `build/preds/atoms.rs::lists_whole_domain`; `cli/src/prove.rs::int_range` | read; reference interpreter on its subset | **yes: `proved` claimed for a bound it does not hold at** | P |
 | C26 | H1, H2 | z3 is sound and the printed SMT means the `Expr` | `prove/smt.rs`, `solver.rs` | **Done (9):** H1 tested in CI by a second solver (cvc5 replays every query of the samples' and the corpus's proofs); H2's meaning half A | yes (trust base) | P |
 | C27 | H4, B12 | each answer is read for the check that asked it | `solver.rs::Z3::exec`, `read_batch`, `answer`, `Solver::run`, `Solver::check_sat` | **Done (9):** R on every run (numbered markers, one answer per check, no line for a batch that asks none, a failed session refuses every later batch); CI replay rechecks the numbering; z3's output order stays assumed | yes (fails closed on any line out of place) | P, D |
@@ -720,24 +722,37 @@ spread, stdout is byte-identical on all 43 runs, and the SMT-LIB transcript
 (`examples/prove_transcript.rs`) is byte-identical on four roots. With breadth-first order
 and a cap of 20,000 states the same check cost +8% on clinic-ops and +18% on oidc-auth.
 
-**C24, W, narrow. Done (2a), in tests only.** (`prove/explored.rs`; claim B16 and z3.md, "The kept lemmas
-on explored states"). The states are those of the miner's cones, which the check runs again
-one per thread after the last round, at the run's bounds and the miner's cap, each lemma on one
-cone that holds its vars. Verify's
-safety runs keep only their counts, and holding the miner's runs through the z3 rounds would
-grow the RSS. A cone that leaves a raised mark out is not read. The lemma formulas are in the
-whole system's ids and are remapped per cone (`Remap::pred`), only where the cone holds every
-var they read. CTI clauses are `Formula`s like the others and need no evaluator of their own.
-B16 is unchanged. It runs only with `RDRA_ISH_CHECK_LEMMAS=1` or in a test build of
-`rdra-ish-core`; `cli/tests/prove_cli.rs` sets the variable on every `verify`, so CI runs it
-there and in the core tests, and no user's run does.
+**C24, W, narrow. Done (2a), on users' runs since stage 4 of
+[positive-verdicts.md](./positive-verdicts.md).** (`prove/explored.rs`,
+`prove/encode/step_tv.rs`; claim B16 and z3.md, "The kept lemmas on explored states"). The
+check now holds the whole kept set K, the proved rules as well as the kept lemmas, and runs on
+every proof, `RDRA_ISH_CHECK_LEMMAS` or not. Natively, it reads the states the miner's runs
+stored, which `mine.rs::mine` now hands over instead of dropping (only the packed states and
+the cone's system, not the edges: 2.7 MB on oidc-auth at one instance, 5.3 MB on patent-ops,
+7.2 MB on insurance-claim-ops, 11 MB on clinic-ops, held from the mining to the end of the
+rounds and not charged to `Caps::memory`), so no cone runs again. Each formula is read on one
+run at the run's bounds and one on the twin whose cone holds its vars, up to 2^22 evaluations
+(`explored::KEPT_EVALS`). A cone that leaves a raised mark out is not read. The formulas are in
+the whole system's ids and are remapped per cone (`Remap::pred`). Through the encoding, each
+formula as `Enc::holds` writes it is evaluated by `eval_in` on every state the one-instance
+step check reaches, up to 2^18 evaluations (`encode::KEPT_STEP_EVALS`). A formula that fails is
+a fault (`Proof::fault`). What the two read is `Proof::held`, and `decided_by_proof` decides a
+capped cone only when every formula of K was read on some state; otherwise the cone stays
+`not decided` and its line says why. Cost, measured without z3 on K's upper bound (every rule,
+every built-in helper and every mined candidate that holds on the states, as Houdini would
+leave them at most; release build, 4 threads): 448 to 646 formulas; the native check 65 to
+280 ms at its cap, and the evaluations through the encoding 80 to 190 ms on top of the
+step check's own 85 to 115 ms (oidc-auth at one instance, patent-ops and insurance-claim-ops
+at two), against 0.8 to 1.9 s of mining. Instructions retired on a real proof were not measured
+here (no z3 on the machine).
 
 Phase 2a's cost, on the one sample whose `// expect` header runs `--prove`
 (`samples/oidc-auth`, `verify --instance-count 1 --prove --deny-undecided`, `RDRA_JOBS=1`, no
 proof cache, release build, two runs each): instructions retired 79.4 G to 79.5 G on main,
 79.6 G to 79.7 G with 2a (+0.3%, C22 and C25); max RSS 384 to 385 MB on both. With C24 turned on
-(`RDRA_ISH_CHECK_LEMMAS=1`) the same run retires 86.8 G (+9%, the miner's cones run again)
-at the same RSS, which is why it is off on users' runs. The plan as written: BFS already evaluates every rule on every stored state, and a rule it
+(`RDRA_ISH_CHECK_LEMMAS=1`) the same run retired 86.8 G (+9%, the miner's cones ran again)
+at the same RSS, which is why it was off on users' runs until the check read the miner's own
+states instead (above). The plan as written: BFS already evaluates every rule on every stored state, and a rule it
 refutes is not tried (`Verdict::Refuted`), so re-evaluating the proved rules adds nothing.
 What adds something is the kept *helper lemmas*: mined lemmas (`prove/mine.rs` builds them
 as `Pred`) and `.lemma()` rules. Evaluate each kept lemma with native `eval` on every state
@@ -1098,7 +1113,7 @@ and the planted-bug test that every certificate needs (as
 | 1 | 1a counterexample vouching (**Done**) | C9, C10 | TV, R | 2 d | 0 off counterexamples / 0 | A2 gap closed; A16 "lifted start" closed | none |
 | 1 | 1b reduction syntax (**Done**) | C1, C7, C8, C15 | R | 5 d | once per reduction, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.4% instructions on patent-ops, +0.1% on clinic-ops (code layout: the checks themselves retire under 2.5M), max RSS within run-to-run spread | A8's 8 fields, half of `cover` and `X`'s initial states move from read to R (`FoldKey::Param` folds); A9 fallback and marking, A12, A3 → R; N16's two internal facts → R | none |
 | 1 | 1c cone and build syntax (**Done**) | C11, C3 (R half), C33 | TV, R | 3 d | once per cone/build, ~0 / 0; measured at `RDRA_JOBS=1` `verify`: +0.2% instructions on patent-ops, +0.04% on clinic-ops, max RSS within the spread a one-string change to main gives | residual risk 1 "cone choice" → TV; A8/A18 syntax tie → R; T1 aliasing assumption → R | none |
-| 2 | 2a prover TVs (**Done**) | C22, C25, C24 | TV, W | 5 d | on the proof only (every default `verify`): ms + two builds already made / 0; C24's states × helper lemmas in tests only | B1 compare → TV; B2 Lemma U, B3 → TV; false helper lemmas → W on explored states (B16 unchanged) | none |
+| 2 | 2a prover TVs (**Done**) | C22, C25, C24 | TV, W | 5 d | on the proof only (every default `verify`): ms + two builds already made / 0; C24's K × the miner's states under 2^22 evaluations and K × the one-instance states under 2^18, on every proof since positive-verdicts stage 4 | B1 compare → TV; B2 Lemma U, B3 → TV; a false formula of K → W on explored states, and a capped cone decided by proof only on a checked K (B16 narrowed) | none |
 | 3 | 3a step writes in release, per write (**Done**) | C4 | R | 2 d + measure | per write a step makes, target < 1% / 0 (per-action byte mask); measured at `RDRA_JOBS=1` `verify`: +0.41% instructions on patent-ops, +0.31% on clinic-ops, max RSS unchanged, stdout and stderr byte-identical (the whole-state form: +1.45% and +2.05%, not used) | A1's step-writes half and B6 → R (per write; `Successor`'s start and own writes read) | none |
 | 3 | 3b canonical membership (**Done**, R only) | C16 (R + K) | R, K | 3 d + measure | per canonicalization, target < 1% / one scratch row per worker; measured at `RDRA_JOBS=1` `verify --symmetry always`: +0.7% instructions on patent-ops, +0.6% on clinic-ops, of which the check itself is under 0.1% (a run without symmetry, which makes no call, shows +0.6%: code layout), no scratch row, max RSS within the spread | A21 "member of the orbit" → R (the permutation in every build, the image in debug and `shadow` builds); "function of the state" and T13's canonical gap stay read: no K harness over `canonical` finished in minutes | none |
 | 4 | 4a liveness witness, plain (**Done**) | C19 (plain) | W | 4 d | O(V+E) per binding with no start; target < 1% of the run / transient per-component arrays as `avoid`'s; measured at `RDRA_JOBS=1` `verify`: the check, run 11 times over per call, retires 0.26 G per run on patent-ops (0.57%) and 2.85 G on insurance-claim-ops (0.52%), under 0.01% on food-permit-ops; main → branch 45.17–45.18 → 45.31–45.32 G (patent-ops), 547.8 → 549.8 G (insurance-claim-ops), 233.1 → 232.4 G (food-permit-ops), 141.1–141.2 → 140.7–140.8 G (clinic-ops, no liveness property); max RSS within the run-to-run spread; stdout and stderr byte-identical | N9, N10 code → W; T8 / residual risk 2 for liveness `ok` narrowed to the shared predicates | none |
