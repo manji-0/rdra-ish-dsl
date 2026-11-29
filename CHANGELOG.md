@@ -96,7 +96,7 @@ No sample changes verdict.
 | A native property run stopped at a cap beside a TLC counterexample is `not decided` (P21, #469) | `verify --with-tlc` exits 0 with the warning where it was `tool_error` | None |
 | A cone stopped at the memory limit is decided by proof only when every formula the proof keeps was read on some explored state (#649) | Such a cone that printed `ok (..., decided by proof: ...)` can now read `not decided by proof: ...`, with a `note:` from the proof | Raise `--memory` |
 | A trace that does not replay (`TraceFault`, `LiftFault`, `LassoFault`) is a tool error | `result:` is `tool_error`, not `counterexample` | Report it as a tool bug |
-| A split use case runs its API transactions in `invokes` order | A split use case whose `invokes` lines put an API writing one entity before an API writing two or more, or that also has direct writes keys connect, ran the one-write API's step after them. Its steps renumber, and with them which step carries the use case's `applies_to` guards and which rows a later step binds | None, or reorder the `invokes` lines to keep the old steps |
+| A split use case runs its API transactions in `invokes` order | A split use case whose `invokes` lines put an API writing one entity before an API writing two or more, or that also has direct writes keys connect, ran the one-write API's step after them. Its steps renumber, and with them which step carries the use case's `applies_to` guards and which rows a later step binds | None. Between APIs, reordering the `invokes` lines restores the old steps |
 
 **Exit codes and output**
 
