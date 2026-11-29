@@ -1487,3 +1487,100 @@ theorem mem_vars_of_ok (hvo : varsOk M T = true) (hno : namesOk T = true)
         refine filterMap_inj hcols hy hx (c := (bi, n)) ?_ ?_ <;> simp [hk, hyk]
 
 end RdraIsh.Deep
+
+/-! ## The bindings (Lemma S2) -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+theorem foldl_skip (v : Nat) :
+    ∀ (xs : List (Nat × Nat)) (acc : Option Nat), (∀ p ∈ xs, p.1 ≠ v) →
+      xs.foldl (fun acc (w, y) => if w = v then some y else acc) acc = acc
+  | [], _, _ => rfl
+  | p :: ps, acc, h => by
+    simp only [List.foldl_cons]
+    rw [if_neg (h p (by simp))]
+    exact foldl_skip v ps acc fun q hq => h q (by simp [hq])
+
+/-- The existence var of an entity holds, at each slot, the encoded existence of its row. -/
+theorem getV_enc_exists {s : State} {bi i k : Nat} {en : Built.Ent} {e : Ent} {x : Var}
+    (hen : T.ent? bi = some en) (hm : ment M T bi = some i) (he : M.ents[i]? = some e)
+    (hxe : T.var? en.exists = some x) (hxk : x.kind = .exists bi) (hk : k < en.slots)
+    (hs : (encRow T bi e (s.row i k)).isSome) :
+    getV (enc M T s) en.exists k = encEx (s.row i k).ex := by
+  obtain ⟨⟨ex, xs⟩, hy⟩ := Option.isSome_iff_exists.mp hs
+  rw [getV_enc hxe (by simp [varEnt, hxk]) hen hk]
+  simp only [hm, he, Option.bind_some, hy]
+  obtain ⟨rfl, hxs⟩ := encRow_spec hy
+  simp only [rowValue, if_pos rfl]
+  rw [foldl_skip]
+  · rfl
+  · intro p hp hpe
+    obtain ⟨c, -, hc⟩ := hxs p hp
+    obtain ⟨y, b, hyv, hyk⟩ := colVar_spec hc
+    rw [hpe, hxe] at hyv
+    cases hyv
+    rw [hxk] at hyk
+    cases hyk
+
+theorem encEx_zero (x : Ex) : (encEx x == 0) = (x == .absent) := by cases x <;> rfl
+theorem encEx_one (x : Ex) : (encEx x == 1) = (x == .present) := by cases x <;> rfl
+
+theorem filter_range_take_one {α : Type} (q : α → Bool) (d : α) :
+    ∀ (l : List α), ((List.range l.length).filter fun k => q (l.getD k d)).take 1 =
+      (l.findIdx? q).toList
+  | [] => by simp
+  | a :: l => by
+    have ih := filter_range_take_one q d l
+    rw [List.length_cons, List.range_succ_eq_map, List.filter_cons, List.findIdx?_cons]
+    simp only [List.getD_cons_zero]
+    cases hq : q a with
+    | true => simp
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte, List.filter_map]
+      have : (List.filter ((fun k => q ((a :: l).getD k d)) ∘ Nat.succ) (List.range l.length)) =
+          List.filter (fun k => q (l.getD k d)) (List.range l.length) := by
+        congr 1
+      rw [this, ← List.map_take, ih]
+      cases l.findIdx? q <;> rfl
+
+/-- Lemma S2: a row-local built action binds the slots its model action binds. -/
+theorem bindings_enc {s : State} {a : Act} {b : Built.Action} {bi i : Nat} {en : Built.Ent}
+    {e : Ent} {x : Var}
+    (hen : T.ent? bi = some en) (hm : ment M T bi = some i) (he : M.ents[i]? = some e)
+    (hai : a.ent = i)
+    (hb : b.params = [⟨bi, if a.kind = .create then .new else .existing⟩])
+    (hxe : T.var? en.exists = some x) (hxk : x.kind = .exists bi)
+    (hlen : (s.rows i).length = en.slots)
+    (henc : ∀ k < en.slots, (encRow T bi e (s.row i k)).isSome) :
+    T.bindings (enc M T s) b.params = (a.slots s).map ([·]) := by
+  have hget : ∀ k ∈ List.range en.slots,
+      getV (enc M T s) en.exists k = encEx ((s.rows i).getD k default).ex := by
+    intro k hk
+    have hk := List.mem_range.mp hk
+    rw [getV_enc_exists hen hm he hxe hxk hk (henc k hk)]
+    simp only [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hlen ▸ hk),
+      Option.getD_some]
+  have hcand : T.candidates (enc M T s) ⟨bi, if a.kind = .create then .new else .existing⟩ =
+      a.slots s := by
+    simp only [TS.candidates, hen, Act.slots, hai]
+    cases hkind : a.kind with
+    | create =>
+      simp only [↓reduceIte]
+      rw [List.filter_congr (q := fun k => ((s.rows i).getD k default).ex == .absent)
+        (fun k hk => by rw [hget k hk, encEx_zero]), ← hlen]
+      have h1 := filter_range_take_one (fun r : Row => r.ex == .absent) default (s.rows i)
+      rw [h1]
+      cases (s.rows i).findIdx? (·.ex == .absent) <;> rfl
+    | update | delete =>
+      simp only [reduceCtorEq, ↓reduceIte]
+      rw [← hlen]
+      exact List.filter_congr fun k hk => by rw [hget k (hlen ▸ hk), encEx_one]
+  rw [hb]
+  simp only [TS.bindings, List.foldr_cons, List.foldr_nil, List.map_cons, List.map_nil, hcand]
+  induction a.slots s with
+  | nil => rfl
+  | cons k ks ih => simp [ih]
+
+end RdraIsh.Deep
