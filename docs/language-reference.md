@@ -37,8 +37,8 @@ A kind is part of the language only when some review output reads it; the
 
 ## File structure and comments
 
-`//` starts a comment that runs to the end of the line; `/* ... */` is a block comment. A `#`
-line comment is a parse error: replace it with `//` (see the [changelog](../CHANGELOG.md)).
+`//` starts a comment that runs to the end of the line. `/* ... */` is a block comment that
+ends at the first `*/`, so block comments do not nest. A `#` line comment is a parse error: replace it with `//` (see the [changelog](../CHANGELOG.md)).
 
 ---
 
@@ -644,7 +644,7 @@ notification lost.
 
 - A raise never waits. A raise that finds `k` pending is the violation
   `EventOverflow_<E>_<Ev>_<UC>` (`<E>` the entity it is raised on), reported with a trace and
-  tried by `verify --prove`. If `k` is the real capacity, it is a defect; if not, raise `k`.
+  tried by the proof of `verify`. If `k` is the real capacity, it is a defect; if not, raise `k`.
   After an overflow the row keeps no count, and `UC` runs there as under the latch.
 - Counting only removes runs, so it cannot make a passing `forbidden` fail. It exposes a run the
   latch allowed and the model never earned, through `leads_to`, `can_reach`, a deadlock, or a
@@ -1787,8 +1787,8 @@ entity's (`Forbidden_Order_0`); a rule of several, or with `.along`, is cross-en
   `verify`. When keys relate the entities, `lint` `multi-rule-unscoped` names the `.along` of the
   shortest key path. `.global()` says the rule is meant for every combination; with `.along` it
   is `GlobalWithAlong`.
-- `.lemma()` on a `forbidden` or `invariant` marks a fact that helps `verify --prove`. `check`
-  checks it; `--prove` lists it apart and uses it once proved; `verify` runs no cone of its own
+- `.lemma()` on a `forbidden` or `invariant` marks a fact that helps the proof of `verify`. `check`
+  checks it; the proof lists it apart and uses it once proved; `verify` runs no cone of its own
   for it, but a cone of another rule that reads what it reads checks it there, and a
   violation fails the run
   ([Proofs for any number of rows](./formal-verification.md#proofs-for-any-number-of-rows)).
@@ -1931,7 +1931,7 @@ has one spelling:
   `Vacuous_<rule>`, naming `--instances Entity=k` ([Per-entity instance counts](./cli-reference.md#per-entity-instance-counts)).
 - `.at_least(n)` and `.exactly(n)` with fewer than `n` slots fail wherever they apply, an
   artifact of the bound: the warning `CountAboveBound` names the same flag.
-- TLC counts with `Cardinality` (the module extends `FiniteSets`). `--prove` unrolls up to 8
+- TLC counts with `Cardinality` (the module extends `FiniteSets`). The proof of `verify` unrolls up to 8
   rows: `.at_least(8, ..)`, and `.at_most(7, ..)` and `.exactly(7, ..)`, are the largest it
   proves. See
   [design/counting-rules.md](./design/counting-rules.md).

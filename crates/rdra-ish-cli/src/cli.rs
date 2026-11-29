@@ -379,10 +379,10 @@ pub(crate) enum Commands {
         /// differently fails the run (exit 1). Needs `tlc` on PATH or --tlc-jar
         #[arg(long)]
         with_tlc: bool,
-        /// [deprecated] `--backend tlc` is a spelling of --with-tlc, removed in the next major
-        /// release
-        #[arg(long, value_name = "BACKEND")]
-        backend: Option<VerifyBackend>,
+        /// Removed: `--backend tlc` was a spelling of --with-tlc. Kept, hidden, so that passing
+        /// it is a usage error that names its replacement
+        #[arg(long, value_name = "BACKEND", hide = true, value_parser = removed_backend)]
+        backend: Option<std::convert::Infallible>,
         /// Directory to write the generated TLA+/CFG modules and cones.txt to, for a TLC run
         /// by hand (without it, --with-tlc writes them to a temp dir)
         #[arg(short, long)]
@@ -645,10 +645,14 @@ impl ScopeArgs {
     }
 }
 
-#[derive(ValueEnum, Clone)]
-pub(crate) enum VerifyBackend {
-    /// TLA+ model checker (TLC), beside the native checker: the same as --with-tlc
-    Tlc,
+/// The removed `verify --backend`: every value is a usage error, and `tlc` names the flag
+/// that replaced it.
+fn removed_backend(value: &str) -> Result<std::convert::Infallible, String> {
+    Err(if value == "tlc" {
+        "`--backend tlc` is no longer supported; use `--with-tlc`, which runs TLC beside the native checker (without it, verify runs the native checker alone)".to_string()
+    } else {
+        "`--backend` is no longer supported; verify runs the native checker, and `--with-tlc` runs TLC beside it".to_string()
+    })
 }
 
 #[derive(ValueEnum, Clone)]
@@ -1150,8 +1154,7 @@ mod tests {
             "rdra-ish",
             "verify",
             "sample.rdra",
-            "--backend",
-            "tlc",
+            "--with-tlc",
             "--instance-count",
             "4",
             "--int-range-max",
@@ -1248,6 +1251,22 @@ mod tests {
                 "{message}"
             );
         }
+    }
+
+    #[test]
+    fn removed_backend_names_with_tlc() {
+        let message = parse_error(&["rdra-ish", "verify", "m.rdra", "--backend", "tlc"]);
+        assert!(
+            message.contains("`--backend tlc` is no longer supported")
+                && message.contains("`--with-tlc`"),
+            "{message}"
+        );
+        let message = parse_error(&["rdra-ish", "verify", "m.rdra", "--backend", "native"]);
+        assert!(
+            message.contains("`--backend` is no longer supported")
+                && message.contains("`--with-tlc`"),
+            "{message}"
+        );
     }
 
     #[test]

@@ -1660,7 +1660,6 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 | Flag | Default | Meaning |
 |---|---|---|
 | `--with-tlc` | off | Also run TLC on every cone and property run, on each `stable`, `unchanged`, and `precedes` cone, and on the state models of each entity cone BFS finished, up to 100,000 states. Fails (exit 1) when the engines decide a check differently. `can_reach` has no TLC run. Needs TLC ([Getting TLC](#getting-tlc)). |
-| `--backend tlc` | none | Deprecated spelling of `--with-tlc`; prints `warning: --backend tlc is deprecated: ...`. The next major release removes it. |
 | `-o`, `--out <DIR>` | none; a temp dir under `--with-tlc` | Write the specs for a TLC run by hand; see [Specs](#with-tlc). The native checker reads none of them. |
 | `--instance-count <N>` | `2` | Slots per entity, `1..=255`; `1` warns. |
 | `--instances <ENTITY=N>` | `instances` under `[verify]` | One entity's slots; repeatable. See [Per-entity instance counts](#per-entity-instance-counts). |
@@ -1755,7 +1754,7 @@ nothing undecided, otherwise on stderr.
 | `ok` | Every check holds and nothing is undecided. | `0` |
 | `not decided` | Nothing failed, but a cap, the budget, or `--deny-unproved` left something open. stderr: `warning: <what> undecided; the OK line holds only for what was decided (--deny-undecided fails the run)`. | `0`; `1` under `--deny-undecided` or `--deny-unproved` |
 | `counterexample` | A check or property is violated, or a state-model finding fails (a deadlock, a state with no witness, a `can_reach` error). Ends `Error: verification failed: <n> invariant or after-assert violation(s)` and/or `<n> property violation(s)`. | `1` |
-| `tool_error` | A native counterexample failed its own check, a TLA+ module failed its print-time checks, `--certify` found a system that differs from the semantic reference, the engines disagree, or a TLC run failed without a model violation. | `1` |
+| `tool_error` | A native counterexample failed its own check, a complete safety run failed its closure check (`ClosureFault`), a TLA+ module failed its print-time checks, `--certify` found a system that differs from the semantic reference, the engines disagree, or a TLC run failed without a model violation. | `1` |
 
 Usage errors exit 2.
 

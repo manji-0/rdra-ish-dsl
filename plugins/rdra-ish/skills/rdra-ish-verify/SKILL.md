@@ -16,7 +16,7 @@ license: MIT
 
 Use this skill when a question goes past what `check` decides at one instance per entity:
 a temporal `property`, a rule that needs two rows, a `not decided` result, the memory
-limit, or a proof for any number of rows (`verify --prove`).
+limit, or a proof for any number of rows (`verify`, with z3 on `PATH`).
 
 The `.rdra` files under `samples/` ship with the skill. Run every command from the skill
 root, one sample file at a time: the samples reuse ids such as `Order`, so the whole

@@ -2044,35 +2044,25 @@ fn tlc_1_7_on_jdk_21_warns_once_and_its_read_back_failure_names_the_fix() {
     assert!(!out.contains(HINT), "{out}");
 }
 
-/// `--backend tlc` still runs TLC, as `--with-tlc` does, and warns that it is deprecated.
-#[cfg(unix)]
+/// `--backend tlc`, deprecated in v3.0.0, is removed: it is a usage error (exit 2) that names
+/// `--with-tlc`, and it starts nothing.
 #[test]
-fn backend_tlc_warns_and_runs_tlc_beside_the_native_checker() {
+fn backend_tlc_is_a_usage_error_that_names_with_tlc() {
     let tmp = scratch("verify_cli_backend_tlc");
-    let path = fake_tlc(&tmp);
     let sample = repo().join("samples/formal-verification/check_met.rdra");
-    let output = verify_on_path(
+    let output = verify(
         &repo(),
         &tmp,
-        &path,
         &[sample.to_str().unwrap(), "--backend", "tlc"],
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(0), "{stdout}{stderr}");
+    assert_eq!(output.status.code(), Some(2), "{stdout}{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
     assert!(
-        stderr.starts_with("warning: --backend tlc is deprecated: it now means --with-tlc"),
+        stderr.contains("`--backend tlc` is no longer supported")
+            && stderr.contains("`--with-tlc`"),
         "{stderr}"
-    );
-    assert!(
-        tlc_lines_without_cost(&stdout).contains(
-            &"tlc: Cone_Forbidden_CartLine_0 [Forbidden_CartLine_0, Check_CartLine_qty_0]: ok (7 states)".to_string()
-        ),
-        "{stdout}"
-    );
-    assert!(
-        stdout.contains("\nresult: ok\ntlc_result: ok\n"),
-        "{stdout}"
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }

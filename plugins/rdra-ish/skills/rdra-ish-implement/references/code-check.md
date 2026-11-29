@@ -30,8 +30,9 @@ refuses passes. `run` then prints `warning[CodeCoverageIncomplete]` and still ex
 `conformance_states` in the table and run `codegen --code` again, or pass `--deny-incomplete`
 in CI to fail on it.
 
-After a passing run, the self-check runs the run command again on four mutant traces, each
-wrong at one row (`self-check: 4 of 4 mutant traces failed at their changed row`). A
+After a passing run, the self-check runs the run command again on one mutant trace of each of
+four kinds, plus one `guard-removed` mutant per condition that rejects a call, each wrong at
+one row (`self-check: <k> of <n> mutant traces failed at their changed row`). A
 `CodeMutantSurvived` error means one passed. When the absent-row mutant passes, make the
 service look rows up by the id it is given. For any other kind, make the run command run
 the probe's test on the file `RDRA_ISH_TRACES` names and fail when that test fails.

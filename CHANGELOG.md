@@ -2,780 +2,547 @@
 
 ## Unreleased
 
+## v4.0.0 - 2026-11-30
+
+This is a major release. `verify` now proves the state rules with z3 for any number of rows
+by default, and a verdict is checked on the run's own data before it prints: every trace
+replays through the step relation, a complete safety run passes a closure check, the cone,
+reduction, symmetry and proof steps carry run-time certificates, and a reference
+interpreter that reads the model without the builder probes every build in its subset.
+Several verdicts change where the checker read a model wrongly (null through derived
+chains, two Int columns in a property, cones that ran an event's handler without the
+event, proofs that read the Int range's top as a cap). Some models that crashed the tool,
+or loaded with a declaration silently lost, now fail to load with an error. The
+experimental generated code gains `NotFound` and `StoreFailed` errors and a new traces
+format. The upgrade guide lists what to change.
+
+### Upgrading from v3.0.0
+
+**`verify` proves by default**
+
+- `verify` runs the z3 proof that `--prove` ran: it prints `proof (...)`, `proved:` and
+  `lemma:` lines, and the `OK:` line gains `; N of M rules proved ...`. On the 43 runs of
+  `scripts/verify-samples.sh` the time goes from about 40 s to 85 s with an empty proof
+  cache (59 s with a warm one), at `RDRA_JOBS=1`; each z3 process takes 29 to 63 MB, outside
+  `--memory`.
+- A rule the proof leaves unproved is checked again by BFS at one and two instances more per
+  entity. A counterexample there fails the run (exit 1), so a plain `verify` that passed
+  before can now fail. Pass `--no-prove` to keep the old run: no proof, no escalation, no z3
+  lookup.
+- Without z3 (`--z3` or `RDRA_Z3` naming no file, or no `z3` on `PATH`) the run prints
+  `note: z3 not found ...: the proof was skipped` and otherwise prints and exits as before.
+  `--prove` (kept) and `--deny-unproved` make a missing z3 an error (exit 1). `--no-prove`
+  with `--prove`, `--deny-unproved` or `--z3` is a usage error (exit 2).
+- The proof keeps a certificate under the user's cache directory
+  (`$XDG_CACHE_HOME/rdra-ish/proofs`, else `~/Library/Caches` on macOS and `~/.cache`
+  elsewhere); `RDRA_ISH_NO_PROOF_CACHE=1` turns it off. `check` and the editor run no proof.
+- A line that says a rule is proved states the bounds and scope it holds in: `proved: R (for
+  any number of rows and every --int-range-max from 4 to 254, in the whole model)`, or `in
+  the selected scope: --without-usecase Open`. A cone the proof decides reads `decided by
+  proof: z3 proved every check ...`. A script that matched the old text needs the new one.
+
+**`--backend tlc` is removed**
+
+- `verify --backend tlc`, deprecated in v3.0.0, is a usage error (exit 2) that names its
+  replacement. Write `--with-tlc`, which runs TLC beside the native checker.
+
+**Models that no longer load**
+
+No sample, skill or corpus model is affected.
+
+| Model | Now | Fix |
+|---|---|---|
+| `@derived` columns that read each other, or a column that reads itself | `DerivedColumnCycle` (it overflowed the stack, exit 134) | Break the cycle |
+| A `@derived` column whose expression, with every derived column it reads substituted, holds more than 64 comparisons | `DerivedChainTooLarge` | Shorten the chain or inline a stored column |
+| A logical expression, or its parentheses inside parentheses, nested more than 256 levels | a syntax error at the expression (about 7,000 `and`s overflowed the stack) | Split the expression |
+| A nullable Int column at `--int-range-max 255`, a nullable Enum of 256 values, an Enum of 257 | `DomainTooLarge` (the top values wrapped onto the first ones) | `--int-range-max 254` at most with a nullable Int; fewer values |
+| A composite `@pk(..)`, `@unique(..)` or `@index(..)` naming a missing column | `UnknownColumn` (the set was dropped without a word) | Fix the name; after renaming a parent, its key column is `<parent>_id` |
+| A property comparison whose bare right-hand name is no column | `UnknownColumn` (it read false) | Fix the name |
+| A system whose packed state passes `u32::MAX` bits | `StateTooWide` (the explorer panicked) | Lower the bounds |
+| A guarded `sets(UC, E.col == v).when(C)` on the lifecycle column of a row `UC` creates, beside a `transitions` of `UC` (#485) | `ConflictingEffects` (the native checker and TLC stepped it differently) | Write the column once |
+| Two params of one entity that can bind one row and write one column with values that can differ (#600) | `ConflictingEffects` | Write the column once; the same literal written by both still loads |
+
+A block comment now ends at its first `*/`. A comment written `/** note **/` used to run on
+to the next `*/` and drop the declarations between; they now load, and may draw findings.
+`/***/` is a comment as well.
+
+**Verdicts that can change**
+
+No sample changes verdict.
+
+| Change | Affects | Migrate |
+|---|---|---|
+| A logical `@derived` column that reads another is null wherever that one is (#632) | `forbidden(E, d1 == null)` passed beside a reachable null `d0`; `forbidden(E, d1 == false)` failed there. BFS, TLC and z3 agreed on the wrong verdict | None: the new verdict is the one SQL gives |
+| A property comparing two Int columns with `==` or `!=` reads both (F3) | `always(Item.qty != lim)` was violated where it holds, and `always(not (Item.qty == lim))` held where it is violated | None |
+| A counterexample on a cone that leaves a raised mark out is a candidate (P1, P32) | `check` and `verify` decide the check again on a cone with the event's raisers; the old counterexample may become `ok` or `not decided`, and an entity's `NoWitness`, `Deadlock` or `NeverRuns` may appear | None |
+| Escalation counts every slot a trace creates (P11) | `counterexample at k instances` for a trace that needs more rows of an uncounted entity is decided again on the exact cone | None |
+| The proof reads a listed Int set and a guarded `present` write without the range's top (#425, #481) | A rule that only held up to `--int-range-max` is no longer `proved`; BFS and TLC verdicts do not change | Raise `--int-range-max` to see the counterexample |
+| `== present` on a `@null` variation column, whose domain has no null (#641) | It read false on every row; it now holds | None |
+| Reduction, packing and proof fixes (P50, P55, P66, P67; #479, #544, #547) | A cone could print a wrong `ok`, or the proof a wrong `proved:` | None |
+| `verify --entity` defers a build error only outside every selected rule's exact cone (#523) | A run that printed `proved:` behind such an error exits 1 | Fix the error |
+| A native property run stopped at a cap beside a TLC counterexample is `not decided` (P21, #469) | `verify --with-tlc` exits 0 with the warning where it was `tool_error` | None |
+| A cone stopped at the memory limit is decided by proof only when every formula the proof keeps was read on some explored state (#649) | Such a cone that printed `ok (..., decided by proof: ...)` can now read `not decided by proof: ...`, with a `note:` from the proof | Raise `--memory` |
+| A trace that does not replay (`TraceFault`, `LiftFault`, `LassoFault`) is a tool error | `result:` is `tool_error`, not `counterexample` | Report it as a tool bug |
+
+**Exit codes and output**
+
+- A panic prints a first line `tool error: rdra-ish <version> panicked at <file:line:col> (a
+  tool bug, not a finding about the model); please report it at ...`, then Rust's panic text
+  with the backtrace `RUST_BACKTRACE` asks for; only a run's first panic prints. The exit
+  code stays 101, now documented. Release builds, the PyPI wheels and the nix package
+  compile with overflow checks, so an integer overflow is such a panic instead of a wrong
+  verdict; `verify` takes about 10% longer.
+- `DeleteLeavesChildren` (a use case deletes the parent of an `.on_delete(cascade)` key and
+  not the child, which the SQL export's `ON DELETE CASCADE` removes and the verified model
+  keeps) is a warning, no longer an info (P63), and `check` counts it among
+  its warnings; the exit code does not change. It is no longer drawn for a `@soft_delete`
+  parent.
+- Escalation and `refuted:` name each entity's instances when they differ, as
+  `counterexample at Loan=4 Member=3 instances` (P11, #532). The native `WF_vars(Next)` run
+  on a reduced cone prints `(native only)` and is paired with no TLC run (P23, #503).
+- An `after` assertion whose use case runs its last step only as a step that changes nothing
+  is reported vacuous (`Vacuous_AfterAssert_*`; P22, P51, #494). food-permit-ops now warns
+  on `ExtendPermitTerm`.
+- Release builds no longer read `RDRA_ISH_G_T_STATS`, `RDRA_ISH_S_UP_TO_H_STATS`,
+  `RDRA_ISH_QUOTIENT_STATS` and `RDRA_ISH_DIVERGENCE_STATS`; build with `--features perf`.
+
+**Generated code and `check --code`** (experimental)
+
+- Generate the code, the traces and the probe again. The traces file is format 5 (`#
+  rdra-ish conformance traces 5`); `check --code=fresh` reports an older one stale, and
+  reports `generator changed` on a probe an earlier version wrote.
+- Every `<UseCase>Error` gains `NotFound` and `StoreFailed`. Add an arm for each to every
+  exhaustive `match` in Rust, every `switch` on `kind` ending in `assertNever` in
+  TypeScript, and every `switch` on `Kind` in Go that should not fall to its default; map
+  them to 404 and 500. Return `NotFound` where `prepare` finds no row for an id it was given
+  (it returned `NotEnabled`, which the harness no longer accepts), and `StoreFailed` where
+  the store fails.
+- Rust: `CommitFailed` loses its type parameter, and `CommitFailed::Store(e)` becomes
+  `CommitFailed::StoreFailed(e)`, or write `commit_writes(store, result)?`; the store's
+  `Error` must convert into `Box<dyn Error + Send + Sync>`. `ConformanceReport` is no
+  longer `Copy`. Go: `CommitWrites` returns `*StoreFailed`, which unwraps to the store's
+  error (use `errors.Is` / `errors.As`); `ConformancePort.Seed` returns an `error` and
+  `Snapshot` returns `(StoreSnapshot, error)` (add `return nil` / `, nil` to an in-memory
+  service; a failure ends `Conform` with `the service's Seed failed: ...`). Go adds the
+  `Kind`s `<UseCase>ErrorNotFound` and `<UseCase>ErrorStoreFailed`. TypeScript:
+  `commitWrites` returns `NotEnabled | StoreFailed`. Model adapters map their errors to the
+  new refusal kinds (Go `Outcome` constants; TypeScript `"notFound"`, `"storeFailed"`).
+- A model type named `NotFound` or `StoreFailed` (in Go also `ErrNotFound` or
+  `ErrStoreFailed`) is a `NameCollision`, as `NotEnabled` is. The output claims the names
+  `UnimplementedConformancePort`, `ErrUnimplemented`, `Unimplemented` and
+  `Unimplemented<Contract>`. A model type named like a new commit type (`RowWrite`,
+  `Writes`, ...) keeps its name and the new type takes a trailing `_`.
+- **Action needed** for a `[code.<lang>]` table whose `run` replaces the default command:
+  after a passing `--code=run` the self-check runs that command again with `RDRA_ISH_TRACES`
+  set to each mutant traces file. A command that does not run the probe's conformance test
+  with that variable passes the mutants and fails with `CodeMutantSurvived`. Pass the
+  variable through, or `--mutants 0` to turn the self-check off.
+- `check --code=run` warns `CodeCoverageIncomplete` for untried refusals and use cases never
+  run, and `CodeUnimplemented` for calls that reached the unimplemented port; each is an
+  error under the new `--deny-incomplete`.
+- A TypeScript package must be ES modules (`"type": "module"`); `"type": "commonjs"`, which
+  npm 11's `npm init -y` writes, is the finding `CodeCommonJs`.
+
+### Breaking
+
+- `verify` runs the z3 proof by default, and an unproved rule's escalation can fail the run
+  (#604, #433). `--no-prove` keeps the v3.0.0 run.
+- `verify --backend tlc` is removed; write `--with-tlc`.
+- Verdicts change for a derived column that reads another (#632), two Int columns in a
+  property (F3), `== present` on a `@null` variation column (#641), cones that leave a
+  raised mark out (P1, P32), escalation past an uncounted entity (P11), and proofs that read
+  the Int range's top (#425, #481, #544). A trace that does not replay is `tool_error`.
+- Models fail to load that crashed the tool or lost a declaration: `DerivedColumnCycle`,
+  `DerivedChainTooLarge`, an expression nested past 256 levels, `DomainTooLarge`,
+  `UnknownColumn` in a composite key set or a property comparison, `StateTooWide`, and
+  `ConflictingEffects` on an action that writes one slot twice (#485, #600). A block
+  comment ends at its first `*/`.
+- The experimental generated code: `NotFound` and `StoreFailed` in every `<UseCase>Error`,
+  traces format 5, Go's `Seed` and `Snapshot` return errors, and a custom `run` command must
+  pass `RDRA_ISH_TRACES` through (#474, #439).
+
 ### Added
 
-- Every proof holds the set it keeps, each proved rule and each kept lemma, to the states it
-  explored, on users' runs too: natively on the states the lemma miner's runs stored (no cone
-  runs again), and as z3 reads it, by the ground evaluator, on every state the one-instance
-  check of the encoding reaches. A state that breaks one is a fault: the proof proves nothing
-  and `verify` ends `tool_error`. A cone stopped at the memory limit is decided by proof only
-  when every formula of that set was read on some state; otherwise its line says
-  `not decided by proof: ...` and the proof prints a `note:`. On the samples the checks cost
-  65 to 280 ms and 80 to 190 ms at their caps (2^22 and 2^18 evaluations) beside 0.8 to 1.9 s
-  of mining, and hold 3 to 11 MB of the miner's states through the rounds
-  (`RDRA_ISH_KEPT_STATS=1` prints what they read; docs/theory B16, residual risk 2;
-  docs/design/positive-verdicts.md, stages 4 and 5).
+**Positive verdicts and run-time checks**
 
-- `verify` checks a safety `ok` at run time where the run allows it: every complete run of a
-  safety cone, plain or reduced and not up to `--symmetry`, of at most 2^20 states and 2^24
-  moves, is held to a closure check on its stored states alone. Every initial state and every
-  successor of every stored state, computed again, must be stored, no state twice, and no
-  stored state or move from one may break a rule or `after` assertion the run passed. A fault
-  prints `error[ClosureFault]` and makes the cone a tool error; a run past the cap says
-  `closure not checked` on its cone line. On patent-ops (`--no-prove`) it checks 7 of 8 safety
-  cones and adds about 0.15 to 0.4 s of wall time to a 2 s run (docs/theory N1, N5, T8,
-  residual risk 2; docs/design/positive-verdicts.md, stage 1).
+- `verify` checks a safety `ok` on its stored states (#647): every complete run of a safety
+  cone, plain or reduced and not up to `--symmetry`, of at most 2^20 states and 2^24 moves
+  is held to a closure check. Every initial state and every successor of every stored
+  state, computed again, must be stored, no state twice, and no stored state or move may
+  break a rule or `after` assertion the run passed. A fault prints `error[ClosureFault]` and
+  makes the cone a tool error; a run past the cap says `closure not checked` on its cone
+  line. On patent-ops (`--no-prove`) it checks 7 of 8 safety cones and adds about 0.15 to
+  0.4 s to a 2 s run ([design](docs/design/positive-verdicts.md)).
+- Every proof holds what it keeps, each proved rule and each kept lemma, to the states it
+  explored (#649): natively on the states the lemma miner's runs stored, and as z3 reads it
+  on every state the one-instance check of the encoding reaches. A state that breaks one is
+  a fault: the proof proves nothing and `verify` ends `tool_error`. On the samples the
+  checks cost 65 to 280 ms and 80 to 190 ms beside 0.8 to 1.9 s of mining, and hold 3 to 11
+  MB of the miner's states; `RDRA_ISH_KEPT_STATS=1` prints what they read.
+- A reference interpreter, which reads a subset of the language from the model without the
+  builder, is part of the binary (#623, #627). Every build of a model in its subset, at the
+  whole scope and without `now`, probes the built system against it: the initial states and
+  the steps from them and from up to 64 of their successors must be the reference's, or the
+  build is a tool error. Every trace and lasso a run prints of an unreduced system in the
+  subset is held to it too. The subset takes Enum, Bool and Int columns, variation columns
+  and `chooses`, copies, split use cases, `relate` keys of shape N:1, 1:N and 1:1 with
+  `.optional()` and `.on_delete`, a child and its parent written in one step, guards with
+  `.has`, `.none`, `.at_most`, `.at_least` and `.exactly`, and quantifier rules (#639,
+  #641, #642); docs/theory/claims.md, I1, lists what it refuses. A model with more than
+  1,024 initial states is not probed. Outside the subset the probe costs one refused read
+  of the model; inside, a few million instructions a run, and stdout does not change.
+- `verify --certify` compares the whole system and each exact cone of at most 20,000 states
+  with the reference's graph (initial states, states, labelled edges, rule names, violated
+  rules), prints a `certify:` line, and ends `tool_error` on a difference,
+  `error[ReferenceFault]`, before any check runs. It costs ×1.1 to ×5.7 of the run on the
+  samples it compares.
+- Every printed trace replays before it prints (P20, #518, #522, #524): state-rule and
+  `after` counterexamples, `always`, `stable`, `unchanged`, `precedes` and `can_reach`
+  traces, deadlock traces and `states` witnesses replay from an initial state through the
+  run's step relation, and a lifted trace is checked step by step against the cone. A trace
+  that fails is a tool error, `error[LiftFault_<check>]` for a rule, `LassoFault` for a
+  property and `TraceFault_<finding>` for a deadlock, a `can_reach` failure or a witness,
+  counted on `verify`'s tool-error line.
+- The checker checks its own intermediate results on every run, in every build: facts the
+  soundness arguments took from reading the code now carry run-time certificates
+  ([plan](docs/design/certificate-plan.md); docs/theory/README.md, "What every run
+  checks"). None fires on the samples, and their output does not change. Each costs about 1%
+  of instructions or less, the encoding's step check up to 1.9% on oidc-auth (#614).
+  - **Falls back, with a `warning:`.** The reduction against Lemma 5, the counted rule and
+    each input's write graph (#575, #601, #622); the extended sub-lifecycle against Lemma
+    6's syntactic hypotheses, its initial states, and a param left on a stub (#559, #601);
+    each small `Param` fold's bit (#611); the rise table, stages, loop marks and inner split
+    (#581). A fault decides the cone unreduced. A cone that fails its closure or exactness
+    check is decided on the whole system (#599, #600). Under `--symmetry`, a canonical form
+    whose permutation is not in the group is stored as itself, and a group that breaks
+    (G1) to (G6) moves no class (#608, #624).
+  - **Stops as `tool_error`.** A step that writes outside its action's writes (#605), a cone
+    restriction or a build outside the slot syntax (#600), a state table that loses an index
+    (#626), a liveness search whose witness of no counterexample fails its certificate,
+    plain or up to symmetry (`error[LassoFault]`, #603, #612), and an exact-cone
+    counterexample that is not vouched for (`TraceFault`, #599).
+  - **Every proof.** The encoding's comparisons, the builds behind the printed Int range,
+    and its declarations, initial states and steps on the native one-instance system (up to
+    20,000 moves) are checked; a fault proves nothing, prints `fault:`, and the run is
+    `tool_error` (#598, #614). Each z3 answer must pair with its own check, or the session
+    ends as `z3 failed` (#626). With an inconsistent premise (a canary `false` that survives
+    initiation) no rule is proved (P3, #482).
+  - **Every printed TLA+ module.** Its names must be total and injective, and a reduced
+    cone's class tables must read back from the text; a module that fails is
+    `error[TlaPrintFault]`, ends `tool_error` and is not run, and `export --kind tla` writes
+    nothing (#607, #610). Under `--with-tlc`, TLC's distinct-state count on each state-model
+    module must equal BFS's, and every TLC counterexample must replay through BFS's step
+    relation; either failure is `error[EngineDisagreement]` (P12, #471, #607).
 
-- The reference interpreter, which reads a subset of the language from the model without the
-  builder, is part of the binary (`crates/rdra-ish-core/src/semref/`). Every build of a model
-  in its subset, at the whole scope and without `now`, probes the built system against it:
-  the initial states, and the steps from them and from up to 64 of their successors, must be
-  the reference's, or the build stops as a tool error. Every trace and lasso a run prints of
-  an unreduced system in the subset is held to it too: its first state, each step, a lasso's
-  back edge, and an invariant's last state; one that fails is a `TraceFault` or `LiftFault`,
-  a tool error. `verify --certify` compares the whole system and each exact cone of at most
-  20,000 states with the reference's graph (initial states, states, labelled edges, rule
-  names, violated rules), prints a `certify:` line, and ends `tool_error` on a difference,
-  printed as `error[ReferenceFault]`, before any check runs. Outside the subset the probe is
-  one refused read of the model a build (default `verify` on patent-ops and clinic-ops: within
-  code layout, +0.5–0.7% instructions, max RSS within the spread); on the subset samples the
-  probe and the trace checks add under 3 M instructions a run, and `--certify` costs ×1.1 to
-  ×5.7 of the run on the samples it compares (docs/theory I1, N11;
-  docs/design/certificate-plan.md C20, C28).
+**The language**
 
-- The reference interpreter's subset takes in keys and quantifiers: `relate` keys of shape
-  N:1, 1:N and 1:1 with child-side ranges, `.optional()` and `.on_delete` (owners and their
-  start, the parent a created child takes, the delete guard, `MinCard_*`, `MaxCard_*`,
-  `Unique_*` and `DanglingKey_*`), a child and its parent written in one step, guards on a
-  parent, a child or an unjoined row, `.has`, `.none`, `.at_most`, `.at_least` and
-  `.exactly` on a guard, and quantifier rules. The probe, the trace checks and
-  `verify --certify` now run on 74 of the 122 corpus and formal-verification models (38
-  before); every larger sample stays outside the subset. A model with more than 1,024 initial
-  states is not probed, since owners that start at any parent slot multiply them. Default `verify` on the samples
-  that enter costs 0.5–6.3 M instructions more a run, and stdout is unchanged
-  (docs/design/certificate-plan.md C28).
-
-- `.present()` on an `eventually` or `leads_to` property asks its goal for a present row:
-  `leads_to(p, q).present()` is `(present /\ link /\ p) ~> (present /\ q)`, and
-  `eventually(x).present()` is `[](present /\ link => <>(present /\ x))`, with `present` the
-  trigger's. Without it a goal reads a deleted row's base values, so deleting a row meets a
-  goal its `@default`s satisfy; that stays the default (docs/theory P6, P64). The native
-  checker, the TLA+ export, and TLC read the same goal, and the property's cone, reduction,
-  and symmetry are unchanged, as the trigger reads the presence already. `.present()` on
-  `always`, `stable`, `unchanged`, `precedes`, or `can_reach` is `PresentOnNonGoalProperty`;
-  with arguments or written twice it is `PresentRequiresNoArguments`
-  ([language reference](./docs/language-reference.md#goals-on-present-rows-present)).
+- `.present()` on an `eventually` or `leads_to` property asks its goal for a present row
+  (#495): `leads_to(p, q).present()` is `(present /\ link /\ p) ~> (present /\ q)`. Without
+  it a goal reads a deleted row's base values, as before (P6, P64). On another property it
+  is `PresentOnNonGoalProperty`; with arguments or twice, `PresentRequiresNoArguments`.
   `check` and `verify` print the hint `info[GoalMetByDelete_*]` for a plain goal a deleted
-  row's base values satisfy on an entity some use case deletes (none on the samples). New
-  engine-corpus cases `presence_goal_present_modifier` and `presence_goal_present_both_ok`.
-- The lint warning `negated-order-admits-null` (P62): a `not` over `<`, `<=`, `>`, or `>=`
-  with a `@null` column, in a `@check` or a `property`, holds while the column is null, so
-  `not (qty < 1)` is not `qty >= 1`. An expression that names the column's null (`qty == null
-  or ...`) is not flagged; neither is a logical `@derived` (three-valued), nor `!=` / `not in`
-  on a nullable column, which samples use on purpose. `check` prints it with its rule id (it
-  does not fail the run), and `lint` and the editor show it; the editor's diagnostic carries
-  the rule id of every lint finding as its code. No sample or corpus model draws it. The
-  language reference (§ Null) gains a truth table of every comparison operator over null, on
-  either side and both, and under `not`, which a test computes through the builder and the
-  evaluator and compares with the page.
+  row's base values satisfy on an entity some use case deletes
+  ([language reference](./docs/language-reference.md#goals-on-present-rows-present)).
+- A `.lemma()` rule can read a row's marks (#428): `E.in_run(UC)`, `E.in_run(UC, k)` and
+  `E.raised(Ev)`, among a `forbidden`'s conditions or in an `invariant`'s `.when(...)` and
+  `.then(...)`. Any other rule that reads a mark fails to load (`MarkOutsideLemma`), and a
+  mark the lifecycle has no var for is `NoSuchMark`. `fmt`, the TLA+ export and the language
+  server handle them.
+- The lint warning `negated-order-admits-null` (P62): a `not` over `<`, `<=`, `>` or `>=`
+  with a `@null` column holds while the column is null, so `not (qty < 1)` is not
+  `qty >= 1`. An expression that names the column's null (`qty == null or ...`) is not
+  flagged, nor a logical `@derived` (three-valued), nor `!=` / `not in` on a nullable
+  column. No sample or corpus model draws it. `check` prints it
+  without failing; the editor's diagnostics carry every lint finding's rule id as their
+  code. The language reference (§ Null) gains a truth table of every comparison over null,
+  which a test checks against the evaluator.
+- The warning `DeleteLeavesChildKeys` (P63): a use case deletes the parent of an
+  `.on_delete(set_null)` or `.on_delete(set_default)` key, which verification does not
+  execute while the SQL export writes `ON DELETE SET NULL` / `SET DEFAULT`, so the children
+  keep naming the deleted row. It is not drawn when the same use case deletes the child or
+  moves its key (`unlinks`, `relinks`), or for a `@soft_delete` parent; the corpus case
+  `safety_delete_set_null` draws it. The language reference states that verification and the
+  generated code execute no referential action.
+- `rdra.toml` accepts `[code.typescript]` as another spelling of `[code.ts]`; naming both is
+  an error.
 
-- The warning `DeleteLeavesChildKeys` (P63): a use case deletes the parent of a key with
-  `.on_delete(set_null)` or `.on_delete(set_default)`, which verification does not execute,
-  while the SQL export writes `ON DELETE SET NULL` / `SET DEFAULT`; the children keep naming
-  the deleted row. Not drawn when the same use case deletes the child or moves its key
-  (`unlinks`, `relinks`), or for a `@soft_delete` parent. The language reference states that
-  verification executes no referential action and that generated Go, Rust, and TypeScript
-  code implements none either (it lists an unchecked `OnDelete_*` obligation). The corpus case
-  `safety_delete_set_null` draws it.
+**Editor and agents**
 
-- `codegen` (default output changes): the domain code has an unimplemented port, a stand-in
-  for the contracts that a service takes while it is unfinished, so it builds before every
-  method exists (dogfood G6; docs/design/algebraic-codegen.md, "The unimplemented port"). Go:
-  `UnimplementedConformancePort` to embed, whose methods return `ErrUnimplemented`.
-  TypeScript: `UnimplementedConformancePort` to extend, whose members reject with
-  `Unimplemented`. Rust: a marker trait `Unimplemented<Contract>` per contract (`impl
-  UnimplementedPayUseCase for Service {}`), whose blanket impl panics with
-  `unimplemented!`. It stands in for `prepare` and `commit`, with `--conformance` in Go and
-  TypeScript also for `Seed`/`seed` and `Snapshot`/`snapshot`, and for no entry point (Rust:
-  a contract with one gets no marker). The harness counts each call that reached it; one the
-  model runs stops its trace, a refused one is no refusal. The probe's test always prints
-  what it counted, and `check --code=run` adds `unimplemented: <n> use cases (...)` to the
-  coverage statement and warns `CodeUnimplemented`, an error with `--deny-incomplete`; a run
-  whose `run` command hides that line gets `unimplemented: not reported` and the same
-  finding. A self-check mutant whose changed row the stand-in left unchecked is counted as
-  such, not as a survivor. `check --code=build` reports nothing of it. Every Go, Rust and
-  TypeScript output with contracts grows by the stand-in (samples: +3 to +10 %, Rust the
-  most), the names `UnimplementedConformancePort`, `ErrUnimplemented`, `Unimplemented` and
-  `Unimplemented<Contract>` are claimed, the harness reports gain `unimplemented` and
-  `stopped` (Rust's `ConformanceReport` is no longer `Copy`), and the default `run` command
-  of a domain table shows the test's output (Go `-v`, Rust `--nocapture`), as an adapter
-  table's did.
+- A Claude Code plugin (#462, #463). The repository is a plugin marketplace
+  (`.claude-plugin/marketplace.json`), and its `rdra-ish` plugin brings the agent skills and
+  the language server: `/plugin marketplace add manji-0/rdra-ish-dsl`, then `/plugin install
+  rdra-ish@rdra-ish`; `--sparse .claude-plugin plugins` clones about 1.3 MB instead of the
+  whole repository. The server runs `rdra-ish lsp` from `PATH`, which the plugin does not
+  install.
+- `rdra-ish lsp` runs the language server over stdin and stdout, so the PyPI install has it.
+  The release binary grows by about a fifth.
+- The language server shows lifecycle findings (#214, #397). After each analysis of a model
+  that loads, it runs `check`'s exploration in the background at one instance per entity,
+  within 2 s and 512 MiB: a violated rule, a `Vacuous_` warning, a use case that never runs
+  or a deadlock is a diagnostic with source `rdra-ish check (1 instance)`, and each rule
+  gets a code lens (`ok`, `violated` or `not decided`). `lifecycleCheck` in the
+  initialization options or the settings (`rdra-ish.lifecycleCheck.*` in VS Code) sets
+  `enabled`, `timeBudgetMs`, `memory` and `quietMs`
+  ([design](docs/design/lsp-lifecycle-check.md)).
 
-- A Claude Code plugin. The repository is a plugin marketplace
-  (`.claude-plugin/marketplace.json`), and its `rdra-ish` plugin in `plugins/rdra-ish/` brings
-  the agent skills and the language server for `.rdra` files: `/plugin marketplace add
-  manji-0/rdra-ish-dsl`, then `/plugin install rdra-ish@rdra-ish`; `--sparse .claude-plugin
-  plugins` on the `marketplace add` clones about 1.3 MB instead of the whole repository. The
-  plugin holds a copy of `skills/` that `scripts/sync-plugin-skills.sh` writes (the pre-commit
-  hook runs it, and a test fails while they differ), and an install copies only the plugin
-  (the skills, `.lsp.json` and the manifest, about 370 KB) into the plugin cache. The server
-  runs `rdra-ish lsp` from `PATH`, which the plugin does not install.
-  `plugins/rdra-ish/.claude-plugin/plugin.json` carries the workspace version, and
-  `scripts/check-release-version.sh` checks it with the others.
-- `rdra-ish lsp` runs the language server over stdin and stdout, the same server as
-  `rdra-ish-lsp`, so the PyPI install has it. The release binary grows by about a fifth.
+**The proof**
+
+- The proof finds lemmas from a rule's counterexample to induction, in the manner of IC3
+  (#450), printed as `lemma: from the CTI of <rule>: <text>` with `.lemma()` source to copy.
+  It also mines ∀∃ lemmas between rows no key links (#448), count lemmas from the model's
+  count guards (#446), and lemmas over one child column and two parent columns (#440). Each
+  joins the proof only when a rule stays unproved without it. insurance-claim-ops now
+  proves all 22 rules without its `.lemma()`.
+- A rule the proof leaves unproved and BFS passes is checked again on its own cone at one
+  and two instances more per entity (#433): `escalated: <rule>: ok at 3 instances,
+  counterexample at 4 instances (BFS on its cone; ok at 2)`. A counterexample there is an
+  error with its trace and fails the run; a run a cap or the memory limit stops decides
+  nothing. Each such run may hold ten times the store the cone held, within the memory BFS
+  has left: insurance-claim-ops with its lemma dropped stops at 3 instances after about
+  40 s, at 340 MB. No sample has such a rule.
+- A state rule BFS violated in the same run is left out of the proof and prints `refuted:
+  <rule> (BFS counterexample at <n> instances)` (#423); `--deny-unproved` does not count it.
+- The proof certificate cache (#430): a rerun on the same encoding re-checks the kept set in
+  one round and skips the Houdini rounds, 25 to 54% less wall time on the domain samples.
+- `note: z3 <version> is not a version the proof's resource limits were measured on
+  (5.1.0); ...` on stderr when z3 is another version or its version line cannot be read
+  (#427).
+
+**TLC**
+
+- Each `tlc:` run line ends with what its launches cost, as `(31 states, 0.3 s, -Xmx1g, 8
+  workers)` (#384).
+- The TLC runs are scheduled by cores as well as memory: one worker per 50,000 states BFS
+  counted, from 1 to 8, the largest runs first. `--tlc-jobs` / `RDRA_TLC_JOBS` and
+  `--tlc-workers` / `RDRA_TLC_WORKERS` set the runs at once and their workers
+  ([design](./docs/design/tlc-scheduling.md), #395). The cone runs may hold all of
+  `--memory` once BFS ends, but a heap is still sized by the half, so no verdict depends on
+  when a run starts. While the proof runs, each z3 process holds one of the cores the TLC
+  runs are scheduled on.
+- `RDRA_TLC_HEAP=states` sizes a cone run's heap at 640 bytes per state BFS counted
+  (experimental), and `verify --with-tlc --plan <FILE> -o <DIR>` writes the TLC launches
+  `verify` would start as JSON and starts none (experimental; #384).
+
+**`codegen` and `check --code`** (experimental)
+
+- `codegen` prints the 19 sample use cases that had no function (#335, #396): `links` /
+  `relinks` / `unlinks`, copies from another row, a created row's optional key left null, a
+  condition on what the step writes, and a guard comparing a nullable Enum or Bool with a
+  value (#359). A later step of a split use case reads the row an earlier step wrote, and a
+  choice among arms of a second lifecycle column is one function per target.
+- An unimplemented port, so the domain code builds before every method exists (#460): Go and
+  TypeScript `UnimplementedConformancePort`, Rust a marker trait `Unimplemented<Contract>`
+  per contract whose blanket impl panics with `unimplemented!`. It stands in for `prepare`
+  and `commit`, and with `--conformance` in Go and TypeScript for `Seed` and `Snapshot`. The
+  harness counts each call that reached it; one the model runs stops its trace, and a
+  refused one is no refusal. `check --code=run` adds `unimplemented: <n> use cases (...)` to
+  its statement (or `unimplemented: not reported` when a custom `run` hides it) and warns
+  `CodeUnimplemented`; `check --code=build` reports nothing of it. Every Go, Rust and
+  TypeScript output with contracts grows by 3 to 10%, and the default `run` command shows
+  the test's output (Go `-v`, Rust `--nocapture`).
+- What each result commits, as data (#458): `RowWrite`, `RunMark`, `MarkWrite`,
+  `RaisedEvent` and `Writes` (Rust and Go also `StoredRow`, `StoredId`), an accessor on
+  every result (`IntoWrites`, `Writes()` / `Committable`, `<Type>.writes(r)`), and
+  `commit_writes` / `CommitWrites` / `commitWrites` over a `CommitStore`. A split step's
+  result carries each run mark it ends. About 15% more output.
+- `codegen --adapter` (with `--conformance`) prints a black-box model adapter in place of
+  the domain code (#439, #449): plain `ModelState` and `Call` data, the `ModelAdapter`
+  interface (`reset`, `seed`, `observe`, `invoke`, optional `prepare` and `commit`), and a
+  harness over the same traces. `adapter = "<file>"` in a `[code.<lang>]` table names it in
+  place of `domain` and needs `traces`: `codegen --code` writes it and an adapter probe,
+  `check --code=fresh` compares only it, the traces and the probe, and `--code=run` runs it,
+  adds a `ran:` line with what the adapter ran, and runs the self-check through it. See
+  docs/cli-reference.md, "The model adapter".
+- `codegen --lang rust --verus <DIR>` also writes a Verus crate in which a modified core is
+  checked against the verified model for any number of rows (#444, docs/design/verus.md).
+  It covers `Enum`, `Bool` and key columns, quantified and counting conditions, creates and
+  deletes; on another model it says why and exits 1. Checked with Verus
+  `0.2026.11.22.1ce6a59` on Rust 1.100.0.
 - `serde = true` in `[code.rust]` derives `::serde::Serialize` and `::serde::Deserialize` on
-  the data types of the generated Rust code: ids as their value, scalars and value sets in the
-  model's spelling and back through their parsers, rows, records, DTOs, events and run marks
-  as plain structs, and each entity with states as its row, back through `from_row`. The
-  state structs, errors, results and conformance types get no derive. Off by default, and the
-  output without it does not change; `serde` under `[code.go]` or `[code.ts]`, or `serde = true`
-  with `adapter`, makes `--code` exit 1. docs/cli-reference.md, "The code tables", also says how a
-  service on an async database crate keeps the synchronous contracts: the I/O goes around
-  the pure domain functions, and the conformance test `block_on`s the same async methods.
-- The conformance traces try every refusal of the model and check its kind (#439, PR 4). The
-  format line is now `# rdra-ish conformance traces 4`, so traces and harnesses of an earlier
-  version must be generated again (`check --code=fresh` says they are stale).
-  - **Refusals.** In each reached state the traces now try every call the model refuses,
-    where before they tried only use cases over one existing row: use cases over several
-    rows, creates while a slot is free (never a full one), later steps of a split use case,
-    and triggered use cases.
-  - **Kinds.** An `X` row names the kind the functions refuse with (`X NotEnabled ...`,
-    `Rejected`, `InvalidArgument`), and the harnesses of the port and of the model adapter
-    fail a service that refuses with another kind. A call the functions would run, which the
-    model refuses for a run mark, a raise, or a rule kept outside them, expects any kind
-    (`X - ...`).
-  - **Choices.** A refused call names a target the use case has.
-  - **H1.** Up to 16 reached states are seeded directly and followed by one call. Each trace
-    after the first seeds other values in the columns the model does not track.
-  - **Id bands.** Each entity's ids have a band of their own: `Order 101`, `Shipment 201`.
-  - **Coverage statement.** It counts refused calls by kind and adds `untried refusals:`,
-    `seeded at a reached state:`, `never run:` and `never refused:` lines.
-    `CodeCoverageIncomplete` and `--deny-incomplete` now also cover untried refusals and use
-    cases never run.
-  - **Self-check.** It adds one `guard-removed` mutant per condition that rejects a call of
-    the traces, and names the conditions.
-  - **Split adapters.** A model adapter with `prepare` and `commit` runs the traces again with
-    every call made by them, so a `commit` that never stores fails. Its report line adds
-    `split calls`, and `ran:` adds `calls made again by prepare and commit`.
-  - **Size.** On insurance-claim-ops the traces take 16 s and 109 MB, against 4 s and 15 MB
-    before this change and the fix of the second-column choices. The traces of every model
-    that has them change.
-- The codegen output (experimental) lists what each result commits, as data, in Rust, Go and
-  TypeScript (docs/design/algebraic-codegen.md, "Committing a result"). Three services built on
-  the output each wrote this glue by hand (about 160 lines in Rust, 550 in TypeScript, and a
-  script that generated 2,326 lines in Go).
-  - **Types.** `RowWrite` (a put or a delete of any entity's row, with its id and `expected`),
-    `RunMark` and `MarkWrite` (a run mark stored, advanced, or deleted), `RaisedEvent`, and
-    `Writes`. Rust and Go also have `StoredRow` and `StoredId`.
-  - **Accessor.** Every result and outcome type lists its rows, marks, and events: the trait
-    `IntoWrites` in Rust, the method `Writes()` and the interface `Committable` in Go, and a
-    companion `<Type>.writes(r)` in TypeScript.
-  - **Helper.** `commit_writes` / `CommitWrites` / `commitWrites` writes a `Writes` through a
-    `CommitStore` the service implements once (write a row, write a mark, record an event). It
-    stops with `NotEnabled` at the first row or mark that is no longer what it names.
-  - **Marks to end.** The result of a step of a split use case now carries each run mark it
-    takes and ends (`ended_<row>_mark`), so the commit can delete the mark.
-
-  The change adds items only. It adds about 15% to the output (clinic-ops in Rust: 3,898 of
-  25,212 lines). A model type named like one of the new types keeps its name, and the new
-  type takes a trailing `_`.
-- `codegen --adapter` (experimental, with `--conformance`) prints a black-box model adapter in
-  place of the domain code, for Rust, Go and TypeScript (#439): plain data of the model's
-  state (`ModelState`: rows by id with their tracked columns, run marks, raises) and calls
-  (`Call`), the `ModelAdapter` interface (`reset`, `seed`, `observe`, `invoke`, which returns
-  that the call ran or a refusal kind, and optional `prepare` and `commit`, only as a pair), and a harness over
-  the same traces that reports in the same words. It uses no type of the domain code, so a
-  project that renamed or restructured the code it took maps its service to the model in a
-  small adapter. `adapter = "<file>"` in a `[code.<lang>]` table names it in place of
-  `domain` (a table names one of them, and `adapter` needs `traces`; another table fails to load, as a table without `domain` did): `codegen --code` writes it
-  and an adapter probe, `check --code=fresh` compares only it, the traces and the probe, and
-  `--code=run` runs it, adds a `ran:` line with what the adapter ran (and how many
-  interleaved commits it ran as plain calls when it has no `prepare` and `commit`), and runs
-  the self-check through it. The default run command gains `--nocapture` (Rust) or `-v` (Go)
-  for such a table. Nothing changes for a table with `domain`. See docs/cli-reference.md, "The
-  model adapter".
-- `codegen --lang rust --verus <DIR>` (experimental) also writes a Verus crate to `DIR`, in
-  which a modified core is checked against the verified model for any number of rows (#444):
-  the model as spec with a proof that every run keeps its rules, a contract per function as
-  the methods of a trait the user's `core.rs` implements, and a port whose proof says the
-  store moves exactly as one step of the model, with the store as the one trusted part. The
-  ordinary output does not change. It covers `Enum`, `Bool` and key columns, conditions with
-  quantifiers and counts, creates and deletes; on another model it writes the ordinary
-  output, prints one line per reason, and exits 1. A differential test runs the verified port
-  against every BFS move at two rows per entity. The output is checked with Verus
-  `0.2026.11.22.1ce6a59` on Rust 1.100.0, which the new `Verus` workflow installs; the
-  repository's toolchain does not change. See docs/design/verus.md.
-- A `.lemma()` rule can read a row's marks (#428): `E.in_run(UC)` (a step of the split use
-  case is in progress on the row), `E.in_run(UC, k)` (the row's run has done step `k` and not
-  the next), and `E.raised(Ev)` (the row's event latch is set), among a `forbidden`'s
-  conditions or in an `invariant`'s `.when(...)` and `.then(...)`. `check` reads them in every
-  reached state, TLA+ export writes them, and `verify --prove` uses a proved one like any
-  lemma. Any other rule, a quantifier, or a condition body that reads a mark fails to load
-  (`MarkOutsideLemma`), so no other rule changes meaning; a mark the lifecycle has no var
-  for is the error `NoSuchMark`. `fmt` writes marks as written, and the language server
-  finds and renames the entity, use case, and event a mark names. The engine corpus case
-  `z3_lemma_run_mark` proves `z3_needs_run_mark`'s rule with such a lemma. Mined candidates
-  already read marks; nothing changes there.
-
-- `check --code=run` (experimental) states what the conformance traces cover, on stdout
-  before the `OK: code` / `FAIL: code` line, one statement per `[code.<lang>]` table (#439):
-  the bound (rows created per entity, the Int range), whether the BFS behind the traces
-  completed or stopped at its cap, the moves run and left out, the refused calls tried, what
-  the harness does not compare, the assumptions H1 to H5, and what no test can show. A pass is
-  called bounded conformance, never equivalence. Traces whose BFS stopped at
-  `conformance_states` try no refused call: the run prints `warning[CodeCoverageIncomplete]`
-  on stderr and the exit status does not change. The new flag `--deny-incomplete` (with
-  `--code=run` only) makes it an error. `codegen --conformance` and `codegen --code` print the
-  same statement on stderr after the `wrote <traces>` line, and `warning: <traces>: the
-  conformance BFS stopped at its cap ...` when it stopped there. No generated file changes.
-- `check --code=run` (experimental) checks the check (#439). After a passing run, it runs the
-  run command again on mutant traces, by default one of each of four kinds, picked by
-  `--mutant-seed` (default 0):
-  - `refused-call-runs`: a refused call expected to run.
-  - `call-refused`: a call that runs, expected to be refused.
-  - `wrong-state`: a call expected to reach another state.
-  - `absent-row`: a call on a row that does not exist, expected to run.
-
-  Each is a cut trace whose last row the model never does, so a conforming service fails
-  each at that row. A mutant that passes is the error `CodeMutantSurvived`, and the exit code
-  is 1. It means the run command did not run the harness on the traces it was given, or
-  (absent-row) the service runs a call without looking the row up by its id. The statement
-  gains `self-check: <killed> of <n> mutant traces failed at their changed row (seed <s>)`.
-  `--mutants <N>` sets how many of each kind; `0` turns the self-check off. The service code
-  is never changed.
-- `verify --prove` (experimental) prints `note: z3 <version> is not a version the proof's
-  resource limits were measured on (5.1.0); ...` on stderr when the z3 it runs is not one the
-  rule and lemma limits were measured on (exactly 5.1.0, the version the flake pins), or its
-  version line cannot be read (#427). Nothing else changes: the exit code, stdout, and runs on
-  z3 5.1.0 print the same as before. The note prints even when the proof then fails. The
-  release test `proof_equivalence` now also fails when a check that keeps a rule or lemma
-  spends more than a tenth of its limit, or any check nine tenths of it. On every sample on 2
-  solvers, and on the costliest samples on 1 and 3, the most is 161,000 units for a rule (1/124
-  of 20,000,000) and 114,000 for a lemma (1/17 of 2,000,000).
-- `codegen --format json` (experimental) holds what a database mapper needs, as keys added
-  under format 1 (every key it had keeps its value): `events` (each event type a use case
-  raises, with the ids of the rows it marks), `actors` per use case (who performs it, as its
-  `Caller` takes them), `primary_key` and `unique` (`@unique`) on each field of an entity, and
-  each obligation's `kind`, `entity`, `columns` and `parent`. `domain_name` is documented.
-  The generated code does not change.
-- `rdra.toml` accepts `[code.typescript]` as another spelling of `[code.ts]`, as `--lang
-  typescript` spells `--lang ts`. Naming both is an error (one table named twice).
+  the generated data types (#455). Off by default; under `[code.go]`, `[code.ts]` or with
+  `adapter` it makes `--code` exit 1. The CLI reference says how a service on an async
+  database crate keeps the synchronous contracts.
+- The conformance traces try every refusal of the model and check its kind (#439, #452): an
+  `X` row names the kind (`NotEnabled`, `Rejected`, `InvalidArgument`, `NotFound`, or `-`
+  for any), each use case over one row is tried once with an id no row has, up to 16 reached
+  states are seeded directly, and each entity's ids have a band of their own (`Order 101`,
+  `Shipment 201`). A model adapter with `prepare` and `commit` runs the traces again through
+  them. On insurance-claim-ops the traces take 16 s and 109 MB, against 4 s and 15 MB.
+- `check --code=run` states what the traces cover, one statement per table before the `OK:
+  code` / `FAIL: code` line (#439, #441): the bound, whether the BFS behind the traces
+  completed, the moves run and left out, the refused calls by kind, `untried refusals:`,
+  `seeded at a reached state:`, `never run:`, `never refused:`, the assumptions H1 to H5 and
+  what no test can show. A pass is called bounded conformance. `codegen --conformance` and
+  `codegen --code` print the same statement on stderr.
+- `check --code=run` checks the check (#439, #443): after a pass it runs the command again
+  on mutant traces of four kinds (`refused-call-runs`, `call-refused`, `wrong-state`,
+  `absent-row`) and one `guard-removed` mutant per rejecting condition. A mutant that passes
+  is `CodeMutantSurvived` (exit 1). `--mutants <N>` and `--mutant-seed` set them; `0` turns
+  the self-check off. Picking them takes under half a second on the largest traces (#459).
+- `codegen --format json` adds `events`, per-use-case `actors`, `primary_key` and `unique`
+  on entity fields, and each obligation's `kind`, `entity`, `columns` and `parent`, under
+  format 1.
+- The probe's conformance test reads its traces from `RDRA_ISH_TRACES` when it is set.
+- A model whose conformance port cannot be built gets the header line `No contracts: <why>.`
 
 ### Changed
 
-- A logical expression nests at most 256 levels: its tree depth (each `and`, `or` or `not`
-  above a comparison is a level, so a chain of `n` comparisons joined by `and` is `n` deep)
-  and its parentheses inside parentheses. Past either it is a syntax error at the expression,
-  so `check`, `verify` and `fmt` refuse the model; the parse goes on past it. Parentheses
-  nested past 512 are cut off before parsing, with the same error, so the parser's own
-  recursion stays bounded. Before, a chain of about 7,000 `and`s overflowed the stack of
-  `check` (exit 134), since every walk of the tree is recursive.
-  No sample, skill or corpus model nests deeper than 3 (docs/theory S2).
-- Every command: a panic (an integer overflow, a failed internal check, a `shadow:` twin that
-  disagrees) prints a first line `tool error: rdra-ish <version> panicked at <file:line:col>
-  (a tool bug, not a finding about the model); please report it at
-  https://github.com/manji-0/rdra-ish-dsl/issues with the command and the model`, then Rust's
-  usual panic text with the message verbatim and the backtrace `RUST_BACKTRACE` asks for. Only
-  the first panic of a run prints, so a worker's panic, which the main thread passes on,
-  prints once. The exit code stays 101, now documented in the
-  [CLI reference](./docs/cli-reference.md#conventions). `rdra-ish lsp` keeps Rust's default
-  hook: it answers a request whose handler panicked with an internal error and goes on.
-- Release builds, the PyPI wheels and the nix package included, compile with overflow checks:
-  an integer overflow stops the run with a panic instead of wrapping into a wrong verdict.
-  `verify` takes about 10% longer on the samples; memory use does not change.
-- `verify` (behavior change): the proof for any number of rows runs by default, as `--prove`
-  ran it; it is no longer experimental in the help. A run prints the `proof (...)`,
-  `proved:` and `lemma:` lines, the `OK:` line gains `; N of M rules proved ...`, a rule the
-  proof leaves unproved is escalated (and fails the run on a counterexample at more
-  instances), an invariant cone stopped at the memory limit can be decided by the proof, and
-  the proof keeps its certificate under the user's cache directory. On the 43 runs of
-  `scripts/verify-samples.sh` the total time goes from about 40 s to 85 s with an empty
-  cache (59 s with a warm one), at `RDRA_JOBS=1`; each z3 process takes 29 to 63 MB.
-  Without z3 (`--z3` or `RDRA_Z3` naming no file, or no `z3` on `PATH`) the run prints
-  `note: z3 not found ...: the proof was skipped`, and otherwise prints and exits as before.
-  A z3 that is found but fails is an error, as under `--prove`. `--no-prove` keeps the old
-  behavior: no proof and no z3 lookup. `--prove` is accepted and changes only that a missing
-  z3 is an error (exit 1); `--deny-unproved` makes a missing z3 an error too, and neither it
-  nor `--z3` needs `--prove` any more. `--no-prove` with `--prove`, `--deny-unproved` or
-  `--z3` is a usage error. The message of a cone the proof decides reads `decided by proof:
-  z3 proved every check ...` (it named `--prove`). `check` and the editor's lifecycle check
-  run no proof.
-- `codegen` (output text only): the generated header, entry-point docs and skip reasons no
-  longer carry plan words. The header says `Use cases with no function`, an entry point says
-  the generator prints no function for its action (no `(#335)`), and reasons drop `(phase 5)`
-  and `this phase does not print` (``reads `now` ``, `a choice among some values of a column`).
-  The `--verus` error says `does not cover this model`, and `check --code` notes a level it
-  does not support without `yet`. No behavior changes.
-- `codegen`: a model whose conformance port cannot be built (an entity without a one-column,
-  non-`Bool` primary key) gets the header line `No contracts: <why>.`, where before it got
-  no contracts and no line saying why.
-- `verify --prove` (output change): every line that says a rule or lemma is proved, the
-  `proof (...)` header, the count of the `OK:` line, and the `--deny-unproved` error state one
-  claim, the bounds the proof covers and the scope it holds in: `proved: R (for any number of
-  rows and every --int-range-max from 4 to 254, in the whole model)`, or `in the selected
-  scope: --without-usecase Open` under a scope flag (P2, P4). The Int range runs from the least
-  `--int-range-max` every Int literal fits to the greatest the model builds at (255, or 254
-  with a nullable Int column), found from the build; a model with no Int column names none.
-  It replaces "any Int value", which the docs, the clause, and `Verdict::Proved` stated three
-  ways. A proof costs a few builds more. No verdict changes.
-
-- `DeleteLeavesChildren` (a use case deletes the parent of an `.on_delete(cascade)` key and
-  not the child) is a warning, no longer an info (P63): the SQL export's `ON DELETE CASCADE`
-  removes the children, and the verified model keeps them. It is no longer drawn for a
-  parent with a `@soft_delete` column, which no SQL delete removes. `check` counts it among
-  its warnings; the exit code does not change.
-
-- `check --code` (experimental) says more of what failed, from three services built on the
-  generated code: the compiler's whole output prints before the findings (rustc's errors
-  were never shown); `CodeUnmapped` lists each unmapped error, and a `code:` line keeps the
-  message's further lines (which member a TS2322 says differs) and shows its path relative
-  to the working directory, as the other paths are; a call of a dispatcher or transition
-  function (Go `RunPay`, `PayFromOpen`) maps to its use case, and so does an argument-count
-  error (TS2554, E0061) by the call on its line; a probe that cannot resolve the service is
-  one `CodeServiceNotFound` pointing at `service` in rdra.toml and `codegen --probe`, not
-  one `CodeError` per use case; a failed run keeps the harness's `model only:` and
-  `store only:` rows, and says where the service panicked or threw when the harness
-  reported nothing, and a file the TypeScript probe cannot open (the traces at a wrong
-  path) as such rather than `the service threw: ENOENT`; a `generator changed` names the
-  table's settings in rdra.toml first.
-  The CLI reference and the implement skill say what a pass does not show: the rest of the
-  application, migrations, held locks, and that a raised event is never consumed.
-- **Breaking for the experimental codegen output:** every `<UseCase>Error`, in Rust, Go and
-  TypeScript, has two more cases, `NotFound` (a row the call names by id does not exist:
-  `usecase`, `entity`, `id`) and `StoreFailed` (the store failed: `usecase` and the store's
-  error as `cause`), so an HTTP service can answer 404 (`NotFound`), 409 (`NotEnabled`),
-  422 (`Rejected`), 400 (`InvalidArgument`) and 500 (`StoreFailed`). The generated
-  functions take rows already loaded and never return them; the service's load and commit
-  do. Go adds `ErrNotFound`, `ErrStoreFailed` and the `Kind`s `<UseCase>ErrorNotFound` and
-  `<UseCase>ErrorStoreFailed`, and `*StoreFailed` unwraps to the store's error. The commit
-  helper returns `StoreFailed` for a store error: Rust's `CommitFailed` loses its type
-  parameter and `Store(E)` for `StoreFailed(StoreFailed)` and converts into every
-  `<UseCase>Error`, and the store's `Error` must convert into `Box<dyn Error + Send + Sync>`;
-  Go's `CommitWrites` returns `*StoreFailed` instead of the bare store error; TypeScript's
-  `commitWrites` returns `NotEnabled | StoreFailed` instead of `NotEnabled | E`. The
-  conformance traces (format 5, so generate them and the harness again) call each use case
-  over one existing row once with an id no row has (`X NotFound ...`), and the harnesses of
-  the port and of the model adapter require `NotFound` there; `NotEnabled` no longer passes.
-  A `StoreFailed` fails a conformance run as a failure of the service. The model adapter's
-  refusal kinds gain `NotFound` and `StoreFailed` (Go: `Outcome` constants; TypeScript:
-  `"notFound"`, `"storeFailed"`). The Verus output keeps its three cases. A model type named
-  `NotFound` or `StoreFailed` (or, in Go, `ErrNotFound` or `ErrStoreFailed`) now fails
-  `codegen` with a `NameCollision`, as `NotEnabled` does. These items are
-  outside the compatibility contract (docs/compatibility.md), so a minor release may change
-  them. On the samples the Rust output grows 7% to 12% in lines (each use case's error gains
-  two variants with their `Display`, `source` and `From` arms, and `From<CommitFailed>`), Go
-  2% to 9%, and TypeScript 20 lines; the traces gain one row per use case over one row.
-
-  **Upgrading.** Add an arm for `NotFound` and one for `StoreFailed` to every exhaustive
-  `match` on a `<UseCase>Error` in Rust, every `switch` on its `kind` that ends in
-  `assertNever` in TypeScript, and, in Go, every `switch` on `Kind` that should not fall to
-  its default; map them to 404 and 500. Return `NotFound` where `prepare` finds no row for an
-  id it was given (it returned `NotEnabled` before), and `StoreFailed` where the store fails.
-  In Rust, replace `CommitFailed::Store(e)` with `CommitFailed::StoreFailed(e)`, or drop the
-  mapping and write `commit_writes(store, result)?`. In Go, a caller of `CommitWrites` that
-  compared the store's error directly uses `errors.Is` or `errors.As`, which reach it through
-  `Unwrap`. Model adapters map their errors to the new refusal kinds.
-- The self-check of `check --code=run` picks its mutants in linear time (#439): it built
-  the text of every candidate row and listed the states that differ for every call. On the
-  traces of clinic-ops and patent-ops at the default cap (4.3 and 3.7 million lines),
-  picking them took 299 s and 487 s and now takes 0.36 s and 0.33 s, in a release build.
-  The same seed picks the same mutants: the function it replaces is kept as its twin, which
-  a `shadow` build runs on every call and the tests compare on random traces.
-- `verify --prove` (experimental) finds lemmas from a rule's counterexample to induction
-  (#428), in the manner of IC3: the CTI's state over its rows becomes a set of facts, and
-  the clause that forbids them is weakened, one fact at a time, while it holds initially and
-  no step breaks it from a state where it, the rule, and the kept lemmas hold. A clause that
-  survives joins the proof as a candidate and is kept only when it is inductive with the
-  rest. It prints as `lemma: from the CTI of <rule>: <text>`, with `.lemma()` source to copy
-  into the model where the language states it. The engine corpus case `z3_cti_true_rule` is
-  now proved. A proof that needs no such lemma is unchanged; one that does is not reused from
-  the proof cache.
-- `verify --prove` (experimental) mines ∀∃ lemmas (#428): while a present row of one entity
-  holds a column value, some present row of another entity holds one, for each pair of values
-  that every state BFS reached at the run's bounds and that showed the first keeps. No key need
-  link the rows. They join the proof only when a rule stays unproved with the other mined
-  lemmas in, since they are many and cost z3 a quantifier alternation. The engine corpus case
-  `z3_needs_exists_global` is now proved; nothing changes on the domain samples. A proof
-  certificate an earlier version cached no longer matches, and the proof runs once in full.
-- `verify --prove` (experimental) mines count lemmas from the model's count guards (#428):
-  a parent row with a value the guarded step writes has at most or at least the guard's
-  number of children by that key, all of them or those the guard pins (`exists` counts as at
-  least one), up to 8. They join the proof only when a rule stays unproved without them. The
-  engine corpus cases `safety_count_guard_order`, `z3_needs_count`, and `z3_needs_exists` are
-  now proved; nothing changes on the domain samples.
-- `verify --prove` (experimental) declares the mined lemmas that wait for an unproved rule
-  (one child column with one or two parent columns) to z3, and checks them in the initial
-  states, only when they join the proof (#428). A proof that needs none of them sends z3 the
-  same checks whatever such lemmas a model offers, so a new kind of them changes no other
-  proof's resource units. Every proof on the samples and the engine corpus is the same on 1,
-  2, and 3 solvers, and nothing `verify` prints changes. A proof certificate cached by an
-  earlier version misses once, and the proof runs in full.
-- The release test `proof_equivalence` fails on a z3 check that runs out of its limit (z3
-  says `canceled` for `get-info :reason-unknown`), in place of any check that spent nine tenths
-  of it (#435). A check z3 gives up on by itself, on a quantifier it cannot decide, no longer
-  counts: what it spends depends on what its solver checked before. On 2 solvers the most
-  such a lemma check spends rose from 784,000 to 1,576,000 units of 2,000,000 with #440, with
-  the same 301 checks giving up. The test still fails at a tenth for a check that keeps its
-  candidate, and with the lemma limit at 50,000 it fails on the 44 insurance-claim-ops lemma
-  checks that run out. Nothing `verify` prints changes.
-- `verify --prove` (experimental) also mines a lemma over one child column and two parent
-  columns: the values a present child row's column took together with two columns of the
-  parent its key names (#428). It is offered only when the pairs it is made of do not already
-  imply it, and like the other one-column pairs it joins the proof only when a rule stays
-  unproved without it. insurance-claim-ops now proves all 22 rules without its `.lemma()`
-  (a liability case before negotiation has no completed claim). The output of every sample
-  is byte for byte the same; proof time on the domain samples is within 2% (`RDRA_JOBS=4`,
-  cache off, medians of 3: clinic-ops 6.56 s to 6.70 s, food-permit-ops 4.75 s to 4.74 s,
-  insurance-claim-ops 8.64 s to 8.64 s, patent-ops 1.44 s to 1.45 s). Unpruned, the view
-  cost food-permit-ops 16%.
-- The probe's conformance test (experimental), in Rust, Go and TypeScript, reads its traces
-  from the file the environment variable `RDRA_ISH_TRACES` names when it is set and not
-  empty. `check --code=run` clears the variable for the real run. The probe text changes, so
-  `check --code=fresh` reports `generator changed` on a probe written by an earlier version
-  until `codegen --code` writes it again.
-- **Action needed** for a `[code.<lang>]` table whose `run` replaces the default command
-  (#439). After a passing `--code=run`, the self-check runs that command again with
-  `RDRA_ISH_TRACES` set to each mutant traces file. A command that does not run the generated
-  probe's conformance test, or does not pass that variable through to it, now passes the
-  mutants and fails the check with `CodeMutantSurvived`. Make the command run the probe's
-  test with the variable in its environment. Alternatively, pass `--mutants 0` to turn the
-  self-check off, at the cost of not knowing whether the run read the traces.
-- `verify --prove` (experimental) asserts each rule and lemma once per solver, behind an
-  activation literal, and each step's scope asserts only the literals of the set, instead
-  of every candidate again (#421). The proof is the same on every sample, its rules, CTIs
-  and kept lemmas alike, on 1 and 4 solvers, and the output is byte for byte the same. The
-  SMT-LIB text sent to z3 falls to about an eighth (clinic-ops 113 MB to 14 MB,
-  insurance-claim-ops 108 MB to 12 MB, food-permit-ops 75 MB to 9 MB, patent-ops 18 MB to
-  3 MB), and `verify --prove` takes 27 to 36% less wall time (`RDRA_JOBS=4`, medians of 3:
-  clinic-ops 10.4 s to 6.6 s, food-permit-ops 7.4 s to 4.8 s, insurance-claim-ops 12.1 s to
-  8.8 s, patent-ops 2.0 s to 1.4 s). A certificate an earlier build kept is still reused.
-- `verify --prove` (experimental) checks each rule the proof leaves unproved and BFS passes
-  again on its own cone at one and two instances more per entity, after the other BFS runs
-  (#421). Each such run may hold ten times the store the cone held at the run's bounds, and
-  no more than the memory BFS has left: insurance-claim-ops with its lemma dropped stops at
-  3 instances after about 40 s, at 340 MB. It prints `escalated: <rule>: ok at 3
-  instances, counterexample at 4 instances (BFS on its cone; ok at 2)`. A counterexample
-  there is an error with its trace (`counterexample (4 steps, at 4 instances):`), with or
-  without `--deny-unproved`, and fails the run: a `--prove` run of such a model that passed
-  before now exits 1. A run that cap, the memory limit, or `--max-states` stops decides
-  nothing. No
-  sample has such a rule; the engine corpus records the verdicts per bound it must match.
-- `verify --prove` (experimental) keeps the set of rules and lemmas a proof kept as a
-  certificate under the user's cache directory (`$XDG_CACHE_HOME/rdra-ish/proofs`, else
-  `~/Library/Caches` on macOS and `~/.cache` elsewhere), never in the project (#421). The next
-  run on the same encoding re-checks it in one round and, when every rule is in it and the
-  round passes, skips the Houdini rounds; a stale or damaged certificate costs only that
-  round. The output is the same with or without one; `RDRA_ISH_NO_PROOF_CACHE=1` turns it
-  off. A rerun of `verify --prove` on a domain sample takes 25 to 54% less wall time
-  (`RDRA_JOBS=4`, medians of 3: clinic-ops 10.0 s to 5.7 s, food-permit-ops 7.2 s to 3.3 s,
-  insurance-claim-ops 11.8 s to 8.0 s, patent-ops 1.9 s to 1.5 s); the first run costs the
-  same as without the cache. A model whose encoding changed, or with an unproved rule, gains
-  nothing.
-- `verify --prove` (experimental) runs the Houdini rounds without z3's model-based
-  quantifier instantiation (MBQI) and turns it back on to find each counterexample to
-  induction; a rule z3 gave up on without it is asked again with it (#421). The proof is
-  the same on every sample, its rules, CTIs and kept lemmas alike, and takes 68 s instead
-  of 150 s over all of them on one solver (clinic-ops 66 s to 16 s, food-permit-ops 33 s to
-  12 s, oidc-auth 29 s to 22 s).
-- `verify --prove` (experimental) starts the proof once the safety cones are decided, on its
-  own thread beside the property and whole-model passes, and prints its lines where it did
-  (#421). Under `--with-tlc` the cone runs get BFS's half of `--memory` before the proof,
-  not after it, and each z3 process holds one of the cores the TLC runs are scheduled on.
-  z3's memory, about 0.3 to 0.5 GiB per process, is still outside `--memory`; the docs now
-  say so. The output does not change. The wall time barely moves on the samples, where z3
-  takes far longer than the passes it now overlaps (clinic-ops at `RDRA_JOBS=4`: 26.4 s before, 25.8 s after, medians of 3).
-- `verify --prove` (experimental) leaves out of the proof each state rule BFS violated in
-  the same run (#421). The rule prints `refuted: <rule> (BFS counterexample at <n>
-  instances)` with no counterexample to induction, the `proof:` lines end with `, <n>
-  refuted` when there are any, and `--deny-unproved` does not count it, since BFS already
-  fails the run. The other rules get the verdicts they got before; the CTI rows and the
-  `lemma:` lines may differ, since a refuted rule no longer starts the pass with the fine
-  lemmas. On insurance-claim-ops with one rule broken, `--prove` adds about 9 s instead
-  of 24 s (`RDRA_JOBS=4`). The engine corpus records such a rule as `z3=refuted`.
-- `check --code=build` for Rust and TypeScript counts a use case's missing members across
-  the compiler's messages, as it does for Go: when the messages together miss every member
-  of the contract, the finding is `CodeMissingUseCase_*`, not `CodeIncomplete_*`. One
-  message that misses them all was `CodeMissingUseCase_*` already.
-- A BFS run can keep its reached states in a table that its worker threads read while the run
-  adds states, so that each worker looks up the moves it expands (#296 item 3.1, part 2). A
-  release build leaves this off and runs as before: the look-ups took 12% off
-  food-permit-ops at 8 jobs but cost clinic-ops and insurance-claim-ops 4% to 5%, and part 3
-  decides. Unit tests and one run of the CI's shadow job turn it on. Output, `--memory` stop points
-  and what a run charges do not change.
-- `verify` finishes the largest cone sooner on several threads (#296 item 3.1, part 3). Once
-  a cone's BFS ends, its deadlock findings now build the graph's two directions side by side
-  and check each column and slot side by side, on the threads the BFS gave back. At 8 jobs:
-  food-permit-ops 2.10 s to 1.81 s, clinic-ops 1.74 s to 1.58 s, insurance-claim-ops 4.23 s
-  to 3.52 s. One job takes the time it took, and the output does not change.
-- When a BFS run's table of reached states grows, it files the states again in the order the
-  run stored them, so it reads them in order (#296 item 3.1, follow-up (a)). food-permit-ops
-  at 1 job takes 1% fewer cycles. Output, `--memory` stop points and what a run charges do not
-  change.
-- `verify --with-tlc`: each `tlc:` run line of a cone, property or whole-model job ends with
-  what its TLC launches cost: their wall time added up, the `-Xmx` of the last and the
-  workers of the first, as `(31 states, 0.3 s, -Xmx1g, 8 workers)` (#384).
-- `verify --with-tlc` schedules its TLC runs by cores as well as memory: a run gets one
-  worker per 50,000 states BFS counted in its module, from 1 to 8 (more when memory, not the
-  queue, bounds the runs), the largest runs start first, and the cone runs may hold all of
-  `--memory` once BFS ends; a heap is still sized by the half, so no verdict depends on when
-  a run starts. `--tlc-jobs` / `RDRA_TLC_JOBS` and `--tlc-workers` / `RDRA_TLC_WORKERS` set
-  the runs at once and every run's workers ([design](./docs/design/tlc-scheduling.md),
-  #384).
-- Release builds no longer read `RDRA_ISH_G_T_STATS`, `RDRA_ISH_S_UP_TO_H_STATS`,
-  `RDRA_ISH_QUOTIENT_STATS` and `RDRA_ISH_DIVERGENCE_STATS`: these measurement switches now
-  work only in a `perf` build, and `crates/rdra-ish-core/src/perf.rs` documents them instead of
-  the CLI reference. Verdicts and stdout do not change; in a release build the
-  `RDRA_ISH_WF_REDUCED_STATS` line no longer fills its divergence columns. The test-only
-  `RDRA_ISH_TEST_QUOTIENT_HITS` prints the quotient cache's hits for the CLI tests.
-- TypeScript: `check --code` names a package that makes the probe and the domain code
-  CommonJS (`"type": "commonjs"`, which npm 11's `npm init -y` writes); they are ES modules
-  and need `"type": "module"`. At `build` under `verbatimModuleSyntax`, the new
-  `CodeCommonJs` stands in for the `CodeError` per use case and `CodeUnmapped` that tsc's
-  TS1286 / TS1287 / TS1295 gave; at `run`, the `CodeConformance` says so in place of Node's
-  last line.
-  The docs and the implement skill say so, recommend `seal = true` in `[code.ts]` (a state
-  built as an object literal, skipping the transition function, fails `build` instead of
-  passing `run`), and show how to answer an API's writes and reads in one shape
-  (`<Entity>.toRow` over a result's states) and how to import the scalar `Date` without
-  hiding the global.
-- TypeScript: the conformance probe reads the traces line by line (`readline` over
-  `createReadStream`) instead of `readFileSync` into one string, which Node refuses past
-  about 512 MB (`ERR_STRING_TOO_LONG`). `conform`, of the domain code and of the model
-  adapter, takes the text as before or a function returning the lines as an
-  `AsyncIterable<string>` (the adapter's `conform` calls it once per run). Generated output changes:
-  the probe's trace reading, and `conform`'s parameter type and loop.
-
-### Added
-
-- `codegen` prints the 19 sample use cases that had no function (#335): `links` /
-  `relinks` / `unlinks` (the condition `Links_<Child>_<role>`), copies from another row, a
-  created row's optional key left null, and a condition or `.when` on what the step writes
-  (the parent a created row's key names, or the input a chosen value becomes). A guard that
-  compares a nullable Enum or Bool column with a value prints too, with null satisfying no
-  comparison and every `!=` (#359).
-- `codegen`: a later step of a split use case whose guard reads a row an earlier step wrote
-  takes that row as it is now, beside its mark, and checks the mark names it; a key between
-  two such rows is the condition `Key_<Child>_<role>` (clinic-ops `CheckInPatient_2`), and a
-  key between such a row and a row the step binds is an argument check. A
-  choice among arms of a second lifecycle column is one function per target, and the
-  dispatcher takes the target (insurance-claim-ops `DetermineFault`, six functions) (#335).
-- The language server shows lifecycle findings (#214). After each analysis of a model that
-  loads, it runs `check`'s exploration in the background at one instance per entity, one cone
-  at a time on one thread, within 2 s and 512 MiB. A violated rule, a `Vacuous_` warning, a
-  use case that never runs, or a deadlock is a diagnostic at its declaration, with source
-  `rdra-ish check (1 instance)`. Each rule gets a code lens: `ok`, `violated`, or
-  `not decided`, at 1 instance. A cone stopped by the budget or the limit is information. A
-  new edit drops the result of an older check. `lifecycleCheck` in the initialization options
-  or the `rdra-ish` settings turns it off (`enabled`) and sets `timeBudgetMs`, `memory`, and
-  `quietMs`; the VS Code extension has `rdra-ish.lifecycleCheck.*`. In a release build the
-  check adds 30 to 60 ms of one core after each analysis of clinic-ops, food-permit-ops and
-  insurance-claim-ops.
-  ([design](docs/design/lsp-lifecycle-check.md))
-- `verify --with-tlc`: `RDRA_TLC_HEAP=states` raises a cone run's heap to 640 bytes per
-  state BFS counted in its module, in whole GiB within TLC's share, when that is more than
-  the module's rule gives (experimental; #384).
-- `verify --with-tlc --plan <FILE> -o <DIR>` (experimental) writes as JSON the TLC launches
-  `verify` would start, with BFS's verdict and states and the heap, workers and arguments of
-  each, and starts no TLC (#384).
+- `verify` proves by default; see the upgrade guide. The proof is cheaper than under
+  `--prove` in v3.0.0: each rule and lemma is asserted once per solver behind an activation
+  literal (#434; the SMT-LIB text falls to about an eighth, 27 to 36% less wall time), the
+  Houdini rounds run without MBQI (#421; 68 s instead of 150 s over the samples on one
+  solver), and the proof runs on its own thread beside the property and whole-model passes
+  (#424).
+- A logical expression nests at most 256 levels (docs/theory S2); see the upgrade guide.
+- Every command prints a `tool error:` line on a panic, and release builds check for
+  integer overflow (#606, #609); see the upgrade guide. `rdra-ish lsp` answers a request
+  whose handler panicked with an internal error and goes on.
+- `DeleteLeavesChildren` is a warning (P63).
+- `verify` finishes the largest cone sooner on several threads (#296): once a cone's BFS
+  ends, its deadlock findings build the graph's two directions and check each column side
+  by side. At 8 jobs: food-permit-ops 2.10 s to 1.81 s, insurance-claim-ops 4.23 s to
+  3.52 s. Output does not change.
+- `check --code` says more of what failed (#453, #456): the compiler's whole output prints
+  before the findings, `CodeUnmapped` lists each unmapped error, a call of a dispatcher or
+  transition function and an argument-count error map to their use case, a probe that cannot
+  resolve the service is one `CodeServiceNotFound` pointing at `service` in rdra.toml and
+  `codegen --probe`, a failed run keeps the harness's `model only:` and `store only:` rows
+  and says where the service panicked. Rust and TypeScript count a use case's missing
+  members across messages, as Go does (`CodeMissingUseCase_*`, #408). The docs and the
+  implement skill say what a pass does not show, and recommend `seal = true` in `[code.ts]`.
+- TypeScript: the probe reads the traces line by line, so traces past about 512 MB load;
+  `conform` takes the text or a function returning an `AsyncIterable<string>`.
+- The `unproved:` line of a counterexample to induction says the state before is one where
+  the rule, every proved rule and every kept lemma hold, not necessarily reachable (P5,
+  #525).
+- `codegen` text drops plan words: the header says `Use cases with no function`, skip
+  reasons drop `(phase 5)`, and the `--verus` error says `does not cover this model`.
 
 ### Fixed
 
-- `@derived` columns that read each other (`a: Bool @derived(b == true)` beside
-  `b: Bool @derived(a == true)`, or a column that reads itself) overflowed the stack in
-  `check`, `verify` and every command that builds the lifecycle, which aborted with exit 134.
-  Analysis now reports the cycle as the error `DerivedColumnCycle`, which names its columns
-  in order from the first one declared and points at that column, and the model does not
-  load (exit 1). A logical `@derived` column may still read another derived column. Its
-  expression, with every derived column it reads substituted, may hold at most 64
-  comparisons, each substituted comparison counted as well. Past that the column is
-  `DerivedChainTooLarge`: a chain of a few hundred links overflowed the stack, and one that
-  reads a derived column twice per link doubles in size per link. The lifecycle also names
-  the stored columns of a chain whatever order its columns are declared in. Before, a derived
-  column declared before the one that read it left its own operands without a variable. No
-  sample or corpus model has a derived column that reads another, so their output is
-  unchanged.
-- A logical `@derived` column that reads another one is null wherever that one is, as
-  inlining the expressions gives under SQL's three values. Before, the lifecycle found no
-  null operand in `d1: Bool @null @derived(d0 == true)`, as `d0` has no variable, so `d1`
-  read as false where `d0` was null: `forbidden(E, d1 == null)` was `ok` beside a reachable
-  null `d0`, and `forbidden(E, d1 == false)` failed there. BFS, TLC and z3 read the same
-  built predicates, so all three gave the wrong verdict, and z3 printed `proved`. A
-  comparison of a derived column with values (`d0 == true`, `d0 != false`, `d0 in (true,
-  present)`) is now read through the expression of the column it reads: once for
-  `d0 == true` or `d0 != false`, and at most twice for one that lists `null` or `present`
-  or asks for `d0 == null`. No sample or corpus model had such a chain, so their output is
-  unchanged; the corpus case
-  `safety_null_derived_chain` holds the engines to it.
-- The chain limit of `@derived` columns (`DerivedChainTooLarge`) now counts a derived column
-  as many times as the lifecycle reads its expression. A chain that asks each link for null
-  (`d1: Bool @null @derived(d0 == null)`, `d2: Bool @null @derived(d1 == null)`, ...) reads
-  each link's expression twice, so the built predicate doubled per link while the limit
-  counted it once: 20 links counted 20 comparisons and passed, and `verify` on them took
-  1.4 s at 10 links, 3.7 s at 15 and 112 s at 20 in a debug build. Such a chain now counts
-  1, 3, 7, ..., 63 comparisons, so six links load and `verify` decides them in about a
-  second, and a seventh (127) is `DerivedChainTooLarge`. A chain of `d == true` or
-  `d != false` links counts as before, and so does one whose comparison holds whatever `d`
-  is (`d in (true, false, null)`). No sample or corpus model has a derived column that reads another, so their output
-  is unchanged.
+**Wrong verdicts**
 
-- The lifts of a counterexample no longer panic on a path they cannot follow (P20, after
-  #522): a stored edge that is no move of its source up to symmetry, and in the reduced lift a
-  start with no class or initial state, a rise or class move it cannot find, and a mismatched
-  inner lift, are faults of the tool. A property path that does not break the property, and a
-  reduced `always` whose lifted last state does not, are `tool_error` instead of a
-  `debug_assert!` or an `expect`.
-- A deadlock's, a `can_reach` failure's, or a witness's trace that fails to replay
-  (`TraceFault`) now counts on `verify`'s tool-error line, as a `LiftFault` does: the run's
-  `result:` is `tool_error`, not `counterexample` (P20 follow-up).
-- Every printed trace now replays before it prints, and none panics when it does not (docs/theory
-  P20, after #518): `always`, `stable`, `unchanged`, `precedes`, and `can_reach` traces,
-  deadlock traces, and `states` witnesses replay through the run's step relation; the reduced
-  lift checks each lifted step against the cone's steps in release builds (it was a
-  `debug_assert!`); and a symmetric path that feeds a deadlock trace or the reduction's lift
-  returns its fault. A failed trace is a tool error: `LiftFault` for a rule, `LassoFault` for a
-  property, and the new `TraceFault_<finding>` for a deadlock, a `can_reach` failure, or a
-  witness.
-- A system whose packed state would pass `u32::MAX` bits, the width of a cell's bit offset
-  in the native explorer, is the build error `StateTooWide`, beside `DomainTooLarge`, before
-  any engine runs (docs/theory P50); before, the explorer panicked when it laid out the
-  packing. No reachable bound comes near it: 255 slots of an entity take 2,040 bits per
-  8-bit column.
+- A logical `@derived` column that reads another is null wherever that one is (#632, #633),
+  and the lifecycle names the stored columns of a chain in any declaration order. A
+  comparison of a derived column with values is read through the expression of the column
+  it reads, and `DerivedChainTooLarge` counts a column as often as the lifecycle reads it,
+  so a chain that asks each link for null counts 1, 3, 7, ..., 63 comparisons and a
+  seventh link is refused (it took 112 s at 20 links). The corpus case
+  `safety_null_derived_chain` holds the engines to it.
+- A property comparing two Int columns reads both (F3); a read of a column with no variable
+  now stops the build as a tool error (F4).
 - A counterexample that runs a use case without its event having been raised is a candidate
-  only (docs/theory P1). The check's cone takes in that event's raisers and runs again, and
-  repeats until a counterexample runs no use case without its event, or the cone is the
-  check's exact cone (`TransitionSystem::recheck_on`): a counterexample-guided refinement in
-  place of going straight to the exact cone, so the cone that decides is often smaller.
-  Escalation refines the same way, counting the slots of an entity the candidate creates past
-  the bound. The `note:` reads `the cone's counterexample is a candidate only ... on the cone
-  refined with the event's raisers: ...`; a property that cannot use its cone's counterexample
-  says `its counterexample is a candidate: ...`.
-- Every state-rule and `after` counterexample now replays from an initial state through the
-  run's own step relation before it prints, on plain runs too (docs/theory P20). A trace that
-  does not replay is `error[LiftFault_<check>]` (a tool error, no trace), the fault type of
-  P52, never a counterexample. Up to symmetry, a lifted violation or `always` trace that fails
-  to replay, or whose last state no longer violates, is that fault instead of a panic.
-- The reduction by an independent sub-lifecycle certifies its partition on every run, in
-  every build (docs/theory P7): the blocks refine the labels, one sweep of the reference
-  refinement with every block a splitter splits nothing, and the states of a block rise into
-  the same blocks. Before, only a `shadow` build compared the worklist with the sweeps, and
-  only up to 2,500,000 states. A partition that fails the certificate is a tool bug; the run
-  prints a warning and uses the sweeps' partition, which is stable when they stop.
+  only (P1, #477, #509): the check is decided again on a cone refined with the event's
+  raisers, up to the exact cone, and its `note:` says so. A property on such a cone counts
+  only its `ok` and is decided again on the whole model. Escalation refines the same way,
+  and the proof no longer marks such a rule `refuted`.
+- An entity's state-model findings are read on a cone holding every raiser of the events
+  its use cases wait for (P32), so a real `NoWitness`, `Deadlock` or `NeverRuns` is no
+  longer missed.
+- Escalation and `refuted:` name each entity's instances, and decide again on the exact
+  cone a trace that needs more rows of an uncounted entity (P11, #532).
+- The proof no longer proves a rule that lists every Int value up to the range's top
+  (#425), or one a guarded `present` write to an Int column breaks past the range (#481).
+  BFS and TLC verdicts do not change, but a cone that reads such a set now holds the Int
+  column, so it may count more states.
+- A column with more than the 256 values a state cell holds is `DomainTooLarge` (#470): its
+  top values wrapped onto its first ones, so a broken rule printed `ok`, and `proved`.
+- `== present` on a `@null` variation column holds on every row; the builder read it as
+  false (#641).
+- A packed state past bit 65,535 no longer merges cells, edge numbers no longer wrap past
+  2^32, and a run that would number a state `u32::MAX` stops as `not decided` (P50, P55,
+  #479). A reduced cone no longer drops a step whose action has a param on a stub parent
+  (P67, #547). The proof encodes a choice that lists a value below its numbers, so a guarded
+  `sets(.., c == null)` beside a guarded `present` no longer gives a wrong `proved:` (P66,
+  #544).
+- Under `--entity`, a build error is deferred only outside every selected rule's exact cone
+  (#523): before, an error in a raiser the plain cone left out could stand behind a wrong
+  `proved:`.
+- `verify --with-tlc` reads a native property run stopped at `--max-states`, the memory
+  limit or the budget as `not decided`, not as a disagreement with TLC's counterexample
+  (P21, #469). A TLC invariant that fails in an initial state prints its decoded trace
+  (#471).
+- A safety or property run that met the memory limit beside other cones reruns alone with
+  the whole room, so what it prints no longer depends on `RDRA_JOBS` (P53, #484).
 - Instance symmetry leaves out the class of a parent whose key a guard reads on the row the
-  step creates, before the step (docs/theory P30, rule `AbsentOwner`). That row is absent, its
-  key holds the base value, the parent in slot 0, and the group does not relabel a key on an
-  absent row, so a run up to symmetry could merge states the guard tells apart. No cone of the
-  samples or the engine corpus fires the rule, so no run changes.
-- `check --code=fresh` counts one error per stale file: a domain file and traces both stale
-  printed two error blocks over `FAIL: code: 1 error(s)`.
-- The obligation ledger reads no marker inside a string literal, nor one whose name is not
-  letters, digits and `_`: a script printing `` `-- rdra: obligation ${ob}` `` was a
-  `` CodeObligationUnknown_${ob}`); `` warning.
-- A counterexample found on a cone that leaves a raised mark out is no longer reported as a
-  violation of the model (docs/theory P1). Such a cone runs the event's handler without the
-  event, so its counterexample may be a run the event order forbids at every bound. `check`
-  and `verify` now decide the check again on its exact cone, which keeps every action that
-  writes into it (`TransitionSystem::exact_target_cone`, `::recheck`): its counterexample,
-  with the raise on the trace, is the one reported; if it passes, the check holds; if it
-  stops, the check is `not decided`. The cone's line keeps the module's verdict for TLC and
-  says so in a `note:`. `--prove` no longer marks such a rule `refuted`, and escalation no
-  longer prints `counterexample at k instances` for it. A property on such a cone, like one on
-  a cone that frees slots, counts only its `ok` and is decided again on the whole model
-  (`its counterexample may run a use case without its event having been raised`).
-- An entity's state-model findings (missing witnesses, deadlocks, use cases that never run,
-  arms never taken) are read on a cone that holds every raiser of the events its use cases
-  wait for (P32). A cone that left the mark out ran the handler without the event, and could
-  witness a state, run a use case, or leave a state that no run of the model does, so a real
-  `NoWitness`, `Deadlock`, or `NeverRuns` could go unreported. On the samples no finding
-  changes.
-- Escalation no longer prints `counterexample at k instances` for a trace that needs more
-  rows than `k` of an entity its cone does not count (P11): it decides the rule again on the
-  exact cone that counts every slot, and prints that cone's instances. `refuted: ... (BFS
-  counterexample at k instances)` names the rows of an uncounted entity the trace creates when
-  they are more than `k`.
-- Go: the contract probe and the adapter probe sort their import group by path, so `gofmt -l`
-  no longer names a probe whose service package's import path sorts before the domain's
-  (`example.com/clinic/clinic` before `example.com/clinic/domain`). The Go domain code passes
-  staticcheck's default checks with its `Code generated` line removed: a Bool test prints as
-  `x` or `!x` in place of `x == true`, `x == false` and `!(!x)` (S1002, SA4013), and
-  `ptrTo`, `copyOf`, `anyOf`, `allOf` and `countOf` print only where the code calls them
-  (U1000), as do the conformance harness's value parsers. Ids keep the model's spelling (`Id`,
-  not `ID`). What the code does does not change.
-- Go (breaking for a service that implements `ConformancePort`): `Seed` returns an `error`
-  and `Snapshot` returns `(StoreSnapshot, error)`, so a store backed by a database reports a
-  failure instead of panicking, and `Conform` ends with `the service's Seed failed: ...` (or
-  `Snapshot`) on the traces line. Add `return nil` / `, nil` to an in-memory service.
-- Docs: a seeded state can hold a child whose parent row is absent (`check` warns
-  `PreExistingChildOfCreatedParent_*`); a store that enforces `Ref_*` as a foreign key turns
-  that check off while `Seed` runs. The harness does not invent the parent
-  (docs/cli-reference.md, "Conformance harness").
-- The conformance traces (`codegen --conformance`, `codegen --code`) no longer leave out the
-  moves of a use case that chooses the target of a lifecycle column other than the state
-  column, such as `transitions(Decide, Case.liability, undetermined -> at_fault)` beside
-  `undetermined -> no_fault` (#439). They were counted as `left out (a tick, or a use case
-  with no function)` although the code has a function for each target, so the traces never
-  ran them, nor the states and rows past them; on insurance-claim-ops 15 of 59 actions never
-  ran. Such a move now runs with the target it took. The `moves` line names what it leaves
-  out by use case (`a tick` for the clock), and a move whose use case has functions but none
-  that makes it fails `codegen` instead of being left out. The traces of such a model change,
-  so `check --code=fresh` reports them stale until `codegen --code` writes them again.
-- `verify --prove` no longer panics (`a run that stops once every check fails keeps no edge
-  list`) when it checks an unproved rule at more instances and the rule's cone splits off a
-  sub-lifecycle (#421). The escalation now explores the cone with the caps BFS uses at the
-  run's bounds, so the sub-lifecycle keeps the graph its quotient reads; the rule's own run
-  still stops once the rule fails. The engine corpus gains four true rules the proof leaves
-  unproved, each needing a lemma no candidate has the shape of: a ∀∃ fact over a key
-  (`z3_needs_exists`) and over rows no key links (`z3_needs_exists_global`), counts of
-  children (`z3_needs_count`), and a run mark between rows no key links
-  (`z3_needs_run_mark`, the case that panicked) (#428).
-- `verify --prove` no longer proves a rule that lists every Int value up to the range's top
-  (#425). The build read `n not in (null, 0, 1, 2, 3, 4, 5)` on an Int column as `false` at
-  the default range 0..5, which is exact for BFS and TLC but not for the proof, whose Int has
-  no top: a rule or guard built so was proved although `--int-range-max 7` finds `n=6`. The
-  build now reads a set as its column's whole domain only for Enum, Bool, null-or-present,
-  and existence columns. BFS and TLC verdicts do not change; a cone that reads such a set now
-  holds the Int column, so it may count more states. `proof_equivalence` also checks every
-  proved rule against BFS at Int 0..7, and on the engine corpus.
-- `codegen` output builds for a model with no function, only entry points (G15): TypeScript
-  declares every use-case error its contracts name (`ShipError` was undeclared), and the
-  TypeScript and Rust conformance harnesses of a port with no call pass `tsc --strict` and
-  clippy.
-- A time budget (`Caps::until`) on the entity cones `check` explores leaves their findings
-  undecided (`UndecidedWhy::TimeBudget`) instead of panicking.
-- `verify --prove` no longer proves a rule a guarded `present` write to an Int column breaks
-  past the run's Int range. `sets(UC, E.n == present).when(C)` built its guard from one arm
-  per value up to `--int-range-max`, which z3 read as a cap on the write, so `forbidden(E, n >
-  5)` was `proved` at a range of 5 though the write reaches 6 at 7. The values that stand for
-  every number are now kept in a form free of the bounds (`Effect::Choose::numbers`), which the
-  prover reads in the effect and the guard states as one arm, `n != null` for a nullable
-  column: the same within the range, and nothing of its top. BFS and TLC explore as before.
-- A column with more than the 256 values a state cell holds is an error, `DomainTooLarge`: a
-  nullable Int at `--int-range-max 255`, a nullable Enum of 256 values, or an Enum of 257. Its
-  top values wrapped onto its first ones (null, for a nullable column) in writes, defaults and
-  choices, so a rule the model breaks printed `ok`, and `proved` under `--prove`; for the Enums
-  at the default bounds. A nullable Int column takes `--int-range-max 254` at most; a model
-  without one still takes 255.
-- A block comment ends at its first `*/`. A comment written `/** note **/` read its `**/` as
-  part of the comment and ran on to the next `*/`, so the declarations between were dropped
-  without an error (docs/theory S1). `/***/` is now a comment as well.
+  step creates (P30, `AbsentOwner`). No sample or corpus cone fires it.
+- The reduction by an independent sub-lifecycle certifies its partition on every run
+  (P7, #480): a partition that fails is a tool bug, and the run warns and uses the sweeps'
+  partition.
+
+**Crashes**
+
+- `@derived` columns that read each other overflowed the stack (exit 134); they are now
+  `DerivedColumnCycle`, and a long chain `DerivedChainTooLarge`.
+- A chain of about 7,000 `and`s overflowed the stack of `check`; it is now a syntax error.
+- A packed state past `u32::MAX` bits panicked; it is now `StateTooWide` (P50).
+- The lifts of a counterexample no longer panic on a path they cannot follow (P20): each
+  such path is a fault of the tool.
+- The proof's escalation no longer panics when the rule's cone splits off a sub-lifecycle
+  (#421).
+- `verify` no longer panics building the reduction of a cone whose fold key, or a rise
+  guard's created row, the extended sub-lifecycle drops (#569).
+- A time budget on the entity cones `check` explores leaves their findings undecided
+  instead of panicking.
+
+**Parsing and formatting**
+
+- A block comment ends at its first `*/` (S1).
 - A side condition followed by more of the file reports its own message: a bare `actor`,
   `system` or number in a chain call, `@end()`, `Enum()`, and a quoted `@check` or
-  `@derived` were reported as an unexpected token after them (docs/theory S5).
-- `fmt` no longer writes a comment into a multi-line string: a comment inside a predicate or
-  property whose string argument spans lines went after the string's first line, inside the
-  string, and changed the value (docs/theory S4). It now trails the string's last line.
-- `fmt` keeps the quoting of equal metadata values: of `precondition v2` and
-  `precondition "v2"` in one declaration it wrote both bare.
-- A property comparing two Int columns with `==` or `!=` reads both columns. When nothing
-  else read one of them as a number it had no variable, and the comparison read false:
-  `always(Item.qty != lim)` was violated where it holds, and `always(not (Item.qty == lim))`
-  held where it is violated, in every engine (docs/theory F3). A read of a column with no
-  variable now stops the build as a tool error instead (F4).
-- A bare right-hand name of a property comparison that names no column is `UnknownColumn`;
-  `always(Item.qty != limm)` built, and read false.
-- A composite `@pk(..)`, `@unique(..)` or `@index(..)` naming a column its entity does not have
-  is `UnknownColumn`. The set was left out of the system without a word, so renaming a parent,
-  which renames its key column `<parent>_id`, dropped a `@unique(room_id, slot)` rule (F1).
+  `@derived` (S5).
+- The TLA+ export's comment for a `can_reach` gives the form the checker decides (#498).
+- `fmt` no longer writes a comment into a multi-line string, which changed its value (S4),
+  and keeps the quoting of equal metadata values.
+- A bare right-hand name of a property comparison that names no column, and a composite
+  `@pk(..)`, `@unique(..)` or `@index(..)` naming a missing column, are `UnknownColumn`
+  (F1).
+
+**Generated code** (experimental)
+
+- The conformance traces run the moves of a use case that chooses the target of a lifecycle
+  column other than the state column (#451); on insurance-claim-ops 15 of 59 actions never
+  ran. A move whose use case has functions but none that makes it fails `codegen`.
+- Go: the probes sort their imports by path, so `gofmt -l` passes, and the domain code
+  passes staticcheck's default checks with its `Code generated` line removed (#454).
+- `codegen` output builds for a model with only entry points (G15, #420).
+- `check --code=fresh` counts one error per stale file, and the obligation ledger reads no
+  marker inside a string literal.
+- Docs: a seeded state can hold a child whose parent row is absent; a store that enforces
+  `Ref_*` as a foreign key turns that check off while `Seed` runs.
+
+### Removed
+
+- `verify --backend tlc`, deprecated in v3.0.0 (#168). Use `--with-tlc`; `--backend` with
+  any value is a usage error (exit 2) that names it.
+- The measurement switches `RDRA_ISH_G_T_STATS`, `RDRA_ISH_S_UP_TO_H_STATS`,
+  `RDRA_ISH_QUOTIENT_STATS` and `RDRA_ISH_DIVERGENCE_STATS` in release builds (#414); they
+  work in a `perf` build, documented in `crates/rdra-ish-core/src/perf.rs`. The
+  `RDRA_ISH_WF_REDUCED_STATS` line no longer fills its divergence columns there.
+
+### Internal
+
+- The release test `proof_equivalence` fails on a z3 check that runs out of its limit, and
+  on a check that keeps a rule or lemma past a tenth of it (#435, #442).
+- A BFS run can keep its reached states in a table its workers read while it grows (#382),
+  off in release builds; a growing table files its states again in store order (#388).
+- Lean proofs under `proofs/lean/` check the code's partitions, Lemma 5 sets and syntax
+  certificates, and hold the builder to a deep embedding of the semantics (#561 to #648);
+  Kani harnesses cover the domain encoding, the fold bit and a choice's z3 encoding; CI
+  replays the prover's z3 queries with cvc5 (#613) and checks the encoding against 1,000,000
+  native moves (#614, #615). The slow tests are sharded (#640, #645, #646).
+
+### Known issues
+
+- Phases 4 and 5 of the native temporal plan are still open (#168). A temporal property
+  whose cone leaves it open, such as patent-ops' `GrantEnds`, still ends as `not decided`
+  where the whole model is too large. A minor release may decide such a property, as
+  [compatibility](docs/compatibility.md) allows.
+- `--memory` bounds what the state stores hold, not the whole process (#237, #242, #243);
+  z3's memory is outside it too. Set `--memory` to about half the memory you can spare. See
+  [Memory limit](docs/cli-reference.md#memory-limit).
+- TLC 1.7.x on JDK 21 or later fails reading traces back (#314). Use the flake's TLC 1.8.0,
+  or run TLC 1.7.x on JDK 17.
 
 ## v3.0.0 - 2026-11-26
 

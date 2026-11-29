@@ -12,7 +12,7 @@ it is explored, and every finding it reports. The syntax is in
 The tool builds one transition system from the model and explores it by breadth-first search
 (BFS). `states`, `check`, `next`, `diagram`, `csv`, `list`, `export`, and `codegen` read the
 explored states. `verify` decides its checks on the same system, `export --kind tla` prints it
-for TLC, and `verify --prove` encodes it for z3
+for TLC, and `verify` encodes it for z3 (unless `--no-prove`)
 ([Proofs for any number of rows](./formal-verification.md#proofs-for-any-number-of-rows)). No
 second reading of the model exists, so the engines cannot disagree on what a use case does.
 The code is in `crates/rdra-ish-core/src/lifecycle/`.
@@ -383,7 +383,7 @@ assertion) is explored on its cone of influence:
   only when the cone holds the column it writes. A set that lists every value of its column is
   true when the system is built, so `.none(Child.status in (<every value>))` and `.none(Child)`
   read the link alone (#71, #73). Only an Enum, Bool, null-or-present, or existence column
-  counts: an Int column's values end at `int_max` and `verify --prove` has no top, so a set
+  counts: an Int column's values end at `int_max` and the proof of `verify` has no top, so a set
   that lists `0..int_max` stays a set (#425).
 - **Exact.** The reachable states of the cone are those of the whole system projected onto it,
   with one exception: an action of the cone that creates an entity the cone does not read drops
