@@ -1,0 +1,34 @@
+// trap: a logical `@derived` column that reads another one is null wherever the one it reads
+// is null, as inlining it by hand gives under SQL's three values. d0 is `x >= 1`, d1 is
+// `d0 == true`, and d2 is `d1 != false`, so all three are null while x is null. Make creates
+// an Item with x null, Fill sets x to 2, Clear sets it back to null. An engine that found no
+// null operand in `d0 == true`, since d0 has no variable, would read d1 and d2 as false while
+// x is null: Forbidden_Item_0 and _1 would hold and Forbidden_Item_2 and _3 would fail.
+// Nothing sets x to 0, so neither d1 nor d2 is ever false; after Fill both are true
+// (Forbidden_Item_4).
+// expect Forbidden_Item_0: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Item_1: native=counterexample tlc=counterexample z3=refuted
+// expect Forbidden_Item_2: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Item_3: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+// expect Forbidden_Item_4: native=counterexample tlc=counterexample z3=refuted
+entity Item "品目" {
+  id: Int @pk
+  x: Int @null
+  d0: Bool @null @derived(x >= 1)
+  d1: Bool @null @derived(d0 == true)
+  d2: Bool @null @derived(d1 != false)
+}
+
+usecase Make "作成"
+usecase Fill "記入"
+usecase Clear "消去"
+
+creates(Make, Item)
+sets(Fill, Item.x == 2)
+sets(Clear, Item.x == null)
+
+forbidden(Item, d1 == null)
+forbidden(Item, d2 == null)
+forbidden(Item, d1 == false)
+forbidden(Item, d2 == false)
+forbidden(Item, d2 == true)

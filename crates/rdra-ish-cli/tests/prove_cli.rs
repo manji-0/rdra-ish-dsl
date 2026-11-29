@@ -1649,3 +1649,46 @@ forbidden(Item, n == null)
         "{stdout}"
     );
 }
+
+/// A logical `@derived` column that reads another one is null wherever that one is: `d1` is
+/// `d0 == true`, so it is null while `x` is, as `d0` is. `verify` reports both rules violated,
+/// and z3 proves neither.
+#[test]
+fn null_passes_through_a_chain_of_derived_columns() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prove_cli_derived_chain");
+    std::fs::create_dir_all(&dir).unwrap();
+    let model = dir.join("m.rdra");
+    std::fs::write(
+        &model,
+        r#"entity Order "注文" {
+  id: Int @pk
+  status: Enum(open, paid) @default(open)
+  x: Int @null
+  d0: Bool @null @derived(x >= 1)
+  d1: Bool @null @derived(d0 == true)
+}
+usecase Pay "支払う"
+transitions(Pay, Order.status, open -> paid)
+forbidden(Order, Order.d1 == null)
+forbidden(Order, Order.d0 == null)
+"#,
+    )
+    .unwrap();
+    let out = verify(&[model.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    for (name, column) in [("Forbidden_Order_0", "d1"), ("Forbidden_Order_1", "d0")] {
+        assert!(
+            stderr.contains(&format!(
+                "error[{name}]: invariant {name} is violated: forbidden state is reachable: \
+                 {column}=null witnessed by x=null"
+            )),
+            "{name}\n{stderr}"
+        );
+        assert!(!stdout.contains(&format!("proved: {name} (")), "{stdout}");
+    }
+    if tool("z3", "RDRA_REQUIRE_Z3") {
+        assert!(stdout.contains("proof: 0 proved,"), "{stdout}");
+    }
+}

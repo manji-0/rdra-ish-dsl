@@ -5,9 +5,19 @@ use crate::lifecycle::build::Builder;
 use crate::lifecycle::types::{
     At, CmpOp, InvText, Invariant, ModelRef, Pred, Premise, Site, Term, Value,
 };
-use crate::model::{CheckExpr, CmpRhs, ComparisonProp, EffectValue, EntityKey};
+use crate::model::{
+    CheckExpr, CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue, EntityKey,
+};
 
-impl Builder<'_> {
+/// An operand that leaves a comparison unknown where it is null.
+enum Unknown<'m> {
+    /// `slot = null` for a nullable column with a variable.
+    Null(Pred),
+    /// A logical `@derived` column, null where its expression is neither true nor false.
+    Derived(&'m CheckExpr),
+}
+
+impl<'m> Builder<'m> {
     /// `expr` as every rule reads a comparison: two-valued, so a null operand satisfies no
     /// comparison but `!=`, and `col == null` admits it.
     fn check_expr(&mut self, ek: EntityKey, at: At, expr: &CheckExpr, site: &Site) -> Pred {
@@ -42,13 +52,16 @@ impl Builder<'_> {
     ) -> Pred {
         match expr {
             CheckExpr::Cmp(prop) => {
+                if let Some((inner, on_true, on_false)) = self.derived_bool_cmp(ek, prop) {
+                    return self.derived_passes(ek, at, inner, (on_true, on_false), polarity, site);
+                }
                 let cmp = self.cmp_atom(ek, at, prop, site);
                 let cmp = if polarity {
                     cmp
                 } else {
                     Pred::Not(Box::new(cmp))
                 };
-                let mut unknown = self.null_operands(ek, at, prop);
+                let mut unknown = self.null_operands(ek, at, prop, site);
                 if unknown.is_empty() {
                     return cmp;
                 }
@@ -70,9 +83,75 @@ impl Builder<'_> {
         }
     }
 
-    /// `operand = null` for each nullable operand of an undriven comparison: a nullable Int, or
-    /// a nullable column (of any type) compared with another column.
-    fn null_operands(&self, ek: EntityKey, at: At, prop: &ComparisonProp) -> Vec<Pred> {
+    /// `d op v` over a logical `@derived` column `d` and Bool values only (`d == true`,
+    /// `d != false`, `d in (true)`): `d`'s expression, and whether the comparison holds where
+    /// `d` is true and where it is false. It is unknown where `d` is null, so its three values
+    /// follow `d`'s, and `passes` reads it through `d`'s expression without first building
+    /// `d == null`: a chain of such columns then grows linearly, not by a factor per link.
+    fn derived_bool_cmp(
+        &self,
+        ek: EntityKey,
+        prop: &ComparisonProp,
+    ) -> Option<(&'m CheckExpr, bool, bool)> {
+        if is_driven(self.model, ek, prop) {
+            return None;
+        }
+        let Some(DerivedExpr::Logical(inner)) = self.derived(ek, &prop.lhs_column) else {
+            return None;
+        };
+        let bool_of = |v: &EffectValue| match v {
+            EffectValue::Bool(b) => Some(*b),
+            _ => None,
+        };
+        let values: Vec<bool> = match &prop.rhs {
+            CmpRhs::Value(v) => vec![bool_of(v)?],
+            CmpRhs::Values(vs) => vs.iter().map(bool_of).collect::<Option<_>>()?,
+            CmpRhs::Column(_) | CmpRhs::IntLit(_) | CmpRhs::Now => return None,
+        };
+        let listed_holds = match prop.op {
+            CmpOpModel::Eq | CmpOpModel::In => true,
+            CmpOpModel::Ne | CmpOpModel::NotIn => false,
+            CmpOpModel::Lt | CmpOpModel::Gt | CmpOpModel::Le | CmpOpModel::Ge => return None,
+        };
+        Some((
+            inner,
+            values.contains(&true) == listed_holds,
+            values.contains(&false) == listed_holds,
+        ))
+    }
+
+    /// `passes` for a comparison `derived_bool_cmp` reads, which holds where `d` is true
+    /// (`on.0`) and where it is false (`on.1`): it fails where `d` takes a value it does not
+    /// hold on (for `polarity`) or does hold on (for `not polarity`), and never where `d` is
+    /// null. `d` is not true where `passes(inner, false)` holds, and not false where
+    /// `passes(inner, true)` does.
+    fn derived_passes(
+        &mut self,
+        ek: EntityKey,
+        at: At,
+        inner: &CheckExpr,
+        on: (bool, bool),
+        polarity: bool,
+        site: &Site,
+    ) -> Pred {
+        let mut parts = Vec::new();
+        if on.0 != polarity {
+            parts.push(self.passes(ek, at, inner, false, site));
+        }
+        if on.1 != polarity {
+            parts.push(self.passes(ek, at, inner, true, site));
+        }
+        match parts.len() {
+            0 => Pred::True,
+            1 => parts.remove(0),
+            _ => Pred::And(parts),
+        }
+    }
+
+    /// The operands of an undriven comparison that leave it unknown where they are null: a
+    /// nullable Int, a nullable column (of any type) compared with another column, or a
+    /// logical `@derived` column read by a comparison `derived_bool_cmp` does not take.
+    fn unknown_operands(&self, ek: EntityKey, at: At, prop: &ComparisonProp) -> Vec<Unknown<'m>> {
         if is_driven(self.model, ek, prop) {
             return Vec::new();
         }
@@ -90,13 +169,61 @@ impl Builder<'_> {
         };
         std::iter::once(prop.lhs_column.as_str())
             .chain(rhs)
-            .filter_map(|column| match self.slot(ek, column, at)? {
-                (term, domain) if domain.has_null() => {
-                    Some(Pred::Cmp(term, CmpOp::Eq, Term::Lit(Value::NULL)))
+            .filter_map(|column| {
+                if let Some(DerivedExpr::Logical(inner)) = self.derived(ek, column) {
+                    return Some(Unknown::Derived(inner));
                 }
-                _ => None,
+                match self.slot(ek, column, at)? {
+                    (term, domain) if domain.has_null() => Some(Unknown::Null(Pred::Cmp(
+                        term,
+                        CmpOp::Eq,
+                        Term::Lit(Value::NULL),
+                    ))),
+                    _ => None,
+                }
             })
             .collect()
+    }
+
+    /// Whether `expr` can be neither true nor false: some comparison in it has a nullable
+    /// operand, or reads a logical `@derived` column whose expression can be. Analysis
+    /// rejects a cycle among derived columns, so this ends.
+    fn may_be_unknown(&self, ek: EntityKey, at: At, expr: &CheckExpr) -> bool {
+        expr.comparisons().iter().any(|prop| {
+            if let Some((inner, ..)) = self.derived_bool_cmp(ek, prop) {
+                return self.may_be_unknown(ek, at, inner);
+            }
+            self.unknown_operands(ek, at, prop)
+                .iter()
+                .any(|operand| match operand {
+                    Unknown::Null(_) => true,
+                    Unknown::Derived(inner) => self.may_be_unknown(ek, at, inner),
+                })
+        })
+    }
+
+    /// `operand = null` for each operand of an undriven comparison that leaves it unknown
+    /// (`unknown_operands`); for a logical `@derived` operand, its expression read as
+    /// `== null`, so null passes through a chain of derived columns as inlining them would.
+    fn null_operands(
+        &mut self,
+        ek: EntityKey,
+        at: At,
+        prop: &ComparisonProp,
+        site: &Site,
+    ) -> Vec<Pred> {
+        let operands = self.unknown_operands(ek, at, prop);
+        let mut out = Vec::new();
+        for operand in operands {
+            match operand {
+                Unknown::Null(pred) => out.push(pred),
+                Unknown::Derived(inner) if self.may_be_unknown(ek, at, inner) => {
+                    out.push(self.derived_eq(ek, at, inner, &EffectValue::Null, site));
+                }
+                Unknown::Derived(_) => {}
+            }
+        }
+        out
     }
 
     /// A logical `@derived` column read as `column == value`: its expression, substituted.
@@ -109,10 +236,7 @@ impl Builder<'_> {
         site: &Site,
     ) -> Pred {
         let not = |p: Pred| Pred::Not(Box::new(p));
-        let nullable = expr
-            .comparisons()
-            .iter()
-            .any(|prop| !self.null_operands(ek, at, prop).is_empty());
+        let nullable = self.may_be_unknown(ek, at, expr);
         match value {
             EffectValue::Bool(b) if !nullable => self.passes(ek, at, expr, *b, site),
             EffectValue::Bool(true) => not(self.passes(ek, at, expr, false, site)),

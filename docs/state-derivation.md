@@ -295,7 +295,8 @@ per case, and the timer's use case waits with a guard such as `holds(Due, E.due 
 Every check reads the instances that exist; a rule over an entity with no instance holds in that
 state. Comparisons with null follow [Null](./language-reference.md#null): two null columns are
 not equal (#360), and a `@null` Enum or Bool column holds null as a value of its own (#367). A
-logical `@derived` column is neither true nor false while an operand is null.
+logical `@derived` column is neither true nor false while an operand is null, and an operand
+that is itself a logical `@derived` column is null wherever its expression is neither.
 
 ### Unique column sets
 

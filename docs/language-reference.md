@@ -2212,7 +2212,8 @@ A comparison is true or false, never unknown:
   creation too. A rule that admits null says so: `@check(qty == null or qty >= 1)`.
 - A logical `@derived` column is a value, not a rule: `bulk: Bool @derived(qty >= 3)` is neither
   `true` nor `false` while `qty` is null (`bulk == null` holds). `warm: Bool @null @derived(color
-  == red)` is null while `color` is.
+  == red)` is null while `color` is. One that reads another derived column is null while that
+  one is: with `bulk` above, `big: Bool @null @derived(bulk == true)` is null while `qty` is.
 - A unique set reads null the same way: two null rows do not agree, so neither breaks
   `Unique_<Entity>_<columns>` ([Unique column sets](./state-derivation.md#unique-column-sets)).
 - `sets(UC, E.col == null)` writes null. `@default(null)` is no value of an `Enum` or `Bool`.
