@@ -4,10 +4,12 @@
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant extsystem__AccidentInfoExchange as 自動車事故情報交換システム（損保協会の共同利用制度）
+  participant screen__ClaimScreen as 保険金請求画面
   participant screen__DecisionScreen as 支払査定画面
   participant api__DecisionApi as 支払査定 API
   participant entity__Claim as 保険金請求
-  actor__ClaimHandler ->> screen__DecisionScreen: 不正請求の疑いの登録
+  actor__ClaimHandler ->> screen__ClaimScreen: 不正請求の疑いの登録
+  screen__ClaimScreen ->> screen__DecisionScreen: 支払査定画面
   extsystem__AccidentInfoExchange ->> api__DecisionApi: 他社での事故受付の判明
   screen__DecisionScreen ->> api__DecisionApi: 支払査定 API
   alt 請求書類の提出から決裁の前である: Claim.status in (請求書類の提出, 請求完了)

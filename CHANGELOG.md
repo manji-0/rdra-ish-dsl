@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- Every proof that proves a rule or keeps a lemma also holds the set it keeps to the native
+  step at one instance per entity on every state where that set holds, reached or not, without
+  z3: per action, the states that differ in what the action and the formulas it may write
+  read are enumerated, each move is taken, and a successor that leaves the set by a step the
+  encoding admits is a fault, so the proof proves nothing and `verify` ends `tool_error`. A
+  true rule kept without a lemma it needs, which no explored state shows, is now caught. The
+  check runs up to 2^24 partial assignments. Measured without z3 on an upper bound of the
+  kept set, it takes 1 to 240 ms on the samples beside 0.8 to 4.9 s of mining, and finishes
+  every slice of every sample but clinic-ops (940 of 943). `RDRA_ISH_KEPT_STATS=1` prints what it read (docs/theory B16, residual risk 2;
+  docs/design/positive-verdicts.md, stage 4 (b)).
+
 ## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows
@@ -83,6 +96,7 @@ No sample changes verdict.
 | A native property run stopped at a cap beside a TLC counterexample is `not decided` (P21, #469) | `verify --with-tlc` exits 0 with the warning where it was `tool_error` | None |
 | A cone stopped at the memory limit is decided by proof only when every formula the proof keeps was read on some explored state (#649) | Such a cone that printed `ok (..., decided by proof: ...)` can now read `not decided by proof: ...`, with a `note:` from the proof | Raise `--memory` |
 | A trace that does not replay (`TraceFault`, `LiftFault`, `LassoFault`) is a tool error | `result:` is `tool_error`, not `counterexample` | Report it as a tool bug |
+| A split use case runs its API transactions in `invokes` order | A split use case whose `invokes` lines put an API writing one entity before an API writing two or more, or that also has direct writes keys connect, ran the one-write API's step after them. Its steps renumber, and with them which step carries the use case's `applies_to` guards and which rows a later step binds | None. Between APIs, reordering the `invokes` lines restores the old steps |
 
 **Exit codes and output**
 
@@ -105,6 +119,11 @@ No sample changes verdict.
   on `ExtendPermitTerm`.
 - Release builds no longer read `RDRA_ISH_G_T_STATS`, `RDRA_ISH_S_UP_TO_H_STATS`,
   `RDRA_ISH_QUOTIENT_STATS` and `RDRA_ISH_DIVERGENCE_STATS`; build with `--features perf`.
+- `diagram --kind sequence` draws more screens and notes (see Fixed, **Diagrams**). A
+  script that reads the Mermaid text can meet `screen ->> screen` messages, an `opt other
+  navigation` block, and `Note over <control>: transaction <i> of <UC> (<i> of <k>)`. A use
+  case's first message can go to another screen than before, so the numbered `Note over`
+  of `sequence --buc` can sit over that screen, and `done` can come before more messages.
 
 **Generated code and `check --code`** (experimental)
 
@@ -469,6 +488,13 @@ No sample changes verdict.
 - The reduction by an independent sub-lifecycle certifies its partition on every run
   (P7, #480): a partition that fails is a tool bug, and the run warns and uses the sweeps'
   partition.
+- A use case the lifecycle splits into transactions runs them in the order of its `invokes`
+  lines (docs/state-derivation.md). An API that wrote one entity ran after every API that
+  wrote two or more, and after the key groups of the direct writes, whatever its `invokes`
+  line said. `check`, `verify`, `states` and `diagram --kind sequence` read the same order.
+  No sample or corpus model has such a use case. `SeparateTxInferred` names the
+  transaction's place, `writes 'E' in its own transaction, transaction 2 of X (2 of 3)`; it
+  said "after the FK-grouped writes", which a one-write API's transaction no longer is.
 
 **Crashes**
 
@@ -503,6 +529,21 @@ No sample changes verdict.
 - A bare right-hand name of a property comparison that names no column, and a composite
   `@pk(..)`, `@unique(..)` or `@index(..)` naming a missing column, are `UnknownColumn`
   (F1).
+
+**Diagrams**
+
+- `diagram --kind sequence` walks the screens a use case moves through with `navigates(A,
+  B).via(UC)`, one `A ->> B` message per edge; it drew only the first screen the use case
+  displays. The walk starts at the screen no edge enters and takes the first declared edge
+  not yet taken. The first displayed screen calls the use case on its last visit. Edges the
+  walk leaves out sit in `opt other navigation`. A use case without `navigates` draws as
+  before (docs/cli-reference.md).
+- `diagram --kind sequence` draws a use case that the lifecycle splits into transactions
+  (`<UC>_1`, `<UC>_2`, ...) one transaction after another, in the order the lifecycle runs
+  them, each under `Note over <control>: transaction <i> of <UC> (<i> of <k>)`. Before, the
+  calls of two one-write APIs had no note and sat side by side in the guard's `alt`, so the
+  diagram did not show that other use cases can run between them. The samples'
+  `CheckInPatient` and `OpenSettlement` change.
 
 **Generated code** (experimental)
 

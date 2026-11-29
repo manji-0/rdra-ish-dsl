@@ -5,6 +5,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
   participant screen__ApplicationDocketScreen as 出願案件・期限管理画面
+  participant screen__ExaminationRequestScreen as 審査請求画面
   participant usecase__RecordFilingReceipt as 出願番号・出願日の記録
   participant entity__PatentApplication as 特許出願
   actor__IpStaff ->> screen__ApplicationDocketScreen: 出願番号・出願日の記録
@@ -12,3 +13,4 @@ sequenceDiagram
   screen__ApplicationDocketScreen ->> usecase__RecordFilingReceipt: 出願番号・出願日の記録
   usecase__RecordFilingReceipt ->> entity__PatentApplication: read
   usecase__RecordFilingReceipt -->> screen__ApplicationDocketScreen: done
+  screen__ApplicationDocketScreen ->> screen__ExaminationRequestScreen: 審査請求画面

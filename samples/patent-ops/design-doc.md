@@ -145,6 +145,7 @@ sequenceDiagram
   api__SubmitDisclosureApi ->> entity__InventionDisclosure: create
   api__SubmitDisclosureApi -) api__DisclosureReviewApi: 発明届出の提出
   api__SubmitDisclosureApi -->> screen__DisclosureFormScreen: done
+  screen__DisclosureFormScreen ->> screen__DisclosureReviewScreen: 届出受付画面
   Note over screen__DisclosureReviewScreen: 2. 届出の受付と付番
   actor__IpStaff ->> screen__DisclosureReviewScreen: 届出の受付と付番
   usecase__SubmitInventionDisclosure ->> api__DisclosureReviewApi: 発明届出の提出
@@ -161,6 +162,7 @@ sequenceDiagram
   alt InventionDisclosure.status == 受付待ち
     api__DisclosureReviewApi ->> entity__InventionDisclosure: update status 受付待ち -> 差戻し
     api__DisclosureReviewApi -->> screen__DisclosureReviewScreen: done
+    screen__DisclosureReviewScreen ->> screen__DisclosureFormScreen: 発明届出書画面
   else guard fails
     api__DisclosureReviewApi -->> screen__DisclosureReviewScreen: rejected
   end
@@ -211,6 +213,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__Inventor as 発明者
   participant screen__DisclosureFormScreen as 発明届出書画面
+  participant screen__DisclosureReviewScreen as 届出受付画面
   participant api__SubmitDisclosureApi as 発明届出 API
   participant entity__Employee as 従業者
   participant entity__InventionDisclosure as 発明届出
@@ -221,6 +224,7 @@ sequenceDiagram
   api__SubmitDisclosureApi ->> entity__InventionDisclosure: create
   api__SubmitDisclosureApi -) api__DisclosureReviewApi: 発明届出の提出
   api__SubmitDisclosureApi -->> screen__DisclosureFormScreen: done
+  screen__DisclosureFormScreen ->> screen__DisclosureReviewScreen: 届出受付画面
 ```
 
 </details>
@@ -259,6 +263,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant screen__DisclosureReviewScreen as 届出受付画面
+  participant screen__DisclosureFormScreen as 発明届出書画面
   participant api__DisclosureReviewApi as 届出受付 API
   participant entity__InventionDisclosure as 発明届出
   actor__IpStaff ->> screen__DisclosureReviewScreen: 届出書の差戻し
@@ -266,6 +271,7 @@ sequenceDiagram
   alt InventionDisclosure.status == 受付待ち
     api__DisclosureReviewApi ->> entity__InventionDisclosure: update status 受付待ち -> 差戻し
     api__DisclosureReviewApi -->> screen__DisclosureReviewScreen: done
+    screen__DisclosureReviewScreen ->> screen__DisclosureFormScreen: 発明届出書画面
   else guard fails
     api__DisclosureReviewApi -->> screen__DisclosureReviewScreen: rejected
   end
@@ -423,6 +429,7 @@ sequenceDiagram
   alt InventionDisclosure.status == 先行技術調査中
     api__PriorArtSearchApi ->> entity__InventionDisclosure: update status 先行技術調査中 -> 調査済
     api__PriorArtSearchApi -->> screen__PriorArtSearchScreen: done
+    screen__PriorArtSearchScreen ->> screen__FilingDecisionScreen: 出願審議画面
   else guard fails
     api__PriorArtSearchApi -->> screen__PriorArtSearchScreen: rejected
   end
@@ -491,6 +498,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant screen__PriorArtSearchScreen as 先行技術調査画面
+  participant screen__FilingDecisionScreen as 出願審議画面
   participant api__PriorArtSearchApi as 先行技術調査 API
   participant entity__InventionDisclosure as 発明届出
   actor__IpStaff ->> screen__PriorArtSearchScreen: 先行技術調査の結果の登録
@@ -498,6 +506,7 @@ sequenceDiagram
   alt InventionDisclosure.status == 先行技術調査中
     api__PriorArtSearchApi ->> entity__InventionDisclosure: update status 先行技術調査中 -> 調査済
     api__PriorArtSearchApi -->> screen__PriorArtSearchScreen: done
+    screen__PriorArtSearchScreen ->> screen__FilingDecisionScreen: 出願審議画面
   else guard fails
     api__PriorArtSearchApi -->> screen__PriorArtSearchScreen: rejected
   end
@@ -640,6 +649,7 @@ sequenceDiagram
     api__DraftingOrderApi ->> entity__PatentFirm: read
     api__DraftingOrderApi ->> entity__DraftingOrder: create
     api__DraftingOrderApi -->> screen__DraftingOrderScreen: done
+    screen__DraftingOrderScreen ->> screen__DraftReviewScreen: 出願書類レビュー画面
   else guard fails
     api__DraftingOrderApi -->> screen__DraftingOrderScreen: rejected
   end
@@ -700,6 +710,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant usecase__DecideFiling as 出願可否の決定
   participant screen__DraftingOrderScreen as 出願依頼画面
+  participant screen__DraftReviewScreen as 出願書類レビュー画面
   participant api__DraftingOrderApi as 出願依頼 API
   participant entity__InventionDisclosure as 発明届出
   participant entity__PatentFirm as 特許事務所
@@ -712,6 +723,7 @@ sequenceDiagram
     api__DraftingOrderApi ->> entity__PatentFirm: read
     api__DraftingOrderApi ->> entity__DraftingOrder: create
     api__DraftingOrderApi -->> screen__DraftingOrderScreen: done
+    screen__DraftingOrderScreen ->> screen__DraftReviewScreen: 出願書類レビュー画面
   else guard fails
     api__DraftingOrderApi -->> screen__DraftingOrderScreen: rejected
   end
@@ -910,6 +922,7 @@ sequenceDiagram
   participant timer__PriorityBaseDeadline as 先の出願の取下げ擬制（先の出願から1年4月）
   participant screen__FilingScreen as 出願画面
   participant screen__ApplicationDocketScreen as 出願案件・期限管理画面
+  participant screen__ExaminationRequestScreen as 審査請求画面
   participant api__FilingApi as 出願 API
   participant usecase__RecordFilingReceipt as 出願番号・出願日の記録
   participant api__FormalityApi as 方式補正 API
@@ -934,6 +947,7 @@ sequenceDiagram
     api__FilingApi -) extsystem__Jpo: 特許願の提出
     api__FilingApi -) api__RewardApi: 特許願の提出
     api__FilingApi -->> screen__FilingScreen: done
+    screen__FilingScreen ->> screen__ApplicationDocketScreen: 出願案件・期限管理画面
   else guard fails
     api__FilingApi -->> screen__FilingScreen: rejected
   end
@@ -943,6 +957,7 @@ sequenceDiagram
   screen__ApplicationDocketScreen ->> usecase__RecordFilingReceipt: 出願番号・出願日の記録
   usecase__RecordFilingReceipt ->> entity__PatentApplication: read
   usecase__RecordFilingReceipt -->> screen__ApplicationDocketScreen: done
+  screen__ApplicationDocketScreen ->> screen__ExaminationRequestScreen: 審査請求画面
   Note over screen__ApplicationDocketScreen: 3. 手続補正指令書の受領
   actor__PatentAttorney ->> screen__ApplicationDocketScreen: 手続補正指令書の受領
   extsystem__Jpo ->> api__FormalityApi: 手続補正指令書（方式）
@@ -1029,6 +1044,7 @@ sequenceDiagram
   actor actor__PatentAttorney as 弁理士（特許事務所）
   participant usecase__ApproveDraft as 出願書類の承認
   participant screen__FilingScreen as 出願画面
+  participant screen__ApplicationDocketScreen as 出願案件・期限管理画面
   participant api__FilingApi as 出願 API
   participant entity__FeeSchedule as 料金表
   participant entity__DraftingOrder as 出願依頼
@@ -1046,6 +1062,7 @@ sequenceDiagram
     api__FilingApi -) extsystem__Jpo: 特許願の提出
     api__FilingApi -) api__RewardApi: 特許願の提出
     api__FilingApi -->> screen__FilingScreen: done
+    screen__FilingScreen ->> screen__ApplicationDocketScreen: 出願案件・期限管理画面
   else guard fails
     api__FilingApi -->> screen__FilingScreen: rejected
   end
@@ -1063,6 +1080,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
   participant screen__ApplicationDocketScreen as 出願案件・期限管理画面
+  participant screen__ExaminationRequestScreen as 審査請求画面
   participant usecase__RecordFilingReceipt as 出願番号・出願日の記録
   participant entity__PatentApplication as 特許出願
   actor__IpStaff ->> screen__ApplicationDocketScreen: 出願番号・出願日の記録
@@ -1070,6 +1088,7 @@ sequenceDiagram
   screen__ApplicationDocketScreen ->> usecase__RecordFilingReceipt: 出願番号・出願日の記録
   usecase__RecordFilingReceipt ->> entity__PatentApplication: read
   usecase__RecordFilingReceipt -->> screen__ApplicationDocketScreen: done
+  screen__ApplicationDocketScreen ->> screen__ExaminationRequestScreen: 審査請求画面
 ```
 
 </details>
@@ -1636,6 +1655,7 @@ sequenceDiagram
   participant screen__OfficeActionScreen as 中間処理画面
   participant screen__ResponseDraftScreen as 応答案画面
   participant screen__DecisionScreen as 査定画面
+  participant screen__FeePaymentScreen as 特許料納付画面
   participant api__OfficeActionIntakeApi as 拒絶理由通知の受付 API
   participant usecase__InstructResponse as 応答方針の指示
   participant api__OfficeActionApi as 中間処理 API
@@ -1666,6 +1686,7 @@ sequenceDiagram
   usecase__InstructResponse ->> entity__OfficeAction: read
   usecase__InstructResponse ->> entity__PatentApplication: read
   usecase__InstructResponse -->> screen__OfficeActionScreen: done
+  screen__OfficeActionScreen ->> screen__ResponseDraftScreen: 応答案画面
   Note over screen__ResponseDraftScreen: 3. 意見書・補正書案の作成
   actor__PatentAttorney ->> screen__ResponseDraftScreen: 意見書・補正書案の作成
   screen__ResponseDraftScreen ->> api__OfficeActionApi: 中間処理 API
@@ -1719,6 +1740,7 @@ sequenceDiagram
     api__ResponseFilingApi ->> entity__OfficeAction: update status 応答案作成済 -> 応答済
     api__ResponseFilingApi -) extsystem__Jpo: 意見書・手続補正書の提出
     api__ResponseFilingApi -->> screen__ResponseDraftScreen: done
+    screen__ResponseDraftScreen ->> screen__OfficeActionScreen: 中間処理画面
   else guard fails
     api__ResponseFilingApi -->> screen__ResponseDraftScreen: rejected
   end
@@ -1739,11 +1761,13 @@ sequenceDiagram
   alt PatentApplication.status == 審査請求済（審査中）
     api__DecisionApi ->> entity__PatentApplication: update status 審査請求済（審査中） -> 特許査定
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__FeePaymentScreen: 特許料納付画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
-  Note over screen__DecisionScreen: 11. 拒絶査定の受領
-  actor__IpStaff ->> screen__DecisionScreen: 拒絶査定の受領
+  Note over screen__OfficeActionScreen: 11. 拒絶査定の受領
+  actor__IpStaff ->> screen__OfficeActionScreen: 拒絶査定の受領
+  screen__OfficeActionScreen ->> screen__DecisionScreen: 査定画面
   extsystem__Jpo ->> api__DecisionApi: 拒絶査定の謄本
   screen__DecisionScreen ->> api__DecisionApi: 査定 API
   alt PatentApplication.status == 審査請求済（審査中）
@@ -1849,6 +1873,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant screen__OfficeActionScreen as 中間処理画面
+  participant screen__ResponseDraftScreen as 応答案画面
   participant usecase__InstructResponse as 応答方針の指示
   participant entity__OfficeAction as 拒絶理由通知
   participant entity__PatentApplication as 特許出願
@@ -1857,6 +1882,7 @@ sequenceDiagram
   usecase__InstructResponse ->> entity__OfficeAction: read
   usecase__InstructResponse ->> entity__PatentApplication: read
   usecase__InstructResponse -->> screen__OfficeActionScreen: done
+  screen__OfficeActionScreen ->> screen__ResponseDraftScreen: 応答案画面
 ```
 
 </details>
@@ -1986,6 +2012,7 @@ sequenceDiagram
   actor actor__PatentAttorney as 弁理士（特許事務所）
   participant timer__ResponseDeadline as 拒絶理由通知の応答期限（発送日から60日、延長で2か月）
   participant screen__ResponseDraftScreen as 応答案画面
+  participant screen__OfficeActionScreen as 中間処理画面
   participant api__ResponseFilingApi as 応答提出 API
   participant entity__OfficeAction as 拒絶理由通知
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
@@ -1996,6 +2023,7 @@ sequenceDiagram
     api__ResponseFilingApi ->> entity__OfficeAction: update status 応答案作成済 -> 応答済
     api__ResponseFilingApi -) extsystem__Jpo: 意見書・手続補正書の提出
     api__ResponseFilingApi -->> screen__ResponseDraftScreen: done
+    screen__ResponseDraftScreen ->> screen__OfficeActionScreen: 中間処理画面
   else guard fails
     api__ResponseFilingApi -->> screen__ResponseDraftScreen: rejected
   end
@@ -2038,6 +2066,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
   participant screen__DecisionScreen as 査定画面
+  participant screen__FeePaymentScreen as 特許料納付画面
   participant api__DecisionApi as 査定 API
   participant entity__PatentApplication as 特許出願
   actor__IpStaff ->> screen__DecisionScreen: 特許査定の受領
@@ -2046,6 +2075,7 @@ sequenceDiagram
   alt PatentApplication.status == 審査請求済（審査中）
     api__DecisionApi ->> entity__PatentApplication: update status 審査請求済（審査中） -> 特許査定
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__FeePaymentScreen: 特許料納付画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -2062,10 +2092,12 @@ sequenceDiagram
 sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
+  participant screen__OfficeActionScreen as 中間処理画面
   participant screen__DecisionScreen as 査定画面
   participant api__DecisionApi as 査定 API
   participant entity__PatentApplication as 特許出願
-  actor__IpStaff ->> screen__DecisionScreen: 拒絶査定の受領
+  actor__IpStaff ->> screen__OfficeActionScreen: 拒絶査定の受領
+  screen__OfficeActionScreen ->> screen__DecisionScreen: 査定画面
   extsystem__Jpo ->> api__DecisionApi: 拒絶査定の謄本
   screen__DecisionScreen ->> api__DecisionApi: 査定 API
   alt PatentApplication.status == 審査請求済（審査中）
@@ -2232,6 +2264,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant timer__FirstFeeDeadline as 第1〜3年分の特許料の納付期限（査定謄本の送達から30日）
   participant screen__FeePaymentScreen as 特許料納付画面
+  participant screen__RewardScreen as 相当の利益画面
   participant api__FeePaymentApi as 特許料納付 API
   participant api__RegistrationApi as 設定登録 API
   participant usecase__RecordRegistrationDismissal as 特許料の不納による却下の記録
@@ -2271,6 +2304,7 @@ sequenceDiagram
     api__RegistrationApi ->> entity__PatentApplication: update status 特許査定 -> 設定登録済
     api__RegistrationApi ->> entity__Patent: create next_year_paid=true
     api__RegistrationApi -->> screen__FeePaymentScreen: done
+    screen__FeePaymentScreen ->> screen__RewardScreen: 相当の利益画面
   else guard fails
     api__RegistrationApi -->> screen__FeePaymentScreen: rejected
   end
@@ -2359,6 +2393,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
   participant screen__FeePaymentScreen as 特許料納付画面
+  participant screen__RewardScreen as 相当の利益画面
   participant api__RegistrationApi as 設定登録 API
   participant entity__PatentApplication as 特許出願
   participant entity__Patent as 特許権
@@ -2370,6 +2405,7 @@ sequenceDiagram
     api__RegistrationApi ->> entity__PatentApplication: update status 特許査定 -> 設定登録済
     api__RegistrationApi ->> entity__Patent: create next_year_paid=true
     api__RegistrationApi -->> screen__FeePaymentScreen: done
+    screen__FeePaymentScreen ->> screen__RewardScreen: 相当の利益画面
   else guard fails
     api__RegistrationApi -->> screen__FeePaymentScreen: rejected
   end
@@ -2496,6 +2532,7 @@ sequenceDiagram
   usecase__ReviewMaintenance ->> entity__Patent: read
   usecase__ReviewMaintenance ->> entity__InventionDisclosure: read
   usecase__ReviewMaintenance -->> screen__MaintenanceReviewScreen: done
+  screen__MaintenanceReviewScreen ->> screen__AnnuityScreen: 年金管理画面
   Note over screen__MaintenanceReviewScreen: 2. 権利を維持しない決定
   actor__IpStaff ->> screen__MaintenanceReviewScreen: 権利を維持しない決定
   screen__MaintenanceReviewScreen ->> api__MaintenanceApi: 権利維持 API
@@ -2611,6 +2648,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant timer__MaintenanceReview as 権利維持要否の調査（登録後3年目・6年目）
   participant screen__MaintenanceReviewScreen as 権利維持要否画面
+  participant screen__AnnuityScreen as 年金管理画面
   participant usecase__ReviewMaintenance as 権利維持要否の調査
   participant entity__Patent as 特許権
   participant entity__InventionDisclosure as 発明届出
@@ -2620,6 +2658,7 @@ sequenceDiagram
   usecase__ReviewMaintenance ->> entity__Patent: read
   usecase__ReviewMaintenance ->> entity__InventionDisclosure: read
   usecase__ReviewMaintenance -->> screen__MaintenanceReviewScreen: done
+  screen__MaintenanceReviewScreen ->> screen__AnnuityScreen: 年金管理画面
 ```
 
 </details>

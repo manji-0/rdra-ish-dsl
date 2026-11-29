@@ -1146,8 +1146,13 @@ fn parse_sequence(text: &str, scope: &str) -> Result<Vec<String>, String> {
             let (kind, _) = id.split_once("__").ok_or(format!("id: {line}"))?;
             drawn_kinds.insert(kind.to_string());
             participants.push(id.to_string());
-        } else if trimmed.starts_with("alt ") || trimmed.starts_with("else ") || trimmed == "end" {
-            // A guard's `alt` / `else guard fails`, or one arm per target of a choice.
+        } else if trimmed.starts_with("alt ")
+            || trimmed.starts_with("else ")
+            || trimmed == "opt other navigation"
+            || trimmed == "end"
+        {
+            // A guard's `alt` / `else guard fails`, one arm per target of a choice, or the
+            // `opt` of the navigations a use case's screen walk leaves out.
         } else if let Some(rest) = trimmed.strip_prefix("Note over ") {
             let (id, _) = rest.split_once(": ").ok_or(format!("note: {line}"))?;
             if !participants.iter().any(|p| p == id) {
@@ -1260,6 +1265,183 @@ fn a_sequence_diagram_of_a_buc_plays_its_use_cases_in_one_diagram() {
         }
     }
     assert!(played > 10, "only {played} use cases played");
+}
+
+/// One use case that moves through three screens (a store-restock model, built as in the
+/// incremental-order walkthrough).
+const NAVIGATING: &str = r#"
+actor OpsStaff "Operations Staff"
+buc BucStoreRestock "Maintain Store Restock"
+usecase ChangeStoreParentOrganization "Change Store Parent Organization"
+screen StoreListScreen "Store List"
+screen StoreMaintenanceScreen "Store Maintenance"
+screen OrganizationPickerScreen "Organization Picker"
+entity Store "Store" { id: Int @pk }
+performs(OpsStaff, BucStoreRestock)
+contains(BucStoreRestock, ChangeStoreParentOrganization)
+displays(ChangeStoreParentOrganization, StoreMaintenanceScreen)
+displays(ChangeStoreParentOrganization, StoreListScreen)
+displays(ChangeStoreParentOrganization, OrganizationPickerScreen)
+navigates(StoreListScreen, StoreMaintenanceScreen).via(ChangeStoreParentOrganization)
+navigates(StoreMaintenanceScreen, OrganizationPickerScreen).via(ChangeStoreParentOrganization)
+navigates(OrganizationPickerScreen, StoreMaintenanceScreen).via(ChangeStoreParentOrganization)
+updates(ChangeStoreParentOrganization, Store)
+"#;
+
+/// The `from -> to` screen pairs of the messages between two screens of a sequence diagram,
+/// in the order it draws them.
+fn screen_steps(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| line.trim().split_once(": "))
+        .filter_map(|(ends, _)| ends.split_once(" ->> "))
+        .filter(|(from, to)| from.starts_with("screen__") && to.starts_with("screen__"))
+        .map(|(from, to)| (from.to_string(), to.to_string()))
+        .collect()
+}
+
+/// A use case that `navigates` between its screens walks them in the sequence diagram: the
+/// actor enters at the screen no edge enters, takes each `.via(UC)` edge once, and the screen
+/// it first displays calls the use case on its last visit. The screen diagram's `%% via`
+/// lines are the same edges.
+#[test]
+fn a_sequence_diagram_walks_the_screens_its_use_case_navigates() {
+    let dir = scratch("diagram_contract_sequence_navigates");
+    let model = dir.join("navigating.rdra");
+    std::fs::write(&model, NAVIGATING).unwrap();
+    let root = model.to_str().unwrap();
+    let usecase = "ChangeStoreParentOrganization";
+    let text = diagram_with(root, "sequence", &["--usecase", usecase]);
+    parse_sequence(&text, &format!("usecase:{usecase}"))
+        .unwrap_or_else(|why| panic!("{why}\n{text}"));
+    let body: Vec<&str> = text
+        .lines()
+        .skip_while(|l| *l != "sequenceDiagram")
+        .filter(|l| {
+            !l.trim_start().starts_with("participant ") && !l.trim_start().starts_with("actor ")
+        })
+        .collect();
+    assert_eq!(
+        body,
+        [
+            "sequenceDiagram",
+            "  actor__OpsStaff ->> screen__StoreListScreen: Change Store Parent Organization",
+            "  screen__StoreListScreen ->> screen__StoreMaintenanceScreen: Store Maintenance",
+            "  screen__StoreMaintenanceScreen ->> screen__OrganizationPickerScreen: Organization Picker",
+            "  screen__OrganizationPickerScreen ->> screen__StoreMaintenanceScreen: Store Maintenance",
+            "  screen__StoreMaintenanceScreen ->> usecase__ChangeStoreParentOrganization: Change Store Parent Organization",
+            "  usecase__ChangeStoreParentOrganization ->> entity__Store: update",
+            "  usecase__ChangeStoreParentOrganization -->> screen__StoreMaintenanceScreen: done",
+        ],
+        "{text}"
+    );
+    let vias: BTreeSet<(String, String)> = diagram(root, "screen", None)
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("%% via "))
+        .filter_map(|l| l.strip_suffix(&format!(" usecase__{usecase}")))
+        .filter_map(|l| l.split_once(" -> "))
+        .map(|(from, to)| (from.to_string(), to.to_string()))
+        .collect();
+    let steps = screen_steps(&text);
+    assert_eq!(steps.len(), vias.len(), "{text}");
+    assert_eq!(steps.into_iter().collect::<BTreeSet<_>>(), vias, "{text}");
+}
+
+/// One use case whose two writes go through two APIs, each its own transaction.
+const SPLIT: &str = r#"
+actor OpsStaff "Operations Staff"
+buc BucStoreRestock "Maintain Store Restock"
+usecase ChangeNextRestockDate "Change Next Restock Date"
+usecase BlockScheduledRestock "Block Scheduled Restock"
+screen StoreMaintenanceScreen "Store Maintenance"
+api StoreAdminApi "Store Admin API"
+api RestockOrderApi "Restock Order API"
+system StoreAdminSystem "Store Admin System"
+entity Store "Store" {
+  id: Int @pk
+  restock_status: Enum(normal, scheduled, blocked) @default(normal)
+}
+entity RestockOrder "Restock Order" {
+  id: Int @pk
+  status: Enum(open, cancelled) @default(open)
+}
+relate(RestockOrder, Store, N:1)
+forbidden(Store, RestockOrder, Store.restock_status == blocked, RestockOrder.status == open).along(Store, RestockOrder)
+performs(OpsStaff, BucStoreRestock)
+contains(BucStoreRestock, ChangeNextRestockDate)
+contains(BucStoreRestock, BlockScheduledRestock)
+contains(StoreAdminSystem, StoreAdminApi)
+contains(StoreAdminSystem, RestockOrderApi)
+displays(ChangeNextRestockDate, StoreMaintenanceScreen)
+displays(BlockScheduledRestock, StoreMaintenanceScreen)
+updates(ChangeNextRestockDate, Store)
+transitions(ChangeNextRestockDate, Store.restock_status, normal -> scheduled)
+updates(StoreAdminApi, Store)
+updates(RestockOrderApi, RestockOrder)
+invokes(BlockScheduledRestock, StoreAdminApi)
+invokes(BlockScheduledRestock, RestockOrderApi)
+transitions(BlockScheduledRestock, Store.restock_status, scheduled -> blocked)
+transitions(BlockScheduledRestock, RestockOrder.status, open -> cancelled)
+"#;
+
+/// A use case split into two transactions draws each in its own boundary, in the order the
+/// lifecycle runs them and under the name `check` gives it: `check`'s counterexample stops
+/// between the two, after transaction 1 has written the store.
+#[test]
+fn a_sequence_diagram_draws_each_transaction_of_a_split_use_case() {
+    let dir = scratch("diagram_contract_sequence_split");
+    let model = dir.join("split.rdra");
+    std::fs::write(&model, SPLIT).unwrap();
+    let root = model.to_str().unwrap();
+    let usecase = "BlockScheduledRestock";
+    let text = diagram_with(root, "sequence", &["--usecase", usecase]);
+    parse_sequence(&text, &format!("usecase:{usecase}"))
+        .unwrap_or_else(|why| panic!("{why}\n{text}"));
+    let body: Vec<&str> = text
+        .lines()
+        .skip_while(|l| *l != "sequenceDiagram")
+        .filter(|l| {
+            !l.trim_start().starts_with("participant ") && !l.trim_start().starts_with("actor ")
+        })
+        .collect();
+    assert_eq!(
+        body,
+        [
+            "sequenceDiagram",
+            "  actor__OpsStaff ->> screen__StoreMaintenanceScreen: Block Scheduled Restock",
+            "  screen__StoreMaintenanceScreen ->> api__StoreAdminApi: Store Admin API",
+            "  alt Store.restock_status == scheduled and RestockOrder.status == open",
+            "    Note over api__StoreAdminApi: transaction 1 of BlockScheduledRestock (1 of 2)",
+            "    api__StoreAdminApi ->> entity__Store: update restock_status scheduled -> blocked",
+            "    screen__StoreMaintenanceScreen ->> api__RestockOrderApi: Restock Order API",
+            "    Note over api__RestockOrderApi: transaction 2 of BlockScheduledRestock (2 of 2)",
+            "    api__RestockOrderApi ->> entity__RestockOrder: update status open -> cancelled",
+            "    api__StoreAdminApi -->> screen__StoreMaintenanceScreen: done",
+            "  else guard fails",
+            "    api__StoreAdminApi -->> screen__StoreMaintenanceScreen: rejected",
+            "  end",
+        ],
+        "{text}"
+    );
+    let check = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(["check", root])
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+    let step = said
+        .lines()
+        .position(|l| l.contains(&format!("transaction 1 of {usecase} [Store#1]")))
+        .unwrap_or_else(|| panic!("no transaction 1 of {usecase} in\n{said}"));
+    let change = said.lines().nth(step + 1).unwrap_or_default();
+    assert!(
+        change
+            .trim_start()
+            .starts_with("Store#1.restock_status: scheduled -> blocked"),
+        "{said}"
+    );
 }
 
 #[test]

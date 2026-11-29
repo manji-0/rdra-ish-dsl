@@ -14,7 +14,10 @@ use rdra_ish_core::analysis::{applied_bodies, condition_body_display};
 use rdra_ish_core::model::{
     EffectValue, EntityKey, NodeRef, RelKind, SemanticModel, SetValue, UseCaseKey,
 };
-use rdra_ish_core::{actors_for_usecase, infer_usecase_transactions, triggered_use_cases};
+use rdra_ish_core::{
+    actors_for_usecase, infer_usecase_transactions, screen_navigations, triggered_use_cases,
+    TxGroup, TxKind, UsecaseTx,
+};
 use std::collections::HashSet;
 
 pub struct SequenceMermaidEmitter;
@@ -283,6 +286,229 @@ impl Script<'_> {
     }
 }
 
+/// How the actor moves through the screens of one use case: the `navigates(A, B).via(UC)`
+/// edges, read as one walk and the edges the walk leaves out.
+struct ScreenWalk {
+    /// The walk, in the order the actor takes its edges: from `start`, at each screen the first
+    /// edge out of it in declaration order not yet taken, until no untaken edge leaves the
+    /// screen it is on. A cycle ends when the walk is back on a screen whose edges out are
+    /// all taken.
+    walk: Vec<(NodeRef, NodeRef)>,
+    /// The edges the walk does not take (a branch, or a part not connected to the walk), in
+    /// declaration order.
+    rest: Vec<(NodeRef, NodeRef)>,
+}
+
+impl ScreenWalk {
+    /// The screen the actor starts on: the first screen, in declaration order of the edges,
+    /// that no edge enters, or the `from` of the first edge when every screen is entered.
+    fn start(&self) -> &NodeRef {
+        &self.walk[0].0
+    }
+
+    /// The screen the actor is on after `n` edges of the walk.
+    fn at(&self, n: usize) -> &NodeRef {
+        match n {
+            0 => self.start(),
+            n => &self.walk[n - 1].1,
+        }
+    }
+
+    /// Where the use case calls its controls: after the last visit of `calling`, the first
+    /// screen the use case displays, or at the end of the walk when the walk never visits it.
+    /// The edges before that point come before the call, the rest after the reply.
+    fn call_at(&self, calling: Option<&NodeRef>) -> usize {
+        (0..=self.walk.len())
+            .rev()
+            .find(|&n| Some(self.at(n)) == calling)
+            .unwrap_or(self.walk.len())
+    }
+}
+
+/// The walk of the use case's `.via(UC)` navigations, or `None` when it has none. Each distinct
+/// `(from, to)` pair counts once, and every one is either on the walk or in `rest`.
+fn screen_walk(model: &SemanticModel, usecase: UseCaseKey) -> Option<ScreenWalk> {
+    let mut edges: Vec<(NodeRef, NodeRef)> = Vec::new();
+    for nav in screen_navigations(model) {
+        let edge = (NodeRef::Screen(nav.from), NodeRef::Screen(nav.to));
+        if nav.via == Some(usecase) && !edges.contains(&edge) {
+            edges.push(edge);
+        }
+    }
+    let start = edges
+        .iter()
+        .map(|(from, _)| from)
+        .find(|screen| !edges.iter().any(|(_, to)| to == *screen))
+        .unwrap_or(&edges.first()?.0)
+        .clone();
+    let mut taken = vec![false; edges.len()];
+    let mut walk = Vec::new();
+    let mut at = start;
+    while let Some(i) = (0..edges.len()).find(|&i| !taken[i] && edges[i].0 == at) {
+        taken[i] = true;
+        walk.push(edges[i].clone());
+        at = edges[i].1.clone();
+    }
+    let rest = edges
+        .into_iter()
+        .zip(taken)
+        .filter(|(_, taken)| !taken)
+        .map(|(edge, _)| edge)
+        .collect();
+    Some(ScreenWalk { walk, rest })
+}
+
+/// The use case's transactions in transaction order, each with its step number when the
+/// lifecycle splits the use case: as `lifecycle/build/actions.rs` does, a transaction counts
+/// when it writes an entity that is not published, and the transactions are numbered from 1
+/// only when more than one counts. A transaction of published rows alone has no number.
+fn transaction_steps(
+    model: &SemanticModel,
+    tx: Option<&UsecaseTx>,
+) -> Vec<(TxGroup, Option<usize>)> {
+    let groups: Vec<&TxGroup> = tx.into_iter().flat_map(UsecaseTx::groups).collect();
+    let counts = |g: &TxGroup| {
+        g.ordered_writes
+            .iter()
+            .any(|w| !model.publication.is_published(w.entity))
+    };
+    let split = groups.iter().filter(|g| counts(g)).count() > 1;
+    let mut k = 0;
+    groups
+        .into_iter()
+        .map(|g| {
+            let step = (split && counts(g)).then(|| {
+                k += 1;
+                k
+            });
+            (g.clone(), step)
+        })
+        .collect()
+}
+
+/// The controls of a use case in the order its sequence plays them, with its transactions
+/// ([`transaction_steps`]). A split use case enters at the control of its first transaction
+/// and lists its controls in the order its transactions run, then the ones that only read;
+/// any other keeps the order of `robustness`.
+fn played_controls(
+    model: &SemanticModel,
+    usecase_key: UseCaseKey,
+) -> (Vec<NodeRef>, Vec<(TxGroup, Option<usize>)>) {
+    let usecase = NodeRef::UseCase(usecase_key);
+    let controls = controls_of(model, std::slice::from_ref(&usecase))
+        .into_iter()
+        .next()
+        .map(|(_, own)| own)
+        .unwrap_or_default();
+    let transactions = infer_usecase_transactions(model)
+        .into_iter()
+        .find(|tx| tx.usecase == usecase_key);
+    let steps = transaction_steps(model, transactions.as_ref());
+    if !steps.iter().any(|(_, step)| step.is_some()) {
+        return (controls, steps);
+    }
+    let mut ordered: Vec<NodeRef> = Vec::new();
+    for (group, _) in &steps {
+        let control = group_control(group, &usecase);
+        if !ordered.contains(&control) {
+            ordered.push(control);
+        }
+    }
+    let readers: Vec<NodeRef> = controls
+        .into_iter()
+        .filter(|c| !ordered.contains(c))
+        .collect();
+    ordered.extend(readers);
+    (ordered, steps)
+}
+
+/// The control that makes a transaction's writes: its API, or the use case for direct writes.
+fn group_control(group: &TxGroup, usecase: &NodeRef) -> NodeRef {
+    match group.ordered_writes.first().and_then(|w| w.via_api) {
+        Some(api) => NodeRef::Api(api),
+        None => usecase.clone(),
+    }
+}
+
+/// The note over step `k` of a split use case: `transaction k of UC`, as `check` and `verify`
+/// name the step, then `k of n` and why its writes commit together.
+fn step_label(k: usize, n: usize, usecase_id: &str, kind: TxKind) -> String {
+    let why = match kind {
+        TxKind::Api => ", API atomic boundary",
+        TxKind::Fk => ", inferred from FK",
+        TxKind::Isolated => "",
+    };
+    text(&format!(
+        "transaction {k} of {usecase_id} ({k} of {n}{why})"
+    ))
+}
+
+/// The entities `control` reads, each once in declaration order.
+fn draw_reads(
+    model: &SemanticModel,
+    control: &NodeRef,
+    participants: &mut Participants,
+    script: &mut Script,
+) {
+    let mut read: Vec<&NodeRef> = Vec::new();
+    for rel in &model.relations {
+        if rel.kind == RelKind::Reads
+            && rel.from == *control
+            && matches!(rel.to, NodeRef::Entity(_))
+            && !read.contains(&&rel.to)
+        {
+            read.push(&rel.to);
+        }
+    }
+    for entity in read {
+        participants.add(3, entity);
+        script.send(control, "->>", entity, "read");
+    }
+}
+
+/// The writes of one transaction, from `control`, each with an `alt` per choice of target.
+fn draw_writes(
+    model: &SemanticModel,
+    usecase_key: UseCaseKey,
+    control: &NodeRef,
+    group: &TxGroup,
+    participants: &mut Participants,
+    script: &mut Script,
+) {
+    for write in &group.ordered_writes {
+        let entity = NodeRef::Entity(write.entity);
+        participants.add(3, &entity);
+        let message = write_label(model, usecase_key, write.entity, write.kind.label());
+        script.send(control, "->>", &entity, &message);
+        for (column, from, tos) in choices(model, usecase_key, write.entity) {
+            let shown = |v: &str| model.value_display(write.entity, &column, v).to_string();
+            for (i, (to, guard)) in tos.iter().enumerate() {
+                let keyword = if i == 0 { "alt" } else { "else" };
+                if i > 0 {
+                    script.depth -= 1;
+                }
+                script.push(format!(
+                    "{keyword} {}",
+                    text(&format!(
+                        "{column} {} -> {}{guard}",
+                        shown(&from),
+                        shown(to)
+                    ))
+                ));
+                script.depth += 1;
+                script.send(
+                    control,
+                    "->>",
+                    &entity,
+                    &text(&format!("{column} = {}", shown(to))),
+                );
+            }
+            script.depth -= 1;
+            script.push("end".to_string());
+        }
+    }
+}
+
 fn raisers_of(model: &SemanticModel, event: &NodeRef) -> Vec<NodeRef> {
     let mut raisers: Vec<NodeRef> = model
         .relations
@@ -304,11 +530,8 @@ fn play(
     script: &mut Script,
 ) -> Option<NodeRef> {
     let usecase = NodeRef::UseCase(usecase_key);
-    let controls = controls_of(model, std::slice::from_ref(&usecase))
-        .into_iter()
-        .next()
-        .map(|(_, own)| own)
-        .unwrap_or_default();
+    let (controls, steps) = played_controls(model, usecase_key);
+    let split = steps.iter().any(|(_, step)| step.is_some());
     let first = controls.first();
     let uc_label = label(model, &usecase);
     let reaching = |rel_to: &NodeRef| {
@@ -345,11 +568,20 @@ fn play(
     starters.sort_by_key(|(from, _)| contract_id(model, from));
     starters.dedup();
 
-    let screen = model
+    // The screen that calls the controls: where the use case's navigations end, else the
+    // first screen it displays.
+    let displayed = model
         .relations
         .iter()
         .find(|rel| rel.kind == RelKind::Displays && rel.from == usecase)
         .map(|rel| rel.to.clone());
+    let walk = screen_walk(model, usecase_key);
+    // How many edges of the walk come before the call; the rest follow the reply.
+    let call_at = walk.as_ref().map(|w| w.call_at(displayed.as_ref()));
+    let screen = match (&walk, call_at) {
+        (Some(walk), Some(n)) => Some(walk.at(n).clone()),
+        _ => displayed,
+    };
 
     for node in performers
         .iter()
@@ -357,17 +589,37 @@ fn play(
     {
         participants.add(0, node);
     }
-    if let Some(screen) = &screen {
-        participants.add(1, screen);
+    match &walk {
+        Some(walk) => {
+            for (from, to) in walk.walk.iter().chain(&walk.rest) {
+                participants.add(1, from);
+                participants.add(1, to);
+            }
+        }
+        None => {
+            if let Some(screen) = &screen {
+                participants.add(1, screen);
+            }
+        }
     }
     for control in &controls {
         participants.add(2, control);
     }
 
-    let entry = screen.as_ref().or(first);
+    let entry = walk
+        .as_ref()
+        .map(ScreenWalk::start)
+        .or(screen.as_ref())
+        .or(first);
     if let Some(entry) = entry {
         for actor in &performers {
             script.send(actor, "->>", entry, &uc_label);
+        }
+    }
+    // The actor moves along the walk up to the call.
+    if let (Some(walk), Some(n)) = (&walk, call_at) {
+        for (from, to) in &walk.walk[..n] {
+            script.send(from, "->>", to, &label(model, to));
         }
     }
     if let Some(control) = first {
@@ -397,74 +649,66 @@ fn play(
         script.depth += 1;
     }
 
-    if let Some(screen) = &screen {
-        for control in controls.iter().skip(1) {
-            script.send(screen, "->>", control, &label(model, control));
-        }
-    }
-
-    let transactions = infer_usecase_transactions(model)
-        .into_iter()
-        .find(|tx| tx.usecase == usecase_key);
-    for control in &controls {
-        let own_api = match control {
-            NodeRef::Api(key) => Some(*key),
-            _ => None,
-        };
-        let mut read: Vec<&NodeRef> = Vec::new();
-        for rel in &model.relations {
-            if rel.kind == RelKind::Reads
-                && rel.from == *control
-                && matches!(rel.to, NodeRef::Entity(_))
-                && !read.contains(&&rel.to)
-            {
-                read.push(&rel.to);
+    if split {
+        // One transaction after another, in the order the lifecycle runs them: the screen
+        // calls each control when its first transaction starts, after the controls that only
+        // read, and a note numbers each transaction as `check` and `verify` name it.
+        let id = &model.use_cases[usecase_key].id;
+        let total = steps.iter().filter(|(_, step)| step.is_some()).count();
+        let mut called: Vec<&NodeRef> = first.into_iter().collect();
+        let mut read: Vec<NodeRef> = Vec::new();
+        let writers: Vec<NodeRef> = steps
+            .iter()
+            .map(|(group, _)| group_control(group, &usecase))
+            .collect();
+        for control in controls.iter().filter(|c| !writers.contains(c)) {
+            if let Some(screen) = screen.as_ref().filter(|_| !called.contains(&control)) {
+                script.send(screen, "->>", control, &label(model, control));
+                called.push(control);
             }
+            draw_reads(model, control, participants, script);
+            read.push(control.clone());
         }
-        for entity in read {
-            participants.add(3, entity);
-            script.send(control, "->>", entity, "read");
-        }
-        let groups = transactions.iter().flat_map(|tx| tx.groups());
-        for group in groups.filter(|g| {
-            g.ordered_writes
-                .first()
-                .is_some_and(|write| write.via_api == own_api)
-        }) {
-            if let Some(frame) = group.kind.frame_label() {
-                script.note(control, frame);
+        for ((group, step), control) in steps.iter().zip(&writers) {
+            if let Some(screen) = screen.as_ref().filter(|_| !called.contains(&control)) {
+                script.send(screen, "->>", control, &label(model, control));
+                called.push(control);
             }
-            for write in &group.ordered_writes {
-                let entity = NodeRef::Entity(write.entity);
-                participants.add(3, &entity);
-                let message = write_label(model, usecase_key, write.entity, write.kind.label());
-                script.send(control, "->>", &entity, &message);
-                for (column, from, tos) in choices(model, usecase_key, write.entity) {
-                    let shown = |v: &str| model.value_display(write.entity, &column, v).to_string();
-                    for (i, (to, guard)) in tos.iter().enumerate() {
-                        let keyword = if i == 0 { "alt" } else { "else" };
-                        if i > 0 {
-                            script.depth -= 1;
-                        }
-                        script.push(format!(
-                            "{keyword} {}",
-                            text(&format!(
-                                "{column} {} -> {}{guard}",
-                                shown(&from),
-                                shown(to)
-                            ))
-                        ));
-                        script.depth += 1;
-                        script.send(
-                            control,
-                            "->>",
-                            &entity,
-                            &text(&format!("{column} = {}", shown(to))),
-                        );
+            match step {
+                Some(k) => script.note(control, &step_label(*k, total, id, group.kind)),
+                None => {
+                    if let Some(frame) = group.kind.frame_label() {
+                        script.note(control, frame);
                     }
-                    script.depth -= 1;
-                    script.push("end".to_string());
                 }
+            }
+            if !read.contains(control) {
+                draw_reads(model, control, participants, script);
+                read.push(control.clone());
+            }
+            draw_writes(model, usecase_key, control, group, participants, script);
+        }
+    } else {
+        if let Some(screen) = &screen {
+            for control in controls.iter().skip(1) {
+                script.send(screen, "->>", control, &label(model, control));
+            }
+        }
+        for control in &controls {
+            let own_api = match control {
+                NodeRef::Api(key) => Some(*key),
+                _ => None,
+            };
+            draw_reads(model, control, participants, script);
+            for (group, _) in steps.iter().filter(|(g, _)| {
+                g.ordered_writes
+                    .first()
+                    .is_some_and(|write| write.via_api == own_api)
+            }) {
+                if let Some(frame) = group.kind.frame_label() {
+                    script.note(control, frame);
+                }
+                draw_writes(model, usecase_key, control, group, participants, script);
             }
         }
     }
@@ -482,11 +726,8 @@ fn play(
                 .iter()
                 .filter(|rel| rel.kind == RelKind::Triggers && rel.from == raise.to)
                 .filter_map(|rel| match &rel.to {
-                    target @ NodeRef::UseCase(_) => {
-                        controls_of(model, std::slice::from_ref(target))
-                            .into_iter()
-                            .next()
-                            .and_then(|(_, own)| own.into_iter().next())
+                    NodeRef::UseCase(target) => {
+                        played_controls(model, *target).0.into_iter().next()
                     }
                     target @ NodeRef::ExtSystem(_) => Some(target.clone()),
                     _ => None,
@@ -504,6 +745,22 @@ fn play(
 
     if let (Some(control), Some(caller)) = (first, &caller) {
         script.send(control, "-->>", caller, "done");
+    }
+    // The edges of the walk after the call: where the actor goes once the use case is done,
+    // then, as an `opt`, the edges the walk leaves out (a branch, or an edge off the walk).
+    if let (Some(walk), Some(n)) = (&walk, call_at) {
+        for (from, to) in &walk.walk[n..] {
+            script.send(from, "->>", to, &label(model, to));
+        }
+        if !walk.rest.is_empty() {
+            script.push("opt other navigation".to_string());
+            script.depth += 1;
+            for (from, to) in &walk.rest {
+                script.send(from, "->>", to, &label(model, to));
+            }
+            script.depth -= 1;
+            script.push("end".to_string());
+        }
     }
     if guarded {
         script.depth -= 1;
@@ -804,6 +1061,101 @@ updates(LedgerApi, Receipt)
         assert!(
             result.contains("  screen__PayScreen ->> api__PayApi: Pay API\n"),
             "{result}"
+        );
+    }
+
+    /// The transactions of a split use case play in transaction order, the `invokes` order:
+    /// an API that writes one entity, invoked first, runs before an API that writes two.
+    #[test]
+    fn a_split_use_case_plays_its_transactions_in_transaction_order() {
+        let model = model_from(
+            r#"
+actor Clerk "Clerk"
+usecase Close "Close"
+screen DeskScreen "Desk"
+api NoteApi "Note API"
+api LedgerApi "Ledger API"
+entity Ledger "Ledger" { id: Int @pk }
+entity Line "Line" { id: Int @pk }
+entity Memo "Memo" { id: Int @pk }
+relate(Line, Ledger, N:1)
+performs(Clerk, Close)
+displays(Close, DeskScreen)
+invokes(Close, NoteApi)
+invokes(Close, LedgerApi)
+updates(NoteApi, Memo)
+updates(LedgerApi, Ledger)
+creates(LedgerApi, Line)
+"#,
+        );
+        let text = SequenceMermaidEmitter
+            .emit(&model, &View::usecases(vec!["Close".to_string()]))
+            .unwrap();
+        has_in_order(
+            &text,
+            &[
+                "  participant api__NoteApi as Note API\n",
+                "  participant api__LedgerApi as Ledger API\n",
+                "  screen__DeskScreen ->> api__NoteApi: Note API\n",
+                "  Note over api__NoteApi: transaction 1 of Close (1 of 2)\n",
+                "  api__NoteApi ->> entity__Memo: update\n",
+                "  screen__DeskScreen ->> api__LedgerApi: Ledger API\n",
+                "  Note over api__LedgerApi: transaction 2 of Close (2 of 2, API atomic boundary)\n",
+                "  api__LedgerApi ->> entity__Ledger: update\n",
+                "  api__LedgerApi ->> entity__Line: create\n",
+                "  api__NoteApi -->> screen__DeskScreen: done\n",
+            ],
+        );
+    }
+
+    /// A walk that branches: the edge out of the calling screen comes after the reply, and the
+    /// branch the walk does not take sits in an `opt`. A use case without `navigates` keeps
+    /// the screen it first displays.
+    #[test]
+    fn a_branching_walk_calls_from_the_first_displayed_screen_and_opts_the_branch() {
+        let src = r#"
+actor Clerk "Clerk"
+usecase Decide "Decide"
+screen DecisionScreen "Decision"
+screen LedgerScreen "Ledger"
+screen NoticeScreen "Notice"
+entity Doc "Doc" { id: Int @pk }
+performs(Clerk, Decide)
+displays(Decide, DecisionScreen)
+updates(Decide, Doc)
+"#;
+        let emit = |src: &str| {
+            SequenceMermaidEmitter
+                .emit(
+                    &model_from(src),
+                    &View::usecases(vec!["Decide".to_string()]),
+                )
+                .unwrap()
+        };
+        let plain = emit(src);
+        assert!(
+            !plain.contains("participant screen__LedgerScreen"),
+            "{plain}"
+        );
+        assert!(
+            plain.contains("  actor__Clerk ->> screen__DecisionScreen: Decide\n"),
+            "{plain}"
+        );
+        let text = emit(&format!(
+            "{src}navigates(DecisionScreen, LedgerScreen).via(Decide)\nnavigates(DecisionScreen, NoticeScreen).via(Decide)\n"
+        ));
+        has_in_order(
+            &text,
+            &[
+                "  actor__Clerk ->> screen__DecisionScreen: Decide\n",
+                "  screen__DecisionScreen ->> usecase__Decide: Decide\n",
+                "  usecase__Decide ->> entity__Doc: update\n",
+                "  usecase__Decide -->> screen__DecisionScreen: done\n",
+                "  screen__DecisionScreen ->> screen__LedgerScreen: Ledger\n",
+                "  opt other navigation\n",
+                "    screen__DecisionScreen ->> screen__NoticeScreen: Notice\n",
+                "  end\n",
+            ],
         );
     }
 

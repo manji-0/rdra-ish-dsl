@@ -5,12 +5,14 @@ sequenceDiagram
   actor actor__RepairShop as 修理工場
   actor actor__Adjuster as アジャスター
   actor actor__ClaimHandler as 損害サービス担当者
+  participant screen__CaseScreen as 事故案件画面
   participant screen__RepairScreen as 修理見積画面
   participant api__RepairEstimateCreateApi as 修理見積提出 API
   participant api__RepairEstimateApi as 修理見積 API
   participant entity__RepairEstimate as 修理見積
-  Note over screen__RepairScreen: 1. 修理見積の提出
-  actor__RepairShop ->> screen__RepairScreen: 修理見積の提出
+  Note over screen__CaseScreen: 1. 修理見積の提出
+  actor__RepairShop ->> screen__CaseScreen: 修理見積の提出
+  screen__CaseScreen ->> screen__RepairScreen: 修理見積画面
   screen__RepairScreen ->> api__RepairEstimateCreateApi: 修理見積提出 API
   alt 車両・対物賠償の事故である: ClaimCase.coverage in (車両, 対物賠償)
     api__RepairEstimateCreateApi ->> entity__RepairEstimate: create

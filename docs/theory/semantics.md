@@ -247,8 +247,10 @@ change a predicate's value under this definition.
 <a id="d6"></a>**D6 (Action).** A use case with no write has no action. A use case with
 writes has one action per *transaction group* of its writes. The groups, in order, are:
 
-1. the writes of each invoked API, in `invokes` order;
-2. the direct writes, split into the groups that `relate` keys connect;
+1. the writes of each invoked API, one group per API whether it writes one entity or
+   several, in `invokes` order;
+2. the direct writes, split into the groups that `relate` keys connect (the writes of two
+   APIs never share a group);
 3. each remaining isolated write.
 
 A write to a published entity joins the use case's one internal group.

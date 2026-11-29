@@ -47,7 +47,8 @@ check=./.lake/build/bin/deep-check
 echo "dump: $(wc -l <"$dump" | tr -d ' ') models, $(wc -c <"$dump" | tr -d ' ') bytes"
 "$check" "$dump"
 # The built systems themselves: each replayed by the Lean model of the explorer's step, and
-# each model of Core₀ held to it by the local check (Deep/Local.lean), with no exploration.
+# each model of Core₀ or Core₁ held to it by the local check (Deep/Local.lean, Deep/Local1.lean),
+# with no exploration.
 compile=./.lake/build/bin/deep-compile-check
 "$compile" "$dump"
 
@@ -160,4 +161,37 @@ grep -q 'local check of Core₀ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped write): $(grep -m1 'local check' <<<"$out" | cut -c1-160)"
+# A fault planted in a built system of Core₁: the delete guard of D9 dropped from a delete of a
+# parent, as a builder that forgot the children would. The local check of Core₁ must report it.
+python3 -I - "$dump" "$work/planted-d9.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+for l in lines:
+    m = l["model"]
+    keyed = not m["splits"] and any(e["keys"] for e in m["ents"]) and all(a["other"] is None for a in m["acts"])
+    acts = [a for a in l["ts"]["acts"] if any(isinstance(g, dict) and list(g)[0] == "all" for g in a["guards"])]
+    if keyed and acts:
+        a = acts[0]
+        a["guards"] = [g for g in a["guards"] if not (isinstance(g, dict) and list(g)[0] == "all")]
+        planted = l["name"]
+        break
+else:
+    sys.exit("check-lean-deep: no built system of Core₁ to drop a delete guard from")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted)
+PY
+if out=$("$compile" "$work/planted-d9.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped delete guard in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core₁ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped delete guard was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped delete guard): $(grep -m1 'local check of Core₁' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"

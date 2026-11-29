@@ -42,6 +42,7 @@ sequenceDiagram
       api__InspectionApi ->> entity__Inspection: status = 不適合（改善の指示）
     end
     api__InspectionApi -->> screen__InspectionScreen: done
+    screen__InspectionScreen ->> screen__DecisionScreen: 許可決定画面
   else guard fails
     api__InspectionApi -->> screen__InspectionScreen: rejected
   end
@@ -62,6 +63,7 @@ sequenceDiagram
     api__DecisionApi ->> entity__PermitApplication: update status 検査待 -> 許可
     api__DecisionApi -) api__PermitRegistrationApi: 営業許可の決定
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end

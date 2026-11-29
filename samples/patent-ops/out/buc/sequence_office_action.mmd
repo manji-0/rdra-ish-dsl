@@ -11,6 +11,7 @@ sequenceDiagram
   participant screen__OfficeActionScreen as 中間処理画面
   participant screen__ResponseDraftScreen as 応答案画面
   participant screen__DecisionScreen as 査定画面
+  participant screen__FeePaymentScreen as 特許料納付画面
   participant api__OfficeActionIntakeApi as 拒絶理由通知の受付 API
   participant usecase__InstructResponse as 応答方針の指示
   participant api__OfficeActionApi as 中間処理 API
@@ -41,6 +42,7 @@ sequenceDiagram
   usecase__InstructResponse ->> entity__OfficeAction: read
   usecase__InstructResponse ->> entity__PatentApplication: read
   usecase__InstructResponse -->> screen__OfficeActionScreen: done
+  screen__OfficeActionScreen ->> screen__ResponseDraftScreen: 応答案画面
   Note over screen__ResponseDraftScreen: 3. 意見書・補正書案の作成
   actor__PatentAttorney ->> screen__ResponseDraftScreen: 意見書・補正書案の作成
   screen__ResponseDraftScreen ->> api__OfficeActionApi: 中間処理 API
@@ -94,6 +96,7 @@ sequenceDiagram
     api__ResponseFilingApi ->> entity__OfficeAction: update status 応答案作成済 -> 応答済
     api__ResponseFilingApi -) extsystem__Jpo: 意見書・手続補正書の提出
     api__ResponseFilingApi -->> screen__ResponseDraftScreen: done
+    screen__ResponseDraftScreen ->> screen__OfficeActionScreen: 中間処理画面
   else guard fails
     api__ResponseFilingApi -->> screen__ResponseDraftScreen: rejected
   end
@@ -114,11 +117,13 @@ sequenceDiagram
   alt PatentApplication.status == 審査請求済（審査中）
     api__DecisionApi ->> entity__PatentApplication: update status 審査請求済（審査中） -> 特許査定
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__FeePaymentScreen: 特許料納付画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
-  Note over screen__DecisionScreen: 11. 拒絶査定の受領
-  actor__IpStaff ->> screen__DecisionScreen: 拒絶査定の受領
+  Note over screen__OfficeActionScreen: 11. 拒絶査定の受領
+  actor__IpStaff ->> screen__OfficeActionScreen: 拒絶査定の受領
+  screen__OfficeActionScreen ->> screen__DecisionScreen: 査定画面
   extsystem__Jpo ->> api__DecisionApi: 拒絶査定の謄本
   screen__DecisionScreen ->> api__DecisionApi: 査定 API
   alt PatentApplication.status == 審査請求済（審査中）

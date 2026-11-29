@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__BusinessOperator as 営業者
   actor actor__PermitClerk as 保健所 許可担当職員
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant screen__PermitNoticeScreen as 許可後の届出画面
   participant api__ChangeNoticeApi as 変更届 API
   participant api__ChangeReviewApi as 変更届確認 API
@@ -13,8 +14,9 @@ sequenceDiagram
   participant entity__BusinessPermit as 営業許可
   participant entity__ChangeNotice as 変更届
   participant entity__SuccessionNotice as 地位承継届
-  Note over screen__PermitNoticeScreen: 1. 変更届の提出
-  actor__BusinessOperator ->> screen__PermitNoticeScreen: 変更届の提出
+  Note over screen__PermitLedgerScreen: 1. 変更届の提出
+  actor__BusinessOperator ->> screen__PermitLedgerScreen: 変更届の提出
+  screen__PermitLedgerScreen ->> screen__PermitNoticeScreen: 許可後の届出画面
   screen__PermitNoticeScreen ->> api__ChangeNoticeApi: 変更届 API
   alt 許可が終わっていない（有効か停止中）: BusinessPermit.status in (有効, 営業停止中)
     api__ChangeNoticeApi ->> entity__BusinessPermit: read
@@ -53,6 +55,7 @@ sequenceDiagram
   alt SuccessionNotice.status == 受付
     api__SuccessionReviewApi ->> entity__SuccessionNotice: update status 受付 -> 受理
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: done
+    screen__PermitNoticeScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: rejected
   end

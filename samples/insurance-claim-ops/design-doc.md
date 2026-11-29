@@ -181,12 +181,14 @@ sequenceDiagram
   screen__AccidentReportScreen ->> api__CaseCreateApi: 事故受付 API
   api__CaseCreateApi ->> entity__ClaimCase: create
   api__CaseCreateApi -->> screen__AccidentReportScreen: done
+  screen__AccidentReportScreen ->> screen__CaseScreen: 事故案件画面
   Note over screen__AccidentReportScreen: 2. 事故の通知（代理店経由）
   actor__Agent ->> screen__AccidentReportScreen: 事故の通知（代理店経由）
   actor__ClaimReceptionist ->> screen__AccidentReportScreen: 事故の通知（代理店経由）
   screen__AccidentReportScreen ->> api__CaseCreateApi: 事故受付 API
   api__CaseCreateApi ->> entity__ClaimCase: create
   api__CaseCreateApi -->> screen__AccidentReportScreen: done
+  screen__AccidentReportScreen ->> screen__CaseScreen: 事故案件画面
   Note over screen__CaseScreen: 3. 初期対応（担当者の案内と手続の説明）
   actor__ClaimHandler ->> screen__CaseScreen: 初期対応（担当者の案内と手続の説明）
   screen__CaseScreen ->> api__CaseApi: 事故案件 API
@@ -222,6 +224,7 @@ sequenceDiagram
   actor actor__ClaimReceptionist as 事故受付担当
   actor actor__PolicyHolder as 契約者・被保険者
   participant screen__AccidentReportScreen as 事故受付画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__CaseCreateApi as 事故受付 API
   participant entity__ClaimCase as 事故案件（担保種目ごと）
   actor__ClaimReceptionist ->> screen__AccidentReportScreen: 事故の通知（保険会社へ）
@@ -229,6 +232,7 @@ sequenceDiagram
   screen__AccidentReportScreen ->> api__CaseCreateApi: 事故受付 API
   api__CaseCreateApi ->> entity__ClaimCase: create
   api__CaseCreateApi -->> screen__AccidentReportScreen: done
+  screen__AccidentReportScreen ->> screen__CaseScreen: 事故案件画面
 ```
 
 </details>
@@ -243,6 +247,7 @@ sequenceDiagram
   actor actor__Agent as 代理店
   actor actor__ClaimReceptionist as 事故受付担当
   participant screen__AccidentReportScreen as 事故受付画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__CaseCreateApi as 事故受付 API
   participant entity__ClaimCase as 事故案件（担保種目ごと）
   actor__Agent ->> screen__AccidentReportScreen: 事故の通知（代理店経由）
@@ -250,6 +255,7 @@ sequenceDiagram
   screen__AccidentReportScreen ->> api__CaseCreateApi: 事故受付 API
   api__CaseCreateApi ->> entity__ClaimCase: create
   api__CaseCreateApi -->> screen__AccidentReportScreen: done
+  screen__AccidentReportScreen ->> screen__CaseScreen: 事故案件画面
 ```
 
 </details>
@@ -366,15 +372,16 @@ sequenceDiagram
   participant usecase__DeclineSettlementService as 示談代行を行わない
   participant usecase__EndNegotiationUnresolved as 示談交渉の終了（不調）
   participant usecase__ReportSurvey as 損害調査の報告
-  participant screen__InvestigationScreen as 損害調査画面
   participant screen__CaseScreen as 事故案件画面
+  participant screen__InvestigationScreen as 損害調査画面
   participant api__InvestigationCreateApi as 損害調査依頼 API
   participant api__InvestigationApi as 損害調査 API
   participant entity__ClaimCase as 事故案件（担保種目ごと）
   participant entity__Investigation as 損害調査
   participant api__CaseApi as 事故案件 API
-  Note over screen__InvestigationScreen: 1. 損害調査の依頼
-  actor__ClaimHandler ->> screen__InvestigationScreen: 損害調査の依頼
+  Note over screen__CaseScreen: 1. 損害調査の依頼
+  actor__ClaimHandler ->> screen__CaseScreen: 損害調査の依頼
+  screen__CaseScreen ->> screen__InvestigationScreen: 損害調査画面
   screen__InvestigationScreen ->> api__InvestigationCreateApi: 損害調査依頼 API
   alt ClaimCase.status == 初期対応済
     Note over api__InvestigationCreateApi: transaction (API atomic boundary)
@@ -400,6 +407,7 @@ sequenceDiagram
     api__InvestigationApi ->> entity__Investigation: update status 調査中 -> 調査報告済
     api__InvestigationApi -) api__CaseApi: 損害調査の報告
     api__InvestigationApi -->> screen__InvestigationScreen: done
+    screen__InvestigationScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__InvestigationApi -->> screen__InvestigationScreen: rejected
   end
@@ -448,11 +456,13 @@ sequenceDiagram
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
+  participant screen__CaseScreen as 事故案件画面
   participant screen__InvestigationScreen as 損害調査画面
   participant api__InvestigationCreateApi as 損害調査依頼 API
   participant entity__ClaimCase as 事故案件（担保種目ごと）
   participant entity__Investigation as 損害調査
-  actor__ClaimHandler ->> screen__InvestigationScreen: 損害調査の依頼
+  actor__ClaimHandler ->> screen__CaseScreen: 損害調査の依頼
+  screen__CaseScreen ->> screen__InvestigationScreen: 損害調査画面
   screen__InvestigationScreen ->> api__InvestigationCreateApi: 損害調査依頼 API
   alt ClaimCase.status == 初期対応済
     Note over api__InvestigationCreateApi: transaction (API atomic boundary)
@@ -498,6 +508,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__Adjuster as アジャスター
   participant screen__InvestigationScreen as 損害調査画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__InvestigationApi as 損害調査 API
   participant entity__Investigation as 損害調査
   participant api__CaseApi as 事故案件 API
@@ -507,6 +518,7 @@ sequenceDiagram
     api__InvestigationApi ->> entity__Investigation: update status 調査中 -> 調査報告済
     api__InvestigationApi -) api__CaseApi: 損害調査の報告
     api__InvestigationApi -->> screen__InvestigationScreen: done
+    screen__InvestigationScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__InvestigationApi -->> screen__InvestigationScreen: rejected
   end
@@ -615,12 +627,14 @@ sequenceDiagram
   actor actor__RepairShop as 修理工場
   actor actor__Adjuster as アジャスター
   actor actor__ClaimHandler as 損害サービス担当者
+  participant screen__CaseScreen as 事故案件画面
   participant screen__RepairScreen as 修理見積画面
   participant api__RepairEstimateCreateApi as 修理見積提出 API
   participant api__RepairEstimateApi as 修理見積 API
   participant entity__RepairEstimate as 修理見積
-  Note over screen__RepairScreen: 1. 修理見積の提出
-  actor__RepairShop ->> screen__RepairScreen: 修理見積の提出
+  Note over screen__CaseScreen: 1. 修理見積の提出
+  actor__RepairShop ->> screen__CaseScreen: 修理見積の提出
+  screen__CaseScreen ->> screen__RepairScreen: 修理見積画面
   screen__RepairScreen ->> api__RepairEstimateCreateApi: 修理見積提出 API
   alt 車両・対物賠償の事故である: ClaimCase.coverage in (車両, 対物賠償)
     api__RepairEstimateCreateApi ->> entity__RepairEstimate: create
@@ -682,10 +696,12 @@ sequenceDiagram
 %% omitted: buc step medium permission condition
 sequenceDiagram
   actor actor__RepairShop as 修理工場
+  participant screen__CaseScreen as 事故案件画面
   participant screen__RepairScreen as 修理見積画面
   participant api__RepairEstimateCreateApi as 修理見積提出 API
   participant entity__RepairEstimate as 修理見積
-  actor__RepairShop ->> screen__RepairScreen: 修理見積の提出
+  actor__RepairShop ->> screen__CaseScreen: 修理見積の提出
+  screen__CaseScreen ->> screen__RepairScreen: 修理見積画面
   screen__RepairScreen ->> api__RepairEstimateCreateApi: 修理見積提出 API
   alt 車両・対物賠償の事故である: ClaimCase.coverage in (車両, 対物賠償)
     api__RepairEstimateCreateApi ->> entity__RepairEstimate: create
@@ -837,18 +853,22 @@ sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   actor actor__PolicyHolder as 契約者・被保険者
   actor actor__Victim as 被害者（損害賠償請求権者）
+  participant screen__CaseScreen as 事故案件画面
   participant screen__SettlementScreen as 示談画面
   participant api__CaseApi as 事故案件 API
   participant api__SettlementCreateApi as 示談代行開始 API
   participant api__SettlementApi as 示談 API
   participant entity__ClaimCase as 事故案件（担保種目ごと）
   participant entity__Settlement as 示談（示談代行）
-  Note over screen__SettlementScreen: 1. 示談代行の開始
-  actor__ClaimHandler ->> screen__SettlementScreen: 示談代行の開始
+  Note over screen__CaseScreen: 1. 示談代行の開始
+  actor__ClaimHandler ->> screen__CaseScreen: 示談代行の開始
+  screen__CaseScreen ->> screen__SettlementScreen: 示談画面
   screen__SettlementScreen ->> api__CaseApi: 事故案件 API
   alt 対人・対物賠償の事故で、被保険者に賠償責任がある: ClaimCase.coverage in (対人賠償, 対物賠償), ClaimCase.liability == 賠償責任あり and ClaimCase.status == 調査中
-    screen__SettlementScreen ->> api__SettlementCreateApi: 示談代行開始 API
+    Note over api__CaseApi: transaction 1 of OpenSettlement (1 of 2)
     api__CaseApi ->> entity__ClaimCase: update status 調査中 -> 示談交渉中
+    screen__SettlementScreen ->> api__SettlementCreateApi: 示談代行開始 API
+    Note over api__SettlementCreateApi: transaction 2 of OpenSettlement (2 of 2)
     api__SettlementCreateApi ->> entity__Settlement: create
     api__CaseApi -->> screen__SettlementScreen: done
   else guard fails
@@ -898,6 +918,7 @@ sequenceDiagram
     api__SettlementApi ->> entity__Settlement: update status 示談交渉中 -> 示談成立
     api__SettlementApi -) api__CaseApi: 示談の成立
     api__SettlementApi -->> screen__SettlementScreen: done
+    screen__SettlementScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__SettlementApi -->> screen__SettlementScreen: rejected
   end
@@ -931,16 +952,20 @@ sequenceDiagram
 %% omitted: buc step medium permission condition
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
+  participant screen__CaseScreen as 事故案件画面
   participant screen__SettlementScreen as 示談画面
   participant api__CaseApi as 事故案件 API
   participant api__SettlementCreateApi as 示談代行開始 API
   participant entity__ClaimCase as 事故案件（担保種目ごと）
   participant entity__Settlement as 示談（示談代行）
-  actor__ClaimHandler ->> screen__SettlementScreen: 示談代行の開始
+  actor__ClaimHandler ->> screen__CaseScreen: 示談代行の開始
+  screen__CaseScreen ->> screen__SettlementScreen: 示談画面
   screen__SettlementScreen ->> api__CaseApi: 事故案件 API
   alt 対人・対物賠償の事故で、被保険者に賠償責任がある: ClaimCase.coverage in (対人賠償, 対物賠償), ClaimCase.liability == 賠償責任あり and ClaimCase.status == 調査中
-    screen__SettlementScreen ->> api__SettlementCreateApi: 示談代行開始 API
+    Note over api__CaseApi: transaction 1 of OpenSettlement (1 of 2)
     api__CaseApi ->> entity__ClaimCase: update status 調査中 -> 示談交渉中
+    screen__SettlementScreen ->> api__SettlementCreateApi: 示談代行開始 API
+    Note over api__SettlementCreateApi: transaction 2 of OpenSettlement (2 of 2)
     api__SettlementCreateApi ->> entity__Settlement: create
     api__CaseApi -->> screen__SettlementScreen: done
   else guard fails
@@ -1053,6 +1078,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant screen__SettlementScreen as 示談画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__SettlementApi as 示談 API
   participant entity__Settlement as 示談（示談代行）
   participant api__CaseApi as 事故案件 API
@@ -1062,6 +1088,7 @@ sequenceDiagram
     api__SettlementApi ->> entity__Settlement: update status 示談交渉中 -> 示談成立
     api__SettlementApi -) api__CaseApi: 示談の成立
     api__SettlementApi -->> screen__SettlementScreen: done
+    screen__SettlementScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__SettlementApi -->> screen__SettlementScreen: rejected
   end
@@ -1131,13 +1158,15 @@ flowchart LR
 %% omitted: buc step medium permission event condition
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
+  participant screen__CaseScreen as 事故案件画面
   participant screen__JibaisekiScreen as 自賠責損害調査画面
   participant api__JibaisekiSurveyCreateApi as 自賠責損害調査依頼 API
   participant api__JibaisekiSurveyApi as 自賠責損害調査 API
   participant entity__JibaisekiSurvey as 自賠責損害調査
   participant extsystem__Giroj as 損害保険料率算出機構（自賠責損害調査事務所）
-  Note over screen__JibaisekiScreen: 1. 自賠責損害調査の依頼
-  actor__ClaimHandler ->> screen__JibaisekiScreen: 自賠責損害調査の依頼
+  Note over screen__CaseScreen: 1. 自賠責損害調査の依頼
+  actor__ClaimHandler ->> screen__CaseScreen: 自賠責損害調査の依頼
+  screen__CaseScreen ->> screen__JibaisekiScreen: 自賠責損害調査画面
   screen__JibaisekiScreen ->> api__JibaisekiSurveyCreateApi: 自賠責損害調査依頼 API
   alt 対人賠償・人身傷害の事故である: ClaimCase.coverage in (対人賠償, 人身傷害)
     api__JibaisekiSurveyCreateApi ->> entity__JibaisekiSurvey: create
@@ -1178,11 +1207,13 @@ sequenceDiagram
 %% omitted: buc step medium permission event condition
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
+  participant screen__CaseScreen as 事故案件画面
   participant screen__JibaisekiScreen as 自賠責損害調査画面
   participant api__JibaisekiSurveyCreateApi as 自賠責損害調査依頼 API
   participant entity__JibaisekiSurvey as 自賠責損害調査
   participant extsystem__Giroj as 損害保険料率算出機構（自賠責損害調査事務所）
-  actor__ClaimHandler ->> screen__JibaisekiScreen: 自賠責損害調査の依頼
+  actor__ClaimHandler ->> screen__CaseScreen: 自賠責損害調査の依頼
+  screen__CaseScreen ->> screen__JibaisekiScreen: 自賠責損害調査画面
   screen__JibaisekiScreen ->> api__JibaisekiSurveyCreateApi: 自賠責損害調査依頼 API
   alt 対人賠償・人身傷害の事故である: ClaimCase.coverage in (対人賠償, 人身傷害)
     api__JibaisekiSurveyCreateApi ->> entity__JibaisekiSurvey: create
@@ -1302,6 +1333,7 @@ sequenceDiagram
   actor actor__PolicyHolder as 契約者・被保険者
   actor actor__Victim as 被害者（損害賠償請求権者）
   participant timer__ClaimLimitation as 保険金請求権の時効（請求権が発生した時の翌日から3年）
+  participant screen__CaseScreen as 事故案件画面
   participant screen__ClaimScreen as 保険金請求画面
   participant screen__ClaimFormScreen as 請求書類の提出画面
   participant api__ClaimCreateApi as 請求案内 API
@@ -1309,8 +1341,9 @@ sequenceDiagram
   participant api__ClaimSubmitApi as 請求書類提出 API
   participant entity__Claim as 保険金請求
   participant api__CaseApi as 事故案件 API
-  Note over screen__ClaimScreen: 1. 請求書類の案内と送付
-  actor__ClaimHandler ->> screen__ClaimScreen: 請求書類の案内と送付
+  Note over screen__CaseScreen: 1. 請求書類の案内と送付
+  actor__ClaimHandler ->> screen__CaseScreen: 請求書類の案内と送付
+  screen__CaseScreen ->> screen__ClaimScreen: 保険金請求画面
   usecase__RespondInitially ->> api__ClaimCreateApi: 初期対応の完了
   screen__ClaimScreen ->> api__ClaimCreateApi: 請求案内 API
   api__ClaimCreateApi ->> entity__Claim: create
@@ -1331,6 +1364,7 @@ sequenceDiagram
   alt 等級の変動を説明して請求の意思を確かめた: Claim.grade_explained == true and Claim.status == 請求の案内済
     api__ClaimSubmitApi ->> entity__Claim: update status 請求の案内済 -> 請求書類の提出
     api__ClaimSubmitApi -->> screen__ClaimFormScreen: done
+    screen__ClaimFormScreen ->> screen__ClaimScreen: 保険金請求画面
   else guard fails
     api__ClaimSubmitApi -->> screen__ClaimFormScreen: rejected
   end
@@ -1382,10 +1416,12 @@ sequenceDiagram
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant usecase__RespondInitially as 初期対応（担当者の案内と手続の説明）
+  participant screen__CaseScreen as 事故案件画面
   participant screen__ClaimScreen as 保険金請求画面
   participant api__ClaimCreateApi as 請求案内 API
   participant entity__Claim as 保険金請求
-  actor__ClaimHandler ->> screen__ClaimScreen: 請求書類の案内と送付
+  actor__ClaimHandler ->> screen__CaseScreen: 請求書類の案内と送付
+  screen__CaseScreen ->> screen__ClaimScreen: 保険金請求画面
   usecase__RespondInitially ->> api__ClaimCreateApi: 初期対応の完了
   screen__ClaimScreen ->> api__ClaimCreateApi: 請求案内 API
   api__ClaimCreateApi ->> entity__Claim: create
@@ -1427,6 +1463,7 @@ sequenceDiagram
   actor actor__PolicyHolder as 契約者・被保険者
   actor actor__Victim as 被害者（損害賠償請求権者）
   participant screen__ClaimFormScreen as 請求書類の提出画面
+  participant screen__ClaimScreen as 保険金請求画面
   participant api__ClaimSubmitApi as 請求書類提出 API
   participant entity__Claim as 保険金請求
   actor__PolicyHolder ->> screen__ClaimFormScreen: 請求書類の提出
@@ -1435,6 +1472,7 @@ sequenceDiagram
   alt 等級の変動を説明して請求の意思を確かめた: Claim.grade_explained == true and Claim.status == 請求の案内済
     api__ClaimSubmitApi ->> entity__Claim: update status 請求の案内済 -> 請求書類の提出
     api__ClaimSubmitApi -->> screen__ClaimFormScreen: done
+    screen__ClaimFormScreen ->> screen__ClaimScreen: 保険金請求画面
   else guard fails
     api__ClaimSubmitApi -->> screen__ClaimFormScreen: rejected
   end
@@ -1608,6 +1646,7 @@ sequenceDiagram
   participant screen__ClaimScreen as 保険金請求画面
   participant screen__DecisionScreen as 支払査定画面
   participant screen__PaymentScreen as 支払画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__ClaimApi as 保険金請求 API
   participant api__DecisionApi as 支払査定 API
   participant api__PaymentCreateApi as 保険金支払 API
@@ -1636,8 +1675,9 @@ sequenceDiagram
   else guard fails
     api__ClaimApi -->> screen__ClaimScreen: rejected
   end
-  Note over screen__DecisionScreen: 3. 不正請求の疑いの登録
-  actor__ClaimHandler ->> screen__DecisionScreen: 不正請求の疑いの登録
+  Note over screen__ClaimScreen: 3. 不正請求の疑いの登録
+  actor__ClaimHandler ->> screen__ClaimScreen: 不正請求の疑いの登録
+  screen__ClaimScreen ->> screen__DecisionScreen: 支払査定画面
   extsystem__AccidentInfoExchange ->> api__DecisionApi: 他社での事故受付の判明
   screen__DecisionScreen ->> api__DecisionApi: 支払査定 API
   alt 請求書類の提出から決裁の前である: Claim.status in (請求書類の提出, 請求完了)
@@ -1657,6 +1697,7 @@ sequenceDiagram
       api__DecisionApi ->> entity__Claim: status = 不払決定
     end
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PaymentScreen: 支払画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -1671,6 +1712,7 @@ sequenceDiagram
       api__DecisionApi ->> entity__Claim: status = 不払決定
     end
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PaymentScreen: 支払画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -1704,6 +1746,7 @@ sequenceDiagram
     api__PaymentCreateApi -) api__CaseApi: 保険金の支払
     api__PaymentCreateApi -) api__SubrogationCreateApi: 保険金の支払
     api__PaymentCreateApi -->> screen__PaymentScreen: done
+    screen__PaymentScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__PaymentCreateApi -->> screen__PaymentScreen: rejected
   end
@@ -1782,10 +1825,12 @@ sequenceDiagram
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant extsystem__AccidentInfoExchange as 自動車事故情報交換システム（損保協会の共同利用制度）
+  participant screen__ClaimScreen as 保険金請求画面
   participant screen__DecisionScreen as 支払査定画面
   participant api__DecisionApi as 支払査定 API
   participant entity__Claim as 保険金請求
-  actor__ClaimHandler ->> screen__DecisionScreen: 不正請求の疑いの登録
+  actor__ClaimHandler ->> screen__ClaimScreen: 不正請求の疑いの登録
+  screen__ClaimScreen ->> screen__DecisionScreen: 支払査定画面
   extsystem__AccidentInfoExchange ->> api__DecisionApi: 他社での事故受付の判明
   screen__DecisionScreen ->> api__DecisionApi: 支払査定 API
   alt 請求書類の提出から決裁の前である: Claim.status in (請求書類の提出, 請求完了)
@@ -1807,6 +1852,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__PaymentApprover as 支払決裁者
   participant screen__DecisionScreen as 支払査定画面
+  participant screen__PaymentScreen as 支払画面
   participant api__DecisionApi as 支払査定 API
   participant entity__Claim as 保険金請求
   actor__PaymentApprover ->> screen__DecisionScreen: 支払・不払の決裁
@@ -1819,6 +1865,7 @@ sequenceDiagram
       api__DecisionApi ->> entity__Claim: status = 不払決定
     end
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PaymentScreen: 支払画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -1835,6 +1882,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__SeniorApprover as 上位決裁者（不正請求対応）
   participant screen__DecisionScreen as 支払査定画面
+  participant screen__PaymentScreen as 支払画面
   participant api__DecisionApi as 支払査定 API
   participant entity__Claim as 保険金請求
   actor__SeniorApprover ->> screen__DecisionScreen: 疑義事案の支払・不払の決裁
@@ -1847,6 +1895,7 @@ sequenceDiagram
       api__DecisionApi ->> entity__Claim: status = 不払決定
     end
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PaymentScreen: 支払画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -1913,6 +1962,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant screen__PaymentScreen as 支払画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__PaymentCreateApi as 保険金支払 API
   participant entity__Claim as 保険金請求
   participant entity__Payment as 保険金の支払
@@ -1927,6 +1977,7 @@ sequenceDiagram
     api__PaymentCreateApi -) api__CaseApi: 保険金の支払
     api__PaymentCreateApi -) api__SubrogationCreateApi: 保険金の支払
     api__PaymentCreateApi -->> screen__PaymentScreen: done
+    screen__PaymentScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__PaymentCreateApi -->> screen__PaymentScreen: rejected
   end
@@ -2044,12 +2095,14 @@ sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant usecase__PayClaim as 保険金の支払
   participant timer__SubrogationLimitation as 求償する債権の時効（損害と加害者を知った時から3年、人身損害は5年）
+  participant screen__PaymentScreen as 支払画面
   participant screen__SubrogationScreen as 求償画面
   participant api__SubrogationCreateApi as 求償開始 API
   participant api__SubrogationApi as 求償 API
   participant entity__Subrogation as 求償（請求権代位）
-  Note over screen__SubrogationScreen: 1. 求償の開始
-  actor__ClaimHandler ->> screen__SubrogationScreen: 求償の開始
+  Note over screen__PaymentScreen: 1. 求償の開始
+  actor__ClaimHandler ->> screen__PaymentScreen: 求償の開始
+  screen__PaymentScreen ->> screen__SubrogationScreen: 求償画面
   usecase__PayClaim ->> api__SubrogationCreateApi: 保険金の支払
   screen__SubrogationScreen ->> api__SubrogationCreateApi: 求償開始 API
   alt 保険金を支払った請求で、まだ求償していない: (Claim.status == 支払済).none(Subrogation)
@@ -2102,10 +2155,12 @@ sequenceDiagram
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant usecase__PayClaim as 保険金の支払
+  participant screen__PaymentScreen as 支払画面
   participant screen__SubrogationScreen as 求償画面
   participant api__SubrogationCreateApi as 求償開始 API
   participant entity__Subrogation as 求償（請求権代位）
-  actor__ClaimHandler ->> screen__SubrogationScreen: 求償の開始
+  actor__ClaimHandler ->> screen__PaymentScreen: 求償の開始
+  screen__PaymentScreen ->> screen__SubrogationScreen: 求償画面
   usecase__PayClaim ->> api__SubrogationCreateApi: 保険金の支払
   screen__SubrogationScreen ->> api__SubrogationCreateApi: 求償開始 API
   alt 保険金を支払った請求で、まだ求償していない: (Claim.status == 支払済).none(Subrogation)
@@ -2241,13 +2296,15 @@ sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant extsystem__SonpoAdrCenter as そんぽADRセンター（日本損害保険協会）
   actor actor__SeniorApprover as 上位決裁者（不正請求対応）
+  participant screen__DecisionScreen as 支払査定画面
   participant screen__ComplaintScreen as 苦情・ADR 画面
   participant api__ComplaintCreateApi as 苦情受付 API
   participant api__ComplaintApi as 苦情・ADR API
   participant entity__Complaint as 苦情・紛争
-  Note over screen__ComplaintScreen: 1. 苦情の申出
-  actor__PolicyHolder ->> screen__ComplaintScreen: 苦情の申出
-  actor__Victim ->> screen__ComplaintScreen: 苦情の申出
+  Note over screen__DecisionScreen: 1. 苦情の申出
+  actor__PolicyHolder ->> screen__DecisionScreen: 苦情の申出
+  actor__Victim ->> screen__DecisionScreen: 苦情の申出
+  screen__DecisionScreen ->> screen__ComplaintScreen: 苦情・ADR 画面
   usecase__NotifyDenial ->> api__ComplaintCreateApi: 不払いの通知
   screen__ComplaintScreen ->> api__ComplaintCreateApi: 苦情受付 API
   api__ComplaintCreateApi ->> entity__Complaint: create
@@ -2357,11 +2414,13 @@ sequenceDiagram
   actor actor__PolicyHolder as 契約者・被保険者
   actor actor__Victim as 被害者（損害賠償請求権者）
   participant usecase__NotifyDenial as 不払いの通知
+  participant screen__DecisionScreen as 支払査定画面
   participant screen__ComplaintScreen as 苦情・ADR 画面
   participant api__ComplaintCreateApi as 苦情受付 API
   participant entity__Complaint as 苦情・紛争
-  actor__PolicyHolder ->> screen__ComplaintScreen: 苦情の申出
-  actor__Victim ->> screen__ComplaintScreen: 苦情の申出
+  actor__PolicyHolder ->> screen__DecisionScreen: 苦情の申出
+  actor__Victim ->> screen__DecisionScreen: 苦情の申出
+  screen__DecisionScreen ->> screen__ComplaintScreen: 苦情・ADR 画面
   usecase__NotifyDenial ->> api__ComplaintCreateApi: 不払いの通知
   screen__ComplaintScreen ->> api__ComplaintCreateApi: 苦情受付 API
   api__ComplaintCreateApi ->> entity__Complaint: create

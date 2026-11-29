@@ -7,6 +7,7 @@ sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__MonitoringPlanScreen as 監視指導計画画面
   participant screen__SiteVisitScreen as 立入検査画面
+  participant screen__DispositionScreen as 不利益処分画面
   participant api__MonitoringPlanApi as 監視指導計画 API
   participant api__MonitoringPlanPublishApi as 監視指導計画公表 API
   participant api__SiteVisitApi as 立入検査予定 API
@@ -29,8 +30,9 @@ sequenceDiagram
   else guard fails
     api__MonitoringPlanPublishApi -->> screen__MonitoringPlanScreen: rejected
   end
-  Note over screen__SiteVisitScreen: 3. 立入検査の予定
-  actor__FoodSanitationInspector ->> screen__SiteVisitScreen: 立入検査の予定
+  Note over screen__MonitoringPlanScreen: 3. 立入検査の予定
+  actor__FoodSanitationInspector ->> screen__MonitoringPlanScreen: 立入検査の予定
+  screen__MonitoringPlanScreen ->> screen__SiteVisitScreen: 立入検査画面
   screen__SiteVisitScreen ->> api__SiteVisitApi: 立入検査予定 API
   alt 監視指導計画が公表されている: MonitoringPlan.status == 公表済
     api__SiteVisitApi ->> entity__MonitoringPlan: read
@@ -55,6 +57,7 @@ sequenceDiagram
     api__SiteVisitResultApi ->> entity__SiteVisit: update status 予定 -> 違反あり
     api__SiteVisitResultApi -) api__DispositionDraftApi: 立入検査での違反の発見
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: done
+    screen__SiteVisitScreen ->> screen__DispositionScreen: 不利益処分画面
   else guard fails
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: rejected
   end

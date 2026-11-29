@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
   participant screen__OpinionProcedureScreen as 聴聞・弁明画面
+  participant screen__DispositionScreen as 不利益処分画面
   participant api__OpinionProcedureApi as 意見陳述 API
   participant entity__Disposition as 不利益処分
   actor__PermitClerk ->> screen__OpinionProcedureScreen: 聴聞の実施
@@ -11,6 +12,7 @@ sequenceDiagram
   alt 聴聞を執る処分である: Disposition.procedure == 聴聞 and Disposition.status == 意見陳述の通知済
     api__OpinionProcedureApi ->> entity__Disposition: update status 意見陳述の通知済 -> 意見陳述の手続終了
     api__OpinionProcedureApi -->> screen__OpinionProcedureScreen: done
+    screen__OpinionProcedureScreen ->> screen__DispositionScreen: 不利益処分画面
   else guard fails
     api__OpinionProcedureApi -->> screen__OpinionProcedureScreen: rejected
   end

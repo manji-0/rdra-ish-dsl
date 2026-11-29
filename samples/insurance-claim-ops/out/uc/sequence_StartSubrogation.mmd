@@ -4,10 +4,12 @@
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant usecase__PayClaim as 保険金の支払
+  participant screen__PaymentScreen as 支払画面
   participant screen__SubrogationScreen as 求償画面
   participant api__SubrogationCreateApi as 求償開始 API
   participant entity__Subrogation as 求償（請求権代位）
-  actor__ClaimHandler ->> screen__SubrogationScreen: 求償の開始
+  actor__ClaimHandler ->> screen__PaymentScreen: 求償の開始
+  screen__PaymentScreen ->> screen__SubrogationScreen: 求償画面
   usecase__PayClaim ->> api__SubrogationCreateApi: 保険金の支払
   screen__SubrogationScreen ->> api__SubrogationCreateApi: 求償開始 API
   alt 保険金を支払った請求で、まだ求償していない: (Claim.status == 支払済).none(Subrogation)

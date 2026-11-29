@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__Inventor as 発明者
   participant screen__DisclosureFormScreen as 発明届出書画面
+  participant screen__DisclosureReviewScreen as 届出受付画面
   participant api__SubmitDisclosureApi as 発明届出 API
   participant entity__Employee as 従業者
   participant entity__InventionDisclosure as 発明届出
@@ -14,3 +15,4 @@ sequenceDiagram
   api__SubmitDisclosureApi ->> entity__InventionDisclosure: create
   api__SubmitDisclosureApi -) api__DisclosureReviewApi: 発明届出の提出
   api__SubmitDisclosureApi -->> screen__DisclosureFormScreen: done
+  screen__DisclosureFormScreen ->> screen__DisclosureReviewScreen: 届出受付画面

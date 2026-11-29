@@ -27,6 +27,7 @@ sequenceDiagram
   alt InventionDisclosure.status == 先行技術調査中
     api__PriorArtSearchApi ->> entity__InventionDisclosure: update status 先行技術調査中 -> 調査済
     api__PriorArtSearchApi -->> screen__PriorArtSearchScreen: done
+    screen__PriorArtSearchScreen ->> screen__FilingDecisionScreen: 出願審議画面
   else guard fails
     api__PriorArtSearchApi -->> screen__PriorArtSearchScreen: rejected
   end

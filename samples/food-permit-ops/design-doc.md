@@ -109,6 +109,8 @@ sequenceDiagram
   actor actor__BusinessOperator as 営業者
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__ConsultationScreen as 事前相談記録画面
+  participant screen__ApplicationScreen as 許可申請受付画面
+  participant screen__NotificationScreen as 営業届画面
   participant api__ConsultationApi as 事前相談 API
   participant usecase__ReviewFloorPlan as 図面の確認と施設基準の説明
   participant api__ClassificationApi as 営業の種類の判定 API
@@ -136,6 +138,10 @@ sequenceDiagram
       api__ClassificationApi ->> entity__Consultation: status = 許可・届出とも不要
     end
     api__ClassificationApi -->> screen__ConsultationScreen: done
+    screen__ConsultationScreen ->> screen__ApplicationScreen: 許可申請受付画面
+    opt other navigation
+      screen__ConsultationScreen ->> screen__NotificationScreen: 営業届画面
+    end
   else guard fails
     api__ClassificationApi -->> screen__ConsultationScreen: rejected
   end
@@ -194,6 +200,8 @@ sequenceDiagram
 sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__ConsultationScreen as 事前相談記録画面
+  participant screen__ApplicationScreen as 許可申請受付画面
+  participant screen__NotificationScreen as 営業届画面
   participant api__ClassificationApi as 営業の種類の判定 API
   participant entity__Consultation as 事前相談
   actor__FoodSanitationInspector ->> screen__ConsultationScreen: 営業の種類の判定
@@ -208,6 +216,10 @@ sequenceDiagram
       api__ClassificationApi ->> entity__Consultation: status = 許可・届出とも不要
     end
     api__ClassificationApi -->> screen__ConsultationScreen: done
+    screen__ConsultationScreen ->> screen__ApplicationScreen: 許可申請受付画面
+    opt other navigation
+      screen__ConsultationScreen ->> screen__NotificationScreen: 営業届画面
+    end
   else guard fails
     api__ClassificationApi -->> screen__ConsultationScreen: rejected
   end
@@ -287,6 +299,7 @@ sequenceDiagram
   participant extsystem__FoodSanitationSystem as 食品衛生申請等システム（厚生労働省）
   participant screen__ApplicationScreen as 許可申請受付画面
   participant screen__ApplicationReviewScreen as 申請審査画面
+  participant screen__InspectionScreen as 施設検査画面
   participant api__ApplicationIntakeApi as 許可申請受付 API
   participant api__FeePaymentApi as 手数料納付 API
   participant api__ApplicationReviewApi as 申請審査 API
@@ -314,12 +327,14 @@ sequenceDiagram
   else guard fails
     api__FeePaymentApi -->> screen__ApplicationScreen: rejected
   end
-  Note over screen__ApplicationReviewScreen: 4. 申請内容の確認と受理
-  actor__PermitClerk ->> screen__ApplicationReviewScreen: 申請内容の確認と受理
+  Note over screen__ApplicationScreen: 4. 申請内容の確認と受理
+  actor__PermitClerk ->> screen__ApplicationScreen: 申請内容の確認と受理
+  screen__ApplicationScreen ->> screen__ApplicationReviewScreen: 申請審査画面
   screen__ApplicationReviewScreen ->> api__ApplicationReviewApi: 申請審査 API
   alt 手数料が納められている: PermitApplication.fee_paid == true and PermitApplication.status == 申請内容確認待
     api__ApplicationReviewApi ->> entity__PermitApplication: update status 申請内容確認待 -> 検査待
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: done
+    screen__ApplicationReviewScreen ->> screen__InspectionScreen: 施設検査画面
   else guard fails
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: rejected
   end
@@ -330,6 +345,7 @@ sequenceDiagram
     api__ApplicationReviewApi ->> entity__PermitApplication: update status 申請内容確認待 -> 差戻し・補正中, status 検査待 -> 差戻し・補正中
     api__ApplicationReviewApi -) extsystem__FoodSanitationSystem: 申請の差戻し
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: done
+    screen__ApplicationReviewScreen ->> screen__ApplicationScreen: 許可申請受付画面
   else guard fails
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: rejected
   end
@@ -436,14 +452,18 @@ sequenceDiagram
 %% omitted: buc step medium permission condition
 sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
+  participant screen__ApplicationScreen as 許可申請受付画面
   participant screen__ApplicationReviewScreen as 申請審査画面
+  participant screen__InspectionScreen as 施設検査画面
   participant api__ApplicationReviewApi as 申請審査 API
   participant entity__PermitApplication as 営業許可申請
-  actor__PermitClerk ->> screen__ApplicationReviewScreen: 申請内容の確認と受理
+  actor__PermitClerk ->> screen__ApplicationScreen: 申請内容の確認と受理
+  screen__ApplicationScreen ->> screen__ApplicationReviewScreen: 申請審査画面
   screen__ApplicationReviewScreen ->> api__ApplicationReviewApi: 申請審査 API
   alt 手数料が納められている: PermitApplication.fee_paid == true and PermitApplication.status == 申請内容確認待
     api__ApplicationReviewApi ->> entity__PermitApplication: update status 申請内容確認待 -> 検査待
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: done
+    screen__ApplicationReviewScreen ->> screen__InspectionScreen: 施設検査画面
   else guard fails
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: rejected
   end
@@ -460,6 +480,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
   participant screen__ApplicationReviewScreen as 申請審査画面
+  participant screen__ApplicationScreen as 許可申請受付画面
   participant api__ApplicationReviewApi as 申請審査 API
   participant entity__PermitApplication as 営業許可申請
   participant extsystem__FoodSanitationSystem as 食品衛生申請等システム（厚生労働省）
@@ -469,6 +490,7 @@ sequenceDiagram
     api__ApplicationReviewApi ->> entity__PermitApplication: update status 申請内容確認待 -> 差戻し・補正中, status 検査待 -> 差戻し・補正中
     api__ApplicationReviewApi -) extsystem__FoodSanitationSystem: 申請の差戻し
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: done
+    screen__ApplicationReviewScreen ->> screen__ApplicationScreen: 許可申請受付画面
   else guard fails
     api__ApplicationReviewApi -->> screen__ApplicationReviewScreen: rejected
   end
@@ -648,6 +670,7 @@ sequenceDiagram
       api__InspectionApi ->> entity__Inspection: status = 不適合（改善の指示）
     end
     api__InspectionApi -->> screen__InspectionScreen: done
+    screen__InspectionScreen ->> screen__DecisionScreen: 許可決定画面
   else guard fails
     api__InspectionApi -->> screen__InspectionScreen: rejected
   end
@@ -668,6 +691,7 @@ sequenceDiagram
     api__DecisionApi ->> entity__PermitApplication: update status 検査待 -> 許可
     api__DecisionApi -) api__PermitRegistrationApi: 営業許可の決定
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -769,6 +793,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__InspectionScreen as 施設検査画面
+  participant screen__DecisionScreen as 許可決定画面
   participant api__InspectionApi as 施設検査 API
   participant entity__Inspection as 施設検査
   actor__FoodSanitationInspector ->> screen__InspectionScreen: 施設検査の実施
@@ -781,6 +806,7 @@ sequenceDiagram
       api__InspectionApi ->> entity__Inspection: status = 不適合（改善の指示）
     end
     api__InspectionApi -->> screen__InspectionScreen: done
+    screen__InspectionScreen ->> screen__DecisionScreen: 許可決定画面
   else guard fails
     api__InspectionApi -->> screen__InspectionScreen: rejected
   end
@@ -820,6 +846,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__PermitAuthority as 都道府県知事等（保健所設置市長・特別区長）
   participant screen__DecisionScreen as 許可決定画面
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant api__DecisionApi as 許可決定 API
   participant entity__Inspection as 施設検査
   participant entity__PermitApplication as 営業許可申請
@@ -831,6 +858,7 @@ sequenceDiagram
     api__DecisionApi ->> entity__PermitApplication: update status 検査待 -> 許可
     api__DecisionApi -) api__PermitRegistrationApi: 営業許可の決定
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -1058,6 +1086,7 @@ sequenceDiagram
   participant usecase__RenewPermit as 更新の許可の決定
   participant timer__PermitTermEnd as 有効期間の満了（5年以上、自治体が定める）
   participant screen__InspectionScreen as 施設検査画面
+  participant screen__DecisionScreen as 許可決定画面
   participant screen__PermitLedgerScreen as 許可台帳画面
   participant screen__RenewalScreen as 更新申請画面
   participant api__InspectionScheduleApi as 施設検査予定 API
@@ -1091,6 +1120,7 @@ sequenceDiagram
       api__InspectionApi ->> entity__Inspection: status = 不適合（改善の指示）
     end
     api__InspectionApi -->> screen__InspectionScreen: done
+    screen__InspectionScreen ->> screen__DecisionScreen: 許可決定画面
   else guard fails
     api__InspectionApi -->> screen__InspectionScreen: rejected
   end
@@ -1102,6 +1132,7 @@ sequenceDiagram
   api__PermitTermApi ->> entity__BusinessPermit: update
   usecase__SendExpiryNotice ->> entity__BusinessPermit: read
   api__PermitTermApi -->> screen__PermitLedgerScreen: done
+  screen__PermitLedgerScreen ->> screen__RenewalScreen: 更新申請画面
   Note over screen__RenewalScreen: 4. 継続（更新）の申請
   actor__BusinessOperator ->> screen__RenewalScreen: 継続（更新）の申請
   screen__RenewalScreen ->> api__RenewalApi: 更新申請 API
@@ -1109,6 +1140,7 @@ sequenceDiagram
     api__RenewalApi ->> entity__BusinessPermit: read
     api__RenewalApi ->> entity__PermitApplication: create kind=renewal
     api__RenewalApi -->> screen__RenewalScreen: done
+    screen__RenewalScreen ->> screen__InspectionScreen: 施設検査画面
   else guard fails
     api__RenewalApi -->> screen__RenewalScreen: rejected
   end
@@ -1162,6 +1194,7 @@ sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
   participant timer__ExpiryNoticeDue as 満了通知の発送（有効期間満了の2か月前）
   participant screen__PermitLedgerScreen as 許可台帳画面
+  participant screen__RenewalScreen as 更新申請画面
   participant api__PermitTermApi as 有効期間 API
   participant usecase__SendExpiryNotice as 満了通知の発送
   participant entity__BusinessPermit as 営業許可
@@ -1172,6 +1205,7 @@ sequenceDiagram
   api__PermitTermApi ->> entity__BusinessPermit: update
   usecase__SendExpiryNotice ->> entity__BusinessPermit: read
   api__PermitTermApi -->> screen__PermitLedgerScreen: done
+  screen__PermitLedgerScreen ->> screen__RenewalScreen: 更新申請画面
 ```
 
 </details>
@@ -1185,6 +1219,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__BusinessOperator as 営業者
   participant screen__RenewalScreen as 更新申請画面
+  participant screen__InspectionScreen as 施設検査画面
   participant api__RenewalApi as 更新申請 API
   participant entity__BusinessPermit as 営業許可
   participant entity__PermitApplication as 営業許可申請
@@ -1194,6 +1229,7 @@ sequenceDiagram
     api__RenewalApi ->> entity__BusinessPermit: read
     api__RenewalApi ->> entity__PermitApplication: create kind=renewal
     api__RenewalApi -->> screen__RenewalScreen: done
+    screen__RenewalScreen ->> screen__InspectionScreen: 施設検査画面
   else guard fails
     api__RenewalApi -->> screen__RenewalScreen: rejected
   end
@@ -1325,6 +1361,7 @@ flowchart LR
 sequenceDiagram
   actor actor__BusinessOperator as 営業者
   actor actor__PermitClerk as 保健所 許可担当職員
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant screen__PermitNoticeScreen as 許可後の届出画面
   participant api__ChangeNoticeApi as 変更届 API
   participant api__ChangeReviewApi as 変更届確認 API
@@ -1334,8 +1371,9 @@ sequenceDiagram
   participant entity__BusinessPermit as 営業許可
   participant entity__ChangeNotice as 変更届
   participant entity__SuccessionNotice as 地位承継届
-  Note over screen__PermitNoticeScreen: 1. 変更届の提出
-  actor__BusinessOperator ->> screen__PermitNoticeScreen: 変更届の提出
+  Note over screen__PermitLedgerScreen: 1. 変更届の提出
+  actor__BusinessOperator ->> screen__PermitLedgerScreen: 変更届の提出
+  screen__PermitLedgerScreen ->> screen__PermitNoticeScreen: 許可後の届出画面
   screen__PermitNoticeScreen ->> api__ChangeNoticeApi: 変更届 API
   alt 許可が終わっていない（有効か停止中）: BusinessPermit.status in (有効, 営業停止中)
     api__ChangeNoticeApi ->> entity__BusinessPermit: read
@@ -1374,6 +1412,7 @@ sequenceDiagram
   alt SuccessionNotice.status == 受付
     api__SuccessionReviewApi ->> entity__SuccessionNotice: update status 受付 -> 受理
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: done
+    screen__PermitNoticeScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: rejected
   end
@@ -1404,11 +1443,13 @@ sequenceDiagram
 %% omitted: buc step medium permission condition
 sequenceDiagram
   actor actor__BusinessOperator as 営業者
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant screen__PermitNoticeScreen as 許可後の届出画面
   participant api__ChangeNoticeApi as 変更届 API
   participant entity__BusinessPermit as 営業許可
   participant entity__ChangeNotice as 変更届
-  actor__BusinessOperator ->> screen__PermitNoticeScreen: 変更届の提出
+  actor__BusinessOperator ->> screen__PermitLedgerScreen: 変更届の提出
+  screen__PermitLedgerScreen ->> screen__PermitNoticeScreen: 許可後の届出画面
   screen__PermitNoticeScreen ->> api__ChangeNoticeApi: 変更届 API
   alt 許可が終わっていない（有効か停止中）: BusinessPermit.status in (有効, 営業停止中)
     api__ChangeNoticeApi ->> entity__BusinessPermit: read
@@ -1483,6 +1524,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
   participant screen__PermitNoticeScreen as 許可後の届出画面
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant api__SuccessionReviewApi as 地位承継届受理 API
   participant entity__SuccessionNotice as 地位承継届
   actor__PermitClerk ->> screen__PermitNoticeScreen: 地位承継届の受理
@@ -1490,6 +1532,7 @@ sequenceDiagram
   alt SuccessionNotice.status == 受付
     api__SuccessionReviewApi ->> entity__SuccessionNotice: update status 受付 -> 受理
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: done
+    screen__PermitNoticeScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: rejected
   end
@@ -1760,6 +1803,7 @@ sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__MonitoringPlanScreen as 監視指導計画画面
   participant screen__SiteVisitScreen as 立入検査画面
+  participant screen__DispositionScreen as 不利益処分画面
   participant api__MonitoringPlanApi as 監視指導計画 API
   participant api__MonitoringPlanPublishApi as 監視指導計画公表 API
   participant api__SiteVisitApi as 立入検査予定 API
@@ -1782,8 +1826,9 @@ sequenceDiagram
   else guard fails
     api__MonitoringPlanPublishApi -->> screen__MonitoringPlanScreen: rejected
   end
-  Note over screen__SiteVisitScreen: 3. 立入検査の予定
-  actor__FoodSanitationInspector ->> screen__SiteVisitScreen: 立入検査の予定
+  Note over screen__MonitoringPlanScreen: 3. 立入検査の予定
+  actor__FoodSanitationInspector ->> screen__MonitoringPlanScreen: 立入検査の予定
+  screen__MonitoringPlanScreen ->> screen__SiteVisitScreen: 立入検査画面
   screen__SiteVisitScreen ->> api__SiteVisitApi: 立入検査予定 API
   alt 監視指導計画が公表されている: MonitoringPlan.status == 公表済
     api__SiteVisitApi ->> entity__MonitoringPlan: read
@@ -1808,6 +1853,7 @@ sequenceDiagram
     api__SiteVisitResultApi ->> entity__SiteVisit: update status 予定 -> 違反あり
     api__SiteVisitResultApi -) api__DispositionDraftApi: 立入検査での違反の発見
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: done
+    screen__SiteVisitScreen ->> screen__DispositionScreen: 不利益処分画面
   else guard fails
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: rejected
   end
@@ -1873,11 +1919,13 @@ sequenceDiagram
 %% omitted: buc step medium permission condition
 sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
+  participant screen__MonitoringPlanScreen as 監視指導計画画面
   participant screen__SiteVisitScreen as 立入検査画面
   participant api__SiteVisitApi as 立入検査予定 API
   participant entity__MonitoringPlan as 監視指導計画
   participant entity__SiteVisit as 立入検査
-  actor__FoodSanitationInspector ->> screen__SiteVisitScreen: 立入検査の予定
+  actor__FoodSanitationInspector ->> screen__MonitoringPlanScreen: 立入検査の予定
+  screen__MonitoringPlanScreen ->> screen__SiteVisitScreen: 立入検査画面
   screen__SiteVisitScreen ->> api__SiteVisitApi: 立入検査予定 API
   alt 監視指導計画が公表されている: MonitoringPlan.status == 公表済
     api__SiteVisitApi ->> entity__MonitoringPlan: read
@@ -1922,6 +1970,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__SiteVisitScreen as 立入検査画面
+  participant screen__DispositionScreen as 不利益処分画面
   participant api__SiteVisitResultApi as 立入検査結果 API
   participant entity__SiteVisit as 立入検査
   participant api__DispositionDraftApi as 処分起案 API
@@ -1931,6 +1980,7 @@ sequenceDiagram
     api__SiteVisitResultApi ->> entity__SiteVisit: update status 予定 -> 違反あり
     api__SiteVisitResultApi -) api__DispositionDraftApi: 立入検査での違反の発見
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: done
+    screen__SiteVisitScreen ->> screen__DispositionScreen: 不利益処分画面
   else guard fails
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: rejected
   end
@@ -2051,8 +2101,9 @@ sequenceDiagram
   api__DispositionDraftApi ->> entity__BusinessPermit: read
   api__DispositionDraftApi ->> entity__Disposition: create procedure in (聴聞, 弁明の機会の付与 [取消ではない処分である], 意見陳述の省略（行政手続法13条2項3号） [施設の整備改善命令である])
   api__DispositionDraftApi -->> screen__DispositionScreen: done
-  Note over screen__OpinionProcedureScreen: 2. 聴聞・弁明の通知
-  actor__PermitClerk ->> screen__OpinionProcedureScreen: 聴聞・弁明の通知
+  Note over screen__DispositionScreen: 2. 聴聞・弁明の通知
+  actor__PermitClerk ->> screen__DispositionScreen: 聴聞・弁明の通知
+  screen__DispositionScreen ->> screen__OpinionProcedureScreen: 聴聞・弁明画面
   screen__OpinionProcedureScreen ->> api__OpinionProcedureApi: 意見陳述 API
   alt 意見陳述の手続を執る処分である: Disposition.procedure in (聴聞, 弁明の機会の付与) and Disposition.status == 処分案
     api__OpinionProcedureApi ->> entity__Disposition: update status 処分案 -> 意見陳述の通知済
@@ -2066,6 +2117,7 @@ sequenceDiagram
   alt 聴聞を執る処分である: Disposition.procedure == 聴聞 and Disposition.status == 意見陳述の通知済
     api__OpinionProcedureApi ->> entity__Disposition: update status 意見陳述の通知済 -> 意見陳述の手続終了
     api__OpinionProcedureApi -->> screen__OpinionProcedureScreen: done
+    screen__OpinionProcedureScreen ->> screen__DispositionScreen: 不利益処分画面
   else guard fails
     api__OpinionProcedureApi -->> screen__OpinionProcedureScreen: rejected
   end
@@ -2097,6 +2149,7 @@ sequenceDiagram
     api__DispositionApi -) api__PublicationApi: 不利益処分の決定
     api__DispositionApi -) api__PermitApi: 営業停止の決定
     api__DispositionApi -->> screen__DispositionScreen: done
+    screen__DispositionScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__DispositionApi -->> screen__DispositionScreen: rejected
   end
@@ -2225,10 +2278,12 @@ sequenceDiagram
 %% omitted: buc step medium permission condition
 sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
+  participant screen__DispositionScreen as 不利益処分画面
   participant screen__OpinionProcedureScreen as 聴聞・弁明画面
   participant api__OpinionProcedureApi as 意見陳述 API
   participant entity__Disposition as 不利益処分
-  actor__PermitClerk ->> screen__OpinionProcedureScreen: 聴聞・弁明の通知
+  actor__PermitClerk ->> screen__DispositionScreen: 聴聞・弁明の通知
+  screen__DispositionScreen ->> screen__OpinionProcedureScreen: 聴聞・弁明画面
   screen__OpinionProcedureScreen ->> api__OpinionProcedureApi: 意見陳述 API
   alt 意見陳述の手続を執る処分である: Disposition.procedure in (聴聞, 弁明の機会の付与) and Disposition.status == 処分案
     api__OpinionProcedureApi ->> entity__Disposition: update status 処分案 -> 意見陳述の通知済
@@ -2249,6 +2304,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
   participant screen__OpinionProcedureScreen as 聴聞・弁明画面
+  participant screen__DispositionScreen as 不利益処分画面
   participant api__OpinionProcedureApi as 意見陳述 API
   participant entity__Disposition as 不利益処分
   actor__PermitClerk ->> screen__OpinionProcedureScreen: 聴聞の実施
@@ -2256,6 +2312,7 @@ sequenceDiagram
   alt 聴聞を執る処分である: Disposition.procedure == 聴聞 and Disposition.status == 意見陳述の通知済
     api__OpinionProcedureApi ->> entity__Disposition: update status 意見陳述の通知済 -> 意見陳述の手続終了
     api__OpinionProcedureApi -->> screen__OpinionProcedureScreen: done
+    screen__OpinionProcedureScreen ->> screen__DispositionScreen: 不利益処分画面
   else guard fails
     api__OpinionProcedureApi -->> screen__OpinionProcedureScreen: rejected
   end
@@ -2322,6 +2379,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__PermitAuthority as 都道府県知事等（保健所設置市長・特別区長）
   participant screen__DispositionScreen as 不利益処分画面
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant api__DispositionApi as 処分決定 API
   participant entity__Disposition as 不利益処分
   participant api__PublicationApi as 公表 API
@@ -2333,6 +2391,7 @@ sequenceDiagram
     api__DispositionApi -) api__PublicationApi: 不利益処分の決定
     api__DispositionApi -) api__PermitApi: 営業停止の決定
     api__DispositionApi -->> screen__DispositionScreen: done
+    screen__DispositionScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__DispositionApi -->> screen__DispositionScreen: rejected
   end

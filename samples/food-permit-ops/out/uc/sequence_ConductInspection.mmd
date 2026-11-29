@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__InspectionScreen as 施設検査画面
+  participant screen__DecisionScreen as 許可決定画面
   participant api__InspectionApi as 施設検査 API
   participant entity__Inspection as 施設検査
   actor__FoodSanitationInspector ->> screen__InspectionScreen: 施設検査の実施
@@ -16,6 +17,7 @@ sequenceDiagram
       api__InspectionApi ->> entity__Inspection: status = 不適合（改善の指示）
     end
     api__InspectionApi -->> screen__InspectionScreen: done
+    screen__InspectionScreen ->> screen__DecisionScreen: 許可決定画面
   else guard fails
     api__InspectionApi -->> screen__InspectionScreen: rejected
   end

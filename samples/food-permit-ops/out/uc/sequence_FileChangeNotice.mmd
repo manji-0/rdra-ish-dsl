@@ -3,11 +3,13 @@
 %% omitted: buc step medium permission condition
 sequenceDiagram
   actor actor__BusinessOperator as 営業者
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant screen__PermitNoticeScreen as 許可後の届出画面
   participant api__ChangeNoticeApi as 変更届 API
   participant entity__BusinessPermit as 営業許可
   participant entity__ChangeNotice as 変更届
-  actor__BusinessOperator ->> screen__PermitNoticeScreen: 変更届の提出
+  actor__BusinessOperator ->> screen__PermitLedgerScreen: 変更届の提出
+  screen__PermitLedgerScreen ->> screen__PermitNoticeScreen: 許可後の届出画面
   screen__PermitNoticeScreen ->> api__ChangeNoticeApi: 変更届 API
   alt 許可が終わっていない（有効か停止中）: BusinessPermit.status in (有効, 営業停止中)
     api__ChangeNoticeApi ->> entity__BusinessPermit: read

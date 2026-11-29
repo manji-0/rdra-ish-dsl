@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant screen__PaymentScreen as 支払画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__PaymentCreateApi as 保険金支払 API
   participant entity__Claim as 保険金請求
   participant entity__Payment as 保険金の支払
@@ -18,6 +19,7 @@ sequenceDiagram
     api__PaymentCreateApi -) api__CaseApi: 保険金の支払
     api__PaymentCreateApi -) api__SubrogationCreateApi: 保険金の支払
     api__PaymentCreateApi -->> screen__PaymentScreen: done
+    screen__PaymentScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__PaymentCreateApi -->> screen__PaymentScreen: rejected
   end

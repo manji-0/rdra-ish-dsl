@@ -5,6 +5,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant timer__MaintenanceReview as 権利維持要否の調査（登録後3年目・6年目）
   participant screen__MaintenanceReviewScreen as 権利維持要否画面
+  participant screen__AnnuityScreen as 年金管理画面
   participant usecase__ReviewMaintenance as 権利維持要否の調査
   participant entity__Patent as 特許権
   participant entity__InventionDisclosure as 発明届出
@@ -14,3 +15,4 @@ sequenceDiagram
   usecase__ReviewMaintenance ->> entity__Patent: read
   usecase__ReviewMaintenance ->> entity__InventionDisclosure: read
   usecase__ReviewMaintenance -->> screen__MaintenanceReviewScreen: done
+  screen__MaintenanceReviewScreen ->> screen__AnnuityScreen: 年金管理画面

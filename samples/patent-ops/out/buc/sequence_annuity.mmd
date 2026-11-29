@@ -23,6 +23,7 @@ sequenceDiagram
   usecase__ReviewMaintenance ->> entity__Patent: read
   usecase__ReviewMaintenance ->> entity__InventionDisclosure: read
   usecase__ReviewMaintenance -->> screen__MaintenanceReviewScreen: done
+  screen__MaintenanceReviewScreen ->> screen__AnnuityScreen: 年金管理画面
   Note over screen__MaintenanceReviewScreen: 2. 権利を維持しない決定
   actor__IpStaff ->> screen__MaintenanceReviewScreen: 権利を維持しない決定
   screen__MaintenanceReviewScreen ->> api__MaintenanceApi: 権利維持 API

@@ -1221,7 +1221,7 @@ Each kind is one RDRA 3.0 diagram, or `rdra`, the base graph of every element an
 | `business` | 業務の流れ図 | Each business with its BUCs, and a BUC-to-BUC hand-off edge labelled with the event that passes it | Actors and external systems (`list --kind buc-roles`); use cases, steps, events as nodes; a hand-off no event carries | The BUCs and the BUCs they hand off to or from, with their businesses |
 | `usecase` | UC複合図 | Each use case with its actors, screens and what they show, entities read and written, events, external systems, timers, conditions, and transitions | BUCs, steps, media, permissions, fields, APIs (their CRUD folds into the use case), DTOs | The use cases the BUCs contain, directly or through a step |
 | `robustness` | ロバストネス図 | Actors, boundaries (screens, external systems, timers), controls (APIs, or the use case), and the entities each control reads and writes | BUCs, steps, events (in edge labels), conditions, states, media, permissions, fields, DTOs | The use cases the BUCs contain |
-| `sequence` | シーケンス図 | One use case in order: its starter, screen, controls, entities, external systems, guards, writes with `sets` values and the lifecycle move, and raised events | BUCs, steps, other use cases (a triggered one is one message), permissions, media, fields, DTOs | The BUCs' use cases one after another, each under a numbered note |
+| `sequence` | シーケンス図 | One use case in order: its starter, the screens it walks through (`navigates ... .via(UC)`), controls, entities, external systems, guards, writes with `sets` values and the lifecycle move, and raised events | BUCs, steps, other use cases (a triggered one is one message), permissions, media, fields, DTOs | The BUCs' use cases one after another, each under a numbered note |
 | `flow` | 業務フロー | Each flow with its steps, their `precedes`, `branches`, `excepts`, `repeats`, what each step `covers`, and a lane per actor | Actors without `performs(Actor, Step)`; screens; entities | The flows the BUCs contain |
 | `screen` | 画面遷移図 | Each screen; a solid edge per `navigates`, labelled with its `.via` use case; where none is declared, a dashed `業務上の順番` edge between the screens of consecutive steps in one actor's lane | Use cases, fields, entities as nodes | The screens the BUCs' use cases display, and the order of the BUCs' flows |
 | `information` | 情報モデル | Entities with their `relate` links, state models, and the variations their columns take | Columns (`er`), use cases | The entities `er` draws for the BUCs |
@@ -1280,22 +1280,45 @@ Each kind is one RDRA 3.0 diagram, or `rdra`, the base graph of every element an
   whose events trigger it), each under `Note over <screen>: <n>. <label>`. Participants, in
   order and only those taking part: the actors that perform it (an event- or timer-started
   one only its explicit `performs`) or the external system, timer, or raising use case that
-  starts it; the screen; each control, as in `robustness`; the entities; and the controls and
-  external systems its events reach. Messages:
-  1. The actor calls the screen with the use case label, or the starter sends its event to
-     the control.
-  2. The screen calls the control with the use case or API label.
-  3. With guards, `alt <guards>` opens: each applied condition with a body (label, then body),
+  starts it; the screens, in the order the actor reaches them; each control, as in
+  `robustness`; the entities; and the controls and external systems its events reach.
+  Messages:
+  1. The actor calls the first screen with the use case label, or the starter sends its event
+     to the control.
+  2. A use case with `navigates(A, B).via(UC)` edges walks them, one `A ->> B: <B label>`
+     message per edge; without them its screen is the first one it `displays`. The walk:
+     - It starts at the first screen, in declaration order of the edges, that no edge enters,
+       or at the `from` of the first edge when every screen is entered (a cycle).
+     - On each screen it takes the first edge out of it, in declaration order, that it has not
+       taken, and stops on a screen with no edge left to take. Each `(A, B)` pair is drawn
+       once.
+     - The calling screen is the first screen the use case `displays`. The edges up to its
+       last visit come before the call, and the rest after the `done` reply. When the walk
+       never visits that screen, the screen it stops on calls.
+     - The edges the walk does not take, a branch or an edge off the walk, follow in
+       declaration order in `opt other navigation`.
+     - A screen on a `.via(UC)` edge is drawn even when the use case does not `displays` it.
+  3. The calling screen calls the control with the use case or API label.
+  4. With guards, `alt <guards>` opens: each applied condition with a body (label, then body),
      and per moved column `Entity.column == <from>` (or `in (<from>, ...)`) unless a condition
-     says it. `else guard fails` ends with `rejected` to the screen.
-  4. Each control `->>` its entities: `read`, then one transaction at a time, each write
+     says it. `else guard fails` ends with `rejected` to the screen. The `alt` holds a guard
+     and the arms of a choice, never a choice between transactions.
+  5. Each control `->>` its entities: `read`, then one transaction at a time, each write
      `create`, `update`, or `delete` with the lifecycle move (`status <from> -> <to>`) and the
      `sets` values (`paid_at=set`). Arms from one state to several are an `alt` with one branch
      per arm. A transaction of several writes, or inferred from keys, opens with `Note over
      <control>: transaction (...)`.
-  5. For each raised event, `-)` to the control of each triggered use case and to each
+  6. A use case that the lifecycle splits into transactions (`<UC>_1` to `<UC>_k`, see
+     [state derivation](./state-derivation.md)) draws them in that order instead, the API
+     transactions in `invokes` order. The screen calls each control when its first transaction
+     starts, after the controls that only read. Each transaction opens with `Note over <control>: transaction <i> of <UC> (<i> of <k>)`,
+     the name `check` and `verify` print for the step, with `, API atomic boundary` or
+     `, inferred from FK` after `<k>` for a group. Other use cases can run between two
+     transactions. A transaction that writes only published rows is not a step and has no
+     number.
+  7. For each raised event, `-)` to the control of each triggered use case and to each
      triggered external system; an event that triggers nothing is a `Note`.
-  6. The control replies `done` to the screen, or to the starter.
+  8. The control replies `done` to the screen, or to the starter.
 - **`flow`.** `flowchart TD`, no layers. Each flow is `subgraph flow__<id>["<label>"]`; the
   whole model also draws steps of no flow. Edges: `-->|precedes|`, `-->|branches|`,
   `-.->|excepts|`, `-->|repeats|`, and `-.->` (`covers`) to the use cases, APIs, events, and

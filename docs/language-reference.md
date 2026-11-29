@@ -569,7 +569,8 @@ navigates(CheckInScreen, EligibilityScreen).via(CheckInPatient)
 names the operation that causes it. A pair of screens may have one `navigates` per operation.
 Both arguments must be screens. A `.via` that does not name exactly one use case, once, is
 `NavigatesViaRequiresUseCase`. `diagram --kind screen` draws it, and, where none is declared,
-the order a flow visits the screens ([Kinds](./cli-reference.md#kinds)).
+the order a flow visits the screens ([Kinds](./cli-reference.md#kinds)). `diagram --kind
+sequence` walks the `.via(UseCase)` edges of the use case it draws, screen by screen.
 
 ### `triggers` and event-driven BUC chaining
 

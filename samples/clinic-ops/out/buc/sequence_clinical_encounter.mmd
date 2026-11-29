@@ -36,15 +36,17 @@ sequenceDiagram
   else guard fails
     api__OpenEncounterApi -->> screen__EncounterWorkspaceScreen: rejected
   end
-  Note over screen__VitalsScreen: 2. バイタルの記録
-  actor__Nurse ->> screen__VitalsScreen: バイタルの記録
+  Note over screen__EncounterWorkspaceScreen: 2. バイタルの記録
+  actor__Nurse ->> screen__EncounterWorkspaceScreen: バイタルの記録
+  screen__EncounterWorkspaceScreen ->> screen__VitalsScreen: バイタル入力画面
   screen__VitalsScreen ->> api__RecordVitalsApi: バイタル記録 API
   Note over api__RecordVitalsApi: transaction (API atomic boundary)
   api__RecordVitalsApi ->> entity__Encounter: update
   api__RecordVitalsApi ->> entity__VitalSign: create
   api__RecordVitalsApi -->> screen__VitalsScreen: done
-  Note over screen__DiagnosisScreen: 3. 診察・診断の記録
-  actor__Clinician ->> screen__DiagnosisScreen: 診察・診断の記録
+  Note over screen__EncounterWorkspaceScreen: 3. 診察・診断の記録
+  actor__Clinician ->> screen__EncounterWorkspaceScreen: 診察・診断の記録
+  screen__EncounterWorkspaceScreen ->> screen__DiagnosisScreen: 診断入力画面
   screen__DiagnosisScreen ->> api__DocumentAssessmentApi: 診察記録 API
   alt Encounter.status == 記録中
     Note over api__DocumentAssessmentApi: transaction (API atomic boundary)
@@ -54,8 +56,9 @@ sequenceDiagram
   else guard fails
     api__DocumentAssessmentApi -->> screen__DiagnosisScreen: rejected
   end
-  Note over screen__EncounterWorkspaceScreen: 4. 診療記録の署名
-  actor__Clinician ->> screen__EncounterWorkspaceScreen: 診療記録の署名
+  Note over screen__DiagnosisScreen: 4. 診療記録の署名
+  actor__Clinician ->> screen__DiagnosisScreen: 診療記録の署名
+  screen__DiagnosisScreen ->> screen__EncounterWorkspaceScreen: 診療記録画面
   screen__EncounterWorkspaceScreen ->> api__SignEncounterApi: 署名 API
   alt Encounter.status == 記載済
     api__SignEncounterApi ->> entity__Encounter: update status 記載済 -> 署名済, signed_at=set
@@ -74,8 +77,9 @@ sequenceDiagram
   else guard fails
     api__AmendEncounterApi -->> screen__EncounterWorkspaceScreen: rejected
   end
-  Note over screen__ReferralLetterScreen: 6. 診療情報提供書の作成・送信
-  actor__Clinician ->> screen__ReferralLetterScreen: 診療情報提供書の作成・送信
+  Note over screen__DiagnosisScreen: 6. 診療情報提供書の作成・送信
+  actor__Clinician ->> screen__DiagnosisScreen: 診療情報提供書の作成・送信
+  screen__DiagnosisScreen ->> screen__ReferralLetterScreen: 診療情報提供書画面
   screen__ReferralLetterScreen ->> api__IssueReferralLetterApi: 診療情報提供書 API
   api__IssueReferralLetterApi ->> entity__Encounter: read
   api__IssueReferralLetterApi ->> entity__ReferralLetter: create direction=outbound
