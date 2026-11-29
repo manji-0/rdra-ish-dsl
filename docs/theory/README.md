@@ -130,12 +130,15 @@ Every engine reads the model through one lexer and parser ([syntax.md](./syntax.
 to S6), so a fault there would be shared by all of them.
 
 - The lexer tiles its input: every byte is whitespace or in exactly one token, comment, or
-  reported error (S1). Parsing and formatting terminate without panicking on every input (S2).
+  reported error, and logos agrees with a reference lexer of the declarations (S1). Parsing and
+  formatting terminate without panicking on every input (S2).
 - An error-free parse covers every token, and a syntax error makes every command that reads the
   model fail without a verdict (S3).
 - The printer is a right inverse of the parser: a parsed AST prints to text that parses back to
-  it (S4). The grammar is written down as a parsing expression grammar, with the side conditions
-  the parser checks (S5). A legacy form is an error that names its current form (S6).
+  it, and `fmt` keeps the model and its comments (S4). The grammar is written down as a parsing
+  expression grammar, with the side conditions the parser checks, and a test runs that text
+  against the parser in both directions (S5). A legacy form is an error that names its current
+  form (S6).
 
 ## Trust base and assumptions
 
@@ -513,13 +516,14 @@ not a bound on what exists.
 
 **The syntax**
 
-- **S1.** Rests on logos, which the project does not verify.
+- **S1.** Rests on logos, which the project does not verify; it is compared with a reference
+  lexer on generated strings and the samples, not proved. Where a lexer error ends is logos's own.
 - **S2.** The argument is relative to chumsky's documented behaviour; the fuzzing draws a finite
-  set of inputs and mutates no file of 20 KB or more.
-- **S4.** The generator draws names from fixed pools, writes metadata values quoted and writes no
-  comments; bare metadata values and comments are checked on the sample files only.
-- **S5.** Only one direction is tested (what the generator builds, the parser accepts); that the
-  parser accepts nothing outside the written grammar is a reading of the code.
+  set of inputs.
+- **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
+  ahead of one that trails the item's first line.
+- **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar
+  block is its own and is not verified.
 - **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
   instead of an error has no live case.
 

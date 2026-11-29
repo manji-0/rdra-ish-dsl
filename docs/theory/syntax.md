@@ -10,7 +10,7 @@ generators, and the language server. So a fault here is a common-mode fault in t
 [README.md, Residual risks](./README.md#residual-risks): the engines would agree on it, and no
 comparison between them would show it. The guarantees below are what stands against that.
 
-This document describes main at `63e3312d`. Code is cited as `file.rs::symbol`, relative to
+This document describes main at `63e3312d` with the changes of #625. Code is cited as `file.rs::symbol`, relative to
 `crates/rdra-ish-syntax/src/` unless the path starts with `cli/` (`crates/rdra-ish-cli/`) or
 `core-root/` (`crates/rdra-ish-core/src/`).
 
@@ -52,7 +52,7 @@ earlier definition on a tie (logos):
 
 | Class | Lexeme |
 |---|---|
-| Comment | `//[^\n]*`, and `/\*([^*]\|\*[^/])*\*/` |
+| Comment | `//[^\n]*`, and `/*` up to and including the first `*/` (`token.rs::block_comment`) |
 | Keywords | `module`, `import`, `as`, the 25 kind words (`actor` … `condition`), `property`, `and`, `or`, `not`, `now` |
 | Type words | `Int`, `String`, `Money`, `DateTime`, `Date`, `Bool`, `Decimal`, `Enum` |
 | Annotations | `@pk`, `@unique`, `@index`, `@check`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@derived`, `@end`, `@generated`, `@on_update`, `@version` |
@@ -61,7 +61,10 @@ earlier definition on a tie (logos):
 | String | `"[^"]*"`: no escapes, may span lines, the quotes are not part of its value |
 | Integer | `[0-9]+`, kept as written (`007` stays `007`) |
 
-Any other character, and the opening `"` of a string that is never closed, is a lexer error.
+Any other character is a lexer error, and so is a string or block comment that is never closed:
+logos reads it to the end of the input and reports what it read as one error. Where an error
+ends and lexing resumes is logos's own and is not specified here; any lexer error is a parse
+error, so such an input reaches no verdict (claim S3).
 Comments are not tokens: `lex` moves them out of the stream into `Ast::comments`, so the grammar
 never sees them, and the printer puts each one back next to the line it annotated.
 
@@ -72,7 +75,7 @@ alternative that succeeds wins, and a later one is tried only after an earlier o
 `e*`, `e+` and `e?` are greedy and do not backtrack into themselves, and `sep(e, ",")` is
 `(e ("," e)* ","?)?`, a possibly empty list with an optional trailing comma. Terminals are
 written as lexemes (`"("`), or as `IDENT`, `STRING`, `INT`, `KIND` (any kind word),
-`PATHWORD` (an identifier or a kind word). A word in single quotes (`'in'`) is an identifier
+`PATHWORD` (an identifier, a kind word, or `property`). A word in single quotes (`'in'`) is an identifier
 token with that text, which the grammar reads as a word only in that position. Each production
 names the function of `parser.rs` (or `metadata.rs`) that implements it.
 
@@ -97,7 +100,7 @@ coltype      ← "Enum" "(" sep(enumvalue, ",") ")"                col_type
                / "Int" / "String" / "Money" / "DateTime" / "Date" / "Bool" / "Decimal"
                / IDENT
 enumvalue    ← PATHWORD STRING?
-typeargs     ← "(" (INT / IDENT) ("," (INT / IDENT))* ")"
+typeargs     ← "(" ((INT / IDENT) ("," (INT / IDENT))*)? ")"
 annotation   ← ("@pk" / "@unique" / "@index") ("(" sep(IDENT, ",") ")")?        annotation
                / ("@check" / "@derived") "(" (STRING / colexpr) ")"
                / "@null" / "@soft_delete" / "@history" / "@tenant" / "@version"
@@ -117,11 +120,11 @@ formula      ← 'leads_to' "(" logical "," logical ")"
 
 predicate    ← IDENT "(" sep(arg, ",") ")" chain*                predicate_call
 chain        ← "." IDENT "(" sep(arg / ("actor" / "system"), ",") ")"           chain_call
-arg          ← (mark / comparison) / transition / card / (STRING / qref) / INT  predicate_arg
+arg          ← (mark / comparison) / transition / card / (STRING / qref) / INT   predicate_arg
 qref         ← KIND "::" IDENT / IDENT ("." IDENT)*              qref
 transition   ← (IDENT / "(" IDENT ("," IDENT)* ")") "->" IDENT   transition_arg
 card         ← side ":" side                                     card_arg
-side         ← INT ".." (INT / "*") / 'N' / 'M' / '1'
+side         ← INT ".." (INT / "*") / 'N' / 'M' / "1"
 mark         ← IDENT "." ( 'in_run' "(" IDENT ("," INT)? ")"     mark_call
                          / 'raised' "(" IDENT ")" )
 
@@ -130,7 +133,7 @@ andexpr      ← notexpr (("and" / "/\") notexpr)*
 notexpr      ← ("not" / "~") atom / atom
 atom         ← comparison / "(" logical ")"
 comparison   ← operand ( cmpop operand / membership )            comparison
-membership   ← "not"? 'in' "(" sep(IDENT / INT, ",") ")"         membership
+membership   ← "not"? 'in' "(" ((IDENT / INT) ("," (IDENT / INT))*)? ")"   membership
 cmpop        ← "<=" / ">=" / "==" / "!=" / "<" / ">"
 operand      ← "now" / INT / IDENT "." PATHWORD / PATHWORD       operand
 ```
@@ -168,7 +171,10 @@ would print to text that parses back to another AST.
 ## Side conditions
 
 The parser rejects some inputs the grammar above admits, with an error that names the rule
-(`Simple::custom` in a `try_map` or `validate`). They are part of the language:
+(`Simple::custom`). They are part of the language. Each check but the ones of `instance` is a
+`validate`, which keeps the parse and adds the error beside it, so the error is reported even
+when more of the file follows; a `try_map` that failed the parse let a later token's
+"unexpected" error stand in its place (claim S5's test found five such checks).
 
 | Where | Rejected | Code |
 |---|---|---|
@@ -198,13 +204,28 @@ or emits the longest match of a token pattern, or emits an error for the charact
 position that start no token, and continues after what it consumed. `lex` puts each emitted
 item into exactly one of the three lists. So the emitted spans and the skipped whitespace
 partition the input, given that logos behaves as documented (an assumption; the crate does not
-verify logos). An unclosed string is no string token: its `"` is an error, and the text after it
-is lexed as tokens.
+verify logos). An unclosed string or block comment is no token: what logos read of it is an
+error.
+
+That logos lexes as `token.rs` declares is checked against a reference: on an input logos lexes
+without an error, its tokens and comments are those of the longest match of the declarations,
+the literal on a tie, and logos reports an error on exactly the inputs where that reading meets
+a byte no lexeme matches.
 
 **Evidence.** P-sketch (above), relative to logos. D: `tests/lexer_tiling.rs::every_byte_is_whitespace_or_in_one_token_comment_or_error`
 checks the property on 20,000 strings built from pieces of every token class, both comment
 forms, unclosed strings and comments, characters no token matches, and multi-byte text;
 `::every_sample_file_tiles` on every `.rdra` file of the samples and the engine corpus.
+`::logos_agrees_with_a_reference_lexer_of_the_declarations` compares logos with a lexer that
+reads the literal tokens from the `#[token]` attributes of `token.rs` and implements its
+patterns by hand, on 20,000 generated strings, every one- and two-character string of
+printable ASCII, and every sample file; `::the_declarations_are_the_ones_the_reference_implements`
+fails when a pattern of `token.rs` changes. The comparison found the block-comment pattern
+`/\*([^*]|\*[^/])*\*/` of earlier versions reading `**/` as `*` `*` and a body `/`: a comment
+written `/** note **/` ran on to the next `*/` and swallowed the declarations between, with no
+error. Under the corrected pattern `/\*([^*]|\*+[^*/])*\*+/`, logos 0.14 rejected `/* a * b */`,
+so the block comment is now a callback that scans to the first `*/`
+(`::a_block_comment_ends_at_its_first_star_slash`).
 
 ### S2: parsing terminates without panicking
 
@@ -225,7 +246,9 @@ as documented.
 **Evidence.** P-sketch (above), relative to chumsky and logos. D: `tests/totality.rs::token_soup_terminates_without_panicking`
 (1,500 sequences of up to 40 grammar words and junk tokens), `::truncated_and_mutated_samples_terminate_without_panicking`
 (a prefix and a mutation of every sample and corpus file under 20 KB: a deleted, duplicated, or
-replaced run of bytes). Each call runs under a 20-second watchdog, so a hang fails the test.
+replaced run of bytes), `::truncated_and_mutated_large_samples_terminate_without_panicking`
+(three prefixes and three mutations of every file of 20 KB or more). Each call runs under a
+20-second watchdog, so a hang fails the test.
 
 ### S3: a syntax error stops every command that reads the model
 
@@ -270,7 +293,18 @@ Two planted faults, run by hand, are caught: the printer writing `a or b` withou
 (an AST that parses back as another one) and `predicate_arg` trying a plain reference before a
 transition (a printed transition that no longer parses). `tests/fmt_samples.rs::fmt_keeps_every_sample_the_same_model_and_is_idempotent`
 checks the same property, with comments, bare metadata values and idempotence, on every sample
-and skill file.
+and skill file. The generator draws a third of its identifiers at random
+(`[A-Za-z_][A-Za-z0-9_]{0,7}`, none of the words with a role of their own).
+
+`::format_source_keeps_bare_values_and_comments_and_is_idempotent` adds what `format_ast` never
+writes from a generated AST: it prints 1,500 generated programs, unquotes metadata values that
+are a word or a number, and puts block and line comments in the whitespace between tokens; then
+`format_source` must keep the declarations and the comments, and be idempotent. It found two
+faults of the printer, now fixed: a comment trailing a predicate or property whose string spans
+lines was written inside the string, after its first line, and changed the value; and of two
+equal values of one clause, one bare and one quoted, both were written bare. It compares the
+comments as a multiset: a comment inside an item printed on several lines goes above the item,
+ahead of one that trails its first line, so their order can change.
 
 ### S5: the grammar is written down
 
@@ -279,10 +313,20 @@ and skill file.
 
 **Argument.** Each production names the function that implements it, and was written from it.
 
-**Evidence.** D in part: S4's test exercises every production of the grammar above and fails if
-the printed form of one does not parse back. That checks one direction: what the generator
-builds, the parser accepts. That the parser accepts nothing outside the grammar is a reading of
-the code.
+**Evidence.** D, both directions: `tests/grammar_conformance.rs` reads the grammar block of this
+document and runs it as a PEG over the tokens of `lex` (memoized; `removed` always fails), so the
+text above is the oracle. `::every_error_free_sample_is_in_the_written_grammar`: every sample and
+corpus file the parser accepts, the grammar accepts.
+`::the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs`: 1,200 programs
+generated from the grammar above, each with three one-token mutations (a deletion, a
+duplication, an insertion, half of them punctuation); on each, the parser accepts only what the
+grammar accepts, and an input the grammar accepts either parses with no error or has an error
+that is a side condition (`Simple::custom`). Every production is used by an input both accept.
+A planted fault, a trailing comma allowed in `in (...)`, is caught. The test found four places
+where this document was wrong (a cardinality side `1` is an integer token, not a word; `in (...)`
+and a column's type arguments take no trailing comma and may be empty; `PATHWORD` admits
+`property`), and five side conditions whose error was lost (see "Side conditions").
+`::a_side_condition_names_its_rule_when_more_input_follows` keeps the last fixed.
 
 ### S6: a legacy form is named and read as its current form
 
@@ -320,11 +364,12 @@ warning path has no live case.
 
 - **Assumed libraries.** S1 and S2 rest on logos and chumsky behaving as documented. A fault in
   either would be a common-mode fault of every engine.
-- **The generator's domain.** S4's generator draws identifiers from fixed pools that avoid the
-  words with a role of their own, writes metadata values quoted, and writes no comments. Bare
-  metadata values and comments are covered by the samples test only, on the files that use them.
-- **One direction.** S4 and S5 show that what the generator builds, the parser accepts and reads
-  back. That the parser accepts nothing outside the written grammar is not tested.
+- **The generators' domain.** The generators draw from finite pools and bounded depths, and the
+  mutations change one token. A disagreement that needs two distant changes, or a word no pool
+  holds, can go unseen. The PEG reading of the grammar block is the test's own; it is short and
+  matches the definitions at the top of "The grammar", but it is not verified.
+- **Comment order.** `format_source` keeps every comment, but a comment inside an item printed
+  on several lines can move ahead of one that trails the item's first line.
 - **Recovery.** The best-effort AST after an error is not specified. S3 makes it irrelevant to
   verdicts, since no command gives one when there is an error. It matters to the language server
   only.

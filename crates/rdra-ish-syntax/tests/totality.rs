@@ -148,35 +148,39 @@ fn token_soup_terminates_without_panicking() {
     run_all(inputs);
 }
 
-#[test]
-fn truncated_and_mutated_samples_terminate_without_panicking() {
+/// The sample and corpus files, with their sizes split at `limit` bytes: those under it, and
+/// those of `limit` bytes or more.
+fn sample_sources(limit: usize) -> (Vec<String>, Vec<String>) {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut stack = vec![
         root.join("samples"),
         root.join("crates/rdra-ish-cli/tests/engine_corpus"),
     ];
-    let mut sources = Vec::new();
+    let (mut small, mut large) = (Vec::new(), Vec::new());
     while let Some(dir) = stack.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             if path.is_dir() {
                 stack.push(path);
             } else if path.extension().is_some_and(|e| e == "rdra") {
-                // Files under 20 KB, so the test stays under the 10 s budget of a debug run;
-                // the larger domain files are parsed whole by every other syntax test.
                 let src = std::fs::read_to_string(&path).unwrap();
-                if src.len() < 20_000 {
-                    sources.push(src);
+                if src.len() < limit {
+                    small.push(src);
+                } else {
+                    large.push(src);
                 }
             }
         }
     }
-    assert!(sources.len() > 100, "found only {} files", sources.len());
-    let mut rng = Rng(0xA076_1D64_78BD_642F);
+    (small, large)
+}
+
+/// Prefixes and mutations of each source, `per_file` of each kind.
+fn truncations_and_mutations(sources: &[String], per_file: usize, rng: &mut Rng) -> Vec<String> {
     let mut inputs = Vec::new();
-    for src in &sources {
+    for src in sources {
         let bytes = src.as_bytes();
-        for _ in 0..1 {
+        for _ in 0..per_file {
             let mut cut = rng.below(bytes.len() + 1);
             while !src.is_char_boundary(cut) {
                 cut -= 1;
@@ -198,5 +202,24 @@ fn truncated_and_mutated_samples_terminate_without_panicking() {
             inputs.push(mutated);
         }
     }
-    run_all(inputs);
+    inputs
+}
+
+/// The files of 20 KB or more, with fewer inputs a file than the files under 20 KB get below,
+/// so that each test stays in the 10 s budget of a debug run (about 2 s here).
+#[test]
+fn truncated_and_mutated_large_samples_terminate_without_panicking() {
+    let (_, large) = sample_sources(20_000);
+    assert!(large.len() >= 4, "found only {} large files", large.len());
+    let mut rng = Rng(0x3C6E_F372_FE94_F82B);
+    run_all(truncations_and_mutations(&large, 3, &mut rng));
+}
+
+#[test]
+fn truncated_and_mutated_samples_terminate_without_panicking() {
+    // Files under 20 KB; the test above takes the larger ones.
+    let (sources, _) = sample_sources(20_000);
+    assert!(sources.len() > 100, "found only {} files", sources.len());
+    let mut rng = Rng(0xA076_1D64_78BD_642F);
+    run_all(truncations_and_mutations(&sources, 1, &mut rng));
 }

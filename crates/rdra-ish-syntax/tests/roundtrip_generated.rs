@@ -68,6 +68,10 @@ const STRINGS: &[&str] = &[
     "with // slashes",
     "multi\nline",
     "{ } ( ) , .",
+    "high",
+    "v2",
+    "3",
+    "1.5",
 ];
 const KINDS: &[Kind] = &[
     Kind::Actor,
@@ -120,8 +124,25 @@ fn sp() -> Span {
 }
 
 impl Gen {
+    /// An identifier from the pool, or one drawn at random (`[A-Za-z_][A-Za-z0-9_]{0,7}`) that
+    /// is none of the words with a role of their own.
     fn ident(&mut self) -> String {
-        self.rng.pick(IDENTS).to_string()
+        if self.rng.below(3) != 0 {
+            return self.rng.pick(IDENTS).to_string();
+        }
+        const FIRST: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
+        const REST: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789";
+        loop {
+            let mut word = String::new();
+            word.push(char::from(FIRST[self.rng.below(FIRST.len())]));
+            for _ in 0..self.rng.below(8) {
+                word.push(char::from(REST[self.rng.below(REST.len())]));
+            }
+            if is_plain_name(&word) {
+                self.cover.hit("ident:generated");
+                return word;
+            }
+        }
     }
     /// A `path_ident`: an identifier or a kind keyword used as a word.
     fn path_ident(&mut self) -> String {
@@ -662,6 +683,58 @@ impl Gen {
     }
 }
 
+/// Whether `word` lexes as one identifier with no role of its own in any position: not a
+/// keyword, not a removed word, not a word some production reads (`in`, `N`, a clause word,
+/// a formula word, ...).
+fn is_plain_name(word: &str) -> bool {
+    use rdra_ish_syntax::token::Token;
+    let lexed = rdra_ish_syntax::parser::lex(word);
+    let one_ident =
+        matches!(lexed.tokens.as_slice(), [(Token::Ident(_), span)] if *span == (0..word.len()));
+    let special = [
+        "in",
+        "when",
+        "N",
+        "M",
+        "true",
+        "false",
+        "in_run",
+        "raised",
+        "required",
+        "description",
+        "acceptance",
+        "criteria",
+        "always",
+        "eventually",
+        "leads_to",
+        "can_reach",
+        "stable",
+        "unchanged",
+        "precedes",
+        "caller",
+    ];
+    one_ident
+        && !special.contains(&word)
+        && !clause_words().iter().any(|c| c == word)
+        && rdra_ish_syntax::removed::migration_hint(word).is_none()
+        && !rdra_ish_syntax::removed::LEGACY_FORMS
+            .iter()
+            .any(|form| form.id == word)
+}
+
+/// The clause words of `metadata.rs::CLAUSES`, read from that table.
+fn clause_words() -> Vec<String> {
+    let src = include_str!("../src/metadata.rs");
+    let from = src.find("const CLAUSES").expect("metadata.rs has CLAUSES");
+    let body = &src[from..from + src[from..].find("];").expect("CLAUSES ends")];
+    body.split('(')
+        .filter_map(|entry| {
+            let rest = entry.trim_start().strip_prefix('"')?;
+            Some(rest[..rest.find('"')?].to_string())
+        })
+        .collect()
+}
+
 /// The items with every span removed, as in `tests/fmt_samples.rs`.
 fn declarations(items: &[Item]) -> String {
     let debug: Vec<char> = format!("{items:?}").chars().collect();
@@ -779,6 +852,7 @@ fn every_generated_ast_prints_to_text_that_parses_back_to_it() {
         "formula:stable",
         "formula:unchanged",
         "formula:precedes",
+        "ident:generated",
     ];
     for what in expected {
         assert!(
@@ -786,4 +860,113 @@ fn every_generated_ast_prints_to_text_that_parses_back_to_it() {
             "the generator never reached {what}"
         );
     }
+}
+
+/// Claim S4, second half: `format_source` keeps the model and its comments and is idempotent,
+/// on generated text with the two things `format_ast` never writes from a generated AST: bare
+/// metadata values (`priority high`, `priority 1.5`) and comments. Each generated AST is
+/// printed, then some of its quoted metadata values are unquoted where the value is a word or
+/// a number, and block and line comments are put in the whitespace between tokens.
+#[test]
+fn format_source_keeps_bare_values_and_comments_and_is_idempotent() {
+    use rdra_ish_syntax::format_source;
+    use rdra_ish_syntax::parser::lex;
+    use rdra_ish_syntax::token::Token;
+
+    let clause_words = clause_words();
+    let bare_able = |v: &str| {
+        let mut parts = v.splitn(2, '.');
+        let head = parts.next().unwrap_or("");
+        let number = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        match parts.next() {
+            Some(tail) => number(head) && number(tail),
+            None => number(head) || is_plain_name(head),
+        }
+    };
+    // As a multiset: a comment inside an item that prints on several lines goes above the
+    // item, ahead of one that trails its first line (`format.rs::place_comment`), so the order
+    // of the two can change. `tests/fmt_samples.rs` checks the order on the sample files.
+    let comments_of = |ast: &Ast| -> Vec<String> {
+        let mut texts: Vec<String> = ast
+            .comments
+            .iter()
+            .map(|c| ast.source[c.span.clone()].trim_end().to_string())
+            .collect();
+        texts.sort();
+        texts
+    };
+    let mut gen = Gen {
+        rng: Rng(0x1405_7B7E_F767_814F),
+        cover: Cover::default(),
+    };
+    let (mut bare, mut block, mut line) = (0, 0, 0);
+    for case in 0..1_500 {
+        let items: Vec<Item> = (0..1 + gen.rng.below(4)).map(|_| gen.item()).collect();
+        let printed = format_ast(&Ast {
+            items,
+            comments: Vec::new(),
+            source: "    ".to_string(),
+        });
+        let tokens = lex(&printed).tokens;
+        let mut text = String::new();
+        let mut at = 0;
+        for (i, (token, span)) in tokens.iter().enumerate() {
+            let gap = &printed[at..span.start];
+            if let Some(nl) = gap.find('\n').filter(|_| gen.rng.below(6) == 0) {
+                line += 1;
+                text.push_str(&gap[..nl]);
+                text.push_str(&format!(" // line {case}.{i}"));
+                text.push_str(&gap[nl..]);
+            } else {
+                text.push_str(gap);
+            }
+            if gen.rng.below(12) == 0 {
+                block += 1;
+                text.push_str(&format!("/* block {case}.{i} */ "));
+            }
+            let after_clause = i > 0
+                && matches!(&tokens[i - 1].0, Token::Ident(w)
+                    if w == "description" || clause_words.iter().any(|c| c == w));
+            match token {
+                Token::StringLit(v) if after_clause && bare_able(v) && gen.rng.coin() => {
+                    bare += 1;
+                    text.push_str(v);
+                }
+                _ => text.push_str(&printed[span.clone()]),
+            }
+            at = span.end;
+        }
+        text.push_str(&printed[at..]);
+        if gen.rng.below(4) == 0 {
+            text.push_str(&format!("// end {case}\n"));
+        }
+
+        let (before, errors) = parse(&text);
+        assert!(errors.is_empty(), "case {case}: {errors:?}\n{text}");
+        let formatted = format_source(&text).unwrap();
+        let (after, errors) = parse(&formatted);
+        assert!(
+            errors.is_empty(),
+            "case {case}: the formatted text has errors {errors:?}\n{text}\n---\n{formatted}"
+        );
+        assert_eq!(
+            declarations(&after.items),
+            declarations(&before.items),
+            "case {case}: formatting changed the model\n{text}\n---\n{formatted}"
+        );
+        assert_eq!(
+            comments_of(&after),
+            comments_of(&before),
+            "case {case}: formatting changed the comments\n{text}\n---\n{formatted}"
+        );
+        assert_eq!(
+            format_source(&formatted).unwrap(),
+            formatted,
+            "case {case}: formatting is not idempotent\n{text}"
+        );
+    }
+    assert!(
+        bare > 300 && block > 1_000 && line > 500,
+        "bare {bare}, block {block}, line {line}"
+    );
 }

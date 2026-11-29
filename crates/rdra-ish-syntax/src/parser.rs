@@ -276,15 +276,16 @@ fn annotation() -> impl Parser<Token, Annotation, Error = Simple<Token>> + Clone
         .ignore_then(just(Token::LParen))
         .ignore_then(ident().separated_by(just(Token::Comma)).allow_trailing())
         .then_ignore(just(Token::RParen))
-        .try_map(|values: Vec<String>, span| {
+        // `validate`, not `try_map`: the annotation still parses, so the error names the rule
+        // instead of the column backtracking and the next token being reported unexpected.
+        .validate(|values: Vec<String>, span, emit| {
             if values.is_empty() {
-                Err(Simple::custom(
+                emit(Simple::custom(
                     span,
                     "`@end` takes at least one value: `@end(value)`",
-                ))
-            } else {
-                Ok(Annotation::End(values))
+                ));
             }
+            Annotation::End(values)
         });
 
     choice((
@@ -317,12 +318,23 @@ fn expr_annotation(
         .ignore_then(just(Token::LParen))
         .ignore_then(string_lit().map(Err).or(column_expr().map(Ok)))
         .then_ignore(just(Token::RParen))
-        .try_map(move |expr, span| match expr {
-            Ok(expr) => Ok(wrap(expr)),
-            Err(quoted) => Err(Simple::custom(
-                span,
-                format!("`{name}` takes an unquoted expression; write `{name}({quoted})`"),
-            )),
+        // `validate`, not `try_map`: the annotation still parses, so the error names the rule
+        // instead of the column backtracking and the next token being reported unexpected.
+        // The quoted text is kept as a column operand; it is read only with the error beside it.
+        .validate(move |expr, span: Span, emit| match expr {
+            Ok(expr) => wrap(expr),
+            Err(quoted) => {
+                emit(Simple::custom(
+                    span.clone(),
+                    format!("`{name}` takes an unquoted expression; write `{name}({quoted})`"),
+                ));
+                wrap(ColumnExpr::Arith(Arith {
+                    lhs: Operand::Column(quoted),
+                    op: ArithOp::Add,
+                    rhs: Operand::IntLit("0".to_string()),
+                    span,
+                }))
+            }
         })
 }
 
@@ -364,12 +376,11 @@ fn col_type() -> impl Parser<Token, ColType, Error = Simple<Token>> + Clone {
         .ignore_then(just(Token::LParen))
         .ignore_then(enum_value.separated_by(just(Token::Comma)).allow_trailing())
         .then_ignore(just(Token::RParen))
-        .try_map(|variants: Vec<EnumValue>, span| {
+        .validate(|variants: Vec<EnumValue>, span, emit| {
             if variants.is_empty() {
-                Err(Simple::custom(span, "Enum() requires at least one variant"))
-            } else {
-                Ok(ColType::Enum(variants))
+                emit(Simple::custom(span, "Enum() requires at least one variant"));
             }
+            ColType::Enum(variants)
         });
 
     let named = ident().map(ColType::Named);
@@ -967,10 +978,12 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone 
                 .allow_trailing(),
         )
         .then_ignore(just(Token::RParen))
-        .try_map(|(name, args), span| {
+        // `validate`, not `try_map`: the call still parses, so the error names the rule instead
+        // of the chain backtracking and its `.` being reported unexpected.
+        .validate(|(name, args): (String, Vec<(PredicateArg, bool)>), span, emit| {
             if name != "caller" && args.iter().any(|(_, bare)| *bare) {
-                return Err(Simple::custom(
-                    span,
+                emit(Simple::custom(
+                    span.clone(),
                     "`actor` and `system` are bare words only in `.caller(...)`",
                 ));
             }
@@ -978,13 +991,13 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone 
             // A bare integer is the `k` of `.counted(k)` or the count of a counted quantifier.
             let takes_int = matches!(name.as_str(), "counted" | "at_most" | "at_least" | "exactly");
             if !takes_int && args.iter().any(int) {
-                return Err(Simple::custom(
-                    span,
+                emit(Simple::custom(
+                    span.clone(),
                     "a bare number is an argument only of `.counted(k)`, `.at_most(n, ..)`, `.at_least(n, ..)`, and `.exactly(n, ..)`",
                 ));
             }
             let args = args.into_iter().map(|(arg, _)| arg).collect();
-            Ok(ChainCall { name, args, span })
+            ChainCall { name, args, span }
         })
 }
 
