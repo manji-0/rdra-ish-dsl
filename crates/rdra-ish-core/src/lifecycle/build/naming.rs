@@ -116,7 +116,7 @@ impl Named {
         }
         for prop in &model.temporal_properties {
             for e in prop.formula.exprs() {
-                n.temporal(e);
+                n.temporal(model, e);
             }
             // `unchanged` compares each column with itself in the successor, every value.
             if let crate::model::TemporalFormula::Unchanged { columns, .. } = &prop.formula {
@@ -231,7 +231,7 @@ impl Named {
         }
     }
 
-    fn temporal(&mut self, expr: &TemporalExpr) {
+    fn temporal(&mut self, model: &SemanticModel, expr: &TemporalExpr) {
         match expr {
             TemporalExpr::Atom(atom) => {
                 let ek = atom.entity;
@@ -246,17 +246,19 @@ impl Named {
                             self.number(ek, &atom.column);
                             self.number(*rk, column);
                         } else {
-                            self.name(ek, &atom.column);
-                            self.name(*rk, column);
+                            // As a rule's `==` between columns: an Int column is a number.
+                            // `name` alone made no var for one, so the atom read `False`.
+                            self.typed(model, ek, &atom.column);
+                            self.typed(model, *rk, column);
                         }
                     }
                     _ => self.number(ek, &atom.column),
                 }
             }
-            TemporalExpr::Not(inner) => self.temporal(inner),
+            TemporalExpr::Not(inner) => self.temporal(model, inner),
             TemporalExpr::And(a, b) | TemporalExpr::Or(a, b) => {
-                self.temporal(a);
-                self.temporal(b);
+                self.temporal(model, a);
+                self.temporal(model, b);
             }
         }
     }

@@ -1,0 +1,147 @@
+# The front end: from the parsed files to the semantic model
+
+<!-- derived-from ../language-reference.md -->
+<!-- derived-from ./claims.md#f-the-front-end -->
+
+This document states what the front end guarantees, for rows F1 to F4 of the
+[claims inventory](./claims.md#f-the-front-end). The front end is what runs between the parser
+([syntax.md](./syntax.md)) and the builder: the resolver, which loads the files and their
+imports (`core-root/resolver.rs`, `core-root/project.rs::load_project`), and
+`analysis/mod.rs::build_model`, which turns the items into the `SemanticModel`. Every engine reads
+that model, and so does the semantic reference (claim I1 names the parser and `build_model` as
+what the two share). A fault here that drops, merges or misreads a declaration moves every engine
+and the reference alike, and no comparison between them shows it.
+
+Code is cited as `file.rs::symbol`, relative to `crates/rdra-ish-core/src/` unless the path starts
+with `core-root/` (the same crate, for symmetry with syntax.md) or `cli/`.
+
+## Contents
+
+1. [What the front end does](#what-the-front-end-does)
+2. [What the order of the items decides](#what-the-order-of-the-items-decides)
+3. [Claims F1 to F4](#claims-f1-to-f4)
+4. [Faults the claims found](#faults-the-claims-found)
+5. [Threats to validity](#threats-to-validity)
+
+## What the front end does
+
+`project.rs::load_project` collects the `.rdra` files of the inputs in path order, resolves their
+`import`s (`resolver.rs`), and passes every item, each with its file, to
+`analysis/mod.rs::build_model_items_with_scopes`. That function registers the variations, then the
+other declarations, then reads the statements (predicate calls, rules and properties) in order,
+and finally resolves what spans several statements: lifecycle states, condition links, rule
+guards, keys (`fk.rs::resolve_foreign_keys`), queries and joins. Each step reports what it cannot
+resolve as a diagnostic; `cli/src/load.rs::load_clean` refuses a model with an error (claim S3).
+
+## What the order of the items decides
+
+The language reference says a file holds, in any order, declarations, entity bodies, predicate
+calls and rules. Two things do follow the order of the statements, and both are documented:
+
+- a split use case runs its groups in `invokes` order (language-reference.md, "Transactions");
+- the `<n>` of a rule's name (`Forbidden_<E>_<n>`, `Inv_<E>_<n>`, ...) counts the rules of its
+  kind and entity in statement order.
+
+So F1 moves the declarations among the statements and keeps the statements in their order. Moving
+a statement can rename a rule or reorder a use case's groups, which is a different model.
+
+## Claims F1 to F4
+
+### F1: the built system does not depend on layout or spelling
+
+**Claim.** For an error-free model, each of these builds the same system, up to the renaming:
+formatting the source (`format_source`); moving its declarations anywhere among its statements;
+spreading its items over several files in the same order; renaming every declared name `N` to
+`QxN`, and every name that starts with `n_` for a declared `N` (the key column `<parent>_id` a
+relate derives from its parent's name, and a column so named) to start with `qxn_`. "The same
+system" is compared by names alone: the variables and their domains, the actions, the rules, the
+initial states, the reachable states, the labelled edges, and what a full run reports (violated
+rules and deadlocks).
+
+**Argument.** The front end resolves each name by lookup, not by position: declarations are
+registered before any statement reads them (variations first, since column types name them), and
+the statements are read in their order whatever the declarations around them. A name is a key; a
+renaming that renames every occurrence, and every name derived from it, maps each lookup to the
+renamed one.
+
+**Evidence.** D: `lifecycle/tests/frontend.rs::layout_and_names_do_not_change_the_built_system`
+builds every corpus case and formal-verification sample that builds without an error (94 at two
+rows per entity and `Int 0..3`, up to 600 states) and each of its four layouts, explores each
+system naively, and compares them by names. A planted fault, which clears the unique sets of the
+first declared entity, is caught as a difference between the layouts. The test found the fault of
+`@unique` over an unknown column (below).
+
+### F2: the front end and the build return on every input
+
+**Claim.** `build_model` returns without panicking on every AST `parse` returns, the best-effort
+AST of an input with errors included, and `TransitionSystem::build` returns on every model
+without an error.
+
+**Argument.** The language server builds the model of every keystroke's best-effort AST, so a
+panic there takes the server down. No proof is offered; the test below is the evidence.
+
+**Evidence.** D: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples`
+runs both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
+a 20-second watchdog. `RDRA_F2_ROUNDS=15` ran 15 rounds (about 9,000 inputs) by hand without a
+panic or a hang.
+
+### F3: no reference is ignored without a word
+
+**Claim.** In an error-free model, replacing any occurrence of a declared name or column outside
+its own declaration by a name nothing declares makes `build_model` report an error or a warning.
+
+**Argument.** Every reference the front end reads goes through a lookup that reports a miss. The
+claim is what the test probes; the argument is a reading of the lookups it exercises.
+
+**Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_first_half`
+and `::…_second_half` probe every corpus case and formal-verification sample, one probe per name
+and the kinds of the tokens around it (about 2,100 probes). The test found the fault of a bare
+right-hand column in a property (below).
+
+### F4: a column a rule reads has a variable
+
+**Claim.** Every column a rule, a condition or a property of a built system reads has a variable
+in the system, or the build reports why not (`DerivedColumnRead` for an arithmetic `@derived`
+column). A read with no variable is a fault of the builder: the build stops as a tool error, and
+a debug or `shadow` build panics with `shadow:`.
+
+**Argument.** Which columns get a variable is decided before the predicates are built
+(`build/naming.rs`, the reading of D2), and each predicate reads a column through
+`build/preds/atoms.rs::read_slot`. Before this check a read that `naming.rs` had not counted
+found no variable and the atom became `False`, which the engines and the reference then agreed
+on. The check turns that into a stop.
+
+**Evidence.** R: every build. D: the regression test of the property fault below.
+
+## Faults the claims found
+
+- **`@unique` over a column that does not exist.** A composite `@pk(..)`, `@unique(..)` or
+  `@index(..)` naming no column of its entity was accepted, and the builder left the set out of
+  the system (`build/preds/entity_rules.rs::unique_columns` skips a set whose columns it does not
+  hold). Renaming a parent renames its key column `<parent>_id`, so a `@unique(room_id, slot)`
+  lost its rule without a word. Now `UnknownColumn` (`analysis/fk.rs::check_key_column_sets`).
+  Found by F1.
+- **A property compared two Int columns with `==` or `!=` as `False`.** `naming.rs` counted a
+  property's `a == b` between columns with `name`, not `typed`, so an Int column that nothing else
+  read as a number got no variable, and the atom read `False`: `always(Item.qty != lim)` was
+  violated where it holds, and `always(not (Item.qty == lim))` held where it is violated. The
+  semantic reference wrote the same reading again (`semref/interp.rs::numbers`), so the probe of
+  every build agreed with the fault. Both now read such a column as a number, as a rule does.
+  Found by F3.
+- **A bare right-hand name of a property that is no column was accepted.** `always(Item.qty !=
+  limm)` built, with the atom `False`. Now `UnknownColumn` (`analysis/property.rs::lower_atom`).
+  Found by F3.
+
+## Threats to validity
+
+- **The models.** F1 and F3 run on the corpus and the formal-verification samples, which are
+  single files; the import scopes of a multi-file project (`import_scope.rs`) are exercised by
+  their own tests, not by these.
+- **F1's bounds.** Systems past 600 states at two rows per entity are skipped (14 models), and
+  two layouts that differ only past the bound are not told apart.
+- **F3's probes.** One probe per name and context: a reference whose resolution depends on more
+  than the tokens next to it can be missed. A name replaced by one nothing declares is the only
+  mutation; a name replaced by another declared name (a wrong reference that resolves) is not
+  probed.
+- **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
+  path is not covered.

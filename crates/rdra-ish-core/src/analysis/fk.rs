@@ -719,3 +719,38 @@ fn is_unique_set(entity: &Entity, columns: &[String]) -> bool {
         || entity.unique_constraints.iter().any(|set| same(set))
         || matches!(columns, [one] if entity.columns.iter().any(|c| c.name == *one && c.is_unique))
 }
+
+/// Every column a composite `@pk(..)`, `@unique(..)` or `@index(..)` names is a column of its
+/// entity or a key column a relate generates on it; another name is `UnknownColumn`. Run after
+/// `resolve_foreign_keys`, which makes the key columns. Unchecked, a set naming no column was
+/// left out of the system without a word (`build/preds/entity_rules.rs::unique_columns` skips a
+/// set whose columns it does not hold), so renaming a parent, which renames its key column
+/// `<parent>_id`, dropped a uniqueness rule silently.
+pub(crate) fn check_key_column_sets(model: &SemanticModel, diags: &mut Vec<Diagnostic>) {
+    for (key, entity) in &model.entities {
+        let key_columns: BTreeSet<&str> = model
+            .foreign_keys()
+            .filter(|(_, fk)| fk.child == key)
+            .flat_map(|(_, fk)| fk.columns.iter().map(|(c, _)| c.as_str()))
+            .collect();
+        let known =
+            |c: &str| entity.columns.iter().any(|col| col.name == c) || key_columns.contains(c);
+        let sets = std::iter::once(&entity.primary_key)
+            .chain(&entity.unique_constraints)
+            .chain(&entity.indexes);
+        let mut reported = BTreeSet::new();
+        for col in sets.flatten() {
+            if !known(col) && reported.insert(col.as_str()) {
+                push_entity_error(
+                    model,
+                    diags,
+                    &entity.id,
+                    RdraError::UnknownColumn {
+                        entity: entity.id.clone(),
+                        col: col.clone(),
+                    },
+                );
+            }
+        }
+    }
+}

@@ -13,8 +13,8 @@ stands in for one. Each row also says what is open about it today, if anything. 
 
 ## How to read a row
 
-- **ID** is `I`, `A`, `B`, `N`, `T`, or `S` and a number, for themes (0) the build, (a) cones,
-  (b) z3, (c) native, (d) TLC, and (e) the syntax. `D1` to `D25` are not rows: they are the definitions of
+- **ID** is `I`, `A`, `B`, `N`, `T`, `S`, or `F` and a number, for themes (0) the build, (a) cones,
+  (b) z3, (c) native, (d) TLC, (e) the syntax, and (f) the front end. `D1` to `D25` are not rows: they are the definitions of
   [semantics.md](./semantics.md).
 - **Claim** is stated in the notation of [semantics.md](./semantics.md). In themes (a) to (d),
   `T` is the system `TransitionSystem::build` returns. It is `T_β(M)` (D13), or `T_β(M, σ)`
@@ -384,25 +384,39 @@ argument for each row.
 | S5 | The grammar of syntax.md, with its side conditions, describes the language the parser accepts without an error, production by production. | [syntax.md, The grammar](./syntax.md#the-grammar) | D | D, both directions: the grammar block of syntax.md, read and run as a PEG, accepts every error-free sample, and agrees with the parser on 1,200 programs generated from it and three one-token mutations of each (what only the grammar accepts fails a side condition); a planted fault is caught. It found four errors in the document and five side conditions whose message was lost, now fixed. | `syntax/src/parser.rs`, `syntax/src/metadata.rs` | `syntax/tests/grammar_conformance.rs::every_error_free_sample_is_in_the_written_grammar`, `::the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs`, `::a_side_condition_names_its_rule_when_more_input_follows` | The inputs are finite and mutated by one token; the test's PEG reading of the grammar block is its own and is not verified. |
 | S6 | A predicate call in a legacy form is an error that names its current form, and the AST holds the call rewritten to that form. | [syntax.md, S6](./syntax.md#s6-a-legacy-form-is-named-and-read-as-its-current-form) | D | D: the unit tests of `removed.rs`, one per legacy form, and the test that a form can be deprecated only when a rewrite handles it. | `syntax/src/removed.rs::legacy_predicate`, `::LEGACY_FORMS` | `syntax/src/removed.rs::transitions_with_the_column_first_names_the_rewrite`, `::a_legacy_predicate_is_kept_in_its_rewritten_form`, `::only_a_predicate_rewrite_can_be_deprecated` | No legacy form is deprecated at this commit, so the path that rewrites with a warning instead of an error has no live case. |
 
+## (f) The front end
+
+What runs between the parser and the builder: the resolver, which loads the files and their
+imports, and `build_model`, which makes the `SemanticModel` (cited as `core/`). Every engine and
+the semantic reference read that model, so its faults are common-mode faults as the parser's are.
+[frontend.md](./frontend.md) gives the argument for each row.
+
+| ID | Claim | Where | Classes | Evidence | Code | Tests | Open gap |
+|---|---|---|---|---|---|---|---|
+| F1 | For an error-free model, formatting it, moving its declarations among its statements, spreading its items over files in the same order, and renaming its declarations consistently (with the key columns named after them) build the same system up to the renaming: variables and domains, actions, rules, initial and reachable states, labelled edges, violated rules and deadlocks, compared by names. | [frontend.md, F1](./frontend.md#f1-the-built-system-does-not-depend-on-layout-or-spelling) | D | D: 94 corpus cases and formal-verification samples, four layouts each, explored naively and compared by names; a planted order-dependent fault is caught. It found `@unique` over an unknown column dropped silently, now `UnknownColumn`. | `core/analysis/mod.rs::build_model_items_with_scopes`, `core/analysis/fk.rs::check_key_column_sets` | `core/lifecycle/tests/frontend.rs::layout_and_names_do_not_change_the_built_system` | Single-file models only, systems up to 600 states at two rows per entity; moving a statement is not covered, as it can rename a rule or reorder a split use case's groups. |
+| F2 | `build_model` returns without panicking on every AST `parse` returns, an input with errors included, and the build returns on every model without an error. | [frontend.md, F2](./frontend.md#f2-the-front-end-and-the-build-return-on-every-input) | D | D: a prefix and a mutation of every sample and corpus file under 20 KB, each call under a watchdog; 15 rounds by hand (about 9,000 inputs) found nothing. | `core/analysis/mod.rs::build_model`, `core/lifecycle/mod.rs::TransitionSystem::build` | `core/lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples` | No argument; the inputs are finite. |
+| F3 | In an error-free model, replacing any reference to a declared name or column by a name nothing declares makes `build_model` report an error or a warning. | [frontend.md, F3](./frontend.md#f3-no-reference-is-ignored-without-a-word) | D | D: about 2,100 probes, one per name and context, over the corpus and the formal-verification samples. It found a property's bare right-hand name accepted when it is no column, now `UnknownColumn`, and a property's `==` between Int columns read as `False`, now fixed in the builder and the reference. | `core/analysis/property.rs::lower_atom`, `core/lifecycle/build/naming.rs`, `core/semref/interp.rs::numbers` | `core/lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_first_half`, `::an_unknown_name_in_place_of_any_reference_is_reported_second_half` | One probe per name and context; a reference replaced by another declared name, which resolves wrongly, is not probed. |
+| F4 | Every column a rule, a condition or a property of a built system reads has a variable, or the build says why (`DerivedColumnRead`); a read with none stops the build as a tool error. | [frontend.md, F4](./frontend.md#f4-a-column-a-rule-reads-has-a-variable) | R, D | R: every build, at `read_slot`. D: the regression test of the property fault. | `core/lifecycle/build/preds/atoms.rs::read_slot` | `core/lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both` | Only reads through `read_slot` are checked. |
+
 ## Summary by evidence class
 
-89 rows: 3 in (0), 28 in (a), 18 in (b), 18 in (c), 16 in (d), 6 in (e). A row counts once per class its
-Classes cell lists, so the columns add up to more than 89; a row whose parts carry different
+93 rows: 3 in (0), 28 in (a), 18 in (b), 18 in (c), 16 in (d), 6 in (e), 4 in (f). A row counts once per class its
+Classes cell lists, so the columns add up to more than 93; a row whose parts carry different
 classes (I1, A5, A6, A8, A10, A11, A15, A21, A23, B11) counts in each. Every (b) row also assumes z3 (H1), the printer
 (H2) and the order of z3's output, which H4 rests on past the answer reader's run-time check, and every (d) row assumes TLC; the **A** column counts only
 rows whose own evidence names an assumption. A test in `cli/tests/export_gate.rs` recounts
 this table from the Classes cells.
 
-| Class | (0) | (a) | (b) | (c) | (d) | (e) | Rows |
-|---|---|---|---|---|---|---|---|
-| P-full | 0 | 22 | 9 | 7 | 0 | 1 | 39 |
-| P-sketch | 0 | 10 | 5 | 4 | 3 | 2 | 24 |
-| M | 0 | 13 | 1 | 6 | 2 | 0 | 22 |
-| D | 3 | 25 | 15 | 15 | 13 | 6 | 77 |
-| R | 1 | 16 | 5 | 7 | 4 | 1 | 34 |
-| A | 0 | 0 | 5 | 0 | 1 | 2 | 8 |
-| none written (true by construction, no argument in a note) | 1 | 0 | 3 | 0 | 0 | 0 | 4 |
-| none | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
+| Class | (0) | (a) | (b) | (c) | (d) | (e) | (f) | Rows |
+|---|---|---|---|---|---|---|---|---|
+| P-full | 0 | 22 | 9 | 7 | 0 | 1 | 0 | 39 |
+| P-sketch | 0 | 10 | 5 | 4 | 3 | 2 | 0 | 24 |
+| M | 0 | 13 | 1 | 6 | 2 | 0 | 0 | 22 |
+| D | 3 | 25 | 15 | 15 | 13 | 6 | 4 | 81 |
+| R | 1 | 16 | 5 | 7 | 4 | 1 | 1 | 35 |
+| A | 0 | 0 | 5 | 0 | 1 | 2 | 0 | 8 |
+| none written (true by construction, no argument in a note) | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 4 |
+| none | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
 
 The one paper proof in the existing notes that a reader can check step by step is A15 (`_WF`
 on a reduced cone, cone-soundness.md). The nine (b) rows marked `P-full` (B3, B4, B5, B6, B8,

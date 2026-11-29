@@ -64,6 +64,9 @@ struct Builder<'m> {
     later_reads: HashMap<(UseCaseKey, ConditionKey), EntityKey>,
     /// `EventOverflow_<E>_<Ev>_<UC>` of each counted mark, which follow the model's rules.
     overflows: Vec<super::types::Invariant>,
+    /// Each `Entity.column` a predicate read through `read_slot` with no var for it (claim F4
+    /// of docs/theory/claims.md): a fault of `naming.rs` unless the build has an error.
+    unread: Vec<String>,
 }
 
 impl<'m> Builder<'m> {
@@ -84,6 +87,7 @@ impl<'m> Builder<'m> {
             acting: Vec::new(),
             later_reads: HashMap::new(),
             overflows: Vec::new(),
+            unread: Vec::new(),
         }
     }
 
@@ -120,8 +124,10 @@ impl<'m> Builder<'m> {
                 (d, involves)
             })
             .collect();
+        let unread = std::mem::take(&mut self.unread);
         let (diags, selection) = self.ts.select(scope, diags, inactive);
         let mut ts = self.ts;
+        unread_columns(&diags, &unread);
         probe_reference(model, scope, &diags, &mut ts);
         Built {
             ts,
@@ -298,6 +304,25 @@ fn probe_reference(
         }
         panic!("tool error: {what} (a tool bug, not a finding about the model)");
     }
+}
+
+/// A column a predicate reads has a var (claim F4): a read with none read `False` before, which
+/// every engine and the semantic reference then agreed on. Unless the build has an error (a
+/// `DomainTooLarge` column has no var on purpose), it is a fault of the builder: the build stops
+/// as a tool error, and a debug or `shadow` build panics with `shadow:`.
+fn unread_columns(diags: &[Diag], unread: &[String]) {
+    use super::diag::Severity;
+    let erred = diags.iter().any(|d| d.diag.severity() == Severity::Error);
+    let Some(first) = unread.first().filter(|_| !erred) else {
+        return;
+    };
+    let what = format!(
+        "a predicate reads {first}, which has no var (`build/naming.rs` did not count the read)"
+    );
+    if cfg!(any(debug_assertions, feature = "shadow")) {
+        panic!("shadow: build::unread_columns: {what}");
+    }
+    panic!("tool error: {what} (a tool bug, not a finding about the model)");
 }
 
 /// `StateTooWide` when a packed state of `bits` bits passes `most`, the bits a packed state
