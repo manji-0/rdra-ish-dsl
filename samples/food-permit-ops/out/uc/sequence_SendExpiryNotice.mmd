@@ -5,6 +5,7 @@ sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
   participant timer__ExpiryNoticeDue as 満了通知の発送（有効期間満了の2か月前）
   participant screen__PermitLedgerScreen as 許可台帳画面
+  participant screen__RenewalScreen as 更新申請画面
   participant api__PermitTermApi as 有効期間 API
   participant usecase__SendExpiryNotice as 満了通知の発送
   participant entity__BusinessPermit as 営業許可
@@ -15,3 +16,4 @@ sequenceDiagram
   api__PermitTermApi ->> entity__BusinessPermit: update
   usecase__SendExpiryNotice ->> entity__BusinessPermit: read
   api__PermitTermApi -->> screen__PermitLedgerScreen: done
+  screen__PermitLedgerScreen ->> screen__RenewalScreen: 更新申請画面

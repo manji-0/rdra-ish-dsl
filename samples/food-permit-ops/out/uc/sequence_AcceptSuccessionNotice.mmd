@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__PermitClerk as 保健所 許可担当職員
   participant screen__PermitNoticeScreen as 許可後の届出画面
+  participant screen__PermitLedgerScreen as 許可台帳画面
   participant api__SuccessionReviewApi as 地位承継届受理 API
   participant entity__SuccessionNotice as 地位承継届
   actor__PermitClerk ->> screen__PermitNoticeScreen: 地位承継届の受理
@@ -11,6 +12,7 @@ sequenceDiagram
   alt SuccessionNotice.status == 受付
     api__SuccessionReviewApi ->> entity__SuccessionNotice: update status 受付 -> 受理
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: done
+    screen__PermitNoticeScreen ->> screen__PermitLedgerScreen: 許可台帳画面
   else guard fails
     api__SuccessionReviewApi -->> screen__PermitNoticeScreen: rejected
   end

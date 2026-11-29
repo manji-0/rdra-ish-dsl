@@ -20,12 +20,14 @@ sequenceDiagram
   screen__AccidentReportScreen ->> api__CaseCreateApi: 事故受付 API
   api__CaseCreateApi ->> entity__ClaimCase: create
   api__CaseCreateApi -->> screen__AccidentReportScreen: done
+  screen__AccidentReportScreen ->> screen__CaseScreen: 事故案件画面
   Note over screen__AccidentReportScreen: 2. 事故の通知（代理店経由）
   actor__Agent ->> screen__AccidentReportScreen: 事故の通知（代理店経由）
   actor__ClaimReceptionist ->> screen__AccidentReportScreen: 事故の通知（代理店経由）
   screen__AccidentReportScreen ->> api__CaseCreateApi: 事故受付 API
   api__CaseCreateApi ->> entity__ClaimCase: create
   api__CaseCreateApi -->> screen__AccidentReportScreen: done
+  screen__AccidentReportScreen ->> screen__CaseScreen: 事故案件画面
   Note over screen__CaseScreen: 3. 初期対応（担当者の案内と手続の説明）
   actor__ClaimHandler ->> screen__CaseScreen: 初期対応（担当者の案内と手続の説明）
   screen__CaseScreen ->> api__CaseApi: 事故案件 API

@@ -5,6 +5,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
   participant screen__FeePaymentScreen as 特許料納付画面
+  participant screen__RewardScreen as 相当の利益画面
   participant api__RegistrationApi as 設定登録 API
   participant entity__PatentApplication as 特許出願
   participant entity__Patent as 特許権
@@ -16,6 +17,7 @@ sequenceDiagram
     api__RegistrationApi ->> entity__PatentApplication: update status 特許査定 -> 設定登録済
     api__RegistrationApi ->> entity__Patent: create next_year_paid=true
     api__RegistrationApi -->> screen__FeePaymentScreen: done
+    screen__FeePaymentScreen ->> screen__RewardScreen: 相当の利益画面
   else guard fails
     api__RegistrationApi -->> screen__FeePaymentScreen: rejected
   end

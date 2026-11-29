@@ -3,11 +3,13 @@
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__Nurse as 看護師
+  participant screen__CheckInScreen as 受付画面
   participant screen__RoomBoardScreen as 診察室ボード画面
   participant api__AssignRoomApi as 診察室案内 API
   participant entity__Room as 診察室
   participant entity__Appointment as 予約・受診
-  actor__Nurse ->> screen__RoomBoardScreen: 診察室への案内
+  actor__Nurse ->> screen__CheckInScreen: 診察室への案内
+  screen__CheckInScreen ->> screen__RoomBoardScreen: 診察室ボード画面
   screen__RoomBoardScreen ->> api__AssignRoomApi: 診察室案内 API
   alt Appointment.status == 受付済
     Note over api__AssignRoomApi: transaction (API atomic boundary)

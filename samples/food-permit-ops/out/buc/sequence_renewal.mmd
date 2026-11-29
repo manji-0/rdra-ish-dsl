@@ -10,6 +10,7 @@ sequenceDiagram
   participant usecase__RenewPermit as 更新の許可の決定
   participant timer__PermitTermEnd as 有効期間の満了（5年以上、自治体が定める）
   participant screen__InspectionScreen as 施設検査画面
+  participant screen__DecisionScreen as 許可決定画面
   participant screen__PermitLedgerScreen as 許可台帳画面
   participant screen__RenewalScreen as 更新申請画面
   participant api__InspectionScheduleApi as 施設検査予定 API
@@ -43,6 +44,7 @@ sequenceDiagram
       api__InspectionApi ->> entity__Inspection: status = 不適合（改善の指示）
     end
     api__InspectionApi -->> screen__InspectionScreen: done
+    screen__InspectionScreen ->> screen__DecisionScreen: 許可決定画面
   else guard fails
     api__InspectionApi -->> screen__InspectionScreen: rejected
   end
@@ -54,6 +56,7 @@ sequenceDiagram
   api__PermitTermApi ->> entity__BusinessPermit: update
   usecase__SendExpiryNotice ->> entity__BusinessPermit: read
   api__PermitTermApi -->> screen__PermitLedgerScreen: done
+  screen__PermitLedgerScreen ->> screen__RenewalScreen: 更新申請画面
   Note over screen__RenewalScreen: 4. 継続（更新）の申請
   actor__BusinessOperator ->> screen__RenewalScreen: 継続（更新）の申請
   screen__RenewalScreen ->> api__RenewalApi: 更新申請 API
@@ -61,6 +64,7 @@ sequenceDiagram
     api__RenewalApi ->> entity__BusinessPermit: read
     api__RenewalApi ->> entity__PermitApplication: create kind=renewal
     api__RenewalApi -->> screen__RenewalScreen: done
+    screen__RenewalScreen ->> screen__InspectionScreen: 施設検査画面
   else guard fails
     api__RenewalApi -->> screen__RenewalScreen: rejected
   end

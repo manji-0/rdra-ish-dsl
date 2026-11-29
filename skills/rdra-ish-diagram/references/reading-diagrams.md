@@ -14,7 +14,7 @@ is the full statement.
 | `business` | 業務の流れ図 | Businesses holding BUCs, and a hand-off edge per event between BUCs | Actors, external systems, use cases, steps |
 | `usecase` | UC複合図 | Use cases with actors, screens, entities, events, external systems, timers, conditions, transitions | APIs (CRUD folded into the use case), DTOs, permissions, media, fields, BUCs |
 | `robustness` | ロバストネス図 | Actors, boundaries (screens, external systems, timers), controls (APIs, or the use case), and entities, linked in that order | Events and conditions as nodes, states, DTOs, permissions, BUCs |
-| `sequence` | シーケンス図 | One use case in order: guards as `alt`, writes with `sets` and the lifecycle move, raised events | Other use cases (a triggered one is one message), BUCs, DTOs |
+| `sequence` | シーケンス図 | One use case in order: the screens it navigates, guards as `alt`, each transaction under its own note, writes with `sets` and the lifecycle move, raised events | Other use cases (a triggered one is one message), BUCs, DTOs |
 | `flow` | 業務フロー | Flows, steps, `precedes` / `branches` / `excepts` / `repeats`, `covers`, actor lanes | Screens, entities |
 | `screen` | 画面遷移図 | Screens, a solid edge per `navigates`, a dashed `業務上の順番` edge from the flows | Use cases, fields, entities as nodes |
 | `information` | 情報モデル | Entities, `relate`, state models, variations | Columns |

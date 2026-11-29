@@ -28,8 +28,9 @@ sequenceDiagram
   else guard fails
     api__DeviceAuthorizationApi -->> screen__DeviceCodeScreen: rejected
   end
-  Note over screen__DeviceVerificationScreen: 2. Approve the device
-  actor__EndUser ->> screen__DeviceVerificationScreen: Approve the device
+  Note over screen__DeviceCodeScreen: 2. Approve the device
+  actor__EndUser ->> screen__DeviceCodeScreen: Approve the device
+  screen__DeviceCodeScreen ->> screen__DeviceVerificationScreen: Device verification page
   screen__DeviceVerificationScreen ->> api__DeviceVerificationApi: Device verification form
   alt DeviceAuthorization.status == Pending
     api__DeviceVerificationApi ->> entity__UserAccount: read

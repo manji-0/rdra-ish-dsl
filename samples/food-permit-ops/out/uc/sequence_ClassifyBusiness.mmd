@@ -4,6 +4,8 @@
 sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__ConsultationScreen as 事前相談記録画面
+  participant screen__ApplicationScreen as 許可申請受付画面
+  participant screen__NotificationScreen as 営業届画面
   participant api__ClassificationApi as 営業の種類の判定 API
   participant entity__Consultation as 事前相談
   actor__FoodSanitationInspector ->> screen__ConsultationScreen: 営業の種類の判定
@@ -18,6 +20,10 @@ sequenceDiagram
       api__ClassificationApi ->> entity__Consultation: status = 許可・届出とも不要
     end
     api__ClassificationApi -->> screen__ConsultationScreen: done
+    screen__ConsultationScreen ->> screen__ApplicationScreen: 許可申請受付画面
+    opt other navigation
+      screen__ConsultationScreen ->> screen__NotificationScreen: 営業届画面
+    end
   else guard fails
     api__ClassificationApi -->> screen__ConsultationScreen: rejected
   end

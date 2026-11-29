@@ -1099,16 +1099,18 @@ sequenceDiagram
   actor__ReceptionClerk ->> screen__CheckInScreen: 受付（初診・再診）
   screen__CheckInScreen ->> api__CheckInPatientApi: 受付 API
   alt Appointment.status == 予約済
-    screen__CheckInScreen ->> api__OnlineEligibilityApi: オンライン資格確認 API
-    Note over api__CheckInPatientApi: transaction (API atomic boundary)
+    Note over api__CheckInPatientApi: transaction 1 of CheckInPatient (1 of 2, API atomic boundary)
     api__CheckInPatientApi ->> entity__PatientAccount: update
     api__CheckInPatientApi ->> entity__Appointment: update status 予約済 -> 受付済, checked_in_at=set
+    screen__CheckInScreen ->> api__OnlineEligibilityApi: オンライン資格確認 API
+    Note over api__OnlineEligibilityApi: transaction 2 of CheckInPatient (2 of 2)
     api__OnlineEligibilityApi ->> entity__InsurancePolicy: read
     api__OnlineEligibilityApi ->> entity__EligibilityCheck: create
     api__CheckInPatientApi -) api__OpenEncounterApi: 受付完了
     api__CheckInPatientApi -) extsystem__OnlineEligibilitySystem: 受付完了
     api__CheckInPatientApi -) api__PrepareEncounterApi: 受付完了
     api__CheckInPatientApi -->> screen__CheckInScreen: done
+    screen__CheckInScreen ->> screen__EligibilityScreen: 資格確認画面
   else guard fails
     api__CheckInPatientApi -->> screen__CheckInScreen: rejected
   end
@@ -1177,13 +1179,15 @@ sequenceDiagram
   else guard fails
     api__EligibilityResultApi -->> screen__EligibilityScreen: rejected
   end
-  Note over screen__ReferralScreen: 10. 紹介状受付処理
-  actor__ReceptionClerk ->> screen__ReferralScreen: 紹介状受付処理
+  Note over screen__EligibilityScreen: 10. 紹介状受付処理
+  actor__ReceptionClerk ->> screen__EligibilityScreen: 紹介状受付処理
+  screen__EligibilityScreen ->> screen__ReferralScreen: 紹介状受付画面
   screen__ReferralScreen ->> api__ReferralLetterApi: 紹介状 API
   api__ReferralLetterApi ->> entity__ReferralLetter: create direction=inbound, received_at=set
   api__ReferralLetterApi -->> screen__ReferralScreen: done
-  Note over screen__RoomBoardScreen: 11. 診察室への案内
-  actor__Nurse ->> screen__RoomBoardScreen: 診察室への案内
+  Note over screen__CheckInScreen: 11. 診察室への案内
+  actor__Nurse ->> screen__CheckInScreen: 診察室への案内
+  screen__CheckInScreen ->> screen__RoomBoardScreen: 診察室ボード画面
   screen__RoomBoardScreen ->> api__AssignRoomApi: 診察室案内 API
   alt Appointment.status == 受付済
     Note over api__AssignRoomApi: transaction (API atomic boundary)
@@ -1249,6 +1253,7 @@ sequenceDiagram
 sequenceDiagram
   actor actor__ReceptionClerk as 医事課 受付担当
   participant screen__CheckInScreen as 受付画面
+  participant screen__EligibilityScreen as 資格確認画面
   participant api__CheckInPatientApi as 受付 API
   participant api__OnlineEligibilityApi as オンライン資格確認 API
   participant entity__PatientAccount as 患者登録
@@ -1261,16 +1266,18 @@ sequenceDiagram
   actor__ReceptionClerk ->> screen__CheckInScreen: 受付（初診・再診）
   screen__CheckInScreen ->> api__CheckInPatientApi: 受付 API
   alt Appointment.status == 予約済
-    screen__CheckInScreen ->> api__OnlineEligibilityApi: オンライン資格確認 API
-    Note over api__CheckInPatientApi: transaction (API atomic boundary)
+    Note over api__CheckInPatientApi: transaction 1 of CheckInPatient (1 of 2, API atomic boundary)
     api__CheckInPatientApi ->> entity__PatientAccount: update
     api__CheckInPatientApi ->> entity__Appointment: update status 予約済 -> 受付済, checked_in_at=set
+    screen__CheckInScreen ->> api__OnlineEligibilityApi: オンライン資格確認 API
+    Note over api__OnlineEligibilityApi: transaction 2 of CheckInPatient (2 of 2)
     api__OnlineEligibilityApi ->> entity__InsurancePolicy: read
     api__OnlineEligibilityApi ->> entity__EligibilityCheck: create
     api__CheckInPatientApi -) api__OpenEncounterApi: 受付完了
     api__CheckInPatientApi -) extsystem__OnlineEligibilitySystem: 受付完了
     api__CheckInPatientApi -) api__PrepareEncounterApi: 受付完了
     api__CheckInPatientApi -->> screen__CheckInScreen: done
+    screen__CheckInScreen ->> screen__EligibilityScreen: 資格確認画面
   else guard fails
     api__CheckInPatientApi -->> screen__CheckInScreen: rejected
   end
@@ -1451,10 +1458,12 @@ sequenceDiagram
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__ReceptionClerk as 医事課 受付担当
+  participant screen__EligibilityScreen as 資格確認画面
   participant screen__ReferralScreen as 紹介状受付画面
   participant api__ReferralLetterApi as 紹介状 API
   participant entity__ReferralLetter as 紹介状・診療情報提供書
-  actor__ReceptionClerk ->> screen__ReferralScreen: 紹介状受付処理
+  actor__ReceptionClerk ->> screen__EligibilityScreen: 紹介状受付処理
+  screen__EligibilityScreen ->> screen__ReferralScreen: 紹介状受付画面
   screen__ReferralScreen ->> api__ReferralLetterApi: 紹介状 API
   api__ReferralLetterApi ->> entity__ReferralLetter: create direction=inbound, received_at=set
   api__ReferralLetterApi -->> screen__ReferralScreen: done
@@ -1470,11 +1479,13 @@ sequenceDiagram
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__Nurse as 看護師
+  participant screen__CheckInScreen as 受付画面
   participant screen__RoomBoardScreen as 診察室ボード画面
   participant api__AssignRoomApi as 診察室案内 API
   participant entity__Room as 診察室
   participant entity__Appointment as 予約・受診
-  actor__Nurse ->> screen__RoomBoardScreen: 診察室への案内
+  actor__Nurse ->> screen__CheckInScreen: 診察室への案内
+  screen__CheckInScreen ->> screen__RoomBoardScreen: 診察室ボード画面
   screen__RoomBoardScreen ->> api__AssignRoomApi: 診察室案内 API
   alt Appointment.status == 受付済
     Note over api__AssignRoomApi: transaction (API atomic boundary)
@@ -1634,15 +1645,17 @@ sequenceDiagram
   else guard fails
     api__OpenEncounterApi -->> screen__EncounterWorkspaceScreen: rejected
   end
-  Note over screen__VitalsScreen: 2. バイタルの記録
-  actor__Nurse ->> screen__VitalsScreen: バイタルの記録
+  Note over screen__EncounterWorkspaceScreen: 2. バイタルの記録
+  actor__Nurse ->> screen__EncounterWorkspaceScreen: バイタルの記録
+  screen__EncounterWorkspaceScreen ->> screen__VitalsScreen: バイタル入力画面
   screen__VitalsScreen ->> api__RecordVitalsApi: バイタル記録 API
   Note over api__RecordVitalsApi: transaction (API atomic boundary)
   api__RecordVitalsApi ->> entity__Encounter: update
   api__RecordVitalsApi ->> entity__VitalSign: create
   api__RecordVitalsApi -->> screen__VitalsScreen: done
-  Note over screen__DiagnosisScreen: 3. 診察・診断の記録
-  actor__Clinician ->> screen__DiagnosisScreen: 診察・診断の記録
+  Note over screen__EncounterWorkspaceScreen: 3. 診察・診断の記録
+  actor__Clinician ->> screen__EncounterWorkspaceScreen: 診察・診断の記録
+  screen__EncounterWorkspaceScreen ->> screen__DiagnosisScreen: 診断入力画面
   screen__DiagnosisScreen ->> api__DocumentAssessmentApi: 診察記録 API
   alt Encounter.status == 記録中
     Note over api__DocumentAssessmentApi: transaction (API atomic boundary)
@@ -1652,8 +1665,9 @@ sequenceDiagram
   else guard fails
     api__DocumentAssessmentApi -->> screen__DiagnosisScreen: rejected
   end
-  Note over screen__EncounterWorkspaceScreen: 4. 診療記録の署名
-  actor__Clinician ->> screen__EncounterWorkspaceScreen: 診療記録の署名
+  Note over screen__DiagnosisScreen: 4. 診療記録の署名
+  actor__Clinician ->> screen__DiagnosisScreen: 診療記録の署名
+  screen__DiagnosisScreen ->> screen__EncounterWorkspaceScreen: 診療記録画面
   screen__EncounterWorkspaceScreen ->> api__SignEncounterApi: 署名 API
   alt Encounter.status == 記載済
     api__SignEncounterApi ->> entity__Encounter: update status 記載済 -> 署名済, signed_at=set
@@ -1672,8 +1686,9 @@ sequenceDiagram
   else guard fails
     api__AmendEncounterApi -->> screen__EncounterWorkspaceScreen: rejected
   end
-  Note over screen__ReferralLetterScreen: 6. 診療情報提供書の作成・送信
-  actor__Clinician ->> screen__ReferralLetterScreen: 診療情報提供書の作成・送信
+  Note over screen__DiagnosisScreen: 6. 診療情報提供書の作成・送信
+  actor__Clinician ->> screen__DiagnosisScreen: 診療情報提供書の作成・送信
+  screen__DiagnosisScreen ->> screen__ReferralLetterScreen: 診療情報提供書画面
   screen__ReferralLetterScreen ->> api__IssueReferralLetterApi: 診療情報提供書 API
   api__IssueReferralLetterApi ->> entity__Encounter: read
   api__IssueReferralLetterApi ->> entity__ReferralLetter: create direction=outbound
@@ -1738,11 +1753,13 @@ sequenceDiagram
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__Nurse as 看護師
+  participant screen__EncounterWorkspaceScreen as 診療記録画面
   participant screen__VitalsScreen as バイタル入力画面
   participant api__RecordVitalsApi as バイタル記録 API
   participant entity__Encounter as 診療記録
   participant entity__VitalSign as バイタル
-  actor__Nurse ->> screen__VitalsScreen: バイタルの記録
+  actor__Nurse ->> screen__EncounterWorkspaceScreen: バイタルの記録
+  screen__EncounterWorkspaceScreen ->> screen__VitalsScreen: バイタル入力画面
   screen__VitalsScreen ->> api__RecordVitalsApi: バイタル記録 API
   Note over api__RecordVitalsApi: transaction (API atomic boundary)
   api__RecordVitalsApi ->> entity__Encounter: update
@@ -1760,11 +1777,13 @@ sequenceDiagram
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__Clinician as 医師
+  participant screen__EncounterWorkspaceScreen as 診療記録画面
   participant screen__DiagnosisScreen as 診断入力画面
   participant api__DocumentAssessmentApi as 診察記録 API
   participant entity__Encounter as 診療記録
   participant entity__Diagnosis as 診断
-  actor__Clinician ->> screen__DiagnosisScreen: 診察・診断の記録
+  actor__Clinician ->> screen__EncounterWorkspaceScreen: 診察・診断の記録
+  screen__EncounterWorkspaceScreen ->> screen__DiagnosisScreen: 診断入力画面
   screen__DiagnosisScreen ->> api__DocumentAssessmentApi: 診察記録 API
   alt Encounter.status == 記録中
     Note over api__DocumentAssessmentApi: transaction (API atomic boundary)
@@ -1786,12 +1805,14 @@ sequenceDiagram
 %% omitted: buc step medium permission event
 sequenceDiagram
   actor actor__Clinician as 医師
+  participant screen__DiagnosisScreen as 診断入力画面
   participant screen__EncounterWorkspaceScreen as 診療記録画面
   participant api__SignEncounterApi as 署名 API
   participant entity__Encounter as 診療記録
   participant api__CreateChargeApi as コスト登録 API
   participant api__CreateCarePlanApi as ケアプラン作成 API
-  actor__Clinician ->> screen__EncounterWorkspaceScreen: 診療記録の署名
+  actor__Clinician ->> screen__DiagnosisScreen: 診療記録の署名
+  screen__DiagnosisScreen ->> screen__EncounterWorkspaceScreen: 診療記録画面
   screen__EncounterWorkspaceScreen ->> api__SignEncounterApi: 署名 API
   alt Encounter.status == 記載済
     api__SignEncounterApi ->> entity__Encounter: update status 記載済 -> 署名済, signed_at=set
@@ -1836,11 +1857,13 @@ sequenceDiagram
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__Clinician as 医師
+  participant screen__DiagnosisScreen as 診断入力画面
   participant screen__ReferralLetterScreen as 診療情報提供書画面
   participant api__IssueReferralLetterApi as 診療情報提供書 API
   participant entity__Encounter as 診療記録
   participant entity__ReferralLetter as 紹介状・診療情報提供書
-  actor__Clinician ->> screen__ReferralLetterScreen: 診療情報提供書の作成・送信
+  actor__Clinician ->> screen__DiagnosisScreen: 診療情報提供書の作成・送信
+  screen__DiagnosisScreen ->> screen__ReferralLetterScreen: 診療情報提供書画面
   screen__ReferralLetterScreen ->> api__IssueReferralLetterApi: 診療情報提供書 API
   api__IssueReferralLetterApi ->> entity__Encounter: read
   api__IssueReferralLetterApi ->> entity__ReferralLetter: create direction=outbound
@@ -3015,8 +3038,9 @@ sequenceDiagram
   else guard fails
     api__SelectedFeeApi -->> screen__BillCalculationScreen: rejected
   end
-  Note over screen__PaymentWindowScreen: 3. 会計の呼出
-  actor__AccountsClerk ->> screen__PaymentWindowScreen: 会計の呼出
+  Note over screen__BillCalculationScreen: 3. 会計の呼出
+  actor__AccountsClerk ->> screen__BillCalculationScreen: 会計の呼出
+  screen__BillCalculationScreen ->> screen__PaymentWindowScreen: 会計窓口画面
   usecase__CalculateVisitBill ->> usecase__CallPatientForPayment: 会計計算完了
   screen__PaymentWindowScreen ->> usecase__CallPatientForPayment: 会計の呼出
   usecase__CallPatientForPayment ->> entity__Appointment: read
@@ -3146,10 +3170,12 @@ sequenceDiagram
 sequenceDiagram
   actor actor__AccountsClerk as 医事課 会計担当
   participant usecase__CalculateVisitBill as 会計計算入力
+  participant screen__BillCalculationScreen as 会計計算画面
   participant screen__PaymentWindowScreen as 会計窓口画面
   participant usecase__CallPatientForPayment as 会計の呼出
   participant entity__Appointment as 予約・受診
-  actor__AccountsClerk ->> screen__PaymentWindowScreen: 会計の呼出
+  actor__AccountsClerk ->> screen__BillCalculationScreen: 会計の呼出
+  screen__BillCalculationScreen ->> screen__PaymentWindowScreen: 会計窓口画面
   usecase__CalculateVisitBill ->> usecase__CallPatientForPayment: 会計計算完了
   screen__PaymentWindowScreen ->> usecase__CallPatientForPayment: 会計の呼出
   usecase__CallPatientForPayment ->> entity__Appointment: read

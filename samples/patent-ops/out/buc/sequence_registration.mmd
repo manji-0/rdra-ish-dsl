@@ -5,6 +5,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant timer__FirstFeeDeadline as 第1〜3年分の特許料の納付期限（査定謄本の送達から30日）
   participant screen__FeePaymentScreen as 特許料納付画面
+  participant screen__RewardScreen as 相当の利益画面
   participant api__FeePaymentApi as 特許料納付 API
   participant api__RegistrationApi as 設定登録 API
   participant usecase__RecordRegistrationDismissal as 特許料の不納による却下の記録
@@ -44,6 +45,7 @@ sequenceDiagram
     api__RegistrationApi ->> entity__PatentApplication: update status 特許査定 -> 設定登録済
     api__RegistrationApi ->> entity__Patent: create next_year_paid=true
     api__RegistrationApi -->> screen__FeePaymentScreen: done
+    screen__FeePaymentScreen ->> screen__RewardScreen: 相当の利益画面
   else guard fails
     api__RegistrationApi -->> screen__FeePaymentScreen: rejected
   end
