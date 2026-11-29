@@ -2390,4 +2390,108 @@ theorem succ_enc1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
     exact ⟨j, b, hj, hbn, (mem_succ_iff _ j _).mpr
       ⟨b, hj, (act_step1 hc hI ha hab _).mpr ⟨e, he, k, hk, hd, os, hos, r, hr, rfl⟩⟩⟩
 
+/-- The row `post_owners` puts back: the owners a create binds, the row's own otherwise. -/
+def fixRow (a : Act) (os : List (Option Nat)) (x r : Row) : Row :=
+  { r with owners := if a.kind = .create then os else x.owners,
+           runs := if a.kind = .create then [] else x.runs }
+
+/-- Lemma I1 of `Core₁`, the step: `Inv1` holds of every successor of a state satisfying it. -/
+theorem inv_succ1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {l : Label} {t : State} (hl : (l, t) ∈ M.succ β.intMax s) :
+    Inv1 M T β.intMax t := by
+  obtain ⟨a, hja, e, he, k, hk, -, os, hos, r, hr, rfl⟩ :=
+    (succ_core1_label hc.core l.act).mp ⟨l, hl, rfl⟩
+  have ha := List.mem_of_getElem? hja
+  obtain ⟨b, -, hab⟩ := hc.acts a ha
+  have hab' := hab
+  unfold actOk1 at hab'
+  cases hbi : bent M T a.ent with
+  | none => simp [he, hbi] at hab'
+  | some bi =>
+  obtain ⟨en, hen⟩ := ent_of_bent hbi
+  simp only [he, hbi, Bool.and_eq_true] at hab'
+  have hm := ment_of_bent hc.mnames hbi
+  obtain ⟨hlt, hlen, hrowsI⟩ := hI bi en a.ent e hen hm he
+  obtain ⟨hkl, hkex⟩ := Act.ex_of_mem_slots hk
+  obtain ⟨hxr, hol, hmand, -, hxp, hxa, -⟩ := hrowsI _ (row_mem hkl)
+  have hxv : (s.row a.ent k).vals ∈
+      (if a.kind = .create then [e.baseVals] else rowVals T β.intMax bi e) := by
+    split
+    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa (by rw [hkex]; decide)]
+    · rename_i hcr; rw [if_neg hcr] at hkex; exact hxp hkex
+  obtain ⟨-, -, -, -, hposts, -⟩ := actOk_row hab'.2 he hbi hen
+    (x := { ex := (s.row a.ent k).ex, vals := (s.row a.ent k).vals }) rfl rfl hxv hkex
+  rw [post_owners (hc.core.copies a ha)] at hr
+  obtain ⟨r₀, hr₀, rfl⟩ := List.mem_map.mp hr
+  have h9 := hposts r₀ hr₀
+  have hshape := Act.post_shape hr₀
+  -- The new row satisfies the invariant.
+  have hnew : r₀.runs = [] →
+      (fixRow a os (s.row a.ent k) r₀).runs = [] ∧
+      (fixRow a os (s.row a.ent k) r₀).owners.length = e.keys.length ∧
+      (∀ ki key, e.keys[ki]? = some key → key.optional = false →
+        ((fixRow a os (s.row a.ent k) r₀).owners.getD ki key.base).isSome) := by
+    intro _
+    by_cases hcr : a.kind = .create
+    · rw [ownerChoices_create hc.core ha hcr] at hos
+      obtain ⟨ps, hps, rfl⟩ := List.mem_map.mp hos
+      have hpl := cartesian_length hps
+      simp only [List.length_map] at hpl
+      simp only [fixRow, hcr, ↓reduceIte]
+      refine ⟨trivial, fillOwners_length _ _, fun ki key hkey hmk => ?_⟩
+      have hkl' : ki < (fillOwners e.keys ps).length := by
+        rw [fillOwners_length]; exact (List.getElem?_eq_some_iff.mp hkey).1
+      have h1 : (fillOwners e.keys ps).getD ki key.base = (fillOwners e.keys ps).getD ki none := by
+        simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hkl']
+      rw [h1, fill_getD_mand e.keys ps ki key hkey hmk hpl]
+      have hj := (List.getElem?_eq_some_iff.mp (mand_rank e.keys ki key hkey hmk)).1
+      simp [List.getElem?_eq_getElem (hpl ▸ hj)]
+    · simp only [fixRow, hcr, ↓reduceIte]
+      exact ⟨hxr, hol, hmand⟩
+  intro bi' en' i' e' hen' hm' he'
+  obtain ⟨hlt', hlen', hrows'⟩ := hI bi' en' i' e' hen' hm' he'
+  refine ⟨by simpa [State.put] using hlt', by rw [State.length_rows_put]; exact hlen',
+    fun r' hr' => ?_⟩
+  obtain ⟨k', hk', rfl⟩ := mem_rows_iff.mp hr'
+  rw [State.length_rows_put] at hk'
+  by_cases hik : i' = a.ent ∧ k' = k
+  · obtain ⟨rfl, rfl⟩ := hik
+    have : bi' = bi := ment_inj hc.tnames hm' hm
+    subst this
+    rw [hen] at hen'; cases hen'
+    rw [he] at he'; cases he'
+    rw [State.row_put_same s _ _ _ hlt hkl]
+    obtain ⟨-, hru, hsome, hpres, -⟩ := h9
+    obtain ⟨h1, h2, h3⟩ := hnew hru
+    refine ⟨h1, h2, h3, ?_, ?_, ?_, ?_⟩
+    · rw [show ∀ (o : List (Option Nat)) (u : List Nat),
+          encRow T bi' e { ex := r₀.ex, vals := r₀.vals, owners := o, runs := u } = encRow T bi' e r₀
+          from fun o u => encRow_ev rfl rfl]
+      exact hsome
+    · exact hpres
+    · intro hnp
+      show r₀.vals = e.baseVals
+      cases hkd : a.kind
+      · exact absurd ((hshape.1 hkd).1) hnp
+      · have := (hshape.2.1 hkd).1
+        rw [this, hkex, hkd] at hnp
+        exact absurd rfl hnp
+      · have := hshape.2.2 hkd
+        rw [this]
+    · intro habs
+      exfalso
+      show False
+      cases hkd : a.kind
+      · have := (hshape.1 hkd).1
+        simp only at habs
+        rw [this] at habs; cases habs
+      · have := (hshape.2.1 hkd).1
+        simp only at habs
+        rw [this, hkex, hkd] at habs; cases habs
+      · have := hshape.2.2 hkd
+        simp only at habs
+        rw [this] at habs; cases habs
+  · rw [State.row_put_other s a.ent k i' k' _ (by omega)]
+    exact hrows' _ (row_mem hk')
+
 end RdraIsh.Deep
