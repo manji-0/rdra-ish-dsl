@@ -438,6 +438,15 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.ExampleTwo.swap_states
 #print axioms RdraIsh.Deep.ExampleTwo.swap_violated
 #print axioms RdraIsh.Deep.Model.mem_succActs
+#print axioms RdraIsh.Deep.check_sound
+#print axioms RdraIsh.Deep.reach_enc
+#print axioms RdraIsh.Deep.succ_enc
+#print axioms RdraIsh.Deep.inv_succ
+#print axioms RdraIsh.Deep.inits_sound
+#print axioms RdraIsh.Deep.slot_step
+#print axioms RdraIsh.Deep.bindings_enc
+#print axioms RdraIsh.Deep.succ_core0_label
+#print axioms RdraIsh.Deep.posts_agree
 #print axioms RdraIsh.Deep.Model.mem_splitSucc
 #print axioms RdraIsh.Deep.State.SameShape.refl
 #print axioms RdraIsh.Deep.State.SameShape.trans

@@ -21,7 +21,8 @@ Code is cited as `File.lean::name`, relative to `proofs/lean/RdraIsh/Deep/`.
 5. [Locality of a row-local action](#locality-of-a-row-local-action)
 6. [The steps of the model in Core₀](#the-steps-of-the-model-in-core0)
 7. [The theorem](#the-theorem)
-8. [What the proof assumes](#what-the-proof-assumes)
+8. [The Lean proof](#the-lean-proof)
+9. [What the proof assumes](#what-the-proof-assumes)
 
 ## The objects
 
@@ -248,6 +249,40 @@ Summing over the actions, which C6 puts in bijection by name, and their slots gi
 correspond (1); `Inv` holds of every reachable state of the model (I1); from corresponding states
 the successors correspond, action by action (2); and `enc` is injective on states satisfying
 `Inv` (E1), so it maps the model's reachable states one to one onto the built system's. ∎
+
+## The Lean proof
+
+`LocalInit.lean::check_sound` proves the theorem, without `sorry` and on Lean's standard axioms
+(`CheckAxioms.lean`): if `check M T β = true`, the states `builtLts T` reaches are the
+encodings `enc M T s` of the states `Model.lts M β` reaches, and from each such `s` the built
+steps by the action of a name are the encodings of the model's steps by the action of that name
+(`namedLts`). The lemmas map to Lean as follows.
+
+| Prose | Lean |
+|---|---|
+| C1–C9 | `LocalSound.lean::Checked.of` (the Booleans of `check`), `entsOk_spec`, `mem_vars_of_ok`, `ment_of_bent`, `rowLocal_of_local`, `actOk_row` |
+| E2 | `LocalSound.lean::enc_put` |
+| I1 | `LocalInit.lean::inits_inv` (initial states), `LocalSound.lean::inv_succ` (steps), `inv_reach` |
+| L1 | `LocalSound.lean::eval_local` |
+| L2 | `LocalSound.lean::effects_agree`, `effects_touch` |
+| L3 | `LocalSound.lean::posts_agree`, `slot_step` (with C8 and E2) |
+| S1 | `LocalSound.lean::succ_core0_label`, `succ_core0` |
+| S2 | `LocalSound.lean::bindings_enc` |
+| The theorem, 1 | `LocalInit.lean::inits_sound`, `inits_enc` |
+| The theorem, 2 | `LocalSound.lean::act_step`, `succ_enc` |
+| The isomorphism | `LocalSound.lean::reach_enc`, `LocalInit.lean::check_sound` |
+
+The Lean `Inv` (`LocalSound.lean::Inv`) asks of every row that it has an encoding (`encRow` is
+`some`), in place of the prose's domains, and says nothing of a deleted row's values, which no
+step reads. E1 is not formalized: the Lean theorem shows that `enc` maps the model's reachable
+states onto the built system's and matches the steps, action by name, which is what holds a
+verdict on built states to the model; that the map is one to one is the prose's E1 alone.
+
+Writing the proof found five facts the check had not tested, now part of it: the built entity
+names, the column vars per (entity, name), the existence vars per entity and the built action
+names are each distinct (`namesOk`), the model entity names too, every built action has a model
+action of its name, a create is checked on the base row (C8), the base values are a row of
+`V(i)` (C5), and a row `Act.post` leaves stays in `V(i)`, absent rows at base (C9).
 
 ## What the proof assumes
 

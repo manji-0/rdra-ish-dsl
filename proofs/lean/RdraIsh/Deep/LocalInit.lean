@@ -378,3 +378,25 @@ theorem inits_inv (hc : check M T β = true) : ∀ s ∈ M.inits β, Inv M T β.
   exact hs ▸ h3
 
 end RdraIsh.Deep
+
+/-! ## The theorem -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS} {β : Bounds}
+
+/-- The soundness of the local check (docs/theory/local-check.md, "The theorem"): if
+`check M T β` holds, the built system's reachable states are the encodings of the model's
+reachable states, and from each, the built steps by the action of a name are the encodings of
+the model's steps by the action of that name. -/
+theorem check_sound (hc : check M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc M T t0) :=
+  reach_enc (Checked.of hc)
+    (fun t => by
+      rw [inits_enc hc, List.mem_map]
+      exact ⟨fun ⟨s, hs, h⟩ => ⟨s, hs, h.symm⟩, fun ⟨s, hs, h⟩ => ⟨s, hs, h.symm⟩⟩)
+    (inits_inv hc)
+
+end RdraIsh.Deep
