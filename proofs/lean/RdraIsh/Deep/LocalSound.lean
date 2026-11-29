@@ -1089,3 +1089,119 @@ theorem enc_agree_oneRow {bi : Nat} {en : Built.Ent} (hen : T.ent? bi = some en)
   rw [getV_enc hx hb hen hk, hrow, getV_oneRow hx hb hen hex (by omega)]
 
 end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+theorem nodup'_inj {α : Type} [BEq α] [LawfulBEq α] :
+    ∀ {l : List α}, l.Nodup' = true → ∀ {i j : Nat} (hi : i < l.length) (hj : j < l.length),
+      l[i] = l[j] → i = j
+  | [], _, _, _, hi, _, _ => by simp at hi
+  | x :: xs, h, i, j, hi, hj, hij => by
+    simp only [List.Nodup', Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+      decide_eq_false_iff_not] at h
+    match i, j with
+    | 0, 0 => rfl
+    | 0, j + 1 =>
+      simp only [List.getElem_cons_zero, List.getElem_cons_succ] at hij
+      exact absurd (hij ▸ List.getElem_mem (by simpa using hj)) h.1
+    | i + 1, 0 =>
+      simp only [List.getElem_cons_zero, List.getElem_cons_succ] at hij
+      exact absurd (hij.symm ▸ List.getElem_mem (by simpa using hi)) h.1
+    | i + 1, j + 1 =>
+      simp only [List.getElem_cons_succ] at hij
+      have := nodup'_inj h.2 (by simpa using hi) (by simpa using hj) hij
+      omega
+
+variable {M : Model} {T : TS}
+
+theorem ment_name {bi i : Nat} (h : ment M T bi = some i) :
+    ∃ en e, T.ent? bi = some en ∧ M.ents[i]? = some e ∧ e.name = en.name := by
+  simp only [ment, Option.bind_eq_some_iff] at h
+  obtain ⟨en, hen, h⟩ := h
+  obtain ⟨hi, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
+  exact ⟨en, M.ents[i], hen, List.getElem?_eq_getElem hi, by simpa using hp⟩
+
+/-- Two built entities with distinct names have distinct model entities. -/
+theorem ment_inj (hn : (T.ents.map (·.name)).Nodup' = true) {bi bi' i : Nat}
+    (h1 : ment M T bi = some i) (h2 : ment M T bi' = some i) : bi = bi' := by
+  obtain ⟨en, e, hen, he, hname⟩ := ment_name h1
+  obtain ⟨en', e', hen', he', hname'⟩ := ment_name h2
+  rw [he] at he'
+  cases he'
+  have hb : bi < T.ents.length := (List.getElem?_eq_some_iff.mp hen).1
+  have hb' : bi' < T.ents.length := (List.getElem?_eq_some_iff.mp hen').1
+  apply nodup'_inj hn (by simpa using hb) (by simpa using hb')
+  simp only [List.getElem_map]
+  rw [(List.getElem?_eq_some_iff.mp hen).2, (List.getElem?_eq_some_iff.mp hen').2, ← hname,
+    ← hname']
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+/-- The encoding at a var and slot reads only the model row of that var's entity and slot. -/
+theorem getV_enc_congr {s s' : State} (v j : Nat)
+    (h : ∀ x bi en i, T.var? v = some x → varEnt x = some bi → T.ent? bi = some en →
+      j < en.slots → ment M T bi = some i → s.row i j = s'.row i j) :
+    getV (enc M T s) v j = getV (enc M T s') v j := by
+  cases hx : T.var? v with
+  | none =>
+    have hv : ¬ v < T.vars.length := fun hv => by
+      simp [TS.var?, List.getElem?_eq_getElem hv] at hx
+    simp [getV, enc, List.getD_eq_getElem?_getD, List.getElem?_zipIdx,
+      List.getElem?_eq_none (Nat.le_of_not_lt hv)]
+  | some x =>
+    have hv : v < T.vars.length := (List.getElem?_eq_some_iff.mp hx).1
+    have hxv : T.vars[v] = x := (List.getElem?_eq_some_iff.mp hx).2
+    cases hb : varEnt x with
+    | none =>
+      simp [getV, enc, List.getD_eq_getElem?_getD, List.getElem?_zipIdx,
+        List.getElem?_eq_getElem hv, hxv, hb]
+    | some bi =>
+      cases hen : T.ent? bi with
+      | none =>
+        simp [getV, enc, List.getD_eq_getElem?_getD, List.getElem?_zipIdx,
+          List.getElem?_eq_getElem hv, hxv, hb, hen]
+      | some en =>
+        by_cases hj : j < en.slots
+        · rw [getV_enc hx hb hen hj, getV_enc hx hb hen hj]
+          cases hm : ment M T bi with
+          | none => simp
+          | some i => simp only [Option.bind_some, h x bi en i hx hb hen hj hm]
+        · simp [getV, enc, List.getD_eq_getElem?_getD, List.getElem?_zipIdx,
+            List.getElem?_eq_getElem hv, hxv, hb, hen, hj]
+
+theorem enc_inner_length {s s' : State} (v : Nat) :
+    ((enc M T s).getD v []).length = ((enc M T s').getD v []).length := by
+  simp only [enc, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_zipIdx]
+  cases T.vars[v]? with
+  | none => rfl
+  | some x =>
+    simp only [Option.map_some, Option.getD_some]
+    split <;> (try split) <;> simp
+
+/-- Lemma E2: putting a row at slot `k` of model entity `i` changes the encoding only in the
+vars of `i`'s built entity at slot `k`, which then hold the row's encoding. -/
+theorem enc_put (hn : (T.ents.map (·.name)).Nodup' = true) {s : State} {i k bi : Nat}
+    (hm : ment M T bi = some i) (r : Row) :
+    Touch T bi (enc M T s) (enc M T (s.put i k r)) k := by
+  refine ⟨by simp [enc_length], fun v => enc_inner_length v, fun v j hvj => ?_⟩
+  apply getV_enc_congr v j
+  intro x bi' en' i' hx hb hen hj hm'
+  apply State.row_put_other
+  by_cases hii : i' = i
+  · by_cases hjk : j = k
+    · subst hii hjk
+      have := ment_inj hn hm' hm
+      subst this
+      exfalso
+      apply hvj
+      refine ⟨⟨x, hx, ?_⟩, rfl⟩
+      unfold varEnt at hb
+      split at hb <;> simp_all
+    · exact Or.inr hjk
+  · exact Or.inl hii
+
+end RdraIsh.Deep

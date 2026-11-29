@@ -49,8 +49,9 @@ of entity `i`'s rows.
 
 - **C1 (fragment).** `M` is in `Core₀` and `T` has no clock (`Model.core0`, `T.clock = false`).
 - **C2 (entities).** `M` and `T` have the same number of entities, and `ι` is a bijection that
-  keeps names (`initOk`), and the built entity names are distinct (`namesOk`), so `ι` is injective (the
-  model's ids are distinct by the language).
+  keeps names (`initOk`), and the built entity names are distinct (`namesOk`), as are the model's (by
+  the language, and checked), so `ι` is a bijection and the model entity of a built entity is
+  the one of its name (`LocalSound.lean::ment`).
 - **C3 (entity vars).** Each built entity's existence var is an existence var of it, and each of
   its columns is a column var of it (`entsOk`).
 - **C4 (vars).** Every built var is an existence or a column of a model entity's column

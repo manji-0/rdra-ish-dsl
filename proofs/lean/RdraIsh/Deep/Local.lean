@@ -246,7 +246,8 @@ def namesOk (T : TS) : Bool :=
 /-- The check: `M` is in `Core₀`, has no clock, the initial values and vars agree, and the
 actions are the built actions, by name, each agreeing with its built action row by row. -/
 def check (M : Model) (T : TS) (β : Bounds) : Bool :=
-  M.core0 && !T.clock && namesOk T && entsOk T && initOk M T β && varsOk M T &&
+  M.core0 && !T.clock && namesOk T && (M.ents.map (·.name)).Nodup' && entsOk T &&
+    initOk M T β && varsOk M T &&
     M.acts.length == T.acts.length &&
     M.acts.all fun a =>
       match T.acts.find? (·.name == a.name) with
@@ -257,6 +258,7 @@ def check (M : Model) (T : TS) (β : Bounds) : Bool :=
 def checkWhy (M : Model) (T : TS) (β : Bounds) : String :=
   if !M.core0 then "outside Core₀" else if T.clock then "a clock"
   else if !namesOk T then "names the map reads twice"
+  else if !(M.ents.map (·.name)).Nodup' then "two model entities of one name"
   else if !entsOk T then "the entities' vars"
   else if !initOk M T β then "the initial values" else if !varsOk M T then "the vars"
   else if M.acts.length != T.acts.length then s!"{M.acts.length} actions, {T.acts.length} built"
