@@ -5,7 +5,7 @@
 #   git diff --name-only HEAD^1 HEAD | scripts/verify-relevant.sh
 #
 # The list below names what cannot: prose, the editor and LSP, the Claude Code plugin, the code generators, the
-# diagram and data-layer exports, the Lean proofs, and the tests and fixtures of those. Anything not listed
+# diagram and data-layer exports, the Lean proofs but their checkers, and the tests and fixtures of those. Anything not listed
 # counts as relevant, so a new file runs the checks until it is listed here. An empty
 # list prints `true`.
 set -euo pipefail
@@ -29,10 +29,20 @@ while IFS= read -r path; do
     .github/workflows/release.yml | .github/workflows/publish-pypi.yml) ;;
     .github/workflows/portability.yml | scripts/check-skill-snippets.py | pyproject.toml) ;;
     scripts/check-release-version.sh) ;;
-    # A change to the Lean proofs alone skips formal-verify's step that runs the Lean
-    # certificate checkers on the code's dumps as well: the `lean` job checks the proofs but
-    # builds no executable, and every run on main runs the step.
-    proofs/lean/* | scripts/check-lean-proofs.sh) ;;
+    # The Lean checkers that formal-verify runs on the code's dumps, and the definitions
+    # they read: a change to one can change what the step accepts, which the `lean` job,
+    # building no executable, does not run (scripts/check-lean-certificates.sh and the
+    # scripts it chains).
+    proofs/lean/*Main.lean | proofs/lean/lakefile.toml) relevant=true ;;
+    proofs/lean/RdraIsh/Deep/Semantics.lean | proofs/lean/RdraIsh/Deep/Syntax.lean) relevant=true ;;
+    proofs/lean/RdraIsh/Deep/Built.lean | proofs/lean/RdraIsh/Deep/Local.lean) relevant=true ;;
+    proofs/lean/RdraIsh/Deep/Json.lean | proofs/lean/RdraIsh/SyntaxCert.lean) relevant=true ;;
+    proofs/lean/RdraIsh/Lemma5Cert.lean | proofs/lean/RdraIsh/PartitionCert.lean) relevant=true ;;
+    scripts/check-lean-proofs.sh) ;;
+    scripts/check-lean-*.sh) relevant=true ;;
+    # Any other change to the Lean proofs alone skips formal-verify: the `lean` job checks
+    # the proofs, and every run on main runs the certificate step.
+    proofs/lean/*) ;;
     .claude-plugin/* | plugins/*) ;;
     crates/rdra-ish-cli/tests/lsp_cli.rs | crates/rdra-ish-cli/tests/plugin_manifest.rs) ;;
     *) relevant=true ;;
