@@ -1128,4 +1128,79 @@ theorem keyOk_create {M : Model} {a : Act} {e : Ent} {bi : Nat} {b : Built.Actio
       exact ⟨v, rfl, this.1, this.2⟩
     · cases this
 
+theorem keyOk_other {M : Model} {a : Act} {e : Ent} {bi : Nat} {b : Built.Action}
+    (h : keyOk M T a e bi b = true) (hk : a.kind ≠ .create) :
+    b.params.zipIdx.drop 1 = [] ∧ b.effects.filter (isOwnerAssign T) = [] := by
+  simp only [keyOk, hk, ↓reduceIte, Bool.and_eq_true, List.isEmpty_iff] at h
+  exact ⟨h.1.1.1.1, h.1.1.1.2⟩
+
+theorem ownerVar_spec {c p ov : Nat} (h : ownerVar T c p = some ov) :
+    ∃ x, T.var? ov = some x ∧ x.kind = .owner c p := by
+  simp only [ownerVar] at h
+  obtain ⟨hi, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
+  exact ⟨T.vars[ov], List.getElem?_eq_getElem hi, by simpa using hp⟩
+
+/-- Two model entities with one built entity are one. -/
+theorem bent_inj {M : Model} (hMn : (M.ents.map (·.name)).Nodup' = true) {i j bi : Nat}
+    (hi : bent M T i = some bi) (hj : bent M T j = some bi) : i = j := by
+  have h1 := ment_of_bent hMn hi
+  have h2 := ment_of_bent hMn hj
+  rw [h1] at h2
+  exact Option.some.inj h2
+
+theorem filterMap_isSome_of_length {α β : Type} {f : α → Option β} :
+    ∀ {l : List α}, (l.filterMap f).length = l.length → ∀ x ∈ l, (f x).isSome
+  | [], _, x, hx => by simp at hx
+  | y :: l, h, x, hx => by
+    simp only [List.filterMap_cons] at h
+    cases hy : f y with
+    | none =>
+      simp only [hy] at h
+      have := List.length_filterMap_le f l
+      simp at h; omega
+    | some z =>
+      simp only [hy, List.length_cons, Nat.add_right_cancel_iff] at h
+      rcases List.mem_cons.mp hx with rfl | hx
+      · simp [hy]
+      · exact filterMap_isSome_of_length h x hx
+
+/-- In `Core₁` the key of a child to a parent is the one `keyIdx` finds. -/
+theorem keyIdx_of {M : Model} (hc : Core1 M) (hMn : (M.ents.map (·.name)).Nodup' = true)
+    {e : Ent} (he : e ∈ M.ents) {ki : Nat} {key : Key} (hkey : e.keys[ki]? = some key)
+    {pb : Nat} (hb : bent M T key.parent = some pb) : keyIdx M T e pb = some ki := by
+  simp only [keyIdx]
+  rw [List.findIdx?_eq_some_iff_getElem]
+  have hki : ki < e.keys.length := (List.getElem?_eq_some_iff.mp hkey).1
+  have hk : e.keys[ki] = key := (List.getElem?_eq_some_iff.mp hkey).2
+  refine ⟨hki, by simp [hk, hb], fun j hj => ?_⟩
+  simp only [beq_iff_eq]
+  intro hjb
+  have := bent_inj hMn hjb hb
+  have hnd := hc.parents e he
+  have : j = ki := nodup'_inj hnd (by simp; omega) (by simpa using hki) (by simp [this, hk])
+  omega
+
+/-- `initOk1` at a key of a child: its owner var and that var's domain. -/
+theorem initOk1_key {M : Model} {β : Bounds} (h : initOk1 M T β = true) {i bi : Nat} {e : Ent}
+    {en : Built.Ent} (he : M.ents[i]? = some e) (hb : bent M T i = some bi)
+    (hen : T.ent? bi = some en) {key : Key} (hkey : key ∈ e.keys) :
+    ∃ pb ov x, bent M T key.parent = some pb ∧ ownerVar T bi pb = some ov ∧
+      T.var? ov = some x ∧ x.dom = .inst pb key.optional := by
+  simp only [initOk1, Bool.and_eq_true, List.all_eq_true] at h
+  have hi := h.2 (e, i) (List.mem_zipIdx_iff_getElem?.mpr he)
+  simp only [hb, hen, Option.bind_some, Option.map_some, Bool.and_eq_true, List.all_eq_true] at hi
+  have hs := hi.1.1.2 key hkey
+  simp only [ownerStartOk] at hs
+  split at hs
+  · cases hs
+  · rename_i pb hpb
+    split at hs
+    · cases hs
+    · rename_i ov hov
+      split at hs
+      · cases hs
+      · rename_i x hx
+        simp only [Bool.and_eq_true, beq_iff_eq] at hs
+        exact ⟨pb, ov, x, hpb, hov, hx, hs.1⟩
+
 end RdraIsh.Deep
