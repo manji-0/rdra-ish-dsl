@@ -108,6 +108,8 @@ const CHECK_READERS: &[(&str, &str)] = &[
     ),
     // Reads the violated set of a plain `run`, which evaluates every check, for `--certify`.
     ("rdra-ish-core/src/lifecycle/refcheck.rs", "compare_run"),
+    // The same, for the Lean deep embedding's comparison (`dump_deep_models`).
+    ("rdra-ish-core/src/lifecycle/refcheck.rs", "decoded_run"),
     // Reads the verdicts of each check target, which its own cone evaluated.
     (
         "rdra-ish-core/src/lifecycle/states.rs",
