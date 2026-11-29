@@ -95,3 +95,34 @@ fn null_meets_no_comparison_but_every_ne_and_not_flips_that() {
     assert_eq!(truth("x != y"), (true, false));
     assert_eq!(truth("x >= 3"), (false, true));
 }
+
+/// `col == present` asks whether the column is null (language reference, "Null"). A
+/// variation column under `@null` has no null in its domain (D2), so `u == present` holds on
+/// every row and `u == null` on none. The build read `u == present` as false, which the
+/// semantic reference's random variant models found; on a non-null column the analysis
+/// rejects both comparisons (`NullOnNonNullable`).
+#[test]
+fn present_holds_on_a_nullable_variation_column() {
+    let src = r#"
+variation Tier "等級" {
+  basic "一般"
+  gold "上位"
+}
+entity Item "品" {
+  id: Int @pk
+  u: Tier @null
+}
+usecase Make "作成"
+creates(Make, Item)
+forbidden(Item, u == present)
+forbidden(Item, u == null)
+"#;
+    let d = derive_src(src);
+    let violated: Vec<String> = (d.diags.iter())
+        .filter_map(|x| match &x.diag {
+            StateDiag::ConstraintViolated { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(violated, ["Forbidden_Item_0"]);
+}

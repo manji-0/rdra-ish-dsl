@@ -70,8 +70,13 @@ fn dump_deep_models() {
     for (what, gen) in [
         ("random", gen::model as fn(u64) -> _),
         ("keyed", gen::keyed_model),
+        ("variant", gen::variant_model),
+        ("copy", gen::copy_model),
     ] {
-        for seed in 0..100 {
+        // `RDRA_LEAN_DEEP_SEEDS=<n>` draws more seeds of each generator, by hand.
+        let seeds =
+            std::env::var("RDRA_LEAN_DEEP_SEEDS").map_or(100, |n| n.parse().expect("a count"));
+        for seed in 0..seeds {
             let (src, b) = gen(seed);
             if let Some(model) = try_model(&src) {
                 take(&format!("{what} {seed}"), &model, &b);

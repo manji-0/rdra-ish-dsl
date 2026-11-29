@@ -58,10 +58,10 @@ relabelled, a violated rule left out) and requires each to be reported; CI runs 
 
 The models are every corpus case and formal-verification sample in the reference's subset,
 at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
-reference harness's random and keyed models: 409 models, 81,638 states and 463,099 edges on
-2026-11-29, about five seconds in Lean. The reference's subset has no variations, copies or
-split use cases, so Core₃'s and Core₅'s additions are held to the Rust tool only through the
-examples of `Deep/Example.lean`.
+reference harness's random, keyed and variant models (variation columns and `chooses`): 509
+models, 87,480 states and 499,809 edges on 2026-11-29, about five seconds in Lean. The
+reference's subset has no copies or split use cases yet, so those parts of Core₃ and Core₅
+are held to the Rust tool only through the examples of `Deep/Example.lean`.
 
 ## What the deep embedding found
 
@@ -81,6 +81,25 @@ examples of `Deep/Example.lean`.
   without such a use case (`NoSwap`). The language could reject the pair outright, as it
   rejects other conflicting effects; that is a decision for the language, not a fault of the
   checker.
+
+- **`u == present` on a `@null` variation column was false in the build.** A variation's
+  domain has no null, `@null` or not (D2), so the comparison holds on every row; the build's
+  `eq_atom` had no arm for a non-null domain and read it as false. Found by the reference's
+  random variant models once the reference read variations; fixed in
+  `build/preds/atoms.rs::eq_atom`. The same models found that the build names a variation
+  column through a `chooses` only when a value is guarded, as D2 now says. Lean's domain of a
+  `@null` variation column held a null; it now follows D2 (no model observed it, since no step
+  reads a variation's domain for null).
+
+- **A created child's optional parent that the step reads, and a copy from a created row.**
+  A run of the comparison at 1,000 seeds per generator (`RDRA_LEAN_DEEP_SEEDS=1000`, 4,066
+  models) found two more faults of the Lean definitions. A create on an `.optional()` key whose
+  guard, choice guard or copy reads the parent binds that parent and links the new row to it
+  (D7 `Parent`, as the build and the reference read it); Lean left the owner unlinked, so the
+  step never ran (`Act.readsParent`, `Act.ownerChoices`). And a created row's copy from
+  itself reads the row after the step (D8); Lean read it as the step started, and kept a
+  copied value outside the column's domain (`Write.ownCopy`, `Act.post`). With both fixed the
+  4,066 models agree.
 
 ## Theorems to come
 

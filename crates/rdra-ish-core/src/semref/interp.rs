@@ -16,6 +16,13 @@
 //!   By D2 an Int-typed column is a number only where something writes or compares a number
 //!   to it (`numbers`); otherwise it is null or present under `@null`, and has no variable
 //!   without it;
+//! - variation columns (D2): the variation's values, never null, `@null` or not; base the
+//!   `@default`, else the first value (D3); a pre-existing slot starts at any value (D4,
+//!   clause 2), and a created row forks over every value of a variation column the step does
+//!   not write (D8). A variation column no construct names has no variable; an unguarded
+//!   `chooses` does not name it (the builder's `Named`), a guarded one does;
+//! - `chooses(UC, E.c)` (every value) and `chooses(UC, E.c, v)` lines, each with or without
+//!   `.when(Cond)`, on a created or updated row (D8);
 //! - `relate` keys of shape N:1, 1:N and 1:1, with child-side ranges, `.optional()` and any
 //!   `.on_delete`, at most one key between two entities and none from an entity to itself:
 //!   the owner of each child slot (D2), its start by Any, Identity or Base (D4), the parent a
@@ -31,6 +38,10 @@
 //!   or `present` (one successor per Int in `0..=m` on a nullable Int), with or without
 //!   `.when(Cond)`;
 //! - `transitions(UC, E.c, a -> b)` on an Enum column, with choices and `.when(Cond)`;
+//! - copies `sets(UC, E.c == F.d)` between columns of one type, without `.when` or `.role`,
+//!   from a row the step writes (after the step when it creates the row, before it
+//!   otherwise) or the parent the written row names on its key (before the step); a value
+//!   outside the column's domain leaves no successor (D8);
 //! - `applies_to(Cond, UC)` and `.when(Cond)` whose `holds` body compares columns of one
 //!   entity per atom: a row the step writes, a parent of one through its key, a child of one
 //!   through its key, or an entity no key joins to the step's rows (any present row); a body
@@ -44,8 +55,8 @@
 //!   literal, `null`, `present`, or another column of the entity.
 //!
 //! Out (refused): N:M keys and junctions, several keys between two entities, a key from an
-//! entity to itself, `@soft_delete`; `@unique`; variations and `chooses`; `drives`;
-//! `links`/`relinks`/`unlinks`; copies; `invokes` and APIs; `triggers`; published entities;
+//! entity to itself, `@soft_delete`; `@unique`; `drives`;
+//! `links`/`relinks`/`unlinks`; a copy from another row, or with `.when` or `.role`; `invokes` and APIs; `triggers`; published entities;
 //! `@derived`; `now` and the clock; multi-entity rules; `.along` and `.role` on a rule, a
 //! quantifier or a `holds` body; a quantifier over the parent of a row the step creates, or
 //! whose rows a key joins to another row the step binds; `after` assertions;
@@ -123,6 +134,8 @@ pub enum Ty {
     Int,
     /// null or present: a `@null` column of a type with no other lifecycle value.
     Opaque,
+    /// A column typed by a `variation` that some construct names (D2): its values, never null.
+    Variation(Vec<String>),
     /// No variable: a String column without `@null`, a non-null Int-typed column nothing reads
     /// as a number, or a key column. Reading it is out of the subset.
     Unread,
@@ -291,6 +304,11 @@ struct Choice {
     guard: Option<Guard>,
     /// For an arm: the value the column must hold before the step.
     from: Option<Val>,
+    /// A copy (`sets(UC, E.c == F.d)`): `val` is not read; the column takes column `col` of
+    /// the row `at` (a row the step writes, after the step when it creates it and before
+    /// otherwise, or the parent `Act::parents[j]` before the step), and the step has no
+    /// successor when that value is outside the column's domain (D8).
+    copy: Option<(At, usize)>,
 }
 
 /// A row the step writes.
@@ -406,6 +424,7 @@ impl RefModel {
             int_max,
             ent_of: HashMap::new(),
             numeric: HashSet::new(),
+            named: Default::default(),
         }
         .read(slots)
     }
@@ -441,6 +460,16 @@ impl RefModel {
         }
     }
 
+    /// The values a slot of entity `e` may start with in column `c` (D4, clause 2): any value
+    /// of a variation column on a pre-existing slot, else the base value.
+    fn start_vals(&self, e: usize, c: usize) -> Vec<Val> {
+        let (ent, col) = (&self.ents[e], &self.ents[e].cols[c]);
+        match (&col.ty, ent.pre_existing) {
+            (Ty::Variation(vs), true) => vs.iter().cloned().map(Val::Enum).collect(),
+            _ => vec![col.base.clone()],
+        }
+    }
+
     /// How many initial states there are, saturating: the product of the owners each slot
     /// may start with, computed without listing the states.
     pub fn initial_count(&self) -> usize {
@@ -449,6 +478,11 @@ impl RefModel {
             for k in 0..ent.keys.len() {
                 for i in 0..ent.slots {
                     n = n.saturating_mul(self.starts(e, k, i).len());
+                }
+            }
+            for c in 0..ent.cols.len() {
+                for _ in 0..ent.slots {
+                    n = n.saturating_mul(self.start_vals(e, c).len());
                 }
             }
         }
@@ -464,7 +498,7 @@ impl RefModel {
             let rows = self.left_out_rows(e);
             (rows.iter().zip(&s[e]).enumerate()).all(|(i, (base, row))| {
                 row.ex == base.ex
-                    && row.vals == base.vals
+                    && (row.vals.iter().enumerate()).all(|(c, v)| self.start_vals(e, c).contains(v))
                     && (0..ent.keys.len()).all(|k| match held(e, k) {
                         true => self.starts(e, k, i).contains(&row.owners[k]),
                         false => row.owners[k] == base.owners[k],
@@ -484,6 +518,18 @@ impl RefModel {
             let mut picks: Vec<Vec<Row>> = Vec::new();
             for (i, row) in rows.into_iter().enumerate() {
                 let mut options = vec![row];
+                for c in 0..ent.cols.len() {
+                    let vals = self.start_vals(e, c);
+                    options = (options.iter())
+                        .flat_map(|r| {
+                            vals.iter().map(move |v| {
+                                let mut r = r.clone();
+                                r.vals[c] = v.clone();
+                                r
+                            })
+                        })
+                        .collect();
+                }
                 for k in 0..ent.keys.len() {
                     let starts = self.starts(e, k, i);
                     options = (options.iter())
@@ -785,6 +831,56 @@ impl RefModel {
             }
             posts = next;
         }
+        // D8: a created row forks over the values of each variation column no line writes.
+        for (i, p) in act.params.iter().enumerate() {
+            if p.kind != Kind::Create {
+                continue;
+            }
+            for (c, col) in self.ents[p.ent].cols.iter().enumerate() {
+                let Ty::Variation(vs) = &col.ty else { continue };
+                if act.writes.iter().any(|(q, wc, _)| *q == i && *wc == c) {
+                    continue;
+                }
+                posts = (posts.into_iter())
+                    .flat_map(|(rows, taken)| {
+                        vs.iter().map(move |v| {
+                            let mut rows = rows.clone();
+                            rows[i].vals[c] = Val::Enum(v.clone());
+                            (rows, taken.clone())
+                        })
+                    })
+                    .collect();
+            }
+        }
+        // D8: a copy reads its source after the step for a created row and before it otherwise;
+        // a value outside the column's domain leaves no successor.
+        let posts: Vec<(Vec<Row>, Vec<&Choice>)> = (posts.into_iter())
+            .filter_map(|(mut rows, taken)| {
+                for ((i, c, _), o) in act.writes.iter().zip(&taken) {
+                    let Some((at, sc)) = &o.copy else { continue };
+                    let v = match at {
+                        At::Param(q) => match act.params[*q].kind {
+                            Kind::Create => rows[*q].vals[*sc].clone(),
+                            _ => pre[*q].vals[*sc].clone(),
+                        },
+                        At::Parent(j) => {
+                            let pp = &act.parents[*j];
+                            let p = self.ents[act.params[pp.param].ent].keys[pp.key].parent;
+                            s[p][read[*j]].vals[*sc].clone()
+                        }
+                        _ => unreachable!("the reader binds a copy's source"),
+                    };
+                    let col = &self.ents[act.params[*i].ent].cols[*c];
+                    let fits =
+                        v != Val::Null || (col.nullable && !matches!(col.ty, Ty::Variation(_)));
+                    if !fits {
+                        return None;
+                    }
+                    rows[*i].vals[*c] = v;
+                }
+                Some((rows, taken))
+            })
+            .collect();
         for (post, taken) in posts {
             let ctx = Ctx {
                 act,
@@ -969,6 +1065,9 @@ struct Reader<'m> {
     ent_of: HashMap<EntityKey, usize>,
     /// The Int-typed columns read as numbers (`numbers`).
     numeric: HashSet<(EntityKey, String)>,
+    /// The columns some construct of the subset reads or writes, by entity and column index:
+    /// a variation column none names has no variable (D2).
+    named: std::cell::RefCell<HashSet<(usize, usize)>>,
 }
 
 /// A use case's writes: per entity it writes, how; and its `applies_to` guards.
@@ -1068,6 +1167,19 @@ impl Reader<'_> {
         }
         let mut rules = self.rules(&ents)?;
         self.key_rules(&ents, &created, &deleted, &mut rules);
+        // D2: a variation column no construct names has no variable; it holds its base.
+        let named = self.named.borrow();
+        for (e, ent) in ents.iter_mut().enumerate() {
+            for (c, col) in ent.cols.iter_mut().enumerate() {
+                if matches!(col.ty, Ty::Variation(_)) && !named.contains(&(e, c)) {
+                    col.ty = Ty::Unread;
+                }
+            }
+        }
+        for act in &mut acts {
+            act.writes
+                .retain(|(i, c, _)| ents[act.params[*i].ent].cols[*c].ty != Ty::Unread);
+        }
         // A rule name another rule or a property id takes is renamed apart by the build
         // (`_2`, `_3`, ..), a reading of the names this interpreter does not restate.
         let mut taken: HashSet<&str> = (m.temporal_properties.iter())
@@ -1084,7 +1196,6 @@ impl Reader<'_> {
         let m = self.model;
         let lists = [
             ("drives", m.proposition_effects.len()),
-            ("chooses", m.column_choices.len()),
             ("links/relinks/unlinks", m.links.len()),
             (
                 "a multi-entity forbidden",
@@ -1178,6 +1289,12 @@ impl Reader<'_> {
                 .or_default()
                 .push((st.entity, Kind::Update));
         }
+        // A `chooses` writes its entity as a `sets` does.
+        for ch in &m.column_choices {
+            crud.entry(ch.origin)
+                .or_default()
+                .push((ch.entity, Kind::Update));
+        }
         let mut writes = BTreeMap::new();
         for (uc, ws) in crud {
             let ents: BTreeSet<EntityKey> = ws.iter().map(|(e, _)| *e).collect();
@@ -1248,7 +1365,28 @@ impl Reader<'_> {
             ColumnType::Enum(vs) => Ty::Enum(vs.clone()),
             ColumnType::String if c.is_nullable => Ty::Opaque,
             ColumnType::String => Ty::Unread,
-            ColumnType::Variation(_) => return out("a variation column"),
+            ColumnType::Variation(vk) => {
+                let values = (self.model.variations.get(*vk))
+                    .map(|v| v.value_names())
+                    .unwrap_or_default();
+                if values.is_empty() {
+                    Ty::Unread
+                } else {
+                    // D3: the `@default`, else the first value, `@null` or not.
+                    let base = (c.default_val.as_deref())
+                        .and_then(|d| enum_value(&values, d))
+                        .unwrap_or_else(|| values[0].clone());
+                    if !c.check_constraints.is_empty() {
+                        return out("@check on a variation column");
+                    }
+                    return Ok(Col {
+                        name: c.name.clone(),
+                        ty: Ty::Variation(values),
+                        nullable: c.is_nullable,
+                        base: Val::Enum(base),
+                    });
+                }
+            }
         };
         let base = match (&c.default_val, c.is_nullable) {
             _ if ty == Ty::Unread => Val::Null,
@@ -1262,7 +1400,7 @@ impl Reader<'_> {
                 Ty::Enum(vs) => Val::Enum(vs[0].clone()),
                 Ty::Bool => Val::Bool(false),
                 Ty::Int => Val::Int(0),
-                Ty::Opaque | Ty::Unread => Val::Null,
+                Ty::Opaque | Ty::Unread | Ty::Variation(_) => Val::Null,
             },
         };
         if !c.check_constraints.is_empty() && ty == Ty::Unread {
@@ -1280,8 +1418,11 @@ impl Reader<'_> {
     /// column's values (`present` is not a single value).
     fn literal(&self, ty: &Ty, nullable: bool, v: &EffectValue) -> Result<Option<Val>, Why> {
         Ok(match (ty, v) {
+            (Ty::Variation(_), EffectValue::Null) => None,
             (_, EffectValue::Null) => nullable.then_some(Val::Null),
-            (Ty::Enum(vs), EffectValue::EnumVariant(name)) => enum_value(vs, name).map(Val::Enum),
+            (Ty::Enum(vs) | Ty::Variation(vs), EffectValue::EnumVariant(name)) => {
+                enum_value(vs, name).map(Val::Enum)
+            }
             (Ty::Bool, EffectValue::Bool(b)) => Some(Val::Bool(*b)),
             (Ty::Int, EffectValue::Int(n)) => {
                 (0..=self.int_max).contains(n).then_some(Val::Int(*n))
@@ -1297,10 +1438,12 @@ impl Reader<'_> {
             (Ty::Unread, _) => return out("a column with no variable is read"),
             (_, EffectValue::Null) => Val::Null,
             (_, EffectValue::Present) => Val::Present,
-            (Ty::Enum(vs), EffectValue::EnumVariant(name)) => match enum_value(vs, name) {
-                Some(v) => Val::Enum(v),
-                None => return out(format!("{name} is no value of its column")),
-            },
+            (Ty::Enum(vs) | Ty::Variation(vs), EffectValue::EnumVariant(name)) => {
+                match enum_value(vs, name) {
+                    Some(v) => Val::Enum(v),
+                    None => return out(format!("{name} is no value of its column")),
+                }
+            }
             (Ty::Bool, EffectValue::Bool(b)) => Val::Bool(*b),
             (Ty::Int, EffectValue::Int(n)) => Val::Int(*n),
             _ => return out(format!("a comparison with {v:?} of another type")),
@@ -1310,7 +1453,10 @@ impl Reader<'_> {
     fn col_index(&self, ents: &[Ent], e: usize, name: &str) -> Result<usize, Why> {
         match ents[e].cols.iter().position(|c| c.name == name) {
             Some(i) if ents[e].cols[i].ty == Ty::Unread => out("a column with no variable is read"),
-            Some(i) => Ok(i),
+            Some(i) => {
+                self.named.borrow_mut().insert((e, i));
+                Ok(i)
+            }
             None => out(format!("{name} is no column of {}", ents[e].name)),
         }
     }
@@ -1575,7 +1721,7 @@ impl Reader<'_> {
         let mut sets: BTreeMap<(usize, usize), Vec<bool>> = BTreeMap::new();
         for ce in m.column_effects.iter().filter(|ce| ce.origin == uc) {
             let SetValue::Value(v) = &ce.value else {
-                return out("a copy");
+                continue;
             };
             let i = param_of(ce.entity).ok_or("a sets of an entity the use case does not write")?;
             let e = params[i].ent;
@@ -1610,6 +1756,7 @@ impl Reader<'_> {
                 val,
                 guard: g.clone(),
                 from: None,
+                copy: None,
             }));
         }
         if sets
@@ -1643,7 +1790,120 @@ impl Reader<'_> {
                 val: Val::Enum(to),
                 guard: g,
                 from: Some(Val::Enum(from)),
+                copy: None,
             });
+        }
+        // D8: `chooses` forks the column over the values it lists, each under its `.when`, or
+        // over every value of the variation.
+        for ch in m.column_choices.iter().filter(|ch| ch.origin == uc) {
+            let i =
+                param_of(ch.entity).ok_or("a chooses of an entity the use case does not write")?;
+            if params[i].kind == Kind::Delete {
+                return out("chooses on a deleted row");
+            }
+            let e = params[i].ent;
+            // D2: only a guarded value names the column, which its guard reads on the
+            // successor; a column no other construct names has no variable, and its
+            // `chooses` writes nothing (`read` drops the write).
+            let guarded = ch.values.iter().any(|v| v.guard.is_some());
+            let named = self.named.borrow().clone();
+            let col = self.col_index(ents, e, &ch.column)?;
+            if !guarded {
+                *self.named.borrow_mut() = named;
+            }
+            let Ty::Variation(vs) = &ents[e].cols[col].ty else {
+                return out("chooses on a column that is not a variation");
+            };
+            if writes.contains_key(&(i, col)) {
+                return out("chooses beside another write of the column");
+            }
+            let mut options = Vec::new();
+            if ch.values.is_empty() {
+                options.extend(vs.iter().map(|v| Choice {
+                    val: Val::Enum(v.clone()),
+                    guard: None,
+                    from: None,
+                    copy: None,
+                }));
+            }
+            for cv in &ch.values {
+                let Some(v) = enum_value(vs, &cv.value) else {
+                    return out("a chooses value outside the variation");
+                };
+                let g = match cv.guard {
+                    Some(c) => Some(b.resolve(self.body(ents, c)?)?),
+                    None => None,
+                };
+                options.push(Choice {
+                    val: Val::Enum(v),
+                    guard: g,
+                    from: None,
+                    copy: None,
+                });
+            }
+            writes.insert((i, col), options);
+        }
+        // D8: copies, after every other write, so a copy beside another write of its column
+        // is refused rather than ordered.
+        let mut copied = Vec::new();
+        for ce in m.column_effects.iter().filter(|ce| ce.origin == uc) {
+            let SetValue::Copy(src) = &ce.value else {
+                continue;
+            };
+            if ce.guard.is_some() || !ce.by.is_empty() {
+                return out("a copy with .when or .role");
+            }
+            let i = param_of(ce.entity).ok_or("a sets of an entity the use case does not write")?;
+            let e = params[i].ent;
+            if params[i].kind == Kind::Delete {
+                return out("sets on a deleted row");
+            }
+            let col = self.col_index(ents, e, &ce.column)?;
+            if writes.contains_key(&(i, col)) {
+                return out("a copy beside another write of the column");
+            }
+            let x = self.ent_of[&src.entity];
+            let had = b.parents.len();
+            let at = b.at(x)?;
+            let created_child = |pp: &ParentParam| params[pp.param].kind == Kind::Create;
+            match &at {
+                At::Param(_) => {}
+                // A created child's parent on an optional key is not bound to the step: the
+                // build refuses such a copy (`UnboundCopySource`).
+                At::Parent(j) if b.parents.len() > had && created_child(&b.parents[*j]) => {
+                    return out("a copy from the parent of a created child on an optional key")
+                }
+                At::Parent(_) => {}
+                _ => return out("a copy from a row the step does not bind"),
+            }
+            let scol = self.col_index(ents, x, &src.column)?;
+            let (t, f) = (&ents[e].cols[col].ty, &ents[x].cols[scol].ty);
+            let same = match (t, f) {
+                (Ty::Int, Ty::Int) | (Ty::Bool, Ty::Bool) | (Ty::Opaque, Ty::Opaque) => true,
+                (Ty::Enum(a), Ty::Enum(b)) | (Ty::Variation(a), Ty::Variation(b)) => a == b,
+                _ => false,
+            };
+            if !same {
+                return out("a copy between columns of different types");
+            }
+            copied.push((i, col, at.clone(), scol));
+            writes.insert(
+                (i, col),
+                vec![Choice {
+                    val: Val::Null,
+                    guard: None,
+                    from: None,
+                    copy: Some((at, scol)),
+                }],
+            );
+        }
+        // A copy from a column the step also copies would need an order between them.
+        for (_, _, at, scol) in &copied {
+            if let At::Param(q) = at {
+                if copied.iter().any(|(i, c, ..)| i == q && c == scol) {
+                    return out("a copy from a column the step copies");
+                }
+            }
         }
         b.check()?;
         Ok(Act {
