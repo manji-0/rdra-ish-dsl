@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
   participant screen__SettlementScreen as 示談画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__SettlementApi as 示談 API
   participant entity__Settlement as 示談（示談代行）
   participant api__CaseApi as 事故案件 API
@@ -13,6 +14,7 @@ sequenceDiagram
     api__SettlementApi ->> entity__Settlement: update status 示談交渉中 -> 示談成立
     api__SettlementApi -) api__CaseApi: 示談の成立
     api__SettlementApi -->> screen__SettlementScreen: done
+    screen__SettlementScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__SettlementApi -->> screen__SettlementScreen: rejected
   end

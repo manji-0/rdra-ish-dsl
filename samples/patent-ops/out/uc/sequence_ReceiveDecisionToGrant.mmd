@@ -5,6 +5,7 @@ sequenceDiagram
   actor actor__IpStaff as 知的財産部 担当者
   participant extsystem__Jpo as 特許庁（インターネット出願ソフト・オンライン発送）
   participant screen__DecisionScreen as 査定画面
+  participant screen__FeePaymentScreen as 特許料納付画面
   participant api__DecisionApi as 査定 API
   participant entity__PatentApplication as 特許出願
   actor__IpStaff ->> screen__DecisionScreen: 特許査定の受領
@@ -13,6 +14,7 @@ sequenceDiagram
   alt PatentApplication.status == 審査請求済（審査中）
     api__DecisionApi ->> entity__PatentApplication: update status 審査請求済（審査中） -> 特許査定
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__FeePaymentScreen: 特許料納付画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end

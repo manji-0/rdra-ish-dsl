@@ -14,6 +14,7 @@ sequenceDiagram
   participant screen__ClaimScreen as 保険金請求画面
   participant screen__DecisionScreen as 支払査定画面
   participant screen__PaymentScreen as 支払画面
+  participant screen__CaseScreen as 事故案件画面
   participant api__ClaimApi as 保険金請求 API
   participant api__DecisionApi as 支払査定 API
   participant api__PaymentCreateApi as 保険金支払 API
@@ -42,8 +43,9 @@ sequenceDiagram
   else guard fails
     api__ClaimApi -->> screen__ClaimScreen: rejected
   end
-  Note over screen__DecisionScreen: 3. 不正請求の疑いの登録
-  actor__ClaimHandler ->> screen__DecisionScreen: 不正請求の疑いの登録
+  Note over screen__ClaimScreen: 3. 不正請求の疑いの登録
+  actor__ClaimHandler ->> screen__ClaimScreen: 不正請求の疑いの登録
+  screen__ClaimScreen ->> screen__DecisionScreen: 支払査定画面
   extsystem__AccidentInfoExchange ->> api__DecisionApi: 他社での事故受付の判明
   screen__DecisionScreen ->> api__DecisionApi: 支払査定 API
   alt 請求書類の提出から決裁の前である: Claim.status in (請求書類の提出, 請求完了)
@@ -63,6 +65,7 @@ sequenceDiagram
       api__DecisionApi ->> entity__Claim: status = 不払決定
     end
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PaymentScreen: 支払画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -77,6 +80,7 @@ sequenceDiagram
       api__DecisionApi ->> entity__Claim: status = 不払決定
     end
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PaymentScreen: 支払画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
@@ -110,6 +114,7 @@ sequenceDiagram
     api__PaymentCreateApi -) api__CaseApi: 保険金の支払
     api__PaymentCreateApi -) api__SubrogationCreateApi: 保険金の支払
     api__PaymentCreateApi -->> screen__PaymentScreen: done
+    screen__PaymentScreen ->> screen__CaseScreen: 事故案件画面
   else guard fails
     api__PaymentCreateApi -->> screen__PaymentScreen: rejected
   end

@@ -79,9 +79,10 @@ interleave: in each step any enabled action applies.
 - **One group, one action.** `Pay` that moves an Order and its Payment in one FK-connected
   group is one action. Nothing runs between the two writes.
 - **k groups, k actions in one run.** `tx.rs` infers the groups: the writes of each invoked
-  API in `invokes` order, then the FK-connected groups of the direct writes, then each isolated
-  write (`UsecaseTx::groups()`; the sequence diagram and the `SeparateTxInferred` warning read
-  the same list). The use case becomes `<UC>_1` to `<UC>_k`, run in order on the rows the
+  API that writes two or more entities, in `invokes` order, then the FK-connected groups of
+  the direct writes, then each isolated write, an API's single write first in `invokes` order
+  (`UsecaseTx::groups()`; the sequence diagram, which draws step i under `transaction i of
+  <UC>`, and the `SeparateTxInferred` warning read the same list). The use case becomes `<UC>_1` to `<UC>_k`, run in order on the rows the
   earlier steps bound ([Runs](#runs)). Any other action can run between two steps, since they
   are separate transactions:
   [`cross_order_payment_split`](../samples/formal-verification/cross_order_payment_split.rdra)

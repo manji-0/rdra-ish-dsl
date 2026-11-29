@@ -3,11 +3,13 @@
 %% omitted: buc step medium permission
 sequenceDiagram
   actor actor__ClaimHandler as 損害サービス担当者
+  participant screen__CaseScreen as 事故案件画面
   participant screen__InvestigationScreen as 損害調査画面
   participant api__InvestigationCreateApi as 損害調査依頼 API
   participant entity__ClaimCase as 事故案件（担保種目ごと）
   participant entity__Investigation as 損害調査
-  actor__ClaimHandler ->> screen__InvestigationScreen: 損害調査の依頼
+  actor__ClaimHandler ->> screen__CaseScreen: 損害調査の依頼
+  screen__CaseScreen ->> screen__InvestigationScreen: 損害調査画面
   screen__InvestigationScreen ->> api__InvestigationCreateApi: 損害調査依頼 API
   alt ClaimCase.status == 初期対応済
     Note over api__InvestigationCreateApi: transaction (API atomic boundary)

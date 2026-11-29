@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__FoodSanitationInspector as 食品衛生監視員
   participant screen__SiteVisitScreen as 立入検査画面
+  participant screen__DispositionScreen as 不利益処分画面
   participant api__SiteVisitResultApi as 立入検査結果 API
   participant entity__SiteVisit as 立入検査
   participant api__DispositionDraftApi as 処分起案 API
@@ -13,6 +14,7 @@ sequenceDiagram
     api__SiteVisitResultApi ->> entity__SiteVisit: update status 予定 -> 違反あり
     api__SiteVisitResultApi -) api__DispositionDraftApi: 立入検査での違反の発見
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: done
+    screen__SiteVisitScreen ->> screen__DispositionScreen: 不利益処分画面
   else guard fails
     api__SiteVisitResultApi -->> screen__SiteVisitScreen: rejected
   end

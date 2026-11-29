@@ -32,6 +32,7 @@ sequenceDiagram
     api__EndSessionApi -) api__LogoutNoticeApi: The OP session ended
     api__EndSessionApi -) usecase__RenderFrontchannelLogout: The OP session ended
     api__EndSessionApi -->> screen__LogoutConfirmScreen: done
+    screen__LogoutConfirmScreen ->> screen__LoggedOutScreen: Logged-out page
   else guard fails
     api__EndSessionApi -->> screen__LogoutConfirmScreen: rejected
   end

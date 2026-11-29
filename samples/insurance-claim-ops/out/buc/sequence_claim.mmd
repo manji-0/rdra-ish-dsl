@@ -7,6 +7,7 @@ sequenceDiagram
   actor actor__PolicyHolder as 契約者・被保険者
   actor actor__Victim as 被害者（損害賠償請求権者）
   participant timer__ClaimLimitation as 保険金請求権の時効（請求権が発生した時の翌日から3年）
+  participant screen__CaseScreen as 事故案件画面
   participant screen__ClaimScreen as 保険金請求画面
   participant screen__ClaimFormScreen as 請求書類の提出画面
   participant api__ClaimCreateApi as 請求案内 API
@@ -14,8 +15,9 @@ sequenceDiagram
   participant api__ClaimSubmitApi as 請求書類提出 API
   participant entity__Claim as 保険金請求
   participant api__CaseApi as 事故案件 API
-  Note over screen__ClaimScreen: 1. 請求書類の案内と送付
-  actor__ClaimHandler ->> screen__ClaimScreen: 請求書類の案内と送付
+  Note over screen__CaseScreen: 1. 請求書類の案内と送付
+  actor__ClaimHandler ->> screen__CaseScreen: 請求書類の案内と送付
+  screen__CaseScreen ->> screen__ClaimScreen: 保険金請求画面
   usecase__RespondInitially ->> api__ClaimCreateApi: 初期対応の完了
   screen__ClaimScreen ->> api__ClaimCreateApi: 請求案内 API
   api__ClaimCreateApi ->> entity__Claim: create
@@ -36,6 +38,7 @@ sequenceDiagram
   alt 等級の変動を説明して請求の意思を確かめた: Claim.grade_explained == true and Claim.status == 請求の案内済
     api__ClaimSubmitApi ->> entity__Claim: update status 請求の案内済 -> 請求書類の提出
     api__ClaimSubmitApi -->> screen__ClaimFormScreen: done
+    screen__ClaimFormScreen ->> screen__ClaimScreen: 保険金請求画面
   else guard fails
     api__ClaimSubmitApi -->> screen__ClaimFormScreen: rejected
   end

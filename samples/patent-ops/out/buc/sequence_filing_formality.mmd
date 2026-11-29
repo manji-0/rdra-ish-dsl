@@ -11,6 +11,7 @@ sequenceDiagram
   participant timer__PriorityBaseDeadline as 先の出願の取下げ擬制（先の出願から1年4月）
   participant screen__FilingScreen as 出願画面
   participant screen__ApplicationDocketScreen as 出願案件・期限管理画面
+  participant screen__ExaminationRequestScreen as 審査請求画面
   participant api__FilingApi as 出願 API
   participant usecase__RecordFilingReceipt as 出願番号・出願日の記録
   participant api__FormalityApi as 方式補正 API
@@ -35,6 +36,7 @@ sequenceDiagram
     api__FilingApi -) extsystem__Jpo: 特許願の提出
     api__FilingApi -) api__RewardApi: 特許願の提出
     api__FilingApi -->> screen__FilingScreen: done
+    screen__FilingScreen ->> screen__ApplicationDocketScreen: 出願案件・期限管理画面
   else guard fails
     api__FilingApi -->> screen__FilingScreen: rejected
   end
@@ -44,6 +46,7 @@ sequenceDiagram
   screen__ApplicationDocketScreen ->> usecase__RecordFilingReceipt: 出願番号・出願日の記録
   usecase__RecordFilingReceipt ->> entity__PatentApplication: read
   usecase__RecordFilingReceipt -->> screen__ApplicationDocketScreen: done
+  screen__ApplicationDocketScreen ->> screen__ExaminationRequestScreen: 審査請求画面
   Note over screen__ApplicationDocketScreen: 3. 手続補正指令書の受領
   actor__PatentAttorney ->> screen__ApplicationDocketScreen: 手続補正指令書の受領
   extsystem__Jpo ->> api__FormalityApi: 手続補正指令書（方式）

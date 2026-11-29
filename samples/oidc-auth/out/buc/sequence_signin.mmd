@@ -16,9 +16,9 @@ sequenceDiagram
   participant screen__AppLauncherScreen as OP application launcher
   participant screen__RpSignInScreen as RP sign-in page
   participant screen__LoginScreen as Login page
-  participant screen__SecondFactorScreen as Second factor page
   participant screen__AccountChooserScreen as Account chooser
   participant screen__ConsentScreen as Consent page
+  participant screen__SecondFactorScreen as Second factor page
   participant screen__ConsentAdminScreen as Administrative consents
   participant usecase__InitiateThirdPartyLogin as Start a sign-in from the OP (third-party initiated login)
   participant api__AuthorizationApi as Authorization endpoint
@@ -58,6 +58,7 @@ sequenceDiagram
   usecase__InitiateThirdPartyLogin ->> entity__Client: read
   usecase__InitiateThirdPartyLogin -) extsystem__RpCallbackEndpoint: The OP sends the browser to the client's initiate_login_uri
   usecase__InitiateThirdPartyLogin -->> screen__AppLauncherScreen: done
+  screen__AppLauncherScreen ->> screen__RpSignInScreen: RP sign-in page
   Note over screen__RpSignInScreen: 2. Send the authentication request
   actor__RelyingParty ->> screen__RpSignInScreen: Send the authentication request
   screen__RpSignInScreen ->> api__AuthorizationApi: Authorization endpoint
@@ -68,6 +69,11 @@ sequenceDiagram
   api__AuthorizationApi -) api__RequestValidationApi: The authentication request arrived
   api__AuthorizationApi -) api__ErrorResponseApi: The authentication request arrived
   api__AuthorizationApi -->> screen__RpSignInScreen: done
+  screen__RpSignInScreen ->> screen__LoginScreen: Login page
+  opt other navigation
+    screen__RpSignInScreen ->> screen__AccountChooserScreen: Account chooser
+    screen__RpSignInScreen ->> screen__ConsentScreen: Consent page
+  end
   Note over api__RequestValidationApi: 3. Validate the request
   usecase__RequestAuthentication ->> api__RequestValidationApi: The authentication request arrived
   alt AuthorizationRequest.status == Received
@@ -97,6 +103,7 @@ sequenceDiagram
   api__LoginApi ->> entity__UserAccount: read
   api__LoginApi ->> entity__OpSession: create
   api__LoginApi -->> screen__LoginScreen: done
+  screen__LoginScreen ->> screen__SecondFactorScreen: Second factor page
   Note over screen__LoginScreen: 6. Authenticate for the request at the login page
   actor__EndUser ->> screen__LoginScreen: Authenticate for the request at the login page
   screen__LoginScreen ->> api__LoginResumeApi: Resume the request after the login
@@ -106,6 +113,7 @@ sequenceDiagram
     api__LoginResumeApi -) api__ConsentLookupApi: The End-User is authenticated for the request
     api__LoginResumeApi -) api__ErrorResponseApi: The End-User is authenticated for the request
     api__LoginResumeApi -->> screen__LoginScreen: done
+    screen__LoginScreen ->> screen__ConsentScreen: Consent page
   else guard fails
     api__LoginResumeApi -->> screen__LoginScreen: rejected
   end
@@ -126,6 +134,7 @@ sequenceDiagram
   alt The OP session is authenticated: OpSession.status == Authenticated and OpSession.auth_level == Single factor
     api__StepUpApi ->> entity__OpSession: update auth_level Single factor -> Multi-factor
     api__StepUpApi -->> screen__SecondFactorScreen: done
+    screen__SecondFactorScreen ->> screen__ConsentScreen: Consent page
   else guard fails
     api__StepUpApi -->> screen__SecondFactorScreen: rejected
   end
@@ -138,6 +147,10 @@ sequenceDiagram
     api__SessionLookupApi -) api__ConsentLookupApi: The End-User is authenticated for the request
     api__SessionLookupApi -) api__ErrorResponseApi: The End-User is authenticated for the request
     api__SessionLookupApi -->> screen__AccountChooserScreen: done
+    screen__AccountChooserScreen ->> screen__LoginScreen: Login page
+    opt other navigation
+      screen__AccountChooserScreen ->> screen__ConsentScreen: Consent page
+    end
   else guard fails
     api__SessionLookupApi -->> screen__AccountChooserScreen: rejected
   end

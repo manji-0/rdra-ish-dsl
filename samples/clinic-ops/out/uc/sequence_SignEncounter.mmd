@@ -3,12 +3,14 @@
 %% omitted: buc step medium permission event
 sequenceDiagram
   actor actor__Clinician as 医師
+  participant screen__DiagnosisScreen as 診断入力画面
   participant screen__EncounterWorkspaceScreen as 診療記録画面
   participant api__SignEncounterApi as 署名 API
   participant entity__Encounter as 診療記録
   participant api__CreateChargeApi as コスト登録 API
   participant api__CreateCarePlanApi as ケアプラン作成 API
-  actor__Clinician ->> screen__EncounterWorkspaceScreen: 診療記録の署名
+  actor__Clinician ->> screen__DiagnosisScreen: 診療記録の署名
+  screen__DiagnosisScreen ->> screen__EncounterWorkspaceScreen: 診療記録画面
   screen__EncounterWorkspaceScreen ->> api__SignEncounterApi: 署名 API
   alt Encounter.status == 記載済
     api__SignEncounterApi ->> entity__Encounter: update status 記載済 -> 署名済, signed_at=set

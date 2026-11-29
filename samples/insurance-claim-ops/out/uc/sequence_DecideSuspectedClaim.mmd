@@ -4,6 +4,7 @@
 sequenceDiagram
   actor actor__SeniorApprover as 上位決裁者（不正請求対応）
   participant screen__DecisionScreen as 支払査定画面
+  participant screen__PaymentScreen as 支払画面
   participant api__DecisionApi as 支払査定 API
   participant entity__Claim as 保険金請求
   actor__SeniorApprover ->> screen__DecisionScreen: 疑義事案の支払・不払の決裁
@@ -16,6 +17,7 @@ sequenceDiagram
       api__DecisionApi ->> entity__Claim: status = 不払決定
     end
     api__DecisionApi -->> screen__DecisionScreen: done
+    screen__DecisionScreen ->> screen__PaymentScreen: 支払画面
   else guard fails
     api__DecisionApi -->> screen__DecisionScreen: rejected
   end
