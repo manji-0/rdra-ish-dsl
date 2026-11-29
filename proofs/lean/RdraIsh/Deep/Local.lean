@@ -208,10 +208,20 @@ def varsOk (M : Model) (T : TS) : Bool :=
     | .column e n _ => ((ment e).map fun en => en.cols.any (·.name == n)).getD false
     | _ => false
 
+/-- Each built entity's existence is an existence var of it, and its columns are column vars of
+it, as a delete resets them. -/
+def entsOk (T : TS) : Bool :=
+  T.ents.zipIdx.all fun (en, i) =>
+    (T.var? en.exists).any (·.kind == .exists i) &&
+      en.columns.all fun v => (T.var? v).any fun x =>
+        match x.kind with
+        | .column e _ _ => e == i
+        | _ => false
+
 /-- The check: `M` is in `Core₀`, has no clock, the initial values and vars agree, and the
 actions are the built actions, by name, each agreeing with its built action row by row. -/
 def check (M : Model) (T : TS) (β : Bounds) : Bool :=
-  M.core0 && !T.clock && initOk M T β && varsOk M T &&
+  M.core0 && !T.clock && entsOk T && initOk M T β && varsOk M T &&
     M.acts.length == T.acts.length &&
     M.acts.all fun a =>
       match T.acts.find? (·.name == a.name) with
@@ -221,6 +231,7 @@ def check (M : Model) (T : TS) (β : Bounds) : Bool :=
 /-- The first part of `check` that fails, for the checker's report. -/
 def checkWhy (M : Model) (T : TS) (β : Bounds) : String :=
   if !M.core0 then "outside Core₀" else if T.clock then "a clock"
+  else if !entsOk T then "the entities' vars"
   else if !initOk M T β then "the initial values" else if !varsOk M T then "the vars"
   else if M.acts.length != T.acts.length then s!"{M.acts.length} actions, {T.acts.length} built"
   else match M.acts.find? fun a => match T.acts.find? (·.name == a.name) with

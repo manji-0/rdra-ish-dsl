@@ -68,6 +68,14 @@ initial states of `Model.inits`, the states and labelled edges a search by `Mode
 reaches, and the violated rules `Model.ruleHolds` finds. The models and states come as JSON
 in the format Lean's derived `FromJson` reads.
 
+`Deep/Built.lean` models the built system as the Rust code holds it (`lifecycle/ts_dump.rs`
+writes it) and the explorer's step, and `Deep/Local.lean::check` holds a built system of the
+fragment `Core₀` to the deep semantics without exploring it: the same initial values, and on
+every value of the one row an action reads, the built guards and effects leave the rows
+`Act.post` leaves. `lake exe deep-compile-check` runs it, and replays every dumped system with
+the model of the step against the builder's own run
+([docs/design/lean-deep-compile.md](../../docs/design/lean-deep-compile.md)).
+
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
 | `Deep.deleted_stays` | `Deep/Props.lean` | D7, D10 | A deleted slot stays deleted on every step of every model's transition system: "`Exists` never leaves `deleted`". |
