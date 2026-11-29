@@ -360,7 +360,8 @@ pub fn run() -> Result<()> {
         Commands::Verify {
             inputs,
             with_tlc,
-            backend,
+            // The removed `--backend` parses to no value: every use is a usage error.
+            backend: _,
             out,
             instance_count,
             instances,
@@ -382,12 +383,6 @@ pub fn run() -> Result<()> {
             symmetry,
             scope,
         } => {
-            // `--backend tlc` is the old spelling of `--with-tlc`, kept until the next major
-            // release.
-            if let Some(cli::VerifyBackend::Tlc) = backend {
-                eprintln!("warning: --backend tlc is deprecated: it now means --with-tlc, which runs TLC beside the native checker, and the next major release removes it");
-            }
-            let with_tlc = with_tlc || backend.is_some();
             if tlc_jar.is_some() && !with_tlc {
                 eprintln!(
                     "warning: --tlc-jar applies only with --with-tlc; this run starts no TLC"

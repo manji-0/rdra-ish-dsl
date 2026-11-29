@@ -45,8 +45,8 @@ page describes `main`, so it changes in the same change as the behavior it descr
   and changes no verdict.
 - **The default of `verify`.** `verify` decides every check with its native checker and
   starts no JVM. `--with-tlc` runs TLC beside it and fails the run when the two decide a
-  check differently. `--backend tlc` is a deprecated spelling of `--with-tlc` that prints a
-  warning; the next major release removes it.
+  check differently. `--backend` is removed: `--backend tlc` is a usage error that names
+  `--with-tlc`.
 - **Exit status.** `0` is a clean run. `1` is a run that found errors, failed to load a
   model, or could not run a tool it needs (such as `verify --with-tlc` without `tlc`). `2`
   is a usage error: an unknown subcommand or flag, or a `--format` the kind does not take.

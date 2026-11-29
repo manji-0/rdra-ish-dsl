@@ -632,7 +632,7 @@ runs TLC. A test hook selects it, `RDRA_ISH_NATIVE`, which is not a setting, as
 | `--tlc-jar`, `RDRA_TLC_HEAP` | Apply only with `--with-tlc`. |
 | `--temporal-budget` | Bounds the widened cone of step 6 in seconds, and TLC's whole-model run under `--with-tlc`. |
 | `-o <dir>` | Still writes the modules and `cones.txt`, for a TLC run by hand. |
-| `--backend tlc` | A deprecated spelling of `--with-tlc` that prints a warning, removed in the next major release. |
+| `--backend tlc` | A deprecated spelling of `--with-tlc` that prints a warning, removed in the next major release (v4.0.0 removed it: a usage error that names `--with-tlc`). |
 
 **Output.** A native run prints the lines `verify` prints today, with these differences.
 The cone names stay `Cone_<name>` as labels, so a script that reads the lines keeps
@@ -913,7 +913,8 @@ The owner decided four more on 2026-11-23:
 
 - **`--backend tlc` stays as a deprecated spelling of `--with-tlc`.** It prints a warning
   and runs TLC beside the native checker, so a script that passes it keeps getting what it
-  asked for. The major release after the one that changes the default removes it.
+  asked for. The major release after the one that changes the default removes it; v4.0.0
+  did, and the flag is now a usage error that names `--with-tlc`.
 - **Every run states its verdict on a neutral `result:` line.** The line has the form
   `tlc_result:` has today. Under `--with-tlc`, `tlc_result:` prints beside it. An
   `// expect verify:` header reads `ok` or `fail <Names>`, and `tlc=` stays for a line

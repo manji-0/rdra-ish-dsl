@@ -283,8 +283,8 @@ On 2026-11-23 ([#168](https://github.com/manji-0/rdra-ish-dsl/pull/168) records 
 
 - `verify` decides every check with a native checker by default and starts no JVM.
   `--with-tlc` runs TLC beside it and fails the run when the two decide a check differently.
-  `--backend tlc` stays as a deprecated spelling of `--with-tlc` until the next major
-  release after the one that changes the default.
+  `--backend tlc` stayed as a deprecated spelling of `--with-tlc` for one major release;
+  4.0.0 removed it, and passing it is a usage error that names `--with-tlc`.
 - `check` and `states` do safety verification by state exploration only. Every `property`
   form and every inductive proof belongs to `verify`.
 - `main` is the early channel. [Compatibility](./compatibility.md) covers releases, and the
