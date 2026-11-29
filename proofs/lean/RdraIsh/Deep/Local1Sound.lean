@@ -2013,10 +2013,41 @@ theorem guards_split {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State
       exact h1 g hgs
     · exact hd.mpr h2 g hg hd9
 
+/-- Every owner assignment of a Core₁ action names an owner var of the action's own entity. -/
+theorem keyOk_targets {M : Model} {a : Act} {e : Ent} {bi : Nat} {b : Built.Action}
+    (hkey : keyOk M T a e bi b = true) :
+    ∀ o ∈ b.effects.filter (isOwnerAssign T), ∃ w p rhs, o = .assign w p rhs ∧
+      ∃ x pb, T.var? w = some x ∧ x.kind = .owner bi pb := by
+  intro o ho
+  by_cases hk : a.kind = .create
+  · obtain ⟨-, ⟨l, hl, -, hass⟩, hun⟩ := keyOk_create hkey hk
+    obtain ⟨hll, hlj⟩ := mapM_some hl
+    cases hp : isParamAssign o
+    · obtain ⟨v', rfl, hv', -⟩ := hun o (List.mem_filter.mpr ⟨ho, by simp [hp]⟩)
+      simp only [List.mem_filterMap, List.mem_filter, Option.bind_eq_some_iff] at hv'
+      obtain ⟨_, -, opb, -, hov⟩ := hv'
+      obtain ⟨x, hx, hxk⟩ := ownerVar_spec hov
+      exact ⟨v', 0, _, rfl, x, opb, hx, hxk⟩
+    · have : o ∈ (b.effects.filter (isOwnerAssign T)).filter isParamAssign :=
+        List.mem_filter.mpr ⟨ho, hp⟩
+      rw [hass] at this
+      obtain ⟨⟨pb', ov', jj⟩, hm', rfl⟩ := List.mem_map.mp this
+      obtain ⟨j', hj', hj'e⟩ := List.getElem_of_mem hm'
+      have := hlj j' (by simpa [hll] using hj')
+      simp only [List.getElem_zipIdx, Option.bind_eq_some_iff, Option.map_eq_some_iff] at this
+      obtain ⟨pbj, -, ovj, hovj, heq⟩ := this
+      rw [hj'e] at heq
+      simp only [Prod.mk.injEq] at heq
+      obtain ⟨-, rfl, -⟩ := heq
+      obtain ⟨x, hx, hxk⟩ := ownerVar_spec hovj
+      exact ⟨ovj, 0, _, rfl, x, pbj, hx, hxk⟩
+  · rw [(keyOk_other hkey hk).2] at ho
+    simp at ho
+
 /-- One binding of a Core₁ action: at slot `k` and parent slots `ps`, the built successors from
 `enc1 s` are the encodings of the model's successors with the owners those slots give. -/
 theorem bind_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
-    (hI : Inv1 M T β.intMax s) {a : Act} {b : Built.Action}
+    (hI : Inv1 M T β.intMax s) {a : Act} (ha : a ∈ M.acts) {b : Built.Action}
     (hab : actOk1 M T β.intMax a b = true) {e : Ent} {bi : Nat} {en : Built.Ent}
     (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
     {k : Nat} (hk : k ∈ a.slots s) (ps : List Nat)
@@ -2101,6 +2132,55 @@ theorem bind_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
     rw [effects_owners hp rfl hl ho hoff hcol, enc1,
       effects_comm (rowComm_ovl M s) hent hb.effects, List.map_map]
     rfl
-  sorry
+  have hG : ∀ t₀ : Built.State, ∀ v, OfEnt T bi v →
+      getV (setOwners T (k :: ps) k (b.effects.filter (isOwnerAssign T)) (zmap (ownerCols M T s) t₀)) v k =
+        getV t₀ v k := by
+    intro t₀ v hv
+    rw [getV_setOwners_ofEnt (fun o ho' => ho o (List.mem_filter.mp ho').1 (List.mem_filter.mp ho').2) hv,
+      getV_zmap (fun col => ownerCols_row (rowVar_of_ofEnt hv) col)]
+  have hslot := fun t₀ => slot_step (entVars_of_entsOk hEO bi) hc.tnames hen
+    (mem_vars_of_ok1 hc.vars hc.names hEO hc.mnames hen hm he) hm he hb (hlen ▸ hkl) hlt hkl hy'
+    (fun r hr => Option.isSome_iff_exists.mp (hposts r hr).2.2.1) hsame t₀
+  have hpo := post_owners (m := β.intMax) (e := e) (hc.core.copies a ha)
+    (if a.kind = .create then fillOwners e.keys ps else e.baseOwners) (s.row a.ent k)
+  -- The post-state of a model successor, encoded.
+  have hfin : ∀ r₀ ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) []
+        { ex := (s.row a.ent k).ex, vals := (s.row a.ent k).vals },
+      setOwners T (k :: ps) k (b.effects.filter (isOwnerAssign T))
+          (zmap (ownerCols M T s) (enc M T (s.put a.ent k r₀))) =
+        enc1 M T (s.put a.ent k { r₀ with
+          owners := if a.kind = .create then (if a.kind = .create then fillOwners e.keys ps else e.baseOwners)
+            else (s.row a.ent k).owners,
+          runs := if a.kind = .create then [] else (s.row a.ent k).runs }) := by
+    intro r₀ _
+    rw [enc_ev (put_ev s a.ent k (r := r₀) (r' := { r₀ with
+          owners := if a.kind = .create then (if a.kind = .create then fillOwners e.keys ps else e.baseOwners)
+            else (s.row a.ent k).owners,
+          runs := if a.kind = .create then [] else (s.row a.ent k).runs }) rfl rfl)]
+    apply fin_owner hc.tnames hm rfl (fun en' hen' => by rw [hen] at hen'; cases hen'; exact hlen ▸ hkl)
+      (keyOk_targets hkey) _ enc_length
+    intro v x pb hx hxk
+    by_cases hcr : a.kind = .create
+    · exact owner_slot_create hc hI hcr he hbi hen hkey hk (hps hcr) (by simp [hcr]) _ enc_length hx hxk
+    · rw [(keyOk_other hkey hcr).2]
+      exact owner_slot_other hc hI he hbi hen hk (by simp [hcr]) _ enc_length _ hx hxk
+  rw [hsucc]
+  simp only [List.mem_filter, List.mem_map]
+  constructor
+  · rintro ⟨⟨t₀, ht₀, rfl⟩, hP⟩
+    rw [guards_split hc hI hbi hkey hb.guards k ps (hG t₀)] at hP
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hP
+    obtain ⟨r₀, hr₀, rfl⟩ := (hslot t₀).mp (List.mem_filter.mpr ⟨ht₀, hP.1⟩)
+    refine ⟨hP.2, _, ?_, hfin r₀ hr₀⟩
+    rw [hpo]
+    exact List.mem_map.mpr ⟨r₀, hr₀, rfl⟩
+  · rintro ⟨hd, r, hr, rfl⟩
+    rw [hpo] at hr
+    obtain ⟨r₀, hr₀, rfl⟩ := List.mem_map.mp hr
+    have ht₀ := (hslot (enc M T (s.put a.ent k r₀))).mpr ⟨r₀, hr₀, rfl⟩
+    obtain ⟨ht₀m, ht₀g⟩ := List.mem_filter.mp ht₀
+    refine ⟨⟨_, ht₀m, hfin r₀ hr₀⟩, ?_⟩
+    rw [← hfin r₀ hr₀, guards_split hc hI hbi hkey hb.guards k ps (hG _)]
+    simp only [ht₀g, Bool.true_and, decide_eq_true_eq]; exact hd
 
 end RdraIsh.Deep
