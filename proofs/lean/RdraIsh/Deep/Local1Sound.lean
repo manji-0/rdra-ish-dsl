@@ -1516,6 +1516,15 @@ theorem fin_owner {M : Model} (hn : (T.ents.map (·.name)).Nodup' = true) {s s' 
 /-- How many mandatory keys come before key `ki`. -/
 def rank (keys : List Key) (ki : Nat) : Nat := ((keys.take ki).filter (!·.optional)).length
 
+theorem fillOwners_length : ∀ (keys : List Key) (ps : List Nat),
+    (fillOwners keys ps).length = keys.length
+  | [], _ => rfl
+  | k :: ks, ps => by
+    simp only [fillOwners]
+    split
+    · simp [fillOwners_length ks ps]
+    · cases ps <;> simp [fillOwners_length]
+
 theorem fill_getD_mand :
     ∀ (keys : List Key) (ps : List Nat) (ki : Nat) (key : Key), keys[ki]? = some key →
       key.optional = false → ps.length = (keys.filter (!·.optional)).length →
@@ -1672,5 +1681,250 @@ theorem nodup'_filter_map {α β : Type} [BEq β] [LawfulBEq β] (f : α → β)
       obtain ⟨x, hx, hfx⟩ := List.mem_map.mp hm
       exact List.mem_map.mpr ⟨x, (List.mem_filter.mp hx).1, hfx⟩
     · exact nodup'_filter_map f p h.2
+
+/-- On a create, the owner var of each key holds at the step's slot, after the owner
+assignments, the encoded owner `fillOwners` gives the created row. -/
+theorem owner_slot_create {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {a : Act} (hkind : a.kind = .create) {e : Ent} {bi : Nat}
+    {en : Built.Ent} {b : Built.Action} (he : M.ents[a.ent]? = some e)
+    (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
+    (hkey : keyOk M T a e bi b = true) {k : Nat} (hk : k ∈ a.slots s) {ps : List Nat}
+    (hps : ps.length = (e.keys.filter (!·.optional)).length) {r : Row}
+    (hr : r.owners = fillOwners e.keys ps) (X : Built.State) (hX : X.length = T.vars.length)
+    {v pb : Nat} {x : Var} (hx : T.var? v = some x) (hxk : x.kind = .owner bi pb) :
+    getV (setOwners T (k :: ps) k (b.effects.filter (isOwnerAssign T)) (zmap (ownerCols M T s) X)) v k =
+      (ownerAt M T (s.put a.ent k r) bi pb k).getD x.base := by
+  have hm := ment_of_bent hc.mnames hbi
+  have hemem : e ∈ M.ents := List.mem_of_getElem? he
+  obtain ⟨hlt, hlen, hrows⟩ := hI bi en a.ent e hen hm he
+  obtain ⟨hkl, hkex⟩ := Act.ex_of_mem_slots hk
+  rw [hkind, if_pos rfl] at hkex
+  obtain ⟨-, hol, -, -, -, -, habs⟩ := hrows _ (row_mem hkl)
+  have hks : k < en.slots := hlen ▸ hkl
+  have hv : v < (zmap (ownerCols M T s) X).length := by
+    rw [zmap_length, hX]; exact (List.getElem?_eq_some_iff.mp hx).1
+  have hvX : v < X.length := by rw [zmap_length] at hv; exact hv
+  have hbase := getV_zmap_owner (M := M) (s := s) hx hxk hen hks hvX
+  obtain ⟨-, ⟨l, hl, -, hass⟩, hun⟩ := keyOk_create hkey hkind
+  obtain ⟨hll, hlj⟩ := mapM_some hl
+  -- Facts on the param assignments: the `j`-th assigns the owner var of the `j`-th mandatory key.
+  have hlj' : ∀ j (hj : j < (e.keys.filter (!·.optional)).length),
+      ∃ pbj ovj, bent M T (e.keys.filter (!·.optional))[j].parent = some pbj ∧
+        ownerVar T bi pbj = some ovj ∧ l[j]'(by simpa [hll] using hj) = (pbj, ovj, j) := by
+    intro j hj
+    have := hlj j (by simpa using hj)
+    simp only [List.getElem_zipIdx, Option.bind_eq_some_iff, Option.map_eq_some_iff] at this
+    obtain ⟨pbj, hpbj, ovj, hovj, heq⟩ := this
+    exact ⟨pbj, ovj, by simpa using hpbj, hovj, by simpa using heq.symm⟩
+  -- Every param assignment is the `j`-th one.
+  have hparam : ∀ o ∈ b.effects.filter (isOwnerAssign T), isParamAssign o = true →
+      ∃ j, ∃ hj : j < (e.keys.filter (!·.optional)).length, ∃ pbj ovj,
+        bent M T (e.keys.filter (!·.optional))[j].parent = some pbj ∧ ownerVar T bi pbj = some ovj ∧
+        o = .assign ovj 0 (.param (j + 1)) := by
+    intro o ho hp
+    have : o ∈ (b.effects.filter (isOwnerAssign T)).filter isParamAssign := List.mem_filter.mpr ⟨ho, hp⟩
+    rw [hass] at this
+    obtain ⟨⟨pb', ov', jj⟩, hm', rfl⟩ := List.mem_map.mp this
+    obtain ⟨j', hj', hj'e⟩ := List.getElem_of_mem hm'
+    have hj'm : j' < (e.keys.filter (!·.optional)).length := by simpa [hll] using hj'
+    obtain ⟨pbj, ovj, hpbj, hovj, hlj⟩ := hlj' j' hj'm
+    rw [hj'e] at hlj
+    simp only [Prod.mk.injEq] at hlj
+    obtain ⟨-, h2, h3⟩ := hlj
+    exact ⟨j', hj'm, pbj, ovj, hpbj, hovj, by rw [h2, h3]⟩
+  -- Every other owner assignment unlinks an `.optional()` key, once.
+  have hunl : ∀ o ∈ b.effects.filter (isOwnerAssign T), isParamAssign o = false →
+      ∃ v', o = .assign v' 0 (.lit 0) ∧ ∃ okey ∈ e.keys, okey.optional = true ∧
+        ∃ opb, bent M T okey.parent = some opb ∧ ownerVar T bi opb = some v' := by
+    intro o ho hp
+    have hu := hun o (List.mem_filter.mpr ⟨ho, by simp [hp]⟩)
+    obtain ⟨v', rfl, hv', -⟩ := hu
+    simp only [List.mem_filterMap, List.mem_filter, Option.bind_eq_some_iff] at hv'
+    obtain ⟨okey, ⟨hokm, hoo⟩, opb, hopb, hov'⟩ := hv'
+    exact ⟨v', rfl, okey, hokm, hoo, opb, hopb, hov'⟩
+  have hmand_mem : ∀ j (hj : j < (e.keys.filter (!·.optional)).length),
+      (e.keys.filter (!·.optional))[j] ∈ e.keys ∧ (e.keys.filter (!·.optional))[j].optional = false := by
+    intro j hj
+    have := List.getElem_mem hj
+    simp only [List.mem_filter, Bool.not_eq_true'] at this
+    exact this
+  cases hki : keyIdx M T e pb with
+  | none =>
+    have hnone : (b.effects.filter (isOwnerAssign T)).filter (assignsTo v) = [] := by
+      apply List.filter_eq_nil_iff.mpr
+      intro o ho hav
+      cases hp : isParamAssign o
+      · obtain ⟨v', rfl, okey, hokm, -, opb, hopb, hov'⟩ := hunl o ho hp
+        simp only [assignsTo, beq_iff_eq] at hav
+        subst hav
+        obtain ⟨y, hy, hyk⟩ := ownerVar_spec hov'
+        rw [hx] at hy; cases hy
+        rw [hxk] at hyk; cases hyk
+        exact keyIdx_none hki hokm hopb
+      · obtain ⟨j, hj, pbj, ovj, hpbj, hovj, rfl⟩ := hparam o ho hp
+        simp only [assignsTo, beq_iff_eq] at hav
+        subst hav
+        obtain ⟨y, hy, hyk⟩ := ownerVar_spec hovj
+        rw [hx] at hy; cases hy
+        rw [hxk] at hyk; cases hyk
+        exact keyIdx_none hki (hmand_mem j hj).1 hpbj
+    rw [getV_setOwners_none _ hnone, hbase]
+    simp [ownerAt, hm, he, hki]
+  | some ki =>
+    obtain ⟨key, hkeyk, hbk⟩ := keyIdx_spec hki
+    have hrhs := ownerAt_put_same (M := M) (T := T) (r := r) hm he hki hkeyk hlt hkl
+    have hkil : ki < e.keys.length := (List.getElem?_eq_some_iff.mp hkeyk).1
+    have hfl : (fillOwners e.keys ps).length = e.keys.length := fillOwners_length _ _
+    have hgetD : r.owners.getD ki key.base = r.owners.getD ki none := by
+      simp [hr, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hfl ▸ hkil)]
+    rw [hrhs, hgetD, hr]
+    simp only [Option.getD_some]
+    -- The owner var's domain.
+    obtain ⟨pb', ov', x', hpb', hov', hx', hdom⟩ :=
+      initOk1_key hc.init he hbi hen (List.mem_of_getElem? hkeyk)
+    rw [hbk] at hpb'; cases hpb'
+    have hvo := ownerVar_unique hc hov' hx hxk
+    subst hvo
+    rw [hx] at hx'; cases hx'
+    have hinner : k < ((zmap (ownerCols M T s) X).getD v []).length := by
+      rw [zmap_getD _ _ hvX]
+      simp [ownerCols, hx, hxk, hen, hks]
+    -- A param assignment to `v` is that of `key`, mandatory.
+    have hpv : ∀ o ∈ b.effects.filter (isOwnerAssign T), isParamAssign o = true →
+        assignsTo v o = true → ∃ j, ∃ hj : j < (e.keys.filter (!·.optional)).length,
+          (e.keys.filter (!·.optional))[j] = key ∧ o = .assign v 0 (.param (j + 1)) := by
+      intro o ho hp hav
+      obtain ⟨j, hj, pbj, ovj, hpbj, hovj, rfl⟩ := hparam o ho hp
+      simp only [assignsTo, beq_iff_eq] at hav
+      subst hav
+      obtain ⟨y, hy, hyk⟩ := ownerVar_spec hovj
+      rw [hx] at hy; cases hy
+      rw [hxk] at hyk; cases hyk
+      obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp (hmand_mem j hj).1
+      have := key_unique hc hemem hidx hkeyk hpbj hbk
+      subst this
+      rw [hkeyk] at hidx
+      exact ⟨j, hj, (Option.some.inj hidx).symm, rfl⟩
+    -- An unlinking assignment to `v` is that of `key`, optional.
+    have huv : ∀ o ∈ b.effects.filter (isOwnerAssign T), isParamAssign o = false →
+        assignsTo v o = true → key.optional = true ∧ o = .assign v 0 (.lit 0) := by
+      intro o ho hp hav
+      obtain ⟨v', rfl, okey, hokm, hoo, opb, hopb, hov⟩ := hunl o ho hp
+      simp only [assignsTo, beq_iff_eq] at hav
+      subst hav
+      obtain ⟨y, hy, hyk⟩ := ownerVar_spec hov
+      rw [hx] at hy; cases hy
+      rw [hxk] at hyk; cases hyk
+      obtain ⟨idx, hidx⟩ := List.mem_iff_getElem?.mp hokm
+      have := key_unique hc hemem hidx hkeyk hopb hbk
+      subst this
+      rw [hkeyk] at hidx
+      cases hidx
+      exact ⟨hoo, rfl⟩
+    cases hopt : key.optional
+    · -- Mandatory: assigned from its param.
+      have hmj := mand_rank e.keys ki key hkeyk hopt
+      have hj : rank e.keys ki < (e.keys.filter (!·.optional)).length :=
+        (List.getElem?_eq_some_iff.mp hmj).1
+      have hmjk : (e.keys.filter (!·.optional))[rank e.keys ki] = key :=
+        (List.getElem?_eq_some_iff.mp hmj).2
+      have hfilt : (b.effects.filter (isOwnerAssign T)).filter (assignsTo v) =
+          [.assign v 0 (.param (rank e.keys ki + 1))] := by
+        have hcongr : (b.effects.filter (isOwnerAssign T)).filter (assignsTo v) =
+            ((b.effects.filter (isOwnerAssign T)).filter isParamAssign).filter (assignsTo v) := by
+          simp only [List.filter_filter]
+          apply List.filter_congr
+          intro o ho
+          cases hav : assignsTo v o <;> cases hown : isOwnerAssign T o <;> simp
+          cases hp : isParamAssign o
+          · have := (huv o (List.mem_filter.mpr ⟨ho, hown⟩) hp hav).1
+            rw [hopt] at this; cases this
+          · rfl
+        rw [hcongr, hass]
+        have hjl : rank e.keys ki < (l.map fun (x : Nat × Nat × Nat) =>
+            Eff.assign x.2.1 0 (.param (x.2.2 + 1))).length := by simpa [hll] using hj
+        rw [filter_single hjl]
+        · obtain ⟨pbj, ovj, hpbj, hovj, hlj⟩ := hlj' _ hj
+          rw [hmjk, hbk] at hpbj; cases hpbj
+          rw [hov'] at hovj; cases hovj
+          simp [hlj]
+        · intro j' hj'
+          have hj'm : j' < (e.keys.filter (!·.optional)).length := by simpa [hll] using hj'
+          obtain ⟨pbj, ovj, hpbj, hovj, hlj⟩ := hlj' j' hj'm
+          simp only [List.getElem_map, hlj, assignsTo, beq_iff_eq]
+          constructor
+          · intro heq
+            subst heq
+            obtain ⟨y, hy, hyk⟩ := ownerVar_spec hovj
+            rw [hx] at hy; cases hy
+            rw [hxk] at hyk; cases hyk
+            have hpar : (e.keys.filter (!·.optional))[j'].parent =
+                (e.keys.filter (!·.optional))[rank e.keys ki].parent := by
+              rw [hmjk]; exact bent_inj hc.mnames hpbj hbk
+            have hnd := nodup'_filter_map (fun k : Key => k.parent) (fun k : Key => !k.optional)
+              (hc.core.parents e hemem)
+            exact nodup'_inj hnd (by simpa using hj'm) (by simpa using hj) (by simpa using hpar)
+          · intro heq
+            subst heq
+            obtain ⟨pbj', ovj', hpbj', hovj', hlj2⟩ := hlj' _ hj
+            rw [hlj] at hlj2
+            rw [hmjk, hbk] at hpbj; cases hpbj
+            rw [hov'] at hovj; cases hovj
+            rfl
+      rw [getV_setOwners_one _ hfilt _ hv hinner]
+      simp only [ownerVal, hx, Option.map_some, hdom, hopt]
+      rw [fill_getD_mand e.keys ps ki key hkeyk hopt hps]
+      have hjp : rank e.keys ki < ps.length := hps ▸ hj
+      simp [List.getElem?_eq_getElem hjp, encOwner, hopt, List.getD_eq_getElem?_getD]
+    · -- Optional: unlinked, either by an assignment or as the absent row was.
+      rw [fill_getD_opt e.keys ps ki key hkeyk hopt]
+      by_cases hany : ∃ o ∈ b.effects.filter (isOwnerAssign T), assignsTo v o = true
+      · obtain ⟨o, ho, hav⟩ := hany
+        have hp : isParamAssign o = false := by
+          cases hp : isParamAssign o
+          · rfl
+          · obtain ⟨j, hj, hjk, -⟩ := hpv o ho hp hav
+            have := (hmand_mem j hj).2
+            rw [hjk, hopt] at this; cases this
+        obtain ⟨-, rfl⟩ := huv o ho hp hav
+        have hfilt : (b.effects.filter (isOwnerAssign T)).filter (assignsTo v) =
+            [.assign v 0 (.lit 0)] := by
+          have hall : ∀ o' ∈ (b.effects.filter (isOwnerAssign T)).filter (assignsTo v),
+              o' = .assign v 0 (.lit 0) := by
+            intro o' ho'
+            obtain ⟨ho'm, hav'⟩ := List.mem_filter.mp ho'
+            cases hp' : isParamAssign o'
+            · exact (huv o' ho'm hp' hav').2
+            · obtain ⟨j, hj, hjk, -⟩ := hpv o' ho'm hp' hav'
+              have := (hmand_mem j hj).2
+              rw [hjk, hopt] at this; cases this
+          obtain ⟨_, -, -, hcount⟩ := hun (.assign v 0 (.lit 0)) (List.mem_filter.mpr ⟨ho, by simp [hp]⟩)
+          rw [List.count_filter (by simp [isParamAssign])] at hcount
+          have hlen1 : ((b.effects.filter (isOwnerAssign T)).filter (assignsTo v)).length = 1 := by
+            rw [← hcount, List.count_eq_length_filter]
+            congr 1
+            apply List.filter_congr
+            intro o' ho'
+            cases hav' : assignsTo v o'
+            · symm
+              rw [beq_eq_false_iff_ne]
+              intro heq; subst heq; simp [assignsTo] at hav'
+            · have := hall o' (List.mem_filter.mpr ⟨ho', hav'⟩)
+              simp [this]
+          match hL : (b.effects.filter (isOwnerAssign T)).filter (assignsTo v), hlen1 with
+          | [y], _ => rw [hall y (by rw [hL]; simp)]
+        rw [getV_setOwners_one _ hfilt _ hv hinner]
+        simp [ownerVal, encOwner]
+      · have hnone : (b.effects.filter (isOwnerAssign T)).filter (assignsTo v) = [] := by
+          apply List.filter_eq_nil_iff.mpr
+          intro o ho hav
+          exact hany ⟨o, ho, hav⟩
+        rw [getV_setOwners_none _ hnone, hbase]
+        simp only [ownerAt, hm, he, hki, hkeyk, Option.bind_some, Option.map_some,
+          Option.getD_some, habs hkex]
+        have hb : e.baseOwners.getD ki key.base = none := by
+          simp [Ent.baseOwners, List.getD_eq_getElem?_getD, List.getElem?_map, hkeyk,
+            Key.base, hopt]
+        rw [hb]
 
 end RdraIsh.Deep
