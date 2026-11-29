@@ -429,3 +429,184 @@ theorem effects_agree (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params 
   exact applyPick_agree pk (hvars pk (by simpa [L, List.map_map] using hpk)) d1 d2 d3
 
 end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+theorem both_filter {α β : Type} {R : α → β → Prop} {p : α → Bool} {q : β → Bool} :
+    ∀ {l : List α} {l' : List β}, Both R l l' → (∀ x y, R x y → p x = q y) →
+      Both R (l.filter p) (l'.filter q)
+  | [], [], _, _ => by simp [Both]
+  | x :: xs, y :: ys, ⟨hxy, hrest⟩, h => by
+    simp only [List.filter_cons, h x y hxy]
+    split
+    · exact ⟨hxy, both_filter hrest h⟩
+    · exact both_filter hrest h
+  | [], _ :: _, h, _ => by simp [Both] at h
+  | _ :: _, [], h, _ => by simp [Both] at h
+
+/-- A row-local built action on entity `e`. -/
+structure RowLocal (T : TS) (e : Nat) (a : Action) (r : Role) : Prop where
+  params : a.params = [⟨e, r⟩]
+  guards : ∀ g ∈ a.guards, Built.Pred.local T e g
+  effects : ∀ x ∈ a.effects, Built.Eff.local T e x
+
+/-- Lemma L3: the successors of a row-local action whose guards hold, from two states that
+hold the same row, are pairwise the same row. -/
+theorem posts_agree (hE : EntVars T e) {a : Action} {r : Role} (hb : RowLocal T e a r)
+    {k k' : Nat} {s s' : Built.State} (hss : Agree T e s s' k k') (hsh : Sh T e s k)
+    (hsh' : Sh T e s' k') :
+    Both (fun t t' => Agree T e t t' k k' ∧ Sh T e t k ∧ Sh T e t' k')
+      ((T.effects a [k] s).filter fun t => a.guards.all fun g => T.eval s t [k] [] g)
+      ((T.effects a [k'] s').filter fun t => a.guards.all fun g => T.eval s' t [k'] [] g) := by
+  apply both_filter (effects_agree hE hb.params hb.effects hss hsh hsh')
+  intro t t' ⟨htt, _, _⟩
+  have hg : ∀ g ∈ a.guards, T.eval s t [k] [] g = T.eval s' t' [k'] [] g :=
+    fun g hg => eval_local hss htt g (hb.guards g hg) []
+  rw [Bool.eq_iff_iff]
+  simp only [List.all_eq_true]
+  exact ⟨fun h g hm => hg g hm ▸ h g hm, fun h g hm => (hg g hm).symm ▸ h g hm⟩
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- `t` differs from `S` at most in the vars of `e` at slot `k`, and has its shape. -/
+def Touch (T : TS) (e : Nat) (S t : Built.State) (k : Nat) : Prop :=
+  t.length = S.length ∧ (∀ v, (t.getD v []).length = (S.getD v []).length) ∧
+    ∀ v j, ¬(OfEnt T e v ∧ j = k) → getV t v j = getV S v j
+
+theorem Touch.refl (S : Built.State) (k : Nat) : Touch T e S S k := ⟨rfl, fun _ => rfl, fun _ _ _ => rfl⟩
+
+theorem Touch.setV {S t : Built.State} {k w x : Nat} (h : Touch T e S t k) (hw : OfEnt T e w) :
+    Touch T e S (setV t w k x) k := by
+  refine ⟨by rw [length_setV]; exact h.1, fun v => by rw [inner_length_setV]; exact h.2.1 v,
+    fun v j hvj => ?_⟩
+  have hne : w ≠ v ∨ k ≠ j := by
+    by_cases hv : w = v
+    · subst hv; exact Or.inr fun hk => hvj ⟨hw, hk.symm⟩
+    · exact Or.inl hv
+  rw [getV_setV_ne hne]
+  exact h.2.2 v j hvj
+
+theorem effStep_touch (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    {k : Nat} {s S t : Built.State} {del : List Nat} {ch : List (Nat × Nat × List Nat)}
+    {eff : Built.Eff} (he : Built.Eff.local T e eff) (ht : Touch T e S t k) :
+    Touch T e S (T.effStep a [k] s (t, del, ch) eff).1 k := by
+  have hp0 : (a.params.getD 0 ⟨0, .existing⟩).ent = e := by simp [hp]
+  match eff, he with
+  | .create 0, _ =>
+    simp only [TS.effStep, hp0]
+    cases hent : T.ent? e with
+    | none => exact ht
+    | some en => exact ht.setV (hE en hent).1
+  | .delete 0, _ => exact ht
+  | .assign v 0 (.lit x), he =>
+    simp only [Built.Eff.local] at he
+    exact ht.setV (local_var he)
+  | .trans v 0 arms, he =>
+    simp only [Built.Eff.local] at he
+    simp only [TS.effStep]
+    split
+    · exact ht
+    · exact ht.setV (local_var he)
+    · exact ht
+  | .choose v 0 vs, _ => exact ht
+
+theorem fold_touch (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    {k : Nat} {s S : Built.State} :
+    ∀ (effs : List Built.Eff), (∀ x ∈ effs, Built.Eff.local T e x) →
+    ∀ (acc : TS.Acc), Touch T e S acc.1 k →
+      Touch T e S (effs.foldl (T.effStep a [k] s) acc).1 k
+  | [], _, _, h => h
+  | x :: xs, hl, (t, del, ch), h => by
+    simp only [List.foldl_cons]
+    exact fold_touch hE hp xs (fun y hy => hl y (List.mem_cons_of_mem _ hy)) _
+      (effStep_touch hE hp (hl x (List.mem_cons_self ..)) h)
+
+theorem foldl_setV_touch {k : Nat} {S : Built.State} (f : Nat → Nat) :
+    ∀ (vs : List Nat), (∀ v ∈ vs, OfEnt T e v) → ∀ {t : Built.State}, Touch T e S t k →
+      Touch T e S (vs.foldl (fun t v => setV t v k (f v)) t) k
+  | [], _, _, h => h
+  | v :: vs, hv, _, h => by
+    simp only [List.foldl_cons]
+    exact foldl_setV_touch f vs (fun w hw => hv w (List.mem_cons_of_mem _ hw))
+      (h.setV (hv v (List.mem_cons_self ..)))
+
+theorem dels_touch (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    {k : Nat} {S : Built.State} : ∀ (del : List Nat), (∀ p ∈ del, p = 0) →
+    ∀ {t : Built.State}, Touch T e S t k → Touch T e S (del.foldl (T.delStep a [k]) t) k
+  | [], _, _, h => h
+  | p :: ps, hd, t, h => by
+    simp only [List.foldl_cons]
+    have : p = 0 := hd p (List.mem_cons_self ..)
+    subst this
+    apply dels_touch hE hp ps (fun q hq => hd q (List.mem_cons_of_mem _ hq))
+    have hp0 : (a.params.getD 0 ⟨0, .existing⟩).ent = e := by simp [hp]
+    simp only [TS.delStep, hp0, List.getD_cons_zero]
+    cases hent : T.ent? e with
+    | none => exact h
+    | some en =>
+      simp only
+      exact (foldl_setV_touch _ en.columns (hE en hent).2 h).setV (hE en hent).1
+
+theorem applyPick_touch {k : Nat} {S : Built.State} : ∀ (pk : List (Nat × Nat × Nat)),
+    (∀ c ∈ pk, OfEnt T e c.1) → ∀ {t : Built.State}, Touch T e S t k →
+      Touch T e S (TS.applyPick t (pk.map fun (v, _, x) => (v, k, x))) k
+  | [], _, _, h => h
+  | (v, j, x) :: pk, hv, t, h => by
+    simp only [List.map_cons, TS.applyPick, List.foldl_cons]
+    exact applyPick_touch pk (fun c hc => hv c (List.mem_cons_of_mem _ hc))
+      (h.setV (hv _ (List.mem_cons_self ..)))
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- Every successor of a row-local action differs from its pre-state at most in the action's
+row. -/
+theorem effects_touch (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    (hl : ∀ x ∈ a.effects, Built.Eff.local T e x) {k : Nat} {S : Built.State}
+    (hsh : Sh T e S k) : ∀ t ∈ T.effects a [k] S, Touch T e S t k := by
+  have hagree : Agree T e S S k k := fun _ _ => rfl
+  obtain ⟨-, -, -, -, hk⟩ := fold_agree hE hp hagree a.effects hl S S [] [] hagree hsh hsh
+    ⟨by simp, by simp⟩
+  have htouch := fold_touch hE hp (s := S) (S := S) (k := k) a.effects hl (S, [], []) (Touch.refl S k)
+  simp only [TS.effects]
+  generalize a.effects.foldl (T.effStep a [k] S) (S, [], []) = r at hk htouch
+  obtain ⟨t, del, ch⟩ := r
+  simp only at hk htouch
+  have hdel := dels_touch hE hp del hk.1 htouch
+  intro u hu
+  simp only [List.mem_map] at hu
+  obtain ⟨pk, hpk, rfl⟩ := hu
+  -- Every choice kept is on param 0, so its slot is `k`.
+  have hch : (ch.filter fun (_, p, _) => !del.contains p).map
+      (fun (v, p, vs) => (v, [k].getD p 0, vs)) =
+      ((ch.filter fun (_, p, _) => !del.contains p).map fun (v, _, vs) => (v, vs)).map
+        fun (v, vs) => (v, k, vs) := by
+    simp only [List.map_map]
+    apply List.map_congr_left
+    intro c hc
+    have := (hk.2 c (List.mem_filter.mp hc).1).1
+    obtain ⟨v, p, vs⟩ := c
+    simp only at this
+    subst this
+    simp
+  rw [hch, picks_slot] at hpk
+  simp only [List.mem_map] at hpk
+  obtain ⟨pk0, hpk0, rfl⟩ := hpk
+  apply applyPick_touch pk0 _ hdel
+  intro c hc
+  obtain ⟨c', hc', heq⟩ := mem_picks_var _ pk0 hpk0 c hc
+  simp only [List.map_map, List.mem_map] at hc'
+  obtain ⟨c0, hc0, rfl⟩ := hc'
+  rw [heq]
+  exact (hk.2 c0 (List.mem_filter.mp hc0).1).2
+
+end RdraIsh.Deep
