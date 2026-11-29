@@ -8,6 +8,9 @@ use std::time::Duration;
 
 use rdra_ish_syntax::{format_source, parse};
 
+#[macro_use]
+mod shard;
+
 struct Rng(u64);
 
 impl Rng {
@@ -112,10 +115,16 @@ const WORDS: &[&str] = &[
 /// Runs `parse` and `format_source` on each input on a worker thread, and fails if one call
 /// does not return within the deadline or panics.
 fn run_all(inputs: Vec<String>) {
+    run_indexed(inputs.into_iter().enumerate().collect());
+}
+
+/// As `run_all`, on inputs each with its index among all of a test's inputs, which a failure
+/// names.
+fn run_indexed(inputs: Vec<(usize, String)>) {
     let total = inputs.len();
     let (tx, rx) = mpsc::channel();
     let worker = std::thread::spawn(move || {
-        for (i, src) in inputs.into_iter().enumerate() {
+        for (i, src) in inputs {
             let outcome = std::panic::catch_unwind(|| {
                 let _ = parse(&src);
                 let _ = format_source(&src);
@@ -172,6 +181,9 @@ fn sample_sources(limit: usize) -> (Vec<String>, Vec<String>) {
             }
         }
     }
+    // In one order on every machine, so that the shards of a test partition the same inputs.
+    small.sort();
+    large.sort();
     (small, large)
 }
 
@@ -215,11 +227,19 @@ fn truncated_and_mutated_large_samples_terminate_without_panicking() {
     run_all(truncations_and_mutations(&large, 3, &mut rng));
 }
 
-#[test]
-fn truncated_and_mutated_samples_terminate_without_panicking() {
-    // Files under 20 KB; the test above takes the larger ones.
+// Files under 20 KB, the test above taking the larger ones; their inputs in shards, so that
+// each test stays in a pull request's 10 s a test.
+shards!(small_samples_terminate, of 4:
+    truncated_and_mutated_samples_terminate_without_panicking_shard_0 = 0,
+    truncated_and_mutated_samples_terminate_without_panicking_shard_1 = 1,
+    truncated_and_mutated_samples_terminate_without_panicking_shard_2 = 2,
+    truncated_and_mutated_samples_terminate_without_panicking_shard_3 = 3,
+);
+
+fn small_samples_terminate(shard: usize, of: usize) {
     let (sources, _) = sample_sources(20_000);
     assert!(sources.len() > 100, "found only {} files", sources.len());
     let mut rng = Rng(0xA076_1D64_78BD_642F);
-    run_all(truncations_and_mutations(&sources, 1, &mut rng));
+    let inputs = truncations_and_mutations(&sources, 1, &mut rng);
+    run_indexed(shard::shard(inputs, shard, of).collect());
 }

@@ -1,5 +1,30 @@
 //! Lifecycle behaviour tests: a model in, views and diagnostics out.
 
+/// One test per shard of `$run`'s inputs, each calling `$run(shard, of)`; `$run` takes the
+/// inputs of its shard through [`shard`]. The build checks that the shards are listed 0, 1,
+/// ... up to `of`, so together they run every input once. A split keeps each test a pull
+/// request runs under the 10 s a test it has (`.config/nextest.toml`) without leaving an
+/// input out.
+macro_rules! shards {
+    ($run:path, of $of:literal: $($name:ident = $shard:literal),+ $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                $run($shard, $of)
+            }
+        )+
+        const _: () = {
+            let shards: &[usize] = &[$($shard),+];
+            assert!(shards.len() == $of, "one test per shard");
+            let mut i = 0;
+            while i < shards.len() {
+                assert!(shards[i] == i, "the shards are listed 0, 1, ... in order");
+                i += 1;
+            }
+        };
+    };
+}
+
 mod along_guards;
 mod arm_guards;
 mod bare_values;
@@ -139,6 +164,46 @@ pub(super) fn derive(model: &SemanticModel) -> Derived {
 
 pub(super) fn derive_src(src: &str) -> Derived {
     derive(&model_from(src))
+}
+
+/// The items of shard `shard` of `of`, each with its index among all of them: those whose
+/// index is `shard` modulo `of`. The shards of a list partition it
+/// (`the_shards_partition_their_inputs`).
+pub(super) fn shard<T>(
+    items: impl IntoIterator<Item = T>,
+    shard: usize,
+    of: usize,
+) -> impl Iterator<Item = (usize, T)> {
+    assert!(shard < of, "shard {shard} of {of}");
+    (items.into_iter().enumerate()).filter(move |(i, _)| i % of == shard)
+}
+
+/// The sum of `xs`, for a shard's floors in a `const` check.
+pub(super) const fn sum(xs: &[usize]) -> usize {
+    let (mut total, mut i) = (0, 0);
+    while i < xs.len() {
+        total += xs[i];
+        i += 1;
+    }
+    total
+}
+
+#[test]
+fn the_shards_partition_their_inputs() {
+    for n in 0..64 {
+        for of in 1..9 {
+            let mut seen: Vec<usize> = (0..of)
+                .flat_map(|s| {
+                    shard(0..n, s, of).map(|(i, x)| {
+                        assert_eq!(i, x, "the index is the item's own");
+                        x
+                    })
+                })
+                .collect();
+            seen.sort_unstable();
+            assert_eq!(seen, (0..n).collect::<Vec<_>>(), "{of} shards of {n}");
+        }
+    }
 }
 
 pub(super) fn repo_root() -> std::path::PathBuf {

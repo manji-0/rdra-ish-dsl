@@ -855,7 +855,7 @@ edge fails `replay_lasso`'s check, and the planted step under `run_orbits` fails
 symmetry twin of `trace_violations`. A lifted lasso of a reduced cone that is no run of the
 reference is a `LassoFault`, not a spurious counterexample (`explore/liveness.rs`). The corpus and
 samples at one instance, and at three of one entity, compare 68 whole systems and 82 cones
-with no difference (`certify_finds_no_difference_on_the_corpus`); at two instances 37 and 44
+with no difference (`certify_finds_no_difference_on_the_corpus_shard_0` to `_shard_6`); at two instances 37 and 44
 (main only).
 
 *Measured.* Release builds of main and the branch, `RDRA_JOBS=1`, macOS `/usr/bin/time -l`.

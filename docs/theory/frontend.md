@@ -64,10 +64,10 @@ the statements are read in their order whatever the declarations around them. A 
 renaming that renames every occurrence, and every name derived from it, maps each lookup to the
 renamed one.
 
-**Evidence.** D: `lifecycle/tests/frontend.rs::layout_and_names_do_not_change_the_built_system`
-builds every corpus case and formal-verification sample that builds without an error (95 at two
-rows per entity and `Int 0..3`, up to 600 states) and each of its four layouts, explores each
-system naively, and compares them by names. A planted fault, which clears the unique sets of the
+**Evidence.** D: `lifecycle/tests/frontend.rs::layout_and_names_do_not_change_the_built_system_shard_0`
+to `_shard_3`, each on every fourth model, build every corpus case and formal-verification
+sample that builds without an error (95 at two rows per entity and `Int 0..3`, up to 600
+states) and each of its four layouts, explore each system naively, and compare them by names. A planted fault, which clears the unique sets of the
 first declared entity, is caught as a difference between the layouts. The test found the fault of
 `@unique` over an unknown column (below).
 
@@ -93,9 +93,9 @@ its own declaration by a name nothing declares makes `build_model` report an err
 **Argument.** Every reference the front end reads goes through a lookup that reports a miss. The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
-**Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_first_half`
-and `::…_second_half` probe every corpus case and formal-verification sample, one probe per name
-and the kinds of the tokens around it (about 2,100 probes). The test found the fault of a bare
+**Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
+to `_shard_7`, each on every eighth model, probe every corpus case and formal-verification
+sample, one probe per name and the kinds of the tokens around it (about 2,100 probes). The test found the fault of a bare
 right-hand column in a property (below).
 
 ### F4: a column a rule reads has a variable

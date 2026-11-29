@@ -300,13 +300,28 @@ fn layouts(src: &str, rng: &mut Rng) -> Vec<Layout> {
     out
 }
 
-#[test]
-fn layout_and_names_do_not_change_the_built_system() {
+// The models in shards, so that each test stays in a pull request's 10 s a test.
+shards!(layouts_do_not_change_the_system, of 4:
+    layout_and_names_do_not_change_the_built_system_shard_0 = 0,
+    layout_and_names_do_not_change_the_built_system_shard_1 = 1,
+    layout_and_names_do_not_change_the_built_system_shard_2 = 2,
+    layout_and_names_do_not_change_the_built_system_shard_3 = 3,
+);
+
+/// Per shard, at least how many models it compares: more than 80 over the shards (95 on
+/// 2026-11-29).
+const COMPARED_AT_LEAST: [usize; 4] = [20, 20, 21, 20];
+const _: () = assert!(super::sum(&COMPARED_AT_LEAST) > 80);
+
+fn layouts_do_not_change_the_system(shard: usize, of: usize) {
     let bounds = Bounds::uniform(NonZeroU8::new(2).expect("2 > 0"), 3);
-    let mut rng = Rng(0x7C15_9E37_79B9_7F4A);
     let (mut compared, mut skipped) = (0, 0);
     let mut wrong = Vec::new();
-    for (name, src) in models() {
+    for (i, (name, src)) in super::shard(models(), shard, of) {
+        // A generator of each model's own, so that a shard draws the layouts of its models
+        // whatever the other shards hold.
+        let mut rng =
+            Rng(0x7C15_9E37_79B9_7F4A ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (ast, errors) = parse(&src);
         if !errors.is_empty() {
             continue;
@@ -349,7 +364,7 @@ fn layout_and_names_do_not_change_the_built_system() {
         wrong.join("\n")
     );
     assert!(
-        compared > 80,
+        compared >= COMPARED_AT_LEAST[shard],
         "compared {compared} models, skipped {skipped}"
     );
 }
@@ -478,28 +493,39 @@ fn the_model_and_the_build_return_on_truncated_and_mutated_samples() {
     worker.join().expect("the worker ends");
 }
 
+shards!(unknown_names_are_reported, of 8:
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_0 = 0,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_1 = 1,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_2 = 2,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_3 = 3,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_4 = 4,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_5 = 5,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_6 = 6,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_7 = 7,
+);
+
+/// Per shard, at least how many references it probes: more than 500 over the even shards and
+/// over the odd ones, the two halves the test ran in before (2,117 in all on 2026-11-29, at
+/// least 209 a shard).
+const PROBED_AT_LEAST: [usize; 8] = [126; 8];
+const _: () = {
+    let (mut halves, mut i) = ([0, 0], 0);
+    while i < PROBED_AT_LEAST.len() {
+        halves[i % 2] += PROBED_AT_LEAST[i];
+        i += 1;
+    }
+    assert!(halves[0] > 500 && halves[1] > 500);
+};
+
 /// Claim F3: no reference is ignored without a word. In an error-free model, each occurrence
 /// of a declared name or column outside its own declaration is replaced, one at a time, by a
 /// name nothing declares; `build_model` must then report an error or a warning. A replacement
-/// it accepts silently is a reference the front end never resolved.
-/// The models in two halves, so each test stays in a pull request's 10 s per test.
-#[test]
-fn an_unknown_name_in_place_of_any_reference_is_reported_first_half() {
-    unknown_names_are_reported(0);
-}
-
-#[test]
-fn an_unknown_name_in_place_of_any_reference_is_reported_second_half() {
-    unknown_names_are_reported(1);
-}
-
-fn unknown_names_are_reported(half: usize) {
+/// it accepts silently is a reference the front end never resolved. The models in shards, so
+/// that each test stays in a pull request's 10 s a test.
+fn unknown_names_are_reported(shard: usize, of: usize) {
     let mut silent = Vec::new();
     let mut probed = 0;
-    for (name, src) in (models().into_iter().enumerate())
-        .filter(|(i, _)| i % 2 == half)
-        .map(|(_, m)| m)
-    {
+    for (_, (name, src)) in super::shard(models(), shard, of) {
         let (ast, errors) = parse(&src);
         if !errors.is_empty() {
             continue;
@@ -583,7 +609,10 @@ fn unknown_names_are_reported(half: usize) {
             }
         }
     }
-    assert!(probed > 500, "probed only {probed} references");
+    assert!(
+        probed >= PROBED_AT_LEAST[shard],
+        "probed only {probed} references"
+    );
     assert!(
         silent.is_empty(),
         "{} silent:\n{}",
