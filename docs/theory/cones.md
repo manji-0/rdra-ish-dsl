@@ -1180,10 +1180,11 @@ fails the first, and one planted true at a present row 1 fails the second.
 with a `Triggered` parameter beside its key on a stub, at 1 and 2 instances, and checks that the
 reduced cone finds the cone's violation, decides what the cone decides
 (`assert_reduction_exact`), and that every reduced state's path lifts to a real path of the
-cone. `::a_rise_with_a_param_on_a_stub_is_a_rise_of_the_extended_sub_lifecycle_shard_0` to `_shard_3`, for a rise
-with a `Parent` parameter on a stub, at 1 and 2 instances, checks through
-`assert_reduction_exact` that the reduced cone decides what the cone decides (the states on
-`T_v ∪ obs`, the views and the verdicts) and that its traces lift.
+cone. `::a_rise_with_a_param_on_a_stub_is_a_rise_of_the_extended_sub_lifecycle_shard_0` to
+`_shard_3`, for a rise with a `Parent` parameter on a stub, at 1 and 2 instances, check through
+the two halves of `assert_reduction_exact` (`assert_reduction_exact_in`, without and with S
+forced up to `H`, one a shard) that the reduced cone decides what the cone decides (the states
+on `T_v ∪ obs`, the views and the verdicts) and that its traces lift.
 
 The matrix of "Parameters" has its own three tests, which run the helper `lemma6_steps_hold`
 on every complete reduced cone of their models, folded or not. It runs both halves above, and
