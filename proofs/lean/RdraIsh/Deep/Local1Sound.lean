@@ -1203,4 +1203,104 @@ theorem initOk1_key {M : Model} {β : Bounds} (h : initOk1 M T β = true) {i bi 
         simp only [Bool.and_eq_true, beq_iff_eq] at hs
         exact ⟨pb, ov, x, hpb, hov, hx, hs.1⟩
 
+theorem ent_of_bent {M : Model} {i bi : Nat} (h : bent M T i = some bi) :
+    ∃ en, T.ent? bi = some en := by
+  simp only [bent, Option.bind_eq_some_iff] at h
+  obtain ⟨_, _, hf⟩ := h
+  obtain ⟨hlt, -, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hf
+  exact ⟨T.ents[bi], List.getElem?_eq_getElem hlt⟩
+
+/-- One D9 guard of a delete, held to the model's delete guard on its key. -/
+theorem d9_key {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {p bi : Nat} (hbi : bent M T p = some bi)
+    {c : Ent} {ci : Nat} (hce : M.ents[ci]? = some c) {key : Key} {ki : Nat}
+    (hkey : c.keys[ki]? = some key) (hpar : key.parent = p) {cb ov : Nat}
+    (hcb : bent M T ci = some cb) (hov : ownerVar T cb bi = some ov) (t : Built.State)
+    (bd : List Nat) :
+    T.eval (enc1 M T s) t bd [] (.all cb (.not (.cmp (.slot ov (.bound 0)) .eq (.index (.param 0))))) =
+      (s.rows ci).all fun r => r.ex != .present || r.owners.getD ki none != some (bd.getD 0 0) := by
+  obtain ⟨enc_c, hcen⟩ := ent_of_bent hcb
+  have hcm := ment_of_bent hc.mnames hcb
+  obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hc.ents hcen
+  obtain ⟨x, hx, hxo⟩ := ownerVar_spec hov
+  have hcmem : c ∈ M.ents := List.mem_of_getElem? hce
+  have hkb : bent M T key.parent = some bi := hpar ▸ hbi
+  have hki := keyIdx_of (T := T) hc.core hc.mnames hcmem hkey hkb
+  obtain ⟨pb', ov', x', hpb', hov', hx', hdom⟩ :=
+    initOk1_key hc.init hce hcb hcen (List.mem_of_getElem? hkey)
+  rw [hkb] at hpb'; cases hpb'
+  rw [hov] at hov'; cases hov'
+  rw [hx] at hx'; cases hx'
+  exact d9_eval hI hcen hcm hce hxe hxk hx hxo hki hkey hdom t bd
+
+/-- The D9 guards of a built action hold on `enc1 s` iff, for a delete, the model's delete
+guard holds. -/
+theorem d9_iff {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {b : Built.Action}
+    (hbi : bent M T a.ent = some bi) (hkey : keyOk M T a e bi b = true) (t : Built.State)
+    (bd : List Nat) :
+    (∀ g ∈ b.guards, (isD9 g).isSome → T.eval (enc1 M T s) t bd [] g = true) ↔
+      (a.kind = .delete → M.deleteOk s a.ent (bd.getD 0 0) = true) := by
+  simp only [keyOk, Bool.and_eq_true, beq_iff_eq] at hkey
+  obtain ⟨⟨⟨-, hwl⟩, hgl⟩, hsame⟩ := hkey
+  have hsm := sameSet_mem hsame
+  by_cases hk : a.kind = .delete
+  · simp only [hk, ↓reduceIte] at hwl hgl hsm
+    simp only [hk, forall_const]
+    constructor
+    · intro hg
+      simp only [Model.deleteOk, List.all_eq_true]
+      intro ⟨c, ci⟩ hci
+      have hce : M.ents[ci]? = some c := List.mem_zipIdx_iff_getElem?.mp hci
+      intro ⟨key, ki⟩ hkm
+      have hkey : c.keys[ki]? = some key := List.mem_zipIdx_iff_getElem?.mp hkm
+      simp only [Bool.or_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true']
+      by_cases hr : key.parent = a.ent ∧ key.restricts = true
+      · right
+        have hmem : ci ∈ M.ents.zipIdx.flatMap fun (c, ci) =>
+            (c.keys.filter fun k => k.parent == a.ent && k.restricts).map fun _ => ci := by
+          simp only [List.mem_flatMap, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq]
+          exact ⟨(c, ci), hci, key, ⟨List.mem_of_getElem? hkey, hr⟩, rfl⟩
+        have hsome := filterMap_isSome_of_length hwl ci hmem
+        simp only [Option.isSome_iff_exists, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hsome
+        obtain ⟨_, cb, hcb, ov, hov, rfl⟩ := hsome
+        have hw : (cb, ov) ∈ (M.ents.zipIdx.flatMap fun (c, ci) =>
+            (c.keys.filter fun k => k.parent == a.ent && k.restricts).map fun _ => ci).filterMap
+              fun ci => (bent M T ci).bind fun cb => (ownerVar T cb bi).map (cb, ·) := by
+          refine List.mem_filterMap.mpr ⟨ci, hmem, ?_⟩
+          simp [hcb, hov]
+        have hgot := (hsm _).mpr hw
+        obtain ⟨g, hgm, hgd⟩ := List.mem_filterMap.mp hgot
+        have hev := hg g hgm (by simp [hgd])
+        rw [isD9_some hgd, d9_key hc hI hbi hce hkey hr.1 hcb hov t bd] at hev
+        exact hev
+      · left
+        by_cases hp : key.parent = a.ent
+        · right; simpa [hp] using hr
+        · left; exact hp
+    · intro hdel g hgm hsome
+      obtain ⟨⟨cb, ov⟩, hgd⟩ := Option.isSome_iff_exists.mp hsome
+      have hgot : (cb, ov) ∈ b.guards.filterMap isD9 := List.mem_filterMap.mpr ⟨g, hgm, hgd⟩
+      have hw := (hsm _).mp hgot
+      obtain ⟨ci, hci, hf⟩ := List.mem_filterMap.mp hw
+      simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff, Prod.mk.injEq] at hf
+      obtain ⟨cb', hcb, ov', hov, rfl, rfl⟩ := hf
+      simp only [List.mem_flatMap, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at hci
+      obtain ⟨⟨c, ci'⟩, hcim, key, ⟨hkm, hpar, hres⟩, rfl⟩ := hci
+      have hce : M.ents[ci']? = some c := List.mem_zipIdx_iff_getElem?.mp hcim
+      obtain ⟨ki, hkey⟩ := List.mem_iff_getElem?.mp hkm
+      rw [isD9_some hgd, d9_key hc hI hbi hce hkey hpar hcb hov t bd]
+      simp only [Model.deleteOk, List.all_eq_true] at hdel
+      have := hdel (c, ci') hcim (key, ki) (List.mem_zipIdx_iff_getElem?.mpr hkey)
+      simp only [hpar, bne_self_eq_false, hres, Bool.not_true, Bool.false_or] at this
+      exact this
+  · simp only [hk, ↓reduceIte, List.filterMap_nil, List.length_nil] at hwl hgl hsm
+    simp only [hk, iff_true, false_implies]
+    intro g hgm hsome
+    have : (b.guards.filterMap isD9) = [] := List.eq_nil_of_length_eq_zero hgl
+    obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp hsome
+    have hmem : y ∈ b.guards.filterMap isD9 := List.mem_filterMap.mpr ⟨g, hgm, hy⟩
+    rw [this] at hmem
+    simp at hmem
+
 end RdraIsh.Deep
