@@ -485,4 +485,134 @@ theorem getV_setOwners_ofEnt {bi : Nat} {bd : List Nat} {k : Nat} {os : List Eff
       · exact (hw.2 y hy).1 bi n b' hk
     exact getV_setV_ne (Or.inl hne)
 
+/-! ## The row part commutes with what leaves the row vars alone -/
+
+/-- An existence or a column var. -/
+def RowVar (T : TS) (v : Nat) : Prop :=
+  ∃ y, T.var? v = some y ∧ ((∃ e, y.kind = .exists e) ∨ ∃ e n b', y.kind = .column e n b')
+
+/-- An operation on built states that commutes with setting a row var and reads the column
+vars as they are. -/
+structure RowComm (T : TS) (F : Built.State → Built.State) : Prop where
+  setV : ∀ t v j x, RowVar T v → F (setV t v j x) = setV (F t) v j x
+  getV : ∀ t v j, RowVar T v → getV (F t) v j = getV t v j
+
+theorem rowVar_of_local {bi v : Nat} (h : (match T.var? v with
+    | some x => match x.kind with
+      | .column e' _ _ => e' == bi
+      | _ => false
+    | none => false) = true) : RowVar T v := by
+  cases hx : T.var? v with
+  | none => simp [hx] at h
+  | some x =>
+    simp only [hx] at h
+    split at h
+    · rename_i e' n b' hk
+      exact ⟨x, hx, Or.inr ⟨e', n, b', hk⟩⟩
+    · cases h
+
+theorem effStep_comm {bi : Nat} {a : Action} {bd : List Nat} {F : Built.State → Built.State}
+    (hF : RowComm T F) (hent : ∀ e' en, T.ent? e' = some en → RowVar T en.exists)
+    {S : Built.State} {e : Eff} (he : Built.Eff.local T bi e) (t : Built.State) del ch :
+    T.effStep a bd (F S) (F t, del, ch) e =
+      (F (T.effStep a bd S (t, del, ch) e).1, (T.effStep a bd S (t, del, ch) e).2) := by
+  match e, he with
+  | .create 0, _ =>
+    simp only [TS.effStep]
+    split
+    · rename_i en hen
+      rw [hF.setV _ _ _ _ (hent _ en hen)]
+    · rfl
+  | .delete 0, _ => rfl
+  | .assign v 0 (.lit y), he =>
+    simp only [Built.Eff.local] at he
+    simp only [TS.effStep]
+    rw [hF.setV _ _ _ _ (rowVar_of_local he)]
+  | .trans v 0 arms, he =>
+    simp only [Built.Eff.local] at he
+    simp only [TS.effStep, hF.getV _ _ _ (rowVar_of_local he)]
+    split
+    · rfl
+    · rw [hF.setV _ _ _ _ (rowVar_of_local he)]
+    · rfl
+  | .choose v 0 vs, _ => rfl
+
+theorem fold_comm {bi : Nat} {a : Action} {bd : List Nat} {F : Built.State → Built.State}
+    (hF : RowComm T F) (hent : ∀ e' en, T.ent? e' = some en → RowVar T en.exists)
+    {S : Built.State} :
+    ∀ (E : List Eff), (∀ e ∈ E, Built.Eff.local T bi e) → ∀ (t : Built.State) del ch,
+      E.foldl (T.effStep a bd (F S)) (F t, del, ch) =
+        (F (E.foldl (T.effStep a bd S) (t, del, ch)).1, (E.foldl (T.effStep a bd S) (t, del, ch)).2)
+  | [], _, _, _, _ => rfl
+  | e :: E, hl, t, del, ch => by
+    simp only [List.foldl_cons]
+    rw [effStep_comm hF hent (hl e (List.mem_cons_self ..))]
+    exact fold_comm hF hent E (fun e he => hl e (List.mem_cons_of_mem _ he)) _ _ _
+
+theorem delStep_comm {a : Action} {bd : List Nat} {F : Built.State → Built.State}
+    (hF : RowComm T F) (hent : ∀ e' en, T.ent? e' = some en →
+      RowVar T en.exists ∧ ∀ c ∈ en.columns, RowVar T c) (p : Nat) (t : Built.State) :
+    T.delStep a bd (F t) p = F (T.delStep a bd t p) := by
+  simp only [TS.delStep]
+  split
+  · rename_i en hen
+    have hcols : ∀ (cs : List Nat), (∀ c ∈ cs, RowVar T c) → ∀ t,
+        cs.foldl (fun t v => setV t v (bd.getD p 0) ((T.var? v).map (·.base) |>.getD 0)) (F t) =
+          F (cs.foldl (fun t v => setV t v (bd.getD p 0) ((T.var? v).map (·.base) |>.getD 0)) t) := by
+      intro cs
+      induction cs with
+      | nil => intro _ _; rfl
+      | cons c cs ih =>
+        intro hc t
+        simp only [List.foldl_cons]
+        rw [← hF.setV _ _ _ _ (hc c (List.mem_cons_self ..))]
+        exact ih (fun c h => hc c (List.mem_cons_of_mem _ h)) _
+    rw [hcols en.columns (hent _ en hen).2, hF.setV _ _ _ _ (hent _ en hen).1]
+  · rfl
+
+theorem applyPick_comm {F : Built.State → Built.State} (hF : RowComm T F) :
+    ∀ (pk : List (Nat × Nat × Nat)), (∀ q ∈ pk, RowVar T q.1) → ∀ t : Built.State,
+      TS.applyPick (F t) pk = F (TS.applyPick t pk)
+  | [], _, _ => rfl
+  | (v, j, x) :: pk, h, t => by
+    simp only [TS.applyPick, List.foldl_cons] at *
+    rw [← hF.setV _ _ _ _ (h _ (List.mem_cons_self ..))]
+    exact applyPick_comm hF pk (fun q hq => h q (List.mem_cons_of_mem _ hq)) _
+
+/-- The successors of a row-local action from `F S` are `F` of those from `S`. -/
+theorem effects_comm {bi : Nat} {a : Action} {bd : List Nat} {F : Built.State → Built.State}
+    (hF : RowComm T F) (hent : ∀ e' en, T.ent? e' = some en →
+      RowVar T en.exists ∧ ∀ c ∈ en.columns, RowVar T c)
+    (hl : ∀ e ∈ a.effects, Built.Eff.local T bi e) (S : Built.State) :
+    T.effects a bd (F S) = (T.effects a bd S).map F := by
+  simp only [TS.effects]
+  rw [show (F S, ([] : List Nat), ([] : List (Nat × Nat × List Nat))) = (F S, [], []) from rfl,
+    fold_comm hF (fun e' en h => (hent e' en h).1) a.effects hl S [] []]
+  obtain ⟨hd, hc⟩ := fold_inv (a := a) (bd := bd) (S := S) a.effects hl S [] [] (by simp) (by simp)
+  generalize hr : List.foldl (T.effStep a bd S) (S, [], []) a.effects = r
+  rw [hr] at hd hc
+  obtain ⟨t₀, del₀, ch₀⟩ := r
+  simp only at hd hc ⊢
+  have hdel : ∀ (del : List Nat) t, del.foldl (T.delStep a bd) (F t) = F (del.foldl (T.delStep a bd) t) := by
+    intro del
+    induction del with
+    | nil => intro _; rfl
+    | cons p del ih =>
+      intro t
+      simp only [List.foldl_cons]
+      rw [delStep_comm hF hent]
+      exact ih _
+  rw [hdel, List.map_map]
+  apply List.map_congr_left
+  intro pk hpk
+  simp only [Function.comp]
+  apply applyPick_comm hF
+  intro q hq
+  obtain ⟨c', hc', h1⟩ := mem_picks_var _ pk hpk q hq
+  simp only [List.mem_map, List.mem_filter] at hc'
+  obtain ⟨c, ⟨hcm, -⟩, rfl⟩ := hc'
+  rw [h1]
+  obtain ⟨y, hy, n, b', hk⟩ := (hc c hcm).2
+  exact ⟨y, hy, Or.inr ⟨bi, n, b', hk⟩⟩
+
 end RdraIsh.Deep
