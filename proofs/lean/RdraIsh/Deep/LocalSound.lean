@@ -1205,3 +1205,184 @@ theorem enc_put (hn : (T.ents.map (·.name)).Nodup' = true) {s : State} {i k bi 
   · exact Or.inl hii
 
 end RdraIsh.Deep
+
+/-! ## Rows encoded and rows read back -/
+
+namespace RdraIsh.Deep
+
+variable {T : TS}
+
+theorem mem_filterMapM {α β : Type} {f : α → Option (Option β)} :
+    ∀ {l : List α} {ys : List β}, l.filterMapM f = some ys →
+      ∀ y ∈ ys, ∃ a ∈ l, f a = some (some y)
+  | [], ys, h, y, hy => by simp [List.filterMapM, List.filterMapM.loop] at h; subst h; simp at hy
+  | a :: l, ys, h, y, hy => by
+    rw [List.filterMapM_cons] at h
+    cases hfa : f a with
+    | none => simp [hfa] at h
+    | some o =>
+      cases o with
+      | none =>
+        simp only [hfa, Option.bind_eq_bind, Option.bind_some] at h
+        obtain ⟨a', ha', h'⟩ := mem_filterMapM h y hy
+        exact ⟨a', List.mem_cons_of_mem _ ha', h'⟩
+      | some b =>
+        simp only [hfa, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff,
+          Option.pure_def, Option.some.injEq] at h
+        obtain ⟨rest, hrest, rfl⟩ := h
+        rcases List.mem_cons.mp hy with rfl | hy
+        · exact ⟨a, List.mem_cons_self .., hfa⟩
+        · obtain ⟨a', ha', h'⟩ := mem_filterMapM hrest y hy
+          exact ⟨a', List.mem_cons_of_mem _ ha', h'⟩
+
+/-- The var `colVar` finds is a column var of the entity, of that name. -/
+theorem colVar_spec {bi : Nat} {n : String} {v : Nat} (h : colVar T bi n = some v) :
+    ∃ x b, T.var? v = some x ∧ x.kind = .column bi n b := by
+  simp only [colVar] at h
+  obtain ⟨⟨x, i⟩, hm, hf⟩ := List.exists_of_findSome?_eq_some h
+  have hx : T.vars[i]? = some x := List.mem_zipIdx_iff_getElem?.mp hm
+  cases hk : x.kind with
+  | column e' n' b =>
+    simp only [hk, Bool.and_eq_true, beq_iff_eq] at hf
+    split at hf
+    · rename_i hc
+      cases hf
+      obtain ⟨rfl, rfl⟩ := hc
+      exact ⟨x, b, hx, hk⟩
+    · cases hf
+  | _ => simp [hk] at hf
+
+/-- An encoded row holds the row's existence and values of column vars of the entity. -/
+theorem encRow_spec {bi : Nat} {e : Ent} {x : Row} {ex : Nat} {xs : List (Nat × Nat)}
+    (h : encRow T bi e x = some (ex, xs)) :
+    ex = encEx x.ex ∧ ∀ p ∈ xs, ∃ c ∈ e.cols, colVar T bi c.name = some p.1 := by
+  simp only [encRow, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨vals, hvals, rfl, rfl⟩ := h
+  refine ⟨rfl, fun p hp => ?_⟩
+  obtain ⟨⟨c, v⟩, hcv, hf⟩ := mem_filterMapM hvals p hp
+  have hc : c ∈ e.cols := (List.of_mem_zip hcv).1
+  refine ⟨c, hc, ?_⟩
+  simp only at hf
+  cases hcol : colVar T bi c.name with
+  | none => simp [hcol] at hf
+  | some var =>
+    simp only [hcol, Option.bind_eq_some_iff, Option.some.injEq] at hf
+    obtain ⟨_, _, _, _, hp'⟩ := hf
+    rw [← hp']
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+theorem foldl_last_map (v : Nat) (f : Nat → Nat) :
+    ∀ (vars : List Nat) (acc : Option Nat),
+      (vars.map fun w => (w, f w)).foldl (fun acc (w, y) => if w = v then some y else acc) acc =
+        if v ∈ vars then some (f v) else acc
+  | [], acc => by simp
+  | w :: ws, acc => by
+    simp only [List.map_cons, List.foldl_cons, List.mem_cons]
+    rw [foldl_last_map v f ws]
+    by_cases hw : w = v
+    · subst hw; by_cases h : w ∈ ws <;> simp [h]
+    · by_cases h : v ∈ ws <;> simp [hw, h, Ne.symm hw]
+
+theorem rowValue_map (en : Built.Ent) (x : Var) (v ex : Nat) (vars : List Nat)
+    (f : Nat → Nat) :
+    rowValue en x v ex (vars.map fun w => (w, f w)) =
+      if v ∈ vars then f v else (if v = en.exists then ex else x.base) := by
+  simp only [rowValue, foldl_last_map]
+  split <;> simp
+
+end RdraIsh.Deep
+
+/-! ## One action at one slot -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+theorem sameSet_mem {α : Type} [BEq α] [LawfulBEq α] {xs ys : List α}
+    (h : sameSet xs ys = true) : ∀ z, z ∈ xs ↔ z ∈ ys := by
+  simp only [sameSet, Bool.and_eq_true, List.all_eq_true, List.contains_eq_mem,
+    decide_eq_true_eq] at h
+  exact fun z => ⟨h.1 z, h.2 z⟩
+
+/-- The step of a row-local built action at slot `k` of `enc s` is, row for row, the model's
+`Act.post` at slot `k` of `s`, put back: the core of the theorem. -/
+theorem slot_step {bi : Nat} {vars : List Nat} (hEV : EntVars T bi) (hn : (T.ents.map (·.name)).Nodup' = true)
+    {en : Built.Ent} (hen : T.ent? bi = some en)
+    (hcols : ∀ v, OfEnt T bi v → v ≠ en.exists → v ∈ vars)
+    {i : Nat} {e : Ent} (hm : ment M T bi = some i) (he : M.ents[i]? = some e)
+    {b : Built.Action} {r : Role} (hb : RowLocal T bi b r)
+    {s : State} {k : Nat} (hk : k < en.slots) (hi : i < s.length) (hik : k < (s.rows i).length)
+    {ex : Nat} {xs : List (Nat × Nat)} (hrow : encRow T bi e (s.row i k) = some (ex, xs))
+    {P : List Row} (hposts : ∀ r ∈ P, ∃ y, encRow T bi e r = some y)
+    (hsame : sameSet ((P.map (encRow T bi e)).filterMap id)
+      (builtPosts T bi en vars b (oneRow T bi en ex xs)) = true) (t : Built.State) :
+    t ∈ (T.effects b [k] (enc M T s)).filter
+        (fun t => b.guards.all fun g => T.eval (enc M T s) t [k] [] g) ↔
+      ∃ r ∈ P, t = enc M T (s.put i k r) := by
+  have hbind : ∀ (s' : State),
+      ((ment M T bi).bind fun i => (M.ents[i]?).bind fun e => encRow T bi e (s'.row i k)) =
+        encRow T bi e (s'.row i k) := by
+    intro s'; simp [hm, he]
+  have hex : OfEnt T bi en.exists := (hEV en hen).1
+  have hA := enc_agree_oneRow (M := M) (s := s) hen hex hk ((hbind s).trans hrow)
+  have hShS : Sh T bi (enc M T s) k := enc_sh hen hk
+  have hShO : Sh T bi (oneRow T bi en ex xs) 0 := by
+    have hb0 := baseState_sh (T := T) hen (by omega : 0 < en.slots)
+    have hxs : ∀ p ∈ xs, OfEnt T bi p.1 := by
+      intro p hp
+      obtain ⟨c, -, hc⟩ := (encRow_spec hrow).2 p hp
+      obtain ⟨x, b', hx, hk'⟩ := colVar_spec hc
+      exact ofEnt_of_column hx hk'
+    exact (putRow_agree hex hxs (fun _ _ => rfl) hb0 hb0 (ex := ex)).2.1
+  have hBoth := posts_agree hEV hb hA hShS hShO
+  -- A post at slot 0 of `oneRow` whose row reads back as the encoding of `r` is `enc` of
+  -- `s` with `r` put at `(i, k)`, through its partner at slot `k`.
+  have heq : ∀ t t' r, t ∈ T.effects b [k] (enc M T s) → Agree T bi t t' k 0 →
+      encRow T bi e r = some (getV t' en.exists 0, vars.map fun v => (v, getV t' v 0)) →
+      t = enc M T (s.put i k r) := by
+    intro t t' r ht hAg hr
+    have hT := effects_touch hEV hb.params hb.effects hShS t ht
+    have hput := enc_put (s := s) (k := k) hn hm r
+    apply state_ext
+    · rw [hT.1, enc_length, enc_length]
+    · intro v; rw [hT.2.1, enc_inner_length]
+    · intro v j
+      by_cases hvj : OfEnt T bi v ∧ j = k
+      · obtain ⟨hv, rfl⟩ := hvj
+        obtain ⟨x, hx, hvb⟩ := varEnt_of_ofEnt hv
+        rw [hAg v hv, getV_enc hx hvb hen hk, hbind, State.row_put_same s i j r hi hik, hr]
+        simp only [rowValue_map]
+        by_cases hvin : v ∈ vars
+        · simp [hvin]
+        · have : v = en.exists := Classical.byContradiction fun hne => hvin (hcols v hv hne)
+          simp [hvin, this]
+      · rw [hT.2.2 v j hvj, hput.2.2 v j hvj]
+  constructor
+  · intro ht
+    have ht' := (List.mem_filter.mp ht).1
+    obtain ⟨t', ht'm, hAg, -, -⟩ := Both.mem_left hBoth t ht
+    have hproj : (getV t' en.exists 0, vars.map fun v => (v, getV t' v 0)) ∈
+        builtPosts T bi en vars b (oneRow T bi en ex xs) := by
+      simp only [builtPosts, List.mem_map]
+      exact ⟨t', ht'm, rfl⟩
+    rw [← sameSet_mem hsame] at hproj
+    simp only [List.mem_filterMap, List.mem_map, id] at hproj
+    obtain ⟨_, ⟨r, hr, rfl⟩, hy⟩ := hproj
+    exact ⟨r, hr, heq t t' r ht' hAg hy⟩
+  · rintro ⟨r, hr, rfl⟩
+    obtain ⟨y, hy⟩ := hposts r hr
+    have hmem : y ∈ (P.map (encRow T bi e)).filterMap id := by
+      simp only [List.mem_filterMap, List.mem_map, id]
+      exact ⟨some y, ⟨r, hr, hy⟩, rfl⟩
+    rw [sameSet_mem hsame] at hmem
+    simp only [builtPosts, List.mem_map] at hmem
+    obtain ⟨t', ht'm, rfl⟩ := hmem
+    obtain ⟨t, htm, hAg, -, -⟩ := Both.mem_right hBoth t' ht'm
+    rw [← heq t t' r (List.mem_filter.mp htm).1 hAg hy]
+    exact htm
+
+end RdraIsh.Deep
