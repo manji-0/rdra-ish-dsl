@@ -945,4 +945,90 @@ theorem Checked1.of {β : Bounds} (h : check1 M T β = true) : Checked1 M T β :
   · exact ⟨_, by assumption, this⟩
   · cases this
 
+/-! ## Owner choices and parent bindings -/
+
+/-- The owners of a created row whose mandatory keys take the slots `ps`, in key order, and
+whose `.optional()` keys are unlinked. -/
+def fillOwners : List Key → List Nat → List (Option Nat)
+  | [], _ => []
+  | k :: ks, ps =>
+    if k.optional then none :: fillOwners ks ps
+    else match ps with
+      | p :: ps' => some p :: fillOwners ks ps'
+      | [] => none :: fillOwners ks []
+
+theorem cartesian_fill (choice : Key → List Nat) :
+    ∀ (keys : List Key),
+      cartesian (keys.map fun k => if k.optional then [none] else (choice k).map some) =
+        (cartesian ((keys.filter (!·.optional)).map choice)).map (fillOwners keys)
+  | [] => by simp [cartesian, fillOwners]
+  | k :: ks => by
+    have ih := cartesian_fill choice ks
+    cases hk : k.optional
+    · simp only [List.map_cons, hk, Bool.false_eq_true, ↓reduceIte, cartesian, List.filter_cons,
+        Bool.not_false, List.flatMap_map, List.map_flatMap, List.map_map, ih]
+      apply flatMap_congr'
+      intro p _
+      apply List.map_congr_left
+      intro tl _
+      simp [fillOwners, hk]
+    · simp only [List.map_cons, hk, ↓reduceIte, cartesian, List.filter_cons, Bool.not_true,
+        Bool.false_eq_true, List.flatMap_cons, List.flatMap_nil, List.append_nil, ih, List.map_map]
+      apply List.map_congr_left
+      intro tl _
+      simp [fillOwners, hk]
+
+theorem bindings_cartesian (S : Built.State) :
+    ∀ (ps : List Param), T.bindings S ps = cartesian (ps.map (T.candidates S))
+  | [] => rfl
+  | p :: ps => by
+    simp only [TS.bindings, List.foldr_cons, List.map_cons, cartesian]
+    rw [← bindings_cartesian S ps]
+    rfl
+
+/-- Whether an effect assigns var `w`. -/
+def assignsTo (w : Nat) : Eff → Bool
+  | .assign v _ _ => v == w
+  | _ => false
+
+theorem getV_setOwners_none {bd : List Nat} {k w j : Nat} :
+    ∀ (os : List Eff), os.filter (assignsTo w) = [] → ∀ t : Built.State,
+      getV (setOwners T bd k os t) w j = getV t w j
+  | [], _, _ => rfl
+  | o :: os, h, t => by
+    simp only [List.filter_cons] at h
+    split at h
+    · simp at h
+    · rename_i hno
+      cases o with
+      | assign v p rhs =>
+        rw [setOwners_cons, getV_setOwners_none os h]
+        simp only [assignsTo, beq_iff_eq, Bool.not_eq_true, decide_eq_false_iff_not] at hno
+        exact getV_setV_ne (Or.inl hno)
+      | _ => exact getV_setOwners_none os h t
+
+theorem getV_setOwners_one {bd : List Nat} {k w p : Nat} {rhs : Built.Rhs} :
+    ∀ (os : List Eff), os.filter (assignsTo w) = [.assign w p rhs] → ∀ t : Built.State,
+      w < t.length → k < (t.getD w []).length →
+      getV (setOwners T bd k os t) w k = ownerVal T bd w rhs
+  | [], h, _, _, _ => by simp at h
+  | o :: os, h, t, hw, hk => by
+    simp only [List.filter_cons] at h
+    split at h
+    · rename_i hyes
+      simp only [List.cons.injEq] at h
+      obtain ⟨rfl, hrest⟩ := h
+      rw [setOwners_cons, getV_setOwners_none os hrest]
+      exact getV_setV_same hw hk
+    · cases o with
+      | assign v p' rhs' =>
+        rename_i hno
+        simp only [assignsTo, beq_iff_eq, Bool.not_eq_true, decide_eq_false_iff_not] at hno
+        rw [setOwners_cons]
+        apply getV_setOwners_one os h
+        · simpa [setV] using hw
+        · simp only [setV, List.getD_eq_getElem?_getD, List.getElem?_set_ne hno] at hk ⊢
+          exact hk
+      | _ => exact getV_setOwners_one os h t hw hk
+
 end RdraIsh.Deep
