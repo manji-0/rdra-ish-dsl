@@ -745,7 +745,7 @@ them (`explore/symmetry/spec.rs::faults`; a debug or `shadow` build panics with 
 release build lets no class move). The script decides all three with a checker proved sound
 in Lean, on every system the samples, the domain samples and the engine corpus cases build,
 at `Bounds::STATES` and `Bounds::VERIFY` (the walk of
-`every_cone_and_build_passes_its_certificate`), and on every cone of each that a run reads,
+`every_cone_and_build_passes_its_certificate_on_the_whole_corpus`), and on every cone of each that a run reads,
 restricted as `restrict_to` restricts it, with the group the cone's own scan forms. It also
 decides the predicates outside guards and ties `Group::apply` to the model's `act`:
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check that every system the samples, the domain samples and the engine corpus cases build
-# (the walk of `every_cone_and_build_passes_its_certificate`, at `Bounds::STATES` and
+# (the walk of `every_cone_and_build_passes_its_certificate_on_the_whole_corpus`, at `Bounds::STATES` and
 # `Bounds::VERIFY`), and every cone of it a run reads, restricted, is in the slot syntax the
 # Lean proofs of proofs/lean assume, with the Lean checker of proofs/lean: `WF`, `Built` and
 # `Hyp` of `RdraIsh/SymActions.lean` with the classes the system's own `Group::of` lets move,

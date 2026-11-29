@@ -81,8 +81,8 @@ without an error.
 **Argument.** The language server builds the model of every keystroke's best-effort AST, so a
 panic there takes the server down. No proof is offered; the test below is the evidence.
 
-**Evidence.** D: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples`
-runs both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
+**Evidence.** D: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
+to `_shard_5`, the files in shards by path, run both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
 a 20-second watchdog. `RDRA_F2_ROUNDS=15` ran 15 rounds (about 9,000 inputs) by hand without a
 panic or a hang.
 

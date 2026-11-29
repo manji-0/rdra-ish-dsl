@@ -192,20 +192,59 @@ fn reduced_cones_step_as_their_cones_step() {
     );
 }
 
-/// The two stub shapes of claim A11: a `Triggered` param beside a fold's key on a stub, and a
-/// rise whose `Parent` param is on one. Both pass. With `bind_stub_params` dropped in the `X`
-/// the check builds (the reduction itself is built as it is, past the stub check of
-/// `reduced_with`), the first fails on an `Issue` step with no silent edge in `X`, and the
-/// second on a `Note` step with no rise.
+/// What a stub case of `STUB_CASES` must show as built.
+type Shows = fn(&StepCheck) -> bool;
+
+/// The two stub shapes of claim A11, each a corpus case with what its check shows as built and
+/// the step its dropped binding fails on: a `Triggered` param beside a fold's key on a stub,
+/// and a rise whose `Parent` param is on one.
+const STUB_CASES: [(&str, Shows, &str, &str); 2] = [
+    (
+        "cone_triggered_param_on_a_stub",
+        |seen| seen.s_steps > 0 && seen.classes > 0,
+        "Issue",
+        "X has no silent edge",
+    ),
+    (
+        "cone_rise_param_on_a_stub",
+        |seen| seen.rises > 0 && seen.stages > 0,
+        "Note",
+        "X has no rise",
+    ),
+];
+
+// One check of one case a shard, so that each test stays in a pull request's 10 s a test.
+shards!(stub_cases_step, of 4:
+    the_stub_cases_step_as_their_cones_step_shard_0 = 0,
+    the_stub_cases_step_as_their_cones_step_shard_1 = 1,
+    the_stub_cases_step_as_their_cones_step_shard_2 = 2,
+    the_stub_cases_step_as_their_cones_step_shard_3 = 3,
+);
+
+/// The shard count of the test above, for `every_stub_check_is_in_one_shard`.
+const STUB_SHARDS: usize = 4;
+
+/// The checks the shards above split: each case of `STUB_CASES` as built, then with its
+/// binding dropped.
+fn stub_checks() -> Vec<(usize, bool)> {
+    (0..STUB_CASES.len())
+        .flat_map(|case| [(case, false), (case, true)])
+        .collect()
+}
+
+/// The shards above take each check of `stub_checks` once.
 #[test]
-fn the_stub_cases_step_as_their_cones_step() {
-    let triggered = check_case("cone_triggered_param_on_a_stub");
-    assert!(
-        triggered.s_steps > 0 && triggered.classes > 0,
-        "{triggered:?}"
-    );
-    let rise = check_case("cone_rise_param_on_a_stub");
-    assert!(rise.rises > 0 && rise.stages > 0, "{rise:?}");
+fn every_stub_check_is_in_one_shard() {
+    assert_items_partition(stub_checks().len(), STUB_SHARDS);
+}
+
+/// The two stub shapes of `STUB_CASES` (claim A11) pass. With `bind_stub_params` dropped
+/// in the `X` the check builds (the reduction itself is built as it is, past the stub check
+/// of `reduced_with`), the first fails on an `Issue` step with no silent edge in `X`, and
+/// the second on a `Note` step with no rise. The checks of `stub_checks` in shard `shard`
+/// of `of`.
+fn stub_cases_step(shard: usize, of: usize) {
+    assert_eq!(of, STUB_SHARDS);
     fn dropped(
         c: &TransitionSystem,
         run: &ComponentRun,
@@ -216,14 +255,15 @@ fn the_stub_cases_step_as_their_cones_step() {
             check(c, run, sys, caps)
         })
     }
-    for (case, act, shape) in [
-        (
-            "cone_triggered_param_on_a_stub",
-            "Issue",
-            "X has no silent edge",
-        ),
-        ("cone_rise_param_on_a_stub", "Note", "X has no rise"),
-    ] {
+    let mine: Vec<_> = super::shard(stub_checks(), shard, of).collect();
+    assert!(!mine.is_empty(), "shard {shard} of {of} holds no check");
+    for (_, (i, drop)) in mine {
+        let (case, shows, act, shape) = STUB_CASES[i];
+        if !drop {
+            let seen = check_case(case);
+            assert!(shows(&seen), "{case}: {seen:?}");
+            continue;
+        }
         let path = corpus_dir().join(format!("{case}.rdra"));
         let (model, bounds, scope) = corpus_case(&path).expect("the case loads");
         let e = check_model_with(&model, bounds, &scope, dropped)

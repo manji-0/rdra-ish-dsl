@@ -16,6 +16,9 @@ use std::collections::BTreeMap;
 use rdra_ish_syntax::ast::*;
 use rdra_ish_syntax::{format_ast, parse};
 
+#[macro_use]
+mod shard;
+
 struct Rng(u64);
 
 impl Rng {
@@ -862,13 +865,41 @@ fn every_generated_ast_prints_to_text_that_parses_back_to_it() {
     }
 }
 
+// The cases in shards, so that each test stays in a pull request's 10 s a test. Every shard
+// draws every case, which is cheap, and formats its own.
+shards!(format_source_keeps, of 6:
+    format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_0 = 0,
+    format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_1 = 1,
+    format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_2 = 2,
+    format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_3 = 3,
+    format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_4 = 4,
+    format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_5 = 5,
+);
+
+/// The shard count of the test above, for `every_format_case_is_in_one_shard`.
+const FORMAT_SHARDS: usize = 6;
+
+/// The cases the test above draws.
+const FORMAT_CASES: usize = 1_500;
+
+/// The shards above take each of the `FORMAT_CASES` cases once.
+#[test]
+fn every_format_case_is_in_one_shard() {
+    let mut seen: Vec<usize> = (0..FORMAT_SHARDS)
+        .flat_map(|s| shard::shard(0..FORMAT_CASES, s, FORMAT_SHARDS).map(|(i, _)| i))
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (0..FORMAT_CASES).collect::<Vec<_>>());
+}
+
 /// Claim S4, second half: `format_source` keeps the model and its comments and is idempotent,
 /// on generated text with the two things `format_ast` never writes from a generated AST: bare
 /// metadata values (`priority high`, `priority 1.5`) and comments. Each generated AST is
 /// printed, then some of its quoted metadata values are unquoted where the value is a word or
-/// a number, and block and line comments are put in the whitespace between tokens.
-#[test]
-fn format_source_keeps_bare_values_and_comments_and_is_idempotent() {
+/// a number, and block and line comments are put in the whitespace between tokens. The floors
+/// count what every case drew; the cases of shard `shard` of `of` are formatted.
+fn format_source_keeps(shard: usize, of: usize) {
+    assert_eq!(of, FORMAT_SHARDS);
     use rdra_ish_syntax::format_source;
     use rdra_ish_syntax::parser::lex;
     use rdra_ish_syntax::token::Token;
@@ -900,7 +931,8 @@ fn format_source_keeps_bare_values_and_comments_and_is_idempotent() {
         cover: Cover::default(),
     };
     let (mut bare, mut block, mut line) = (0, 0, 0);
-    for case in 0..1_500 {
+    let mut texts = Vec::new();
+    for case in 0..FORMAT_CASES {
         let items: Vec<Item> = (0..1 + gen.rng.below(4)).map(|_| gen.item()).collect();
         let printed = format_ast(&Ast {
             items,
@@ -940,7 +972,15 @@ fn format_source_keeps_bare_values_and_comments_and_is_idempotent() {
         if gen.rng.below(4) == 0 {
             text.push_str(&format!("// end {case}\n"));
         }
-
+        texts.push(text);
+    }
+    assert!(
+        bare > 300 && block > 1_000 && line > 500,
+        "bare {bare}, block {block}, line {line}"
+    );
+    let mine: Vec<_> = shard::shard(texts, shard, of).collect();
+    assert!(!mine.is_empty(), "shard {shard} of {of} holds no case");
+    for (case, text) in mine {
         let (before, errors) = parse(&text);
         assert!(errors.is_empty(), "case {case}: {errors:?}\n{text}");
         let formatted = format_source(&text).unwrap();
@@ -965,8 +1005,4 @@ fn format_source_keeps_bare_values_and_comments_and_is_idempotent() {
             "case {case}: formatting is not idempotent\n{text}"
         );
     }
-    assert!(
-        bare > 300 && block > 1_000 && line > 500,
-        "bare {bare}, block {block}, line {line}"
-    );
 }
