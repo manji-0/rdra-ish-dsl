@@ -582,6 +582,8 @@ impl Classes {
             }
             out
         };
+        // `succ_covers` on every rise edge: a raw input byte moves along an edge of its write
+        // graph in the cone.
         let faults = hypotheses::rise_faults(
             hypotheses::raw_width(ext),
             hypotheses::input_bytes(ext, sub, run),
@@ -589,16 +591,17 @@ impl Classes {
             &class,
             &rises,
             stage,
+            &hypotheses::cell_graphs(ext),
         );
         #[cfg(test)]
         hypotheses::tests::count(|c| c.rises += rise_edges.len());
         if let Some(fault) = faults.first() {
             crate::shadow_assert!(
-                keyed_by_source || raw_always,
+                keyed_by_source || raw_always || monotone_planted(),
                 "shadow: Classes::of_graph: {fault}"
             );
             eprintln!(
-                "warning: the rise table of a sub-lifecycle ({n} states) failed its check ({fault}); deciding the cone unreduced (a tool bug)"
+                "warning: the rises of a sub-lifecycle ({n} states) failed their check ({fault}); deciding the cone unreduced (a tool bug)"
             );
             #[cfg(test)]
             hypotheses::tests::count(|c| c.faults[fault.hypothesis as usize] += 1);
@@ -647,7 +650,7 @@ impl Classes {
         });
         if let Some(fault) = faults.first() {
             crate::shadow_assert!(
-                dropped("divergence_back_edges") || dropped("s_cycles"),
+                dropped("divergence_back_edges") || dropped("s_cycles") || monotone_planted(),
                 "shadow: Classes::of_graph: {fault}"
             );
             eprintln!(
@@ -686,6 +689,13 @@ fn forced(caps: Caps) -> bool {
     caps.force_s_up_to_h
 }
 
+/// Whether a test planted a fault in `monotone_vars` (`writes_from_base`, `acyclic_cycles`),
+/// which `s_cycles` reads too: a var some action lowers may then read as monotone, so that
+/// `hloop` fails as well as the check the plant is aimed at.
+fn monotone_planted() -> bool {
+    dropped("writes_from_base") || dropped("acyclic_cycles")
+}
+
 /// Whether some S var is not monotone. When every S var is monotone, each changes finitely
 /// often, so no path of S steps is infinite and no class can loop; an unobserved S, one
 /// class that is never explored, can loop only otherwise.
@@ -720,7 +730,7 @@ fn unobserved_loops(ext: &Extended, marked: bool) {
     let n = run.states.len();
     let faults = super::hypotheses::loop_faults(n, &silent, &vec![0; n], &[false]);
     assert!(
-        faults.is_empty() || dropped("s_cycles"),
+        faults.is_empty() || dropped("s_cycles") || monotone_planted(),
         "shadow: Classes::unobserved: {}",
         faults[0]
     );

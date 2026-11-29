@@ -14,3 +14,7 @@ root = "Lemma5CheckMain"
 [[lean_exe]]
 name = "partition-check"
 root = "PartitionCheckMain"
+
+[[lean_exe]]
+name = "syntax-check"
+root = "SyntaxCheckMain"

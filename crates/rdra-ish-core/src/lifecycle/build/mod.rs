@@ -9,6 +9,8 @@ mod naming;
 mod preds;
 mod sets;
 pub(super) mod syntax;
+#[cfg(test)]
+mod syntax_dump;
 mod transitions;
 mod vars;
 

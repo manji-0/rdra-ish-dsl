@@ -6,6 +6,9 @@
 //!   table holds exactly the rises of the representatives, under their class and the input
 //!   bytes they end at, with the class they enter, and each is one stage of `stages`. That
 //!   the other states of a class rise alike is (B3), which `reference::stable` certifies.
+//!   It also checks `succ_covers`' conclusion (Monotone.lean) on every rise edge of the run:
+//!   each raw input cell a rise changes moves along an edge of that input's write graph in
+//!   the cone, the graph Lemma 5 (d) holds acyclic (claim A10).
 //! - `layout_faults`: the engines read the input bytes as `X` lays them out.
 //! - `loop_faults`: `hloop` (Fairness.lean, Definition 5 case 1). A class whose silent edges
 //!   between different states hold a cycle is marked as able to loop.
@@ -17,7 +20,7 @@
 //! and reads nothing of how the table, the marks or the inner split were made. A fault makes
 //! `reduced_with` decide the cone unreduced.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use super::extended::Extended;
@@ -39,6 +42,9 @@ pub(super) enum Hypothesis {
     Table,
     /// A class not marked as able to loop holds a cycle of silent edges (`hloop`).
     Loop,
+    /// A rise moves a raw input cell from one value to another along no edge of the input's
+    /// write graph (`Mono.Sys.succ_covers`, claim A10).
+    Monotone,
     /// The inner split leaves a rise in its `S_a`, or an `obs` var or input of `X` in its `S`
     /// outside its `obs`.
     Inner,
@@ -57,6 +63,7 @@ impl fmt::Display for Fault {
             Hypothesis::Stage => "Lemma6Staged",
             Hypothesis::Table => "RiseTable",
             Hypothesis::Loop => "hloop",
+            Hypothesis::Monotone => "succ_covers",
             Hypothesis::Inner => "the inner split",
         };
         write!(f, "{name}: {}", self.what)
@@ -131,6 +138,16 @@ pub(super) fn input_bytes<'a>(
     }
 }
 
+/// Per raw input byte of `X`, the write graph of the input it is a cell of
+/// (`Extended::input_graphs`): the moves a rise may make of that byte.
+pub(super) fn cell_graphs(ext: &Extended) -> Vec<&BTreeSet<(u8, u8)>> {
+    let x = &ext.system;
+    let raw = (ext.inputs_local.iter()).filter(|v| !ext.bit_vars.contains(v));
+    (raw.zip(&ext.input_graphs))
+        .flat_map(|(v, g)| std::iter::repeat_n(g, x.slots_of(&x.var(*v).kind)))
+        .collect()
+}
+
 /// Every fault of `rises`, the rise table read off a run with `class` each state's class and
 /// `inputs` writing each state's input bytes, whose first `raw` are the raw inputs, against
 /// the run's rise edges `rise_edges`. The representative of a class is its first state in
@@ -138,7 +155,9 @@ pub(super) fn input_bytes<'a>(
 /// class and the input bytes it ends at, with the class it enters (`RiseTable`), and each of
 /// those rises is one stage of `stage` (`stages`, or a planted one in a test). That every
 /// other state of a class rises as its representative does is (B3), which
-/// `reference::stable` certifies.
+/// `reference::stable` certifies. On every rise edge, each of the first `raw` bytes it
+/// changes moves along an edge of `moves[k]`, byte `k`'s write graph (`succ_covers`); `moves`
+/// holds one graph per raw byte.
 pub(super) fn rise_faults(
     raw: usize,
     mut inputs: impl FnMut(u32, &mut Vec<u8>),
@@ -146,6 +165,7 @@ pub(super) fn rise_faults(
     class: &[u32],
     rises: &BTreeMap<(u32, Box<[u8]>), u32>,
     stage: impl Fn(usize, &[u8], &[u8]) -> Vec<Vec<u8>>,
+    moves: &[&BTreeSet<(u8, u8)>],
 ) -> Vec<Fault> {
     let mut out = Vec::new();
     if rise_edges.is_empty() && rises.is_empty() {
@@ -164,9 +184,22 @@ pub(super) fn rise_faults(
         }
     }
     let mut source = None;
+    // Every rise edge is walked when `X` has a raw input; a missing graph is a fault, not a
+    // reason to skip the check.
+    let walk_all = raw > 0;
+    if walk_all && moves.len() != raw {
+        out.push(Fault {
+            hypothesis: Hypothesis::Monotone,
+            what: format!("{} write graphs for {raw} raw input bytes", moves.len()),
+        });
+        return out;
+    }
+    #[cfg(test)]
+    let (mut walked, mut moved) = (0, 0);
     for &(x, y) in rise_edges {
         let (cx, cy) = (class[x as usize], class[y as usize]);
-        if first[cx as usize] != x {
+        let rep = first[cx as usize] == x;
+        if !rep && !walk_all {
             continue;
         }
         // The edges of one source come together in a run.
@@ -175,6 +208,30 @@ pub(super) fn rise_faults(
             source = Some(x);
         }
         inputs(y, &mut after);
+        if walk_all {
+            #[cfg(test)]
+            {
+                walked += 1;
+            }
+            for k in (0..raw).filter(|k| before[*k] != after[*k]) {
+                #[cfg(test)]
+                {
+                    moved += 1;
+                }
+                if !moves[k].contains(&(before[k], after[k])) {
+                    out.push(Fault {
+                        hypothesis: Hypothesis::Monotone,
+                        what: format!(
+                            "a rise of class {cx} moves raw input byte {k} from {} to {}, along no edge of its write graph {:?}",
+                            before[k], after[k], moves[k]
+                        ),
+                    });
+                }
+            }
+        }
+        if !rep {
+            continue;
+        }
         key.clear();
         key.extend_from_slice(&before);
         key.extend_from_slice(&after);
@@ -220,6 +277,11 @@ pub(super) fn rise_faults(
             Some(_) => {}
         }
     }
+    #[cfg(test)]
+    tests::count(|c| {
+        c.raw_rises += walked;
+        c.raw_moves += moved;
+    });
     for ((c, i), to) in rises {
         key.clear();
         key.extend_from_slice(&c.to_le_bytes());
@@ -370,18 +432,21 @@ pub(super) mod tests {
     use crate::lifecycle::{Bounds, Scope, Seed, Target, TransitionSystem};
 
     /// What the certificates checked on this thread, for the walk over the samples and the
-    /// planted faults: rise edges, runs whose loop marks were checked, of them those with a
-    /// marked class, inner reductions, unobserved sub-lifecycles whose run was checked, and
-    /// the faults that decided a cone unreduced.
+    /// planted faults: rise edges, of them those whose raw input bytes were held to their
+    /// write graphs and the bytes they moved, runs whose loop marks were checked, of them
+    /// those with a marked class, inner reductions, unobserved sub-lifecycles whose run was
+    /// checked, and the faults that decided a cone unreduced.
     #[derive(Clone, Copy, Debug, Default)]
     pub(crate) struct Checked {
         pub(crate) rises: usize,
+        pub(crate) raw_rises: usize,
+        pub(crate) raw_moves: usize,
         pub(crate) loop_runs: usize,
         pub(crate) looping: usize,
         pub(crate) inner: usize,
         pub(crate) unobserved: usize,
         /// The faults found, by `Hypothesis`.
-        pub(crate) faults: [usize; 4],
+        pub(crate) faults: [usize; 5],
     }
 
     thread_local! {
@@ -398,7 +463,8 @@ pub(super) mod tests {
 
     type Table = BTreeMap<(u32, Box<[u8]>), u32>;
 
-    /// The hypotheses `rise_faults` finds broken.
+    /// The hypotheses `rise_faults` finds broken, with the raw input byte's write graph
+    /// `{0 -> 1}`.
     fn rise_check(
         inputs: &[[u8; 3]],
         edges: &[(u32, u32)],
@@ -410,8 +476,48 @@ pub(super) mod tests {
             out.clear();
             out.extend_from_slice(&inputs[i as usize]);
         };
-        let faults = rise_faults(1, inputs, edges, class, table, stage);
+        let up = BTreeSet::from([(0, 1)]);
+        let faults = rise_faults(1, inputs, edges, class, table, stage, &[&up]);
         faults.iter().map(|f| f.hypothesis).collect()
+    }
+
+    /// `succ_covers` on the rises of a run of four states, one raw input byte whose write
+    /// graph is `0 -> 1` and two bit slots: state 0 sets the raw input (1), state 2, in 0's
+    /// class, does the same (3). The check walks every rise edge, not the representatives'
+    /// alone: a rise of state 2 that lowers the input from 1 to 0, or moves it from 0 to 2,
+    /// along no edge, fails it, and so does one of the representative. A bit that falls is no
+    /// raw input and passes.
+    #[test]
+    fn a_planted_rise_that_lowers_an_input_fails_its_check() {
+        let class = [0, 1, 0, 1];
+        let edges = [(0, 1), (2, 3)];
+        let table: Table = [((0, [1, 0, 0].into()), 1)].into();
+        let none = BTreeSet::new();
+        let monotone = BTreeSet::from([Hypothesis::Monotone]);
+        let up = [[0, 0, 0], [1, 0, 0], [0, 0, 0], [1, 0, 0]];
+        assert_eq!(rise_check(&up, &edges, &class, &table, stages), none);
+        let lowers = [[0, 0, 0], [1, 0, 0], [1, 0, 0], [0, 0, 0]];
+        assert_eq!(
+            rise_check(&lowers, &edges, &class, &table, stages),
+            monotone
+        );
+        let jumps = [[0, 0, 0], [1, 0, 0], [0, 0, 0], [2, 0, 0]];
+        assert_eq!(rise_check(&jumps, &edges, &class, &table, stages), monotone);
+        let rep_lowers = [[1, 0, 0], [0, 0, 0], [1, 0, 0], [0, 0, 0]];
+        let rep_table: Table = [((0, [0, 0, 0].into()), 1)].into();
+        assert_eq!(
+            rise_check(&rep_lowers, &edges, &class, &rep_table, stages),
+            monotone
+        );
+        let bit_falls = [[1, 1, 0], [1, 0, 0], [1, 1, 0], [1, 0, 0]];
+        assert_eq!(rise_check(&bit_falls, &edges, &class, &table, stages), none);
+        // A raw input with no write graph is a fault, not a check skipped.
+        let inputs = |i: u32, out: &mut Vec<u8>| {
+            out.clear();
+            out.extend_from_slice(&up[i as usize]);
+        };
+        let faults = rise_faults(1, inputs, &edges, &class, &table, stages, &[]);
+        assert!(faults.iter().any(|f| f.hypothesis == Hypothesis::Monotone));
     }
 
     /// The rise table and the stages of a run of five states, one raw input byte and two bit
@@ -515,7 +621,7 @@ pub(super) mod tests {
 
     /// Every target and property cone of `PLANT_CASES` at `Bounds::VERIFY`, as cone systems
     /// with their seeds.
-    fn plant_cones() -> Vec<(TransitionSystem, Vec<Seed>)> {
+    pub(in crate::lifecycle::reduce) fn plant_cones() -> Vec<(TransitionSystem, Vec<Seed>)> {
         let mut out = Vec::new();
         for src in PLANT_CASES {
             let ts = TransitionSystem::build(&model_from(src), Bounds::VERIFY, &Scope::ALL).ts;
@@ -590,6 +696,7 @@ pub(super) mod tests {
             ("divergence_back_edges", Hypothesis::Loop),
             ("s_cycles", Hypothesis::Loop),
             ("inner_seed_empty", Hypothesis::Inner),
+            ("writes_from_base", Hypothesis::Monotone),
         ] {
             let n = fall_backs(plant, want);
             assert!(

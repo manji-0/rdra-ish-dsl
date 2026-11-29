@@ -706,8 +706,8 @@ below checks (c) and (d) on the split directly, so a split that reaches the redu
 *Run-time certificate.* Every build checks (a)–(e) and the side rule of Definition 3 on the
 split before the reduction uses it (`reduce/lemma5.rs::split_faults`, called by `reduced_with`).
 The check reads the split's sets and the seeds, and computes from each action its `Rd` (mark reads
-and copy reads included) and `Wr`, and monotonicity with `monotone_vars`; it takes nothing from
-`split_at`. It also checks that the sets are a split: `T_v` and `S_v` partition `V_C`, each
+and copy reads included) and `Wr`, and monotonicity with `monotone_vars`, whose topological order
+of each input's write graph it holds as a witness (A10); it takes nothing from `split_at`. It also checks that the sets are a split: `T_v` and `S_v` partition `V_C`, each
 writing action is in exactly one of `T_a` and `S_a` and no other action is in `S_a`, `inputs ⊆
 T_v`, `obs ⊆ S_v`, and each fold is of an `S_a` action. For (c), a variable an `S_a` action reads
 outside `S_v` and the inputs is one its fold reads (`Fold::reads`), and each `T_v` variable it reads
@@ -715,7 +715,8 @@ outside the fold (`raw_reads`) is an input. On a fault `reduced_with` reduces no
 is decided unreduced, with a warning; a debug or `shadow` build panics. So (a)–(e) hold of every
 split a reduction uses, nested ones included, whatever `split_at` computed. What the check does not
 show is that `action_reads`, `copy_reads` and `action_writes` are the reads and writes of the step
-relation, and that `monotone_vars` is sound (A10).
+relation, and that `monotone_vars` is sound (A10), which the order witness of (d) and the
+check of each explored rise (A10's run-time certificate) cover in part.
 
 *Evidence.* P-full relative to the closure of `split_at`'s result and the three facts of the
 folds (the proof above); R: the certificate above. M: `proofs/lean/RdraIsh/Split.lean` proves the lemma in Lean over an action-level
@@ -746,7 +747,7 @@ are that syntax is read from the code. That `raw_reads` and the folds
 meet `FoldData` is a hypothesis. M also: `scripts/check-lean-certificates.sh` dumps every
 top-level split of the samples, the domain samples and the corpus with its actions' reads and
 writes, and runs on each a checker proved sound for `Lemma5` in Lean
-(`proofs/lean/RdraIsh/Lemma5Check.lean::check_sound`); it runs by hand, not in CI.
+(`proofs/lean/RdraIsh/Lemma5Check.lean::check_sound`); CI's `formal-verify` runs it.
 
 **Definition 4 (extended sub-lifecycle and quotient).** `X` is
 `reduce/extended.rs::Extended::build`: `restrict_to(S_v ∪ inputs)` without the havoc of `Triggered`
@@ -833,7 +834,7 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 
 | Field | Fact | How the code meets it |
 |---|---|---|
-| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); a debug or `shadow` build holds every step to `Wr(a)` (A1). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error); that `each_successor` executes the syntax as the Lean semantics does is read |
+| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); a debug or `shadow` build holds every step to `Wr(a)` (A1). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error). M also: `scripts/check-lean-syntax.sh` dumps every system the samples, the domain samples and the corpus build and decides `WF`, `Built` and `Hyp` on each with a checker proved sound in Lean (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `::SymAct.Fits.local_of_check`), in CI's `formal-verify`; that the dump renames the built system into the Lean syntax faithfully, and that `each_successor` executes the syntax as the Lean semantics does, are read |
 | `lemma5` | Lemma 5 (a)(b) | R: `split_faults`; the proof of Lemma 5 above |
 | `reads` | Lemma 5 (c), with a fold's reads those of `Fold::reads` | R: `split_faults` checks (c) with `Fold::reads` |
 | `shape` | `a`'s guard is its role conjuncts followed by its other conjuncts `og` | M: proved for the slot model (`SymActModel.lean::shape`); R: every build checks that each role binds what `Rows.cand` says (`ParamRole::binds_exists`, `build/syntax.rs`); that `candidate_slots` applies it before the guards is read |
@@ -1500,6 +1501,20 @@ random-graph test below, which also certifies every worklist partition it builds
   (`Monotone.lean::existence_monotone`). The three properties the claim names of
   `monotone_vars` (a column cyclic when a delete resets it, owners cyclic though a delete keeps
   them, the starting values listed through the checked `narrow::id8`) are read from it.
+
+  *Run-time certificate.* Every build checks both steps on what the reduction uses. For step
+  2, `split_faults` holds the topological order `split.rs::acyclic` finds for each input's
+  write graph to `split.rs::respects`: the order names each value once and every edge but a
+  self-loop goes forward in it, which no graph with a cycle allows (`Clause::Order`). For
+  step 1, `hypotheses.rs::rise_faults` walks every rise edge of the explored run of `X`, not
+  the representatives' alone, and checks that each raw input byte the rise changes moves
+  along an edge of that input's write graph in the cone (`Extended::input_graphs`, built by
+  `write_graphs`, the graph `monotone_vars` tests): the conclusion of `succ_covers` on each
+  step the run takes, whatever the guards give (`Hypothesis::Monotone`). A fault of either
+  decides the cone unreduced, with a warning; a debug or `shadow` build panics. What the
+  certificate does not cover: `Pre` itself; the bits, which have no write graph; silent
+  steps, which write no input (Lemma 5 (a)); an unobserved `S`, which is never explored; and
+  `s_cycles`, which reads `monotone_vars` of `X` without the witness (A15).
 - **A11** (folds): a folded guard is a function of its bit, the fact `exact` of Lemma 6, which
   step (a) derives from a reading of `fold_of` and `Fold::holds`, and which the `Twin::FoldHolds`
   twin checks against its reference. Two Kani harnesses (`reduce/fold.rs::proofs`) prove it
@@ -1777,8 +1792,13 @@ class the scan leaves out. The Lean model's `G6` does not mention the group. A g
 the pre-state owner of a `New` row whose parent's class does not move is outside the Lean model,
 and step 4 covers it on paper. Two more hypotheses enter. `WF`: a term reads, and an effect
 writes, a column or an owner on a row of its own entity, and every parameter it names exists.
-That the builder's typing gives `WF` is read from the code. `Built`: the two facts of the
-builder above. (G5) is the
+That the builder's typing gives `WF` is read from the code; every build checks `WF` and
+`Built` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`), and on every system the
+samples, the domain samples and the corpus build a checker proved sound in Lean decides `WF`,
+`Built` and `Hyp`, with the classes `Group::of` lets move
+(`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `scripts/check-lean-syntax.sh`
+in CI's `formal-verify`). No such system has the guard read step 4 covers. `Built`: the two
+facts of the builder above. (G5) is the
 semantics of a delete: it resets the row's columns, not its run marks, and keeps its owners.
 
 Outside `W` the commutation can fail. Take an absent row whose optional owner names a row, and a
@@ -1865,8 +1885,10 @@ step 1 of the proof keeps the rest. These are the hypotheses of
 since every `g ∈ G'_s` is in `G_s`. Over the slot model, the hypotheses of A18 reach the same
 end another way. Each of (G1)–(G4) in `Hyp` holds of a class that does not move, and `G6` does
 not mention the group. So marking more classes as not moving keeps `Hyp`, and
-`SymActions.lean::symOn` holds of the system with the smaller group. That `Hyp` keeps under marking a class as not moving is read off its definition,
-case by case. No Lean theorem states it. So the scan can always leave a class out and lose only
+`SymActions.lean::symOn` holds of the system with the smaller group. That `Hyp` keeps under
+marking a class as not moving is `proofs/lean/RdraIsh/SymFix.lean::SymAct.Sys.hyp_fix`: `Hyp`
+holds of the system with `moves` replaced by any choice that lets move only classes that
+moved. So the scan can always leave a class out and lose only
 reduction (**A20**, P-full). A *witness*
 shows that a rule is needed. It is a model on which dropping the rule (`explore/symmetry/mod.rs::dropped`,
 set per test or by `RDRA_ISH_DROP_RULE` in a `shadow` build) breaks the bisimulation or the

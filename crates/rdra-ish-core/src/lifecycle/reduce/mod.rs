@@ -798,7 +798,10 @@ impl TransitionSystem {
         // uses it. A split that fails is a tool bug; a debug or `shadow` build stops here
         // unless a test planted the fault (`dropped`).
         if let Some(fault) = self.split_faults(seeds, &split).first() {
-            crate::shadow_assert!(dropped("split_sides"), "shadow: split_with: {fault}");
+            crate::shadow_assert!(
+                dropped("split_sides") || dropped("acyclic_cycles"),
+                "shadow: split_with: {fault}"
+            );
             eprintln!(
                 "warning: the split of a cone failed its check ({fault}); deciding the cone unreduced (a tool bug)"
             );
