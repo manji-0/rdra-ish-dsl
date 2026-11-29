@@ -141,6 +141,16 @@ to S6), so a fault there would be shared by all of them.
   against the parser in both directions (S5). A legacy form is an error that names its current
   form (S6).
 
+### The front end
+
+The resolver and `build_model`, which make the `SemanticModel` every engine and the semantic
+reference read ([frontend.md](./frontend.md); claims F1 to F4), are shared the same way.
+
+- The built system does not depend on the layout of the source or the spelling of its names
+  (F1). The front end and the build return on every input (F2).
+- A reference to a name nothing declares is reported (F3), and a column a rule reads has a
+  variable, or the build stops (F4).
+
 ## Trust base and assumptions
 
 <a id="trust-base"></a>
@@ -163,7 +173,8 @@ verifies:
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the
   parser, `build_model`, the choice of a cone, the staging of a property cone's runs, the
   quotient tables of a reduced cone, and `TlaNames`. The parser's own guarantees, and the
-  libraries it rests on (logos, chumsky), are S1 to S6 of [syntax.md](./syntax.md).
+  libraries it rests on (logos, chumsky), are S1 to S6 of [syntax.md](./syntax.md); the front
+  end's are F1 to F4 of [frontend.md](./frontend.md).
 - **Paper arguments** that are sketches, not proofs: the nested case of the reduction (A8),
   the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
   [summary by evidence class](./claims.md#summary-by-evidence-class).
@@ -553,6 +564,15 @@ not a bound on what exists.
 - **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
   instead of an error has no live case.
 
+**The front end**
+
+- **F1.** Single-file models only, systems up to 600 states at two rows per entity; moving a
+  statement is not covered, as it can rename a rule or reorder a split use case's groups.
+- **F2.** No argument; the inputs are finite.
+- **F3.** One probe per name and context; a reference replaced by another declared name, which
+  resolves wrongly, is not probed.
+- **F4.** Only reads through `read_slot` are checked.
+
 **Process**
 
 - None of the CI checks is required: main has no branch protection and the repository no
@@ -573,6 +593,7 @@ not a bound on what exists.
 | [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model. Claims N1 to N18. |
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |
 | [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
+| [(f) The front end](./frontend.md) | The resolver and `build_model`: the built system does not depend on layout or spelling, the front end returns on every input, an unknown reference is reported, and a column a rule reads has a variable. Claims F1 to F4. |
 
 Each theme document takes its rows of the [claims inventory](./claims.md) as its table of
 contents: it states each of its claims as a proposition in the notation of
