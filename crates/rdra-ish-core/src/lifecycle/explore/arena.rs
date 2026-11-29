@@ -495,7 +495,8 @@ fn grown_in_store_order(len: usize, hash_of: impl Fn(u32) -> u64) -> HashTable<u
     for i in lost..u32::try_from(len).expect("states fit in u32") {
         table.insert_unique(hash_of(i), i, |&k| hash_of(k));
     }
-    super::table::check_grown(table.iter().copied(), len, table.capacity());
+    let held = (table.iter()).fold((0, 0), |(n, sum), &i| (n + 1, sum + u64::from(i)));
+    super::table::check_grown(held, len, table.capacity());
     table
 }
 

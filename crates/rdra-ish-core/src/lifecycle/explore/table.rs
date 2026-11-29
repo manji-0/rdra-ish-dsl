@@ -123,14 +123,20 @@ impl Table {
         None
     }
 
-    /// The indices its full buckets hold, in bucket order.
-    fn indices(&self) -> impl Iterator<Item = u32> + '_ {
-        (self.ctrl.iter().enumerate()).flat_map(move |(g, word)| {
-            let bytes = word.load(Ordering::Relaxed).to_ne_bytes();
-            (0..LANES)
-                .filter(move |&lane| bytes[lane] & EMPTY == 0)
-                .map(move |lane| self.idx[g * LANES + lane].load(Ordering::Relaxed))
-        })
+    /// How many indices its full buckets hold, and their sum.
+    #[cfg(not(kani))]
+    fn held(&self) -> (u64, u64) {
+        let (mut count, mut sum) = (0, 0);
+        for g in 0..=self.mask {
+            let mut full = !empty(self.ctrl[g].load(Ordering::Relaxed)) & HIGH;
+            while full != 0 {
+                let lane = (full.trailing_zeros() / 8) as usize;
+                count += 1;
+                sum += u64::from(self.idx[g * LANES + lane].load(Ordering::Relaxed));
+                full &= full - 1;
+            }
+        }
+        (count, sum)
     }
 
     /// Files `at` under `hash` in the first empty bucket its probe meets: the index first, then
@@ -155,17 +161,12 @@ impl Table {
 }
 
 /// Holds a table just grown to room for `cap` items to the `len` indices it was to be filed
-/// with, `0..len` (claim N2): it holds `len` indices whose sum is that of `0..len`, so an
-/// index left out on the way stops the run as a tool error (a debug or `shadow` build panics
-/// with `shadow:` first). Both tables call it, the shared one (`Writer::insert`) and
-/// hashbrown's (`arena.rs::grown_in_store_order`), once per growth: one pass over the buckets
-/// the growth has just written.
-pub(super) fn check_grown(indices: impl Iterator<Item = u32>, len: usize, cap: usize) {
-    let (mut count, mut sum) = (0u64, 0u64);
-    for i in indices {
-        count += 1;
-        sum += u64::from(i);
-    }
+/// with, `0..len`, given how many it holds and their sum (claim N2): `len` indices whose sum
+/// is that of `0..len`, so an index left out on the way stops the run as a tool error (a debug
+/// or `shadow` build panics with `shadow:` first). Both tables call it, the shared one
+/// (`Writer::insert`) and hashbrown's (`arena.rs::grown_in_store_order`), once per growth: one
+/// pass over the buckets the growth has just written.
+pub(super) fn check_grown((count, sum): (u64, u64), len: usize, cap: usize) {
     let n = len as u64;
     if count != n || sum != n * n.saturating_sub(1) / 2 {
         lost_on_growth(count, sum, n, cap);
@@ -262,7 +263,10 @@ impl Writer {
             for i in lost..id32(self.len) {
                 next.insert(hash_of(i), i);
             }
-            check_grown(next.indices(), self.len, cap);
+            // Left out under Kani: with it the insert harness ran past 9 minutes and 5 GB, and
+            // the harness's own look-ups catch a row lost here.
+            #[cfg(not(kani))]
+            check_grown(next.held(), self.len, cap);
             self.table = Arc::new(next);
             self.cap = cap;
         }

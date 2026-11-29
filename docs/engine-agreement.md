@@ -550,7 +550,9 @@ cargo kani -p rdra-ish-core --harness compare_negates_and_mirrors  # one harness
 (4 to 5 minutes) take several minutes each; `an_atom_reads_only_its_read_set` and
 `a_connective_reads_only_its_read_set` about a minute each; the two fold harnesses under two
 minutes each and up to 9 GB; the others under a minute (the two insert and look-up harnesses
-of `table.rs` 40 s at 1.7 GB and 13 s at 1.0 GB).
+of `table.rs` 19 s at 1.8 GB and 15 s at 1.2 GB; under Kani the growth check `check_grown` is
+left out of `Writer::insert`, since with it the first ran past 9 minutes and 5 GB, and the
+harness's own look-ups catch a row a growth loses).
 
 ### In CI
 

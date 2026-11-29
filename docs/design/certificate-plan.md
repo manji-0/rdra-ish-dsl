@@ -731,7 +731,8 @@ ship as R.
   table and in the generation current after any later insert) and
   `a_probe_finds_an_index_past_a_full_group` (16 buckets, two groups, up to 9 indices). Four
   indices stay in one group, so the second harness covers the probe's step past a full group.
-  They take 40 s at 1.7 GB and 13 s at 1.0 GB. A planted refile that skips index 0 and a probe
+  They take 19 s at 1.8 GB and 15 s at 1.2 GB, with `check_grown` left out under Kani (with
+  it the first ran past 9 minutes and 5 GB). A planted refile that skips index 0 and a probe
   that never reads lane 0 each fail them. A harness on hashbrown's table ran past 4 minutes
   and 5 GB at 4 states and is not kept.
 - R on every growth of either table (`table.rs::check_grown`, from `Writer::insert` and
@@ -744,9 +745,10 @@ ship as R.
   and `shadow` builds only.
 
 Measured at `RDRA_JOBS=1`, default `verify`, `RDRA_ISH_NO_PROOF_CACHE=1`, release builds of
-main and the branch, two interleaved runs each (C27 and C30 together; z3 included):
-patent-ops 84.49–84.50 → 84.58–84.62 G instructions (+0.1%), clinic-ops 247.05–247.07 →
-247.35–247.43 G (+0.1%). Max RSS was 196.9–201.8 → 196.4–200.6 MB and 1006–1008 → 1005.5–1008 MB.
+main and the branch, three interleaved runs each (C27 and C30 together; z3 included):
+patent-ops 84.49–84.51 → 84.58–84.67 G instructions (+0.1% to +0.2%), clinic-ops
+247.04–247.07 → 247.35–247.59 G (+0.1% to +0.2%). Max RSS was 196.9–206.2 → 196.4–202.0 MB
+and 1006–1009 → 998–1008 MB.
 Stdout and stderr were byte-identical.
 `explore/tests.rs::a_lost_or_missed_row_of_the_state_table_stops_the_run` plants both faults on
 both tables. The plan's premise that a lost row is a missed state does not hold. A look-up
@@ -767,7 +769,7 @@ answer read one batch late, which the check names. Tests:
 `tests/prove.rs::a_planted_mispairing_of_answers_stops_the_proof`. That test plants an unread
 batch and a stray `unsat` after a marker at each of a proof's first six batches, with a real
 z3. H4 is left resting on z3 printing each command's output in command order. Measured with
-C30 above (+0.1%, the two together). The replay ran locally with cvc5 1.4.0 on ec-site and
+C30 above (+0.1% to +0.2%, the two together). The replay ran locally with cvc5 1.4.0 on ec-site and
 patent-ops: 1,252 queries, 1,248 agreed, 4 unknown to z3, 0 disagreed, and both self-checks
 caught.
 
@@ -871,7 +873,7 @@ and the planted-bug test that every certificate needs (as
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
 | 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
-| 9 | optional (**Done**) | C26, C27, C30 | CI diversity, R, K | 5 d | CI (C26); C27 and C30 together, measured at `RDRA_JOBS=1` `verify`: +0.1% instructions on patent-ops and clinic-ops, max RSS within the spread, stdout byte-identical | H1 → two solvers on CI data (C26); H4 → R (C27); N2's table → K on the shared table, R on growth, M on look-up (C30) | 2a |
+| 9 | optional (**Done**) | C26, C27, C30 | CI diversity, R, K | 5 d | CI (C26); C27 and C30 together, measured at `RDRA_JOBS=1` `verify`: +0.1% to +0.2% instructions on patent-ops and clinic-ops, max RSS within the spread, stdout byte-identical | H1 → two solvers on CI data (C26); H4 → R (C27); N2's table → K on the shared table, R on growth, M on look-up (C30) | 2a |
 
 Total: about 75–80 agent-days (phases 1–4: 27; 5: 6; 6: 11; 7: 8; 8: 18–23; 9: 5).
 Phases 1–4 cover the default-path points where a silent wrong verdict rests on a reading,
