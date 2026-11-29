@@ -1943,4 +1943,74 @@ theorem owner_slot_other {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : S
   show getV (zmap (ownerCols M T s) X) v k = _
   rw [getV_zmap_owner hx hxk hen (hlen ▸ hkl) hvX, ownerAt_put_owners hlt hkl hr]
 
+/-! ## One binding of a Core₁ action -/
+
+theorem rowVar_of_ofEnt {bi v : Nat} (h : OfEnt T bi v) : RowVar T v := by
+  obtain ⟨x, hx, hk⟩ := h
+  rcases hk with hk | ⟨n, b, hk⟩
+  · exact ⟨x, hx, Or.inl ⟨bi, hk⟩⟩
+  · exact ⟨x, hx, Or.inr ⟨bi, n, b, hk⟩⟩
+
+/-- An owner var sets no row var. -/
+theorem notRowVar_owner (hE : entsOk T = true) {v c p : Nat} {x : Var} (hx : T.var? v = some x)
+    (hk : x.kind = .owner c p) : NotRowVar T v := by
+  refine ⟨fun e' en hen hev => ?_, fun y hy => ?_⟩
+  · obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hE hen
+    rw [hev, hx] at hxe; cases hxe
+    rw [hk] at hxk; cases hxk
+  · rw [hx] at hy; cases hy
+    exact ⟨fun e n b h => (by rw [hk] at h; cases h), fun e h => (by rw [hk] at h; cases h)⟩
+
+theorem ownerEff_of (hE : entsOk T = true) {o : Eff} (h : isOwnerAssign T o = true) :
+    OwnerEff T o := by
+  unfold isOwnerAssign at h
+  split at h
+  · rename_i v rhs
+    simp only [Option.any_eq_true] at h
+    obtain ⟨x, hx, hk⟩ := h
+    split at hk
+    · rename_i c p hkd
+      exact ⟨v, _, rfl, notRowVar_owner hE hx hkd⟩
+    · cases hk
+  · rename_i v
+    simp only [Option.any_eq_true] at h
+    obtain ⟨x, hx, hk⟩ := h
+    split at hk
+    · rename_i c p hkd
+      exact ⟨v, _, rfl, notRowVar_owner hE hx hkd⟩
+    · cases hk
+  · cases h
+
+/-- The guards of a Core₁ action on `enc1 s` and a successor `G t₀` are those of its row part on
+`enc s` and `t₀`, and the D9 guards. -/
+theorem guards_split {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {b : Built.Action}
+    (hbi : bent M T a.ent = some bi) (hkey : keyOk M T a e bi b = true)
+    (hloc : ∀ g ∈ (strip T b).guards, Built.Pred.local T bi g) (k : Nat) (ps : List Nat)
+    {t t₀ : Built.State} (ht : ∀ v, OfEnt T bi v → getV t v k = getV t₀ v k) :
+    (b.guards.all fun g => T.eval (enc1 M T s) t (k :: ps) [] g) =
+      ((strip T b).guards.all (fun g => T.eval (enc M T s) t₀ [k] [] g) &&
+        decide (a.kind = .delete → M.deleteOk s a.ent k = true)) := by
+  have hd := d9_iff hc hI hbi hkey t (k :: ps)
+  simp only [List.getD_cons_zero] at hd
+  rw [Bool.eq_iff_iff]
+  simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  have hrow : ∀ g ∈ (strip T b).guards,
+      T.eval (enc1 M T s) t (k :: ps) [] g = T.eval (enc M T s) t₀ [k] [] g := by
+    intro g hg
+    rw [eval_params g (hloc g hg) []]
+    simp only [List.getD_cons_zero]
+    exact eval_local (fun v hv => getV_enc1_row (rowVar_of_ofEnt hv) k) ht g (hloc g hg) []
+  constructor
+  · intro h
+    refine ⟨fun g hg => ?_, hd.mp fun g hgm _ => h g hgm⟩
+    rw [← hrow g hg]
+    exact h g (List.mem_filter.mp hg).1
+  · intro ⟨h1, h2⟩ g hg
+    cases hd9 : (isD9 g).isSome
+    · have hgs : g ∈ (strip T b).guards := List.mem_filter.mpr ⟨hg, by simpa using hd9⟩
+      rw [hrow g hgs]
+      exact h1 g hgs
+    · exact hd.mpr h2 g hg hd9
+
 end RdraIsh.Deep
