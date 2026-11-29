@@ -439,6 +439,14 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.ExampleTwo.swap_violated
 #print axioms RdraIsh.Deep.Model.mem_succActs
 #print axioms RdraIsh.Deep.check_sound
+#print axioms RdraIsh.Deep.check1_sound
+#print axioms RdraIsh.Deep.reach_enc1
+#print axioms RdraIsh.Deep.succ_enc1
+#print axioms RdraIsh.Deep.inv_succ1
+#print axioms RdraIsh.Deep.inits_enc1
+#print axioms RdraIsh.Deep.bind_step1
+#print axioms RdraIsh.Deep.d9_iff
+#print axioms RdraIsh.Deep.owner_slot_create
 #print axioms RdraIsh.Deep.reach_enc
 #print axioms RdraIsh.Deep.succ_enc
 #print axioms RdraIsh.Deep.inv_succ

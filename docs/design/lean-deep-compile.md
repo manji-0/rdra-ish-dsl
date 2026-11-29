@@ -113,7 +113,10 @@ owner each assignment writes is the encoding of the owner `fillOwners` gives the
 (`owner_slot_create`; `rank` relates a key to its param). With Core₀'s `slot_step` on the row
 part these give one binding (`bind_step1`), one action (`act_step1`), the successors
 (`succ_enc1`), the invariant (`Inv1`, `inv_succ1`) and the reachable graphs (`reach_enc1`). The
-initial owners (D4: Base, Identity, Any) add a product of starts on both sides.
+initial owners (D4: Base, Identity, Any) add a product of starts on both sides
+(`Deep/Local1Init.lean::inits_enc1`, `inits_inv1`). `Local1Init.lean::check1_sound` is the
+theorem: if `check1 M T β` holds, the built system's reachable graph is the model's under
+`enc1`, actions by name, at every number of slots.
 
 `Deep/Local1.lean::check1` is the check (`keyOk` the key part, `strip` the action the row part
 reads, `ownerStartOk` the starts of D4). On 2026-11-29 the 20 systems of the dump in `Core₁` all

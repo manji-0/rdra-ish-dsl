@@ -913,3 +913,21 @@ theorem inits_inv1 (h : check1 M T β = true) : ∀ s ∈ M.inits β, Inv1 M T �
   fun _ hs => inv_init1 (Checked1.of h) (check1_core1 h) hs
 
 end RdraIsh.Deep
+
+/-! ## The theorem for `Core₁` -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS} {β : Bounds}
+
+/-- The soundness of the local check of `Core₁` (docs/design/lean-deep-compile.md, "Core₁"):
+if `check1 M T β` holds, the built system's reachable states are the encodings `enc1` of the
+model's reachable states, and from each, the built steps by the action of a name are the
+encodings of the model's steps by the action of that name. -/
+theorem check1_sound (hc : check1 M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc1 M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) :=
+  reach_enc1 (Checked1.of hc) (inits_enc1 hc) (inits_inv1 hc)
+
+end RdraIsh.Deep
