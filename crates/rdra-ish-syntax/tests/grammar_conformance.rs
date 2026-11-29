@@ -19,6 +19,9 @@ use rdra_ish_syntax::parse;
 use rdra_ish_syntax::parser::lex;
 use rdra_ish_syntax::token::Token;
 
+#[macro_use]
+mod shard;
+
 // ── The grammar of syntax.md ────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -699,8 +702,28 @@ fn every_error_free_sample_is_in_the_written_grammar() {
     assert!(checked > 100, "only {checked} error-free files");
 }
 
-#[test]
-fn the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs() {
+// The cases in shards, so that each test stays in a pull request's 10 s a test. Every shard
+// draws every case, which is cheap, and judges its own.
+shards!(parser_and_grammar_agree, of 3:
+    the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs_shard_0 = 0,
+    the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs_shard_1 = 1,
+    the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs_shard_2 = 2,
+);
+
+/// Per shard, at least how many inputs both sides accept and how many neither does: more than
+/// 400 and 1,000 over the shards.
+const AGREE_AT_LEAST: [(usize, usize); 3] = [(134, 334), (134, 334), (133, 333)];
+const _: () = {
+    let (mut both, mut neither, mut i) = (0, 0, 0);
+    while i < AGREE_AT_LEAST.len() {
+        both += AGREE_AT_LEAST[i].0;
+        neither += AGREE_AT_LEAST[i].1;
+        i += 1;
+    }
+    assert!(both > 400 && neither > 1_000);
+};
+
+fn parser_and_grammar_agree(shard: usize, of: usize) {
     let g = read_grammar();
     let clause_list = clause_words();
     let clauses: BTreeSet<String> = clause_list.iter().cloned().collect();
@@ -713,8 +736,7 @@ fn the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs() {
         rng: Rng(0x2F69_3C1B_A5E7_D480),
         out: Vec::new(),
     };
-    let mut used = BTreeSet::new();
-    let (mut both, mut neither, mut side) = (0, 0, 0);
+    let mut cases = Vec::new();
     for case in 0..1_200 {
         gen.out.clear();
         // One to three items, each from a random alternative of `item`.
@@ -767,6 +789,11 @@ fn the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs() {
             }
             inputs.push(m.join(" "));
         }
+        cases.push(inputs);
+    }
+    let mut used = BTreeSet::new();
+    let (mut both, mut neither, mut side) = (0, 0, 0);
+    for (case, inputs) in shard::shard(cases, shard, of) {
         for src in inputs {
             let v = judge(&g, &clauses, &src, &mut used);
             assert!(
@@ -789,16 +816,31 @@ fn the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs() {
         }
     }
     // The inputs are worth something only if both outcomes are common.
+    let (both_floor, neither_floor) = AGREE_AT_LEAST[shard];
     assert!(
-        both > 400 && neither > 1_000,
+        both >= both_floor && neither >= neither_floor,
         "both {both}, neither {neither}, side {side}"
     );
-    let missing: Vec<&String> = g.order.iter().filter(|r| !used.contains(*r)).collect();
+    let missing: Vec<&String> = (g.order.iter())
+        .filter(|r| !used.contains(*r) && !MAY_MISS[shard].contains(&r.as_str()))
+        .collect();
     assert!(
         missing.is_empty(),
         "no input both sides accept uses the rules {missing:?}"
     );
+    // A rule this shard may leave unused is used in another shard.
+    for rule in MAY_MISS[shard] {
+        assert!(
+            MAY_MISS.iter().any(|other| !other.contains(rule)),
+            "no shard uses the rule {rule}"
+        );
+    }
 }
+
+/// Per shard, the rules no input of it that both sides accept may use. Every rule is used in
+/// some shard (each shard checks that the rules it may leave are used in another), so the
+/// shards together use every rule, as the 1,200 cases did when one test ran them all.
+const MAY_MISS: [&[&str]; 3] = [&["membership"], &["membership"], &[]];
 
 /// A side condition is reported by its own message even when more of the file follows it. Each
 /// of these was reported as an unexpected token after it while its check failed the parse
