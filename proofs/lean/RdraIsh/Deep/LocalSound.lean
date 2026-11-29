@@ -610,3 +610,151 @@ theorem effects_touch (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params 
   exact (hk.2 c0 (List.mem_filter.mp hc0).1).2
 
 end RdraIsh.Deep
+
+/-! ## The model's steps in Core₀ (lemma S1) -/
+
+namespace RdraIsh.Deep
+
+/-- The guards an action reads: its own and those of its writes' choices. -/
+def Act.guards (a : Act) : List Guard :=
+  a.guard :: a.writes.flatMap fun w => w.choices.filterMap (·.guard)
+
+theorem mem_product_guard : ∀ (opts : List (Nat × List (Val × Option Guard)))
+    (pick : List (Nat × Val × Option Guard)), pick ∈ product opts →
+    ∀ y ∈ pick, ∃ o ∈ opts, (y.2.1, y.2.2) ∈ o.2
+  | [], pick, h, y, hy => by simp [product] at h; subst h; simp at hy
+  | (col, os) :: rest, pick, h, y, hy => by
+    simp only [product, List.mem_flatMap, List.mem_map] at h
+    obtain ⟨⟨v, g⟩, hvg, tail, htail, rfl⟩ := h
+    simp only [List.mem_cons] at hy
+    rcases hy with rfl | hy
+    · exact ⟨(col, os), List.mem_cons_self .., hvg⟩
+    · obtain ⟨o, ho, hm⟩ := mem_product_guard rest tail htail y hy
+      exact ⟨o, List.mem_cons_of_mem _ ho, hm⟩
+
+theorem mem_options_guard {m : Nat} {cols : List Col} {r : Row} {read : Src → Option Val}
+    {w : Write} {v : Val} {g : Option Guard} (h : (v, g) ∈ w.options m cols r read) :
+    ∃ c ∈ w.choices, g = c.guard := by
+  simp only [Write.options, List.mem_flatMap] at h
+  obtain ⟨c, hc, h⟩ := h
+  refine ⟨c, hc, ?_⟩
+  split at h
+  · simp at h
+  · split at h
+    · split at h
+      · simp at h; exact h.2
+      · simp at h
+    · split at h
+      · split at h
+        · simp only [List.mem_map, List.mem_filter] at h
+          obtain ⟨_, _, h⟩ := h
+          exact (Prod.mk.inj h).2.symm
+        · simp at h
+      · simp at h; exact h.2
+
+theorem filterMap_congr' {α β : Type} {f g : α → Option β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.filterMap f = l.filterMap g
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.filterMap_cons, h x (List.mem_cons_self ..),
+      filterMap_congr' fun y hy => h y (List.mem_cons_of_mem _ hy)]
+
+/-- `Act.post` reads its guard predicate only on the action's guards. -/
+theorem post_congr {a : Act} {m : Nat} {e : Ent} {h1 h2 : Row → Guard → Bool}
+    {parent : Row → Nat → Nat → Option Val} {owners : List (Option Nat)} {r : Row}
+    (h : ∀ x, ∀ g ∈ Act.guards a, h1 x g = h2 x g) :
+    a.post m e h1 parent owners r = a.post m e h2 parent owners r := by
+  have hg : ∀ x, h1 x a.guard = h2 x a.guard := fun x => h x _ (List.mem_cons_self ..)
+  unfold Act.post
+  split
+  · rw [hg r]
+  · apply filterMap_congr'
+    intro pick hpick
+    dsimp only
+    refine ite_congr (propext ?_) (fun _ => rfl) (fun _ => rfl)
+    simp only [hg, Bool.and_eq_true, List.all_eq_true]
+    refine and_congr Iff.rfl ?_
+    -- Every guard of the pick is a choice's guard of one of the action's writes.
+    have hmem : ∀ y ∈ pick, ∀ g', y.2.2 = some g' → g' ∈ Act.guards a := by
+      intro y hy g' hg'
+      obtain ⟨o, ho, hyo⟩ := mem_product_guard _ pick hpick y hy
+      simp only [List.mem_append, List.mem_map] at ho
+      rcases ho with ⟨w, hw, rfl⟩ | ho
+      · obtain ⟨c, hc, hcg⟩ := mem_options_guard hyo
+        refine List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨w, hw, ?_⟩)
+        exact List.mem_filterMap.mpr ⟨c, hc, hcg ▸ hg'⟩
+      · split at ho
+        · simp only [List.mem_map] at ho
+          obtain ⟨_, _, rfl⟩ := ho
+          simp only [List.mem_map] at hyo
+          obtain ⟨_, _, hyo⟩ := hyo
+          rw [← (Prod.mk.inj hyo).2] at hg'
+          simp at hg'
+        · simp at ho
+    refine ⟨fun hall y hy => ?_, fun hall y hy => ?_⟩
+    · have := hall y hy
+      cases hy2 : y.2.2 with
+      | none => simp
+      | some g' =>
+        rw [hy2] at this
+        simpa [h _ g' (hmem y hy g' hy2)] using this
+    · have := hall y hy
+      cases hy2 : y.2.2 with
+      | none => simp
+      | some g' =>
+        rw [hy2] at this
+        simpa [h _ g' (hmem y hy g' hy2)] using this
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+/-- On a guard of the step's row, without quantifiers, `Model.guardHolds` reads the row it is
+given, whatever the state, slot and other row. -/
+theorem guardHolds_row (M : Model) (s : State) (i k : Nat) (x : Row) {g : Guard}
+    (hg : ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []) :
+    M.guardHolds s i k none x g = rowHolds x g := by
+  simp only [Model.guardHolds, rowHolds]
+  rw [Bool.eq_iff_iff]
+  simp only [List.all_eq_true]
+  have hrd : ∀ rd ∈ g, M.readHolds s i k x none rd = rd.body.eval x := by
+    intro rd hm
+    obtain ⟨hp, hq⟩ := hg rd hm
+    simp [Model.readHolds, hp, hq]
+  exact ⟨fun h rd hm => hrd rd hm ▸ h rd hm, fun h rd hm => (hrd rd hm).symm ▸ h rd hm⟩
+
+theorem flatMap_congr' {α β : Type} {f g : α → List β} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.flatMap f = l.flatMap g
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.flatMap_cons, h x (List.mem_cons_self ..),
+      flatMap_congr' fun y hy => h y (List.mem_cons_of_mem _ hy)]
+
+theorem options_read_congr {m : Nat} {cols : List Col} {r : Row} {read1 read2 : Src → Option Val}
+    {w : Write} (h : ∀ c ∈ w.choices, c.copy = none) :
+    w.options m cols r read1 = w.options m cols r read2 := by
+  simp only [Write.options]
+  apply flatMap_congr'
+  intro c hc
+  simp [h c hc]
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+/-- Without copies, `Act.post` never reads a parent. -/
+theorem post_parent_congr {a : Act} {m : Nat} {e : Ent} {h : Row → Guard → Bool}
+    {p1 p2 : Row → Nat → Nat → Option Val} {owners : List (Option Nat)} {r : Row}
+    (hc : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) :
+    a.post m e h p1 owners r = a.post m e h p2 owners r := by
+  unfold Act.post
+  split
+  · rfl
+  · dsimp only
+    congr 2
+    congr 1
+    apply List.map_congr_left
+    intro w hw
+    rw [options_read_congr (hc w hw)]
+
+end RdraIsh.Deep
