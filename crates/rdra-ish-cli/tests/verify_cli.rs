@@ -2489,10 +2489,18 @@ fn certify_compares_the_system_and_its_cones_with_the_reference() {
         "{stderr}"
     );
     assert!(!stderr.contains("ReferenceFault"), "{stderr}");
-    let (_, stdout, _) = run("samples/formal-verification/one_to_one_shared.rdra");
+    // Keys, a child and its parent in one step, and a cone that frees slots.
+    let (_, stdout, stderr) = run("samples/formal-verification/one_to_one_shared.rdra");
     assert!(
         stdout.lines().any(|l| l
-            == "certify: not compared with the semantic reference: outside the subset: a foreign key"),
+            == "certify: 3 of 4 systems (the whole system and its cones) equal the semantic reference (60 states, 79 edges); not compared: 1 not an exact cone"),
+        "{stdout}"
+    );
+    assert!(!stderr.contains("ReferenceFault"), "{stderr}");
+    let (_, stdout, _) = run("samples/formal-verification/cross_order_payment.rdra");
+    assert!(
+        stdout.lines().any(|l| l
+            == "certify: not compared with the semantic reference: outside the subset: a multi-entity forbidden"),
         "{stdout}"
     );
     let _ = std::fs::remove_dir_all(&tmp);

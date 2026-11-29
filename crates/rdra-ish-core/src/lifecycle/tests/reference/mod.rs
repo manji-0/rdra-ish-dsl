@@ -182,15 +182,15 @@ fn the_builder_agrees_with_the_reference_on_the_corpus() {
         }
     }
     tally.report("corpus");
-    // 91 systems and 15 violated rules on 2026-11-28: a case that leaves the subset, or a
-    // subset that shrinks, shows here.
+    // 212 systems and 43 violated rules on 2026-11-29 (91 and 15 before keys and
+    // quantifiers): a case that leaves the subset, or a subset that shrinks, shows here.
     assert!(
-        tally.systems >= 90,
+        tally.systems >= 205,
         "only {} systems compared",
         tally.systems
     );
     assert!(
-        tally.violated >= 15,
+        tally.violated >= 40,
         "only {} violated rules",
         tally.violated
     );
@@ -212,16 +212,17 @@ fn certify_finds_no_difference_on_the_corpus() {
         }
         b
     };
-    // 68 whole systems and 82 cones on 2026-11-29: a subset that shrinks, or a cone left out,
-    // shows here.
-    certify_corpus(&[&one, &per_entity], 65, 80);
+    // 140 whole systems and 238 cones on 2026-11-29 (68 and 82 before keys and quantifiers): a
+    // subset that shrinks, or a cone left out, shows here.
+    certify_corpus(&[&one, &per_entity], 135, 230);
 }
 
 /// As above at the bound `verify` defaults to, on main only (.config/nextest.toml).
 #[test]
 fn certify_finds_no_difference_on_the_corpus_at_two_instances() {
-    // 37 whole systems and 44 cones on 2026-11-29; the rest pass 20,000 states.
-    certify_corpus(&[&|_: &SemanticModel| Bounds::VERIFY], 35, 40);
+    // 73 whole systems and 122 cones on 2026-11-29 (37 and 44 before keys and quantifiers);
+    // the rest pass 20,000 states.
+    certify_corpus(&[&|_: &SemanticModel| Bounds::VERIFY], 70, 115);
 }
 
 /// `certify_all` on the corpus at each of `at`'s bounds; at least `whole` whole systems and
@@ -272,12 +273,35 @@ fn the_builder_agrees_with_the_reference_on_many_random_models() {
     sweep(300..3_000, "random 300..3000");
 }
 
+/// The builder's system equals the reference's on random models with keys and quantifiers
+/// (`gen::keyed_model`): the seeds a pull request runs.
+#[test]
+fn the_builder_agrees_with_the_reference_on_random_keyed_models() {
+    sweep_with(gen::keyed_model, 0..200, "keyed 0..200", 7);
+}
+
+/// As above on more seeds, on main only (.config/nextest.toml).
+#[test]
+fn the_builder_agrees_with_the_reference_on_many_random_keyed_models() {
+    sweep_with(gen::keyed_model, 200..3_000, "keyed 200..3000", 7);
+}
+
 fn sweep(seeds: std::ops::Range<u64>, what: &str) {
+    sweep_with(gen::model, seeds, what, 9);
+}
+
+/// The models of `seeds` from `gen`, each compared; at least `tenths` of them in the subset.
+fn sweep_with(
+    gen: fn(u64) -> (String, Bounds),
+    seeds: std::ops::Range<u64>,
+    what: &str,
+    tenths: usize,
+) {
     let mut tally = Tally::default();
     let mut invalid = Vec::new();
     let count = seeds.end - seeds.start;
     for seed in seeds {
-        let (src, b) = gen::model(seed);
+        let (src, b) = gen(seed);
         if std::env::var("RDRA_REF_SEED").is_ok_and(|s| s == seed.to_string()) {
             eprintln!("seed {seed}:\n{src}");
         }
@@ -298,7 +322,7 @@ fn sweep(seeds: std::ops::Range<u64>, what: &str) {
         "the generator wrote models that do not build: seeds {invalid:?}"
     );
     assert!(
-        tally.systems * 10 >= count as usize * 9,
+        tally.systems * 10 >= count as usize * tenths,
         "{what}: only {} of {count} compared",
         tally.systems
     );
