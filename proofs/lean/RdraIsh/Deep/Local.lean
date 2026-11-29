@@ -127,17 +127,26 @@ def Built.Action.local (T : TS) (e : Nat) (kind : Kind) (b : Built.Action) : Boo
 
 /-! ## The check -/
 
-/-- The built state of `T` with every slot at base (absent) but slot 0 of entity `e`, which
-holds the existence and values `x` encodes. -/
-def oneRow (T : TS) (e : Nat) (en : Built.Ent) (ex : Nat) (vals : List (Nat × Nat)) :
-    Built.State :=
-  let s : Built.State := T.vars.zipIdx.map fun (v, _) =>
+/-- The built state of `T` with every var at its base on each slot of its entity. -/
+def baseState (T : TS) : Built.State :=
+  T.vars.map fun v =>
     let slots := match v.kind with
       | .exists e' | .column e' _ _ | .run e' _ => (T.ent? e').map (·.slots) |>.getD 1
       | .owner c _ => (T.ent? c).map (·.slots) |>.getD 1
       | .other => 1
     List.replicate slots v.base
-  vals.foldl (fun s (v, x) => setV s v 0 x) (setV s en.exists 0 ex)
+
+/-- `t` with slot `k` of built entity `en` holding existence `ex` and the values `vals` of its
+vars. -/
+def putRow (t : Built.State) (en : Built.Ent) (k ex : Nat) (vals : List (Nat × Nat)) :
+    Built.State :=
+  vals.foldl (fun t (v, x) => setV t v k x) (setV t en.exists k ex)
+
+/-- The built state of `T` with every slot at base (absent) but slot 0 of entity `e`, which
+holds the existence and values `x` encodes. -/
+def oneRow (T : TS) (_e : Nat) (en : Built.Ent) (ex : Nat) (vals : List (Nat × Nat)) :
+    Built.State :=
+  putRow (baseState T) en 0 ex vals
 
 /-- Row `x` of entity `ei` as the built system holds it: its existence and the value of each
 column that has a var. -/

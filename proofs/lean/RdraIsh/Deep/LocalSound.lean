@@ -841,3 +841,85 @@ theorem succ_core0 {M : Model} (hc : Core0 M) {m : Nat} {s t : State} :
     exact hr
 
 end RdraIsh.Deep
+
+/-! ## Rows put into a built state -/
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- Writing a list of values to vars of `e`, at slot `k` of one state and `k'` of another,
+keeps the row and the shapes. -/
+theorem foldl_pairs_agree : ∀ (xs : List (Nat × Nat)), (∀ p ∈ xs, OfEnt T e p.1) →
+    ∀ {t t' : Built.State} {k k' : Nat}, Agree T e t t' k k' → Sh T e t k → Sh T e t' k' →
+      Agree T e (xs.foldl (fun t (v, x) => setV t v k x) t)
+        (xs.foldl (fun t (v, x) => setV t v k' x) t') k k' ∧
+      Sh T e (xs.foldl (fun t (v, x) => setV t v k x) t) k ∧
+      Sh T e (xs.foldl (fun t (v, x) => setV t v k' x) t') k'
+  | [], _, _, _, _, _, ht, hsh, hsh' => ⟨ht, hsh, hsh'⟩
+  | (v, x) :: xs, hv, _, _, _, _, ht, hsh, hsh' => by
+    simp only [List.foldl_cons]
+    exact foldl_pairs_agree xs (fun p hp => hv p (List.mem_cons_of_mem _ hp))
+      (ht.setV hsh hsh' (hv _ (List.mem_cons_self ..))) (hsh.setV _ _ _) (hsh'.setV _ _ _)
+
+theorem foldl_pairs_touch {k : Nat} {S : Built.State} : ∀ (xs : List (Nat × Nat)),
+    (∀ p ∈ xs, OfEnt T e p.1) → ∀ {t : Built.State}, Touch T e S t k →
+      Touch T e S (xs.foldl (fun t (v, x) => setV t v k x) t) k
+  | [], _, _, h => h
+  | (v, x) :: xs, hv, _, h => by
+    simp only [List.foldl_cons]
+    exact foldl_pairs_touch xs (fun p hp => hv p (List.mem_cons_of_mem _ hp))
+      (h.setV (hv _ (List.mem_cons_self ..)))
+
+theorem putRow_agree {en : Built.Ent} (hx : OfEnt T e en.exists) {ex : Nat}
+    {xs : List (Nat × Nat)} (hxs : ∀ p ∈ xs, OfEnt T e p.1) {t t' : Built.State} {k k' : Nat}
+    (ht : Agree T e t t' k k') (hsh : Sh T e t k) (hsh' : Sh T e t' k') :
+    Agree T e (putRow t en k ex xs) (putRow t' en k' ex xs) k k' ∧
+      Sh T e (putRow t en k ex xs) k ∧ Sh T e (putRow t' en k' ex xs) k' :=
+  foldl_pairs_agree xs hxs (ht.setV hsh hsh' hx) (hsh.setV _ _ _) (hsh'.setV _ _ _)
+
+theorem putRow_touch {en : Built.Ent} (hx : OfEnt T e en.exists) {ex : Nat}
+    {xs : List (Nat × Nat)} (hxs : ∀ p ∈ xs, OfEnt T e p.1) {S t : Built.State} {k : Nat}
+    (h : Touch T e S t k) : Touch T e S (putRow t en k ex xs) k :=
+  foldl_pairs_touch xs hxs (h.setV hx)
+
+/-- Two built states of one shape with the same value everywhere are equal. -/
+theorem state_ext {a b : Built.State} (hl : a.length = b.length)
+    (hi : ∀ v, (a.getD v []).length = (b.getD v []).length)
+    (hv : ∀ v j, getV a v j = getV b v j) : a = b := by
+  apply List.ext_getElem hl
+  intro v hva hvb
+  have hlen := hi v
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hva,
+    List.getElem?_eq_getElem hvb, Option.getD_some] at hlen
+  apply List.ext_getElem hlen
+  intro j hja hjb
+  have := hv v j
+  simp only [getV, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hva,
+    List.getElem?_eq_getElem hvb, Option.getD_some, List.getElem?_eq_getElem hja,
+    List.getElem?_eq_getElem hjb] at this
+  exact this
+
+theorem Both.mem_right {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, Both R l l' → ∀ y ∈ l', ∃ x ∈ l, R x y
+  | [], [], _, y, hy => by simp at hy
+  | x :: xs, y' :: ys, ⟨hxy, hr⟩, y, hy => by
+    rcases List.mem_cons.mp hy with rfl | hy
+    · exact ⟨x, List.mem_cons_self .., hxy⟩
+    · obtain ⟨x', hx', h⟩ := Both.mem_right hr y hy
+      exact ⟨x', List.mem_cons_of_mem _ hx', h⟩
+  | [], _ :: _, h, _, _ => by simp [Both] at h
+  | _ :: _, [], h, _, _ => by simp [Both] at h
+
+theorem Both.mem_left {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, Both R l l' → ∀ x ∈ l, ∃ y ∈ l', R x y
+  | [], [], _, x, hx => by simp at hx
+  | x' :: xs, y :: ys, ⟨hxy, hr⟩, x, hx => by
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨y, List.mem_cons_self .., hxy⟩
+    · obtain ⟨y', hy', h⟩ := Both.mem_left hr x hx
+      exact ⟨y', List.mem_cons_of_mem _ hy', h⟩
+  | [], _ :: _, h, _, _ => by simp [Both] at h
+  | _ :: _, [], h, _, _ => by simp [Both] at h
+
+end RdraIsh.Deep
