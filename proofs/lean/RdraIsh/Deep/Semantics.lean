@@ -207,14 +207,26 @@ def State.row (s : State) (e i : Nat) : Row := (s.rows e).getD i { ex := .absent
 def State.presentSlots (s : State) (p : Nat) : List Nat :=
   (List.range (s.rows p).length).filter fun j => (s.row p j).ex == .present
 
+/-- The action reads the parent its row names on key `ki`: a guard, or the guard of a write's
+choice, reads it (`At.parent ki`), or a copy reads a column of it. Such a step binds that
+parent (D7 `Parent`), so a row it creates takes it as its owner, `.optional()` or not. -/
+def Act.readsParent (a : Act) (ki : Nat) : Bool :=
+  let reads (g : Guard) : Bool := g.any (·.place == .parent ki)
+  reads a.guard || a.writes.any fun w => w.choices.any fun c =>
+    (c.guard.map reads).getD false ||
+      match c.copy with
+      | some (.parent k _) => k == ki
+      | _ => false
+
 /-- The owners a created child's row may take, one list per key in key order (D7 `Parent`,
-D8): on a mandatory key, any present slot of the parent, which the step binds; under
-`.optional()`, unlinked. Rows a step updates or deletes keep their owners, so for them this
+D8): on a mandatory key, or an `.optional()` one whose parent the step reads
+(`Act.readsParent`), any present slot of the parent, which the step binds; on another
+`.optional()` key, unlinked. Rows a step updates or deletes keep their owners, so for them this
 is the base owners, which `Act.post` does not read. -/
 def Act.ownerChoices (a : Act) (e : Ent) (s : State) : List (List (Option Nat)) :=
   if a.kind = .create then
-    cartesian <| e.keys.map fun k =>
-      if k.optional then [none] else (s.presentSlots k.parent).map some
+    cartesian <| e.keys.zipIdx.map fun (k, ki) =>
+      if k.optional && !a.readsParent ki then [none] else (s.presentSlots k.parent).map some
   else [e.baseOwners]
 
 /-- Whether a quantifier's count meets its bound (D5). -/
@@ -307,6 +319,14 @@ def Write.options (m : Nat) (cols : List Col) (r : Row) (read : Src → Option V
       | none => []
     else [(c.val, c.guard)]
 
+/-- The source column of a write that is one copy from the row itself. -/
+def Write.ownCopy (w : Write) : Option Nat :=
+  match w.choices with
+  | [c] => match c.copy with
+    | some (.own sc) => some sc
+    | _ => none
+  | _ => none
+
 /-- Every way to pick one option per write, each tagged with its column: the product of
 D8's choices. -/
 def product : List (Nat × List (Val × Option Guard)) → List (List (Nat × Val × Option Guard))
@@ -321,8 +341,8 @@ writes then fork the row, one successor per pick: on a created row each variatio
 write names forks over its values. A pick is kept when its guards and the action's guard hold
 (`holds`), read on the successor for a created row and on `r` otherwise. A copy reads, through
 `parent`, the parent a key of the row names, before the step; from the row itself it reads
-the row as the step starts it (base values for a created row), which differs from D8's "after
-the step" only when the step also writes the source column. -/
+the row before the step when the step updates it, and after the step when it creates it
+(`Write.ownCopy`), and a copied value outside the column's domain leaves no successor. -/
 def Act.post (a : Act) (m : Nat) (e : Ent) (holds : Row → Guard → Bool)
     (parent : Row → Nat → Nat → Option Val) (owners : List (Option Nat)) (r : Row) :
     List Row :=
@@ -344,9 +364,20 @@ def Act.post (a : Act) (m : Nat) (e : Ent) (holds : Row → Guard → Bool)
       else []
     let opts := a.writes.map (fun w => (w.col, w.options m e.cols r read)) ++ forks
     (product opts).filterMap fun pick =>
-      let next : Row := { start with vals := pick.foldl (fun vs (c, v, _) => vs.set c v) start.vals }
+      let next₀ : Row := { start with vals := pick.foldl (fun vs (c, v, _) => vs.set c v) start.vals }
+      -- D8: a created row's copy from itself reads the row after the step.
+      let next : Row := if kind = .create then
+          { next₀ with vals := a.writes.foldl (fun vs w =>
+              match w.ownCopy with
+              | some sc => vs.set w.col (next₀.get sc)
+              | none => vs) next₀.vals }
+        else next₀
+      let fits := a.writes.all fun w =>
+        w.choices.all (·.copy.isNone) ||
+          (e.cols[w.col]?.map fun col => (col.domain m).contains (next.get w.col)).getD false
       let reads := if kind = .create then next else r
-      let ok := holds reads a.guard && pick.all fun (_, _, g) => (g.map (holds reads)).getD true
+      let ok := fits && holds reads a.guard &&
+        pick.all fun (_, _, g) => (g.map (holds reads)).getD true
       if ok then some next else none
 
 /-- Column `c` of the parent a row of entity `ent` names on its key `k`, if that parent is
@@ -371,13 +402,15 @@ structure Label where
 def Kind.slots (kind : Kind) (ent : Nat) (s : State) : List Nat :=
   ({ name := "", ent, kind } : Act).slots s
 
-/-- `Act.ownerChoices` for a row of kind `kind` of `e`, but the key `skip`, which the other row
+/-- `Act.ownerChoices` for a row of kind `kind` of `e` whose action reads the parents `reads`
+names, but the key `skip`, which the other row
 of the step fills, stays at base. -/
-def ownerChoicesSkip (kind : Kind) (e : Ent) (s : State) (skip : Option Nat) :
-    List (List (Option Nat)) :=
+def ownerChoicesSkip (kind : Kind) (e : Ent) (s : State) (skip : Option Nat)
+    (reads : Nat → Bool := fun _ => false) : List (List (Option Nat)) :=
   if kind = .create then
     cartesian <| e.keys.zipIdx.map fun (k, ki) =>
-      if k.optional || skip == some ki then [k.base] else (s.presentSlots k.parent).map some
+      if (k.optional && !reads ki) || skip == some ki then [k.base]
+      else (s.presentSlots k.parent).map some
   else [e.baseOwners]
 
 /-- The delete guard of D9 for a step that may also delete a child: no present child names slot
@@ -498,7 +531,7 @@ def Model.succ2 (M : Model) (m : Nat) (s : State) (a : Act) (k : Nat) (o : Other
           (o.kind = .delete && !M.deleteOkExcept s o.ent j spare2) then [] else
       let skip1 := match o.link with | .childOf kk => some kk | .parentOf _ => none
       let skip2 := match o.link with | .parentOf kk => some kk | .childOf _ => none
-      (ownerChoicesSkip a.kind e s skip1).flatMap fun os =>
+      (ownerChoicesSkip a.kind e s skip1 a.readsParent).flatMap fun os =>
         (ownerChoicesSkip o.kind eo s skip2).flatMap fun oos =>
           (a.post2 o m e eo (fun r1 r2 g => M.guardHolds s a.ent i (some (j, r2)) r1 g)
             (M.parentVal s a.ent) (M.parentVal s o.ent) os oos i j r ro).map fun (r1, r2) =>

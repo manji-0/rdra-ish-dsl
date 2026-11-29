@@ -83,7 +83,7 @@ theorem Model.mem_succActs {M : Model} {m : Nat} {s t : State} {l : Label}
       (o.kind = .delete → M.deleteOkExcept s o.ent j
         (if a.kind = .delete then some (a.ent, i) else none) = true) ∧
       os ∈ ownerChoicesSkip a.kind e s
-        (match o.link with | .childOf kk => some kk | .parentOf _ => none) ∧
+        (match o.link with | .childOf kk => some kk | .parentOf _ => none) a.readsParent ∧
       oos ∈ ownerChoicesSkip o.kind eo s
         (match o.link with | .parentOf kk => some kk | .childOf _ => none) ∧
       (r1, r2) ∈ a.post2 o m e eo (fun r1 r2 g => M.guardHolds s a.ent i (some (j, r2)) r1 g)
@@ -516,13 +516,13 @@ theorem reach_unlive_at_base {M : Model} {β : Bounds} {s : State}
 
 /-! ## Keys -/
 
-/-- The owner a created child's row takes on key `ki` (D7, D8): unlinked under `.optional()`,
-else a present slot of the parent. -/
+/-- The owner a created child's row takes on key `ki` (D7, D8): unlinked, under `.optional()`,
+or a present slot of the parent. -/
 theorem Act.owner_of_create {a : Act} {e : Ent} {s : State} {os : List (Option Nat)} {k : Key}
     {ki : Nat} (hk : a.kind = .create) (hos : os ∈ a.ownerChoices e s)
     (hkey : e.keys[ki]? = some k) :
     (k.optional = true ∧ os.getD ki none = none) ∨
-      (k.optional = false ∧ ∃ j, os.getD ki none = some j ∧ (s.row k.parent j).ex = .present) := by
+      (∃ j, os.getD ki none = some j ∧ (s.row k.parent j).ex = .present) := by
   unfold Act.ownerChoices at hos
   simp only [hk, ↓reduceIte] at hos
   have hlen := length_of_mem_cartesian hos
@@ -538,7 +538,12 @@ theorem Act.owner_of_create {a : Act} {e : Ent} {s : State} {os : List (Option N
     refine ⟨j, hjeq.symm, ?_⟩
     simp [State.presentSlots] at hj
     simpa using hj.2
-  · exact hmem
+  · cases hr : a.readsParent ki <;> simp [hr] at hmem
+    · exact Or.inl hmem
+    · obtain ⟨j, hj, hjeq⟩ := hmem
+      refine Or.inr ⟨j, hjeq.symm, ?_⟩
+      simp [State.presentSlots] at hj
+      simpa using hj.2
 
 /-- Reading a list after `set`. -/
 theorem getD_set {α : Type} (l : List α) (kk ki : Nat) (v d : α) :
@@ -572,12 +577,12 @@ theorem deleteOkExcept_no_child {M : Model} {s : State} {p i : Nat} {spare : Opt
 
 /-- The owners a created row of a two-entity step takes on its keys but the link key (D7, D8). -/
 theorem ownerSkip_of_create {kind : Kind} {e : Ent} {s : State} {skip : Option Nat}
-    {os : List (Option Nat)} {k : Key} {ki : Nat} (hk : kind = .create)
-    (hos : os ∈ ownerChoicesSkip kind e s skip) (hkey : e.keys[ki]? = some k) :
+    {reads : Nat → Bool} {os : List (Option Nat)} {k : Key} {ki : Nat} (hk : kind = .create)
+    (hos : os ∈ ownerChoicesSkip kind e s skip reads) (hkey : e.keys[ki]? = some k) :
     os.length = e.keys.length ∧
       (skip ≠ some ki →
         (k.optional = true ∧ os.getD ki none = none) ∨
-        (k.optional = false ∧ ∃ j, os.getD ki none = some j ∧ (s.row k.parent j).ex = .present)) := by
+        (∃ j, os.getD ki none = some j ∧ (s.row k.parent j).ex = .present)) := by
   unfold ownerChoicesSkip at hos
   simp only [hk, ↓reduceIte] at hos
   have hlen := length_of_mem_cartesian hos
@@ -595,7 +600,12 @@ theorem ownerSkip_of_create {kind : Kind} {e : Ent} {s : State} {skip : Option N
     refine ⟨j, hjeq.symm, ?_⟩
     simp [State.presentSlots] at hj
     simpa using hj.2
-  · exact hmem
+  · cases hr : reads ki <;> simp [hr] at hmem
+    · exact Or.inl hmem
+    · obtain ⟨j, hj, hjeq⟩ := hmem
+      refine Or.inr ⟨j, hjeq.symm, ?_⟩
+      simp [State.presentSlots] at hj
+      simpa using hj.2
 
 /-- A pick of values leaves both rows' owners as they start. -/
 theorem rows2_owners {a : Act} {o : Other} {start : Row × Row}
@@ -683,7 +693,7 @@ theorem dangling_step1 {M : Model} {s : State} {a : Act} {en : Ent} {i : Nat}
     rw [hc] at hen; cases hen
     cases hkind : a.kind
     · rw [(hcr hkind).2]
-      rcases Act.owner_of_create hkind hos hk with ⟨hopt, hnone⟩ | ⟨_, p, hsome, hpp⟩
+      rcases Act.owner_of_create hkind hos hk with ⟨hopt, hnone⟩ | ⟨p, hsome, hpp⟩
       · rw [hnone]; exact hopt
       · rw [hsome]
         dsimp only
@@ -798,14 +808,15 @@ theorem dangling_inv {M : Model} {β : Bounds} {c ki : Nat} {ce : Ent} {k : Key}
           | none => exact hn rfl
           | some p => exact hs p rfl
         -- An owner a created row takes from `ownerChoicesSkip`: present before the step.
-        have from_skip : ∀ (kind : Kind) (en : Ent) (skip : Option Nat) (ows : List (Option Nat)),
-            M.ents[c]? = some en → kind = .create → ows ∈ ownerChoicesSkip kind en s skip →
+        have from_skip : ∀ (kind : Kind) (en : Ent) (skip : Option Nat) (reads : Nat → Bool)
+            (ows : List (Option Nat)),
+            M.ents[c]? = some en → kind = .create → ows ∈ ownerChoicesSkip kind en s skip reads →
             skip ≠ some ki →
             (ows.getD ki none = none → k.optional = true) ∧
             (∀ p, ows.getD ki none = some p → (s.row k.parent p).ex = .present) := by
-          intro kind en skip ows hen hkd hows hsk
+          intro kind en skip reads ows hen hkd hows hsk
           rw [hc] at hen; cases hen
-          rcases (ownerSkip_of_create hkd hows hk).2 hsk with ⟨hopt, hnone⟩ | ⟨_, p, hsome, hpp⟩
+          rcases (ownerSkip_of_create hkd hows hk).2 hsk with ⟨hopt, hnone⟩ | ⟨p, hsome, hpp⟩
           · exact ⟨fun _ => hopt, fun p hp => (by rw [hnone] at hp; cases hp)⟩
           · exact ⟨fun hn => (by rw [hsome] at hn; cases hn),
               fun q hq => (by rw [hsome] at hq; cases hq; exact hpp)⟩
@@ -824,7 +835,7 @@ theorem dangling_inv {M : Model} {β : Bounds} {c ki : Nat} {ce : Ent} {k : Key}
             cases hlk : o.link with
             | childOf kk =>
               simp only [Act.starts2, hlk, startRow, hk2]
-              obtain ⟨hn, hs⟩ := from_skip _ eo _ oos heo hk2 hoos (by simp [hlk])
+              obtain ⟨hn, hs⟩ := from_skip _ eo _ _ oos heo hk2 hoos (by simp [hlk])
               refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
               · intro hb; exact absurd hb.1 hself
               · intro _ hb hd; exact hns2 ⟨rfl, hk2, hb.1.symm, hd⟩
@@ -842,7 +853,7 @@ theorem dangling_inv {M : Model} {β : Bounds} {c ki : Nat} {ce : Ent} {k : Key}
                 · intro _ _ hd; exact hns2 ⟨rfl, hk2, hpa, hd⟩
                 · intro _ hb; exact absurd ⟨hpa.symm, rfl⟩ hb
               · rw [ite_eq_right_of_eq_false _ _ (eq_false (fun h => hkk h.1))]
-                obtain ⟨hn, hs⟩ := from_skip _ eo _ oos heo hk2 hoos
+                obtain ⟨hn, hs⟩ := from_skip _ eo _ _ oos heo hk2 hoos
                   (by rw [hlk]; intro h; cases h; exact hkk rfl)
                 refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
                 · intro hb; exact absurd hb.1 hself
@@ -903,7 +914,7 @@ theorem dangling_inv {M : Model} {β : Bounds} {c ki : Nat} {ce : Ent} {k : Key}
               cases hlk : o.link with
               | parentOf kk =>
                 simp only [Act.starts2, hlk, startRow, hk1]
-                obtain ⟨hn, hs⟩ := from_skip _ e _ os he hk1 hos (by simp [hlk])
+                obtain ⟨hn, hs⟩ := from_skip _ e _ _ os he hk1 hos (by simp [hlk])
                 refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
                 · intro hb hd; exact hns1 ⟨rfl, hk1, hb.1.symm, hd⟩
                 · intro _ hb; exact absurd hb.1 hself
@@ -921,7 +932,7 @@ theorem dangling_inv {M : Model} {β : Bounds} {c ki : Nat} {ce : Ent} {k : Key}
                   · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
                   · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
                 · rw [ite_eq_right_of_eq_false _ _ (eq_false (fun h => hkk h.1))]
-                  obtain ⟨hn, hs⟩ := from_skip _ e _ os he hk1 hos
+                  obtain ⟨hn, hs⟩ := from_skip _ e _ _ os he hk1 hos
                     (by rw [hlk]; intro h; cases h; exact hkk rfl)
                   refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
                   · intro hb hd; exact hns1 ⟨rfl, hk1, hb.1.symm, hd⟩

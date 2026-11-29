@@ -91,6 +91,16 @@ are held to the Rust tool only through the examples of `Deep/Example.lean`.
   `@null` variation column held a null; it now follows D2 (no model observed it, since no step
   reads a variation's domain for null).
 
+- **A created child's optional parent that the step reads, and a copy from a created row.**
+  A run of the comparison at 1,000 seeds per generator (`RDRA_LEAN_DEEP_SEEDS=1000`, 4,066
+  models) found two more faults of the Lean definitions. A create on an `.optional()` key whose
+  guard, choice guard or copy reads the parent binds that parent and links the new row to it
+  (D7 `Parent`, as the build and the reference read it); Lean left the owner unlinked, so the
+  step never ran (`Act.readsParent`, `Act.ownerChoices`). And a created row's copy from
+  itself reads the row after the step (D8); Lean read it as the step started, and kept a
+  copied value outside the column's domain (`Write.ownCopy`, `Act.post`). With both fixed the
+  4,066 models agree.
+
 ## Theorems to come
 
 - **Domains.** Every reachable value lies in its column's domain (D2), given a model whose
