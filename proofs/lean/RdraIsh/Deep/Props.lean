@@ -69,10 +69,10 @@ guards of D7 to D9. -/
 theorem Model.mem_succActs {M : Model} {m : Nat} {s t : State} {l : Label}
     (h : (l, t) ∈ M.succActs m s) :
     (∃ (a : Act) (e : Ent) (i : Nat) (os : List (Option Nat)) (r : Row),
-      a.other = none ∧ M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧
+      a ∈ M.acts ∧ a.other = none ∧ M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧
       r ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) os (s.row a.ent i) ∧
       t = s.put a.ent i r ∧ (a.kind = .delete → M.deleteOk s a.ent i = true) ∧
-      os ∈ a.ownerChoices e s) ∨
+      os ∈ a.ownerChoices e s ∧ M.acts[l.act]? = some a) ∨
     (∃ (a : Act) (o : Other) (e eo : Ent) (i j : Nat) (r1 r2 : Row)
         (os oos : List (Option Nat)),
       a ∈ M.acts ∧ a.other = some o ∧ M.ents[a.ent]? = some e ∧ M.ents[o.ent]? = some eo ∧
@@ -124,7 +124,8 @@ theorem Model.mem_succActs {M : Model} {m : Nat} {s t : State} {l : Label}
         simp only [List.mem_flatMap, List.mem_map] at hin
         obtain ⟨os, hos, r, hr, heq⟩ := hin
         cases heq
-        refine ⟨a, e, i, os, r, ho, he, hi, hr, rfl, ?_, hos⟩
+        refine ⟨a, e, i, os, r, hacts, ho, he, hi, hr, rfl, ?_, hos,
+          List.mem_zipIdx_iff_getElem?.mp hak⟩
         intro hk
         simpa [hk] using hok
 
@@ -446,7 +447,7 @@ theorem unlive_step1 {M : Model} {s : State} {a : Act} {en : Ent} {j : Nat}
 theorem deleted_stays {M : Model} {β : Bounds} {s t : State} {l : Label} {e i : Nat}
     (h : (M.lts β).step s l t) (hd : (s.row e i).ex = .deleted) : (t.row e i).ex = .deleted := by
   rcases Model.mem_succ h with hsa | ⟨u, n, sp, a, hsp⟩
-  · rcases Model.mem_succActs hsa with ⟨a, en, j, os, r, _, hen, hj, hr, rfl, hdel, hos⟩ |
+  · rcases Model.mem_succActs hsa with ⟨a, en, j, os, r, -, _, hen, hj, hr, rfl, hdel, hos, -⟩ |
         ⟨a, o, _, _, i1, j1, r1, r2, _, _, _, _, _, _, hi1, hj1, _, _, _, _, _, _, rfl⟩
     · exact deleted_step1 (Step1.of_post hen hj hr hdel hos) hd
     · obtain ⟨hlt1, hex1⟩ := Act.ex_of_mem_slots hi1
@@ -478,7 +479,7 @@ theorem reach_unlive_at_base {M : Model} {β : Bounds} {s : State}
     · exact hvals hc
   | @step s l t _ hst ih =>
     rcases Model.mem_succ hst with hsa | ⟨u, n, sp, a, hsp⟩
-    · rcases Model.mem_succActs hsa with ⟨a, en, j, os, r, _, hen, hj, hr, rfl, hdel, hos⟩ |
+    · rcases Model.mem_succActs hsa with ⟨a, en, j, os, r, -, _, hen, hj, hr, rfl, hdel, hos, -⟩ |
           ⟨a, o, en, eon, i1, j1, r1, r2, _, _, _, _, hen, heon, hi1, hj1, _, _, _, _, _, hr, rfl⟩
       · exact unlive_step1 (Step1.of_post hen hj hr hdel hos) ih
       · intro e i ent he hi hp
@@ -748,7 +749,7 @@ theorem dangling_inv {M : Model} {β : Bounds} {c ki : Nat} {ce : Ent} {k : Key}
     simp [hp] at this
   | @step s l t _ hst ih =>
     rcases Model.mem_succ hst with hsa | ⟨u, n, sp, a, hsp⟩
-    · rcases Model.mem_succActs hsa with ⟨a, en, i, os, r, -, hen, hi, hr, rfl, hdel, hos⟩ |
+    · rcases Model.mem_succActs hsa with ⟨a, en, i, os, r, -, -, hen, hi, hr, rfl, hdel, hos, -⟩ |
         htwo
       case inr =>
         obtain ⟨a, o, e, eo, i, j, r1, r2, os, oos, hacts, ho, he, heo, hi, hj, _, hd1, hd2,

@@ -127,17 +127,26 @@ def Built.Action.local (T : TS) (e : Nat) (kind : Kind) (b : Built.Action) : Boo
 
 /-! ## The check -/
 
-/-- The built state of `T` with every slot at base (absent) but slot 0 of entity `e`, which
-holds the existence and values `x` encodes. -/
-def oneRow (T : TS) (e : Nat) (en : Built.Ent) (ex : Nat) (vals : List (Nat × Nat)) :
-    Built.State :=
-  let s : Built.State := T.vars.zipIdx.map fun (v, _) =>
+/-- The built state of `T` with every var at its base on each slot of its entity. -/
+def baseState (T : TS) : Built.State :=
+  T.vars.map fun v =>
     let slots := match v.kind with
       | .exists e' | .column e' _ _ | .run e' _ => (T.ent? e').map (·.slots) |>.getD 1
       | .owner c _ => (T.ent? c).map (·.slots) |>.getD 1
       | .other => 1
     List.replicate slots v.base
-  vals.foldl (fun s (v, x) => setV s v 0 x) (setV s en.exists 0 ex)
+
+/-- `t` with slot `k` of built entity `en` holding existence `ex` and the values `vals` of its
+vars. -/
+def putRow (t : Built.State) (en : Built.Ent) (k ex : Nat) (vals : List (Nat × Nat)) :
+    Built.State :=
+  vals.foldl (fun t (v, x) => setV t v k x) (setV t en.exists k ex)
+
+/-- The built state of `T` with every slot at base (absent) but slot 0 of entity `e`, which
+holds the existence and values `x` encodes. -/
+def oneRow (T : TS) (_e : Nat) (en : Built.Ent) (ex : Nat) (vals : List (Nat × Nat)) :
+    Built.State :=
+  putRow (baseState T) en 0 ex vals
 
 /-- Row `x` of entity `ei` as the built system holds it: its existence and the value of each
 column that has a var. -/
@@ -175,9 +184,10 @@ def actOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Built.Action) : Bool :=
     | some en =>
     let vars := e.cols.filterMap fun c => colVar T bi c.name
     Built.Action.local T bi a.kind b &&
-      (rowVals T m bi e).all fun vals =>
-        let x : Row := { ex := if a.kind = .create then .absent else .present,
-                         vals := if a.kind = .create then e.baseVals else vals }
+      -- A create binds the absent row at base values; an update or a delete any present row
+      -- of values in the domains.
+      (if a.kind = .create then [e.baseVals] else rowVals T m bi e).all fun vals =>
+        let x : Row := { ex := if a.kind = .create then .absent else .present, vals }
         match encRow T bi e x with
         | none => false
         | some (ex, xs) =>
@@ -185,7 +195,8 @@ def actOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Built.Action) : Bool :=
           let want := posts.map (encRow T bi e)
           -- C9: a row the step leaves is one the check ranges over (its values in the domains).
           posts.all (fun r => r.owners.isEmpty && r.runs.isEmpty &&
-            (r.ex != .present || (rowVals T m bi e).contains r.vals)) &&
+            (r.ex != .present || (rowVals T m bi e).contains r.vals) &&
+            (r.ex != .absent || r.vals == e.baseVals)) &&
           want.all Option.isSome &&
             sameSet (want.filterMap id) (builtPosts T bi en vars b (oneRow T bi en ex xs))
   | _, _ => false
@@ -200,7 +211,7 @@ def initOk (M : Model) (T : TS) (β : Bounds) : Bool :=
       | none => false
       | some (bi, en) =>
         en.slots == β.slots i && en.pre == !M.created i &&
-          en.owners.isEmpty &&
+          en.owners.isEmpty && (rowVals T β.intMax bi e).contains e.baseVals &&
           e.cols.all fun c =>
             match colVar T bi c.name with
             | none => true
@@ -232,13 +243,18 @@ def namesOk (T : TS) : Bool :=
   let cols := T.vars.filterMap fun v => match v.kind with
     | .column e n _ => some (e, n)
     | _ => none
-  (T.ents.map (·.name)).Nodup' && cols.Nodup' && (T.acts.map (·.name)).Nodup'
+  let exs := T.vars.filterMap fun v => match v.kind with
+    | .exists e => some e
+    | _ => none
+  (T.ents.map (·.name)).Nodup' && cols.Nodup' && exs.Nodup' && (T.acts.map (·.name)).Nodup'
 
 /-- The check: `M` is in `Core₀`, has no clock, the initial values and vars agree, and the
 actions are the built actions, by name, each agreeing with its built action row by row. -/
 def check (M : Model) (T : TS) (β : Bounds) : Bool :=
-  M.core0 && !T.clock && namesOk T && entsOk T && initOk M T β && varsOk M T &&
+  M.core0 && !T.clock && namesOk T && (M.ents.map (·.name)).Nodup' && entsOk T &&
+    initOk M T β && varsOk M T &&
     M.acts.length == T.acts.length &&
+    T.acts.all (fun b => M.acts.any (·.name == b.name)) &&
     M.acts.all fun a =>
       match T.acts.find? (·.name == a.name) with
       | some b => actOk M T β.intMax a b
@@ -248,9 +264,12 @@ def check (M : Model) (T : TS) (β : Bounds) : Bool :=
 def checkWhy (M : Model) (T : TS) (β : Bounds) : String :=
   if !M.core0 then "outside Core₀" else if T.clock then "a clock"
   else if !namesOk T then "names the map reads twice"
+  else if !(M.ents.map (·.name)).Nodup' then "two model entities of one name"
   else if !entsOk T then "the entities' vars"
   else if !initOk M T β then "the initial values" else if !varsOk M T then "the vars"
   else if M.acts.length != T.acts.length then s!"{M.acts.length} actions, {T.acts.length} built"
+  else if !T.acts.all (fun b => M.acts.any (·.name == b.name)) then
+    "a built action no action of the model names"
   else match M.acts.find? fun a => match T.acts.find? (·.name == a.name) with
       | some b => !actOk M T β.intMax a b
       | none => true with
