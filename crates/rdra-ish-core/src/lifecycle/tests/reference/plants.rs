@@ -322,3 +322,177 @@ creates(AddCart, Cart)\ncreates(AddLine, Cart_Line)\nsets(ClearQty, Cart_Line.qt
         .collect();
     assert_eq!(violated, ["Check_Cart_Line_qty_0_2"]);
 }
+
+/// Two pre-existing shops and their items: each item starts under any shop (D4, `Any`).
+const SHOPS: &str = "entity Shop \"shop\" {\n  id: Int @pk\n  open: Bool @default(true)\n}\n\
+entity Item \"item\" {\n  id: Int @pk\n  sold: Bool @default(false)\n}\n\
+relate(Item, Shop, N:1)\n\
+usecase Sell \"sell\"\nupdates(Sell, Item)\nsets(Sell, Item.sold == true)\n";
+
+/// Pre-existing shops whose items a use case creates under either one (D7 `Parent`).
+const STOCK: &str = "entity Shop \"shop\" {\n  id: Int @pk\n}\n\
+entity Item \"item\" {\n  id: Int @pk\n}\n\
+relate(Item, Shop, N:1)\n\
+usecase Stock \"stock\"\ncreates(Stock, Item)\n";
+
+/// `Pay` moves an order and a payment of it in one step (D6, one group): the payment must
+/// belong to the order.
+const PAY: &str = "entity Order \"order\" {\n  id: Int @pk\n  status: Enum(draft, paid)\n}\n\
+entity Payment \"payment\" {\n  id: Int @pk\n  status: Enum(pending, captured)\n}\n\
+relate(Payment, Order, N:1)\n\
+usecase Pay \"pay\"\ntransitions(Pay, Order.status, draft -> paid)\n\
+transitions(Pay, Payment.status, pending -> captured)\n";
+
+/// An order a payment names cannot be cancelled (D9): the delete waits at depth 3, past the
+/// probe, and `DanglingKey_Payment_Order` holds.
+const RESTRICT: &str = "entity Order \"order\" {\n  id: Int @pk\n}\n\
+entity Payment \"payment\" {\n  id: Int @pk\n}\n\
+relate(Payment, Order, N:1)\n\
+usecase Open \"open\"\ncreates(Open, Order)\n\
+usecase Pay \"pay\"\ncreates(Pay, Payment)\n\
+usecase Cancel \"cancel\"\ndeletes(Cancel, Order)\n";
+
+fn two() -> Bounds {
+    Bounds::uniform(NonZeroU8::new(2).unwrap(), 2)
+}
+
+/// The probe's panic on building `src` at two instances with `plant`, as text.
+fn probe_panic_at_two(src: &str, plant: &str) -> String {
+    let model = try_model(src).expect("the model builds");
+    let found = dropping(plant, || {
+        catch_unwind(AssertUnwindSafe(|| {
+            TransitionSystem::build(&model, two(), &Scope::ALL)
+        }))
+    });
+    let payload = found
+        .err()
+        .unwrap_or_else(|| panic!("{plant}: the probe passed"));
+    match payload.downcast::<String>() {
+        Ok(s) => *s,
+        Err(p) => p
+            .downcast::<&str>()
+            .map_or_else(|_| String::new(), |s| s.to_string()),
+    }
+}
+
+/// Unplanted, the key models pass the probe, `certify` on every system, and C20, at one and
+/// two instances.
+#[test]
+fn the_unplanted_key_models_agree_with_the_reference() {
+    for src in [SHOPS, STOCK, PAY, RESTRICT] {
+        for b in [one(), two()] {
+            let ts = build_at(src, b);
+            assert_eq!(differences(&ts), Vec::new());
+            assert_eq!(trace_faults(&ts), Vec::<String>::new());
+        }
+    }
+    let ts = build_at(RESTRICT, two());
+    let names: Vec<&str> = ts.invariants().iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["DanglingKey_Payment_Order"]);
+}
+
+/// Owners that start at any parent slot multiply the initial states: thirteen items under two
+/// shops start in 2^13 ways. No check lists them: the probe compares nothing past
+/// `PROBE_INITIAL`, `certify` gives up before listing them, and a printed trace's first state
+/// is held to D4 by membership, here on the cone of a rule that reads the owners.
+#[test]
+fn many_initial_states_are_never_listed() {
+    let mut b = Bounds::uniform(NonZeroU8::new(2).unwrap(), 2);
+    b.per_entity
+        .insert("Item".into(), NonZeroU8::new(13).unwrap());
+    let src = format!("{SHOPS}invariant(Shop).at_most(6, Item)\n");
+    let ts = build_at(&src, b);
+    let r = ts.reference().expect("the model is in the subset");
+    assert_eq!(r.initial_count(), 1 << 13);
+    assert!(r.initial_count() > crate::lifecycle::refcheck::PROBE_INITIAL);
+    assert!(ts.reference_graph(CERTIFY_STATES).is_none());
+    let cone = ts.target_cone(crate::lifecycle::Target::Invariant(0));
+    let run = (ts.restrict_to(&cone.vars, &cone.keep)).run(Caps::new(usize::MAX, CERTIFY_STATES));
+    assert!(
+        (run.diags.iter()).any(|d| matches!(&d.diag,
+            StateDiag::ConstraintViolated { name, .. } if name == "Quantifier_Shop_0")),
+        "the rule breaks on an initial state"
+    );
+    assert_eq!(reference_faults(&run.diags), Vec::<String>::new());
+}
+
+/// D4's `Any` start planted as `Identity`: the probe finds the initial states apart.
+#[test]
+fn the_probe_catches_an_owner_started_at_its_own_index() {
+    let why = probe_panic_at_two(SHOPS, "semref_owner_start");
+    assert!(why.starts_with("shadow: refcheck::probe_faults"), "{why}");
+    assert!(why.contains("initial states"), "{why}");
+}
+
+/// A created child linked to parent slot 0 in place of the parent the step binds.
+#[test]
+fn the_probe_catches_a_created_child_under_the_wrong_parent() {
+    let why = probe_panic_at_two(STOCK, "semref_owner_assign");
+    assert!(why.contains("-Stock-> "), "{why}");
+    assert!(why.contains("Item#1{present, Shop=#2}"), "{why}");
+}
+
+/// The guard that a payment belongs to the order the step also moves, dropped.
+#[test]
+fn the_probe_catches_a_step_on_a_child_of_another_parent() {
+    let why = probe_panic_at_two(PAY, "semref_owner_guard");
+    assert!(why.contains("only the system's -Pay->"), "{why}");
+}
+
+/// A shelf is marked full only while it holds exactly one copy (a counted guard, D5), and the
+/// rule says a full shelf has one: a copy lent after the mark breaks it.
+const SHELF: &str = "entity Shelf \"shelf\" {\n  id: Int @pk\n  full: Bool @default(false)\n}\n\
+entity Copy \"copy\" {\n  id: Int @pk\n}\n\
+relate(Copy, Shelf, N:1)\n\
+usecase Lend \"lend\"\ncreates(Lend, Copy)\n\
+usecase Mark \"mark\"\nupdates(Mark, Shelf)\nsets(Mark, Shelf.full == true)\n\
+condition One \"one copy\"\nholds(One, Shelf.full == false).exactly(1, Copy)\napplies_to(One, Mark)\n\
+invariant(Shelf).when(full == true).exactly(1, Copy)\n";
+
+/// Unplanted, the quantifier model agrees with the reference at one and two instances, and
+/// its rule is `Quantifier_Shelf_0`, broken once a second copy is lent.
+#[test]
+fn the_unplanted_quantifier_model_agrees_with_the_reference() {
+    for b in [one(), two()] {
+        let ts = build_at(SHELF, b);
+        assert_eq!(differences(&ts), Vec::new());
+        assert_eq!(trace_faults(&ts), Vec::<String>::new());
+    }
+    let ts = build_at(SHELF, two());
+    let x = ts.reference_graph(CERTIFY_STATES).expect("a small graph");
+    assert_eq!(x.violated, ["Quantifier_Shelf_0".to_string()].into());
+}
+
+/// A count off by one: at one instance the probe finds `Mark` disabled after one `Lend`.
+#[test]
+fn the_probe_catches_a_count_off_by_one() {
+    let why = probe_panic(SHELF, "semref_count");
+    assert!(why.contains("only the reference's -Mark->"), "{why}");
+}
+
+/// The key that links the counted copies to the shelf dropped: at two instances a copy of the
+/// other shelf counts.
+#[test]
+fn the_probe_catches_a_quantifier_over_unlinked_rows() {
+    let why = probe_panic_at_two(SHELF, "semref_quant_link");
+    assert!(why.contains("only the system's -Mark->"), "{why}");
+}
+
+/// D9's delete guard dropped: the delete of an order a payment names is at depth 3, so the
+/// probe passes; `certify` finds the edge, and C20 the trace of `DanglingKey_Payment_Order`.
+#[test]
+fn a_dropped_delete_guard_passes_the_probe_and_fails_certify_and_c20() {
+    dropping("semref_restrict", || {
+        let ts = build(RESTRICT);
+        let found = differences(&ts);
+        let whole = &found.first().expect("a difference").1;
+        assert_eq!(found[0].0, "the whole system", "{found:?}");
+        assert!(whole.iter().any(|w| w.starts_with("edges:")), "{whole:?}");
+        let traces = trace_faults(&ts);
+        assert_eq!(traces.len(), 1, "{traces:?}");
+        assert!(
+            traces[0].contains("step 3: the reference takes no step Cancel"),
+            "{traces:?}"
+        );
+    });
+}

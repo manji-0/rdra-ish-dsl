@@ -9,8 +9,8 @@
 //! - `probe_faults`, on every build at the whole scope whose model is in the subset: the
 //!   initial states, and the steps from them and from up to `PROBE_STATES` of their
 //!   successors (depth 2) while the moves compared stay under `PROBE_MOVES`, equal the
-//!   reference's. A probe, not a certificate: a fault the
-//!   probe does not reach within two steps passes it.
+//!   reference's; a system of more than `PROBE_INITIAL` initial states is not probed. A probe,
+//!   not a certificate: a fault the probe does not reach within two steps passes it.
 //! - `certify`, under `verify --certify`: the run of the whole system, and of every exact
 //!   cone, of at most `CERTIFY_STATES` states, equals the reference's graph projected onto
 //!   it: initial states, reachable states, labelled edges, rule names and the violated set.
@@ -23,7 +23,7 @@
 //! (the cone is closed, claim A1), so a reference step from a projected state, projected
 //! again, is the cone's step.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use super::expr::{State, StateSlice};
@@ -42,6 +42,10 @@ pub(crate) const PROBE_STATES: usize = 64;
 /// The moves past which the probe expands no more successors of the initial states: two
 /// `present` writes of a nullable Int at `--int-range-max 255` give 65,536 moves a state.
 pub(crate) const PROBE_MOVES: usize = 4_096;
+
+/// The initial states past which the probe compares nothing: owners that start at any parent
+/// slot multiply them, `n_Parent ^ n_Child` per key, and the probe would list them all.
+pub(crate) const PROBE_INITIAL: usize = 4_096;
 
 /// What a build read of its model into the reference, which a cone restricted from the built
 /// system keeps. It is derived from the model, not part of the system: two systems are equal
@@ -93,13 +97,35 @@ fn decode(domain: &Domain, v: u8) -> Option<Val> {
     })
 }
 
+/// What a system holds of one reference entity.
+struct Held {
+    id: EntId,
+    cols: Vec<Option<VarId>>,
+    owners: Vec<Option<VarId>>,
+}
+
+/// The parent slot an owner's byte `v` names, read as `Domain::Instance` documents its
+/// encoding (`None`, unlinked, first under `.optional()`); `Err` for a byte past the parent's
+/// slots.
+fn decode_owner(domain: &Domain, slots: usize, v: u8) -> Result<Option<usize>, ()> {
+    let Domain::Instance { optional, .. } = domain else {
+        return Err(());
+    };
+    match (optional, usize::from(v)) {
+        (true, 0) => Ok(None),
+        (true, i) if i <= slots => Ok(Some(i - 1)),
+        (false, i) if i < slots => Ok(Some(i)),
+        _ => Err(()),
+    }
+}
+
 /// Reads a system's states in the reference's terms.
 pub(crate) struct Decoder<'a> {
     ts: &'a TransitionSystem,
     r: &'a RefModel,
-    /// Per reference entity: the system's entity, and per column its var; `None` for an
-    /// entity the system leaves out.
-    map: Vec<Option<(EntId, Vec<Option<VarId>>)>>,
+    /// Per reference entity: the system's entity, per column its var, and per key its owner;
+    /// `None` for an entity the system leaves out.
+    map: Vec<Option<Held>>,
     /// The system is a cone: a reference state is projected onto it.
     cone: bool,
 }
@@ -138,28 +164,39 @@ impl<'a> Decoder<'a> {
                     })
                 })
                 .collect();
-            map.push(Some((id, cols)));
+            let owners = (e.keys.iter())
+                .map(|k| {
+                    ts.var_ids().find(|v| {
+                        matches!(&ts.var(*v).kind,
+                            VarKind::Owner { child, fk, .. } if *child == id && fk.index() == k.fk)
+                    })
+                })
+                .collect();
+            map.push(Some(Held { id, cols, owners }));
         }
         let kept = map.iter().flatten().count();
         if ts.entity_ids().count() != kept {
             return Err("the system has entities the model does not".into());
         }
         for v in ts.var_ids() {
-            if !matches!(ts.var(v).kind, VarKind::Exists(_) | VarKind::Column { .. }) {
+            if !matches!(
+                ts.var(v).kind,
+                VarKind::Exists(_) | VarKind::Column { .. } | VarKind::Owner { .. }
+            ) {
                 return Err(format!("the system has the variable {}", ts.var_name(v)));
             }
         }
         Ok(Decoder { ts, r, map, cone })
     }
 
-    /// `s` in the reference's terms. A column the system has no var for holds its base value,
-    /// an entity it leaves out its initial rows. `Err` names a byte past its var's domain.
+    /// `s` in the reference's terms. A column or owner the system has no var for holds its
+    /// base value, an entity it leaves out `RefModel::left_out_rows`. `Err` names a byte past its var's domain.
     pub(crate) fn state(&self, s: &StateSlice) -> Result<RState, String> {
         let ts = self.ts;
         let mut out = Vec::with_capacity(self.r.ents.len());
         for (e, (decl, at)) in self.r.ents.iter().zip(&self.map).enumerate() {
-            let Some((id, cols)) = at else {
-                out.push(self.r.initial_rows(e));
+            let Some(Held { id, cols, owners }) = at else {
+                out.push(self.r.left_out_rows(e));
                 continue;
             };
             let mut rows = Vec::with_capacity(decl.slots);
@@ -182,11 +219,33 @@ impl<'a> Decoder<'a> {
                         None => c.base.clone(),
                     });
                 }
-                rows.push(Row { ex, vals });
+                let mut own = Vec::with_capacity(decl.keys.len());
+                for (key, var) in decl.keys.iter().zip(owners) {
+                    own.push(match var {
+                        Some(v) => {
+                            let byte = s.get(ts, *v, k).0;
+                            let slots = self.r.ents[key.parent].slots;
+                            decode_owner(&ts.var(*v).domain, slots, byte).map_err(|()| {
+                                format!("{}#{}'s owner holds byte {byte}", decl.name, k + 1)
+                            })?
+                        }
+                        None => key.base(),
+                    });
+                }
+                rows.push(Row {
+                    ex,
+                    vals,
+                    owners: own,
+                });
             }
             out.push(rows);
         }
         Ok(out)
+    }
+
+    /// Whether the system holds owner `k` of reference entity `e`.
+    pub(crate) fn holds_owner(&self, e: usize, k: usize) -> bool {
+        self.map[e].as_ref().is_some_and(|h| h.owners[k].is_some())
     }
 
     /// A reference state projected onto a cone: what `state` reads of the cone's state that
@@ -197,12 +256,18 @@ impl<'a> Decoder<'a> {
         }
         for (e, ((decl, at), rows)) in self.r.ents.iter().zip(&self.map).zip(&mut s).enumerate() {
             match at {
-                None => *rows = self.r.initial_rows(e),
-                Some((_, cols)) => {
+                None => *rows = self.r.left_out_rows(e),
+                Some(held) => {
                     for row in rows.iter_mut() {
-                        for ((c, var), v) in decl.cols.iter().zip(cols).zip(&mut row.vals) {
+                        for ((c, var), v) in decl.cols.iter().zip(&held.cols).zip(&mut row.vals) {
                             if var.is_none() {
                                 *v = c.base.clone();
+                            }
+                        }
+                        for ((k, var), o) in decl.keys.iter().zip(&held.owners).zip(&mut row.owners)
+                        {
+                            if var.is_none() {
+                                *o = k.base();
                             }
                         }
                     }
@@ -215,12 +280,18 @@ impl<'a> Decoder<'a> {
 
 /// The names of the builder faults a test plants for the reference to catch
 /// (`Builder::plant_reference_fault`).
-pub(crate) const PLANTS: [&str; 5] = [
+pub(crate) const PLANTS: [&str; 11] = [
     "semref_initial",
     "semref_guard",
     "semref_rule",
     "semref_rule_true",
     "semref_rule_name",
+    "semref_owner_start",
+    "semref_owner_assign",
+    "semref_owner_guard",
+    "semref_restrict",
+    "semref_count",
+    "semref_quant_link",
 ];
 
 /// `why`, after a debug or `shadow` build has panicked on it with `shadow:` unless one of
@@ -231,6 +302,14 @@ fn shown(check: &str, why: String) -> String {
         panic!("shadow: refcheck::{check}: {why}");
     }
     why
+}
+
+/// `xs` joined, or `none`.
+fn shown_or_none(xs: Vec<String>) -> String {
+    match xs.is_empty() {
+        true => "none".into(),
+        false => xs.join(" | "),
+    }
 }
 
 /// Up to three members of `a` not in `b`, shown.
@@ -258,11 +337,15 @@ pub enum Certified {
 }
 
 /// The reference's graph projected onto a system: the states, the edges of the system's
-/// actions, and the rules it holds that some state breaks.
+/// actions, and the rules it holds that some state breaks. A projected state's id is its
+/// index in `states`.
 struct Want {
-    initial: BTreeSet<RState>,
-    states: BTreeSet<RState>,
-    edges: BTreeSet<(RState, String, RState)>,
+    states: Vec<RState>,
+    ids: HashMap<RState, usize>,
+    initial: BTreeSet<usize>,
+    /// The use cases the edges name, by id (`Explored::acts`).
+    acts: Vec<String>,
+    edges: BTreeSet<(usize, usize, usize)>,
     violated: BTreeSet<String>,
 }
 
@@ -270,19 +353,41 @@ impl Want {
     fn of(dec: &Decoder, x: &Explored, ts: &TransitionSystem) -> Want {
         let acts: BTreeSet<&str> = ts.actions().iter().map(|a| a.name.as_str()).collect();
         let rules: BTreeSet<&str> = ts.invariants().iter().map(|i| i.name.as_str()).collect();
-        let project = |s: &RState| dec.project(s.clone());
+        let mut states = Vec::new();
+        let mut ids: HashMap<RState, usize> = HashMap::new();
+        // Each reference state's projected id, each state projected once.
+        let proj: Vec<usize> = (x.states.iter())
+            .map(|s| {
+                let p = dec.project(s.clone());
+                *ids.entry(p).or_insert_with_key(|p| {
+                    states.push(p.clone());
+                    states.len() - 1
+                })
+            })
+            .collect();
         Want {
-            initial: x.initial.iter().map(project).collect(),
-            states: x.states.iter().map(project).collect(),
+            initial: x.initial.iter().map(|&i| proj[i]).collect(),
             edges: (x.edges.iter())
-                .filter(|(_, a, _)| !dec.cone || acts.contains(a.as_str()))
-                .map(|(s, a, t)| (project(s), a.clone(), project(t)))
+                .filter(|(_, a, _)| !dec.cone || acts.contains(x.acts[*a].as_str()))
+                .map(|&(s, a, t)| (proj[s], a, proj[t]))
                 .collect(),
             violated: (x.violated.iter())
                 .filter(|r| !dec.cone || rules.contains(r.as_str()))
                 .cloned()
                 .collect(),
+            acts: x.acts.clone(),
+            states,
+            ids,
         }
+    }
+
+    fn show_edge(&self, r: &RefModel, &(s, a, t): &(usize, usize, usize)) -> String {
+        format!(
+            "{} -{}-> {}",
+            r.show(&self.states[s]),
+            self.acts[a],
+            r.show(&self.states[t])
+        )
     }
 }
 
@@ -310,11 +415,15 @@ impl TransitionSystem {
     /// The probe of the built system: its initial states, and the steps from each initial
     /// state and from up to `PROBE_STATES` of their successors, until `PROBE_MOVES` moves are
     /// compared, are the reference's. Each
-    /// difference is shown; empty when they agree or the system carries no reference.
+    /// difference is shown; empty when they agree, the system carries no reference, or it has
+    /// more than `PROBE_INITIAL` initial states.
     pub(crate) fn probe_faults(&self) -> Vec<String> {
         let Some(r) = self.referenced() else {
             return Vec::new();
         };
+        if r.initial_count() > PROBE_INITIAL {
+            return Vec::new();
+        }
         let dec = match Decoder::new(self, r, false) {
             Ok(d) => d,
             Err(why) => return vec![why],
@@ -327,7 +436,7 @@ impl TransitionSystem {
             Ok(d) => d,
             Err(why) => return vec![why],
         };
-        let want = BTreeSet::from([r.initial()]);
+        let want = r.initial_states();
         if decoded != want {
             let show = |s: &RState| r.show(s);
             faults.push(format!(
@@ -342,6 +451,9 @@ impl TransitionSystem {
         let mut seen = BTreeSet::new();
         let mut moves = 0;
         for s in &initial {
+            if moves >= PROBE_MOVES {
+                break;
+            }
             let found = self.probe_state(&dec, r, s, &mut faults);
             moves += found.len();
             for (t, native) in found {
@@ -489,11 +601,14 @@ impl TransitionSystem {
         let mut wrong = Vec::new();
         let initial: Result<BTreeSet<RState>, String> =
             self.initial_states().iter().map(|s| dec.state(s)).collect();
+        let want_initial: BTreeSet<RState> = (want.initial.iter())
+            .map(|&i| want.states[i].clone())
+            .collect();
         match initial {
-            Ok(initial) if initial != want.initial => wrong.push(format!(
+            Ok(initial) if initial != want_initial => wrong.push(format!(
                 "initial states: only the system's {}; only the reference's {}",
-                missing(&initial, &want.initial, show),
-                missing(&want.initial, &initial, show)
+                missing(&initial, &want_initial, show),
+                missing(&want_initial, &initial, show)
             )),
             Ok(_) => {}
             Err(why) => wrong.push(why),
@@ -517,42 +632,71 @@ impl TransitionSystem {
                 return Certified::Differs(wrong);
             }
         };
-        let got: BTreeSet<RState> = decoded.iter().cloned().collect();
-        if got.len() != decoded.len() {
+        // Each system state's id among the reference's, `None` for one the reference lacks.
+        let at: Vec<Option<usize>> = decoded.iter().map(|s| want.ids.get(s).copied()).collect();
+        let distinct: HashSet<&RState> = decoded.iter().collect();
+        if distinct.len() != decoded.len() {
             wrong.push(format!(
                 "{} states of the system decode to {} distinct states",
                 decoded.len(),
-                got.len()
+                distinct.len()
             ));
         }
-        if got != want.states {
+        let got: BTreeSet<usize> = at.iter().flatten().copied().collect();
+        let extra: BTreeSet<RState> = (decoded.iter().zip(&at))
+            .filter(|(_, id)| id.is_none())
+            .map(|(s, _)| s.clone())
+            .collect();
+        if !extra.is_empty() || got.len() != want.states.len() {
+            let only_ref: Vec<String> = ((0..want.states.len()).filter(|i| !got.contains(i)))
+                .take(3)
+                .map(|i| show(&want.states[i]))
+                .collect();
             wrong.push(format!(
                 "states: {} of the system, {} of the reference; only the system's: {}; only the reference's: {}",
-                got.len(),
+                distinct.len(),
                 want.states.len(),
-                missing(&got, &want.states, show),
-                missing(&want.states, &got, show)
+                missing(&extra, &BTreeSet::new(), show),
+                shown_or_none(only_ref)
             ));
         }
-        let edges: BTreeSet<(RState, String, RState)> = (graph.edges())
-            .map(|(from, to, act)| {
-                (
-                    decoded[from as usize].clone(),
-                    self.actions()[act.index()].name.clone(),
-                    decoded[to as usize].clone(),
-                )
-            })
+        let act_id: HashMap<&str, usize> = (want.acts.iter().enumerate())
+            .map(|(i, a)| (a.as_str(), i))
             .collect();
-        if edges != want.edges {
-            let show = |x: &(RState, String, RState)| {
-                format!("{} -{}-> {}", r.show(&x.0), x.1, r.show(&x.2))
-            };
+        let mut edges = BTreeSet::new();
+        let mut extra_edges = BTreeSet::new();
+        for (from, to, act) in graph.edges() {
+            let name = &self.actions()[act.index()].name;
+            let (f, t) = (at[from as usize], at[to as usize]);
+            match (f, act_id.get(name.as_str()), t) {
+                (Some(f), Some(&a), Some(t)) => {
+                    edges.insert((f, a, t));
+                }
+                _ => {
+                    extra_edges.insert(format!(
+                        "{} -{name}-> {}",
+                        show(&decoded[from as usize]),
+                        show(&decoded[to as usize])
+                    ));
+                }
+            }
+        }
+        let only_sys: Vec<String> = (edges.difference(&want.edges))
+            .map(|e| want.show_edge(r, e))
+            .chain(extra_edges.iter().cloned())
+            .take(3)
+            .collect();
+        let only_ref: Vec<String> = (want.edges.difference(&edges))
+            .take(3)
+            .map(|e| want.show_edge(r, e))
+            .collect();
+        if !only_sys.is_empty() || !only_ref.is_empty() {
             wrong.push(format!(
                 "edges: {} of the system, {} of the reference; only the system's: {}; only the reference's: {}",
-                edges.len(),
+                edges.len() + extra_edges.len(),
                 want.edges.len(),
-                missing(&edges, &want.edges, show),
-                missing(&want.edges, &edges, show)
+                shown_or_none(only_sys),
+                shown_or_none(only_ref)
             ));
         }
         let names: BTreeSet<String> = self.invariants().iter().map(|i| i.name.clone()).collect();
@@ -598,7 +742,7 @@ impl TransitionSystem {
     }
 
     /// C20 on a path of this system about to print, as `replay` holds it: `states[0]`
-    /// decodes to the reference's initial state, projected; each step
+    /// decodes to one of the reference's initial states, projected; each step
     /// `states[k] -acts[k]-> states[k + 1]`, and a lasso's `back` edge from the last state to
     /// `states[to]`, is one the reference takes, projected. `None` when they are, or the system
     /// carries no reference; else the first step that is not, shown.
@@ -619,7 +763,7 @@ impl TransitionSystem {
             Err(why) => return Some(why),
         };
         let first = decoded.first()?;
-        if *first != dec.project(r.initial()) {
+        if !r.admits_initial(first, |e, k| dec.holds_owner(e, k)) {
             return Some(format!(
                 "the first state {} is not the reference's initial state",
                 r.show(first)

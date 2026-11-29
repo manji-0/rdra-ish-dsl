@@ -174,7 +174,7 @@ Every run, in every build:
   without the builder: the initial states and the steps from them and from up to 64 of their
   successors must be the reference's, or the build stops as a tool error; and holds every
   trace and lasso a run of an unreduced system prints, on a cone after projection, to the
-  reference's initial state, steps and rules, a trace that fails being a tool error
+  reference's initial states, steps and rules, a trace that fails being a tool error
   (`refcheck.rs`, I1, N11). `verify --certify` compares the whole graph of the system and
   of each exact cone up to 20,000 states, at about twice the cost of those runs (I1);
 - checks every cone `target_cone`, `property_cone` and `exact_target_cone` return against
@@ -265,12 +265,18 @@ documents arrive at them from their own side.
    prover's encoding that no sample or corpus case exercises is not common-mode, but no
    comparison of a proof with BFS meets it either. The reference interpreter checks the
    builder without reading its output, on a subset of the language, and checks z3's
-   `proved` at `m + 1` and `m + 3` (I1, B1). On that subset every run probes the built
+   `proved` at `m + 1` and `m + 3` (I1, B1). The subset holds single-entity writes, keys
+   with their owners, delete guards and key rules, a child and its parent written in one
+   step, guards on related rows, and quantifiers. It leaves out `chooses` and variations,
+   APIs (`invokes`), triggers, `@unique`, multi-entity rules, `after` assertions, the clock,
+   links, copies and split use cases, and with them every large sample: none of `samples/`
+   but the formal-verification files is in it. On that subset every run probes the built
    system against it to two steps from the initial states, holds every printed trace and
    lasso to it, and `verify --certify` compares the whole graph of the system and of each
    exact cone up to 20,000 states. Under `--certify`, on the subset and up to 20,000 states,
    the builder and the cone's restriction are held to a second reading of the model; the
-   parser, `build_model`, the rule names, which Int columns are numbers, the slots and Int
+   parser, `build_model`, the rule names, the key facts `analysis::fk` writes, which Int
+   columns are numbers, the slots and Int
    range per entity, and the reading of a native state by its vars' names and `Domain`'s
    encoding stay common-mode there too. Without `--certify`, a builder fault three or more
    steps from the initial states that no printed trace takes is not seen. Every run checks each cone the cone builders
@@ -320,8 +326,9 @@ not a bound on what exists.
   model to `T`, on the models they name. On the subset a user's run checks the build to two
   steps from the initial states only, unless `--certify`, which compares nothing past 20,000
   states; the traces of a reduced run are not held to the reference. The reference and its
-  comparison share the parser, `build_model`, the rule names, which Int columns are numbers,
-  and the slots and Int range per entity, and read a native state by the vars' names and
+  comparison share the parser, `build_model`, the rule names, the key facts, which Int
+  columns are numbers, and the slots and Int range per entity, and read a native state by
+  the vars' names and
   `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
   of error diagnostics.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.

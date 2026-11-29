@@ -814,6 +814,76 @@ state costs it several times what BFS spends. Over the corpus and the formal-ver
 samples (123 models, `verify --no-prove`, `verify --no-prove --symmetry always`, `check`;
 369 runs) the branch's stdout, stderr and exit code are main's.
 
+*(a) Done for two groups (8b), keys and quantifiers.* The groups were taken in the order of
+the models each brings in, over the 122 corpus cases and formal-verification samples the
+reference tests read (one does not build), at `verify`'s bounds. Measured: 38 of them were in
+the subset; keys (`relate` N:1, 1:N, 1:1 and child-side ranges, with use cases that write a
+child and its parent in one transaction group) bring in 20, and quantifiers then 16, so 74 are
+in. Estimated from the constructs each model uses, not run: `@derived` would bring in 5,
+`triggers` and `.counted` 4, `after` assertions 3 and the clock 3, and `chooses` none: it
+occurs only in patent-ops, food-permit-ops and insurance-claim-ops, which also use APIs,
+triggers, `@unique` and variations. No sample root outside `samples/formal-verification`
+enters with these two groups.
+
+- Keys: the owner of D2, its start by Any, Identity or Base (D4), the parent a created child
+  is bound to (D7 `Parent`), a child and its parent in one step (D6, D8: a created child takes
+  the other row as its owner, an existing one must belong to it or moves to a created one),
+  the delete guard of D9, guard atoms on a parent through its key, on a child through its key
+  or on an unjoined entity, and the rules `MinCard_*`, `MaxCard_*`, `Unique_<Child>_<role>` and
+  `DanglingKey_*`. Refused: N:M and junctions, several keys between two entities, self keys,
+  `@soft_delete`, three written entities or two no one key joins (a split use case), a guard
+  read a key joins to a parent the step only reads, and an Identity start with more child
+  slots than parent slots. The decoder reads an owner through `Domain::Instance`'s documented
+  encoding. Owners that start at any parent slot multiply the initial states
+  (`n_Parent ^ n_Child` per key), so none of the checks lists them past a bound:
+  `RefModel::initial_count` counts them, the probe compares nothing past 4,096
+  (`PROBE_INITIAL`), `explore` gives up past its cap before listing them, and C20 tests a
+  printed trace's first state for membership (`RefModel::admits_initial`). Before that, a model
+  of pre-existing shops and items at 6 instances (46,656 initial states) took 211 MB against
+  main's 10 MB.
+- Quantifiers: `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` on a `holds` body that
+  compares one entity, counting on the pre-state the present rows the one key links to that
+  row, or every row when none does (D5), and the rules `Quantifier_<E>_<i>`. Refused: `.along`
+  and `.role` on them, a quantifier over the parent of a row the step creates, or one whose
+  rows a key joins to another row the step binds.
+
+semantics.md D16 now states when each key rule exists and its body, and D6 which row a
+guard's quantifier counts from. Two points were sharpened where the prose was silent or
+loose. A guard's quantifier hangs off the row of the one entity its body compares (D6). A
+pre-existing child of a created parent has no `DanglingKey_*` only on a mandatory key, whose
+owner starts naming an absent slot; under `.optional()` it starts unlinked and the key has the
+rule. That second point adopts the builder's behaviour: the prose said "no `DanglingKey_*`" for
+every such key, but the reason it gave holds only for a mandatory one. A random generator of
+models with keys and quantifiers (`gen.rs::keyed_model`) found the case on its fourth seed;
+after it, 195 of 200 seeds on a pull request and 2,735 of 2,800 on main are compared with no
+difference (the rest are refused or past 20,000 states). The comparison was made cheaper on the way: the
+reference's graph keeps each state once and its edges by id, and a cone projects each state
+once, which halves the debug time of the corpus tests.
+
+Planted in the builder and caught (`plants.rs`): an owner that starts at any parent slot
+started at its own index (the probe's initial states), a created child linked to parent slot 0
+(the probe's steps), the owner guard of a one-group pair dropped (the probe), the D9 delete
+guard dropped (past the probe at depth 3; `certify`'s edges and C20 on the `DanglingKey_*`
+trace), a count off by one, and a quantifier's link dropped (the probe). The corpus and samples
+at one instance and at three of one entity now compare 140 whole systems and 238 cones (68 and
+82 before), at two instances 73 and 122 (37 and 44), and the corpus test 212 systems (91).
+A probe skipped past 4,096 initial states is pinned by
+`many_initial_states_are_never_listed` (2^13 initial states).
+
+*Measured (8b).* Release builds, `RDRA_JOBS=1`, default `verify`, macOS `/usr/bin/time -l`,
+interleaved runs, stdout byte-identical in every run. clinic-ops (2 runs, refused at `invokes`)
+247.06–247.07 → 246.43 G instructions, max RSS 1006–1008 → 1003–1004 MB; patent-ops (2 runs,
+refused at `chooses`) 84.50–84.52 → 84.35 G, 196.5–196.8 → 196.7–196.8 MB: layout, both still
+one refused read per build. The nine sample roots that enter the subset (3 runs each):
+counting_rules, min_card_met, min_card_unmet, none_any_child, none_any_child_bypassed,
+one_to_one_shared, quantifier_guard, quantifier_none and temporal_along add 0.5–1.4 M
+instructions a run to 46–69 M, and temporal_along, whose payments start under either order
+(four initial states), 6.3 M to 64.3 M; max RSS stays at 30–32 MB.
+
+Remaining for (a): `@derived`, `triggers` and `.counted`, `after` assertions, the clock,
+multi-entity rules, `chooses` and variations, APIs (`invokes`), `@unique`, links, copies,
+`.along`/`.role`, and split use cases. The large samples need most of them together.
+
 **C30, K.** A harness that inserts k ≤ 4 packed rows into `table.rs` with forced tag
 collisions and looks each up. The cheap R alternative, re-hashing every stored row at
 the end and looking it up, costs one probe per state. Measure it; if it is ≤ 0.3% it can
@@ -918,7 +988,7 @@ and the planted-bug test that every certificate needs (as
 | 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core (**Done**) | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones; measured at `RDRA_JOBS=1` `verify`: +0.67% instructions on clinic-ops and +0.53% on patent-ops, both outside the subset, all of it code layout (a `perf` build of the branch retires 0.5% less than main's; the probe itself, switched off, 25 M), max RSS within the spread, stdout byte-identical; on the subset samples the probe and C20 add 0.1–2.7 M instructions a run; `--certify` ×1.1 to ×5.7 on the samples it compares (the reference's states are nested `Vec`s in a `BTreeSet`) | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
-| 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
+| 8 | 8b+ widen the subset (keys and quantifiers **Done**, 8b) | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI; measured (8b): clinic-ops and patent-ops −0.2% instructions (layout, both still refused), the nine sample roots that enter +0.5–1.4 M a run (temporal_along +6.3 M), max RSS within the spread, stdout byte-identical | I1's "outside the subset" shrinks: 38 → 74 of the 122 corpus and formal-verification models in it | 8a |
 | 9 | optional | C26 (**Done**), C27, C30 | CI diversity, K | 5 d | CI | H1 → two solvers on CI data (C26, done); N2 → K | 2a |
 
 Total: about 75–80 agent-days (phases 1–4: 27; 5: 6; 6: 11; 7: 8; 8: 18–23; 9: 5).
