@@ -726,7 +726,8 @@ def Inv1 (M : Model) (T : TS) (m : Nat) (s : State) : Prop :=
     ∀ r ∈ s.rows i, r.runs = [] ∧ r.owners.length = e.keys.length ∧
       (∀ ki key, e.keys[ki]? = some key → key.optional = false → (r.owners.getD ki key.base).isSome) ∧
       (encRow T bi e r).isSome ∧
-      (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex ≠ .present → r.vals = e.baseVals)
+      (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex ≠ .present → r.vals = e.baseVals) ∧
+      (r.ex = .absent → r.owners = e.baseOwners)
 
 /-- The guard of D9 on one key, as the build writes it, reads on `enc1 s` what the model's
 delete guard reads on `s`: no present row of the child names the slot. -/
@@ -1065,5 +1066,66 @@ theorem ownerChoices_create {M : Model} (hc : Core1 M) {a : Act} (ha : a ∈ M.a
   congr 1
   conv => rhs; rw [← List.zipIdx_map_fst 0 e.keys, List.map_map]
   rfl
+
+theorem mapM_some {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {r : List β}, l.mapM f = some r →
+      ∃ h : r.length = l.length, ∀ i (hi : i < l.length), f l[i] = some (r[i]'(h ▸ hi))
+  | [], r, h => by simp at h; subst h; exact ⟨rfl, fun i hi => by simp at hi⟩
+  | a :: l, r, h => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨b, hb, rest, hrest, rfl⟩ := h
+    obtain ⟨hlen, hall⟩ := mapM_some hrest
+    refine ⟨by simp [hlen], fun i hi => ?_⟩
+    cases i with
+    | zero => simpa using hb
+    | succ i => simpa using hall i (by simpa using hi)
+
+theorem isD9_some {g : Built.Pred} {c ov : Nat} (h : isD9 g = some (c, ov)) :
+    g = .all c (.not (.cmp (.slot ov (.bound 0)) .eq (.index (.param 0)))) := by
+  unfold isD9 at h
+  split at h
+  · cases h; rfl
+  · cases h
+
+/-- What `keyOk` says of a create. -/
+theorem keyOk_create {M : Model} {a : Act} {e : Ent} {bi : Nat} {b : Built.Action}
+    (h : keyOk M T a e bi b = true) (hk : a.kind = .create) :
+    (b.params.zipIdx.drop 1).length = (e.keys.filter (!·.optional)).length ∧
+    (∃ l : List (Nat × Nat × Nat),
+      (e.keys.filter (!·.optional)).zipIdx.mapM (m := Option)
+        (fun ((k, j) : Key × Nat) => (bent M T k.parent).bind fun pb =>
+          (ownerVar T bi pb).map fun ov => (pb, ov, j)) = some l ∧
+      (∀ x ∈ l, b.params[x.2.2 + 1]? = some ⟨x.1, .parent⟩) ∧
+      (b.effects.filter (isOwnerAssign T)).filter isParamAssign =
+        l.map fun (_, ov, j) => .assign ov 0 (.param (j + 1))) ∧
+    (∀ u ∈ (b.effects.filter (isOwnerAssign T)).filter (!isParamAssign ·),
+      ∃ v, u = .assign v 0 (.lit 0) ∧
+        v ∈ (e.keys.filter (·.optional)).filterMap (fun k => (bent M T k.parent).bind (ownerVar T bi)) ∧
+        ((b.effects.filter (isOwnerAssign T)).filter (!isParamAssign ·)).count u = 1) := by
+  simp only [keyOk, hk, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨hlen, hun⟩, hany⟩, -⟩, -⟩, -⟩ := h
+  refine ⟨hlen, ?_, ?_⟩
+  · simp only [Option.any] at hany
+    split at hany
+    · rename_i l hl
+      simp only [Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hany
+      exact ⟨l, hl, fun x hx => hany.1 x hx, hany.2⟩
+    · cases hany
+  · intro u hu
+    simp only [List.all_eq_true] at hun
+    have := hun u hu
+    split at this
+    · rename_i v p rhs
+      simp only [Bool.and_eq_true, List.contains_eq_mem, decide_eq_true_eq, beq_iff_eq] at this
+      simp only [List.mem_filter, Bool.not_eq_true'] at hu
+      obtain ⟨⟨-, hown⟩, hnp⟩ := hu
+      have hform : p = 0 ∧ rhs = .lit 0 := by
+        unfold isOwnerAssign at hown
+        unfold isParamAssign at hnp
+        split at hown <;> simp_all
+      obtain ⟨rfl, rfl⟩ := hform
+      exact ⟨v, rfl, this.1, this.2⟩
+    · cases this
 
 end RdraIsh.Deep
