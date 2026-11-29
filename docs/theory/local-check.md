@@ -59,10 +59,11 @@ of entity `i`'s rows.
   function and injective.
 - **C5 (initial values).** For every model entity `i`: `ι(i)` has `β.slots i` slots, is
   pre-existing iff no action of `M` creates `i`, and has no owners; every var starts at its base
-  (`Start.base`); for every column `c` with a var, `encVal(dom ν(i,c), c.base) = base ν(i,c)`
-  (`initOk`).
+  (`Start.base`); for every column `c` with a var, `encVal(dom ν(i,c), c.base) = base ν(i,c)`, and the
+  base values are a row of `V(i)` (`initOk`).
 - **C6 (actions).** `M` and `T` have the same number of actions, every action of `M` has a
-  built action of its name (`check`), and the built action names are distinct (`namesOk`; the
+  built action of its name and every built action a model action of its name (`check`), and
+  the built action names are distinct (`namesOk`; the
   build names generated actions apart, `build/actions.rs::name_generated_actions_apart`), so the
   map is a bijection.
 - **C7 (row-local).** For each action `a` of `M` on entity `i` with built action `b`: `b` has one
@@ -72,7 +73,8 @@ of entity `i`'s rows.
   and assignments of literals, transitions and choices of column vars of `ι(i)`
   (`Built.Action.local`).
 - **C8 (rows agree).** For each such `a`, `b`, and every row value `x` in `V(i)` (below): the
-  encoded rows `Act.post` leaves from `x` are exactly the rows slot 0 holds after `b` on the
+  encoded rows `Act.post` leaves from `x` (for a create, the absent row at base values alone)
+  are exactly the rows slot 0 holds after `b` on the
   built state `oneRow(x)`, whose every slot is at base but slot 0 of `ι(i)`, which holds the
   encoding of `x` (`actOk`).
 - **C9 (closure).** Every row `Act.post` leaves from a row of `V(i)` has no owners and no run

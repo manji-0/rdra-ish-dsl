@@ -184,9 +184,10 @@ def actOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Built.Action) : Bool :=
     | some en =>
     let vars := e.cols.filterMap fun c => colVar T bi c.name
     Built.Action.local T bi a.kind b &&
-      (rowVals T m bi e).all fun vals =>
-        let x : Row := { ex := if a.kind = .create then .absent else .present,
-                         vals := if a.kind = .create then e.baseVals else vals }
+      -- A create binds the absent row at base values; an update or a delete any present row
+      -- of values in the domains.
+      (if a.kind = .create then [e.baseVals] else rowVals T m bi e).all fun vals =>
+        let x : Row := { ex := if a.kind = .create then .absent else .present, vals }
         match encRow T bi e x with
         | none => false
         | some (ex, xs) =>
@@ -209,7 +210,7 @@ def initOk (M : Model) (T : TS) (β : Bounds) : Bool :=
       | none => false
       | some (bi, en) =>
         en.slots == β.slots i && en.pre == !M.created i &&
-          en.owners.isEmpty &&
+          en.owners.isEmpty && (rowVals T β.intMax bi e).contains e.baseVals &&
           e.cols.all fun c =>
             match colVar T bi c.name with
             | none => true
@@ -249,6 +250,7 @@ def check (M : Model) (T : TS) (β : Bounds) : Bool :=
   M.core0 && !T.clock && namesOk T && (M.ents.map (·.name)).Nodup' && entsOk T &&
     initOk M T β && varsOk M T &&
     M.acts.length == T.acts.length &&
+    T.acts.all (fun b => M.acts.any (·.name == b.name)) &&
     M.acts.all fun a =>
       match T.acts.find? (·.name == a.name) with
       | some b => actOk M T β.intMax a b
@@ -262,6 +264,8 @@ def checkWhy (M : Model) (T : TS) (β : Bounds) : String :=
   else if !entsOk T then "the entities' vars"
   else if !initOk M T β then "the initial values" else if !varsOk M T then "the vars"
   else if M.acts.length != T.acts.length then s!"{M.acts.length} actions, {T.acts.length} built"
+  else if !T.acts.all (fun b => M.acts.any (·.name == b.name)) then
+    "a built action no action of the model names"
   else match M.acts.find? fun a => match T.acts.find? (·.name == a.name) with
       | some b => !actOk M T β.intMax a b
       | none => true with
