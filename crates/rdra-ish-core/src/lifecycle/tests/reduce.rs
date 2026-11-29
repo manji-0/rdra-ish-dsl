@@ -2336,14 +2336,45 @@ fn a_triggered_param_on_a_stub_binds_in_the_extended_sub_lifecycle() {
     assert!(stepped.checked > 0, "{stepped:?}");
 }
 
+// One bound and one way of reducing a shard, so that each test stays in a pull request's
+// 10 s a test.
+shards!(a_rise_with_a_param_on_a_stub, of 4:
+    a_rise_with_a_param_on_a_stub_is_a_rise_of_the_extended_sub_lifecycle_shard_0 = 0,
+    a_rise_with_a_param_on_a_stub_is_a_rise_of_the_extended_sub_lifecycle_shard_1 = 1,
+    a_rise_with_a_param_on_a_stub_is_a_rise_of_the_extended_sub_lifecycle_shard_2 = 2,
+    a_rise_with_a_param_on_a_stub_is_a_rise_of_the_extended_sub_lifecycle_shard_3 = 3,
+);
+
+/// The shard count of the test above, for `every_rise_run_is_in_one_shard`.
+const RISE_SHARDS: usize = 4;
+
+/// The runs the shards above split: `assert_reduction_exact` at each bound, its two halves
+/// apart (without and with S forced up to `H`).
+fn rise_runs() -> Vec<(Bounds, bool)> {
+    [Bounds::STATES, Bounds::VERIFY]
+        .into_iter()
+        .flat_map(|b| [(b.clone(), false), (b, true)])
+        .collect()
+}
+
+/// The shards above take each run of `rise_runs` once.
+#[test]
+fn every_rise_run_is_in_one_shard() {
+    assert_items_partition(rise_runs().len(), RISE_SHARDS);
+}
+
 /// A rise whose `Parent` param is on an entity the extended sub-lifecycle stubs binds there
 /// (claims A8, A11): the cone's `Note` step has its rise, and the reduced cone decides what the
-/// cone decides.
-#[test]
-fn a_rise_with_a_param_on_a_stub_is_a_rise_of_the_extended_sub_lifecycle() {
+/// cone decides. The runs of `rise_runs` in shard `shard` of `of`.
+fn a_rise_with_a_param_on_a_stub(shard: usize, of: usize) {
+    assert_eq!(of, RISE_SHARDS);
     let model = model_from(RISE_ON_A_STUB);
-    for b in [Bounds::STATES, Bounds::VERIFY] {
-        assert!(assert_reduction_exact("RISE_ON_A_STUB", &model, b) >= 1);
+    let mine: Vec<_> = super::shard(rise_runs(), shard, of).collect();
+    assert!(!mine.is_empty(), "shard {shard} of {of} holds no run");
+    for (_, (b, up_to_h)) in mine {
+        let (n, _) = assert_reduction_exact_in("RISE_ON_A_STUB", &model, b, up_to_h);
+        // `assert_reduction_exact` counts the reduced cones of the run without `H`.
+        assert!(up_to_h || n >= 1, "no cone reduces");
     }
 }
 
@@ -2576,6 +2607,11 @@ fn a_param_left_on_a_stub_makes_the_cone_decide_unreduced() {
 
 /// The samples, the domain samples, and the engine corpus cases that build a model.
 pub(super) fn walked_models() -> Vec<(String, SemanticModel)> {
+    walked_models_in(|_| true)
+}
+
+/// The models of [`walked_models`] whose name `keep` admits, the others left unread.
+pub(super) fn walked_models_in(keep: impl Fn(&str) -> bool) -> Vec<(String, SemanticModel)> {
     let corpus = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../rdra-ish-cli/tests/engine_corpus"
@@ -2584,11 +2620,12 @@ pub(super) fn walked_models() -> Vec<(String, SemanticModel)> {
     let mut models: Vec<(String, SemanticModel)> = SAMPLES
         .iter()
         .chain(DOMAIN_SAMPLES)
+        .filter(|s| keep(s))
         .map(|s| (s.to_string(), load(s)))
         .collect();
     for case in cases
         .lines()
-        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .filter(|l| !l.starts_with('#') && !l.is_empty() && keep(l))
     {
         let src = std::fs::read_to_string(format!("{corpus}/{case}.rdra")).expect(case);
         // A case whose model has errors (a `check` case) builds no system.

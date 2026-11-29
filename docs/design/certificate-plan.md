@@ -203,7 +203,7 @@ executes the syntax as Lean's semantics does (C4, C5, C28). The walk over the sa
 domain samples and the corpus at two bounds finds no fault.
 
 *Done (6a), L half.* The test `tests/certify.rs::dump_syntax_certificates` writes every
-system `every_cone_and_build_passes_its_certificate` builds (the samples, the domain samples
+system `every_cone_and_build_passes_its_certificate_on_the_whole_corpus` builds (the samples, the domain samples
 and the corpus at `Bounds::STATES` and `Bounds::VERIFY`) as one JSON certificate per line, by
 `build/syntax_dump.rs::TransitionSystem::syntax_certificate`: each action's params, guards and
 effects in the syntax of `SymActions.lean`, the classes `Group::of` forms with their slot

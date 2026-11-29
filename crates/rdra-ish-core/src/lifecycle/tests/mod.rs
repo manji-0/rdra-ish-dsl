@@ -24,6 +24,7 @@ macro_rules! shards {
         };
     };
 }
+pub(crate) use shards;
 
 mod along_guards;
 mod arm_guards;
@@ -201,6 +202,16 @@ pub(super) fn assert_keys_partition<'a>(keys: impl IntoIterator<Item = &'a str>,
         let holders: Vec<usize> = (0..of).filter(|&s| in_shard(key, s, of)).collect();
         assert_eq!(holders.len(), 1, "{key} is in shards {holders:?} of {of}");
     }
+}
+
+/// Asserts that each of `n` items is in exactly one of the `of` shards of [`shard`]: a test's
+/// own fixed list, at its length and its shard count.
+pub(super) fn assert_items_partition(n: usize, of: usize) {
+    let mut seen: Vec<usize> = (0..of)
+        .flat_map(|s| shard(0..n, s, of).map(|(i, _)| i))
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, (0..n).collect::<Vec<_>>(), "{of} shards of {n}");
 }
 
 #[test]

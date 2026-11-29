@@ -99,11 +99,26 @@ sets(Mark, Ticket.flag == true)
 /// one, a few, and more than the chunks a layer of the test systems has.
 const THREADS: [usize; 6] = [1, 2, 3, 4, 7, 17];
 
+// One worker count of `THREADS` a shard, so that each test stays in a pull request's 10 s a
+// test: the run on the caller's thread costs as much as each run it is compared with.
+crate::lifecycle::tests::shards!(a_run_up_to_symmetry_is_the_same_on, of 6:
+    a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_0 = 0,
+    a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_1 = 1,
+    a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_2 = 2,
+    a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_3 = 3,
+    a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_4 = 4,
+    a_run_up_to_symmetry_is_the_same_on_any_number_of_threads_shard_5 = 5,
+);
+
+/// The shard count of the test above, for `every_worker_count_is_in_one_shard`.
+const SYMMETRY_SHARDS: usize = 6;
+
 /// A run up to instance symmetry with worker threads is the run on one thread: workers
 /// canonicalize, pack and probe each successor (#296 item 3.1), and the reader numbers the
-/// states, so the states, edges, orbit self-edges and orbit counts are the same.
-#[test]
-fn a_run_up_to_symmetry_is_the_same_on_any_number_of_threads() {
+/// states, so the states, edges, orbit self-edges and orbit counts are the same. The worker
+/// counts of `THREADS` in shard `shard` of `of`.
+fn a_run_up_to_symmetry_is_the_same_on(shard: usize, of: usize) {
+    assert_eq!(of, SYMMETRY_SHARDS);
     let bounds = Bounds::uniform(NonZeroU8::new(4).expect("4 instances"), 5);
     let ts = TransitionSystem::build(&model_from(DESKS), bounds, &Scope::ALL).ts;
     let group = super::symmetry::Group::of(&ts);
@@ -116,7 +131,14 @@ fn a_run_up_to_symmetry_is_the_same_on_any_number_of_threads() {
     // Enough states that the workers take most of them.
     assert!(one.states.len() >= 1_000, "{} states", one.states.len());
     assert!(!one_parts.orbit_self.is_empty());
-    for threads in THREADS {
+    let mine: Vec<usize> = (crate::lifecycle::tests::shard(THREADS, shard, of))
+        .map(|(_, threads)| threads)
+        .collect();
+    assert!(
+        !mine.is_empty(),
+        "shard {shard} of {of} holds no worker count"
+    );
+    for threads in mine {
         let (many, _, parts) = probing(probes_at(threads), || run(Threads::Fixed(threads)));
         assert_eq!(many.states, one.states, "{threads} threads");
         assert_eq!(many.edges(), one.edges(), "{threads} threads");
@@ -127,6 +149,12 @@ fn a_run_up_to_symmetry_is_the_same_on_any_number_of_threads() {
         assert_eq!(parts.orbit_self, one_parts.orbit_self, "{threads} threads");
         assert_eq!(parts.orbits, one_parts.orbits, "{threads} threads");
     }
+}
+
+/// The shards above take each worker count of `THREADS` once.
+#[test]
+fn every_worker_count_is_in_one_shard() {
+    crate::lifecycle::tests::assert_items_partition(THREADS.len(), SYMMETRY_SHARDS);
 }
 
 /// Runs `f` with its runs' workers probing the run's table (`bfs::Probing::On`), which a

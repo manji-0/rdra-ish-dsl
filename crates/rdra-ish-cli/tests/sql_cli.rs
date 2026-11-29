@@ -19,6 +19,10 @@ use scratch::scratch;
 mod tools;
 use tools::found_or_skip;
 
+#[macro_use]
+#[path = "../../rdra-ish-syntax/tests/shard/mod.rs"]
+mod shard;
+
 fn have_python() -> bool {
     // sqlite3 is a module python3 may lack, so the probe imports it.
     let found = Command::new("python3")
@@ -76,19 +80,42 @@ fn python(script: &str, ddl: &Path) -> String {
     String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
 }
 
+// The samples in shards by root, so that each test stays in a pull request's 10 s a test.
+shards!(samples_load_into_sqlite, of 4:
+    every_sample_loads_into_sqlite_shard_0 = 0,
+    every_sample_loads_into_sqlite_shard_1 = 1,
+    every_sample_loads_into_sqlite_shard_2 = 2,
+    every_sample_loads_into_sqlite_shard_3 = 3,
+);
+
+/// The shard count of the test above, for `every_sample_is_in_one_shard`.
+const SQLITE_SHARDS: usize = 4;
+
+/// The shards above partition the `samples.txt` roots: each is in exactly one shard.
 #[test]
-fn every_sample_loads_into_sqlite() {
+fn every_sample_is_in_one_shard() {
+    let roots = samples();
+    shard::assert_keys_partition(roots.iter().map(String::as_str), SQLITE_SHARDS);
+}
+
+/// The SQLite script of each `samples.txt` root in shard `shard` of `of` loads into SQLite.
+fn samples_load_into_sqlite(shard: usize, of: usize) {
+    assert_eq!(of, SQLITE_SHARDS);
+    let mine: Vec<String> = (samples().into_iter())
+        .filter(|root| shard::in_shard(root, shard, of))
+        .collect();
+    assert!(!mine.is_empty(), "shard {shard} of {of} holds no sample");
     if !have_python() {
         return;
     }
-    let dir = scratch("sql_every_sample");
+    let dir = scratch(&format!("sql_every_sample_{shard}"));
     let load = r#"
 import sqlite3, sys
 con = sqlite3.connect(":memory:")
 con.execute("PRAGMA foreign_keys = ON")
 con.executescript(open(sys.argv[1], encoding="utf-8").read())
 "#;
-    for (i, sample) in samples().iter().enumerate() {
+    for (i, sample) in mine.iter().enumerate() {
         let ddl = dir.join(format!("sample_{i}.sql"));
         export_sqlite(&repo().join(sample), &ddl);
         python(load, &ddl);
