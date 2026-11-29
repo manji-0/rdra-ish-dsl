@@ -29,6 +29,8 @@ mod starts;
 mod states;
 mod targets;
 mod trace;
+#[cfg(test)]
+mod ts_dump;
 mod types;
 mod view;
 mod vouch;

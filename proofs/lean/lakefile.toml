@@ -22,3 +22,7 @@ root = "SyntaxCheckMain"
 [[lean_exe]]
 name = "deep-check"
 root = "DeepCheckMain"
+
+[[lean_exe]]
+name = "deep-compile-check"
+root = "DeepCompileMain"
