@@ -1914,3 +1914,62 @@ theorem inv_succ {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T �
     exact hrows' _ (row_mem hk')
 
 end RdraIsh.Deep
+
+/-! ## The reachable graphs -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+/-- The built system as a transition system, each step labelled by its action's name. -/
+def builtLts (T : TS) : LTS Built.State String where
+  init t := t ∈ T.inits
+  step s n t := ∃ j b, T.acts[j]? = some b ∧ b.name = n ∧ (j, t) ∈ T.succ s
+
+/-- The model's transition system with each step labelled by its action's name. -/
+def namedLts (M : Model) (β : Bounds) : LTS State String where
+  init s := s ∈ M.inits β
+  step s n t := ∃ l a, (l, t) ∈ M.succ β.intMax s ∧ M.acts[l.act]? = some a ∧ a.name = n
+
+theorem inv_reach {β : Bounds} (hc : Checked M T β) (hinv0 : ∀ s ∈ M.inits β, Inv M T β.intMax s)
+    {s : State} (h : (M.lts β).Reach s) : Inv M T β.intMax s := by
+  induction h with
+  | init h => exact hinv0 _ h
+  | step _ hst ih => exact inv_succ hc ih hst
+
+/-- The theorem (docs/theory/local-check.md): given the initial states, the built system's
+reachable states are the encodings of the model's, and from each the built steps by an action
+of a name are the encodings of the model's steps by the action of that name. -/
+theorem reach_enc {β : Bounds} (hc : Checked M T β)
+    (hinit : ∀ t, t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = enc M T s)
+    (hinv0 : ∀ s ∈ M.inits β, Inv M T β.intMax s) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc M T t0) := by
+  have hstep : ∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc M T t0 := by
+    intro s hs n t
+    simp only [builtLts, namedLts]
+    rw [succ_enc hc (inv_reach hc hinv0 hs) t n]
+    constructor
+    · rintro ⟨l, t0, a, hl, ha, hn, rfl⟩
+      exact ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+    · rintro ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+      exact ⟨l, t0, a, hl, ha, hn, rfl⟩
+  refine ⟨fun t => ⟨fun h => ?_, fun ⟨s, hs, ht⟩ => ?_⟩, hstep⟩
+  · induction h with
+    | init h =>
+      obtain ⟨s, hs, rfl⟩ := (hinit _).mp h
+      exact ⟨s, LTS.Reach.init hs, rfl⟩
+    | step _ hst ih =>
+      obtain ⟨s, hs, rfl⟩ := ih
+      obtain ⟨t0, ⟨l, -, hl, -⟩, rfl⟩ := (hstep s hs _ _).mp hst
+      exact ⟨t0, LTS.Reach.step hs (show (M.lts β).step s l t0 from hl), rfl⟩
+  · subst ht
+    induction hs with
+    | init h => exact LTS.Reach.init ((hinit _).mpr ⟨_, h, rfl⟩)
+    | @step s0 l t0 hs hst ih =>
+      obtain ⟨a, ha, -⟩ := (succ_core0_label hc.core l.act).mp ⟨l, hst, rfl⟩
+      exact LTS.Reach.step (ih ⟨s0, hs, rfl⟩) ((hstep s0 hs a.name _).mpr ⟨t0, ⟨l, a, hst, ha, rfl⟩, rfl⟩)
+
+end RdraIsh.Deep
