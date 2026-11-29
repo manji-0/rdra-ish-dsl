@@ -45,9 +45,10 @@ one value per slot.
 | `now` | `0..5` | Something compares a column to `now` |
 
 A `@derived` column is never a variable. A construct that reads a Bool `@derived` column reads
-its expression instead; one that reads an arithmetic `@derived` column is the error
-`DerivedColumnRead`. An undriven comparison (`stock < selling` with no `drives`) is evaluated
-on the Int values of its columns. A foreign key column is the owner variable, not an axis of
+its expression instead, and a derived column that expression reads is substituted the same
+way; analysis rejects a cycle among them (`DerivedColumnCycle`). One that reads an
+arithmetic `@derived` column is the error `DerivedColumnRead`. An undriven comparison
+(`stock < selling` with no `drives`) is evaluated on the Int values of its columns. A foreign key column is the owner variable, not an axis of
 `states`.
 
 A new slot starts as follows:

@@ -539,6 +539,21 @@
 
 ### Fixed
 
+- `@derived` columns that read each other (`a: Bool @derived(b == true)` beside
+  `b: Bool @derived(a == true)`, or a column that reads itself) overflowed the stack in
+  `check`, `verify` and every command that builds the lifecycle, which aborted with exit 134.
+  Analysis now reports the cycle as the error `DerivedColumnCycle`, which names its columns
+  in order from the first one declared and points at that column, and the model does not
+  load (exit 1). A logical `@derived` column may still read another derived column. Its
+  expression, with every derived column it reads substituted, may hold at most 64
+  comparisons, each substituted comparison counted as well. Past that the column is
+  `DerivedChainTooLarge`: a chain of a few hundred links overflowed the stack, and one that
+  reads a derived column twice per link doubles in size per link. The lifecycle also names
+  the stored columns of a chain whatever order its columns are declared in. Before, a derived
+  column declared before the one that read it left its own operands without a variable. No
+  sample or corpus model has a derived column that reads another, so their output is
+  unchanged.
+
 - The lifts of a counterexample no longer panic on a path they cannot follow (P20, after
   #522): a stored edge that is no move of its source up to symmetry, and in the reduced lift a
   start with no class or initial state, a rise or class move it cannot find, and a mismatched

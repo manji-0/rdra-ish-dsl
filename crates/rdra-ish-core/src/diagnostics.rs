@@ -262,6 +262,17 @@ pub enum RdraError {
         annotation: String,
     },
 
+    #[error("derived columns of '{entity}' read each other in a cycle: {cycle}\n  hint: a derived column follows from its expression; derive one column of the cycle from stored columns")]
+    DerivedColumnCycle { entity: String, cycle: String },
+
+    #[error("`@derived` of '{entity}.{column}' reads {size} comparisons once the derived columns it reads are substituted, over the limit of {limit}\n  hint: derive the column from stored columns, or from fewer derived columns")]
+    DerivedChainTooLarge {
+        entity: String,
+        column: String,
+        size: u64,
+        limit: u64,
+    },
+
     #[error("use case '{usecase}' writes derived column '{entity}.{column}'\n  hint: a derived column follows from its expression; write the columns it reads instead")]
     DerivedColumnWritten {
         entity: String,
