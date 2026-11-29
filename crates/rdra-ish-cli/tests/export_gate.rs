@@ -342,12 +342,13 @@ fn the_cli_reference_table_states_every_kinds_gate() {
 
 /// The themes of docs/theory/claims.md, by the letter of a row's ID, in the column order of
 /// its summary table.
-const THEMES: [(char, &str); 5] = [
+const THEMES: [(char, &str); 6] = [
     ('I', "(0)"),
     ('A', "(a)"),
     ('B', "(b)"),
     ('N', "(c)"),
     ('T', "(d)"),
+    ('S', "(e)"),
 ];
 
 /// A row of the claims inventory: its ID, the classes its Classes cell lists, and whether its
@@ -463,7 +464,7 @@ fn the_claims_summary_counts_the_classes_of_the_rows() {
         assert_eq!(
             cells[1..],
             want.iter().map(String::as_str).collect::<Vec<_>>()[..],
-            "claims.md, summary by evidence class, row {class:?}: (0), (a), (b), (c), (d), rows"
+            "claims.md, summary by evidence class, row {class:?}: (0), (a), (b), (c), (d), (e), rows"
         );
         seen.insert(class.to_string());
     }

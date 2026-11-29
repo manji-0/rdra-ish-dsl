@@ -185,9 +185,9 @@ fn inductive(
     let check = |s: Script, solver: &mut dyn Solver| -> Result<bool, SolverError> {
         let mut open = Script::from([Command::Push]);
         open.append(&s);
-        solver.exec(open.text())?;
+        solver.run(open.text())?;
         let sat = solver.check_sat(frame.rlimit)?;
-        solver.exec(&Command::Pop.to_string())?;
+        solver.run(&Command::Pop.to_string())?;
         Ok(sat == Sat::Unsat)
     };
     let mut init = frame.initial.clone();

@@ -2505,3 +2505,37 @@ fn certify_compares_the_system_and_its_cones_with_the_reference() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// Claim S3 of docs/theory/syntax.md, second half: a syntax error refuses the run. The rule
+/// below is missing its closing parenthesis. The parser recovers and keeps the other
+/// declarations, so a run that went on would decide the model without the rule and print `ok`;
+/// `verify` must print the syntax error, refuse, and print no verdict.
+#[test]
+fn a_syntax_error_refuses_the_run_and_prints_no_verdict() {
+    let dir = scratch("syntax_error_refuses");
+    let model = dir.join("model.rdra");
+    std::fs::write(
+        &model,
+        "entity Order \"注文\" { id: Int @pk  status: Enum(open, paid) @default(open) }\n\
+         usecase Pay \"支払\"\n\
+         transitions(Pay, Order.status, open -> paid)\n\
+         forbidden(Order, Order.status == paid\n\
+         usecase Ship \"出荷\"\n",
+    )
+    .unwrap();
+    let out = verify(&dir, &dir, &[model.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a model with a syntax error passed:\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stderr.contains("model has errors; refusing to continue"),
+        "{stderr}"
+    );
+    assert!(
+        !stdout.contains("result:") && !stdout.contains("OK:"),
+        "a verdict was printed:\n{stdout}"
+    );
+}

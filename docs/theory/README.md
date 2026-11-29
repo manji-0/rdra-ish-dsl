@@ -124,6 +124,22 @@ CTI clauses ([z3.md](./z3.md); claims B1 to B18).
   JVMs against processes (T11); the scheduling knobs (T12); Kani harnesses (T13); shadow
   twins (T14); mutation runs (T15); the Int range (T16).
 
+### The syntax
+
+Every engine reads the model through one lexer and parser ([syntax.md](./syntax.md); claims S1
+to S6), so a fault there would be shared by all of them.
+
+- The lexer tiles its input: every byte is whitespace or in exactly one token, comment, or
+  reported error, and logos agrees with a reference lexer of the declarations (S1). Parsing and
+  formatting terminate without panicking on every input (S2).
+- An error-free parse covers every token, and a syntax error makes every command that reads the
+  model fail without a verdict (S3).
+- The printer is a right inverse of the parser: a parsed AST prints to text that parses back to
+  it, and `fmt` keeps the model and its comments (S4). The grammar is written down as a parsing
+  expression grammar, with the side conditions the parser checks, and a test runs that text
+  against the parser in both directions (S5). A legacy form is an error that names its current
+  form (S6).
+
 ## Trust base and assumptions
 
 <a id="trust-base"></a>
@@ -132,18 +148,21 @@ The guarantees above hold given these components and assumptions, none of which 
 verifies:
 
 - **z3** answers `unsat` only for unsatisfiable queries (H1), the SMT text the prover prints
-  means the `Expr` it was built from (H2), and the prover takes each answer for the check that
-  asked it (H4); z3 5.1.0 is deterministic under a fixed resource limit (B13, B15). Every (b)
-  row assumes H1, H2 and H4. In CI, cvc5 1.4.0 answers every query of the samples' and the
-  corpus's proofs again and must agree with z3 on each that both decide
-  ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes "z3 and cvc5 are
-  not wrong the same way"; users' queries, the meaning of the printed text (H2) and H4 stay
-  assumed.
+  means the `Expr` it was built from (H2), and z3 prints each command's output in the order of
+  the commands, which is all that H4 (the prover takes each answer for the check that asked
+  it) rests on once the answer reader has checked the pairing on the run
+  ([z3.md](./z3.md#the-answer-reader)); z3 5.1.0 is deterministic under a fixed resource limit
+  (B13, B15). Every (b) row assumes H1, H2 and that output order. In CI, cvc5 1.4.0 answers
+  every query of the samples' and the corpus's proofs again and must agree with z3 on each
+  that both decide ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes
+  "z3 and cvc5 are not wrong the same way"; users' queries and the meaning of the printed text
+  (H2) stay assumed.
 - **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row assumes it; CI runs the
   devShell's 1.8.0 pre-release on JDK 25.
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the
   parser, `build_model`, the choice of a cone, the staging of a property cone's runs, the
-  quotient tables of a reduced cone, and `TlaNames`.
+  quotient tables of a reduced cone, and `TlaNames`. The parser's own guarantees, and the
+  libraries it rests on (logos, chumsky), are S1 to S6 of [syntax.md](./syntax.md).
 - **Paper arguments** that are sketches, not proofs: the nested case of the reduction (A8),
   the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
   [summary by evidence class](./claims.md#summary-by-evidence-class).
@@ -186,6 +205,8 @@ Every run, in every build:
 - holds each write a step makes to the state bytes of its action's `Wr(a)`, through
   `explore/successor.rs::Successor`, the only handle through which `each_successor` can write
   the successor, and stops as a tool error on a write outside them (A1, B6);
+- holds every growth of a run's state table to the indices it was to refile, and stops the
+  run as a tool error at a growth that left one out (`explore/table.rs::check_grown`, N2);
 - panics on an edge number past `u32` instead of wrapping it (`core/explore/edges.rs::edge_number`,
   and the orbit self-edge index of `core/explore/bfs.rs::Bfs::take`, N1);
 - checks the split of a reduced cone against Lemma 5 and the counted rule, with the
@@ -225,6 +246,11 @@ Every run, in every build:
   `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
   A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
+- reads each z3 answer for the check that asked it: every batch sent to z3 ends in an echo of
+  its own number, a line is taken only for the batch whose marker follows it, a check's
+  batch must print exactly one answer and a batch that asks for nothing no line, and any
+  fault ends the session and fails the run as `z3 failed` (`prove/solver.rs::read_batch`,
+  `::answer`, H4, B12);
 - on every proof that proves a rule or keeps a lemma (`verify` proves unless `--no-prove`),
   checks each comparison the encoding states against the native one at the run's bounds
   (`prove/encode/compare_tv.rs`), and evaluates the declarations, initial states and steps
@@ -453,7 +479,7 @@ not a bound on what exists.
   a write havocked, or the `note:` line.
 - **B9.** No test plants a false or capped mined lemma.
 - **B11.** The sketch covers only its central case, a false `.lemma()` being dropped.
-- **B12.** H4 is assumed: no test drives `Z3::exec` or `Solver::check_sat`.
+- **B12.** H4 rests on z3 printing each command's output in the order of the commands.
 - **B13.** No test compares runs on two machines.
 - **B14.** Independence from the solver count is empirical.
 - **B16.** The checks z3 gives up on by itself are counted, not asserted. A wrong `proved`
@@ -464,7 +490,11 @@ not a bound on what exists.
 
 **The native verifier**
 
-- **N2.** No Kani harness inserts into the state table and looks a row up.
+- **N2.** The table harnesses cover the shared table only, up to 4 indices (9 in one table
+  of two groups); hashbrown's table, which release builds keep, has no harness. A release
+  build does not check a look-up (`check_rows` cost 0.6% to 0.9% of a default `verify`): a
+  look-up that misses a row the table holds stores the state twice, which costs work and a
+  wrong state count, not a skipped state.
 - **N4.** The loom model, test jitter, and probe harness of native-bfs-parallel.md are not
   built, and no workflow runs Miri.
 - **N5.** No test checks an `always` trace against an expected one.
@@ -509,6 +539,19 @@ not a bound on what exists.
 - **T15.** No TLC-side mutation run has completed, so it has no kill rate; the mutation runs
   start only by hand and are no required check.
 
+**The syntax**
+
+- **S1.** Rests on logos, which the project does not verify; it is compared with a reference
+  lexer on generated strings and the samples, not proved. Where a lexer error ends is logos's own.
+- **S2.** The argument is relative to chumsky's documented behaviour; the fuzzing draws a finite
+  set of inputs.
+- **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
+  ahead of one that trails the item's first line.
+- **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar
+  block is its own and is not verified.
+- **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
+  instead of an error has no live case.
+
 **Process**
 
 - None of the CI checks is required: main has no branch protection and the repository no
@@ -528,6 +571,7 @@ not a bound on what exists.
 | [(b) Theorem proving with z3](./z3.md) | The SMT encoding (`prove/smt.rs`, `prove/encode.rs`), what is folded and how Int terms are bounded; induction with Houdini; the lemma candidate shapes; what `proved` covers for any number of rows and what `.lemma()` adds to the trust base; rlimit determinism; the certificate cache; how proof and BFS refutation interact. Claims B1 to B18. |
 | [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model. Claims N1 to N18. |
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |
+| [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
 
 Each theme document takes its rows of the [claims inventory](./claims.md) as its table of
 contents: it states each of its claims as a proposition in the notation of
