@@ -4,7 +4,7 @@ import RdraIsh.Deep.Syntax
 /-!
 # A deep embedding of the language: semantics
 
-The meaning of a `Core₂` model at a bound, as docs/theory/semantics.md defines it: the
+The meaning of a `Core₃` model at a bound, as docs/theory/semantics.md defines it: the
 domains and base values of D2 and D3, the initial states of D4, the predicate reading of D5,
 the bindings of D7, the successors of D8 and the delete guards of D9, assembled into the
 transition system of D13 as an `LTS`, the structure the abstract theorems of this project are
@@ -42,13 +42,15 @@ abbrev State := List (List Row)
 def Col.domain (m : Nat) (c : Col) : List Val :=
   let core := match c.ty with
     | .enum vs => vs.map Val.enum
+    | .variation vs => vs.map Val.enum
     | .bool => [.bool false, .bool true]
     | .int => (List.range (m + 1)).map fun (k : Nat) => Val.int (Int.ofNat k)
     | .opaque => [.present]
   if c.nullable then .null :: core else core
 
 /-- The base value of a column (D3): its `@default`; else `null` under `@null`; else the first
-Enum value, `false` or `0`. On a `{null, present}` column a non-null default gives `present`. -/
+Enum value, `false` or `0`. On a `{null, present}` column a non-null default gives `present`.
+A variation column's base is its `@default`, else its first value, `@null` or not. -/
 def Col.base (c : Col) : Val :=
   match c.default with
   | some v =>
@@ -56,13 +58,22 @@ def Col.base (c : Col) : Val :=
     | .opaque => if v = .null then .null else .present
     | _ => v
   | none =>
-    if c.nullable then .null
-    else match c.ty with
-      | .enum (v :: _) => .enum v
-      | .enum [] => .null
-      | .bool => .bool false
-      | .int => .int 0
-      | .opaque => .null
+    match c.ty with
+    | .variation (v :: _) => .enum v
+    | .variation [] => .null
+    | _ =>
+      if c.nullable then .null
+      else match c.ty with
+        | .enum (v :: _) => .enum v
+        | .bool => .bool false
+        | .int => .int 0
+        | _ => .null
+
+/-- The values of a variation column, `none` for any other column. -/
+def Col.variationValues (c : Col) : Option (List Val) :=
+  match c.ty with
+  | .variation vs => some (vs.map Val.enum)
+  | _ => none
 
 /-- The values of an absent or deleted slot of `e` (D3). -/
 def Ent.baseVals (e : Ent) : List Val := e.cols.map Col.base
@@ -93,14 +104,24 @@ def Model.starts (M : Model) (β : Bounds) (e i : Nat) (k : Key) : List (Option 
   else if k.unique || k.minOne then [some i]
   else (if k.optional then [none] else []) ++ (List.range (β.slots k.parent)).map some
 
-/-- The initial states (D4): every slot at its base values, absent for a created entity and
-present for a pre-existing one, with every owner by `Model.starts`; `I_β(M)` is the product of
-these choices. `Core₁` has no variation columns, the other component D4 lets range. -/
+/-- The values slot of entity `e` starts with (D4, clause 2): on a pre-existing slot, every
+variation column takes any value of its variation, chosen per slot; every other column is at
+base. -/
+def Model.startVals (M : Model) (ei : Nat) (e : Ent) : List (List Val) :=
+  cartesian <| e.cols.map fun c =>
+    match c.variationValues with
+    | some vs => if M.created ei then [c.base] else vs
+    | none => [c.base]
+
+/-- The initial states (D4): absent slots of a created entity and present slots of a
+pre-existing one, at base values but for the variation columns of `Model.startVals`, with
+every owner by `Model.starts`; `I_β(M)` is the product of these choices. -/
 def Model.inits (M : Model) (β : Bounds) : List State :=
   cartesian <| M.ents.zipIdx.map fun (e, ei) =>
     cartesian <| (List.range (β.slots ei)).map fun i =>
-      (cartesian (e.keys.map (M.starts β ei i))).map fun owners =>
-        { ex := if M.created ei then .absent else .present, vals := e.baseVals, owners }
+      (M.startVals ei e).flatMap fun vals =>
+        (cartesian (e.keys.map (M.starts β ei i))).map fun owners =>
+          { ex := if M.created ei then .absent else .present, vals, owners }
 
 /-! ## Predicates -/
 
@@ -240,12 +261,17 @@ def Act.slots (a : Act) (s : State) : List Nat :=
   | _ => (List.range rows.length).filter fun i => (rows.getD i default).ex == .present
 
 /-- The values one write may give its column on pre-row `r`, each with the guard that filters
-its successor (D8): a value; `present`, expanded to the non-null values of the domain; a
-`transitions` arm only when the column holds its source before the step. -/
-def Write.options (m : Nat) (cols : List Col) (r : Row) (w : Write) :
+its successor (D8): a value; a copy, the value `read` gives, and none when its row is missing;
+`present`, expanded to the non-null values of the domain; a `transitions` arm only when the
+column holds its source before the step. -/
+def Write.options (m : Nat) (cols : List Col) (r : Row) (read : Src → Option Val) (w : Write) :
     List (Val × Option Guard) :=
   w.choices.flatMap fun c =>
     if c.source.isSome && c.source != some (r.get w.col) then []
+    else if let some src := c.copy then
+      match read src with
+      | some v => [(v, c.guard)]
+      | none => []
     else if c.isPresent then
       match cols[w.col]? with
       | some col => (col.domain m).filter (· != .null) |>.map fun v => (v, c.guard)
@@ -262,22 +288,43 @@ def product : List (Nat × List (Val × Option Guard)) → List (List (Nat × Va
 /-- The successor rows of action `a` on pre-row `r` (D8). A create makes the row present at
 its base values, with the owners `owners`; a delete makes it deleted at its base values and
 keeps its owners (language reference, "Deleting a parent"); an update keeps the row. The
-writes then fork the row, one successor per pick, and a pick is kept when its guards and the
-action's guard hold (`holds`), read on the successor for a created row and on `r` otherwise. -/
+writes then fork the row, one successor per pick: on a created row each variation column no
+write names forks over its values. A pick is kept when its guards and the action's guard hold
+(`holds`), read on the successor for a created row and on `r` otherwise. A copy reads, through
+`parent`, the parent a key of the row names, before the step; from the row itself it reads
+the row as the step starts it (base values for a created row), which differs from D8's "after
+the step" only when the step also writes the source column. -/
 def Act.post (a : Act) (m : Nat) (e : Ent) (holds : Row → Guard → Bool)
-    (owners : List (Option Nat)) (r : Row) : List Row :=
+    (parent : Row → Nat → Nat → Option Val) (owners : List (Option Nat)) (r : Row) :
+    List Row :=
   match a.kind with
   | .delete =>
     if holds r a.guard then [{ ex := .deleted, vals := e.baseVals, owners := r.owners }] else []
   | kind =>
     let start : Row :=
       if kind = .create then { ex := .present, vals := e.baseVals, owners } else r
-    let opts := a.writes.map fun w => (w.col, w.options m e.cols r)
+    let read : Src → Option Val
+      | .own c => some (start.get c)
+      | .parent k c => parent start k c
+    let forks := if kind = .create then
+        (e.cols.zipIdx.filter fun (c, ci) =>
+          c.variationValues.isSome && !(a.writes.any (·.col == ci))).map fun (c, ci) =>
+          (ci, (c.variationValues.getD []).map fun v => (v, (none : Option Guard)))
+      else []
+    let opts := a.writes.map (fun w => (w.col, w.options m e.cols r read)) ++ forks
     (product opts).filterMap fun pick =>
       let next : Row := { start with vals := pick.foldl (fun vs (c, v, _) => vs.set c v) start.vals }
       let reads := if kind = .create then next else r
       let ok := holds reads a.guard && pick.all fun (_, _, g) => (g.map (holds reads)).getD true
       if ok then some next else none
+
+/-- Column `c` of the parent a row of entity `ent` names on its key `k`, if that parent is
+present (D8: a copy from "`p`'s parent on the join key", read before the step). -/
+def Model.parentVal (M : Model) (s : State) (ent : Nat) (row : Row) (k c : Nat) : Option Val :=
+  match M.ents[ent]?.bind (·.keys[k]?), row.owners.getD k none with
+  | some key, some p =>
+    if (s.row key.parent p).ex = .present then some ((s.row key.parent p).get c) else none
+  | _, _ => none
 
 /-- A step's label: the action, by index, and the slot its row binds. -/
 structure Label where
@@ -296,7 +343,8 @@ def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
       (a.slots s).flatMap fun i =>
         if a.kind = .delete && !M.deleteOk s a.ent i then [] else
         (a.ownerChoices e s).flatMap fun owners =>
-          (a.post m e (M.guardHolds s a.ent i) owners (s.row a.ent i)).map fun r =>
+          (a.post m e (M.guardHolds s a.ent i) (M.parentVal s a.ent) owners
+            (s.row a.ent i)).map fun r =>
             ({ act := k, slot := i }, s.put a.ent i r)
 
 /-- The transition system `T_β(M)` of D13, as an `LTS`. -/

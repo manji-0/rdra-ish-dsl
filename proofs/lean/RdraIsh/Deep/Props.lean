@@ -47,7 +47,8 @@ theorem State.row_put_other (s : State) (e i e' i' : Nat) (r : Row)
 step binds, an update keeps its existence and owners, a delete makes it deleted at the
 entity's base values and keeps its owners. -/
 theorem Act.post_shape {a : Act} {m : Nat} {e : Ent} {hl : Row → Guard → Bool}
-    {os : List (Option Nat)} {r r' : Row} (h : r' ∈ a.post m e hl os r) :
+    {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r r' : Row}
+    (h : r' ∈ a.post m e hl pv os r) :
     (a.kind = .create → r'.ex = .present ∧ r'.owners = os) ∧
       (a.kind = .update → r'.ex = r.ex ∧ r'.owners = r.owners) ∧
       (a.kind = .delete →
@@ -68,7 +69,7 @@ theorem Model.mem_succ {M : Model} {m : Nat} {s t : State} {l : Label}
     (h : (l, t) ∈ M.succ m s) :
     ∃ (a : Act) (e : Ent) (i : Nat) (os : List (Option Nat)) (r : Row),
       M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧
-      r ∈ a.post m e (M.guardHolds s a.ent i) os (s.row a.ent i) ∧
+      r ∈ a.post m e (M.guardHolds s a.ent i) (M.parentVal s a.ent) os (s.row a.ent i) ∧
       t = s.put a.ent i r ∧ (a.kind = .delete → M.deleteOk s a.ent i = true) ∧
       os ∈ a.ownerChoices e s := by
   unfold Model.succ at h
@@ -133,12 +134,46 @@ theorem mem_cartesian {α : Type} {xss : List (List α)} {l : List α} (h : l �
     | zero => simp at hi; subst hi; exact ⟨xs, rfl, hx⟩
     | succ i => simpa using ih ht (by simpa using hi)
 
-/-- Every slot of every initial state holds its entity's base values, and is absent for a
-created entity and present for a pre-existing one (D4). -/
+/-- A pick from `cartesian xss` has one element per list. -/
+theorem length_of_mem_cartesian {α : Type} {xss : List (List α)} {l : List α}
+    (h : l ∈ cartesian xss) : l.length = xss.length := by
+  induction xss generalizing l with
+  | nil => simp [cartesian] at h; subst h; rfl
+  | cons xs rest ih =>
+    simp only [cartesian, List.mem_flatMap, List.mem_map] at h
+    obtain ⟨x, _, t, ht, rfl⟩ := h
+    simp [ih ht]
+
+/-- The values a created entity's slot starts with are its base values (D4: clause 2 lets
+only a pre-existing slot's variation columns range). -/
+theorem startVals_created {M : Model} {ei : Nat} {e : Ent} {vals : List Val}
+    (hc : M.created ei = true) (h : vals ∈ M.startVals ei e) : vals = e.baseVals := by
+  unfold Model.startVals at h
+  have hlen := length_of_mem_cartesian h
+  apply List.ext_getElem?
+  intro i
+  unfold Ent.baseVals
+  simp only [List.length_map] at hlen
+  by_cases hi : i < vals.length
+  · obtain ⟨xs, hxs, hmem⟩ := mem_cartesian h (List.getElem?_eq_getElem hi)
+    rw [List.getElem?_eq_getElem hi]
+    simp only [List.getElem?_map] at hxs ⊢
+    cases hcol : e.cols[i]? with
+    | none => simp [hcol] at hxs
+    | some c =>
+      simp [hcol] at hxs
+      subst hxs
+      cases hv : c.variationValues <;> simp [hv, hc] at hmem <;> simp [hmem]
+  · rw [List.getElem?_eq_none (Nat.le_of_not_lt hi)]
+    rw [hlen] at hi
+    simp [List.getElem?_map, List.getElem?_eq_none (Nat.le_of_not_lt hi)]
+
+/-- Every slot of every initial state is absent for a created entity and present for a
+pre-existing one, and a created entity's slots hold its base values (D4). -/
 theorem Model.init_row {M : Model} {β : Bounds} {s : State} (hs : s ∈ M.inits β)
     {e i : Nat} {ent : Ent} (he : M.ents[e]? = some ent) (hi : i < (s.rows e).length) :
     (s.row e i).ex = (if M.created e then .absent else .present) ∧
-      (s.row e i).vals = ent.baseVals := by
+      (M.created e = true → (s.row e i).vals = ent.baseVals) := by
   unfold Model.inits at hs
   have hrows : (s.rows e) = s[e]?.getD [] := by simp [State.rows, List.getD_eq_getElem?_getD]
   cases hse : s[e]? with
@@ -147,13 +182,17 @@ theorem Model.init_row {M : Model} {β : Bounds} {s : State} (hs : s ∈ M.inits
     obtain ⟨xs, hxs, hrowsmem⟩ := mem_cartesian hs hse
     simp [List.getElem?_map, List.getElem?_zipIdx, he] at hxs
     subst hxs
-    have hri : rows[i]? = some (rows[i]'(by simp [hrows, hse] at hi; exact hi)) := by simp
+    have hilt : i < rows.length := by simp [hrows, hse] at hi; exact hi
+    have hri : rows[i]? = some (rows[i]'hilt) := by simp
     obtain ⟨ys, hys, hrow⟩ := mem_cartesian hrowsmem hri
     simp [List.getElem?_map] at hys
     obtain ⟨_, _, rfl⟩ := hys
-    simp only [List.mem_map] at hrow
-    obtain ⟨owners, _, hr⟩ := hrow
-    simp [State.row, State.rows, List.getD_eq_getElem?_getD, hse, hri, ← hr]
+    simp only [List.mem_flatMap, List.mem_map] at hrow
+    obtain ⟨vals, hvals, owners, _, hr⟩ := hrow
+    have hrow : s.row e i = rows[i]'hilt := by
+      simp [State.row, State.rows, List.getD_eq_getElem?_getD, hse, hri]
+    rw [hrow, ← hr]
+    exact ⟨rfl, fun hc => startVals_created hc hvals⟩
 
 /-- A deleted slot stays deleted on every step (D7: "`Exists` never leaves `deleted`"). -/
 theorem deleted_stays {M : Model} {β : Bounds} {s t : State} {l : Label} {e i : Nat}
@@ -176,8 +215,11 @@ theorem reach_unlive_at_base {M : Model} {β : Bounds} {s : State}
       (s.row e i).ex ≠ .present → (s.row e i).vals = ent.baseVals := by
   induction h with
   | init hs =>
-    intro e i ent he hi _
-    exact (Model.init_row hs he hi).2
+    intro e i ent he hi hp
+    obtain ⟨hex, hvals⟩ := Model.init_row hs he hi
+    cases hc : M.created e
+    · rw [hc] at hex; simp at hex; exact absurd hex hp
+    · exact hvals hc
   | @step s l t _ hst ih =>
     intro e i ent he hi hp
     obtain ⟨a, en, j, _, r, hen, hj, hr, rfl, _⟩ := Model.mem_succ hst
@@ -203,16 +245,6 @@ theorem reach_unlive_at_base {M : Model} {β : Bounds} {s : State}
       exact ih he hi hp
 
 /-! ## Keys -/
-
-/-- A pick from `cartesian xss` has one element per list. -/
-theorem length_of_mem_cartesian {α : Type} {xss : List (List α)} {l : List α}
-    (h : l ∈ cartesian xss) : l.length = xss.length := by
-  induction xss generalizing l with
-  | nil => simp [cartesian] at h; subst h; rfl
-  | cons xs rest ih =>
-    simp only [cartesian, List.mem_flatMap, List.mem_map] at h
-    obtain ⟨x, _, t, ht, rfl⟩ := h
-    simp [ih ht]
 
 /-- The owner a created child's row takes on key `ki` (D7, D8): unlinked under `.optional()`,
 else a present slot of the parent. -/

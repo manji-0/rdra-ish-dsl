@@ -420,3 +420,7 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.mem_foldl_fresh
 #print axioms RdraIsh.Deep.ExampleQuant.explored_states
 #print axioms RdraIsh.Deep.ExampleQuant.violated_rules
+#print axioms RdraIsh.Deep.startVals_created
+#print axioms RdraIsh.Deep.ExampleVariation.initial_states
+#print axioms RdraIsh.Deep.ExampleVariation.explored_states
+#print axioms RdraIsh.Deep.ExampleVariation.violated_rules
