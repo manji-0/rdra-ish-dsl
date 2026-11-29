@@ -72,7 +72,7 @@ check.
 `scripts/check-lean-deep.sh` runs both on the dump `deep-check` reads, and plants a dropped
 write in one built system of `Core₀`, which the local check must report.
 
-## Core₁: keys (in progress)
+## Core₁: keys (check built, proof next)
 
 `Core₁` is `Core₀` with `relate` keys: guards still read only the step's row (a guard on a
 parent or a child is `Core₂`). A key adds an owner per child row (D2), a var of domain
@@ -105,6 +105,12 @@ parent slot `p` param `q` binds; and a D9 guard evaluates on `enc s` as `Model.d
 by a lemma on one child row (`compareOps` against `Dom.slotOf` agrees with the owner's
 encoding) lifted over the present slots. The initial owners (D4: Base, Identity, Any) add a
 product of starts on both sides.
+
+`Deep/Local1.lean::check1` is the check (`keyOk` the key part, `strip` the action the row part
+reads, `ownerStartOk` the starts of D4). On 2026-11-29 the 20 systems of the dump in `Core₁` all
+pass it; `scripts/check-lean-deep.sh` drops a D9 guard from one, which it must report. Two
+shapes the build writes that the plan above did not name: a create on an `.optional()` key may
+assign the owner `0` (unlinked) explicitly, and does on the dump's `keyed 81`.
 
 ## Next
 
