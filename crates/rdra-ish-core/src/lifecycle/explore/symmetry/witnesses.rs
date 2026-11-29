@@ -18,6 +18,7 @@ use crate::lifecycle::types::{
 };
 use crate::lifecycle::{Bounds, ReplayError, Scope, TransitionSystem};
 
+use super::spec::{self, Clause};
 use super::{Canon, Group, Rule};
 
 thread_local! {
@@ -65,8 +66,10 @@ fn bisimulation(ts: &TransitionSystem) -> Result<(), String> {
 }
 
 /// `ts` leaves `entity` out for `rule`, its quotient is a bisimulation, and with `rule`
-/// dropped alone the class moves and the quotient is not one.
-fn witnesses(ts: &TransitionSystem, rule: Rule, entity: &str) {
+/// dropped alone the class moves, the quotient is not one, and the check of the hypotheses
+/// (`spec.rs`) names `clause` against that group. A build that drops nothing would stop at
+/// that check (`Group::check_spec`); its release fallback keeps every row where it is.
+fn witnesses(ts: &TransitionSystem, rule: Rule, entity: &str, clause: Clause) {
     let g = Group::of(ts);
     assert!(
         g.left_out()
@@ -86,7 +89,20 @@ fn witnesses(ts: &TransitionSystem, rule: Rule, entity: &str) {
             bisimulation(ts).is_err(),
             "dropping {rule:?} alone breaks the quotient"
         );
+        let mut g = Group::of(ts);
+        let faults = spec::faults(ts, &g);
+        assert!(
+            faults.iter().any(|f| f.clause == clause),
+            "with {rule:?} dropped the check names {clause:?}: {faults:?}"
+        );
+        g.check_spec(&faults, false);
+        assert!(g.is_trivial(), "the fallback keeps every row where it is");
     });
+    assert_eq!(
+        spec::faults(ts, &Group::of(ts)),
+        Vec::new(),
+        "the scan's group passes"
+    );
 }
 
 fn action(ts: &TransitionSystem, name: &str) -> usize {
@@ -162,7 +178,7 @@ fn ordered_id_has_a_witness() {
         Term::Int(1),
     )));
     ts.layout();
-    witnesses(&ts, Rule::OrderedId, "Item");
+    witnesses(&ts, Rule::OrderedId, "Item", Clause::G1);
 }
 
 #[test]
@@ -175,7 +191,7 @@ fn id_against_literal_has_a_witness() {
         Term::Int(0),
     )));
     ts.layout();
-    witnesses(&ts, Rule::IdAgainstLiteral, "Item");
+    witnesses(&ts, Rule::IdAgainstLiteral, "Item", Clause::G1);
 }
 
 #[test]
@@ -191,7 +207,7 @@ fn mixed_ids_has_a_witness() {
         site: Site::bare(ModelRef::Synthesized),
     }];
     ts.layout();
-    witnesses(&ts, Rule::MixedIds, "Item");
+    witnesses(&ts, Rule::MixedIds, "Item", Clause::G2);
 }
 
 #[test]
@@ -206,7 +222,7 @@ fn owner_literal_has_a_witness() {
     }
     ts.actions[place].effects.insert(at + 1, to_zero);
     ts.layout();
-    witnesses(&ts, Rule::OwnerLiteral, "Shop");
+    witnesses(&ts, Rule::OwnerLiteral, "Shop", Clause::G2);
 }
 
 #[test]
@@ -228,7 +244,7 @@ fn owner_choice_has_a_witness() {
         }],
     };
     ts.layout();
-    witnesses(&ts, Rule::OwnerChoice, "Shop");
+    witnesses(&ts, Rule::OwnerChoice, "Shop", Clause::G2);
 }
 
 #[test]
@@ -238,7 +254,7 @@ fn unlinked_create_has_a_witness() {
     let (_, place, at) = order_key(&ts);
     ts.actions[place].effects.remove(at);
     ts.layout();
-    witnesses(&ts, Rule::UnlinkedCreate, "Shop");
+    witnesses(&ts, Rule::UnlinkedCreate, "Shop", Clause::G4);
 }
 
 #[test]
@@ -264,7 +280,7 @@ fn absent_owner_has_a_witness() {
         Term::Index(At::Param(shop as u8)),
     )));
     ts.layout();
-    witnesses(&ts, Rule::AbsentOwner, "Shop");
+    witnesses(&ts, Rule::AbsentOwner, "Shop", Clause::G6);
 }
 
 /// The names of the checks a run's diagnostics report violated.
@@ -416,6 +432,11 @@ fn pinned_start_has_a_witness() {
     );
     dropping("PinnedStart", || {
         assert!(Group::of(&ts).left_out().is_empty(), "the shops move");
+        let faults = spec::faults(&ts, &Group::of(&ts));
+        assert!(
+            faults.iter().any(|f| f.clause == Clause::G3),
+            "with PinnedStart dropped the check names G3: {faults:?}"
+        );
         bisimulation(&ts).expect("the steps commute with the group");
         let run = ts.clone().run_orbits(caps);
         let faults: Vec<&StateDiag> = (run.diags().iter())
