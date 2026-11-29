@@ -398,6 +398,9 @@ fn pinned() -> TransitionSystem {
             _ => {}
         }
     }
+    // The starts edited here are no longer the model's, so the semantic reference read from
+    // the model would flag the first trace (C20) before the lift check this file pins.
+    ts.reference = None;
     ts.layout();
     ts
 }
