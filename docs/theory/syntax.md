@@ -493,20 +493,37 @@ and drops the AST.
   `check` and `fmt` on a chain of 4,000. Both exit 1, with the error at the expression.
 - `::a_chain_at_the_nesting_limit_is_checked` runs `check` and `verify` on a chain of 256. Both
   exit 0.
+- `::a_chain_at_the_nesting_limit_is_checked_from_a_one_mib_thread` runs both on that chain
+  from a 1 MiB thread, through `cli/src/lib.rs::on_tool_stack`. Both decide it. In a debug
+  build, `check` run with `run_from` on the 1 MiB thread itself overflows it.
+- `::the_tool_stack_holds_sixteen_times_the_walks_at_the_nesting_limit` runs both on that chain
+  on a thread of a sixteenth of `core/src/stack.rs::STACK_SIZE`. Both decide it.
 
 Three planted faults, run by hand, are caught:
 
-- `fold_chain` building past the limit: the chain tests fail, and the CLI's `check` is killed by
-  a stack overflow.
+- `fold_chain` building past the limit: the chain tests fail, and so does the CLI's test of the
+  chain of 4,000: `check` and `fmt` exit 0 on it, where the test wants the syntax error.
 - No `cut_deep_parens`: the million-parentheses test fails after 19 s, where it passes in 0.2 s.
   Unbounded, the parse held 51 GB.
 - chumsky without `stacker`: 256 nested pairs overflow the 8 MiB thread in a debug build.
 
-Why 256: with the check disabled, an `and` chain overflows the 8 MiB stack of `check` at
-between 2,000 and 2,500 operands in a debug build, and past 5,000 in a release build. That is at
-most about 4 KiB per level in debug and 1.7 KiB in release, so 256 levels take at most about
-1 MiB and 0.4 MiB of the deepest walk: inside the 2 MiB of a thread Rust spawns. Every model in
-the repository stays at depth 3 or less, far below the limit.
+The stack the walks run on: every thread that works on a model has
+`core/src/stack.rs::STACK_SIZE`, 64 MiB of reserved address space, whatever stack the OS gives
+the process's first thread (1 MiB on Windows, 8 MiB on Linux and macOS). The CLI runs its
+command on such a thread (`cli/src/lib.rs::on_tool_stack`). The language server answers
+requests on one and runs its runtime's workers and blocking threads with the same size
+(`lsp/src/lib.rs::run_stdio`). The workers of exploration, of `verify`'s passes and of the proof
+start through `stack.rs::spawn_scoped`. The only threads with Rust's default stack read a child
+process's output line by line and walk no expression.
+
+Why 256, and why 64 MiB: with the check disabled, an `and` chain overflows an 8 MiB stack in a
+debug build of `check` at between 2,000 and 2,500 operands, at most about 4 KiB per level.
+Measured on the limit itself, in a debug build on macOS arm64, the least stack on which `check`
+decides an `or` chain is 759 KiB up to 160 operands, where a part of the run that does not
+depend on the chain is the deepest. From there it grows by 3.5 to 4 KiB per operand, to
+1,079 KiB at 256. `verify --no-prove` takes 1,095 KiB at 256, and `fmt` 759 KiB. So the deepest
+walk at the limit takes about 1.1 MiB in a debug build: a sixteenth of `STACK_SIZE` holds it.
+Every model in the repository stays at depth 3 or less, far below the limit.
 
 A: L1 to L3, C1 and C2.
 

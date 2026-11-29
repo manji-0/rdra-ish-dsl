@@ -297,7 +297,7 @@ impl<'scope, 'env> Workers<'scope, 'env> {
             {
                 let (queue, done) = (queue.clone(), self.done_tx.clone());
                 let expander = self.expander;
-                self.scope.spawn(move || {
+                crate::stack::spawn_scoped(self.scope, move || {
                     let mut scratch = Scratch::default();
                     while let Some((number, states, shared)) = queue.claim(true) {
                         let expanded = catch_unwind(AssertUnwindSafe(|| {

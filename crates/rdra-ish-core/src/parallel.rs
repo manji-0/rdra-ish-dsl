@@ -1,5 +1,7 @@
 //! Ordered parallel map over a bounded number of scoped threads.
 
+use crate::stack::spawn_scoped;
+
 /// How many threads parallel work uses: `RDRA_JOBS`, else the machine's cores, at most 8.
 /// Each lifecycle cone holds its own reached states, so memory grows with the number.
 pub fn jobs() -> usize {
@@ -110,7 +112,7 @@ pub fn in_parallel<T: Send, R: Send>(
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
         for _ in 0..threads {
-            s.spawn(|| loop {
+            spawn_scoped(s, || loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(slot) = slots.get(i) else { break };
                 let item = slot

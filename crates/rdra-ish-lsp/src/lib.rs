@@ -24,18 +24,34 @@ pub mod uri;
 mod workspace_test;
 
 pub use backend::Backend;
+use rdra_ish_core::stack::STACK_SIZE;
 
 /// Serves the language server over stdin and stdout until the client exits. Both
 /// `rdra-ish-lsp` and `rdra-ish lsp` run this; stdout carries only the protocol.
+///
+/// Every thread of the server has [`STACK_SIZE`]: the one that drives the protocol, where the
+/// requests are answered, and the runtime's workers and blocking threads, where the analysis
+/// and the background check run. A request walks the model's expressions, which nest up to the
+/// parser's depth limit, and the caller's stack can be 1 MiB (a Windows process's first thread).
+/// A panic on the protocol's thread comes back to the caller.
 pub fn run_stdio() {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .expect("start the tokio runtime");
-    runtime.block_on(async {
-        let (service, socket) = tower_lsp::LspService::new(Backend::new);
-        tower_lsp::Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
-            .serve(catch_panic::CatchPanic(service))
-            .await;
-    });
+    let server = rdra_ish_core::stack::thread()
+        .name("main".into())
+        .spawn(|| {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .thread_stack_size(STACK_SIZE)
+                .build()
+                .expect("start the tokio runtime");
+            runtime.block_on(async {
+                let (service, socket) = tower_lsp::LspService::new(Backend::new);
+                tower_lsp::Server::new(tokio::io::stdin(), tokio::io::stdout(), socket)
+                    .serve(catch_panic::CatchPanic(service))
+                    .await;
+            });
+        })
+        .expect("failed to spawn the language server's thread");
+    if let Err(panic) = server.join() {
+        std::panic::resume_unwind(panic);
+    }
 }

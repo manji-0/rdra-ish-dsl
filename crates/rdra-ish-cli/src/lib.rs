@@ -54,8 +54,48 @@ fn is_strict_access_gap(error: &RdraError) -> bool {
     )
 }
 
+/// The CLI as `main` runs it: [`run`] of the process's arguments, on a thread of
+/// [`STACK_SIZE`](rdra_ish_core::stack::STACK_SIZE), with the panic `RDRA_ISH_PLANT_PANIC`
+/// plants there.
+pub fn main() -> Result<()> {
+    on_tool_stack(|| {
+        panic_report::planted();
+        run()
+    })
+}
+
+/// `f()` on a thread of [`STACK_SIZE`](rdra_ish_core::stack::STACK_SIZE), whatever stack the
+/// caller has: a Windows process's first thread has 1 MiB, less than the walks of an expression
+/// at the parser's depth limit take in a debug build. The caller waits for it.
+///
+/// The thread is named `main`, so a panic or a stack overflow on it prints `thread 'main'` as
+/// it did on the process's first thread. A panic there reaches the hook of `panic_report`
+/// first, then comes back to the caller with `resume_unwind`, which runs no hook: `main`
+/// panics with it and the process exits 101, as before. `std::process::exit` on the thread ends
+/// the process with its code; an `Err` comes back as the caller's.
+pub fn on_tool_stack<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
+    let worker = rdra_ish_core::stack::thread()
+        .name("main".into())
+        .spawn(f)
+        .expect("failed to spawn the CLI's thread");
+    match worker.join() {
+        Ok(r) => r,
+        Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+/// Runs the command the process's arguments name, on the caller's thread.
 pub fn run() -> Result<()> {
-    let cli = Cli::parse();
+    run_from(std::env::args_os())
+}
+
+/// Runs the command `args` names (the first is the program's name), on the caller's thread.
+pub fn run_from<I, T>(args: I) -> Result<()>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let cli = Cli::parse_from(args);
 
     match cli.command {
         Commands::Check {

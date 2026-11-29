@@ -1290,7 +1290,9 @@ fn violated_each<S: Solver + Send>(
                 .iter_mut()
                 .take(hands)
                 .enumerate()
-                .map(|(hand, solver)| threads.spawn(move || deal(solver, hand)))
+                .map(|(hand, solver)| {
+                    crate::stack::spawn_scoped(threads, move || deal(solver, hand))
+                })
                 .collect();
             running
                 .into_iter()

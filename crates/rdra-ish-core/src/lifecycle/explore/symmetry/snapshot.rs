@@ -359,7 +359,7 @@ fn runs() -> Vec<Run> {
     let mut done: Vec<(usize, Run)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
-                scope.spawn(|| {
+                crate::stack::spawn_scoped(scope, || {
                     let mut mine = Vec::new();
                     loop {
                         let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -66,6 +66,7 @@ use anyhow::Result;
 use rdra_ish_core::lifecycle::prove::{unverified_z3_note, Z3};
 use rdra_ish_core::lifecycle::{Caps, QuotientCache, Scope, Symmetry, Target};
 use rdra_ish_core::memory::MemoryPool;
+use rdra_ish_core::stack::spawn_scoped;
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use rdra_ish_emit::tla::{self, PrintMode, TlaNames};
 use std::fs;
@@ -299,8 +300,9 @@ pub fn run(
         _ => None,
     };
     let (bfs, mut natives, explored, proof, cones_ran) = std::thread::scope(|threads| {
-        let cones =
-            start.map(|(tlc, dir)| threads.spawn(|| run_cones(tlc, dir, &modules, &jobs, &pool)));
+        let cones = start.map(|(tlc, dir)| {
+            spawn_scoped(threads, || run_cones(tlc, dir, &modules, &jobs, &pool))
+        });
         // A cone the entity, safety and property passes share runs once (#209): the pass that
         // runs it first decides the later passes' jobs on its run.
         let covers = covering(&jobs);
@@ -337,7 +339,7 @@ pub fn run(
             (Some(Prove { deny_unproved, .. }), Some(z3)) => {
                 let refuted = refuted::refuted(&ts, &jobs, &safety);
                 let (ts, selection, pool, deny) = (&ts, &selection, &pool, *deny_unproved);
-                Some(threads.spawn(move || {
+                Some(spawn_scoped(threads, move || {
                     let _cores = pool.hold_cores(rdra_ish_core::jobs());
                     let z3 = z3.map(|z3| {
                         let version = Z3::version(&z3).unwrap_or_default();

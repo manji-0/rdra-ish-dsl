@@ -40,7 +40,7 @@ pub fn uninstall() {
 }
 
 /// A panic planted by `RDRA_ISH_PLANT_PANIC`, for the CLI tests of the hook: `main` panics
-/// on the main thread, `workers` in every worker of an `rdra_ish_core::in_parallel` run, whose
+/// on the CLI's thread (`crate::on_tool_stack`, named `main`), `workers` in every worker of an `rdra_ish_core::in_parallel` run, whose
 /// scope then panics on the main thread too. Any other value, or none, plants nothing.
 pub fn planted() {
     match std::env::var("RDRA_ISH_PLANT_PANIC").as_deref() {
