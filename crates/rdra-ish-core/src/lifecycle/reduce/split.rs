@@ -24,19 +24,33 @@ pub(in crate::lifecycle) struct Split {
 
 impl TransitionSystem {
     /// Per var, whether no action lowers it (#112): the writes of the system, as edges
-    /// between the var's values, form no cycle. A create takes an existence from absent to
+    /// between the var's values, form no cycle (`write_graphs`). Such a var changes at most as
+    /// often as its domain has values, so a sub-lifecycle that reads it as a free input sees
+    /// finitely many input histories.
+    pub(crate) fn monotone_vars(&self) -> Vec<bool> {
+        let (edges, cyclic) = self.write_graphs();
+        (0..edges.len())
+            .map(|v| !cyclic[v] && acyclic(&edges[v]).is_some())
+            .collect()
+    }
+
+    /// Per var, the edges between its values that the writes of the system make, and whether
+    /// it is counted cyclic whatever its edges. A create takes an existence from absent to
     /// present and a delete from present to deleted; a delete resets the entity's columns,
     /// which makes them cyclic, and keeps its owners (`explore/moves.rs`), which are counted
     /// cyclic too, a conservative choice that only gives up a reduction; an assignment or a
     /// choice in the action that creates the row starts from base, elsewhere from any value;
-    /// a transition is its arms; the clock ticks up. Such a var changes at most as often as its domain has values, so
-    /// a sub-lifecycle that reads it as a free input sees finitely many input histories. A
-    /// counted mark is never monotone, whatever arms this system holds: its handler takes it
-    /// down, also where this system holds the raiser alone (docs/design/counted-events.md).
-    pub(crate) fn monotone_vars(&self) -> Vec<bool> {
+    /// a transition is its arms; the clock ticks up. A counted mark is cyclic, whatever arms
+    /// this system holds: its handler takes it down, also where this system holds the raiser
+    /// alone (docs/design/counted-events.md).
+    pub(crate) fn write_graphs(&self) -> (Vec<BTreeSet<(u8, u8)>>, Vec<bool>) {
         let n = self.vars.len();
         let mut edges: Vec<BTreeSet<(u8, u8)>> = vec![BTreeSet::new(); n];
         let mut cyclic: Vec<bool> = self.var_ids().map(|v| self.is_counted(v)).collect();
+        // A test or a `shadow` build may start every write from base (`dropped`), so that a
+        // var set both ways reads as monotone and the run's check of its rises fails
+        // (`hypotheses::rise_faults`).
+        let from_base = dropped("writes_from_base");
         for a in &self.actions {
             let creates: BTreeSet<u8> = a
                 .effects
@@ -49,7 +63,7 @@ impl TransitionSystem {
             let entity = |p: &u8| self.entity(a.params[usize::from(*p)].entity);
             let froms = |var: VarId, param: &u8| -> Vec<u8> {
                 let decl = self.var(var);
-                if creates.contains(param) {
+                if from_base || creates.contains(param) {
                     vec![decl.base.0]
                 } else {
                     (0..decl.domain.size(self)).map(id8).collect()
@@ -99,7 +113,7 @@ impl TransitionSystem {
                 }
             }
         }
-        (0..n).map(|v| !cyclic[v] && acyclic(&edges[v])).collect()
+        (edges, cyclic)
     }
 
     /// The split for one anchor: T holds the anchor and the writes of the kept actions, and
@@ -246,24 +260,87 @@ impl TransitionSystem {
     }
 }
 
-/// Whether a var's write edges form no cycle; a self-loop is not one.
-pub(super) fn acyclic(edges: &BTreeSet<(u8, u8)>) -> bool {
-    pub(super) fn visit(v: u8, edges: &BTreeSet<(u8, u8)>, done: &mut HashMap<u8, bool>) -> bool {
+/// A topological order of a var's write graph, self-loops aside: every value an edge names,
+/// once, each before the values its edges lead to; `None` when the edges form a cycle. The
+/// order is the witness `respects` checks (claim A10 of docs/theory/claims.md).
+pub(super) fn acyclic(edges: &BTreeSet<(u8, u8)>) -> Option<Vec<u8>> {
+    // A test or a `shadow` build may read a value on the depth-first path as finished
+    // (`dropped`), so that a cycle goes unseen and only the witness's check finds it.
+    let planted = dropped("acyclic_cycles");
+    fn visit(
+        v: u8,
+        edges: &BTreeSet<(u8, u8)>,
+        done: &mut HashMap<u8, bool>,
+        post: &mut Vec<u8>,
+        planted: bool,
+    ) -> bool {
         if let Some(finished) = done.get(&v) {
-            return *finished;
+            return *finished || planted;
         }
         done.insert(v, false);
-        for &(a, b) in edges {
-            if a == v && b != v && !visit(b, edges, done) {
+        for &(a, b) in edges.range((v, 0)..=(v, u8::MAX)) {
+            if a == v && b != v && !visit(b, edges, done, post, planted) {
                 return false;
             }
         }
         done.insert(v, true);
+        post.push(v);
         true
     }
     let mut done = HashMap::new();
-    edges
-        .iter()
-        .flat_map(|(a, b)| [*a, *b])
-        .all(|v| visit(v, edges, &mut done))
+    let mut post = Vec::new();
+    for v in edges.iter().flat_map(|(a, b)| [*a, *b]) {
+        if !visit(v, edges, &mut done, &mut post, planted) {
+            return None;
+        }
+    }
+    post.reverse();
+    Some(post)
+}
+
+/// Whether `order` is a topological order of `edges`, self-loops aside: it names each value
+/// at most once, and every other edge goes from a value to one after it in `order`. A graph
+/// with such an order holds no cycle but self-loops, so a cell that moves only along its
+/// edges changes at most `order.len() - 1` times. Linear in the edges, and reads nothing of
+/// how `acyclic` found the order.
+pub(super) fn respects(order: &[u8], edges: &BTreeSet<(u8, u8)>) -> bool {
+    let mut at = [usize::MAX; 256];
+    for (i, v) in order.iter().enumerate() {
+        if at[usize::from(*v)] != usize::MAX {
+            return false;
+        }
+        at[usize::from(*v)] = i;
+    }
+    edges.iter().all(|&(a, b)| {
+        let (i, j) = (at[usize::from(a)], at[usize::from(b)]);
+        a == b || (i != usize::MAX && j != usize::MAX && i < j)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{acyclic, respects};
+    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+
+    /// `acyclic`'s order is a witness `respects` accepts on a chain with a self-loop, and
+    /// there is none for a cycle. Planted orders fail: one that puts an edge backwards, one
+    /// that names a value twice, and one that leaves out a value an edge names; and so does
+    /// the order a depth-first search blind to a cycle (`acyclic_cycles`) gives.
+    #[test]
+    fn the_order_of_a_write_graph_is_a_witness_a_cycle_fails() {
+        let chain = BTreeSet::from([(0, 1), (1, 2), (2, 2), (0, 2)]);
+        let order = acyclic(&chain).expect("a chain is acyclic");
+        assert!(respects(&order, &chain), "{order:?}");
+        assert_eq!(order, [0, 1, 2]);
+        assert!(acyclic(&BTreeSet::new()).is_some_and(|o| o.is_empty()));
+        for planted in [&[1, 0, 2][..], &[0, 1, 1, 2], &[0, 1]] {
+            assert!(!respects(planted, &chain), "{planted:?}");
+        }
+        let cycle = BTreeSet::from([(0, 1), (1, 2), (2, 1)]);
+        assert_eq!(acyclic(&cycle), None);
+        let blind = dropping("acyclic_cycles", || acyclic(&cycle)).expect("an order");
+        assert!(!respects(&blind, &cycle), "{blind:?}");
+    }
 }
