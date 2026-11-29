@@ -90,6 +90,56 @@ fn a_contradictory_premise_proves_no_rule() {
     }
 }
 
+/// Each answer is read for the check that asked it (H4 of docs/theory/z3.md): with nothing
+/// planted, FILL's rule is proved; with a batch's output left unread (every later batch would
+/// read the one before's) or a stray `unsat` printed after a batch's marker (which a reader
+/// that reads up to an unnumbered marker takes for the next check's answer), at each of the
+/// first six batches in turn, the proof stops with a `SolverError` that names the fault, and the
+/// session refuses every later batch.
+#[test]
+fn a_planted_mispairing_of_answers_stops_the_proof() {
+    use crate::lifecycle::prove::{Plant, Solver};
+    let Some(z3) = z3() else { return };
+    let ts = system_from(FILL, Bounds::VERIFY);
+    let rules: Vec<usize> = (0..ts.invariants().len()).collect();
+    let solve = |plant: Option<Plant>| {
+        let mut solvers = [Z3::start(&z3).expect("z3 starts")];
+        if let Some(p) = plant {
+            solvers[0].plant(p);
+        }
+        let out = prove::prove(
+            &ts,
+            None,
+            &rules,
+            &BTreeSet::new(),
+            &mut solvers,
+            ProveOptions::default(),
+        );
+        (out, solvers)
+    };
+    let (proof, _) = solve(None);
+    assert_eq!(proof.expect("z3 answers").proved(), rules.len());
+    for n in 0..6 {
+        for (plant, says) in [
+            // A check left unread has no answer; any other batch left unread leaves its
+            // marker for the next one to meet.
+            (
+                Plant::Unread(n),
+                &["another batch's marker", "answer: (nothing)"][..],
+            ),
+            (Plant::LateLine(n), &["unsat"][..]),
+        ] {
+            let (out, [mut solver]) = solve(Some(plant));
+            let e = out.expect_err(&format!("{plant:?} is caught"));
+            assert!(says.iter().any(|s| e.0.contains(s)), "{plant:?}: {e}");
+            let again = solver
+                .run("(push)")
+                .expect_err("a failed session refuses a batch");
+            assert!(again.0.contains("used after an error"), "{again}");
+        }
+    }
+}
+
 /// A rule that holds for any number of rows, beside a guard that compares with `<`.
 const FILL: &str = r#"
 entity Item "商品" { id: Int @pk  k: Int @null  n: Int }

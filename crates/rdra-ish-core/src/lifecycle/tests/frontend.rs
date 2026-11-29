@@ -137,7 +137,11 @@ impl Canon {
         }
         canon.states = seen.into_values().collect();
         let run = ts.clone().run(Caps::new(usize::MAX, 1 << 20));
-        assert!(run.complete, "a run of {} states stopped", canon.states.len());
+        assert!(
+            run.complete,
+            "a run of {} states stopped",
+            canon.states.len()
+        );
         for d in &run.diags {
             let text = match &d.diag {
                 StateDiag::ConstraintViolated { name, .. } => format!("violated {name}"),
@@ -254,8 +258,11 @@ fn models() -> Vec<(String, String)> {
     out
 }
 
-/// Each layout of `src` that must build the same system, with the prefix its names carry.
-fn layouts(src: &str, rng: &mut Rng) -> Vec<(&'static str, Vec<(SourceId, Item)>, &'static str)> {
+/// A layout of a model: its name, its items each with its file, and the prefix its names carry.
+type Layout = (&'static str, Vec<(SourceId, Item)>, &'static str);
+
+/// Each layout of `src` that must build the same system.
+fn layouts(src: &str, rng: &mut Rng) -> Vec<Layout> {
     let (ast, _) = parse(src);
     let one_file = |ast: &Ast| -> Vec<(SourceId, Item)> {
         ast.items.iter().cloned().map(|item| (0, item)).collect()
@@ -268,8 +275,8 @@ fn layouts(src: &str, rng: &mut Rng) -> Vec<(&'static str, Vec<(SourceId, Item)>
     // The declarations move anywhere; the statements keep their order, which names the rules
     // (`Forbidden_<E>_<n>`) and orders a split use case's groups (`invokes` order).
     let items = one_file(&ast);
-    let (mut decls, stmts): (Vec<_>, Vec<_>) = (items.into_iter())
-        .partition(|(_, item)| matches!(item, Item::Instance(_)));
+    let (mut decls, stmts): (Vec<_>, Vec<_>) =
+        (items.into_iter()).partition(|(_, item)| matches!(item, Item::Instance(_)));
     rng.shuffle(&mut decls);
     let mut reordered = stmts;
     for decl in decls {
@@ -285,7 +292,10 @@ fn layouts(src: &str, rng: &mut Rng) -> Vec<(&'static str, Vec<(SourceId, Item)>
     out.push(("spread over files", spread, ""));
 
     let (renamed_ast, errors) = parse(&renamed(src, &ast));
-    assert!(errors.is_empty(), "the renamed source has errors: {errors:?}");
+    assert!(
+        errors.is_empty(),
+        "the renamed source has errors: {errors:?}"
+    );
     out.push(("renamed", one_file(&renamed_ast), PREFIX));
     out
 }
@@ -332,13 +342,25 @@ fn layout_and_names_do_not_change_the_built_system() {
             }
         }
     }
-    assert!(wrong.is_empty(), "{} layouts differ:\n{}", wrong.len(), wrong.join("\n"));
-    assert!(compared > 80, "compared {compared} models, skipped {skipped}");
+    assert!(
+        wrong.is_empty(),
+        "{} layouts differ:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert!(
+        compared > 80,
+        "compared {compared} models, skipped {skipped}"
+    );
 }
 
 /// The first part of two canons that differs, for the failure message.
 fn first_difference(a: &Canon, b: &Canon) -> String {
-    fn diff<T: Ord + std::fmt::Debug>(what: &str, a: &BTreeSet<T>, b: &BTreeSet<T>) -> Option<String> {
+    fn diff<T: Ord + std::fmt::Debug>(
+        what: &str,
+        a: &BTreeSet<T>,
+        b: &BTreeSet<T>,
+    ) -> Option<String> {
         (a != b).then(|| {
             let only_a: Vec<_> = a.difference(b).take(2).collect();
             let only_b: Vec<_> = b.difference(a).take(2).collect();
@@ -385,8 +407,24 @@ fn the_model_and_the_build_return_on_truncated_and_mutated_samples() {
     }
     assert!(sources.len() > 100, "found only {} files", sources.len());
     const WORDS: &[&str] = &[
-        "entity", "usecase", "creates(", "relate(", "forbidden(", ")", "(", ",", "{", "}",
-        ".", "->", "@unique(", "Order", "status", "1..*", "N:1", "transitions(",
+        "entity",
+        "usecase",
+        "creates(",
+        "relate(",
+        "forbidden(",
+        ")",
+        "(",
+        ",",
+        "{",
+        "}",
+        ".",
+        "->",
+        "@unique(",
+        "Order",
+        "status",
+        "1..*",
+        "N:1",
+        "transitions(",
     ];
     let mut rng = Rng(0x94D0_49BB_1331_11EB);
     // `RDRA_F2_ROUNDS=<n>` draws `n` prefixes and mutations of each file instead of one, for
@@ -495,8 +533,39 @@ fn unknown_names_are_reported(half: usize) {
                 continue;
             }
             // A declaration's own name: `kind Name "label"` or `name:` in an entity body.
-            let declares = n > 0 && matches!(tokens[n - 1].0, Token::Actor | Token::ExtSystem | Token::System | Token::Requirement | Token::Adr | Token::Goal | Token::Nfr | Token::Quality | Token::Constraint | Token::Business | Token::Buc | Token::Flow | Token::Step | Token::UseCase | Token::Screen | Token::Field | Token::Event | Token::Entity | Token::Api | Token::Dto | Token::Timer | Token::Medium | Token::Permission | Token::Variation | Token::Condition | Token::Property)
-                || tokens.get(n + 1).is_some_and(|(t, _)| matches!(t, Token::Colon));
+            let declares = n > 0
+                && matches!(
+                    tokens[n - 1].0,
+                    Token::Actor
+                        | Token::ExtSystem
+                        | Token::System
+                        | Token::Requirement
+                        | Token::Adr
+                        | Token::Goal
+                        | Token::Nfr
+                        | Token::Quality
+                        | Token::Constraint
+                        | Token::Business
+                        | Token::Buc
+                        | Token::Flow
+                        | Token::Step
+                        | Token::UseCase
+                        | Token::Screen
+                        | Token::Field
+                        | Token::Event
+                        | Token::Entity
+                        | Token::Api
+                        | Token::Dto
+                        | Token::Timer
+                        | Token::Medium
+                        | Token::Permission
+                        | Token::Variation
+                        | Token::Condition
+                        | Token::Property
+                )
+                || tokens
+                    .get(n + 1)
+                    .is_some_and(|(t, _)| matches!(t, Token::Colon));
             if declares {
                 continue;
             }
@@ -515,7 +584,12 @@ fn unknown_names_are_reported(half: usize) {
         }
     }
     assert!(probed > 500, "probed only {probed} references");
-    assert!(silent.is_empty(), "{} silent:\n{}", silent.len(), silent.join("\n"));
+    assert!(
+        silent.is_empty(),
+        "{} silent:\n{}",
+        silent.len(),
+        silent.join("\n")
+    );
 }
 
 /// Claim F4's regression: a property that compares two Int columns with `!=` reads both, even
@@ -537,7 +611,10 @@ property Broken always(not (Item.qty != lim))
             .unwrap_or_else(|| panic!("no property {name}"));
         ts.decide_property(i, Caps::VERIFY, Caps::VERIFY)
     };
-    assert!(matches!(verdict("Holds"), crate::lifecycle::PropertyVerdict::Holds));
+    assert!(matches!(
+        verdict("Holds"),
+        crate::lifecycle::PropertyVerdict::Holds
+    ));
     assert!(matches!(
         verdict("Broken"),
         crate::lifecycle::PropertyVerdict::Violated(_)

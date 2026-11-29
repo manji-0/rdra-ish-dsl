@@ -237,7 +237,9 @@ fn unread_columns(diags: &[Diag], unread: &[String]) {
     let Some(first) = unread.first().filter(|_| !erred) else {
         return;
     };
-    let what = format!("a predicate reads {first}, which has no var (`build/naming.rs` did not count the read)");
+    let what = format!(
+        "a predicate reads {first}, which has no var (`build/naming.rs` did not count the read)"
+    );
     if cfg!(any(debug_assertions, feature = "shadow")) {
         panic!("shadow: build::unread_columns: {what}");
     }

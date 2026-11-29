@@ -733,7 +733,8 @@ pub(crate) fn check_key_column_sets(model: &SemanticModel, diags: &mut Vec<Diagn
             .filter(|(_, fk)| fk.child == key)
             .flat_map(|(_, fk)| fk.columns.iter().map(|(c, _)| c.as_str()))
             .collect();
-        let known = |c: &str| entity.columns.iter().any(|col| col.name == c) || key_columns.contains(c);
+        let known =
+            |c: &str| entity.columns.iter().any(|col| col.name == c) || key_columns.contains(c);
         let sets = std::iter::once(&entity.primary_key)
             .chain(&entity.unique_constraints)
             .chain(&entity.indexes);

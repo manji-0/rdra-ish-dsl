@@ -6,9 +6,12 @@ Usage: python3 -I scripts/smt-replay.py [--cvc5 BIN] [--rlimit-per N] [--min-agr
 
 Each DUMP is a directory of transcripts (or one transcript) that `verify` writes under
 RDRA_ISH_SMT_DUMP=DIR (`prove/solver.rs::SMT_DUMP_ENV`): one file per z3 session, each batch
-of commands as sent, then every line z3 printed for it after `;; > `, then `;; end`. The
-script sends each session's commands, in order, to cvc5 and compares cvc5's answer to every
-`check-sat` with z3's:
+of commands as sent, then every line z3 printed for it after `;; > `, then `;; end <n>`, `n`
+the number of the marker the prover read for the batch (`;; end` alone for a batch that
+failed before its marker). The script first checks the pairing (`pairing`): the numbers run
+0, 1, 2, ... in each session, and a batch that failed is the session's last. It then sends each
+session's commands, in order, to cvc5 and compares cvc5's answer to every `check-sat` with
+z3's, the one line its batch printed:
 
 - z3 and cvc5 both answer `sat` or both `unsat`: agreed.
 - One answers `unknown` (z3's rlimit, cvc5's --rlimit-per, or a quantifier either gives up
@@ -16,9 +19,10 @@ script sends each session's commands, in order, to cvc5 and compares cvc5's answ
 - One answers `sat` and the other `unsat`: a disagreement, named by file, line and query
   number. The run fails.
 
-It also fails when cvc5 prints an error or no answer for a query, when the dump holds an
-option it does not know how to translate, when it finds no query, and when fewer than
---min-agreed queries agree (so an empty or unreadable dump cannot pass).
+It also fails when the pairing check fails, when cvc5 prints an error or no answer for a
+query, when the dump holds an option it does not know how to translate, when it finds no
+query, and when fewer than --min-agreed queries agree (so an empty or unreadable dump cannot
+pass).
 
 Translation: z3's `:smt.mbqi` and `:rlimit` options are left out (cvc5's own limit is
 --rlimit-per, counted in its resource units, so its `unknown`s do not depend on load), as
@@ -35,6 +39,9 @@ the assertion stack as it stands at its first query (`chunks`).
 
 --plant-flip flips z3's answer to the first query both solvers decided, and the run must
 then fail on it: the planted disagreement that shows the comparison catches one.
+--self-check also plants a mispairing in the first session that holds a check (its answer
+moved to the next batch, as a reader one batch behind would take it) and fails unless the
+pairing check names it.
 """
 
 import argparse
@@ -51,8 +58,12 @@ DECIDED = ("sat", "unsat")
 RLIMIT_PER = 200000
 
 
+END = re.compile(r"^;; end( (\d+))?$")
+
+
 def batches(path):
-    """The complete batches of a transcript: (first line number, commands, outputs)."""
+    """The complete batches of a transcript: (first line number, commands, outputs, the
+    number of the marker read for the batch or None)."""
     out = []
     commands, outputs, start = [], [], None
     with open(path, encoding="utf-8") as f:
@@ -60,14 +71,46 @@ def batches(path):
             line = line.rstrip("\n")
             if start is None:
                 start = n
-            if line == ";; end":
-                out.append((start, commands, outputs))
+            end = END.match(line)
+            if end:
+                read = int(end.group(2)) if end.group(2) is not None else None
+                out.append((start, commands, outputs, read))
                 commands, outputs, start = [], [], None
             elif line.startswith(";; > "):
                 outputs.append(line[len(";; > "):])
             else:
                 commands.append((n, line))
     return out
+
+
+def pairing(path, bs):
+    """None when every batch of a session was read up to its own marker, else where not:
+    batch k ends at marker k, and only the last batch may have none (it failed)."""
+    for k, (start, commands, outputs, read) in enumerate(bs):
+        if read is None:
+            if k != len(bs) - 1:
+                return f"{path}:{start}: batch {k} failed, and the session went on"
+        elif read != k:
+            return f"{path}:{start}: batch {k} was read up to the marker of batch {read}"
+    return None
+
+
+def answers_one_check(outputs):
+    """Whether a check-sat batch printed one line, an answer, which is what the prover takes."""
+    return len(outputs) == 1 and outputs[0].strip() in DECIDED + ("unknown", "timeout")
+
+
+def mispair(bs):
+    """`bs` with the answer of its first check taken for the batch after it, up to the check's
+    own marker, as a reader one batch behind takes it; None when no check has a batch after
+    it. The planted mispairing of --self-check."""
+    for k, (start, commands, outputs, read) in enumerate(bs[:-1]):
+        if any(c == "(check-sat)" for _, c in commands) and answers_one_check(outputs):
+            s2, c2, _, _ = bs[k + 1]
+            planted = list(bs)
+            planted[k + 1] = (s2, c2, outputs, read)
+            return planted
+    return None
 
 
 class Session:
@@ -79,13 +122,18 @@ class Session:
         self.queries = []  # (line, z3 answer)
         self.error = None
         self.ended = None  # where z3 answered with an error, if it did
-        for start, commands, outputs in batches(path):
+        self.planted = None  # the batches with a mispairing planted, for --self-check
+        bs = batches(path)
+        self.error = pairing(path, bs)
+        if self.error:
+            return
+        self.planted = mispair(bs)
+        for start, commands, outputs, read in bs:
             checks = [n for n, c in commands if c == "(check-sat)"]
             # An error the session recorded (`z3: (error ..)`, `z3 i/o: ..`, `z3 exited ..`),
-            # or a check-sat answer the prover does not read: the proof failed here.
-            if any(o.startswith("z3") for o in outputs) or (
-                checks and (not outputs or outputs[0].strip() not in DECIDED + ("unknown", "timeout"))
-            ):
+            # or a check-sat batch whose output the prover refuses (no line, two, or no
+            # answer): the proof failed here.
+            if read is None or (checks and not answers_one_check(outputs)):
                 self.ended = f"{path}:{start}"
                 break
             if len(checks) > 1:
@@ -240,6 +288,16 @@ def main():
     paths = files(a.dumps)
     sessions = [Session(p) for p in paths]
     errors = [s.error for s in sessions if s.error]
+    failed = False
+    if a.self_check:
+        planted = next((s for s in sessions if not s.error and s.planted), None)
+        caught = planted and pairing(planted.path, planted.planted)
+        if not caught:
+            print("smt-replay: self-check: no planted mispairing was caught"
+                  + ("" if planted else " (no session holds a check with a batch after it)"))
+            failed = True
+        else:
+            print(f"smt-replay: self-check: a check's answer moved to the next batch is caught: {caught}")
     sessions = [s for s in sessions if not s.error]
     jobs = [(s, piece) for s in sessions for piece in chunks(s, a.chunk)]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
@@ -252,7 +310,6 @@ def main():
             for i, ans in enumerate(answers):
                 cvc5_answers[(s.path, first + i)] = ans
 
-    failed = False
     key, line = first_agreed(sessions, cvc5_answers)
     if (a.plant_flip or a.self_check) and key is None:
         print("smt-replay: no query both solvers decided, so none to flip")

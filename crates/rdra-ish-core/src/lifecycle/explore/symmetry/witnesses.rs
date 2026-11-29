@@ -18,6 +18,7 @@ use crate::lifecycle::types::{
 };
 use crate::lifecycle::{Bounds, ReplayError, Scope, TransitionSystem};
 
+use super::spec::{self, Clause};
 use super::{Canon, Group, Rule};
 
 thread_local! {
@@ -25,12 +26,17 @@ thread_local! {
     pub(super) static DROPPED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// `f` with the rule `name` dropped on this thread.
+/// `f` with the rule `name` dropped on this thread, restored when `f` returns or panics.
 pub(crate) fn dropping<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DROPPED.with(|d| *d.borrow_mut() = None);
+        }
+    }
     DROPPED.with(|d| *d.borrow_mut() = Some(name.to_string()));
-    let out = f();
-    DROPPED.with(|d| *d.borrow_mut() = None);
-    out
+    let _restore = Restore;
+    f()
 }
 
 fn system(src: &str, n: u8) -> TransitionSystem {
@@ -65,8 +71,10 @@ fn bisimulation(ts: &TransitionSystem) -> Result<(), String> {
 }
 
 /// `ts` leaves `entity` out for `rule`, its quotient is a bisimulation, and with `rule`
-/// dropped alone the class moves and the quotient is not one.
-fn witnesses(ts: &TransitionSystem, rule: Rule, entity: &str) {
+/// dropped alone the class moves, the quotient is not one, and the check of the hypotheses
+/// (`spec.rs`) names `clause` against that group. A build that drops nothing would stop at
+/// that check (`Group::check_spec`); its release fallback keeps every row where it is.
+fn witnesses(ts: &TransitionSystem, rule: Rule, entity: &str, clause: Clause) {
     let g = Group::of(ts);
     assert!(
         g.left_out()
@@ -86,7 +94,20 @@ fn witnesses(ts: &TransitionSystem, rule: Rule, entity: &str) {
             bisimulation(ts).is_err(),
             "dropping {rule:?} alone breaks the quotient"
         );
+        let mut g = Group::of(ts);
+        let faults = spec::faults(ts, &g);
+        assert!(
+            faults.iter().any(|f| f.clause == clause),
+            "with {rule:?} dropped the check names {clause:?}: {faults:?}"
+        );
+        g.check_spec(&faults, false);
+        assert!(g.is_trivial(), "the fallback keeps every row where it is");
     });
+    assert_eq!(
+        spec::faults(ts, &Group::of(ts)),
+        Vec::new(),
+        "the scan's group passes"
+    );
 }
 
 fn action(ts: &TransitionSystem, name: &str) -> usize {
@@ -162,7 +183,7 @@ fn ordered_id_has_a_witness() {
         Term::Int(1),
     )));
     ts.layout();
-    witnesses(&ts, Rule::OrderedId, "Item");
+    witnesses(&ts, Rule::OrderedId, "Item", Clause::G1);
 }
 
 #[test]
@@ -175,7 +196,7 @@ fn id_against_literal_has_a_witness() {
         Term::Int(0),
     )));
     ts.layout();
-    witnesses(&ts, Rule::IdAgainstLiteral, "Item");
+    witnesses(&ts, Rule::IdAgainstLiteral, "Item", Clause::G1);
 }
 
 #[test]
@@ -191,7 +212,7 @@ fn mixed_ids_has_a_witness() {
         site: Site::bare(ModelRef::Synthesized),
     }];
     ts.layout();
-    witnesses(&ts, Rule::MixedIds, "Item");
+    witnesses(&ts, Rule::MixedIds, "Item", Clause::G2);
 }
 
 #[test]
@@ -206,7 +227,7 @@ fn owner_literal_has_a_witness() {
     }
     ts.actions[place].effects.insert(at + 1, to_zero);
     ts.layout();
-    witnesses(&ts, Rule::OwnerLiteral, "Shop");
+    witnesses(&ts, Rule::OwnerLiteral, "Shop", Clause::G2);
 }
 
 #[test]
@@ -228,7 +249,7 @@ fn owner_choice_has_a_witness() {
         }],
     };
     ts.layout();
-    witnesses(&ts, Rule::OwnerChoice, "Shop");
+    witnesses(&ts, Rule::OwnerChoice, "Shop", Clause::G2);
 }
 
 #[test]
@@ -238,7 +259,7 @@ fn unlinked_create_has_a_witness() {
     let (_, place, at) = order_key(&ts);
     ts.actions[place].effects.remove(at);
     ts.layout();
-    witnesses(&ts, Rule::UnlinkedCreate, "Shop");
+    witnesses(&ts, Rule::UnlinkedCreate, "Shop", Clause::G4);
 }
 
 #[test]
@@ -264,7 +285,7 @@ fn absent_owner_has_a_witness() {
         Term::Index(At::Param(shop as u8)),
     )));
     ts.layout();
-    witnesses(&ts, Rule::AbsentOwner, "Shop");
+    witnesses(&ts, Rule::AbsentOwner, "Shop", Clause::G6);
 }
 
 /// The names of the checks a run's diagnostics report violated.
@@ -386,6 +407,40 @@ fn pinned() -> TransitionSystem {
     ts
 }
 
+/// The check of the hypotheses reads the predicates outside guards too ((G1) on invariants,
+/// `spec.rs`): an invariant that orders the shops' row ids leaves the shops out by
+/// `OrderedId`, and with that rule dropped the check names (G1) at the invariant, while every
+/// guard, effect and start still passes.
+#[test]
+fn the_check_of_the_hypotheses_reads_invariants() {
+    let mut ts = system(PINNED, 2);
+    let shop = Group::of(&ts);
+    assert!(shop.left_out().is_empty(), "{:?}", shop.left_out());
+    let inv = &mut ts.invariants[0];
+    assert_eq!(inv.binders.len(), 1, "one binder, the shop");
+    inv.body = Pred::And(vec![
+        inv.body.clone(),
+        Pred::Cmp(Term::Index(At::Bound(0)), CmpOp::Lt, Term::Int(1)),
+    ]);
+    ts.layout();
+    assert!(
+        (Group::of(&ts).left_out().iter()).any(|l| l.rule == Rule::OrderedId && l.entity == "Shop"),
+        "the scan reads the invariant"
+    );
+    assert_eq!(spec::faults(&ts, &Group::of(&ts)), Vec::new());
+    dropping("OrderedId", || {
+        let faults = spec::faults(&ts, &Group::of(&ts));
+        assert!(
+            (faults.iter()).any(|f| f.clause == Clause::G1 && f.what.starts_with("invariant ")),
+            "with OrderedId dropped the check names (G1) at the invariant: {faults:?}"
+        );
+        assert!(
+            faults.iter().all(|f| f.what.starts_with("invariant ")),
+            "{faults:?}"
+        );
+    });
+}
+
 /// `PinnedStart` keeps the initial classes the classes of initial states (G3 of cones.md).
 /// The steps commute with the group either way, so with the rule dropped the quotient is
 /// still a bisimulation and the verdict stands; but a run up to symmetry stores the
@@ -416,6 +471,11 @@ fn pinned_start_has_a_witness() {
     );
     dropping("PinnedStart", || {
         assert!(Group::of(&ts).left_out().is_empty(), "the shops move");
+        let faults = spec::faults(&ts, &Group::of(&ts));
+        assert!(
+            faults.iter().any(|f| f.clause == Clause::G3),
+            "with PinnedStart dropped the check names G3: {faults:?}"
+        );
         bisimulation(&ts).expect("the steps commute with the group");
         let run = ts.clone().run_orbits(caps);
         let faults: Vec<&StateDiag> = (run.diags().iter())

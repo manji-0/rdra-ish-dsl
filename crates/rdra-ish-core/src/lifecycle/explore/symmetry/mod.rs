@@ -24,6 +24,7 @@ mod g6;
 pub(super) mod reference;
 #[cfg(test)]
 mod snapshot;
+pub(crate) mod spec;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -88,6 +89,20 @@ pub(crate) fn dropped(name: &str) -> bool {
     let by_test = false;
     #[cfg(feature = "shadow")]
     let by_env = std::env::var("RDRA_ISH_DROP_RULE").is_ok_and(|v| v == name);
+    #[cfg(not(feature = "shadow"))]
+    let by_env = false;
+    by_test || by_env
+}
+
+/// Whether a test or a `shadow` build drops some rule (`dropped`), so that the group may on
+/// purpose fail the hypotheses `spec.rs` checks.
+fn any_dropped() -> bool {
+    #[cfg(test)]
+    let by_test = witnesses::DROPPED.with(|d| d.borrow().is_some());
+    #[cfg(not(test))]
+    let by_test = false;
+    #[cfg(feature = "shadow")]
+    let by_env = std::env::var_os("RDRA_ISH_DROP_RULE").is_some();
     #[cfg(not(feature = "shadow"))]
     let by_env = false;
     by_test || by_env
@@ -440,6 +455,12 @@ impl Group {
             class.moves &= class.slots > 1;
         }
         group.slots = first;
+        // The hypotheses of Theorem A18, read again from their statement (`spec.rs`). A test
+        // or `shadow` build that drops a rule on purpose plants the fault it would find.
+        if !any_dropped() {
+            let faults = spec::faults(ts, &group);
+            group.check_spec(&faults, cfg!(any(debug_assertions, feature = "shadow")));
+        }
         group.left_out.sort();
         group.left_out.dedup();
         group
@@ -536,6 +557,32 @@ impl Group {
                 entity: ts.entity(e).id.clone(),
                 rule: Rule::JointTooLarge,
             }));
+        }
+    }
+
+    /// Holds the group to what `spec::faults` found against it: nothing, or, when `strict`
+    /// (a debug or `shadow` build), a panic that names the first fault; otherwise no class
+    /// moves, which is the trivial group and sound (A20), and one warning per process says
+    /// why.
+    fn check_spec(&mut self, faults: &[spec::SpecFault], strict: bool) {
+        #[cfg(feature = "shadow")]
+        crate::shadow::compared(crate::shadow::Twin::GroupSpec);
+        let Some(first) = faults.first() else {
+            return;
+        };
+        assert!(
+            !strict,
+            "shadow: Group::of: {first}, which the scan let move"
+        );
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            eprintln!(
+                "warning: a symmetry group fails the hypotheses of Theorem A18: {first}; \
+                 that run keeps every row where it is"
+            );
+        });
+        for class in &mut self.classes {
+            class.moves = false;
         }
     }
 

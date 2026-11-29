@@ -300,6 +300,13 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.SymAct.Fits.local_of_check
 #print axioms RdraIsh.SymAct.fits_sysOf
 #print axioms RdraIsh.SymAct.Sys.hyp_fix
+#print axioms RdraIsh.Sym.quotient_depth
+#print axioms RdraIsh.quotient_covers_in
+#print axioms RdraIsh.quotient_sound_in
+#print axioms RdraIsh.SymOn.quotient_depth
+#print axioms RdraIsh.SymAct.Sys.a18_depth
+#print axioms RdraIsh.SymAct.Fits.check_inv
+#print axioms RdraIsh.SymAct.act_tie
 #print axioms RdraIsh.SymAct.Sys.fix
 #print axioms RdraIsh.SymAct.Fits.wf_of
 #print axioms RdraIsh.SymAct.Fits.built_of
