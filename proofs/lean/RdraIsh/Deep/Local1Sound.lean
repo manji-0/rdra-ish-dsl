@@ -776,4 +776,72 @@ theorem d9_eval {M : Model} {m : Nat} {s : State} (hI : Inv1 M T m s)
   · intro h j hj
     rw [pw j hj]; exact h j hj
 
+/-! ## The model's steps in `Core₁` -/
+
+/-- What `Model.core1` gives, unpacked. -/
+structure Core1 (M : Model) : Prop where
+  splits : M.splits = []
+  other : ∀ a ∈ M.acts, a.other = none
+  guards : ∀ a ∈ M.acts, ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []
+  copies : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none
+  parents : ∀ e ∈ M.ents, (e.keys.map (·.parent)).Nodup' = true
+
+theorem Core1.of {M : Model} (h : M.core1 = true) : Core1 M := by
+  simp only [Model.core1, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true,
+    Option.isNone_iff_eq_none, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨hs, -⟩, -⟩, hp⟩, ha⟩ := h
+  refine ⟨hs, fun a hm => (ha a hm).1.1, fun a hm g hg rd hrd => ?_,
+    fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1, hp⟩
+  simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
+  rcases hg with rfl | ⟨w, hw, c, hc, hcg⟩
+  · exact (ha a hm).1.2 rd hrd
+  · have := ((ha a hm).2 w hw c hc).2
+    rw [hcg] at this
+    simp only [Option.all_some, List.all_eq_true, Bool.and_eq_true, beq_iff_eq,
+      List.isEmpty_iff] at this
+    exact this rd hrd
+
+/-- Lemma S1 of `Core₁`: a successor of `s` by action `j` replaces the row of a slot the action
+binds by a row of `Act.post` read with `rowHolds`, with one of its owner choices; a delete only
+where the model's delete guard holds. -/
+theorem succ_core1_label {M : Model} (hc : Core1 M) {m : Nat} {s t : State} (j : Nat) :
+    (∃ l, (l, t) ∈ M.succ m s ∧ l.act = j) ↔
+      ∃ a, M.acts[j]? = some a ∧ ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
+        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ a.ownerChoices e s,
+        ∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k), t = s.put a.ent k r := by
+  have hpost : ∀ a ∈ M.acts, ∀ e (k : Nat) os,
+      a.post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os (s.row a.ent k) =
+        a.post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k) := by
+    intro a ha e k os
+    rw [post_congr (h2 := rowHolds) fun x g hg => guardHolds_row M s a.ent k x (hc.guards a ha g hg),
+      post_parent_congr (hc.copies a ha)]
+  constructor
+  · rintro ⟨l, h, rfl⟩
+    have hsa : (l, t) ∈ M.succActs m s := by
+      unfold Model.succ at h
+      rw [hc.splits] at h
+      simpa using h
+    rcases Model.mem_succActs hsa with ⟨a, e, k, os, r, ha, -, he, hk, hr, rfl, hdel, hos, hj⟩ |
+        ⟨a, o, -, -, -, -, -, -, -, -, ha, ho, -⟩
+    · rw [hpost a ha e k os] at hr
+      exact ⟨a, hj, e, he, k, hk, hdel, os, hos, r, hr, rfl⟩
+    · rw [hc.other a ha] at ho; cases ho
+  · rintro ⟨a, hj, e, he, k, hk, hdel, os, hos, r, hr, rfl⟩
+    have ha := List.mem_of_getElem? hj
+    refine ⟨{ act := j, slot := k }, ?_, rfl⟩
+    unfold Model.succ
+    rw [hc.splits]
+    simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil]
+    unfold Model.succActs
+    simp only [List.mem_flatMap]
+    refine ⟨(a, j), List.mem_zipIdx_iff_getElem?.mpr hj, ?_⟩
+    simp only [hc.other a ha, he, List.mem_flatMap]
+    refine ⟨k, hk, ?_⟩
+    have hok : (a.kind = .delete && !M.deleteOk s a.ent k) = false := by
+      cases hkd : a.kind <;> simp_all
+    simp only [hok, Bool.false_eq_true, ite_false, List.mem_flatMap, List.mem_map]
+    refine ⟨os, hos, r, ?_, rfl⟩
+    rw [hpost a ha e k os]
+    exact hr
+
 end RdraIsh.Deep
