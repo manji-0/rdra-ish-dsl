@@ -1511,4 +1511,72 @@ theorem fin_owner {M : Model} (hn : (T.ents.map (·.name)).Nodup' = true) {s s' 
       simp [getV, List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt h1),
         List.getElem?_eq_none (Nat.le_of_not_lt h2)]
 
+/-! ## Ranks of mandatory keys -/
+
+/-- How many mandatory keys come before key `ki`. -/
+def rank (keys : List Key) (ki : Nat) : Nat := ((keys.take ki).filter (!·.optional)).length
+
+theorem fill_getD_mand :
+    ∀ (keys : List Key) (ps : List Nat) (ki : Nat) (key : Key), keys[ki]? = some key →
+      key.optional = false → ps.length = (keys.filter (!·.optional)).length →
+      (fillOwners keys ps).getD ki none = ps[rank keys ki]?
+  | [], _, ki, _, h, _, _ => by simp at h
+  | k :: ks, ps, 0, key, h, hm, hl => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp only [fillOwners, hm, Bool.false_eq_true, ↓reduceIte, rank, List.take_zero,
+      List.filter_nil, List.length_nil]
+    cases ps with
+    | nil => simp [List.filter_cons, hm] at hl
+    | cons p ps => simp
+  | k :: ks, ps, ki + 1, key, h, hm, hl => by
+    simp only [List.getElem?_cons_succ] at h
+    cases hk : k.optional
+    · cases ps with
+      | nil => simp [List.filter_cons, hk] at hl
+      | cons p ps =>
+        simp only [List.filter_cons, hk, Bool.not_false, ↓reduceIte, List.length_cons,
+          Nat.add_right_cancel_iff] at hl
+        simp only [fillOwners, hk, Bool.false_eq_true, ↓reduceIte, List.getD_cons_succ]
+        rw [fill_getD_mand ks ps ki key h hm hl]
+        simp [rank, List.take_succ_cons, List.filter_cons, hk]
+    · simp only [List.filter_cons, hk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hl
+      simp only [fillOwners, hk, ↓reduceIte, List.getD_cons_succ]
+      rw [fill_getD_mand ks ps ki key h hm hl]
+      simp [rank, List.take_succ_cons, List.filter_cons, hk]
+
+theorem fill_getD_opt :
+    ∀ (keys : List Key) (ps : List Nat) (ki : Nat) (key : Key), keys[ki]? = some key →
+      key.optional = true → (fillOwners keys ps).getD ki none = none
+  | [], _, ki, _, h, _ => by simp at h
+  | k :: ks, ps, 0, key, h, ho => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp [fillOwners, ho]
+  | k :: ks, ps, ki + 1, key, h, ho => by
+    simp only [List.getElem?_cons_succ] at h
+    cases hk : k.optional
+    · cases ps with
+      | nil => simp only [fillOwners, hk, Bool.false_eq_true, ↓reduceIte, List.getD_cons_succ]; exact fill_getD_opt ks [] ki key h ho
+      | cons p ps => simp only [fillOwners, hk, Bool.false_eq_true, ↓reduceIte, List.getD_cons_succ]; exact fill_getD_opt ks ps ki key h ho
+    · simp only [fillOwners, hk, ↓reduceIte, List.getD_cons_succ]
+      exact fill_getD_opt ks ps ki key h ho
+
+theorem mand_rank :
+    ∀ (keys : List Key) (ki : Nat) (key : Key), keys[ki]? = some key → key.optional = false →
+      (keys.filter (!·.optional))[rank keys ki]? = some key
+  | [], ki, _, h, _ => by simp at h
+  | k :: ks, 0, key, h, hm => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    simp [rank, List.filter_cons, hm]
+  | k :: ks, ki + 1, key, h, hm => by
+    simp only [List.getElem?_cons_succ] at h
+    have ih := mand_rank ks ki key h hm
+    cases hk : k.optional
+    · simp [rank, List.take_succ_cons, List.filter_cons, hk] at ih ⊢
+      simpa [rank] using ih
+    · simp [rank, List.take_succ_cons, List.filter_cons, hk] at ih ⊢
+      simpa [rank] using ih
+
 end RdraIsh.Deep
