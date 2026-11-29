@@ -112,13 +112,21 @@ fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
     Ok(Value::Array(out))
 }
 
-fn choice(act: &Act, c: &Choice) -> Result<Value, String> {
+fn choice(act: &Act, param: usize, c: &Choice) -> Result<Value, String> {
+    let copy = match (&c.copy, param) {
+        (None, _) => Value::Null,
+        (Some((At::Param(0), col)), 0) => json!({ "own": { "col": col } }),
+        (Some((At::Parent(j), col)), 0) if act.parents[*j].param == 0 => {
+            json!({ "parent": { "key": act.parents[*j].key, "col": col } })
+        }
+        _ => return Err("a copy into or from the other row".into()),
+    };
     Ok(json!({
         "val": val(&c.val),
         "isPresent": false,
         "guard": c.guard.as_ref().map(|g| guard(act, g)).transpose()?,
         "source": c.from.as_ref().map(val),
-        "copy": null,
+        "copy": copy,
     }))
 }
 
@@ -130,7 +138,7 @@ fn writes(act: &Act, param: usize) -> Result<Value, String> {
             continue;
         }
         let choices = (choices.iter())
-            .map(|c| choice(act, c))
+            .map(|c| choice(act, param, c))
             .collect::<Result<Vec<_>, _>>()?;
         out.push(json!({ "col": col, "choices": choices }));
     }
@@ -175,6 +183,7 @@ impl RefModel {
                 .map(|c| {
                     let ty = match &c.ty {
                         Ty::Enum(vs) => json!({ "enum": { "values": vs } }),
+                        Ty::Variation(vs) => json!({ "variation": { "values": vs } }),
                         Ty::Bool => json!("bool"),
                         Ty::Int => json!("int"),
                         Ty::Opaque => json!("opaque"),

@@ -287,6 +287,20 @@ fn the_builder_agrees_with_the_reference_on_many_random_keyed_models() {
     sweep_with(gen::keyed_model, 200..3_000, "keyed 200..3000", 7);
 }
 
+/// The builder's system equals the reference's on random models with variation columns and
+/// `chooses` (`gen::variant_model`).
+#[test]
+fn the_builder_agrees_with_the_reference_on_random_variant_models() {
+    sweep_with(gen::variant_model, 0..200, "variant 0..200", 7);
+}
+
+/// The builder's system equals the reference's on random keyed models with variations,
+/// `chooses` and copies (`gen::copy_model`).
+#[test]
+fn the_builder_agrees_with_the_reference_on_random_copy_models() {
+    sweep_with(gen::copy_model, 0..100, "copy 0..100", 6);
+}
+
 fn sweep(seeds: std::ops::Range<u64>, what: &str) {
     sweep_with(gen::model, seeds, what, 9);
 }
@@ -310,6 +324,8 @@ fn sweep_with(
             invalid.push(seed);
             continue;
         };
+            eprintln!("TRACE seed {seed}:\n{src}");
+        }
         let outcome = compare(&model, &b);
         tally.add(&format!("seed {seed}"), &b, outcome);
         if !tally.wrong.is_empty() {

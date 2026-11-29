@@ -106,7 +106,9 @@ the following holds:
 - it is compared by `==` or `!=` with, or copied to or from, another Int-like column in a
   `sets` copy, a rule, or a condition.
 
-A column is *named* when any of these, or a `chooses`, mentions it.
+A column is *named* when any of these, or a `chooses` value with a `.when` guard (which
+reads the column on the successor), mentions it. An unguarded `chooses` does not name it: a
+variation column only such lines mention is read by nothing, and has no variable.
 
 | Declaration in `M` | Variable | Domain | In `V` when |
 |---|---|---|---|

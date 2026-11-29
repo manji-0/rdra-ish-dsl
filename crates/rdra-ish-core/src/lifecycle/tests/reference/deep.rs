@@ -70,6 +70,8 @@ fn dump_deep_models() {
     for (what, gen) in [
         ("random", gen::model as fn(u64) -> _),
         ("keyed", gen::keyed_model),
+        ("variant", gen::variant_model),
+        ("copy", gen::copy_model),
     ] {
         for seed in 0..100 {
             let (src, b) = gen(seed);

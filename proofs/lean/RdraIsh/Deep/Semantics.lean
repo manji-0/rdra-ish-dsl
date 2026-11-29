@@ -42,7 +42,8 @@ abbrev State := List (List Row)
 /-! ## Domains and base values -/
 
 /-- The domain of a column at integer bound `m` (D2): its declared values, `false`/`true`,
-`0..m`, or `present`, with `null` first under `@null`. -/
+`0..m`, or `present`, with `null` first under `@null`; a variation column's domain is its
+values, `@null` or not. -/
 def Col.domain (m : Nat) (c : Col) : List Val :=
   let core := match c.ty with
     | .enum vs => vs.map Val.enum
@@ -50,7 +51,9 @@ def Col.domain (m : Nat) (c : Col) : List Val :=
     | .bool => [.bool false, .bool true]
     | .int => (List.range (m + 1)).map fun (k : Nat) => Val.int (Int.ofNat k)
     | .opaque => [.present]
-  if c.nullable then .null :: core else core
+  match c.ty with
+  | .variation _ => core
+  | _ => if c.nullable then .null :: core else core
 
 /-- The base value of a column (D3): its `@default`; else `null` under `@null`; else the first
 Enum value, `false` or `0`. On a `{null, present}` column a non-null default gives `present`.
