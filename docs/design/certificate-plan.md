@@ -544,7 +544,8 @@ The unit tests: each `*_has_a_witness` asserts that, with its rule dropped, `spe
 names the clause (G1, G2, G3, G4 or G6) and the fallback lets no class move.
 `the_check_of_the_hypotheses_reads_invariants` covers (G1) on an invariant.
 
-Cost: measured at `RDRA_JOBS=1`, release builds, main at 688e2e58, stdout byte-identical on
+Cost: measured at `RDRA_JOBS=1`, release builds, main at 688e2e58 (whose release code is
+1a0e8645's: the commits between add test code only), stdout byte-identical on
 every run:
 
 | Run | main (G instr) | branch (G instr) | max RSS main / branch (MB) |
