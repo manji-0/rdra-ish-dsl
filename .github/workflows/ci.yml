@@ -326,7 +326,7 @@ jobs:
       - name: Install elan
         if: steps.elan.outputs.cache-hit != 'true'
         run: curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.3.0/elan-init.sh | sh -s -- -y --default-toolchain none
-      - name: Every top-level split passes the Lean-checked Lemma 5, every flat run of X its partition check, every built system the slot syntax
+      - name: Every top-level split passes the Lean-checked Lemma 5, every flat run of X its partition check, every built system the slot syntax and the deep semantics
         # scripts/check-lean-certificates.sh dumps each split `split_with` returns (the ignored
         # core test `dump_lemma5_certificates`, built with release as the Lemma 6 step built
         # it), builds the checker whose soundness proofs/lean/RdraIsh/Lemma5Check.lean proves,
@@ -336,7 +336,10 @@ jobs:
         # representatives and X's shape. Last, scripts/check-lean-syntax.sh: each system the
         # samples and the corpus build, at two bounds (`dump_syntax_certificates`), against
         # `WF`, `Built` and `Hyp` (SyntaxCheck.lean); about 7 s past the test binary the
-        # dumps above already built. Only elan's wrappers go on PATH: the
+        # dumps above already built. Then scripts/check-lean-deep.sh: the builder's whole run
+        # of every corpus model in the semantic reference's subset, and of random models,
+        # against the Lean deep embedding's `Model.inits`, `Model.succ` and rules
+        # (`dump_deep_models`, DeepCheckMain.lean); about 20 s. Only elan's wrappers go on PATH: the
         # toolchain's own bin holds a clang and a linker that break cargo's link.
         run: PATH="$HOME/.elan/bin:$PATH" scripts/check-lean-certificates.sh --profile release
         timeout-minutes: 10

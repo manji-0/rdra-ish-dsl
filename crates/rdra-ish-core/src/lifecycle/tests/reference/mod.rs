@@ -20,6 +20,7 @@
 //! `RDRA_REF_SEED=<n>` prints the source of random model `n` (`gen.rs`); a sweep prints the
 //! source of the first model that disagrees.
 
+mod deep;
 mod gen;
 mod plants;
 mod proofs;
