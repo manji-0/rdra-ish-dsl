@@ -60,7 +60,8 @@ row's column domains at the bound's Int range, whatever the slots per entity.
 system reaches under `Built.TS.inits` and `Built.TS.succ` are the encodings of the states
 `Model.lts M β` reaches, and from each, the built steps by an action of a name are the encodings
 of the model's steps by the action of that name, at every number of slots and the bound's Int
-range.
+range. `Deep/LocalInj.lean::check_iso` adds that `enc` is one to one on the model's reachable
+states, so the two reachable graphs are isomorphic.
 
 It rests on one link the Lean side does not prove: that `Built.TS.succ` is the explorer's step.
 `deep-compile-check` tests that link on every dumped system: it explores each `Built.TS` with
