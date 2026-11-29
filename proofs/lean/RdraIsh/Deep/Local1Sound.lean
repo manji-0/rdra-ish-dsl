@@ -2494,4 +2494,48 @@ theorem inv_succ1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
   · rw [State.row_put_other s a.ent k i' k' _ (by omega)]
     exact hrows' _ (row_mem hk')
 
+/-! ## The reachable graphs of Core₁ -/
+
+theorem inv_reach1 {M : Model} {β : Bounds} (hc : Checked1 M T β)
+    (hinv0 : ∀ s ∈ M.inits β, Inv1 M T β.intMax s) {s : State} (h : (M.lts β).Reach s) :
+    Inv1 M T β.intMax s := by
+  induction h with
+  | init h => exact hinv0 _ h
+  | step _ hst ih => exact inv_succ1 hc ih hst
+
+/-- The theorem for `Core₁`, given its initial states: the built system's reachable states are
+the encodings `enc1` of the model's, and from each, the built steps by an action of a name are
+the encodings of the model's steps by the action of that name. -/
+theorem reach_enc1 {M : Model} {β : Bounds} (hc : Checked1 M T β)
+    (hinit : ∀ t, t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = enc1 M T s)
+    (hinv0 : ∀ s ∈ M.inits β, Inv1 M T β.intMax s) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc1 M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) := by
+  have hstep : ∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0 := by
+    intro s hs n t
+    simp only [builtLts, namedLts]
+    rw [succ_enc1 hc (inv_reach1 hc hinv0 hs) t n]
+    constructor
+    · rintro ⟨l, t0, a, hl, ha, hn, rfl⟩
+      exact ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+    · rintro ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+      exact ⟨l, t0, a, hl, ha, hn, rfl⟩
+  refine ⟨fun t => ⟨fun h => ?_, fun ⟨s, hs, ht⟩ => ?_⟩, hstep⟩
+  · induction h with
+    | init h =>
+      obtain ⟨s, hs, rfl⟩ := (hinit _).mp h
+      exact ⟨s, LTS.Reach.init hs, rfl⟩
+    | step _ hst ih =>
+      obtain ⟨s, hs, rfl⟩ := ih
+      obtain ⟨t0, ⟨l, -, hl, -⟩, rfl⟩ := (hstep s hs _ _).mp hst
+      exact ⟨t0, LTS.Reach.step hs (show (M.lts β).step s l t0 from hl), rfl⟩
+  · subst ht
+    induction hs with
+    | init h => exact LTS.Reach.init ((hinit _).mpr ⟨_, h, rfl⟩)
+    | @step s0 l t0 hs hst ih =>
+      obtain ⟨a, ha, -⟩ := (succ_core1_label hc.core l.act).mp ⟨l, hst, rfl⟩
+      exact LTS.Reach.step (ih ⟨s0, hs, rfl⟩) ((hstep s0 hs a.name _).mpr ⟨t0, ⟨l, a, hst, ha, rfl⟩, rfl⟩)
+
 end RdraIsh.Deep
