@@ -104,6 +104,9 @@ impl TransitionSystem {
                             .map(|m| m.params)
                     })
                     .ok_or(ReplayError::NoBackMove { to, action: act })?;
+                // The back edge is a step of the reference too (C20); the prefix was held to
+                // it by `replay`.
+                self.reference_path(&prefix.states, &[], Some((act, to - 1)))?;
                 Some(BackEdge { to, act, params })
             }
         };

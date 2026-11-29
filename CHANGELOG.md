@@ -4,6 +4,23 @@
 
 ### Added
 
+- The reference interpreter, which reads a subset of the language from the model without the
+  builder, is part of the binary (`crates/rdra-ish-core/src/semref/`). Every build of a model
+  in its subset, at the whole scope and without `now`, probes the built system against it:
+  the initial states, and the steps from them and from up to 64 of their successors, must be
+  the reference's, or the build stops as a tool error. Every trace and lasso a run prints of
+  an unreduced system in the subset is held to it too: its first state, each step, a lasso's
+  back edge, and an invariant's last state; one that fails is a `TraceFault` or `LiftFault`,
+  a tool error. `verify --certify` compares the whole system and each exact cone of at most
+  20,000 states with the reference's graph (initial states, states, labelled edges, rule
+  names, violated rules), prints a `certify:` line, and ends `tool_error` on a difference,
+  printed as `error[ReferenceFault]`, before any check runs. Outside the subset the probe is
+  one refused read of the model a build (default `verify` on patent-ops and clinic-ops: within
+  code layout, +0.5–0.7% instructions, max RSS within the spread); on the subset samples the
+  probe and the trace checks add under 3 M instructions a run, and `--certify` costs ×1.1 to
+  ×5.7 of the run on the samples it compares (docs/theory I1, N11;
+  docs/design/certificate-plan.md C20, C28).
+
 - `.present()` on an `eventually` or `leads_to` property asks its goal for a present row:
   `leads_to(p, q).present()` is `(present /\ link /\ p) ~> (present /\ q)`, and
   `eventually(x).present()` is `[](present /\ link => <>(present /\ x))`, with `present` the

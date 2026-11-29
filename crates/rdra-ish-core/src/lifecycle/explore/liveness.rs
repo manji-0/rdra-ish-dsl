@@ -226,8 +226,14 @@ impl ComponentRun {
             Ok(lasso) => lasso,
             Err(why) => return ReducedVerdict::Spurious(why),
         };
-        let Ok(replay) = cone.replay_lasso(states, &actions, tail) else {
-            return ReducedVerdict::Spurious(Spurious::Fails);
+        let replay = match cone.replay_lasso(states, &actions, tail) {
+            Ok(replay) => replay,
+            // A lifted lasso that is no run of the semantic reference is a fault of the system
+            // both are read from, not a spurious counterexample (C20).
+            Err(e @ ReplayError::Reference(_)) => {
+                return ReducedVerdict::Fault(LassoFault::Replay(e))
+            }
+            Err(_) => return ReducedVerdict::Spurious(Spurious::Fails),
         };
         let Some(diag) = cone.explain_property(cone_i, &replay) else {
             return ReducedVerdict::Spurious(Spurious::Fails);

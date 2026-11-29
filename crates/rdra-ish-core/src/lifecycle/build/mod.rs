@@ -91,6 +91,8 @@ impl<'m> Builder<'m> {
         self.ts.layout();
         #[cfg(test)]
         self.plant_syntax_fault();
+        #[cfg(any(test, feature = "shadow"))]
+        self.plant_reference_fault();
         self.one_write_per_slot();
         self.in_slot_syntax();
         self.goals_met_by_delete();
@@ -119,11 +121,103 @@ impl<'m> Builder<'m> {
             })
             .collect();
         let (diags, selection) = self.ts.select(scope, diags, inactive);
+        let mut ts = self.ts;
+        probe_reference(model, scope, &diags, &mut ts);
         Built {
-            ts: self.ts,
+            ts,
             diags,
             selection,
         }
+    }
+}
+
+#[cfg(any(test, feature = "shadow"))]
+impl Builder<'_> {
+    /// A builder fault the semantic reference catches (`refcheck.rs`), planted by a test or by
+    /// `RDRA_ISH_DROP_RULE` in a `shadow` build (`refcheck::PLANTS`): `semref_initial` gives
+    /// the first column of two values or more of a pre-existing entity another base value,
+    /// `semref_guard` drops each guard of the actions named `Close` that reads a column `flag`,
+    /// and `semref_rule`, `semref_rule_true` and `semref_rule_name` negate the body of every
+    /// invariant, make it `true`, and rename it.
+    fn plant_reference_fault(&mut self) {
+        use super::explore::symmetry::dropped;
+        if dropped("semref_initial") {
+            let ts = &self.ts;
+            let var = (ts.entities.iter())
+                .filter(|e| e.birth == super::types::Birth::PreExisting)
+                .flat_map(|e| e.columns.iter().copied())
+                .find(|v| ts.var(*v).domain.size(ts) > 1);
+            if let Some(v) = var {
+                let decl = &mut self.ts.vars[v.index()];
+                decl.base = Value(u8::from(decl.base.0 == 0));
+            }
+        }
+        if dropped("semref_guard") {
+            let ts = &self.ts;
+            let reads_flag = |g: &Guard| {
+                let mut reads = Vec::new();
+                ts.pred_reads(&g.pred, &mut reads);
+                (reads.iter()).any(|v| matches!(&ts.var(*v).kind, VarKind::Column { column, .. } if column == "flag"))
+            };
+            let kept: Vec<Vec<Guard>> = (ts.actions.iter())
+                .map(|a| {
+                    (a.guards.iter())
+                        .filter(|g| a.name != "Close" || !reads_flag(g))
+                        .cloned()
+                        .collect()
+                })
+                .collect();
+            for (a, guards) in self.ts.actions.iter_mut().zip(kept) {
+                a.guards = guards;
+            }
+        }
+        for inv in &mut self.ts.invariants {
+            if dropped("semref_rule") {
+                inv.body = Pred::Not(Box::new(inv.body.clone()));
+            }
+            if dropped("semref_rule_true") {
+                inv.body = Pred::True;
+            }
+            if dropped("semref_rule_name") {
+                inv.name.push_str("_planted");
+            }
+        }
+    }
+}
+
+/// Reads the model into the semantic reference (`refcheck.rs`) when it is in the subset, the
+/// scope is whole, the build found no error and the system has no clock, attaches it to `ts`
+/// for the checks of its traces, and probes `ts` against it (C28 (c)). A difference is a
+/// fault of the builder, not of the model: the build stops as a tool error, and a debug or
+/// `shadow` build panics with `shadow:`.
+fn probe_reference(
+    model: &SemanticModel,
+    scope: &Scope,
+    diags: &[Diag],
+    ts: &mut TransitionSystem,
+) {
+    use super::diag::Severity;
+    let erred = diags.iter().any(|d| d.diag.severity() == Severity::Error);
+    if !scope.is_whole() || erred || ts.now().is_some() {
+        return;
+    }
+    let Ok(r) = super::refcheck::Reference::read(model, &ts.bounds) else {
+        return;
+    };
+    ts.set_reference(Some(r));
+    let faults = ts.probe_faults();
+    if let Some(first) = faults.first() {
+        let more = match faults.len() {
+            1 => String::new(),
+            n => format!(" (and {} more)", n - 1),
+        };
+        let what = format!(
+            "the built system differs from the semantic reference within two steps of an initial state: {first}{more}"
+        );
+        if cfg!(any(debug_assertions, feature = "shadow")) {
+            panic!("shadow: refcheck::probe_faults: {what}");
+        }
+        panic!("tool error: {what} (a tool bug, not a finding about the model)");
     }
 }
 

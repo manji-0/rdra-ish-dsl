@@ -854,6 +854,13 @@ impl ComponentRun {
                     continue;
                 }
             };
+            // The last state breaks the reference's rule too (C20).
+            if let Reach::State { inv, .. } = reach {
+                if let Some(e) = run.system.reference_violation(*inv, &last) {
+                    run.diags[*at].diag = faulted(&run.diags[*at].diag, LassoFault::Replay(e));
+                    continue;
+                }
+            }
             // A reduced run holds representatives: the message describes the lifted state.
             if run.system.reduction().is_some() {
                 let rebuilt = match reach {

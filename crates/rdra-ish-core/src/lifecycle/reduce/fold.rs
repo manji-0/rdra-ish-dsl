@@ -858,6 +858,7 @@ mod proofs {
             api_ids: std::collections::BTreeMap::new(),
             reduction: None,
             plans: crate::lifecycle::explore::Plans::default(),
+            reference: None,
         }
     }
 

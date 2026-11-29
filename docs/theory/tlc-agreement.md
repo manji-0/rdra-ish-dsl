@@ -952,7 +952,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    byte, or a cone whose over-approximation reports a state the event order forbids as the
    model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 215 hand-written `expect` lines see these on the 89 traps they name.
 
-   For the builder, the reference interpreter (`core/tests/reference/`) is a second check
+   For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test]. It reads a subset of the language from the `SemanticModel` without
    `TransitionSystem::build`, explores it by brute force on plain values (`i64` integers,
    Enum values by name, no packing, cone, reduction or symmetry), and compares the initial

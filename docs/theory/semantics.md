@@ -134,7 +134,7 @@ expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)
 that such a column "exists when something names it". First, which columns are read as a
 number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. One
 consequence: an `==` between two columns in a temporal property names them but does not
-read them as numbers. The reference interpreter (`core/tests/reference/`) shares this
+read them as numbers. The reference interpreter (`crates/rdra-ish-core/src/semref/`) shares this
 reading with the build, so claim I1 has no independent evidence for it.
 
 *Implemented by* `lifecycle::types::VarKind`, `Domain`, `Domain::size`, and
