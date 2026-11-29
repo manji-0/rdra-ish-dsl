@@ -686,6 +686,16 @@
   string, and changed the value (docs/theory S4). It now trails the string's last line.
 - `fmt` keeps the quoting of equal metadata values: of `precondition v2` and
   `precondition "v2"` in one declaration it wrote both bare.
+- A property comparing two Int columns with `==` or `!=` reads both columns. When nothing
+  else read one of them as a number it had no variable, and the comparison read false:
+  `always(Item.qty != lim)` was violated where it holds, and `always(not (Item.qty == lim))`
+  held where it is violated, in every engine (docs/theory F3). A read of a column with no
+  variable now stops the build as a tool error instead (F4).
+- A bare right-hand name of a property comparison that names no column is `UnknownColumn`;
+  `always(Item.qty != limm)` built, and read false.
+- A composite `@pk(..)`, `@unique(..)` or `@index(..)` naming a column its entity does not have
+  is `UnknownColumn`. The set was left out of the system without a word, so renaming a parent,
+  which renames its key column `<parent>_id`, dropped a `@unique(room_id, slot)` rule (F1).
 
 ## v3.0.0 - 2026-11-26
 

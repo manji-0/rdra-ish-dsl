@@ -1150,9 +1150,10 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
                 TemporalRhs::Value(v) if !a.op.is_ordered() && !is_int(v) => {}
                 TemporalRhs::Values(vs) if !vs.iter().any(is_int) => {}
                 TemporalRhs::Column { entity, column } => {
-                    if a.op.is_ordered() {
-                        num(a.entity, &a.column);
-                        num(*entity, column);
+                    for (e, col) in [(a.entity, &a.column), (*entity, column)] {
+                        if a.op.is_ordered() || int_typed(e, col) {
+                            num(e, col);
+                        }
                     }
                 }
                 _ => num(a.entity, &a.column),

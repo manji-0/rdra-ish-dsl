@@ -18,6 +18,7 @@ mod delete_restrict;
 mod effects;
 mod events;
 mod explored;
+mod frontend;
 mod guard_quantifiers;
 mod guards;
 mod joins;
