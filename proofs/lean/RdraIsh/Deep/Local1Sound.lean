@@ -687,4 +687,93 @@ theorem rowComm_ovl (M : Model) (s : State) : RowComm T (zmap (ownerCols M T s))
   ⟨fun t v j x hv => zmap_setV (fun col => ownerCols_row hv col) t j x,
    fun t v j hv => getV_zmap (fun col => ownerCols_row hv col) t j⟩
 
+theorem slotOf_encOwner {key : Key} {o : Option Nat} (hm : key.optional = false → o.isSome)
+    (pb q : Nat) : ((Dom.inst pb key.optional).slotOf (encOwner key o) == some q) = (o == some q) := by
+  cases o with
+  | none =>
+    cases hk : key.optional
+    · simp [hk] at hm
+    · simp [Dom.slotOf, encOwner, hk]
+  | some r =>
+    cases hk : key.optional <;> simp [Dom.slotOf, encOwner, hk]
+
+theorem all_range {α : Type} (g : α → Bool) (d : α) :
+    ∀ (l : List α), l.all g = (List.range l.length).all fun j => g (l.getD j d)
+  | [] => rfl
+  | x :: l => by
+    rw [List.length_cons, List.range_succ_eq_map, List.all_cons, List.all_cons, all_range g d l,
+      List.all_map]
+    simp [Function.comp_def, List.getD_eq_getElem?_getD]
+
+theorem getV_enc1_row {M : Model} {s : State} {v : Nat} (hv : RowVar T v) (j : Nat) :
+    getV (enc1 M T s) v j = getV (enc M T s) v j :=
+  getV_zmap (fun col => ownerCols_row hv col) _ j
+
+theorem getV_enc1_owner {M : Model} {s : State} {v c p j : Nat} {x : Var} {en : Built.Ent}
+    (hx : T.var? v = some x) (hk : x.kind = .owner c p) (hen : T.ent? c = some en)
+    (hj : j < en.slots) : getV (enc1 M T s) v j = (ownerAt M T s c p j).getD x.base := by
+  have hv : v < (enc M T s).length := by
+    rw [enc_length]; exact (List.getElem?_eq_some_iff.mp hx).1
+  simp only [getV, enc1]
+  rw [zmap_getD _ _ hv]
+  simp [ownerCols, hx, hk, hen, List.getD_eq_getElem?_getD, List.getElem?_range hj]
+
+/-- The invariant of `Core₁`: `Inv`'s, but each row has an owner per key, a mandatory one
+linked. -/
+def Inv1 (M : Model) (T : TS) (m : Nat) (s : State) : Prop :=
+  ∀ bi en i e, T.ent? bi = some en → ment M T bi = some i → M.ents[i]? = some e →
+    i < s.length ∧ (s.rows i).length = en.slots ∧
+    ∀ r ∈ s.rows i, r.runs = [] ∧ r.owners.length = e.keys.length ∧
+      (∀ ki key, e.keys[ki]? = some key → key.optional = false → (r.owners.getD ki key.base).isSome) ∧
+      (encRow T bi e r).isSome ∧
+      (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex ≠ .present → r.vals = e.baseVals)
+
+/-- The guard of D9 on one key, as the build writes it, reads on `enc1 s` what the model's
+delete guard reads on `s`: no present row of the child names the slot. -/
+theorem d9_eval {M : Model} {m : Nat} {s : State} (hI : Inv1 M T m s)
+    {cb ci : Nat} {enc_c : Built.Ent} {ce : Ent} (hcen : T.ent? cb = some enc_c)
+    (hcm : ment M T cb = some ci) (hce : M.ents[ci]? = some ce)
+    {xe : Var} (hxe : T.var? enc_c.exists = some xe) (hxk : xe.kind = .exists cb)
+    {ov pb : Nat} {x : Var} (hx : T.var? ov = some x) (hxo : x.kind = .owner cb pb)
+    {ki : Nat} {key : Key} (hki : keyIdx M T ce pb = some ki) (hkey : ce.keys[ki]? = some key)
+    (hdom : x.dom = .inst pb key.optional) (t : Built.State) (bd : List Nat) :
+    T.eval (enc1 M T s) t bd [] (.all cb (.not (.cmp (.slot ov (.bound 0)) .eq (.index (.param 0))))) =
+      (s.rows ci).all fun r => r.ex != .present || r.owners.getD ki none != some (bd.getD 0 0) := by
+  obtain ⟨-, hlen, hrows⟩ := hI cb enc_c ci ce hcen hcm hce
+  simp only [TS.eval, hcen, Option.map_some, Option.getD_some]
+  rw [all_range _ default (s.rows ci), hlen]
+  rw [Bool.eq_iff_iff]
+  simp only [List.all_eq_true, List.mem_range]
+  have pw : ∀ j, j < enc_c.slots →
+      (!T.present (enc1 M T s) cb j ||
+        !compareOps (T.operand (enc1 M T s) t bd ([] ++ [j]) (.slot ov (.bound 0))) .eq
+          (T.operand (enc1 M T s) t bd ([] ++ [j]) (.index (.param 0)))) =
+      (((s.rows ci).getD j default).ex != .present ||
+        ((s.rows ci).getD j default).owners.getD ki none != some (bd.getD 0 0)) := by
+    intro j hj
+    have hjl : j < (s.rows ci).length := hlen ▸ hj
+    have hrowj : (s.rows ci).getD j default = s.row ci j := by
+      simp [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hjl]
+    rw [hrowj]
+    obtain ⟨-, hol, hmand, hs, -, -⟩ := hrows _ (row_mem hjl)
+    have hpres : T.present (enc1 M T s) cb j = ((s.row ci j).ex == .present) := by
+      simp only [TS.present, hcen]
+      rw [getV_enc1_row ⟨xe, hxe, Or.inl ⟨cb, hxk⟩⟩, getV_enc_exists hcen hcm hce hxe hxk hj hs,
+        encEx_one]
+    have hkl : ki < ce.keys.length := (List.getElem?_eq_some_iff.mp hkey).1
+    have hown : (s.row ci j).owners.getD ki key.base = (s.row ci j).owners.getD ki none := by
+      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hol ▸ hkl)]
+    have hov : getV (enc1 M T s) ov j = encOwner key ((s.row ci j).owners.getD ki key.base) := by
+      rw [getV_enc1_owner hx hxo hcen hj]
+      simp [ownerAt, hcm, hce, hki, hkey]
+    simp only [TS.operand, TS.slotAt, List.nil_append, List.getD_cons_zero, hov, hx,
+      Option.map_some, hdom, compareOps, hpres]
+    rw [slotOf_encOwner (hmand ki key hkey) pb, hown]
+    simp [bne]
+  constructor
+  · intro h j hj
+    rw [← pw j hj]; exact h j hj
+  · intro h j hj
+    rw [pw j hj]; exact h j hj
+
 end RdraIsh.Deep
