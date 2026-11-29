@@ -52,7 +52,7 @@ theorem Act.post_shape {a : Act} {m : Nat} {e : Ent} {hl : Row → Guard → Boo
     (a.kind = .create → r'.ex = .present ∧ r'.owners = os) ∧
       (a.kind = .update → r'.ex = r.ex ∧ r'.owners = r.owners) ∧
       (a.kind = .delete →
-        r' = { ex := .deleted, vals := e.baseVals, owners := r.owners }) := by
+        r' = { ex := .deleted, vals := e.baseVals, owners := r.owners, runs := r.runs }) := by
   unfold Act.post at h
   cases hk : a.kind <;> simp only [hk] at h
   · simp only [List.mem_filterMap] at h
@@ -66,8 +66,8 @@ theorem Act.post_shape {a : Act} {m : Nat} {e : Ent} {hl : Row → Guard → Boo
 /-- A successor of `s` replaces one row, or two in a two-entity step: each the row of a slot
 the action binds (D7), by a row D8 makes from it with the owners the step binds, after the
 guards of D7 to D9. -/
-theorem Model.mem_succ {M : Model} {m : Nat} {s t : State} {l : Label}
-    (h : (l, t) ∈ M.succ m s) :
+theorem Model.mem_succActs {M : Model} {m : Nat} {s t : State} {l : Label}
+    (h : (l, t) ∈ M.succActs m s) :
     (∃ (a : Act) (e : Ent) (i : Nat) (os : List (Option Nat)) (r : Row),
       a.other = none ∧ M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧
       r ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) os (s.row a.ent i) ∧
@@ -89,7 +89,7 @@ theorem Model.mem_succ {M : Model} {m : Nat} {s t : State} {l : Label}
       (r1, r2) ∈ a.post2 o m e eo (fun r1 r2 g => M.guardHolds s a.ent i (some (j, r2)) r1 g)
         (M.parentVal s a.ent) (M.parentVal s o.ent) os oos i j (s.row a.ent i) (s.row o.ent j) ∧
       t = (s.put a.ent i r1).put o.ent j r2) := by
-  unfold Model.succ at h
+  unfold Model.succActs at h
   simp only [List.mem_flatMap] at h
   obtain ⟨⟨a, k⟩, hak, hin⟩ := h
   have hacts : a ∈ M.acts := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hak)
@@ -127,6 +127,41 @@ theorem Model.mem_succ {M : Model} {m : Nat} {s t : State} {l : Label}
         refine ⟨a, e, i, os, r, ho, he, hi, hr, rfl, ?_, hos⟩
         intro hk
         simpa [hk] using hok
+
+/-- A successor of a split step replaces its own row as a use case's step does (D8), with a
+run mark set, and then sets the run mark of every `Earlier` row it binds (D10). -/
+theorem Model.mem_splitSucc {M : Model} {m : Nat} {s t : State} {l : Label} {u n : Nat}
+    {sp : Split} {a : Act} (h : (l, t) ∈ M.splitSucc m s u n sp a) :
+    ∃ (e : Ent) (i : Nat) (os : List (Option Nat)) (r : Row) (v : Nat)
+        (bound : List (Nat × Nat)),
+      M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧
+      r ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) os (s.row a.ent i) ∧
+      (a.kind = .delete → M.deleteOk s a.ent i = true) ∧ os ∈ a.ownerChoices e s ∧
+      t = bound.foldl (fun t (x, j) => t.put x j ((t.row x j).setRun u v))
+        (s.put a.ent i (r.setRun u v)) := by
+  unfold Model.splitSucc at h
+  cases he : M.ents[a.ent]? with
+  | none => simp [he] at h
+  | some e =>
+    simp only [he, List.mem_flatMap, List.mem_filter, List.mem_ite_nil_left, List.mem_map,
+      Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at h
+    obtain ⟨i, ⟨hi, _⟩, hok, os, hos, r, hr, bound, _, heq⟩ := h
+    cases heq
+    refine ⟨e, i, os, r, _, bound, rfl, hi, hr, ?_, hos, rfl⟩
+    intro hk
+    simpa [hk] using hok
+
+/-- A successor of `s` is a use case's (`mem_succActs`) or a split step's (`mem_splitSucc`). -/
+theorem Model.mem_succ {M : Model} {m : Nat} {s t : State} {l : Label}
+    (h : (l, t) ∈ M.succ m s) :
+    (l, t) ∈ M.succActs m s ∨
+      ∃ (u n : Nat) (sp : Split) (a : Act), (l, t) ∈ M.splitSucc m s u n sp a := by
+  unfold Model.succ at h
+  rcases List.mem_append.mp h with h | h
+  · exact Or.inl h
+  · simp only [List.mem_flatMap] at h
+    obtain ⟨⟨sp, u⟩, _, ⟨a, n⟩, _, h⟩ := h
+    exact Or.inr ⟨u, n, sp, a, h⟩
 
 /-- A two-entity step's rows come from one pick of values. -/
 theorem Act.mem_post2 {a : Act} {o : Other} {m : Nat} {e eo : Ent}
@@ -216,6 +251,55 @@ theorem State.row_put2 (s : State) (e1 i1 e2 i2 : Nat) (r1 r2 : Row)
       simp [State.row_put_same _ _ _ _ (State.lt_length_of_rows' h1) h1]
     · rw [ite_eq_right_of_eq_false _ _ (eq_false ha), State.row_put_other _ _ _ _ _ _ ((Decidable.not_and_iff_not_or_not).mp ha)]
 
+/-- Two states whose rows agree on existence, values and owners, and whose entities have as
+many slots: they may differ in run marks only. -/
+def State.SameShape (s t : State) : Prop :=
+  (∀ e, (t.rows e).length = (s.rows e).length) ∧
+  ∀ e i, (t.row e i).ex = (s.row e i).ex ∧ (t.row e i).vals = (s.row e i).vals ∧
+    (t.row e i).owners = (s.row e i).owners
+
+theorem State.SameShape.refl (s : State) : State.SameShape s s := ⟨fun _ => rfl, fun _ _ => ⟨rfl, rfl, rfl⟩⟩
+
+theorem State.SameShape.trans {s t w : State} (h1 : State.SameShape s t) (h2 : State.SameShape t w) :
+    State.SameShape s w :=
+  ⟨fun e => (h2.1 e).trans (h1.1 e), fun e i =>
+    ⟨(h2.2 e i).1.trans (h1.2 e i).1, (h2.2 e i).2.1.trans (h1.2 e i).2.1,
+     (h2.2 e i).2.2.trans (h1.2 e i).2.2⟩⟩
+
+theorem State.row_put_out (s : State) (e i : Nat) (r : Row) (h : ¬ i < (s.rows e).length) :
+    (s.put e i r).row e i = s.row e i := by
+  unfold State.put
+  rw [List.set_eq_of_length_le (Nat.le_of_not_lt h)]
+  unfold State.row State.rows
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_set]
+  by_cases he : e < s.length <;> simp [he]
+
+theorem setRun_fields (r : Row) (u v : Nat) :
+    (r.setRun u v).ex = r.ex ∧ (r.setRun u v).vals = r.vals ∧ (r.setRun u v).owners = r.owners :=
+  ⟨rfl, rfl, rfl⟩
+
+/-- Putting back a row with only its run mark changed keeps the state's shape. -/
+theorem State.sameShape_put_run (s : State) (e i : Nat) (r : Row)
+    (hr : r.ex = (s.row e i).ex ∧ r.vals = (s.row e i).vals ∧ r.owners = (s.row e i).owners) :
+    State.SameShape s (s.put e i r) := by
+  refine ⟨fun e' => State.length_rows_put s e i e' r, fun e' i' => ?_⟩
+  by_cases hb : e' = e ∧ i' = i
+  · obtain ⟨rfl, rfl⟩ := hb
+    by_cases hi : i' < (s.rows e').length
+    · rw [State.row_put_same s e' i' r (State.lt_length_of_rows' hi) hi]; exact hr
+    · rw [State.row_put_out s e' i' r hi]; exact ⟨rfl, rfl, rfl⟩
+  · rw [State.row_put_other s e i e' i' r ((Decidable.not_and_iff_not_or_not).mp hb)]
+    exact ⟨rfl, rfl, rfl⟩
+
+/-- Marking the bound rows of a split step keeps the state's shape. -/
+theorem State.sameShape_marks (t : State) (u v : Nat) (bound : List (Nat × Nat)) :
+    State.SameShape t (bound.foldl (fun t (x, j) => t.put x j ((t.row x j).setRun u v)) t) := by
+  induction bound generalizing t with
+  | nil => exact State.SameShape.refl t
+  | cons b rest ih =>
+    simp only [List.foldl_cons]
+    exact (State.sameShape_put_run t b.1 b.2 _ (setRun_fields _ u v)).trans (ih _)
+
 /-- Each element of a pick from `cartesian xss` comes from the list at its position. -/
 theorem mem_cartesian {α : Type} {xss : List (List α)} {l : List α} (h : l ∈ cartesian xss) :
     ∀ {i : Nat} {a : α}, l[i]? = some a → ∃ xs, xss[i]? = some xs ∧ a ∈ xs := by
@@ -289,36 +373,102 @@ theorem Model.init_row {M : Model} {β : Bounds} {s : State} (hs : s ∈ M.inits
     rw [hrow, ← hr]
     exact ⟨rfl, fun hc => startVals_created hc hvals⟩
 
+/-- What a single-row step does to its row (D7 to D9): the slot it binds, the guards it passes,
+the owners it chooses, and the existence, values and owners of the row it leaves, as
+`Act.post_shape` gives them. A split step's row (`Row.setRun`) does the same. -/
+def Step1 (M : Model) (s : State) (a : Act) (e : Ent) (i : Nat) (os : List (Option Nat))
+    (r : Row) : Prop :=
+  M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧ (a.kind = .delete → M.deleteOk s a.ent i = true) ∧
+  os ∈ a.ownerChoices e s ∧
+  (a.kind = .create → r.ex = .present ∧ r.owners = os) ∧
+  (a.kind = .update → r.ex = (s.row a.ent i).ex ∧ r.owners = (s.row a.ent i).owners) ∧
+  (a.kind = .delete → r.ex = .deleted ∧ r.vals = e.baseVals)
+
+theorem Step1.of_post {M : Model} {m : Nat} {s : State} {a : Act} {e : Ent} {i : Nat}
+    {os : List (Option Nat)} {r : Row} (he : M.ents[a.ent]? = some e) (hi : i ∈ a.slots s)
+    (hr : r ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) os (s.row a.ent i))
+    (hdel : a.kind = .delete → M.deleteOk s a.ent i = true) (hos : os ∈ a.ownerChoices e s) :
+    Step1 M s a e i os r := by
+  obtain ⟨hc, hu, hd⟩ := Act.post_shape hr
+  exact ⟨he, hi, hdel, hos, hc, hu, fun hk => by rw [hd hk]; exact ⟨rfl, rfl⟩⟩
+
+theorem Step1.setRun {M : Model} {s : State} {a : Act} {e : Ent} {i : Nat}
+    {os : List (Option Nat)} {r : Row} (h : Step1 M s a e i os r) (u v : Nat) :
+    Step1 M s a e i os (r.setRun u v) := h
+
+/-- In every slot of `s` that is not present, the entity's base values (D3). -/
+def Unlive (M : Model) (s : State) : Prop :=
+  ∀ {e i : Nat} {ent : Ent}, M.ents[e]? = some ent → i < (s.rows e).length →
+    (s.row e i).ex ≠ .present → (s.row e i).vals = ent.baseVals
+
+theorem Unlive.of_sameShape {M : Model} {s t : State} (hst : State.SameShape s t)
+    (h : Unlive M s) : Unlive M t := by
+  intro e i ent he hi hp
+  rw [hst.1] at hi
+  obtain ⟨hex, hvals, _⟩ := hst.2 e i
+  rw [hex] at hp; rw [hvals]
+  exact h he hi hp
+
+theorem deleted_step1 {M : Model} {s : State} {a : Act} {en : Ent} {j : Nat}
+    {os : List (Option Nat)} {r : Row} (h1 : Step1 M s a en j os r) {e i : Nat}
+    (hd : (s.row e i).ex = .deleted) : ((s.put a.ent j r).row e i).ex = .deleted := by
+  obtain ⟨_, hj, _⟩ := h1
+  by_cases hs : e = a.ent ∧ i = j
+  · obtain ⟨rfl, rfl⟩ := hs
+    have := (Act.ex_of_mem_slots hj).2
+    rw [hd] at this
+    split at this <;> simp at this
+  · rw [State.row_put_other]
+    · exact hd
+    · exact (Decidable.not_and_iff_not_or_not).mp hs
+
+theorem unlive_step1 {M : Model} {s : State} {a : Act} {en : Ent} {j : Nat}
+    {os : List (Option Nat)} {r : Row} (h1 : Step1 M s a en j os r) (ih : Unlive M s) :
+    Unlive M (s.put a.ent j r) := by
+  obtain ⟨hen, hj, _, _, hcr, hup, hdl⟩ := h1
+  intro e i ent he hi hp
+  rw [State.length_rows_put] at hi
+  by_cases hs : e = a.ent ∧ i = j
+  · obtain ⟨rfl, rfl⟩ := hs
+    obtain ⟨hlt, hex⟩ := Act.ex_of_mem_slots hj
+    rw [State.row_put_same s a.ent i r (State.lt_length_of_rows' hlt) hlt] at hp ⊢
+    cases hk : a.kind
+    · exact absurd (hcr hk).1 hp
+    · rw [hk] at hex; simp at hex
+      exact absurd ((hup hk).1.trans hex) hp
+    · rw [(hdl hk).2]
+      rw [he] at hen; cases hen
+      rfl
+  · rw [State.row_put_other s a.ent j e i r ((Decidable.not_and_iff_not_or_not).mp hs)] at hp ⊢
+    exact ih he hi hp
+
 /-- A deleted slot stays deleted on every step (D7: "`Exists` never leaves `deleted`"). -/
 theorem deleted_stays {M : Model} {β : Bounds} {s t : State} {l : Label} {e i : Nat}
     (h : (M.lts β).step s l t) (hd : (s.row e i).ex = .deleted) : (t.row e i).ex = .deleted := by
-  rcases Model.mem_succ h with ⟨a, _, j, _, r, _, _, hj, _, rfl, _⟩ |
-      ⟨a, o, _, _, i1, j1, r1, r2, _, _, _, _, _, _, hi1, hj1, _, _, _, _, _, _, rfl⟩
-  · by_cases hs : e = a.ent ∧ i = j
-    · obtain ⟨rfl, rfl⟩ := hs
-      have := (Act.ex_of_mem_slots hj).2
-      rw [hd] at this
-      split at this <;> simp at this
-    · rw [State.row_put_other]
-      · exact hd
-      · exact (Decidable.not_and_iff_not_or_not).mp hs
-  · obtain ⟨hlt1, hex1⟩ := Act.ex_of_mem_slots hi1
-    obtain ⟨hlt2, hex2⟩ := Kind.ex_of_mem_slots hj1
-    rw [State.row_put2 s _ _ _ _ r1 r2 hlt1 hlt2]
-    split
-    · rename_i hb; obtain ⟨rfl, rfl⟩ := hb
-      rw [hd] at hex2; split at hex2 <;> simp at hex2
-    · split
-      · rename_i _ ha; obtain ⟨rfl, rfl⟩ := ha
-        rw [hd] at hex1; split at hex1 <;> simp at hex1
-      · exact hd
+  rcases Model.mem_succ h with hsa | ⟨u, n, sp, a, hsp⟩
+  · rcases Model.mem_succActs hsa with ⟨a, en, j, os, r, _, hen, hj, hr, rfl, hdel, hos⟩ |
+        ⟨a, o, _, _, i1, j1, r1, r2, _, _, _, _, _, _, hi1, hj1, _, _, _, _, _, _, rfl⟩
+    · exact deleted_step1 (Step1.of_post hen hj hr hdel hos) hd
+    · obtain ⟨hlt1, hex1⟩ := Act.ex_of_mem_slots hi1
+      obtain ⟨hlt2, hex2⟩ := Kind.ex_of_mem_slots hj1
+      rw [State.row_put2 s _ _ _ _ r1 r2 hlt1 hlt2]
+      split
+      · rename_i hb; obtain ⟨rfl, rfl⟩ := hb
+        rw [hd] at hex2; split at hex2 <;> simp at hex2
+      · split
+        · rename_i _ ha; obtain ⟨rfl, rfl⟩ := ha
+          rw [hd] at hex1; split at hex1 <;> simp at hex1
+        · exact hd
+  · obtain ⟨en, j, os, r, v, bound, hen, hj, hr, hdel, hos, rfl⟩ := Model.mem_splitSucc hsp
+    have h1 := (Step1.of_post hen hj hr hdel hos).setRun u v
+    have hshape := State.sameShape_marks (s.put a.ent j (r.setRun u v)) u v bound
+    rw [(hshape.2 e i).1]
+    exact deleted_step1 h1 hd
 
 /-- In every reachable state, a slot that is not present holds its entity's base values (D3:
 "A slot that is `absent` or `deleted` holds the base value in every column"). -/
 theorem reach_unlive_at_base {M : Model} {β : Bounds} {s : State}
-    (h : (M.lts β).Reach s) :
-    ∀ {e i : Nat} {ent : Ent}, M.ents[e]? = some ent → i < (s.rows e).length →
-      (s.row e i).ex ≠ .present → (s.row e i).vals = ent.baseVals := by
+    (h : (M.lts β).Reach s) : Unlive M s := by
   induction h with
   | init hs =>
     intro e i ent he hi hp
@@ -327,53 +477,42 @@ theorem reach_unlive_at_base {M : Model} {β : Bounds} {s : State}
     · rw [hc] at hex; simp at hex; exact absurd hex hp
     · exact hvals hc
   | @step s l t _ hst ih =>
-    intro e i ent he hi hp
-    rcases Model.mem_succ hst with ⟨a, en, j, _, r, _, hen, hj, hr, rfl, _⟩ |
-        ⟨a, o, en, eon, i1, j1, r1, r2, _, _, _, _, hen, heon, hi1, hj1, _, _, _, _, _, hr, rfl⟩
-    · rw [State.length_rows_put] at hi
-      by_cases hs : e = a.ent ∧ i = j
-      · obtain ⟨rfl, rfl⟩ := hs
-        obtain ⟨hlt, hex⟩ := Act.ex_of_mem_slots hj
-        have hlen : a.ent < s.length := State.lt_length_of_rows' hlt
-        rw [State.row_put_same s a.ent i r hlen hlt] at hp ⊢
-        obtain ⟨hc, hu, hd⟩ := Act.post_shape hr
-        cases hk : a.kind
-        · exact absurd (hc hk).1 hp
-        · rw [hk] at hex; simp at hex
-          exact absurd ((hu hk).1.trans hex) hp
-        · rw [hd hk]
-          rw [he] at hen; cases hen
-          rfl
-      · rw [State.row_put_other s a.ent j e i r ((Decidable.not_and_iff_not_or_not).mp hs)] at hp ⊢
-        exact ih he hi hp
-    · rw [State.length_rows_put, State.length_rows_put] at hi
-      obtain ⟨hlt1, hex1⟩ := Act.ex_of_mem_slots hi1
-      obtain ⟨hlt2, hex2⟩ := Kind.ex_of_mem_slots hj1
-      obtain ⟨pick, hpick⟩ := Act.mem_post2 hr
-      obtain ⟨hc1, hu1, hd1, hc2, hu2, hd2⟩ := Act.rows2_shape (pick := pick) (a := a) (o := o)
-        (e := en) (eo := eon) (os := _) (oos := _) (i := i1) (j := j1) (r := s.row a.ent i1)
-        (ro := s.row o.ent j1)
-      rw [← hpick] at hc1 hu1 hd1 hc2 hu2 hd2
-      rw [State.row_put2 s _ _ _ _ r1 r2 hlt1 hlt2] at hp ⊢
-      split
-      · rename_i hb; obtain ⟨rfl, rfl⟩ := hb
-        rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨rfl, rfl⟩)] at hp
-        cases hk : o.kind
-        · exact absurd (hc2 hk) hp
-        · rw [hk] at hex2; simp at hex2; exact absurd ((hu2 hk).trans hex2) hp
-        · rw [(hd2 hk).2]; rw [he] at heon; cases heon; rfl
-      · rename_i hb
-        rw [ite_eq_right_of_eq_false _ _ (eq_false hb)] at hp
+    rcases Model.mem_succ hst with hsa | ⟨u, n, sp, a, hsp⟩
+    · rcases Model.mem_succActs hsa with ⟨a, en, j, os, r, _, hen, hj, hr, rfl, hdel, hos⟩ |
+          ⟨a, o, en, eon, i1, j1, r1, r2, _, _, _, _, hen, heon, hi1, hj1, _, _, _, _, _, hr, rfl⟩
+      · exact unlive_step1 (Step1.of_post hen hj hr hdel hos) ih
+      · intro e i ent he hi hp
+        rw [State.length_rows_put, State.length_rows_put] at hi
+        obtain ⟨hlt1, hex1⟩ := Act.ex_of_mem_slots hi1
+        obtain ⟨hlt2, hex2⟩ := Kind.ex_of_mem_slots hj1
+        obtain ⟨pick, hpick⟩ := Act.mem_post2 hr
+        obtain ⟨hc1, hu1, hd1, hc2, hu2, hd2⟩ := Act.rows2_shape (pick := pick) (a := a) (o := o)
+          (e := en) (eo := eon) (os := _) (oos := _) (i := i1) (j := j1) (r := s.row a.ent i1)
+          (ro := s.row o.ent j1)
+        rw [← hpick] at hc1 hu1 hd1 hc2 hu2 hd2
+        rw [State.row_put2 s _ _ _ _ r1 r2 hlt1 hlt2] at hp ⊢
         split
-        · rename_i ha; obtain ⟨rfl, rfl⟩ := ha
+        · rename_i hb; obtain ⟨rfl, rfl⟩ := hb
           rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨rfl, rfl⟩)] at hp
-          cases hk : a.kind
-          · exact absurd (hc1 hk) hp
-          · rw [hk] at hex1; simp at hex1; exact absurd ((hu1 hk).trans hex1) hp
-          · rw [(hd1 hk).2]; rw [he] at hen; cases hen; rfl
-        · rename_i ha
-          rw [ite_eq_right_of_eq_false _ _ (eq_false ha)] at hp
-          exact ih he hi hp
+          cases hk : o.kind
+          · exact absurd (hc2 hk) hp
+          · rw [hk] at hex2; simp at hex2; exact absurd ((hu2 hk).trans hex2) hp
+          · rw [(hd2 hk).2]; rw [he] at heon; cases heon; rfl
+        · rename_i hb
+          rw [ite_eq_right_of_eq_false _ _ (eq_false hb)] at hp
+          split
+          · rename_i ha; obtain ⟨rfl, rfl⟩ := ha
+            rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨rfl, rfl⟩)] at hp
+            cases hk : a.kind
+            · exact absurd (hc1 hk) hp
+            · rw [hk] at hex1; simp at hex1; exact absurd ((hu1 hk).trans hex1) hp
+            · rw [(hd1 hk).2]; rw [he] at hen; cases hen; rfl
+          · rename_i ha
+            rw [ite_eq_right_of_eq_false _ _ (eq_false ha)] at hp
+            exact ih he hi hp
+    · obtain ⟨en, j, os, r, v, bound, hen, hj, hr, hdel, hos, rfl⟩ := Model.mem_splitSucc hsp
+      exact Unlive.of_sameShape (State.sameShape_marks _ u v bound)
+        (unlive_step1 ((Step1.of_post hen hj hr hdel hos).setRun u v) ih)
 
 /-! ## Keys -/
 
@@ -500,6 +639,87 @@ theorem State.lt_length_of_rows {s : State} {e j : Nat} (h : j < (s.rows e).leng
   intro hc
   simp [State.rows, List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt hc)] at h
 
+/-- One single-row step keeps `DanglingInv` (D7 to D9): the argument of `dangling_inv` for a
+use case's step on one entity, and for a split step's own row. -/
+theorem dangling_step1 {M : Model} {s : State} {a : Act} {en : Ent} {i : Nat}
+    {os : List (Option Nat)} {r : Row} {c ki : Nat} {ce : Ent} {k : Key}
+    (hc : M.ents[c]? = some ce) (hk : ce.keys[ki]? = some k) (hrestr : k.restricts = true)
+    (hself : k.parent ≠ c) (h1 : Step1 M s a en i os r) (ih : DanglingInv k c ki s) :
+    DanglingInv k c ki (s.put a.ent i r) := by
+  obtain ⟨hen, hi, hdel, hos, hcr, hup, hdl⟩ := h1
+  obtain ⟨hilt, hiex⟩ := Act.ex_of_mem_slots hi
+  have hlen := State.lt_length_of_rows hilt
+  intro j hj hp
+  rw [State.length_rows_put] at hj
+  -- The parent slot `p` a present row `j'` of `c` names, read in the successor.
+  have parent_ok : ∀ p j', j' < (s.rows c).length → (s.row c j').ex = .present →
+      (s.row c j').owners.getD ki none = some p → (s.row k.parent p).ex = .present →
+      ((s.put a.ent i r).row k.parent p).ex = .present := by
+    intro p j' hj' hpj' hown hpp
+    by_cases hsame : k.parent = a.ent ∧ p = i
+    · obtain ⟨he, rfl⟩ := hsame
+      rw [he, State.row_put_same s a.ent p r hlen hilt]
+      cases hkind : a.kind
+      · exact (hcr hkind).1
+      · rw [(hup hkind).1]; rw [hkind] at hiex; simpa using hiex
+      · -- D9: a restricting key's parent is deleted only when no present child names it.
+        exfalso
+        have hok := hdel hkind
+        unfold Model.deleteOk at hok
+        rw [List.all_eq_true] at hok
+        have hce := hok (ce, c) (List.mem_zipIdx_iff_getElem?.mpr hc)
+        simp only [List.all_eq_true] at hce
+        have hkk := hce (k, ki) (List.mem_zipIdx_iff_getElem?.mpr hk)
+        simp only [he, hrestr, bne_self_eq_false, Bool.not_true, Bool.false_or,
+          List.all_eq_true] at hkk
+        have := hkk (s.row c j') (State.row_mem_rows hj')
+        rw [hpj', hown] at this
+        simp at this
+    · rw [State.row_put_other s a.ent i k.parent p r ((Decidable.not_and_iff_not_or_not).mp hsame)]
+      exact hpp
+  by_cases hsame : c = a.ent ∧ j = i
+  · obtain ⟨rfl, rfl⟩ := hsame
+    rw [State.row_put_same s a.ent j r hlen hilt] at hp ⊢
+    rw [hc] at hen; cases hen
+    cases hkind : a.kind
+    · rw [(hcr hkind).2]
+      rcases Act.owner_of_create hkind hos hk with ⟨hopt, hnone⟩ | ⟨_, p, hsome, hpp⟩
+      · rw [hnone]; exact hopt
+      · rw [hsome]
+        dsimp only
+        rw [State.row_put_other s a.ent j k.parent p r (Or.inl hself)]
+        exact hpp
+    · rw [(hup hkind).2]
+      rw [hkind] at hiex; simp at hiex
+      have := ih j hilt hiex
+      revert this
+      cases hpo : (s.row a.ent j).owners.getD ki none with
+      | none => exact id
+      | some p =>
+        intro h'
+        dsimp only at h' ⊢
+        rw [State.row_put_other s a.ent j k.parent p r (Or.inl hself)]
+        exact h'
+    · rw [(hdl hkind).1] at hp; cases hp
+  · rw [State.row_put_other s a.ent i c j r ((Decidable.not_and_iff_not_or_not).mp hsame)] at hp ⊢
+    have := ih j hj hp
+    revert this
+    cases hpo : (s.row c j).owners.getD ki none with
+    | none => exact id
+    | some p => exact parent_ok p j hj hp hpo
+
+theorem DanglingInv.of_sameShape {k : Key} {c ki : Nat} {s t : State}
+    (hst : State.SameShape s t) (h : DanglingInv k c ki s) : DanglingInv k c ki t := by
+  intro j hj hp
+  rw [hst.1] at hj
+  obtain ⟨hex, _, how⟩ := hst.2 c j
+  rw [hex] at hp; rw [how]
+  have := h j hj hp
+  revert this
+  cases (s.row c j).owners.getD ki none with
+  | none => exact id
+  | some p => intro hpp; dsimp only at hpp ⊢; rw [(hst.2 k.parent p).1]; exact hpp
+
 /-- The delete guard of D9 keeps `DanglingInv`: for a created child entity `c` and a
 restricting key `ki` to another entity, every present row of `c` names a present parent
 slot, or none under `.optional()`, in every reachable state. A create binds a present parent
@@ -517,317 +737,262 @@ theorem dangling_inv {M : Model} {β : Bounds} {c ki : Nat} {ce : Ent} {k : Key}
     rw [hcreated] at this
     simp [hp] at this
   | @step s l t _ hst ih =>
-    rcases Model.mem_succ hst with ⟨a, en, i, os, r, -, hen, hi, hr, rfl, hdel, hos⟩ | htwo
-    case inr =>
-      obtain ⟨a, o, e, eo, i, j, r1, r2, os, oos, hacts, ho, he, heo, hi, hj, _, hd1, hd2,
-        hos, hoos, hr, rfl⟩ := htwo
-      obtain ⟨hlt1, hex1⟩ := Act.ex_of_mem_slots hi
-      obtain ⟨hlt2, hex2⟩ := Kind.ex_of_mem_slots hj
-      obtain ⟨pick, hpick⟩ := Act.mem_post2 hr
-      have hsh := Act.rows2_shape (a := a) (o := o) (e := e) (eo := eo) (os := os) (oos := oos)
-        (i := i) (j := j) (r := s.row a.ent i) (ro := s.row o.ent j) (pick := pick)
-      obtain ⟨hc1, hu1, hd1', hc2, hu2, hd2'⟩ := hsh
-      have hown := rows2_owners (a := a) (o := o)
-        (start := a.starts2 o e eo os oos i j (s.row a.ent i) (s.row o.ent j)) (pick := pick)
-      rw [← hpick] at hc1 hu1 hd1' hc2 hu2 hd2' hown
-      dsimp only at hc1 hu1 hd1' hc2 hu2 hd2' hown
-      obtain ⟨ho1, ho2⟩ := hown
-      obtain ⟨hns1, hns2⟩ := hnoswap a hacts o ho
-      obtain ⟨hlk1, hlk2⟩ := hlinks a hacts o ho
-      intro x hx hp
-      rw [State.length_rows_put, State.length_rows_put] at hx
-      have rowt := State.row_put2 s a.ent i o.ent j r1 r2 hlt1 hlt2
-      -- A parent slot is present after the step when the step writes it but does not delete it,
-      -- or when the step leaves it and it was present before.
-      have parent_t : ∀ p,
-          (k.parent = o.ent ∧ p = j → o.kind ≠ .delete) →
-          (¬ (k.parent = o.ent ∧ p = j) → k.parent = a.ent ∧ p = i → a.kind ≠ .delete) →
-          (¬ (k.parent = o.ent ∧ p = j) → ¬ (k.parent = a.ent ∧ p = i) →
-            (s.row k.parent p).ex = .present) →
-          (((s.put a.ent i r1).put o.ent j r2).row k.parent p).ex = .present := by
-        intro p hn2 hn1 hpp
-        rw [rowt]
-        split
-        · rename_i hb
-          obtain ⟨he2, rfl⟩ := hb
-          cases hk2 : o.kind
-          · exact hc2 hk2
-          · rw [hu2 hk2]; rw [hk2] at hex2; simpa using hex2
-          · exact absurd hk2 (hn2 ⟨he2, rfl⟩)
-        · rename_i hb
+    rcases Model.mem_succ hst with hsa | ⟨u, n, sp, a, hsp⟩
+    · rcases Model.mem_succActs hsa with ⟨a, en, i, os, r, -, hen, hi, hr, rfl, hdel, hos⟩ |
+        htwo
+      case inr =>
+        obtain ⟨a, o, e, eo, i, j, r1, r2, os, oos, hacts, ho, he, heo, hi, hj, _, hd1, hd2,
+          hos, hoos, hr, rfl⟩ := htwo
+        obtain ⟨hlt1, hex1⟩ := Act.ex_of_mem_slots hi
+        obtain ⟨hlt2, hex2⟩ := Kind.ex_of_mem_slots hj
+        obtain ⟨pick, hpick⟩ := Act.mem_post2 hr
+        have hsh := Act.rows2_shape (a := a) (o := o) (e := e) (eo := eo) (os := os) (oos := oos)
+          (i := i) (j := j) (r := s.row a.ent i) (ro := s.row o.ent j) (pick := pick)
+        obtain ⟨hc1, hu1, hd1', hc2, hu2, hd2'⟩ := hsh
+        have hown := rows2_owners (a := a) (o := o)
+          (start := a.starts2 o e eo os oos i j (s.row a.ent i) (s.row o.ent j)) (pick := pick)
+        rw [← hpick] at hc1 hu1 hd1' hc2 hu2 hd2' hown
+        dsimp only at hc1 hu1 hd1' hc2 hu2 hd2' hown
+        obtain ⟨ho1, ho2⟩ := hown
+        obtain ⟨hns1, hns2⟩ := hnoswap a hacts o ho
+        obtain ⟨hlk1, hlk2⟩ := hlinks a hacts o ho
+        intro x hx hp
+        rw [State.length_rows_put, State.length_rows_put] at hx
+        have rowt := State.row_put2 s a.ent i o.ent j r1 r2 hlt1 hlt2
+        -- A parent slot is present after the step when the step writes it but does not delete it,
+        -- or when the step leaves it and it was present before.
+        have parent_t : ∀ p,
+            (k.parent = o.ent ∧ p = j → o.kind ≠ .delete) →
+            (¬ (k.parent = o.ent ∧ p = j) → k.parent = a.ent ∧ p = i → a.kind ≠ .delete) →
+            (¬ (k.parent = o.ent ∧ p = j) → ¬ (k.parent = a.ent ∧ p = i) →
+              (s.row k.parent p).ex = .present) →
+            (((s.put a.ent i r1).put o.ent j r2).row k.parent p).ex = .present := by
+          intro p hn2 hn1 hpp
+          rw [rowt]
           split
-          · rename_i ha
-            obtain ⟨he1, rfl⟩ := ha
-            cases hk1 : a.kind
-            · exact hc1 hk1
-            · rw [hu1 hk1]; rw [hk1] at hex1; simpa using hex1
-            · exact absurd hk1 (hn1 hb ⟨he1, rfl⟩)
-          · rename_i ha
-            exact hpp hb ha
-      -- The goal for an owner `ow` of the child row after the step.
-      have finish : ∀ ow : Option Nat,
-          (ow = none → k.optional = true) →
-          (∀ p, ow = some p → (((s.put a.ent i r1).put o.ent j r2).row k.parent p).ex = .present) →
-          match ow with
-          | some p => (((s.put a.ent i r1).put o.ent j r2).row k.parent p).ex = .present
-          | none => k.optional = true := by
-        intro ow hn hs
-        cases ow with
-        | none => exact hn rfl
-        | some p => exact hs p rfl
-      -- An owner a created row takes from `ownerChoicesSkip`: present before the step.
-      have from_skip : ∀ (kind : Kind) (en : Ent) (skip : Option Nat) (ows : List (Option Nat)),
-          M.ents[c]? = some en → kind = .create → ows ∈ ownerChoicesSkip kind en s skip →
-          skip ≠ some ki →
-          (ows.getD ki none = none → k.optional = true) ∧
-          (∀ p, ows.getD ki none = some p → (s.row k.parent p).ex = .present) := by
-        intro kind en skip ows hen hkd hows hsk
-        rw [hc] at hen; cases hen
-        rcases (ownerSkip_of_create hkd hows hk).2 hsk with ⟨hopt, hnone⟩ | ⟨_, p, hsome, hpp⟩
-        · exact ⟨fun _ => hopt, fun p hp => (by rw [hnone] at hp; cases hp)⟩
-        · exact ⟨fun hn => (by rw [hsome] at hn; cases hn),
-            fun q hq => (by rw [hsome] at hq; cases hq; exact hpp)⟩
-      rw [rowt] at hp ⊢
-      by_cases hA : c = o.ent ∧ x = j
-      · -- The child row is the step's other row.
-        rw [ite_eq_left_of_eq_true _ _ (eq_true hA)] at hp ⊢
-        obtain ⟨hco, hxj⟩ := hA
-        subst hxj hco
-        rw [ho2]
-        cases hk2 : o.kind
-        · -- A created child.
-          have hlen := (ownerSkip_of_create hk2 hoos (by rw [heo] at hc; cases hc; exact hk)).1
-          have hki : ki < eo.keys.length := by
-            rw [heo] at hc; cases hc; exact (List.getElem?_eq_some_iff.mp hk).1
-          cases hlk : o.link with
-          | childOf kk =>
-            simp only [Act.starts2, hlk, startRow, hk2]
-            obtain ⟨hn, hs⟩ := from_skip _ eo _ oos heo hk2 hoos (by simp [hlk])
-            refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
-            · intro hb; exact absurd hb.1 hself
-            · intro _ hb hd; exact hns2 ⟨rfl, hk2, hb.1.symm, hd⟩
-            · intro _ _; exact hs p hp'
-          | parentOf kk =>
-            simp only [Act.starts2, hlk, startRow, hk2, Bool.or_true, decide_true, ↓reduceIte]
-            rw [getD_set]
-            by_cases hkk : kk = ki
-            · subst hkk
-              rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨rfl, by rw [hlen]; exact hki⟩)]
-              have hpa := hlk2 kk hlk rfl rfl
-              dsimp only
-              refine parent_t i ?_ ?_ ?_
-              · intro hb; exact absurd hb.1 hself
-              · intro _ _ hd; exact hns2 ⟨rfl, hk2, hpa, hd⟩
-              · intro _ hb; exact absurd ⟨hpa.symm, rfl⟩ hb
-            · rw [ite_eq_right_of_eq_false _ _ (eq_false (fun h => hkk h.1))]
-              obtain ⟨hn, hs⟩ := from_skip _ eo _ oos heo hk2 hoos
-                (by rw [hlk]; intro h; cases h; exact hkk rfl)
+          · rename_i hb
+            obtain ⟨he2, rfl⟩ := hb
+            cases hk2 : o.kind
+            · exact hc2 hk2
+            · rw [hu2 hk2]; rw [hk2] at hex2; simpa using hex2
+            · exact absurd hk2 (hn2 ⟨he2, rfl⟩)
+          · rename_i hb
+            split
+            · rename_i ha
+              obtain ⟨he1, rfl⟩ := ha
+              cases hk1 : a.kind
+              · exact hc1 hk1
+              · rw [hu1 hk1]; rw [hk1] at hex1; simpa using hex1
+              · exact absurd hk1 (hn1 hb ⟨he1, rfl⟩)
+            · rename_i ha
+              exact hpp hb ha
+        -- The goal for an owner `ow` of the child row after the step.
+        have finish : ∀ ow : Option Nat,
+            (ow = none → k.optional = true) →
+            (∀ p, ow = some p → (((s.put a.ent i r1).put o.ent j r2).row k.parent p).ex = .present) →
+            match ow with
+            | some p => (((s.put a.ent i r1).put o.ent j r2).row k.parent p).ex = .present
+            | none => k.optional = true := by
+          intro ow hn hs
+          cases ow with
+          | none => exact hn rfl
+          | some p => exact hs p rfl
+        -- An owner a created row takes from `ownerChoicesSkip`: present before the step.
+        have from_skip : ∀ (kind : Kind) (en : Ent) (skip : Option Nat) (ows : List (Option Nat)),
+            M.ents[c]? = some en → kind = .create → ows ∈ ownerChoicesSkip kind en s skip →
+            skip ≠ some ki →
+            (ows.getD ki none = none → k.optional = true) ∧
+            (∀ p, ows.getD ki none = some p → (s.row k.parent p).ex = .present) := by
+          intro kind en skip ows hen hkd hows hsk
+          rw [hc] at hen; cases hen
+          rcases (ownerSkip_of_create hkd hows hk).2 hsk with ⟨hopt, hnone⟩ | ⟨_, p, hsome, hpp⟩
+          · exact ⟨fun _ => hopt, fun p hp => (by rw [hnone] at hp; cases hp)⟩
+          · exact ⟨fun hn => (by rw [hsome] at hn; cases hn),
+              fun q hq => (by rw [hsome] at hq; cases hq; exact hpp)⟩
+        rw [rowt] at hp ⊢
+        by_cases hA : c = o.ent ∧ x = j
+        · -- The child row is the step's other row.
+          rw [ite_eq_left_of_eq_true _ _ (eq_true hA)] at hp ⊢
+          obtain ⟨hco, hxj⟩ := hA
+          subst hxj hco
+          rw [ho2]
+          cases hk2 : o.kind
+          · -- A created child.
+            have hlen := (ownerSkip_of_create hk2 hoos (by rw [heo] at hc; cases hc; exact hk)).1
+            have hki : ki < eo.keys.length := by
+              rw [heo] at hc; cases hc; exact (List.getElem?_eq_some_iff.mp hk).1
+            cases hlk : o.link with
+            | childOf kk =>
+              simp only [Act.starts2, hlk, startRow, hk2]
+              obtain ⟨hn, hs⟩ := from_skip _ eo _ oos heo hk2 hoos (by simp [hlk])
               refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
               · intro hb; exact absurd hb.1 hself
               · intro _ hb hd; exact hns2 ⟨rfl, hk2, hb.1.symm, hd⟩
               · intro _ _; exact hs p hp'
-        · -- An updated child.
-          rw [hk2] at hex2; simp at hex2
-          have hpre := ih x hlt2 hex2
-          have pre_ok : ∀ p, (s.row o.ent x).owners.getD ki none = some p →
-              (((s.put a.ent i r1).put o.ent x r2).row k.parent p).ex = .present := by
-            intro p hp'
-            rw [hp'] at hpre
-            refine parent_t p ?_ ?_ ?_
-            · intro hb; exact absurd hb.1 hself
-            · intro _ hb hd
-              exact deleteOkExcept_no_child (i := i) hc hk hb.1 hrestr (hd1 hd)
-                hlt2 hex2 (by rw [← hb.2]; exact hp') (by simp [hk2])
-            · intro _ _; exact hpre
-          have pre_none : (s.row o.ent x).owners.getD ki none = none → k.optional = true := by
-            intro hn; rw [hn] at hpre; exact hpre
-          cases hlk : o.link with
-          | childOf kk =>
-            simp only [Act.starts2, hlk, startRow, hk2]
-            exact finish _ pre_none pre_ok
-          | parentOf kk =>
-            cases hak : a.kind
-            · simp only [Act.starts2, hlk, startRow, hk2, hak, decide_true, Bool.true_or,
-                ↓reduceIte]
-              rw [getD_set]
-              by_cases hkk : kk = ki ∧ ki < (s.row o.ent x).owners.length
-              · rw [ite_eq_left_of_eq_true _ _ (eq_true hkk)]
-                obtain ⟨rfl, _⟩ := hkk
-                have hpa := hlk2 kk hlk rfl rfl
-                dsimp only
-                refine parent_t i ?_ ?_ ?_
-                · intro hb; exact absurd hb.1 hself
-                · intro _ _ hd; rw [hak] at hd; cases hd
-                · intro _ hb; exact absurd ⟨hpa.symm, rfl⟩ hb
-              · rw [ite_eq_right_of_eq_false _ _ (eq_false hkk)]
-                exact finish _ pre_none pre_ok
-            all_goals
-              simp only [Act.starts2, hlk, startRow, hk2, hak]
-              exact finish _ pre_none pre_ok
-        · -- A deleted child is not present.
-          rw [(hd2' hk2).1] at hp; cases hp
-      · rw [ite_eq_right_of_eq_false _ _ (eq_false hA)] at hp ⊢
-        by_cases hB : c = a.ent ∧ x = i
-        · -- The child row is the step's main row.
-          rw [ite_eq_left_of_eq_true _ _ (eq_true hB)] at hp ⊢
-          obtain ⟨hca, hxi⟩ := hB
-          subst hxi hca
-          rw [ho1]
-          cases hk1 : a.kind
-          · -- A created child.
-            have hlen := (ownerSkip_of_create hk1 hos (by rw [he] at hc; cases hc; exact hk)).1
-            have hki : ki < e.keys.length := by
-              rw [he] at hc; cases hc; exact (List.getElem?_eq_some_iff.mp hk).1
-            cases hlk : o.link with
             | parentOf kk =>
-              simp only [Act.starts2, hlk, startRow, hk1]
-              obtain ⟨hn, hs⟩ := from_skip _ e _ os he hk1 hos (by simp [hlk])
-              refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
-              · intro hb hd; exact hns1 ⟨rfl, hk1, hb.1.symm, hd⟩
-              · intro _ hb; exact absurd hb.1 hself
-              · intro _ _; exact hs p hp'
-            | childOf kk =>
-              simp only [Act.starts2, hlk, startRow, hk1, Bool.true_or, decide_true, ↓reduceIte]
+              simp only [Act.starts2, hlk, startRow, hk2, Bool.or_true, decide_true, ↓reduceIte]
               rw [getD_set]
               by_cases hkk : kk = ki
               · subst hkk
                 rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨rfl, by rw [hlen]; exact hki⟩)]
-                have hpo := hlk1 kk hlk rfl rfl
+                have hpa := hlk2 kk hlk rfl rfl
                 dsimp only
-                refine parent_t j ?_ ?_ ?_
-                · intro _ hd; exact hns1 ⟨rfl, hk1, hpo, hd⟩
-                · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
-                · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
+                refine parent_t i ?_ ?_ ?_
+                · intro hb; exact absurd hb.1 hself
+                · intro _ _ hd; exact hns2 ⟨rfl, hk2, hpa, hd⟩
+                · intro _ hb; exact absurd ⟨hpa.symm, rfl⟩ hb
               · rw [ite_eq_right_of_eq_false _ _ (eq_false (fun h => hkk h.1))]
-                obtain ⟨hn, hs⟩ := from_skip _ e _ os he hk1 hos
+                obtain ⟨hn, hs⟩ := from_skip _ eo _ oos heo hk2 hoos
                   (by rw [hlk]; intro h; cases h; exact hkk rfl)
+                refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
+                · intro hb; exact absurd hb.1 hself
+                · intro _ hb hd; exact hns2 ⟨rfl, hk2, hb.1.symm, hd⟩
+                · intro _ _; exact hs p hp'
+          · -- An updated child.
+            rw [hk2] at hex2; simp at hex2
+            have hpre := ih x hlt2 hex2
+            have pre_ok : ∀ p, (s.row o.ent x).owners.getD ki none = some p →
+                (((s.put a.ent i r1).put o.ent x r2).row k.parent p).ex = .present := by
+              intro p hp'
+              rw [hp'] at hpre
+              refine parent_t p ?_ ?_ ?_
+              · intro hb; exact absurd hb.1 hself
+              · intro _ hb hd
+                exact deleteOkExcept_no_child (i := i) hc hk hb.1 hrestr (hd1 hd)
+                  hlt2 hex2 (by rw [← hb.2]; exact hp') (by simp [hk2])
+              · intro _ _; exact hpre
+            have pre_none : (s.row o.ent x).owners.getD ki none = none → k.optional = true := by
+              intro hn; rw [hn] at hpre; exact hpre
+            cases hlk : o.link with
+            | childOf kk =>
+              simp only [Act.starts2, hlk, startRow, hk2]
+              exact finish _ pre_none pre_ok
+            | parentOf kk =>
+              cases hak : a.kind
+              · simp only [Act.starts2, hlk, startRow, hk2, hak, decide_true, Bool.true_or,
+                  ↓reduceIte]
+                rw [getD_set]
+                by_cases hkk : kk = ki ∧ ki < (s.row o.ent x).owners.length
+                · rw [ite_eq_left_of_eq_true _ _ (eq_true hkk)]
+                  obtain ⟨rfl, _⟩ := hkk
+                  have hpa := hlk2 kk hlk rfl rfl
+                  dsimp only
+                  refine parent_t i ?_ ?_ ?_
+                  · intro hb; exact absurd hb.1 hself
+                  · intro _ _ hd; rw [hak] at hd; cases hd
+                  · intro _ hb; exact absurd ⟨hpa.symm, rfl⟩ hb
+                · rw [ite_eq_right_of_eq_false _ _ (eq_false hkk)]
+                  exact finish _ pre_none pre_ok
+              all_goals
+                simp only [Act.starts2, hlk, startRow, hk2, hak]
+                exact finish _ pre_none pre_ok
+          · -- A deleted child is not present.
+            rw [(hd2' hk2).1] at hp; cases hp
+        · rw [ite_eq_right_of_eq_false _ _ (eq_false hA)] at hp ⊢
+          by_cases hB : c = a.ent ∧ x = i
+          · -- The child row is the step's main row.
+            rw [ite_eq_left_of_eq_true _ _ (eq_true hB)] at hp ⊢
+            obtain ⟨hca, hxi⟩ := hB
+            subst hxi hca
+            rw [ho1]
+            cases hk1 : a.kind
+            · -- A created child.
+              have hlen := (ownerSkip_of_create hk1 hos (by rw [he] at hc; cases hc; exact hk)).1
+              have hki : ki < e.keys.length := by
+                rw [he] at hc; cases hc; exact (List.getElem?_eq_some_iff.mp hk).1
+              cases hlk : o.link with
+              | parentOf kk =>
+                simp only [Act.starts2, hlk, startRow, hk1]
+                obtain ⟨hn, hs⟩ := from_skip _ e _ os he hk1 hos (by simp [hlk])
                 refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
                 · intro hb hd; exact hns1 ⟨rfl, hk1, hb.1.symm, hd⟩
                 · intro _ hb; exact absurd hb.1 hself
                 · intro _ _; exact hs p hp'
-          · -- An updated child.
-            rw [hk1] at hex1; simp at hex1
-            have hpre := ih x hlt1 hex1
-            have pre_ok : ∀ p, (s.row a.ent x).owners.getD ki none = some p →
-                (((s.put a.ent x r1).put o.ent j r2).row k.parent p).ex = .present := by
-              intro p hp'
-              rw [hp'] at hpre
-              refine parent_t p ?_ ?_ ?_
-              · intro hb hd
-                exact deleteOkExcept_no_child (i := j) hc hk hb.1 hrestr (hd2 hd)
-                  hlt1 hex1 (by rw [← hb.2]; exact hp') (by simp [hk1])
-              · intro _ hb; exact absurd hb.1 hself
-              · intro _ _; exact hpre
-            have pre_none : (s.row a.ent x).owners.getD ki none = none → k.optional = true := by
-              intro hn; rw [hn] at hpre; exact hpre
-            cases hlk : o.link with
-            | parentOf kk =>
-              simp only [Act.starts2, hlk, startRow, hk1]
-              exact finish _ pre_none pre_ok
-            | childOf kk =>
-              cases hok : o.kind
-              · simp only [Act.starts2, hlk, startRow, hk1, hok, decide_true, Bool.or_true,
-                  ↓reduceIte]
+              | childOf kk =>
+                simp only [Act.starts2, hlk, startRow, hk1, Bool.true_or, decide_true, ↓reduceIte]
                 rw [getD_set]
-                by_cases hkk : kk = ki ∧ ki < (s.row a.ent x).owners.length
-                · rw [ite_eq_left_of_eq_true _ _ (eq_true hkk)]
-                  obtain ⟨rfl, _⟩ := hkk
+                by_cases hkk : kk = ki
+                · subst hkk
+                  rw [ite_eq_left_of_eq_true _ _ (eq_true ⟨rfl, by rw [hlen]; exact hki⟩)]
                   have hpo := hlk1 kk hlk rfl rfl
                   dsimp only
                   refine parent_t j ?_ ?_ ?_
-                  · intro _ hd; rw [hok] at hd; cases hd
+                  · intro _ hd; exact hns1 ⟨rfl, hk1, hpo, hd⟩
                   · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
                   · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
-                · rw [ite_eq_right_of_eq_false _ _ (eq_false hkk)]
-                  exact finish _ pre_none pre_ok
-              all_goals
-                simp only [Act.starts2, hlk, startRow, hk1, hok]
+                · rw [ite_eq_right_of_eq_false _ _ (eq_false (fun h => hkk h.1))]
+                  obtain ⟨hn, hs⟩ := from_skip _ e _ os he hk1 hos
+                    (by rw [hlk]; intro h; cases h; exact hkk rfl)
+                  refine finish _ hn fun p hp' => parent_t p ?_ ?_ ?_
+                  · intro hb hd; exact hns1 ⟨rfl, hk1, hb.1.symm, hd⟩
+                  · intro _ hb; exact absurd hb.1 hself
+                  · intro _ _; exact hs p hp'
+            · -- An updated child.
+              rw [hk1] at hex1; simp at hex1
+              have hpre := ih x hlt1 hex1
+              have pre_ok : ∀ p, (s.row a.ent x).owners.getD ki none = some p →
+                  (((s.put a.ent x r1).put o.ent j r2).row k.parent p).ex = .present := by
+                intro p hp'
+                rw [hp'] at hpre
+                refine parent_t p ?_ ?_ ?_
+                · intro hb hd
+                  exact deleteOkExcept_no_child (i := j) hc hk hb.1 hrestr (hd2 hd)
+                    hlt1 hex1 (by rw [← hb.2]; exact hp') (by simp [hk1])
+                · intro _ hb; exact absurd hb.1 hself
+                · intro _ _; exact hpre
+              have pre_none : (s.row a.ent x).owners.getD ki none = none → k.optional = true := by
+                intro hn; rw [hn] at hpre; exact hpre
+              cases hlk : o.link with
+              | parentOf kk =>
+                simp only [Act.starts2, hlk, startRow, hk1]
                 exact finish _ pre_none pre_ok
-          · -- A deleted child is not present.
-            rw [(hd1' hk1).1] at hp; cases hp
-        · -- The child row is not written.
-          rw [ite_eq_right_of_eq_false _ _ (eq_false hB)] at hp ⊢
-          have hpre := ih x hx hp
-          revert hpre
-          cases hpo : (s.row c x).owners.getD ki none with
-          | none => exact id
-          | some p =>
-            intro hpp
-            refine parent_t p ?_ ?_ ?_
-            · intro hb hd
-              refine deleteOkExcept_no_child (i := j) hc hk hb.1 hrestr (hd2 hd) hx hp
-                (by rw [← hb.2]; exact hpo) ?_
-              split
-              · rename_i hak; intro h; cases h; exact hB ⟨rfl, rfl⟩
-              · intro h; cases h
-            · intro hn2 hb hd
-              refine deleteOkExcept_no_child (i := i) hc hk hb.1 hrestr (hd1 hd) hx hp
-                (by rw [← hb.2]; exact hpo) ?_
-              split
-              · intro h; cases h; exact hA ⟨rfl, rfl⟩
-              · intro h; cases h
-            · intro _ _; exact hpp
-    obtain ⟨hilt, hiex⟩ := Act.ex_of_mem_slots hi
-    have hlen := State.lt_length_of_rows hilt
-    obtain ⟨hcr, hup, hdl⟩ := Act.post_shape hr
-    intro j hj hp
-    rw [State.length_rows_put] at hj
-    -- The parent slot `p` a present row `j'` of `c` names, read in the successor.
-    have parent_ok : ∀ p j', j' < (s.rows c).length → (s.row c j').ex = .present →
-        (s.row c j').owners.getD ki none = some p → (s.row k.parent p).ex = .present →
-        ((s.put a.ent i r).row k.parent p).ex = .present := by
-      intro p j' hj' hpj' hown hpp
-      by_cases hsame : k.parent = a.ent ∧ p = i
-      · obtain ⟨he, rfl⟩ := hsame
-        rw [he, State.row_put_same s a.ent p r hlen hilt]
-        cases hkind : a.kind
-        · exact (hcr hkind).1
-        · rw [(hup hkind).1]; rw [hkind] at hiex; simpa using hiex
-        · -- D9: a restricting key's parent is deleted only when no present child names it.
-          exfalso
-          have hok := hdel hkind
-          unfold Model.deleteOk at hok
-          rw [List.all_eq_true] at hok
-          have hce := hok (ce, c) (List.mem_zipIdx_iff_getElem?.mpr hc)
-          simp only [List.all_eq_true] at hce
-          have hkk := hce (k, ki) (List.mem_zipIdx_iff_getElem?.mpr hk)
-          simp only [he, hrestr, bne_self_eq_false, Bool.not_true, Bool.false_or,
-            List.all_eq_true] at hkk
-          have := hkk (s.row c j') (State.row_mem_rows hj')
-          rw [hpj', hown] at this
-          simp at this
-      · rw [State.row_put_other s a.ent i k.parent p r ((Decidable.not_and_iff_not_or_not).mp hsame)]
-        exact hpp
-    by_cases hsame : c = a.ent ∧ j = i
-    · obtain ⟨rfl, rfl⟩ := hsame
-      rw [State.row_put_same s a.ent j r hlen hilt] at hp ⊢
-      rw [hc] at hen; cases hen
-      cases hkind : a.kind
-      · rw [(hcr hkind).2]
-        rcases Act.owner_of_create hkind hos hk with ⟨hopt, hnone⟩ | ⟨_, p, hsome, hpp⟩
-        · rw [hnone]; exact hopt
-        · rw [hsome]
-          dsimp only
-          rw [State.row_put_other s a.ent j k.parent p r (Or.inl hself)]
-          exact hpp
-      · rw [(hup hkind).2]
-        rw [hkind] at hiex; simp at hiex
-        have := ih j hilt hiex
-        revert this
-        cases hpo : (s.row a.ent j).owners.getD ki none with
-        | none => exact id
-        | some p =>
-          intro h'
-          dsimp only at h' ⊢
-          rw [State.row_put_other s a.ent j k.parent p r (Or.inl hself)]
-          exact h'
-      · rw [hdl hkind] at hp; simp at hp
-    · rw [State.row_put_other s a.ent i c j r ((Decidable.not_and_iff_not_or_not).mp hsame)] at hp ⊢
-      have := ih j hj hp
-      revert this
-      cases hpo : (s.row c j).owners.getD ki none with
-      | none => exact id
-      | some p => exact parent_ok p j hj hp hpo
+              | childOf kk =>
+                cases hok : o.kind
+                · simp only [Act.starts2, hlk, startRow, hk1, hok, decide_true, Bool.or_true,
+                    ↓reduceIte]
+                  rw [getD_set]
+                  by_cases hkk : kk = ki ∧ ki < (s.row a.ent x).owners.length
+                  · rw [ite_eq_left_of_eq_true _ _ (eq_true hkk)]
+                    obtain ⟨rfl, _⟩ := hkk
+                    have hpo := hlk1 kk hlk rfl rfl
+                    dsimp only
+                    refine parent_t j ?_ ?_ ?_
+                    · intro _ hd; rw [hok] at hd; cases hd
+                    · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
+                    · intro hb _; exact absurd ⟨hpo.symm, rfl⟩ hb
+                  · rw [ite_eq_right_of_eq_false _ _ (eq_false hkk)]
+                    exact finish _ pre_none pre_ok
+                all_goals
+                  simp only [Act.starts2, hlk, startRow, hk1, hok]
+                  exact finish _ pre_none pre_ok
+            · -- A deleted child is not present.
+              rw [(hd1' hk1).1] at hp; cases hp
+          · -- The child row is not written.
+            rw [ite_eq_right_of_eq_false _ _ (eq_false hB)] at hp ⊢
+            have hpre := ih x hx hp
+            revert hpre
+            cases hpo : (s.row c x).owners.getD ki none with
+            | none => exact id
+            | some p =>
+              intro hpp
+              refine parent_t p ?_ ?_ ?_
+              · intro hb hd
+                refine deleteOkExcept_no_child (i := j) hc hk hb.1 hrestr (hd2 hd) hx hp
+                  (by rw [← hb.2]; exact hpo) ?_
+                split
+                · rename_i hak; intro h; cases h; exact hB ⟨rfl, rfl⟩
+                · intro h; cases h
+              · intro hn2 hb hd
+                refine deleteOkExcept_no_child (i := i) hc hk hb.1 hrestr (hd1 hd) hx hp
+                  (by rw [← hb.2]; exact hpo) ?_
+                split
+                · intro h; cases h; exact hA ⟨rfl, rfl⟩
+                · intro h; cases h
+              · intro _ _; exact hpp
+      exact dangling_step1 hc hk hrestr hself (Step1.of_post hen hi hr hdel hos) ih
+    · obtain ⟨en, j, os, r, v, bound, hen, hj, hr, hdel, hos, rfl⟩ := Model.mem_splitSucc hsp
+      exact DanglingInv.of_sameShape (State.sameShape_marks _ u v bound)
+        (dangling_step1 hc hk hrestr hself ((Step1.of_post hen hj hr hdel hos).setRun u v) ih)
 
 /-- `DanglingKey_*` holds in every reachable state when the child is created and the key
 restricts the delete (D16, from D7 and D9): the rule the build checks is one the semantics
