@@ -230,6 +230,14 @@
 
 ### Changed
 
+- A logical expression nests at most 256 levels: its tree depth (each `and`, `or` or `not`
+  above a comparison is a level, so a chain of `n` comparisons joined by `and` is `n` deep)
+  and its parentheses inside parentheses. Past either it is a syntax error at the expression,
+  so `check`, `verify` and `fmt` refuse the model; the parse goes on past it. Parentheses
+  nested past 512 are cut off before parsing, with the same error, so the parser's own
+  recursion stays bounded. Before, a chain of about 7,000 `and`s overflowed the stack of
+  `check` (exit 134), since every walk of the tree is recursive.
+  No sample, skill or corpus model nests deeper than 3 (docs/theory S2).
 - Every command: a panic (an integer overflow, a failed internal check, a `shadow:` twin that
   disagrees) prints a first line `tool error: rdra-ish <version> panicked at <file:line:col>
   (a tool bug, not a finding about the model); please report it at

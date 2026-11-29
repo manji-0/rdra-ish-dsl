@@ -131,7 +131,8 @@ to S6), so a fault there would be shared by all of them.
 
 - The lexer tiles its input: every byte is whitespace or in exactly one token, comment, or
   reported error, and logos agrees with a reference lexer of the declarations (S1). Parsing and
-  formatting terminate without panicking on every input (S2).
+  formatting terminate without panicking on every input, and an expression nested past 256
+  levels is a syntax error, so no walk of one in the syntax crate overflows the stack (S2).
 - An error-free parse covers every token, and a syntax error makes every command that reads the
   model fail without a verdict (S3).
 - The printer is a right inverse of the parser: a parsed AST prints to text that parses back to
@@ -518,8 +519,8 @@ not a bound on what exists.
 
 - **S1.** Rests on logos, which the project does not verify; it is compared with a reference
   lexer on generated strings and the samples, not proved. Where a lexer error ends is logos's own.
-- **S2.** The argument is relative to chumsky's documented behaviour; the fuzzing draws a finite
-  set of inputs.
+- **S2.** The proof is relative to stated contracts of chumsky 0.9 and its `stacker` feature; the
+  stack one parser level takes is measured, not derived.
 - **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
   ahead of one that trails the item's first line.
 - **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar

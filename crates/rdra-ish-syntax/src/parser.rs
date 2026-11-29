@@ -822,36 +822,159 @@ fn mark_call() -> impl Parser<Token, MarkCall, Error = Simple<Token>> + Clone {
         .map_with_span(|(entity, mark), span| MarkCall { entity, mark, span })
 }
 
+/// The deepest a logical expression may nest, counted two ways: its tree depth (a comparison
+/// or a mark is 1, and each `not`, `and` and `or` above a part adds one, so a chain of `n`
+/// comparisons joined by `and` is `n` deep), and its parentheses inside parentheses. Every
+/// recursion over an [`Expr`] in this crate (the printer, the rewrites of `removed.rs`, the
+/// derived `Drop`, `Clone`, `Debug` and `PartialEq`) goes at most the tree depth. An expression
+/// past either count is a syntax error, not a stack overflow. The printer writes an expression of depth `d` inside `d - 1`
+/// parentheses at most, so what it prints is within the limit whenever what it read was.
+pub const MAX_EXPR_DEPTH: usize = 256;
+
+/// How deep a part of a logical expression nests: its tree depth and its parentheses, and
+/// whether the error for nesting past [`MAX_EXPR_DEPTH`] was already reported in it.
+#[derive(Clone, Copy)]
+struct Nesting {
+    depth: usize,
+    parens: usize,
+    refused: bool,
+}
+
+impl Nesting {
+    /// A comparison or a mark.
+    const LEAF: Nesting = Nesting {
+        depth: 1,
+        parens: 0,
+        refused: false,
+    };
+
+    /// Reports the error for `span` once, the first time `depth` or `parens` would pass the
+    /// limit; an enclosing part does not report it again.
+    fn refuse(mut self, span: &Span, emit: &mut dyn FnMut(Simple<Token>)) -> Nesting {
+        if !self.refused {
+            emit(too_deep(span.clone()));
+            self.refused = true;
+        }
+        self
+    }
+}
+
+/// The error for an expression nested past [`MAX_EXPR_DEPTH`].
+fn too_deep(span: Span) -> Simple<Token> {
+    Simple::custom(
+        span,
+        format!(
+            "this expression nests more than {MAX_EXPR_DEPTH} levels deep (an `and`, `or` or \
+             `not` inside another, or parentheses inside parentheses); split it, or use \
+             `in (...)` for a list of values"
+        ),
+    )
+}
+
+/// Parentheses nested deeper than this are cut off before parsing. Outside an expression's
+/// own parentheses the grammar nests at most two pairs (a call around the expression, and an
+/// `in (...)` list in it; or `@default(now())`), so a file that nests past
+/// `MAX_EXPR_DEPTH + 2` already has an error. The cut, at twice the limit, leaves those to the
+/// expression's own error, and bounds the parser's recursion, and the stack and memory it
+/// takes, on any input.
+const MAX_PAREN_NESTING: usize = 2 * MAX_EXPR_DEPTH;
+
+/// Drops every token from the first `(` nested past [`MAX_PAREN_NESTING`] on, and returns
+/// that `(`'s span.
+fn cut_deep_parens(tokens: &mut Vec<Spanned<Token>>) -> Option<Span> {
+    let mut open = 0usize;
+    for (at, (token, span)) in tokens.iter().enumerate() {
+        match token {
+            Token::LParen if open == MAX_PAREN_NESTING => {
+                let span = span.clone();
+                tokens.truncate(at);
+                return Some(span);
+            }
+            Token::LParen => open += 1,
+            Token::RParen => open = open.saturating_sub(1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `first` joined to each of `rest` by `node`, left to right, with its nesting. A node past
+/// [`MAX_EXPR_DEPTH`] is never built: the chain is reported there and its rest dropped, so the
+/// parse goes on with the error beside it and no value deeper than the limit exists.
+fn fold_chain(
+    (first, rest): ((Expr, Nesting), Vec<(Expr, Nesting)>),
+    node: fn(Box<Expr>, Box<Expr>) -> Expr,
+    span: Span,
+    emit: &mut dyn FnMut(Simple<Token>),
+) -> (Expr, Nesting) {
+    let (mut acc, mut nesting) = first;
+    for (next, next_nesting) in rest {
+        nesting.parens = nesting.parens.max(next_nesting.parens);
+        nesting.refused |= next_nesting.refused;
+        let depth = nesting.depth.max(next_nesting.depth) + 1;
+        if depth > MAX_EXPR_DEPTH {
+            return (acc, nesting.refuse(&span, emit));
+        }
+        nesting.depth = depth;
+        acc = node(Box::new(acc), Box::new(next));
+    }
+    (acc, nesting)
+}
+
 /// Logical expression for temporal properties: `and`/`or`/`not` (TLA `/\` `\/` `~` are aliases).
 fn logical_expr() -> impl Parser<Token, Expr, Error = Simple<Token>> + Clone {
+    nested_expr().map(|(expr, _)| expr)
+}
+
+/// [`logical_expr`] with the nesting of what it read. Every value it builds is checked
+/// against [`MAX_EXPR_DEPTH`] as it is built. The checks are `validate`, not `try_map`: the
+/// expression still parses, so the error is the one reported, not a later token's.
+fn nested_expr() -> impl Parser<Token, (Expr, Nesting), Error = Simple<Token>> + Clone {
     recursive(|expr| {
-        let atom = comparison().or(just(Token::LParen)
+        let parens = just(Token::LParen)
             .ignore_then(expr.clone())
-            .then_ignore(just(Token::RParen)));
+            .then_ignore(just(Token::RParen))
+            .validate(|(inner, nesting): (Expr, Nesting), span: Span, emit| {
+                let nesting = Nesting {
+                    parens: nesting.parens + 1,
+                    ..nesting
+                };
+                if nesting.parens > MAX_EXPR_DEPTH {
+                    (inner, nesting.refuse(&span, emit))
+                } else {
+                    (inner, nesting)
+                }
+            });
+        let atom = comparison().map(|cmp| (cmp, Nesting::LEAF)).or(parens);
 
         let not_op = just(Token::Not).or(just(Token::TlaNot));
         let not_expr = not_op
             .ignore_then(atom.clone())
-            .map(|inner| Expr::Not(Box::new(inner)))
+            .validate(|(inner, nesting): (Expr, Nesting), span: Span, emit| {
+                if nesting.depth + 1 > MAX_EXPR_DEPTH {
+                    // The `not` is dropped with the error beside it.
+                    (inner, nesting.refuse(&span, emit))
+                } else {
+                    let nesting = Nesting {
+                        depth: nesting.depth + 1,
+                        ..nesting
+                    };
+                    (Expr::Not(Box::new(inner)), nesting)
+                }
+            })
             .or(atom);
 
         let and_op = just(Token::And).or(just(Token::TlaAnd));
         let and_expr = not_expr
             .clone()
             .then(and_op.ignore_then(not_expr.clone()).repeated())
-            .map(|(first, rest)| {
-                rest.into_iter()
-                    .fold(first, |acc, next| Expr::And(Box::new(acc), Box::new(next)))
-            });
+            .validate(|chain, span, emit| fold_chain(chain, Expr::And, span, emit));
 
         let or_op = just(Token::Or).or(just(Token::TlaOr));
         and_expr
             .clone()
             .then(or_op.ignore_then(and_expr.clone()).repeated())
-            .map(|(first, rest)| {
-                rest.into_iter()
-                    .fold(first, |acc, next| Expr::Or(Box::new(acc), Box::new(next)))
-            })
+            .validate(|chain, span, emit| fold_chain(chain, Expr::Or, span, emit))
     })
 }
 
@@ -1105,14 +1228,16 @@ pub struct Deprecation {
 /// Lex and parse `src`, returning the warnings for deprecated forms beside the errors.
 pub fn parse_with_deprecations(src: &str) -> Parsed {
     let Lexed {
-        tokens,
+        mut tokens,
         comments,
         errors: lex_errors,
     } = lex(src);
     let len = src.len();
+    let cut = cut_deep_parens(&mut tokens);
 
     let stream = Stream::from_iter(len..len + 1, tokens.clone().into_iter());
     let (items, mut errors) = root_parser().parse_recovery(stream);
+    errors.extend(cut.map(too_deep));
     // An unfinished last item, as while it is typed, leaves no AST: keep the items before
     // it, with the errors above, so the file's other declarations stay visible.
     let mut items = items.unwrap_or_else(|| {

@@ -31,7 +31,8 @@ source), a list of errors, and a list of deprecation warnings. It runs four stag
 
 1. **Lexing** (`parser.rs::lex`). The logos lexer of `token.rs::Token` splits `src` into tokens,
    comments, and the spans of characters that no token matches.
-2. **Parsing** (`parser.rs::root_parser`). A chumsky 0.9 parser reads the token stream as a
+2. **Parsing** (`parser.rs::root_parser`). Parentheses nested more than 512 deep are cut off
+   first, with an error (`parser.rs::cut_deep_parens`). A chumsky 0.9 parser reads the token stream as a
    sequence of items, followed by the end of input. On an error it recovers: it skips tokens
    and retries an item a token later (`skip_then_retry_until`). An unfinished last item, as while
    a file is typed, is dropped and the items before it are kept (`parser.rs::salvage_parser`).
@@ -186,6 +187,8 @@ when more of the file follows; a `try_map` that failed the parse let a later tok
 | `clause` | `acceptance` and `acceptance criteria` (removed spellings) | `metadata.rs::metadata_clause` |
 | `chain` | `actor` / `system` as a bare word outside `.caller(...)`; a bare integer outside `.counted`, `.at_most`, `.at_least`, `.exactly` | `parser.rs::chain_call` |
 | `membership` | `in ()`, an empty list | `parser.rs::empty_sets` |
+| `logical` | a tree depth past 256 (each `and`, `or` and `not` above a comparison is a level), or parentheses nested past 256 | `parser.rs::nested_expr`, `MAX_EXPR_DEPTH` |
+| any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |
 | `predicate` | a removed top-level `when(...)`; a call in a removed legacy form | `removed.rs::removed_when`, `legacy_predicate` |
 
 A call in a legacy form is rewritten to its current form in the AST as well, so the rest of the
@@ -197,58 +200,314 @@ file is read as meant (claim S6).
 
 **Claim.** For every string `src`, the spans of `lex(src).tokens`, `lex(src).comments` and
 `lex(src).errors` are non-empty, pairwise disjoint, and in source order when sorted, and every
-byte of `src` outside them is whitespace (`[ \t\r\n]`).
+byte of `src` outside them is whitespace (`[ \t\r\n]`). `lex` does not panic.
 
-**Argument.** logos scans from the current position: it skips a match of the whitespace pattern,
-or emits the longest match of a token pattern, or emits an error for the characters at the
-position that start no token, and continues after what it consumed. `lex` puts each emitted
-item into exactly one of the three lists. So the emitted spans and the skipped whitespace
-partition the input, given that logos behaves as documented (an assumption; the crate does not
-verify logos). An unclosed string or block comment is no token: what logos read of it is an
-error.
+**What is assumed of logos.** `lex` iterates `Token::lexer(src).spanned()`. Of the lexer logos
+0.14 derives from `token.rs::Token`, the proof assumes three things:
 
-That logos lexes as `token.rs` declares is checked against a reference: on an input logos lexes
-without an error, its tokens and comments are those of the longest match of the declarations,
-the literal on a tie, and logos reports an error on exactly the inputs where that reading meets
-a byte no lexeme matches.
+- **L1 (scan).** The lexer holds a position `p`, at first 0. Each call of `next` skips the
+  longest match of the skip pattern `[ \t\r\n]+` at `p`, if there is one. If `p` is then the
+  end of `src`, the call returns `None`, and so does every later call. Otherwise it yields one
+  item with span `p..q`, where `p < q`, and sets `p` to `q`.
+- **L2 (item).** The item is `Ok(t)` when a declaration of `token.rs` matches a non-empty prefix
+  of `src[p..]`. `q` is then the end of the longest match, and the earlier declaration wins a
+  tie. For the `/*` of `Comment`, `q` is where the callback `block_comment` leaves the lexer.
+  The item is `Err(())` otherwise.
+- **L3 (boundaries).** Both ends of every span are char boundaries of `src`. logos checks this
+  for a callback in `Lexer::bump`, and moves an error's end to the next boundary in
+  `Lexer::error`.
 
-**Evidence.** P-sketch (above), relative to logos. D: `tests/lexer_tiling.rs::every_byte_is_whitespace_or_in_one_token_comment_or_error`
-checks the property on 20,000 strings built from pieces of every token class, both comment
-forms, unclosed strings and comments, characters no token matches, and multi-byte text;
-`::every_sample_file_tiles` on every `.rdra` file of the samples and the engine corpus.
-`::logos_agrees_with_a_reference_lexer_of_the_declarations` compares logos with a lexer that
-reads the literal tokens from the `#[token]` attributes of `token.rs` and implements its
-patterns by hand, on 20,000 generated strings, every one- and two-character string of
-printable ASCII, and every sample file; `::the_declarations_are_the_ones_the_reference_implements`
-fails when a pattern of `token.rs` changes. The comparison found the block-comment pattern
-`/\*([^*]|\*[^/])*\*/` of earlier versions reading `**/` as `*` `*` and a body `/`: a comment
-written `/** note **/` ran on to the next `*/` and swallowed the declarations between, with no
-error. Under the corrected pattern `/\*([^*]|\*+[^*/])*\*+/`, logos 0.14 rejected `/* a * b */`,
-so the block comment is now a callback that scans to the first `*/`
-(`::a_block_comment_ends_at_its_first_star_slash`).
+The tiling uses only L1 and L3. L2 says which item a span holds, and the reference-lexer test
+below checks it.
+
+**The callback.** `block_comment` runs with the lexer just after a `/*`. If the rest of the input
+holds a `*/` at offset `k`, it bumps `k + 2` and returns `true`, so the item is a `Comment` that
+ends just after that `*/`. If there is none, it bumps to the end of the input and returns
+`false`, and logos yields `Err(())` for the rest of the input. Both bumps end on a char
+boundary: `*/` is ASCII, so `k` and `k + 2` are boundaries, and so is the end of the input.
+The assert in `bump` therefore never fires.
+
+**Proof.** Let the items be `x_1 … x_n` with spans `s_i..e_i`, in the order logos yields them.
+By L1, `s_i < e_i` for every `i`. The position only grows and never passes the end of `src`, so
+`n ≤ |src|` and the loop of `lex` ends.
+
+Also by L1, `s_1` is where the run of whitespace from 0 ends, and `s_{i+1}` is where the run from
+`e_i` ends. The call that returns `None` skips from `e_n` to the end of `src`. So:
+
+1. every span is non-empty;
+2. `e_i ≤ s_{i+1}`, so the spans are pairwise disjoint and in order;
+3. the bytes outside every span are the skipped runs, and each run matches `[ \t\r\n]+`.
+
+`lex` matches each item against three arms: `Ok(Token::Comment)`, `Ok(t)` for any other token,
+and `Err(())`. The arms are exhaustive and disjoint. `lex` pushes the item onto the one list its
+arm names, in the order logos yields them, so each list is in source order and the three lists
+together hold the items `x_1 … x_n`.
+
+The one slice in `lex`, `src[code.end..span.start]`, takes a token that came earlier than a
+comment. So `code.end ≤ span.start` by (2), and both are char boundaries by L3: the slice cannot
+panic. ∎
+
+An unclosed string or block comment is no token: by L2 what logos read of it is an error. Where
+such an error ends is logos's own, and the claim does not depend on it.
+
+**Evidence.** P-full (above), relative to L1 to L3. D:
+`tests/lexer_tiling.rs::every_byte_is_whitespace_or_in_one_token_comment_or_error` checks the
+property on 20,000 strings. They are built from pieces of every token class, both comment forms,
+unclosed strings and comments, characters no token matches, and multi-byte text.
+`::every_sample_file_tiles` checks it on every `.rdra` file of the samples and the engine corpus.
+`::logos_agrees_with_a_reference_lexer_of_the_declarations` checks L2. It compares logos with a
+lexer that reads the literal tokens from the `#[token]` attributes of `token.rs` and implements
+its patterns by hand. The comparison runs on 20,000 generated strings, on every one- and
+two-character string of printable ASCII, and on every sample file. On an input logos lexes
+without an error, the tokens and comments must be those of the longest match of the
+declarations, with the literal winning a tie. logos must report an error on exactly the inputs
+where that reading meets a byte no lexeme matches.
+`::the_declarations_are_the_ones_the_reference_implements` fails when a pattern of `token.rs`
+changes.
+
+The comparison found that the block-comment pattern `/\*([^*]|\*[^/])*\*/` of earlier versions
+read `**/` as `*`, `*` and a body `/`. A comment written `/** note **/` ran on to the next `*/`
+and swallowed the declarations between them, with no error. Under the corrected pattern
+`/\*([^*]|\*+[^*/])*\*+/`, logos 0.14 rejected `/* a * b */`, so the block comment is now a
+callback that scans to the first `*/` (`::a_block_comment_ends_at_its_first_star_slash`).
+
+A: logos meets L1 to L3. The tests check L2 and what L1 and L3 imply, on the inputs they draw.
 
 ### S2: parsing terminates without panicking
 
-**Claim.** For every string `src`, `parse(src)` and `format_source(src)` return, and do not panic.
+**Claim.** For every string `src`:
 
-**Argument.** Termination: lexing is one pass. In the grammar, every repetition's body consumes at
-least one token when it succeeds: `item`, `column`, `annotation`, `clause`, `varvalue`, `chain`,
-and the tails of `dotted`, `qref`, `logical` and `andexpr` each start with a token of their own,
-and every element of a `sep` list does too. The one recursion, `logical`, recurs only inside
-`atom` after a `(`, so each recursive call starts at a later token. Recovery skips at least one
-token before it retries (`skip_then_retry_until`), and `salvage_parser` drops the rest of the
-input at the last unfinished item. So every loop advances through a finite stream. Backtracking
-can make the work exponential in the nesting depth, but it stays finite. No-panic: the parser
-indexes no slice except through spans its own lexer produced, and `format_ast` indexes
-`ast.source` with the spans of the parse that produced `ast`. Both rest on chumsky 0.9 behaving
-as documented.
+- **(a)** `parse(src)` and `format_source(src)` return, and neither panics.
+- **(b)** Every `Expr` in the AST that `parse` returns has a tree depth of at most
+  `parser.rs::MAX_EXPR_DEPTH` (256). A comparison or a mark has depth 1, and each `Not`, `And` and
+  `Or` adds one. So every recursion over one expression in the crate goes at most 256 levels deep:
+  `format.rs::format_expr`, `parser.rs::empty_sets`, the walks of `removed.rs`, and the derived
+  `Drop`, `Clone`, `Debug` and `PartialEq` of `Expr`.
+- **(c)** The parser's own recursion goes at most 513 levels deep. Each level starts with at
+  least 1 MiB of stack left, either on the thread's stack or on a segment allocated on the heap.
 
-**Evidence.** P-sketch (above), relative to chumsky and logos. D: `tests/totality.rs::token_soup_terminates_without_panicking`
-(1,500 sequences of up to 40 grammar words and junk tokens), `::truncated_and_mutated_samples_terminate_without_panicking`
-(a prefix and a mutation of every sample and corpus file under 20 KB: a deleted, duplicated, or
-replaced run of bytes), `::truncated_and_mutated_large_samples_terminate_without_panicking`
-(three prefixes and three mutations of every file of 20 KB or more). Each call runs under a
-20-second watchdog, so a hang fails the test.
+An expression that would pass the limit is a syntax error at the expression, so claim S3 applies:
+`check`, `verify` and `fmt` refuse the model.
+
+**What is assumed.** L1 to L3 of S1, and the following of chumsky 0.9.3:
+
+- **C1 (combinators).** Each combinator the crate uses computes what its documentation says:
+  `just`, `select!`, `then`, `ignore_then`, `then_ignore`, `or`, `choice`, `or_not`, `repeated`,
+  `at_least`, `separated_by`, `allow_trailing`, `delimited_by`, `map`, `map_with_span`, `to`,
+  `try_map`, `validate`, `end`, `recursive`, and the recoveries `skip_then_retry_until` and
+  `skip_until`. Each panics only at the sites listed under (a) below.
+  - The span handed to `map_with_span`, `try_map` or `validate` runs from the start of the first
+    token the parser consumed to the end of the last one (`Stream::span_since`).
+  - An error a `validate` emits travels with its output: `then`, `repeated`, `or_not`, `choice`
+    and the recoveries keep it with the value they return. `or` is the exception: when its first
+    arm succeeds with errors, it also tries the second, and takes the second if that one
+    succeeds without errors (`combinator.rs`, `Or`).
+- **C2 (stack).** chumsky's `stacker` feature is on; `Cargo.toml` names it so that it stays on.
+  With it, each entry into a `recursive` parser goes through `stacker::maybe_grow(1 MiB, 1 MiB)`,
+  which runs the parser on a new 1 MiB heap segment when less than 1 MiB of stack is left. One
+  level of the expression parser, from one entry into `recursive` to the next, takes less than
+  1 MiB: about 50 to 66 KiB in a debug build (50,000 levels held 3.3 GB, 1,000,000 held 51 GB).
+
+**Lemma 1 (every success consumes a token).** Every parser that `repeated` repeats consumes at
+least one token when it succeeds. Each one starts with a token of its own:
+
+| Repeated parser | Its first token |
+|---|---|
+| The tails of `dotted_name`, `import_decl`'s path, `qref` | `.` |
+| `annotation` | an `@` word |
+| `metadata_clause` | its clause word |
+| `column` | its name |
+| `variation_value` | its value |
+| `chain_call` | `.` |
+| The tails of `and` and `or` | the operator |
+| `item` in `root_parser` and `salvage_parser` | `module`, `import`, `property`, a kind word, or an identifier |
+
+The recovery around `item` adds no exception:
+
+- `skip_then_retry_until` succeeds only when `item` succeeds after the token it skipped. At the
+  end of the input there is no token to skip and `item` fails there.
+- `skip_until([], …)` succeeds only after it has read past at least one token
+  (`stream.save() > pre_state`).
+
+In a `separated_by` list, every element after the first follows a `,`.
+
+So the panic of chumsky's `Repeated` when an iteration "succeeded but consumed no inputs" cannot
+fire, and every loop over the tokens advances on each turn.
+
+**Lemma 2 (the parse ends).** Apart from the back edge of the one `recursive` (`nested_expr`),
+the parsers of the crate form a finite tree of combinators. The back edge is taken only through
+the alternative `parens`, after `just(LParen)` has consumed a token. Order the calls by the pair
+(tokens left, height of the parser in the tree with the back edge cut), lexicographically. Every
+call reaches its children in one of three ways:
+
+- at the same position, through a child of smaller height;
+- through the back edge, at a later position;
+- through a loop. `repeated` and `separated_by` go round only while their body succeeds, so by
+  Lemma 1 they turn at most once per token left. The recovery loop of `skip_then_retry_until`
+  reads one token per turn and stops at the end of the input.
+
+By well-founded induction on the pair, every call ends. `parse_with_deprecations` runs
+`root_parser` once, and `salvage_parser` at most once. The steps after the parse loop over
+finite lists (the items, `LEGACY_FORMS`) and recurse over expressions as deep as (b) allows.
+`cut_deep_parens` and the formatter loop over finite lists too. The one loop of `format.rs` that
+is not a `for`, in `source_blank_after`, moves its offset forward each turn: past spaces, or to
+the end of a non-empty comment that starts there. ∎
+
+Backtracking re-reads tokens, but the work stays finite.
+
+**Lemma 3 (the depth bound, b).** `parser.rs::nested_expr` returns each expression with its
+`Nesting`: the tree depth, the parentheses nested, and whether the error was already reported.
+By induction over its combinators, every value it builds has a tree depth of at most
+`Nesting.depth ≤ MAX_EXPR_DEPTH`:
+
+- `comparison` builds a leaf of depth 1.
+- `parens` returns the inner value unchanged.
+- The `not` arm builds `Expr::Not` only when the inner depth plus one is within the limit, and
+  then records that depth. Otherwise it returns the inner value and reports the error.
+- `fold_chain` builds `And(acc, next)` or `Or(acc, next)` only when
+  `max(depth(acc), depth(next)) + 1` is within the limit, and then records that depth. Otherwise
+  it reports the error, returns `acc`, and drops the rest of the chain. Each dropped part is
+  itself within the limit.
+
+So no value deeper than the limit is ever built, and none is dropped.
+
+Outside `nested_expr`, an `Expr` is built in three places:
+
+- `predicate_arg` builds a comparison or a mark, both of depth 1.
+- `removed.rs::qualify_lhs` rebuilds a tree node for node, at the same depth.
+- `Clone` copies a tree at the same depth.
+
+Hence every `Expr` in the AST has a depth of at most 256. Each walk listed in (b) recurses once
+per tree level.
+
+Every time a node is held back, `Nesting::refuse` reports the error. The exception is when it
+already reported one for a part of the same expression: `refused` is set only when it reports.
+So a cut expression always comes with an error. It is a `validate`, not a `try_map`, so the
+parse goes on past it. By C1 the error stays with the cut value unless an `or` takes its other
+arm. Each `or` an expression passes through has another arm that cannot succeed where the
+expression starts:
+
+- the `not` arm against `atom`: an atom starts with an operand or `(`, never with `not`;
+- `atom`'s `parens` is its second arm, and `column_expr`'s logical expression is its second arm;
+- an instance body's columns against its values: a value is not followed by `:`;
+- the formulas and the items are a `choice`, which keeps the first success with its errors.
+
+At the limit no node is held back and no error is reported.
+
+The printer writes an expression of depth `d` inside at most `d - 1` nested parentheses, so its
+output is within the limit whenever its input is (claim S4). ∎
+
+**Lemma 4 (the parser's recursion, c).** Before parsing, `cut_deep_parens` drops every token from
+the first `(` that would nest 513 deep (`MAX_PAREN_NESTING`, twice the limit), and the error
+names the nesting there. A `)` only lowers the nesting, so the stream that is parsed nests at
+most 512 pairs.
+
+An active call of `nested_expr` within another one entered through a `(` whose `)` the outer
+call has not yet read. So at most `1 + 512` calls of the one recursion are active at once.
+Every other recursion in the parser is through the finite combinator tree. By C2 each level
+starts with 1 MiB of stack left, so the parse does not overflow a thread that holds the frames
+below its first entry plus 1 MiB. The heap segments hold at most 513 levels.
+
+The cut loses no valid input. Outside an expression's own parentheses the grammar nests at most
+two pairs: a call around the expression and an `in (...)` list in it, or `@default(now())`. So a
+file that nests past 258 already has an error, and between 258 and 512 the expression's own
+limit reports it. ∎
+
+**(a), termination.** Lemma 2, with L1 for the lexer.
+
+**(a), no panic.** These are the sites that `parse` and `format_source` reach where Rust or a
+library can panic, and why none fires. `format.rs` runs only on an AST that `parse(src)` returned
+without an error. Every span in that AST is a lexer span, or the span of a parser that starts
+with a token of its own: an item, a column, a variation value, a reference, a comparison, a
+mark, a chain call or a select item. By C1 such a span runs from the start of a consumed token
+to the end of a later one; it is never the end-of-input span `len..len + 1`. Its ends are
+therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span fact.
+
+| Site | Why it cannot panic |
+|---|---|
+| `parser.rs::lex`, `src[code.end..span.start]` | the proof of S1 |
+| `parse_with_deprecations`, `len..len + 1` | `len ≤ isize::MAX` |
+| `cut_deep_parens`, `open += 1`, `truncate` | `open ≤ 512`; `truncate` takes any length |
+| `nested_expr`, `fold_chain`, `depth + 1`, `parens + 1` | each count is at most the number of tokens |
+| `token.rs::block_comment`, `bump`, `end + 2` | the callback, under S1; `end + 2` is at most the input's length |
+| `token.rs`, `StringLit` callback, `s[1..s.len()-1]` | `s` matches `"[^"]*"`: `len ≥ 2`, both ends are the ASCII `"` |
+| `removed.rs::removed_when`, `split_at(leading)` | `leading` counts a prefix of the same list; text is read with `src.get` |
+| `removed.rs::legacy_transitions`, `swap(0, 1)` | after a slice pattern of three |
+| `removed.rs::fold_entity_argument`, `splice(1..3, …)` | after a slice pattern of at least three |
+| `removed.rs::legacy_rule_scope`, `insert(0, …)`, `splice(0..0, …)` | valid at any length |
+| `format.rs::format_ast`, `index - 1` | guarded by `index > 0` |
+| `format.rs::blank_line_between`, `items[prev]`, `[prev + 1]` | `prev + 1 = index < items.len() = ast.items.len()` |
+| `format.rs::source_blank_after`, `src[at..]` and the subtraction | `at` is an item's or a comment's end (span fact) plus ASCII spaces; a trimmed suffix is no longer than the string |
+| `format.rs::place_comment`, `src[comment.span]`, `src[anchor..start]` | lexer span; called only with `anchor ≤ start`, and each anchor is a token's start, or `instance.span.end - 1`, the start of the closing `}` |
+| `format.rs::place_comment`, `items[item][line]`, `items[item][0]` | `(item, line)` comes from enumerating `items`, and `item` from `position` over `ast.items`, which has as many entries. Every item has a line: an instance has its header, and every other item prints text that does not start with a newline, which `lines_outside_strings` keeps |
+| `format.rs::blank_line_follows`, `rest[..rest.len() - rest.trim_start().len()]` | `trim_start` removes whole chars |
+| `format.rs::instance_lines`, `description[1..]`, `lines[0]`, `lines.len() - 1`, `span.end - 1` | the line starts with two ASCII spaces; the header is line 0; an instance's span holds at least three tokens |
+| `format.rs::meta_value`, `borrow_mut`, `remove(at)` | the one borrow ends with the call, which borrows nothing else; `at` comes from `position` |
+| recursions over `Expr` | at most 256 deep, by (b) |
+| chumsky `Repeated`, "consumed no inputs" | Lemma 1 |
+| chumsky `choice`, `alt.unwrap()` | fires only for an empty choice; each `choice` of the crate is a non-empty tuple, or the `Vec` of `metadata.rs::CLAUSES`, which is not empty |
+| chumsky `SeparatedBy`, `assert!(at_least <= at_most)` | the crate never sets `at_most` |
+| chumsky `recursive`, "used before being defined", "defined more than once" | `recursive(\|expr\| …)` defines its parser once, when it is built, before any parse |
+| chumsky `Parser::parse`, `expect` | the crate calls `parse_recovery` |
+
+The rest of chumsky's internal `unwrap`s, such as `Or`'s merge of two errors, are part of C1.
+The crate's own rows are the 41 sites that clippy's `indexing_slicing`, `string_slice`,
+`unwrap_used`, `expect_used`, `panic`, `unreachable` and `arithmetic_side_effects` lints flag in
+the library (29 in `format.rs`, 9 in `parser.rs`, 3 in `token.rs`), and the `Vec` and `RefCell`
+methods that can panic, which the lints do not flag. Two more lint sites, in
+`parse_error.rs::format_expected_set`, are not reached from `parse` or `format_source`. ∎
+
+**Evidence.** P-full (above), relative to L1 to L3, C1 and C2.
+
+D, termination and panics: `tests/totality.rs::token_soup_terminates_without_panicking` runs
+1,500 sequences of up to 40 grammar words and junk tokens.
+`::truncated_and_mutated_samples_terminate_without_panicking` runs a prefix and a mutation of
+every sample and corpus file under 20 KB, where a mutation deletes, duplicates or replaces a run
+of bytes. `::truncated_and_mutated_large_samples_terminate_without_panicking` runs three
+prefixes and three mutations of every file of 20 KB or more. Each call runs under a 20-second
+watchdog, so a hang fails the test.
+
+D, the stack: each test of `tests/depth_limit.rs` runs on an 8 MiB thread and parses, prints
+and drops the AST.
+
+- `::an_and_chain_at_the_limit_parses_and_one_past_it_is_an_error` and
+  `::an_or_chain_at_the_limit_parses_and_one_past_it_is_an_error` test chains of 256 and 257.
+- `::parentheses_at_the_limit_parse_and_one_pair_past_it_is_an_error` tests 256 and 257 pairs,
+  and `not (` nested 255 and 256 deep.
+- `::depth_adds_up_across_parentheses_and_both_operators` tests an `and` chain inside an `or`
+  chain.
+- `::a_chain_of_four_thousand_is_an_error_not_a_stack_overflow` tests chains of 4,000, in a
+  property and in a `@check`, with the declaration after the error still read.
+- `::a_million_parentheses_are_an_error_not_a_stack_overflow` checks the cut and where its
+  error is.
+- `::every_production_with_an_expression_reports_one_past_the_limit` puts a chain of 257 and a
+  `not` 256 deep into every production that holds an expression: each side of `leads_to` and
+  `precedes`, `always`, `eventually`, `can_reach`, `stable`, `unchanged(..).when`, `@check` and
+  `@derived`. Each reports the error, reads the declarations after it, and keeps nothing deeper
+  than 256.
+- `::every_shipped_model_is_far_below_the_limit` covers every sample, skill and corpus model.
+  The deepest expression is 3 levels deep and the deepest nesting of parentheses is 3, both in
+  `skills/rdra-ish-verify/samples/temporal_along.rdra`.
+- `cli/tests/check_cli.rs::a_chain_past_the_nesting_limit_is_a_syntax_error_not_a_crash` runs
+  `check` and `fmt` on a chain of 4,000. Both exit 1, with the error at the expression.
+- `::a_chain_at_the_nesting_limit_is_checked` runs `check` and `verify` on a chain of 256. Both
+  exit 0.
+
+Three planted faults, run by hand, are caught:
+
+- `fold_chain` building past the limit: the chain tests fail, and the CLI's `check` is killed by
+  a stack overflow.
+- No `cut_deep_parens`: the million-parentheses test fails after 19 s, where it passes in 0.2 s.
+  Unbounded, the parse held 51 GB.
+- chumsky without `stacker`: 256 nested pairs overflow the 8 MiB thread in a debug build.
+
+Why 256: with the check disabled, an `and` chain overflows the 8 MiB stack of `check` at
+between 2,000 and 2,500 operands in a debug build, and past 5,000 in a release build. That is at
+most about 4 KiB per level in debug and 1.7 KiB in release, so 256 levels take at most about
+1 MiB and 0.4 MiB of the deepest walk: inside the 2 MiB of a thread Rust spawns. Every model in
+the repository stays at depth 3 or less, far below the limit.
+
+A: L1 to L3, C1 and C2.
 
 ### S3: a syntax error stops every command that reads the model
 
@@ -279,8 +538,9 @@ is idempotent on every input it accepts.
 
 **Argument.** The printer writes each production in the form the grammar reads, with every
 operand of `and`, `or` and `not` in parentheses, every string between quotes, and each choice
-written so that the alternative the parser tries first is the one meant. This is a reading; the
-evidence below checks it.
+written so that the alternative the parser tries first is the one meant. An expression of depth
+`d` prints inside at most `d - 1` nested parentheses, so the printed expression is within the
+nesting limit of S2 whenever the parsed one was. This is a reading; the evidence below checks it.
 
 **Evidence.** D: `tests/roundtrip_generated.rs::every_generated_ast_prints_to_text_that_parses_back_to_it`
 generates 3,000 programs from a seeded generator, prints each with `format_ast`, parses it, and
@@ -353,8 +613,9 @@ warning path has no live case.
   alternative by an earlier one is the price, and is what S4's test looks for.
 - **Verified parsers.** Jourdan, Pottier and Leroy (2012) validate an LR(1) automaton against its
   grammar in Coq for CompCert. Koprowski and Binsztok (2011) verify a PEG interpreter, TRX, in Coq.
-  The CakeML compiler has a verified parser. rdra-ish has no verified parser: S1 to S6 are argued
-  and tested, not proved.
+  The CakeML compiler has a verified parser. rdra-ish has no verified parser: S1 to S3 are proved
+  on paper, relative to stated contracts of logos and chumsky; S4 to S6 are tested. Nothing here is
+  machine-checked.
 - **Round-trip and grammar-based testing.** Checking `parse ∘ print = id` on generated trees is a
   standard property test for printers. Grammar-based fuzzing (Holler, Herzig and Zeller 2012,
   LangFuzz; Godefroid, Kiezun and Levin 2008) generates inputs from the grammar to reach deep
@@ -362,8 +623,11 @@ warning path has no live case.
 
 ## Threats to validity
 
-- **Assumed libraries.** S1 and S2 rest on logos and chumsky behaving as documented. A fault in
-  either would be a common-mode fault of every engine.
+- **Assumed libraries.** S1 and S2 rest on the contracts L1 to L3 (logos) and C1 and C2
+  (chumsky and stacker) stated there. A fault in either library would be a common-mode fault of
+  every engine. C2's frame size is measured, not derived.
+- **Memory.** S2 bounds the stack. The heap a parse takes grows with the input, and an allocation
+  that fails aborts the process, as it does in any Rust program.
 - **The generators' domain.** The generators draw from finite pools and bounded depths, and the
   mutations change one token. A disagreement that needs two distant changes, or a word no pool
   holds, can go unseen. The PEG reading of the grammar block is the test's own; it is short and
