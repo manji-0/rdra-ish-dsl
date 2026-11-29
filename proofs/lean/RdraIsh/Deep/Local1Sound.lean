@@ -2183,4 +2183,59 @@ theorem bind_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
     rw [← hfin r₀ hr₀, guards_split hc hI hbi hkey hb.guards k ps (hG _)]
     simp only [ht₀g, Bool.true_and, decide_eq_true_eq]; exact hd
 
+/-! ## One action, every binding -/
+
+theorem candidates_enc1 {M : Model} (hE : entsOk T = true) (s : State) (p : Param) :
+    T.candidates (enc1 M T s) p = T.candidates (enc M T s) p := by
+  simp only [TS.candidates]
+  split
+  · rfl
+  · rename_i en hen
+    obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hE hen
+    have hrv : RowVar T en.exists := ⟨xe, hxe, Or.inl ⟨_, hxk⟩⟩
+    simp only [getV_enc1_row hrv]
+
+/-- The slots a parent param binds are the parent's present slots. -/
+theorem candidates_parent {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {ip pb : Nat} (hpb : bent M T ip = some pb) (hip : ip < M.ents.length) :
+    T.candidates (enc1 M T s) ⟨pb, .parent⟩ = s.presentSlots ip := by
+  obtain ⟨enp, henp⟩ := ent_of_bent hpb
+  have hm := ment_of_bent hc.mnames hpb
+  have he : M.ents[ip]? = some M.ents[ip] := List.getElem?_eq_getElem hip
+  obtain ⟨-, hlen, hrows⟩ := hI pb enp ip _ henp hm he
+  obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hc.ents henp
+  rw [candidates_enc1 hc.ents]
+  simp only [TS.candidates, henp, State.presentSlots, hlen]
+  apply List.filter_congr
+  intro j hj
+  have hj := List.mem_range.mp hj
+  rw [getV_enc_exists henp hm he hxe hxk hj (hrows _ (row_mem (hlen ▸ hj))).2.2.2.1, encEx_one]
+
+/-- The slots param 0 of a Core₁ action binds are the model action's. -/
+theorem candidates_row {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {en : Built.Ent}
+    (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en) :
+    T.candidates (enc1 M T s) ⟨bi, if a.kind = .create then .new else .existing⟩ = a.slots s := by
+  have hm := ment_of_bent hc.mnames hbi
+  obtain ⟨-, hlen, hrows⟩ := hI bi en a.ent e hen hm he
+  obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hc.ents hen
+  have h := bindings_enc (M := M) (s := s) (b := { name := "", params :=
+      [⟨bi, if a.kind = .create then .new else .existing⟩], guards := [], effects := [] })
+    hen hm he rfl rfl hxe hxk hlen (fun k hk => (hrows _ (row_mem (hlen ▸ hk))).2.2.2.1)
+  simp only [TS.bindings, List.foldr_cons, List.foldr_nil] at h
+  rw [candidates_enc1 hc.ents]
+  have hinj : ∀ (l1 l2 : List Nat), (l1.flatMap fun k => [[k]]) = l2.map ([·]) → l1 = l2 := by
+    intro l1
+    induction l1 with
+    | nil => intro l2 h; cases l2 <;> simp_all
+    | cons x xs ih =>
+      intro l2 h
+      cases l2 with
+      | nil => simp at h
+      | cons y ys =>
+        simp only [List.flatMap_cons, List.singleton_append, List.map_cons, List.cons.injEq,
+          List.singleton_inj] at h
+        rw [h.1.1, ih ys h.2]
+  exact hinj _ _ (by simpa using h)
+
 end RdraIsh.Deep
