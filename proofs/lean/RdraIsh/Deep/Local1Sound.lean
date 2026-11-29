@@ -1348,4 +1348,75 @@ theorem put_ev (s : State) (i k : Nat) {r r' : Row} (h1 : r.ex = r'.ex) (h2 : r.
   · rw [State.row_put_other s i k i' j r (by omega), State.row_put_other s i k i' j r' (by omega)]
     exact ⟨rfl, rfl⟩
 
+/-! ## Owner columns after a step -/
+
+theorem getV_setOwners_slot {bd : List Nat} {k v j : Nat} (hj : j ≠ k) :
+    ∀ (os : List Eff) (t : Built.State), getV (setOwners T bd k os t) v j = getV t v j
+  | [], _ => rfl
+  | o :: os, t => by
+    cases o with
+    | assign w p rhs =>
+      rw [setOwners_cons, getV_setOwners_slot hj os]
+      exact getV_setV_ne (Or.inr (Ne.symm hj))
+    | _ => exact getV_setOwners_slot hj os t
+
+theorem setOwners_length {bd : List Nat} {k : Nat} :
+    ∀ (os : List Eff) (t : Built.State), (setOwners T bd k os t).length = t.length
+  | [], _ => rfl
+  | o :: os, t => by
+    cases o with
+    | assign w p rhs => rw [setOwners_cons, setOwners_length os]; simp [setV]
+    | _ => exact setOwners_length os t
+
+theorem setOwners_inner {bd : List Nat} {k : Nat} (v : Nat) :
+    ∀ (os : List Eff) (t : Built.State),
+      ((setOwners T bd k os t).getD v []).length = (t.getD v []).length
+  | [], _ => rfl
+  | o :: os, t => by
+    cases o with
+    | assign w p rhs =>
+      rw [setOwners_cons, setOwners_inner v os]
+      simp only [setV, List.getD_eq_getElem?_getD, List.getElem?_set]
+      split
+      · rename_i hwv
+        subst hwv
+        split
+        · rename_i hlt
+          simp [List.getElem?_eq_getElem hlt]
+        · rename_i hlt
+          simp [List.getElem?_eq_none (Nat.le_of_not_lt hlt)]
+      · rfl
+    | _ => exact setOwners_inner v os t
+
+theorem ownerCols_length {M : Model} (s s' : State) (v : Nat) (col : List Nat) :
+    (ownerCols M T s v col).length = (ownerCols M T s' v col).length := by
+  simp only [ownerCols]
+  split
+  · split
+    · split <;> simp
+    · rfl
+  · rfl
+
+theorem ownerAt_put_other {M : Model} (hn : (T.ents.map (·.name)).Nodup' = true) {s : State}
+    {i k bi c p j : Nat} {r : Row} (hm : ment M T bi = some i) (h : c ≠ bi ∨ j ≠ k) :
+    ownerAt M T (s.put i k r) c p j = ownerAt M T s c p j := by
+  simp only [ownerAt]
+  cases hc : ment M T c with
+  | none => rfl
+  | some i' =>
+    simp only [Option.bind_some]
+    have hrow : (s.put i k r).row i' j = s.row i' j := by
+      apply State.row_put_other
+      rcases h with h | h
+      · left; intro hi; subst hi; exact h (ment_inj hn hc hm)
+      · right; exact h
+    rw [hrow]
+
+theorem ownerAt_put_same {M : Model} {s : State} {i k bi p ki : Nat} {e : Ent} {key : Key}
+    {r : Row} (hm : ment M T bi = some i) (he : M.ents[i]? = some e)
+    (hki : keyIdx M T e p = some ki) (hkey : e.keys[ki]? = some key) (hi : i < s.length)
+    (hk : k < (s.rows i).length) :
+    ownerAt M T (s.put i k r) bi p k = some (encOwner key (r.owners.getD ki key.base)) := by
+  simp [ownerAt, hm, he, hki, hkey, State.row_put_same s i k r hi hk]
+
 end RdraIsh.Deep
