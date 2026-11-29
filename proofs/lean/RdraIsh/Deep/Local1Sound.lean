@@ -1579,4 +1579,57 @@ theorem mand_rank :
     · simp [rank, List.take_succ_cons, List.filter_cons, hk] at ih ⊢
       simpa [rank] using ih
 
+/-! ## Owner vars and keys are one per parent -/
+
+/-- One owner var per (child, parent). -/
+theorem ownerVar_unique {M : Model} {β : Bounds} (hc : Checked1 M T β) {c p w v : Nat} {x : Var}
+    (hw : ownerVar T c p = some w) (hx : T.var? v = some x) (hk : x.kind = .owner c p) : v = w := by
+  obtain ⟨y, hy, hyk⟩ := ownerVar_spec hw
+  exact filterMap_inj hc.onames hx hy (c := (c, p)) (by simp [hk]) (by simp [hyk])
+
+/-- One key per parent: two keys of an entity whose parents have one built entity are one. -/
+theorem key_unique {M : Model} {β : Bounds} (hc : Checked1 M T β) {e : Ent} (he : e ∈ M.ents)
+    {ki kj : Nat} {k1 k2 : Key} (h1 : e.keys[ki]? = some k1) (h2 : e.keys[kj]? = some k2)
+    {pb : Nat} (hb1 : bent M T k1.parent = some pb) (hb2 : bent M T k2.parent = some pb) :
+    ki = kj := by
+  have := bent_inj hc.mnames hb1 hb2
+  have hl1 : ki < e.keys.length := (List.getElem?_eq_some_iff.mp h1).1
+  have hl2 : kj < e.keys.length := (List.getElem?_eq_some_iff.mp h2).1
+  apply nodup'_inj (hc.core.parents e he) (by simpa using hl1) (by simpa using hl2)
+  simp [(List.getElem?_eq_some_iff.mp h1).2, (List.getElem?_eq_some_iff.mp h2).2, this]
+
+theorem keyIdx_spec {M : Model} {e : Ent} {pb ki : Nat} (h : keyIdx M T e pb = some ki) :
+    ∃ key, e.keys[ki]? = some key ∧ bent M T key.parent = some pb := by
+  simp only [keyIdx] at h
+  obtain ⟨hlt, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
+  exact ⟨e.keys[ki], List.getElem?_eq_getElem hlt, by simpa using hp⟩
+
+theorem keyIdx_none {M : Model} {e : Ent} {pb : Nat} (h : keyIdx M T e pb = none)
+    {key : Key} (hk : key ∈ e.keys) : bent M T key.parent ≠ some pb := by
+  simp only [keyIdx, List.findIdx?_eq_none_iff, beq_iff_eq] at h
+  simpa using h key hk
+
+theorem getV_zmap_owner {M : Model} {s : State} {X : Built.State} {v c p j : Nat} {x : Var}
+    {en : Built.Ent} (hx : T.var? v = some x) (hk : x.kind = .owner c p)
+    (hen : T.ent? c = some en) (hj : j < en.slots) (hv : v < X.length) :
+    getV (zmap (ownerCols M T s) X) v j = (ownerAt M T s c p j).getD x.base := by
+  simp only [getV]
+  rw [zmap_getD _ _ hv]
+  simp [ownerCols, hx, hk, hen, List.getD_eq_getElem?_getD, List.getElem?_range hj]
+
+theorem ownerAt_put_owners {M : Model} {s : State} {i k c p j : Nat} {r : Row}
+    (hi : i < s.length) (hk : k < (s.rows i).length) (hr : r.owners = (s.row i k).owners) :
+    ownerAt M T (s.put i k r) c p j = ownerAt M T s c p j := by
+  simp only [ownerAt]
+  cases hc : ment M T c with
+  | none => rfl
+  | some i' =>
+    simp only [Option.bind_some]
+    have : ((s.put i k r).row i' j).owners = (s.row i' j).owners := by
+      by_cases hij : i' = i ∧ j = k
+      · obtain ⟨rfl, rfl⟩ := hij
+        rw [State.row_put_same s i' j r hi hk, hr]
+      · rw [State.row_put_other s i k i' j r (by omega)]
+    rw [this]
+
 end RdraIsh.Deep
