@@ -1927,4 +1927,20 @@ theorem owner_slot_create {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : 
             Key.base, hopt]
         rw [hb]
 
+/-- On an update or a delete, each owner var keeps the row's owner. -/
+theorem owner_slot_other {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {en : Built.Ent}
+    (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
+    {k : Nat} (hk : k ∈ a.slots s) {r : Row} (hr : r.owners = (s.row a.ent k).owners)
+    (X : Built.State) (hX : X.length = T.vars.length) (bd : List Nat)
+    {v pb : Nat} {x : Var} (hx : T.var? v = some x) (hxk : x.kind = .owner bi pb) :
+    getV (setOwners T bd k [] (zmap (ownerCols M T s) X)) v k =
+      (ownerAt M T (s.put a.ent k r) bi pb k).getD x.base := by
+  have hm := ment_of_bent hc.mnames hbi
+  obtain ⟨hlt, hlen, -⟩ := hI bi en a.ent e hen hm he
+  obtain ⟨hkl, -⟩ := Act.ex_of_mem_slots hk
+  have hvX : v < X.length := by rw [hX]; exact (List.getElem?_eq_some_iff.mp hx).1
+  show getV (zmap (ownerCols M T s) X) v k = _
+  rw [getV_zmap_owner hx hxk hen (hlen ▸ hkl) hvX, ownerAt_put_owners hlt hkl hr]
+
 end RdraIsh.Deep
