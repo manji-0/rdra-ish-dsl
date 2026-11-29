@@ -178,14 +178,41 @@ pub(super) fn shard<T>(
     (items.into_iter().enumerate()).filter(move |(i, _)| i % of == shard)
 }
 
-/// The sum of `xs`, for a shard's floors in a `const` check.
-pub(super) const fn sum(xs: &[usize]) -> usize {
-    let (mut total, mut i) = (0, 0);
-    while i < xs.len() {
-        total += xs[i];
-        i += 1;
+/// The 64-bit FNV-1a hash of `key`.
+pub(super) fn fnv1a(key: &str) -> u64 {
+    (key.bytes()).fold(0xCBF2_9CE4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3)
+    })
+}
+
+/// Whether the input named `key` is in shard `shard` of `of`: its FNV-1a hash modulo `of`.
+/// For inputs read from a directory, keyed by a name that does not depend on the machine (a
+/// path from the repository root, a file name): an input keeps its shard whatever inputs are
+/// added or removed beside it. A fixed generated list (seeds, cases of one generator) takes
+/// [`shard`] instead.
+pub(super) fn in_shard(key: &str, shard: usize, of: usize) -> bool {
+    assert!(shard < of, "shard {shard} of {of}");
+    fnv1a(key) % of as u64 == shard as u64
+}
+
+/// Asserts that each of `keys` is in exactly one of the `of` shards of [`in_shard`].
+pub(super) fn assert_keys_partition<'a>(keys: impl IntoIterator<Item = &'a str>, of: usize) {
+    for key in keys {
+        let holders: Vec<usize> = (0..of).filter(|&s| in_shard(key, s, of)).collect();
+        assert_eq!(holders.len(), 1, "{key} is in shards {holders:?} of {of}");
     }
-    total
+}
+
+#[test]
+fn the_name_shards_partition_their_inputs() {
+    // A known value of FNV-1a 64, so that the hash and with it every shard stays put.
+    assert_eq!(fnv1a("a"), 0xAF63_DC4C_8601_EC8C);
+    let keys: Vec<String> = (0..500)
+        .map(|i| format!("case_{i}.rdra@{}", i % 3))
+        .collect();
+    for of in 1..12 {
+        assert_keys_partition(keys.iter().map(String::as_str), of);
+    }
 }
 
 #[test]

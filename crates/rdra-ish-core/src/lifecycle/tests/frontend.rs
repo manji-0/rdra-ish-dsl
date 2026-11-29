@@ -11,7 +11,7 @@
 //! explored naively and read by names alone (`Canon`), never through the builder's ids, so two
 //! builds compare whatever order their tables are in.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::num::NonZeroU8;
 
 use super::{repo_root, Bounds, Caps, Scope, TransitionSystem};
@@ -237,7 +237,8 @@ fn renamed(src: &str, ast: &Ast) -> String {
     out
 }
 
-/// The models of every corpus case and formal-verification sample.
+/// The models of every corpus case and formal-verification sample, each named by its path from
+/// the repository root, which is also the key its shard is drawn by (`super::in_shard`).
 fn models() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for dir in [
@@ -252,7 +253,8 @@ fn models() -> Vec<(String, String)> {
         paths.sort();
         for path in paths {
             let src = std::fs::read_to_string(&path).expect("a model");
-            out.push((path.display().to_string(), src));
+            let file = path.file_name().expect("a name").to_string_lossy();
+            out.push((format!("{dir}/{file}"), src));
         }
     }
     out
@@ -300,41 +302,67 @@ fn layouts(src: &str, rng: &mut Rng) -> Vec<Layout> {
     out
 }
 
-// The models in shards, so that each test stays in a pull request's 10 s a test.
-shards!(layouts_do_not_change_the_system, of 4:
+// The models in shards by name, so that each test stays in a pull request's 10 s a test; the
+// floor over all of them on main
+// (`layout_and_names_do_not_change_the_built_system_on_the_whole_corpus`).
+shards!(layouts_do_not_change_the_system, of 6:
     layout_and_names_do_not_change_the_built_system_shard_0 = 0,
     layout_and_names_do_not_change_the_built_system_shard_1 = 1,
     layout_and_names_do_not_change_the_built_system_shard_2 = 2,
     layout_and_names_do_not_change_the_built_system_shard_3 = 3,
+    layout_and_names_do_not_change_the_built_system_shard_4 = 4,
+    layout_and_names_do_not_change_the_built_system_shard_5 = 5,
 );
 
-/// Per shard, at least how many models it compares: more than 80 over the shards (95 on
-/// 2026-11-29).
-const COMPARED_AT_LEAST: [usize; 4] = [20, 20, 21, 20];
-const _: () = assert!(super::sum(&COMPARED_AT_LEAST) > 80);
+/// The shard counts of the tests of this file, for `every_model_is_in_one_shard`.
+const LAYOUT_SHARDS: usize = 6;
+const UNKNOWN_NAME_SHARDS: usize = 12;
 
 fn layouts_do_not_change_the_system(shard: usize, of: usize) {
+    assert_eq!(of, LAYOUT_SHARDS);
+    let (compared, refused) = compare_layouts(|name| super::in_shard(name, shard, of));
+    assert!(compared >= 1, "compared no model, left out {refused:?}");
+}
+
+/// Every model, on main only (.config/nextest.toml): the floor over the whole corpus, which no
+/// shard can hold without breaking when a case is added.
+#[test]
+fn layout_and_names_do_not_change_the_built_system_on_the_whole_corpus() {
+    let (compared, refused) = compare_layouts(|_| true);
+    assert!(
+        compared > 80,
+        "compared {compared} models, left out {refused:?}"
+    );
+}
+
+/// Each model `keep` admits, built in each of its layouts and compared with the first; fails on
+/// a difference. How many it compared, and per reason how many it left out.
+fn compare_layouts(keep: impl Fn(&str) -> bool) -> (usize, BTreeMap<&'static str, usize>) {
     let bounds = Bounds::uniform(NonZeroU8::new(2).expect("2 > 0"), 3);
-    let (mut compared, mut skipped) = (0, 0);
+    let mut compared = 0;
+    let mut refused: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut wrong = Vec::new();
-    for (i, (name, src)) in super::shard(models(), shard, of) {
-        // A generator of each model's own, so that a shard draws the layouts of its models
-        // whatever the other shards hold.
-        let mut rng =
-            Rng(0x7C15_9E37_79B9_7F4A ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    for (name, src) in models().into_iter().filter(|(name, _)| keep(name)) {
+        let mut refuse = |why| *refused.entry(why).or_insert(0) += 1;
+        // A generator of each model's own, drawn from its name, so that its layouts are the same
+        // whatever shard it is in and whatever models are added beside it.
+        let mut rng = Rng(0x7C15_9E37_79B9_7F4A ^ super::fnv1a(&name));
         let (ast, errors) = parse(&src);
         if !errors.is_empty() {
+            refuse("parse errors");
             continue;
         }
         let (model, diags) = build_model(&ast);
         if diags.iter().any(|d| !d.is_warning) {
+            refuse("model errors");
             continue;
         }
         let Some(ts) = build(&model, &bounds) else {
+            refuse("the build refuses it or it has a clock");
             continue;
         };
         let Some(base) = Canon::of(&ts, "") else {
-            skipped += 1;
+            refuse("past MOST_STATES states");
             continue;
         };
         compared += 1;
@@ -357,16 +385,23 @@ fn layouts_do_not_change_the_system(shard: usize, of: usize) {
             }
         }
     }
+    eprintln!("layouts: {compared} models compared, left out {refused:?}");
     assert!(
         wrong.is_empty(),
         "{} layouts differ:\n{}",
         wrong.len(),
         wrong.join("\n")
     );
-    assert!(
-        compared >= COMPARED_AT_LEAST[shard],
-        "compared {compared} models, skipped {skipped}"
-    );
+    (compared, refused)
+}
+
+/// The shards of this file's tests partition the models: each is in exactly one shard.
+#[test]
+fn every_model_is_in_one_shard() {
+    let models = models();
+    let names = || models.iter().map(|(name, _)| name.as_str());
+    super::assert_keys_partition(names(), LAYOUT_SHARDS);
+    super::assert_keys_partition(names(), UNKNOWN_NAME_SHARDS);
 }
 
 /// The first part of two canons that differs, for the failure message.
@@ -493,7 +528,7 @@ fn the_model_and_the_build_return_on_truncated_and_mutated_samples() {
     worker.join().expect("the worker ends");
 }
 
-shards!(unknown_names_are_reported, of 8:
+shards!(unknown_names_are_reported, of 12:
     an_unknown_name_in_place_of_any_reference_is_reported_shard_0 = 0,
     an_unknown_name_in_place_of_any_reference_is_reported_shard_1 = 1,
     an_unknown_name_in_place_of_any_reference_is_reported_shard_2 = 2,
@@ -502,36 +537,48 @@ shards!(unknown_names_are_reported, of 8:
     an_unknown_name_in_place_of_any_reference_is_reported_shard_5 = 5,
     an_unknown_name_in_place_of_any_reference_is_reported_shard_6 = 6,
     an_unknown_name_in_place_of_any_reference_is_reported_shard_7 = 7,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_8 = 8,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_9 = 9,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_10 = 10,
+    an_unknown_name_in_place_of_any_reference_is_reported_shard_11 = 11,
 );
-
-/// Per shard, at least how many references it probes: more than 500 over the even shards and
-/// over the odd ones, the two halves the test ran in before (2,117 in all on 2026-11-29, at
-/// least 209 a shard).
-const PROBED_AT_LEAST: [usize; 8] = [126; 8];
-const _: () = {
-    let (mut halves, mut i) = ([0, 0], 0);
-    while i < PROBED_AT_LEAST.len() {
-        halves[i % 2] += PROBED_AT_LEAST[i];
-        i += 1;
-    }
-    assert!(halves[0] > 500 && halves[1] > 500);
-};
 
 /// Claim F3: no reference is ignored without a word. In an error-free model, each occurrence
 /// of a declared name or column outside its own declaration is replaced, one at a time, by a
 /// name nothing declares; `build_model` must then report an error or a warning. A replacement
-/// it accepts silently is a reference the front end never resolved. The models in shards, so
-/// that each test stays in a pull request's 10 s a test.
+/// it accepts silently is a reference the front end never resolved. The models in shards by
+/// name, so that each test stays in a pull request's 10 s a test; the floor over all of them
+/// on main (`an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus`).
 fn unknown_names_are_reported(shard: usize, of: usize) {
+    assert_eq!(of, UNKNOWN_NAME_SHARDS);
+    let (probed, refused) = probe_unknown_names(|name| super::in_shard(name, shard, of));
+    assert!(probed >= 1, "probed no reference, left out {refused:?}");
+}
+
+/// Every model, on main only (.config/nextest.toml): the floor over the whole corpus, which no
+/// shard can hold without breaking when a case is added.
+#[test]
+fn an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus() {
+    let (probed, _) = probe_unknown_names(|_| true);
+    // 2,117 on 2026-11-29; more than 500 in each of the two halves the test once ran in.
+    assert!(probed > 1_000, "probed only {probed} references");
+}
+
+/// The probes of each model `keep` admits; fails on a silent one. How many it probed, and per
+/// reason how many models it left out.
+fn probe_unknown_names(keep: impl Fn(&str) -> bool) -> (usize, BTreeMap<&'static str, usize>) {
     let mut silent = Vec::new();
     let mut probed = 0;
-    for (_, (name, src)) in super::shard(models(), shard, of) {
+    let mut refused: BTreeMap<&'static str, usize> = BTreeMap::new();
+    for (name, src) in models().into_iter().filter(|(name, _)| keep(name)) {
         let (ast, errors) = parse(&src);
         if !errors.is_empty() {
+            *refused.entry("parse errors").or_insert(0) += 1;
             continue;
         }
         let (_, diags) = build_model(&ast);
         if diags.iter().any(|d| !d.is_warning) {
+            *refused.entry("model errors").or_insert(0) += 1;
             continue;
         }
         let warnings = diags.len();
@@ -609,16 +656,14 @@ fn unknown_names_are_reported(shard: usize, of: usize) {
             }
         }
     }
-    assert!(
-        probed >= PROBED_AT_LEAST[shard],
-        "probed only {probed} references"
-    );
+    eprintln!("unknown names: {probed} references probed, left out {refused:?}");
     assert!(
         silent.is_empty(),
         "{} silent:\n{}",
         silent.len(),
         silent.join("\n")
     );
+    (probed, refused)
 }
 
 /// Claim F4's regression: a property that compares two Int columns with `!=` reads both, even

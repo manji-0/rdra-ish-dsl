@@ -65,9 +65,10 @@ renaming that renames every occurrence, and every name derived from it, maps eac
 renamed one.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::layout_and_names_do_not_change_the_built_system_shard_0`
-to `_shard_3`, each on every fourth model, build every corpus case and formal-verification
+to `_shard_5`, the models in shards by path, build every corpus case and formal-verification
 sample that builds without an error (95 at two rows per entity and `Int 0..3`, up to 600
-states) and each of its four layouts, explore each system naively, and compare them by names. A planted fault, which clears the unique sets of the
+states; `::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus` holds the count
+on main) and each of its four layouts, explore each system naively, and compare them by names. A planted fault, which clears the unique sets of the
 first declared entity, is caught as a difference between the layouts. The test found the fault of
 `@unique` over an unknown column (below).
 
@@ -94,8 +95,10 @@ its own declaration by a name nothing declares makes `build_model` report an err
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
-to `_shard_7`, each on every eighth model, probe every corpus case and formal-verification
-sample, one probe per name and the kinds of the tokens around it (about 2,100 probes). The test found the fault of a bare
+to `_shard_11`, the models in shards by path, probe every corpus case and formal-verification
+sample, one probe per name and the kinds of the tokens around it (about 2,100 probes;
+`::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus` holds the count on
+main). The test found the fault of a bare
 right-hand column in a property (below).
 
 ### F4: a column a rule reads has a variable

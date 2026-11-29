@@ -82,6 +82,8 @@ struct Tally {
     violated: usize,
     /// Per reason, how many were skipped and the first of them.
     skipped: BTreeMap<String, (usize, String)>,
+    /// How many runs differ, and the differences.
+    differed: usize,
     wrong: Vec<String>,
 }
 
@@ -102,6 +104,7 @@ impl Tally {
                 self.violated += violated;
             }
             Outcome::Differs(ws) => {
+                self.differed += 1;
                 let at = format!(
                     "{name} at {} instances{}, int max {}",
                     bounds.instances,
@@ -117,6 +120,18 @@ impl Tally {
     fn skip(&mut self, why: String, name: &str) {
         let entry = self.skipped.entry(why).or_insert((0, name.to_string()));
         entry.0 += 1;
+    }
+
+    /// At least one system compared, and each of `given` runs compared, skipped with its
+    /// reason, or found different: none left out without a word.
+    fn holds_every_run(&self, given: usize) {
+        assert!(self.systems >= 1, "the shard compares no system");
+        let skipped: usize = self.skipped.values().map(|(n, _)| n).sum();
+        assert_eq!(
+            self.systems + skipped + self.differed,
+            given,
+            "a run was neither compared nor skipped with its reason"
+        );
     }
 
     fn report(&self, what: &str) {
@@ -166,61 +181,20 @@ fn corpus() -> Vec<(String, String)> {
     out
 }
 
-/// The sums of the first and of the second members of `floors`.
-const fn sums(floors: &[(usize, usize)]) -> (usize, usize) {
-    let (mut a, mut b, mut i) = (0, 0, 0);
-    while i < floors.len() {
-        a += floors[i].0;
-        b += floors[i].1;
-        i += 1;
-    }
-    (a, b)
-}
-
-// The builder's system equals the reference's on every corpus case and formal-verification
-// sample in the subset, at one and two instances and Int ranges 0..=2 and 0..=5; the corpus
-// in shards, so that each stays in a pull request's 10 s a test.
-shards!(builder_agrees_on_the_corpus, of 10:
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_0 = 0,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_1 = 1,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_2 = 2,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_3 = 3,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_4 = 4,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_5 = 5,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_6 = 6,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_7 = 7,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_8 = 8,
-    the_builder_agrees_with_the_reference_on_the_corpus_shard_9 = 9,
-);
-
-/// Per shard, at least how many systems it compares and how many violated rules it finds.
-/// 212 systems and 43 violated rules on 2026-11-29 (91 and 15 before keys and quantifiers),
-/// at least 205 and 40 over the shards and the runs of `MAIN_ONLY` (a system and a violated
-/// rule each): a case that leaves the subset, or a subset that shrinks, shows here.
-const CORPUS_AT_LEAST: [(usize, usize); 10] = [
-    (16, 2),
-    (20, 3),
-    (21, 4),
-    (21, 5),
-    (20, 2),
-    (20, 4),
-    (21, 4),
-    (23, 5),
-    (21, 5),
-    (20, 4),
-];
-const _: () = assert!(
-    sums(&CORPUS_AT_LEAST).0 + MAIN_ONLY.len() >= 205
-        && sums(&CORPUS_AT_LEAST).1 + MAIN_ONLY.len() >= 40
-);
-
 /// The bounds of each corpus run: a case at one of them.
 fn corpus_bounds() -> [Bounds; 3] {
     [bounds(1, 5), bounds(2, 5), bounds(2, 2)]
 }
 
+/// The key a corpus run is sharded by (`super::in_shard`): the case's file name and the index
+/// of its bound, so that the runs of a large case spread over shards and every run keeps its
+/// shard whatever cases are added.
+fn run_key(name: &str, b: usize) -> String {
+    format!("{name}@{b}")
+}
+
 /// The corpus runs (a case and an index into `corpus_bounds`) the shards leave to
-/// `the_builder_agrees_with_the_reference_on_the_largest_corpus_runs`, on main only
+/// `the_builder_agrees_with_the_reference_on_the_whole_corpus`, on main only
 /// (.config/nextest.toml): each takes about 1.7 s in a debug build here and 8 s on the
 /// runner, so a shard that holds one passes the 8 s line of the slow list on its own.
 const MAIN_ONLY: [(&str, usize); 2] = [
@@ -255,62 +229,91 @@ fn compare_corpus_runs<'a>(runs: impl Iterator<Item = (&'a (String, String), usi
     tally
 }
 
+// The builder's system equals the reference's on every corpus case and formal-verification
+// sample in the subset, at one and two instances and Int ranges 0..=2 and 0..=5; the runs in
+// shards by name, so that each stays in a pull request's 10 s a test. The floors over all of
+// them are checked on main (`the_builder_agrees_with_the_reference_on_the_whole_corpus`).
+shards!(builder_agrees_on_the_corpus, of 10:
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_1 = 1,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_2 = 2,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_3 = 3,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_4 = 4,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_5 = 5,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_6 = 6,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_7 = 7,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_8 = 8,
+    the_builder_agrees_with_the_reference_on_the_corpus_shard_9 = 9,
+);
+
+/// The shard counts of the tests above and below, for `every_corpus_run_is_in_one_shard`.
+const CORPUS_SHARDS: usize = 10;
+const CERTIFY_SHARDS: usize = 8;
+
 fn builder_agrees_on_the_corpus(shard: usize, of: usize) {
-    // A shard holds runs, a case at one of the bounds, so that a large case spreads over
-    // shards; the runs of `MAIN_ONLY` are left to the test below.
+    assert_eq!(of, CORPUS_SHARDS);
     let cases = corpus();
-    let runs = super::shard(corpus_runs(&cases), shard, of)
-        .map(|(_, run)| run)
-        .filter(|((name, _), b)| !main_only(name, *b));
-    let tally = compare_corpus_runs(runs);
+    let runs: Vec<_> = corpus_runs(&cases)
+        .filter(|((name, _), b)| {
+            super::in_shard(&run_key(name, *b), shard, of) && !main_only(name, *b)
+        })
+        .collect();
+    let given = runs.len();
+    let tally = compare_corpus_runs(runs.into_iter());
     tally.report(&format!("corpus shard {shard} of {of}"));
-    let (systems, violated) = CORPUS_AT_LEAST[shard];
+    tally.holds_every_run(given);
+}
+
+/// Every corpus run, those of `MAIN_ONLY` with them, on main only (.config/nextest.toml): the
+/// floors over the whole corpus, which no shard can hold without breaking when a case is added.
+#[test]
+fn the_builder_agrees_with_the_reference_on_the_whole_corpus() {
+    let cases = corpus();
+    let tally = compare_corpus_runs(corpus_runs(&cases));
+    tally.report("corpus");
+    tally.holds_every_run(cases.len() * corpus_bounds().len());
+    // 212 systems and 43 violated rules on 2026-11-29 (91 and 15 before keys and
+    // quantifiers): a case that leaves the subset, or a subset that shrinks, shows here.
     assert!(
-        tally.systems >= systems,
+        tally.systems >= 205,
         "only {} systems compared",
         tally.systems
     );
     assert!(
-        tally.violated >= violated,
+        tally.violated >= 40,
         "only {} violated rules",
         tally.violated
     );
 }
 
-/// The runs of `MAIN_ONLY`, which the shards above leave out, on main only
-/// (.config/nextest.toml); its one-instance run stays in a shard. Each names a corpus case
-/// and is compared, so the shards and this test together cover every run.
+/// The shards of the corpus tests partition their runs: each run, a case at one bound, is in
+/// exactly one shard; and each run of `MAIN_ONLY` is a corpus run.
 #[test]
-fn the_builder_agrees_with_the_reference_on_the_largest_corpus_runs() {
+fn every_corpus_run_is_in_one_shard() {
     let cases = corpus();
-    let runs: Vec<_> = corpus_runs(&cases)
-        .filter(|((name, _), b)| main_only(name, *b))
+    let keys: Vec<String> = corpus_runs(&cases)
+        .map(|((name, _), b)| run_key(name, b))
         .collect();
-    assert_eq!(
-        runs.len(),
-        MAIN_ONLY.len(),
-        "a run of MAIN_ONLY is no corpus run"
-    );
-    let tally = compare_corpus_runs(runs.into_iter());
-    tally.report("the largest corpus runs");
-    assert_eq!(
-        tally.systems,
-        MAIN_ONLY.len(),
-        "a run of MAIN_ONLY was skipped"
-    );
-    assert_eq!(
-        tally.violated,
-        MAIN_ONLY.len(),
-        "a run of MAIN_ONLY lost its violated rule"
-    );
+    super::assert_keys_partition(keys.iter().map(String::as_str), CORPUS_SHARDS);
+    let certify_keys: Vec<String> = (cases.iter())
+        .flat_map(|(name, _)| (0..2).map(move |b| run_key(name, b)))
+        .collect();
+    super::assert_keys_partition(certify_keys.iter().map(String::as_str), CERTIFY_SHARDS);
+    for (name, b) in MAIN_ONLY {
+        assert!(
+            corpus_runs(&cases).any(|((n, _), k)| n == name && k == b),
+            "{name} at bound {b} of MAIN_ONLY is no corpus run"
+        );
+    }
 }
 
 // `verify --certify` (`certify_all`) on every corpus case and formal-verification sample the
 // build holds to the reference, at the bound `states` defaults to and at three instances of
 // the first entity beside one of the rest: no difference on the whole system or on any cone,
 // and the traces of every violation pass C20 (`compare_run` counts a trace fault as a
-// difference). The corpus in shards, as above.
-shards!(certify_on_the_corpus, of 7:
+// difference). The runs in shards by name, as above; the floors over all of them on main
+// (`certify_finds_no_difference_on_the_whole_corpus`).
+shards!(certify_on_the_corpus, of 8:
     certify_finds_no_difference_on_the_corpus_shard_0 = 0,
     certify_finds_no_difference_on_the_corpus_shard_1 = 1,
     certify_finds_no_difference_on_the_corpus_shard_2 = 2,
@@ -318,34 +321,40 @@ shards!(certify_on_the_corpus, of 7:
     certify_finds_no_difference_on_the_corpus_shard_4 = 4,
     certify_finds_no_difference_on_the_corpus_shard_5 = 5,
     certify_finds_no_difference_on_the_corpus_shard_6 = 6,
+    certify_finds_no_difference_on_the_corpus_shard_7 = 7,
 );
 
-/// Per shard, at least how many whole systems and cones it compares. 140 whole systems and 238
-/// cones on 2026-11-29 (68 and 82 before keys and quantifiers), at least 135 and 230 over the
-/// shards: a subset that shrinks, or a cone left out, shows here.
-const CERTIFY_AT_LEAST: [(usize, usize); 7] = [
-    (19, 31),
-    (18, 33),
-    (21, 39),
-    (19, 37),
-    (20, 36),
-    (22, 32),
-    (16, 22),
-];
-const _: () = assert!(sums(&CERTIFY_AT_LEAST).0 >= 135 && sums(&CERTIFY_AT_LEAST).1 >= 230);
-
-fn certify_on_the_corpus(shard: usize, of: usize) {
-    let one = |_: &SemanticModel| Bounds::STATES;
-    let per_entity = |model: &SemanticModel| {
+/// The bounds `certify_finds_no_difference_on_the_corpus_shard_*` certify each case at.
+fn certify_bounds() -> [&'static dyn Fn(&SemanticModel) -> Bounds; 2] {
+    fn one(_: &SemanticModel) -> Bounds {
+        Bounds::STATES
+    }
+    fn per_entity(model: &SemanticModel) -> Bounds {
         let mut b = bounds(1, 3);
         if let Some((_, e)) = model.entities.iter().next() {
             b.per_entity
                 .insert(e.id.clone(), NonZeroU8::new(3).expect("3 > 0"));
         }
         b
-    };
-    let (whole, cones) = CERTIFY_AT_LEAST[shard];
-    certify_corpus(&[&one, &per_entity], (shard, of), whole, cones);
+    }
+    [&one, &per_entity]
+}
+
+fn certify_on_the_corpus(shard: usize, of: usize) {
+    assert_eq!(of, CERTIFY_SHARDS);
+    let found = certify_corpus(&certify_bounds(), |key| super::in_shard(key, shard, of));
+    found.holds_every_run();
+}
+
+/// As the shards above on every run, on main only (.config/nextest.toml): the floors over the
+/// whole corpus.
+#[test]
+fn certify_finds_no_difference_on_the_whole_corpus() {
+    let found = certify_corpus(&certify_bounds(), |_| true);
+    found.holds_every_run();
+    // 140 whole systems and 238 cones on 2026-11-29 (68 and 82 before keys and quantifiers): a
+    // subset that shrinks, or a cone left out, shows here.
+    found.at_least(135, 230);
 }
 
 /// As above at the bound `verify` defaults to, on main only (.config/nextest.toml).
@@ -353,48 +362,107 @@ fn certify_on_the_corpus(shard: usize, of: usize) {
 fn certify_finds_no_difference_on_the_corpus_at_two_instances() {
     // 73 whole systems and 122 cones on 2026-11-29 (37 and 44 before keys and quantifiers);
     // the rest pass 20,000 states.
-    certify_corpus(&[&|_: &SemanticModel| Bounds::VERIFY], (0, 1), 70, 115);
+    let found = certify_corpus(&[&|_: &SemanticModel| Bounds::VERIFY], |_| true);
+    found.at_least(70, 115);
 }
 
-/// `certify_all` on the corpus at each of `at`'s bounds, the runs (a case at one bound) of
-/// shard `shard.0` of `shard.1`; at least `whole` whole systems and `cones` cones compared.
+/// What `certify_corpus` compared and refused.
+struct Certified {
+    runs: usize,
+    wholes: usize,
+    coned: usize,
+    /// Per reason, how many runs had no whole system compared.
+    refused: BTreeMap<String, usize>,
+    /// Per reason, how many cones were skipped.
+    cones_skipped: BTreeMap<String, usize>,
+}
+
+impl Certified {
+    /// At least one whole system compared, and every run compared or refused with a reason.
+    fn holds_every_run(&self) {
+        assert!(self.wholes >= 1, "the shard compares no whole system");
+        let refused: usize = self.refused.values().sum();
+        assert_eq!(
+            self.wholes + refused,
+            self.runs,
+            "a run was neither compared nor refused with its reason"
+        );
+    }
+
+    fn at_least(&self, whole: usize, cones: usize) {
+        let wholes = self.wholes;
+        let coned = self.coned;
+        assert!(wholes >= whole, "only {wholes} whole systems compared");
+        assert!(coned >= cones, "only {coned} cones compared");
+    }
+}
+
+/// `certify_all` on the corpus at each of `at`'s bounds, on the runs (a case at one bound)
+/// whose `run_key` `keep` admits; fails on a difference.
 fn certify_corpus(
     at: &[&dyn Fn(&SemanticModel) -> Bounds],
-    (shard, of): (usize, usize),
-    whole: usize,
-    cones: usize,
-) {
-    let (mut wholes, mut coned, mut wrong) = (0, 0, Vec::new());
+    keep: impl Fn(&str) -> bool,
+) -> Certified {
+    let mut found = Certified {
+        runs: 0,
+        wholes: 0,
+        coned: 0,
+        refused: BTreeMap::new(),
+        cones_skipped: BTreeMap::new(),
+    };
+    let mut wrong = Vec::new();
     let cases = corpus();
-    let runs = (0..cases.len()).flat_map(|case| (0..at.len()).map(move |b| (case, b)));
-    for (_, (case, bounds_of)) in super::shard(runs, shard, of) {
-        let (name, src) = &cases[case];
-        let Some(model) = try_model(src) else {
-            continue;
-        };
-        let b = at[bounds_of](&model);
-        let ts = TransitionSystem::build(&model, b.clone(), &Scope::ALL).ts;
-        if ts.reference().is_none() {
-            continue;
-        }
-        for (what, found) in ts.certify_all(MOST_STATES) {
-            match found {
-                Outcome::Compared { .. } if what == "the whole system" => wholes += 1,
-                Outcome::Compared { .. } => coned += 1,
-                Outcome::Skipped(_) => {}
-                Outcome::Differs(ws) => wrong.push(format!(
-                    "{name} at {}{}: {what}: {}",
-                    b.instances,
-                    b.per_entity_note(),
-                    ws.join("; ")
-                )),
+    for (name, src) in &cases {
+        for (k, bounds_of) in at.iter().enumerate() {
+            if !keep(&run_key(name, k)) {
+                continue;
             }
+            found.runs += 1;
+            let mut refuse = |why: &str| *found.refused.entry(why.to_string()).or_default() += 1;
+            let Some(model) = try_model(src) else {
+                refuse("does not build");
+                continue;
+            };
+            let b = bounds_of(&model);
+            let ts = TransitionSystem::build(&model, b.clone(), &Scope::ALL).ts;
+            if ts.reference().is_none() {
+                refuse("the build attached no reference");
+                continue;
+            }
+            let mut whole = false;
+            for (what, outcome) in ts.certify_all(MOST_STATES) {
+                let is_whole = what == "the whole system";
+                whole |= is_whole;
+                match outcome {
+                    Outcome::Compared { .. } if is_whole => found.wholes += 1,
+                    Outcome::Compared { .. } => found.coned += 1,
+                    Outcome::Skipped(why) if is_whole => {
+                        *found.refused.entry(why).or_default() += 1;
+                    }
+                    Outcome::Skipped(why) => *found.cones_skipped.entry(why).or_default() += 1,
+                    Outcome::Differs(ws) => wrong.push(format!(
+                        "{name} at {}{}: {what}: {}",
+                        b.instances,
+                        b.per_entity_note(),
+                        ws.join("; ")
+                    )),
+                }
+            }
+            assert!(whole, "{name}: certify_all reports no whole system");
         }
     }
-    eprintln!("certify: {wholes} whole systems and {coned} cones compared");
+    eprintln!(
+        "certify: {} whole systems and {} cones compared of {} runs",
+        found.wholes, found.coned, found.runs
+    );
+    for (why, n) in &found.refused {
+        eprintln!("  refused {n}: {why}");
+    }
+    for (why, n) in &found.cones_skipped {
+        eprintln!("  cones skipped {n}: {why}");
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(wholes >= whole, "only {wholes} whole systems compared");
-    assert!(coned >= cones, "only {coned} cones compared");
+    found
 }
 
 /// The builder's system equals the reference's on random models of the subset (`gen.rs`):

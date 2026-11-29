@@ -461,9 +461,10 @@ methods that can panic, which the lints do not flag. Two more lint sites, in
 
 D, termination and panics: `tests/totality.rs::token_soup_terminates_without_panicking` runs
 1,500 sequences of up to 40 grammar words and junk tokens.
-`::truncated_and_mutated_samples_terminate_without_panicking_shard_0` to `_shard_3` run a prefix
-and a mutation of every sample and corpus file under 20 KB, where a mutation deletes, duplicates
-or replaces a run of bytes, each shard every fourth input. `::truncated_and_mutated_large_samples_terminate_without_panicking` runs three
+`::truncated_and_mutated_samples_terminate_without_panicking_shard_0` to `_shard_5`, the files
+in shards by path, run a prefix and a mutation of every sample and corpus file under 20 KB, where
+a mutation deletes, duplicates or replaces a run of bytes.
+`::truncated_and_mutated_large_samples_terminate_without_panicking` runs three
 prefixes and three mutations of every file of 20 KB or more. Each call runs under a 20-second
 watchdog, so a hang fails the test.
 
