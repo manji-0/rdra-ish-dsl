@@ -89,6 +89,7 @@ not (
       | test(=lifecycle::tests::reduce::a_stopped_entity_cone_leaves_its_room_to_the_cones_after_it)
       | test(=lifecycle::tests::reduce::an_entity_cone_up_to_symmetry_decides_what_its_plain_run_left_open)
       | test(=lifecycle::tests::reference::the_builder_agrees_with_the_reference_on_many_random_models)
+      | test(=lifecycle::tests::reference::the_builder_agrees_with_the_reference_on_many_random_keyed_models)
       | test(=lifecycle::tests::reference::certify_finds_no_difference_on_the_corpus_at_two_instances)
       | test(=lifecycle::tests::reference::proofs::rules_proved_on_random_models_hold_at_wider_int_ranges)))
   | (binary_id(rdra-ish-cli) & test(=verify::bfs::tests::tlc_reads_no_stopped_entity_cone))

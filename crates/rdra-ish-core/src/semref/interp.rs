@@ -5,8 +5,9 @@
 //! D1 to D16 of docs/theory/semantics.md, not `lifecycle/build`.
 //!
 //! A state is a `Vec` per entity of a `Row` per slot, each value a plain enum with `i64`
-//! integers and Enum values by name, so no width can wrap and no encoding can merge two
-//! values. Everything outside the subset is refused by `RefModel::read` with a reason.
+//! integers and Enum values by name, and each owner a parent slot or `None`, so no width can
+//! wrap and no encoding can merge two values. Everything outside the subset is refused by
+//! `RefModel::read` with a reason.
 //!
 //! In the subset:
 //! - entities with Enum, Bool and Int columns (Money, Decimal, Date and DateTime read as
@@ -15,38 +16,59 @@
 //!   By D2 an Int-typed column is a number only where something writes or compares a number
 //!   to it (`numbers`); otherwise it is null or present under `@null`, and has no variable
 //!   without it;
-//! - `creates`, `updates` and `deletes` of one entity per use case, which is then one
-//!   transaction group; an entity no use case creates is pre-existing;
+//! - `relate` keys of shape N:1, 1:N and 1:1, with child-side ranges, `.optional()` and any
+//!   `.on_delete`, at most one key between two entities and none from an entity to itself:
+//!   the owner of each child slot (D2), its start by Any, Identity or Base (D4), the parent a
+//!   created child is bound to (D7), the delete guard of D9, and the rules `MinCard_*`,
+//!   `MaxCard_*`, `Unique_<Child>_<role>` and `DanglingKey_*` (D16). A key's columns have no
+//!   variable: the owner stands for them;
+//! - `creates`, `updates` and `deletes` of one entity per use case, or of two entities one key
+//!   joins (one transaction group, D6): a created child of the other row takes it as its owner,
+//!   an updated child must belong to it (beside an update or delete of the parent) or moves to
+//!   it (beside its create; under `.optional()`, only an unlinked one); an entity no use case
+//!   creates is pre-existing;
 //! - `sets(UC, E.c == v)` with `v` an Enum value, `true`/`false`, an Int in `0..=m`, `null`,
 //!   or `present` (one successor per Int in `0..=m` on a nullable Int), with or without
 //!   `.when(Cond)`;
 //! - `transitions(UC, E.c, a -> b)` on an Enum column, with choices and `.when(Cond)`;
-//! - `applies_to(Cond, UC)` whose `holds` body compares columns of the use case's entity;
+//! - `applies_to(Cond, UC)` and `.when(Cond)` whose `holds` body compares columns of one
+//!   entity per atom: a row the step writes, a parent of one through its key, a child of one
+//!   through its key, or an entity no key joins to the step's rows (any present row); a body
+//!   that compares one entity may end in `.has`, `.none`, `.at_most`, `.at_least` or
+//!   `.exactly`, counting on the pre-state the present rows the one key between the two links
+//!   to the compared row, or every row when no key joins them (D5);
 //! - the rules `forbidden`, `invariant(..).when(..).then(..)`, `required`, `exclusive` on one
-//!   entity (with `.when(Cond)`), and `@check`;
+//!   entity (with `.when(Cond)`), `@check`, and the quantifier rules
+//!   `invariant(E).when(..).has/none/at_most/at_least/exactly(R ..)` (`Quantifier_<E>_<i>`);
 //! - comparisons `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in` of a column with a
 //!   literal, `null`, `present`, or another column of the entity.
 //!
-//! Out (refused): `relate` and every owner, key and cardinality rule; `@unique`; variations
-//! and `chooses`; `drives`; `links`/`relinks`/`unlinks`; copies; `invokes` and APIs;
-//! `triggers`; published entities; `@derived`; `now` and the clock; multi-entity rules and
-//! quantifiers; `after` assertions; use cases that write two entities (joins, transaction
-//! groups); `transitions` on a created row; and temporal properties, which this interpreter
-//! does not evaluate (they read no state the subset leaves out, so a model that has them is
-//! still compared on its state graph and rules; a property that compares with `now` adds the
-//! clock, and the harness skips the model).
+//! Out (refused): N:M keys and junctions, several keys between two entities, a key from an
+//! entity to itself, `@soft_delete`; `@unique`; variations and `chooses`; `drives`;
+//! `links`/`relinks`/`unlinks`; copies; `invokes` and APIs; `triggers`; published entities;
+//! `@derived`; `now` and the clock; multi-entity rules; `.along` and `.role` on a rule, a
+//! quantifier or a `holds` body; a quantifier over the parent of a row the step creates, or
+//! whose rows a key joins to another row the step binds; `after` assertions;
+//! use cases that write three entities, or two no one key joins (a split use case), or that
+//! delete a child beside its parent's write; a guard read
+//! that a key joins to a row the step only reads; `transitions` on a created row; and temporal
+//! properties, which this interpreter does not evaluate (they read no state the subset leaves
+//! out, so a model that has them is still compared on its state graph and rules; a property
+//! that compares with `now` adds the clock, and the harness skips the model).
 //!
 //! Readings it shares with the builder, so a fault there is not one this interpreter sees:
 //! which Int-typed columns are numbers (`numbers` restates `build/naming.rs`'s rule from the
 //! model), the rule names (`Forbidden_<E>_<i>` with `i` the rule's index among all
-//! `forbidden` rules, and so on), and the parser and `build_model`, which both sides read.
+//! `forbidden` rules, `MinCard_<Child>_<role>` with the role or the parent id, and so on), the
+//! key facts `analysis::fk` writes (`SemanticModel::foreign_keys`), and the parser and
+//! `build_model`, which both sides read.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::model::{
     CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, ConditionKey, CrossCmpRhs,
-    CrossConstraintScope, CrossEntityCondition, EffectValue, EntityCondition, EntityKey, NodeRef,
-    RelKind, RuleRef, SemanticModel, SetValue, TemporalExpr, TemporalRhs, UseCaseKey,
+    CrossConstraintScope, CrossEntityCondition, EffectValue, EntityCondition, EntityKey, Max, Min,
+    NodeRef, RelKind, RuleRef, SemanticModel, SetValue, TemporalExpr, TemporalRhs, UseCaseKey,
 };
 
 /// One value of a column.
@@ -85,6 +107,8 @@ pub struct Row {
     pub ex: Ex,
     /// Per column of the entity, in declaration order.
     pub vals: Vec<Val>,
+    /// Per key of the entity (`Ent::keys`): the parent slot it names, `None` when unlinked.
+    pub owners: Vec<Option<usize>>,
 }
 
 /// Per entity of `RefModel::ents`, per slot.
@@ -97,7 +121,8 @@ pub enum Ty {
     Int,
     /// null or present: a `@null` column of a type with no other lifecycle value.
     Opaque,
-    /// A String column without `@null`: no variable; reading it is out of the subset.
+    /// No variable: a String column without `@null`, a non-null Int-typed column nothing reads
+    /// as a number, or a key column. Reading it is out of the subset.
     Unread,
 }
 
@@ -109,12 +134,48 @@ pub struct Col {
     pub base: Val,
 }
 
+/// How the owner of a pre-existing child slot starts (D4, clause 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    /// At its base value.
+    Base,
+    /// Any parent slot, and `None` under `.optional()`.
+    Any,
+    /// Slot `i` under parent slot `i`.
+    Identity,
+}
+
+/// One key of a child entity: its owner (D2).
+#[derive(Clone, Debug)]
+pub struct Key {
+    /// The model's key, `SemanticModel::foreign_keys` index; it names the system's owner.
+    pub fk: usize,
+    pub parent: usize,
+    pub optional: bool,
+    start: Start,
+    /// A delete of the parent waits until no present child names it (D9): `.on_delete` unset,
+    /// `restrict` or `no_action`.
+    restricts: bool,
+}
+
+impl Key {
+    /// D3: unlinked under `.optional()`, else parent slot 0.
+    pub fn base(&self) -> Option<usize> {
+        match self.optional {
+            true => None,
+            false => Some(0),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Ent {
     pub name: String,
     pub cols: Vec<Col>,
     pub slots: usize,
     pub pre_existing: bool,
+    /// The keys whose child this entity is.
+    pub keys: Vec<Key>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +212,39 @@ enum Expr {
     Or(Vec<Expr>),
 }
 
+/// How a quantifier compares its count of matching linked rows (D5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Count {
+    /// `.has`: at least one.
+    Has,
+    /// `.none`: none.
+    None,
+    AtMost(usize),
+    AtLeast(usize),
+    Exactly(usize),
+}
+
+/// How a quantifier's rows link to the row it hangs off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Linked {
+    /// The counted entity's key `k` names the row.
+    Down(usize),
+    /// The row's key `k` names the counted row.
+    Up(usize),
+    /// No key joins the two: every present row.
+    Every,
+}
+
+/// `.has/.none/.at_most/.at_least/.exactly(R.c ..)`: the present rows of `ent` linked to a row
+/// that match `body`, counted (D5).
+#[derive(Clone, Debug)]
+struct Quant {
+    count: Count,
+    ent: usize,
+    linked: Linked,
+    body: Expr,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Create,
@@ -158,32 +252,98 @@ enum Kind {
     Delete,
 }
 
+/// Which row a guard's atoms on one entity read (D6, "Conditions as guards").
+#[derive(Clone, Debug, PartialEq)]
+enum At {
+    /// The step's row `Act::params[i]`: on the post-state when created, else the pre-state.
+    Param(usize),
+    /// The parent row `Act::parents[j]` the step binds.
+    Parent(usize),
+    /// Some present row of `ent` whose key `key` names the slot of `Act::params[param]`.
+    Child {
+        ent: usize,
+        key: usize,
+        param: usize,
+    },
+    /// Some present row of `ent`, which no key joins to the step's rows.
+    Free(usize),
+}
+
+/// The atoms of a guard on one entity, the row they read, and the quantifiers that hang off
+/// that row, read on the pre-state.
+#[derive(Clone, Debug)]
+struct Read {
+    at: At,
+    body: Expr,
+    quants: Vec<Quant>,
+}
+
+/// A conjunction of reads.
+type Guard = Vec<Read>;
+
 /// One value a written column may take, under the guard of its line.
 #[derive(Clone, Debug)]
 struct Choice {
     val: Val,
-    /// Present for a `.when` line or arm; read on the pre-state of an updated row and on
-    /// the post-state of a created one.
-    guard: Option<Expr>,
+    /// Present for a `.when` line or arm.
+    guard: Option<Guard>,
     /// For an arm: the value the column must hold before the step.
     from: Option<Val>,
+}
+
+/// A row the step writes.
+#[derive(Clone, Debug)]
+struct Param {
+    ent: usize,
+    kind: Kind,
+}
+
+/// A parent row the step only reads, on key `key` of `Act::params[param]` (D7 `Parent`).
+#[derive(Clone, Debug, PartialEq)]
+struct ParentParam {
+    param: usize,
+    key: usize,
+}
+
+/// The key between the step's two rows: `child`'s key `key` names `parent`.
+#[derive(Clone, Copy, Debug)]
+struct Link {
+    child: usize,
+    key: usize,
+    parent: usize,
 }
 
 #[derive(Clone, Debug)]
 struct Act {
     name: String,
-    ent: usize,
-    kind: Kind,
-    guard: Vec<Expr>,
-    /// Per written column, the values it may take.
-    writes: Vec<(usize, Vec<Choice>)>,
+    params: Vec<Param>,
+    parents: Vec<ParentParam>,
+    link: Option<Link>,
+    guard: Guard,
+    /// Per written column of a param, the values it may take.
+    writes: Vec<(usize, usize, Vec<Choice>)>,
+}
+
+#[derive(Clone, Debug)]
+enum Body {
+    /// Holds on every present row of the entity.
+    Row(usize, Expr),
+    /// Every present parent slot has a present child on the key (`child`, `key`).
+    MinCard(usize, usize),
+    /// No present parent slot has more than `most` present children on the key.
+    MaxCard(usize, usize, usize),
+    /// No two present children name one parent slot.
+    Unique(usize, usize),
+    /// Every present child names a present parent, or none under `.optional()`.
+    Dangling(usize, usize),
+    /// On every present row of the entity where the guard holds, the quantifier holds.
+    Quant(usize, Expr, Quant),
 }
 
 #[derive(Clone, Debug)]
 pub struct Rule {
     pub name: String,
-    ent: usize,
-    body: Expr,
+    body: Body,
 }
 
 /// The subset of a model at one bound.
@@ -194,12 +354,16 @@ pub struct RefModel {
     pub rules: Vec<Rule>,
 }
 
-/// The explored graph.
+/// The explored graph. A state's id is its index in `states`.
 pub struct Explored {
-    pub initial: BTreeSet<RState>,
-    pub states: BTreeSet<RState>,
-    /// `(from, use case, to)`.
-    pub edges: BTreeSet<(RState, String, RState)>,
+    /// Every reachable state, each once.
+    pub states: Vec<RState>,
+    /// The ids of the initial states.
+    pub initial: Vec<usize>,
+    /// The use cases the edges name, by id.
+    pub acts: Vec<String>,
+    /// `(from, use case, to)`, by id.
+    pub edges: BTreeSet<(usize, usize, usize)>,
     /// The rules some reachable state breaks.
     pub violated: BTreeSet<String>,
 }
@@ -208,6 +372,23 @@ type Why = String;
 
 fn out<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(why.into())
+}
+
+/// Every pick of one member from each list, the first list varying slowest.
+fn product(lists: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut acc: Vec<Vec<usize>> = vec![Vec::new()];
+    for list in lists {
+        acc = (acc.iter())
+            .flat_map(|pre| {
+                list.iter().map(move |x| {
+                    let mut v = pre.clone();
+                    v.push(*x);
+                    v
+                })
+            })
+            .collect();
+    }
+    acc
 }
 
 impl RefModel {
@@ -227,9 +408,9 @@ impl RefModel {
         .read(slots)
     }
 
-    /// The initial rows of entity `e`: present for a pre-existing entity, else absent, every
-    /// column at its base value (D3, D4).
-    pub fn initial_rows(&self, e: usize) -> Vec<Row> {
+    /// The rows of entity `e` that a cone leaving `e` out reads: present for a pre-existing
+    /// entity, else absent, every column and owner at its base value (D3).
+    pub fn left_out_rows(&self, e: usize) -> Vec<Row> {
         let e = &self.ents[e];
         let ex = if e.pre_existing {
             Ex::Present
@@ -239,16 +420,108 @@ impl RefModel {
         let row = Row {
             ex,
             vals: e.cols.iter().map(|c| c.base.clone()).collect(),
+            owners: e.keys.iter().map(Key::base).collect(),
         };
         vec![row; e.slots]
     }
 
-    /// The one initial state (D4).
-    pub fn initial(&self) -> RState {
-        (0..self.ents.len()).map(|e| self.initial_rows(e)).collect()
+    /// The owners slot `i` of entity `e` may start with on key `k` (D4, clause 3).
+    fn starts(&self, e: usize, k: usize, i: usize) -> Vec<Option<usize>> {
+        let (ent, key) = (&self.ents[e], &self.ents[e].keys[k]);
+        match (ent.pre_existing, key.start) {
+            (false, _) | (true, Start::Base) => vec![key.base()],
+            (true, Start::Identity) => vec![Some(i)],
+            (true, Start::Any) => {
+                let none = key.optional.then_some(None);
+                let slots = self.ents[key.parent].slots;
+                none.into_iter().chain((0..slots).map(Some)).collect()
+            }
+        }
     }
 
-    /// Every step from `s`: the use case, and the state it leads to, by action then slot.
+    /// How many initial states there are, saturating: the product of the owners each slot
+    /// may start with, computed without listing the states.
+    pub fn initial_count(&self) -> usize {
+        let mut n: usize = 1;
+        for (e, ent) in self.ents.iter().enumerate() {
+            for k in 0..ent.keys.len() {
+                for i in 0..ent.slots {
+                    n = n.saturating_mul(self.starts(e, k, i).len());
+                }
+            }
+        }
+        n
+    }
+
+    /// Whether `s` is an initial state as a system that holds owner `k` of entity `e` only
+    /// where `held(e, k)` sees it: every row as D4 starts it, each held owner one its slot may
+    /// start with and every other owner at its base value. Decides membership without
+    /// listing the states.
+    pub fn admits_initial(&self, s: &RState, held: impl Fn(usize, usize) -> bool) -> bool {
+        (self.ents.iter().enumerate()).all(|(e, ent)| {
+            let rows = self.left_out_rows(e);
+            (rows.iter().zip(&s[e]).enumerate()).all(|(i, (base, row))| {
+                row.ex == base.ex
+                    && row.vals == base.vals
+                    && (0..ent.keys.len()).all(|k| match held(e, k) {
+                        true => self.starts(e, k, i).contains(&row.owners[k]),
+                        false => row.owners[k] == base.owners[k],
+                    })
+            })
+        })
+    }
+
+    /// The initial states (D4): every component at its base value, every slot of a
+    /// pre-existing entity present, and each owner of a pre-existing child by its start, the
+    /// choices independent per slot. There are `initial_count` of them.
+    pub fn initial_states(&self) -> BTreeSet<RState> {
+        let mut states: Vec<RState> = vec![Vec::new()];
+        for (e, ent) in self.ents.iter().enumerate() {
+            let rows = self.left_out_rows(e);
+            // Per slot, per key: the owners it may start with.
+            let mut picks: Vec<Vec<Row>> = Vec::new();
+            for (i, row) in rows.into_iter().enumerate() {
+                let mut options = vec![row];
+                for k in 0..ent.keys.len() {
+                    let starts = self.starts(e, k, i);
+                    options = (options.iter())
+                        .flat_map(|r| {
+                            starts.iter().map(move |o| {
+                                let mut r = r.clone();
+                                r.owners[k] = *o;
+                                r
+                            })
+                        })
+                        .collect();
+                }
+                picks.push(options);
+            }
+            let mut next = Vec::new();
+            for s in &states {
+                let mut partial: Vec<Vec<Row>> = vec![Vec::new()];
+                for options in &picks {
+                    partial = (partial.iter())
+                        .flat_map(|p| {
+                            options.iter().map(move |r| {
+                                let mut p = p.clone();
+                                p.push(r.clone());
+                                p
+                            })
+                        })
+                        .collect();
+                }
+                for rows in partial {
+                    let mut s = s.clone();
+                    s.push(rows);
+                    next.push(s);
+                }
+            }
+            states = next;
+        }
+        states.into_iter().collect()
+    }
+
+    /// Every step from `s`: the use case, and the state it leads to, by action then binding.
     pub fn steps(&self, s: &RState) -> Vec<(String, RState)> {
         (self.acts.iter())
             .flat_map(|act| {
@@ -264,110 +537,309 @@ impl RefModel {
         Some(self.successors(act, s))
     }
 
-    /// Whether some present row of `s` breaks rule `name`; `None` when no rule has that name.
+    /// Whether `s` breaks rule `name`; `None` when no rule has that name.
     pub fn breaks(&self, name: &str, s: &RState) -> Option<bool> {
         let r = self.rules.iter().find(|r| r.name == name)?;
-        Some((s[r.ent].iter()).any(|row| row.ex == Ex::Present && !holds(&r.body, row)))
+        Some(self.broken(&r.body, s))
+    }
+
+    fn broken(&self, body: &Body, s: &RState) -> bool {
+        let present = |row: &&Row| row.ex == Ex::Present;
+        // Per present parent slot of the key, its present children.
+        let children = |c: usize, k: usize| -> Vec<usize> {
+            let p = self.ents[c].keys[k].parent;
+            (0..self.ents[p].slots)
+                .filter(|&j| s[p][j].ex == Ex::Present)
+                .map(|j| {
+                    (s[c].iter().filter(present))
+                        .filter(|row| row.owners[k] == Some(j))
+                        .count()
+                })
+                .collect()
+        };
+        match body {
+            Body::Row(e, x) => s[*e].iter().filter(present).any(|row| !holds(x, row)),
+            Body::MinCard(c, k) => children(*c, *k).contains(&0),
+            Body::MaxCard(c, k, most) => children(*c, *k).iter().any(|n| n > most),
+            Body::Unique(c, k) => {
+                let named: Vec<usize> = (s[*c].iter().filter(present))
+                    .filter_map(|row| row.owners[*k])
+                    .collect();
+                let distinct: BTreeSet<usize> = named.iter().copied().collect();
+                distinct.len() != named.len()
+            }
+            Body::Dangling(c, k) => {
+                let key = &self.ents[*c].keys[*k];
+                s[*c]
+                    .iter()
+                    .filter(present)
+                    .any(|row| match row.owners[*k] {
+                        Some(j) => s[key.parent][j].ex != Ex::Present,
+                        None => !key.optional,
+                    })
+            }
+            Body::Quant(e, guard, q) => (s[*e].iter().enumerate()).any(|(j, row)| {
+                row.ex == Ex::Present && holds(guard, row) && !quant_holds(q, s, row, j)
+            }),
+        }
     }
 
     /// Explores every reachable state; `None` past `cap` states.
     pub fn explore(&self, cap: usize) -> Option<Explored> {
-        let init = self.initial();
-        let mut seen: BTreeSet<RState> = BTreeSet::new();
+        if self.initial_count() > cap {
+            return None;
+        }
+        let mut ids: HashMap<RState, usize> = HashMap::new();
+        let mut states: Vec<RState> = Vec::new();
+        for s in self.initial_states() {
+            ids.insert(s.clone(), states.len());
+            states.push(s);
+        }
+        if states.len() > cap {
+            return None;
+        }
+        let initial = (0..states.len()).collect();
         let mut edges = BTreeSet::new();
-        let mut queue = VecDeque::new();
-        seen.insert(init.clone());
-        queue.push_back(init.clone());
-        while let Some(s) = queue.pop_front() {
-            for act in &self.acts {
+        let mut at = 0;
+        while at < states.len() {
+            let s = states[at].clone();
+            for (a, act) in self.acts.iter().enumerate() {
                 for t in self.successors(act, &s) {
-                    if seen.insert(t.clone()) {
-                        if seen.len() > cap {
-                            return None;
+                    let to = match ids.get(&t) {
+                        Some(&id) => id,
+                        None => {
+                            if states.len() == cap {
+                                return None;
+                            }
+                            ids.insert(t.clone(), states.len());
+                            states.push(t);
+                            states.len() - 1
                         }
-                        queue.push_back(t.clone());
-                    }
-                    edges.insert((s.clone(), act.name.clone(), t));
+                    };
+                    edges.insert((at, a, to));
                 }
             }
+            at += 1;
         }
         let violated = (self.rules.iter())
-            .filter(|r| seen.iter().any(|s| self.breaks(&r.name, s) == Some(true)))
+            .filter(|r| states.iter().any(|s| self.broken(&r.body, s)))
             .map(|r| r.name.clone())
             .collect();
         Some(Explored {
-            initial: BTreeSet::from([init]),
-            states: seen,
+            states,
+            initial,
+            acts: self.acts.iter().map(|a| a.name.clone()).collect(),
             edges,
             violated,
         })
     }
 
-    /// Every state one step of `act` leads to from `s`.
+    /// Every state one step of `act` leads to from `s`: one per binding of its rows (D7) and
+    /// per choice (D8).
     fn successors(&self, act: &Act, s: &RState) -> Vec<RState> {
-        let ent = &self.ents[act.ent];
-        let rows = &s[act.ent];
-        let slots: Vec<usize> = match act.kind {
-            // The lowest absent slot (D7): a deleted slot is never reused.
-            Kind::Create => rows
-                .iter()
-                .position(|r| r.ex == Ex::Absent)
-                .into_iter()
-                .collect(),
-            Kind::Update | Kind::Delete => (0..rows.len())
-                .filter(|&k| rows[k].ex == Ex::Present)
-                .collect(),
-        };
+        let slots: Vec<Vec<usize>> = (act.params.iter())
+            .map(|p| {
+                let rows = &s[p.ent];
+                match p.kind {
+                    // The lowest absent slot (D7): a deleted slot is never reused.
+                    Kind::Create => (rows.iter().position(|r| r.ex == Ex::Absent))
+                        .into_iter()
+                        .collect(),
+                    Kind::Update | Kind::Delete => (0..rows.len())
+                        .filter(|&k| rows[k].ex == Ex::Present)
+                        .collect(),
+                }
+            })
+            .collect();
         let mut out = Vec::new();
-        for k in slots {
-            let pre = &rows[k];
-            let start = match act.kind {
-                Kind::Create => Row {
-                    ex: Ex::Present,
-                    vals: ent.cols.iter().map(|c| c.base.clone()).collect(),
-                },
-                Kind::Delete => Row {
-                    ex: Ex::Deleted,
-                    vals: ent.cols.iter().map(|c| c.base.clone()).collect(),
-                },
-                Kind::Update => pre.clone(),
-            };
-            // Each written column's choices, each the product of the others'.
-            let mut posts: Vec<(Row, Vec<&Choice>)> = vec![(start, Vec::new())];
-            for (col, options) in &act.writes {
-                let mut next = Vec::new();
-                for (row, taken) in &posts {
-                    for o in options {
-                        if o.from.as_ref().is_some_and(|f| *f != pre.vals[*col]) {
-                            continue;
-                        }
-                        let mut row = row.clone();
-                        row.vals[*col] = o.val.clone();
-                        let mut taken = taken.clone();
-                        taken.push(o);
-                        next.push((row, taken));
+        for bound in product(&slots) {
+            // A created child's parent is any present slot; an existing child's is its owner,
+            // which must be present.
+            let parents: Vec<Vec<usize>> = (act.parents.iter())
+                .map(|pp| {
+                    let p = &act.params[pp.param];
+                    let key = &self.ents[p.ent].keys[pp.key];
+                    let present = |q: &usize| s[key.parent][*q].ex == Ex::Present;
+                    match p.kind {
+                        Kind::Create => (0..self.ents[key.parent].slots).filter(present).collect(),
+                        Kind::Update | Kind::Delete => (s[p.ent][bound[pp.param]].owners[pp.key])
+                            .filter(present)
+                            .into_iter()
+                            .collect(),
                     }
-                }
-                posts = next;
-            }
-            for (post, taken) in posts {
-                // An updated row's guards read the pre-state, a created row's the post-state.
-                let read = if act.kind == Kind::Create { &post } else { pre };
-                let guards = act
-                    .guard
-                    .iter()
-                    .chain(taken.iter().filter_map(|o| o.guard.as_ref()));
-                if guards.into_iter().all(|g| holds(g, read)) {
-                    let mut t = s.clone();
-                    t[act.ent][k] = post;
-                    out.push(t);
-                }
+                })
+                .collect();
+            for read in product(&parents) {
+                self.bound_successors(act, s, &bound, &read, &mut out);
             }
         }
         out
     }
 
-    /// `s` as text: `Item#1{present, n=3}` per slot.
+    /// The successors of `act` from `s` with its rows at slots `bound` and its parent rows at
+    /// `read`.
+    fn bound_successors(
+        &self,
+        act: &Act,
+        s: &RState,
+        bound: &[usize],
+        read: &[usize],
+        out: &mut Vec<RState>,
+    ) {
+        let pre: Vec<&Row> = (act.params.iter().zip(bound))
+            .map(|(p, &k)| &s[p.ent][k])
+            .collect();
+        if let Some(l) = act.link {
+            let owner = pre[l.child].owners[l.key];
+            let key = &self.ents[act.params[l.child].ent].keys[l.key];
+            match (act.params[l.child].kind, act.params[l.parent].kind) {
+                (Kind::Create, _) => {}
+                // An existing child moves to a created parent; under `.optional()` only an
+                // unlinked one (D8).
+                (_, Kind::Create) => {
+                    if key.optional && owner.is_some() {
+                        return;
+                    }
+                }
+                // An existing child must belong to the parent the step also writes.
+                _ => {
+                    if owner != Some(bound[l.parent]) {
+                        return;
+                    }
+                }
+            }
+        }
+        // D9: no present child names a deleted slot on a key that restricts the delete, apart
+        // from a child the same step deletes.
+        for (i, p) in act.params.iter().enumerate() {
+            if p.kind != Kind::Delete {
+                continue;
+            }
+            for (x, xe) in self.ents.iter().enumerate() {
+                for (k, key) in xe.keys.iter().enumerate() {
+                    if key.parent != p.ent || !self.restricts(x, k) {
+                        continue;
+                    }
+                    let deleted_here = |j: usize| {
+                        (act.params.iter().zip(bound))
+                            .any(|(q, &b)| q.ent == x && q.kind == Kind::Delete && b == j)
+                    };
+                    let named = (s[x].iter().enumerate()).any(|(j, row)| {
+                        row.ex == Ex::Present && row.owners[k] == Some(bound[i]) && !deleted_here(j)
+                    });
+                    if named {
+                        return;
+                    }
+                }
+            }
+        }
+        let start: Vec<Row> = (act.params.iter().zip(&pre))
+            .map(|(p, pre)| {
+                let ent = &self.ents[p.ent];
+                let base = || ent.cols.iter().map(|c| c.base.clone()).collect();
+                match p.kind {
+                    Kind::Create => Row {
+                        ex: Ex::Present,
+                        vals: base(),
+                        owners: ent.keys.iter().map(Key::base).collect(),
+                    },
+                    // A deleted row keeps its keys (language reference, "Deleting a parent").
+                    Kind::Delete => Row {
+                        ex: Ex::Deleted,
+                        vals: base(),
+                        owners: pre.owners.clone(),
+                    },
+                    Kind::Update => (*pre).clone(),
+                }
+            })
+            .collect();
+        let mut start = start;
+        for (pp, q) in act.parents.iter().zip(read) {
+            if act.params[pp.param].kind == Kind::Create {
+                start[pp.param].owners[pp.key] = Some(*q);
+            }
+        }
+        if let Some(l) = act.link {
+            let kinds = (act.params[l.child].kind, act.params[l.parent].kind);
+            if kinds.0 == Kind::Create || kinds.1 == Kind::Create {
+                start[l.child].owners[l.key] = Some(bound[l.parent]);
+            }
+        }
+        // Each written column's choices, each the product of the others'.
+        let mut posts: Vec<(Vec<Row>, Vec<&Choice>)> = vec![(start, Vec::new())];
+        for (param, col, options) in &act.writes {
+            let mut next = Vec::new();
+            for (rows, taken) in &posts {
+                for o in options {
+                    if (o.from.as_ref()).is_some_and(|f| *f != pre[*param].vals[*col]) {
+                        continue;
+                    }
+                    let mut rows = rows.clone();
+                    rows[*param].vals[*col] = o.val.clone();
+                    let mut taken = taken.clone();
+                    taken.push(o);
+                    next.push((rows, taken));
+                }
+            }
+            posts = next;
+        }
+        for (post, taken) in posts {
+            let ctx = Ctx {
+                act,
+                s,
+                bound,
+                read,
+                pre: &pre,
+                post: &post,
+            };
+            let mut guards =
+                std::iter::once(&act.guard).chain(taken.iter().filter_map(|o| o.guard.as_ref()));
+            if guards.all(|g| self.guard_holds(g, &ctx)) {
+                let mut t = s.clone();
+                for ((p, &k), row) in act.params.iter().zip(bound).zip(post) {
+                    t[p.ent][k] = row;
+                }
+                out.push(t);
+            }
+        }
+    }
+
+    /// Whether a delete of a parent on key `k` of entity `x` waits for its children (D9).
+    fn restricts(&self, x: usize, k: usize) -> bool {
+        self.ents[x].keys[k].restricts
+    }
+
+    fn guard_holds(&self, g: &Guard, c: &Ctx) -> bool {
+        // The atoms on a row, and the quantifiers hanging off it on the pre-state: a row the
+        // step creates is not among the counted rows, and one it updates is read as it was.
+        let on = |r: &Read, row: &Row, pre: &Row, slot: usize| {
+            holds(&r.body, row) && r.quants.iter().all(|q| quant_holds(q, c.s, pre, slot))
+        };
+        g.iter().all(|r| match &r.at {
+            At::Param(i) => {
+                let row = match c.act.params[*i].kind {
+                    Kind::Create => &c.post[*i],
+                    Kind::Update | Kind::Delete => c.pre[*i],
+                };
+                on(r, row, c.pre[*i], c.bound[*i])
+            }
+            At::Parent(j) => {
+                let pp = &c.act.parents[*j];
+                let parent = self.ents[c.act.params[pp.param].ent].keys[pp.key].parent;
+                let row = &c.s[parent][c.read[*j]];
+                on(r, row, row, c.read[*j])
+            }
+            At::Child { ent, key, param } => (c.s[*ent].iter().enumerate()).any(|(j, row)| {
+                row.ex == Ex::Present
+                    && row.owners[*key] == Some(c.bound[*param])
+                    && on(r, row, row, j)
+            }),
+            At::Free(e) => (c.s[*e].iter().enumerate())
+                .any(|(j, row)| row.ex == Ex::Present && on(r, row, row, j)),
+        })
+    }
+
+    /// `s` as text: `Item#1{present, n=3, Shop=#2}` per slot.
     pub fn show(&self, s: &RState) -> String {
         let mut parts = Vec::new();
         for (e, rows) in self.ents.iter().zip(s) {
@@ -377,14 +849,55 @@ impl RefModel {
                     Ex::Present => "present",
                     Ex::Deleted => "deleted",
                 };
-                let cols: Vec<String> = (e.cols.iter().zip(&row.vals))
+                let mut cols: Vec<String> = (e.cols.iter().zip(&row.vals))
                     .filter(|(c, _)| c.ty != Ty::Unread)
                     .map(|(c, v)| format!("{}={v}", c.name))
                     .collect();
+                for (key, owner) in e.keys.iter().zip(&row.owners) {
+                    let to = match owner {
+                        Some(q) => format!("#{}", q + 1),
+                        None => "null".into(),
+                    };
+                    cols.push(format!("{}={to}", self.ents[key.parent].name));
+                }
                 parts.push(format!("{}#{}{{{ex}, {}}}", e.name, k + 1, cols.join(", ")));
             }
         }
         parts.join(" ")
+    }
+}
+
+/// What a guard reads in one binding of a step.
+struct Ctx<'a> {
+    act: &'a Act,
+    s: &'a RState,
+    bound: &'a [usize],
+    read: &'a [usize],
+    pre: &'a [&'a Row],
+    post: &'a [Row],
+}
+
+/// Whether quantifier `q` holds of the row `row` at slot `slot` in `s`: it counts the present
+/// rows of its entity linked to that row that match its body (D5; an unlinked owner links
+/// nothing).
+fn quant_holds(q: &Quant, s: &RState, row: &Row, slot: usize) -> bool {
+    let n = (s[q.ent].iter().enumerate())
+        .filter(|(j, r)| {
+            r.ex == Ex::Present
+                && match q.linked {
+                    Linked::Down(k) => r.owners[k] == Some(slot),
+                    Linked::Up(k) => row.owners[k] == Some(*j),
+                    Linked::Every => true,
+                }
+                && holds(&q.body, r)
+        })
+        .count();
+    match q.count {
+        Count::Has => n >= 1,
+        Count::None => n == 0,
+        Count::AtMost(k) => n <= k,
+        Count::AtLeast(k) => n >= k,
+        Count::Exactly(k) => n == k,
     }
 }
 
@@ -456,6 +969,9 @@ struct Reader<'m> {
     numeric: HashSet<(EntityKey, String)>,
 }
 
+/// A use case's writes: per entity it writes, how; and its `applies_to` guards.
+type Writes = BTreeMap<UseCaseKey, (Vec<(EntityKey, Kind)>, Vec<ConditionKey>)>;
+
 impl Reader<'_> {
     fn read(mut self, slots: impl Fn(&str) -> usize) -> Result<RefModel, Why> {
         let m = self.model;
@@ -463,35 +979,101 @@ impl Reader<'_> {
         // After the refusals, so a model outside the subset costs only them.
         self.numeric = numbers(m);
         let writes = self.writes()?;
+        if !m.publication.is_empty() {
+            return out("exposes/shares");
+        }
+        for (i, (key, _)) in m.entities.iter().enumerate() {
+            self.ent_of.insert(key, i);
+        }
+        let created =
+            |k: EntityKey| (writes.values()).any(|(ws, _)| ws.contains(&(k, Kind::Create)));
+        let deleted =
+            |k: EntityKey| (writes.values()).any(|(ws, _)| ws.contains(&(k, Kind::Delete)));
         let mut ents = Vec::new();
         for (key, e) in &m.entities {
-            if !m.publication.is_empty() {
-                return out("exposes/shares");
-            }
             if !e.unique_constraints.is_empty() {
                 return out("@unique");
             }
+            let mut keys = Vec::new();
+            let mut key_cols: HashSet<&str> = HashSet::new();
+            for (id, fk) in m.foreign_keys().filter(|(_, fk)| fk.child == key) {
+                if fk.parent == key {
+                    return out("a key from an entity to itself");
+                }
+                if fk.columns.is_empty() {
+                    return out("a key the analysis rejected");
+                }
+                if m.keys_between(fk.child, fk.parent).count() > 1 {
+                    return out("several keys between two entities");
+                }
+                key_cols.extend(fk.columns.iter().map(|(c, _)| c.as_str()));
+                let child_slots = slots(&e.id);
+                let parent = &m.entities[fk.parent];
+                let parent_slots = slots(&parent.id);
+                // D4, clause 3.
+                let start = if created(key) || (fk.optional() && created(fk.parent)) {
+                    Start::Base
+                } else if fk.unique() || fk.children.min == Min::One {
+                    if child_slots > parent_slots {
+                        return out("an Identity start with more child slots than parent slots");
+                    }
+                    Start::Identity
+                } else {
+                    Start::Any
+                };
+                // D9: the delete guard, and `DanglingKey_*` beside it.
+                let restricts = fk.delete_rejected();
+                keys.push((
+                    Key {
+                        fk: id.index(),
+                        parent: self.ent_of[&fk.parent],
+                        optional: fk.optional(),
+                        start,
+                        restricts,
+                    },
+                    fk,
+                ));
+            }
             let mut cols = Vec::new();
             for c in &e.columns {
+                if c.is_soft_delete {
+                    return out("@soft_delete");
+                }
+                // D2: a key column has no variable; the owner stands for it.
+                if key_cols.contains(c.name.as_str()) {
+                    cols.push(Col {
+                        name: c.name.clone(),
+                        ty: Ty::Unread,
+                        nullable: c.is_nullable,
+                        base: Val::Null,
+                    });
+                    continue;
+                }
                 let numeric = self.numeric.contains(&(key, c.name.clone()));
                 cols.push(self.column(c, numeric)?);
             }
-            let created = writes
-                .values()
-                .any(|(ek, kind, _)| *ek == key && *kind == Kind::Create);
-            self.ent_of.insert(key, ents.len());
             ents.push(Ent {
                 name: e.id.clone(),
                 cols,
                 slots: slots(&e.id),
-                pre_existing: !created,
+                pre_existing: !created(key),
+                keys: keys.into_iter().map(|(k, _)| k).collect(),
             });
         }
         let mut acts = Vec::new();
-        for (uc, (ek, kind, guards)) in &writes {
-            acts.push(self.action(&ents, *uc, *ek, *kind, guards)?);
+        for (uc, (ws, guards)) in &writes {
+            acts.push(self.action(&ents, *uc, ws, guards)?);
         }
-        let rules = self.rules(&ents)?;
+        let mut rules = self.rules(&ents)?;
+        self.key_rules(&ents, &created, &deleted, &mut rules);
+        // A rule name another rule or a property id takes is renamed apart by the build
+        // (`_2`, `_3`, ..), a reading of the names this interpreter does not restate.
+        let mut taken: HashSet<&str> = (m.temporal_properties.iter())
+            .map(|p| p.id.as_str())
+            .collect();
+        if !rules.iter().all(|r| taken.insert(r.name.as_str())) {
+            return out("a rule name another rule or a property takes");
+        }
         Ok(RefModel { ents, acts, rules })
     }
 
@@ -502,7 +1084,6 @@ impl Reader<'_> {
             ("drives", m.proposition_effects.len()),
             ("chooses", m.column_choices.len()),
             ("links/relinks/unlinks", m.links.len()),
-            ("a quantifier rule", m.quantifier_constraints.len()),
             (
                 "a multi-entity forbidden",
                 m.cross_forbidden_constraints.len(),
@@ -511,7 +1092,6 @@ impl Reader<'_> {
             ("after(..).assert", m.temporal_assertions.len()),
             ("counted triggers", m.counted_triggers.len()),
             ("an .apart() write", m.apart_writes.len()),
-            ("a foreign key", m.foreign_keys().count()),
             ("a junction", m.junction_keys.len()),
         ];
         match lists.iter().find(|(_, n)| *n > 0) {
@@ -520,9 +1100,8 @@ impl Reader<'_> {
         }
     }
 
-    /// Per use case that writes: its one entity, how, and its `applies_to` guards.
-    #[allow(clippy::type_complexity)]
-    fn writes(&self) -> Result<BTreeMap<UseCaseKey, (EntityKey, Kind, Vec<ConditionKey>)>, Why> {
+    /// Per use case that writes: each entity it writes and how, and its `applies_to` guards.
+    fn writes(&self) -> Result<Writes, Why> {
         let m = self.model;
         let mut crud: BTreeMap<UseCaseKey, Vec<(EntityKey, Kind)>> = BTreeMap::new();
         let mut guards: BTreeMap<UseCaseKey, Vec<ConditionKey>> = BTreeMap::new();
@@ -544,10 +1123,11 @@ impl Reader<'_> {
                 RelKind::Triggers => return out("triggers"),
                 RelKind::Invokes => return out("invokes"),
                 RelKind::Compensates => return out("compensates"),
-                RelKind::RelateOneToOne
-                | RelKind::RelateOneToMany
-                | RelKind::RelateManyToOne
-                | RelKind::RelateManyToMany => return out("relate"),
+                RelKind::RelateManyToMany => return out("an N:M relate"),
+                // The key facts of `SemanticModel::foreign_keys`, read with the entities.
+                RelKind::RelateOneToOne | RelKind::RelateOneToMany | RelKind::RelateManyToOne => {
+                    continue
+                }
                 // Lifecycle facts read from their own lists, or no lifecycle fact at all.
                 RelKind::Transitions
                 | RelKind::Guards
@@ -599,19 +1179,27 @@ impl Reader<'_> {
         let mut writes = BTreeMap::new();
         for (uc, ws) in crud {
             let ents: BTreeSet<EntityKey> = ws.iter().map(|(e, _)| *e).collect();
-            if ents.len() != 1 {
-                return out("a use case that writes two entities");
+            let mut per = Vec::new();
+            for e in &ents {
+                let creates = ws.contains(&(*e, Kind::Create));
+                let deletes = ws.contains(&(*e, Kind::Delete));
+                per.push(match (creates, deletes) {
+                    (true, true) => return out("a use case that creates and deletes a row"),
+                    (true, false) => (*e, Kind::Create),
+                    (false, true) => (*e, Kind::Delete),
+                    (false, false) => (*e, Kind::Update),
+                });
             }
-            let creates = ws.iter().any(|(_, k)| *k == Kind::Create);
-            let deletes = ws.iter().any(|(_, k)| *k == Kind::Delete);
-            let kind = match (creates, deletes) {
-                (true, true) => return out("a use case that creates and deletes"),
-                (true, false) => Kind::Create,
-                (false, true) => Kind::Delete,
-                (false, false) => Kind::Update,
-            };
+            match per.as_slice() {
+                [_] => {}
+                // D6: two rows one key joins are one transaction group; any other pair is a
+                // split use case.
+                [(a, _), (b, _)] if m.keys_between(*a, *b).count() == 1 => {}
+                [_, _] => return out("a use case that writes two entities no one key joins"),
+                _ => return out("a use case that writes three entities"),
+            }
             let g = guards.remove(&uc).unwrap_or_default();
-            writes.insert(uc, (ws[0].0, kind, g));
+            writes.insert(uc, (per, g));
         }
         if guards.keys().any(|uc| !m.use_cases.contains_key(*uc)) {
             return out("a guard on an unknown use case");
@@ -795,80 +1383,200 @@ impl Reader<'_> {
             .collect()
     }
 
-    /// The comparisons of `cond`'s `holds` body, every one on entity `e`.
-    fn body(&self, ents: &[Ent], e: usize, cond: ConditionKey) -> Result<Vec<Expr>, Why> {
+    /// A comparison of a multi-entity form, and the entity it reads.
+    fn cross(&self, ents: &[Ent], c: &CrossEntityCondition) -> Result<(usize, Expr), Why> {
+        Ok(match c {
+            CrossEntityCondition::Equals { column, value } => {
+                let e = self.ent_of[&column.entity];
+                let x = self.cmp(ents, e, &column.column, CmpOpModel::Eq, Rhs0::Value(value))?;
+                (e, x)
+            }
+            CrossEntityCondition::Comparison(p) => {
+                let e = self.ent_of[&p.lhs.entity];
+                let rhs = match &p.rhs {
+                    CrossCmpRhs::Column(c) if c.entity == p.lhs.entity => Rhs0::Column(&c.column),
+                    CrossCmpRhs::Column(_) => {
+                        return out("a comparison of columns of two entities")
+                    }
+                    CrossCmpRhs::IntLit(n) => Rhs0::Int(*n),
+                    CrossCmpRhs::Now => Rhs0::Now,
+                    CrossCmpRhs::Value(v) => Rhs0::Value(v),
+                    CrossCmpRhs::Values(vs) => Rhs0::Values(vs),
+                };
+                (e, self.cmp(ents, e, &p.lhs.column, p.op, rhs)?)
+            }
+            CrossEntityCondition::Mark { .. } => return out("a run or raised mark"),
+        })
+    }
+
+    /// The conjunction of `conds`, every one on entity `e`.
+    fn on_one(&self, ents: &[Ent], e: usize, conds: &[CrossEntityCondition]) -> Result<Expr, Why> {
+        let mut xs = Vec::new();
+        for c in conds {
+            let (x, atom) = self.cross(ents, c)?;
+            if x != e {
+                return out("a quantifier or rule condition on another entity");
+            }
+            xs.push(atom);
+        }
+        Ok(Expr::And(xs))
+    }
+
+    /// The quantifier `q` hanging off a row of entity `x`: linked through the one key between
+    /// `x` and the counted entity, or every row when none joins them (the counted row is its
+    /// own instance, also of `x`'s entity).
+    fn quant(
+        &self,
+        ents: &[Ent],
+        x: usize,
+        q: &crate::model::RelatedQuantifier,
+    ) -> Result<Quant, Why> {
+        use crate::model::{CountBound, QuantifierKind};
+        if !q.by.is_empty() {
+            return out("a quantifier with .role");
+        }
+        let r = self.ent_of[&q.related];
+        let down = ents[r].keys.iter().position(|k| k.parent == x);
+        let up = ents[x].keys.iter().position(|k| k.parent == r);
+        let linked = match (r == x, down, up) {
+            (true, ..) | (false, None, None) => Linked::Every,
+            (false, Some(k), None) => Linked::Down(k),
+            (false, None, Some(k)) => Linked::Up(k),
+            (false, Some(_), Some(_)) => return out("a quantifier two keys join"),
+        };
+        let n = usize::from;
+        let count = match q.kind {
+            QuantifierKind::Has => Count::Has,
+            QuantifierKind::None => Count::None,
+            QuantifierKind::Count { bound, n: k } => match bound {
+                CountBound::AtMost => Count::AtMost(n(k)),
+                CountBound::AtLeast => Count::AtLeast(n(k)),
+                CountBound::Exactly => Count::Exactly(n(k)),
+            },
+        };
+        Ok(Quant {
+            count,
+            ent: r,
+            linked,
+            body: self.on_one(ents, r, &q.conditions)?,
+        })
+    }
+
+    /// The comparisons of `cond`'s `holds` body, each with the entity it reads, grouped by
+    /// entity in the order they first appear; a body with quantifiers compares one entity,
+    /// and they hang off its row.
+    #[allow(clippy::type_complexity)]
+    fn body(
+        &self,
+        ents: &[Ent],
+        cond: ConditionKey,
+    ) -> Result<Vec<(usize, Expr, Vec<Quant>)>, Why> {
         let Some(body) = &self.model.conditions[cond].body else {
             return Ok(Vec::new());
         };
-        if !body.quantifiers.is_empty()
-            || !body.by.is_empty()
-            || !matches!(body.along, CrossConstraintScope::GlobalProduct)
-        {
-            return out("a holds body with .has/.none/.along/.role");
+        if !body.by.is_empty() || !matches!(body.along, CrossConstraintScope::GlobalProduct) {
+            return out("a holds body with .along/.role");
         }
-        let on = |k: EntityKey| -> Result<(), Why> {
-            match self.ent_of.get(&k) {
-                Some(&x) if x == e => Ok(()),
-                _ => out("a holds body that reads another entity"),
-            }
-        };
-        let mut atoms = Vec::new();
+        let mut groups: Vec<(usize, Vec<Expr>)> = Vec::new();
         for c in &body.conds {
-            atoms.push(match c {
-                CrossEntityCondition::Equals { column, value } => {
-                    on(column.entity)?;
-                    self.cmp(ents, e, &column.column, CmpOpModel::Eq, Rhs0::Value(value))?
-                }
-                CrossEntityCondition::Comparison(p) => {
-                    on(p.lhs.entity)?;
-                    let rhs = match &p.rhs {
-                        CrossCmpRhs::Column(c) => {
-                            on(c.entity)?;
-                            Rhs0::Column(&c.column)
-                        }
-                        CrossCmpRhs::IntLit(n) => Rhs0::Int(*n),
-                        CrossCmpRhs::Now => Rhs0::Now,
-                        CrossCmpRhs::Value(v) => Rhs0::Value(v),
-                        CrossCmpRhs::Values(vs) => Rhs0::Values(vs),
-                    };
-                    self.cmp(ents, e, &p.lhs.column, p.op, rhs)?
-                }
-                CrossEntityCondition::Mark { .. } => return out("a run or raised mark"),
-            });
+            let (e, atom) = self.cross(ents, c)?;
+            match groups.iter_mut().find(|(x, _)| *x == e) {
+                Some((_, xs)) => xs.push(atom),
+                None => groups.push((e, vec![atom])),
+            }
         }
-        Ok(atoms)
+        let mut quants = Vec::new();
+        if !body.quantifiers.is_empty() {
+            let [(x, _)] = groups.as_slice() else {
+                return out("a quantified holds body that compares no entity or several");
+            };
+            for q in &body.quantifiers {
+                quants.push(self.quant(ents, *x, q)?);
+            }
+        }
+        Ok(groups
+            .into_iter()
+            .map(|(e, xs)| (e, Expr::And(xs), std::mem::take(&mut quants)))
+            .collect())
     }
 
-    fn guard(
-        &self,
-        ents: &[Ent],
-        e: usize,
-        cond: Option<ConditionKey>,
-    ) -> Result<Option<Expr>, Why> {
-        cond.map(|c| self.body(ents, e, c).map(Expr::And))
-            .transpose()
+    /// The comparisons of `cond`'s `holds` body, every one on entity `e` (a rule's `.when`).
+    fn local_body(&self, ents: &[Ent], e: usize, cond: ConditionKey) -> Result<Vec<Expr>, Why> {
+        let mut out_ = Vec::new();
+        for (x, body, quants) in self.body(ents, cond)? {
+            if x != e {
+                return out("a holds body that reads another entity");
+            }
+            if !quants.is_empty() {
+                return out("a rule's .when with a quantifier");
+            }
+            out_.push(body);
+        }
+        Ok(out_)
     }
 
     fn action(
         &self,
         ents: &[Ent],
         uc: UseCaseKey,
-        ek: EntityKey,
-        kind: Kind,
+        ws: &[(EntityKey, Kind)],
         guards: &[ConditionKey],
     ) -> Result<Act, Why> {
         let m = self.model;
-        let e = self.ent_of[&ek];
+        let params: Vec<Param> = (ws.iter())
+            .map(|(k, kind)| Param {
+                ent: self.ent_of[k],
+                kind: *kind,
+            })
+            .collect();
+        let param_of = |k: EntityKey| params.iter().position(|p| p.ent == self.ent_of[&k]);
+        // The key between two written rows, and which way it runs.
+        let mut link = None;
+        if let [a, b] = params.as_slice() {
+            let find = |c: usize, p: usize| ents[c].keys.iter().position(|k| k.parent == p);
+            let (child, key, parent) = match (find(a.ent, b.ent), find(b.ent, a.ent)) {
+                (Some(k), _) => (0, k, 1),
+                (None, Some(k)) => (1, k, 0),
+                (None, None) => return out("two written rows no key joins"),
+            };
+            match (params[child].kind, params[parent].kind) {
+                (Kind::Create, Kind::Create | Kind::Update) => {}
+                (Kind::Update, Kind::Create | Kind::Update | Kind::Delete) => {}
+                _ => return out("a use case that creates or deletes a child beside a delete or create of its parent"),
+            }
+            link = Some(Link { child, key, parent });
+        }
+        let mut b = ActBuilder {
+            ents,
+            params: &params,
+            parents: Vec::new(),
+            reads: Vec::new(),
+            quants: Vec::new(),
+        };
+        // D7: a created child's parent on a mandatory key it does not take from the step.
+        for (i, p) in params.iter().enumerate() {
+            if p.kind != Kind::Create {
+                continue;
+            }
+            for (k, key) in ents[p.ent].keys.iter().enumerate() {
+                let linked = link.is_some_and(|l| l.child == i && l.key == k);
+                if !linked && !key.optional {
+                    b.parents.push(ParentParam { param: i, key: k });
+                }
+            }
+        }
         let mut guard = Vec::new();
         for c in guards {
-            guard.extend(self.body(ents, e, *c)?);
+            guard.extend(b.resolve(self.body(ents, *c)?)?);
         }
-        let mut writes: BTreeMap<usize, Vec<Choice>> = BTreeMap::new();
-        let mut sets: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+        let mut writes: BTreeMap<(usize, usize), Vec<Choice>> = BTreeMap::new();
+        let mut sets: BTreeMap<(usize, usize), Vec<bool>> = BTreeMap::new();
         for ce in m.column_effects.iter().filter(|ce| ce.origin == uc) {
             let SetValue::Value(v) = &ce.value else {
                 return out("a copy");
             };
+            let i = param_of(ce.entity).ok_or("a sets of an entity the use case does not write")?;
+            let e = params[i].ent;
             let col = self.col_index(ents, e, &ce.column)?;
             let c = &ents[e].cols[col];
             let vals = match (v, &c.ty, c.nullable) {
@@ -887,12 +1595,15 @@ impl Reader<'_> {
                     }
                 },
             };
-            if kind == Kind::Delete {
+            if params[i].kind == Kind::Delete {
                 return out("sets on a deleted row");
             }
-            let g = self.guard(ents, e, ce.guard)?;
-            sets.entry(col).or_default().push(g.is_some());
-            let options = writes.entry(col).or_default();
+            let g = match ce.guard {
+                Some(c) => Some(b.resolve(self.body(ents, c)?)?),
+                None => None,
+            };
+            sets.entry((i, col)).or_default().push(g.is_some());
+            let options = writes.entry((i, col)).or_default();
             options.extend(vals.into_iter().map(|val| Choice {
                 val,
                 guard: g.clone(),
@@ -906,11 +1617,14 @@ impl Reader<'_> {
             return out("an unguarded sets beside another sets of the column");
         }
         for st in m.state_transitions.iter().filter(|st| st.usecase == uc) {
-            if kind != Kind::Update {
+            let i = param_of(st.entity)
+                .ok_or("a transitions of an entity the use case does not write")?;
+            if params[i].kind != Kind::Update {
                 return out("transitions on a created or deleted row");
             }
+            let e = params[i].ent;
             let col = self.col_index(ents, e, &st.column)?;
-            if sets.contains_key(&col) {
+            if sets.contains_key(&(i, col)) {
                 return out("transitions and sets on one column");
             }
             let Ty::Enum(vs) = &ents[e].cols[col].ty else {
@@ -919,18 +1633,26 @@ impl Reader<'_> {
             let (Some(from), Some(to)) = (enum_value(vs, &st.from), enum_value(vs, &st.to)) else {
                 return out("a transitions arm outside the column's values");
             };
-            writes.entry(col).or_default().push(Choice {
+            let g = match st.guard {
+                Some(c) => Some(b.resolve(self.body(ents, c)?)?),
+                None => None,
+            };
+            writes.entry((i, col)).or_default().push(Choice {
                 val: Val::Enum(to),
-                guard: self.guard(ents, e, st.guard)?,
+                guard: g,
                 from: Some(Val::Enum(from)),
             });
         }
+        b.check()?;
         Ok(Act {
             name: m.use_cases[uc].id.clone(),
-            ent: e,
-            kind,
+            parents: b.parents,
+            params,
+            link,
             guard,
-            writes: writes.into_iter().collect(),
+            writes: (writes.into_iter())
+                .map(|((i, col), cs)| (i, col, cs))
+                .collect(),
         })
     }
 
@@ -941,7 +1663,7 @@ impl Reader<'_> {
         let when = |r: RuleRef, e: usize| -> Result<Vec<Expr>, Why> {
             let mut out = Vec::new();
             for g in m.rule_guards.iter().filter(|g| g.rule == r) {
-                out.extend(self.body(ents, e, g.condition)?);
+                out.extend(self.local_body(ents, e, g.condition)?);
             }
             Ok(out)
         };
@@ -951,8 +1673,7 @@ impl Reader<'_> {
             conds.extend(when(RuleRef::Forbidden(i), e)?);
             rules.push(Rule {
                 name: format!("Forbidden_{}_{i}", ents[e].name),
-                ent: e,
-                body: Expr::Not(Box::new(Expr::And(conds))),
+                body: Body::Row(e, Expr::Not(Box::new(Expr::And(conds)))),
             });
         }
         for (i, r) in m.entity_invariants.iter().enumerate() {
@@ -962,19 +1683,20 @@ impl Reader<'_> {
             let then = self.local(ents, e, &r.requireds)?;
             rules.push(Rule {
                 name: format!("Inv_{}_{i}", ents[e].name),
-                ent: e,
-                body: Expr::Or(vec![
-                    Expr::Not(Box::new(Expr::And(guards))),
-                    Expr::And(then),
-                ]),
+                body: Body::Row(
+                    e,
+                    Expr::Or(vec![
+                        Expr::Not(Box::new(Expr::And(guards))),
+                        Expr::And(then),
+                    ]),
+                ),
             });
         }
         for (i, r) in m.required_constraints.iter().enumerate() {
             let e = ent(r.entity);
             rules.push(Rule {
                 name: format!("Required_{}_{i}", ents[e].name),
-                ent: e,
-                body: Expr::And(self.local(ents, e, &r.conditions)?),
+                body: Body::Row(e, Expr::And(self.local(ents, e, &r.conditions)?)),
             });
         }
         for (i, r) in m.exclusive_constraints.iter().enumerate() {
@@ -988,8 +1710,19 @@ impl Reader<'_> {
             }
             rules.push(Rule {
                 name: format!("Exclusive_{}_{i}", ents[e].name),
-                ent: e,
-                body: Expr::Not(Box::new(Expr::Or(pairs))),
+                body: Body::Row(e, Expr::Not(Box::new(Expr::Or(pairs)))),
+            });
+        }
+        for (i, r) in m.quantifier_constraints.iter().enumerate() {
+            if !matches!(r.along, CrossConstraintScope::GlobalProduct) {
+                return out("a quantifier rule with .along");
+            }
+            let e = ent(r.anchor);
+            let mut guards = vec![self.on_one(ents, e, &r.guards)?];
+            guards.extend(when(RuleRef::Quantifier(i), e)?);
+            rules.push(Rule {
+                name: format!("Quantifier_{}_{i}", ents[e].name),
+                body: Body::Quant(e, Expr::And(guards), self.quant(ents, e, &r.quantifier)?),
             });
         }
         for (key, entity) in &m.entities {
@@ -998,21 +1731,62 @@ impl Reader<'_> {
                 for (i, check) in c.check_constraints.iter().enumerate() {
                     rules.push(Rule {
                         name: format!("Check_{}_{}_{i}", entity.id, c.name),
-                        ent: e,
-                        body: self.check(ents, e, &check.expr)?,
+                        body: Body::Row(e, self.check(ents, e, &check.expr)?),
                     });
                 }
             }
         }
-        // A rule name another rule or a property id takes is renamed apart by the build
-        // (`_2`, `_3`, ..), a reading of the names this interpreter does not restate.
-        let mut taken: HashSet<&str> = (m.temporal_properties.iter())
-            .map(|p| p.id.as_str())
-            .collect();
-        if !rules.iter().all(|r| taken.insert(r.name.as_str())) {
-            return out("a rule name another rule or a property takes");
-        }
         Ok(rules)
+    }
+
+    /// The rules each key adds (D16; state-derivation.md, "Checks"), named
+    /// `<Kind>_<Child>_<role>` with the key's role or its parent's id.
+    fn key_rules(
+        &self,
+        ents: &[Ent],
+        created: &impl Fn(EntityKey) -> bool,
+        deleted: &impl Fn(EntityKey) -> bool,
+        rules: &mut Vec<Rule>,
+    ) {
+        let m = self.model;
+        for (c, ent) in ents.iter().enumerate() {
+            for (k, key) in ent.keys.iter().enumerate() {
+                let fk = (m.foreign_keys())
+                    .find(|(id, _)| id.index() == key.fk)
+                    .map(|(_, fk)| fk)
+                    .expect("a key the reader took from the model");
+                let name = |kind: &str| format!("{kind}_{}_{}", ent.name, m.key_role(fk));
+                if fk.unique() {
+                    rules.push(Rule {
+                        name: name("Unique"),
+                        body: Body::Unique(c, k),
+                    });
+                }
+                if fk.children.min == Min::One {
+                    rules.push(Rule {
+                        name: name("MinCard"),
+                        body: Body::MinCard(c, k),
+                    });
+                }
+                if let (Some(most), Max::Many) = (fk.children.most, fk.children.max) {
+                    rules.push(Rule {
+                        name: name("MaxCard"),
+                        body: Body::MaxCard(c, k, usize::from(most)),
+                    });
+                }
+                // None for a pre-existing child of a created parent on a mandatory key, which
+                // starts naming a parent slot that is absent (D4); under `.optional()` it starts
+                // unlinked.
+                let child_pre = !created(fk.child);
+                let absent_start = child_pre && created(fk.parent) && !key.optional;
+                if key.restricts && deleted(fk.parent) && !absent_start {
+                    rules.push(Rule {
+                        name: name("DanglingKey"),
+                        body: Body::Dangling(c, k),
+                    });
+                }
+            }
+        }
     }
 
     fn check(&self, ents: &[Ent], e: usize, x: &CheckExpr) -> Result<Expr, Why> {
@@ -1024,6 +1798,119 @@ impl Reader<'_> {
             }
             CheckExpr::Or(a, b) => Expr::Or(vec![self.check(ents, e, a)?, self.check(ents, e, b)?]),
         })
+    }
+}
+
+/// Resolves which row each guard of one action reads (D6, "Conditions as guards").
+struct ActBuilder<'a> {
+    ents: &'a [Ent],
+    params: &'a [Param],
+    parents: Vec<ParentParam>,
+    /// Every `Child` and `Free` read, to check once all parents are known.
+    reads: Vec<At>,
+    /// Per quantifier, the entity it hangs off and the entity it counts.
+    quants: Vec<(usize, usize)>,
+}
+
+impl ActBuilder<'_> {
+    /// The reads of a body's atoms, grouped by entity.
+    fn resolve(&mut self, groups: Vec<(usize, Expr, Vec<Quant>)>) -> Result<Guard, Why> {
+        let mut g = Vec::new();
+        for (x, body, quants) in groups {
+            let at = self.at(x)?;
+            for q in &quants {
+                // A created row's owner is the step's, not the pre-state's.
+                let created = matches!(at, At::Param(i) if self.params[i].kind == Kind::Create);
+                if created && matches!(q.linked, Linked::Up(_)) {
+                    return out("a quantifier over the parent of a row the step creates");
+                }
+                self.quants.push((x, q.ent));
+            }
+            if matches!(at, At::Child { .. } | At::Free(_)) {
+                // Atoms on one such entity share one row within a body; two bodies that read
+                // it are outside the subset.
+                if self.reads.contains(&at) {
+                    return out("two guards that read one row the step does not write");
+                }
+                self.reads.push(at.clone());
+            }
+            g.push(Read { at, body, quants });
+        }
+        Ok(g)
+    }
+
+    fn at(&mut self, x: usize) -> Result<At, Why> {
+        if let Some(i) = self.params.iter().position(|p| p.ent == x) {
+            return Ok(At::Param(i));
+        }
+        // A parent of a written row, through its key.
+        let up: Vec<(usize, usize)> = (self.params.iter().enumerate())
+            .flat_map(|(i, p)| {
+                (self.ents[p.ent].keys.iter().enumerate())
+                    .filter(move |(_, k)| k.parent == x)
+                    .map(move |(k, _)| (i, k))
+            })
+            .collect();
+        // A child of a written row, through its key.
+        let down: Vec<(usize, usize)> = (self.ents[x].keys.iter().enumerate())
+            .filter_map(|(k, key)| {
+                let i = self.params.iter().position(|p| p.ent == key.parent)?;
+                Some((k, i))
+            })
+            .collect();
+        match (up.as_slice(), down.as_slice()) {
+            ([(i, k)], []) => {
+                let pp = ParentParam { param: *i, key: *k };
+                let j = match self.parents.iter().position(|p| *p == pp) {
+                    Some(j) => j,
+                    None => {
+                        self.parents.push(pp);
+                        self.parents.len() - 1
+                    }
+                };
+                Ok(At::Parent(j))
+            }
+            ([], [(k, i)]) => Ok(At::Child {
+                ent: x,
+                key: *k,
+                param: *i,
+            }),
+            ([], []) => Ok(At::Free(x)),
+            _ => out("a guard read that several keys join to the step's rows"),
+        }
+    }
+
+    /// A `Child` or `Free` read has no key to a parent row the step reads: such a read is
+    /// joined to it, a reading this interpreter does not restate.
+    fn check(&self) -> Result<(), Why> {
+        let parent_ents: BTreeSet<usize> = (self.parents.iter())
+            .map(|pp| self.ents[self.params[pp.param].ent].keys[pp.key].parent)
+            .collect();
+        for at in &self.reads {
+            let x = match at {
+                At::Child { ent, .. } | At::Free(ent) => *ent,
+                _ => continue,
+            };
+            let joined = (self.ents[x].keys.iter()).any(|k| parent_ents.contains(&k.parent))
+                || (parent_ents.iter()).any(|&p| self.ents[p].keys.iter().any(|k| k.parent == x));
+            if joined {
+                return out("a guard read that a key joins to a parent row the step reads");
+            }
+        }
+        // A counted entity is joined to no row the step binds but the one it hangs off.
+        let bound: BTreeSet<usize> = (self.params.iter().map(|p| p.ent))
+            .chain(parent_ents.iter().copied())
+            .collect();
+        for &(x, r) in &self.quants {
+            let joined = (bound.iter().filter(|&&b| b != x && b != r)).any(|&b| {
+                self.ents[r].keys.iter().any(|k| k.parent == b)
+                    || self.ents[b].keys.iter().any(|k| k.parent == r)
+            });
+            if joined {
+                return out("a quantifier whose rows a key joins to another row the step binds");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1109,6 +1996,11 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
             }
         }
     }
+    let quantified = (m.quantifier_constraints.iter())
+        .flat_map(|q| q.guards.iter().chain(&q.quantifier.conditions));
+    for c in quantified {
+        cross_numbers(c, &int_typed, &mut num);
+    }
     let applied = (m.relations.iter()).filter_map(|r| match (&r.kind, &r.from) {
         (RelKind::AppliesTo, NodeRef::Condition(c)) => Some(*c),
         _ => None,
@@ -1121,24 +2013,7 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
             continue;
         };
         for c in body.read_conditions() {
-            match c {
-                CrossEntityCondition::Equals { column, value } if is_int(value) => {
-                    num(column.entity, &column.column)
-                }
-                CrossEntityCondition::Comparison(p) => match &p.rhs {
-                    CrossCmpRhs::Column(o) => {
-                        for (e, col) in [(p.lhs.entity, &p.lhs.column), (o.entity, &o.column)] {
-                            if p.op.is_ordered() || int_typed(e, col) {
-                                num(e, col);
-                            }
-                        }
-                    }
-                    CrossCmpRhs::Value(v) if !is_int(v) => {}
-                    CrossCmpRhs::Values(vs) if !vs.iter().any(is_int) => {}
-                    _ => num(p.lhs.entity, &p.lhs.column),
-                },
-                _ => {}
-            }
+            cross_numbers(c, &int_typed, &mut num);
         }
     }
     let mut stack: Vec<&TemporalExpr> = (m.temporal_properties.iter())
@@ -1165,6 +2040,32 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
         }
     }
     out
+}
+
+/// `numbers` for one comparison of a condition body or a quantifier rule.
+fn cross_numbers(
+    c: &CrossEntityCondition,
+    int_typed: &impl Fn(EntityKey, &str) -> bool,
+    num: &mut impl FnMut(EntityKey, &str),
+) {
+    match c {
+        CrossEntityCondition::Equals { column, value } if is_int(value) => {
+            num(column.entity, &column.column)
+        }
+        CrossEntityCondition::Comparison(p) => match &p.rhs {
+            CrossCmpRhs::Column(o) => {
+                for (e, col) in [(p.lhs.entity, &p.lhs.column), (o.entity, &o.column)] {
+                    if p.op.is_ordered() || int_typed(e, col) {
+                        num(e, col);
+                    }
+                }
+            }
+            CrossCmpRhs::Value(v) if !is_int(v) => {}
+            CrossCmpRhs::Values(vs) if !vs.iter().any(is_int) => {}
+            _ => num(p.lhs.entity, &p.lhs.column),
+        },
+        _ => {}
+    }
 }
 
 fn is_int(v: &EffectValue) -> bool {
