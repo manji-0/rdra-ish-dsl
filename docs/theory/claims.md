@@ -13,8 +13,8 @@ stands in for one. Each row also says what is open about it today, if anything. 
 
 ## How to read a row
 
-- **ID** is `I`, `A`, `B`, `N`, or `T` and a number, for themes (0) the build, (a) cones,
-  (b) z3, (c) native, and (d) TLC. `D1` to `D25` are not rows: they are the definitions of
+- **ID** is `I`, `A`, `B`, `N`, `T`, or `S` and a number, for themes (0) the build, (a) cones,
+  (b) z3, (c) native, (d) TLC, and (e) the syntax. `D1` to `D25` are not rows: they are the definitions of
   [semantics.md](./semantics.md).
 - **Claim** is stated in the notation of [semantics.md](./semantics.md). In themes (a) to (d),
   `T` is the system `TransitionSystem::build` returns. It is `T_β(M)` (D13), or `T_β(M, σ)`
@@ -368,25 +368,41 @@ proposition and tags its evidence; its CI evidence is about the devShell's TLC, 
 | T15 | Mutation runs: `cargo mutants` over `property_cone.rs`, `verify/native.rs`, `cone.rs`, `explore/liveness.rs`, killed by the corpus with TLC and z3 off PATH, which measures the corpus headers; and over the TLA+ printer (`emit/tla/{mod,module,names,pred}.rs`), `verify/compare.rs`, `tlc_output.rs` and `tlc_replay.rs` (`.cargo/mutants-tlc.toml`, run by `mutants.yml` with `-f config=tlc`), killed by the corpus with TLC and z3, the unit tests of the TLC reader, the comparison and the TLC driver, and the `verify_cli` tests that run TLC, which measures agreement with TLC. | engine-agreement.md, "Mutation run" | D | D (started by hand, `mutants.yml`; the runs and kill rates are recorded in [tlc-agreement.md, "Mutation run"](./tlc-agreement.md#mutation-run)); the planted-bug tables of engine-agreement.md are records of single runs | `.cargo/mutants.toml`, `.cargo/mutants-tlc.toml`; `.github/workflows/mutants.yml` | `cli/tests/engine_corpus.rs` | No TLC-side run has completed, so it has no kill rate. The mutation runs start only by hand (`workflow_dispatch`). Process gate ([README, Known limitations](./README.md#known-limitations)). |
 | T16 | BFS and TLC range Int-like columns over the same `[m+1]`. | engine-agreement.md, "Int columns and `now`"; tlc-agreement.md, "Per-construct argument" | P-sketch, D | P-sketch (one `Bounds` value feeds `Domain::Int` and `IntRange`; out-of-range literals are build errors; `Tick`'s guard is an ordinary guard); D (the corpus cases below run BFS and TLC under rules 1 to 3 on Int columns and `now` at the top of the range, at `--int-range-max` 5 and 6; the sample comparison of T5 compares every state, so every Int column's values) | `core/types.rs::Domain::Int`; `emit/tla/module.rs` | corpus `z3_int_and_now_boundary`, `z3_now_past_the_top` (`--int-range-max 6`); `cli/tests/engine_equivalence.rs::bfs_and_tlc_agree_on_a_date_sets`, `::bfs_and_tlc_agree_on_two_actions_of_one_name` (its `tick_use_case` fixture), `::a_bfs_and_tlc_reach_the_same_states_and_verdicts` (release jobs) | |
 
+## (e) The syntax
+
+Every engine reads a model through the syntax crate (`crates/rdra-ish-syntax`, cited as
+`syntax/`), so its faults are common-mode faults: agreement between engines cannot show them.
+[syntax.md](./syntax.md) gives the tokens, the grammar as a PEG, the side conditions, and the
+argument for each row.
+
+| ID | Claim | Where | Classes | Evidence | Code | Tests | Open gap |
+|---|---|---|---|---|---|---|---|
+| S1 | The lexer tiles its input: for every string, the spans of the tokens, the comments, and the characters no token matches are non-empty, disjoint, and in order, and every byte outside them is whitespace, so no byte is dropped silently. | [syntax.md, S1](./syntax.md#s1-the-lexer-tiles-its-input) | P-sketch, D, A | P-sketch: logos skips whitespace, emits the longest token match or an error, and `lex` puts each in one list. D: 20,000 generated strings and every sample and corpus file; logos compared with a reference lexer of the `token.rs` declarations, which found a block-comment pattern that swallowed code (now a callback). A: logos behaves as documented. | `syntax/src/parser.rs::lex`, `syntax/src/token.rs::Token` | `syntax/tests/lexer_tiling.rs::every_byte_is_whitespace_or_in_one_token_comment_or_error`, `::every_sample_file_tiles`, `::logos_agrees_with_a_reference_lexer_of_the_declarations`, `::a_block_comment_ends_at_its_first_star_slash` | Rests on logos, which the project does not verify; compared with a reference lexer on generated strings and the samples, not proved. Where a lexer error ends is logos's own. |
+| S2 | `parse` and `format_source` terminate without panicking on every input. | [syntax.md, S2](./syntax.md#s2-parsing-terminates-without-panicking) | P-sketch, D, A | P-sketch: every repetition's body consumes a token, the one recursion is guarded by `(`, recovery skips a token before it retries. D: token soup and prefixes and mutations of every sample and corpus file, each call under a watchdog. A: chumsky 0.9 and logos behave as documented. | `syntax/src/parser.rs::root_parser`, `::salvage_parser`, `::parse_with_deprecations`, `syntax/src/format.rs::format_source` | `syntax/tests/totality.rs::token_soup_terminates_without_panicking`, `::truncated_and_mutated_samples_terminate_without_panicking`, `::truncated_and_mutated_large_samples_terminate_without_panicking` | The argument is relative to chumsky's documented behaviour; the fuzzing draws a finite set of inputs. |
+| S3 | A parse with no error covers its input (every token is in some top-level item), and a parse error in any file of a model makes `verify`, `check`, `states`, `export`, `codegen`, `csv`, `next` and `lint` fail without a verdict. | [syntax.md, S3](./syntax.md#s3-a-syntax-error-stops-every-command-that-reads-the-model) | P-full, R, D | P-full: `root_parser` is `item* EOF`; `resolver.rs::take_parsed` makes every parse error an error diagnostic, and `load_clean` refuses any. R: every run refuses. D: the coverage test and a CLI run on a model whose one rule lacks its closing parenthesis. | `syntax/src/parser.rs::root_parser`, `core-root/resolver.rs::take_parsed`, `cli/src/load.rs::load_clean` | `syntax/tests/lexer_tiling.rs::every_token_of_an_error_free_parse_is_in_an_item`, `cli/tests/verify_cli.rs::a_syntax_error_refuses_the_run_and_prints_no_verdict` |  |
+| S4 | The printer is a right inverse of the parser: for every AST `parse` returns without an error, `parse(format_ast(a))` has no error and equals `a` up to spans; `format_source` is idempotent. | [syntax.md, S4](./syntax.md#s4-the-printer-is-a-right-inverse-of-the-parser) | D | D: 3,000 ASTs from a seeded generator that reaches every production, with random identifiers, printed and parsed back; two planted faults (a missing parenthesis in the printer, a shadowing choice in the parser) are caught. 1,500 printed programs with bare metadata values and comments put in, through `format_source`, which found two printer faults (a comment written inside a multi-line string; equal values all written bare), now fixed. Every sample and skill file. | `syntax/src/format.rs::format_ast` | `syntax/tests/roundtrip_generated.rs::every_generated_ast_prints_to_text_that_parses_back_to_it`, `::format_source_keeps_bare_values_and_comments_and_is_idempotent`, `syntax/tests/fmt_samples.rs::fmt_keeps_every_sample_the_same_model_and_is_idempotent` | The generators draw from finite pools; `fmt` can move a comment inside a multi-line item ahead of one that trails the item's first line. |
+| S5 | The grammar of syntax.md, with its side conditions, describes the language the parser accepts without an error, production by production. | [syntax.md, The grammar](./syntax.md#the-grammar) | D | D, both directions: the grammar block of syntax.md, read and run as a PEG, accepts every error-free sample, and agrees with the parser on 1,200 programs generated from it and three one-token mutations of each (what only the grammar accepts fails a side condition); a planted fault is caught. It found four errors in the document and five side conditions whose message was lost, now fixed. | `syntax/src/parser.rs`, `syntax/src/metadata.rs` | `syntax/tests/grammar_conformance.rs::every_error_free_sample_is_in_the_written_grammar`, `::the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs`, `::a_side_condition_names_its_rule_when_more_input_follows` | The inputs are finite and mutated by one token; the test's PEG reading of the grammar block is its own and is not verified. |
+| S6 | A predicate call in a legacy form is an error that names its current form, and the AST holds the call rewritten to that form. | [syntax.md, S6](./syntax.md#s6-a-legacy-form-is-named-and-read-as-its-current-form) | D | D: the unit tests of `removed.rs`, one per legacy form, and the test that a form can be deprecated only when a rewrite handles it. | `syntax/src/removed.rs::legacy_predicate`, `::LEGACY_FORMS` | `syntax/src/removed.rs::transitions_with_the_column_first_names_the_rewrite`, `::a_legacy_predicate_is_kept_in_its_rewritten_form`, `::only_a_predicate_rewrite_can_be_deprecated` | No legacy form is deprecated at this commit, so the path that rewrites with a warning instead of an error has no live case. |
+
 ## Summary by evidence class
 
-83 rows: 3 in (0), 28 in (a), 18 in (b), 18 in (c), 16 in (d). A row counts once per class its
-Classes cell lists, so the columns add up to more than 83; a row whose parts carry different
+89 rows: 3 in (0), 28 in (a), 18 in (b), 18 in (c), 16 in (d), 6 in (e). A row counts once per class its
+Classes cell lists, so the columns add up to more than 89; a row whose parts carry different
 classes (I1, A5, A6, A8, A10, A11, A15, A21, A23, B11) counts in each. Every (b) row also assumes z3 (H1), the printer
 (H2) and the order of z3's output, which H4 rests on past the answer reader's run-time check, and every (d) row assumes TLC; the **A** column counts only
 rows whose own evidence names an assumption. A test in `cli/tests/export_gate.rs` recounts
 this table from the Classes cells.
 
-| Class | (0) | (a) | (b) | (c) | (d) | Rows |
-|---|---|---|---|---|---|---|
-| P-full | 0 | 22 | 9 | 7 | 0 | 38 |
-| P-sketch | 0 | 10 | 5 | 4 | 3 | 22 |
-| M | 0 | 13 | 1 | 6 | 2 | 22 |
-| D | 3 | 25 | 15 | 15 | 13 | 71 |
-| R | 1 | 16 | 5 | 7 | 4 | 33 |
-| A | 0 | 0 | 5 | 0 | 1 | 6 |
-| none written (true by construction, no argument in a note) | 1 | 0 | 3 | 0 | 0 | 4 |
-| none | 0 | 1 | 0 | 0 | 0 | 1 |
+| Class | (0) | (a) | (b) | (c) | (d) | (e) | Rows |
+|---|---|---|---|---|---|---|---|
+| P-full | 0 | 22 | 9 | 7 | 0 | 1 | 39 |
+| P-sketch | 0 | 10 | 5 | 4 | 3 | 2 | 24 |
+| M | 0 | 13 | 1 | 6 | 2 | 0 | 22 |
+| D | 3 | 25 | 15 | 15 | 13 | 6 | 77 |
+| R | 1 | 16 | 5 | 7 | 4 | 1 | 34 |
+| A | 0 | 0 | 5 | 0 | 1 | 2 | 8 |
+| none written (true by construction, no argument in a note) | 1 | 0 | 3 | 0 | 0 | 0 | 4 |
+| none | 0 | 1 | 0 | 0 | 0 | 0 | 1 |
 
 The one paper proof in the existing notes that a reader can check step by step is A15 (`_WF`
 on a reduced cone, cone-soundness.md). The nine (b) rows marked `P-full` (B3, B4, B5, B6, B8,

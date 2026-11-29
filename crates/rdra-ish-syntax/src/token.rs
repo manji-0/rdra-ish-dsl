@@ -1,5 +1,23 @@
 use logos::Logos;
 
+/// The rest of a block comment after its `/*`: up to and including the first `*/`. Without
+/// one, the rest of the input is a lexer error. A callback rather than a pattern: the pattern
+/// `/\*([^*]|\*[^/])*\*/` read `**/` as `*` `*` and a body `/`, so `/** note **/` ran on to
+/// the next `*/` and swallowed the code between, and logos 0.14 rejects `/* a * b */` under
+/// the corrected pattern `/\*([^*]|\*+[^*/])*\*+/`.
+fn block_comment(lex: &mut logos::Lexer<Token>) -> bool {
+    match lex.remainder().find("*/") {
+        Some(end) => {
+            lex.bump(end + 2);
+            true
+        }
+        None => {
+            lex.bump(lex.remainder().len());
+            false
+        }
+    }
+}
+
 /// All tokens for the RDRA DSL.
 #[derive(Logos, Debug, Clone, PartialEq, Eq, Hash)]
 #[logos(skip r"[ \t\r\n]+")] // whitespace
@@ -7,7 +25,7 @@ pub enum Token {
     /// A `//` or `/* */` comment. `parser::lex` moves it out of the token stream into
     /// `Ast::comments`, so the grammar never sees it and the formatter can re-emit it.
     #[regex(r"//[^\n]*")]
-    #[regex(r"/\*([^*]|\*[^/])*\*/")]
+    #[token("/*", block_comment)]
     Comment,
 
     // ── Keywords ────────────────────────────────────────────────────
