@@ -31,6 +31,46 @@ of a flat run of `X` against (B1)–(B3) and the run against the shape of `X`, a
 and A18 assume (`WF`, `Built`, `Hyp`, and (G1) of its predicates outside guards), and
 `Group::apply` on sampled states against the model's `act`.
 
+## The deep embedding
+
+The theorems above are stated over abstract transition systems, or over models of a cone that
+the code's sets are read into; none reads a model of the language. `RdraIsh/Deep/` begins a
+deep embedding of the language itself: a model is data (`Deep/Syntax.lean`), and its
+transition system is a function of it (`Deep/Semantics.lean`), defined by D1 to D16 of
+[semantics.md](../../docs/theory/semantics.md) and given as an `LTS`, the structure the
+theorems above take. Theorems about the semantics then hold for every model, not for one
+system at a time, and a model can be explored in Lean, by the function `Model.explore`, as the
+Rust code explores it. The shapes follow the semantic reference of the Rust code
+(`semref/interp.rs::RefModel`), which reads the same fragment and more.
+
+The fragment, `Core₁`, has entities with Enum, Bool, Int and `{null, present}` columns, one
+action per use case on one entity (`creates`, `updates`, `deletes`, with `sets`,
+`sets … == present`, `.when` guards and `transitions` arms), `applies_to` guards on the row,
+the row rules `forbidden`, `invariant`, `required` and `exclusive`, and `relate` keys of shape
+N:1, 1:N and 1:1: owners and how they start (D4), the parent a created child is bound to (D7,
+D8), the delete guard of D9, and the rules `Unique_*`, `MinCard_*`, `MaxCard_*` and
+`DanglingKey_*` (`Model.keyRules`, D16). Guards and rules on other rows, quantifiers,
+variations, copies, split use cases, events, the clock and temporal properties are later
+fragments ([docs/design/lean-deep-embedding.md](../../docs/design/lean-deep-embedding.md)).
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `Deep.deleted_stays` | `Deep/Props.lean` | D7 | A deleted slot stays deleted on every step of every model's transition system: "`Exists` never leaves `deleted`". |
+| `Deep.reach_unlive_at_base` | `Deep/Props.lean` | D3 | In every reachable state of every model, a slot that is not present holds its entity's base values: "A slot that is `absent` or `deleted` holds the base value in every column". |
+| `Deep.dangling_holds` | `Deep/Props.lean` | D9, D16 | For every model, a created child entity and a key of it to another entity that restricts the delete: `DanglingKey_*` holds in every reachable state. A create binds a present parent (D7), an update keeps the owner, and the delete guard of D9 holds a parent back while a present child names it. |
+| `Deep.dangling_inv` | `Deep/Props.lean` | D9 | The invariant behind it: every present row of the child names a present parent slot, or none under `.optional()`. |
+| `Deep.ExampleShop.explored_states` | `Deep/Example.lean` | D13 | The example order model reaches 10 states at one slot and `Int 0..2`, as the Rust tool's cone of the same model does. |
+| `Deep.ExampleShop.violated_rules` | `Deep/Example.lean` | D16 | Of the example's two rules only `Forbidden_Order_1` breaks, as the Rust tool reports. |
+| `Deep.ExampleLines.key_rules` | `Deep/Example.lean` | D16 | The key `relate(Line, Order, 0..2:1)` adds `MaxCard_Line_Order` and `DanglingKey_Line_Order`. |
+| `Deep.ExampleLines.explored_states` | `Deep/Example.lean` | D13 | The order-and-lines model reaches 20 states at one order slot, three line slots and `Int 0..1`, as the Rust tool's cone of its rules (the whole system) does. |
+| `Deep.ExampleLines.violated_rules` | `Deep/Example.lean` | D16 | Only `MaxCard_Line_Order` breaks, as the Rust tool reports. |
+| `Deep.ExampleLines.any_starts` | `Deep/Example.lean` | D4 | A pre-existing N:1 child of a pre-existing parent starts by **Any**: two child slots over two parent slots give 4 initial states, and 9 under `.optional()`. |
+
+The examples' figures were compared by hand with `rdra-ish verify` on the models their doc
+comments give, at the same bounds; no test runs that comparison yet. On the second example
+the Rust semantic reference does not compare (`--certify` reports it outside its subset), so
+the Lean reading is the only one besides the builder's.
+
 ## Building
 
 ```sh

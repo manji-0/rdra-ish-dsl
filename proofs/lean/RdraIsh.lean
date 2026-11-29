@@ -42,3 +42,7 @@ import RdraIsh.SyntaxCheck
 import RdraIsh.SymFix
 import RdraIsh.SymDepth
 import RdraIsh.SymCheck
+import RdraIsh.Deep.Syntax
+import RdraIsh.Deep.Semantics
+import RdraIsh.Deep.Props
+import RdraIsh.Deep.Example
