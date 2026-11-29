@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 92 cases with 219 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 93 cases with 224 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -268,6 +268,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `safety_null_columns_cross` | A cross-entity comparison of two null columns |  | `MultiForbidden_Line_0` ok, z3 proved, BFS ok/ok/ok; `MultiForbidden_Line_1`, `MultiForbidden_Line_2` cex, z3 refuted |
 | `safety_null_columns_eq` | `==` on two null columns never holds, and `!=` always does |  | `Forbidden_Item_0`, `Required_Item_0`, `Forbidden_Item_2`, `Required_Item_1` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_1` cex, z3 refuted; `LimNeverMet` ok; `ABNeverMet` cex |
 | `safety_null_columns_ne` | Two `@null` columns that both hold null are not equal, so `!=` holds and `==` fails |  | `Forbidden_Item_0`, `Required_Item_0` cex, z3 refuted |
+| `safety_null_derived_chain` | a logical `@derived` column that reads another is null wherever that one is, through a chain of three |  | `Forbidden_Item_2`, `Forbidden_Item_3` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_4` cex, z3 refuted |
 | `safety_null_derived_in` | `in` / `not in` in a logical `@derived` are null while the column is; a list with `null` holds there; rules and guards read a null as in no list |  | `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_3`, `Forbidden_Item_4`, `Required_Item_0`, `Forbidden_Box_6` ok, z3 proved, BFS ok/ok/ok; `Forbidden_Item_2`, `Forbidden_Item_5`, `Forbidden_Box_7` cex, z3 refuted |
 | `safety_null_enum_bool_columns` | Two `@null` Enum or Bool columns that both hold null are not equal; a column with null and one without compare value by value |  | `Forbidden_Item_0`, `Forbidden_Item_1`, `Forbidden_Item_3`, `Forbidden_Item_4` cex, z3 refuted; `Forbidden_Item_2`, `Required_Item_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_null_enum_bool_literals` | A `@null` Enum or Bool column starts null and holds null as a value |  | `Forbidden_Item_0`, `Forbidden_Item_3`, `Required_Item_3` cex, z3 refuted; `Forbidden_Item_1`, `Forbidden_Item_2`, `Forbidden_Item_4`, `Forbidden_Item_5`, `Required_Item_0`, `Required_Item_1`, `Required_Item_2`, `Unique_Tag_color` ok, z3 proved, BFS ok/ok/ok |

@@ -224,7 +224,9 @@ does not commute with the SQL reading of a comparison. The language reference
 `negated-order-admits-null` flags `not` over an ordering with a nullable operand in a
 `@check` or a `property`, the only forms that take `not` (claim I2). A logical `@derived` column
 is not a predicate under this definition: it reads its comparison as SQL does and is `⊥`
-while an operand is `⊥`, under `not` too.
+while an operand is `⊥`, under `not` too. An operand that is another logical `@derived`
+column is `⊥` exactly where that column's expression is, so a chain of them reads as its
+expressions inlined.
 
 *Implemented by* `lifecycle::types::Pred`, `TransitionSystem::eval` (`expr.rs`),
 `expr.rs::compare`, `build/preds/mod.rs::columns_cmp` (the two-column rule), and

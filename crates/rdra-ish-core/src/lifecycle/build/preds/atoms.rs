@@ -20,7 +20,7 @@ impl<'m> Builder<'m> {
     }
 
     /// The `@derived` expression of a column, if it has one.
-    fn derived(&self, ek: EntityKey, column: &str) -> Option<&'m DerivedExpr> {
+    pub(super) fn derived(&self, ek: EntityKey, column: &str) -> Option<&'m DerivedExpr> {
         let model = self.model;
         model.entities[ek]
             .columns

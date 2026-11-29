@@ -45,9 +45,10 @@ one value per slot.
 | `now` | `0..5` | Something compares a column to `now` |
 
 A `@derived` column is never a variable. A construct that reads a Bool `@derived` column reads
-its expression instead; one that reads an arithmetic `@derived` column is the error
-`DerivedColumnRead`. An undriven comparison (`stock < selling` with no `drives`) is evaluated
-on the Int values of its columns. A foreign key column is the owner variable, not an axis of
+its expression instead, and a derived column that expression reads is substituted the same
+way; analysis rejects a cycle among them (`DerivedColumnCycle`). One that reads an
+arithmetic `@derived` column is the error `DerivedColumnRead`. An undriven comparison
+(`stock < selling` with no `drives`) is evaluated on the Int values of its columns. A foreign key column is the owner variable, not an axis of
 `states`.
 
 A new slot starts as follows:
@@ -294,7 +295,8 @@ per case, and the timer's use case waits with a guard such as `holds(Due, E.due 
 Every check reads the instances that exist; a rule over an entity with no instance holds in that
 state. Comparisons with null follow [Null](./language-reference.md#null): two null columns are
 not equal (#360), and a `@null` Enum or Bool column holds null as a value of its own (#367). A
-logical `@derived` column is neither true nor false while an operand is null.
+logical `@derived` column is neither true nor false while an operand is null, and an operand
+that is itself a logical `@derived` column is null wherever its expression is neither.
 
 ### Unique column sets
 

@@ -89,6 +89,169 @@ pub(super) fn resolve_column_exprs(
         columns[i].check_constraints = checks;
         columns[i].derived_expr = derived_expr;
     }
+    check_derived_reads(inst, columns, ctx, diags);
+}
+
+/// The most comparisons a `@derived` expression that reads another derived column may hold
+/// once every derived column it reads is substituted, each substituted comparison counted as
+/// well. The lifecycle builds that substitution recursively, one nesting level of the
+/// predicate per derived column passed through, and a chain of one-comparison links
+/// overflowed a debug build's 2 MiB worker-thread stack between 550 and 700 links (a
+/// three-comparison link near 350). The count also bounds the substitution's size, which
+/// doubles per link when an expression reads one derived column twice.
+const DERIVED_CHAIN_LIMIT: u64 = 64;
+
+/// The columns `col`'s `@derived` expression reads, one per mention.
+fn derived_operands(col: &ModelColumn) -> Vec<&str> {
+    match &col.derived_expr {
+        Some(DerivedExpr::Logical(expr)) => expr
+            .comparisons()
+            .into_iter()
+            .flat_map(|prop| {
+                let rhs = match &prop.rhs {
+                    CmpRhs::Column(c) => Some(c.as_str()),
+                    _ => None,
+                };
+                std::iter::once(prop.lhs_column.as_str()).chain(rhs)
+            })
+            .collect(),
+        Some(DerivedExpr::Arith(arith)) => [&arith.lhs, &arith.rhs]
+            .into_iter()
+            .filter_map(|o| match o {
+                ArithOperand::Column(c) => Some(c.as_str()),
+                ArithOperand::Int(_) => None,
+            })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// A cycle among the `@derived` columns of `inst` is `DerivedColumnCycle`, reported once per
+/// cycle from its first column in declaration order. An acyclic chain whose substitution
+/// exceeds `DERIVED_CHAIN_LIMIT` is `DerivedChainTooLarge`, on the first column of the chain
+/// over it. An expression resolves against its own entity only, so no cycle crosses
+/// entities. The walk keeps its own stack, so a long chain cannot overflow it.
+fn check_derived_reads(
+    inst: &InstanceDecl,
+    columns: &[ModelColumn],
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let index = |name: &str| columns.iter().position(|c| c.name == name);
+    let reads: Vec<Vec<usize>> = columns
+        .iter()
+        .map(|col| {
+            derived_operands(col)
+                .into_iter()
+                .filter_map(index)
+                .filter(|&j| columns[j].derived_expr.is_some())
+                .fold(Vec::new(), |mut reads, j| {
+                    if !reads.contains(&j) {
+                        reads.push(j);
+                    }
+                    reads
+                })
+        })
+        .collect();
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        New,
+        Open,
+        Done,
+    }
+    let mut mark = vec![Mark::New; columns.len()];
+    let mut size = vec![0u64; columns.len()];
+    for root in 0..columns.len() {
+        if mark[root] != Mark::New || columns[root].derived_expr.is_none() {
+            continue;
+        }
+        // (column, next read to visit): the open path from `root`.
+        let mut path = vec![(root, 0usize)];
+        mark[root] = Mark::Open;
+        while let Some(&mut (i, ref mut next)) = path.last_mut() {
+            if let Some(&j) = reads[i].get(*next) {
+                *next += 1;
+                match mark[j] {
+                    Mark::New => {
+                        mark[j] = Mark::Open;
+                        path.push((j, 0));
+                    }
+                    Mark::Open => {
+                        let from = path.iter().position(|&(k, _)| k == j).unwrap_or(0);
+                        report_cycle(inst, columns, &path[from..], ctx, diags);
+                    }
+                    Mark::Done => {}
+                }
+                continue;
+            }
+            path.pop();
+            mark[i] = Mark::Done;
+            size[i] = substituted_size(&columns[i], &size, index);
+            let over = |k: usize| size[k] > DERIVED_CHAIN_LIMIT;
+            if !reads[i].is_empty() && over(i) && !reads[i].iter().any(|&k| over(k)) {
+                push_error(
+                    ctx,
+                    diags,
+                    inst.columns[i].span.clone(),
+                    RdraError::DerivedChainTooLarge {
+                        entity: inst.id.clone(),
+                        column: columns[i].name.clone(),
+                        size: size[i],
+                        limit: DERIVED_CHAIN_LIMIT,
+                    },
+                );
+            }
+        }
+    }
+}
+
+/// The comparisons of `col`'s logical `@derived` expression, each derived column it reads
+/// replaced by its own count: what the lifecycle builds when a predicate reads `col`.
+/// A column on a cycle counts what is known of it so far; the cycle is reported anyway.
+fn substituted_size(col: &ModelColumn, size: &[u64], index: impl Fn(&str) -> Option<usize>) -> u64 {
+    let Some(DerivedExpr::Logical(expr)) = &col.derived_expr else {
+        return 0;
+    };
+    expr.comparisons()
+        .into_iter()
+        .map(|prop| {
+            let rhs = match &prop.rhs {
+                CmpRhs::Column(c) => Some(c.as_str()),
+                _ => None,
+            };
+            std::iter::once(prop.lhs_column.as_str())
+                .chain(rhs)
+                .filter_map(&index)
+                .fold(1u64, |n, j| n.saturating_add(size[j]))
+        })
+        .fold(0u64, u64::saturating_add)
+}
+
+/// `DerivedColumnCycle` for the open path `cycle`, rotated to start at its first column.
+fn report_cycle(
+    inst: &InstanceDecl,
+    columns: &[ModelColumn],
+    cycle: &[(usize, usize)],
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let mut order: Vec<usize> = cycle.iter().map(|&(k, _)| k).collect();
+    let first = (0..order.len()).min_by_key(|&p| order[p]).unwrap_or(0);
+    order.rotate_left(first);
+    let names: Vec<&str> = order
+        .iter()
+        .chain(order.first())
+        .map(|&k| columns[k].name.as_str())
+        .collect();
+    push_error(
+        ctx,
+        diags,
+        inst.columns[order[0]].span.clone(),
+        RdraError::DerivedColumnCycle {
+            entity: inst.id.clone(),
+            cycle: names.join(" -> "),
+        },
+    );
 }
 
 fn resolve_logical(

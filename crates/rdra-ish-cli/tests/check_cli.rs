@@ -1544,3 +1544,47 @@ fn a_chain_at_the_nesting_limit_is_checked() {
         assert_eq!(out.status.code(), Some(0), "{command}: {stdout}{stderr}");
     }
 }
+
+/// Two `@derived` columns that read each other are a model error: `check` and `verify` exit 1
+/// with `DerivedColumnCycle` at the first column of the cycle, and do not overflow the stack.
+#[test]
+fn check_and_verify_refuse_derived_columns_that_read_each_other() {
+    const CYCLE: &str = r#"entity Order "注文" {
+  id: Int @pk
+  status: Enum(open, paid) @default(open)
+  a: Bool @derived(b == true)
+  b: Bool @derived(a == true)
+}
+usecase Pay "支払う"
+transitions(Pay, Order.status, open -> paid)
+forbidden(Order, Order.a == true)
+"#;
+    for command in ["check", "verify"] {
+        let name = format!("derived-cycle-{command}");
+        let (code, _, stderr) = run_on_source(&name, CYCLE, &[command]);
+        assert_eq!(code, Some(1), "{command}: {stderr}");
+        assert!(
+            stderr.contains(&format!(
+                "{name}.rdra:4:3: derived columns of 'Order' read each other in a cycle: a -> b -> a\n"
+            )),
+            "{command}: {stderr}"
+        );
+    }
+}
+
+/// A chain of 64 `@derived` links, the most the limit admits, each declared before the one
+/// that reads it and `x` read by nothing else: `verify` decides its rule, which reads the last
+/// link, and the chain's stored column `x` is a variable.
+#[test]
+fn verify_reads_a_chain_of_derived_columns_at_the_limit() {
+    let mut src = String::from(
+        "entity Order \"注文\" {\n  id: Int @pk\n  status: Enum(open, paid) @default(open)\n  x: Int @default(0)\n  d0: Bool @derived(x >= 1)\n",
+    );
+    for i in 1..64 {
+        src.push_str(&format!("  d{i}: Bool @derived(d{} == true)\n", i - 1));
+    }
+    src.push_str("}\nusecase Pay \"支払う\"\ntransitions(Pay, Order.status, open -> paid)\nforbidden(Order, Order.d63 == true)\n");
+    let (code, stdout, stderr) = run_on_source("derived-chain", &src, &["verify"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("result: ok"), "{stdout}");
+}

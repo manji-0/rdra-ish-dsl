@@ -932,7 +932,7 @@ scale above the precision, or a `DateTime` argument other than `tz` / `local` is
 | `@history` | Part of history or versioning (`valid_from`, `version`). |
 | `@tenant` | The tenant discriminator. A key unique within a tenant is a composite set with it: `code: String @unique(tenant_id, code)`. |
 | `@end(v, ...)` | States of an `Enum` or variation column a row may stay at for good: no `Deadlock` there, even when an arm leaves it, and the state diagram draws an end state. An undeclared value is `UnknownEndValue`; `@end` on a column with no values is `EndOnNonEnumColumn`. `lint` `end-redundant` warns on a value no arm leaves ([Deadlocks](./state-derivation.md#deadlocks)). |
-| `@derived(expr)` | Derived from the entity's own columns: a condition for a `Bool` (`@derived(qty >= 3)`), or one `+`, `-`, or `*` over a column or integer for an `Int`, `Money`, or `Decimal` (`@derived(total - discount)`). A non-numeric operand is `ArithTypeMismatch`; an expression that cannot give the column's type is `DerivedTypeMismatch`. It takes no `@check`, `@default`, `@pk`, or `@unique` (`DerivedColumnAnnotation`); a `sets` on it is `DerivedColumnWritten`. The lifecycle cannot evaluate an arithmetic one (`DerivedColumnRead`). |
+| `@derived(expr)` | Derived from the entity's own columns: a condition for a `Bool` (`@derived(qty >= 3)`), or one `+`, `-`, or `*` over a column or integer for an `Int`, `Money`, or `Decimal` (`@derived(total - discount)`). A non-numeric operand is `ArithTypeMismatch`; an expression that cannot give the column's type is `DerivedTypeMismatch`. It takes no `@check`, `@default`, `@pk`, or `@unique` (`DerivedColumnAnnotation`); a `sets` on it is `DerivedColumnWritten`. It may read another derived column of the entity, but not in a cycle: columns that read each other, or one that reads itself, are `DerivedColumnCycle`, which names them in order from the first one declared. A logical one that reads a derived column may hold at most 64 comparisons once every derived column it reads is substituted, each substituted comparison counted as well (`DerivedChainTooLarge`). The lifecycle cannot evaluate an arithmetic one (`DerivedColumnRead`). |
 
 - A composite `@pk(...)`, `@unique(...)`, or `@index(...)` is written on one column line but
   belongs to the entity.
@@ -2217,7 +2217,8 @@ A comparison is true or false, never unknown:
   creation too. A rule that admits null says so: `@check(qty == null or qty >= 1)`.
 - A logical `@derived` column is a value, not a rule: `bulk: Bool @derived(qty >= 3)` is neither
   `true` nor `false` while `qty` is null (`bulk == null` holds). `warm: Bool @null @derived(color
-  == red)` is null while `color` is.
+  == red)` is null while `color` is. One that reads another derived column is null while that
+  one is: with `bulk` above, `big: Bool @null @derived(bulk == true)` is null while `qty` is.
 - A unique set reads null the same way: two null rows do not agree, so neither breaks
   `Unique_<Entity>_<columns>` ([Unique column sets](./state-derivation.md#unique-column-sets)).
 - `sets(UC, E.col == null)` writes null. `@default(null)` is no value of an `Enum` or `Bool`.

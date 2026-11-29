@@ -53,6 +53,7 @@ safety_max_card_range
 safety_null_columns_cross
 safety_null_columns_eq
 safety_null_columns_ne
+safety_null_derived_chain
 safety_null_derived_in
 safety_null_enum_bool_columns
 safety_null_enum_bool_literals

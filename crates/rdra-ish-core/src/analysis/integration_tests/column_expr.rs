@@ -173,3 +173,104 @@ sets(Mark, Order.big == true)
         "{errs:?}"
     );
 }
+
+/// One `Order` entity with a stored Int `x` and `columns`, one per line.
+fn order_with(columns: &[String]) -> String {
+    format!(
+        "entity Order \"Order\" {{\n  id: Int @pk\n  x: Int\n{}\n}}\n",
+        columns.join("\n")
+    )
+}
+
+/// Each `DerivedColumnCycle` of `src`: the cycle, and the source text its span starts.
+fn cycles(src: &str) -> Vec<(String, String)> {
+    build(src)
+        .1
+        .into_iter()
+        .filter_map(|d| match d.error {
+            RdraError::DerivedColumnCycle { cycle, .. } => {
+                let at = d.location.expect("a span").span.start;
+                let head = src[at..].split_whitespace().next().unwrap_or("");
+                Some((cycle, head.to_string()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn pair(cycle: &str, head: &str) -> (String, String) {
+    (cycle.to_string(), head.to_string())
+}
+
+#[test]
+fn derived_columns_that_read_each_other_are_a_cycle_from_the_first_one() {
+    let src = order_with(&[
+        "  a: Bool @derived(b == true)".into(),
+        "  b: Bool @derived(x >= 1 and a == false)".into(),
+    ]);
+    assert_eq!(cycles(&src), [pair("a -> b -> a", "a:")]);
+    // Declared the other way round, the cycle still starts at the first column.
+    let src = order_with(&[
+        "  b: Bool @derived(x >= 1 and a == false)".into(),
+        "  a: Bool @derived(b == true)".into(),
+    ]);
+    assert_eq!(cycles(&src), [pair("b -> a -> b", "b:")]);
+    // Arithmetic columns read each other the same way.
+    let src = order_with(&[
+        "  n: Int @derived(m + 1)".into(),
+        "  m: Int @derived(n - 1)".into(),
+    ]);
+    assert_eq!(cycles(&src), [pair("n -> m -> n", "n:")]);
+}
+
+#[test]
+fn a_derived_column_that_reads_itself_is_a_cycle() {
+    let src = order_with(&["  a: Bool @derived(a == true or x >= 1)".into()]);
+    assert_eq!(cycles(&src), [pair("a -> a", "a:")]);
+    // Read twice, it is still one cycle.
+    let src = order_with(&["  a: Bool @derived(a == true or a == false)".into()]);
+    assert_eq!(cycles(&src), [pair("a -> a", "a:")]);
+}
+
+/// `len` links: `d0` reads `x`, and each `d{i}` reads `d{i-1}` through `link`. They are
+/// declared last link first, so the walk starts at the end of the chain.
+fn chain(len: usize, link: &str) -> String {
+    let mut cols = vec!["  d0: Bool @derived(x >= 1)".to_string()];
+    cols.extend((1..len).map(|i| {
+        let p = format!("d{}", i - 1);
+        format!("  d{i}: Bool @derived({})", link.replace("{p}", &p))
+    }));
+    cols.reverse();
+    order_with(&cols)
+}
+
+#[test]
+fn a_long_acyclic_chain_of_derived_columns_is_refused_past_the_limit() {
+    // 64 comparisons once substituted: accepted.
+    let (model, diags) = build(&chain(64, "{p} == true"));
+    assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+    assert!(column(&model, "Order", "d63").derived_expr.is_some());
+    // 5000 links: one error, on the first column past the limit, and the walk does not
+    // overflow.
+    let errs = errors(&chain(5000, "{p} == true"));
+    assert!(
+        matches!(
+            &errs[..],
+            [RdraError::DerivedChainTooLarge { column, size: 65, limit: 64, .. }] if column == "d64"
+        ),
+        "{errs:?}"
+    );
+}
+
+#[test]
+fn a_chain_that_reads_a_derived_column_twice_per_link_is_refused_by_its_size() {
+    // Sizes 1, 4, 10, 22, 46, 94: the substitution doubles per link.
+    let errs = errors(&chain(40, "{p} == true or {p} == false"));
+    assert!(
+        matches!(
+            &errs[..],
+            [RdraError::DerivedChainTooLarge { column, size: 94, .. }] if column == "d5"
+        ),
+        "{errs:?}"
+    );
+}

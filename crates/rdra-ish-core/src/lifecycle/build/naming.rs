@@ -125,14 +125,24 @@ impl Named {
                 }
             }
         }
-        // A read of a logical `@derived` column reads the columns of its expression.
-        for (ek, entity) in &model.entities {
-            for col in &entity.columns {
-                if let Some(DerivedExpr::Logical(expr)) = &col.derived_expr {
-                    if n.any.contains(&(ek, col.name.clone())) {
-                        n.check(model, ek, expr);
+        // A read of a logical `@derived` column reads the columns of its expression, which may
+        // name another derived column declared before it: repeat until nothing new is named.
+        // Analysis rejects a cycle, so each column is expanded once.
+        let mut expanded = HashSet::new();
+        loop {
+            let before = expanded.len();
+            for (ek, entity) in &model.entities {
+                for col in &entity.columns {
+                    if let Some(DerivedExpr::Logical(expr)) = &col.derived_expr {
+                        let key = (ek, col.name.clone());
+                        if n.any.contains(&key) && expanded.insert(key) {
+                            n.check(model, ek, expr);
+                        }
                     }
                 }
+            }
+            if expanded.len() == before {
+                break;
             }
         }
         n

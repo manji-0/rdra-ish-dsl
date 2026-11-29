@@ -559,6 +559,33 @@
 
 ### Fixed
 
+- `@derived` columns that read each other (`a: Bool @derived(b == true)` beside
+  `b: Bool @derived(a == true)`, or a column that reads itself) overflowed the stack in
+  `check`, `verify` and every command that builds the lifecycle, which aborted with exit 134.
+  Analysis now reports the cycle as the error `DerivedColumnCycle`, which names its columns
+  in order from the first one declared and points at that column, and the model does not
+  load (exit 1). A logical `@derived` column may still read another derived column. Its
+  expression, with every derived column it reads substituted, may hold at most 64
+  comparisons, each substituted comparison counted as well. Past that the column is
+  `DerivedChainTooLarge`: a chain of a few hundred links overflowed the stack, and one that
+  reads a derived column twice per link doubles in size per link. The lifecycle also names
+  the stored columns of a chain whatever order its columns are declared in. Before, a derived
+  column declared before the one that read it left its own operands without a variable. No
+  sample or corpus model has a derived column that reads another, so their output is
+  unchanged.
+- A logical `@derived` column that reads another one is null wherever that one is, as
+  inlining the expressions gives under SQL's three values. Before, the lifecycle found no
+  null operand in `d1: Bool @null @derived(d0 == true)`, as `d0` has no variable, so `d1`
+  read as false where `d0` was null: `forbidden(E, d1 == null)` was `ok` beside a reachable
+  null `d0`, and `forbidden(E, d1 == false)` failed there. BFS, TLC and z3 read the same
+  built predicates, so all three gave the wrong verdict, and z3 printed `proved`. A
+  comparison of a derived column with values (`d0 == true`, `d0 != false`, `d0 in (true,
+  present)`) is now read through the expression of the column it reads: once for
+  `d0 == true` or `d0 != false`, and at most twice for one that lists `null` or `present`
+  or asks for `d0 == null`. No sample or corpus model had such a chain, so their output is
+  unchanged; the corpus case
+  `safety_null_derived_chain` holds the engines to it.
+
 - The lifts of a counterexample no longer panic on a path they cannot follow (P20, after
   #522): a stored edge that is no move of its source up to symmetry, and in the reduced lift a
   start with no class or initial state, a rise or class move it cannot find, and a mismatched
