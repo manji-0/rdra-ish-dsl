@@ -25,6 +25,8 @@ mod uniform;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+pub(crate) use solver::Plant;
 pub use solver::{Sat, Solver, SolverError, SMT_DUMP_ENV, Z3};
 #[cfg(not(kani))]
 pub use uniform::same_up_to_bound;
@@ -559,9 +561,9 @@ fn premise<S: Solver>(
     let mut s = Script::from([Command::Reset, Command::SetOption(Opt::Mbqi(false))]);
     s.append(&enc.declarations());
     s.append(&initial);
-    solver.exec(s.text())?;
+    solver.run(s.text())?;
     let sat = solver.check_sat(rlimit)?;
-    solver.exec(&Command::Reset.to_string())?;
+    solver.run(&Command::Reset.to_string())?;
     Ok(match sat {
         Sat::Sat | Sat::Unknown => None,
         Sat::Unsat => Some(
@@ -737,7 +739,7 @@ fn prove_round<S: Solver + Send>(
         })
         .collect();
     for solver in solvers.iter_mut() {
-        solver.exec(houdini.text())?;
+        solver.run(houdini.text())?;
     }
 
     let initial = enc.initial();
@@ -756,7 +758,7 @@ fn prove_round<S: Solver + Send>(
             for (t, script) in (1..=last).zip(&joining) {
                 if offer.kept.iter().any(|k| wait.get(*k) == Some(&t)) {
                     for solver in solvers.iter_mut() {
-                        solver.exec(script.text())?;
+                        solver.run(script.text())?;
                     }
                 }
             }
@@ -768,7 +770,7 @@ fn prove_round<S: Solver + Send>(
     if offer.is_some() && !reused {
         // The proof runs as without a certificate, on solvers as they were.
         for solver in solvers.iter_mut() {
-            solver.exec(houdini.text())?;
+            solver.run(houdini.text())?;
         }
     }
     let mut set = Set {
@@ -855,7 +857,7 @@ fn prove_round<S: Solver + Send>(
                     continue;
                 }
                 for solver in solvers.iter_mut() {
-                    solver.exec(joining[usize::from(set.joined) - 1].text())?;
+                    solver.run(joining[usize::from(set.joined) - 1].text())?;
                 }
                 initiation(solvers, &enc, &cands, &these, &initial, &mut set.fell)?;
                 joins = these.iter().any(|k| set.fell[*k].is_none());
@@ -876,7 +878,7 @@ fn prove_round<S: Solver + Send>(
     // solvers shared the checks, so the CTIs come from a solver that starts over, with MBQI
     // on. A rule z3 gave up on in the initial states is asked about them again.
     let solver = &mut solvers[0];
-    solver.exec(restart(true).text())?;
+    solver.run(restart(true).text())?;
     let mut found: Vec<(String, Formula)> = Vec::new();
     let with_writes: Vec<(Script, VarSet)> = steps
         .iter()
@@ -896,9 +898,9 @@ fn prove_round<S: Solver + Send>(
                 let mut s = Script::from([Command::Push]);
                 s.append(init);
                 s.append(&violation(&enc, c, Frame::Pre));
-                solver.exec(s.text())?;
+                solver.run(s.text())?;
                 let sat = solver.check_sat(c.rlimit)?;
-                solver.exec(&Command::Pop.to_string())?;
+                solver.run(&Command::Pop.to_string())?;
                 match sat {
                     Sat::Sat => Verdict::Unproved(Unproved::Initial),
                     Sat::Unsat | Sat::Unknown => Verdict::Unproved(Unproved::Unknown {
@@ -917,7 +919,7 @@ fn prove_round<S: Solver + Send>(
                     s.append(&c.pre);
                     s.push(Command::Push);
                     s.append(&violation(&enc, c, Frame::Post));
-                    solver.exec(s.text())?;
+                    solver.run(s.text())?;
                     let mut seen = None;
                     if solver.check_sat(c.rlimit)? == Sat::Sat {
                         cti = Some(read_cti(solver, ts, ActId::at_index(a), &c.formula)?);
@@ -927,7 +929,7 @@ fn prove_round<S: Solver + Send>(
                             &cti_rows(ts, ActId::at_index(a), &c.formula),
                         )?;
                     }
-                    solver.exec(Script::from([Command::Pop, Command::Pop]).line())?;
+                    solver.run(Script::from([Command::Pop, Command::Pop]).line())?;
                     if let (Some((binders, lits)), Ok(init)) = (seen, &initial) {
                         let mut hyps = assume(&cands, &set);
                         hyps.append(&c.pre);
@@ -1178,12 +1180,12 @@ fn violated_each<S: Solver + Send>(
     open.append(scope);
     let (open, pop) = (open.text(), Command::Pop.to_string());
     let deal = |solver: &mut S, hand: usize| -> Result<Vec<(usize, Sat)>, SolverError> {
-        solver.exec(open)?;
+        solver.run(open)?;
         let mut answers = Vec::new();
         for (at, k) in ks.iter().enumerate().skip(hand).step_by(hands) {
             answers.push((at, violated(solver, enc, &cands[*k], frame)?));
         }
-        solver.exec(&pop)?;
+        solver.run(&pop)?;
         Ok(answers)
     };
     let dealt: Vec<_> = if hands == 1 {
@@ -1223,9 +1225,9 @@ fn violated(
 ) -> Result<Sat, SolverError> {
     let mut s = Script::from([Command::Push]);
     s.append(&violation(enc, c, frame));
-    solver.exec(s.text())?;
+    solver.run(s.text())?;
     let sat = solver.check_sat(c.rlimit)?;
-    solver.exec(&Command::Pop.to_string())?;
+    solver.run(&Command::Pop.to_string())?;
     Ok(sat)
 }
 
