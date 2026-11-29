@@ -402,6 +402,40 @@ fn pinned() -> TransitionSystem {
     ts
 }
 
+/// The check of the hypotheses reads the predicates outside guards too ((G1) on invariants,
+/// `spec.rs`): an invariant that orders the shops' row ids leaves the shops out by
+/// `OrderedId`, and with that rule dropped the check names (G1) at the invariant, while every
+/// guard, effect and start still passes.
+#[test]
+fn the_check_of_the_hypotheses_reads_invariants() {
+    let mut ts = system(PINNED, 2);
+    let shop = Group::of(&ts);
+    assert!(shop.left_out().is_empty(), "{:?}", shop.left_out());
+    let inv = &mut ts.invariants[0];
+    assert_eq!(inv.binders.len(), 1, "one binder, the shop");
+    inv.body = Pred::And(vec![
+        inv.body.clone(),
+        Pred::Cmp(Term::Index(At::Bound(0)), CmpOp::Lt, Term::Int(1)),
+    ]);
+    ts.layout();
+    assert!(
+        (Group::of(&ts).left_out().iter()).any(|l| l.rule == Rule::OrderedId && l.entity == "Shop"),
+        "the scan reads the invariant"
+    );
+    assert_eq!(spec::faults(&ts, &Group::of(&ts)), Vec::new());
+    dropping("OrderedId", || {
+        let faults = spec::faults(&ts, &Group::of(&ts));
+        assert!(
+            (faults.iter()).any(|f| f.clause == Clause::G1 && f.what.starts_with("invariant ")),
+            "with OrderedId dropped the check names (G1) at the invariant: {faults:?}"
+        );
+        assert!(
+            faults.iter().all(|f| f.what.starts_with("invariant ")),
+            "{faults:?}"
+        );
+    });
+}
+
 /// `PinnedStart` keeps the initial classes the classes of initial states (G3 of cones.md).
 /// The steps commute with the group either way, so with the rule dropped the quotient is
 /// still a bisimulation and the verdict stands; but a run up to symmetry stores the
