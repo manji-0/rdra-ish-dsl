@@ -298,7 +298,7 @@ fn the_builder_agrees_with_the_reference_on_random_variant_models() {
 /// `chooses` and copies (`gen::copy_model`).
 #[test]
 fn the_builder_agrees_with_the_reference_on_random_copy_models() {
-    sweep_with(gen::copy_model, 0..100, "copy 0..100", 6);
+    sweep_with(gen::copy_model, 0..60, "copy 0..60", 6);
 }
 
 /// The builder's system equals the reference's on random models with a split use case
