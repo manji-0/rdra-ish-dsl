@@ -414,3 +414,9 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.ExampleLines.explored_states
 #print axioms RdraIsh.Deep.ExampleLines.violated_rules
 #print axioms RdraIsh.Deep.ExampleLines.any_starts
+#print axioms RdraIsh.Deep.explore_sound
+#print axioms RdraIsh.Deep.violated_sound
+#print axioms RdraIsh.Deep.exploreFrom_sound
+#print axioms RdraIsh.Deep.mem_foldl_fresh
+#print axioms RdraIsh.Deep.ExampleQuant.explored_states
+#print axioms RdraIsh.Deep.ExampleQuant.violated_rules

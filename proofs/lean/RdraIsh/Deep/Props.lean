@@ -46,8 +46,8 @@ theorem State.row_put_other (s : State) (e i e' i' : Nat) (r : Row)
 /-- What a successor row of D8 looks like: a create makes the row present with the owners the
 step binds, an update keeps its existence and owners, a delete makes it deleted at the
 entity's base values and keeps its owners. -/
-theorem Act.post_shape {a : Act} {m : Nat} {e : Ent} {os : List (Option Nat)} {r r' : Row}
-    (h : r' ∈ a.post m e os r) :
+theorem Act.post_shape {a : Act} {m : Nat} {e : Ent} {hl : Row → Guard → Bool}
+    {os : List (Option Nat)} {r r' : Row} (h : r' ∈ a.post m e hl os r) :
     (a.kind = .create → r'.ex = .present ∧ r'.owners = os) ∧
       (a.kind = .update → r'.ex = r.ex ∧ r'.owners = r.owners) ∧
       (a.kind = .delete →
@@ -67,7 +67,8 @@ D8 makes from it with the owners the step binds, and a delete passes D9's guard.
 theorem Model.mem_succ {M : Model} {m : Nat} {s t : State} {l : Label}
     (h : (l, t) ∈ M.succ m s) :
     ∃ (a : Act) (e : Ent) (i : Nat) (os : List (Option Nat)) (r : Row),
-      M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧ r ∈ a.post m e os (s.row a.ent i) ∧
+      M.ents[a.ent]? = some e ∧ i ∈ a.slots s ∧
+      r ∈ a.post m e (M.guardHolds s a.ent i) os (s.row a.ent i) ∧
       t = s.put a.ent i r ∧ (a.kind = .delete → M.deleteOk s a.ent i = true) ∧
       os ∈ a.ownerChoices e s := by
   unfold Model.succ at h

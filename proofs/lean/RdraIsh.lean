@@ -45,4 +45,5 @@ import RdraIsh.SymCheck
 import RdraIsh.Deep.Syntax
 import RdraIsh.Deep.Semantics
 import RdraIsh.Deep.Props
+import RdraIsh.Deep.Explore
 import RdraIsh.Deep.Example

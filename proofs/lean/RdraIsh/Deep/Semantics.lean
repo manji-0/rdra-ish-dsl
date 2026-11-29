@@ -4,7 +4,7 @@ import RdraIsh.Deep.Syntax
 /-!
 # A deep embedding of the language: semantics
 
-The meaning of a `Core₁` model at a bound, as docs/theory/semantics.md defines it: the
+The meaning of a `Core₂` model at a bound, as docs/theory/semantics.md defines it: the
 domains and base values of D2 and D3, the initial states of D4, the predicate reading of D5,
 the bindings of D7, the successors of D8 and the delete guards of D9, assembled into the
 transition system of D13 as an `LTS`, the structure the abstract theorems of this project are
@@ -174,6 +174,50 @@ def Act.ownerChoices (a : Act) (e : Ent) (s : State) : List (List (Option Nat)) 
       if k.optional then [none] else (s.presentSlots k.parent).map some
   else [e.baseOwners]
 
+/-- Whether a quantifier's count meets its bound (D5). -/
+def Count.ok : Count → Nat → Bool
+  | .has, n => n ≥ 1
+  | .none, n => n == 0
+  | .atMost k, n => n ≤ k
+  | .atLeast k, n => n ≥ k
+  | .exactly k, n => n == k
+
+/-- How many present rows of `q.ent` in `s` match `q.body` and link to row `row`, slot `slot`
+(D5, D6): their key names it (`down`), its key names them (`up`), or every row (`every`). The
+compared row itself counts when the two are one entity. -/
+def State.linkedCount (s : State) (q : Quant) (slot : Nat) (row : Row) : Nat :=
+  ((List.range (s.rows q.ent).length).filter fun j =>
+    let x := s.row q.ent j
+    x.ex == .present && q.body.eval x &&
+      match q.linked with
+      | .down k => x.owners.getD k none == some slot
+      | .up k => row.owners.getD k none == some j
+      | .every => true).length
+
+/-- One read of a guard, from the step's row `now` at slot `slot` of entity `ent`, with the
+other rows and every count read on the pre-state `s` (D6). -/
+def Model.readHolds (M : Model) (s : State) (ent slot : Nat) (now : Row) (rd : Read) : Bool :=
+  let ok (j : Nat) (x : Row) :=
+    rd.body.eval x && rd.quants.all fun q => q.count.ok (s.linkedCount q j x)
+  match rd.place with
+  | .param => ok slot now
+  | .parent k =>
+    match M.ents[ent]?.bind (·.keys[k]?), now.owners.getD k none with
+    | some key, some p => (s.row key.parent p).ex == .present && ok p (s.row key.parent p)
+    | _, _ => false
+  | .child c k =>
+    (List.range (s.rows c).length).any fun j =>
+      let x := s.row c j
+      x.ex == .present && x.owners.getD k none == some slot && ok j x
+  | .free c =>
+    (List.range (s.rows c).length).any fun j =>
+      let x := s.row c j
+      x.ex == .present && ok j x
+
+/-- A guard holds: every read does. -/
+def Model.guardHolds (M : Model) (s : State) (ent slot : Nat) (now : Row) (g : Guard) : Bool :=
+  g.all (M.readHolds s ent slot now)
+
 /-- The delete guard of D9: no present child names slot `i` of entity `p` on a key that
 restricts the delete. -/
 def Model.deleteOk (M : Model) (s : State) (p i : Nat) : Bool :=
@@ -198,7 +242,8 @@ def Act.slots (a : Act) (s : State) : List Nat :=
 /-- The values one write may give its column on pre-row `r`, each with the guard that filters
 its successor (D8): a value; `present`, expanded to the non-null values of the domain; a
 `transitions` arm only when the column holds its source before the step. -/
-def Write.options (m : Nat) (cols : List Col) (r : Row) (w : Write) : List (Val × Option Expr) :=
+def Write.options (m : Nat) (cols : List Col) (r : Row) (w : Write) :
+    List (Val × Option Guard) :=
   w.choices.flatMap fun c =>
     if c.source.isSome && c.source != some (r.get w.col) then []
     else if c.isPresent then
@@ -209,7 +254,7 @@ def Write.options (m : Nat) (cols : List Col) (r : Row) (w : Write) : List (Val 
 
 /-- Every way to pick one option per write, each tagged with its column: the product of
 D8's choices. -/
-def product : List (Nat × List (Val × Option Expr)) → List (List (Nat × Val × Option Expr))
+def product : List (Nat × List (Val × Option Guard)) → List (List (Nat × Val × Option Guard))
   | [] => [[]]
   | (col, opts) :: rest =>
     opts.flatMap fun (v, g) => (product rest).map fun tail => (col, v, g) :: tail
@@ -218,11 +263,12 @@ def product : List (Nat × List (Val × Option Expr)) → List (List (Nat × Val
 its base values, with the owners `owners`; a delete makes it deleted at its base values and
 keeps its owners (language reference, "Deleting a parent"); an update keeps the row. The
 writes then fork the row, one successor per pick, and a pick is kept when its guards and the
-action's guard hold, read on the successor for a created row and on `r` otherwise. -/
-def Act.post (a : Act) (m : Nat) (e : Ent) (owners : List (Option Nat)) (r : Row) : List Row :=
+action's guard hold (`holds`), read on the successor for a created row and on `r` otherwise. -/
+def Act.post (a : Act) (m : Nat) (e : Ent) (holds : Row → Guard → Bool)
+    (owners : List (Option Nat)) (r : Row) : List Row :=
   match a.kind with
   | .delete =>
-    if a.guard.eval r then [{ ex := .deleted, vals := e.baseVals, owners := r.owners }] else []
+    if holds r a.guard then [{ ex := .deleted, vals := e.baseVals, owners := r.owners }] else []
   | kind =>
     let start : Row :=
       if kind = .create then { ex := .present, vals := e.baseVals, owners } else r
@@ -230,7 +276,7 @@ def Act.post (a : Act) (m : Nat) (e : Ent) (owners : List (Option Nat)) (r : Row
     (product opts).filterMap fun pick =>
       let next : Row := { start with vals := pick.foldl (fun vs (c, v, _) => vs.set c v) start.vals }
       let reads := if kind = .create then next else r
-      let ok := a.guard.eval reads && pick.all fun (_, _, g) => (g.map (·.eval reads)).getD true
+      let ok := holds reads a.guard && pick.all fun (_, _, g) => (g.map (holds reads)).getD true
       if ok then some next else none
 
 /-- A step's label: the action, by index, and the slot its row binds. -/
@@ -250,7 +296,7 @@ def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
       (a.slots s).flatMap fun i =>
         if a.kind = .delete && !M.deleteOk s a.ent i then [] else
         (a.ownerChoices e s).flatMap fun owners =>
-          (a.post m e owners (s.row a.ent i)).map fun r =>
+          (a.post m e (M.guardHolds s a.ent i) owners (s.row a.ent i)).map fun r =>
             ({ act := k, slot := i }, s.put a.ent i r)
 
 /-- The transition system `T_β(M)` of D13, as an `LTS`. -/
@@ -284,6 +330,10 @@ def Model.ruleHolds (M : Model) (s : State) : Body → Bool
           | some j => (s.row k.parent j).ex == .present
           | none => k.optional
     | none => true
+  | .quant e g q =>
+    (List.range (s.rows e).length).all fun j =>
+      let x := s.row e j
+      x.ex != .present || !g.eval x || q.count.ok (s.linkedCount q j x)
 
 /-- Some action deletes entity `p`. -/
 def Model.deleted (M : Model) (p : Nat) : Bool :=

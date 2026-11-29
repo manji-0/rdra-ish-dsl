@@ -29,8 +29,8 @@ theorems that then become possible.
 |---|---|---|---|
 | `Core₀` | entities with Enum, Bool, Int and `{null, present}` columns; one action per use case on one entity: `creates`, `updates`, `deletes`, `sets` (value, `present`, `.when`), `transitions` arms, row guards; row rules | D1 to D5, D6 to D8 for one row, D13, D16 for row rules | `proofs/lean/RdraIsh/Deep/` |
 | `Core₁` | `relate` keys of shape N:1, 1:N, 1:1: owners, their start, the parent a create binds, delete guards, the key rules | D2 owners, D4 clause 3, D7 `Parent`, D8 owner effects, D9, D16 key rules | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` |
-| `Core₂` | conditions on other rows: parents, children, free rows; quantifiers `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` and the quantifier rules | D5 quantifiers, D6 "Conditions as guards", D16 `Quantifier_*` | next |
-| `Core₃` | variations and `chooses`, copies, use cases over two entities one key joins | D4 clause 2, D8 copies and choices, D6 groups | |
+| `Core₂` | conditions on other rows: parents, children, free rows; quantifiers `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` and the quantifier rules | D5 quantifiers, D6 "Conditions as guards", D16 `Quantifier_*` | `proofs/lean/RdraIsh/Deep/`; `explore_sound` |
+| `Core₃` | variations and `chooses`, copies, use cases over two entities one key joins | D4 clause 2, D8 copies and choices, D6 groups | next |
 | `Core₄` | split use cases and run marks, events and counted triggers, `drives`, the clock | D10, D11, D12 | |
 | Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
 
@@ -51,8 +51,9 @@ builder to the reference today.
 
 - **Domains.** Every reachable value lies in its column's domain (D2), given a model whose
   literals do: the semantic counterpart of N2's "no value wraps".
-- **Exploration.** `Model.explore` returns only reachable states, and with enough fuel all of
-  them (D13), so a verdict computed by it is the semantics' verdict.
+- **Exploration, the other half.** `explore_sound` proves the search returns only reachable
+  states; that enough fuel returns all of them would make a "holds" computed by it the
+  semantics' too.
 - **Cones from syntax.** A cone closed under the reads of its actions (D15) reaches the
   projection of the whole system's states (A1), proved over the deep model instead of over
   read and write sets taken from the code.
