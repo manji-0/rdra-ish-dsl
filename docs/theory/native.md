@@ -875,10 +875,12 @@ each of its variants a fair action whose enabledness reads its mark (event-order
 - **The step relation is trusted.** Every proof above assumes `moves_into` enumerates the
   steps of the built `T` (N1) and that the built `T` is `T_β(M)` of D13 (claim I1). The
   evidence is differential (TLC, which reads the same `TransitionSystem`, so a fault in the
-  build of `T` would pass both) and one twin. A reference interpreter (`core/tests/reference/`)
+  build of `T` would pass both) and one twin. A reference interpreter (`crates/rdra-ish-core/src/semref/`)
   checks I1 without reading the build's output, on a subset of the language: it explores the
   model on its own and compares initial states, reachable states, labelled edges and broken
-  rules with the native run of the whole model, on the engine corpus and on random models.
+  rules with the native run of the whole model, on the engine corpus and on random models;
+  every run on the subset probes the build to two steps and holds each printed trace and
+  lasso to it, and `verify --certify` makes the whole comparison on the user's model.
 - **Bounded mechanical evidence.** The Kani harnesses cover widths far below 65,536 bits and no
   domain of more than 256 values; the store's bounds are pinned by the tests named in N2, not by
   Kani. `Twin::Packed` and `Twin::Seen` would detect a wrong offset but no `shadow` input is that

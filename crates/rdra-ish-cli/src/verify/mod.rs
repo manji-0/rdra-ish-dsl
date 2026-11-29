@@ -25,6 +25,7 @@
 //! `report` and `end` print the plan, the property lines, and the closing tally.
 
 mod bfs;
+mod certify;
 mod compare;
 mod end;
 mod escalate;
@@ -123,6 +124,9 @@ pub struct Budget {
     pub memory: VerifySplit,
     /// `--symmetry`: which safety cones run up to instance symmetry.
     pub symmetry: Symmetry,
+    /// `--certify`: compare the system and its exact cones with the semantic reference
+    /// (`certify::certify`) before any check runs.
+    pub certify: bool,
 }
 
 /// The proof `verify` runs unless `--no-prove`.
@@ -152,6 +156,7 @@ pub fn run(
         prove,
         memory,
         symmetry,
+        certify,
     }: Budget,
     with_tlc: Option<WithTlc>,
 ) -> Result<()> {
@@ -228,6 +233,17 @@ pub fn run(
         (cones, temporal, with_tlc.is_some()),
         budget.budget,
     );
+    // `--certify` runs before BFS, so its line follows the plan's. A system that differs from
+    // the reference is what every verdict would be read from: the run stops before any.
+    if certify {
+        let faults = self::certify::certify(model, &ts, scope);
+        if faults > 0 {
+            eprintln!("result: tool_error");
+            anyhow::bail!(
+                "verification failed: {faults} system(s) --certify finds different from the semantic reference (a tool bug, not a finding about the model); no check was decided"
+            );
+        }
+    }
     let mut whole_modules = Vec::new();
     if temporal {
         rdra_ish_core::perf::pass("property_jobs");

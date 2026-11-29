@@ -158,9 +158,11 @@ impl TransitionSystem {
                 .is_disjoint(&cone.vars)
     }
 
-    /// This system with the guard removed from every action of its use case.
+    /// This system with the guard removed from every action of its use case. It is no longer
+    /// the model's system, so it carries no semantic reference (`refcheck.rs`).
     fn without(&self, subject: &GuardSubject) -> TransitionSystem {
         let mut mutant = self.clone();
+        mutant.set_reference(None);
         for (i, action) in mutant.actions.iter_mut().enumerate() {
             let act = ActId::at(i);
             action.guards.retain(|g| !self.is_subject(act, subject, g));

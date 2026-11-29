@@ -2,15 +2,18 @@
 //!
 //! The native checker and TLC both read the one `TransitionSystem` the builder makes, so a
 //! fault in the builder moves both and TLC agreement cannot see it (a value past a byte that
-//! wraps in `T` is such a fault; claim N2). `interp.rs` reads a subset of the language
+//! wraps in `T` is such a fault; claim N2). `crate::semref` reads a subset of the language
 //! from the `SemanticModel` on its own and explores it by brute force; this harness compares
 //! what it finds with the native checker's run of the whole model (no cone, no reduction, no
-//! symmetry): the initial states, the reachable states, the labelled edges, the rules the
-//! system holds, and which of them some reachable state breaks.
+//! symmetry) through `TransitionSystem::certify`, the comparison `verify --certify` makes:
+//! the initial states, the reachable states, the labelled edges, the rules the system holds,
+//! and which of them some reachable state breaks. `plants.rs` plants builder faults for the
+//! probe of every build, `certify` and the check of printed traces to catch.
 //!
-//! The comparison decodes each native state through `Domain`'s documented encoding (null
-//! first, then the declared values, an Int `k` as `k` or `k + 1` past a null), never through
-//! the builder's tables. A model outside the subset, or one the builder refuses, is skipped
+//! The comparison (`lifecycle/refcheck.rs`) decodes each native state through `Domain`'s
+//! documented encoding (null first, then the declared values, an Int `k` as `k` or `k + 1`
+//! past a null), never through the builder's tables. A model outside the subset, or one the
+//! builder refuses, is skipped
 //! with its reason, and each test asserts how many systems it compared, so that a subset
 //! that shrinks cannot pass by skipping.
 //!
@@ -18,23 +21,19 @@
 //! source of the first model that disagrees.
 
 mod gen;
-mod interp;
+mod plants;
 mod proofs;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 
-use super::{repo_root, Bounds, Caps, Scope, StateDiag, TransitionSystem};
+use super::{repo_root, Bounds, Scope, TransitionSystem};
 use crate::analysis::build_model;
 use crate::lifecycle::diag::Severity;
-use crate::lifecycle::expr::StateSlice;
-use crate::lifecycle::types::{Domain, VarKind};
+use crate::lifecycle::{Certified as Outcome, CERTIFY_STATES as MOST_STATES};
 use crate::model::SemanticModel;
-use interp::{Ex, RState, RefModel, Row, Val};
+use crate::semref::RefModel;
 use rdra_ish_syntax::parse;
-
-/// The largest system either side explores here.
-const MOST_STATES: usize = 20_000;
 
 /// The model `src` builds, if it parses and builds without an error.
 fn try_model(src: &str) -> Option<SemanticModel> {
@@ -46,124 +45,15 @@ fn try_model(src: &str) -> Option<SemanticModel> {
     diags.iter().all(|d| d.is_warning).then_some(model)
 }
 
-/// What one comparison found.
-enum Outcome {
-    Skipped(String),
-    Compared {
-        states: usize,
-        edges: usize,
-        rules: usize,
-        violated: usize,
-    },
-    Differs(Vec<String>),
-}
-
-/// The value `domain` stores as byte `v`, read as `Domain` documents its encoding.
-fn decode(domain: &Domain, v: u8) -> Val {
-    let null = domain.has_null() && v == 0;
-    match domain {
-        _ if null => Val::Null,
-        Domain::Enum(names) | Domain::NullableEnum(names) => {
-            let i = usize::from(v) - usize::from(domain.has_null());
-            Val::Enum(names[i].clone())
-        }
-        Domain::Bool | Domain::NullableBool => {
-            Val::Bool(usize::from(v) - usize::from(domain.has_null()) == 1)
-        }
-        Domain::Nullable => Val::Present,
-        Domain::Int | Domain::NullableInt => Val::Int(i64::from(v) - i64::from(domain.has_null())),
-        Domain::Existence | Domain::Instance { .. } => unreachable!("not a column"),
-    }
-}
-
-/// Reads the native system's states in the reference's terms.
-struct Decoder<'a> {
-    ts: &'a TransitionSystem,
-    /// Per reference entity: the native entity, and per column its variable, if it has one.
-    map: Vec<(
-        crate::lifecycle::EntId,
-        Vec<Option<crate::lifecycle::types::VarId>>,
-    )>,
-}
-
-impl<'a> Decoder<'a> {
-    fn new(ts: &'a TransitionSystem, r: &RefModel) -> Result<Self, String> {
-        let mut map = Vec::new();
-        for e in &r.ents {
-            let Some(id) = ts.entity_ids().find(|x| ts.entity(*x).id == e.name) else {
-                return Err(format!("the native system has no entity {}", e.name));
-            };
-            if ts.slots(id) != e.slots {
-                return Err(format!(
-                    "{}: {} native slots, {} wanted",
-                    e.name,
-                    ts.slots(id),
-                    e.slots
-                ));
-            }
-            let cols = (e.cols.iter())
-                .map(|c| {
-                    ts.var_ids().find(|v| {
-                        matches!(&ts.var(*v).kind,
-                            VarKind::Column { entity, column, .. } if *entity == id && *column == c.name)
-                    })
-                })
-                .collect();
-            map.push((id, cols));
-        }
-        if ts.entity_ids().count() != r.ents.len() {
-            return Err("the native system has entities the model does not".into());
-        }
-        for v in ts.var_ids() {
-            if !matches!(ts.var(v).kind, VarKind::Exists(_) | VarKind::Column { .. }) {
-                return Err(format!(
-                    "the native system has the variable {}",
-                    ts.var_name(v)
-                ));
-            }
-        }
-        Ok(Decoder { ts, map })
-    }
-
-    /// A column the native system has no variable for keeps the reference's base value.
-    fn state(&self, r: &RefModel, s: &StateSlice) -> RState {
-        let ts = self.ts;
-        (r.ents.iter().zip(&self.map))
-            .map(|(e, (id, cols))| {
-                (0..e.slots)
-                    .map(|k| {
-                        let ex = match s.get(ts, ts.entity(*id).exists, k).0 {
-                            0 => Ex::Absent,
-                            1 => Ex::Present,
-                            _ => Ex::Deleted,
-                        };
-                        let vals = (e.cols.iter().zip(cols))
-                            .map(|(c, var)| match var {
-                                Some(v) => decode(&ts.var(*v).domain, s.get(ts, *v, k).0),
-                                None => c.base.clone(),
-                            })
-                            .collect();
-                        Row { ex, vals }
-                    })
-                    .collect()
-            })
-            .collect()
-    }
-}
-
-/// Up to three members of `a` not in `b`, shown.
-fn missing(r: &RefModel, a: &BTreeSet<RState>, b: &BTreeSet<RState>) -> String {
-    let xs: Vec<String> = a.difference(b).take(3).map(|s| r.show(s)).collect();
-    xs.join(" | ")
-}
-
+/// The builder's system at `bounds` against the reference (`TransitionSystem::certify`, the
+/// comparison `verify --certify` makes): skipped with the reason when the model is outside
+/// the subset, the build refuses it, or it has a clock.
 fn compare(model: &SemanticModel, bounds: &Bounds) -> Outcome {
     let int_max = i64::from(bounds.int_max);
     let slots = |id: &str| usize::from(bounds.of(id).get());
-    let r = match RefModel::read(model, slots, int_max) {
-        Ok(r) => r,
-        Err(why) => return Outcome::Skipped(why),
-    };
+    if let Err(why) = RefModel::read(model, slots, int_max) {
+        return Outcome::Skipped(why);
+    }
     let built = TransitionSystem::build(model, bounds.clone(), &Scope::ALL);
     if let Some(d) = built
         .diags
@@ -176,101 +66,10 @@ fn compare(model: &SemanticModel, bounds: &Bounds) -> Outcome {
     if ts.now().is_some() {
         return Outcome::Skipped("now".into());
     }
-    let Some(want) = r.explore(MOST_STATES) else {
-        return Outcome::Skipped(format!("over {MOST_STATES} states"));
-    };
-    let dec = match Decoder::new(&ts, &r) {
-        Ok(d) => d,
-        Err(why) => return Outcome::Differs(vec![why]),
-    };
-    let mut wrong = Vec::new();
-    let initial: BTreeSet<RState> = (ts.initial_states().iter())
-        .map(|s| dec.state(&r, s))
-        .collect();
-    if initial != want.initial {
-        wrong.push(format!(
-            "initial states: native {}, reference {}",
-            missing(&r, &initial, &want.initial),
-            missing(&r, &want.initial, &initial)
-        ));
+    if ts.reference().is_none() {
+        return Outcome::Differs(vec!["the build attached no reference".into()]);
     }
-    let run = ts.clone().run(Caps::new(usize::MAX, MOST_STATES + 1));
-    if !run.complete {
-        return Outcome::Differs(vec![format!(
-            "the native run stopped; the reference reached {} states",
-            want.states.len()
-        )]);
-    }
-    let graph = run.graph();
-    let decoded: Vec<RState> = (0..graph.states.len())
-        .map(|i| dec.state(&r, &graph.states.at(i)))
-        .collect();
-    let got: BTreeSet<RState> = decoded.iter().cloned().collect();
-    if got.len() != decoded.len() {
-        wrong.push(format!(
-            "{} native states decode to {} distinct states",
-            decoded.len(),
-            got.len()
-        ));
-    }
-    if got != want.states {
-        wrong.push(format!(
-            "states: {} native, {} reference; only native: {}; only reference: {}",
-            got.len(),
-            want.states.len(),
-            missing(&r, &got, &want.states),
-            missing(&r, &want.states, &got)
-        ));
-    }
-    let edges: BTreeSet<(RState, String, RState)> = (graph.edges())
-        .map(|(from, to, act)| {
-            let name = ts.actions()[act.index()].name.clone();
-            (
-                decoded[from as usize].clone(),
-                name,
-                decoded[to as usize].clone(),
-            )
-        })
-        .collect();
-    if edges != want.edges {
-        let show =
-            |x: &(RState, String, RState)| format!("{} -{}-> {}", r.show(&x.0), x.1, r.show(&x.2));
-        let only_native: Vec<String> = edges.difference(&want.edges).take(2).map(show).collect();
-        let only_ref: Vec<String> = want.edges.difference(&edges).take(2).map(show).collect();
-        wrong.push(format!(
-            "edges: {} native, {} reference; only native: {}; only reference: {}",
-            edges.len(),
-            want.edges.len(),
-            only_native.join(" | "),
-            only_ref.join(" | ")
-        ));
-    }
-    let names: BTreeSet<String> = ts.invariants().iter().map(|i| i.name.clone()).collect();
-    let rule_names: BTreeSet<String> = r.rules.iter().map(|x| x.name.clone()).collect();
-    if names != rule_names {
-        wrong.push(format!("rules: native {names:?}, reference {rule_names:?}"));
-    }
-    let violated: BTreeSet<String> = (run.diags.iter())
-        .filter_map(|d| match &d.diag {
-            StateDiag::ConstraintViolated { name, .. } => Some(name.clone()),
-            _ => None,
-        })
-        .collect();
-    if violated != want.violated {
-        wrong.push(format!(
-            "violated: native {violated:?}, reference {:?}",
-            want.violated
-        ));
-    }
-    if !wrong.is_empty() {
-        return Outcome::Differs(wrong);
-    }
-    Outcome::Compared {
-        states: want.states.len(),
-        edges: want.edges.len(),
-        rules: r.rules.len(),
-        violated: want.violated.len(),
-    }
+    ts.certify(ts.reference_graph(MOST_STATES).as_ref(), false, MOST_STATES)
 }
 
 /// What a sweep compared, skipped, and found different.
@@ -395,6 +194,69 @@ fn the_builder_agrees_with_the_reference_on_the_corpus() {
         "only {} violated rules",
         tally.violated
     );
+}
+
+/// `verify --certify` (`certify_all`) on every corpus case and formal-verification sample the
+/// build holds to the reference, at the bound `states` defaults to and at three instances of
+/// the first entity beside one of the rest: no difference on the whole system or on any cone,
+/// and the traces of every violation pass C20 (`compare_run` counts a trace fault as a
+/// difference).
+#[test]
+fn certify_finds_no_difference_on_the_corpus() {
+    let one = |_: &SemanticModel| Bounds::STATES;
+    let per_entity = |model: &SemanticModel| {
+        let mut b = bounds(1, 3);
+        if let Some((_, e)) = model.entities.iter().next() {
+            b.per_entity
+                .insert(e.id.clone(), NonZeroU8::new(3).expect("3 > 0"));
+        }
+        b
+    };
+    // 68 whole systems and 82 cones on 2026-11-29: a subset that shrinks, or a cone left out,
+    // shows here.
+    certify_corpus(&[&one, &per_entity], 65, 80);
+}
+
+/// As above at the bound `verify` defaults to, on main only (.config/nextest.toml).
+#[test]
+fn certify_finds_no_difference_on_the_corpus_at_two_instances() {
+    // 37 whole systems and 44 cones on 2026-11-29; the rest pass 20,000 states.
+    certify_corpus(&[&|_: &SemanticModel| Bounds::VERIFY], 35, 40);
+}
+
+/// `certify_all` on the corpus at each of `at`'s bounds; at least `whole` whole systems and
+/// `cones` cones compared.
+fn certify_corpus(at: &[&dyn Fn(&SemanticModel) -> Bounds], whole: usize, cones: usize) {
+    let (mut wholes, mut coned, mut wrong) = (0, 0, Vec::new());
+    for (name, src) in corpus() {
+        let Some(model) = try_model(&src) else {
+            continue;
+        };
+        for bounds_of in at {
+            let b = bounds_of(&model);
+            let ts = TransitionSystem::build(&model, b.clone(), &Scope::ALL).ts;
+            if ts.reference().is_none() {
+                continue;
+            }
+            for (what, found) in ts.certify_all(MOST_STATES) {
+                match found {
+                    Outcome::Compared { .. } if what == "the whole system" => wholes += 1,
+                    Outcome::Compared { .. } => coned += 1,
+                    Outcome::Skipped(_) => {}
+                    Outcome::Differs(ws) => wrong.push(format!(
+                        "{name} at {}{}: {what}: {}",
+                        b.instances,
+                        b.per_entity_note(),
+                        ws.join("; ")
+                    )),
+                }
+            }
+        }
+    }
+    eprintln!("certify: {wholes} whole systems and {coned} cones compared");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(wholes >= whole, "only {wholes} whole systems compared");
+    assert!(coned >= cones, "only {coned} cones compared");
 }
 
 /// The builder's system equals the reference's on random models of the subset (`gen.rs`):

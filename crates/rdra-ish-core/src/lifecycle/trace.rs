@@ -45,6 +45,8 @@ pub enum ReplayError {
     /// The reduction's extended sub-lifecycle did not rebuild as it was built
     /// (`Extended::rebuild_checked`), so the path is not lifted.
     Rebuilt,
+    /// The path is no run of the semantic reference (`refcheck.rs`, C20): the step, shown.
+    Reference(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -401,6 +403,7 @@ impl TransitionSystem {
                 })?;
             moves.push((m.act, m.params));
         }
+        self.reference_path(&states, actions, None)?;
         Ok(Replay { states, moves })
     }
 

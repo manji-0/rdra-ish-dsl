@@ -26,6 +26,7 @@ pub mod refinement;
 pub mod resolver;
 pub mod rules;
 pub mod screen_flow;
+pub mod semref;
 #[cfg(feature = "shadow")]
 pub mod shadow;
 

@@ -417,6 +417,13 @@ pub(crate) enum Commands {
         /// memory limit, a temporal property past `--temporal-budget`) as an error (exit 1)
         #[arg(long)]
         deny_undecided: bool,
+        /// Compare the built system, and each exact cone, with the semantic reference: an
+        /// interpreter of a subset of the language that reads the model without the builder.
+        /// Each system of at most 20000 states in the subset is explored again by both, so
+        /// the run costs about twice as much on those; a difference is a tool error. Every
+        /// run already probes the first two steps
+        #[arg(long)]
+        certify: bool,
         /// Run no proof: without this flag verify also tries to prove each state rule with z3
         /// (SMT inductive invariants) for any number of rows and every --int-range-max from L
         /// to M, the range the model builds at, and prints proved with that claim, unproved

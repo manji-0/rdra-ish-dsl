@@ -22,6 +22,7 @@ mod narrow;
 pub mod prove;
 mod reach;
 mod reduce;
+mod refcheck;
 mod restrict;
 mod select;
 mod starts;
@@ -59,6 +60,7 @@ pub use reduce::{
     ClassMove, ClassTable, Divergence, Fold, FoldKey, NoClassTable, QuotientCache, Reduction, Step,
     CLASS_TABLE_CAP,
 };
+pub use refcheck::{Certified, CERTIFY_STATES};
 pub use select::{NotChecked, Scope, Selection, UnknownId, Without};
 pub use states::{
     derive_states, derive_states_built, derive_states_checked, BoundsLine, CheckOutcome,
@@ -111,6 +113,9 @@ pub struct TransitionSystem {
     reduction: Option<std::sync::Arc<Reduction>>,
     /// What the move generator reads of each action's guards (`explore::Plans`).
     plans: explore::Plans,
+    /// The semantic reference the build read of the model, when the model is in its subset
+    /// (`refcheck.rs`); a cone keeps it. No run reads it but the checks against it.
+    reference: Option<refcheck::Reference>,
 }
 
 impl TransitionSystem {
@@ -134,6 +139,7 @@ impl TransitionSystem {
             api_ids: std::collections::BTreeMap::new(),
             reduction: None,
             plans: explore::Plans::default(),
+            reference: None,
         }
     }
 

@@ -8,10 +8,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use super::interp::RefModel;
 use super::{bounds, gen, try_model, Scope, TransitionSystem};
 use crate::lifecycle::prove::{prove, ProveOptions, Verdict, Z3};
 use crate::model::SemanticModel;
+use crate::semref::RefModel;
 
 /// `RDRA_Z3`, else `z3` on PATH; `None` prints that the test is skipped, and fails it under
 /// `RDRA_REQUIRE_Z3=1`, which CI sets so that a devShell without z3 cannot pass it unrun.

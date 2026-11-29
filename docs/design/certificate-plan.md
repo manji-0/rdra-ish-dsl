@@ -566,6 +566,27 @@ lasso lift, and on every edge by `Twin::OrbitLiveness`.
 evaluator, the reference interpreter of C28 linked into the binary for models in its subset.
 It costs only on counterexamples. Outside the subset it stays as today (R, shared).
 
+*Done (8a).* A build at the whole scope with no error and no clock attaches the reference it
+read of the model to the system (`TransitionSystem::reference`), and `restrict_to` hands it
+to every cone. `refcheck.rs::TransitionSystem::path_fault` holds a path to it: the first state
+decodes to the reference's initial state, and each step, and a lasso's back edge, is a step
+the reference takes from the step before, on a cone after projecting the reference's states
+onto it (a column the cone leaves out reads its base value, an entity it leaves out its
+initial rows; the cone is closed, so a reference step from a projected state, projected, is
+the cone's step). `::violation_fault` holds an invariant's last state to the reference's rule
+of that name. `trace.rs::replay` calls the first on every path it replays, so on every
+native trace (through `orbit::replays`, before the lift), every TLC trace and every lasso
+prefix, and `lasso.rs::replay_lasso` on the back edge; `ComponentRun::trace_violations` and
+its symmetry twin call the second. A fault is `ReplayError::Reference`, so the finding is a
+`TraceFault` or `LiftFault` and the run a tool error, and a debug or `shadow` build panics
+with `shadow:` unless a test planted it. A reduced system is not checked: its states are
+representatives. The reference evaluates no temporal formula and no fairness, so of a lasso
+only the steps are checked; `explain_property` stays the only check that it fails the
+formula. Planted faults: a guard dropped on a step at depth 3 makes the safety trace a
+`LiftFault` and the liveness lasso through it a `LassoFault`, and a negated invariant makes
+the violation's last state one the reference's rule holds on
+(`tests/reference/plants.rs`). Costs only on counterexamples.
+
 **C21, R, gated on measurement. Done (4b) on the initial states and the lasso states.** On
 orbit runs, for each stored state `s` that is the canonical form of a successor `t`, check
 that `holds_bound(goal, t, b) == holds_bound(goal, s, π(b))` and the same for the trigger. 4b
@@ -708,7 +729,7 @@ cvc5 are not wrong the same way" on CI's queries; users' queries are not replaye
 only its parsing half: both solvers read the same text, so a printer bug that changes the
 text's meaning passes (docs/theory/z3.md, "A second solver in CI").
 
-**C28, TV, three tiers.** (a) CI: widen `tests/reference/interp.rs`'s subset (the
+**C28, TV, three tiers.** (a) CI: widen `semref/interp.rs`'s subset (the
 refusals in `RefModel::read`) construct by construct, with each widening a PR. (b)
 `verify --certify` (opt-in): move the interpreter from `tests/` to `core/src/semref/`
 and compare it with the builder's graph on every cone under 20,000 states that is in its
@@ -717,6 +738,81 @@ every cone in the subset, compare the reference's successors of the initial stat
 their successors (depth 2) with `each_successor`. This is a probe, not a certificate, and
 the docs must say so. All three share the parser, `build_model` and the rule names. The
 reference's subset bounds what (b) certifies.
+
+*Done (8a), (b) and (c).* The interpreter is `crates/rdra-ish-core/src/semref/interp.rs`,
+which imports nothing from `lifecycle`; the comparison is `lifecycle/refcheck.rs`, which the
+test harness (`tests/reference/mod.rs::compare`) calls as well, so the 3,000-seed sweep and
+the corpus comparison exercise the code a run uses. It reads a native state through
+`Domain`'s documented encoding and the vars' names, never through the builder's maps.
+
+(c) `build/mod.rs::probe_reference`, at the end of every build at the whole scope that reports
+no error and has no clock, reads the model into the reference (`RefModel::read`; a model
+outside the subset is refused at its first construct, which is all it costs) and runs
+`TransitionSystem::probe_faults`: the initial states, and the labelled steps from each initial
+state and from up to 64 of their successors (`PROBE_STATES`, in the reference's order), must be
+the reference's. A difference stops the build: a release build panics with `tool error: the
+built system differs from the semantic reference within two steps of an initial state: …`,
+which the CLI reports as a tool error with no verdict; a debug or `shadow` build panics with
+`shadow: refcheck::probe_faults: …`. The probe is not a certificate: the planted guard drop at
+depth 3 passes it.
+
+(b) `verify --certify` (`cli/src/verify/certify.rs`, `TransitionSystem::certify_all`) explores
+the reference's whole graph once, up to 20,000 states, and compares it with the plain run of
+the whole system and of the exact cone of each target (`target_cone`, one per set of vars; a
+cone that frees slots or leaves a mark out is skipped), each projected as C20 projects it:
+initial states, reachable states, labelled edges, rule names (a cone's a subset) and the
+violated set, with a trace of the run that fails C20 counted as a difference. Past 20,000
+states nothing is compared, since the cones are projections of the one reference graph. It
+prints `certify: <k> of <n> systems (the whole system and its cones) equal the semantic
+reference (<s> states, <e> edges)`, each difference as `error[ReferenceFault]: <system>: …`,
+and a difference ends the run `tool_error`.
+
+What this covers of I1, on the subset at the run's bounds and the whole scope: the
+variables and domains that a decoded state can show (D2), base values (D3), initial states
+(D4), steps labelled by use case (D6 to D12), and the rules' truth in every reachable state
+(D16), with the probe on every run to two steps and `--certify` on every reachable state of
+a system of at most 20,000. What stays common-mode with the builder: the parser and
+`build_model` (both read the one `SemanticModel`), the rule names, which Int columns are
+numbers (`numbers` restates `build/naming.rs`'s rule), the slots and Int range per entity
+(`Bounds::of`), and the reading of a native state, by its vars' names and `Domain`'s
+encoding. A column the builder gives no variable reads its base value on the native side, so
+that the builder leaves a column out entirely is seen only where the reference writes or
+reads it.
+
+Planted faults, one per clause (`tests/reference/plants.rs`): a pre-existing row's base value
+changed fails the probe's initial-state clause; a guard dropped on a step from a successor of
+the initial state fails its step clause; the same drop at depth 3 passes the probe and fails
+`certify` (states, edges, and the violation's trace) on the whole system and on the rule's
+cone; a negated invariant passes the probe and fails
+`certify` through C20; an invariant made `true` fails its violated-set clause, and a renamed
+one its rule-name clause and C20's rule look-up; a planted step taken only on a lasso's back
+edge fails `replay_lasso`'s check, and the planted step under `run_orbits` fails the
+symmetry twin of `trace_violations`. A lifted lasso of a reduced cone that is no run of the
+reference is a `LassoFault`, not a spurious counterexample (`explore/liveness.rs`). The corpus and
+samples at one instance, and at three of one entity, compare 68 whole systems and 82 cones
+with no difference (`certify_finds_no_difference_on_the_corpus`); at two instances 37 and 44
+(main only).
+
+*Measured.* Release builds of main and the branch, `RDRA_JOBS=1`, macOS `/usr/bin/time -l`.
+Default `verify` (proof included), 3 interleaved runs on clinic-ops and 5 on patent-ops, both
+outside the subset (`chooses`, `relate`), so the probe is one refused `RefModel::read` per
+build: clinic-ops 245.79–245.83 → 247.36–247.47 G instructions (+0.67%), max RSS 948.9–955.5
+→ 959.6–960.0 MB; patent-ops 84.26–84.29 → 84.71–84.73 G (+0.53%), 187.2–187.9 →
+187.6–189.2 MB; stdout byte-identical. That delta is code layout, not the probe: a branch
+build with the probe switched off retires 25 M instructions less on patent-ops
+(`--no-prove`, 52.33 → 52.31 G), and `--features perf` builds of both (`perf-tables.py
+clinic-ops`) give main 162.1 G and the branch 161.3 G instructions, the same allocations,
+states and edges per pass, and peak RSS 960 → 949 MB, so RSS moves either way with the
+build. On the subset samples (`samples/formal-verification`, `verify --no-prove`) the probe
+and C20 add 0.1–2.7 M instructions a run (order_stability 91.8 → 92.9 M, can_reach_met
+53.6 → 56.3 M; `check`, whose entity views trace every witness through C20, 53.6 → 56.2 M
+and 44.7 → 45.8 M) and 0.2–0.5 MB of RSS. `--certify` on those samples: order_stability
+(1,626 states compared) 92.9 → 528.8 M instructions (×5.7) and 10.5 → 28.3 MB, can_reach_met
+(546) 56.3 → 185.6 M (×3.3), temporal_fair 51.3 → 60.6 M, deadlock 38.8 → 41.1 M: the
+reference stores each state as nested `Vec`s of plain values in a `BTreeSet`, so a compared
+state costs it several times what BFS spends. Over the corpus and the formal-verification
+samples (123 models, `verify --no-prove`, `verify --no-prove --symmetry always`, `check`;
+369 runs) the branch's stdout, stderr and exit code are main's.
 
 **C30, K.** A harness that inserts k ≤ 4 packed rows into `table.rs` with forced tag
 collisions and looks each up. The cheap R alternative, re-hashing every stored row at
@@ -821,7 +917,7 @@ and the planted-bug test that every certificate needs (as
 | 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
 | 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
-| 8 | 8a reference interpreter in core | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
+| 8 | 8a reference interpreter in core (**Done**) | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones; measured at `RDRA_JOBS=1` `verify`: +0.67% instructions on clinic-ops and +0.53% on patent-ops, both outside the subset, all of it code layout (a `perf` build of the branch retires 0.5% less than main's; the probe itself, switched off, 25 M), max RSS within the spread, stdout byte-identical; on the subset samples the probe and C20 add 0.1–2.7 M instructions a run; `--certify` ×1.1 to ×5.7 on the samples it compares (the reference's states are nested `Vec`s in a `BTreeSet`) | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
 | 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
 | 9 | optional | C26 (**Done**), C27, C30 | CI diversity, K | 5 d | CI | H1 → two solvers on CI data (C26, done); N2 → K | 2a |
 

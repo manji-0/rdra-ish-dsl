@@ -34,7 +34,8 @@ the build implements the definition (claim [I1](./claims.md#0-the-build)).
   (`StateTooWide`), and an action that writes one `(var, param)` twice
   (`ConflictingEffects`). Evidence: per-construct readings, the hand-written corpus headers,
   and a reference interpreter that rebuilds the system from the `SemanticModel` without the
-  builder on a subset of the language.
+  builder on a subset of the language, against which every run on that subset also probes
+  the built system and its printed traces, and `verify --certify` the whole graph.
 - **Readings a modeler should know.** Each is a decision, stated in the language reference
   and pinned by a test, under which every verdict is right for the model as written:
   - null in a comparison is two-valued, so `x != 3` holds on a null `x`; a lint flags
@@ -168,6 +169,14 @@ Every run, in every build:
 - checks, at build time, that every action is in the slot syntax the Lean proofs take
   (`WF`, `Built`), and stops as a tool error when one is not (`build/syntax.rs`, A8,
   A18);
+- on a model in the semantic reference's subset, built at the whole scope with no error and
+  no clock, probes the built system against the reference interpreter, which reads the model
+  without the builder: the initial states and the steps from them and from up to 64 of their
+  successors must be the reference's, or the build stops as a tool error; and holds every
+  trace and lasso a run of an unreduced system prints, on a cone after projection, to the
+  reference's initial state, steps and rules, a trace that fails being a tool error
+  (`refcheck.rs`, I1, N11). `verify --certify` compares the whole graph of the system and
+  of each exact cone up to 20,000 states, at about twice the cost of those runs (I1);
 - checks every cone `target_cone`, `property_cone` and `exact_target_cone` return against
   what Theorems A1 and A2 need (closed, holding its seed, and exact where its use needs it)
   and decides on the whole system when one fails, and checks every restriction to a cone
@@ -256,7 +265,15 @@ documents arrive at them from their own side.
    prover's encoding that no sample or corpus case exercises is not common-mode, but no
    comparison of a proof with BFS meets it either. The reference interpreter checks the
    builder without reading its output, on a subset of the language, and checks z3's
-   `proved` at `m + 1` and `m + 3` (I1, B1). Every run checks each cone the cone builders
+   `proved` at `m + 1` and `m + 3` (I1, B1). On that subset every run probes the built
+   system against it to two steps from the initial states, holds every printed trace and
+   lasso to it, and `verify --certify` compares the whole graph of the system and of each
+   exact cone up to 20,000 states. Under `--certify`, on the subset and up to 20,000 states,
+   the builder and the cone's restriction are held to a second reading of the model; the
+   parser, `build_model`, the rule names, which Int columns are numbers, the slots and Int
+   range per entity, and the reading of a native state by its vars' names and `Domain`'s
+   encoding stay common-mode there too. Without `--certify`, a builder fault three or more
+   steps from the initial states that no printed trace takes is not seen. Every run checks each cone the cone builders
    return against what Theorems A1 and A2 need of it, not against a second choice: the cone is closed, holds
    its seed and is exact where its use needs it, and its restriction drops only what
    Definition 2 lists (A1). That check shares the actions' read and write sets
@@ -300,9 +317,13 @@ not a bound on what exists.
 
 - **I1.** Outside the reference interpreter's subset, or past its 20,000 states, and for the
   verdicts of properties, only hand-written expectations such as the corpus headers check
-  model to `T`, on the models they name. The reference shares the parser, `build_model`, the
-  rule names, and which Int columns are numbers. semantics.md takes which models are
-  well-formed from the code's list of error diagnostics.
+  model to `T`, on the models they name. On the subset a user's run checks the build to two
+  steps from the initial states only, unless `--certify`, which compares nothing past 20,000
+  states; the traces of a reduced run are not held to the reference. The reference and its
+  comparison share the parser, `build_model`, the rule names, which Int columns are numbers,
+  and the slots and Int range per entity, and read a native state by the vars' names and
+  `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
+  of error diagnostics.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
   `ON DELETE CASCADE` / `SET NULL` / `SET DEFAULT`, so a rule over the children can be `ok`
@@ -446,6 +467,8 @@ not a bound on what exists.
   code.
 - **N11.** The lasso checks share code with the search they certify (`moves` and
   `Property::fair_instance`; `holds_bound` and `triggers`), so a fault there passes both.
+  Only the lasso's steps are held to the semantic reference, which evaluates no temporal
+  formula and no fairness, and only on its subset and an unreduced system.
 - **N13.** The second half of `a_path_that_does_not_replay_is_a_fault` never runs.
 - **N14.** No test has a value whose only way out is a delete. TLC's deadlock is another
   reading (T6).
