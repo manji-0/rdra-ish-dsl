@@ -499,25 +499,63 @@ fn the_builder_agrees_with_the_reference_on_many_random_keyed_models() {
     sweep_with(gen::keyed_model, 200..3_000, "keyed 200..3000", 7);
 }
 
-/// The builder's system equals the reference's on random models with variation columns and
-/// `chooses` (`gen::variant_model`).
-#[test]
-fn the_builder_agrees_with_the_reference_on_random_variant_models() {
-    sweep_with(gen::variant_model, 0..200, "variant 0..200", 7);
+// The builder's system equals the reference's on random models with variation columns and
+// `chooses` (`gen::variant_model`), in shards as the keyed models above.
+shards!(variant_models, of 2:
+    the_builder_agrees_with_the_reference_on_random_variant_models_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_random_variant_models_shard_1 = 1,
+);
+
+fn variant_models(shard: usize, of: usize) {
+    let seeds = super::shard(0..200, shard, of).map(|(_, seed)| seed);
+    let what = format!("variant 0..200 shard {shard} of {of}");
+    sweep_with(gen::variant_model, seeds, &what, 7);
 }
 
-/// The builder's system equals the reference's on random keyed models with variations,
-/// `chooses` and copies (`gen::copy_model`).
-#[test]
-fn the_builder_agrees_with_the_reference_on_random_copy_models() {
-    sweep_with(gen::copy_model, 0..60, "copy 0..60", 6);
+// The builder's system equals the reference's on random keyed models with variations,
+// `chooses` and copies (`gen::copy_model`), in shards as the keyed models above. Seed 7 alone
+// takes about 1.5 s in a debug build here, so its shard takes the longest whatever their count.
+shards!(copy_models, of 10:
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_1 = 1,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_2 = 2,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_3 = 3,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_4 = 4,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_5 = 5,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_6 = 6,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_7 = 7,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_8 = 8,
+    the_builder_agrees_with_the_reference_on_random_copy_models_shard_9 = 9,
+);
+
+fn copy_models(shard: usize, of: usize) {
+    let seeds = super::shard(0..60, shard, of).map(|(_, seed)| seed);
+    let what = format!("copy 0..60 shard {shard} of {of}");
+    sweep_with(gen::copy_model, seeds, &what, 6);
 }
 
-/// The builder's system equals the reference's on random models with a split use case
-/// (`gen::split_model`): its steps, run marks and `Earlier` rows (D10).
-#[test]
-fn the_builder_agrees_with_the_reference_on_random_split_models() {
-    sweep_with(gen::split_model, 0..150, "split 0..150", 6);
+// The builder's system equals the reference's on random models with a split use case
+// (`gen::split_model`): its steps, run marks and `Earlier` rows (D10); in shards as the keyed
+// models above. Seed 110 alone takes about 1.4 s in a debug build here, as seed 7 of the copies.
+shards!(split_models, of 12:
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_1 = 1,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_2 = 2,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_3 = 3,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_4 = 4,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_5 = 5,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_6 = 6,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_7 = 7,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_8 = 8,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_9 = 9,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_10 = 10,
+    the_builder_agrees_with_the_reference_on_random_split_models_shard_11 = 11,
+);
+
+fn split_models(shard: usize, of: usize) {
+    let seeds = super::shard(0..150, shard, of).map(|(_, seed)| seed);
+    let what = format!("split 0..150 shard {shard} of {of}");
+    sweep_with(gen::split_model, seeds, &what, 6);
 }
 
 fn sweep(seeds: std::ops::Range<u64>, what: &str) {
