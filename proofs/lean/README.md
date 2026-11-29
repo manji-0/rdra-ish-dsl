@@ -27,8 +27,9 @@ the Rust code. Three executables check what the code computes
 ([Checking the code's sets with Lean](#checking-the-codes-sets-with-lean)): `lemma5-check`
 checks the sets of each split against Lemma 5, `partition-check` checks each partition
 of a flat run of `X` against (B1)–(B3) and the run against the shape of `X`, and
-`syntax-check` checks each built system's actions against the slot syntax the proofs of A8
-and A18 assume (`WF`, `Built`, `Hyp`).
+`syntax-check` checks each built system and cone against the slot syntax the proofs of A8
+and A18 assume (`WF`, `Built`, `Hyp`, and (G1) of its predicates outside guards), and
+`Group::apply` on sampled states against the model's `act`.
 
 ## Building
 

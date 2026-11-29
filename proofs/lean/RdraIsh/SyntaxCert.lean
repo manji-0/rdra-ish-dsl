@@ -16,7 +16,9 @@ predicates, effects and roles are `SymActions.lean`'s `Term`, `Pred`, `Eff` and
   and its start;
 - per action: its parameters (an entity and a role each), its guards and its effects;
 - `outside`: what the dump met that the syntax has no form for. A certificate with one is
-  rejected.
+  rejected;
+- C17's part (`checkGroup`): the state's layout, samples of `Group::apply`, and the
+  predicates outside guards (`checks`). `SymCheck.lean` says what accepting them means.
 
 The Rust test `dump_syntax_certificates` writes one certificate per built system, and the
 executable `syntax-check` (`SyntaxCheckMain.lean`) runs `check` on each.
