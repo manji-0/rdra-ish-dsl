@@ -1707,3 +1707,97 @@ theorem Checked.of {β : Bounds} (h : check M T β = true) : Checked M T β := b
   · cases this
 
 end RdraIsh.Deep
+
+/-! ## One action, every slot -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+/-- What `actOk` gives at a row of the check's range. -/
+theorem actOk_row {m : Nat} {a : Act} {b : Built.Action} (hab : actOk M T m a b = true)
+    {e : Ent} {bi : Nat} {en : Built.Ent}
+    (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
+    {x : Row} (hxo : x.owners = []) (hxr : x.runs = [])
+    (hxv : x.vals ∈ (if a.kind = .create then [e.baseVals] else rowVals T m bi e))
+    (hxe : x.ex = if a.kind = .create then .absent else .present) :
+    Built.Action.local T bi a.kind b = true ∧ ∃ ex xs, encRow T bi e x = some (ex, xs) ∧
+      (∀ r ∈ a.post m e rowHolds (fun _ _ _ => none) [] x,
+        r.owners = [] ∧ r.runs = [] ∧ (encRow T bi e r).isSome ∧
+        (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex = .absent → r.vals = e.baseVals)) ∧
+      sameSet (((a.post m e rowHolds (fun _ _ _ => none) [] x).map (encRow T bi e)).filterMap id)
+        (builtPosts T bi en (e.cols.filterMap fun c => colVar T bi c.name) b
+          (oneRow T bi en ex xs)) = true := by
+  have hx : x = { ex := if a.kind = .create then .absent else .present, vals := x.vals } := by
+    obtain ⟨ex, vals, owners, runs⟩ := x
+    simp_all
+  unfold actOk at hab
+  simp only [he, hbi, hen, Bool.and_eq_true, List.all_eq_true] at hab
+  obtain ⟨hloc, hrows⟩ := hab
+  refine ⟨hloc, ?_⟩
+  have h := hrows x.vals hxv
+  rw [← hx] at h
+  split at h
+  · cases h
+  · rename_i ex xs hy
+    simp only [Bool.and_eq_true, List.all_eq_true] at h
+    obtain ⟨⟨hc9, hsome⟩, hsame⟩ := h
+    refine ⟨ex, xs, hy, fun r hr => ?_, hsame⟩
+    have h9 := hc9 r hr
+    simp only [Bool.and_eq_true, List.isEmpty_iff, bne_iff_ne, ne_eq, Bool.or_eq_true,
+      Bool.not_eq_true', decide_eq_false_iff_not, List.contains_eq_mem, decide_eq_true_eq,
+      beq_iff_eq] at h9
+    obtain ⟨⟨⟨ho, hru⟩, hp⟩, hab⟩ := h9
+    refine ⟨ho, hru, hsome _ (List.mem_map_of_mem hr), fun hpr => ?_, fun har => ?_⟩
+    · rcases hp with hp | hp
+      · exact absurd hpr hp
+      · exact hp
+    · rcases hab with hab | hab
+      · exact absurd har hab
+      · exact hab
+
+/-- The successors of a model action's built action from `enc s`, over all its bindings, are
+the encodings of the model's successors of that action. -/
+theorem act_step {β : Bounds} (hc : Checked M T β) {s : State} (hI : Inv M T β.intMax s)
+    {a : Act} {b : Built.Action} (hab : actOk M T β.intMax a b = true) (t : Built.State) :
+    t ∈ (T.bindings (enc M T s) b.params).flatMap (fun bd =>
+        (T.effects b bd (enc M T s)).filter fun t =>
+          b.guards.all fun g => T.eval (enc M T s) t bd [] g) ↔
+      ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
+        ∃ r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) [] (s.row a.ent k),
+          t = enc M T (s.put a.ent k r) := by
+  have hab' := hab
+  unfold actOk at hab'
+  cases he : M.ents[a.ent]? with
+  | none => simp [he] at hab'
+  | some e =>
+  cases hbi : bent M T a.ent with
+  | none => simp [he, hbi] at hab'
+  | some bi =>
+  cases hen : T.ent? bi with
+  | none => simp [he, hbi, hen] at hab'
+  | some en =>
+  simp only [he, hbi, hen, Bool.and_eq_true] at hab'
+  have hm := ment_of_bent hc.mnames hbi
+  obtain ⟨hlt, hlen, hrowsI⟩ := hI bi en a.ent e hen hm he
+  have hb := rowLocal_of_local hab'.1
+  obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hc.ents hen
+  have hS2 := bindings_enc hen hm he rfl hb.params hxe hxk hlen
+    (fun k hk => (hrowsI _ (row_mem (hlen ▸ hk))).2.2.1)
+  rw [hS2]
+  simp only [List.flatMap_map, List.mem_flatMap, Option.some.injEq, exists_eq_left']
+  apply exists_congr; intro k
+  apply and_congr_right; intro hk
+  obtain ⟨hkl, hkex⟩ := Act.ex_of_mem_slots hk
+  obtain ⟨hxo, hxr, -, hxp, hxa⟩ := hrowsI _ (row_mem hkl)
+  have hxv : (s.row a.ent k).vals ∈
+      (if a.kind = .create then [e.baseVals] else rowVals T β.intMax bi e) := by
+    split
+    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa hkex]
+    · rename_i hcr; rw [if_neg hcr] at hkex; exact hxp hkex
+  obtain ⟨-, ex, xs, hy, hposts, hsame⟩ := actOk_row hab he hbi hen hxo hxr hxv hkex
+  exact slot_step (entVars_of_entsOk hc.ents bi) hc.tnames hen
+    (mem_vars_of_ok hc.vars hc.names hc.ents hc.mnames hen hm he) hm he hb (hlen ▸ hkl) hlt hkl
+    hy (fun r hr => Option.isSome_iff_exists.mp (hposts r hr).2.2.1) hsame t
+
+end RdraIsh.Deep
