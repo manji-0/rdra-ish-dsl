@@ -5,6 +5,7 @@
 
 mod arena;
 mod bfs;
+mod closure;
 mod edges;
 mod graph;
 mod liveness;
@@ -30,6 +31,9 @@ mod views;
 mod violations;
 
 pub use arena::{States, Unpacked};
+pub use closure::{
+    Closure, ClosureClause, ClosureFault, ClosureSkip, CLOSURE_MOVES, CLOSURE_STATES,
+};
 pub use edges::{AnEdge, EdgeIter, Edges, Ends, Listed};
 pub use graph::{Adjacency, LabelledEdges};
 pub use liveness::{
