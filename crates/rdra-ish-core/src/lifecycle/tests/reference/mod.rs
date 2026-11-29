@@ -324,8 +324,6 @@ fn sweep_with(
             invalid.push(seed);
             continue;
         };
-            eprintln!("TRACE seed {seed}:\n{src}");
-        }
         let outcome = compare(&model, &b);
         tally.add(&format!("seed {seed}"), &b, outcome);
         if !tally.wrong.is_empty() {
