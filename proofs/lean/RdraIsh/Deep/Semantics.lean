@@ -4,7 +4,7 @@ import RdraIsh.Deep.Syntax
 /-!
 # A deep embedding of the language: semantics
 
-The meaning of a `Core₃` model at a bound, as docs/theory/semantics.md defines it: the
+The meaning of a `Core₄` model at a bound, as docs/theory/semantics.md defines it: the
 domains and base values of D2 and D3, the initial states of D4, the predicate reading of D5,
 the bindings of D7, the successors of D8 and the delete guards of D9, assembled into the
 transition system of D13 as an `LTS`, the structure the abstract theorems of this project are
@@ -85,9 +85,14 @@ def Ent.baseOwners (e : Ent) : List (Option Nat) := e.keys.map Key.base
 
 /-! ## Initial states -/
 
+/-- Some row of action `a`, its main row or the other row of a two-entity step, is of entity
+`i` and kind `kind`. -/
+def Act.writesAs (a : Act) (i : Nat) (kind : Kind) : Bool :=
+  (a.ent == i && a.kind == kind) || (a.other.any fun o => o.ent == i && o.kind == kind)
+
 /-- Entity `i` is created: some action creates it (D4). -/
 def Model.created (M : Model) (i : Nat) : Bool :=
-  M.acts.any fun a => a.ent == i && a.kind == .create
+  M.acts.any (·.writesAs i .create)
 
 /-- Every way to pick one element of each list. -/
 def cartesian {α : Type} : List (List α) → List (List α)
@@ -217,7 +222,8 @@ def State.linkedCount (s : State) (q : Quant) (slot : Nat) (row : Row) : Nat :=
 
 /-- One read of a guard, from the step's row `now` at slot `slot` of entity `ent`, with the
 other rows and every count read on the pre-state `s` (D6). -/
-def Model.readHolds (M : Model) (s : State) (ent slot : Nat) (now : Row) (rd : Read) : Bool :=
+def Model.readHolds (M : Model) (s : State) (ent slot : Nat) (now : Row)
+    (other : Option (Nat × Row)) (rd : Read) : Bool :=
   let ok (j : Nat) (x : Row) :=
     rd.body.eval x && rd.quants.all fun q => q.count.ok (s.linkedCount q j x)
   match rd.place with
@@ -234,10 +240,16 @@ def Model.readHolds (M : Model) (s : State) (ent slot : Nat) (now : Row) (rd : R
     (List.range (s.rows c).length).any fun j =>
       let x := s.row c j
       x.ex == .present && ok j x
+  | .other =>
+    match other with
+    | some (j, x) => ok j x
+    | none => false
 
-/-- A guard holds: every read does. -/
-def Model.guardHolds (M : Model) (s : State) (ent slot : Nat) (now : Row) (g : Guard) : Bool :=
-  g.all (M.readHolds s ent slot now)
+/-- A guard holds: every read does. `other` is the other row of a two-entity step, its slot and
+the row its atoms read. -/
+def Model.guardHolds (M : Model) (s : State) (ent slot : Nat) (other : Option (Nat × Row))
+    (now : Row) (g : Guard) : Bool :=
+  g.all (M.readHolds s ent slot now other)
 
 /-- The delete guard of D9: no present child names slot `i` of entity `p` on a key that
 restricts the delete. -/
@@ -326,24 +338,167 @@ def Model.parentVal (M : Model) (s : State) (ent : Nat) (row : Row) (k c : Nat) 
     if (s.row key.parent p).ex = .present then some ((s.row key.parent p).get c) else none
   | _, _ => none
 
-/-- A step's label: the action, by index, and the slot its row binds. -/
+/-- A step's label: the action, by index, the slot its row binds, and the slot its other row
+binds in a two-entity step. -/
 structure Label where
   act : Nat
   slot : Nat
+  slot2 : Option Nat := none
   deriving DecidableEq, Repr
+
+/-! ## Steps that write two rows -/
+
+/-- The slots a row of kind `kind` of entity `ent` may bind (D7), as `Act.slots`. -/
+def Kind.slots (kind : Kind) (ent : Nat) (s : State) : List Nat :=
+  ({ name := "", ent, kind } : Act).slots s
+
+/-- `Act.ownerChoices` for a row of kind `kind` of `e`, but the key `skip`, which the other row
+of the step fills, stays at base. -/
+def ownerChoicesSkip (kind : Kind) (e : Ent) (s : State) (skip : Option Nat) :
+    List (List (Option Nat)) :=
+  if kind = .create then
+    cartesian <| e.keys.zipIdx.map fun (k, ki) =>
+      if k.optional || skip == some ki then [k.base] else (s.presentSlots k.parent).map some
+  else [e.baseOwners]
+
+/-- The delete guard of D9 for a step that may also delete a child: no present child names slot
+`i` of entity `p` on a key that restricts the delete, apart from the child slot `spare` the same
+step deletes. -/
+def Model.deleteOkExcept (M : Model) (s : State) (p i : Nat) (spare : Option (Nat × Nat)) :
+    Bool :=
+  M.ents.zipIdx.all fun (c, ci) =>
+    c.keys.zipIdx.all fun (k, ki) =>
+      k.parent != p || !k.restricts ||
+        (List.range (s.rows ci).length).all fun j =>
+          let r := s.row ci j
+          r.ex != .present || r.owners.getD ki none != some i || spare == some (ci, j)
+
+/-- The guard on the child's owner when the step also writes its parent (D7, D8): none for a
+created child; under `.optional()` an existing child moves only to a created parent when it is
+unlinked; an existing child beside an update or delete of the parent must belong to it. -/
+def childOk (childKind parentKind : Kind) (optional : Bool) (owner : Option Nat)
+    (parentSlot : Nat) : Bool :=
+  if childKind = .create then true
+  else if parentKind = .create then !optional || owner == none
+  else owner == some parentSlot
+
+/-- Whether key `k` of entity `ent` is `.optional()`. -/
+def Model.keyOptional (M : Model) (ent k : Nat) : Bool :=
+  ((M.ents[ent]?.bind (·.keys[k]?)).map (·.optional)).getD false
+
+/-- The pre-state guard of a two-entity step on its link (`childOk`), for its main row `r` at
+slot `i` and other row `ro` at slot `j`. -/
+def Model.linkOk (M : Model) (a : Act) (o : Other) (r ro : Row) (i j : Nat) : Bool :=
+  match o.link with
+  | .childOf k => childOk a.kind o.kind (M.keyOptional a.ent k) (r.owners.getD k none) j
+  | .parentOf k => childOk o.kind a.kind (M.keyOptional o.ent k) (ro.owners.getD k none) i
+
+/-- How a row of kind `kind` starts (D8): present at base with `owners` when created, deleted
+at base with its owners kept when deleted, itself when updated. -/
+def startRow (kind : Kind) (e : Ent) (owners : List (Option Nat)) (r : Row) : Row :=
+  match kind with
+  | .create => { ex := .present, vals := e.baseVals, owners }
+  | .delete => { ex := .deleted, vals := e.baseVals, owners := r.owners }
+  | .update => r
+
+/-- The writes of one row of a step with their options, as `Act.post` reads them: none for a
+deleted row, and on a created row a fork over each variation column no write names. -/
+def writeOpts (kind : Kind) (writes : List Write) (m : Nat) (e : Ent) (r start : Row)
+    (parent : Row → Nat → Nat → Option Val) : List (Nat × List (Val × Option Guard)) :=
+  if kind = .delete then [] else
+  let read : Src → Option Val
+    | .own c => some (start.get c)
+    | .parent k c => parent start k c
+  let forks := if kind = .create then
+      (e.cols.zipIdx.filter fun (c, ci) =>
+        c.variationValues.isSome && !(writes.any (·.col == ci))).map fun (c, ci) =>
+        (ci, (c.variationValues.getD []).map fun v => (v, (none : Option Guard)))
+    else []
+  writes.map (fun w => (w.col, w.options m e.cols r read)) ++ forks
+
+/-- `product` over the writes of both rows of a step, each tagged with its row (`true` for the
+main row). -/
+def product2 : List ((Bool × Nat) × List (Val × Option Guard)) →
+    List (List ((Bool × Nat) × Val × Option Guard))
+  | [] => [[]]
+  | (tag, opts) :: rest =>
+    opts.flatMap fun (v, g) => (product2 rest).map fun tail => (tag, v, g) :: tail
+
+/-- How the two rows of a two-entity step start (D8): each by `startRow`, and a created child,
+or an existing child beside a created parent, takes the other row as its owner on the link
+key. -/
+def Act.starts2 (a : Act) (o : Other) (e eo : Ent) (os oos : List (Option Nat)) (i j : Nat)
+    (r ro : Row) : Row × Row :=
+  let created := a.kind = .create || o.kind = .create
+  let s1 := startRow a.kind e os r
+  let s2 := startRow o.kind eo oos ro
+  match o.link with
+  | .childOf k =>
+    (if created then { s1 with owners := s1.owners.set k (some j) } else s1, s2)
+  | .parentOf k =>
+    (s1, if created then { s2 with owners := s2.owners.set k (some i) } else s2)
+
+/-- The two rows a pick of values gives (D8): a deleted row keeps its start; the others take
+the values the pick gives their columns. -/
+def Act.rows2 (a : Act) (o : Other) (start : Row × Row)
+    (pick : List ((Bool × Nat) × Val × Option Guard)) : Row × Row :=
+  let set (side : Bool) (vs : List Val) :=
+    pick.foldl (fun vs ((t, c), v, _) => if t == side then vs.set c v else vs) vs
+  (if a.kind = .delete then start.1 else { start.1 with vals := set true start.1.vals },
+   if o.kind = .delete then start.2 else { start.2 with vals := set false start.2.vals })
+
+/-- The successor row pairs of a two-entity step on its main row `r` (slot `i`) and other row
+`ro` (slot `j`) (D8): the rows start by `Act.starts2`, the writes of both fork together
+(`Act.rows2`), and a pick is kept when the guards hold, each row read on its post-state when
+created and its pre-state otherwise (`holds` takes the main row, then the other). -/
+def Act.post2 (a : Act) (o : Other) (m : Nat) (e eo : Ent) (holds : Row → Row → Guard → Bool)
+    (pv1 pv2 : Row → Nat → Nat → Option Val) (os oos : List (Option Nat)) (i j : Nat)
+    (r ro : Row) : List (Row × Row) :=
+  let start := a.starts2 o e eo os oos i j r ro
+  let o1 := (writeOpts a.kind a.writes m e r start.1 pv1).map fun (c, x) => ((true, c), x)
+  let o2 := (writeOpts o.kind o.writes m eo ro start.2 pv2).map fun (c, x) => ((false, c), x)
+  (product2 (o1 ++ o2)).filterMap fun pick =>
+    let n := a.rows2 o start pick
+    let r1 := if a.kind = .create then n.1 else r
+    let r2 := if o.kind = .create then n.2 else ro
+    if holds r1 r2 a.guard && pick.all fun (_, _, g) => (g.map (holds r1 r2)).getD true then
+      some n else none
+
+/-- The successors of a two-entity action `a` with other row `o` (D7 to D9). -/
+def Model.succ2 (M : Model) (m : Nat) (s : State) (a : Act) (k : Nat) (o : Other) :
+    List (Label × State) :=
+  match M.ents[a.ent]?, M.ents[o.ent]? with
+  | some e, some eo =>
+    (a.slots s).flatMap fun i => (o.kind.slots o.ent s).flatMap fun j =>
+      let r := s.row a.ent i
+      let ro := s.row o.ent j
+      let spare1 := if o.kind = .delete then some (o.ent, j) else none
+      let spare2 := if a.kind = .delete then some (a.ent, i) else none
+      if !M.linkOk a o r ro i j ||
+          (a.kind = .delete && !M.deleteOkExcept s a.ent i spare1) ||
+          (o.kind = .delete && !M.deleteOkExcept s o.ent j spare2) then [] else
+      let skip1 := match o.link with | .childOf kk => some kk | .parentOf _ => none
+      let skip2 := match o.link with | .parentOf kk => some kk | .childOf _ => none
+      (ownerChoicesSkip a.kind e s skip1).flatMap fun os =>
+        (ownerChoicesSkip o.kind eo s skip2).flatMap fun oos =>
+          (a.post2 o m e eo (fun r1 r2 g => M.guardHolds s a.ent i (some (j, r2)) r1 g)
+            (M.parentVal s a.ent) (M.parentVal s o.ent) os oos i j r ro).map fun (r1, r2) =>
+            ({ act := k, slot := i, slot2 := some j }, (s.put a.ent i r1).put o.ent j r2)
+  | _, _ => []
 
 /-- The successors of `s`, each with its label (D13): for every action, every admissible slot
 (D7), every binding of a created child's parents, and every successor row (D8), `s` with that
-slot replaced, unless the delete guard of D9 fails. -/
+slot replaced, unless the delete guard of D9 fails; a two-entity action's are `Model.succ2`'s. -/
 def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
   M.acts.zipIdx.flatMap fun (a, k) =>
+    if let some o := a.other then M.succ2 m s a k o else
     match M.ents[a.ent]? with
     | none => []
     | some e =>
       (a.slots s).flatMap fun i =>
         if a.kind = .delete && !M.deleteOk s a.ent i then [] else
         (a.ownerChoices e s).flatMap fun owners =>
-          (a.post m e (M.guardHolds s a.ent i) (M.parentVal s a.ent) owners
+          (a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) owners
             (s.row a.ent i)).map fun r =>
             ({ act := k, slot := i }, s.put a.ent i r)
 
@@ -385,7 +540,7 @@ def Model.ruleHolds (M : Model) (s : State) : Body → Bool
 
 /-- Some action deletes entity `p`. -/
 def Model.deleted (M : Model) (p : Nat) : Bool :=
-  M.acts.any fun a => a.ent == p && a.kind == .delete
+  M.acts.any (·.writesAs p .delete)
 
 /-- The rules the keys add (D16), named `<Kind>_<Child>_<role>` with the key's role or, without
 one, its parent's name. `DanglingKey_*` needs a restricting key whose parent some action

@@ -43,7 +43,7 @@ system at a time, and a model can be explored in Lean, by the function `Model.ex
 Rust code explores it. The shapes follow the semantic reference of the Rust code
 (`semref/interp.rs::RefModel`), which reads the same fragment and more.
 
-The fragment, `Core₃`, has entities with Enum, Bool, Int and `{null, present}` columns, one
+The fragment, `Core₄`, has entities with Enum, Bool, Int and `{null, present}` columns, one
 action per use case on one entity (`creates`, `updates`, `deletes`, with `sets`,
 `sets … == present`, `.when` guards and `transitions` arms), `applies_to` guards on the row,
 the row rules `forbidden`, `invariant`, `required` and `exclusive`, and `relate` keys of shape
@@ -53,15 +53,17 @@ D8), the delete guard of D9, and the rules `Unique_*`, `MinCard_*`, `MaxCard_*` 
 names, a child that names it, a row no key joins), with the quantifiers `.has`, `.none`,
 `.at_most`, `.at_least` and `.exactly` and the quantifier rules `Quantifier_*` (D5, D6,
 D16), variation columns (any start on a pre-existing slot, D4; a fork on a created row,
-D8), `chooses`, and copies from the row itself or the parent it names (D8). Use cases over
-two entities, copies, split use cases, events, the clock and temporal properties are later
+D8), `chooses`, copies from the row itself or the parent it names (D8), and use cases that
+write two entities one key joins: a created child takes the other row as its owner, an existing
+child moves to a created parent or must belong to the parent beside it, and a delete of the
+parent spares a child the same step deletes (D6 to D9). Split use cases, copies, split use cases, events, the clock and temporal properties are later
 fragments ([docs/design/lean-deep-embedding.md](../../docs/design/lean-deep-embedding.md)).
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
 | `Deep.deleted_stays` | `Deep/Props.lean` | D7 | A deleted slot stays deleted on every step of every model's transition system: "`Exists` never leaves `deleted`". |
 | `Deep.reach_unlive_at_base` | `Deep/Props.lean` | D3 | In every reachable state of every model, a slot that is not present holds its entity's base values: "A slot that is `absent` or `deleted` holds the base value in every column". |
-| `Deep.dangling_holds` | `Deep/Props.lean` | D9, D16 | For every model, a created child entity and a key of it to another entity that restricts the delete: `DanglingKey_*` holds in every reachable state. A create binds a present parent (D7), an update keeps the owner, and the delete guard of D9 holds a parent back while a present child names it. |
+| `Deep.dangling_holds` | `Deep/Props.lean` | D9, D16 | For every model, a created child entity and a key of it to another entity that restricts the delete: `DanglingKey_*` holds in every reachable state, when no two-entity step creates the child while it deletes the parent (`NoSwap`) and the links on the key join the child to its parent (`LinksTo`). A create binds a present parent or the row the step writes (D7, D8), an update keeps the owner or moves it to a created parent, and the delete guard of D9 holds a parent back while a present child it does not spare names it. Without `NoSwap` the rule can break, and the Rust tool reports it (`Deep.ExampleTwo.swap_violated`). |
 | `Deep.dangling_inv` | `Deep/Props.lean` | D9 | The invariant behind it: every present row of the child names a present parent slot, or none under `.optional()`. |
 | `Deep.explore_sound` | `Deep/Explore.lean` | D13 | Every state `Model.explore` returns is reachable in `Model.lts`. |
 | `Deep.violated_sound` | `Deep/Explore.lean` | D16 | A rule `Model.violated` reports broken is broken in some reachable state, whatever the fuel, so the examples' violations are the semantics' own. |
@@ -75,6 +77,10 @@ fragments ([docs/design/lean-deep-embedding.md](../../docs/design/lean-deep-embe
 | `Deep.ExampleVariation.initial_states` | `Deep/Example.lean` | D4 | A pre-existing customer with a variation column starts at either value: two initial states. |
 | `Deep.ExampleVariation.explored_states` | `Deep/Example.lean` | D8, D13 | An order that copies its customer's plan, forks over the payment methods it does not write, and is switched by `chooses`: 6 states at one slot each, as the Rust tool reports. |
 | `Deep.ExampleVariation.violated_rules` | `Deep/Example.lean` | D16 | Its rule `Forbidden_Order_0` breaks, as the Rust tool reports. |
+| `Deep.ExampleTwo.explored_states` | `Deep/Example.lean` | D6, D13 | A use case that creates an order and its first line in one step, and one that deletes an order with a line of it: 8 states at two slots each, as the Rust tool reports. |
+| `Deep.ExampleTwo.no_violation` | `Deep/Example.lean` | D9, D16 | There `DanglingKey_Line_Order` holds. |
+| `Deep.ExampleTwo.swap_states` | `Deep/Example.lean` | D13 | A use case that creates a line while it deletes its order: 8 states, as the Rust tool reports. |
+| `Deep.ExampleTwo.swap_violated` | `Deep/Example.lean` | D9, D16 | There `DanglingKey_Line_Order` breaks, as the Rust tool reports: D9's guard reads the pre-state, where the new line is absent. |
 | `Deep.ExampleLines.any_starts` | `Deep/Example.lean` | D4 | A pre-existing N:1 child of a pre-existing parent starts by **Any**: two child slots over two parent slots give 4 initial states, and 9 under `.optional()`. |
 
 The examples' figures were compared by hand with `rdra-ish verify` on the models their doc

@@ -274,3 +274,69 @@ theorem explored_states : (shop.explore β 100).length = 6 := by decide
 theorem violated_rules : shop.violated β 100 = ["Forbidden_Order_0"] := by decide
 
 end RdraIsh.Deep.ExampleVariation
+
+/-!
+## Examples of use cases that write two entities
+
+```
+entity Order "注文" { id: Int @pk }
+entity Line "明細" { id: Int @pk }
+relate(Line, Order, N:1)
+creates(Place, Order)
+creates(Place, Line)
+creates(AddLine, Line)
+deletes(Cancel, Order)
+deletes(Cancel, Line)
+```
+
+`Place` creates an order and its first line in one step, the line under the new order;
+`Cancel` deletes an order together with one line of it, which spares that line from the
+order's delete guard (D9). At two slots each the semantics reaches 8 states and
+`DanglingKey_Line_Order` holds, as `rdra-ish verify --instances Order=2 --instances Line=2
+--int-range-max 1` reports.
+
+A use case that creates a line while it deletes the line's order (`creates(Swap, Line)`,
+`deletes(Swap, Order)`) passes the guard, since the new line is not present before the step,
+and leaves the line naming a deleted order: the semantics breaks `DanglingKey_Line_Order`,
+in 8 states, as `rdra-ish verify` does. `dangling_holds` excludes such a use case.
+-/
+
+namespace RdraIsh.Deep.ExampleTwo
+
+open RdraIsh.Deep
+
+def orderEnt : Ent := { name := "Order", cols := [] }
+
+def lineEnt : Ent := { name := "Line", cols := [], keys := [{ parent := 0 }] }
+
+def shop : Model :=
+  { ents := [orderEnt, lineEnt],
+    acts := [
+      { name := "Place", ent := 0, kind := .create,
+        other := some { ent := 1, kind := .create, link := .parentOf 0 } },
+      { name := "AddLine", ent := 1, kind := .create },
+      { name := "Cancel", ent := 0, kind := .delete,
+        other := some { ent := 1, kind := .delete, link := .parentOf 0 } }] }
+
+def swap : Model :=
+  { ents := [orderEnt, lineEnt],
+    acts := [
+      { name := "Open", ent := 0, kind := .create },
+      { name := "Swap", ent := 1, kind := .create,
+        other := some { ent := 0, kind := .delete, link := .childOf 0 } }] }
+
+def β : Bounds := { slots := fun _ => 2, intMax := 1 }
+
+/-- `Place` and `Cancel`: 8 states, as the Rust tool's run does. -/
+theorem explored_states : (shop.explore β 100).length = 8 := by decide
+
+/-- `DanglingKey_Line_Order` holds. -/
+theorem no_violation : shop.violated β 100 = [] := by decide
+
+/-- `Swap`: 8 states, as the Rust tool's run does. -/
+theorem swap_states : (swap.explore β 100).length = 8 := by decide
+
+/-- Creating a line while deleting its order breaks `DanglingKey_Line_Order`. -/
+theorem swap_violated : swap.violated β 100 = ["DanglingKey_Line_Order"] := by decide
+
+end RdraIsh.Deep.ExampleTwo
