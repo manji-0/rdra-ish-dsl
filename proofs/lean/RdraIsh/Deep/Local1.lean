@@ -67,15 +67,13 @@ def keyOk (M : Model) (T : TS) (a : Act) (e : Ent) (bi : Nat) (b : Action) : Boo
       | _ => false)
   let creates :=
     if a.kind = .create then
-      parentQs.length == mand.length && (assigns.filter isParamAssign).length == mand.length &&
-        unlinksOk &&
-        -- Param `j + 1` binds the parent of the `j`-th mandatory key, in key order.
-        mand.zipIdx.all fun (k, j) => match bent M T k.parent with
-          | some pb => match ownerVar T bi pb with
-            | some ov => b.params[j + 1]? == some ⟨pb, .parent⟩ &&
-                b.effects.count (.assign ov 0 (.param (j + 1))) == 1
-            | none => false
-          | none => false
+      parentQs.length == mand.length && unlinksOk &&
+        -- Param `j + 1` binds the parent of the `j`-th mandatory key, in key order, and the
+        -- owner assignments from params are one per mandatory key, in key order.
+        (mand.zipIdx.mapM (m := Option) fun ((k, j) : Key × Nat) => (bent M T k.parent).bind fun pb =>
+          (ownerVar T bi pb).map fun ov => (pb, ov, j)).any (fun (l : List (Nat × Nat × Nat)) =>
+            l.all (fun (pb, _, j) => b.params[j + 1]? == some ⟨pb, .parent⟩) &&
+            assigns.filter isParamAssign == l.map fun (_, ov, j) => .assign ov 0 (.param (j + 1)))
     else parentQs.isEmpty && assigns.isEmpty
   let restricting := if a.kind = .delete then
       M.ents.zipIdx.flatMap fun (c, ci) =>
