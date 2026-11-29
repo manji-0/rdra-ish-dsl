@@ -72,11 +72,44 @@ check.
 `scripts/check-lean-deep.sh` runs both on the dump `deep-check` reads, and plants a dropped
 write in one built system of `Core₀`, which the local check must report.
 
+## Core₁: keys (in progress)
+
+`Core₁` is `Core₀` with `relate` keys: guards still read only the step's row (a guard on a
+parent or a child is `Core₂`). A key adds an owner per child row (D2), a var of domain
+`inst parent optional` in the built system, and three things a step does with it.
+
+- **A create binds a parent (D7).** The model's `Act.ownerChoices` gives a created child, on a
+  mandatory key, any present parent slot, and on an `.optional()` key `none` (no guard reads
+  the parent in `Core₁`). The built action has a param of role `parent` per mandatory key, whose
+  candidates are the present parent slots (`TS.candidates`), and an effect
+  `assign owner 0 (param q)`; its other guards and effects are row-local on param 0.
+- **An update or a delete keeps the owners (D8).** No built effect names an owner var, and
+  `TS.delStep` leaves them, as `Act.post` keeps `r.owners`.
+- **A delete of a parent waits for its children (D9).** For each key that restricts the delete,
+  the built action has the guard `all c (not (slot owner (bound 0) == index (param 0)))`, which
+  `TS.eval` reads over the present child slots and `compareOps` through `Dom.slotOf`, as
+  `Model.deleteOk` reads the present child rows.
+
+The check splits accordingly. The row part is `Core₀`'s, on the columns and the existence of
+the action's row, with the owner vars left out of the comparison (C8). The key part is
+syntactic: each mandatory key of a created child has exactly one parent param of the parent's
+built entity and one `assign` from it, and nothing else reads that param; no effect of any
+other action names an owner var; a delete of a parent has exactly one guard of the D9 shape per
+restricting key and no other guard over another entity. The encoding adds each owner var at
+slot `k`: `some p` as `p` on a mandatory key, `none` as `0` and `some p` as `p + 1` on an
+`.optional()` one.
+
+The proof adds three lemmas to `Core₀`'s: the bindings of a create are the model's slot times
+its owner choices; an effect `assign owner 0 (param q)` writes the encoding of `some p` for the
+parent slot `p` param `q` binds; and a D9 guard evaluates on `enc s` as `Model.deleteOk` on `s`,
+by a lemma on one child row (`compareOps` against `Dom.slotOf` agrees with the owner's
+encoding) lifted over the present slots. The initial owners (D4: Base, Identity, Any) add a
+product of starts on both sides.
+
 ## Next
 
-1. `Core₁`: keys. A step reads the parent its row names (a guard, D7's binding, D9's delete
-   guard over the children); the check ranges over the values of the row and of the rows it
-   binds or counts.
+1. `Core₁`, as above.
 2. Quantifiers (`Core₂`) count rows the step does not bind; a check over one row does not reach
    them, and needs a symbolic argument (the quantifier's body, compared on one row, and the
-   count lifted by the theorem) rather than enumeration.
+   count lifted by the theorem) rather than enumeration. The D9 lemma of `Core₁` is the first
+   such argument.
