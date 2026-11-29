@@ -382,10 +382,18 @@ fn lower_atom(model: &SemanticModel, cmp: &Comparison) -> Result<TemporalAtom, L
             };
             match resolve_bare_rhs(&model.variations, lhs, &cmp.op, name, qualified) {
                 Ok(BareRhs::Value(value)) => TemporalRhs::Value(value),
-                Ok(BareRhs::Column) => TemporalRhs::Column {
+                // A column of the left-hand side's entity, as in a rule; a name that is none
+                // was read as a column with no var, so the atom was `False` without a word.
+                Ok(BareRhs::Column) if qualified(name).is_some() => TemporalRhs::Column {
                     entity,
                     column: name.clone(),
                 },
+                Ok(BareRhs::Column) => {
+                    return Err(LowerError::Comparison(RdraError::UnknownColumn {
+                        entity: ent.id.clone(),
+                        col: name.clone(),
+                    }))
+                }
                 Err(err) => return Err(LowerError::Comparison(err)),
             }
         }

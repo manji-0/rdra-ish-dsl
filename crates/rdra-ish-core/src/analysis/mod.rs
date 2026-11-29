@@ -23,7 +23,7 @@ pub use condition::{
     transition_guard_labels, AppliedBody,
 };
 pub(crate) use condition::{body_condition_display, effect_value_display};
-use fk::{check_join_selectors, resolve_along_links, resolve_foreign_keys};
+use fk::{check_join_selectors, check_key_column_sets, resolve_along_links, resolve_foreign_keys};
 use instance::register_instance;
 use predicate_process::process_predicate;
 pub(crate) use predicate_process::MAX_COUNTED;
@@ -78,6 +78,7 @@ pub fn build_model_items_with_scopes(
     constraint::resolve_rule_guards(&mut model, &mut diags);
     condition::check_choices(&model, &mut diags);
     resolve_foreign_keys(&mut model, &mut diags);
+    check_key_column_sets(&model, &mut diags);
     fk::resolve_links(&mut model, &mut diags);
     query::resolve_queries(&mut model, items, &mut diags);
     effect::reject_key_copies(&model, &mut diags);

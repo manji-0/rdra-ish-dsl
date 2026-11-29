@@ -1489,6 +1489,62 @@ fn check_warns_on_a_negated_order_over_a_nullable_column() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A model whose one property is `always(<body>)`, in a fresh directory named `name`.
+fn deep_model(name: &str, body: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("deep.rdra");
+    std::fs::write(
+        &file,
+        format!(
+            "entity Order \"注文\" {{\n  id: Int @pk\n  status: Enum(open, paid) @default(open)\n}}\n\
+             usecase Pay \"支払\"\ntransitions(Pay, Order.status, open -> paid)\n\
+             property Deep\n  always({body})\n"
+        ),
+    )
+    .unwrap();
+    file
+}
+
+/// A rule whose `and` chain nests past the parser's limit is a syntax error: `check` and `fmt`
+/// exit 1 with the error at the expression, not 134 (a stack overflow) or 101 (a panic). The
+/// chain is past the 2,500 operands at which a debug build of `check` overflowed its 8 MiB
+/// stack before the limit (claim S2 of docs/theory/syntax.md).
+#[test]
+fn a_chain_past_the_nesting_limit_is_a_syntax_error_not_a_crash() {
+    let chain = vec!["(Order.status == paid)"; 4_000].join(" and ");
+    let file = deep_model("check_cli_deep_chain", &chain);
+    for command in ["check", "fmt"] {
+        let out = run(&[command, file.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{command}: {stderr}");
+        // `fmt` names the file but not the line.
+        if command == "check" {
+            assert!(stderr.contains("deep.rdra:8:10"), "{command}: {stderr}");
+        }
+        assert!(
+            stderr.contains("nests more than 256 levels deep"),
+            "{command}: {stderr}"
+        );
+    }
+}
+
+/// A rule at the limit loads, and `verify` decides it: every walk of its 256-deep tree, from the
+/// lowering to the exploration and the report, fits the stack.
+#[test]
+fn a_chain_at_the_nesting_limit_is_checked() {
+    let operands = ["(Order.status == open)", "(Order.status == paid)"];
+    let chain: Vec<&str> = (0..256).map(|i| operands[i % 2]).collect();
+    let file = deep_model("check_cli_limit_chain", &chain.join(" or "));
+    for command in ["check", "verify"] {
+        let out = run(&[command, file.to_str().unwrap()]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{command}: {stdout}{stderr}");
+    }
+}
+
 /// Two `@derived` columns that read each other are a model error: `check` and `verify` exit 1
 /// with `DerivedColumnCycle` at the first column of the cycle, and do not overflow the stack.
 #[test]

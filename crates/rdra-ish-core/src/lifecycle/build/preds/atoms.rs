@@ -30,7 +30,10 @@ impl<'m> Builder<'m> {
             .as_ref()
     }
 
-    /// `slot`, after reporting a read of an arithmetic `@derived` column, which has no var.
+    /// `slot`, after reporting a read of an arithmetic `@derived` column, which has no var. A
+    /// read of any other column of the entity with no var is recorded for `unread_columns`
+    /// (claim F4); a key column is read through its owner var, and a name that is no column
+    /// was reported by the front end.
     pub(super) fn read_slot(
         &mut self,
         ek: EntityKey,
@@ -44,7 +47,18 @@ impl<'m> Builder<'m> {
             self.diag(vec![ek], StateDiag::DerivedColumnRead { column, site });
             return None;
         }
-        self.slot(ek, column, at)
+        let found = self.slot(ek, column, at);
+        let model = self.model;
+        let plain = model.entities[ek]
+            .columns
+            .iter()
+            .any(|c| c.name == column && c.derived_expr.is_none())
+            && model.column_fk(ek, column).is_none();
+        if found.is_none() && plain {
+            self.unread
+                .push(format!("{}.{column}", model.entities[ek].id));
+        }
+        found
     }
 
     /// `column == value` on one entity slot.

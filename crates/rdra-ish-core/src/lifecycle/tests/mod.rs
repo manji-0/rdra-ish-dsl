@@ -19,6 +19,7 @@ mod derived_chains;
 mod effects;
 mod events;
 mod explored;
+mod frontend;
 mod guard_quantifiers;
 mod guards;
 mod joins;

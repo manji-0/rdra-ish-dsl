@@ -242,6 +242,14 @@
 
 ### Changed
 
+- A logical expression nests at most 256 levels: its tree depth (each `and`, `or` or `not`
+  above a comparison is a level, so a chain of `n` comparisons joined by `and` is `n` deep)
+  and its parentheses inside parentheses. Past either it is a syntax error at the expression,
+  so `check`, `verify` and `fmt` refuse the model; the parse goes on past it. Parentheses
+  nested past 512 are cut off before parsing, with the same error, so the parser's own
+  recursion stays bounded. Before, a chain of about 7,000 `and`s overflowed the stack of
+  `check` (exit 134), since every walk of the tree is recursive.
+  No sample, skill or corpus model nests deeper than 3 (docs/theory S2).
 - Every command: a panic (an integer overflow, a failed internal check, a `shadow:` twin that
   disagrees) prints a first line `tool error: rdra-ish <version> panicked at <file:line:col>
   (a tool bug, not a finding about the model); please report it at
@@ -725,6 +733,16 @@
   string, and changed the value (docs/theory S4). It now trails the string's last line.
 - `fmt` keeps the quoting of equal metadata values: of `precondition v2` and
   `precondition "v2"` in one declaration it wrote both bare.
+- A property comparing two Int columns with `==` or `!=` reads both columns. When nothing
+  else read one of them as a number it had no variable, and the comparison read false:
+  `always(Item.qty != lim)` was violated where it holds, and `always(not (Item.qty == lim))`
+  held where it is violated, in every engine (docs/theory F3). A read of a column with no
+  variable now stops the build as a tool error instead (F4).
+- A bare right-hand name of a property comparison that names no column is `UnknownColumn`;
+  `always(Item.qty != limm)` built, and read false.
+- A composite `@pk(..)`, `@unique(..)` or `@index(..)` naming a column its entity does not have
+  is `UnknownColumn`. The set was left out of the system without a word, so renaming a parent,
+  which renames its key column `<parent>_id`, dropped a `@unique(room_id, slot)` rule (F1).
 
 ## v3.0.0 - 2026-11-26
 
