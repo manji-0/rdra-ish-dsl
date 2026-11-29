@@ -222,6 +222,13 @@ jobs:
         # by unread; the red run is what keeps the list true.
         if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && github.event_name != 'pull_request' }}
         run: python3 -I scripts/check-test-times.py target/nextest/pr/junit.xml 10
+      - name: tests a pull request makes slow
+        # On a pull request, the same check as a warning on the run's summary: the runner's
+        # speed varies by about a third between runs, so a red PR would fail on a test near the
+        # limit it did not touch, while a warning names a test the PR made slow before main
+        # fails on it.
+        if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && github.event_name == 'pull_request' }}
+        run: python3 -I scripts/check-test-times.py --warn target/nextest/pr/junit.xml 10
       - name: test times
         # Each test's time, target/nextest/{pr,slow}/junit.xml.
         if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
