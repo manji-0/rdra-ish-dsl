@@ -392,7 +392,7 @@ fn the_unplanted_key_models_agree_with_the_reference() {
 }
 
 /// Owners that start at any parent slot multiply the initial states: thirteen items under two
-/// shops start in 2^13 ways. No check lists them: the probe compares nothing past
+/// shops start in 2^13 ways. Nothing lists them: the probe compares nothing past
 /// `PROBE_INITIAL`, `certify` gives up before listing them, and a printed trace's first state
 /// is held to D4 by membership, here on the cone of a rule that reads the owners.
 #[test]

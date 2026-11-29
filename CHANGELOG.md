@@ -28,7 +28,7 @@
   parent, a child or an unjoined row, `.has`, `.none`, `.at_most`, `.at_least` and
   `.exactly` on a guard, and quantifier rules. The probe, the trace checks and
   `verify --certify` now run on 74 of the 122 corpus and formal-verification models (38
-  before); every larger sample stays outside the subset. A model with more than 4,096 initial
+  before); every larger sample stays outside the subset. A model with more than 1,024 initial
   states is not probed, since owners that start at any parent slot multiply them. Default `verify` on the samples
   that enter costs 0.5–6.3 M instructions more a run, and stdout is unchanged
   (docs/design/certificate-plan.md C28).

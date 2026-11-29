@@ -172,7 +172,8 @@ Every run, in every build:
 - on a model in the semantic reference's subset, built at the whole scope with no error and
   no clock, probes the built system against the reference interpreter, which reads the model
   without the builder: the initial states and the steps from them and from up to 64 of their
-  successors must be the reference's, or the build stops as a tool error; and holds every
+  successors must be the reference's, or the build stops as a tool error (a system of more
+  than 1,024 initial states is not probed); and holds every
   trace and lasso a run of an unreduced system prints, on a cone after projection, to the
   reference's initial states, steps and rules, a trace that fails being a tool error
   (`refcheck.rs`, I1, N11). `verify --certify` compares the whole graph of the system and
@@ -270,8 +271,9 @@ documents arrive at them from their own side.
    step, guards on related rows, and quantifiers. It leaves out `chooses` and variations,
    APIs (`invokes`), triggers, `@unique`, multi-entity rules, `after` assertions, the clock,
    links, copies and split use cases, and with them every large sample: none of `samples/`
-   but the formal-verification files is in it. On that subset every run probes the built
-   system against it to two steps from the initial states, holds every printed trace and
+   but the formal-verification files is in it. On that subset every run of at most 1,024
+   initial states probes the built system against it to two steps from them, holds every
+   printed trace and
    lasso to it, and `verify --certify` compares the whole graph of the system and of each
    exact cone up to 20,000 states. Under `--certify`, on the subset and up to 20,000 states,
    the builder and the cone's restriction are held to a second reading of the model; the
@@ -324,7 +326,8 @@ not a bound on what exists.
 - **I1.** Outside the reference interpreter's subset, or past its 20,000 states, and for the
   verdicts of properties, only hand-written expectations such as the corpus headers check
   model to `T`, on the models they name. On the subset a user's run checks the build to two
-  steps from the initial states only, unless `--certify`, which compares nothing past 20,000
+  steps from the initial states only, and not at all past 1,024 initial states, unless
+  `--certify`, which compares nothing past 20,000
   states; the traces of a reduced run are not held to the reference. The reference and its
   comparison share the parser, `build_model`, the rule names, the key facts, which Int
   columns are numbers, and the slots and Int range per entity, and read a native state by

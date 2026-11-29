@@ -9,8 +9,11 @@
 //! - `probe_faults`, on every build at the whole scope whose model is in the subset: the
 //!   initial states, and the steps from them and from up to `PROBE_STATES` of their
 //!   successors (depth 2) while the moves compared stay under `PROBE_MOVES`, equal the
-//!   reference's; a system of more than `PROBE_INITIAL` initial states is not probed. A probe,
-//!   not a certificate: a fault the probe does not reach within two steps passes it.
+//!   reference's. The initial states are held to D4 by membership and count
+//!   (`RefModel::admits_initial`, `RefModel::initial_count`), since owners that start at any
+//!   parent slot multiply them, and a system of more than `PROBE_INITIAL` is not probed. A
+//!   probe, not a certificate: a fault the probe does not reach
+//!   within two steps passes it.
 //! - `certify`, under `verify --certify`: the run of the whole system, and of every exact
 //!   cone, of at most `CERTIFY_STATES` states, equals the reference's graph projected onto
 //!   it: initial states, reachable states, labelled edges, rule names and the violated set.
@@ -43,9 +46,10 @@ pub(crate) const PROBE_STATES: usize = 64;
 /// `present` writes of a nullable Int at `--int-range-max 255` give 65,536 moves a state.
 pub(crate) const PROBE_MOVES: usize = 4_096;
 
-/// The initial states past which the probe compares nothing: owners that start at any parent
-/// slot multiply them, `n_Parent ^ n_Child` per key, and the probe would list them all.
-pub(crate) const PROBE_INITIAL: usize = 4_096;
+/// The initial states past which the probe compares nothing. Owners that start at any parent
+/// slot multiply them (`n_Parent ^ n_Child` per key), and a run whose cones leave the owners
+/// out never lists them, so the probe would cost what the run does not.
+pub(crate) const PROBE_INITIAL: usize = 1_024;
 
 /// What a build read of its model into the reference, which a cone restricted from the built
 /// system keeps. It is derived from the model, not part of the system: two systems are equal
@@ -416,7 +420,10 @@ impl TransitionSystem {
     /// state and from up to `PROBE_STATES` of their successors, until `PROBE_MOVES` moves are
     /// compared, are the reference's. Each
     /// difference is shown; empty when they agree, the system carries no reference, or it has
-    /// more than `PROBE_INITIAL` initial states.
+    /// more than `PROBE_INITIAL` initial states. The
+    /// system's initial states equal the reference's when each is one of them and there are as
+    /// many distinct ones: the reference's are never listed, since owners that start at any
+    /// parent slot multiply them (`n_Parent ^ n_Child` per key).
     pub(crate) fn probe_faults(&self) -> Vec<String> {
         let Some(r) = self.referenced() else {
             return Vec::new();
@@ -429,20 +436,24 @@ impl TransitionSystem {
             Err(why) => return vec![why],
         };
         let mut faults = Vec::new();
-        let initial = self.initial_states();
-        let decoded: Result<BTreeSet<RState>, String> =
-            initial.iter().map(|s| dec.state(s)).collect();
-        let decoded = match decoded {
-            Ok(d) => d,
-            Err(why) => return vec![why],
-        };
-        let want = r.initial_states();
-        if decoded != want {
-            let show = |s: &RState| r.show(s);
+        let mut initial = self.initial_states();
+        initial.sort();
+        initial.dedup();
+        for s in &initial {
+            match dec.state(s) {
+                Ok(d) if r.admits_initial(&d, |_, _| true) => {}
+                Ok(d) => {
+                    faults.push(format!("initial states: only the system's {}", r.show(&d)));
+                    return faults;
+                }
+                Err(why) => return vec![why],
+            }
+        }
+        if initial.len() != r.initial_count() {
             faults.push(format!(
-                "initial states: only the system's {}; only the reference's {}",
-                missing(&decoded, &want, show),
-                missing(&want, &decoded, show)
+                "initial states: the system has {} and the reference {}",
+                initial.len(),
+                r.initial_count()
             ));
             return faults;
         }

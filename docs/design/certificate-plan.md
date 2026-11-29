@@ -901,12 +901,16 @@ enters with these two groups.
   read a key joins to a parent the step only reads, and an Identity start with more child
   slots than parent slots. The decoder reads an owner through `Domain::Instance`'s documented
   encoding. Owners that start at any parent slot multiply the initial states
-  (`n_Parent ^ n_Child` per key), so none of the checks lists them past a bound:
-  `RefModel::initial_count` counts them, the probe compares nothing past 4,096
-  (`PROBE_INITIAL`), `explore` gives up past its cap before listing them, and C20 tests a
-  printed trace's first state for membership (`RefModel::admits_initial`). Before that, a model
-  of pre-existing shops and items at 6 instances (46,656 initial states) took 211 MB against
-  main's 10 MB.
+  (`n_Parent ^ n_Child` per key), and a run whose cones leave the owners out never lists
+  them. So the reference never lists them for a check: `RefModel::initial_count` counts them,
+  the probe holds each of the system's initial states to D4 by membership
+  (`RefModel::admits_initial`) and compares the counts, and it compares nothing past 1,024
+  (`PROBE_INITIAL`), since listing the system's own costs what the run does not. `explore`
+  gives up past its cap before listing them, and C20 tests a printed trace's first state by
+  membership. Measured on a model of pre-existing shops and items whose rule reads no owner
+  (`verify --no-prove`, max RSS, main 10.2–10.4 MB): before the cap, 6 instances (46,656
+  initial states) took 211 MB; with it, 3 instances 10.8 MB, 4 (256, probed) 15.4 MB, 5 and 8
+  (skipped) 10.2 and 10.5 MB, stdout identical.
 - Quantifiers: `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` on a `holds` body that
   compares one entity, counting on the pre-state the present rows the one key links to that
   row, or every row when none does (D5), and the rules `Quantifier_<E>_<i>`. Refused: `.along`
@@ -933,7 +937,7 @@ guard dropped (past the probe at depth 3; `certify`'s edges and C20 on the `Dang
 trace), a count off by one, and a quantifier's link dropped (the probe). The corpus and samples
 at one instance and at three of one entity now compare 140 whole systems and 238 cones (68 and
 82 before), at two instances 73 and 122 (37 and 44), and the corpus test 212 systems (91).
-A probe skipped past 4,096 initial states is pinned by
+A probe skipped past 1,024 initial states is pinned by
 `many_initial_states_are_never_listed` (2^13 initial states).
 
 *Measured (8b).* Release builds, `RDRA_JOBS=1`, default `verify`, macOS `/usr/bin/time -l`,
