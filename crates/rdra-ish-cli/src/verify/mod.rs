@@ -428,7 +428,13 @@ pub fn run(
     let proof = proof?;
     // A cone BFS left open at the memory limit is decided by the rules the proof proved.
     if let Some(run) = &proof {
-        natives.safety = decide_by_proof(&ts, &jobs, natives.safety, &run.proved);
+        natives.safety = decide_by_proof(
+            &ts,
+            &jobs,
+            natives.safety,
+            &run.proved,
+            run.unchecked.as_deref(),
+        );
     }
     // A rule the proof left unproved and BFS passed is checked again at more instances, on
     // its own cone (#421); a counterexample there is an error.

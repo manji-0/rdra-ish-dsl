@@ -384,6 +384,13 @@ pub(crate) fn run_proof(
             "fault: a check of the proof failed, so it proves no rule (a tool bug): {fault}"
         );
     }
+    let unchecked = unchecked(&proof);
+    if let (Some(why), true, true) = (&unchecked, proof.faults.is_empty(), proof.proved() > 0) {
+        out!(
+            text,
+            "note: {why}, so the proof decides no cone BFS left open at the memory limit"
+        );
+    }
     for loose in &proof.loose {
         out!(
             text,
@@ -431,8 +438,24 @@ pub(crate) fn run_proof(
         tally,
         proved: with(proved),
         unproved: unproved_rules,
+        unchecked,
         text,
     })
+}
+
+/// Why `proof`'s kept set was not held to explored states (`prove::Held`), as a cone's line
+/// and the proof's note say it; `None` when every formula of it was read on some state.
+pub(crate) fn unchecked(proof: &prove::Proof) -> Option<String> {
+    match &proof.held {
+        Some(held) if held.complete() => None,
+        Some(held) => Some(format!(
+            "no explored state was read for {} of the {} formulas of the proof's kept set ({})",
+            held.unread.len(),
+            held.formulas,
+            held.unread.join("; ")
+        )),
+        None => Some("the proof's kept set was not checked on explored states".to_string()),
+    }
 }
 
 /// What `run_proof` found.
@@ -442,6 +465,9 @@ pub(crate) struct ProofRun {
     pub proved: BTreeSet<usize>,
     /// The rules left unproved, lemmas left out, by index into `ts.invariants()`.
     pub unproved: BTreeSet<usize>,
+    /// Why the proof's kept set was not held to explored states (`unchecked`), so that it
+    /// decides no cone BFS left open (`verify/bfs.rs::decide_by_proof`); `None` when it was.
+    pub unchecked: Option<String>,
     /// The lines to print.
     pub text: String,
 }
