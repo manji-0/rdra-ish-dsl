@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## v4.0.0 - 2026-11-29
+## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows
 by default, and a verdict is checked on the run's own data before it prints: every trace
