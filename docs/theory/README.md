@@ -132,15 +132,15 @@ The guarantees above hold given these components and assumptions, none of which 
 verifies:
 
 - **z3** answers `unsat` only for unsatisfiable queries (H1), the SMT text the prover prints
-  means the `Expr` it was built from (H2), and the prover takes each answer for the check that
-  asked it (H4); z3 5.1.0 is deterministic under a fixed resource limit (B13, B15). Every (b)
-  row assumes H1, H2 and H4. In CI, cvc5 1.4.0 answers every query of the samples' and the
-  corpus's proofs again and must agree with z3 on each that both decide
-  ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes "z3 and cvc5 are
-  not wrong the same way"; users' queries and the meaning of the printed text (H2) stay
-  assumed. H4 is checked on every run by the answer reader
-  ([z3.md](./z3.md#the-answer-reader)) and rests only on z3 printing each command's output in
-  the order of the commands.
+  means the `Expr` it was built from (H2), and z3 prints each command's output in the order of
+  the commands, which is all that H4 (the prover takes each answer for the check that asked
+  it) rests on once the answer reader has checked the pairing on the run
+  ([z3.md](./z3.md#the-answer-reader)); z3 5.1.0 is deterministic under a fixed resource limit
+  (B13, B15). Every (b) row assumes H1, H2 and that output order. In CI, cvc5 1.4.0 answers
+  every query of the samples' and the corpus's proofs again and must agree with z3 on each
+  that both decide ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes
+  "z3 and cvc5 are not wrong the same way"; users' queries and the meaning of the printed text
+  (H2) stay assumed.
 - **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row assumes it; CI runs the
   devShell's 1.8.0 pre-release on JDK 25.
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the

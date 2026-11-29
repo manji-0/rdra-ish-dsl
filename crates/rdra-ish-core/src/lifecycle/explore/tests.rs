@@ -766,12 +766,12 @@ fn panic_of(f: impl FnOnce()) -> String {
 }
 
 /// The state table is held to the rows it indexes (claim N2): every growth, in every build,
-/// must refile each index it held (`table::check_grown`), and a debug or `shadow` build finds
+/// must hold as many indices as before, with the same sum (`table::check_grown`), and a debug or `shadow` build finds
 /// each stored state at its own index once a run ends (`Seen::check_rows`). With nothing
 /// planted a run passes. A growth that loses a row stops the run at that growth, as a tool
 /// error in a release build (a debug or `shadow` build panics with `shadow:` first), and a
 /// look-up that once misses a row the table holds, so that the run stores that state twice,
-/// panics in `check_rows`. Both on hashbrown's table, a release build's, and on the shared
+/// panics in `check_rows` (a `shadow` build's `Twin::Seen` sees it at the look-up). Both on hashbrown's table, a release build's, and on the shared
 /// one a run whose workers probe keeps.
 #[test]
 fn a_lost_or_missed_row_of_the_state_table_stops_the_run() {
@@ -798,11 +798,16 @@ fn a_lost_or_missed_row_of_the_state_table_stops_the_run() {
         if !checked {
             continue;
         }
+        // A `shadow` build's twin of the table sees the miss at the look-up itself.
         let missed = panic_of(|| drop(missing_once(run)));
-        assert!(
-            missed.contains("the run stored it twice") || (probes && missed.contains("state 0 of")),
-            "probes {probes}: {missed}"
-        );
-        assert!(missed.starts_with("shadow: Seen::check_rows: "), "{missed}");
+        let caught = match crate::SHADOW {
+            true => missed.starts_with("shadow: Seen::find(") && missed.contains("table None"),
+            false => {
+                missed.starts_with("shadow: Seen::check_rows: ")
+                    && (missed.contains("the run stored it twice")
+                        || (probes && missed.contains("state 0 of")))
+            }
+        };
+        assert!(caught, "probes {probes}: {missed}");
     }
 }

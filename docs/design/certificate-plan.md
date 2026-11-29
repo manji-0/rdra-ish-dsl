@@ -98,7 +98,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 |---|---|---|---|---|---|---|
 | C28 | I1 | the build returns `T_β(M)` (semantics.md D1–D13) | `core/build/*`; `moves.rs::initial_states`, `::each_successor` | reference interpreter on a subset, ≤ 20,000 states, CI only; corpus headers | **yes, common mode for every engine** | all |
 | C29 | I1 | semantics.md takes which models are well-formed from the code's error list | `diag.rs` | definitional | n/a | all |
-| C30 | N2 | the state table inserts and looks a row up correctly | `explore/table.rs`, `arena.rs`, `segments.rs` | **Done (9):** K on the shared table's insert and look-up; R on every growth of either table (`check_grown`); M in debug/`shadow` (`Seen::check_rows`, every row at its index); a release look-up stays read | no: a lost row or a missed look-up stores the state again, so it is explored, not skipped | D |
+| C30 | N2 | the state table inserts and looks a row up correctly | `explore/table.rs`, `arena.rs`, `segments.rs` | **Done (9):** K on the shared table's insert and look-up; R on every growth of either table (`check_grown`); M in debug/`shadow` (`Seen::check_rows`, every row at its index); a release look-up stays read | no state skipped (read): a lost row or a missed look-up stores the state again; a duplicate breaks N1's count and T1's | D |
 | C31 | N8, N17 | `can_reach` reports the first state in BFS order; output is independent of `RDRA_JOBS` | `reach.rs`, `bfs.rs` | proof / empirical | no (choice of trace only) | D |
 | C32 | native.md:848 | `lift_stop` finds a stop whenever one exists | `reduce/lift.rs::lift_stop` | not argued | no (completeness; failure is a fault, not a wrong trace) | D |
 | C33 | T1 | no two params of one action that can bind one slot write one variable (`ConflictingEffects` does not enforce it) | `build/mod.rs::Builder::finish`, `Action::slots_written_twice` | **R (1c): build refusal, `ConflictingEffects` (`build/syntax.rs::TransitionSystem::shared_slot_writes`)** | under `--with-tlc` the engines may disagree (`tool_error`); natively the effect order decides | T, D |
@@ -841,15 +841,15 @@ ship as R.
   and `shadow` builds only.
 
 Measured at `RDRA_JOBS=1`, default `verify`, `RDRA_ISH_NO_PROOF_CACHE=1`, release builds of
-main and the branch, three interleaved runs each (C27 and C30 together; z3 included):
-patent-ops 84.49–84.51 → 84.58–84.67 G instructions (+0.1% to +0.2%), clinic-ops
-247.04–247.07 → 247.35–247.59 G (+0.1% to +0.2%). Max RSS was 196.9–206.2 → 196.4–202.0 MB
-and 1006–1009 → 998–1008 MB.
-Stdout and stderr were byte-identical.
+main (63e3312d) and the branch merged onto it, two interleaved runs each (C27 and C30
+together; z3 included): patent-ops 84.77–84.78 → 84.85–84.89 G instructions (+0.1%),
+clinic-ops 248.49–248.55 → 248.65–248.69 G (+0.06%). Max RSS was 196.8–197.8 → 196.2–197.2 MB
+and 1005.9–1006.1 → 1004.5–1006.3 MB. Stdout and stderr were byte-identical.
 `explore/tests.rs::a_lost_or_missed_row_of_the_state_table_stops_the_run` plants both faults on
-both tables. The plan's premise that a lost row is a missed state does not hold. A look-up
-that misses stores the state again, and a run explores it again, so the fault costs work and
-the state count, not a state. That is why C30 bears on no verdict.
+both tables. The plan's premise that a lost row is a missed state does not hold, by a reading
+of `Bfs::resolve` and `admit_packed`: a look-up that misses stores the state again, and the run
+explores it again, so no state is skipped. A duplicate still breaks N1's "exactly the reachable
+states" and the state count T1 compares with TLC's.
 
 **C27, R. Done (9).** Each batch `Z3::send` writes ends in `(echo "@@rdra-ish-done n@@")`,
 `n` the batch's number in its session. `read_batch` takes the lines before the first marker
@@ -865,7 +865,7 @@ answer read one batch late, which the check names. Tests:
 `tests/prove.rs::a_planted_mispairing_of_answers_stops_the_proof`. That test plants an unread
 batch and a stray `unsat` after a marker at each of a proof's first six batches, with a real
 z3. H4 is left resting on z3 printing each command's output in command order. Measured with
-C30 above (+0.1% to +0.2%, the two together). The replay ran locally with cvc5 1.4.0 on ec-site and
+C30 above (+0.1% and +0.06%, the two together). The replay ran locally with cvc5 1.4.0 on ec-site and
 patent-ops: 1,252 queries, 1,248 agreed, 4 unknown to z3, 0 disagreed, and both self-checks
 caught.
 
@@ -969,7 +969,7 @@ and the planted-bug test that every certificate needs (as
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core (**Done**) | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones; measured at `RDRA_JOBS=1` `verify`: +0.67% instructions on clinic-ops and +0.53% on patent-ops, both outside the subset, all of it code layout (a `perf` build of the branch retires 0.5% less than main's; the probe itself, switched off, 25 M), max RSS within the spread, stdout byte-identical; on the subset samples the probe and C20 add 0.1–2.7 M instructions a run; `--certify` ×1.1 to ×5.7 on the samples it compares (the reference's states are nested `Vec`s in a `BTreeSet`) | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
 | 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
-| 9 | optional (**Done**) | C26, C27, C30 | CI diversity, R, K | 5 d | CI (C26); C27 and C30 together, measured at `RDRA_JOBS=1` `verify`: +0.1% to +0.2% instructions on patent-ops and clinic-ops, max RSS within the spread, stdout byte-identical | H1 → two solvers on CI data (C26); H4 → R (C27); N2's table → K on the shared table, R on growth, M on look-up (C30) | 2a |
+| 9 | optional (**Done**) | C26, C27, C30 | CI diversity, R, K | 5 d | CI (C26); C27 and C30 together, measured at `RDRA_JOBS=1` `verify`: +0.1% instructions on patent-ops, +0.06% on clinic-ops, max RSS within the spread, stdout byte-identical | H1 → two solvers on CI data (C26); H4 → R (C27); N2's table → K on the shared table, R on growth, M on look-up (C30) | 2a |
 
 Total: about 75–80 agent-days (phases 1–4: 27; 5: 6; 6: 11; 7: 8; 8: 18–23; 9: 5).
 Phases 1–4 cover the default-path points where a silent wrong verdict rests on a reading,
