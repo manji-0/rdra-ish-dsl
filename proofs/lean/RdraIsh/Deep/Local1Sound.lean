@@ -844,4 +844,105 @@ theorem succ_core1_label {M : Model} (hc : Core1 M) {m : Nat} {s t : State} (j :
     rw [hpost a ha e k os]
     exact hr
 
+/-! ## From the check's Booleans -/
+
+variable {M : Model}
+
+/-- `mem_vars_of_ok` with `varsOk1`. -/
+theorem mem_vars_of_ok1 {M : Model} (hvo : varsOk1 M T = true) (hno : namesOk T = true)
+    (hEO : entsOk T = true) (hMn : (M.ents.map (·.name)).Nodup' = true)
+    {bi i : Nat} {en : Built.Ent} {e : Ent} (hen : T.ent? bi = some en)
+    (hm : ment M T bi = some i) (he : M.ents[i]? = some e) :
+    ∀ v, OfEnt T bi v → v ≠ en.exists →
+      v ∈ e.cols.filterMap fun c => colVar T bi c.name := by
+  intro v ⟨x, hx, hk⟩ hne
+  simp only [namesOk, Bool.and_eq_true] at hno
+  obtain ⟨⟨⟨_, hcols⟩, hexs⟩, _⟩ := hno
+  rcases hk with hk | ⟨n, b, hk⟩
+  · -- The existence var of `bi` is `en.exists` (entsOk), and there is one (namesOk).
+    exfalso
+    simp only [entsOk, List.all_eq_true, Bool.and_eq_true] at hEO
+    obtain ⟨hex, -⟩ := hEO (en, bi) (List.mem_zipIdx_iff_getElem?.mpr hen)
+    simp only [Option.any_eq_true, beq_iff_eq] at hex
+    obtain ⟨y, hy, hyk⟩ := hex
+    apply hne
+    refine filterMap_inj hexs hx hy (c := bi) ?_ ?_ <;> simp [hk, hyk]
+  · -- The model entity of `bi` has a column `n` (varsOk), and `v` is its only var (namesOk).
+    simp only [varsOk1, List.all_eq_true] at hvo
+    have hv := hvo x (List.mem_of_getElem? hx)
+    simp only [hk, hen, Option.bind_some, Option.map_eq_map] at hv
+    cases hf : M.ents.find? (·.name == en.name) with
+    | none => simp [hf] at hv
+    | some e' =>
+      simp only [hf, Option.map_some, Option.getD_some, List.any_eq_true, beq_iff_eq] at hv
+      obtain ⟨c, hc, hcn⟩ := hv
+      have he' : e' = e := by
+        obtain ⟨_, _, he0, hname⟩ := ment_name hm
+        have hm' := List.mem_of_find?_eq_some hf
+        have hn' := List.find?_some hf
+        simp only [beq_iff_eq] at hn'
+        obtain ⟨j, hj, hje⟩ := List.getElem_of_mem hm'
+        have hi : i < M.ents.length := (List.getElem?_eq_some_iff.mp he).1
+        have : j = i := by
+          apply nodup'_inj hMn (by simpa using hj) (by simpa using hi)
+          simp only [List.getElem_map, hje, (List.getElem?_eq_some_iff.mp he).2]
+          rw [hn']
+          obtain ⟨en', e'', hen', he'', hname'⟩ := ment_name hm
+          rw [hen] at hen'; cases hen'
+          rw [he] at he''; cases he''
+          exact hname'.symm
+        subst this
+        rw [List.getElem?_eq_getElem hj, hje] at he
+        exact Option.some.inj he
+      subst he'
+      refine List.mem_filterMap.mpr ⟨c, hc, ?_⟩
+      rw [hcn]
+      -- `colVar` finds some column var `(bi, n)`; it is `v`.
+      cases hcv : colVar T bi n with
+      | none =>
+        simp only [colVar, List.findSome?_eq_none_iff] at hcv
+        have := hcv (x, v) (List.mem_zipIdx_iff_getElem?.mpr hx)
+        simp [hk] at this
+      | some w =>
+        obtain ⟨y, b', hy, hyk⟩ := colVar_spec hcv
+        congr 1
+        refine filterMap_inj hcols hy hx (c := (bi, n)) ?_ ?_ <;> simp [hk, hyk]
+
+
+/-- What `check1` says, unpacked. -/
+structure Checked1 (M : Model) (T : TS) (β : Bounds) : Prop where
+  core : Core1 M
+  names : namesOk T = true
+  onames : (T.vars.filterMap fun v => match v.kind with
+    | .owner c p => some (c, p)
+    | _ => none).Nodup' = true
+  tnames : (T.ents.map (·.name)).Nodup' = true
+  anames : (T.acts.map (·.name)).Nodup' = true
+  mnames : (M.ents.map (·.name)).Nodup' = true
+  ents : entsOk T = true
+  ents1 : entsOk1 T = true
+  vars : varsOk1 M T = true
+  named : ∀ b ∈ T.acts, ∃ a ∈ M.acts, a.name = b.name
+  cnames : ∀ e ∈ M.ents, (e.cols.map (·.name)).Nodup' = true
+  acts : ∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧
+    actOk1 M T β.intMax a b = true
+  init : initOk1 M T β = true
+
+theorem Checked1.of {β : Bounds} (h : check1 M T β = true) : Checked1 M T β := by
+  simp only [check1, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true,
+    beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, -⟩, hn⟩, hmn⟩, he⟩, hi⟩, hv⟩, -⟩, hnamed⟩, hcn⟩, hacts⟩ := h
+  have hn' := hn
+  simp only [namesOk1, Bool.and_eq_true] at hn'
+  have hn'' := hn'.1
+  simp only [namesOk, Bool.and_eq_true] at hn''
+  have he' := he
+  simp only [entsOk1, Bool.and_eq_true] at he'
+  refine ⟨Core1.of hc, hn'.1, hn'.2, hn''.1.1.1, hn''.2, hmn, he'.1, he, hv, hnamed, hcn,
+    fun a ha => ?_, hi⟩
+  have := hacts a ha
+  split at this
+  · exact ⟨_, by assumption, this⟩
+  · cases this
+
 end RdraIsh.Deep
