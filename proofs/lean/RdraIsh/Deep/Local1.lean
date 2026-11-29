@@ -12,11 +12,13 @@ with its key parts stripped (`strip`); the key parts are checked by shape (`keyO
 
 namespace RdraIsh.Deep
 
-/-- `Core₁`: `Core₀` but keys, none from an entity to itself. -/
+/-- `Core₁`: `Core₀` but keys, none from an entity to itself and at most one between two
+entities. -/
 def Model.core1 (M : Model) : Bool :=
   M.splits.isEmpty &&
     M.ents.all (·.cols.all fun c => c.variationValues.isNone) &&
     M.ents.zipIdx.all (fun (e, i) => e.keys.all fun k => k.parent != i && k.parent < M.ents.length) &&
+    M.ents.all (fun e => (e.keys.map (·.parent)).Nodup') &&
     M.acts.all fun a =>
       a.other.isNone &&
         (a.guard.all fun r => r.place == .param && r.quants.isEmpty) &&

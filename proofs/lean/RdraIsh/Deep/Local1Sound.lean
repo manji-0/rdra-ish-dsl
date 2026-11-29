@@ -615,4 +615,76 @@ theorem effects_comm {bi : Nat} {a : Action} {bd : List Nat} {F : Built.State �
   obtain ⟨y, hy, n, b', hk⟩ := (hc c hcm).2
   exact ⟨y, hy, Or.inr ⟨bi, n, b', hk⟩⟩
 
+/-! ## The encoding with owners -/
+
+/-- A map of a built state's columns by index. -/
+def zmap (g : Nat → List Nat → List Nat) (t : Built.State) : Built.State :=
+  t.zipIdx.map fun p => g p.2 p.1
+
+theorem zmap_length (g : Nat → List Nat → List Nat) (t : Built.State) :
+    (zmap g t).length = t.length := by simp [zmap]
+
+theorem zmap_getD (g : Nat → List Nat → List Nat) (t : Built.State) {v : Nat}
+    (hv : v < t.length) : (zmap g t).getD v [] = g v (t.getD v []) := by
+  simp [zmap, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hv]
+
+theorem zmap_setV {g : Nat → List Nat → List Nat} {v : Nat} (hg : ∀ col, g v col = col)
+    (t : Built.State) (j x : Nat) : zmap g (setV t v j x) = setV (zmap g t) v j x := by
+  apply List.ext_getElem
+  · simp [zmap, setV]
+  · intro w h1 h2
+    simp only [zmap, setV, List.getElem_map, List.getElem_zipIdx, List.getElem_set,
+      List.getD_eq_getElem?_getD, List.length_zipIdx, List.length_set] at h1 h2 ⊢
+    by_cases hw : v = w
+    · subst hw
+      simp only [↓reduceIte, hg]
+      have hv : v < t.length := by simpa using h2
+      simp [List.getElem?_eq_getElem hv, hg]
+    · simp [hw]
+
+theorem getV_zmap {g : Nat → List Nat → List Nat} {v : Nat} (hg : ∀ col, g v col = col)
+    (t : Built.State) (j : Nat) : getV (zmap g t) v j = getV t v j := by
+  by_cases hv : v < t.length
+  · simp only [getV]; rw [zmap_getD g t hv, hg]
+  · have : ¬ v < (zmap g t).length := by rw [zmap_length]; exact hv
+    simp [getV, List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt hv),
+      List.getElem?_eq_none (Nat.le_of_not_lt this)]
+
+/-- The model key of child entity `e` whose parent is built entity `pb`. -/
+def keyIdx (M : Model) (T : TS) (e : Ent) (pb : Nat) : Option Nat :=
+  e.keys.findIdx? fun k => bent M T k.parent == some pb
+
+/-- An owner as its var holds it (`Domain::of_slot`). -/
+def encOwner (k : Key) : Option Nat → Nat
+  | none => 0
+  | some q => if k.optional then q + 1 else q
+
+/-- The encoded owner, at slot `j`, of the child built entity `c` on its key to `p`. -/
+def ownerAt (M : Model) (T : TS) (s : State) (c p j : Nat) : Option Nat :=
+  (ment M T c).bind fun i => (M.ents[i]?).bind fun e => (keyIdx M T e p).bind fun ki =>
+    e.keys[ki]?.map fun key => encOwner key ((s.row i j).owners.getD ki key.base)
+
+/-- The owner columns of model state `s`, over a built state. -/
+def ownerCols (M : Model) (T : TS) (s : State) (v : Nat) (col : List Nat) : List Nat :=
+  match T.var? v with
+  | some x => match x.kind with
+    | .owner c p => match T.ent? c with
+      | some en => (List.range en.slots).map fun j => (ownerAt M T s c p j).getD x.base
+      | none => col
+    | _ => col
+  | none => col
+
+/-- The encoding of `Core₁`: `enc`, with each owner var at its row's encoded owner. -/
+def enc1 (M : Model) (T : TS) (s : State) : Built.State := zmap (ownerCols M T s) (enc M T s)
+
+theorem ownerCols_row {M : Model} {s : State} {v : Nat} (hv : RowVar T v) (col : List Nat) :
+    ownerCols M T s v col = col := by
+  obtain ⟨y, hy, hk⟩ := hv
+  simp only [ownerCols, hy]
+  rcases hk with ⟨e, hk⟩ | ⟨e, n, b', hk⟩ <;> simp [hk]
+
+theorem rowComm_ovl (M : Model) (s : State) : RowComm T (zmap (ownerCols M T s)) :=
+  ⟨fun t v j x hv => zmap_setV (fun col => ownerCols_row hv col) t j x,
+   fun t v j hv => getV_zmap (fun col => ownerCols_row hv col) t j⟩
+
 end RdraIsh.Deep
