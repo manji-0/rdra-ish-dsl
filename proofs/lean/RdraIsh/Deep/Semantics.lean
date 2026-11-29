@@ -4,7 +4,7 @@ import RdraIsh.Deep.Syntax
 /-!
 # A deep embedding of the language: semantics
 
-The meaning of a `Core₄` model at a bound, as docs/theory/semantics.md defines it: the
+The meaning of a `Core₅` model at a bound, as docs/theory/semantics.md defines it: the
 domains and base values of D2 and D3, the initial states of D4, the predicate reading of D5,
 the bindings of D7, the successors of D8 and the delete guards of D9, assembled into the
 transition system of D13 as an `LTS`, the structure the abstract theorems of this project are
@@ -30,6 +30,10 @@ structure Row where
   ex : Ex
   vals : List Val
   owners : List (Option Nat) := []
+  /-- Per split use case, by index in `Model.splits`, the run mark of the row (D2, D10): the last
+  finished step of a pending run, `0` for none. Trailing zeros are left out, so two rows with
+  the same marks are equal. -/
+  runs : List Nat := []
   deriving DecidableEq, Repr, Hashable, Inhabited
 
 /-- A state (D2): per entity, by index, a row per slot. -/
@@ -90,9 +94,12 @@ def Ent.baseOwners (e : Ent) : List (Option Nat) := e.keys.map Key.base
 def Act.writesAs (a : Act) (i : Nat) (kind : Kind) : Bool :=
   (a.ent == i && a.kind == kind) || (a.other.any fun o => o.ent == i && o.kind == kind)
 
+/-- Every action of the model: the use cases' and the steps of the split use cases. -/
+def Model.allActs (M : Model) : List Act := M.acts ++ M.splits.flatMap (·.steps)
+
 /-- Entity `i` is created: some action creates it (D4). -/
 def Model.created (M : Model) (i : Nat) : Bool :=
-  M.acts.any (·.writesAs i .create)
+  M.allActs.any (·.writesAs i .create)
 
 /-- Every way to pick one element of each list. -/
 def cartesian {α : Type} : List (List α) → List (List α)
@@ -311,7 +318,9 @@ def Act.post (a : Act) (m : Nat) (e : Ent) (holds : Row → Guard → Bool)
     List Row :=
   match a.kind with
   | .delete =>
-    if holds r a.guard then [{ ex := .deleted, vals := e.baseVals, owners := r.owners }] else []
+    if holds r a.guard then
+      [{ ex := .deleted, vals := e.baseVals, owners := r.owners, runs := r.runs }]
+    else []
   | kind =>
     let start : Row :=
       if kind = .create then { ex := .present, vals := e.baseVals, owners } else r
@@ -398,7 +407,7 @@ at base with its owners kept when deleted, itself when updated. -/
 def startRow (kind : Kind) (e : Ent) (owners : List (Option Nat)) (r : Row) : Row :=
   match kind with
   | .create => { ex := .present, vals := e.baseVals, owners }
-  | .delete => { ex := .deleted, vals := e.baseVals, owners := r.owners }
+  | .delete => { ex := .deleted, vals := e.baseVals, owners := r.owners, runs := r.runs }
   | .update => r
 
 /-- The writes of one row of a step with their options, as `Act.post` reads them: none for a
@@ -489,7 +498,7 @@ def Model.succ2 (M : Model) (m : Nat) (s : State) (a : Act) (k : Nat) (o : Other
 /-- The successors of `s`, each with its label (D13): for every action, every admissible slot
 (D7), every binding of a created child's parents, and every successor row (D8), `s` with that
 slot replaced, unless the delete guard of D9 fails; a two-entity action's are `Model.succ2`'s. -/
-def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
+def Model.succActs (M : Model) (m : Nat) (s : State) : List (Label × State) :=
   M.acts.zipIdx.flatMap fun (a, k) =>
     if let some o := a.other then M.succ2 m s a k o else
     match M.ents[a.ent]? with
@@ -501,6 +510,49 @@ def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
           (a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) owners
             (s.row a.ent i)).map fun r =>
             ({ act := k, slot := i }, s.put a.ent i r)
+
+/-! ## Split use cases -/
+
+/-- The run mark of a row for split use case `u` (D10); `0` is none. -/
+def Row.run (r : Row) (u : Nat) : Nat := r.runs.getD u 0
+
+/-- A list of naturals without its trailing zeros. -/
+def trimZeros (l : List Nat) : List Nat := (l.reverse.dropWhile (· == 0)).reverse
+
+/-- The row with its run mark for split use case `u` set to `v`, trailing zeros left out. -/
+def Row.setRun (r : Row) (u v : Nat) : Row :=
+  { r with runs := trimZeros ((r.runs ++ List.replicate (u + 1 - r.runs.length) 0).set u v) }
+
+/-- The successors of step `n` (0-based) of split use case `u` (D10). The step binds its own row
+as an action of its kind binds it, a row of an entity that is written in no run (mark `0`)
+unless the step creates it; and for every entity an earlier step wrote, a row whose mark is `n`
+(`Earlier`), present or not. Its own row moves by D8 as in `Model.succ`, and every row it binds
+takes the mark `n + 1`, or none after the last step. -/
+def Model.splitSucc (M : Model) (m : Nat) (s : State) (u n : Nat) (sp : Split) (a : Act) :
+    List (Label × State) :=
+  let next := if n + 1 < sp.steps.length then n + 1 else 0
+  let earlier := ((sp.steps.take n).map (·.ent)).eraseDups
+  match M.ents[a.ent]? with
+  | none => []
+  | some e =>
+    ((a.slots s).filter fun i => a.kind == .create || (s.row a.ent i).run u == 0).flatMap fun i =>
+      if a.kind = .delete && !M.deleteOk s a.ent i then [] else
+      (a.ownerChoices e s).flatMap fun owners =>
+        (a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) owners
+          (s.row a.ent i)).flatMap fun r =>
+          (cartesian (earlier.map fun x =>
+              ((List.range (s.rows x).length).filter fun j => (s.row x j).run u == n).map
+                (x, ·))).map fun bound =>
+            let t := (s.put a.ent i (r.setRun u next))
+            ({ act := u, slot := i, slot2 := some (1000 + n) },
+              bound.foldl (fun t (x, j) => t.put x j ((t.row x j).setRun u next)) t)
+
+/-- The successors of `s`, each with its label (D13): those of the use cases (`succActs`) and
+those of every step of every split use case (`splitSucc`). -/
+def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
+  M.succActs m s ++
+    M.splits.zipIdx.flatMap fun (sp, u) =>
+      sp.steps.zipIdx.flatMap fun (a, n) => M.splitSucc m s u n sp a
 
 /-- The transition system `T_β(M)` of D13, as an `LTS`. -/
 def Model.lts (M : Model) (β : Bounds) : LTS State Label where
@@ -540,7 +592,7 @@ def Model.ruleHolds (M : Model) (s : State) : Body → Bool
 
 /-- Some action deletes entity `p`. -/
 def Model.deleted (M : Model) (p : Nat) : Bool :=
-  M.acts.any (·.writesAs p .delete)
+  M.allActs.any (·.writesAs p .delete)
 
 /-- The rules the keys add (D16), named `<Kind>_<Child>_<role>` with the key's role or, without
 one, its parent's name. `DanglingKey_*` needs a restricting key whose parent some action

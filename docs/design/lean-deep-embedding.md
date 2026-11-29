@@ -32,7 +32,8 @@ theorems that then become possible.
 | `Core₂` | conditions on other rows: parents, children, free rows; quantifiers `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` and the quantifier rules | D5 quantifiers, D6 "Conditions as guards", D16 `Quantifier_*` | `proofs/lean/RdraIsh/Deep/`; `explore_sound` |
 | `Core₃` | variations and `chooses`, copies from the step's row and its parent | D4 clause 2, D8 copies and choices | `proofs/lean/RdraIsh/Deep/` |
 | `Core₄` | use cases over two entities one key joins: two rows a step binds, the child created under or moved to the parent it writes | D6 groups, D7, D8 owner effects | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` with `NoSwap` |
-| `Core₅` | split use cases and run marks, events and counted triggers, `drives`, the clock | D10, D11, D12 | next |
+| `Core₅` | split use cases and run marks, each step on one entity | D10 | `proofs/lean/RdraIsh/Deep/`; every theorem carried through `State.SameShape` |
+| `Core₆` | events and counted triggers, `drives`, the clock, split steps over two entities | D11, D12 | next |
 | Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
 
 Each fragment keeps the shapes of `semref/interp.rs::RefModel` where it has them, so that a
@@ -80,6 +81,9 @@ builder to the reference today.
 - **A copy from the row itself reads the row as the step starts it** (base values for a
   created row). D8 says "after the step" for a created row; the two differ only when the step
   also writes the source column, which `Core₃`'s examples do not.
+- **A run mark changes nothing else.** A split step sets the run marks of the rows it binds and
+  leaves their existence, values and owners alone, so every theorem over those carries from a
+  single-row step to a split step (`State.SameShape`, `Step1`).
 - **Owners as one choice per key.** A created child's owners are a pick of `cartesian` over
   its keys, a present parent slot on a mandatory key and `none` on an optional one, so each
   key's owner is read off its position (`Act.owner_of_create`).

@@ -340,3 +340,57 @@ theorem swap_states : (swap.explore β 100).length = 8 := by decide
 theorem swap_violated : swap.violated β 100 = ["DanglingKey_Line_Order"] := by decide
 
 end RdraIsh.Deep.ExampleTwo
+
+/-!
+## An example of a split use case
+
+```
+entity Order "注文" { id: Int @pk  status: Enum(open, paid) @default(open) }
+entity Receipt "領収書" { id: Int @pk }
+creates(Place, Order)
+transitions(Checkout, Order.status, open -> paid)
+creates(Checkout, Receipt)
+forbidden(Order, status == paid)
+```
+
+No key joins the order and the receipt, so `Checkout`'s writes form two transaction groups
+and it is the steps `Checkout_1` (the order) and `Checkout_2` (the receipt) (D6, D10). The
+order carries the run mark: `Checkout_1` binds an order in no run and marks it `1`;
+`Checkout_2` binds the order marked `1` as its `Earlier` row, creates the receipt, and ends
+the run. At one slot each the semantics reaches 4 states: no order; an open order; a paid
+order in the middle of the run; a paid order with its receipt and the run ended. The rule
+breaks after `Checkout_1`. `rdra-ish verify --instances Order=1 --instances Receipt=1
+--int-range-max 1` prints the same: 4 states, the rule broken by `Place` then `Checkout_1`.
+-/
+
+namespace RdraIsh.Deep.ExampleSplit
+
+open RdraIsh.Deep
+
+def shop : Model :=
+  { ents := [{ name := "Order",
+               cols := [{ name := "status", ty := .enum ["open", "paid"], nullable := false }] },
+             { name := "Receipt", cols := [] }],
+    acts := [{ name := "Place", ent := 0, kind := .create }],
+    splits := [{ name := "Checkout",
+                 steps := [
+                   { name := "Checkout_1", ent := 0, kind := .update,
+                     writes := [{ col := 0, choices := [{ val := .enum "paid",
+                                                          source := some (.enum "open") }] }] },
+                   { name := "Checkout_2", ent := 1, kind := .create }] }],
+    rules := [Rule.forbidden "Forbidden_Order_0" 0
+               [.atom { col := 0, op := .eq, rhs := .lit (.enum "paid") }]] }
+
+def β : Bounds := { slots := fun _ => 1, intMax := 1 }
+
+/-- The search reaches 4 states, as the Rust tool's run does. -/
+theorem explored_states : (shop.explore β 100).length = 4 := by decide
+
+/-- The rule breaks. -/
+theorem violated_rules : shop.violated β 100 = ["Forbidden_Order_0"] := by decide
+
+/-- At two slots each, where two runs may overlap, 13 states, as the Rust tool's run does. -/
+theorem explored_states_two :
+    (shop.explore { slots := fun _ => 2, intMax := 1 } 1000).length = 13 := by decide
+
+end RdraIsh.Deep.ExampleSplit

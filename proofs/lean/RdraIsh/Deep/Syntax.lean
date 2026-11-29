@@ -8,7 +8,7 @@ reference of the Rust code (`semref/interp.rs::RefModel`), which reads the same 
 more from the `SemanticModel`; the definitions they denote are D1 to D16 of
 docs/theory/semantics.md.
 
-The fragment, `Core₄`:
+The fragment, `Core₅`:
 
 - entities with Enum, Bool and Int columns, each with or without `@null` and a default, and
   `@null` columns of any other type, which hold only `null` or `present` (D2, D3);
@@ -34,13 +34,17 @@ The fragment, `Core₄`:
   takes the other row as its owner, an existing child moves to a created parent (under
   `.optional()`, only an unlinked one), and an existing child beside an update or delete of the
   parent must belong to it (D7, D8); a delete of the parent spares a child the same step
-  deletes (D9).
+  deletes (D9);
+- split use cases (D10): a use case whose writes form `k ≥ 2` transaction groups, each step on
+  one entity, with the run mark each row of an entity a step before the last writes: step 1
+  binds rows in no run, step `i` binds the rows step `i - 1` left (`Earlier`), and the last
+  step ends the run.
 
 `Core₀` is the fragment without keys and with guards on the step's row only; `Core₁` adds the
 keys, `Core₂` the guards on other rows and the quantifiers, `Core₃` the variations and copies.
 
-Left for later fragments: use cases over three entities or two no key joins (split use
-cases), copies from the other row a step writes, split use cases and run marks, events, `drives`, the clock, multi-entity
+Left for later fragments: a step of a split use case that writes two entities, copies from
+the other row a step writes or an earlier step's row, split use cases and run marks, events, `drives`, the clock, multi-entity
 rules, `after` assertions and temporal properties.
 docs/design/lean-deep-embedding.md gives the order.
 
@@ -294,6 +298,14 @@ def Rule.exclusive (name : String) (ent : Nat) (cs : List Expr) : Rule :=
     (cs.drop (i + 1)).map fun d => Expr.not (.and c d)
   { name, body := .row ent (pairs.foldr .and .tt) }
 
+/-- A use case whose writes form `k ≥ 2` transaction groups (D10): its steps `UC_1 … UC_k`, in
+order, each an action on one entity (`Act.other` is not read). A condition applied to the use
+case guards step 1 only, so later steps carry their own guards. -/
+structure Split where
+  name : String
+  steps : List Act
+  deriving DecidableEq, Repr
+
 /-- A model of the fragment. An entity is created when some action creates it, and
 pre-existing otherwise (D4). `rules` are the written rules; the rules the keys add are
 `Model.keyRules`. -/
@@ -301,6 +313,8 @@ structure Model where
   ents : List Ent
   acts : List Act
   rules : List Rule := []
+  /-- The split use cases (D10), apart from `acts`. -/
+  splits : List Split := []
   deriving DecidableEq, Repr
 
 /-- A bound (D1): slots per entity, by index, and the top `m` of the integer range `0..m`. -/
