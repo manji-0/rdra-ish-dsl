@@ -4,8 +4,8 @@ Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10
 (C1, C7, C8, C15), 1c (C11, C3's R half, C33) and 2a (C22, C24, C25) are implemented and
 measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
 (**Done**); its whole-state form is measured over budget and not used. Phase 5b (C6) is implemented and measured (**Done**). Phase 7b (C34, C35,
-C36) is implemented and measured (**Done**), and so are phase 9's C26, phase 6a (C3's L
-half, C18) and phase 6b (C17) (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+C36) is implemented and measured (**Done**), and so are phase 9 (C26, C27, C30), phase 6a
+(C3's L half, C18) and phase 6b (C17) (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -90,7 +90,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 | C24 | B16, residual risk 2 | a wrong `proved` decides a memory-capped cone `ok`, and nothing at run time sees it | `cli/src/verify/bfs.rs::decide_by_proof`, `BfsCone::decided_by_proof` | nothing at run time | **yes** | P |
 | C25 | B2 (Lemma U), B3 | every bound in the printed `--int-range-max` range builds the same system; folding does not depend on `β` | `core/build` (`int_max` sites, `scripts/check-int-bound-sites.py`); `build/preds/atoms.rs::lists_whole_domain`; `cli/src/prove.rs::int_range` | read; reference interpreter on its subset | **yes: `proved` claimed for a bound it does not hold at** | P |
 | C26 | H1, H2 | z3 is sound and the printed SMT means the `Expr` | `prove/smt.rs`, `solver.rs` | **Done (9):** H1 tested in CI by a second solver (cvc5 replays every query of the samples' and the corpus's proofs); H2's meaning half A | yes (trust base) | P |
-| C27 | H4, B12 | each answer is read for the check that asked it | `solver.rs::Z3::exec`, `Solver::check_sat` | A; no test | yes (fails closed on unknown lines) | P |
+| C27 | H4, B12 | each answer is read for the check that asked it | `solver.rs::Z3::exec`, `read_batch`, `answer`, `Solver::run`, `Solver::check_sat` | **Done (9):** R on every run (numbered markers, one answer per check, no line for a batch that asks none, a failed session refuses every later batch); CI replay rechecks the numbering; z3's output order stays assumed | yes (fails closed on any line out of place) | P, D |
 
 ### 1d. Native store and build, TLC
 
@@ -98,7 +98,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 |---|---|---|---|---|---|---|
 | C28 | I1 | the build returns `T_β(M)` (semantics.md D1–D13) | `core/build/*`; `moves.rs::initial_states`, `::each_successor` | reference interpreter on a subset, ≤ 20,000 states, CI only; corpus headers | **yes, common mode for every engine** | all |
 | C29 | I1 | semantics.md takes which models are well-formed from the code's error list | `diag.rs` | definitional | n/a | all |
-| C30 | N2 | the state table inserts and looks a row up correctly | `explore/table.rs`, `arena.rs`, `segments.rs` | read; K on packing only | yes: a lost row is a missed state (wrong `ok`) | D |
+| C30 | N2 | the state table inserts and looks a row up correctly | `explore/table.rs`, `arena.rs`, `segments.rs` | **Done (9):** K on the shared table's insert and look-up; R on every growth of either table (`check_grown`); M in debug/`shadow` (`Seen::check_rows`, every row at its index); a release look-up stays read | no state skipped (read): a lost row or a missed look-up stores the state again; a duplicate breaks N1's count and T1's | D |
 | C31 | N8, N17 | `can_reach` reports the first state in BFS order; output is independent of `RDRA_JOBS` | `reach.rs`, `bfs.rs` | proof / empirical | no (choice of trace only) | D |
 | C32 | native.md:848 | `lift_stop` finds a stop whenever one exists | `reduce/lift.rs::lift_stop` | not argued | no (completeness; failure is a fault, not a wrong trace) | D |
 | C33 | T1 | no two params of one action that can bind one slot write one variable (`ConflictingEffects` does not enforce it) | `build/mod.rs::Builder::finish`, `Action::slots_written_twice` | **R (1c): build refusal, `ConflictingEffects` (`build/syntax.rs::TransitionSystem::shared_slot_writes`)** | under `--with-tlc` the engines may disagree (`tool_error`); natively the effect order decides | T, D |
@@ -431,9 +431,8 @@ by the restriction check. Cost: once per cone and per restriction, no per-state 
 Partial R: each property cone passes C11 against `property_seed`. The order of the runs stays
 argued. A Lean model of the staging table, a small finite case split, would make it M.
 
-**C13, C27, C29, C31, C32: no certificate.** C13 is a performance knob (A14 is
-covered by 5(e)). C27 (H4) wants fuzzing of the answer reader, and H4 stays in the trust base. C29
-is a definition. C31 and C32 affect only which trace is printed, or completeness.
+**C13, C29, C31, C32: no certificate.** C13 is a performance knob (A14 is
+covered by 5(e)). C29 is a definition. C31 and C32 affect only which trace is printed, or completeness.
 
 **C18, M. Done (6a).** `SymFix.lean::SymAct.Sys.hyp_fix`: if `S` meets `Hyp`, so does `S.fix m`,
 `S` with `moves` replaced by any `m` that lets move only classes `S` lets move. Each clause of
@@ -885,6 +884,57 @@ collisions and looks each up. The cheap R alternative, re-hashing every stored r
 the end and looking it up, costs one probe per state. Measure it; if it is ≤ 0.3% it can
 ship as R.
 
+*Done (9), K and R on growth.* Release builds keep hashbrown's table (`Index::Local`); the
+`table.rs` table (`Index::Shared`) serves only runs whose workers probe, which tests and
+`RDRA_ISH_FORCE_PROBES` under `shadow` turn on. Three parts:
+
+- K on the shared table: `every_filed_index_is_found_through_growth` (up to 4 indices under
+  any hashes, through the growths to 3 and to 7 items; one index `j` looked up in the current
+  table and in the generation current after any later insert) and
+  `a_probe_finds_an_index_past_a_full_group` (16 buckets, two groups, up to 9 indices). Four
+  indices stay in one group, so the second harness covers the probe's step past a full group.
+  They take 19 s at 1.8 GB and 15 s at 1.2 GB, with `check_grown` left out under Kani (with
+  it the first ran past 9 minutes and 5 GB). A planted refile that skips index 0 and a probe
+  that never reads lane 0 each fail them. A harness on hashbrown's table ran past 4 minutes
+  and 5 GB at 4 states and is not kept.
+- R on every growth of either table (`table.rs::check_grown`, from `Writer::insert` and
+  `arena.rs::grown_in_store_order`): the new table holds `len` indices summing to that of
+  `0..len`, or the run stops as a tool error. It is one pass over the buckets the growth just
+  wrote.
+- The end-of-run sweep (`Seen::check_rows`, each stored row found at its own index), which
+  catches a missed look-up as a state stored twice, measured over budget: +0.85% instructions
+  on patent-ops and +0.64% on clinic-ops at `RDRA_JOBS=1` default `verify`. It runs in debug
+  and `shadow` builds only.
+
+Measured at `RDRA_JOBS=1`, default `verify`, `RDRA_ISH_NO_PROOF_CACHE=1`, release builds of
+main (63e3312d) and the branch merged onto it, two interleaved runs each (C27 and C30
+together; z3 included): patent-ops 84.77–84.78 → 84.85–84.89 G instructions (+0.1%),
+clinic-ops 248.49–248.55 → 248.65–248.69 G (+0.06%). Max RSS was 196.8–197.8 → 196.2–197.2 MB
+and 1005.9–1006.1 → 1004.5–1006.3 MB. Stdout and stderr were byte-identical.
+`explore/tests.rs::a_lost_or_missed_row_of_the_state_table_stops_the_run` plants both faults on
+both tables. The plan's premise that a lost row is a missed state does not hold, by a reading
+of `Bfs::resolve` and `admit_packed`: a look-up that misses stores the state again, and the run
+explores it again, so no state is skipped. A duplicate still breaks N1's "exactly the reachable
+states" and the state count T1 compares with TLC's.
+
+**C27, R. Done (9).** Each batch `Z3::send` writes ends in `(echo "@@rdra-ish-done n@@")`,
+`n` the batch's number in its session. `read_batch` takes the lines before the first marker
+line and fails on a marker with any other number, which is an earlier batch's output left in
+the pipe. `answer` takes exactly one line for a check. `Solver::run` (every batch the prover
+reads nothing from) takes none. A fault from any of these ends the session (`Z3::failed`), and
+the run fails as `z3 failed`. The check adds no command, only a number in the marker the reader
+already echoed. The dump records `;; end n`, the number of the marker read for each batch.
+`scripts/smt-replay.py` checks that the numbers run 0, 1, 2, ... and `--self-check` plants an
+answer read one batch late, which the check names. Tests:
+`solver.rs::tests::a_batch_reads_up_to_its_own_marker_and_no_other`,
+`::a_check_takes_exactly_one_answer`, `::a_batch_that_asks_nothing_prints_nothing`, and
+`tests/prove.rs::a_planted_mispairing_of_answers_stops_the_proof`. That test plants an unread
+batch and a stray `unsat` after a marker at each of a proof's first six batches, with a real
+z3. H4 is left resting on z3 printing each command's output in command order. Measured with
+C30 above (+0.1% and +0.06%, the two together). The replay ran locally with cvc5 1.4.0 on ec-site and
+patent-ops: 1,252 queries, 1,248 agreed, 4 unknown to z3, 0 disagreed, and both self-checks
+caught.
+
 **C33, R at build time.** For each action, each pair of params of one entity with no
 distinctness guard between them that write the same column through two effects: refuse
 with a new diagnostic (as `ConflictingEffects` does), or warn and have the TLA+ printer
@@ -985,7 +1035,7 @@ and the planted-bug test that every certificate needs (as
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core (**Done**) | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones; measured at `RDRA_JOBS=1` `verify`: +0.67% instructions on clinic-ops and +0.53% on patent-ops, both outside the subset, all of it code layout (a `perf` build of the branch retires 0.5% less than main's; the probe itself, switched off, 25 M), max RSS within the spread, stdout byte-identical; on the subset samples the probe and C20 add 0.1–2.7 M instructions a run; `--certify` ×1.1 to ×5.7 on the samples it compares (the reference's states are nested `Vec`s in a `BTreeSet`) | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
 | 8 | 8b+ widen the subset | C28 (a) | TV | 2–3 d per construct group (about 5 groups) | CI | I1's "outside the subset" shrinks | 8a |
-| 9 | optional | C26 (**Done**), C27, C30 | CI diversity, K | 5 d | CI | H1 → two solvers on CI data (C26, done); N2 → K | 2a |
+| 9 | optional (**Done**) | C26, C27, C30 | CI diversity, R, K | 5 d | CI (C26); C27 and C30 together, measured at `RDRA_JOBS=1` `verify`: +0.1% instructions on patent-ops, +0.06% on clinic-ops, max RSS within the spread, stdout byte-identical | H1 → two solvers on CI data (C26); H4 → R (C27); N2's table → K on the shared table, R on growth, M on look-up (C30) | 2a |
 
 Total: about 75–80 agent-days (phases 1–4: 27; 5: 6; 6: 11; 7: 8; 8: 18–23; 9: 5).
 Phases 1–4 cover the default-path points where a silent wrong verdict rests on a reading,
@@ -1015,7 +1065,7 @@ run-time check. Phases 6–8 are larger and mostly help CI or opt-in runs.
   enumeration limit (C2).
 - **Checker code**: about 1,500 new lines in total, each checker small, written from the
   Lean or semantics text, and each with a planted-bug test.
-- **Tools**: Lean 4.36.0 kernel; z3 (H1, H2, H4; cvc5 1.4.0 beside it in CI, C26); TLC 1.8.0 and the
+- **Tools**: Lean 4.36.0 kernel; z3 (H1, H2, and H4's output order; cvc5 1.4.0 beside it in CI, C26); TLC 1.8.0 and the
   JVM; Kani; rustc. Release builds still wrap integers silently (no change proposed).
 - **CI-only coverage**: every L certificate (C3-L, C17-L, and the existing Lemma 5 and
   partition checks) covers the corpus and samples, not users' runs, unless the checker is

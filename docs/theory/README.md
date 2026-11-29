@@ -132,13 +132,15 @@ The guarantees above hold given these components and assumptions, none of which 
 verifies:
 
 - **z3** answers `unsat` only for unsatisfiable queries (H1), the SMT text the prover prints
-  means the `Expr` it was built from (H2), and the prover takes each answer for the check that
-  asked it (H4); z3 5.1.0 is deterministic under a fixed resource limit (B13, B15). Every (b)
-  row assumes H1, H2 and H4. In CI, cvc5 1.4.0 answers every query of the samples' and the
-  corpus's proofs again and must agree with z3 on each that both decide
-  ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes "z3 and cvc5 are
-  not wrong the same way"; users' queries, the meaning of the printed text (H2) and H4 stay
-  assumed.
+  means the `Expr` it was built from (H2), and z3 prints each command's output in the order of
+  the commands, which is all that H4 (the prover takes each answer for the check that asked
+  it) rests on once the answer reader has checked the pairing on the run
+  ([z3.md](./z3.md#the-answer-reader)); z3 5.1.0 is deterministic under a fixed resource limit
+  (B13, B15). Every (b) row assumes H1, H2 and that output order. In CI, cvc5 1.4.0 answers
+  every query of the samples' and the corpus's proofs again and must agree with z3 on each
+  that both decide ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes
+  "z3 and cvc5 are not wrong the same way"; users' queries and the meaning of the printed text
+  (H2) stay assumed.
 - **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row assumes it; CI runs the
   devShell's 1.8.0 pre-release on JDK 25.
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the
@@ -185,6 +187,8 @@ Every run, in every build:
 - holds each write a step makes to the state bytes of its action's `Wr(a)`, through
   `explore/successor.rs::Successor`, the only handle through which `each_successor` can write
   the successor, and stops as a tool error on a write outside them (A1, B6);
+- holds every growth of a run's state table to the indices it was to refile, and stops the
+  run as a tool error at a growth that left one out (`explore/table.rs::check_grown`, N2);
 - panics on an edge number past `u32` instead of wrapping it (`core/explore/edges.rs::edge_number`,
   and the orbit self-edge index of `core/explore/bfs.rs::Bfs::take`, N1);
 - checks the split of a reduced cone against Lemma 5 and the counted rule, with the
@@ -224,6 +228,11 @@ Every run, in every build:
   `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
   A21);
 - refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
+- reads each z3 answer for the check that asked it: every batch sent to z3 ends in an echo of
+  its own number, a line is taken only for the batch whose marker follows it, a check's
+  batch must print exactly one answer and a batch that asks for nothing no line, and any
+  fault ends the session and fails the run as `z3 failed` (`prove/solver.rs::read_batch`,
+  `::answer`, H4, B12);
 - on every proof that proves a rule or keeps a lemma (`verify` proves unless `--no-prove`),
   checks each comparison the encoding states against the native one at the run's bounds
   (`prove/encode/compare_tv.rs`), and evaluates the declarations, initial states and steps
@@ -443,7 +452,7 @@ not a bound on what exists.
   a write havocked, or the `note:` line.
 - **B9.** No test plants a false or capped mined lemma.
 - **B11.** The sketch covers only its central case, a false `.lemma()` being dropped.
-- **B12.** H4 is assumed: no test drives `Z3::exec` or `Solver::check_sat`.
+- **B12.** H4 rests on z3 printing each command's output in the order of the commands.
 - **B13.** No test compares runs on two machines.
 - **B14.** Independence from the solver count is empirical.
 - **B16.** The checks z3 gives up on by itself are counted, not asserted. A wrong `proved`
@@ -454,7 +463,11 @@ not a bound on what exists.
 
 **The native verifier**
 
-- **N2.** No Kani harness inserts into the state table and looks a row up.
+- **N2.** The table harnesses cover the shared table only, up to 4 indices (9 in one table
+  of two groups); hashbrown's table, which release builds keep, has no harness. A release
+  build does not check a look-up (`check_rows` cost 0.6% to 0.9% of a default `verify`): a
+  look-up that misses a row the table holds stores the state twice, which costs work and a
+  wrong state count, not a skipped state.
 - **N4.** The loom model, test jitter, and probe harness of native-bfs-parallel.md are not
   built, and no workflow runs Miri.
 - **N5.** No test checks an `always` trace against an expected one.
