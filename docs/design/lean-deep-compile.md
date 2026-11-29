@@ -92,8 +92,9 @@ parent or a child is `Core₂`). A key adds an owner per child row (D2), a var o
 
 The check splits accordingly. The row part is `Core₀`'s, on the columns and the existence of
 the action's row, with the owner vars left out of the comparison (C8). The key part is
-syntactic: each mandatory key of a created child has exactly one parent param of the parent's
-built entity and one `assign` from it, and nothing else reads that param; no effect of any
+syntactic: the `j`-th mandatory key of a created child (in key order) has param `j + 1`, of
+role `parent` on the parent's built entity, and exactly one `assign` from it, and nothing else
+reads that param; a child has at most one key to a parent; no effect of any
 other action names an owner var; a delete of a parent has exactly one guard of the D9 shape per
 restricting key and no other guard over another entity. The encoding adds each owner var at
 slot `k`: `some p` as `p` on a mandatory key, `none` as `0` and `some p` as `p + 1` on an

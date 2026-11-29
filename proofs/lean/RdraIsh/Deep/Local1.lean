@@ -12,11 +12,13 @@ with its key parts stripped (`strip`); the key parts are checked by shape (`keyO
 
 namespace RdraIsh.Deep
 
-/-- `Core₁`: `Core₀` but keys, none from an entity to itself. -/
+/-- `Core₁`: `Core₀` but keys, none from an entity to itself and at most one between two
+entities. -/
 def Model.core1 (M : Model) : Bool :=
   M.splits.isEmpty &&
     M.ents.all (·.cols.all fun c => c.variationValues.isNone) &&
     M.ents.zipIdx.all (fun (e, i) => e.keys.all fun k => k.parent != i && k.parent < M.ents.length) &&
+    M.ents.all (fun e => (e.keys.map (·.parent)).Nodup') &&
     M.acts.all fun a =>
       a.other.isNone &&
         (a.guard.all fun r => r.place == .param && r.quants.isEmpty) &&
@@ -67,10 +69,11 @@ def keyOk (M : Model) (T : TS) (a : Act) (e : Ent) (bi : Nat) (b : Action) : Boo
     if a.kind = .create then
       parentQs.length == mand.length && (assigns.filter isParamAssign).length == mand.length &&
         unlinksOk &&
-        mand.all fun k => match bent M T k.parent with
+        -- Param `j + 1` binds the parent of the `j`-th mandatory key, in key order.
+        mand.zipIdx.all fun (k, j) => match bent M T k.parent with
           | some pb => match ownerVar T bi pb with
-            | some ov => parentQs.any fun (p, q) =>
-                p == ⟨pb, .parent⟩ && b.effects.count (.assign ov 0 (.param q)) == 1
+            | some ov => b.params[j + 1]? == some ⟨pb, .parent⟩ &&
+                b.effects.count (.assign ov 0 (.param (j + 1))) == 1
             | none => false
           | none => false
     else parentQs.isEmpty && assigns.isEmpty
