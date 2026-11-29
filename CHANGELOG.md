@@ -690,6 +690,17 @@
   choices, so a rule the model breaks printed `ok`, and `proved` under `--prove`; for the Enums
   at the default bounds. A nullable Int column takes `--int-range-max 254` at most; a model
   without one still takes 255.
+- A block comment ends at its first `*/`. A comment written `/** note **/` read its `**/` as
+  part of the comment and ran on to the next `*/`, so the declarations between were dropped
+  without an error (docs/theory S1). `/***/` is now a comment as well.
+- A side condition followed by more of the file reports its own message: a bare `actor`,
+  `system` or number in a chain call, `@end()`, `Enum()`, and a quoted `@check` or
+  `@derived` were reported as an unexpected token after them (docs/theory S5).
+- `fmt` no longer writes a comment into a multi-line string: a comment inside a predicate or
+  property whose string argument spans lines went after the string's first line, inside the
+  string, and changed the value (docs/theory S4). It now trails the string's last line.
+- `fmt` keeps the quoting of equal metadata values: of `precondition v2` and
+  `precondition "v2"` in one declaration it wrote both bare.
 
 ## v3.0.0 - 2026-11-26
 
