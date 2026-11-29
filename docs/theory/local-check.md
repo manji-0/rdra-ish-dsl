@@ -53,7 +53,8 @@ of entity `i`'s rows.
   the language, and checked), so `ι` is a bijection and the model entity of a built entity is
   the one of its name (`LocalSound.lean::ment`).
 - **C3 (entity vars).** Each built entity's existence var is an existence var of it, and each of
-  its columns is a column var of it (`entsOk`).
+  its columns is a column var of it (`entsOk`); no other var is an existence var of it
+  (`namesOk`).
 - **C4 (vars).** Every built var is an existence or a column of a model entity's column
   (`varsOk`), and at most one built var per (entity, column name) (`namesOk`), so `ν` is a
   function and injective.

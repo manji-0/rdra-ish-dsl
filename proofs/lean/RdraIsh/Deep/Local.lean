@@ -242,7 +242,10 @@ def namesOk (T : TS) : Bool :=
   let cols := T.vars.filterMap fun v => match v.kind with
     | .column e n _ => some (e, n)
     | _ => none
-  (T.ents.map (·.name)).Nodup' && cols.Nodup' && (T.acts.map (·.name)).Nodup'
+  let exs := T.vars.filterMap fun v => match v.kind with
+    | .exists e => some e
+    | _ => none
+  (T.ents.map (·.name)).Nodup' && cols.Nodup' && exs.Nodup' && (T.acts.map (·.name)).Nodup'
 
 /-- The check: `M` is in `Core₀`, has no clock, the initial values and vars agree, and the
 actions are the built actions, by name, each agreeing with its built action row by row. -/

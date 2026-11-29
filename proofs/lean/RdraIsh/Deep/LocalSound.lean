@@ -1386,3 +1386,104 @@ theorem slot_step {bi : Nat} {vars : List Nat} (hEV : EntVars T bi) (hn : (T.ent
     exact htm
 
 end RdraIsh.Deep
+
+/-! ## The vars of an entity, from the check -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+/-- Two elements a duplicate-free `filterMap` maps to one value are one element. -/
+theorem filterMap_inj {α β : Type} [BEq β] [LawfulBEq β] {f : α → Option β} :
+    ∀ {l : List α}, (l.filterMap f).Nodup' = true → ∀ {i j : Nat} {a b : α} {c : β},
+      l[i]? = some a → l[j]? = some b → f a = some c → f b = some c → i = j
+  | [], _, _, _, _, _, _, hi, _, _, _ => by simp at hi
+  | x :: xs, h, i, j, a, b, c, hi, hj, ha, hb => by
+    have hmem : ∀ {j : Nat} {b : α}, xs[j]? = some b → f b = some c → c ∈ xs.filterMap f :=
+      fun hj hb => List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? hj, hb⟩
+    match i, j with
+    | 0, 0 => rfl
+    | 0, j + 1 =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, List.getElem?_cons_succ] at hi hj
+      subst hi
+      simp only [List.filterMap_cons, ha, List.Nodup', Bool.and_eq_true, Bool.not_eq_true',
+        List.contains_eq_mem, decide_eq_false_iff_not] at h
+      exact absurd (hmem hj hb) h.1
+    | i + 1, 0 =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, List.getElem?_cons_succ] at hi hj
+      subst hj
+      simp only [List.filterMap_cons, hb, List.Nodup', Bool.and_eq_true, Bool.not_eq_true',
+        List.contains_eq_mem, decide_eq_false_iff_not] at h
+      exact absurd (hmem hi ha) h.1
+    | i + 1, j + 1 =>
+      simp only [List.getElem?_cons_succ] at hi hj
+      have h' : (xs.filterMap f).Nodup' = true := by
+        cases hx : f x with
+        | none => simpa [List.filterMap_cons, hx] using h
+        | some y =>
+          simp only [List.filterMap_cons, hx, List.Nodup', Bool.and_eq_true] at h
+          exact h.2
+      rw [filterMap_inj h' hi hj ha hb]
+
+/-- A var of entity `bi` other than its existence is the var of a column of its model entity:
+one of the `vars` the check projects on. -/
+theorem mem_vars_of_ok (hvo : varsOk M T = true) (hno : namesOk T = true)
+    (hEO : entsOk T = true) (hMn : (M.ents.map (·.name)).Nodup' = true)
+    {bi i : Nat} {en : Built.Ent} {e : Ent} (hen : T.ent? bi = some en)
+    (hm : ment M T bi = some i) (he : M.ents[i]? = some e) :
+    ∀ v, OfEnt T bi v → v ≠ en.exists →
+      v ∈ e.cols.filterMap fun c => colVar T bi c.name := by
+  intro v ⟨x, hx, hk⟩ hne
+  simp only [namesOk, Bool.and_eq_true] at hno
+  obtain ⟨⟨⟨_, hcols⟩, hexs⟩, _⟩ := hno
+  rcases hk with hk | ⟨n, b, hk⟩
+  · -- The existence var of `bi` is `en.exists` (entsOk), and there is one (namesOk).
+    exfalso
+    simp only [entsOk, List.all_eq_true, Bool.and_eq_true] at hEO
+    obtain ⟨hex, -⟩ := hEO (en, bi) (List.mem_zipIdx_iff_getElem?.mpr hen)
+    simp only [Option.any_eq_true, beq_iff_eq] at hex
+    obtain ⟨y, hy, hyk⟩ := hex
+    apply hne
+    refine filterMap_inj hexs hx hy (c := bi) ?_ ?_ <;> simp [hk, hyk]
+  · -- The model entity of `bi` has a column `n` (varsOk), and `v` is its only var (namesOk).
+    simp only [varsOk, List.all_eq_true] at hvo
+    have hv := hvo x (List.mem_of_getElem? hx)
+    simp only [hk, hen, Option.bind_some, Option.map_eq_map] at hv
+    cases hf : M.ents.find? (·.name == en.name) with
+    | none => simp [hf] at hv
+    | some e' =>
+      simp only [hf, Option.map_some, Option.getD_some, List.any_eq_true, beq_iff_eq] at hv
+      obtain ⟨c, hc, hcn⟩ := hv
+      have he' : e' = e := by
+        obtain ⟨_, _, he0, hname⟩ := ment_name hm
+        have hm' := List.mem_of_find?_eq_some hf
+        have hn' := List.find?_some hf
+        simp only [beq_iff_eq] at hn'
+        obtain ⟨j, hj, hje⟩ := List.getElem_of_mem hm'
+        have hi : i < M.ents.length := (List.getElem?_eq_some_iff.mp he).1
+        have : j = i := by
+          apply nodup'_inj hMn (by simpa using hj) (by simpa using hi)
+          simp only [List.getElem_map, hje, (List.getElem?_eq_some_iff.mp he).2]
+          rw [hn']
+          obtain ⟨en', e'', hen', he'', hname'⟩ := ment_name hm
+          rw [hen] at hen'; cases hen'
+          rw [he] at he''; cases he''
+          exact hname'.symm
+        subst this
+        rw [List.getElem?_eq_getElem hj, hje] at he
+        exact Option.some.inj he
+      subst he'
+      refine List.mem_filterMap.mpr ⟨c, hc, ?_⟩
+      rw [hcn]
+      -- `colVar` finds some column var `(bi, n)`; it is `v`.
+      cases hcv : colVar T bi n with
+      | none =>
+        simp only [colVar, List.findSome?_eq_none_iff] at hcv
+        have := hcv (x, v) (List.mem_zipIdx_iff_getElem?.mpr hx)
+        simp [hk] at this
+      | some w =>
+        obtain ⟨y, b', hy, hyk⟩ := colVar_spec hcv
+        congr 1
+        refine filterMap_inj hcols hy hx (c := (bi, n)) ?_ ?_ <;> simp [hk, hyk]
+
+end RdraIsh.Deep
