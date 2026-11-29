@@ -230,8 +230,15 @@ pub enum RdraError {
         closing_file: String,
     },
 
-    #[error("usecase '{usecase}' writes '{entity}' in its own transaction after the FK-grouped writes\n  hint: it has no FK link to them; if it must be atomic with them, model the operation through an API boundary")]
-    SeparateTxInferred { usecase: String, entity: String },
+    #[error("usecase '{usecase}' writes '{entity}' in its own transaction, transaction {step} of {usecase} ({step} of {count})\n  hint: it has no FK link to the use case's FK-grouped writes; if it must be atomic with them, model the operation through an API boundary")]
+    SeparateTxInferred {
+        usecase: String,
+        entity: String,
+        /// The transaction's step number, as `<UC>_<step>` in `check` and `verify`.
+        step: usize,
+        /// The use case's steps: its transactions that write an entity that is not published.
+        count: usize,
+    },
 
     #[error("unknown column: entity '{entity}' has no column '{col}'\n  hint: check the column name in the entity definition")]
     UnknownColumn { entity: String, col: String },

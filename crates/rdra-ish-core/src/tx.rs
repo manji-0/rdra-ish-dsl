@@ -313,10 +313,24 @@ pub fn tx_diagnostics(model: &SemanticModel, txs: &[UsecaseTx]) -> Vec<Diagnosti
     let mut diags = Vec::new();
     for utx in txs {
         let uc_id = model.use_cases[utx.usecase].id.clone();
+        // Numbered as the lifecycle numbers its steps: a transaction of published rows alone
+        // is no step.
+        let steps: Vec<&TxGroup> = utx
+            .groups()
+            .filter(|g| {
+                g.ordered_writes
+                    .iter()
+                    .any(|w| !model.publication.is_published(w.entity))
+            })
+            .collect();
         for ek in utx.separate_writes() {
             if model.publication.is_published(ek) {
                 continue;
             }
+            let step = 1 + steps
+                .iter()
+                .position(|g| g.ordered_writes.iter().any(|w| w.entity == ek))
+                .expect("a separate write is in a step");
             let entity_id = model.entities[ek].id.clone();
             push_model_decl_diagnostic(
                 model,
@@ -326,6 +340,8 @@ pub fn tx_diagnostics(model: &SemanticModel, txs: &[UsecaseTx]) -> Vec<Diagnosti
                 RdraError::SeparateTxInferred {
                     usecase: uc_id.clone(),
                     entity: entity_id,
+                    step,
+                    count: steps.len(),
                 },
                 true,
             );
@@ -660,7 +676,7 @@ updates(DoSomething, B)
         let msg = diags[0].error.to_string();
         assert!(
             msg.starts_with(
-                "usecase 'PlaceOrder' writes 'Cart' in its own transaction after the FK-grouped writes"
+                "usecase 'PlaceOrder' writes 'Cart' in its own transaction, transaction 2 of PlaceOrder (2 of 2)"
             ),
             "{msg}"
         );
@@ -817,6 +833,18 @@ updates(Place, Audit)
             ]
         );
         assert_eq!(separate(src), ids(&["Mail"]));
+        // The warning names the transaction's real place, before the FK group.
+        let model = model_from(src);
+        let diags = tx_diagnostics(&model, &infer_usecase_transactions(&model));
+        let msgs: Vec<String> = diags.iter().map(|d| d.error.to_string()).collect();
+        assert_eq!(msgs.len(), 1, "{msgs:?}");
+        assert!(
+            msgs[0].starts_with(
+                "usecase 'Place' writes 'Mail' in its own transaction, transaction 2 of Place (2 of 3)"
+            ),
+            "{}",
+            msgs[0]
+        );
     }
 
     fn writes_of(model: &SemanticModel, txs: &[UsecaseTx]) -> Vec<(String, String, &'static str)> {

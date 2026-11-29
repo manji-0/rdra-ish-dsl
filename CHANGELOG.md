@@ -492,7 +492,9 @@ No sample changes verdict.
   lines (docs/state-derivation.md). An API that wrote one entity ran after every API that
   wrote two or more, and after the key groups of the direct writes, whatever its `invokes`
   line said. `check`, `verify`, `states` and `diagram --kind sequence` read the same order.
-  No sample or corpus model has such a use case.
+  No sample or corpus model has such a use case. `SeparateTxInferred` names the
+  transaction's place, `writes 'E' in its own transaction, transaction 2 of X (2 of 3)`; it
+  said "after the FK-grouped writes", which a one-write API's transaction no longer is.
 
 **Crashes**
 
