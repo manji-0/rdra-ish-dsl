@@ -1419,4 +1419,96 @@ theorem ownerAt_put_same {M : Model} {s : State} {i k bi p ki : Nat} {e : Ent} {
     ownerAt M T (s.put i k r) bi p k = some (encOwner key (r.owners.getD ki key.base)) := by
   simp [ownerAt, hm, he, hki, hkey, State.row_put_same s i k r hi hk]
 
+/-- After a step on slot `k` of built entity `bi` (model `i`), the owner assignments over the
+pre-state's owner columns are the post-state's owner columns, given what they write at `k`. -/
+theorem fin_owner {M : Model} (hn : (T.ents.map (·.name)).Nodup' = true) {s s' : State}
+    {i k bi : Nat} {r : Row} (hm : ment M T bi = some i) (hs' : s' = s.put i k r)
+    (hks : ∀ en, T.ent? bi = some en → k < en.slots) {bd : List Nat} {O : List Eff}
+    (htgt : ∀ o ∈ O, ∃ w p rhs, o = .assign w p rhs ∧ ∃ x pb, T.var? w = some x ∧ x.kind = .owner bi pb)
+    (X : Built.State) (hX : X.length = T.vars.length)
+    (hsame : ∀ v x pb, T.var? v = some x → x.kind = .owner bi pb →
+      getV (setOwners T bd k O (zmap (ownerCols M T s) X)) v k = (ownerAt M T s' bi pb k).getD x.base) :
+    setOwners T bd k O (zmap (ownerCols M T s) X) = zmap (ownerCols M T s') X := by
+  subst hs'
+  apply state_ext
+  · rw [setOwners_length, zmap_length, zmap_length]
+  · intro v
+    rw [setOwners_inner]
+    by_cases hv : v < X.length
+    · rw [zmap_getD _ _ hv, zmap_getD _ _ hv, ownerCols_length]
+    · have h1 : ¬ v < (zmap (ownerCols M T s) X).length := by rw [zmap_length]; exact hv
+      have h2 : ¬ v < (zmap (ownerCols M T (s.put i k r)) X).length := by rw [zmap_length]; exact hv
+      simp [List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt h1),
+        List.getElem?_eq_none (Nat.le_of_not_lt h2)]
+  · intro v j
+    -- Whether `O` names `v` at all.
+    have hnot : (∀ x pb, T.var? v = some x → x.kind ≠ .owner bi pb) → O.filter (assignsTo v) = [] := by
+      intro hno
+      apply List.filter_eq_nil_iff.mpr
+      intro o ho
+      obtain ⟨w, p, rhs, rfl, x, pb, hx, hk⟩ := htgt o ho
+      simp only [assignsTo, beq_iff_eq]
+      intro hwv
+      subst hwv
+      exact hno x pb hx hk
+    by_cases hvl : v < X.length
+    · cases hx : T.var? v with
+      | none =>
+        rw [getV_setOwners_none O (hnot fun x pb h => by simp [hx] at h)]
+        simp only [getV]
+        rw [zmap_getD _ _ hvl, zmap_getD _ _ hvl]
+        simp [ownerCols, hx]
+      | some x =>
+        cases hk : x.kind with
+        | owner c p =>
+          by_cases hcj : c = bi ∧ j = k
+          · obtain ⟨rfl, rfl⟩ := hcj
+            rw [hsame v x p hx hk]
+            simp only [getV]
+            rw [zmap_getD _ _ hvl]
+            simp only [ownerCols, hx, hk]
+            cases hen : T.ent? c with
+            | none => simp [ment, hen] at hm
+            | some en =>
+              simp [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_range (hks en hen)]
+          · have hor : c ≠ bi ∨ j ≠ k := by
+              by_cases hc : c = bi
+              · right; intro hj; exact hcj ⟨hc, hj⟩
+              · left; exact hc
+            have hleft : getV (setOwners T bd k O (zmap (ownerCols M T s) X)) v j =
+                getV (zmap (ownerCols M T s) X) v j := by
+              rcases hor with hc | hj
+              · apply getV_setOwners_none
+                apply hnot
+                intro x' pb hx' hk'
+                rw [hx] at hx'; cases hx'
+                rw [hk] at hk'; cases hk'
+                exact hc rfl
+              · exact getV_setOwners_slot hj O _
+            rw [hleft]
+            simp only [getV]
+            rw [zmap_getD _ _ hvl, zmap_getD _ _ hvl]
+            simp only [ownerCols, hx, hk]
+            cases T.ent? c with
+            | none => rfl
+            | some en =>
+              simp only [List.getD_eq_getElem?_getD, List.getElem?_map]
+              by_cases hjs : j < en.slots
+              · rw [List.getElem?_range hjs]
+                simp only [Option.map_some, Option.getD_some, ownerAt_put_other hn hm hor]
+              · rw [List.getElem?_eq_none (by simpa using Nat.le_of_not_lt hjs)]; rfl
+        | _ =>
+          rw [getV_setOwners_none O (hnot fun x' pb h hk' => by
+            rw [hx] at h; cases h; rw [hk] at hk'; cases hk')]
+          simp only [getV]
+          rw [zmap_getD _ _ hvl, zmap_getD _ _ hvl]
+          simp [ownerCols, hx, hk]
+    · -- Past the vars: nothing is written there.
+      have h1 : ¬ v < (setOwners T bd k O (zmap (ownerCols M T s) X)).length := by
+        rw [setOwners_length, zmap_length]; exact hvl
+      have h2 : ¬ v < (zmap (ownerCols M T (s.put i k r)) X).length := by
+        rw [zmap_length]; exact hvl
+      simp [getV, List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt h1),
+        List.getElem?_eq_none (Nat.le_of_not_lt h2)]
+
 end RdraIsh.Deep
