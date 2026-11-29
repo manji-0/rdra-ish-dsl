@@ -1736,6 +1736,12 @@ the trigger holds). An `always` counterexample ends at the breaking state. An `e
 step K` or `then nothing changes forever`. A native counterexample that does not replay, does
 not violate the property, or loops unfairly prints `error[LassoFault]: <module> [<P>]: ...; a
 tool bug, not a finding about the model` ([What verify checks](./formal-verification.md#what-verify-checks)).
+A safety cone whose complete run fails its closure check prints `error[ClosureFault]: <module>
+[<checks>]: <clause>: ...`, one line per clause (`Initial`, `Successor`, `Rule`, `AfterAssert`,
+`Duplicate`): the run's stored states miss a state BFS should have reached, or pass a rule a
+stored state breaks. The cone's verdict is then `tool_error`. A cone whose run is past the
+check's cap says so on its line: `ok (<n> states, closure not checked: over 1048576 states or
+16777216 moves)`.
 A TLA+ module the print-time checks fault prints `error[TlaPrintFault]: <module> [<clause>]:
 ...; the module does not print the system, so TLC does not run it (a tool bug, not a finding
 about the model)`, one line per clause, with or without `--with-tlc`.
@@ -2318,6 +2324,7 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 | Variable | Effect |
 |---|---|
 | `RDRA_ISH_SYMMETRY_STATS` | Per run up to symmetry, a stderr line of orbits, estimate, branch-cap cuts, and entities left out; see [Instance symmetry](#instance-symmetry). |
+| `RDRA_ISH_CLOSURE_STATS` | Per safety cone's complete run, a `closure:` stderr line of its states, the moves it read, what the closure check found, and how long the check took; see [What verify checks](./formal-verification.md#what-verify-checks). |
 | `RDRA_ISH_WF_REDUCED_STATS` | A stderr line per `WF_vars(Next)` run on a reduced cone. |
 | `RDRA_ISH_REDUCTION_SHAPE_STATS` | Test only: a `reduction-shape:` stderr line per reduction built, with its nesting depth, whether S ran up to `H`, the params on a stub bound to any slot (`scripts/reduction-diff.py` reads it), and the folds whose bits the check of Lemma 6's step (a) enumerated, found too large, or left as node folds (`exact_enumerated`, `exact_too_large`, `exact_linked`). |
 | `RDRA_ISH_TEST_QUOTIENT_HITS` | Test only: a `quotient-hits:` stderr line of how many cones took a shared quotient. |
