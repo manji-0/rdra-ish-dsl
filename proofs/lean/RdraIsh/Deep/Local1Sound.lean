@@ -1632,4 +1632,45 @@ theorem ownerAt_put_owners {M : Model} {s : State} {i k c p j : Nat} {r : Row}
       · rw [State.row_put_other s i k i' j r (by omega)]
     rw [this]
 
+theorem filter_single {α : Type} {P : α → Bool} :
+    ∀ {L : List α} {j : Nat} (hj : j < L.length), (∀ j' (h : j' < L.length), P L[j'] = true ↔ j' = j) →
+      L.filter P = [L[j]]
+  | [], j, hj, _ => by simp at hj
+  | a :: L, 0, _, h => by
+    have h0 : P a = true := (h 0 (by simp)).mpr rfl
+    have hrest : L.filter P = [] := by
+      apply List.filter_eq_nil_iff.mpr
+      intro x hx hpx
+      obtain ⟨j', hj', rfl⟩ := List.getElem_of_mem hx
+      have := (h (j' + 1) (by simp; omega)).mp (by simpa using hpx)
+      omega
+    simp [List.filter_cons, h0, hrest]
+  | a :: L, j + 1, hj, h => by
+    have ha : P a = false := by
+      cases hp : P a
+      · rfl
+      · have := (h 0 (by simp)).mp (by simpa using hp); omega
+    have ih := filter_single (L := L) (j := j) (by simpa using hj) (fun j' h' => by
+      have := h (j' + 1) (by simp; omega)
+      simp only [List.getElem_cons_succ] at this
+      constructor
+      · intro hp; have := this.mp hp; omega
+      · intro hj'; subst hj'; exact this.mpr rfl)
+    simp [List.filter_cons, ha, ih]
+
+theorem nodup'_filter_map {α β : Type} [BEq β] [LawfulBEq β] (f : α → β) (p : α → Bool) :
+    ∀ {l : List α}, (l.map f).Nodup' = true → ((l.filter p).map f).Nodup' = true
+  | [], _ => rfl
+  | a :: l, h => by
+    simp only [List.map_cons, List.Nodup', Bool.and_eq_true, Bool.not_eq_true',
+      List.contains_eq_mem, decide_eq_false_iff_not] at h
+    simp only [List.filter_cons]
+    split
+    · simp only [List.map_cons, List.Nodup', Bool.and_eq_true, Bool.not_eq_true',
+        List.contains_eq_mem, decide_eq_false_iff_not]
+      refine ⟨fun hm => h.1 ?_, nodup'_filter_map f p h.2⟩
+      obtain ⟨x, hx, hfx⟩ := List.mem_map.mp hm
+      exact List.mem_map.mpr ⟨x, (List.mem_filter.mp hx).1, hfx⟩
+    · exact nodup'_filter_map f p h.2
+
 end RdraIsh.Deep
