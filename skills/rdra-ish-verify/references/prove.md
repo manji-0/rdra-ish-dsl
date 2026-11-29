@@ -5,7 +5,7 @@
 `verify` checks a fixed number of instances, so a rule that holds at two can break at
 three. `verify` also asks z3 whether each state rule (`forbidden`,
 `invariant`, `required`, `@check`, quantifiers, `Unique_*`, `MinCard_*`, `DanglingKey_*`)
-holds for any number of rows, any non-negative Int, and any time. It needs `z3` on `PATH`,
+holds for any number of rows, at every Int range the model builds at, and at any time. It needs `z3` on `PATH`,
 `--z3 <path>`, or `RDRA_Z3`; without z3 the run prints `note: z3 not found ...: the proof was
 skipped` and goes on without it. `--prove` or `--deny-unproved` makes a missing z3 an error,
 and `--no-prove` turns the proof off. The proof never finds a counterexample; the bounded
@@ -44,11 +44,12 @@ Each rule prints one line after the `proof (...)` header:
   `--max-states`; it decides nothing. Under `--instances E=k` the counts there list each
   entity of the cone, as `ok at Loan=3 Member=2 instances`.
 
-The `OK:` line ends with `; <n> of <m> rules proved for any number of rows and any Int
-value`. An unproved rule fails the run with `--deny-unproved`, or when its escalation finds a
-counterexample. A cone that BFS stopped
-at the memory limit is decided when z3 proves every rule in it: its line reads `ok (...,
-decided by proof: ...)`.
+The `OK:` line ends with `; <n> of <m> rules proved` and the claim the `proved:` lines
+state (`for any number of rows and every --int-range-max from <a> to <b>, in the whole
+model`). An unproved rule fails the run with `--deny-unproved`, or when its escalation finds a
+counterexample. A cone that BFS stopped at the memory limit is decided when z3 proves every
+rule in it and every formula the proof keeps was read on some explored state: its line reads
+`ok (..., decided by proof: ...)`, and otherwise `not decided by proof: ...`.
 
 ```text
 $ rdra-ish verify --instance-count 1 samples/one_to_one_shared.rdra

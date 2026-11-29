@@ -34,9 +34,9 @@ Paths in the transcripts below are shortened to the repository root.
    property at two instances, and to prove the state rules for any number of rows
    ([Proofs for any number of rows](#proofs-for-any-number-of-rows)). The proof needs z3;
    `nix develop` puts it on `PATH`.
-5. Add `--with-tlc` for a second opinion. `nix develop` puts `tlc` on `PATH`; other ways
+4. Add `--with-tlc` for a second opinion. `nix develop` puts `tlc` on `PATH`; other ways
    are in [Getting TLC](./cli-reference.md#getting-tlc).
-6. Run `rdra-ish export samples/formal-verification/order.rdra --kind tla -o /tmp/rdra-tla`
+5. Run `rdra-ish export samples/formal-verification/order.rdra --kind tla -o /tmp/rdra-tla`
    to read the TLA+.
 
 The agent skill `skills/rdra-ish-verify/` walks the same loop. Install it as
@@ -231,13 +231,14 @@ by BFS, side by side:
   A state with no witness or a deadlock fails `verify` even when every check holds. A use
   case that never runs and a deadlock at the bound are warnings.
 - **The semantic reference.** A model in the reference interpreter's subset (entities of
-  Enum, Bool and Int-like columns, `relate` keys, use cases that write one entity or a child
-  and its parent, `sets`, `transitions`, `applies_to` with quantifiers, the single-entity
+  Enum, Bool and Int-like columns, variation columns and `chooses`, copies, split use cases,
+  `relate` keys, use cases that write one entity or a child and its parent, `sets`,
+  `transitions`, `applies_to` with quantifiers, the single-entity
   rules, key rules and quantifier rules; claim I1 of
   [theory/claims.md](./theory/claims.md#0-the-build) lists it), checked at the whole scope
   without `now`, is read a second time without the builder. Every build of at most 1,024
   initial states probes the system against it: the initial states and the steps from them
-  and from their successors must be the reference's. Every counterexample and lasso that prints, on an unreduced cone or the whole
+  and from up to 64 of their successors must be the reference's. Every counterexample and lasso that prints, on an unreduced cone or the whole
   model, must be a run of the reference too, and an invariant's last state must break its rule
   there. Either failure is a tool error. With `--certify`, the whole system and each exact
   cone of at most 20,000 states are explored again by both and compared state by state and
@@ -375,6 +376,9 @@ $ rdra-ish verify samples/formal-verification/temporal_fair.rdra
 temporal properties: 2, each checked on its cone, and on the whole model only when the cone does not decide it (budget 300 s)
   GrantEnds assumes weak fairness per instance on Register, Dismiss
 state models (BFS on 1 entity cone): 1 state model, 5 states witnessed, 0 deadlocks, 0 use cases that never run
+proof (Z3 version 5.1.0 - 64 bit): 0 state rules, for any number of rows, in the whole model
+...
+proof: 0 proved, 0 unproved, 0 out of scope
 Cone_GrantEnds [GrantEnds]: ok (43 states)
 Cone_GrantEndsUnfair [GrantEndsUnfair]: counterexample (43 states, Cone_GrantEndsUnfair_WF: counterexample)
 ```
@@ -416,6 +420,11 @@ error[OrderCanFinish]: property OrderCanFinish is violated: from the counterexam
     status = on_hold
 state models (BFS on 1 entity cone): 1 state model, 4 states witnessed, 0 deadlocks, 0 use cases that never run
 can_reach (BFS on 1 cone): 1 checked, 1 violated
+proof (Z3 version 5.1.0 - 64 bit): 0 state rules, for any number of rows, in the whole model
+lemma: an absent Order row holds base values (for any number of rows, in the whole model)
+lemma: no Order row is ever deleted (for any number of rows, in the whole model)
+lemma: every present Order row is one of 16 reached patterns of (status, in_stock, window_open) (for any number of rows, in the whole model)
+proof: 0 proved, 0 unproved, 0 out of scope
 result: counterexample
 Error: verification failed: 1 can_reach error(s) from BFS on their cones
 ```
@@ -543,9 +552,19 @@ not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-ass
   deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
   whether Record can run is not decided: no cone of a selected entity keeps it
 state models (BFS on 1 entity cone): 1 state model, 2 states witnessed, 0 deadlocks, 0 use cases that never run
+proof (Z3 version 5.1.0 - 64 bit): 1 state rules, for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order
+proved: Forbidden_Order_0 (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+lemma: an absent Audit row holds base values (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+lemma: an absent Order row holds base values (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+lemma: no Audit row is ever deleted (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+lemma: no Order row is ever deleted (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+lemma: every present Order row is one of 2 reached patterns of (status, amount) (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+lemma: a present Order row's (status, amount) is one of {(pending, 1), (paid, 2)} (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+lemma: a present Order row's amount is one of {1, 2} (for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order)
+proof: 1 proved in the selected scope, 0 unproved, 0 out of scope
 Cone_Forbidden_Order_0 [Forbidden_Order_0]: ok (7 states)
 result: ok
-OK: no errors in the selected scope, within 2 instances per entity, Int 0..5
+OK: no errors in the selected scope, within 2 instances per entity, Int 0..5; 1 of 1 rules proved for any number of rows and every --int-range-max from 2 to 255, in the selected scope: --entity Order
 ```
 
 The rules for each flag are in [Partial runs](./cli-reference.md#partial-runs).
@@ -907,7 +926,7 @@ says how to see it in a run and what to do. The
   | patent-ops | entity `OfficeAction`, invariant `Forbidden_OfficeAction_3` | 1,341,707 reduced | The office action times 185 classes of the application's side, which the examination guards read |
   | food-permit-ops | entity `BusinessPermit` | 4,648,771 reduced | The permit's side times 444 classes of the disposition's and the application's, read through the events of #112 |
   | insurance-claim-ops | entities `Claim`, `Payment`; invariants `Forbidden_Claim_0`, `Forbidden_Claim_4`, `MultiForbidden_Payment_3`; `AfterAssert_PayClaim_0` | 633,787 to 903,987 reduced | The claim and the payment times 2,428 classes of the case, which `CompleteClaim`'s settlement guard reads |
-  | insurance-claim-ops | entities `ClaimCase`, `Investigation` | reduced | The case's side, reduced by the claim's and the payment's side in 4,368 classes under two bits per case (#112). Since #477 `Investigation`'s cone is its exact cone, the same as the case's |
+  | insurance-claim-ops | entities `ClaimCase`, `Investigation` | reduced | The case's side, reduced by the claim's and the payment's side in 4,368 classes under two bits per case (#112). `Investigation`'s cone is its exact cone, the same as the case's |
   | oidc-auth | 8 entities and 5 invariants of the browser flow | over 2,000,000 | The request, interaction, session, consent, grant, code, and tokens read each other. Nothing reduces; the sample's header runs `verify` at 1 instance with `--prove`. |
 
   See it: the list in the test, which fails when a cone joins or leaves it. What to do: run
