@@ -106,6 +106,8 @@ struct Held {
     id: EntId,
     cols: Vec<Option<VarId>>,
     owners: Vec<Option<VarId>>,
+    /// Per split use case (`RefModel::splits`), the entity's run mark (D10), when it has one.
+    runs: Vec<Option<VarId>>,
 }
 
 /// The parent slot an owner's byte `v` names, read as `Domain::Instance` documents its
@@ -176,7 +178,20 @@ impl<'a> Decoder<'a> {
                     })
                 })
                 .collect();
-            map.push(Some(Held { id, cols, owners }));
+            let runs = (r.splits.iter())
+                .map(|uc| {
+                    ts.var_ids().find(|v| {
+                        matches!(&ts.var(*v).kind,
+                            VarKind::Run { entity, usecase } if *entity == id && usecase == uc)
+                    })
+                })
+                .collect();
+            map.push(Some(Held {
+                id,
+                cols,
+                owners,
+                runs,
+            }));
         }
         let kept = map.iter().flatten().count();
         if ts.entity_ids().count() != kept {
@@ -185,7 +200,10 @@ impl<'a> Decoder<'a> {
         for v in ts.var_ids() {
             if !matches!(
                 ts.var(v).kind,
-                VarKind::Exists(_) | VarKind::Column { .. } | VarKind::Owner { .. }
+                VarKind::Exists(_)
+                    | VarKind::Column { .. }
+                    | VarKind::Owner { .. }
+                    | VarKind::Run { .. }
             ) {
                 return Err(format!("the system has the variable {}", ts.var_name(v)));
             }
@@ -199,7 +217,13 @@ impl<'a> Decoder<'a> {
         let ts = self.ts;
         let mut out = Vec::with_capacity(self.r.ents.len());
         for (e, (decl, at)) in self.r.ents.iter().zip(&self.map).enumerate() {
-            let Some(Held { id, cols, owners }) = at else {
+            let Some(Held {
+                id,
+                cols,
+                owners,
+                runs,
+            }) = at
+            else {
                 out.push(self.r.left_out_rows(e));
                 continue;
             };
@@ -236,10 +260,15 @@ impl<'a> Decoder<'a> {
                         None => key.base(),
                     });
                 }
+                // A mark's domain is `none`, `1`, .., so its byte is the step it records.
+                let marks = (runs.iter())
+                    .map(|var| var.map_or(0, |v| s.get(ts, v, k).0))
+                    .collect();
                 rows.push(Row {
                     ex,
                     vals,
                     owners: own,
+                    runs: marks,
                 });
             }
             out.push(rows);
@@ -272,6 +301,11 @@ impl<'a> Decoder<'a> {
                         {
                             if var.is_none() {
                                 *o = k.base();
+                            }
+                        }
+                        for (var, mark) in held.runs.iter().zip(&mut row.runs) {
+                            if var.is_none() {
+                                *mark = 0;
                             }
                         }
                     }
