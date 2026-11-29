@@ -58,10 +58,12 @@ relabelled, a violated rule left out) and requires each to be reported; CI runs 
 
 The models are every corpus case and formal-verification sample in the reference's subset,
 at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
-reference harness's random, keyed and variant models (variation columns and `chooses`): 509
-models, 87,480 states and 499,809 edges on 2026-11-29, about five seconds in Lean. The
-reference's subset has no copies or split use cases yet, so those parts of Core₃ and Core₅
-are held to the Rust tool only through the examples of `Deep/Example.lean`.
+reference harness's random models: plain, keyed (keys and quantifiers), variant (variation
+columns and `chooses`), copy (copies from the row, its parent or the other row) and split (a
+use case split into two steps, D10): 700 models, 178,802 states and 1,145,080 edges on
+2026-11-29, about ten seconds in Lean. `RDRA_LEAN_DEEP_SEEDS=<n>` draws more by hand. Outside
+the comparison: a copy into or from the other row of a two-entity step, a split step that
+writes two entities (Lean has no form for either), `invokes`, and what the reference refuses.
 
 ## What the deep embedding found
 

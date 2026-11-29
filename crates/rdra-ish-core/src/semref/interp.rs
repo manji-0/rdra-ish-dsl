@@ -34,6 +34,13 @@
 //!   an updated child must belong to it (beside an update or delete of the parent) or moves to
 //!   it (beside its create; under `.optional()`, only an unlinked one); an entity no use case
 //!   creates is pre-existing;
+//! - split use cases (D10): direct writes in several transaction groups, each of one entity or
+//!   two one key joins, in the order `tx.rs` gives them (which the build runs as steps too).
+//!   Each group is an action `<UC>_<n>`, the use case's guards on the first; each row a step
+//!   before the last writes carries a run mark per split use case (`Row::runs`): a step binds
+//!   a row it does not create only in no run, binds one row of each entity an earlier step
+//!   wrote whose mark is its number (`Earlier`, present or not), and leaves every row it binds
+//!   at the next mark, or none after the last step;
 //! - `sets(UC, E.c == v)` with `v` an Enum value, `true`/`false`, an Int in `0..=m`, `null`,
 //!   or `present` (one successor per Int in `0..=m` on a nullable Int), with or without
 //!   `.when(Cond)`;
@@ -60,8 +67,8 @@
 //! `@derived`; `now` and the clock; multi-entity rules; `.along` and `.role` on a rule, a
 //! quantifier or a `holds` body; a quantifier over the parent of a row the step creates, or
 //! whose rows a key joins to another row the step binds; `after` assertions;
-//! use cases that write three entities, or two no one key joins (a split use case), or that
-//! delete a child beside its parent's write; a guard read
+//! a transaction group of entities no one key joins, a read of a row another step of the
+//! run writes, and a use case that deletes a child beside its parent's write; a guard read
 //! that a key joins to a row the step only reads; `transitions` on a created row; and temporal
 //! properties, which this interpreter does not evaluate (they read no state the subset leaves
 //! out, so a model that has them is still compared on its state graph and rules; a property
@@ -122,6 +129,9 @@ pub struct Row {
     pub vals: Vec<Val>,
     /// Per key of the entity (`Ent::keys`): the parent slot it names, `None` when unlinked.
     pub owners: Vec<Option<usize>>,
+    /// Per split use case (`RefModel::splits`), the row's run mark (D10): the last finished
+    /// step of a pending run, `0` for none. An entity no step before the last writes keeps 0.
+    pub runs: Vec<u8>,
 }
 
 /// Per entity of `RefModel::ents`, per slot.
@@ -342,6 +352,19 @@ struct Act {
     guard: Guard,
     /// Per written column of a param, the values it may take.
     writes: Vec<(usize, usize, Vec<Choice>)>,
+    /// For a step of a split use case (D10): which, and its place in the run.
+    run: Option<RunStep>,
+}
+
+/// Step `step` (0-based) of split use case `split` (`RefModel::splits`).
+#[derive(Clone, Debug)]
+struct RunStep {
+    split: usize,
+    step: usize,
+    last: bool,
+    /// The entities earlier steps write: the step binds one row of each whose mark is `step`
+    /// (`Earlier`, present or not).
+    earlier: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -372,6 +395,9 @@ pub struct RefModel {
     pub ents: Vec<Ent>,
     acts: Vec<Act>,
     pub rules: Vec<Rule>,
+    /// The use cases split into several transaction groups (D10), by id: a row's
+    /// `Row::runs` follow this order.
+    pub splits: Vec<String>,
 }
 
 /// The explored graph. A state's id is its index in `states`.
@@ -442,6 +468,7 @@ impl RefModel {
             ex,
             vals: e.cols.iter().map(|c| c.base.clone()).collect(),
             owners: e.keys.iter().map(Key::base).collect(),
+            runs: vec![0; self.splits.len()],
         };
         vec![row; e.slots]
     }
@@ -498,6 +525,7 @@ impl RefModel {
             let rows = self.left_out_rows(e);
             (rows.iter().zip(&s[e]).enumerate()).all(|(i, (base, row))| {
                 row.ex == base.ex
+                    && row.runs == base.runs
                     && (row.vals.iter().enumerate()).all(|(c, v)| self.start_vals(e, c).contains(v))
                     && (0..ent.keys.len()).all(|k| match held(e, k) {
                         true => self.starts(e, k, i).contains(&row.owners[k]),
@@ -693,10 +721,22 @@ impl RefModel {
                     Kind::Create => (rows.iter().position(|r| r.ex == Ex::Absent))
                         .into_iter()
                         .collect(),
+                    // D10: a step binds a row it does not create only in no run.
                     Kind::Update | Kind::Delete => (0..rows.len())
                         .filter(|&k| rows[k].ex == Ex::Present)
+                        .filter(|&k| act.run.as_ref().is_none_or(|r| rows[k].runs[r.split] == 0))
                         .collect(),
                 }
+            })
+            .collect();
+        // D10: per entity an earlier step wrote, the rows that step left: mark `step`.
+        let earlier: Vec<Vec<usize>> = (act.run.iter())
+            .flat_map(|r| {
+                r.earlier.iter().map(move |&x| {
+                    (0..s[x].len())
+                        .filter(|&j| usize::from(s[x][j].runs[r.split]) == r.step)
+                        .collect()
+                })
             })
             .collect();
         let mut out = Vec::new();
@@ -717,8 +757,31 @@ impl RefModel {
                     }
                 })
                 .collect();
+            let mut posts = Vec::new();
             for read in product(&parents) {
-                self.bound_successors(act, s, &bound, &read, &mut out);
+                self.bound_successors(act, s, &bound, &read, &mut posts);
+            }
+            let Some(r) = &act.run else {
+                out.extend(posts);
+                continue;
+            };
+            // Every row the step binds takes the next mark, or none after the last step.
+            let next = if r.last {
+                0
+            } else {
+                u8::try_from(r.step + 1).expect("few steps")
+            };
+            for mut t in posts {
+                for (p, &k) in act.params.iter().zip(&bound) {
+                    t[p.ent][k].runs[r.split] = next;
+                }
+                for pick in product(&earlier) {
+                    let mut t = t.clone();
+                    for (&x, &j) in r.earlier.iter().zip(&pick) {
+                        t[x][j].runs[r.split] = next;
+                    }
+                    out.push(t);
+                }
             }
         }
         out
@@ -790,12 +853,14 @@ impl RefModel {
                         ex: Ex::Present,
                         vals: base(),
                         owners: ent.keys.iter().map(Key::base).collect(),
+                        runs: vec![0; self.splits.len()],
                     },
                     // A deleted row keeps its keys (language reference, "Deleting a parent").
                     Kind::Delete => Row {
                         ex: Ex::Deleted,
                         vals: base(),
                         owners: pre.owners.clone(),
+                        runs: pre.runs.clone(),
                     },
                     Kind::Update => (*pre).clone(),
                 }
@@ -1071,7 +1136,8 @@ struct Reader<'m> {
 }
 
 /// A use case's writes: per entity it writes, how; and its `applies_to` guards.
-type Writes = BTreeMap<UseCaseKey, (Vec<(EntityKey, Kind)>, Vec<ConditionKey>)>;
+/// Per transaction group, in transaction order (D6, D10), the entities it writes and how.
+type Writes = BTreeMap<UseCaseKey, (Vec<Vec<(EntityKey, Kind)>>, Vec<ConditionKey>)>;
 
 impl Reader<'_> {
     fn read(mut self, slots: impl Fn(&str) -> usize) -> Result<RefModel, Why> {
@@ -1086,10 +1152,11 @@ impl Reader<'_> {
         for (i, (key, _)) in m.entities.iter().enumerate() {
             self.ent_of.insert(key, i);
         }
-        let created =
-            |k: EntityKey| (writes.values()).any(|(ws, _)| ws.contains(&(k, Kind::Create)));
-        let deleted =
-            |k: EntityKey| (writes.values()).any(|(ws, _)| ws.contains(&(k, Kind::Delete)));
+        let writes_as = |k: EntityKey, kind: Kind| {
+            (writes.values()).any(|(gs, _)| gs.iter().any(|ws| ws.contains(&(k, kind))))
+        };
+        let created = |k: EntityKey| writes_as(k, Kind::Create);
+        let deleted = |k: EntityKey| writes_as(k, Kind::Delete);
         let mut ents = Vec::new();
         for (key, e) in &m.entities {
             if !e.unique_constraints.is_empty() {
@@ -1162,8 +1229,37 @@ impl Reader<'_> {
             });
         }
         let mut acts = Vec::new();
-        for (uc, (ws, guards)) in &writes {
-            acts.push(self.action(&ents, *uc, ws, guards)?);
+        let mut splits = Vec::new();
+        for (uc, (groups, guards)) in &writes {
+            if let [ws] = groups.as_slice() {
+                acts.push(self.action(&ents, *uc, ws, guards, &[])?);
+                continue;
+            }
+            // D10: one action per group, `<UC>_<n>`; the use case's guards on step 1.
+            let split = splits.len();
+            let id = m.use_cases[*uc].id.clone();
+            splits.push(id.clone());
+            let ent = |k: &EntityKey| self.ent_of[k];
+            for (n, ws) in groups.iter().enumerate() {
+                let foreign: Vec<usize> = (groups.iter().enumerate())
+                    .filter(|(o, _)| *o != n)
+                    .flat_map(|(_, g)| g.iter().map(|(k, _)| ent(k)))
+                    .collect();
+                let none = Vec::new();
+                let g = if n == 0 { guards } else { &none };
+                let mut act = self.action(&ents, *uc, ws, g, &foreign)?;
+                act.name = format!("{id}_{}", n + 1);
+                if m.use_cases.values().any(|u| u.id == act.name) {
+                    return out("a step name a use case takes");
+                }
+                act.run = Some(RunStep {
+                    split,
+                    step: n,
+                    last: n + 1 == groups.len(),
+                    earlier: groups[..n].iter().flatten().map(|(k, _)| ent(k)).collect(),
+                });
+                acts.push(act);
+            }
         }
         let mut rules = self.rules(&ents)?;
         self.key_rules(&ents, &created, &deleted, &mut rules);
@@ -1188,7 +1284,12 @@ impl Reader<'_> {
         if !rules.iter().all(|r| taken.insert(r.name.as_str())) {
             return out("a rule name another rule or a property takes");
         }
-        Ok(RefModel { ents, acts, rules })
+        Ok(RefModel {
+            ents,
+            acts,
+            rules,
+            splits,
+        })
     }
 
     /// Every model list the subset leaves out is empty.
@@ -1295,6 +1396,7 @@ impl Reader<'_> {
                 .or_default()
                 .push((ch.entity, Kind::Update));
         }
+        let txs = crate::tx::infer_usecase_transactions(m);
         let mut writes = BTreeMap::new();
         for (uc, ws) in crud {
             let ents: BTreeSet<EntityKey> = ws.iter().map(|(e, _)| *e).collect();
@@ -1309,16 +1411,42 @@ impl Reader<'_> {
                     (false, false) => (*e, Kind::Update),
                 });
             }
-            match per.as_slice() {
-                [_] => {}
-                // D6: two rows one key joins are one transaction group; any other pair is a
-                // split use case.
-                [(a, _), (b, _)] if m.keys_between(*a, *b).count() == 1 => {}
-                [_, _] => return out("a use case that writes two entities no one key joins"),
-                _ => return out("a use case that writes three entities"),
-            }
+            let joined = |a: EntityKey, b: EntityKey| m.keys_between(a, b).count() == 1;
+            let groups = match per.as_slice() {
+                [_] => vec![per],
+                // D6: two rows one key joins are one transaction group.
+                [(a, _), (b, _)] if joined(*a, *b) => vec![per],
+                // D10: a split use case, its groups in the order `tx.rs` gives them, which the
+                // build runs as steps too.
+                _ => {
+                    let utx = (txs.iter())
+                        .find(|t| t.usecase == uc)
+                        .ok_or("a use case with no transaction groups")?;
+                    let mut groups = Vec::new();
+                    for g in utx.groups() {
+                        let mut ws = Vec::new();
+                        for w in &g.ordered_writes {
+                            let kind = (per.iter())
+                                .find(|(e, _)| *e == w.entity)
+                                .ok_or("a transaction write the use case does not make")?
+                                .1;
+                            ws.push((w.entity, kind));
+                        }
+                        match ws.as_slice() {
+                            [_] => {}
+                            [(a, _), (b, _)] if joined(*a, *b) => {}
+                            _ => return out("a transaction group of entities no one key joins"),
+                        }
+                        groups.push(ws);
+                    }
+                    if groups.iter().map(Vec::len).sum::<usize>() != per.len() {
+                        return out("a write in no transaction group or in several");
+                    }
+                    groups
+                }
+            };
             let g = guards.remove(&uc).unwrap_or_default();
-            writes.insert(uc, (per, g));
+            writes.insert(uc, (groups, g));
         }
         if guards.keys().any(|uc| !m.use_cases.contains_key(*uc)) {
             return out("a guard on an unknown use case");
@@ -1669,6 +1797,7 @@ impl Reader<'_> {
         uc: UseCaseKey,
         ws: &[(EntityKey, Kind)],
         guards: &[ConditionKey],
+        foreign: &[usize],
     ) -> Result<Act, Why> {
         let m = self.model;
         let params: Vec<Param> = (ws.iter())
@@ -1700,6 +1829,7 @@ impl Reader<'_> {
             parents: Vec::new(),
             reads: Vec::new(),
             quants: Vec::new(),
+            foreign,
         };
         // D7: a created child's parent on a mandatory key it does not take from the step.
         for (i, p) in params.iter().enumerate() {
@@ -1719,7 +1849,8 @@ impl Reader<'_> {
         }
         let mut writes: BTreeMap<(usize, usize), Vec<Choice>> = BTreeMap::new();
         let mut sets: BTreeMap<(usize, usize), Vec<bool>> = BTreeMap::new();
-        for ce in m.column_effects.iter().filter(|ce| ce.origin == uc) {
+        let in_step = |k: EntityKey| ws.iter().any(|(e, _)| *e == k);
+        for ce in (m.column_effects.iter()).filter(|ce| ce.origin == uc && in_step(ce.entity)) {
             let SetValue::Value(v) = &ce.value else {
                 continue;
             };
@@ -1765,7 +1896,7 @@ impl Reader<'_> {
         {
             return out("an unguarded sets beside another sets of the column");
         }
-        for st in m.state_transitions.iter().filter(|st| st.usecase == uc) {
+        for st in (m.state_transitions.iter()).filter(|st| st.usecase == uc && in_step(st.entity)) {
             let i = param_of(st.entity)
                 .ok_or("a transitions of an entity the use case does not write")?;
             if params[i].kind != Kind::Update {
@@ -1795,7 +1926,7 @@ impl Reader<'_> {
         }
         // D8: `chooses` forks the column over the values it lists, each under its `.when`, or
         // over every value of the variation.
-        for ch in m.column_choices.iter().filter(|ch| ch.origin == uc) {
+        for ch in (m.column_choices.iter()).filter(|ch| ch.origin == uc && in_step(ch.entity)) {
             let i =
                 param_of(ch.entity).ok_or("a chooses of an entity the use case does not write")?;
             if params[i].kind == Kind::Delete {
@@ -1846,7 +1977,7 @@ impl Reader<'_> {
         // D8: copies, after every other write, so a copy beside another write of its column
         // is refused rather than ordered.
         let mut copied = Vec::new();
-        for ce in m.column_effects.iter().filter(|ce| ce.origin == uc) {
+        for ce in (m.column_effects.iter()).filter(|ce| ce.origin == uc && in_step(ce.entity)) {
             let SetValue::Copy(src) = &ce.value else {
                 continue;
             };
@@ -1915,6 +2046,7 @@ impl Reader<'_> {
             writes: (writes.into_iter())
                 .map(|((i, col), cs)| (i, col, cs))
                 .collect(),
+            run: None,
         })
     }
 
@@ -2067,6 +2199,9 @@ impl Reader<'_> {
 struct ActBuilder<'a> {
     ents: &'a [Ent],
     params: &'a [Param],
+    /// The entities other steps of the run write: a read of one is refused (D10 binds it as
+    /// an `Earlier` row, which this interpreter does not read).
+    foreign: &'a [usize],
     parents: Vec<ParentParam>,
     /// Every `Child` and `Free` read, to check once all parents are known.
     reads: Vec<At>,
@@ -2102,6 +2237,9 @@ impl ActBuilder<'_> {
     }
 
     fn at(&mut self, x: usize) -> Result<At, Why> {
+        if self.foreign.contains(&x) {
+            return out("a read of a row another step of the run writes");
+        }
         if let Some(i) = self.params.iter().position(|p| p.ent == x) {
             return Ok(At::Param(i));
         }

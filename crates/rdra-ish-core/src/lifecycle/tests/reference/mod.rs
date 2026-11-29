@@ -513,6 +513,13 @@ fn the_builder_agrees_with_the_reference_on_random_copy_models() {
     sweep_with(gen::copy_model, 0..60, "copy 0..60", 6);
 }
 
+/// The builder's system equals the reference's on random models with a split use case
+/// (`gen::split_model`): its steps, run marks and `Earlier` rows (D10).
+#[test]
+fn the_builder_agrees_with_the_reference_on_random_split_models() {
+    sweep_with(gen::split_model, 0..150, "split 0..150", 6);
+}
+
 fn sweep(seeds: std::ops::Range<u64>, what: &str) {
     sweep_with(gen::model, seeds, what, 9);
 }

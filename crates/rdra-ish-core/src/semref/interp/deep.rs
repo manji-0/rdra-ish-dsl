@@ -216,7 +216,25 @@ impl RefModel {
                 .collect();
             ents.push(json!({ "name": e.name, "cols": cols, "keys": keys }));
         }
-        let acts = self.acts.iter().map(act).collect::<Result<Vec<_>, _>>()?;
+        let mut acts = Vec::new();
+        let mut splits: Vec<Value> = (self.splits.iter())
+            .map(|id| json!({ "name": id, "steps": [] }))
+            .collect();
+        for a in &self.acts {
+            let Some(r) = &a.run else {
+                acts.push(act(a)?);
+                continue;
+            };
+            // Lean's `Split` steps each write one entity.
+            if a.params.len() != 1 {
+                return Err("a step of a split use case that writes two entities".into());
+            }
+            let steps = splits[r.split]["steps"].as_array_mut().expect("steps");
+            if steps.len() != r.step {
+                return Err("split steps out of order".into());
+            }
+            steps.push(act(a)?);
+        }
         let rules: Vec<Value> = (self.rules.iter())
             .filter_map(|r| {
                 let body = match &r.body {
@@ -229,10 +247,10 @@ impl RefModel {
                 Some(json!({ "name": r.name, "body": body }))
             })
             .collect();
-        Ok(json!({ "ents": ents, "acts": acts, "rules": rules, "splits": [] }))
+        Ok(json!({ "ents": ents, "acts": acts, "rules": rules, "splits": splits }))
     }
 
-    /// A state as Lean's `State`: per entity, per slot, a `Row` with no run marks.
+    /// A state as Lean's `State`: per entity, per slot, a `Row`.
     pub fn state_json(s: &super::RState) -> Value {
         let rows = |rows: &Vec<super::Row>| -> Value {
             (rows.iter())
@@ -242,11 +260,13 @@ impl RefModel {
                         super::Ex::Present => "present",
                         super::Ex::Deleted => "deleted",
                     };
+                    // Lean leaves trailing zeros out (`Row.setRun`).
+                    let n = r.runs.iter().rposition(|&m| m != 0).map_or(0, |i| i + 1);
                     json!({
                         "ex": ex,
                         "vals": r.vals.iter().map(val).collect::<Vec<_>>(),
                         "owners": r.owners,
-                        "runs": [],
+                        "runs": &r.runs[..n],
                     })
                 })
                 .collect()

@@ -14,6 +14,9 @@
 //!
 //! `variant_model` draws as `model` does, with variation columns among the columns and
 //! `chooses` lines among the writes.
+//! `split_model` adds to it a use case that writes two unjoined entities, split into two
+//! steps (D10); `copy_model` draws as `keyed_model` does, with variations, `chooses` and
+//! copies.
 
 use std::fmt::Write as _;
 use std::num::NonZeroU8;
@@ -337,7 +340,7 @@ impl Gen {
 
 /// The model of `seed`, and the bounds to compare it at.
 pub(super) fn model(seed: u64) -> (String, Bounds) {
-    model_with(Rng::new(seed), false)
+    model_with(Rng::new(seed), false, false)
 }
 
 /// A random model as `model` draws it, with variation columns (some `@null`, some with a
@@ -345,12 +348,19 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
 /// created or an updated row. A pre-existing entity's variation columns start at any value
 /// (D4), and a created row's unwritten ones fork (D8).
 pub(super) fn variant_model(seed: u64) -> (String, Bounds) {
-    model_with(Rng::new(seed ^ 0x5641_5249), true)
+    model_with(Rng::new(seed ^ 0x5641_5249), true, false)
 }
 
-fn model_with(mut rng: Rng, variants: bool) -> (String, Bounds) {
+/// A random model as `variant_model` draws it, with two entities and a use case `Both` that
+/// writes both: no key joins them, so it is split into two transaction groups (D10), each a
+/// step with its own `sets`, the second binding the row the first left by its run mark.
+pub(super) fn split_model(seed: u64) -> (String, Bounds) {
+    model_with(Rng::new(seed ^ 0x5350_4C54), true, true)
+}
+
+fn model_with(mut rng: Rng, variants: bool, split: bool) -> (String, Bounds) {
     let int_max = 1 + rng.below(3);
-    let ents = 1 + rng.below(2);
+    let ents = if split { 2 } else { 1 + rng.below(2) };
     let mut g = Gen {
         rng,
         int_max,
@@ -428,6 +438,16 @@ fn model_with(mut rng: Rng, variants: bool) -> (String, Bounds) {
         }
         for _ in 0..1 + g.rng.below(3) {
             g.rule(name, cols);
+        }
+    }
+    if split {
+        let _ = writeln!(g.src, "usecase Both \"both\"");
+        for (name, cols) in &per_entity {
+            let kind = *g.rng.pick(&["creates", "updates", "updates", "deletes"]);
+            let _ = writeln!(g.src, "{kind}(Both, {name})");
+            if kind != "deletes" && g.rng.chance(60) {
+                g.sets("Both", name, cols, cols);
+            }
         }
     }
     let n = |g: &mut Gen| {
