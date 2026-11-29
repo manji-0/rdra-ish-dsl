@@ -77,7 +77,8 @@ the model of the step against the builder's own run
 ([docs/design/lean-deep-compile.md](../../docs/design/lean-deep-compile.md)).
 `Deep/LocalSound.lean` and `Deep/LocalInit.lean` prove the check sound
 ([docs/theory/local-check.md](../../docs/theory/local-check.md)): a built system that passes
-it has, at every number of slots, the model's reachable graph under the encoding `enc`.
+it has, at every number of slots, the model's reachable graph under the encoding `enc`, a
+bijection on reachable states (`Deep/LocalInj.lean`).
 `Deep/Local1.lean::check1` extends the check to keys (`Core₁`), and `Deep/Local1Sound.lean` and
 `Deep/Local1Init.lean` prove it sound (`Deep.check1_sound`).
 
@@ -97,6 +98,7 @@ it has, at every number of slots, the model's reachable graph under the encoding
 | `Deep.ExampleQuant.explored_states` | `Deep/Example.lean` | D13 | A customer-and-orders model whose `Place` reads the bound customer and counts its open orders (`.none`) reaches 10 states at one customer slot, two order slots and `Int 0..1`, as the Rust tool does. |
 | `Deep.ExampleQuant.violated_rules` | `Deep/Example.lean` | D16 | Its quantifier rule `Quantifier_Customer_0` breaks, as the Rust tool reports. |
 | `Deep.check_sound` | `Deep/LocalInit.lean` | I1 on `Core₀` | If `Local.check M T β` holds, the built system `T` (under `TS.inits` and `TS.succ`, the Lean model of the explorer's step) reaches exactly the encodings `enc M T s` of the states `s` `Model.lts M β` reaches, and from each, its steps by the built action of a name are the encodings of the model's steps by the action of that name. |
+| `Deep.check_iso` | `Deep/LocalInj.lean` | I1 on `Core₀` | With `Deep.check_sound`, `enc` is one to one on the model's reachable states (`Deep.enc_inj`, Lemma E1): the built system's reachable graph is the model's, up to the renaming `enc` and actions by name. |
 | `Deep.check1_sound` | `Deep/Local1Init.lean` | I1 on `Core₁` | If `Local1.check1 M T β` holds (`Core₁`: keys, guards on the step's row), the built system reaches exactly the encodings `enc1 M T s` (owners included) of the states `Model.lts M β` reaches, and from each its steps by the built action of a name are the encodings of the model's steps by the action of that name: a create binds present parents, an update or a delete keeps its owners, and a delete of a parent waits for its children (D9). |
 | `Deep.succ_enc` | `Deep/LocalSound.lean` | I1 on `Core₀` | The step: from `enc M T s` with `s` satisfying the invariant `Inv`, the built successors by an action of a name are the encodings of the model's successors by the action of that name. |
 | `Deep.inits_sound` | `Deep/LocalInit.lean` | I1 on `Core₀` | The model has one initial state, the built system one, its encoding, and it satisfies `Inv`; `Deep.inv_succ`: every model step keeps `Inv`. |

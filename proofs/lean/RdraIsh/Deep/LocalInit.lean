@@ -353,7 +353,7 @@ theorem inits_sound (hc : check M T β = true) :
     M.inits β = [initState M β] ∧ T.inits = [enc M T (initState M β)] ∧
       Inv M T β.intMax (initState M β) := by
   simp only [check, Bool.and_eq_true] at hc
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨h0, -⟩, hno⟩, -⟩, hEO⟩, hio⟩, hvo⟩, -⟩, -⟩, -⟩ := hc
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h0, -⟩, hno⟩, -⟩, hEO⟩, hio⟩, hvo⟩, -⟩, -⟩, -⟩, -⟩ := hc
   simp only [namesOk, Bool.and_eq_true] at hno
   have hn := hno.1.1.1
   refine ⟨inits_core0 h0 β, ?_, inv_initState hn hio⟩
