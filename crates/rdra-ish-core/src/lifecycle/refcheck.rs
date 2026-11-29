@@ -857,3 +857,53 @@ impl TransitionSystem {
         }
     }
 }
+
+#[cfg(test)]
+/// The whole run of a system in the reference's terms, for the Lean comparison
+/// (`TransitionSystem::decoded_run`).
+pub(crate) struct DecodedRun {
+    pub(crate) initial: Vec<RState>,
+    pub(crate) states: Vec<RState>,
+    /// `(from, use case, to)`, by index in `states`.
+    pub(crate) edges: BTreeSet<(usize, String, usize)>,
+    pub(crate) violated: BTreeSet<String>,
+}
+
+#[cfg(test)]
+impl TransitionSystem {
+    /// The run of this whole system, up to `cap` states, decoded through the reference it
+    /// carries: `Err` without a reference, past the cap, or on a state that does not decode.
+    pub(crate) fn decoded_run(&self, cap: usize) -> Result<DecodedRun, String> {
+        let r = self.referenced().ok_or("no reference")?;
+        let dec = Decoder::new(self, r, false)?;
+        let initial = (self.initial_states().iter())
+            .map(|s| dec.state(s))
+            .collect::<Result<_, _>>()?;
+        let run = self.clone().run(Caps::new(usize::MAX, cap + 1));
+        if !run.complete {
+            return Err(format!("the run stopped past {cap} states"));
+        }
+        let graph = run.graph();
+        let states = (0..graph.states.len())
+            .map(|i| dec.state(&graph.states.at(i)))
+            .collect::<Result<_, _>>()?;
+        let edges = (graph.edges())
+            .map(|(f, t, a)| {
+                let name = self.actions()[a.index()].name.clone();
+                (f as usize, name, t as usize)
+            })
+            .collect();
+        let violated = (run.diags.iter())
+            .filter_map(|d| match &d.diag {
+                StateDiag::ConstraintViolated { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        Ok(DecodedRun {
+            initial,
+            states,
+            edges,
+            violated,
+        })
+    }
+}

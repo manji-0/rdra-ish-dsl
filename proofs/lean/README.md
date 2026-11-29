@@ -58,8 +58,15 @@ write two entities one key joins: a created child takes the other row as its own
 child moves to a created parent or must belong to the parent beside it, and a delete of the
 parent spares a child the same step deletes (D6 to D9), and split use cases with their run
 marks, each step on one entity: step 1 binds rows in no run, step `i` binds the rows step
-`i - 1` left, and the last step ends the run (D10). A split step that writes two entities, copies, split use cases, events, the clock and temporal properties are later
+`i - 1` left, and the last step ends the run (D10). A split step that writes two entities, events, the clock and temporal properties are later
 fragments ([docs/design/lean-deep-embedding.md](../../docs/design/lean-deep-embedding.md)).
+
+`lake exe deep-check` (`DeepCheckMain.lean`, run by `scripts/check-lean-deep.sh` in CI) holds
+the Rust builder to these definitions: for every corpus model in the semantic reference's
+subset, and for random models, the builder's whole run, decoded to deep states, must have the
+initial states of `Model.inits`, the states and labelled edges a search by `Model.succ`
+reaches, and the violated rules `Model.ruleHolds` finds. The models and states come as JSON
+in the format Lean's derived `FromJson` reads.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|

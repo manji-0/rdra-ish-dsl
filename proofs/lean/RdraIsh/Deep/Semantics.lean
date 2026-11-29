@@ -151,20 +151,27 @@ def ordered (op : Op) (x y : Val) : Bool :=
     | .ne => decide (a ≠ b)
   | _, _ => false
 
+/-- A column's value `x` equals literal `v` (D5): the literal `present` asks about null itself
+and holds on every non-null value, of a column of any type (`col == present`); any other
+literal is equal only to itself. -/
+def eqLit (x v : Val) : Bool :=
+  if v == .present then x != .null else x == v
+
 /-- A comparison of a column's value `x` with a literal (D5): `null` is `==` only to `null`
 (`col == null` holds on `null`) and `!=` to every other value. -/
 def cmpLit (op : Op) (x v : Val) : Bool :=
   match op with
-  | .eq => x == v
-  | .ne => x != v
+  | .eq => eqLit x v
+  | .ne => !eqLit x v
   | _ => ordered op x v
 
-/-- A comparison of two columns of a row (D5, "Two columns"): `==` and `!=` hold only when
-both are non-null, as in SQL. -/
+/-- A comparison of two columns of a row (D5, "Two columns"): `==` holds only when both are
+non-null and equal, as in SQL, and `!=` is its negation, so two null columns are not equal and
+a null column meets every `!=` (language reference, "Null"). -/
 def cmpCols (op : Op) (x y : Val) : Bool :=
   match op with
   | .eq => x != .null && y != .null && x == y
-  | .ne => x != .null && y != .null && x != y
+  | .ne => !(x != .null && y != .null && x == y)
   | _ => ordered op x y
 
 /-- The value of column `i` of a row; `null` past its columns. -/
@@ -174,7 +181,7 @@ def Atom.eval (r : Row) (a : Atom) : Bool :=
   let x := r.get a.col
   match a.rhs with
   | .lit v => cmpLit a.op x v
-  | .set isIn vs => vs.any (· == x) == isIn
+  | .set isIn vs => vs.any (eqLit x) == isIn
   | .col j => cmpCols a.op x (r.get j)
 
 /-- A predicate on a row, in two-valued logic (D5). -/

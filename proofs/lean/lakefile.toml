@@ -18,3 +18,7 @@ root = "PartitionCheckMain"
 [[lean_exe]]
 name = "syntax-check"
 root = "SyntaxCheckMain"
+
+[[lean_exe]]
+name = "deep-check"
+root = "DeepCheckMain"
