@@ -73,6 +73,36 @@ fn a_use_case_spanning_two_groups_is_one_action_per_group_in_tx_order() {
     }
 }
 
+/// The steps follow the `invokes` lines, not the size of each API's transaction: an API that
+/// writes one entity, invoked first, is step 1 before an API that writes two.
+#[test]
+fn a_one_write_api_invoked_first_is_the_first_step() {
+    let src = r#"
+entity Order "注文" { id: Int @pk  status: Enum(open, booked) @default(open) }
+entity Ledger "台帳" { id: Int @pk  status: Enum(open, booked) @default(open) }
+entity Audit "監査" { id: Int @pk  status: Enum(open, booked) @default(open) }
+usecase Book "記帳"
+api OrderApi "Order"
+api LedgerApi "Ledger"
+invokes(Book, OrderApi)
+invokes(Book, LedgerApi)
+updates(OrderApi, Order)
+updates(LedgerApi, Ledger)
+updates(LedgerApi, Audit)
+transitions(Book, Order.status, open -> booked)
+transitions(Book, Ledger.status, open -> booked)
+transitions(Book, Audit.status, open -> booked)
+"#;
+    let ts = built(src);
+    assert_eq!(action_names(&ts), vec!["Book_1", "Book_2"]);
+    assert_eq!(bound(&ts, "Book_1"), vec!["Order"]);
+    let book_2 = bound(&ts, "Book_2");
+    assert!(
+        book_2.contains(&"Audit".to_string()) && book_2.contains(&"Ledger".to_string()),
+        "{book_2:?}"
+    );
+}
+
 const PUBLISHED_WRITE: &str = r#"
 system Auth "Auth"
 entity Session "Session" { id: Int @pk  status: Enum(active, ended) @default(active) }

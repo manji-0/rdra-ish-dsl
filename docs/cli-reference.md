@@ -1309,9 +1309,9 @@ Each kind is one RDRA 3.0 diagram, or `rdra`, the base graph of every element an
      per arm. A transaction of several writes, or inferred from keys, opens with `Note over
      <control>: transaction (...)`.
   6. A use case that the lifecycle splits into transactions (`<UC>_1` to `<UC>_k`, see
-     [state derivation](./state-derivation.md)) draws them in that order instead. The screen
-     calls each control when its first transaction starts, after the controls that only read.
-     Each transaction opens with `Note over <control>: transaction <i> of <UC> (<i> of <k>)`,
+     [state derivation](./state-derivation.md)) draws them in that order instead, the API
+     transactions in `invokes` order. The screen calls each control when its first transaction
+     starts, after the controls that only read. Each transaction opens with `Note over <control>: transaction <i> of <UC> (<i> of <k>)`,
      the name `check` and `verify` print for the step, with `, API atomic boundary` or
      `, inferred from FK` after `<k>` for a group. Other use cases can run between two
      transactions. A transaction that writes only published rows is not a step and has no
