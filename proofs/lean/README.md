@@ -43,7 +43,7 @@ system at a time, and a model can be explored in Lean, by the function `Model.ex
 Rust code explores it. The shapes follow the semantic reference of the Rust code
 (`semref/interp.rs::RefModel`), which reads the same fragment and more.
 
-The fragment, `Core₂`, has entities with Enum, Bool, Int and `{null, present}` columns, one
+The fragment, `Core₃`, has entities with Enum, Bool, Int and `{null, present}` columns, one
 action per use case on one entity (`creates`, `updates`, `deletes`, with `sets`,
 `sets … == present`, `.when` guards and `transitions` arms), `applies_to` guards on the row,
 the row rules `forbidden`, `invariant`, `required` and `exclusive`, and `relate` keys of shape
@@ -52,7 +52,9 @@ D8), the delete guard of D9, and the rules `Unique_*`, `MinCard_*`, `MaxCard_*` 
 `DanglingKey_*` (`Model.keyRules`, D16), and guards that read other rows (the parent a row
 names, a child that names it, a row no key joins), with the quantifiers `.has`, `.none`,
 `.at_most`, `.at_least` and `.exactly` and the quantifier rules `Quantifier_*` (D5, D6,
-D16). Variations, copies, split use cases, events, the clock and temporal properties are later
+D16), variation columns (any start on a pre-existing slot, D4; a fork on a created row,
+D8), `chooses`, and copies from the row itself or the parent it names (D8). Use cases over
+two entities, copies, split use cases, events, the clock and temporal properties are later
 fragments ([docs/design/lean-deep-embedding.md](../../docs/design/lean-deep-embedding.md)).
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
@@ -70,12 +72,15 @@ fragments ([docs/design/lean-deep-embedding.md](../../docs/design/lean-deep-embe
 | `Deep.ExampleLines.violated_rules` | `Deep/Example.lean` | D16 | Only `MaxCard_Line_Order` breaks, as the Rust tool reports. |
 | `Deep.ExampleQuant.explored_states` | `Deep/Example.lean` | D13 | A customer-and-orders model whose `Place` reads the bound customer and counts its open orders (`.none`) reaches 10 states at one customer slot, two order slots and `Int 0..1`, as the Rust tool does. |
 | `Deep.ExampleQuant.violated_rules` | `Deep/Example.lean` | D16 | Its quantifier rule `Quantifier_Customer_0` breaks, as the Rust tool reports. |
+| `Deep.ExampleVariation.initial_states` | `Deep/Example.lean` | D4 | A pre-existing customer with a variation column starts at either value: two initial states. |
+| `Deep.ExampleVariation.explored_states` | `Deep/Example.lean` | D8, D13 | An order that copies its customer's plan, forks over the payment methods it does not write, and is switched by `chooses`: 6 states at one slot each, as the Rust tool reports. |
+| `Deep.ExampleVariation.violated_rules` | `Deep/Example.lean` | D16 | Its rule `Forbidden_Order_0` breaks, as the Rust tool reports. |
 | `Deep.ExampleLines.any_starts` | `Deep/Example.lean` | D4 | A pre-existing N:1 child of a pre-existing parent starts by **Any**: two child slots over two parent slots give 4 initial states, and 9 under `.optional()`. |
 
 The examples' figures were compared by hand with `rdra-ish verify` on the models their doc
-comments give, at the same bounds; no test runs that comparison yet. On the second and third
-examples the Rust semantic reference does not compare (`--certify` reports a key column, or a
-quantifier rule, outside its subset), so the Lean reading is the only one besides the
+comments give, at the same bounds; no test runs that comparison yet. On every example but
+the first the Rust semantic reference does not compare (`--certify` reports a key column, a
+quantifier rule, or `chooses` outside its subset), so the Lean reading is the only one besides the
 builder's.
 
 ## Building

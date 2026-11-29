@@ -211,3 +211,66 @@ theorem explored_states : (shop.explore β 100).length = 10 := by decide
 theorem violated_rules : shop.violated β 100 = ["Quantifier_Customer_0"] := by decide
 
 end RdraIsh.Deep.ExampleQuant
+
+/-!
+## An example with variations, `chooses` and a copy from the parent
+
+```
+variation Plan "プラン" { free "無料"  pro "有料" }
+variation Method "支払方法" { cash "現金"  card "カード" }
+entity Customer "顧客" { id: Int @pk  plan: Plan }
+entity Order "注文" { id: Int @pk  plan: Plan  method: Method }
+relate(Order, Customer, N:1)
+creates(Place, Order)
+sets(Place, Order.plan == Customer.plan)
+chooses(Switch, Order.method)
+forbidden(Order, plan == pro, method == cash)
+```
+
+The pre-existing customer starts on either plan (D4, clause 2). `Place` binds it as the new
+order's parent, copies its plan (D8, a copy from the parent on the join key), and forks over
+the payment methods it does not write (D8); `Switch` chooses any method. At one slot each the
+semantics reaches 6 states, two initial states each with no order or an order paid either way,
+and breaks the rule. `rdra-ish verify --instances Customer=1 --instances Order=1
+--int-range-max 1` prints the same; its semantic reference does not compare (`chooses` is
+outside its subset).
+-/
+
+namespace RdraIsh.Deep.ExampleVariation
+
+open RdraIsh.Deep
+
+def plan : Ty := .variation ["free", "pro"]
+
+def customer : Ent :=
+  { name := "Customer", cols := [{ name := "plan", ty := plan, nullable := false }] }
+
+def order : Ent :=
+  { name := "Order",
+    cols := [{ name := "plan", ty := plan, nullable := false },
+             { name := "method", ty := .variation ["cash", "card"], nullable := false }],
+    keys := [{ parent := 0 }] }
+
+def is (col : Nat) (v : String) : Expr := .atom { col, op := .eq, rhs := .lit (.enum v) }
+
+def shop : Model :=
+  { ents := [customer, order],
+    acts := [
+      { name := "Place", ent := 1, kind := .create,
+        writes := [{ col := 0, choices := [{ val := .null, copy := some (.parent 0 0) }] }] },
+      { name := "Switch", ent := 1, kind := .update,
+        writes := [{ col := 1, choices := [{ val := .enum "cash" }, { val := .enum "card" }] }] }],
+    rules := [Rule.forbidden "Forbidden_Order_0" 1 [is 0 "pro", is 1 "cash"]] }
+
+def β : Bounds := { slots := fun _ => 1, intMax := 1 }
+
+/-- The pre-existing customer starts on either plan: two initial states. -/
+theorem initial_states : (shop.inits β).length = 2 := by decide
+
+/-- The search reaches 6 states, as the Rust tool's run does. -/
+theorem explored_states : (shop.explore β 100).length = 6 := by decide
+
+/-- The rule breaks: a pro customer's order paid in cash. -/
+theorem violated_rules : shop.violated β 100 = ["Forbidden_Order_0"] := by decide
+
+end RdraIsh.Deep.ExampleVariation

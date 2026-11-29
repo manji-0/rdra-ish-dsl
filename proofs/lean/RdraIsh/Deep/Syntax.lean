@@ -8,7 +8,7 @@ reference of the Rust code (`semref/interp.rs::RefModel`), which reads the same 
 more from the `SemanticModel`; the definitions they denote are D1 to D16 of
 docs/theory/semantics.md.
 
-The fragment, `Core₂`:
+The fragment, `Core₃`:
 
 - entities with Enum, Bool and Int columns, each with or without `@null` and a default, and
   `@null` columns of any other type, which hold only `null` or `present` (D2, D3);
@@ -24,12 +24,17 @@ The fragment, `Core₂`:
 - guards that read other rows (D6, "Conditions as guards"): the parent a step's row names, a
   child that names it, or a present row of an entity no key joins to it, each with the
   quantifiers `.has`, `.none`, `.at_most`, `.at_least` and `.exactly` over the rows linked to
-  the row read (D5), and the quantifier rules `Quantifier_*` (D16).
+  the row read (D5), and the quantifier rules `Quantifier_*` (D16);
+- variation columns: a pre-existing slot starts at any value of its variation (D4, clause 2), a
+  created row forks over the values of a variation column the step does not write, and
+  `chooses` lists the values a step may give (D8);
+- copies, `sets(UC, E.c == F.d)`, from another column of the step's row or from the parent it
+  names (D8).
 
 `Core₀` is the fragment without keys and with guards on the step's row only; `Core₁` adds the
-keys.
+keys, `Core₂` the guards on other rows and the quantifiers.
 
-Left for later fragments: variations and `chooses`, copies, split use cases and run marks, events, `drives`, the clock, multi-entity
+Left for later fragments: use cases over two entities, copies from a row the step writes, split use cases and run marks, events, `drives`, the clock, multi-entity
 rules, `after` assertions and temporal properties.
 docs/design/lean-deep-embedding.md gives the order.
 
@@ -53,6 +58,8 @@ inductive Val where
 with no other lifecycle value: a String, or an Int-like column not read as a number. -/
 inductive Ty where
   | enum (values : List String)
+  /-- A column typed by a `variation`: its values (D2). -/
+  | variation (values : List String)
   | bool
   | int
   | opaque
@@ -181,6 +188,13 @@ inductive Kind where
   | create | update | delete
   deriving DecidableEq, Repr
 
+/-- Where a copy reads its value (D8, `sets(UC, E.c == F.d)`): column `col` of the step's own
+row, or column `col` of the parent its key `key` names. -/
+inductive Src where
+  | own (col : Nat)
+  | parent (key col : Nat)
+  deriving DecidableEq, Repr
+
 /-- One way a written column may change (D8). A `sets` line writes a value, or `present`
 (`isPresent`), under an optional `.when` guard; a `transitions` arm moves the column from
 `source` to its value, under an optional guard. -/
@@ -192,6 +206,8 @@ structure Choice where
   guard : Option Guard := none
   /-- For a `transitions` arm: the value the column holds before the step. -/
   source : Option Val := none
+  /-- A copy: the value is read from `copy` instead of `val`. -/
+  copy : Option Src := none
   deriving DecidableEq, Repr
 
 /-- A write of one column: its index and the ways it may change. A step takes one of them;
