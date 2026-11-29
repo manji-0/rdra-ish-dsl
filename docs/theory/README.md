@@ -389,19 +389,21 @@ not a bound on what exists.
   exhaustive unit test and the `Canonical` twin. The `g6.rs` test has no `always` or
   `unchanged`. The build checks `WF` and the builder's two facts on the whole system, and a
   cone keeps them by the restriction's check (A1), not by a check of its own. A checker proved
-  sound in Lean decides `WF`, `Built` and `Hyp` on the whole systems of the samples and the
-  corpus with their groups, in CI only; a cone's own group, which can let move a class the
-  whole system's scan leaves out, is not checked against `Hyp`. The extended
-  sub-lifecycle's `Earlier { step: 0 }` parameters carry no run-mark conjunct. The Lean model
-  has action guards only, so (G6) outside guards is a paper step, and `a18_holds_iff` takes the
-  invariant's invariance as a hypothesis. The model reads effects in list order, where
+  sound in Lean decides `WF`, `Built` and `Hyp` on the systems of the samples and the corpus
+  and on their cones, each with its own group, in CI only; on users' models every group is
+  held to (G1)–(G4) and (G6) by a run-time check written from their statement
+  (`spec.rs`), which is a second reading, not a proof. The extended sub-lifecycle's
+  `Earlier { step: 0 }` parameters carry no run-mark conjunct. The Lean model's steps have
+  action guards only; a predicate outside guards keeps its value under `G_s` where its rows
+  are not absent (`check_inv`), and that the evaluators read it only there is read from the
+  code. `a18_holds_iff` takes the invariant's invariance as a hypothesis. The model reads effects in list order, where
   `each_successor` applies the deletes and then the choices last; it has no owner
   `Transition`, no data domain sizes and no `null` data values, and covers neither the reduced
-  cone nor the extended sub-lifecycle (A22). That the model is `Group::apply`, `breaks.rs::scan`
-  and `each_successor` is read from the code. The Lean model's `G6` forbids
+  cone nor the extended sub-lifecycle (A22). That the model's `act` is `Group::apply` is checked on
+  sampled states only, and that its effects are `each_successor` is read from the code. The Lean model's `G6` forbids
   every guard read of a `New` row's owner, where the scan forbids it only when the parent's
-  class moves; the remaining case is a paper step. The least BFS depth of each class is a paper
-  step only.
+  class moves; the remaining case is a paper step. The least BFS depth of each class is proved
+  over the quotient (`a18_depth`); that `bfs.rs` stores the quotient by depth is read.
 - **A20.** Whether each symmetry rule is needed is open: eleven reasons have no
   witness of their own: the seven of `Reduced` and four of the six of `Observed`; the snapshot
   shows only that dropping one changes which entities a cone's group leaves out.
