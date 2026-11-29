@@ -15,10 +15,10 @@ def OfEnt (T : TS) (e v : Nat) : Prop :=
   ∃ x, T.var? v = some x ∧ (x.kind = .exists e ∨ ∃ n b, x.kind = .column e n b)
 
 theorem operand_local {T : TS} {e : Nat} {x : Built.Term} (hx : Built.Term.local T e x)
-    {s t s' t' : Built.State} {k : Nat} {bound : List Nat}
-    (hs : ∀ v, OfEnt T e v → getV s v k = getV s' v k)
-    (ht : ∀ v, OfEnt T e v → getV t v k = getV t' v k) :
-    T.operand s t [k] bound x = T.operand s' t' [k] bound x := by
+    {s t s' t' : Built.State} {k k' : Nat} {bound : List Nat}
+    (hs : ∀ v, OfEnt T e v → getV s v k = getV s' v k')
+    (ht : ∀ v, OfEnt T e v → getV t v k = getV t' v k') :
+    T.operand s t [k] bound x = T.operand s' t' [k'] bound x := by
   match x, hx with
   | .slot v (.param 0), hx =>
     simp only [Built.Term.local] at hx
@@ -47,11 +47,11 @@ end RdraIsh.Deep
 
 namespace RdraIsh.Deep
 
-theorem eval_local {T : TS} {e : Nat} {s t s' t' : Built.State} {k : Nat}
-    (hs : ∀ v, OfEnt T e v → getV s v k = getV s' v k)
-    (ht : ∀ v, OfEnt T e v → getV t v k = getV t' v k) :
+theorem eval_local {T : TS} {e : Nat} {s t s' t' : Built.State} {k k' : Nat}
+    (hs : ∀ v, OfEnt T e v → getV s v k = getV s' v k')
+    (ht : ∀ v, OfEnt T e v → getV t v k = getV t' v k') :
     ∀ (p : Built.Pred), Built.Pred.local T e p → ∀ bound,
-      T.eval s t [k] bound p = T.eval s' t' [k] bound p
+      T.eval s t [k] bound p = T.eval s' t' [k'] bound p
   | .tt, _, _ => by simp [TS.eval]
   | .ff, _, _ => by simp [TS.eval]
   | .cmp l op r, h, bound => by
@@ -81,5 +81,351 @@ theorem eval_local {T : TS} {e : Nat} {s t s' t' : Built.State} {k : Nat}
   | .all _ _, h, _ => by simp [Built.Pred.local] at h
   | .any _ _, h, _ => by simp [Built.Pred.local] at h
   | .count _ _ _ _, h, _ => by simp [Built.Pred.local] at h
+
+end RdraIsh.Deep
+
+/-! ## Reading and writing a built state -/
+
+namespace RdraIsh.Deep
+
+theorem getV_setV_same {s : Built.State} {v k x : Nat} (hv : v < s.length)
+    (hk : k < (s.getD v []).length) : getV (setV s v k x) v k = x := by
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hv, Option.getD_some] at hk
+  simp [getV, setV, List.getD_eq_getElem?_getD, hv, hk]
+
+theorem getV_setV_ne {s : Built.State} {v k x v' k' : Nat} (h : v ≠ v' ∨ k ≠ k') :
+    getV (setV s v k x) v' k' = getV s v' k' := by
+  by_cases hv : v = v'
+  · subst hv
+    have hk : k ≠ k' := by simpa using h
+    by_cases hlen : v < s.length
+    · simp [getV, setV, List.getD_eq_getElem?_getD, hlen, hk]
+    · simp [getV, setV, List.getD_eq_getElem?_getD, hlen]
+  · simp [getV, setV, List.getD_eq_getElem?_getD, hv]
+
+theorem length_setV (s : Built.State) (v k x : Nat) : (setV s v k x).length = s.length := by
+  simp [setV]
+
+theorem inner_length_setV (s : Built.State) (v k x v' : Nat) :
+    ((setV s v k x).getD v' []).length = (s.getD v' []).length := by
+  simp only [setV, List.getD_eq_getElem?_getD, List.getElem?_set]
+  by_cases hv : v = v'
+  · subst hv
+    by_cases hlen : v < s.length <;> simp [hlen]
+  · simp [hv]
+
+end RdraIsh.Deep
+
+/-! ## Lemma L2: the effects of a row-local action -/
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- Two states hold the same row: the vars of entity `e`, at slot `k` of one and `k'` of the
+other. -/
+def Agree (T : TS) (e : Nat) (t t' : Built.State) (k k' : Nat) : Prop :=
+  ∀ v, OfEnt T e v → getV t v k = getV t' v k'
+
+/-- Every var of entity `e` has a list, and slot `k` in it. -/
+def Sh (T : TS) (e : Nat) (t : Built.State) (k : Nat) : Prop :=
+  ∀ v, OfEnt T e v → v < t.length ∧ k < (t.getD v []).length
+
+theorem Sh.setV {t : Built.State} {k : Nat} (h : Sh T e t k) (w j x : Nat) :
+    Sh T e (setV t w j x) k := fun v hv =>
+  ⟨by rw [length_setV]; exact (h v hv).1, by rw [inner_length_setV]; exact (h v hv).2⟩
+
+theorem Agree.setV {t t' : Built.State} {k k' w x : Nat} (h : Agree T e t t' k k')
+    (hs : Sh T e t k) (hs' : Sh T e t' k') (hw : OfEnt T e w) :
+    Agree T e (setV t w k x) (setV t' w k' x) k k' := by
+  intro v hv
+  by_cases hvw : w = v
+  · subst hvw
+    rw [getV_setV_same (hs w hw).1 (hs w hw).2, getV_setV_same (hs' w hw).1 (hs' w hw).2]
+  · rw [getV_setV_ne (Or.inl hvw), getV_setV_ne (Or.inl hvw)]
+    exact h v hv
+
+/-- The vars a built entity names are its own: its existence and its columns. -/
+def EntVars (T : TS) (e : Nat) : Prop :=
+  ∀ en, T.ent? e = some en → OfEnt T e en.exists ∧ ∀ v ∈ en.columns, OfEnt T e v
+
+/-- A column var of `e` is a var of `e`. -/
+theorem ofEnt_of_column {v : Nat} {x : Var} (hx : T.var? v = some x) {n : String} {b : Bool}
+    (hk : x.kind = .column e n b) : OfEnt T e v := ⟨x, hx, Or.inr ⟨n, b, hk⟩⟩
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- The var a local assignment, transition or choice writes is a var of `e`. -/
+theorem local_var {v : Nat}
+    (h : (match T.var? v with
+      | some x => match x.kind with
+        | .column e' _ _ => e' == e
+        | _ => false
+      | none => false) = true) : OfEnt T e v := by
+  cases hv : T.var? v with
+  | none => simp [hv] at h
+  | some x =>
+    rw [hv] at h
+    cases hk : x.kind with
+    | column e' n b =>
+      simp only [hk, beq_iff_eq] at h
+      subst h
+      exact ofEnt_of_column hv hk
+    | _ => simp [hk] at h
+
+/-- One local effect keeps two accumulators that hold the same row (lemma L2, the loop). -/
+theorem effStep_agree (hE : EntVars T e) {a : Action} {r : Role}
+    (hp : a.params = [⟨e, r⟩]) {k k' : Nat} {s s' : Built.State}
+    (hss : Agree T e s s' k k') {eff : Built.Eff} (he : Built.Eff.local T e eff)
+    {t t' : Built.State} {del : List Nat} {ch : List (Nat × Nat × List Nat)}
+    (ht : Agree T e t t' k k') (hsh : Sh T e t k) (hsh' : Sh T e t' k') :
+    Agree T e (T.effStep a [k] s (t, del, ch) eff).1 (T.effStep a [k'] s' (t', del, ch) eff).1
+        k k' ∧
+      Sh T e (T.effStep a [k] s (t, del, ch) eff).1 k ∧
+      Sh T e (T.effStep a [k'] s' (t', del, ch) eff).1 k' ∧
+      (T.effStep a [k] s (t, del, ch) eff).2 = (T.effStep a [k'] s' (t', del, ch) eff).2 := by
+  have hp0 : (a.params.getD 0 ⟨0, .existing⟩).ent = e := by simp [hp]
+  match eff, he with
+  | .create 0, _ =>
+    simp only [TS.effStep, hp0]
+    cases hent : T.ent? e with
+    | none => exact ⟨ht, hsh, hsh', rfl⟩
+    | some en =>
+      simp only [List.getD_cons_zero]
+      exact ⟨ht.setV hsh hsh' (hE en hent).1, hsh.setV _ _ _, hsh'.setV _ _ _, trivial⟩
+  | .delete 0, _ => exact ⟨ht, hsh, hsh', rfl⟩
+  | .assign v 0 (.lit x), he =>
+    simp only [Built.Eff.local] at he
+    simp only [TS.effStep, List.getD_cons_zero]
+    exact ⟨ht.setV hsh hsh' (local_var he), hsh.setV _ _ _, hsh'.setV _ _ _, trivial⟩
+  | .trans v 0 arms, he =>
+    simp only [Built.Eff.local] at he
+    have hv := local_var he
+    simp only [TS.effStep, List.getD_cons_zero, hss v hv]
+    split
+    · exact ⟨ht, hsh, hsh', rfl⟩
+    · exact ⟨ht.setV hsh hsh' hv, hsh.setV _ _ _, hsh'.setV _ _ _, rfl⟩
+    · exact ⟨ht, hsh, hsh', rfl⟩
+  | .choose v 0 vs, _ => exact ⟨ht, hsh, hsh', rfl⟩
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- What the loop keeps for later from local effects: deletes of param 0, and choices of
+param 0 on vars of `e`. -/
+def Kept (T : TS) (e : Nat) (del : List Nat) (ch : List (Nat × Nat × List Nat)) : Prop :=
+  (∀ p ∈ del, p = 0) ∧ ∀ c ∈ ch, c.2.1 = 0 ∧ OfEnt T e c.1
+
+theorem effStep_kept {a : Action} {b : List Nat} {s t : Built.State} {del : List Nat}
+    {ch : List (Nat × Nat × List Nat)} {eff : Built.Eff} (he : Built.Eff.local T e eff)
+    (hk : Kept T e del ch) : Kept T e (T.effStep a b s (t, del, ch) eff).2.1
+      (T.effStep a b s (t, del, ch) eff).2.2 := by
+  match eff, he with
+  | .create 0, _ =>
+    simp only [TS.effStep]
+    split <;> exact hk
+  | .delete 0, _ =>
+    refine ⟨fun p hp => ?_, hk.2⟩
+    simp only [TS.effStep, List.mem_append, List.mem_singleton] at hp
+    rcases hp with hp | hp
+    · exact hk.1 p hp
+    · exact hp
+  | .assign v 0 (.lit x), _ => exact hk
+  | .trans v 0 arms, he =>
+    simp only [Built.Eff.local] at he
+    simp only [TS.effStep]
+    split
+    · exact hk
+    · exact hk
+    · refine ⟨hk.1, fun c hc => ?_⟩
+      simp only [List.mem_append, List.mem_singleton] at hc
+      rcases hc with hc | hc
+      · exact hk.2 c hc
+      · subst hc; exact ⟨rfl, local_var he⟩
+  | .choose v 0 vs, he =>
+    simp only [Built.Eff.local] at he
+    refine ⟨hk.1, fun c hc => ?_⟩
+    simp only [TS.effStep, List.mem_append, List.mem_singleton] at hc
+    rcases hc with hc | hc
+    · exact hk.2 c hc
+    · subst hc; exact ⟨rfl, local_var he⟩
+
+/-- The loop over local effects keeps two accumulators that hold the same row, with the same
+deletes and choices, of the kept kind. -/
+theorem fold_agree (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    {k k' : Nat} {s s' : Built.State} (hss : Agree T e s s' k k') :
+    ∀ (effs : List Built.Eff), (∀ x ∈ effs, Built.Eff.local T e x) →
+    ∀ (t t' : Built.State) (del : List Nat) (ch : List (Nat × Nat × List Nat)),
+      Agree T e t t' k k' → Sh T e t k → Sh T e t' k' → Kept T e del ch →
+      let r1 := effs.foldl (T.effStep a [k] s) (t, del, ch)
+      let r2 := effs.foldl (T.effStep a [k'] s') (t', del, ch)
+      Agree T e r1.1 r2.1 k k' ∧ Sh T e r1.1 k ∧ Sh T e r2.1 k' ∧ r1.2 = r2.2 ∧
+        Kept T e r1.2.1 r1.2.2
+  | [], _, t, t', del, ch, ht, hsh, hsh', hk => ⟨ht, hsh, hsh', rfl, hk⟩
+  | x :: xs, hl, t, t', del, ch, ht, hsh, hsh', hk => by
+    have hx := hl x (List.mem_cons_self ..)
+    obtain ⟨h1, h2, h3, h4⟩ := effStep_agree hE hp hss hx ht hsh hsh' (del := del) (ch := ch)
+    have hk' := effStep_kept (a := a) (b := [k]) (s := s) (t := t) hx hk
+    simp only [List.foldl_cons]
+    have heq : T.effStep a [k'] s' (t', del, ch) x =
+        ((T.effStep a [k'] s' (t', del, ch) x).1, (T.effStep a [k] s (t, del, ch) x).2) := by
+      rw [h4]
+    rw [heq]
+    exact fold_agree hE hp hss xs (fun y hy => hl y (List.mem_cons_of_mem _ hy)) _ _ _ _
+      h1 h2 h3 hk'
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- Writing the same values, one var of `e` after another, keeps the row and the shapes. -/
+theorem foldl_setV_agree (f : Nat → Nat) :
+    ∀ (vs : List Nat), (∀ v ∈ vs, OfEnt T e v) →
+    ∀ {t t' : Built.State} {k k' : Nat}, Agree T e t t' k k' → Sh T e t k → Sh T e t' k' →
+      Agree T e (vs.foldl (fun t v => setV t v k (f v)) t)
+        (vs.foldl (fun t v => setV t v k' (f v)) t') k k' ∧
+      Sh T e (vs.foldl (fun t v => setV t v k (f v)) t) k ∧
+      Sh T e (vs.foldl (fun t v => setV t v k' (f v)) t') k'
+  | [], _, _, _, _, _, ht, hsh, hsh' => ⟨ht, hsh, hsh'⟩
+  | v :: vs, hv, _, _, _, _, ht, hsh, hsh' => by
+    simp only [List.foldl_cons]
+    exact foldl_setV_agree f vs (fun w hw => hv w (List.mem_cons_of_mem _ hw))
+      (ht.setV hsh hsh' (hv v (List.mem_cons_self ..))) (hsh.setV _ _ _) (hsh'.setV _ _ _)
+
+theorem delStep_agree (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    {k k' : Nat} {t t' : Built.State} (ht : Agree T e t t' k k') (hsh : Sh T e t k)
+    (hsh' : Sh T e t' k') :
+    Agree T e (T.delStep a [k] t 0) (T.delStep a [k'] t' 0) k k' ∧
+      Sh T e (T.delStep a [k] t 0) k ∧ Sh T e (T.delStep a [k'] t' 0) k' := by
+  have hp0 : (a.params.getD 0 ⟨0, .existing⟩).ent = e := by simp [hp]
+  simp only [TS.delStep, hp0, List.getD_cons_zero]
+  cases hent : T.ent? e with
+  | none => exact ⟨ht, hsh, hsh'⟩
+  | some en =>
+    simp only
+    obtain ⟨h1, h2, h3⟩ := foldl_setV_agree (T := T) (e := e)
+      (fun v => (T.var? v).map (·.base) |>.getD 0) en.columns (hE en hent).2 ht hsh hsh'
+    exact ⟨h1.setV h2 h3 (hE en hent).1, h2.setV _ _ _, h3.setV _ _ _⟩
+
+theorem dels_agree (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    {k k' : Nat} : ∀ (del : List Nat), (∀ p ∈ del, p = 0) →
+    ∀ {t t' : Built.State}, Agree T e t t' k k' → Sh T e t k → Sh T e t' k' →
+      Agree T e (del.foldl (T.delStep a [k]) t) (del.foldl (T.delStep a [k']) t') k k' ∧
+      Sh T e (del.foldl (T.delStep a [k]) t) k ∧ Sh T e (del.foldl (T.delStep a [k']) t') k'
+  | [], _, _, _, ht, hsh, hsh' => ⟨ht, hsh, hsh'⟩
+  | p :: ps, hd, _, _, ht, hsh, hsh' => by
+    simp only [List.foldl_cons]
+    have : p = 0 := hd p (List.mem_cons_self ..)
+    subst this
+    obtain ⟨h1, h2, h3⟩ := delStep_agree hE hp ht hsh hsh'
+    exact dels_agree hE hp ps (fun q hq => hd q (List.mem_cons_of_mem _ hq)) h1 h2 h3
+
+end RdraIsh.Deep
+
+namespace RdraIsh.Deep
+
+variable {T : TS} {e : Nat}
+
+/-- Two lists of one length whose elements are pairwise related. -/
+def Both {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  | [], [] => True
+  | x :: xs, y :: ys => R x y ∧ Both R xs ys
+  | _, _ => False
+
+theorem both_map {α β γ : Type} (l : List α) (f : α → β) (g : α → γ) (R : β → γ → Prop)
+    (h : ∀ x ∈ l, R (f x) (g x)) : Both R (l.map f) (l.map g) := by
+  induction l with
+  | nil => simp [Both]
+  | cons x xs ih =>
+    simp only [List.map_cons, Both]
+    exact ⟨h x (List.mem_cons_self ..), ih fun y hy => h y (List.mem_cons_of_mem _ hy)⟩
+
+/-- The choices with their slot given: a pick at slot `k` is a pick at slot 0 moved to `k`. -/
+theorem picks_slot : ∀ (L : List (Nat × List Nat)) (k : Nat),
+    TS.picks (L.map fun (v, vs) => (v, k, vs)) =
+      (TS.picks (L.map fun (v, vs) => (v, 0, vs))).map
+        (List.map fun (v, _, x) => (v, k, x))
+  | [], _ => by simp [TS.picks]
+  | (v, vs) :: L, k => by
+    simp only [List.map_cons, TS.picks, picks_slot L k, List.map_flatMap, List.map_map]
+    congr 1
+
+/-- Applying a pick of values to vars of `e` keeps the row and the shapes. -/
+theorem applyPick_agree : ∀ (pk : List (Nat × Nat × Nat)), (∀ c ∈ pk, OfEnt T e c.1) →
+    ∀ {t t' : Built.State} {k k' : Nat}, Agree T e t t' k k' → Sh T e t k → Sh T e t' k' →
+      Agree T e (TS.applyPick t (pk.map fun (v, _, x) => (v, k, x)))
+        (TS.applyPick t' (pk.map fun (v, _, x) => (v, k', x))) k k' ∧
+      Sh T e (TS.applyPick t (pk.map fun (v, _, x) => (v, k, x))) k ∧
+      Sh T e (TS.applyPick t' (pk.map fun (v, _, x) => (v, k', x))) k'
+  | [], _, _, _, _, _, ht, hsh, hsh' => ⟨ht, hsh, hsh'⟩
+  | (v, j, x) :: pk, hv, _, _, _, _, ht, hsh, hsh' => by
+    simp only [List.map_cons, TS.applyPick, List.foldl_cons]
+    exact applyPick_agree pk (fun c hc => hv c (List.mem_cons_of_mem _ hc))
+      (ht.setV hsh hsh' (hv _ (List.mem_cons_self ..))) (hsh.setV _ _ _) (hsh'.setV _ _ _)
+
+/-- Every value a pick writes is one of its choices' vars. -/
+theorem mem_picks_var : ∀ (L : List (Nat × Nat × List Nat)) (pk : List (Nat × Nat × Nat)),
+    pk ∈ TS.picks L → ∀ c ∈ pk, ∃ c' ∈ L, c.1 = c'.1
+  | [], pk, h, c, hc => by simp [TS.picks] at h; subst h; simp at hc
+  | (v, j, vs) :: L, pk, h, c, hc => by
+    simp only [TS.picks, List.mem_flatMap, List.mem_map] at h
+    obtain ⟨x, _, rest, hrest, rfl⟩ := h
+    simp only [List.mem_cons] at hc
+    rcases hc with rfl | hc
+    · exact ⟨(v, j, vs), List.mem_cons_self .., rfl⟩
+    · obtain ⟨c', hc', heq⟩ := mem_picks_var L rest hrest c hc
+      exact ⟨c', List.mem_cons_of_mem _ hc', heq⟩
+
+/-- Lemma L2: the effects of a row-local action from two states that hold the same row are
+pairwise the same row, and keep the shapes. -/
+theorem effects_agree (hE : EntVars T e) {a : Action} {r : Role} (hp : a.params = [⟨e, r⟩])
+    (hl : ∀ x ∈ a.effects, Built.Eff.local T e x) {k k' : Nat} {s s' : Built.State}
+    (hss : Agree T e s s' k k') (hsh : Sh T e s k) (hsh' : Sh T e s' k') :
+    Both (fun t t' => Agree T e t t' k k' ∧ Sh T e t k ∧ Sh T e t' k')
+      (T.effects a [k] s) (T.effects a [k'] s') := by
+  obtain ⟨h1, h2, h3, h4, hk⟩ := fold_agree hE hp hss a.effects hl s s' [] []
+    hss hsh hsh' ⟨by simp, by simp⟩
+  simp only [TS.effects]
+  generalize hr1 : a.effects.foldl (T.effStep a [k] s) (s, [], []) = r1 at h1 h2 h3 h4 hk
+  generalize hr2 : a.effects.foldl (T.effStep a [k'] s') (s', [], []) = r2 at h1 h2 h3 h4 hk
+  obtain ⟨t, del, ch⟩ := r1
+  obtain ⟨t', del', ch'⟩ := r2
+  simp only at h1 h2 h3 h4 hk
+  obtain ⟨rfl, rfl⟩ := Prod.mk.injEq _ _ _ _ ▸ h4
+  obtain ⟨d1, d2, d3⟩ := dels_agree hE hp del hk.1 h1 h2 h3
+  -- The choices kept, all on param 0, with their slot.
+  let L := (ch.filter fun (_, p, _) => !del.contains p).map fun (v, _, vs) => (v, vs)
+  have hch : ∀ kk, (ch.filter fun (_, p, _) => !del.contains p).map
+      (fun (v, p, vs) => (v, [kk].getD p 0, vs)) = L.map fun (v, vs) => (v, kk, vs) := by
+    intro kk
+    simp only [L, List.map_map]
+    apply List.map_congr_left
+    intro c hc
+    have := (hk.2 c (List.mem_filter.mp hc).1).1
+    obtain ⟨v, p, vs⟩ := c
+    simp only at this
+    subst this
+    simp
+  rw [hch k, hch k', picks_slot L k, picks_slot L k', List.map_map, List.map_map]
+  have hvars : ∀ pk ∈ TS.picks (L.map fun (v, vs) => (v, 0, vs)), ∀ c ∈ pk, OfEnt T e c.1 := by
+    intro pk hpk c hc
+    obtain ⟨c', hc', heq⟩ := mem_picks_var _ pk hpk c hc
+    simp only [L, List.map_map, List.mem_map] at hc'
+    obtain ⟨c0, hc0, rfl⟩ := hc'
+    rw [heq]
+    exact (hk.2 c0 (List.mem_filter.mp hc0).1).2
+  simp only [List.map_map]
+  apply both_map
+  intro pk hpk
+  exact applyPick_agree pk (hvars pk (by simpa [L, List.map_map] using hpk)) d1 d2 d3
 
 end RdraIsh.Deep

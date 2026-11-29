@@ -307,47 +307,57 @@ def picks : List (Nat × Nat × List Nat) → List (List (Nat × Nat × Nat))
   | [] => [[]]
   | (v, k, vs) :: rest => vs.flatMap fun x => (picks rest).map ((v, k, x) :: ·)
 
+/-- The accumulator of the effects: the state so far, the params deleted, the choices left. -/
+abbrev Acc := State × List Nat × List (Nat × Nat × List Nat)
+
+/-- One effect of action `a` under binding `b`, on the pre-state `s` (`each_successor`'s loop):
+a create, an assignment and a transition with one target write at once, a delete and a choice
+are kept for later. -/
+def effStep (a : Action) (b : List Nat) (s : State) : Acc → Eff → Acc
+  | (t, del, ch), .create p =>
+    match T.ent? (a.params.getD p ⟨0, .existing⟩).ent with
+    | some en => (setV t en.exists (b.getD p 0) 1, del, ch)
+    | none => (t, del, ch)
+  | (t, del, ch), .delete p => (t, del ++ [p], ch)
+  | (t, del, ch), .assign v p rhs =>
+    let x := match rhs with
+      | .lit x => x
+      | .param q =>
+        match (T.var? v).map (·.dom) with
+        | some (Dom.inst _ true) => b.getD q 0 + 1
+        | _ => b.getD q 0
+    (setV t v (b.getD p 0) x, del, ch)
+  | (t, del, ch), .trans v p arms =>
+    match (arms.filter (·.src == getV s v (b.getD p 0))).map (·.dst) with
+    | [] => (t, del, ch)
+    | [x] => (setV t v (b.getD p 0) x, del, ch)
+    | xs => (t, del, ch ++ [(v, p, xs)])
+  | (t, del, ch), .choose v p vs => (t, del, ch ++ [(v, p, vs)])
+  | (t, del, ch), .tick => (t, del, ch)
+
+/-- A delete of param `p` (`each_successor`, after the loop): the row's columns back at base,
+its existence deleted; its owners and run marks kept. -/
+def delStep (a : Action) (b : List Nat) (t : State) (p : Nat) : State :=
+  match T.ent? (a.params.getD p ⟨0, .existing⟩).ent with
+  | some en =>
+    let t := en.columns.foldl (fun t v =>
+      setV t v (b.getD p 0) ((T.var? v).map (·.base) |>.getD 0)) t
+    setV t en.exists (b.getD p 0) 2
+  | none => t
+
+/-- One pick of the choices, applied. -/
+def applyPick (t : State) (pk : List (Nat × Nat × Nat)) : State :=
+  pk.foldl (fun t (v, k, x) => setV t v k x) t
+
 /-- The successors of action `a` under binding `b` (`each_successor`): the effects but the
 choices applied to `s` in order, then the deletes (a deleted row's columns at base, its
 existence deleted, its owners and run marks kept), then one successor per pick of the choices
 on rows not deleted. -/
 def effects (a : Action) (b : List Nat) (s : State) : List State :=
-  let slot (p : Nat) := b.getD p 0
-  let entOf (p : Nat) := (a.params.getD p ⟨0, .existing⟩).ent
-  let step : State × List Nat × List (Nat × Nat × List Nat) → Eff →
-      State × List Nat × List (Nat × Nat × List Nat)
-    | (t, del, ch), .create p =>
-      match T.ent? (entOf p) with
-      | some en => (setV t en.exists (slot p) 1, del, ch)
-      | none => (t, del, ch)
-    | (t, del, ch), .delete p => (t, del ++ [p], ch)
-    | (t, del, ch), .assign v p rhs =>
-      let x := match rhs with
-        | .lit x => x
-        | .param q =>
-          match (T.var? v).map (·.dom) with
-          | some (Dom.inst _ true) => slot q + 1
-          | _ => slot q
-      (setV t v (slot p) x, del, ch)
-    | (t, del, ch), .trans v p arms =>
-      let from_ := getV s v (slot p)
-      match (arms.filter (·.src == from_)).map (·.dst) with
-      | [] => (t, del, ch)
-      | [x] => (setV t v (slot p) x, del, ch)
-      | xs => (t, del, ch ++ [(v, p, xs)])
-    | (t, del, ch), .choose v p vs => (t, del, ch ++ [(v, p, vs)])
-    | (t, del, ch), .tick => (t, del, ch)
-  let (t, del, ch) := a.effects.foldl step (s, [], [])
-  let t := del.foldl (fun t p =>
-    match T.ent? (entOf p) with
-    | some en =>
-      let t := en.columns.foldl (fun t v =>
-        setV t v (slot p) ((T.var? v).map (·.base) |>.getD 0)) t
-      setV t en.exists (slot p) 2
-    | none => t) t
+  let (t, del, ch) := a.effects.foldl (T.effStep a b s) (s, [], [])
+  let t := del.foldl (T.delStep a b) t
   let ch := ch.filter fun (_, p, _) => !del.contains p
-  (picks (ch.map fun (v, p, vs) => (v, slot p, vs))).map fun pk =>
-    pk.foldl (fun t (v, k, x) => setV t v k x) t
+  (picks (ch.map fun (v, p, vs) => (v, b.getD p 0, vs))).map (applyPick t)
 
 /-- How many values a domain has (`Domain::size`). -/
 def domSize : Dom → Nat
