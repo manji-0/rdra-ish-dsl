@@ -2045,6 +2045,62 @@ theorem bind_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
   have hb := rowLocal_of_local hloc
   have hy' : encRow T bi e (s.row a.ent k) = some (ex, xs) := by
     rw [← hy]; exact encRow_ev rfl rfl
+  have hEO := hc.ents
+  -- The parts of the built action.
+  have hp : b.params ≠ [] := by
+    intro h0
+    have := hb.params
+    simp [strip, h0] at this
+  have hl : ∀ x ∈ b.effects, isOwnerAssign T x = false → Built.Eff.local T bi x := by
+    intro x hx hox
+    exact hb.effects x (List.mem_filter.mpr ⟨hx, by simp [hox]⟩)
+  have ho : ∀ x ∈ b.effects, isOwnerAssign T x = true → OwnerEff T x :=
+    fun x _ hox => ownerEff_of hEO hox
+  have hOwn : ∀ o ∈ b.effects.filter (isOwnerAssign T), ∃ w p rhs, o = .assign w p rhs ∧
+      ∃ y c q, T.var? w = some y ∧ y.kind = .owner c q := by
+    intro o ho'
+    have hox := (List.mem_filter.mp ho').2
+    unfold isOwnerAssign at hox
+    split at hox
+    all_goals first
+      | (simp only [Option.any_eq_true] at hox
+         obtain ⟨y, hy, hyk⟩ := hox
+         split at hyk
+         · rename_i c q hk'
+           exact ⟨_, _, _, rfl, y, c, q, hy, hk'⟩
+         · cases hyk)
+      | cases hox
+  have hoff : OwnersApart T (b.effects.filter (isOwnerAssign T)) := by
+    intro e' en' hen'
+    obtain ⟨⟨xe, hxe, hxk⟩, hcols⟩ := entsOk_spec hEO hen'
+    refine ⟨fun o ho' w p rhs hoe hw => ?_, fun c hcm o ho' w p rhs hoe hw => ?_⟩
+    · obtain ⟨w', p', rhs', hoe', y, c, q, hy, hyk⟩ := hOwn o ho'
+      rw [hoe] at hoe'; cases hoe'
+      rw [hw, hxe] at hy; cases hy
+      rw [hxk] at hyk; cases hyk
+    · obtain ⟨w', p', rhs', hoe', y, c', q, hy, hyk⟩ := hOwn o ho'
+      rw [hoe] at hoe'; cases hoe'
+      obtain ⟨z, hz, hzk⟩ := hcols c hcm
+      rw [hw, hz] at hy; cases hy
+      rcases hzk with hzk | ⟨n, b', hzk⟩ <;> rw [hzk] at hyk <;> cases hyk
+  have hcol : ∀ v, ColVar T bi v → OffOwners T (b.effects.filter (isOwnerAssign T)) v := by
+    intro v ⟨y, hy, n, b', hyk⟩ o ho' w p rhs hoe hw
+    obtain ⟨w', p', rhs', hoe', y', c, q, hy', hyk'⟩ := hOwn o ho'
+    rw [hoe] at hoe'; cases hoe'
+    rw [hw, hy] at hy'; cases hy'
+    rw [hyk] at hyk'; cases hyk'
+  have hent : ∀ e' en', T.ent? e' = some en' → RowVar T en'.exists ∧ ∀ c ∈ en'.columns, RowVar T c := by
+    intro e' en' hen'
+    obtain ⟨⟨xe, hxe, hxk⟩, hcols⟩ := entsOk_spec hEO hen'
+    exact ⟨⟨xe, hxe, Or.inl ⟨e', hxk⟩⟩, fun c hcm => rowVar_of_ofEnt (hcols c hcm)⟩
+  -- The successors: the row part's from `enc s`, owner columns laid over, owners assigned.
+  have hsucc : T.effects b (k :: ps) (enc1 M T s) =
+      (T.effects (strip T b) [k] (enc M T s)).map
+        (fun t₀ => setOwners T (k :: ps) k (b.effects.filter (isOwnerAssign T))
+          (zmap (ownerCols M T s) t₀)) := by
+    rw [effects_owners hp rfl hl ho hoff hcol, enc1,
+      effects_comm (rowComm_ovl M s) hent hb.effects, List.map_map]
+    rfl
   sorry
 
 end RdraIsh.Deep
