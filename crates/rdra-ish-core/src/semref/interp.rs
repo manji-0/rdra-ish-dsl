@@ -1004,6 +1004,14 @@ impl Reader<'_> {
                 }
             }
         }
+        // A rule name another rule or a property id takes is renamed apart by the build
+        // (`_2`, `_3`, ..), a reading of the names this interpreter does not restate.
+        let mut taken: HashSet<&str> = (m.temporal_properties.iter())
+            .map(|p| p.id.as_str())
+            .collect();
+        if !rules.iter().all(|r| taken.insert(r.name.as_str())) {
+            return out("a rule name another rule or a property takes");
+        }
         Ok(rules)
     }
 

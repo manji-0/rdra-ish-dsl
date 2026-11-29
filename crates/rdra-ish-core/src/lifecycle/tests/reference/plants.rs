@@ -296,3 +296,29 @@ fn a_trace_up_to_symmetry_is_held_to_the_reference() {
         );
     });
 }
+
+/// Two generated rule names that coincide (`Check_Cart_Line_qty_0` of `Cart.Line_qty` and of
+/// `Cart_Line.qty`) are renamed apart by the build, which the reference does not restate: it
+/// refuses the model, so no check of it reads a rule by a name the system does not have.
+#[test]
+fn rule_names_the_build_renames_apart_are_outside_the_subset() {
+    let src = "entity Cart \"cart\" { id: Int @pk  Line_qty: Int @default(\"1\") @check(Line_qty >= 1) }\n\
+entity Cart_Line \"line\" { id: Int @pk  qty: Int @default(\"1\") @check(qty >= 1) }\n\
+usecase AddCart \"add\"\nusecase AddLine \"add\"\nusecase ClearQty \"clear\"\n\
+creates(AddCart, Cart)\ncreates(AddLine, Cart_Line)\nsets(ClearQty, Cart_Line.qty == 0)\n";
+    let model = try_model(src).expect("the model builds");
+    let ts = TransitionSystem::build(&model, one(), &Scope::ALL).ts;
+    assert!(ts.reference().is_none());
+    assert_eq!(
+        ts.unreferenced(&model, &Scope::ALL).as_deref(),
+        Some("outside the subset: a rule name another rule or a property takes")
+    );
+    let run = ts.clone().run(Caps::new(usize::MAX, CERTIFY_STATES));
+    let violated: Vec<&str> = (run.diags.iter())
+        .filter_map(|d| match &d.diag {
+            StateDiag::ConstraintViolated { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(violated, ["Check_Cart_Line_qty_0_2"]);
+}
