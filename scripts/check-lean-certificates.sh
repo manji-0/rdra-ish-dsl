@@ -174,3 +174,4 @@ done
 echo "check-lean-certificates: every certificate accepted, every planted fault rejected"
 "$root/scripts/check-lean-partitions.sh" --profile "$profile"
 "$root/scripts/check-lean-syntax.sh" --profile "$profile"
+"$root/scripts/check-lean-deep.sh" --profile "$profile"

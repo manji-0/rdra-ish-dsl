@@ -63,6 +63,8 @@
 //! key facts `analysis::fk` writes (`SemanticModel::foreign_keys`), and the parser and
 //! `build_model`, which both sides read.
 
+mod deep;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::model::{

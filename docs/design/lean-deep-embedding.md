@@ -39,17 +39,40 @@ theorems that then become possible.
 Each fragment keeps the shapes of `semref/interp.rs::RefModel` where it has them, so that a
 model can be carried from Rust to Lean without a second reading of the `SemanticModel`.
 
-## Checking the Rust code against it
+## Comparing with the Rust builder
 
-The next step is an executable, as `syntax-check` is one: Rust writes each model of
-the corpus and the samples that is in the fragment as JSON (the reference's `RefModel`,
-which `semref` already reads from the `SemanticModel`), together with the graph the native
-checker explores; the Lean executable reads both, explores the model with `Model.explore`,
-and compares states, edges and violated rules by names. It would hold the builder and the
-reference to a third, independent reading on every model CI runs, as `certify` holds the
-builder to the reference today.
+`lake exe deep-check` (`proofs/lean/DeepCheckMain.lean`) holds the builder to the deep
+semantics, as `syntax-check` holds it to the slot syntax. The ignored Rust test
+`dump_deep_models` (`lifecycle/tests/reference/deep.rs`) writes one JSON line per model and
+bound: the model as a `Deep.Model` (`semref/interp/deep.rs::RefModel::to_deep_json`, from the
+reference's `RefModel`, so the `SemanticModel` is not read a second time), and the builder's
+whole run decoded to deep states through the decoder `certify` uses
+(`refcheck.rs::TransitionSystem::decoded_run`): initial states, reachable states, labelled
+edges and violated rules. The rules the keys add are not written; Lean derives them
+(`Model.keyRules`). For each line the checker computes `Model.inits`, the states and edges a
+search by `Model.succ` reaches, and the rules `Model.ruleHolds` finds broken, and requires
+each to equal the builder's. `scripts/check-lean-deep.sh` runs both, then plants four faults
+in copies of the dump (an initial state dropped, a reached state's value changed, an edge
+relabelled, a violated rule left out) and requires each to be reported; CI runs it after
+`check-lean-syntax.sh`.
+
+The models are every corpus case and formal-verification sample in the reference's subset,
+at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
+reference harness's random and keyed models: 409 models, 81,638 states and 463,099 edges on
+2026-11-29, about five seconds in Lean. The reference's subset has no variations, copies or
+split use cases, so Core₃'s and Core₅'s additions are held to the Rust tool only through the
+examples of `Deep/Example.lean`.
 
 ## What the deep embedding found
+
+- **`!=` between two columns, and the literal `present`.** The first run of `deep-check`
+  differed from the builder on 18 models, from two faults of the Lean definitions, which
+  followed semantics.md where it was wrong or silent: D5 said `==` and `!=` between two
+  columns hold only when both are non-null, so `qty != lim` failed on two null columns, where
+  the language reference and the Rust code (corpus case `safety_null_columns_ne`, #355) make
+  `!=` the negation of `==`; and `col == present`, which asks whether a column of any type is
+  non-null, matched only a `{null, present}` column. Both are fixed in `Deep/Semantics.lean`
+  (`cmpCols`, `eqLit`) and the D5 wording in semantics.md.
 
 - **A use case that creates a child while it deletes the child's parent breaks
   `DanglingKey_*`.** D9's guard reads the pre-state, where the new child is absent, so the

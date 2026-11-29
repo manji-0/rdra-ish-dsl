@@ -212,8 +212,9 @@ false in every state, and `not`, `and`, and `or` are Boolean.
   number". `⊥` is `==` only to `⊥`, is `!=` to every number, and is never ordered. So when
   `x = ⊥`, `x < 3`, `x >= 1`, and `x == 3` are false and `x != 3` is true. Otherwise the two
   sides compare as values of one domain.
-- **Two columns.** `==` and `!=` between two nullable columns hold only when both are
-  non-null, as in SQL, so two `⊥` columns are not equal. `col == null` holds on `⊥`.
+- **Two columns.** `==` between two nullable columns holds only when both are non-null and
+  equal, as in SQL, so two `⊥` columns are not equal; `!=` is the negation of `==`, so a `⊥`
+  column meets every `!=`. `col == null` holds on `⊥`.
 - **Owners.** An owner compared with a row is "linked to that row". An unlinked owner (`⊥`)
   is linked to no row.
 - **Sets.** `t in (v₁, …)` is the disjunction of `t == vᵢ`, and `not in` is its negation.
