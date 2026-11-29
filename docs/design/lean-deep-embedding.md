@@ -31,8 +31,8 @@ theorems that then become possible.
 | `Core₁` | `relate` keys of shape N:1, 1:N, 1:1: owners, their start, the parent a create binds, delete guards, the key rules | D2 owners, D4 clause 3, D7 `Parent`, D8 owner effects, D9, D16 key rules | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` |
 | `Core₂` | conditions on other rows: parents, children, free rows; quantifiers `.has`, `.none`, `.at_most`, `.at_least`, `.exactly` and the quantifier rules | D5 quantifiers, D6 "Conditions as guards", D16 `Quantifier_*` | `proofs/lean/RdraIsh/Deep/`; `explore_sound` |
 | `Core₃` | variations and `chooses`, copies from the step's row and its parent | D4 clause 2, D8 copies and choices | `proofs/lean/RdraIsh/Deep/` |
-| `Core₄` | use cases over two entities one key joins: two rows a step binds, the child created under or moved to the parent it writes | D6 groups, D7, D8 owner effects | next |
-| `Core₅` | split use cases and run marks, events and counted triggers, `drives`, the clock | D10, D11, D12 | |
+| `Core₄` | use cases over two entities one key joins: two rows a step binds, the child created under or moved to the parent it writes | D6 groups, D7, D8 owner effects | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` with `NoSwap` |
+| `Core₅` | split use cases and run marks, events and counted triggers, `drives`, the clock | D10, D11, D12 | next |
 | Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
 
 Each fragment keeps the shapes of `semref/interp.rs::RefModel` where it has them, so that a
@@ -47,6 +47,16 @@ checker explores; the Lean executable reads both, explores the model with `Model
 and compares states, edges and violated rules by names. It would hold the builder and the
 reference to a third, independent reading on every model CI runs, as `certify` holds the
 builder to the reference today.
+
+## What the deep embedding found
+
+- **A use case that creates a child while it deletes the child's parent breaks
+  `DanglingKey_*`.** D9's guard reads the pre-state, where the new child is absent, so the
+  delete passes and the child is left naming a deleted parent. The Rust tool reports the same
+  counterexample (`Deep.ExampleTwo.swap_violated`); `dangling_holds` holds for every model
+  without such a use case (`NoSwap`). The language could reject the pair outright, as it
+  rejects other conflicting effects; that is a decision for the language, not a fault of the
+  checker.
 
 ## Theorems to come
 

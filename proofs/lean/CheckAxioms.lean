@@ -424,3 +424,16 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.ExampleVariation.initial_states
 #print axioms RdraIsh.Deep.ExampleVariation.explored_states
 #print axioms RdraIsh.Deep.ExampleVariation.violated_rules
+#print axioms RdraIsh.Deep.getD_set
+#print axioms RdraIsh.Deep.deleteOkExcept_no_child
+#print axioms RdraIsh.Deep.ownerSkip_of_create
+#print axioms RdraIsh.Deep.rows2_owners
+#print axioms RdraIsh.Deep.Act.mem_post2
+#print axioms RdraIsh.Deep.Act.rows2_shape
+#print axioms RdraIsh.Deep.Kind.ex_of_mem_slots
+#print axioms RdraIsh.Deep.State.row_put2
+#print axioms RdraIsh.Deep.State.lt_length_of_rows'
+#print axioms RdraIsh.Deep.ExampleTwo.explored_states
+#print axioms RdraIsh.Deep.ExampleTwo.no_violation
+#print axioms RdraIsh.Deep.ExampleTwo.swap_states
+#print axioms RdraIsh.Deep.ExampleTwo.swap_violated

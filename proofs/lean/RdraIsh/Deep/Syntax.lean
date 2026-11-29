@@ -8,7 +8,7 @@ reference of the Rust code (`semref/interp.rs::RefModel`), which reads the same 
 more from the `SemanticModel`; the definitions they denote are D1 to D16 of
 docs/theory/semantics.md.
 
-The fragment, `Core₃`:
+The fragment, `Core₄`:
 
 - entities with Enum, Bool and Int columns, each with or without `@null` and a default, and
   `@null` columns of any other type, which hold only `null` or `present` (D2, D3);
@@ -29,12 +29,18 @@ The fragment, `Core₃`:
   created row forks over the values of a variation column the step does not write, and
   `chooses` lists the values a step may give (D8);
 - copies, `sets(UC, E.c == F.d)`, from another column of the step's row or from the parent it
-  names (D8).
+  names (D8);
+- use cases that write two entities one key joins (one transaction group, D6): a created child
+  takes the other row as its owner, an existing child moves to a created parent (under
+  `.optional()`, only an unlinked one), and an existing child beside an update or delete of the
+  parent must belong to it (D7, D8); a delete of the parent spares a child the same step
+  deletes (D9).
 
 `Core₀` is the fragment without keys and with guards on the step's row only; `Core₁` adds the
-keys, `Core₂` the guards on other rows and the quantifiers.
+keys, `Core₂` the guards on other rows and the quantifiers, `Core₃` the variations and copies.
 
-Left for later fragments: use cases over two entities, copies from a row the step writes, split use cases and run marks, events, `drives`, the clock, multi-entity
+Left for later fragments: use cases over three entities or two no key joins (split use
+cases), copies from the other row a step writes, split use cases and run marks, events, `drives`, the clock, multi-entity
 rules, `after` assertions and temporal properties.
 docs/design/lean-deep-embedding.md gives the order.
 
@@ -168,6 +174,8 @@ inductive At where
   | child (ent key : Nat)
   /-- Some present row of `ent`, which no key joins to the step's row. -/
   | free (ent : Nat)
+  /-- The other row a two-entity step writes: the post-state when created, else the pre-state. -/
+  | other
   deriving DecidableEq, Repr
 
 /-- The atoms of a guard on one entity, the row they read, and the quantifiers that hang off
@@ -217,7 +225,22 @@ structure Write where
   choices : List Choice
   deriving DecidableEq, Repr
 
-/-- The action of a use case on one entity (D6). -/
+/-- How the two rows of a two-entity step are joined (D6): the step's main row is the child
+on its key `key` (`childOf`), or the other row is the child on its key `key` (`parentOf`). -/
+inductive Link where
+  | childOf (key : Nat)
+  | parentOf (key : Nat)
+  deriving DecidableEq, Repr
+
+/-- The second row of a use case that writes two entities one key joins. -/
+structure Other where
+  ent : Nat
+  kind : Kind
+  writes : List Write := []
+  link : Link
+  deriving DecidableEq, Repr
+
+/-- The action of a use case on one entity, or on two one key joins (D6). -/
 structure Act where
   name : String
   ent : Nat
@@ -226,6 +249,8 @@ structure Act where
   post-state of a created one. -/
   guard : Guard := []
   writes : List Write := []
+  /-- The second row, for a use case that writes two entities. -/
+  other : Option Other := none
   deriving DecidableEq, Repr
 
 /-- What a state rule says (D16). `row e φ`: `φ` holds on every present slot of entity `e`.
