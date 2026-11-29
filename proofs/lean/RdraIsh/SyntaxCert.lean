@@ -118,6 +118,19 @@ structure Data where
   guards : List (List RPred)
   effs : List (List REff)
   outside : List String
+  /-- Where each entity's existence, each column and each owner starts in the state's bytes
+  (`TransitionSystem::offset`), the bytes of no entity (the clock), and the state's length. -/
+  exoff : List Nat := []
+  coff : List Nat := []
+  ooff : List Nat := []
+  free : List Nat := []
+  len : Nat := 0
+  /-- `Group::apply` on a few states: each a permutation (every class's slots, class by
+  class), a state and the image the code computed. -/
+  samples : List (List Nat × List Nat × List Nat) := []
+  /-- The predicates outside guards (invariants and their premises, `after` assertions,
+  property and `can_reach` predicates), each with its rows as parameters. -/
+  checks : List (List Nat × RPred) := []
 
 namespace Data
 
@@ -330,13 +343,91 @@ def check : Bool :=
   d.wellFormed && d.outside.isEmpty && d.checkWfGuards && d.checkWfEffs && d.checkNewCreate &&
     d.checkEarlierMark && d.checkG1 && d.checkG2 && d.checkG3 && d.checkG4 && d.checkG6
 
+/-! ## The predicates outside guards -/
+
+/-- A check's rows as parameters: each is bound where the evaluator reads it (present, or
+present or deleted), as an `Existing` parameter is. -/
+def checkPs (ps : List Nat) : List (Nat × RRole) := ps.map fun e => (e, .existing)
+
+/-- Every check is well typed (and meets `G6`, which holds of `Existing` parameters). -/
+def checkChecksWf : Bool :=
+  d.checks.all fun (ps, φ) => d.pwf (checkPs ps) [] φ && g6 (checkPs ps) φ
+
+/-- Every check meets `G1`. -/
+def checkChecksG1 : Bool := d.checks.all fun (_, φ) => d.g1 φ
+
+/-! ## `Group::apply` against `act` -/
+
+def exoffOf (e : Nat) : Nat := d.exoff.getD e 0
+def coffOf (c : Nat) : Nat := d.coff.getD c 0
+def ooffOf (o : Nat) : Nat := d.ooff.getD o 0
+
+/-- Where class `κ`'s slots start in a permutation (`Class::first`). -/
+def firstOf (κ : Nat) : Nat := (d.n.take κ).foldl (· + ·) 0
+
+/-- Where `perm` takes slot `k` of class `κ`; past the class's slots, `k`. -/
+def fR (perm : Array Nat) (κ k : Nat) : Nat :=
+  if k < d.nOf κ then perm.getD (d.firstOf κ + k) k else k
+
+/-- `rel` on an owner's byte: `0` is `null` when the owner is optional, and slot `k` is
+`k + 1` there. -/
+def relB (perm : Array Nat) (o v : Nat) : Nat :=
+  if d.optOf o then (if v == 0 then 0 else d.fR perm (d.pcls o) (v - 1) + 1)
+  else d.fR perm (d.pcls o) v
+
+/-- `act`, byte by byte: slot `k` of each existence, column and owner goes to `perm`'s image
+of `k` in its class, an owner on a row that is not absent relabelled; the clock stays. -/
+def actOk (perm s out : Array Nat) : Bool :=
+  ((List.range d.cls.length).all fun e => (List.range (d.nOf (d.clsOf e))).all fun k =>
+    out.getD (d.exoffOf e + d.fR perm (d.clsOf e) k) 0 == s.getD (d.exoffOf e + k) 0) &&
+  ((List.range d.cent.length).all fun c =>
+    (List.range (d.nOf (d.clsOf (d.centOf c)))).all fun k =>
+      out.getD (d.coffOf c + d.fR perm (d.clsOf (d.centOf c)) k) 0 ==
+        s.getD (d.coffOf c + k) 0) &&
+  ((List.range d.child.length).all fun o =>
+    (List.range (d.nOf (d.clsOf (d.childOf o)))).all fun k =>
+      out.getD (d.ooffOf o + d.fR perm (d.clsOf (d.childOf o)) k) 0 ==
+        (if s.getD (d.exoffOf (d.childOf o) + k) 0 == 0 then s.getD (d.ooffOf o + k) 0
+        else d.relB perm o (s.getD (d.ooffOf o + k) 0))) &&
+  d.free.all fun i => out.getD i 0 == s.getD i 0
+
+/-- `perm` permutes the slots of each class. -/
+def permOk (perm : Array Nat) : Bool :=
+  perm.size == d.n.foldl (· + ·) 0 &&
+    (List.range d.n.length).all fun κ =>
+      ((List.range (d.nOf κ)).map (d.fR perm κ)).mergeSort == List.range (d.nOf κ)
+
+/-- The offsets cover each byte of the state once. -/
+def layoutOk : Bool :=
+  d.exoff.length == d.cls.length && d.coff.length == d.cent.length &&
+    d.ooff.length == d.child.length &&
+    ((List.range d.cls.length).flatMap (fun e =>
+        (List.range (d.nOf (d.clsOf e))).map (d.exoffOf e + ·)) ++
+      (List.range d.cent.length).flatMap (fun c =>
+        (List.range (d.nOf (d.clsOf (d.centOf c)))).map (d.coffOf c + ·)) ++
+      (List.range d.child.length).flatMap (fun o =>
+        (List.range (d.nOf (d.clsOf (d.childOf o)))).map (d.ooffOf o + ·)) ++
+      d.free).mergeSort == List.range d.len
+
+/-- Every sample's image is `act` of its state under its permutation. -/
+def checkAct : Bool :=
+  !d.samples.isEmpty && d.samples.all fun (p, s, out) =>
+    d.permOk p.toArray && s.length == d.len && out.length == d.len &&
+      d.actOk p.toArray s.toArray out.toArray
+
+/-- The checks C17 adds to `check`. -/
+def checkGroup : Bool :=
+  d.layoutOk && d.checkAct && d.checkChecksWf && d.checkChecksG1
+
 /-- The parts `check` fails, by name, for the executable's report. -/
 def failures : List String :=
   [("well-formed", d.wellFormed), ("syntax", d.outside.isEmpty),
     ("WF.guards", d.checkWfGuards), ("WF.effs", d.checkWfEffs),
     ("Built.new_create", d.checkNewCreate), ("Built.earlier_mark", d.checkEarlierMark),
     ("Hyp.g1", d.checkG1), ("Hyp.g2", d.checkG2), ("Hyp.g3", d.checkG3),
-    ("Hyp.g4", d.checkG4), ("Hyp.g6", d.checkG6)].filterMap fun (n, ok) =>
+    ("Hyp.g4", d.checkG4), ("Hyp.g6", d.checkG6), ("layout", d.layoutOk),
+    ("act", d.checkAct), ("checks.wf", d.checkChecksWf),
+    ("checks.g1", d.checkChecksG1)].filterMap fun (n, ok) =>
       if ok then none else some n
 
 end Data

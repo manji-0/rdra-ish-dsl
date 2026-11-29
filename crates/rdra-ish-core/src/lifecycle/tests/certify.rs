@@ -482,7 +482,8 @@ fn dump_syntax_certificates() {
     let mut out = std::io::BufWriter::new(std::fs::File::create(&path).expect("create"));
     let mut seen = std::collections::HashSet::new();
     let (mut built, mut written, mut actions, mut outer, mut moving) = (0, 0, 0, 0, 0);
-    let mut of_cones = 0;
+    let (mut of_cones, mut checks, mut unchecked, mut samples) = (0, 0, 0, 0);
+    let len = |cert: &serde_json::Value, k: &str| cert[k].as_array().map_or(0, Vec::len);
     let mut models = BTreeSet::new();
     for (name, ts) in systems() {
         // `systems` builds each model at `Bounds::STATES`, then at `Bounds::VERIFY`.
@@ -507,6 +508,9 @@ fn dump_syntax_certificates() {
             written += 1;
             of_cones += usize::from(!what.is_empty());
             actions += sys.actions.len();
+            checks += len(&cert, "checks");
+            unchecked += len(&cert, "unchecked");
+            samples += len(&cert, "samples");
             outer += (sys.actions.iter())
                 .flat_map(|a| &a.guards)
                 .filter(|g| outer_bound_reads(&g.pred, 0))
@@ -522,7 +526,8 @@ fn dump_syntax_certificates() {
     eprintln!(
         "{} models, {built} systems and cones, {written} distinct certificates ({of_cones} of \
          cones, {actions} actions, {outer} guards reading an outer quantifier's slot, {moving} \
-         with a class that moves) written to {path}",
+         with a class that moves, {checks} checks outside guards and {unchecked} left out, \
+         {samples} samples of Group::apply) written to {path}",
         models.len()
     );
     assert!(
