@@ -144,9 +144,61 @@ impl Builder<'_> {
     /// the first column of two values or more of a pre-existing entity another base value,
     /// `semref_guard` drops each guard of the actions named `Close` that reads a column `flag`,
     /// and `semref_rule`, `semref_rule_true` and `semref_rule_name` negate the body of every
-    /// invariant, make it `true`, and rename it.
+    /// invariant, make it `true`, and rename it. On keys: `semref_owner_start` starts every
+    /// owner that starts at any parent slot at its own index instead, `semref_owner_assign`
+    /// gives every child an action links parent slot 0 in place of the bound parent,
+    /// `semref_owner_guard` drops every guard that a child belongs to the parent the step
+    /// writes, and `semref_restrict` every delete guard of a restricting key. On quantifiers
+    /// (`plant_quantifier`): `semref_count` counts one more, and `semref_quant_link` drops the
+    /// key a quantifier's rows are linked by.
     fn plant_reference_fault(&mut self) {
         use super::explore::symmetry::dropped;
+        use super::types::{GuardWhy, Rhs};
+        if dropped("semref_owner_start") {
+            for decl in &mut self.ts.vars {
+                if matches!(decl.kind, VarKind::Owner { .. }) && decl.start == Start::Any {
+                    decl.start = Start::Identity;
+                }
+            }
+        }
+        if dropped("semref_owner_assign") {
+            let owners: HashSet<VarId> = (self.ts.var_ids())
+                .filter(|v| matches!(self.ts.var(*v).kind, VarKind::Owner { .. }))
+                .collect();
+            for a in &mut self.ts.actions {
+                for e in &mut a.effects {
+                    if let Effect::Assign { var, rhs, .. } = e {
+                        if owners.contains(var) && matches!(rhs, Rhs::Param(_)) {
+                            let optional = matches!(
+                                self.ts.vars[var.index()].domain,
+                                Domain::Instance { optional: true, .. }
+                            );
+                            *rhs = Rhs::Lit(Value(u8::from(optional)));
+                        }
+                    }
+                }
+            }
+        }
+        for a in &mut self.ts.actions {
+            a.guards.retain(|g| match g.why {
+                GuardWhy::Owner => !dropped("semref_owner_guard"),
+                GuardWhy::Restrict { .. } => !dropped("semref_restrict"),
+                _ => true,
+            });
+        }
+        if dropped("semref_count") || dropped("semref_quant_link") {
+            let owners: HashSet<VarId> = (self.ts.var_ids())
+                .filter(|v| matches!(self.ts.var(*v).kind, VarKind::Owner { .. }))
+                .collect();
+            let unlink = dropped("semref_quant_link");
+            let mut preds: Vec<&mut Pred> = (self.ts.actions.iter_mut())
+                .flat_map(|a| a.guards.iter_mut().map(|g| &mut g.pred))
+                .chain(self.ts.invariants.iter_mut().map(|i| &mut i.body))
+                .collect();
+            for p in &mut preds {
+                plant_quantifier(p, &owners, unlink, false);
+            }
+        }
         if dropped("semref_initial") {
             let ts = &self.ts;
             let var = (ts.entities.iter())
@@ -188,6 +240,33 @@ impl Builder<'_> {
                 inv.name.push_str("_planted");
             }
         }
+    }
+}
+
+/// The quantifier plants of `Builder::plant_reference_fault`: `semref_count` counts one more
+/// in every `Count` (`unlink` false), and `semref_quant_link` makes every comparison of an
+/// owner inside a quantifier's body `true`, so it counts rows of every parent.
+#[cfg(any(test, feature = "shadow"))]
+fn plant_quantifier(p: &mut Pred, owners: &HashSet<VarId>, unlink: bool, inside: bool) {
+    let owner = |t: &Term| matches!(t, Term::Slot { var, .. } if owners.contains(var));
+    match p {
+        Pred::Cmp(a, _, b) if unlink && inside && (owner(a) || owner(b)) => *p = Pred::True,
+        Pred::Not(x) => plant_quantifier(x, owners, unlink, inside),
+        Pred::And(xs) | Pred::Or(xs) => {
+            for x in xs {
+                plant_quantifier(x, owners, unlink, inside);
+            }
+        }
+        Pred::Forall { body, .. } | Pred::Exists { body, .. } => {
+            plant_quantifier(body, owners, unlink, true)
+        }
+        Pred::Count { body, n, .. } => {
+            if !unlink {
+                *n = n.saturating_add(1);
+            }
+            plant_quantifier(body, owners, unlink, true)
+        }
+        _ => {}
     }
 }
 

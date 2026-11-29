@@ -21,6 +21,18 @@
   ×5.7 of the run on the samples it compares (docs/theory I1, N11;
   docs/design/certificate-plan.md C20, C28).
 
+- The reference interpreter's subset takes in keys and quantifiers: `relate` keys of shape
+  N:1, 1:N and 1:1 with child-side ranges, `.optional()` and `.on_delete` (owners and their
+  start, the parent a created child takes, the delete guard, `MinCard_*`, `MaxCard_*`,
+  `Unique_*` and `DanglingKey_*`), a child and its parent written in one step, guards on a
+  parent, a child or an unjoined row, `.has`, `.none`, `.at_most`, `.at_least` and
+  `.exactly` on a guard, and quantifier rules. The probe, the trace checks and
+  `verify --certify` now run on 74 of the 122 corpus and formal-verification models (38
+  before); every larger sample stays outside the subset. A model with more than 1,024 initial
+  states is not probed, since owners that start at any parent slot multiply them. Default `verify` on the samples
+  that enter costs 0.5–6.3 M instructions more a run, and stdout is unchanged
+  (docs/design/certificate-plan.md C28).
+
 - `.present()` on an `eventually` or `leads_to` property asks its goal for a present row:
   `leads_to(p, q).present()` is `(present /\ link /\ p) ~> (present /\ q)`, and
   `eventually(x).present()` is `[](present /\ link => <>(present /\ x))`, with `present` the
