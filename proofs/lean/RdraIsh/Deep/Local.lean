@@ -157,6 +157,11 @@ def builtPosts (T : TS) (ei : Nat) (en : Built.Ent) (vars : List Nat) (b : Built
   ((T.effects b [0] s).filter fun t => b.guards.all fun g => T.eval s t [0] [] g).map fun t =>
     (getV t en.exists 0, vars.map fun v => (v, getV t v 0))
 
+/-- No element twice. -/
+def _root_.List.Nodup' {α : Type} [BEq α] : List α → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && xs.Nodup'
+
 /-- Two lists hold the same elements. -/
 def sameSet {α : Type} [BEq α] (xs ys : List α) : Bool :=
   xs.all (ys.contains ·) && ys.all (xs.contains ·)
@@ -176,8 +181,11 @@ def actOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Built.Action) : Bool :=
         match encRow T bi e x with
         | none => false
         | some (ex, xs) =>
-          let want := (a.post m e (fun r g => rowHolds r g) (fun _ _ _ => none) [] x).map
-            (encRow T bi e)
+          let posts := a.post m e (fun r g => rowHolds r g) (fun _ _ _ => none) [] x
+          let want := posts.map (encRow T bi e)
+          -- C9: a row the step leaves is one the check ranges over (its values in the domains).
+          posts.all (fun r => r.owners.isEmpty && r.runs.isEmpty &&
+            (r.ex != .present || (rowVals T m bi e).contains r.vals)) &&
           want.all Option.isSome &&
             sameSet (want.filterMap id) (builtPosts T bi en vars b (oneRow T bi en ex xs))
   | _, _ => false
@@ -218,10 +226,18 @@ def entsOk (T : TS) : Bool :=
         | .column e _ _ => e == i
         | _ => false
 
+/-- The names the map reads are distinct: built entities (C2), built column vars per entity
+and name (C4), and built actions (C6). -/
+def namesOk (T : TS) : Bool :=
+  let cols := T.vars.filterMap fun v => match v.kind with
+    | .column e n _ => some (e, n)
+    | _ => none
+  (T.ents.map (·.name)).Nodup' && cols.Nodup' && (T.acts.map (·.name)).Nodup'
+
 /-- The check: `M` is in `Core₀`, has no clock, the initial values and vars agree, and the
 actions are the built actions, by name, each agreeing with its built action row by row. -/
 def check (M : Model) (T : TS) (β : Bounds) : Bool :=
-  M.core0 && !T.clock && entsOk T && initOk M T β && varsOk M T &&
+  M.core0 && !T.clock && namesOk T && entsOk T && initOk M T β && varsOk M T &&
     M.acts.length == T.acts.length &&
     M.acts.all fun a =>
       match T.acts.find? (·.name == a.name) with
@@ -231,6 +247,7 @@ def check (M : Model) (T : TS) (β : Bounds) : Bool :=
 /-- The first part of `check` that fails, for the checker's report. -/
 def checkWhy (M : Model) (T : TS) (β : Bounds) : String :=
   if !M.core0 then "outside Core₀" else if T.clock then "a clock"
+  else if !namesOk T then "names the map reads twice"
   else if !entsOk T then "the entities' vars"
   else if !initOk M T β then "the initial values" else if !varsOk M T then "the vars"
   else if M.acts.length != T.acts.length then s!"{M.acts.length} actions, {T.acts.length} built"
