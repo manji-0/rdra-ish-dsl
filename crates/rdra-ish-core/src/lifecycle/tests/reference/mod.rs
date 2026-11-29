@@ -195,10 +195,10 @@ shards!(builder_agrees_on_the_corpus, of 10:
 
 /// Per shard, at least how many systems it compares and how many violated rules it finds.
 /// 212 systems and 43 violated rules on 2026-11-29 (91 and 15 before keys and quantifiers),
-/// at least 205 and 40 over the shards: a case that leaves the subset, or a subset that
-/// shrinks, shows here.
+/// at least 205 and 40 over the shards and the runs of `MAIN_ONLY` (a system and a violated
+/// rule each): a case that leaves the subset, or a subset that shrinks, shows here.
 const CORPUS_AT_LEAST: [(usize, usize); 10] = [
-    (17, 3),
+    (16, 2),
     (20, 3),
     (21, 4),
     (21, 5),
@@ -207,19 +207,44 @@ const CORPUS_AT_LEAST: [(usize, usize); 10] = [
     (21, 4),
     (23, 5),
     (21, 5),
-    (21, 5),
+    (20, 4),
 ];
-const _: () = assert!(sums(&CORPUS_AT_LEAST).0 >= 205 && sums(&CORPUS_AT_LEAST).1 >= 40);
+const _: () = assert!(
+    sums(&CORPUS_AT_LEAST).0 + MAIN_ONLY.len() >= 205
+        && sums(&CORPUS_AT_LEAST).1 + MAIN_ONLY.len() >= 40
+);
 
-fn builder_agrees_on_the_corpus(shard: usize, of: usize) {
+/// The bounds of each corpus run: a case at one of them.
+fn corpus_bounds() -> [Bounds; 3] {
+    [bounds(1, 5), bounds(2, 5), bounds(2, 2)]
+}
+
+/// The corpus runs (a case and an index into `corpus_bounds`) the shards leave to
+/// `the_builder_agrees_with_the_reference_on_the_largest_corpus_runs`, on main only
+/// (.config/nextest.toml): each takes about 1.7 s in a debug build here and 8 s on the
+/// runner, so a shard that holds one passes the 8 s line of the slow list on its own.
+const MAIN_ONLY: [(&str, usize); 2] = [
+    ("cone_rise_param_on_a_stub.rdra", 1),
+    ("cone_rise_param_on_a_stub.rdra", 2),
+];
+
+/// Every corpus run: the case and its name, and the index of its bound in `corpus_bounds`.
+fn corpus_runs(cases: &[(String, String)]) -> impl Iterator<Item = (&(String, String), usize)> {
+    cases
+        .iter()
+        .flat_map(|case| (0..corpus_bounds().len()).map(move |b| (case, b)))
+}
+
+/// Whether `MAIN_ONLY` holds the run of `name` at bound `b`.
+fn main_only(name: &str, b: usize) -> bool {
+    MAIN_ONLY.contains(&(name, b))
+}
+
+/// The tally of `runs`.
+fn compare_corpus_runs<'a>(runs: impl Iterator<Item = (&'a (String, String), usize)>) -> Tally {
     let mut tally = Tally::default();
-    let cases = corpus();
-    let at = [bounds(1, 5), bounds(2, 5), bounds(2, 2)];
-    // A shard holds runs, a case at one of the bounds, so that a large case spreads over
-    // shards.
-    let runs = (0..cases.len()).flat_map(|case| (0..at.len()).map(move |b| (case, b)));
-    for (_, (case, b)) in super::shard(runs, shard, of) {
-        let (name, src) = &cases[case];
+    let at = corpus_bounds();
+    for ((name, src), b) in runs {
         let Some(model) = try_model(src) else {
             tally.skip("does not build".into(), name);
             continue;
@@ -227,6 +252,17 @@ fn builder_agrees_on_the_corpus(shard: usize, of: usize) {
         let outcome = compare(&model, &at[b]);
         tally.add(name, &at[b], outcome);
     }
+    tally
+}
+
+fn builder_agrees_on_the_corpus(shard: usize, of: usize) {
+    // A shard holds runs, a case at one of the bounds, so that a large case spreads over
+    // shards; the runs of `MAIN_ONLY` are left to the test below.
+    let cases = corpus();
+    let runs = super::shard(corpus_runs(&cases), shard, of)
+        .map(|(_, run)| run)
+        .filter(|((name, _), b)| !main_only(name, *b));
+    let tally = compare_corpus_runs(runs);
     tally.report(&format!("corpus shard {shard} of {of}"));
     let (systems, violated) = CORPUS_AT_LEAST[shard];
     assert!(
@@ -238,6 +274,34 @@ fn builder_agrees_on_the_corpus(shard: usize, of: usize) {
         tally.violated >= violated,
         "only {} violated rules",
         tally.violated
+    );
+}
+
+/// The runs of `MAIN_ONLY`, which the shards above leave out, on main only
+/// (.config/nextest.toml); its one-instance run stays in a shard. Each names a corpus case
+/// and is compared, so the shards and this test together cover every run.
+#[test]
+fn the_builder_agrees_with_the_reference_on_the_largest_corpus_runs() {
+    let cases = corpus();
+    let runs: Vec<_> = corpus_runs(&cases)
+        .filter(|((name, _), b)| main_only(name, *b))
+        .collect();
+    assert_eq!(
+        runs.len(),
+        MAIN_ONLY.len(),
+        "a run of MAIN_ONLY is no corpus run"
+    );
+    let tally = compare_corpus_runs(runs.into_iter());
+    tally.report("the largest corpus runs");
+    assert_eq!(
+        tally.systems,
+        MAIN_ONLY.len(),
+        "a run of MAIN_ONLY was skipped"
+    );
+    assert_eq!(
+        tally.violated,
+        MAIN_ONLY.len(),
+        "a run of MAIN_ONLY lost its violated rule"
     );
 }
 
