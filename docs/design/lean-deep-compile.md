@@ -72,7 +72,7 @@ check.
 `scripts/check-lean-deep.sh` runs both on the dump `deep-check` reads, and plants a dropped
 write in one built system of `Core₀`, which the local check must report.
 
-## Core₁: keys (check built, proof next)
+## Core₁: keys
 
 `Core₁` is `Core₀` with `relate` keys: guards still read only the step's row (a guard on a
 parent or a child is `Core₂`). A key adds an owner per child row (D2), a var of domain
@@ -100,12 +100,20 @@ restricting key and no other guard over another entity. The encoding adds each o
 slot `k`: `some p` as `p` on a mandatory key, `none` as `0` and `some p` as `p + 1` on an
 `.optional()` one.
 
-The proof adds three lemmas to `Core₀`'s: the bindings of a create are the model's slot times
-its owner choices; an effect `assign owner 0 (param q)` writes the encoding of `some p` for the
-parent slot `p` param `q` binds; and a D9 guard evaluates on `enc s` as `Model.deleteOk` on `s`,
-by a lemma on one child row (`compareOps` against `Dom.slotOf` agrees with the owner's
-encoding) lifted over the present slots. The initial owners (D4: Base, Identity, Any) add a
-product of starts on both sides.
+The proof (`Deep/Local1Sound.lean`) reuses `Core₀`'s for the row part and adds the key parts.
+The encoding `enc1` lays the owner columns over `enc` (`ownerCols`, `ownerAt`, `encOwner`).
+An action's successors are its row part's, from `enc s`, with the owner columns laid over and
+its owner assignments applied after (`effects_owners`, `effects_comm`: the row part commutes
+with anything that leaves the row vars alone). Its guards split into the row part's, which read
+param 0 only (`guards_split`), and the D9 guards, which read on `enc1 s` what `Model.deleteOk`
+reads on `s` (`d9_eval` on one key, lifted over the present child slots; `d9_iff` over the
+restricting keys). A create's bindings are the model's slot times its owner choices, a product
+over the mandatory keys (`ownerChoices_create`, `cartesian_fill`, `candidates_parent`), and the
+owner each assignment writes is the encoding of the owner `fillOwners` gives the created row
+(`owner_slot_create`; `rank` relates a key to its param). With Core₀'s `slot_step` on the row
+part these give one binding (`bind_step1`), one action (`act_step1`), the successors
+(`succ_enc1`), the invariant (`Inv1`, `inv_succ1`) and the reachable graphs (`reach_enc1`). The
+initial owners (D4: Base, Identity, Any) add a product of starts on both sides.
 
 `Deep/Local1.lean::check1` is the check (`keyOk` the key part, `strip` the action the row part
 reads, `ownerStartOk` the starts of D4). On 2026-11-29 the 20 systems of the dump in `Core₁` all
@@ -115,8 +123,7 @@ assign the owner `0` (unlinked) explicitly, and does on the dump's `keyed 81`.
 
 ## Next
 
-1. `Core₁`, as above.
-2. Quantifiers (`Core₂`) count rows the step does not bind; a check over one row does not reach
+1. Quantifiers (`Core₂`) count rows the step does not bind; a check over one row does not reach
    them, and needs a symbolic argument (the quantifier's body, compared on one row, and the
    count lifted by the theorem) rather than enumeration. The D9 lemma of `Core₁` is the first
    such argument.
