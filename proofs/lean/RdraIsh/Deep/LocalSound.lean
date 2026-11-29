@@ -1599,3 +1599,111 @@ def Inv (M : Model) (T : TS) (m : Nat) (s : State) : Prop :=
       (r.ex = .present → r.vals ∈ rowVals T m bi e) ∧ (r.ex = .absent → r.vals = e.baseVals)
 
 end RdraIsh.Deep
+
+/-! ## From the check's Booleans -/
+
+namespace RdraIsh.Deep
+
+variable {M : Model} {T : TS}
+
+theorem rowLocal_of_local {bi : Nat} {kind : Kind} {b : Built.Action}
+    (h : Built.Action.local T bi kind b = true) :
+    RowLocal T bi b (if kind = .create then .new else .existing) := by
+  simp only [Built.Action.local, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨hp, hg⟩, he⟩ := h
+  refine ⟨?_, hg, he⟩
+  split at hp
+  · rename_i p hps
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    rw [hps]
+    obtain ⟨pe, pr⟩ := p
+    simp_all
+  · cases hp
+
+theorem entsOk_spec (h : entsOk T = true) {bi : Nat} {en : Built.Ent}
+    (hen : T.ent? bi = some en) :
+    (∃ x, T.var? en.exists = some x ∧ x.kind = .exists bi) ∧
+      ∀ v ∈ en.columns, OfEnt T bi v := by
+  simp only [entsOk, List.all_eq_true, Bool.and_eq_true] at h
+  obtain ⟨hex, hcol⟩ := h (en, bi) (List.mem_zipIdx_iff_getElem?.mpr hen)
+  simp only [Option.any_eq_true, beq_iff_eq] at hex
+  refine ⟨hex, fun v hv => ?_⟩
+  have := hcol v hv
+  simp only [Option.any_eq_true] at this
+  obtain ⟨x, hx, hk⟩ := this
+  split at hk
+  · rename_i e n b' hxk
+    simp only [beq_iff_eq] at hk
+    subst hk
+    exact ofEnt_of_column hx hxk
+  · cases hk
+
+theorem entVars_of_entsOk (h : entsOk T = true) (bi : Nat) : EntVars T bi := fun _ hen =>
+  let ⟨⟨x, hx, hk⟩, hc⟩ := entsOk_spec h hen
+  ⟨⟨x, hx, Or.inl hk⟩, hc⟩
+
+theorem ment_of_bent (hMn : (M.ents.map (·.name)).Nodup' = true) {i bi : Nat}
+    (h : bent M T i = some bi) : ment M T bi = some i := by
+  simp only [bent, Option.bind_eq_some_iff] at h
+  obtain ⟨e, he, hf⟩ := h
+  obtain ⟨hbi, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hf
+  have hi : i < M.ents.length := (List.getElem?_eq_some_iff.mp he).1
+  have hei : M.ents[i] = e := (List.getElem?_eq_some_iff.mp he).2
+  simp only [beq_iff_eq] at hp
+  simp only [ment, Built.TS.ent?, List.getElem?_eq_getElem hbi, Option.bind_some]
+  rw [List.findIdx?_eq_some_iff_getElem]
+  refine ⟨hi, by simp [hei, hp], fun j hj => ?_⟩
+  simp only [beq_iff_eq, hp, ← hei]
+  intro hjn
+  have := nodup'_inj hMn (i := j) (j := i) (by simp; omega) (by simpa using hi)
+    (by simpa using hjn)
+  omega
+
+/-- The element of a duplicate-free-named list with a given name is the one `find?` finds. -/
+theorem find?_name {α : Type} {name : α → String} {l : List α}
+    (hn : (l.map name).Nodup' = true) {b : α} (hb : b ∈ l) :
+    l.find? (name · == name b) = some b := by
+  cases hf : l.find? (name · == name b) with
+  | none =>
+    rw [List.find?_eq_none] at hf
+    exact absurd (by simp) (hf b hb)
+  | some b' =>
+    have hb'm := List.mem_of_find?_eq_some hf
+    have hb'n : name b' = name b := by simpa using List.find?_some hf
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hb'm
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hb
+    have : i = j := nodup'_inj hn (by simpa using hi) (by simpa using hj) (by simpa using hb'n)
+    subst this
+    rfl
+
+theorem row_mem {s : State} {i k : Nat} (h : k < (s.rows i).length) : s.row i k ∈ s.rows i := by
+  simp only [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h, Option.getD_some]
+  exact List.getElem_mem h
+
+/-- What `check` says, unpacked. -/
+structure Checked (M : Model) (T : TS) (β : Bounds) : Prop where
+  core : Core0 M
+  names : namesOk T = true
+  tnames : (T.ents.map (·.name)).Nodup' = true
+  anames : (T.acts.map (·.name)).Nodup' = true
+  mnames : (M.ents.map (·.name)).Nodup' = true
+  ents : entsOk T = true
+  vars : varsOk M T = true
+  named : ∀ b ∈ T.acts, ∃ a ∈ M.acts, a.name = b.name
+  acts : ∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧
+    actOk M T β.intMax a b = true
+  init : initOk M T β = true
+
+theorem Checked.of {β : Bounds} (h : check M T β = true) : Checked M T β := by
+  simp only [check, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true,
+    beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, -⟩, hn⟩, hmn⟩, he⟩, hi⟩, hv⟩, -⟩, hnamed⟩, hacts⟩ := h
+  have hn' := hn
+  simp only [namesOk, Bool.and_eq_true] at hn'
+  refine ⟨Core0.of hc, hn, hn'.1.1.1, hn'.2, hmn, he, hv, hnamed, fun a ha => ?_, hi⟩
+  have := hacts a ha
+  split at this
+  · exact ⟨_, by assumption, this⟩
+  · cases this
+
+end RdraIsh.Deep
