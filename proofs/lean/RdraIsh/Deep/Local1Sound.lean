@@ -2013,4 +2013,38 @@ theorem guards_split {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State
       exact h1 g hgs
     · exact hd.mpr h2 g hg hd9
 
+/-- One binding of a Core₁ action: at slot `k` and parent slots `ps`, the built successors from
+`enc1 s` are the encodings of the model's successors with the owners those slots give. -/
+theorem bind_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {a : Act} {b : Built.Action}
+    (hab : actOk1 M T β.intMax a b = true) {e : Ent} {bi : Nat} {en : Built.Ent}
+    (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
+    {k : Nat} (hk : k ∈ a.slots s) (ps : List Nat)
+    (hps : a.kind = .create → ps.length = (e.keys.filter (!·.optional)).length)
+    (hps' : a.kind ≠ .create → ps = []) (t : Built.State) :
+    t ∈ (T.effects b (k :: ps) (enc1 M T s)).filter
+        (fun t => b.guards.all fun g => T.eval (enc1 M T s) t (k :: ps) [] g) ↔
+      (a.kind = .delete → M.deleteOk s a.ent k = true) ∧
+        ∃ r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none)
+            (if a.kind = .create then fillOwners e.keys ps else e.baseOwners) (s.row a.ent k),
+          t = enc1 M T (s.put a.ent k r) := by
+  simp only [actOk1, he, hbi, Bool.and_eq_true] at hab
+  obtain ⟨hkey, hrow⟩ := hab
+  have hm := ment_of_bent hc.mnames hbi
+  obtain ⟨hlt, hlen, hrowsI⟩ := hI bi en a.ent e hen hm he
+  obtain ⟨hkl, hkex⟩ := Act.ex_of_mem_slots hk
+  obtain ⟨hxr, -, -, hs, hxp, hxa, -⟩ := hrowsI _ (row_mem hkl)
+  -- The row the check reads.
+  have hxv : (s.row a.ent k).vals ∈
+      (if a.kind = .create then [e.baseVals] else rowVals T β.intMax bi e) := by
+    split
+    · rename_i hcr; rw [if_pos hcr] at hkex; simp [hxa (by rw [hkex]; decide)]
+    · rename_i hcr; rw [if_neg hcr] at hkex; exact hxp hkex
+  obtain ⟨hloc, ex, xs, hy, hposts, hsame⟩ := actOk_row hrow he hbi hen
+    (x := { ex := (s.row a.ent k).ex, vals := (s.row a.ent k).vals }) rfl rfl hxv hkex
+  have hb := rowLocal_of_local hloc
+  have hy' : encRow T bi e (s.row a.ent k) = some (ex, xs) := by
+    rw [← hy]; exact encRow_ev rfl rfl
+  sorry
+
 end RdraIsh.Deep
