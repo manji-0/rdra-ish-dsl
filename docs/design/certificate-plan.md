@@ -4,8 +4,8 @@ Status: research draft against main at 6042d0af (2026-11-28). Phases 1a (C9, C10
 (C1, C7, C8, C15), 1c (C11, C3's R half, C33) and 2a (C22, C24, C25) are implemented and
 measured (marked **Done** below). Phase 3a (C4) is implemented in its per-write form and measured
 (**Done**); its whole-state form is measured over budget and not used. Phase 5b (C6) is implemented and measured (**Done**). Phase 7b (C34, C35,
-C36) is implemented and measured (**Done**), and so are phase 9's C26 and phase 6a (C3's L
-half, C18) (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
+C36) is implemented and measured (**Done**), and so are phase 9's C26, phase 6a (C3's L
+half, C18) and phase 6b (C17) (**Done**). Nothing else here is implemented or measured. Every other cost below is an estimate. Each phase has a measurement as its exit criterion (see
 [Measurement](#measurement)).
 
 ## 0. Method and vocabulary
@@ -75,7 +75,7 @@ implementation gives a wrong verdict that nothing in the run sees.
 | # | Claim(s) | Fact now read from the code | Rust items | Today | Silent? | Path |
 |---|---|---|---|---|---|---|
 | C16 | A18, A21, T13 | `Canon::canonical` returns a member of the orbit as a function of the state (past `BRANCH_CAP` too); invariance under the group | `symmetry/canon.rs::Canon::canonical` (writes `perm`); `symmetry/mod.rs::Group::apply` | exhaustive unit test, `Twin::Canonical` (groups ≤ 1,296) | membership: **yes** (a non-member merges unrelated states, giving a wrong `ok`); invariance: no (only the state count changes; A21 needs a member chosen as a function of the state) | S |
-| C17 | A18 | the Lean model is `Group::apply`, `breaks.rs::scan`, `each_successor`; (G6) outside guards; least BFS depth | `symmetry/breaks.rs::scan`, `Group::apply` | read; paper steps | yes: a missed break gives a wrong `ok` | S |
+| C17 | A18 | the Lean model is `Group::apply`, `breaks.rs::scan`, `each_successor`; (G6) outside guards; least BFS depth | `symmetry/breaks.rs::scan`, `Group::apply`; `symmetry/spec.rs::faults` | **Done (6b): L, R**: L on the samples' and corpus' systems and cones, each with its own group (`SyntaxCheck.lean::check_sound`, `SymCheck.lean::check_inv`, `::act_tie`, `SymDepth.lean::a18_depth`); R once per group in every build (`spec.rs::faults`); `each_successor` and the presence gates read | yes, for a break the scan and `spec.rs` both miss: a wrong `ok` | S |
 | C18 | A20 | `Hyp` holds when a class is marked as not moving | `breaks.rs`, `reduce/mod.rs::fixed_why` | **Done (6a): M, `SymFix.lean::hyp_fix`** | no (marking more classes fixed is always sound if `Hyp` holds) | S |
 | C19 | N9, N10, A23 | `avoid`'s code meets the Lean acceptance criterion: Tarjan's components, fair-component bits, stops, the backward walk, the cut at `expanded`; orbit version: `is_real`, π per edge | `explore/liveness.rs::ComponentRun::avoid`, `::expanded`, `::fair_steps`; `graph.rs::Adjacency::components`; `orbit/liveness.rs::OrbitRun::decide_liveness` | M on the criterion; code read | **yes: a missed fair cycle is a wrong `ok`**; a wrong extra one is a lasso that replay rejects | D, S |
 | C20 | N11 | lasso checks share `moves`, `fair_instance`, `holds_bound`, `triggers` with the search | `lasso.rs::replay_lasso`, `::explain_property`, `::unfair_loop` | R, but shared | no for `ok`; yes for a lasso both sides misread | D |
@@ -222,16 +222,13 @@ runs it and plants twelve faults, one per clause (`WF.guards` twice, one of them
 order, `WF.effs`, `Built.new_create`, `Built.earlier_mark`, `Hyp.g1` to `Hyp.g4`, `Hyp.g6`, the
 well-formed part, `outside`); each is rejected with its clause named.
 `scripts/check-lean-certificates.sh` runs it last, in CI's `formal-verify` step, with the
-release test binary it has built. Coverage: 121 models, 242 systems, 224 distinct
+release test binary it has built. Coverage of the whole systems: 121 models, 242 systems, 224 distinct
 certificates, 1,598 actions, 1,672 guards, 2,690 effects; 112 certificates have a class that
 moves, and 12 guards read an outer quantifier's slot, where the two counting orders differ.
 Cost: CI only. The script takes about 7 s once the test binary and the Lean project are built,
 and the new Lean files add about 5 s to a cold Lean build. No user run changes. Still read:
-the dump's renaming, the semantics (C4, C5, C28), cones' own groups (a cone's scan can let a
-class move that the whole system's leaves out; only the whole system's group is checked), `X`
-and the groups `G_T` and `H`. 6b keeps from C17 what this leaves: the cones' own groups, the
-tie of the model to `Group::apply` and `breaks.rs::scan`, (G6) outside guards, least BFS
-depth, and the R pass; (G1)–(G4) and (G6) on whole systems are decided here.
+the dump's renaming, the semantics (C4, C5, C28), `X` and the groups `G_T` and `H`. The
+cones' own groups, the checks outside guards and `Group::apply` are C17 (6b).
 
 **C4, R per write (Done, 3a).** `each_successor` gets the successor only as an
 `explore/successor.rs::Successor`. Its state is a private field, so the effects can write it
@@ -509,6 +506,74 @@ group, actions and checks in the slot grammar, and run `SymCheck.lean`, a decida
 checker proved to imply `a18_holds_iff`'s hypotheses. R: a second (G1)–(G6) pass written
 from cones.md's definitions. It is a twin of `scan`, so label it as one, but it is written
 against the spec text. A failure removes the class from the group, which is sound.
+
+*Done (6b).* R: `explore/symmetry/spec.rs::faults` runs once per group, at the end of
+`Group::leaving_out` (so for `Group::of`, `G_T` included, and `Group::fixing`), in every
+build. It is written from cones.md's list of (G1)–(G4) and (G6) and shares no helper with
+`breaks.rs`. It reads every guard, effect and start, and (G1) on every invariant, premise,
+`after` assertion, property predicate and `can_reach` predicate, against the classes the
+group lets move. It asks only that a class that moves meets every clause, so it passes the
+groups that leave out more than the scan (`JointTooLarge`, `Reduced`, `Observed`). On a
+fault a debug or `shadow` build panics with `shadow: Group::of: (G…) …`, and a release build
+lets no class move and warns once per process. `shadow` counts it as `Twin::GroupSpec`. A
+test or `shadow` run that drops a rule on purpose (`dropped`) skips it. L: the dump
+(`dump_syntax_certificates`) also writes every cone of each system that `cones` lists,
+restricted as `restrict_to` restricts it, with its own group. Each certificate also holds the
+predicates outside guards (`checks`), the state's layout and eight `Group::apply` samples
+(four states drawn from the vars' domains, each under a drawn permutation of every class and
+under the rotation of every class by one slot). `syntax-check` decides `checkGroup` beside
+`check`. `SymCheck.lean::SymAct.Fits.check_inv` shows that an accepted check keeps its value
+under every `g ∈ G_s` wherever its rows are not absent. `SymCheck.lean::SymAct.act_tie` shows
+that an accepted sample's image is `act g` of its state through the layout.
+`SymDepth.lean::Sym.quotient_depth` and `SymAct.Sys.a18_depth` give least depth. Coverage:
+2,338 systems and cones, 792 distinct certificates (556 of cones), 8,374 actions, 5,443 checks
+(6 left out as `unchecked`: presence goals, which read an existence), 6,336 samples; every
+certificate is accepted. No class of more than one slot is left out in any of them, so the
+scan's rules are not exercised by this dump; the planted faults stand in. Sixteen plants are
+rejected, each naming its clause: the twelve of 6a plus `act`, `layout`, `checks.wf` and
+`checks.g1`. Hand plants, reverted:
+- breaks.rs not leaving out `OrderedId`: `ordered_id_has_a_witness` panics with
+  `shadow: Group::of: (G1) a guard of Turn compares a row of a class that moves by Lt …`;
+- `Group::apply` relabelling an absent row's owner: 181 of 792 certificates rejected, each
+  with `[act]` alone;
+- `triggers` without its presence gate: caught by `g6.rs`
+  (`PaidPromotes's trigger at [0, 0] …`), not by the checker or the R pass, since the gates are
+  evaluator behaviour no syntax shows.
+
+The unit tests: each `*_has_a_witness` asserts that, with its rule dropped, `spec::faults`
+names the clause (G1, G2, G3, G4 or G6) and the fallback lets no class move.
+`the_check_of_the_hypotheses_reads_invariants` covers (G1) on an invariant.
+
+Cost: measured at `RDRA_JOBS=1`, release builds, main at 688e2e58, stdout byte-identical on
+every run:
+
+| Run | main (G instr) | branch (G instr) | max RSS main / branch (MB) |
+|---|---|---|---|
+| patent-ops `verify` | 84.22–84.26 (5 runs) | 84.20–84.24 (5) | 196.1–199.1 / 195.9–202.5 |
+| patent-ops `--symmetry always` | 84.46–84.49 (2) | 84.43–84.46 (2) | 198.4–201.0 / 197.4–207.3 |
+| clinic-ops `verify` | 245.62–245.66 (2) | 245.55–245.60 (2) | 994.8–997.1 / 997.7–1008.2 |
+| clinic-ops `--symmetry always` | 245.17–245.27 (5) | 245.17–245.21 (5) | 994.7–996.3 / 996.2–1009.7 |
+
+So instructions change by −0.03% to 0%, under the 1% budget. A default `verify` builds no
+group (`symmetry == Never` short-circuits `symmetric()`), so its changes are code layout. Max
+RSS on clinic-ops runs higher on the branch binary in the default runs too, which make no
+call to the pass. One binary with the pass switched off by a temporary variable gave
+997.8–1007.0 MB with it off and 1000.4–1007.5 MB with it on (3 runs each,
+245.22–245.28 G and 245.24–245.31 G instructions). So the binary's layout, not the pass, moves
+RSS, and the pass keeps it within its spread.
+Lean side: the script takes about 7 s once the test binary and the Lean project are built.
+`SymCheck.lean` and `SymDepth.lean` take 0.3 s and 0.2 s of a cold build. The dump is 2.4 MB.
+
+As built, against the paragraph above:
+- `check_inv` does not discharge `a18_holds_iff`'s hypothesis. It gives each check's
+  invariance at a binding where its rows are not absent. That the evaluators read checks only
+  there, and that an invariant is the conjunction over those bindings, stay read.
+- On a fault, release lets no class move. It does not remove only the class.
+- `unchanged` columns and the 6 `unchecked` predicates are not in `checks`.
+- `act_tie` covers the samples, not every state. Nothing is proved about `permOk`, the
+  check that gives the sample a model permutation.
+- `G_T`, `H` and `X` are not dumped; the R pass covers their groups on each run.
+- The least depth is proved of the quotient. That `bfs.rs` stores it by depth is read.
 
 **C19, W, the core item.** `avoid` (`explore/liveness.rs`) already holds `comp` per state,
 `in_n`, `stops` and `toward`. `Adjacency::components` numbers components "in the order they
@@ -818,7 +883,7 @@ and the planted-bug test that every certificate needs (as
 | 5 | 5a fold exactness (**Done**) | C2 | R / K | 4 d | once per fold (≤ 2^16 points) / nothing kept; measured at `RDRA_JOBS=1` `verify`: within run-to-run spread on patent-ops and clinic-ops (−0.02% to 0% instructions), max RSS within 0.1% | A8/A11 `exact` → R on small folds, K widened otherwise | 1b |
 | 5 | 5b input monotonicity on rises (**Done**) | C6 | R | 2 d | per rise edge with a raw input (both ends read) / 0; measured at `RDRA_JOBS=1` `verify`: −0.04% on patent-ops (84.26–84.29 → 84.23–84.26 G, no rise edge reached) and −0.1% on clinic-ops (245.82–245.88 → 245.58–245.64 G, 465 raw-input rise edges), so code layout; max RSS median 196.8 → 196.7 MB and 1002.8 → 995.3 MB, stdout and stderr byte-identical | A10 `Pre` → R on the run; `acyclic` → R (topological witness) | 1b |
 | 6 | 6a Lean grammar checker (**Done**) | C3 (L), C18 | L, M | 5 d | CI only; measured: the script about 7 s past the test binary, the new Lean files about 5 s of a cold Lean build | A8/A18 syntax → L on corpus; A20 `Hyp` → M | 1c |
-| 6 | 6b Lean (G1)–(G6) checker | C17 | L, R | 6 d | CI; R pass once per group | A18 model tie → L on corpus, twin-of-spec R | 6a |
+| 6 | 6b Lean (G1)–(G6) checker (**Done**) | C17 | L, R | 6 d | CI; R pass once per group; measured at `RDRA_JOBS=1`, `verify` and `--symmetry always` on patent-ops and clinic-ops: −0.03% to 0% instructions (84.22–84.26 → 84.20–84.24 G, 84.46–84.49 → 84.43–84.46 G, 245.62–245.66 → 245.55–245.60 G, 245.17–245.27 → 245.17–245.21 G), max RSS within the spread of one binary with the pass on and off, stdout byte-identical; Lean side about 7 s of the script, under 1 s of a cold build | A18 model tie → L on corpus (cones' groups, checks outside guards, `Group::apply` on samples, least depth), twin-of-spec R | 6a |
 | 7 | 7a encoding step on mining twin (**Done**) | C23 | W/TV | 6 d | on the proof (every default `verify`): up to 20,000 moves of the 1-instance twin / one state set of that search; measured at `RDRA_JOBS=1` `verify` over the 43 verify-samples runs: +0.5% instructions in total, +0.3% to +1.9% on the large runs (patent-ops +1.4%, oidc-auth +1.6% and +1.9%), max RSS within the spread, stdout byte-identical | B1 Prop. 2 (F1–F3) → TV on the moves checked at 1 instance; an action with no move under the cap, more instances and the rest stay P-sketch. The only check here that bears on a wrong `proved` itself | 2a |
 | 7 | 7b TLC-side cheap checks (**Done**) | C34, C35, C36 | TV, R | 2 d | 0; measured at `RDRA_JOBS=1`, the rdra-ish process alone: `verify` on patent-ops (no TLC) 45.32–45.33 → 45.34–45.35 G instructions (+0.04%, the print-time checks on the cone modules every `verify` prints), max RSS 189–192 → 188 MB; `verify --with-tlc` on ec-site 172–177 → 173–192 M, on the corpus case `cone_fold_key_dropped` (one unreduced state-model module compared, two reduced ones read back) 1.673–1.678 → 1.672–1.676 G, max RSS within the run-to-run spread, stdout byte-identical; `engine_corpus` with `RDRA_CORPUS_CASE=cone_fold_key_dropped` passes in 3.7–3.9 → 3.7–4.3 s; the printer alone (`export --kind tla`) +2–3% on that case (73 M), +0.7% on clinic-ops (4.28 G), files byte-identical | T1 → per-run state-count TV on state-model cones, reduced or not; `TlaNames` (C35) and the printed quotient tables (C36) → R | none |
 | 8 | 8a reference interpreter in core | C28 (b, c), C20 | TV | 8 d | probe ~0; `--certify` ×2 on small cones | I1 → TV on the subset per run (opt-in), probe otherwise; N11 → TV on subset | none |
@@ -850,14 +915,14 @@ run-time check. Phases 6–8 are larger and mostly help CI or opt-in runs.
   semantics, so a certificate is a second implementation of D1–D13.
 - **Paper sketches**: nested reductions and runs up to `H` (C14); the property-cone ladder
   order (C12); the reduced TLA+ step (C34 on reduced cones); `exact` on folds past the
-  enumeration limit (C2); (G6) outside guards and least BFS depth (C17).
+  enumeration limit (C2).
 - **Checker code**: about 1,500 new lines in total, each checker small, written from the
   Lean or semantics text, and each with a planted-bug test.
 - **Tools**: Lean 4.36.0 kernel; z3 (H1, H2, H4; cvc5 1.4.0 beside it in CI, C26); TLC 1.8.0 and the
   JVM; Kani; rustc. Release builds still wrap integers silently (no change proposed).
 - **CI-only coverage**: every L certificate (C3-L, C17-L, and the existing Lemma 5 and
   partition checks) covers the corpus and samples, not users' runs, unless the checker is
-  later ported to Rust as an R pass. 6b proposes this for (G1)–(G6).
+  ported to Rust as an R pass, as 6b does for (G1)–(G4) and (G6) (`symmetry/spec.rs`).
 - **The dump code** feeding the L checkers (proofs/lean/README.md:527, :620: the dump calls
   `read_write_sets` as `split_faults` does, and numbers projections as it meets them). Keep
   each dump a serialization of the very struct the R check reads, so the L checker and the

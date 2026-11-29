@@ -736,8 +736,8 @@ certificates have a class that moves, so the dump does not meet `Hyp` only by ev
 standing still; none has a class of more than one slot that its group leaves out. 82 guards
 read the slot of a quantifier other than the innermost, where the two counting orders
 differ, and the plant that flips one is rejected. Once the Rust test binary and the Lean
-project are built, the script takes about 10 seconds; the files it builds take about 10
-seconds of a cold Lean build.
+project are built, the script takes about 7 seconds; `SymCheck.lean` and `SymDepth.lean`
+each take under a second of a cold Lean build.
 `scripts/check-lean-certificates.sh` runs it last, so CI's `formal-verify` job runs it with
 the release test binary it has already built.
 
@@ -767,6 +767,9 @@ An accepted dump does not establish these:
   that `decode` reads the code's state as the model's is the dump's layout, read.
   [Theorem A18 over slots](#theorem-a18-over-slots) lists where the model differs from the
   code.
+- **A permutation for each sample.** `act_tie` holds for every model permutation that agrees
+  with a sample's; that one exists is what `permOk` decides (each class's block is a
+  bijection of its slots), and no theorem ties `permOk` to it.
 - **The presence gates.** `check_inv` holds where every row a check reads is not absent; that
   the evaluators read a check only there (`expr.rs::find_violation`, `lasso.rs::triggers`,
   `reach.rs`) is read from the code and tested by `explore/symmetry/g6.rs`.
