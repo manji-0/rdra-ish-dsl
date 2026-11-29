@@ -31,6 +31,10 @@ pub(super) use compare_tv::{compare_faults, Encoded};
 mod step_tv;
 #[cfg(not(kani))]
 pub(super) use step_tv::{step_faults, DEEP_MOVE_CAP, MOVE_CAP};
+#[cfg(not(kani))]
+mod inductive_tv;
+#[cfg(not(kani))]
+pub(super) use inductive_tv::{inductive_faults, INDUCTIVE_NODES};
 
 /// Whether a test planted the fault `name` in the encoding, for the tests of `step_tv`. A
 /// release build plants nothing.

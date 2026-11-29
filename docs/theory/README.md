@@ -283,9 +283,12 @@ Every run, in every build:
   states the explorer reached: natively on the states the miner's runs stored at the run's
   bounds and at one instance (`prove/explored.rs::kept_faults`, up to 2^22 evaluations), and
   as encoded, by the ground evaluator `eval_in`, on every state the one-instance step check
-  reaches (`step_tv.rs`, up to 2^18 evaluations); a state that breaks a formula of K makes the
-  proof prove nothing and the run a tool error, and a proof whose K was not read in full
-  decides no cone BFS left open at the memory limit, whose line then says why (B16);
+  reaches (`step_tv.rs`, up to 2^18 evaluations), and, at one instance per entity and without
+  z3, holds K's inductiveness to the native step on every state where K holds, reached or not,
+  sliced per action (`prove/encode/inductive_tv.rs`, up to 2^24 partial assignments); a state
+  that breaks a formula of K, or a step the encoding admits that leaves K, makes the proof
+  prove nothing and the run a tool error, and a proof whose K was not read in full decides no
+  cone BFS left open at the memory limit, whose line then says why (B16);
 - uses a cached certificate only after it re-checks (B15);
 - checks every TLA+ module it prints, which `verify` does with or without TLC: its names
   must be injective and total over what it prints (`TlaNames::faults`), and a reduced
@@ -352,8 +355,10 @@ documents arrive at them from their own side.
    on every state the one-instance step check reaches; and only a proof whose K was read in
    full decides a cone stopped at the memory limit (`prove/explored.rs`,
    `prove/encode/step_tv.rs`, B16). That shows no formula of K false on a state the explorer
-   reached. It does not show K inductive: a `proved` that is wrong only on states no run
-   reached, or at more rows than one instance and the run's bounds, still rests on z3's
+   reached. At one instance per entity K is also held inductive on every state where it holds,
+   reached or not, where the enumeration of `prove/encode/inductive_tv.rs` finishes under its
+   cap. Past one instance it does not show K inductive: a `proved` that is wrong only at more
+   rows than one instance, or at one instance where the enumeration did not finish, still rests on z3's
    `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
    of a complete run, plain or reduced and not up to symmetry, of at most 2^20 states and
    2^24 moves, is: every run holds its stored states to a closure check that reads neither
@@ -529,9 +534,11 @@ not a bound on what exists.
 - **B13.** No test compares runs on two machines.
 - **B14.** Independence from the solver count is empirical.
 - **B16.** The checks z3 gives up on by itself are counted, not asserted. A wrong `proved`
-  that no state the miner's runs or the one-instance step check reached shows turns a cone
-  stopped at the memory limit into a wrong `ok` (residual risk 2): the check of the kept set
-  reads only those states, under its caps, and does not check K's inductiveness.
+  that is wrong only past one instance per entity, or at one instance where the enumeration of
+  K's states did not finish under its cap, turns a cone stopped at the memory limit into a
+  wrong `ok` (residual risk 2): the checks of the kept set read the states the miner's runs and
+  the one-instance step check reached, and every state of K at one instance only where every
+  slice finishes.
 - **B18.** No test asserts that `proved` covers state rules only.
 
 **The native verifier**
