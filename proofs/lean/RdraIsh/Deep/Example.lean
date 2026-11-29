@@ -54,10 +54,10 @@ def shop : Model :=
         writes := [{ col := 0,
                      choices := [{ val := .enum "paid", source := some (.enum "pending") }] }] },
       { name := "Ship", ent := 0, kind := .update,
-        guard := .atom { col := 1, op := .ge, rhs := .lit (.int 1) },
+        guard := Guard.row (.atom { col := 1, op := .ge, rhs := .lit (.int 1) }),
         writes := [{ col := 0,
                      choices := [{ val := .enum "shipped", source := some (.enum "paid") }] }] },
-      { name := "Cancel", ent := 0, kind := .delete, guard := status "pending" }],
+      { name := "Cancel", ent := 0, kind := .delete, guard := Guard.row (status "pending") }],
     rules := [
       Rule.forbidden "Forbidden_Order_0" 0 [status "shipped", qtyIs 0],
       Rule.forbidden "Forbidden_Order_1" 0 [status "paid", qtyIs 0]] }
@@ -142,3 +142,72 @@ theorem any_starts :
   decide
 
 end RdraIsh.Deep.ExampleLines
+
+/-!
+## An example with a guard on the parent and a quantifier rule
+
+A customer places an order only while active and with no open order; a deactivated customer
+should have no open order. In the language:
+
+```
+entity Customer "顧客" { id: Int @pk  active: Bool @default(true) }
+entity Order "注文" { id: Int @pk  status: Enum(open, done) @default(open) }
+relate(Order, Customer, N:1)
+creates(Place, Order)
+transitions(Finish, Order.status, open -> done)
+sets(Deactivate, Customer.active == false)
+holds(NoOpen, Customer.active == true).none(Order.status == open)
+applies_to(NoOpen, Place)
+invariant(Customer).when(active == false).none(Order.status == open)
+```
+
+`Place` creates an order, so `NoOpen`'s atom on the customer reads the parent the new order is
+bound to (`At.parent`), and its `.none` counts, on the pre-state, the open orders that name
+that customer (`Linked.down`). The rule is the quantifier rule `Quantifier_Customer_0`. At one
+customer slot, two order slots and `Int 0..1` the semantics reaches 10 states and breaks the
+rule: place an order, then deactivate the customer. `rdra-ish verify --instances Customer=1
+--instances Order=2 --int-range-max 1` prints the same; its semantic reference does not
+compare (a quantifier rule is outside its subset).
+-/
+
+namespace RdraIsh.Deep.ExampleQuant
+
+open RdraIsh.Deep
+
+def customer : Ent :=
+  { name := "Customer", cols := [{ name := "active", ty := .bool, nullable := false,
+                                   default := some (.bool true) }] }
+
+def order : Ent :=
+  { name := "Order",
+    cols := [{ name := "status", ty := .enum ["open", "done"], nullable := false }],
+    keys := [{ parent := 0 }] }
+
+def isActive (b : Bool) : Expr := .atom { col := 0, op := .eq, rhs := .lit (.bool b) }
+
+def isOpen : Expr := .atom { col := 0, op := .eq, rhs := .lit (.enum "open") }
+
+/-- `.none(Order.status == open)` over the orders that name the row. -/
+def noOpenOrder : Quant := { count := .none, ent := 1, linked := .down 0, body := isOpen }
+
+def shop : Model :=
+  { ents := [customer, order],
+    acts := [
+      { name := "Place", ent := 1, kind := .create,
+        guard := [{ place := .parent 0, body := isActive true, quants := [noOpenOrder] }] },
+      { name := "Finish", ent := 1, kind := .update,
+        writes := [{ col := 0,
+                     choices := [{ val := .enum "done", source := some (.enum "open") }] }] },
+      { name := "Deactivate", ent := 0, kind := .update,
+        writes := [{ col := 0, choices := [{ val := .bool false }] }] }],
+    rules := [{ name := "Quantifier_Customer_0", body := .quant 0 (isActive false) noOpenOrder }] }
+
+def β : Bounds := { slots := fun e => if e = 0 then 1 else 2, intMax := 1 }
+
+/-- The search reaches 10 states, as the Rust tool's run does. -/
+theorem explored_states : (shop.explore β 100).length = 10 := by decide
+
+/-- The quantifier rule breaks. -/
+theorem violated_rules : shop.violated β 100 = ["Quantifier_Customer_0"] := by decide
+
+end RdraIsh.Deep.ExampleQuant

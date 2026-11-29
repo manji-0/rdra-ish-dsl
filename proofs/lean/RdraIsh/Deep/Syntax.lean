@@ -8,7 +8,7 @@ reference of the Rust code (`semref/interp.rs::RefModel`), which reads the same 
 more from the `SemanticModel`; the definitions they denote are D1 to D16 of
 docs/theory/semantics.md.
 
-The fragment, `Core₁`:
+The fragment, `Core₂`:
 
 - entities with Enum, Bool and Int columns, each with or without `@null` and a default, and
   `@null` columns of any other type, which hold only `null` or `present` (D2, D3);
@@ -20,12 +20,16 @@ The fragment, `Core₁`:
 - `relate` keys of shape N:1, 1:N and 1:1, at most one between two entities and none from an
   entity to itself: the owner of each child slot (D2), how it starts (D4), the parent a
   created child is bound to on a mandatory key (D7, D8), the delete guard of a restricting key
-  (D9), and the rules `Unique_*`, `MinCard_*`, `MaxCard_*` and `DanglingKey_*` (D16).
+  (D9), and the rules `Unique_*`, `MinCard_*`, `MaxCard_*` and `DanglingKey_*` (D16);
+- guards that read other rows (D6, "Conditions as guards"): the parent a step's row names, a
+  child that names it, or a present row of an entity no key joins to it, each with the
+  quantifiers `.has`, `.none`, `.at_most`, `.at_least` and `.exactly` over the rows linked to
+  the row read (D5), and the quantifier rules `Quantifier_*` (D16).
 
-`Core₀`, the fragment without keys, is `Core₁` with no `Ent.keys`.
+`Core₀` is the fragment without keys and with guards on the step's row only; `Core₁` adds the
+keys.
 
-Left for later fragments: a guard or rule that reads another row, quantifiers, variations and
-`chooses`, copies, split use cases and run marks, events, `drives`, the clock, multi-entity
+Left for later fragments: variations and `chooses`, copies, split use cases and run marks, events, `drives`, the clock, multi-entity
 rules, `after` assertions and temporal properties.
 docs/design/lean-deep-embedding.md gives the order.
 
@@ -117,6 +121,62 @@ inductive Expr where
   | tt
   deriving DecidableEq, Repr
 
+/-- How a quantifier compares its count of matching linked rows (D5). -/
+inductive Count where
+  /-- `.has`: at least one. -/
+  | has
+  /-- `.none`: none. -/
+  | none
+  | atMost (n : Nat)
+  | atLeast (n : Nat)
+  | exactly (n : Nat)
+  deriving DecidableEq, Repr
+
+/-- How a quantifier's rows link to the row it hangs off (D6). -/
+inductive Linked where
+  /-- The counted entity's key `key` names the row. -/
+  | down (key : Nat)
+  /-- The row's key `key` names the counted row. -/
+  | up (key : Nat)
+  /-- No key joins the two: every present row. -/
+  | every
+  deriving DecidableEq, Repr
+
+/-- `.has/.none/.at_most/.at_least/.exactly(R.c …)`: the present rows of `ent` linked to a row
+that match `body`, counted on the pre-state (D5, D6). -/
+structure Quant where
+  count : Count
+  ent : Nat
+  linked : Linked
+  body : Expr := .tt
+  deriving DecidableEq, Repr
+
+/-- Which row a guard's atoms on one entity read (D6, "Conditions as guards"). -/
+inductive At where
+  /-- The step's row: the post-state of a created row, the pre-state otherwise. -/
+  | param
+  /-- The parent the step's row names on its key `key`, which must be present. -/
+  | parent (key : Nat)
+  /-- Some present row of `ent` whose key `key` names the step's row. -/
+  | child (ent key : Nat)
+  /-- Some present row of `ent`, which no key joins to the step's row. -/
+  | free (ent : Nat)
+  deriving DecidableEq, Repr
+
+/-- The atoms of a guard on one entity, the row they read, and the quantifiers that hang off
+that row. -/
+structure Read where
+  place : At := .param
+  body : Expr := .tt
+  quants : List Quant := []
+  deriving DecidableEq, Repr
+
+/-- A guard: a conjunction of reads. -/
+abbrev Guard := List Read
+
+/-- A guard on the step's row alone. -/
+def Guard.row (e : Expr) : Guard := [{ body := e }]
+
 inductive Kind where
   | create | update | delete
   deriving DecidableEq, Repr
@@ -129,7 +189,7 @@ structure Choice where
   /-- `sets(UC, E.c == present)`: any non-null value of the column's domain. -/
   isPresent : Bool := false
   /-- The `.when` body; read on the post-state of a created row, the pre-state otherwise. -/
-  guard : Option Expr := none
+  guard : Option Guard := none
   /-- For a `transitions` arm: the value the column holds before the step. -/
   source : Option Val := none
   deriving DecidableEq, Repr
@@ -148,7 +208,7 @@ structure Act where
   kind : Kind
   /-- The `applies_to` guards, read on the pre-state of an updated or deleted row and the
   post-state of a created one. -/
-  guard : Expr := .tt
+  guard : Guard := []
   writes : List Write := []
   deriving DecidableEq, Repr
 
@@ -165,6 +225,9 @@ inductive Body where
   | maxCard (child key most : Nat)
   /-- `DanglingKey_*`: every child names a present parent slot, or none under `.optional()`. -/
   | dangling (child key : Nat)
+  /-- `Quantifier_*`, `invariant(E).when(g…).has/none/…(R …)`: on every present slot of `ent`
+  where `guard` holds, the quantifier `q` from that slot holds. -/
+  | quant (ent : Nat) (guard : Expr) (q : Quant)
   deriving DecidableEq, Repr
 
 structure Rule where
