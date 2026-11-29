@@ -2356,4 +2356,38 @@ theorem act_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
       exact ⟨_, ⟨k, hk, rfl⟩, (hstep k hk [] (fun h => absurd h hcr) (fun _ => rfl)).mpr
         ⟨hd, r, by simpa [hcr] using hr, rfl⟩⟩
 
+/-! ## The successors and the invariant -/
+
+/-- The step of the theorem for `Core₁`: from `enc1 s` with `s` satisfying `Inv1`, the built
+successors by an action of a name are the encodings of the model's by the action of that name. -/
+theorem succ_enc1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) (t : Built.State) (n : String) :
+    (∃ j b, T.acts[j]? = some b ∧ b.name = n ∧ (j, t) ∈ T.succ (enc1 M T s)) ↔
+      ∃ l t0 a, (l, t0) ∈ M.succ β.intMax s ∧ M.acts[l.act]? = some a ∧ a.name = n ∧
+        t = enc1 M T t0 := by
+  constructor
+  · rintro ⟨j, b, hb, rfl, hj⟩
+    obtain ⟨b', hb', ht⟩ := (mem_succ_iff _ j t).mp hj
+    rw [hb] at hb'; cases hb'
+    have hbm := List.mem_of_getElem? hb
+    obtain ⟨a, ha, han⟩ := hc.named b hbm
+    obtain ⟨b', hf, hab⟩ := hc.acts a ha
+    rw [han, find?_name (name := (·.name)) hc.anames hbm] at hf
+    cases hf
+    obtain ⟨e, he, k, hk, hd, os, hos, r, hr, rfl⟩ := (act_step1 hc hI ha hab t).mp ht
+    obtain ⟨ja, hja⟩ := List.mem_iff_getElem?.mp ha
+    obtain ⟨l, hl, hla⟩ := (succ_core1_label hc.core ja).mpr
+      ⟨a, hja, e, he, k, hk, hd, os, hos, r, hr, rfl⟩
+    exact ⟨l, _, a, hl, hla ▸ hja, han, rfl⟩
+  · rintro ⟨l, t0, a, hl, hla, rfl, rfl⟩
+    obtain ⟨a', hja, e, he, k, hk, hd, os, hos, r, hr, rfl⟩ :=
+      (succ_core1_label hc.core l.act).mp ⟨l, hl, rfl⟩
+    rw [hla] at hja; cases hja
+    have ha := List.mem_of_getElem? hla
+    obtain ⟨b, hf, hab⟩ := hc.acts a ha
+    have hbn : b.name = a.name := by simpa using List.find?_some hf
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (List.mem_of_find?_eq_some hf)
+    exact ⟨j, b, hj, hbn, (mem_succ_iff _ j _).mpr
+      ⟨b, hj, (act_step1 hc hI ha hab _).mpr ⟨e, he, k, hk, hd, os, hos, r, hr, rfl⟩⟩⟩
+
 end RdraIsh.Deep
