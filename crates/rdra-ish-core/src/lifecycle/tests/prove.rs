@@ -185,7 +185,7 @@ fn a_planted_fault_in_the_proof_proves_nothing() {
         ("prove_compare", "disagrees with the native comparison"),
         (
             "prove_false_lemma",
-            "the kept lemma `a planted false lemma` fails",
+            "the kept formula `a planted false lemma` fails",
         ),
     ] {
         let proof = dropping(plant, solve);
