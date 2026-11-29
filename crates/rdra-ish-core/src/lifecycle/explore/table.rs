@@ -123,6 +123,22 @@ impl Table {
         None
     }
 
+    /// How many indices its full buckets hold, and their sum.
+    #[cfg(not(kani))]
+    fn held(&self) -> (u64, u64) {
+        let (mut count, mut sum) = (0, 0);
+        for g in 0..=self.mask {
+            let mut full = !empty(self.ctrl[g].load(Ordering::Relaxed)) & HIGH;
+            while full != 0 {
+                let lane = (full.trailing_zeros() / 8) as usize;
+                count += 1;
+                sum += u64::from(self.idx[g * LANES + lane].load(Ordering::Relaxed));
+                full &= full - 1;
+            }
+        }
+        (count, sum)
+    }
+
     /// Files `at` under `hash` in the first empty bucket its probe meets: the index first, then
     /// the control byte, so a thread that sees the byte (`Acquire`) sees the index. Only the
     /// table's one writer calls it, and the table has an empty bucket (`Seen` keeps it at most
@@ -142,6 +158,31 @@ impl Table {
         }
         unreachable!("a table at most 7/8 full has an empty bucket");
     }
+}
+
+/// Holds a table just grown to room for `cap` items to the `len` indices it was to be filed
+/// with, `0..len`, given how many it holds and their sum (claim N2): `len` indices whose sum
+/// is that of `0..len`, so an index left out on the way stops the run as a tool error (a debug
+/// or `shadow` build panics with `shadow:` first). Both tables call it, the shared one
+/// (`Writer::insert`) and hashbrown's (`arena.rs::grown_in_store_order`), once per growth: one
+/// pass over the buckets the growth has just written.
+pub(super) fn check_grown((count, sum): (u64, u64), len: usize, cap: usize) {
+    let n = len as u64;
+    if count != n || sum != n * n.saturating_sub(1) / 2 {
+        lost_on_growth(count, sum, n, cap);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn lost_on_growth(count: u64, sum: u64, len: u64, cap: usize) -> ! {
+    let fault = format!(
+        "the state table grown to room for {cap} states holds {count} of the {len} it held \
+         before (indices summing to {sum}, not {})",
+        len * len.saturating_sub(1) / 2
+    );
+    crate::shadow_assert!(false, "shadow: {fault}");
+    panic!("tool error: {fault} (a tool bug, not a finding about the model)");
 }
 
 /// The buckets hashbrown holds room for `cap` items in: what `Seen::bytes_with` charges.
@@ -216,9 +257,16 @@ impl Writer {
         let cap = grown(self.len, self.cap);
         if cap != self.cap {
             let next = Table::new(buckets_for(cap));
-            for i in 0..id32(self.len) {
+            // A test that plants a growth that loses a row (`dropped("table_growth")`) leaves
+            // the first index out.
+            let lost = u32::from(super::symmetry::dropped("table_growth"));
+            for i in lost..id32(self.len) {
                 next.insert(hash_of(i), i);
             }
+            // Left out under Kani: with it the insert harness ran past 9 minutes and 5 GB, and
+            // the harness's own look-ups catch a row lost here.
+            #[cfg(not(kani))]
+            check_grown(next.held(), self.len, cap);
             self.table = Arc::new(next);
             self.cap = cap;
         }
@@ -387,5 +435,55 @@ mod proofs {
         assert!(next > len);
         assert!(next == cap || buckets_for(next) == (1usize << k) * 2);
         assert!(next < buckets_for(next));
+    }
+
+    const FILED: usize = 4;
+
+    /// For up to 4 indices filed under any hashes, equal ones and equal tags included, through
+    /// both growths a writer makes on the way (to 3 items, then to 7): an index `j`, any of
+    /// them, is found under its hash by a probe that accepts it alone, in the current table
+    /// and in the generation current after any later insert, and a probe that accepts no
+    /// index finds none. A row lost on growth, or a probe that stops short of one the table
+    /// holds, fails here.
+    #[kani::proof]
+    #[kani::unwind(10)]
+    fn every_filed_index_is_found_through_growth() {
+        let (n, j, g): (usize, usize, usize) = (kani::any(), kani::any(), kani::any());
+        kani::assume(j <= g && g < n && n <= FILED);
+        let hashes: [u64; FILED] = kani::any();
+        let mut w = Writer::default();
+        let mut then = None;
+        for i in 0..n {
+            w.insert(hashes[i], i as u32, |k| hashes[k as usize]);
+            if i == g {
+                then = Some(w.current());
+            }
+        }
+        assert_eq!(w.len(), n);
+        assert_eq!(w.find(hashes[j], |k| k == j as u32), Some(j as u32));
+        assert_eq!(w.find(hashes[j], |_| false), None);
+        let then = then.expect("generation g");
+        assert_eq!(then.find(hashes[j], |k| k == j as u32), Some(j as u32));
+    }
+
+    const SPILL: usize = 9;
+
+    /// In a table of two groups (16 buckets), up to 9 indices filed under hashes that may all
+    /// name one group and carry one tag, so the ninth spills into the other: each is found
+    /// under its hash. This covers what 4 indices in one group do not, the probe's step to
+    /// the next group and its stop at a group with an empty bucket. One index `j`, any of
+    /// them, is looked up, which proves it for each.
+    #[kani::proof]
+    #[kani::unwind(17)]
+    fn a_probe_finds_an_index_past_a_full_group() {
+        let (n, j): (usize, usize) = (kani::any(), kani::any());
+        kani::assume(j < n && n <= SPILL);
+        let hashes: [u64; SPILL] = kani::any();
+        let t = Table::new(16);
+        assert_eq!(t.mask, 1);
+        for i in 0..n {
+            t.insert(hashes[i], i as u32);
+        }
+        assert_eq!(t.find(hashes[j], |k| k == j as u32), Some(j as u32));
     }
 }

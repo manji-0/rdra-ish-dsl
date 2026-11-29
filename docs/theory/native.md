@@ -136,9 +136,29 @@ cap, before it numbers a state `u32::MAX`, the marker of an unresolved move and 
 unnumbered component (`Bfs::admit_packed`, `MOST_STATES`).
 
 *Evidence.* Kani proves the round trip, the patch path, that the arena and the segments
-read back what was pushed, and the table's tag match and growth rule (no harness inserts
-into the table and looks a row up), on small widths (4 or 11 cells, widths up to 8 bits; the
-harnesses are listed in row N2). The table lookup compares whole packed rows
+read back what was pushed, and the table's tag match and growth rule, on small widths (4 or 11
+cells, widths up to 8 bits; the harnesses are listed in row N2). For the shared table
+(`explore/table.rs`, the one a run whose workers probe keeps) Kani also proves insert and
+look-up: up to 4 indices under any hashes, equal hashes and tags included, through the two
+growths on the way, are each found under their hash in the current table and in every
+generation made current after them, and in a table of two groups up to 9 indices are found
+past a full group. hashbrown's table, the one release builds keep (`Index::Local`), has no
+harness. Every growth of either table, in every build, holds the table it built to the
+indices it was to refile (`explore/table.rs::check_grown`, called from `Writer::insert` and
+`arena.rs::grown_in_store_order`): it must hold `len` indices summing to that of `0..len`, so
+an index left out stops the run as a tool error at that growth. It is one pass over buckets the
+growth has just written. A debug or `shadow` build also holds the table to its store once a run's
+last state is admitted (`Seen::check_rows`): each stored row is found, under the hash of its
+packed bytes, at its own index. A lost row is found nowhere, and a state stored twice, which is
+what a look-up that misses a row the table holds gives, is found at its first copy's index.
+Release builds skip it: one hash and one look-up per state cost 0.85% of a default `verify`'s
+instructions on patent-ops and 0.64% on clinic-ops. So in a release build a look-up that misses
+a row the table holds is caught by nothing at run time. Kani covers it for the shared table,
+and `Twin::Seen` and `check_rows` cover both tables in CI's runs.
+`explore/tests.rs::a_lost_or_missed_row_of_the_state_table_stops_the_run` plants a growth
+that loses a row and a look-up that once misses one, on both tables, and each is caught. Neither
+fault skips a state: a state the table does not find is stored again and explored again, so the
+run does more work and counts a state twice, but it reaches every state. The table lookup compares whole packed rows
 (`Seen::find_hashed`), so a hash collision costs time and never merges two states; the hash's
 quality does not bear on correctness. The seed is fixed and no table is iterated into the
 output (`core-root/fasthash.rs` states the rule for `FastMap`), so the hash does not bear on determinism

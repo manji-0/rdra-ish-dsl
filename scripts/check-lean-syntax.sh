@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Check that every system the samples, the domain samples and the engine corpus cases build
 # (the walk of `every_cone_and_build_passes_its_certificate`, at `Bounds::STATES` and
-# `Bounds::VERIFY`) is in the slot syntax the Lean proofs of proofs/lean assume, with the
-# Lean checker of proofs/lean: `WF`, `Built` and `Hyp` of `RdraIsh/SymActions.lean`.
+# `Bounds::VERIFY`), and every cone of it a run reads, restricted, is in the slot syntax the
+# Lean proofs of proofs/lean assume, with the Lean checker of proofs/lean: `WF`, `Built` and
+# `Hyp` of `RdraIsh/SymActions.lean` with the classes the system's own `Group::of` lets move,
+# `WF` and `G1` of its predicates outside guards, and `Group::apply` on sampled states
+# against the model's `act` (`RdraIsh/SymCheck.lean`).
 #
 #   scripts/check-lean-syntax.sh [--profile PROFILE]
 #
@@ -10,11 +13,14 @@
 # scripts/check-lean-certificates.sh runs this script after its own checks.
 #
 # 1. The ignored Rust test `dump_syntax_certificates` writes one certificate per distinct
-#    built system (`build/syntax_dump.rs`): each action's params, guards and effects, and
-#    the classes, entities, columns and owners they name.
-# 2. `lake build` checks the proof that the checker is sound (`SyntaxCheck.lean`) and the
-#    proof that leaving a class out keeps `Hyp` (`SymFix.lean`), and builds the checker
-#    `syntax-check`, which runs on the dump and must accept every certificate.
+#    built system and cone (`build/syntax_dump.rs`): each action's params, guards and
+#    effects, the classes, entities, columns and owners they name, the predicates outside
+#    guards, the state's layout, and `Group::apply` on eight sampled pairs of a state and a
+#    permutation.
+# 2. `lake build` checks the proofs that the checker is sound (`SyntaxCheck.lean`,
+#    `SymCheck.lean`), that leaving a class out keeps `Hyp` (`SymFix.lean`) and that the
+#    quotient reaches each class at its least depth (`SymDepth.lean`), and builds the
+#    checker `syntax-check`, which runs on the dump and must accept every certificate.
 # 3. Faults planted in copies of the dump, one per clause, must each be rejected, with the
 #    clause named.
 #
@@ -36,7 +42,8 @@ RDRA_LEAN_SYNTAX="$certs" cargo test -q --profile "$profile" -p rdra-ish-core --
 cd "$root/proofs/lean"
 # The linker's warnings about libgmp's macOS version say nothing about the build, so the
 # log is shown without them.
-if ! lake build RdraIsh.SyntaxCheck RdraIsh.SymFix syntax-check >"$work/lake.log" 2>&1; then
+if ! lake build RdraIsh.SyntaxCheck RdraIsh.SymFix RdraIsh.SymCheck RdraIsh.SymDepth syntax-check \
+  >"$work/lake.log" 2>&1; then
   grep -v 'ld64.lld: warning' "$work/lake.log" >&2
   echo "check-lean-syntax: lake build failed" >&2
   exit 1
@@ -206,6 +213,45 @@ def plant_g6(c):
                     return "Hyp.g6"
 
 
+def plant_apply(c):
+    """act: an owner byte of a Group::apply image that is not act's, as an apply that
+    relabelled an owner it should keep, or kept one it should relabel, would write."""
+    for perm, st, out in c["samples"]:
+        if c["ooff"]:
+            out[c["ooff"][0]] += 1
+            return "act"
+
+
+def plant_layout(c):
+    """layout: two entities' existences read at one offset."""
+    if len(c["exoff"]) > 1:
+        c["exoff"][1] = c["exoff"][0]
+        return "layout"
+
+
+def plant_check_wf(c):
+    """checks.wf: a column a check reads at one of its rows moved to a column of another
+    entity."""
+    for ps, g in c["checks"]:
+        for p, _ in walk(g, []):
+            for t in (p[1], p[3]):
+                if t[0] == "col" and t[2][0] == "p":
+                    other = next((x for x, e in enumerate(c["cent"]) if e != c["cent"][t[1]]), None)
+                    if other is not None:
+                        t[1] = other
+                        return "checks.wf"
+
+
+def plant_check_g1(c):
+    """checks.g1: a check compares an owner of a class that moves by `<`."""
+    for ps, g in c["checks"]:
+        for p, _ in walk(g, []):
+            x = p[1]
+            if x[0] == "own" and moves(c, pcls(c, x[1])):
+                p[2] = "lt"
+                return "checks.g1"
+
+
 def plant_range(c):
     """A param of an entity past the last."""
     for ps in c["params"]:
@@ -221,8 +267,8 @@ def plant_outside(c):
 
 
 plants = [plant_guard_wf, plant_bound_order, plant_effect_wf, plant_new_create,
-          plant_earlier_mark, plant_g1, plant_g2, plant_g3, plant_g4, plant_g6, plant_range,
-          plant_outside]
+          plant_earlier_mark, plant_g1, plant_g2, plant_g3, plant_g4, plant_g6, plant_apply,
+          plant_layout, plant_check_wf, plant_check_g1, plant_range, plant_outside]
 for n, plant in enumerate(plants):
     planted = [json.loads(json.dumps(c)) for c in lines]
     part = None

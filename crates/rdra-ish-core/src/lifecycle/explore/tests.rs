@@ -756,3 +756,58 @@ fn a_path_that_does_not_replay_is_a_fault() {
         assert!(fault.trace().is_none());
     }
 }
+
+/// The panic message of `f`, which must panic.
+fn panic_of(f: impl FnOnce()) -> String {
+    let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).expect_err("a panic");
+    (e.downcast_ref::<String>().cloned())
+        .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+/// The state table is held to the rows it indexes (claim N2): every growth, in every build,
+/// must hold as many indices as before, with the same sum (`table::check_grown`), and a debug or `shadow` build finds
+/// each stored state at its own index once a run ends (`Seen::check_rows`). With nothing
+/// planted a run passes. A growth that loses a row stops the run at that growth, as a tool
+/// error in a release build (a debug or `shadow` build panics with `shadow:` first), and a
+/// look-up that once misses a row the table holds, so that the run stores that state twice,
+/// panics in `check_rows` (a `shadow` build's `Twin::Seen` sees it at the look-up). Both on hashbrown's table, a release build's, and on the shared
+/// one a run whose workers probe keeps.
+#[test]
+fn a_lost_or_missed_row_of_the_state_table_stops_the_run() {
+    use super::arena::planted::missing_once;
+    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    let ts = TransitionSystem::build(&model_from(SHOP), Bounds::VERIFY, &Scope::ALL).ts;
+    for probes in [false, true] {
+        let threads = Threads::Fixed(if probes { 4 } else { 0 });
+        let run = || {
+            probing(probes, || {
+                ts.clone().run_on(Caps::VERIFY, Checks::All, threads)
+            })
+        };
+        let n = run().states.len();
+        assert!(n > 100, "{n} states, enough to grow the table");
+        let lost = panic_of(|| drop(dropping("table_growth", run)));
+        assert!(
+            lost.contains("grown to room for 7 states holds 2 of the 3 it held before"),
+            "probes {probes}: {lost}"
+        );
+        let checked = cfg!(debug_assertions) || crate::SHADOW;
+        let first = if checked { "shadow: " } else { "tool error: " };
+        assert!(lost.starts_with(first), "{lost}");
+        if !checked {
+            continue;
+        }
+        // A `shadow` build's twin of the table sees the miss at the look-up itself.
+        let missed = panic_of(|| drop(missing_once(run)));
+        let caught = match crate::SHADOW {
+            true => missed.starts_with("shadow: Seen::find(") && missed.contains("table None"),
+            false => {
+                missed.starts_with("shadow: Seen::check_rows: ")
+                    && (missed.contains("the run stored it twice")
+                        || (probes && missed.contains("state 0 of")))
+            }
+        };
+        assert!(caught, "probes {probes}: {missed}");
+    }
+}

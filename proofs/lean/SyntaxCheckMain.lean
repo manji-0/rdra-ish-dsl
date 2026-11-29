@@ -127,13 +127,27 @@ def parseCertificate (j : Json) : Except String Data := do
     match ← arr q with
     | [e, r] => return ((← e.getNat?), (← parseRole r))
     | _ => throw s!"a parameter {q}"
+  let sample (x : Json) : Except String (List Nat × List Nat × List Nat) := do
+    match ← arr x with
+    | [p, s, out] =>
+      let ns (y : Json) : Except String (List Nat) := do (← arr y).mapM (·.getNat?)
+      return ((← ns p), (← ns s), (← ns out))
+    | _ => throw s!"a sample {x}"
+  let check (x : Json) : Except String (List Nat × RPred) := do
+    match ← arr x with
+    | [ps, φ] => return ((← (← arr ps).mapM (·.getNat?)), (← parsePred φ))
+    | _ => throw s!"a check {x}"
   return {
     n := ← nats "n", moves := ← bools "moves", cls := ← nats "cls", pre := ← bools "pre",
     cent := ← nats "cent", cbase := ← nats "cbase", child := ← nats "child",
     par := ← nats "par", opt := ← bools "opt", obase := ← (← field "obase").mapM optNat,
     ostart := ← (← field "ostart").mapM parseStart, params := ← lists "params" param,
     guards := ← lists "guards" parsePred, effs := ← lists "effs" parseEff,
-    outside := ← (← field "outside").mapM (·.getStr?) }
+    outside := ← (← field "outside").mapM (·.getStr?),
+    exoff := ← nats "exoff", coff := ← nats "coff", ooff := ← nats "ooff",
+    free := ← nats "free", len := ← (← j.getObjVal? "len").getNat?,
+    samples := ← (← field "samples").mapM sample,
+    checks := ← (← field "checks").mapM check }
 
 def main (args : List String) : IO UInt32 := do
   let [path] := args | IO.eprintln "usage: syntax-check FILE"; return 2
@@ -155,7 +169,7 @@ def main (args : List String) : IO UInt32 := do
         actions := actions + d.params.length
         guards := guards + (d.guards.map List.length).sum
         effects := effects + (d.effs.map List.length).sum
-        if d.check then accepted := accepted + 1
+        if d.check && d.checkGroup then accepted := accepted + 1
         else
           IO.eprintln s!"syntax-check: {name}: rejected: {d.failures}"
           rejected := rejected + 1
