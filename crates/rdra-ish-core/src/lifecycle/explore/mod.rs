@@ -752,6 +752,7 @@ impl TransitionSystem {
             bfs.perms = Some(orbit::EdgePerms::new(g));
         }
         bfs.go(threads);
+        bfs.seen.check_rows(&bfs.states);
         let kept = bfs.kept();
         let peak_admitted = bfs.peak_admitted;
         let peak = bfs.bytes_with_one_more().max(peak_admitted);

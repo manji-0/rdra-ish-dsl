@@ -25,12 +25,17 @@ thread_local! {
     pub(super) static DROPPED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// `f` with the rule `name` dropped on this thread.
+/// `f` with the rule `name` dropped on this thread, restored when `f` returns or panics.
 pub(crate) fn dropping<T>(name: &str, f: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DROPPED.with(|d| *d.borrow_mut() = None);
+        }
+    }
     DROPPED.with(|d| *d.borrow_mut() = Some(name.to_string()));
-    let out = f();
-    DROPPED.with(|d| *d.borrow_mut() = None);
-    out
+    let _restore = Restore;
+    f()
 }
 
 fn system(src: &str, n: u8) -> TransitionSystem {

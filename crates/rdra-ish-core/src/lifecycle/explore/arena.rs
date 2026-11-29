@@ -489,9 +489,13 @@ fn find_shared(table: &Writer, states: &States, packed: &[u8], hash: u64) -> Opt
 #[inline(never)]
 fn grown_in_store_order(len: usize, hash_of: impl Fn(u32) -> u64) -> HashTable<u32> {
     let mut table = HashTable::with_capacity(len + 1);
-    for i in 0..u32::try_from(len).expect("states fit in u32") {
+    // A test that plants a growth that loses a row (`dropped("table_growth")`) leaves the
+    // first state out.
+    let lost = u32::from(super::symmetry::dropped("table_growth"));
+    for i in lost..u32::try_from(len).expect("states fit in u32") {
         table.insert_unique(hash_of(i), i, |&k| hash_of(k));
     }
+    super::table::check_grown(table.iter().copied(), len, table.capacity());
     table
 }
 
@@ -537,12 +541,7 @@ impl Seen {
         hash: u64,
         s: &StateSlice,
     ) -> Option<u32> {
-        let found = match &self.table {
-            Index::Local(table) => table
-                .find(hash, |&i| states.packed_row(i as usize) == packed)
-                .copied(),
-            Index::Shared(table) => find_shared(table, states, packed, hash),
-        };
+        let found = self.find_packed(states, packed, hash);
         #[cfg(not(feature = "shadow"))]
         let _ = s;
         #[cfg(feature = "shadow")]
@@ -556,6 +555,41 @@ impl Seen {
             crate::shadow::compared(crate::shadow::Twin::Seen);
         }
         found
+    }
+
+    /// `find_hashed` in the table alone.
+    #[inline]
+    fn find_packed(&self, states: &States, packed: &[u8], hash: u64) -> Option<u32> {
+        let found = match &self.table {
+            Index::Local(table) => table
+                .find(hash, |&i| states.packed_row(i as usize) == packed)
+                .copied(),
+            Index::Shared(table) => find_shared(table, states, packed, hash),
+        };
+        #[cfg(test)]
+        if found.is_some() && planted::miss_once() {
+            return None;
+        }
+        found
+    }
+
+    /// In a debug or `shadow` build, holds the table to the store it indexes once a run has
+    /// admitted its last state: each row `i` of `states` is found, under the hash of its packed
+    /// bytes, at `i` (claim N2). A row the table lost is found at no index, and a state stored
+    /// twice (a look-up that missed a row the table held) is found at its first copy's; either
+    /// panics with `shadow:`. One hash and one look-up per state, nothing kept; a release build
+    /// skips it (it cost 0.6% to 0.9% of a default `verify`'s instructions).
+    pub fn check_rows(&self, states: &States) {
+        if !(cfg!(debug_assertions) || crate::SHADOW) {
+            return;
+        }
+        for i in 0..states.len() {
+            let row = states.packed_row(i);
+            let found = self.find_packed(states, row, hash(row));
+            if found != Some(u32::try_from(i).expect("states fit in u32")) {
+                lost_row(i, found, states.len());
+            }
+        }
     }
 
     /// The index the reference twin holds for `s`: what a `Probe::SameAs` or a `Probe::Hit`
@@ -630,6 +664,47 @@ impl Seen {
             n = (n * 2).max(4);
         }
         (n * (size_of::<u32>() + 1)) as u64
+    }
+}
+
+/// The fault `Seen::check_rows` found: row `i` of a store of `len` states is not found at `i`.
+#[cold]
+#[inline(never)]
+fn lost_row(i: usize, found: Option<u32>, len: usize) -> ! {
+    let fault = match found {
+        None => format!("state {i} of {len} is not in the state table that indexes them"),
+        Some(j) => format!(
+            "state {i} of {len} is found in the state table at {j}: the run stored it twice"
+        ),
+    };
+    panic!("shadow: Seen::check_rows: {fault}");
+}
+
+/// The planted look-up miss of the tests that show `Seen::check_rows` catches one.
+#[cfg(test)]
+pub(super) mod planted {
+    use std::cell::Cell;
+
+    thread_local! {
+        static MISS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Whether this look-up, which found a state, is the planted miss, which happens once.
+    pub(super) fn miss_once() -> bool {
+        MISS.replace(false)
+    }
+
+    /// Runs `f` with the first look-up on this thread that finds a state missing it.
+    pub(crate) fn missing_once<T>(f: impl FnOnce() -> T) -> T {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                MISS.set(false);
+            }
+        }
+        MISS.set(true);
+        let _restore = Restore;
+        f()
     }
 }
 
