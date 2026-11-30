@@ -204,4 +204,130 @@ theorem isParentRead_some {g : Built.Pred} {pb ov : Nat} {rest : List Built.Pred
   · cases h; rfl
   · cases h
 
+theorem any_range_iff {n : Nat} {f : Nat → Bool} :
+    (List.range n).any f = true ↔ ∃ j, j < n ∧ f j = true := by
+  simp [List.any_eq_true, List.mem_range]
+
+/-- A parent read and the built guard the check paired with it read alike on `enc1 s`: the
+row's owner is a present parent slot whose row satisfies the read's body. -/
+theorem parent_read_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax s)
+    {a : Act} {e : Ent} {bi : Nat} {en : Built.Ent} (he : M.ents[a.ent]? = some e)
+    (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en) {k : Nat}
+    (hkl : k < (s.rows a.ent).length) {rd : Read} {ki : Nat} (hplace : rd.place = .parent ki)
+    (hq : rd.quants = []) {g : Built.Pred} {pb ov : Nat} {rest : List Built.Pred}
+    (hg : isParentRead g = some (pb, ov, rest))
+    (hmatch : readsParentAs M T β.intMax e bi rd (pb, ov, rest) = true) (t : Built.State)
+    (bd : List Nat) (hbd : bd.getD 0 0 = k) :
+    T.eval (enc1 M T s) t bd [] g = M.readHolds s a.ent k (s.row a.ent k) none rd := by
+  rw [isParentRead_some hg]
+  simp only [readsParentAs, hplace] at hmatch
+  cases hkey : e.keys[ki]? with
+  | none => simp [hkey] at hmatch
+  | some key =>
+  cases hpe : M.ents[key.parent]? with
+  | none => simp [hkey, hpe] at hmatch
+  | some pe =>
+  cases hpb : bent M T key.parent with
+  | none => simp [hkey, hpe, hpb] at hmatch
+  | some pb' =>
+  cases hpen : T.ent? pb' with
+  | none => simp [hkey, hpe, hpb, hpen] at hmatch
+  | some pen =>
+  cases hov : ownerVar T bi pb' with
+  | none => simp [hkey, hpe, hpb, hpen, hov] at hmatch
+  | some ov' =>
+  simp only [hkey, hpe, hpb, hpen, hov, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
+    List.all_eq_true] at hmatch
+  obtain ⟨⟨⟨⟨rfl, rfl⟩, hopt⟩, hloc⟩, hvals⟩ := hmatch
+  have hm : ment M T bi = some a.ent := ment_of_bent hc.mnames hbi
+  obtain ⟨hlt, hlen, hrows⟩ := hI bi en a.ent e hen hm he
+  obtain ⟨-, hol, hmand, -, -, -, -⟩ := hrows _ (row_mem hkl)
+  have hemem : e ∈ M.ents := List.mem_of_getElem? he
+  -- The owner var and its domain.
+  have hinit : initOk1 M T β = true := by rw [← initOk1_M2]; exact hc.init
+  obtain ⟨pb'', ov'', x, hpb'', hov'', hx, hdom⟩ :=
+    initOk1_key hinit he hbi hen (List.mem_of_getElem? hkey)
+  rw [hpb] at hpb''; cases hpb''
+  rw [hov] at hov''; cases hov''
+  obtain ⟨y, hy, hyk⟩ := ownerVar_spec hov
+  rw [hx] at hy; cases hy
+  have hki : keyIdx M T e pb = some ki := keyIdx_of (M := M2 M) (T := T) hc.core hc.mnames hemem hkey hpb
+  have hks : k < en.slots := hlen ▸ hkl
+  have hown : getV (enc1 M T s) ov k = encOwner key ((s.row a.ent k).owners.getD ki key.base) := by
+    rw [getV_enc1_owner hx hyk hen hks]
+    simp [ownerAt, hm, he, hki, hkey]
+  have hkk : ki < e.keys.length := (List.getElem?_eq_some_iff.mp hkey).1
+  have hgetD : (s.row a.ent k).owners.getD ki key.base = (s.row a.ent k).owners.getD ki none := by
+    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (hol ▸ hkk)]
+  have hsome := hmand ki key hkey hopt
+  rw [hgetD] at hsome hown
+  obtain ⟨p, hp⟩ := Option.isSome_iff_exists.mp hsome
+  -- The model's read.
+  have hrhs : M.readHolds s a.ent k (s.row a.ent k) none rd =
+      ((s.row key.parent p).ex == .present && rd.body.eval (s.row key.parent p)) := by
+    have hp' : (s.row a.ent k).owners[ki]?.getD none = some p := by
+      simpa [List.getD_eq_getElem?_getD] using hp
+    simp [Model.readHolds, hplace, hq, he, hkey, hp']
+  rw [hrhs]
+  -- The parent entity's rows.
+  have hmp : ment M T pb = some key.parent := ment_of_bent hc.mnames hpb
+  obtain ⟨-, hplen, hprows⟩ := hI pb pen key.parent pe hpen hmp hpe
+  obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hc.ents hpen
+  simp only [TS.eval, hpen, Option.map_some, Option.getD_some, List.nil_append]
+  rw [Bool.eq_iff_iff, any_range_iff]
+  simp only [Bool.and_eq_true, List.attach_cons, List.all_cons, List.all_eq_true]
+  have hcmp : ∀ j, T.eval (enc1 M T s) t bd [j]
+      (.cmp (.slot ov (.param 0)) .eq (.index (.bound 0))) = (some p == some j) := by
+    intro j
+    simp only [TS.eval, TS.operand, TS.slotAt, hbd, hown, hp, hx, Option.map_some, hdom,
+      compareOps, List.getD_cons_zero]
+    exact slotOf_encOwner (o := some p) (fun _ => rfl) pb j
+  have hpres : ∀ j, j < pen.slots →
+      T.present (enc1 M T s) pb j = ((s.row key.parent j).ex == .present) := by
+    intro j hj
+    have hjl : j < (s.rows key.parent).length := hplen ▸ hj
+    simp only [TS.present, hpen]
+    rw [getV_enc1_row ⟨xe, hxe, Or.inl ⟨pb, hxk⟩⟩, getV_enc_exists hpen hmp hpe hxe hxk hj
+      (hprows _ (row_mem hjl)).2.2.2.1, encEx_one]
+  have hrest : ∀ j, j < pen.slots → (s.row key.parent j).ex = .present →
+      ((∀ g ∈ rest, T.eval (enc1 M T s) t bd [j] g = true) ↔ rd.body.eval (s.row key.parent j) = true) := by
+    intro j hj hjp
+    have hjl : j < (s.rows key.parent).length := hplen ▸ hj
+    obtain ⟨-, -, -, hs, hpv, -, -⟩ := hprows _ (row_mem hjl)
+    have hv := hvals _ (hpv hjp)
+    obtain ⟨⟨ex, xs⟩, hy⟩ := Option.isSome_iff_exists.mp hs
+    have hy' : encRow T pb pe { ex := .present, vals := (s.row key.parent j).vals } = some (ex, xs) := by
+      rw [← hy]; exact encRow_ev hjp.symm rfl
+    simp only [hy', beq_iff_eq] at hv
+    have hag := enc_agree_oneRow (M := M) (s := s) hpen ⟨xe, hxe, Or.inl hxk⟩ hj
+      (by rw [hmp]; simp only [Option.bind_some, hpe]; exact hy)
+    have heq : ∀ g ∈ rest, T.eval (enc1 M T s) t bd [j] g =
+        T.eval (oneRow T pb pen ex xs) (oneRow T pb pen ex xs) [] [0] g := by
+      intro g hg
+      exact eval_bound (fun v hv' => (getV_enc1_row (rowVar_of_ofEnt hv') j).trans (hag v hv'))
+        g (hloc g hg)
+    rw [Expr.eval_vals (x := s.row key.parent j) (y := { ex := .present, vals := (s.row key.parent j).vals }) rfl rd.body, ← hv]
+    simp only [List.all_eq_true]
+    exact ⟨fun h g hg => (heq g hg) ▸ h g hg, fun h g hg => (heq g hg).symm ▸ h g hg⟩
+  constructor
+  · rintro ⟨j, hj, hpr, hc1, hr⟩
+    rw [hcmp] at hc1
+    simp only [beq_iff_eq, Option.some.injEq] at hc1
+    subst hc1
+    rw [hpres _ hj] at hpr
+    have hjp : (s.row key.parent p).ex = .present := by simpa using hpr
+    refine ⟨by simpa using hjp, ?_⟩
+    apply (hrest p hj hjp).mp
+    intro g hg
+    exact hr ⟨g, List.mem_cons_of_mem _ hg⟩ (List.mem_map.mpr ⟨⟨g, hg⟩, List.mem_attach _ _, rfl⟩)
+  · rintro ⟨hpr, hb⟩
+    have hjp : (s.row key.parent p).ex = .present := by simpa using hpr
+    have hpl : p < (s.rows key.parent).length := Classical.byContradiction fun hn => by
+      simp [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_none (Nat.le_of_not_lt hn)] at hjp
+    have hj : p < pen.slots := hplen ▸ hpl
+    refine ⟨p, hj, by rw [hpres p hj]; simpa using hjp, by rw [hcmp]; simp, ?_⟩
+    intro x hx
+    obtain ⟨⟨g, hg⟩, -, rfl⟩ := List.mem_map.mp hx
+    exact ((hrest p hj hjp).mpr hb) g hg
+
 end RdraIsh.Deep
