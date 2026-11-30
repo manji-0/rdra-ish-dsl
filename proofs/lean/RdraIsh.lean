@@ -57,3 +57,5 @@ import RdraIsh.Deep.Local1
 import RdraIsh.Deep.Local1Sound
 import RdraIsh.Deep.Local1Init
 import RdraIsh.Deep.Local1Inj
+import RdraIsh.Deep.Local2
+import RdraIsh.Deep.Local2Sound

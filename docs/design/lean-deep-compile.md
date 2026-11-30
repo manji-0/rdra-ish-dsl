@@ -128,6 +128,39 @@ pass it; `scripts/check-lean-deep.sh` drops a D9 guard from one, which it must r
 shapes the build writes that the plan above did not name: a create on an `.optional()` key may
 assign the owner `0` (unlinked) explicitly, and does on the dump's `keyed 81`.
 
+## Core₂: guards on other rows (Core₂ₐ proved, the rest in progress)
+
+`Core₂` lets a guard read rows the step does not write: the parent its row names on a key
+(`At.parent`), a child naming it (`At.child`), a row no key joins (`At.free`), and quantifier
+counts over linked rows. On the dump, about 70 systems use these beyond `Core₁`: parent reads in
+about 40, quantifiers in about 40, child reads in about 20, free reads in 7. The build writes
+each such read as a guard quantified over the other entity's present slots (`TS.eval`'s `any`,
+`all`, `count`), so the check compares the quantifier's body on one row of that entity, and the
+proof lifts the agreement over the present slots, as Core₁'s D9 guard did (`d9_eval`).
+
+**Core₂ₐ: parent reads on updates and deletes (check built).** A read of the parent on key `k`
+becomes `any pb (and (owner (param 0) == index (bound 0) :: rest))` (`Local2.lean::isParentRead`):
+some present parent slot is the row's owner and satisfies `rest`. The model's read
+(`Model.readHolds`, `.parent k`) asks the same of the owner's slot. `Local2.lean::check2` asks
+that `rest` read the parent row alone (`Pred.boundLocal`) and agree with the read's body on
+every value of a present parent row, evaluated on `oneRow` at slot 0 (`readsParentAs`), one
+built guard per model read (`parentOk`); the rest of the action is checked as `Core₁`, with the
+parent reads left out on both sides (`paramAct`, `strip2`). Only mandatory keys are admitted
+(an unlinked owner reads false in the model and is outside the `any`). On 2026-11-30 the 15
+systems of the dump in `Core₂ₐ` pass it; `scripts/check-lean-deep.sh` drops a parent read from
+one, which it must report.
+
+The proof (`Deep/Local2Sound.lean`) reduces `Core₂ₐ` to `Core₁`. The model without its parent
+reads (`M2`, `paramAct`) and the built actions without their parent-read guards (`dropPR`)
+pass what `Core₁`'s step lemmas read of the check (`Base1`, `base_of_check2`). A parent read
+reads the pre-state only, so an update's or a delete's successors are those without it where
+it holds (`post_split`, `succ_core2a_label`); on the built side the parent-read guards hold
+iff the model's parent reads do (`parent_read_eval` on one read: the owner names a present
+parent slot whose row satisfies the body, lifted over the present slots; `parent_guards`).
+`act_step1Q` is `Core₁`'s step with that condition on the bound slot; `succ_enc2`,
+`inv_succ2` and `check2_sound` follow. Next: parent reads on creates (which bind the parent,
+D7), child and free reads, and quantifiers.
+
 ## Next
 
 1. Quantifiers (`Core₂`) count rows the step does not bind; a check over one row does not reach

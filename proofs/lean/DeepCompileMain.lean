@@ -5,6 +5,7 @@ import RdraIsh.Deep.Json
 import RdraIsh.Deep.Built
 import RdraIsh.Deep.Local
 import RdraIsh.Deep.Local1
+import RdraIsh.Deep.Local2
 
 /-! `lake exe deep-compile-check FILE`: per line of FILE, as the Rust test `dump_deep_models`
 writes it, the built system (`ts`, `Deep/Built.lean`) explored by the Lean model of the
@@ -59,6 +60,7 @@ def main (args : List String) : IO UInt32 := do
   let text ← IO.FS.readFile path
   let mut (n, bad, skipped, local_, outside) := (0, 0, 0, 0, 0)
   let mut local1 := 0
+  let mut local2 := 0
   for raw in text.splitOn "\n" do
     if raw.isEmpty then continue
     let l ← match Json.parse raw >>= fromJson? (α := Line) with
@@ -83,6 +85,12 @@ def main (args : List String) : IO UInt32 := do
       else
         bad := bad + 1
         IO.eprintln s!"differs: {l.name}: the local check of Core₁ fails: {Deep.check1Why l.model l.ts β}"
+    else if l.model.core2a then
+      if Deep.check2 l.model l.ts β then
+        local2 := local2 + 1
+      else
+        bad := bad + 1
+        IO.eprintln s!"differs: {l.name}: the local check of Core₂ₐ fails: {Deep.check2Why l.model l.ts β}"
     else
       outside := outside + 1
     let want := (l.states.length, l.edges.length)
@@ -94,5 +102,5 @@ def main (args : List String) : IO UInt32 := do
       if got != want then
         bad := bad + 1
         IO.eprintln s!"differs: {l.name}: {got.1} states and {got.2} edges by the model of the step, {want.1} and {want.2} of the builder"
-  IO.println s!"deep-compile-check: {n} systems, {skipped} with a clock skipped; {local_} pass the local check of Core₀, {local1} that of Core₁, {outside} outside both; {bad} differ"
+  IO.println s!"deep-compile-check: {n} systems, {skipped} with a clock skipped; {local_} pass the local check of Core₀, {local1} that of Core₁, {local2} that of Core₂ₐ, {outside} outside all three; {bad} differ"
   return if bad == 0 && n > 0 then 0 else 1
