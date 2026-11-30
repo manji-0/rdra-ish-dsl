@@ -2,19 +2,6 @@
 
 ## Unreleased
 
-### Added
-
-- Every proof that proves a rule or keeps a lemma also holds the set it keeps to the native
-  step at one instance per entity on every state where that set holds, reached or not, without
-  z3: per action, the states that differ in what the action and the formulas it may write
-  read are enumerated, each move is taken, and a successor that leaves the set by a step the
-  encoding admits is a fault, so the proof proves nothing and `verify` ends `tool_error`. A
-  true rule kept without a lemma it needs, which no explored state shows, is now caught. The
-  check runs up to 2^24 partial assignments. Measured without z3 on an upper bound of the
-  kept set, it takes 1 to 240 ms on the samples beside 0.8 to 4.9 s of mining, and finishes
-  every slice of every sample but clinic-ops (940 of 943). `RDRA_ISH_KEPT_STATS=1` prints what it read (docs/theory B16, residual risk 2;
-  docs/design/positive-verdicts.md, stage 4 (b)).
-
 ## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows
@@ -198,6 +185,16 @@ No sample changes verdict.
   a fault: the proof proves nothing and `verify` ends `tool_error`. On the samples the
   checks cost 65 to 280 ms and 80 to 190 ms beside 0.8 to 1.9 s of mining, and hold 3 to 11
   MB of the miner's states; `RDRA_ISH_KEPT_STATS=1` prints what they read.
+- Every proof that proves a rule or keeps a lemma also holds the set it keeps to the native
+  step at one instance per entity on every state where that set holds, reached or not, without
+  z3: per action, the states that differ in what the action and the formulas it may write
+  read are enumerated, each move is taken, and a successor that leaves the set by a step the
+  encoding admits is a fault, so the proof proves nothing and `verify` ends `tool_error`. A
+  true rule kept without a lemma it needs, which no explored state shows, is now caught. The
+  check runs up to 2^24 partial assignments. Measured without z3 on an upper bound of the
+  kept set, it takes 1 to 240 ms on the samples beside 0.8 to 4.9 s of mining, and finishes
+  every slice of every sample but clinic-ops (940 of 943). `RDRA_ISH_KEPT_STATS=1` prints what it read (#655; docs/theory B16, residual risk 2;
+  docs/design/positive-verdicts.md, stage 4 (b)).
 - A reference interpreter, which reads a subset of the language from the model without the
   builder, is part of the binary (#623, #627). Every build of a model in its subset, at the
   whole scope and without `now`, probes the built system against it: the initial states and
