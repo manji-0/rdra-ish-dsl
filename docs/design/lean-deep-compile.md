@@ -161,23 +161,28 @@ the `any` (`slotOf_encOwner`). On 2026-11-30 the 34 systems of the dump in `Core
 read children on a create, 3 a parent on a create; every free read on the dump comes with a
 quantifier, a parent read on a create, or a second entity, and those with a parent read on a
 create are the 3); `scripts/check-lean-deep.sh` drops a parent read of an update, a child read,
-a parent read of a create and a quantifier of a param read from four of them, which it must
-report.
+a parent read of a create, a quantifier of a param read and one of a parent read from five of
+them, which it must report.
 
-**Quantifiers of param reads (check built).** A param read may count rows of another entity
-(D5) linked down to the step's row on one of their keys, or every row (`Linked.down`,
-`Linked.every`). The build appends each quantifier to the read's guard,
-`and (body ++ quantifiers)`, as an `any` (`.has`), an `all` of its negation (`.none`) or a
-`count` with a bound (`.atLeast`, `.atMost`, `.exactly`) over the counted entity's present
-slots, whose body is the link (the owner var of the key against `index (param 0)`, or `tt`) and
-the quantifier's body (`Local2.lean::quantShape`). `readsQuantAs` asks that the kind test the
-count the model's does (`countAs`), that the link be the key's owner var, and that the body read
-the counted row alone and agree with the quantifier's body on every value of a present row;
-`quantsOk` pairs them one for one. The rest of the guard (`Pred.split1`) and the read without
-its quantifiers (`paramAct`) are checked as `Core₁`. On 2026-11-30 the dump's systems in
-`Core₂ₐ` rise to 54.
+**Quantifiers (check built).** A read may count rows of another entity (D5) linked down to the
+row it reads on one of their keys, or every row (`Linked.down`, `Linked.every`). The build
+writes each quantifier as an `any` (`.has`), an `all` of its negation (`.none`) or a `count`
+with a bound (`.atLeast`, `.atMost`, `.exactly`) over the counted entity's present slots, whose
+body is the link (the owner var of the key against the read row's slot, or `tgt`) and the
+quantifier's body (`Local2.lean::quantShape`). A param read appends its quantifiers to its
+guard, `and (body ++ quantifiers)`, counted at binder 0 and linked to `index (param 0)`; a read
+of the parent, a child or a free row appends them to the body of its `any`, counted at binder 1
+and linked to `index (bound 0)`; a create's parent read to its guard, linked to the parent's
+param. `readsQuantAs` asks that the kind test the count the model's does (`countAs`), that the
+link be the key's owner var at that binder and target, and that the body read the counted row
+alone (`Pred.boundAt`) and agree with the quantifier's body on every value of a present row;
+`quantsPair` pairs them one for one, per read (`quantsOk`, and inside `readsParentAs`,
+`readsChildAs`, `readsFreeAs`, `readsCreateParentAs`). The rest of a param read's guard
+(`Pred.split1`) and the read without its quantifiers (`paramAct`) are checked as `Core₁`. On
+2026-11-30 the dump's systems in `Core₂ₐ` rise to 69.
 
-The proof (`Deep/Local2Rows.lean`, `Deep/Local2Quant.lean`, `Deep/Local2Sound.lean`) reduces
+The proof (`Deep/Local2Rows.lean`, `Deep/Local2Quant.lean`, `Deep/Local2Reads.lean`,
+`Deep/Local2Sound.lean`) reduces
 `Core₂ₐ` to `Core₁`. The model without its reads of other rows and its quantifiers (`M2`,
 `paramAct`) and the built actions without their guards on other rows and their quantifiers
 (`dropPR`) pass what `Core₁`'s step lemmas read of the check (`Base1`, `base_of_check2`). Such a
@@ -190,12 +195,13 @@ those guards hold iff the model's reads do, at every binding the step admits (`o
 a present parent slot whose row satisfies the body), `create_parent_eval` on one of a create
 (the param's slot is the owner, `fill_param`, and present), `child_read_eval` on a child read
 (some present child slot names the row and satisfies the body), `free_read_eval` on a free
-read, each from one row (`owner_cmp`, `present_enc1`, `rest_iff`, `eval_param`); and
-`quant_eval` on a quantifier, whose built count is the model's `linkedCount` slot by slot
-(`quantShape_eval`, `count_congr`). `act_step1Q` is `Core₁`'s step with a condition on the
+read, each from one row (`owner_cmp`, `present_enc1`, `rest_iff`, `rest_split`, `eval_param`,
+`Deep/Local2Reads.lean`); and `quant_eval` on a quantifier, whose built count is the model's
+`linkedCount` slot by slot, at any binder (`quantShape_eval`, `count_congr`, `quants_all`,
+`Deep/Local2Quant.lean`). `act_step1Q` is `Core₁`'s step with a condition on the
 binding, the model's on the slot and the owners; `succ_enc2`, `inv_succ2` and `check2_sound`
-follow. Next: quantifiers of reads of other rows (nested in their `any`, at `bound 1`), and
-choice guards on other rows.
+follow. Next: choice guards and copies on other rows, an `.optional()` parent a create reads,
+and quantifiers linked up (none on the dump).
 
 ## Next
 
