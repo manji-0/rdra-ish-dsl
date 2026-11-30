@@ -74,6 +74,53 @@ def Pred.params : Built.Pred → List Nat
   | .count _ p _ _ => p.params
   | _ => []
 
+def Term.slotVars : Built.Term → List Nat
+  | .slot v _ => [v]
+  | _ => []
+
+def Term.nextVars : Built.Term → List Nat
+  | .slot v (.next _) => [v]
+  | _ => []
+
+/-- The vars a guard reads at a slot. -/
+def Pred.slotVars : Built.Pred → List Nat
+  | .cmp l _ r => l.slotVars ++ r.slotVars
+  | .inn t ts => t.slotVars ++ ts.flatMap Built.Term.slotVars
+  | .not p => p.slotVars
+  | .and ps => ps.attach.flatMap fun ⟨p, _⟩ => p.slotVars
+  | .or ps => ps.attach.flatMap fun ⟨p, _⟩ => p.slotVars
+  | .all _ p => p.slotVars
+  | .any _ p => p.slotVars
+  | .count _ p _ _ => p.slotVars
+  | _ => []
+
+/-- The vars a guard reads on the successor. -/
+def Pred.nextVars : Built.Pred → List Nat
+  | .cmp l _ r => l.nextVars ++ r.nextVars
+  | .inn t ts => t.nextVars ++ ts.flatMap Built.Term.nextVars
+  | .not p => p.nextVars
+  | .and ps => ps.attach.flatMap fun ⟨p, _⟩ => p.nextVars
+  | .or ps => ps.attach.flatMap fun ⟨p, _⟩ => p.nextVars
+  | .all _ p => p.nextVars
+  | .any _ p => p.nextVars
+  | .count _ p _ _ => p.nextVars
+  | _ => []
+
+/-- The entities a guard quantifies over. -/
+def Pred.quantEnts : Built.Pred → List Nat
+  | .not p => p.quantEnts
+  | .and ps => ps.attach.flatMap fun ⟨p, _⟩ => p.quantEnts
+  | .or ps => ps.attach.flatMap fun ⟨p, _⟩ => p.quantEnts
+  | .all e p => e :: p.quantEnts
+  | .any e p => e :: p.quantEnts
+  | .count e p _ _ => e :: p.quantEnts
+  | _ => []
+
+/-- The var an effect writes. -/
+def Eff.var? : Built.Eff → Option Nat
+  | .assign v _ _ | .trans v _ _ | .choose v _ _ => some v
+  | _ => none
+
 /-- The row param of an effect. -/
 def Eff.row? : Built.Eff → Option Nat
   | .create p | .delete p | .assign _ p _ | .trans _ p _ | .choose _ p _ => some p
@@ -100,12 +147,20 @@ def splitAct (a : Act) : List Act :=
 /-- The model with each two-entity action split into its two rows. -/
 def M3 (M : Model) : Model := { M with acts := M.acts.flatMap splitAct }
 
+/-- The built entity a var is the existence or a column of. -/
+def varEntOf (T : TS) (v : Nat) : Option Nat :=
+  (T.var? v).bind fun x => match x.kind with
+    | .exists e => some e
+    | .column e _ _ => some e
+    | _ => none
+
 /-- The params of built action `b` on model entities `pe` (the parent) and `ce` (the child):
 their indices, when `b` has exactly these two. -/
 def twoParams (M : Model) (T : TS) (pe ce : Nat) (b : Action) : Option (Nat × Nat) :=
   match bent M T pe, bent M T ce, b.params with
   | some pb, some cb, [p0, p1] =>
-    if p0.ent == pb && p1.ent == cb then some (0, 1)
+    if pb == cb then none
+    else if p0.ent == pb && p1.ent == cb then some (0, 1)
     else if p0.ent == cb && p1.ent == pb then some (1, 0)
     else none
   | _, _, _ => none
@@ -168,12 +223,19 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
     | some (pm, pc) =>
       (b.params.getD pm ⟨0, .new⟩).role == .existing &&
       (b.params.getD pc ⟨0, .existing⟩).role == .new &&
-      b.guards.all (fun g => g.params.all (· == pm) || g.params.all (· == pc)) &&
+      let pb := (b.params.getD pm ⟨0, .existing⟩).ent
+      let mainVar (v : Nat) := varEntOf T v == some pb
+      b.guards.all (fun g => if g.params.all (· == pm) then g.nextVars.all mainVar
+        else g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
+          g.quantEnts.all (· != pb)) &&
       b.effects.all fun x =>
-        x.row? == some pm && (match x with | .assign _ _ (.param _) => false | _ => true) ||
-        x.row? == some pc && (match x with
+        (x.row? == some pm && (match x with
+          | .assign _ _ (.param _) | .create _ | .delete _ | .tick => false
+          | _ => true) && (x.var?.all mainVar)) ||
+        (x.row? == some pc && (match x with
           | .assign _ _ (.param q) => q == pm
-          | _ => true)
+          | .delete _ | .tick => false
+          | _ => true) && (x.var?.all (!mainVar ·)))
     | none => false
 
 /-- The local check of `Core₃ₐ`. -/
