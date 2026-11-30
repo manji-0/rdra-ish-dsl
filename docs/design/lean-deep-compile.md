@@ -160,23 +160,42 @@ delete: an unlinked owner reads false in the model, and its encoded owner `0` na
 the `any` (`slotOf_encOwner`). On 2026-11-30 the 34 systems of the dump in `Core₂ₐ` pass it (3
 read children on a create, 3 a parent on a create; every free read on the dump comes with a
 quantifier, a parent read on a create, or a second entity, and those with a parent read on a
-create are the 3); `scripts/check-lean-deep.sh` drops a parent read of an update, a child read
-and a parent read of a create from three of them, which it must report.
+create are the 3); `scripts/check-lean-deep.sh` drops a parent read of an update, a child read,
+a parent read of a create and a quantifier of a param read from four of them, which it must
+report.
 
-The proof (`Deep/Local2Sound.lean`) reduces `Core₂ₐ` to `Core₁`. The model without its reads of
-other rows (`M2`, `paramAct`) and the built actions without their guards on other rows
+**Quantifiers of param reads (check built).** A param read may count rows of another entity
+(D5) linked down to the step's row on one of their keys, or every row (`Linked.down`,
+`Linked.every`). The build appends each quantifier to the read's guard,
+`and (body ++ quantifiers)`, as an `any` (`.has`), an `all` of its negation (`.none`) or a
+`count` with a bound (`.atLeast`, `.atMost`, `.exactly`) over the counted entity's present
+slots, whose body is the link (the owner var of the key against `index (param 0)`, or `tt`) and
+the quantifier's body (`Local2.lean::quantShape`). `readsQuantAs` asks that the kind test the
+count the model's does (`countAs`), that the link be the key's owner var, and that the body read
+the counted row alone and agree with the quantifier's body on every value of a present row;
+`quantsOk` pairs them one for one. The rest of the guard (`Pred.split1`) and the read without
+its quantifiers (`paramAct`) are checked as `Core₁`. On 2026-11-30 the dump's systems in
+`Core₂ₐ` rise to 54.
+
+The proof (`Deep/Local2Rows.lean`, `Deep/Local2Quant.lean`, `Deep/Local2Sound.lean`) reduces
+`Core₂ₐ` to `Core₁`. The model without its reads of other rows and its quantifiers (`M2`,
+`paramAct`) and the built actions without their guards on other rows and their quantifiers
 (`dropPR`) pass what `Core₁`'s step lemmas read of the check (`Base1`, `base_of_check2`). Such a
-read reads the pre-state and, of the step's row, its slot and owners only
-(`readHolds_owners`), so a step's successors are those without it, where it holds with the
-owners the step gives the row (`parentCond`, `post_split`, `succ_core2a_label`). On the built
-side the guards on other rows hold iff the model's reads do, at every binding the step admits
-(`other_guards`): `parent_read_eval` on a parent read of an update or a delete (the owner names a
-present parent slot whose row satisfies the body), `create_parent_eval` on one of a create (the
-param's slot is the owner, `fill_param`, and present), `child_read_eval` on a child read (some
-present child slot names the row and satisfies the body), `free_read_eval` on a free read, each
-from one row (`owner_cmp`, `present_enc1`, `rest_iff`, `eval_param`). `act_step1Q` is `Core₁`'s
-step with a condition on the binding, the model's on the slot and the owners; `succ_enc2`,
-`inv_succ2` and `check2_sound` follow. Next: quantifiers.
+read, and a quantifier linked down or to every row, reads the pre-state and, of the step's row,
+its slot and owners only (`readHolds_owners`, `linkedCount_row`), so a step's successors are
+those without them, where they hold with the owners the step gives the row (`otherCond`,
+`quantCond`, `parentCond`, `param_split`, `post_split`, `succ_core2a_label`). On the built side
+those guards hold iff the model's reads do, at every binding the step admits (`other_guards`,
+`quant_guards`): `parent_read_eval` on a parent read of an update or a delete (the owner names
+a present parent slot whose row satisfies the body), `create_parent_eval` on one of a create
+(the param's slot is the owner, `fill_param`, and present), `child_read_eval` on a child read
+(some present child slot names the row and satisfies the body), `free_read_eval` on a free
+read, each from one row (`owner_cmp`, `present_enc1`, `rest_iff`, `eval_param`); and
+`quant_eval` on a quantifier, whose built count is the model's `linkedCount` slot by slot
+(`quantShape_eval`, `count_congr`). `act_step1Q` is `Core₁`'s step with a condition on the
+binding, the model's on the slot and the owners; `succ_enc2`, `inv_succ2` and `check2_sound`
+follow. Next: quantifiers of reads of other rows (nested in their `any`, at `bound 1`), and
+choice guards on other rows.
 
 ## Next
 
