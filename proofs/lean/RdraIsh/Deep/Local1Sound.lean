@@ -791,7 +791,7 @@ structure Core1 (M : Model) : Prop where
 theorem Core1.of {M : Model} (h : M.core1 = true) : Core1 M := by
   simp only [Model.core1, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true,
     Option.isNone_iff_eq_none, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨hs, -⟩, hlt⟩, hp⟩, ha⟩ := h
+  obtain ⟨⟨⟨hs, hlt⟩, hp⟩, ha⟩ := h
   refine ⟨hs, fun a hm => (ha a hm).1.1, fun a hm g hg rd hrd => ?_,
     fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1, hp, fun e he k hk => by
       obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp he

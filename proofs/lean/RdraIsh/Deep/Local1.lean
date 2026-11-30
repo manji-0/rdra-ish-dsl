@@ -16,7 +16,6 @@ namespace RdraIsh.Deep
 entities. -/
 def Model.core1 (M : Model) : Bool :=
   M.splits.isEmpty &&
-    M.ents.all (·.cols.all fun c => c.variationValues.isNone) &&
     M.ents.zipIdx.all (fun (e, i) => e.keys.all fun k => k.parent != i && k.parent < M.ents.length) &&
     M.ents.all (fun e => (e.keys.map (·.parent)).Nodup') &&
     M.acts.all fun a =>
@@ -121,9 +120,22 @@ def ownerStartOk (M : Model) (T : TS) (i bi : Nat) (k : Key) : Bool :=
           else if k.unique || k.minOne then x.start == .identity
           else x.start == .any
 
+/-- The start of the var of column `c` of entity `i` (D4, clause 2): a variation column of a
+pre-existing entity starts at any value of its variation, which the var's domain encodes in
+order; every other column at base. -/
+def varStartOk (M : Model) (T : TS) (i : Nat) (c : Col) (x : Var) : Bool :=
+  match c.variationValues with
+  | some vs =>
+    if M.created i then x.start == .base
+    else x.start == .any && vs.map (encVal x.dom) == (List.range (T.domSize x.dom)).map some
+  | none => x.start == .base
+
 def initOk1 (M : Model) (T : TS) (β : Bounds) : Bool :=
   M.ents.length == T.ents.length &&
-    T.vars.all (fun x => match x.kind with | .owner _ _ => true | _ => x.start == .base) &&
+    T.vars.all (fun x => match x.kind with
+      | .owner _ _ => true
+      | .column _ _ true => true
+      | _ => x.start == .base) &&
     M.ents.zipIdx.all fun (e, i) =>
       match (bent M T i).bind fun bi => (T.ent? bi).map (bi, ·) with
       | none => false
@@ -134,9 +146,9 @@ def initOk1 (M : Model) (T : TS) (β : Bounds) : Bool :=
           (rowVals T β.intMax bi e).contains e.baseVals &&
           e.cols.all fun c =>
             match colVar T bi c.name with
-            | none => true
+            | none => c.variationValues.isNone || M.created i
             | some v => match T.var? v with
-              | some x => encVal x.dom c.base == some x.base
+              | some x => encVal x.dom c.base == some x.base && varStartOk M T i c x
               | none => false
 
 def namesOk1 (T : TS) : Bool :=
