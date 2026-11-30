@@ -637,4 +637,132 @@ theorem parent_guards {M : Model} {β : Bounds} (hc : Base1 (M2 M) T β) (h2 : C
     rw [parent_read_eval hc hI he hbi hen hkl hki (h2.reads a ha rd hrd).1 hgx hm t bd hbd]
     exact hr rd ⟨hrd, by simpa [bne] using hnp⟩
 
+/-! ## The theorem for `Core₂ₐ` -/
+
+theorem actOk1_of_actOk2 {m : Nat} {a : Act} {b : Action} (h : actOk2 M T m a b = true) :
+    actOk1 (M2 M) T m (paramAct a) (dropPR b) = true := by
+  unfold actOk2 at h
+  unfold actOk1
+  show (match (M2 M).ents[a.ent]?, bent (M2 M) T a.ent with
+    | some e, some bi => keyOk (M2 M) T (paramAct a) e bi (dropPR b) &&
+        actOk (M2 M) T m (paramAct a) (strip T (dropPR b))
+    | _, _ => false) = true
+  simp only [keyOk_M2, keyOk_paramAct, keyOk_dropPR, actOk_M2, strip_dropPR]
+  show (match M.ents[a.ent]?, bent M T a.ent with
+    | some e, some bi => keyOk M T a e bi b && actOk M T m (paramAct a) (strip2 T b)
+    | _, _ => false) = true
+  cases he : M.ents[a.ent]? with
+  | none => simp [he] at h
+  | some e =>
+    cases hb : bent M T a.ent with
+    | none => simp [he, hb] at h
+    | some bi =>
+      simp only [he, hb, Bool.and_eq_true] at h ⊢
+      exact ⟨h.1.1, h.2⟩
+
+theorem deleteOk_M2 : (M2 M).deleteOk = M.deleteOk := rfl
+
+theorem bindings_head {S : Built.State} {p : Param} {ps : List Param} {bd : List Nat}
+    (h : bd ∈ T.bindings S (p :: ps)) : ∃ k ∈ T.candidates S p, bd.getD 0 0 = k := by
+  simp only [TS.bindings, List.foldr_cons, List.mem_flatMap, List.mem_map] at h
+  obtain ⟨k, hk, rest, -, rfl⟩ := h
+  exact ⟨k, hk, rfl⟩
+
+theorem candidates_lt {S : Built.State} {p : Param} {en : Built.Ent} (hen : T.ent? p.ent = some en)
+    {k : Nat} (hk : k ∈ T.candidates S p) : k < en.slots := by
+  simp only [TS.candidates, hen] at hk
+  split at hk
+  · exact List.mem_range.mp (List.mem_filter.mp (List.mem_of_mem_take hk)).1
+  · exact List.mem_range.mp hk
+  · exact List.mem_range.mp (List.mem_filter.mp hk).1
+
+theorem effects_dropPR (b : Action) (bd : List Nat) (S : Built.State) :
+    T.effects (dropPR b) bd S = T.effects b bd S := rfl
+
+/-- The step of the theorem for `Core₂ₐ`. -/
+theorem succ_enc2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
+    (hacts : ∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧
+      actOk2 M T β.intMax a b = true)
+    (hnamed : ∀ b ∈ T.acts, ∃ a ∈ M.acts, a.name = b.name)
+    (hanames : (T.acts.map (·.name)).Nodup' = true)
+    {s : State} (hI : Inv1 M T β.intMax s) (t : Built.State) (n : String) :
+    (∃ j b, T.acts[j]? = some b ∧ b.name = n ∧ (j, t) ∈ T.succ (enc1 M T s)) ↔
+      ∃ l t0 a, (l, t0) ∈ M.succ β.intMax s ∧ M.acts[l.act]? = some a ∧ a.name = n ∧
+        t = enc1 M T t0 := by
+  -- One built action and its model action.
+  have hact : ∀ {a : Act} {b : Action}, a ∈ M.acts → actOk2 M T β.intMax a b = true →
+      (t ∈ (T.bindings (enc1 M T s) b.params).flatMap (fun bd =>
+        (T.effects b bd (enc1 M T s)).filter fun t =>
+          b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) ↔
+       ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s, parentCond M s a k = true ∧
+        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ (paramAct a).ownerChoices e s,
+        ∃ r ∈ (paramAct a).post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
+          t = enc1 M T (s.put a.ent k r)) := by
+    intro a b ha hab
+    have hab1 := actOk1_of_actOk2 hab
+    have hpa : paramAct a ∈ (M2 M).acts := List.mem_map.mpr ⟨a, ha, rfl⟩
+    have hq := act_step1Q (M := M2 M) hc hI hpa hab1 (parentCond M s a) t
+    refine Iff.trans ?_ hq
+    have hab' := hab
+    unfold actOk2 at hab'
+    cases he : M.ents[a.ent]? with
+    | none => simp [he] at hab'
+    | some e =>
+    cases hbi : bent M T a.ent with
+    | none => simp [he, hbi] at hab'
+    | some bi =>
+    obtain ⟨en, hen⟩ := ent_of_bent hbi
+    simp only [he, hbi, Bool.and_eq_true] at hab'
+    obtain ⟨⟨-, hpo⟩, hrow⟩ := hab'
+    have hloc : Built.Action.local T bi (paramAct a).kind (strip2 T b) = true := by
+      unfold actOk at hrow
+      simp only [paramAct, he, hbi, hen, Bool.and_eq_true] at hrow
+      exact hrow.1
+    have hbl := (rowLocal_of_local hloc).params
+    have hm : ment M T bi = some a.ent := ment_of_bent hc.mnames hbi
+    obtain ⟨-, hlen, -⟩ := hI bi en a.ent e hen hm he
+    cases hbp : b.params with
+    | nil => simp [strip2, strip, hbp] at hbl
+    | cons p0 P =>
+    simp only [strip2, strip, hbp, List.take_succ_cons, List.take_zero, List.cons.injEq, and_true] at hbl
+    have hdp : (dropPR b).params = p0 :: P := hbp
+    rw [hdp]
+    apply Iff.of_eq
+    congr 1
+    apply flatMap_congr'
+    intro bd hbd
+    obtain ⟨k, hk, hk0⟩ := bindings_head hbd
+    rw [hbl] at hk
+    have hks : k < en.slots := candidates_lt (p := ⟨bi, _⟩) hen hk
+    rw [effects_dropPR]
+    apply List.filter_congr
+    intro t' _
+    rw [all_partition (fun g => (isParentRead g).isNone), hk0,
+      parent_guards hc h2 hI ha he hbi hen hpo (hlen ▸ hks) t' bd hk0]
+    rfl
+  constructor
+  · rintro ⟨j, b, hb, rfl, hj⟩
+    obtain ⟨b', hb', ht⟩ := (mem_succ_iff _ j t).mp hj
+    rw [hb] at hb'; cases hb'
+    have hbm := List.mem_of_getElem? hb
+    obtain ⟨a, ha, han⟩ := hnamed b hbm
+    obtain ⟨b', hf, hab⟩ := hacts a ha
+    rw [han, find?_name (name := (·.name)) hanames hbm] at hf
+    cases hf
+    obtain ⟨e, he, k, hk, hpc, hd, os, hos, r, hr, rfl⟩ := (hact ha hab).mp ht
+    obtain ⟨ja, hja⟩ := List.mem_iff_getElem?.mp ha
+    obtain ⟨l, hl, hla⟩ := (succ_core2a_label h2 ja).mpr
+      ⟨a, hja, e, he, k, hk, hpc, hd, os, hos, r, hr, rfl⟩
+    exact ⟨l, _, a, hl, hla ▸ hja, han, rfl⟩
+  · rintro ⟨l, t0, a, hl, hla, rfl, rfl⟩
+    obtain ⟨a', hja, e, he, k, hk, hpc, hd, os, hos, r, hr, rfl⟩ :=
+      (succ_core2a_label h2 l.act).mp ⟨l, hl, rfl⟩
+    rw [hla] at hja; cases hja
+    have ha := List.mem_of_getElem? hla
+    obtain ⟨b, hf, hab⟩ := hacts a ha
+    have hbn : b.name = a.name := by simpa using List.find?_some hf
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp (List.mem_of_find?_eq_some hf)
+    exact ⟨j, b, hj, hbn, (mem_succ_iff _ j _).mpr
+      ⟨b, hj, (hact ha hab).mpr ⟨e, he, k, hk, hpc, hd, os, hos, r, hr, rfl⟩⟩⟩
+
 end RdraIsh.Deep
