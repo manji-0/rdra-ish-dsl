@@ -330,4 +330,120 @@ theorem parent_read_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.
     obtain ⟨⟨g, hg⟩, -, rfl⟩ := List.mem_map.mp hx
     exact ((hrest p hj hjp).mpr hb) g hg
 
+/-! ## One action with a condition on its slot -/
+
+theorem mem_filter_andQ {α : Type} {L : List α} {p : α → Bool} {Q : Bool} {t : α} :
+    t ∈ L.filter (fun t => p t && Q) ↔ Q = true ∧ t ∈ L.filter p := by
+  simp only [List.mem_filter, Bool.and_eq_true]
+  exact ⟨fun ⟨h1, h2, h3⟩ => ⟨h3, h1, h2⟩, fun ⟨h3, h1, h2⟩ => ⟨h1, h2, h3⟩⟩
+
+/-- `act_step1`, with a condition `Q` on the slot param 0 binds on both sides. -/
+theorem act_step1Q {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
+    (hI : Inv1 M T β.intMax s) {a : Act} (ha : a ∈ M.acts) {b : Built.Action}
+    (hab : actOk1 M T β.intMax a b = true) (Q : Nat → Bool) (t : Built.State) :
+    t ∈ (T.bindings (enc1 M T s) b.params).flatMap (fun bd =>
+        (T.effects b bd (enc1 M T s)).filter fun t =>
+          (b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) && Q (bd.getD 0 0)) ↔
+      ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s, Q k = true ∧
+        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ a.ownerChoices e s,
+        ∃ r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
+          t = enc1 M T (s.put a.ent k r) := by
+  have hab' := hab
+  unfold actOk1 at hab'
+  cases he : M.ents[a.ent]? with
+  | none => simp [he] at hab'
+  | some e =>
+  cases hbi : bent M T a.ent with
+  | none => simp [he, hbi] at hab'
+  | some bi =>
+  obtain ⟨en, hen⟩ := ent_of_bent hbi
+  simp only [he, hbi, Bool.and_eq_true] at hab'
+  obtain ⟨hkey, hrow⟩ := hab'
+  -- The params: the row's, then one parent per mandatory key on a create.
+  have hloc : Built.Action.local T bi a.kind (strip T b) = true := by
+    have hm := ment_of_bent hc.mnames hbi
+    unfold actOk at hrow
+    simp only [he, hbi, hen, Bool.and_eq_true] at hrow
+    exact hrow.1
+  have hb := rowLocal_of_local hloc
+  obtain ⟨p0, P, hbp, hp0⟩ : ∃ p0 P, b.params = p0 :: P ∧
+      p0 = ⟨bi, if a.kind = .create then .new else .existing⟩ := by
+    have := hb.params
+    cases hbp : b.params with
+    | nil => simp [strip, hbp] at this
+    | cons p0 P =>
+      simp only [strip, hbp, List.take_succ_cons, List.take_zero, List.cons.injEq,
+        and_true] at this
+      exact ⟨p0, P, rfl, this⟩
+  subst hp0
+  rw [hbp]
+  simp only [TS.bindings, List.foldr_cons]
+  rw [show List.foldr (fun p acc => (T.candidates (enc1 M T s) p).flatMap fun k => acc.map (k :: ·)) [[]] P
+      = T.bindings (enc1 M T s) P from rfl, candidates_row hc hI he hbi hen,
+    bindings_cartesian]
+  simp only [List.mem_flatMap, List.mem_map]
+  have hstep := fun k hk ps hps hps' =>
+    (mem_filter_andQ (Q := Q (k :: ps |>.getD 0 0))).trans
+      (and_congr_right fun _ => bind_step1 hc hI ha hab he hbi hen (k := k) hk ps hps hps' t)
+  by_cases hcr : a.kind = .create
+  · obtain ⟨hplen, ⟨l, hl, hpar, -⟩, -⟩ := keyOk_create hkey hcr
+    obtain ⟨hll, hlj⟩ := mapM_some hl
+    -- The parent params bind the parents' present slots, in key order.
+    have hPc : P.map (T.candidates (enc1 M T s)) =
+        (e.keys.filter (!·.optional)).map fun key => s.presentSlots key.parent := by
+      have hPl : P.length = (e.keys.filter (!·.optional)).length := by
+        simpa [hbp] using hplen
+      apply List.ext_getElem (by simp [hPl])
+      intro j h1 h2
+      simp only [List.getElem_map]
+      have hjm : j < (e.keys.filter (!·.optional)).length := by simpa using h2
+      have := hlj j (by simpa using hjm)
+      simp only [List.getElem_zipIdx, Option.bind_eq_some_iff, Option.map_eq_some_iff] at this
+      obtain ⟨pbj, hpbj, ovj, -, heq⟩ := this
+      have hpj := hpar (l[j]'(by simpa [hll] using hjm)) (List.getElem_mem _)
+      rw [← heq] at hpj
+      simp only [hbp, List.getElem?_cons_succ, Nat.zero_add] at hpj
+      have hPj : P[j]'(by simpa using h1) = ⟨pbj, .parent⟩ :=
+        Option.some.inj ((List.getElem?_eq_getElem _).symm.trans hpj)
+      rw [hPj]
+      have hkm := List.getElem_mem hjm
+      simp only [List.mem_filter] at hkm
+      have hip : (e.keys.filter (!·.optional))[j].parent < M.ents.length :=
+        hc.core.parentLt e (List.mem_of_getElem? he) _ hkm.1
+      exact candidates_parent hc hI hpbj hip
+    simp only [Option.some.injEq, exists_eq_left']
+    rw [hPc, ownerChoices_create hc.core ha hcr]
+    simp only [List.mem_map]
+    constructor
+    · rintro ⟨_, ⟨k, hk, ps, hps, rfl⟩, ht⟩
+      obtain ⟨hq, hd, r, hr, rfl⟩ := (hstep k hk ps (fun _ => (cartesian_length hps).trans (by simp))
+        (fun h => absurd hcr h)).mp ht
+      simp only [hcr, ↓reduceIte] at hr
+      exact ⟨k, hk, by simpa using hq, hd, _, ⟨ps, hps, rfl⟩, r, hr, rfl⟩
+    · rintro ⟨k, hk, hq, hd, os, ⟨ps, hps, rfl⟩, r, hr, rfl⟩
+      refine ⟨_, ⟨k, hk, ps, hps, rfl⟩, (hstep k hk ps (fun _ => (cartesian_length hps).trans (by simp))
+        (fun h => absurd hcr h)).mpr ⟨by simpa using hq, hd, r, ?_, rfl⟩⟩
+      simpa [hcr] using hr
+  · obtain ⟨hP, -⟩ := keyOk_other hkey hcr
+    have hP0 : P = [] := by
+      cases P with
+      | nil => rfl
+      | cons q Q => simp [hbp, List.zipIdx_cons] at hP
+    subst hP0
+    simp only [List.map_nil, cartesian, List.mem_singleton, exists_eq_left,
+      Option.some.injEq, exists_eq_left']
+    have hoc : a.ownerChoices e s = [e.baseOwners] := by
+      simp [Act.ownerChoices, hcr]
+    rw [hoc]
+    simp only [List.mem_singleton, exists_eq_left]
+    constructor
+    · rintro ⟨_, ⟨k, hk, rfl⟩, ht⟩
+      obtain ⟨hq, hd, r, hr, rfl⟩ := (hstep k hk [] (fun h => absurd h hcr) (fun _ => rfl)).mp ht
+      simp only [hcr, ↓reduceIte] at hr
+      exact ⟨k, hk, by simpa using hq, hd, r, hr, rfl⟩
+    · rintro ⟨k, hk, hq, hd, r, hr, rfl⟩
+      exact ⟨_, ⟨k, hk, rfl⟩, (hstep k hk [] (fun h => absurd h hcr) (fun _ => rfl)).mpr
+        ⟨by simpa using hq, hd, r, by simpa [hcr] using hr, rfl⟩⟩
+
+
 end RdraIsh.Deep
