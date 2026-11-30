@@ -57,19 +57,26 @@ theorem ordered_eq (c n : Nat) : Built.ordered (compare c n) .eq = (c == n) := b
   · simp
   · simp [Nat.compare_eq_gt.mpr h, Nat.ne_of_gt h]
 
-/-- The link of a built quantifier, at counted slot `j`: none links every row. -/
-def linkEval (T : TS) (S t : Built.State) (bd : List Nat) (link : Option Nat) (j : Nat) : Bool :=
+theorem slotAt_last {P B : List Nat} {d j : Nat} (hB : B.length = d) :
+    TS.slotAt P (B ++ [j]) (.bound d) = j :=
+  getD_append_len hB
+
+/-- The link of a built quantifier, at counted slot `j` under binders `B`: none links every
+row. -/
+def linkEval (T : TS) (S t : Built.State) (P B : List Nat) (link : Option (Nat × Nat × Built.At))
+    (j : Nat) : Bool :=
   match link with
   | none => true
-  | some ov => T.eval S t bd [j] (.cmp (.slot ov (.bound 0)) .eq (.index (.param 0)))
+  | some (ov, d, tgt) => T.eval S t P (B ++ [j]) (.cmp (.slot ov (.bound d)) .eq (.index tgt))
 
 /-- A built quantifier, as the number of present slots linked to the row whose body holds. -/
-theorem quantShape_eval {g : Built.Pred} {kind : QKind} {qb : Nat} {link : Option Nat}
-    {rest : List Built.Pred} (h : quantShape g = some (kind, qb, link, rest))
-    (S t : Built.State) (bd : List Nat) :
+theorem quantShape_eval {g : Built.Pred} {kind : QKind} {qb : Nat}
+    {link : Option (Nat × Nat × Built.At)} {rest : List Built.Pred}
+    (h : quantShape g = some (kind, qb, link, rest)) (S t : Built.State) (P B : List Nat) :
     let c := ((List.range ((T.ent? qb).map (·.slots) |>.getD 0)).filter fun j =>
-      T.present S qb j && (linkEval T S t bd link j && rest.all fun p => T.eval S t bd [j] p)).length
-    T.eval S t bd [] g = match kind with
+      T.present S qb j && (linkEval T S t P B link j &&
+        rest.all fun p => T.eval S t P (B ++ [j]) p)).length
+    T.eval S t P B g = match kind with
       | .any => decide (1 ≤ c)
       | .all => c == 0
       | .count op n => Built.ordered (compare c n) op := by
@@ -77,28 +84,30 @@ theorem quantShape_eval {g : Built.Pred} {kind : QKind} {qb : Nat} {link : Optio
   unfold quantShape at h
   split at h <;> (try cases h)
   all_goals first
-    | (simp only [TS.eval, List.nil_append, c]
+    | (simp only [TS.eval, c]
        rw [any_count]
        congr
        funext j
        simp [linkEval, TS.eval]; done)
-    | (simp only [TS.eval, List.nil_append, c]
+    | (simp only [TS.eval, c]
        rw [← all_count]
        congr
        funext j
        simp [linkEval, TS.eval]; done)
-    | (simp only [TS.eval, List.nil_append, c]
+    | (simp only [TS.eval, c]
        congr
        funext j
        simp [linkEval, TS.eval]; done)
 
-/-- A quantifier of a param read and the built quantifier the check paired with it hold alike
-on `enc1 s` at slot `k`: slot by slot, the built body holds on a present slot iff the row is
-linked to slot `k` and satisfies the quantifier's body, so the two count the same rows. -/
+/-- A quantifier and the built quantifier the check paired with it, counted at binder `d` and
+linked to the slot `tgt` names, hold alike on `enc1 s` where that slot is `k`: slot by slot, the
+built body holds on a present slot iff the row is linked to slot `k` and satisfies the
+quantifier's body, so the two count the same rows. -/
 theorem quant_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax s)
-    {q : Quant} {g : Built.Pred} (hm : readsQuantAs M T β.intMax q g = true)
-    (t : Built.State) (bd : List Nat) {k : Nat} (hbd : bd.getD 0 0 = k) (row : Row) :
-    T.eval (enc1 M T s) t bd [] g = q.count.ok (s.linkedCount q k row) := by
+    {d : Nat} {tgt : Built.At} {q : Quant} {g : Built.Pred}
+    (hm : readsQuantAs M T β.intMax d tgt q g = true) (t : Built.State) (P B : List Nat)
+    (hB : B.length = d) {k : Nat} (htgt : ∀ j, TS.slotAt P (B ++ [j]) tgt = k) (row : Row) :
+    T.eval (enc1 M T s) t P B g = q.count.ok (s.linkedCount q k row) := by
   unfold readsQuantAs at hm
   cases hs : quantShape g with
   | none => simp [hs] at hm
@@ -119,7 +128,7 @@ theorem quant_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax
   have hmq : ment M T qb = some q.ent := ment_of_bent hc.mnames hqb
   have hlen := (hI qb qen q.ent qe hqen hmq hqe).2.1
   -- The link, slot by slot.
-  have hl : ∀ j, j < qen.slots → linkEval T (enc1 M T s) t bd link j =
+  have hl : ∀ j, j < qen.slots → linkEval T (enc1 M T s) t P B link j =
       match q.linked with
       | .down kk => (s.row q.ent j).owners.getD kk none == some k
       | .up kk => row.owners.getD kk none == some j
@@ -129,13 +138,15 @@ theorem quant_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax
     | every =>
       cases link with
       | none => rfl
-      | some ov => simp [hql] at hlink
+      | some x => simp [hql] at hlink
     | up kk => simp [hql] at hlink
     | down kk =>
       cases link with
       | none => simp [hql] at hlink
-      | some ov =>
-        simp only [hql] at hlink
+      | some x =>
+        obtain ⟨ov, d', tgt'⟩ := x
+        simp only [hql, Bool.and_eq_true, beq_iff_eq] at hlink
+        obtain ⟨⟨rfl, rfl⟩, hlink⟩ := hlink
         cases hkey : qe.keys[kk]? with
         | none => simp [hkey] at hlink
         | some key =>
@@ -144,12 +155,13 @@ theorem quant_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax
         | some pb =>
         simp only [hkey, hpb, beq_iff_eq] at hlink
         obtain ⟨x, hx, hdom, hown⟩ := owner_cmp hc hI hqe hqb hqen hkey hpb hlink hj
-        simp only [linkEval, TS.eval, TS.operand, TS.slotAt, hbd, hx, Option.map_some, hdom,
-          compareOps, List.getD_cons_zero]
+        simp only [linkEval, TS.eval, TS.operand, slotAt_last hB, htgt, hx, Option.map_some, hdom,
+          compareOps]
         exact hown k
   -- The count.
   have hcnt : ((List.range qen.slots).filter fun j => T.present (enc1 M T s) qb j &&
-      (linkEval T (enc1 M T s) t bd link j && rest.all fun p => T.eval (enc1 M T s) t bd [j] p)).length =
+      (linkEval T (enc1 M T s) t P B link j &&
+        rest.all fun p => T.eval (enc1 M T s) t P (B ++ [j]) p)).length =
       s.linkedCount q k row := by
     unfold State.linkedCount
     rw [hlen]
@@ -160,12 +172,8 @@ theorem quant_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax
     cases hp : (s.row q.ent j).ex == .present
     · simp only [Bool.false_and]
     · have hjp : (s.row q.ent j).ex = .present := by simpa using hp
-      have hr := rest_iff hc hI hqe hqb hqen hloc
-        (rd := { place := .param, body := q.body, quants := [] }) hvals t bd hj hjp
-      have hr' : (rest.all fun p => T.eval (enc1 M T s) t bd [j] p) = q.body.eval (s.row q.ent j) := by
-        rw [Bool.eq_iff_iff, List.all_eq_true]
-        exact hr
-      rw [hr']
+      rw [rest_iff hc hI hqe hqb hqen hloc (rd := { place := .param, body := q.body, quants := [] })
+        hvals t P B hB hj hjp]
       simp only [Bool.true_and]
       exact Bool.and_comm _ _
   rw [quantShape_eval hs]
@@ -176,5 +184,26 @@ theorem quant_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax
   | all => cases hq : q.count <;> simp_all [countAs, Count.ok]
   | count op n =>
     cases hq : q.count <;> cases op <;> simp_all [countAs, Count.ok, ordered_ge, ordered_le, ordered_eq]
+
+/-- Quantifiers the check paired with built ones, one for one, all hold iff the built ones do. -/
+theorem quants_all (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax s)
+    {d : Nat} {tgt : Built.At} {qs : List Quant} {got : List Built.Pred}
+    (h : quantsPair M T β.intMax d tgt qs got = true) (t : Built.State) (P B : List Nat)
+    (hB : B.length = d) {k : Nat} (htgt : ∀ j, TS.slotAt P (B ++ [j]) tgt = k) (row : Row) :
+    (got.all fun g => T.eval (enc1 M T s) t P B g) =
+      qs.all fun q => q.count.ok (s.linkedCount q k row) := by
+  simp only [quantsPair, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.any_eq_true] at h
+  obtain ⟨⟨-, hreads⟩, hgot⟩ := h
+  rw [Bool.eq_iff_iff]
+  simp only [List.all_eq_true]
+  constructor
+  · intro hg q hq
+    obtain ⟨g, hgm, hm⟩ := hreads q hq
+    rw [← quant_eval hc hI hm t P B hB htgt row]
+    exact hg g hgm
+  · intro hr g hgm
+    obtain ⟨q, hqm, hm⟩ := hgot g hgm
+    rw [quant_eval hc hI hm t P B hB htgt row]
+    exact hr q hqm
 
 end RdraIsh.Deep
