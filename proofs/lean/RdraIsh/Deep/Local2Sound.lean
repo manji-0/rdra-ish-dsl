@@ -765,4 +765,88 @@ theorem succ_enc2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
     exact ⟨j, b, hj, hbn, (mem_succ_iff _ j _).mpr
       ⟨b, hj, (hact ha hab).mpr ⟨e, he, k, hk, hpc, hd, os, hos, r, hr, rfl⟩⟩⟩
 
+/-- Lemma I1 of `Core₂ₐ`, the step: a step of `M` is one of `M2`, which keeps `Inv1`. -/
+theorem inv_succ2 (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State}
+    (hI : Inv1 M T β.intMax s) {l : Label} {t : State} (hl : (l, t) ∈ M.succ β.intMax s) :
+    Inv1 M T β.intMax t := by
+  obtain ⟨a, hja, e, he, k, hk, -, hd, os, hos, r, hr, rfl⟩ :=
+    (succ_core2a_label h2 l.act).mp ⟨l, hl, rfl⟩
+  have hja' : (M2 M).acts[l.act]? = some (paramAct a) := by
+    simp [M2, List.getElem?_map, hja]
+  obtain ⟨l', hl', -⟩ := (succ_core1_label hc.core l.act).mpr
+    ⟨paramAct a, hja', e, he, k, hk, hd, os, hos, r, hr, rfl⟩
+  exact inv_succ1 hc hI hl'
+
+theorem starts_M2 : (M2 M).starts = M.starts := by
+  funext β e i k
+  simp only [Model.starts, created_M2]
+
+theorem inits_M2 : (M2 M).inits β = M.inits β := by
+  simp only [Model.inits, Model.startVals, starts_M2, created_M2]
+  rfl
+
+theorem inv_reach2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
+    (hinv0 : ∀ s ∈ M.inits β, Inv1 M T β.intMax s) {s : State} (h : (M.lts β).Reach s) :
+    Inv1 M T β.intMax s := by
+  induction h with
+  | init h => exact hinv0 _ h
+  | step _ hst ih => exact inv_succ2 hc h2 ih hst
+
+/-- The soundness of the local check of `Core₂ₐ`: if `check2 M T β` holds, the built system's
+reachable states are the encodings `enc1` of the model's, and from each, the built steps by the
+action of a name are the encodings of the model's steps by the action of that name. -/
+theorem check2_sound (h : check2 M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc1 M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) := by
+  have hc := base_of_check2 h
+  have h' := h
+  simp only [check2, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true,
+    beq_iff_eq] at h'
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h2a, -⟩, hn⟩, -⟩, -⟩, -⟩, -⟩, -⟩, hnamed⟩, -⟩, hactsB⟩ := h'
+  have h2 := Core2a.of h2a
+  have hacts : ∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧
+      actOk2 M T β.intMax a b = true := by
+    intro a ha
+    have := hactsB a ha
+    split at this
+    · exact ⟨_, by assumption, this⟩
+    · cases this
+  have hanames : (T.acts.map (·.name)).Nodup' = true := by
+    simp only [namesOk1, namesOk, Bool.and_eq_true] at hn
+    exact hn.1.2
+  have hc1 := core1_M2 h2a
+  have hinit : ∀ t, t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = enc1 M T s := by
+    intro t
+    rw [inits_enc1_of hc hc1 t, inits_M2]
+    rfl
+  have hinv0 : ∀ s ∈ M.inits β, Inv1 M T β.intMax s := by
+    intro s hs
+    exact inv_init1 hc hc1 (by rw [inits_M2]; exact hs)
+  have hstep : ∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0 := by
+    intro s hs n t
+    simp only [builtLts, namedLts]
+    rw [succ_enc2 hc h2 hacts hnamed hanames (inv_reach2 hc h2 hinv0 hs) t n]
+    constructor
+    · rintro ⟨l, t0, a, hl, ha, hn, rfl⟩
+      exact ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+    · rintro ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+      exact ⟨l, t0, a, hl, ha, hn, rfl⟩
+  refine ⟨fun t => ⟨fun h => ?_, fun ⟨s, hs, ht⟩ => ?_⟩, hstep⟩
+  · induction h with
+    | init h =>
+      obtain ⟨s, hs, rfl⟩ := (hinit _).mp h
+      exact ⟨s, LTS.Reach.init hs, rfl⟩
+    | step _ hst ih =>
+      obtain ⟨s, hs, rfl⟩ := ih
+      obtain ⟨t0, ⟨l, -, hl, -⟩, rfl⟩ := (hstep s hs _ _).mp hst
+      exact ⟨t0, LTS.Reach.step hs (show (M.lts β).step s l t0 from hl), rfl⟩
+  · subst ht
+    induction hs with
+    | init h => exact LTS.Reach.init ((hinit _).mpr ⟨_, h, rfl⟩)
+    | @step s0 l t0 hs hst ih =>
+      obtain ⟨a, ha, -⟩ := (succ_core2a_label h2 l.act).mp ⟨l, hst, rfl⟩
+      exact LTS.Reach.step (ih ⟨s0, hs, rfl⟩) ((hstep s0 hs a.name _).mpr ⟨t0, ⟨l, a, hst, ha, rfl⟩, rfl⟩)
+
 end RdraIsh.Deep

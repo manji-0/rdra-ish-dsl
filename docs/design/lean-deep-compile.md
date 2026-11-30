@@ -125,7 +125,7 @@ pass it; `scripts/check-lean-deep.sh` drops a D9 guard from one, which it must r
 shapes the build writes that the plan above did not name: a create on an `.optional()` key may
 assign the owner `0` (unlinked) explicitly, and does on the dump's `keyed 81`.
 
-## Core₂: guards on other rows (in progress)
+## Core₂: guards on other rows (Core₂ₐ proved, the rest in progress)
 
 `Core₂` lets a guard read rows the step does not write: the parent its row names on a key
 (`At.parent`), a child naming it (`At.child`), a row no key joins (`At.free`), and quantifier
@@ -145,9 +145,18 @@ built guard per model read (`parentOk`); the rest of the action is checked as `C
 parent reads left out on both sides (`paramAct`, `strip2`). Only mandatory keys are admitted
 (an unlinked owner reads false in the model and is outside the `any`). On 2026-11-30 the 15
 systems of the dump in `Core₂ₐ` pass it; `scripts/check-lean-deep.sh` drops a parent read from
-one, which it must report. Next: its soundness proof (the parent guard reads the pre-state
-only, so it splits off the step as D9's did), then parent reads on creates (which bind the
-parent, D7), child and free reads, and quantifiers.
+one, which it must report.
+
+The proof (`Deep/Local2Sound.lean`) reduces `Core₂ₐ` to `Core₁`. The model without its parent
+reads (`M2`, `paramAct`) and the built actions without their parent-read guards (`dropPR`)
+pass what `Core₁`'s step lemmas read of the check (`Base1`, `base_of_check2`). A parent read
+reads the pre-state only, so an update's or a delete's successors are those without it where
+it holds (`post_split`, `succ_core2a_label`); on the built side the parent-read guards hold
+iff the model's parent reads do (`parent_read_eval` on one read: the owner names a present
+parent slot whose row satisfies the body, lifted over the present slots; `parent_guards`).
+`act_step1Q` is `Core₁`'s step with that condition on the bound slot; `succ_enc2`,
+`inv_succ2` and `check2_sound` follow. Next: parent reads on creates (which bind the parent,
+D7), child and free reads, and quantifiers.
 
 ## Next
 
