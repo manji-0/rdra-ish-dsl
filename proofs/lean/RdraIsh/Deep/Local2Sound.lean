@@ -50,6 +50,26 @@ theorem initOk1_M2 : initOk1 (M2 M) T β = initOk1 M T β := by
   simp only [initOk1, ownerStartOk_M2, created_M2]
   rfl
 
+/-- A guard on another row is an `any`. -/
+theorem other_any {g : Built.Pred} (h : isOtherRead g = true) : ∃ e p, g = .any e p := by
+  simp only [isOtherRead, Bool.or_eq_true, Option.isSome_iff_exists] at h
+  rcases h with (⟨x, hx⟩ | ⟨x, hx⟩) | ⟨x, hx⟩
+  · unfold isParentRead at hx
+    split at hx
+    · exact ⟨_, _, rfl⟩
+    · cases hx
+  · unfold isChildRead at hx
+    split at hx
+    · exact ⟨_, _, rfl⟩
+    · exact ⟨_, _, rfl⟩
+    · cases hx
+  · unfold isFreeRead at hx
+    split at hx
+    · cases hx
+    · split at hx
+      · exact ⟨_, _, rfl⟩
+      · cases hx
+
 theorem filterMap_isD9_dropPR (b : Action) :
     (dropPR b).guards.filterMap isD9 = b.guards.filterMap isD9 := by
   simp only [dropPR]
@@ -61,16 +81,8 @@ theorem filterMap_isD9_dropPR (b : Action) :
     · simp [List.filterMap_cons, ih]
     · rename_i h
       have : isD9 g = none := by
-        simp only [isOtherRead, Bool.not_or, Bool.and_eq_true, Bool.not_eq_true',
-          Option.isSome_eq_false_iff, Option.isNone_iff_eq_none] at h
-        by_cases hp : isParentRead g = none
-        · have hp : isChildRead g ≠ none := fun h' => h ⟨hp, h'⟩
-          obtain ⟨x, hx⟩ := Option.ne_none_iff_exists'.mp hp
-          unfold isChildRead at hx
-          split at hx <;> first | (simp [isD9]; done) | cases hx
-        · obtain ⟨x, hx⟩ := Option.ne_none_iff_exists'.mp hp
-          unfold isParentRead at hx
-          split at hx <;> first | (simp [isD9]; done) | cases hx
+        obtain ⟨e, p, rfl⟩ := other_any (by simpa using h)
+        rfl
       simp [this, ih]
 
 theorem keyOk_dropPR (a : Act) (e : Ent) (bi : Nat) (b : Action) :
@@ -96,7 +108,7 @@ theorem core1_M2 (h : M.core2a = true) : (M2 M).core1 = true := by
   refine ⟨⟨ho, fun r hr => ?_⟩, hw⟩
   simp only [paramAct, List.mem_filter, beq_iff_eq] at hr
   have := hg r hr.1
-  simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.or_eq_true, beq_iff_eq] at this
+  simp only [List.isEmpty_iff] at this
   simp [hr.2, this.1]
 
 theorem keyOk_paramAct (a : Act) (e : Ent) (bi : Nat) (b : Action) :
@@ -139,7 +151,7 @@ theorem base_of_check2 (h : check2 M T β = true) : Base1 (M2 M) T β := by
       | none => simp [he, hb] at this
       | some bi =>
         simp only [he, hb, Bool.and_eq_true] at this ⊢
-        exact ⟨this.1.1.1, this.2⟩
+        exact ⟨this.1.1.1.1, this.2⟩
   · cases this
 
 /-! ## A parent read reads the parent's row alike on both sides -/
@@ -386,11 +398,12 @@ theorem parent_read_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.
     exact ((hrest p hj hjp).mpr hb) g hg
 
 theorem isChildRead_some {g : Built.Pred} {cb ov : Nat} {rest : List Built.Pred}
-    (h : isChildRead g = some (cb, ov, rest)) :
-    g = .any cb (.and (.cmp (.slot ov (.bound 0)) .eq (.index (.param 0)) :: rest)) := by
+    (h : isChildRead g = some (cb, ov, rest)) : ∃ ix : Built.At, (ix = .param 0 ∨ ix = .next 0) ∧
+      g = .any cb (.and (.cmp (.slot ov (.bound 0)) .eq (.index ix) :: rest)) := by
   unfold isChildRead at h
   split at h
-  · cases h; rfl
+  · cases h; exact ⟨_, Or.inl rfl, rfl⟩
+  · cases h; exact ⟨_, Or.inr rfl, rfl⟩
   · cases h
 
 /-- A child read and the built guard the check paired with it read alike on `enc1 s`: some
@@ -402,7 +415,7 @@ theorem child_read_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.i
     (hmatch : readsChildAs M T β.intMax rd (cb, ov, rest) = true) (t : Built.State)
     (bd : List Nat) (hbd : bd.getD 0 0 = k) :
     T.eval (enc1 M T s) t bd [] g = M.readHolds s i k now none rd := by
-  rw [isChildRead_some hg]
+  obtain ⟨ix, hat, rfl⟩ := isChildRead_some hg
   simp only [readsChildAs, hplace] at hmatch
   cases hce : M.ents[c]? with
   | none => simp [hce] at hmatch
@@ -427,13 +440,14 @@ theorem child_read_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.i
   have hmc : ment M T cb = some c := ment_of_bent hc.mnames hcb
   have hclen := (hI cb cen c ce hcen hmc hce).2.1
   have hcmp : ∀ j, j < cen.slots → T.eval (enc1 M T s) t bd [j]
-      (.cmp (.slot ov (.bound 0)) .eq (.index (.param 0))) =
+      (.cmp (.slot ov (.bound 0)) .eq (.index ix)) =
         ((s.row c j).owners.getD ki none == some k) := by
     intro j hj
     obtain ⟨x, hx, hdom, hown⟩ := owner_cmp hc hI hce hcb hcen hkey hpb hov hj
-    simp only [TS.eval, TS.operand, TS.slotAt, hbd, hx, Option.map_some, hdom,
-      compareOps, List.getD_cons_zero]
-    exact hown k
+    rcases hat with rfl | rfl <;>
+    · simp only [TS.eval, TS.operand, TS.slotAt, hbd, hx, Option.map_some, hdom,
+        compareOps, List.getD_cons_zero]
+      exact hown k
   have hpres := fun j (hj : j < cen.slots) => present_enc1 hc hI hce hcb hcen hj
   have hrest := fun j (hj : j < cen.slots) hjp =>
     rest_iff hc hI hce hcb hcen hloc hvals t bd (rd := rd) hj hjp
@@ -587,22 +601,48 @@ theorem all_partition {α : Type} (p f : α → Bool) (l : List α) :
 def parentCond (M : Model) (s : State) (a : Act) (k : Nat) : Bool :=
   (a.guard.filter fun rd => !(rd.place == .param)).all (M.readHolds s a.ent k (s.row a.ent k) none)
 
-/-- On an update or a delete, the model's successors are those without the parent reads, where
-the parent reads hold. -/
-theorem post_split {M : Model} {s : State} {a : Act} (hk : a.kind ≠ .create) {m : Nat} {e : Ent}
-    {k : Nat} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} :
+theorem all_congr_mem {α : Type} {f g : α → Bool} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = g x) → l.all f = l.all g
+  | [], _ => rfl
+  | x :: l, h => by
+    simp only [List.all_cons, h x (List.mem_cons_self ..),
+      all_congr_mem fun y hy => h y (List.mem_cons_of_mem _ hy)]
+
+/-- A child or free read does not read the step's row. -/
+theorem readHolds_now {M : Model} {s : State} {ent slot : Nat} {now now' : Row}
+    {o : Option (Nat × Row)} {rd : Read}
+    (h : isChildPlace rd.place = true ∨ isFreePlace rd.place = true) :
+    M.readHolds s ent slot now o rd = M.readHolds s ent slot now' o rd := by
+  cases hp : rd.place <;> simp_all [Model.readHolds, isChildPlace, isFreePlace]
+
+/-- The model's successors are those without the reads of other rows, where those reads hold.
+On a create they read neither the row nor its owners. -/
+theorem post_split {M : Model} {s : State} {a : Act}
+    (hnow : a.kind = .create → ∀ rd ∈ a.guard,
+      rd.place = .param ∨ isChildPlace rd.place = true ∨ isFreePlace rd.place = true)
+    {m : Nat} {e : Ent} {k : Nat} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} :
     a.post m e (M.guardHolds s a.ent k none) pv os (s.row a.ent k) =
       if parentCond M s a k then (paramAct a).post m e (M.guardHolds s a.ent k none) pv os
         (s.row a.ent k) else [] := by
-  have hsplit : M.guardHolds s a.ent k none (s.row a.ent k) a.guard =
-      (M.guardHolds s a.ent k none (s.row a.ent k) (paramAct a).guard && parentCond M s a k) := by
+  have hsplit : ∀ now, (a.kind = .create ∨ now = s.row a.ent k) →
+      M.guardHolds s a.ent k none now a.guard =
+        (M.guardHolds s a.ent k none now (paramAct a).guard && parentCond M s a k) := by
+    intro now hn
     simp only [Model.guardHolds, parentCond, paramAct]
-    exact all_partition (fun rd : Read => rd.place == .param) _ _
+    rw [all_partition (fun rd : Read => rd.place == .param)]
+    congr 1
+    rcases hn with hc | rfl
+    · apply all_congr_mem
+      intro rd hrd
+      simp only [List.mem_filter, Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq] at hrd
+      rcases hnow hc rd hrd.1 with h | h
+      · exact absurd h hrd.2
+      · exact readHolds_now h
+    · rfl
   cases hkd : a.kind with
-  | create => exact absurd hkd hk
   | delete =>
     simp only [Act.post, hkd, paramAct] at hsplit ⊢
-    rw [hsplit]
+    rw [hsplit _ (Or.inr rfl)]
     cases parentCond M s a k <;> simp
   | update =>
     simp only [Act.post, hkd, paramAct, reduceCtorEq, ↓reduceIte] at hsplit ⊢
@@ -610,13 +650,26 @@ theorem post_split {M : Model} {s : State} {a : Act} (hk : a.kind ≠ .create) {
     · rename_i hpc
       apply filterMap_congr'
       intro pick _
-      simp only [hsplit, hpc, Bool.and_true]
+      simp only [hsplit _ (Or.inr rfl), hpc, Bool.and_true]
     · rename_i hpc
       simp only [Bool.not_eq_true] at hpc
       apply List.eq_nil_of_length_eq_zero
       rw [List.length_eq_zero_iff, List.filterMap_eq_nil_iff]
       intro pick _
-      simp [hsplit, hpc]
+      simp [hsplit _ (Or.inr rfl), hpc]
+  | create =>
+    simp only [Act.post, hkd, paramAct, ↓reduceIte] at hsplit ⊢
+    split
+    · rename_i hpc
+      apply filterMap_congr'
+      intro pick _
+      simp only [hsplit _ (Or.inl trivial), hpc, Bool.and_true]
+    · rename_i hpc
+      simp only [Bool.not_eq_true] at hpc
+      apply List.eq_nil_of_length_eq_zero
+      rw [List.length_eq_zero_iff, List.filterMap_eq_nil_iff]
+      intro pick _
+      simp [hsplit _ (Or.inl trivial), hpc]
 
 /-- What `Model.core2a` gives, unpacked. -/
 structure Core2a (M : Model) : Prop where
@@ -625,13 +678,14 @@ structure Core2a (M : Model) : Prop where
   copies : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none
   choiceGuards : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g →
     ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []
-  reads : ∀ a ∈ M.acts, ∀ rd ∈ a.guard, rd.quants = [] ∧ (rd.place = .param ∨ a.kind ≠ .create)
-  places : ∀ a ∈ M.acts, ∀ rd ∈ a.guard,
-    rd.place = .param ∨ isParentPlace rd.place = true ∨ isChildPlace rd.place = true
+  reads : ∀ a ∈ M.acts, ∀ rd ∈ a.guard, rd.quants = [] ∧ (a.kind = .create →
+    rd.place = .param ∨ isChildPlace rd.place = true ∨ isFreePlace rd.place = true)
+  places : ∀ a ∈ M.acts, ∀ rd ∈ a.guard, rd.place = .param ∨ isParentPlace rd.place = true ∨
+    isChildPlace rd.place = true ∨ isFreePlace rd.place = true
 
 theorem Core2a.of (h : M.core2a = true) : Core2a M := by
   simp only [Model.core2a, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff,
-    Option.isNone_iff_eq_none, beq_iff_eq] at h
+    Option.isNone_iff_eq_none] at h
   obtain ⟨⟨⟨⟨hs, -⟩, -⟩, -⟩, ha⟩ := h
   refine ⟨hs, fun a hm => (ha a hm).1.1, fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1,
     fun a hm w hw c hc g hg rd hrd => ?_, fun a hm rd hrd => ?_, fun a hm rd hrd => ?_⟩
@@ -641,28 +695,26 @@ theorem Core2a.of (h : M.core2a = true) : Core2a M := by
       List.isEmpty_iff] at this
     exact this rd hrd
   · have := (ha a hm).1.2 rd hrd
-    simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.or_eq_true, beq_iff_eq,
-      bne_iff_ne, ne_eq] at this
-    refine ⟨this.1, ?_⟩
-    rcases this.2 with h | ⟨h, -⟩
-    · exact Or.inl h
-    · exact Or.inr h
-  · have := (ha a hm).1.2 rd hrd
-    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at this
-    rcases this.2 with h | ⟨-, h⟩
-    · exact Or.inl h
-    · right
-      cases hp : rd.place <;> simp_all [isParentPlace, isChildPlace]
+    refine ⟨this.1, fun hcr => ?_⟩
+    have h2 := this.2
+    cases hp : rd.place <;> simp_all [isChildPlace, isFreePlace]
+  · have h2 := ((ha a hm).1.2 rd hrd).2
+    cases hp : rd.place <;> simp_all [isParentPlace, isChildPlace, isFreePlace]
 
-theorem paramAct_create {a : Act} (h : ∀ rd ∈ a.guard, rd.place = .param) : paramAct a = a := by
-  simp only [paramAct]
-  rw [List.filter_eq_self.mpr (fun rd hrd => by simp [h rd hrd])]
-
-theorem parentCond_param {M : Model} {s : State} {a : Act} {k : Nat}
-    (h : ∀ rd ∈ a.guard, rd.place = .param) : parentCond M s a k = true := by
-  simp only [parentCond]
-  rw [List.filter_eq_nil_iff.mpr (fun rd hrd => by simp [h rd hrd])]
-  rfl
+/-- A create reads no parent in its guard, so it binds the same parents without its reads of
+other rows. -/
+theorem readsParent_paramAct {a : Act} (h : ∀ rd ∈ a.guard, isParentPlace rd.place = false)
+    (ki : Nat) : (paramAct a).readsParent ki = a.readsParent ki := by
+  have hg : ∀ g : List Read, (∀ rd ∈ g, isParentPlace rd.place = false) →
+      g.any (·.place == .parent ki) = false := by
+    intro g hg
+    rw [List.any_eq_false]
+    intro rd hrd hp
+    have := hg rd hrd
+    simp only [beq_iff_eq] at hp
+    simp [hp, isParentPlace] at this
+  simp only [Act.readsParent, paramAct]
+  rw [hg _ h, hg _ fun rd hrd => h rd (List.mem_filter.mp hrd).1]
 
 /-- Lemma S1 of `Core₂ₐ`: a successor by action `j` is one of the action without its parent
 reads, at a slot where the parent reads hold. -/
@@ -690,15 +742,17 @@ theorem succ_core2a_label {M : Model} (hc : Core2a M) {m : Nat} {s t : State} (j
         (s.row a.ent k) = (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k) := by
       rw [post_congr (h2 := rowHolds) fun x g hg => guardHolds_row M s a.ent k x (hguards a ha g hg),
         post_parent_congr (a := paramAct a) (hc.copies a ha)]
-    by_cases hcr : a.kind = .create
-    · have hp : ∀ rd ∈ a.guard, rd.place = .param := fun rd hrd =>
-        ((hc.reads a ha rd hrd).2.resolve_right (fun h => h hcr))
-      rw [parentCond_param hp, if_pos rfl, ← hrow, paramAct_create hp]
-    · rw [post_split hcr, ← hrow]
+    rw [post_split (fun hcr rd hrd => (hc.reads a ha rd hrd).2 hcr), ← hrow]
   have hoc : ∀ a ∈ M.acts, ∀ e, (paramAct a).ownerChoices e s = a.ownerChoices e s := by
     intro a ha e
     by_cases hcr : a.kind = .create
-    · rw [paramAct_create fun rd hrd => ((hc.reads a ha rd hrd).2.resolve_right (fun h => h hcr))]
+    · have hnp : ∀ rd ∈ a.guard, isParentPlace rd.place = false := by
+        intro rd hrd
+        rcases (hc.reads a ha rd hrd).2 hcr with h | h | h <;>
+          cases hp : rd.place <;> simp_all [isParentPlace, isChildPlace, isFreePlace]
+      have hrp := readsParent_paramAct hnp
+      unfold Act.ownerChoices
+      simp only [hcr, show (paramAct a).kind = .create from hcr, ↓reduceIte, hrp]
     · simp [Act.ownerChoices, paramAct, hcr]
   constructor
   · rintro ⟨l, h, rfl⟩
@@ -748,13 +802,74 @@ theorem place_of_readsChildAs {m : Nat} {rd : Read} {g : Nat × Nat × List Pred
   · exact ⟨_, _, by assumption⟩
   · cases h
 
+theorem place_of_readsFreeAs {m : Nat} {rd : Read} {g : Nat × List Pred}
+    (h : readsFreeAs M T m rd g = true) : ∃ c, rd.place = .free c := by
+  unfold readsFreeAs at h
+  split at h
+  · exact ⟨_, by assumption⟩
+  · cases h
+
+theorem isFreeRead_some {g : Built.Pred} {fb : Nat} {rest : List Built.Pred}
+    (h : isFreeRead g = some (fb, rest)) : g = .any fb (.and rest) := by
+  unfold isFreeRead at h
+  split at h
+  · cases h
+  · split at h
+    · cases h; rfl
+    · cases h
+
+/-- A free read and the built guard the check paired with it read alike on `enc1 s`: some
+present row satisfies the read's body. -/
+theorem free_read_eval (hc : Base1 (M2 M) T β) {s : State} (hI : Inv1 M T β.intMax s)
+    {i k : Nat} {now : Row} {rd : Read} {c : Nat} (hplace : rd.place = .free c)
+    (hq : rd.quants = []) {g : Built.Pred} {fb : Nat} {rest : List Built.Pred}
+    (hg : isFreeRead g = some (fb, rest))
+    (hmatch : readsFreeAs M T β.intMax rd (fb, rest) = true) (t : Built.State)
+    (bd : List Nat) :
+    T.eval (enc1 M T s) t bd [] g = M.readHolds s i k now none rd := by
+  rw [isFreeRead_some hg]
+  simp only [readsFreeAs, hplace] at hmatch
+  cases hce : M.ents[c]? with
+  | none => simp [hce] at hmatch
+  | some ce =>
+  cases hcb : bent M T c with
+  | none => simp [hce, hcb] at hmatch
+  | some cb' =>
+  cases hcen : T.ent? cb' with
+  | none => simp [hce, hcb, hcen] at hmatch
+  | some cen =>
+  simp only [hce, hcb, hcen, Bool.and_eq_true, beq_iff_eq] at hmatch
+  obtain ⟨⟨rfl, hloc⟩, hvals⟩ := hmatch
+  have hmc : ment M T fb = some c := ment_of_bent hc.mnames hcb
+  have hclen := (hI fb cen c ce hcen hmc hce).2.1
+  have hpres := fun j (hj : j < cen.slots) => present_enc1 hc hI hce hcb hcen hj
+  have hrest := fun j (hj : j < cen.slots) hjp =>
+    rest_iff hc hI hce hcb hcen hloc hvals t bd (rd := rd) hj hjp
+  simp only [Model.readHolds, hplace, hq, List.all_nil, Bool.and_true]
+  simp only [TS.eval, hcen, Option.map_some, Option.getD_some, List.nil_append]
+  rw [Bool.eq_iff_iff, any_range_iff, any_range_iff, hclen]
+  simp only [Bool.and_eq_true, List.all_eq_true]
+  constructor
+  · rintro ⟨j, hj, hpr, hr⟩
+    rw [hpres _ hj] at hpr
+    have hjp : (s.row c j).ex = .present := by simpa using hpr
+    refine ⟨j, hj, hpr, ?_⟩
+    apply (hrest j hj hjp).mp
+    intro g hg
+    exact hr ⟨g, hg⟩ (List.mem_attach _ _)
+  · rintro ⟨j, hj, hpr, hb⟩
+    have hjp : (s.row c j).ex = .present := by simpa using hpr
+    refine ⟨j, hj, by rw [hpres j hj]; exact hpr, ?_⟩
+    intro ⟨g, hg⟩ _
+    exact ((hrest j hj hjp).mpr hb) g hg
+
 /-- The guards of a built action that read other rows hold on `enc1 s` at slot `k` iff the
 model action's reads of other rows hold there. -/
 theorem other_guards {M : Model} {β : Bounds} (hc : Base1 (M2 M) T β) (h2 : Core2a M)
     {s : State} (hI : Inv1 M T β.intMax s) {a : Act} (ha : a ∈ M.acts) {e : Ent} {bi : Nat}
     {en : Built.Ent} (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi)
     (hen : T.ent? bi = some en) {b : Action} (hpo : parentOk M T β.intMax a e bi b = true)
-    (hco : childReadsOk M T β.intMax a b = true)
+    (hco : childReadsOk M T β.intMax a b = true) (hfo : freeReadsOk M T β.intMax a b = true)
     {k : Nat} (hkl : k < (s.rows a.ent).length) (t : Built.State) (bd : List Nat)
     (hbd : bd.getD 0 0 = k) :
     ((b.guards.filter isOtherRead).all fun g => T.eval (enc1 M T s) t bd [] g) =
@@ -763,12 +878,14 @@ theorem other_guards {M : Model} {β : Bounds} (hc : Base1 (M2 M) T β) (h2 : Co
   obtain ⟨⟨-, hreads⟩, hgot⟩ := hpo
   simp only [childReadsOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.any_eq_true] at hco
   obtain ⟨⟨-, hcreads⟩, hcgot⟩ := hco
+  simp only [freeReadsOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.any_eq_true] at hfo
+  obtain ⟨⟨-, hfreads⟩, hfgot⟩ := hfo
   rw [Bool.eq_iff_iff]
   simp only [parentCond, List.all_eq_true, List.mem_filter]
   constructor
   · intro hg rd ⟨hrd, hnp⟩
     have hq := (h2.reads a ha rd hrd).1
-    rcases h2.places a ha rd hrd with hp | hp | hp
+    rcases h2.places a ha rd hrd with hp | hp | hp | hp
     · simp [hp] at hnp
     · obtain ⟨x, hx, hm⟩ := hreads rd (List.mem_filter.mpr ⟨hrd, hp⟩)
       obtain ⟨g, hgm, hgx⟩ := List.mem_filterMap.mp hx
@@ -782,9 +899,15 @@ theorem other_guards {M : Model} {β : Bounds} (hc : Base1 (M2 M) T β) (h2 : Co
       obtain ⟨cb, ov, rest⟩ := x
       rw [← child_read_eval hc hI hki hq hgx hm t bd hbd]
       exact hg g ⟨hgm, by simp [isOtherRead, hgx]⟩
+    · obtain ⟨x, hx, hm⟩ := hfreads rd (List.mem_filter.mpr ⟨hrd, hp⟩)
+      obtain ⟨g, hgm, hgx⟩ := List.mem_filterMap.mp hx
+      obtain ⟨c, hki⟩ := place_of_readsFreeAs hm
+      obtain ⟨fb, rest⟩ := x
+      rw [← free_read_eval hc hI hki hq hgx hm t bd]
+      exact hg g ⟨hgm, by simp [isOtherRead, hgx]⟩
   · intro hr g ⟨hgm, hpr⟩
     simp only [isOtherRead, Bool.or_eq_true] at hpr
-    rcases hpr with hpr | hpr
+    rcases hpr with (hpr | hpr) | hpr
     · obtain ⟨x, hgx⟩ := Option.isSome_iff_exists.mp hpr
       obtain ⟨rd, hrdm, hm⟩ := hgot x (List.mem_filterMap.mpr ⟨g, hgm, hgx⟩)
       obtain ⟨hrd, -⟩ := List.mem_filter.mp hrdm
@@ -798,6 +921,13 @@ theorem other_guards {M : Model} {β : Bounds} (hc : Base1 (M2 M) T β) (h2 : Co
       obtain ⟨c, ki, hki⟩ := place_of_readsChildAs hm
       obtain ⟨cb, ov, rest⟩ := x
       rw [child_read_eval hc hI hki (h2.reads a ha rd hrd).1 hgx hm t bd hbd]
+      exact hr rd ⟨hrd, by simp [hki]⟩
+    · obtain ⟨x, hgx⟩ := Option.isSome_iff_exists.mp hpr
+      obtain ⟨rd, hrdm, hm⟩ := hfgot x (List.mem_filterMap.mpr ⟨g, hgm, hgx⟩)
+      obtain ⟨hrd, -⟩ := List.mem_filter.mp hrdm
+      obtain ⟨c, hki⟩ := place_of_readsFreeAs hm
+      obtain ⟨fb, rest⟩ := x
+      rw [free_read_eval hc hI hki (h2.reads a ha rd hrd).1 hgx hm t bd]
       exact hr rd ⟨hrd, by simp [hki]⟩
 
 /-! ## The theorem for `Core₂ₐ` -/
@@ -821,7 +951,7 @@ theorem actOk1_of_actOk2 {m : Nat} {a : Act} {b : Action} (h : actOk2 M T m a b 
     | none => simp [he, hb] at h
     | some bi =>
       simp only [he, hb, Bool.and_eq_true] at h ⊢
-      exact ⟨h.1.1.1, h.2⟩
+      exact ⟨h.1.1.1.1, h.2⟩
 
 theorem deleteOk_M2 : (M2 M).deleteOk = M.deleteOk := rfl
 
@@ -876,7 +1006,7 @@ theorem succ_enc2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
     | some bi =>
     obtain ⟨en, hen⟩ := ent_of_bent hbi
     simp only [he, hbi, Bool.and_eq_true] at hab'
-    obtain ⟨⟨⟨-, hpo⟩, hco⟩, hrow⟩ := hab'
+    obtain ⟨⟨⟨⟨-, hpo⟩, hco⟩, hfo⟩, hrow⟩ := hab'
     have hloc : Built.Action.local T bi (paramAct a).kind (strip2 T b) = true := by
       unfold actOk at hrow
       simp only [paramAct, he, hbi, hen, Bool.and_eq_true] at hrow
@@ -901,7 +1031,7 @@ theorem succ_enc2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
     apply List.filter_congr
     intro t' _
     rw [all_partition isOtherRead, hk0,
-      other_guards hc h2 hI ha he hbi hen hpo hco (hlen ▸ hks) t' bd hk0, Bool.and_comm]
+      other_guards hc h2 hI ha he hbi hen hpo hco hfo (hlen ▸ hks) t' bd hk0, Bool.and_comm]
     rfl
   constructor
   · rintro ⟨j, b, hb, rfl, hj⟩

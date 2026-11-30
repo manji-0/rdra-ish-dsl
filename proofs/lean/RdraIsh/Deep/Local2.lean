@@ -5,19 +5,19 @@ open RdraIsh RdraIsh.Built RdraIsh.Deep
 # The local check of `Core₂ₐ`: guards on the parent and the children
 
 docs/design/lean-deep-compile.md, "Core₂". `Core₁`, and an update's or a delete's guard may read
-the parent its row names on a key (`At.parent`) or a child naming it (`At.child`), with no
-quantifier. The build writes a parent read as a guard
+the parent its row names on a key (`At.parent`), and any guard a child naming the row
+(`At.child`) or a row no key joins (`At.free`), with no quantifier. The build writes a parent read as a guard
 `any pb (and (owner (param 0) == index (bound 0) :: rest))` over the present parent slots
 (`isParentRead`), a child read as `any cb (and (owner (bound 0) == index (param 0) :: rest))`
-(`isChildRead`). The check compares `rest` with the read's body on every value of one row of
-the other entity (`parentOk`, `childReadsOk`), and checks the rest of the action as `Core₁`
+(`isChildRead`), a free read as `any fb (and rest)` (`isFreeRead`). The check compares `rest` with the read's body on every value of one row of
+the other entity (`parentOk`, `childReadsOk`, `freeReadsOk`), and checks the rest of the action as `Core₁`
 does, with those reads left out on both sides (`paramAct`, `strip2`).
 -/
 
 namespace RdraIsh.Deep
 
-/-- `Core₂ₐ`: `Core₁`, but an update's or a delete's guard may read the parent its row names or
-a child naming it. -/
+/-- `Core₂ₐ`: `Core₁`, but an update's or a delete's guard may read the parent its row names, and
+any guard a child naming the row or a row no key joins. -/
 def Model.core2a (M : Model) : Bool :=
   M.splits.isEmpty &&
     M.ents.all (·.cols.all fun c => c.variationValues.isNone) &&
@@ -26,8 +26,12 @@ def Model.core2a (M : Model) : Bool :=
     M.acts.all fun a =>
       a.other.isNone &&
         (a.guard.all fun r => r.quants.isEmpty &&
-          (r.place == .param || (a.kind != .create &&
-            match r.place with | .parent _ => true | .child _ _ => true | _ => false))) &&
+          match r.place with
+          | .param => true
+          | .parent _ => a.kind != .create
+          | .child _ _ => true
+          | .free _ => true
+          | .other => false) &&
         a.writes.all fun w => w.choices.all fun c =>
           c.copy.isNone && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
 
@@ -37,13 +41,24 @@ def isParentRead : Pred → Option (Nat × Nat × List Pred)
   | _ => none
 
 /-- A built guard that reads a child naming the step's row through the child's owner var
-`ov`: its body but the owner test. -/
+`ov`: its body but the owner test. A create names its row as `next 0`, the same slot. -/
 def isChildRead : Pred → Option (Nat × Nat × List Pred)
   | .any cb (.and (.cmp (.slot ov (.bound 0)) .eq (.index (.param 0)) :: rest)) => some (cb, ov, rest)
+  | .any cb (.and (.cmp (.slot ov (.bound 0)) .eq (.index (.next 0)) :: rest)) => some (cb, ov, rest)
   | _ => none
 
-/-- A read of another row the check pairs with a built guard: of the parent or of a child. -/
-def isOtherRead (g : Pred) : Bool := (isParentRead g).isSome || (isChildRead g).isSome
+/-- A built guard that reads some present row of built entity `fb`, no key joining it to the
+step's row: its body. -/
+def isFreeRead (g : Pred) : Option (Nat × List Pred) :=
+  if (isParentRead g).isSome || (isChildRead g).isSome then none else
+  match g with
+  | .any fb (.and rest) => some (fb, rest)
+  | _ => none
+
+/-- A read of another row the check pairs with a built guard: of the parent, of a child, or of a
+row no key joins. -/
+def isOtherRead (g : Pred) : Bool :=
+  (isParentRead g).isSome || (isChildRead g).isSome || (isFreeRead g).isSome
 
 /-- A term that reads only vars of built entity `e` at the first binder. -/
 def Built.Term.boundLocal (T : TS) (e : Nat) : Built.Term → Bool
@@ -124,6 +139,29 @@ def readsChildAs (M : Model) (T : TS) (m : Nat) (rd : Read) (g : Nat × Nat × L
     | _, _ => false
   | _ => false
 
+/-- Does built free read `(fb', rest)` read model read `rd`? `rest` reads the row alone and
+agrees with the read's body on every value of a present row. -/
+def readsFreeAs (M : Model) (T : TS) (m : Nat) (rd : Read) (g : Nat × List Pred) : Bool :=
+  match rd.place with
+  | .free c => match M.ents[c]?, bent M T c with
+    | some ce, some cb => match T.ent? cb with
+      | some cen =>
+        g.1 == cb && g.2.all (Built.Pred.boundLocal T cb) &&
+          (rowVals T m cb ce).all fun vals =>
+            let x : Row := { ex := .present, vals }
+            match encRow T cb ce x with
+            | none => false
+            | some (ex, xs) =>
+              let S := oneRow T cb cen ex xs
+              (g.2.all fun p => T.eval S S [] [0] p) == rd.body.eval x
+      | none => false
+    | _, _ => false
+  | _ => false
+
+def isFreePlace : At → Bool
+  | .free _ => true
+  | _ => false
+
 def isParentPlace : At → Bool
   | .parent _ => true
   | _ => false
@@ -141,6 +179,14 @@ def childReadsOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Action) : Bool :=
     reads.all (fun rd => got.any (readsChildAs M T m rd)) &&
     got.all (fun g => reads.any fun rd => readsChildAs M T m rd g)
 
+/-- The free reads of model action `a` are, one for one, the built action's free-read guards. -/
+def freeReadsOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Action) : Bool :=
+  let reads := a.guard.filter (isFreePlace ·.place)
+  let got := b.guards.filterMap isFreeRead
+  got.length == reads.length &&
+    reads.all (fun rd => got.any (readsFreeAs M T m rd)) &&
+    got.all (fun g => reads.any fun rd => readsFreeAs M T m rd g)
+
 /-- The parent reads of model action `a` are, one for one, the built action's parent-read
 guards. -/
 def parentOk (M : Model) (T : TS) (m : Nat) (a : Act) (e : Ent) (bi : Nat) (b : Action) : Bool :=
@@ -154,7 +200,7 @@ def actOk2 (M : Model) (T : TS) (m : Nat) (a : Act) (b : Action) : Bool :=
   match M.ents[a.ent]?, bent M T a.ent with
   | some e, some bi =>
     keyOk M T a e bi b && parentOk M T m a e bi b && childReadsOk M T m a b &&
-      actOk M T m (paramAct a) (strip2 T b)
+      freeReadsOk M T m a b && actOk M T m (paramAct a) (strip2 T b)
   | _, _ => false
 
 /-- The local check of `Core₂ₐ`. -/
@@ -180,6 +226,7 @@ def check2Why (M : Model) (T : TS) (β : Bounds) : String :=
         if !keyOk M T a e bi b then s!"{a.name}: the key parts"
         else if !parentOk M T β.intMax a e bi b then s!"{a.name}: the parent reads"
         else if !childReadsOk M T β.intMax a b then s!"{a.name}: the child reads"
+        else if !freeReadsOk M T β.intMax a b then s!"{a.name}: the free reads"
         else s!"{a.name}: the row part"
       | _, _, _ => s!"no built action {a.name}"
     | none => if check2 M T β then "passes" else "the entities, vars or initial values"
