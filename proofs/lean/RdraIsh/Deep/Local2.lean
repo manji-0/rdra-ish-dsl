@@ -6,7 +6,8 @@ open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 docs/design/lean-deep-compile.md, "Core₂". `Core₁`, and a guard may read the parent its row
 names on a key (`At.parent`; on a create, a mandatory key), a child naming the row
-(`At.child`) or a row no key joins (`At.free`), with no quantifier. The build writes a parent
+(`At.child`) or a row no key joins (`At.free`), and a param read may count rows linked down to
+its row or every row (`quantShape`, `readsQuantAs`, `quantsOk`). The build writes a parent
 read as a guard `any pb (and (owner (param 0) == index (bound 0) :: rest))` over the present
 parent slots (`isParentRead`), a child read as
 `any cb (and (owner (bound 0) == index (param 0) :: rest))` (`isChildRead`), a free read as
@@ -20,7 +21,8 @@ checks the rest of the action as `Core₁` does, with those reads left out on bo
 namespace RdraIsh.Deep
 
 /-- `Core₂ₐ`: `Core₁`, but a guard may read the parent its row names (a create's, on a mandatory
-key), a child naming the row, or a row no key joins. -/
+key), a child naming the row, or a row no key joins, and a param read may count rows linked down
+to its row or every row. -/
 def Model.core2a (M : Model) : Bool :=
   M.splits.isEmpty &&
     M.ents.all (·.cols.all fun c => c.variationValues.isNone) &&
@@ -28,7 +30,10 @@ def Model.core2a (M : Model) : Bool :=
     M.ents.all (fun e => (e.keys.map (·.parent)).Nodup') &&
     M.acts.all fun a =>
       a.other.isNone &&
-        (a.guard.all fun r => r.quants.isEmpty &&
+        (a.guard.all fun r =>
+          (match r.place with
+           | .param => r.quants.all fun q => match q.linked with | .up _ => false | _ => true
+           | _ => r.quants.isEmpty) &&
           match r.place with
           | .param => true
           | .parent k => a.kind != .create ||
@@ -132,13 +137,97 @@ def Built.Pred.paramLocal (T : TS) (e q : Nat) : Built.Pred → Bool
 after the row's. -/
 def parentParam (e : Ent) (k : Nat) : Nat := ((e.keys.take k).filter (!·.optional)).length + 1
 
-/-- The model action with its guard's reads of other rows left out. -/
-def paramAct (a : Act) : Act := { a with guard := a.guard.filter (·.place == .param) }
+/-- The model action with its guard's reads of other rows, and its quantifiers, left out. -/
+def paramAct (a : Act) : Act :=
+  { a with guard := (a.guard.filter (·.place == .param)).map fun rd => { rd with quants := [] } }
 
-/-- `strip`, and the guards that read other rows left out. -/
+/-- A built quantifier: an `any`, an `all` or a `count` over the present slots of an entity. -/
+def isQuantPred : Pred → Bool
+  | .any _ _ | .all _ _ | .count _ _ _ _ => true
+  | _ => false
+
+/-- A guard of a param read, its quantifiers left out. -/
+def Built.Pred.split1 : Pred → Pred
+  | .and ps => .and (ps.filter fun p => !isQuantPred p)
+  | g => g
+
+/-- The quantifiers of a param read's guard. -/
+def Built.Pred.split2 : Pred → List Pred
+  | .and ps => ps.filter isQuantPred
+  | _ => []
+
+/-- `strip`, the guards that read other rows left out, and the quantifiers of the rest. -/
 def strip2 (T : TS) (b : Action) : Action :=
   let b' := strip T b
-  { b' with guards := b'.guards.filter fun g => !isOtherRead g }
+  { b' with guards := (b'.guards.filter fun g => !isOtherRead g).map Built.Pred.split1 }
+
+/-- The kind of a built quantifier. -/
+inductive QKind where
+  | any
+  | all
+  | count (op : Built.Op) (n : Nat)
+
+/-- A built quantifier of a param read: its kind, entity, the owner var of its link (none: every
+row) and its body. -/
+def quantShape : Pred → Option (QKind × Nat × Option Nat × List Pred)
+  | .any qb (.and [.tt, .and rest]) => some (.any, qb, none, rest)
+  | .any qb (.and [.and [.cmp (.slot ov (.bound 0)) .eq (.index (.param 0))], .and rest]) =>
+    some (.any, qb, some ov, rest)
+  | .all qb (.not (.and rest)) => some (.all, qb, none, rest)
+  | .all qb (.or [.not (.and [.cmp (.slot ov (.bound 0)) .eq (.index (.param 0))]), .not (.and rest)]) =>
+    some (.all, qb, some ov, rest)
+  | .count qb (.and [.tt, .and rest]) op n => some (.count op n, qb, none, rest)
+  | .count qb (.and [.and [.cmp (.slot ov (.bound 0)) .eq (.index (.param 0))], .and rest]) op n =>
+    some (.count op n, qb, some ov, rest)
+  | _ => none
+
+/-- A quantifier's count, as the kind of a built quantifier tests it. -/
+def countAs : Count → QKind → Bool
+  | .has, .any => true
+  | .none, .all => true
+  | .atLeast k, .count .ge n => k == n
+  | .atMost k, .count .le n => k == n
+  | .exactly k, .count .eq n => k == n
+  | _, _ => false
+
+/-- Does built quantifier `g` count as model quantifier `q` of a param read? Its count, its
+entity, its link (the owner var of `q`'s key, or none for every row), and its body, which reads
+the counted row alone and agrees with `q`'s body on every value of a present row. -/
+def readsQuantAs (M : Model) (T : TS) (m : Nat) (q : Quant) (g : Pred) : Bool :=
+  match quantShape g with
+  | none => false
+  | some (kind, qb, link, rest) =>
+    countAs q.count kind &&
+    match M.ents[q.ent]?, bent M T q.ent with
+    | some qe, some qb' => match T.ent? qb' with
+      | some qen =>
+        qb == qb' && rest.all (Built.Pred.boundLocal T qb) &&
+          (match q.linked, link with
+           | .every, none => true
+           | .down kk, some ov => match qe.keys[kk]? with
+             | some key => match bent M T key.parent with
+               | some pb => ownerVar T qb pb == some ov
+               | none => false
+             | none => false
+           | _, _ => false) &&
+          (rowVals T m qb qe).all fun vals =>
+            let x : Row := { ex := .present, vals }
+            match encRow T qb qe x with
+            | none => false
+            | some (ex, xs) =>
+              let S := oneRow T qb qen ex xs
+              (rest.all fun p => T.eval S S [] [0] p) == q.body.eval x
+      | none => false
+    | _, _ => false
+
+/-- The quantifiers of the model action's param reads are, one for one, the built action's
+quantifiers of its param reads. -/
+def quantsOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Action) : Bool :=
+  let qs := (a.guard.filter (·.place == .param)).flatMap (·.quants)
+  let got := (b.guards.filter fun g => !isOtherRead g).flatMap Built.Pred.split2
+  got.length == qs.length &&
+    qs.all (fun q => got.any (readsQuantAs M T m q)) &&
+    got.all (fun g => qs.any fun q => readsQuantAs M T m q g)
 
 /-- Does built parent read `(pb', ov', rest)` read model read `rd` of an action on entity `e`
 (built `bi`)? `rest` reads the parent row alone and agrees with the read's body on every value
@@ -280,7 +369,8 @@ def actOk2 (M : Model) (T : TS) (m : Nat) (a : Act) (b : Action) : Bool :=
   match M.ents[a.ent]?, bent M T a.ent with
   | some e, some bi =>
     keyOk M T a e bi b && parentOk M T m a e bi b && childReadsOk M T m a b &&
-      freeReadsOk M T m a b && createParentOk M T m a e b && actOk M T m (paramAct a) (strip2 T b)
+      freeReadsOk M T m a b && createParentOk M T m a e b && quantsOk M T m a b &&
+      actOk M T m (paramAct a) (strip2 T b)
   | _, _ => false
 
 /-- The local check of `Core₂ₐ`. -/
@@ -308,6 +398,7 @@ def check2Why (M : Model) (T : TS) (β : Bounds) : String :=
         else if !childReadsOk M T β.intMax a b then s!"{a.name}: the child reads"
         else if !freeReadsOk M T β.intMax a b then s!"{a.name}: the free reads"
         else if !createParentOk M T β.intMax a e b then s!"{a.name}: the parents it binds"
+        else if !quantsOk M T β.intMax a b then s!"{a.name}: the quantifiers"
         else s!"{a.name}: the row part"
       | _, _, _ => s!"no built action {a.name}"
     | none => if check2 M T β then "passes" else "the entities, vars or initial values"

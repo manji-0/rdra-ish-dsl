@@ -195,9 +195,9 @@ grep -q 'local check of Core₁ fails' <<<"$out" || {
 }
 echo "planted (a dropped delete guard): $(grep -m1 'local check of Core₁' <<<"$out" | cut -c1-160)"
 # Faults planted in built systems of Core₂ₐ: a guard that reads the parent, a child, or the parent
-# a create binds dropped, as a builder that forgot such a read would. The local check of Core₂ₐ
-# must report each.
-for place in parent child create-parent; do
+# a create binds dropped, or a quantifier of a param read, as a builder that forgot such a read
+# would. The local check of Core₂ₐ must report each.
+for place in parent child create-parent quantifier; do
 python3 -I - "$dump" "$work/planted-$place.jsonl" "$place" <<'PY'
 import json
 import sys
@@ -210,6 +210,8 @@ def core2a(m):
     """`Model.core2a` (Deep/Local2.lean), as far as the dump shows it."""
     def read_ok(a, r):
         pl = r["place"]
+        if pl == "param":
+            return all(q["linked"] == "every" or "down" in q["linked"] for q in r["quants"])
         if r["quants"] or pl == "other":
             return False
         if pl == "param" or "child" in pl or "free" in pl or a["kind"] != "create":
@@ -248,15 +250,40 @@ def is_any(g):
     return isinstance(g, dict) and list(g)[0] == "any"
 
 
+def is_quant(g):
+    return isinstance(g, dict) and list(g)[0] in ("any", "all", "count")
+
+
+def drop_quant(guards):
+    """The guards with the first quantifier of a param read's guard left out."""
+    for i, g in enumerate(guards):
+        if isinstance(g, dict) and list(g)[0] == "and":
+            ps = g["and"]["ps"]
+            for j, p in enumerate(ps):
+                if is_quant(p):
+                    return guards[:i] + [{"and": {"ps": ps[:j] + ps[j + 1:]}}] + guards[i + 1:]
+    return None
+
+
 # The model read the plant needs, and the built guards it drops.
 want, kinds, drop = {
     "parent": ("parent", {"update", "delete"}, is_any),
     "child": ("child", {"create", "update", "delete"}, is_any),
     "create-parent": ("parent", {"create"}, lambda g: not is_any(g) and reads_param1(g)),
+    "quantifier": (None, set(), None),
 }[place]
 for l in lines:
     m = l["model"]
     if not core2a(m) or l["ts"].get("clock"):
+        continue
+    if place == "quantifier":
+        names = {a["name"] for a in m["acts"]
+                 if any(r["place"] == "param" and r["quants"] for r in a["guard"])}
+        acts = [a for a in l["ts"]["acts"] if a["name"] in names and drop_quant(a["guards"])]
+        if acts:
+            acts[0]["guards"] = drop_quant(acts[0]["guards"])
+            planted = l["name"]
+            break
         continue
     names = {a["name"] for a in m["acts"] if a["kind"] in kinds
              and any(isinstance(r["place"], dict) and want in r["place"] for r in a["guard"])}
