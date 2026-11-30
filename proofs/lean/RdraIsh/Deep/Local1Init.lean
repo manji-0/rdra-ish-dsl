@@ -303,7 +303,7 @@ theorem bent_of_name (hn : (T.ents.map (·.name)).Nodup' = true) {j p : Nat} {ej
   omega
 
 /-- The key an owner var stands for (`varsOk1`). -/
-theorem key_of_owner (hc : Checked1 M T β) {v c p : Nat} {x : Var} (hx : T.var? v = some x)
+theorem key_of_owner (hc : Base1 M T β) {v c p : Nat} {x : Var} (hx : T.var? v = some x)
     (hk : x.kind = .owner c p) :
     ∃ i ce, ment M T c = some i ∧ M.ents[i]? = some ce ∧ ∃ ki key, ce.keys[ki]? = some key ∧
       bent M T key.parent = some p ∧ keyIdx M T ce p = some ki := by
@@ -391,7 +391,7 @@ theorem length_init (hc1 : M.core1 = true) {s : State} (hs : s ∈ M.inits β) :
     s.length = M.ents.length := ((mem_inits1 hc1).mp hs).1
 
 /-- The facts of a built entity of a var, at its model entity. -/
-theorem ent_facts (hc : Checked1 M T β) {e : Nat} {en : Built.Ent} (hen : T.ent? e = some en)
+theorem ent_facts (hc : Base1 M T β) {e : Nat} {en : Built.Ent} (hen : T.ent? e = some en)
     {i : Nat} (hm : ment M T e = some i) :
     ∃ ce, M.ents[i]? = some ce ∧ i < M.ents.length ∧ bent M T i = some e ∧
       en.slots = β.slots i ∧ en.pre = !M.created i ∧ ce.baseVals ∈ rowVals T β.intMax e ce ∧
@@ -405,7 +405,7 @@ theorem ent_facts (hc : Checked1 M T β) {e : Nat} {en : Built.Ent} (hen : T.ent
 
 /-- In an initial state, a row var of entity `e` holds at each slot its start: the entity's
 existence present iff pre-existing, a column its base. -/
-theorem getV_enc_init (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State} (hs : s ∈ M.inits β) {v e : Nat}
+theorem getV_enc_init (hc : Base1 M T β) (hc1 : M.core1 = true) {s : State} (hs : s ∈ M.inits β) {v e : Nat}
     {x : Var} {en : Built.Ent} (hx : T.var? v = some x) (hvb : varEnt x = some e)
     (hen : T.ent? e = some en) {i : Nat} (hm : ment M T e = some i) {k : Nat} (hk : k < en.slots) :
     getV (enc M T s) v k = if v = en.exists then (if en.pre then 1 else 0) else x.base := by
@@ -471,7 +471,7 @@ theorem enc1_col {s : State} {v : Nat} {x : Var} (hx : T.var? v = some x) :
   rw [zmap_getD _ _ hv]
 
 /-- The existence var of a built entity is the only var of kind `exists` of it. -/
-theorem exists_unique (hc : Checked1 M T β) {v e : Nat} {x : Var} {en : Built.Ent}
+theorem exists_unique (hc : Base1 M T β) {v e : Nat} {x : Var} {en : Built.Ent}
     (hx : T.var? v = some x) (hk : x.kind = .exists e) (hen : T.ent? e = some en) :
     v = en.exists := by
   obtain ⟨⟨xe, hxe, hxk⟩, -⟩ := entsOk_spec hc.ents hen
@@ -479,7 +479,7 @@ theorem exists_unique (hc : Checked1 M T β) {v e : Nat} {x : Var} {en : Built.E
   simp only [namesOk, Bool.and_eq_true] at hn
   exact filterMap_inj hn.1.2 hx hxe (c := e) (by simp [hk]) (by simp [hxk])
 
-theorem ne_exists_of_kind (hc : Checked1 M T β) {v e : Nat} {x : Var} {en : Built.Ent}
+theorem ne_exists_of_kind (hc : Base1 M T β) {v e : Nat} {x : Var} {en : Built.Ent}
     (hx : T.var? v = some x) (hk : ∀ e', x.kind ≠ .exists e') (hen : T.ent? e = some en) :
     v ≠ en.exists := by
   intro hv
@@ -489,7 +489,7 @@ theorem ne_exists_of_kind (hc : Checked1 M T β) {v e : Nat} {x : Var} {en : Bui
   exact hk e hxk
 
 /-- The encoded owner of a key, at a slot of an initial state, is a start of the key. -/
-theorem owner_init (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State}
+theorem owner_init (hc : Base1 M T β) (hc1 : M.core1 = true) {s : State}
     (hs : s ∈ M.inits β) {v c p : Nat} {x : Var} (hx : T.var? v = some x)
     (hk : x.kind = .owner c p) {en : Built.Ent} (hen : T.ent? c = some en) :
     ∃ i ce ki key, ment M T c = some i ∧ M.ents[i]? = some ce ∧ ce.keys[ki]? = some key ∧
@@ -506,7 +506,7 @@ theorem owner_init (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State}
   obtain ⟨pb', ov', x', hpb', hov', hx', hdom, hstart⟩ :=
     initOk1_key_start hc.init hce hbc hen (List.mem_of_getElem? hkey)
   rw [hb] at hpb'; cases hpb'
-  have := ownerVar_unique hc.base hov' hx hk
+  have := ownerVar_unique hc hov' hx hk
   subst this
   rw [hx] at hx'; cases hx'
   have hpl := hc.core.parentLt ce (List.mem_of_getElem? hce) key (List.mem_of_getElem? hkey)
@@ -530,7 +530,7 @@ theorem owner_init (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State}
     simp [ownerAt, hm, hce, hki, hkey, hrow, initRow, List.getElem?_eq_getElem hki']
   · rw [hrow]; exact hoki
 
-theorem col_init (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State} (hs : s ∈ M.inits β)
+theorem col_init (hc : Base1 M T β) (hc1 : M.core1 = true) {s : State} (hs : s ∈ M.inits β)
     {v : Nat} {x : Var} (hx : T.var? v = some x) : (enc1 M T s).getD v [] ∈ perVar1 T v x := by
   rw [enc1_col hx]
   rcases kind_of_var1 hc.vars hx with ⟨e, hk⟩ | ⟨e, n, b, hk⟩ | ⟨c, p, hk⟩
@@ -623,7 +623,7 @@ namespace RdraIsh.Deep
 
 variable {M : Model} {T : TS} {β : Bounds}
 
-theorem enc1_mem_inits (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State}
+theorem enc1_mem_inits (hc : Base1 M T β) (hc1 : M.core1 = true) {s : State}
     (hs : s ∈ M.inits β) : enc1 M T s ∈ T.inits := by
   rw [inits_cart, mem_cart]
   refine ⟨by simp [enc1, zmap_length, enc_length], fun v hv => ?_⟩
@@ -645,7 +645,7 @@ theorem starts_mand {i k : Nat} {key : Key} (hm : key.optional = false) {o : Opt
       rfl
 
 /-- The first half of Lemma I1 of `Core₁`: every initial state satisfies `Inv1`. -/
-theorem inv_init1 (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State}
+theorem inv_init1 (hc : Base1 M T β) (hc1 : M.core1 = true) {s : State}
     (hs : s ∈ M.inits β) : Inv1 M T β.intMax s := by
   intro bi en i e hen hm he
   obtain ⟨ce, hce, hil, -, hslots, -, hbase, hcols⟩ := ent_facts hc hen hm
@@ -764,7 +764,7 @@ theorem stateOf_row {t : Built.State} {i k : Nat} (hi : i < M.ents.length) (hk :
     List.getElem?_eq_getElem hi, hk]
 
 /-- A key's decoded owner in a built initial state is one of its D4 starts. -/
-theorem decode_start (hc : Checked1 M T β) {t : Built.State} (ht : t ∈ T.inits) {i bi : Nat}
+theorem decode_start (hc : Base1 M T β) {t : Built.State} (ht : t ∈ T.inits) {i bi : Nat}
     {e : Ent} {en : Built.Ent} (he : M.ents[i]? = some e) (hb : bent M T i = some bi)
     (hen : T.ent? bi = some en) {key : Key} (hkey : key ∈ e.keys) {k : Nat}
     (hk : k < β.slots i) :
@@ -804,7 +804,7 @@ theorem decode_start (hc : Checked1 M T β) {t : Built.State} (ht : t ∈ T.init
     simp only [Model.starts, hcr, Bool.true_or, ↓reduceIte, List.mem_singleton]
     cases hop : key.optional <;> simp [decOwner, Key.base, hop]
 
-theorem stateOf_mem (hc : Checked1 M T β) (hc1 : M.core1 = true) {t : Built.State}
+theorem stateOf_mem (hc : Base1 M T β) (hc1 : M.core1 = true) {t : Built.State}
     (ht : t ∈ T.inits) : stateOf M T β t ∈ M.inits β := by
   rw [mem_inits1 hc1]
   have hl : (stateOf M T β t).length = M.ents.length := by simp [stateOf]
@@ -824,7 +824,7 @@ theorem stateOf_mem (hc : Checked1 M T β) (hc1 : M.core1 = true) {t : Built.Sta
   simp only [List.getElem_map]
   exact decode_start hc ht he hb hen (List.getElem_mem _) hk'
 
-theorem enc1_stateOf (hc : Checked1 M T β) (hc1 : M.core1 = true) {t : Built.State}
+theorem enc1_stateOf (hc : Base1 M T β) (hc1 : M.core1 = true) {t : Built.State}
     (ht : t ∈ T.inits) : enc1 M T (stateOf M T β t) = t := by
   have hs := stateOf_mem hc hc1 ht
   obtain ⟨htl, htc⟩ := col_of_inits ht
@@ -876,7 +876,7 @@ theorem enc1_stateOf (hc : Checked1 M T β) (hc1 : M.core1 = true) {t : Built.St
       obtain ⟨pb', ov', x', hpb', hov', hx', -, -⟩ :=
         initOk1_key_start hc.init hce hbc hen (List.mem_of_getElem? hkey)
       rw [hpb] at hpb'; cases hpb'
-      have := ownerVar_unique hc.base hov' hx hk
+      have := ownerVar_unique hc hov' hx hk
       subst this
       simp only [hov', Option.getD_some]
       exact enc_decOwner key _
@@ -896,17 +896,21 @@ theorem check1_core1 (h : check1 M T β = true) : M.core1 = true := by
   · simp [check1, hcore] at h
   · rfl
 
-/-- The built initial states are the encodings of the model's. -/
-theorem inits_enc1 (h : check1 M T β = true) :
+/-- The built initial states are the encodings of the model's, from what the step lemmas read
+of the check and `Core₁`. -/
+theorem inits_enc1_of (hc : Base1 M T β) (hc1 : M.core1 = true) :
     ∀ t, t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = enc1 M T s := by
-  have hc := Checked1.of h
-  have hc1 := check1_core1 h
   intro t
   constructor
   · intro ht
     exact ⟨stateOf M T β t, stateOf_mem hc hc1 ht, (enc1_stateOf hc hc1 ht).symm⟩
   · rintro ⟨s, hs, rfl⟩
     exact enc1_mem_inits hc hc1 hs
+
+/-- The built initial states are the encodings of the model's. -/
+theorem inits_enc1 (h : check1 M T β = true) :
+    ∀ t, t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = enc1 M T s :=
+  inits_enc1_of (Checked1.of h) (check1_core1 h)
 
 /-- The first half of Lemma I1 of `Core₁`: every initial state satisfies `Inv1`. -/
 theorem inits_inv1 (h : check1 M T β = true) : ∀ s ∈ M.inits β, Inv1 M T β.intMax s :=
