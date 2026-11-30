@@ -117,7 +117,10 @@ part these give one binding (`bind_step1`), one action (`act_step1`), the succes
 initial owners (D4: Base, Identity, Any) add a product of starts on both sides
 (`Deep/Local1Init.lean::inits_enc1`, `inits_inv1`). `Local1Init.lean::check1_sound` is the
 theorem: if `check1 M T β` holds, the built system's reachable graph is the model's under
-`enc1`, actions by name, at every number of slots.
+`enc1`, actions by name, at every number of slots. `enc1` is also one to one on the model's reachable
+states (`Deep/Local1Inj.lean::check1_iso`, `enc1_inj`): a row's existence and values come from
+its row vars as in `Core₀`, and each owner from its key's owner var, which holds `encOwner` of
+it, one to one once a mandatory owner is linked (`Inv1`).
 
 `Deep/Local1.lean::check1` is the check (`keyOk` the key part, `strip` the action the row part
 reads, `ownerStartOk` the starts of D4). On 2026-11-29 the 20 systems of the dump in `Core₁` all
