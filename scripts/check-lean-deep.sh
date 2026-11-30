@@ -194,37 +194,62 @@ grep -q 'local check of Core₁ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped delete guard): $(grep -m1 'local check of Core₁' <<<"$out" | cut -c1-160)"
-# A fault planted in a built system of Core₂ₐ: a guard that reads the parent dropped, as a builder
-# that forgot a parent read would. The local check of Core₂ₐ must report it.
-python3 -I - "$dump" "$work/planted-parent.jsonl" <<'PY'
+# Faults planted in built systems of Core₂ₐ: a guard that reads the parent, or a child, dropped,
+# as a builder that forgot such a read would. The local check of Core₂ₐ must report each.
+for place in parent child; do
+python3 -I - "$dump" "$work/planted-$place.jsonl" "$place" <<'PY'
 import json
 import sys
 
-src, out = sys.argv[1], sys.argv[2]
+src, out, place = sys.argv[1], sys.argv[2], sys.argv[3]
 lines = [json.loads(line) for line in open(src)]
+
+
+def core2a(m):
+    """`Model.core2a` (Deep/Local2.lean), as far as the dump shows it."""
+    def read_ok(a, r):
+        pl = r["place"]
+        other = isinstance(pl, dict) and ("parent" in pl or "child" in pl)
+        return not r["quants"] and (pl == "param" or (a["kind"] != "create" and other))
+
+    def choice_ok(c):
+        g = c["guard"] or []
+        return c["copy"] is None and all(r["place"] == "param" and not r["quants"] for r in g)
+
+    return (not m["splits"]
+            and all(c.get("variationValues") is None for e in m["ents"] for c in e["cols"])
+            and all(k["parent"] != i and k["parent"] < len(m["ents"])
+                    for i, e in enumerate(m["ents"]) for k in e["keys"])
+            and all(len({k["parent"] for k in e["keys"]}) == len(e["keys"]) for e in m["ents"])
+            and all(a["other"] is None and all(read_ok(a, r) for r in a["guard"])
+                    and all(choice_ok(c) for w in a["writes"] for c in w["choices"])
+                    for a in m["acts"]))
+
+
 for l in lines:
     m = l["model"]
-    reads = any(isinstance(r["place"], dict) and "parent" in r["place"] for a in m["acts"] for r in a["guard"])
+    reads = any(isinstance(r["place"], dict) and place in r["place"] for a in m["acts"] for r in a["guard"])
     acts = [a for a in l["ts"]["acts"] if any(isinstance(g, dict) and list(g)[0] == "any" for g in a["guards"])]
-    if reads and not m["splits"] and acts:
+    if reads and core2a(m) and not l["ts"].get("clock") and acts:
         a = acts[0]
         a["guards"] = [g for g in a["guards"] if not (isinstance(g, dict) and list(g)[0] == "any")]
         planted = l["name"]
         break
 else:
-    sys.exit("check-lean-deep: no built system of Core₂ₐ to drop a parent read from")
+    sys.exit(f"check-lean-deep: no built system of Core₂ₐ to drop a {place} read from")
 with open(out, "w") as f:
     f.writelines(json.dumps(l) + "\n" for l in lines)
 print(planted)
 PY
-if out=$("$compile" "$work/planted-parent.jsonl" 2>&1); then
-  echo "check-lean-deep: a dropped parent read in a built system was accepted" >&2
+if out=$("$compile" "$work/planted-$place.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped $place read in a built system was accepted" >&2
   exit 1
 fi
 grep -q 'fails' <<<"$out" || {
-  echo "check-lean-deep: the dropped parent read was not reported by a local check:" >&2
+  echo "check-lean-deep: the dropped $place read was not reported by a local check:" >&2
   echo "$out" >&2
   exit 1
 }
-echo "planted (a dropped parent read): $(grep -m1 'fails' <<<"$out" | cut -c1-160)"
+echo "planted (a dropped $place read): $(grep -m1 'fails' <<<"$out" | cut -c1-160)"
+done
 echo "check-lean-deep: every model agrees, every planted fault reported"
