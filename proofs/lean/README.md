@@ -82,7 +82,7 @@ bijection on reachable states (`Deep/LocalInj.lean`).
 `Deep/Local1.lean::check1` extends the check to keys (`Core₁`), and `Deep/Local1Sound.lean` and
 `Deep/Local1Init.lean` prove it sound (`Deep.check1_sound`), with `enc1` one to one on reachable
 states (`Deep/Local1Inj.lean`). `Deep/Local2.lean::check2` adds guards that read the parent
-(`Core₂ₐ`), proved sound in `Deep/Local2Sound.lean` (`Deep.check2_sound`).
+or a child (`Core₂ₐ`), proved sound in `Deep/Local2Sound.lean` (`Deep.check2_sound`).
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
@@ -100,7 +100,7 @@ states (`Deep/Local1Inj.lean`). `Deep/Local2.lean::check2` adds guards that read
 | `Deep.ExampleQuant.explored_states` | `Deep/Example.lean` | D13 | A customer-and-orders model whose `Place` reads the bound customer and counts its open orders (`.none`) reaches 10 states at one customer slot, two order slots and `Int 0..1`, as the Rust tool does. |
 | `Deep.ExampleQuant.violated_rules` | `Deep/Example.lean` | D16 | Its quantifier rule `Quantifier_Customer_0` breaks, as the Rust tool reports. |
 | `Deep.check_sound` | `Deep/LocalInit.lean` | I1 on `Core₀` | If `Local.check M T β` holds, the built system `T` (under `TS.inits` and `TS.succ`, the Lean model of the explorer's step) reaches exactly the encodings `enc M T s` of the states `s` `Model.lts M β` reaches, and from each, its steps by the built action of a name are the encodings of the model's steps by the action of that name. |
-| `Deep.check2_sound` | `Deep/Local2Sound.lean` | I1 on `Core₂ₐ` | If `Local2.check2 M T β` holds (`Core₁`, and an update's or a delete's guard reads the parent its row names), the built system's reachable graph is the model's under `enc1`, actions by name: a parent read and the built guard over the present parent slots read alike (`Deep.parent_read_eval`), and the rest is `Core₁`'s proof on the model and built system without them. |
+| `Deep.check2_sound` | `Deep/Local2Sound.lean` | I1 on `Core₂ₐ` | If `Local2.check2 M T β` holds (`Core₁`, and an update's or a delete's guard reads the parent its row names or a child naming it), the built system's reachable graph is the model's under `enc1`, actions by name: a parent or child read and the built guard over the present slots of that entity read alike (`Deep.parent_read_eval`, `Deep.child_read_eval`), and the rest is `Core₁`'s proof on the model and built system without them. |
 | `Deep.check_iso` | `Deep/LocalInj.lean` | I1 on `Core₀` | With `Deep.check_sound`, `enc` is one to one on the model's reachable states (`Deep.enc_inj`, Lemma E1): the built system's reachable graph is the model's, up to the renaming `enc` and actions by name. |
 | `Deep.check1_sound` | `Deep/Local1Init.lean` | I1 on `Core₁` | If `Local1.check1 M T β` holds (`Core₁`: keys, guards on the step's row), the built system reaches exactly the encodings `enc1 M T s` (owners included) of the states `Model.lts M β` reaches, and from each its steps by the built action of a name are the encodings of the model's steps by the action of that name: a create binds present parents, an update or a delete keeps its owners, and a delete of a parent waits for its children (D9). |
 | `Deep.check1_iso` | `Deep/Local1Inj.lean` | I1 on `Core₁` | With `Deep.check1_sound`, `enc1` is one to one on the model's reachable states (`Deep.enc1_inj`, Lemma E1 of `Core₁`): rows agree on existence and values by `Core₀`'s argument, and on owners because each key's owner var holds `encOwner` of the owner, one to one on the owners `Inv1` allows. |
