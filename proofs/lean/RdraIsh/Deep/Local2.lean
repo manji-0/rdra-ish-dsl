@@ -25,7 +25,6 @@ key), a child naming the row, or a row no key joins, and a read may count rows l
 the row it reads or every row. -/
 def Model.core2a (M : Model) : Bool :=
   M.splits.isEmpty &&
-    M.ents.all (·.cols.all fun c => c.variationValues.isNone) &&
     M.ents.zipIdx.all (fun (e, i) => e.keys.all fun k => k.parent != i && k.parent < M.ents.length) &&
     M.ents.all (fun e => (e.keys.map (·.parent)).Nodup') &&
     M.acts.all fun a =>

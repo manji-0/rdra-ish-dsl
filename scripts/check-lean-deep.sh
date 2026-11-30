@@ -194,6 +194,54 @@ grep -q 'local check of Core₁ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped delete guard): $(grep -m1 'local check of Core₁' <<<"$out" | cut -c1-160)"
+# A fault planted in a built system of Core₁: a variation column of a pre-existing entity started
+# at its base, as a builder that forgot the variation (D4, clause 2) would. The local check of
+# Core₁ must report it.
+python3 -I - "$dump" "$work/planted-variation.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+
+
+def core1(m):
+    """`Model.core1` (Deep/Local1.lean), as far as the dump shows it."""
+    def local(g):
+        return all(r["place"] == "param" and not r["quants"] for r in g or [])
+    return (not m["splits"]
+            and all(k["parent"] != i and k["parent"] < len(m["ents"])
+                    for i, e in enumerate(m["ents"]) for k in e["keys"])
+            and all(len({k["parent"] for k in e["keys"]}) == len(e["keys"]) for e in m["ents"])
+            and all(a["other"] is None and local(a["guard"])
+                    and all(c["copy"] is None and local(c["guard"])
+                            for w in a["writes"] for c in w["choices"])
+                    for a in m["acts"]))
+
+
+for l in lines:
+    vs = [v for v in l["ts"]["vars"]
+          if v["kind"].get("column", {}).get("variation") and v["start"] == "any"]
+    if core1(l["model"]) and not l["ts"].get("clock") and vs:
+        vs[0]["start"] = "base"
+        planted = l["name"]
+        break
+else:
+    sys.exit("check-lean-deep: no built system of Core₁ with a variation to start at base")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted)
+PY
+if out=$("$compile" "$work/planted-variation.jsonl" 2>&1); then
+  echo "check-lean-deep: a variation started at base in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core' <<<"$out" || {
+  echo "check-lean-deep: the variation started at base was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a variation started at base): $(grep -m1 'local check of Core' <<<"$out" | cut -c1-160)"
 # Faults planted in built systems of Core₂ₐ: a guard that reads the parent, a child, or the parent
 # a create binds dropped, or a quantifier of a param read or of a read of another row, as a
 # builder that forgot such a read would. The local check of Core₂ₐ must report each.
@@ -225,8 +273,6 @@ def core2a(m):
         return c["copy"] is None and all(r["place"] == "param" and not r["quants"] for r in g)
 
     return (not m["splits"]
-            and not any(isinstance(c["ty"], dict) and "variation" in c["ty"]
-                        for e in m["ents"] for c in e["cols"])
             and all(k["parent"] != i and k["parent"] < len(m["ents"])
                     for i, e in enumerate(m["ents"]) for k in e["keys"])
             and all(len({k["parent"] for k in e["keys"]}) == len(e["keys"]) for e in m["ents"])

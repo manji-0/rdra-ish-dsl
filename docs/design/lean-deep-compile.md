@@ -122,8 +122,23 @@ states (`Deep/Local1Inj.lean::check1_iso`, `enc1_inj`): a row's existence and va
 its row vars as in `Core₀`, and each owner from its key's owner var, which holds `encOwner` of
 it, one to one once a mandatory owner is linked (`Inv1`).
 
+**Variation columns.** A variation column of a pre-existing entity starts at any value of its
+variation, chosen per slot (D4, clause 2, `Model.startVals`), and a create forks over each
+variation column no write names (D8, `Act.post`'s `forks`). The fork is row-local, a `choose`
+effect of the built action, so `Core₀`'s comparison on one row covers it. The start is a
+product of starts per slot on both sides, as for the owners: the var of such a column starts
+`any` value of its domain, which encodes the variation's values in order (`varStartOk`), every
+other column starts at its base, and a variation column without a var only on a created entity.
+`Deep/Local1Init.lean` carries the start values through the initial states: `Model.colStarts`
+the starts of a column, `initOk1_col` their encodings the var's starts, `colStart_enc` and
+`colStart_dec` the two directions, `startVals_rowVals` the values in the domains (`Inv1`), and
+`decodeVal` the values a built initial state gives back. With them `Core₁` and `Core₂ₐ` admit
+variation columns; on 2026-11-30 the dump's systems in `Core₁` rise from 20 to 111 and those in
+`Core₂ₐ` from 69 to 84, and `scripts/check-lean-deep.sh` starts a variation at its base in one,
+which the check must report.
+
 `Deep/Local1.lean::check1` is the check (`keyOk` the key part, `strip` the action the row part
-reads, `ownerStartOk` the starts of D4). On 2026-11-29 the 20 systems of the dump in `Core₁` all
+reads, `ownerStartOk` and `varStartOk` the starts of D4). On 2026-11-29 the 20 systems of the dump in `Core₁` all
 pass it; `scripts/check-lean-deep.sh` drops a D9 guard from one, which it must report. Two
 shapes the build writes that the plan above did not name: a create on an `.optional()` key may
 assign the owner `0` (unlinked) explicitly, and does on the dump's `keyed 81`.

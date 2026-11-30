@@ -52,8 +52,12 @@ theorem ownerStartOk_M2 : ownerStartOk (M2 M) T = ownerStartOk M T := by
   simp only [ownerStartOk, created_M2]
   rfl
 
+theorem varStartOk_M2 : varStartOk (M2 M) T = varStartOk M T := by
+  funext i c x
+  simp only [varStartOk, created_M2]
+
 theorem initOk1_M2 : initOk1 (M2 M) T β = initOk1 M T β := by
-  simp only [initOk1, ownerStartOk_M2, created_M2]
+  simp only [initOk1, ownerStartOk_M2, varStartOk_M2, created_M2]
   rfl
 
 /-- A guard on another row is no D9 guard. -/
@@ -98,9 +102,9 @@ theorem strip_dropPR (b : Action) : strip T (dropPR b) = strip2 T b := by
 rows. -/
 theorem core1_M2 (h : M.core2a = true) : (M2 M).core1 = true := by
   simp only [Model.core2a, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨⟨hs, hv⟩, hk⟩, hp⟩, ha⟩ := h
+  obtain ⟨⟨⟨hs, hk⟩, hp⟩, ha⟩ := h
   simp only [Model.core1, M2, Bool.and_eq_true, List.all_eq_true, List.mem_map]
-  refine ⟨⟨⟨⟨hs, hv⟩, hk⟩, hp⟩, ?_⟩
+  refine ⟨⟨⟨hs, hk⟩, hp⟩, ?_⟩
   rintro _ ⟨a, ham, rfl⟩
   obtain ⟨⟨ho, hg⟩, hw⟩ := ha a ham
   refine ⟨⟨ho, fun r hr => ?_⟩, hw⟩

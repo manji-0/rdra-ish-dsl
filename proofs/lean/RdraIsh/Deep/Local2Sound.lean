@@ -292,7 +292,7 @@ structure Core2a (M : Model) : Prop where
 theorem Core2a.of (h : M.core2a = true) : Core2a M := by
   simp only [Model.core2a, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff,
     Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨⟨⟨hs, -⟩, -⟩, -⟩, ha⟩ := h
+  obtain ⟨⟨⟨hs, -⟩, -⟩, ha⟩ := h
   refine ⟨hs, fun a hm => (ha a hm).1.1, fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1,
     fun a hm w hw c hc g hg rd hrd => ?_, fun a hm rd hrd q hq kk => ?_,
     fun a hm rd hrd => ?_, fun a hm hcr rd hrd ki hki => ?_⟩
