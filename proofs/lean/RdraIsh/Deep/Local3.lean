@@ -240,7 +240,8 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
 
 /-- The local check of `Core₃ₐ`. -/
 def check3 (M : Model) (T : TS) (β : Bounds) : Bool :=
-  M.acts.all (twoOk M) && (M.acts.map (·.name)).Nodup' &&
+  M.acts.all (twoOk M) && (M.acts.map (·.name)).Nodup' && (T.acts.map (·.name)).Nodup' &&
+    (T.acts.all fun b => M.acts.any (·.name == b.name)) &&
     (M.acts.all fun a => match T.acts.find? (·.name == a.name) with
       | some b => twoBOk M T a b
       | none => false) &&

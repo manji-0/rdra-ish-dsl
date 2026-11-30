@@ -566,6 +566,59 @@ theorem candidates_lt {S : Built.State} {p : Param} {en : Built.Ent} (hen : T.en
 theorem effects_dropPR (b : Action) (bd : List Nat) (S : Built.State) :
     T.effects (dropPR b) bd S = T.effects b bd S := rfl
 
+/-- The step of one action of `Core₂ₐ`: the built action's successors are the encodings of the
+model action's, without its reads of other rows, where those reads hold. -/
+theorem act_step2 (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State} (hI : Inv1 M T β.intMax s)
+    {a : Act} {b : Action} (ha : a ∈ M.acts) (hab : actOk2 M T β.intMax a b = true)
+    (t : Built.State) :
+    t ∈ (T.bindings (enc1 M T s) b.params).flatMap (fun bd =>
+        (T.effects b bd (enc1 M T s)).filter fun t =>
+          b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) ↔
+      ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
+        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ (paramAct a).ownerChoices e s,
+        parentCond M s a k os = true ∧
+        ∃ r ∈ (paramAct a).post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
+          t = enc1 M T (s.put a.ent k r) := by
+  have hab1 := actOk1_of_actOk2 hab
+  have hpa : paramAct a ∈ (M2 M).acts := List.mem_map.mpr ⟨a, ha, rfl⟩
+  have hab' := hab
+  unfold actOk2 at hab'
+  obtain ⟨e, he⟩ : ∃ e, M.ents[a.ent]? = some e := by
+    cases h : M.ents[a.ent]? with
+    | none => simp [h] at hab'
+    | some e => exact ⟨e, rfl⟩
+  obtain ⟨bi, hbi⟩ : ∃ bi, bent M T a.ent = some bi := by
+    cases h : bent M T a.ent with
+    | none => simp [he, h] at hab'
+    | some bi => exact ⟨bi, rfl⟩
+  obtain ⟨en, hen⟩ := ent_of_bent hbi
+  simp only [he, hbi, Bool.and_eq_true] at hab'
+  obtain ⟨⟨⟨⟨⟨⟨-, hpo⟩, hco⟩, hfo⟩, hcp⟩, hqo⟩, -⟩ := hab'
+  have hq := act_step1Q (M := M2 M) hc hI hpa hab1
+    (fun t bd => ((b.guards.filter isOtherRead).all fun g => T.eval (enc1 M T s) t bd [] g) &&
+      (((b.guards.filter fun g => !isOtherRead g).flatMap Built.Pred.split2).all fun g =>
+        T.eval (enc1 M T s) t bd [] g))
+    (parentCond M s a) (by
+      intro e' he' k hk ps hc1 _ t'
+      have : e' = e := Option.some.inj (he'.symm.trans he)
+      subst this
+      rw [other_guards hc h2 hI ha he hbi hen hpo hco hfo hcp (slots_lt hk) hc1 t',
+        quant_guards hc hI hqo t' (k :: ps) rfl _]
+      rfl) t
+  refine Iff.trans ?_ hq
+  have hdp : (dropPR b).params = b.params := rfl
+  rw [hdp]
+  apply Iff.of_eq
+  congr 1
+  apply flatMap_congr'
+  intro bd _
+  rw [effects_dropPR]
+  apply List.filter_congr
+  intro t' _
+  rw [all_partition isOtherRead, all_split _ _ _ _ (b.guards.filter fun g => !isOtherRead g),
+    Bool.and_left_comm]
+  rfl
+
 /-- The step of the theorem for `Core₂ₐ`. -/
 theorem succ_enc2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
     (hacts : ∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧
@@ -576,56 +629,8 @@ theorem succ_enc2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
     (∃ j b, T.acts[j]? = some b ∧ b.name = n ∧ (j, t) ∈ T.succ (enc1 M T s)) ↔
       ∃ l t0 a, (l, t0) ∈ M.succ β.intMax s ∧ M.acts[l.act]? = some a ∧ a.name = n ∧
         t = enc1 M T t0 := by
-  -- One built action and its model action.
-  have hact : ∀ {a : Act} {b : Action}, a ∈ M.acts → actOk2 M T β.intMax a b = true →
-      (t ∈ (T.bindings (enc1 M T s) b.params).flatMap (fun bd =>
-        (T.effects b bd (enc1 M T s)).filter fun t =>
-          b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) ↔
-       ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
-        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ (paramAct a).ownerChoices e s,
-        parentCond M s a k os = true ∧
-        ∃ r ∈ (paramAct a).post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
-          t = enc1 M T (s.put a.ent k r)) := by
-    intro a b ha hab
-    have hab1 := actOk1_of_actOk2 hab
-    have hpa : paramAct a ∈ (M2 M).acts := List.mem_map.mpr ⟨a, ha, rfl⟩
-    have hab' := hab
-    unfold actOk2 at hab'
-    obtain ⟨e, he⟩ : ∃ e, M.ents[a.ent]? = some e := by
-      cases h : M.ents[a.ent]? with
-      | none => simp [h] at hab'
-      | some e => exact ⟨e, rfl⟩
-    obtain ⟨bi, hbi⟩ : ∃ bi, bent M T a.ent = some bi := by
-      cases h : bent M T a.ent with
-      | none => simp [he, h] at hab'
-      | some bi => exact ⟨bi, rfl⟩
-    obtain ⟨en, hen⟩ := ent_of_bent hbi
-    simp only [he, hbi, Bool.and_eq_true] at hab'
-    obtain ⟨⟨⟨⟨⟨⟨-, hpo⟩, hco⟩, hfo⟩, hcp⟩, hqo⟩, -⟩ := hab'
-    have hq := act_step1Q (M := M2 M) hc hI hpa hab1
-      (fun t bd => ((b.guards.filter isOtherRead).all fun g => T.eval (enc1 M T s) t bd [] g) &&
-        (((b.guards.filter fun g => !isOtherRead g).flatMap Built.Pred.split2).all fun g =>
-          T.eval (enc1 M T s) t bd [] g))
-      (parentCond M s a) (by
-        intro e' he' k hk ps hc1 _ t'
-        have : e' = e := Option.some.inj (he'.symm.trans he)
-        subst this
-        rw [other_guards hc h2 hI ha he hbi hen hpo hco hfo hcp (slots_lt hk) hc1 t',
-          quant_guards hc hI hqo t' (k :: ps) rfl _]
-        rfl) t
-    refine Iff.trans ?_ hq
-    have hdp : (dropPR b).params = b.params := rfl
-    rw [hdp]
-    apply Iff.of_eq
-    congr 1
-    apply flatMap_congr'
-    intro bd _
-    rw [effects_dropPR]
-    apply List.filter_congr
-    intro t' _
-    rw [all_partition isOtherRead, all_split _ _ _ _ (b.guards.filter fun g => !isOtherRead g),
-      Bool.and_left_comm]
-    rfl
+  have hact := fun {a : Act} {b : Action} (ha : a ∈ M.acts) (hab : actOk2 M T β.intMax a b = true) =>
+    act_step2 hc h2 hI ha hab t
   constructor
   · rintro ⟨j, b, hb, rfl, hj⟩
     obtain ⟨b', hb', ht⟩ := (mem_succ_iff _ j t).mp hj
@@ -678,13 +683,12 @@ theorem inv_reach2 (hc : Base1 (M2 M) T β) (h2 : Core2a M)
   | init h => exact hinv0 _ h
   | step _ hst ih => exact inv_succ2 hc h2 ih hst
 
-/-- The soundness of the local check of `Core₂ₐ`: if `check2 M T β` holds, the built system's
-reachable states are the encodings `enc1` of the model's, and from each, the built steps by the
-action of a name are the encodings of the model's steps by the action of that name. -/
-theorem check2_sound (h : check2 M T β = true) :
-    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc1 M T s) ∧
-    (∀ s, (M.lts β).Reach s → ∀ n t,
-      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) := by
+/-- What `check2` gives, unpacked. -/
+theorem check2_parts (h : check2 M T β = true) :
+    Base1 (M2 M) T β ∧ M.core2a = true ∧
+      (∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧
+        actOk2 M T β.intMax a b = true) ∧
+      (∀ b ∈ T.acts, ∃ a ∈ M.acts, a.name = b.name) ∧ (T.acts.map (·.name)).Nodup' = true := by
   have hc := base_of_check2 h
   have h' := h
   simp only [check2, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true,
@@ -701,6 +705,17 @@ theorem check2_sound (h : check2 M T β = true) :
   have hanames : (T.acts.map (·.name)).Nodup' = true := by
     simp only [namesOk1, namesOk, Bool.and_eq_true] at hn
     exact hn.1.2
+  exact ⟨hc, h2a, hacts, hnamed, hanames⟩
+
+/-- The soundness of the local check of `Core₂ₐ`: if `check2 M T β` holds, the built system's
+reachable states are the encodings `enc1` of the model's, and from each, the built steps by the
+action of a name are the encodings of the model's steps by the action of that name. -/
+theorem check2_sound (h : check2 M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc1 M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) := by
+  obtain ⟨hc, h2a, hacts, hnamed, hanames⟩ := check2_parts h
+  have h2 := Core2a.of h2a
   have hc1 := core1_M2 h2a
   have hinit : ∀ t, t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = enc1 M T s := by
     intro t
