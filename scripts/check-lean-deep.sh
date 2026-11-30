@@ -194,9 +194,10 @@ grep -q 'local check of Core₁ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped delete guard): $(grep -m1 'local check of Core₁' <<<"$out" | cut -c1-160)"
-# Faults planted in built systems of Core₂ₐ: a guard that reads the parent, or a child, dropped,
-# as a builder that forgot such a read would. The local check of Core₂ₐ must report each.
-for place in parent child; do
+# Faults planted in built systems of Core₂ₐ: a guard that reads the parent, a child, or the parent
+# a create binds dropped, as a builder that forgot such a read would. The local check of Core₂ₐ
+# must report each.
+for place in parent child create-parent; do
 python3 -I - "$dump" "$work/planted-$place.jsonl" "$place" <<'PY'
 import json
 import sys
@@ -211,7 +212,11 @@ def core2a(m):
         pl = r["place"]
         if r["quants"] or pl == "other":
             return False
-        return pl == "param" or "child" in pl or "free" in pl or a["kind"] != "create"
+        if pl == "param" or "child" in pl or "free" in pl or a["kind"] != "create":
+            return True
+        keys = m["ents"][a["ent"]]["keys"]
+        k = pl["parent"]["key"]
+        return k < len(keys) and not keys[k]["optional"]
 
     def choice_ok(c):
         g = c["guard"] or []
@@ -228,13 +233,37 @@ def core2a(m):
                     for a in m["acts"]))
 
 
+def reads_param1(g):
+    """`Built.Pred.readsParam1`: a term reads a param past the step's row."""
+    if isinstance(g, dict):
+        if "param" in g and isinstance(g["param"], dict) and g["param"].get("p", 0) > 0:
+            return True
+        return any(reads_param1(v) for v in g.values())
+    if isinstance(g, list):
+        return any(reads_param1(v) for v in g)
+    return False
+
+
+def is_any(g):
+    return isinstance(g, dict) and list(g)[0] == "any"
+
+
+# The model read the plant needs, and the built guards it drops.
+want, kinds, drop = {
+    "parent": ("parent", {"update", "delete"}, is_any),
+    "child": ("child", {"create", "update", "delete"}, is_any),
+    "create-parent": ("parent", {"create"}, lambda g: not is_any(g) and reads_param1(g)),
+}[place]
 for l in lines:
     m = l["model"]
-    reads = any(isinstance(r["place"], dict) and place in r["place"] for a in m["acts"] for r in a["guard"])
-    acts = [a for a in l["ts"]["acts"] if any(isinstance(g, dict) and list(g)[0] == "any" for g in a["guards"])]
-    if reads and core2a(m) and not l["ts"].get("clock") and acts:
+    if not core2a(m) or l["ts"].get("clock"):
+        continue
+    names = {a["name"] for a in m["acts"] if a["kind"] in kinds
+             and any(isinstance(r["place"], dict) and want in r["place"] for r in a["guard"])}
+    acts = [a for a in l["ts"]["acts"] if a["name"] in names and any(drop(g) for g in a["guards"])]
+    if acts:
         a = acts[0]
-        a["guards"] = [g for g in a["guards"] if not (isinstance(g, dict) and list(g)[0] == "any")]
+        a["guards"] = [g for g in a["guards"] if not drop(g)]
         planted = l["name"]
         break
 else:

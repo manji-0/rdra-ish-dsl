@@ -138,40 +138,45 @@ each such read as a guard quantified over the other entity's present slots (`TS.
 `all`, `count`), so the check compares the quantifier's body on one row of that entity, and the
 proof lifts the agreement over the present slots, as Core₁'s D9 guard did (`d9_eval`).
 
-**Core₂ₐ: parent reads on updates and deletes, child and free reads (check built).** A read of
-the parent on key `k` becomes `any pb (and (owner (param 0) == index (bound 0) :: rest))`
-(`Local2.lean::isParentRead`): some present parent slot is the row's owner and satisfies
-`rest`. The model's read (`Model.readHolds`, `.parent k`) asks the same of the owner's slot. A
-read of the children `c` naming the row on key `k` becomes
+**Core₂ₐ: reads of the parent, of a child and of a free row (check built).** A read of the
+parent on key `k` by an update or a delete becomes
+`any pb (and (owner (param 0) == index (bound 0) :: rest))` (`Local2.lean::isParentRead`): some
+present parent slot is the row's owner and satisfies `rest`. The model's read
+(`Model.readHolds`, `.parent k`) asks the same of the owner's slot. A create binds the parent of
+each mandatory key to a param (D7), so its parent read becomes a guard on that param alone,
+`parentParam e k` (`Pred.paramLocal`, found by `Pred.readsParam1`); the model reads the row's
+owner, which is that param's slot (`fillOwners`). Only mandatory keys are admitted there. A read
+of the children `c` naming the row on key `k` becomes
 `any cb (and (owner (bound 0) == index (param 0) :: rest))` (`isChildRead`; a create names its
 row `next 0`, the same slot): some present child slot names the row and satisfies `rest`, as
 `Model.readHolds` asks on `.child c k`. A read of a row no key joins (`At.free`) becomes
-`any fb (and rest)` (`isFreeRead`). `Local2.lean::check2` asks that `rest` read the other row
-alone (`Pred.boundLocal`) and agree with the read's body on every value of a present row of
-that entity, evaluated on `oneRow` at slot 0 (`readsParentAs`, `readsChildAs`, `readsFreeAs`),
-one built guard per model read (`parentOk`, `childReadsOk`, `freeReadsOk`); the rest of the
-action is checked as `Core₁`, with the reads of other rows left out on both sides (`paramAct`,
-`strip2`). An `.optional()` key is admitted: an unlinked owner reads false in the model, and its
-encoded owner `0` names no slot of the `any` (`slotOf_encOwner`). A create may read children
-and free rows, which read neither its row nor its owners; its parent reads bind the parent
-(D7) and are the next step. On 2026-11-30 the 31 systems of the dump in `Core₂ₐ` pass it (3 of
-them read children on a create; every free read on the dump comes with a quantifier, a parent
-read on a create or a second entity, so none is in `Core₂ₐ` yet);
-`scripts/check-lean-deep.sh` drops a parent read from one and a child read from another, which
-it must report.
+`any fb (and rest)` (`isFreeRead`). `Local2.lean::check2` asks that each built guard read the
+other row alone and agree with the read's body on every value of a present row of that entity,
+evaluated on `oneRow` at slot 0 (`readsParentAs`, `readsCreateParentAs`, `readsChildAs`,
+`readsFreeAs`), one built guard per model read (`parentOk`, `createParentOk`, `childReadsOk`,
+`freeReadsOk`); the rest of the action is checked as `Core₁`, with the reads of other rows
+left out on both sides (`paramAct`, `strip2`). An `.optional()` key is admitted on an update or a
+delete: an unlinked owner reads false in the model, and its encoded owner `0` names no slot of
+the `any` (`slotOf_encOwner`). On 2026-11-30 the 34 systems of the dump in `Core₂ₐ` pass it (3
+read children on a create, 3 a parent on a create; every free read on the dump comes with a
+quantifier, a parent read on a create, or a second entity, and those with a parent read on a
+create are the 3); `scripts/check-lean-deep.sh` drops a parent read of an update, a child read
+and a parent read of a create from three of them, which it must report.
 
 The proof (`Deep/Local2Sound.lean`) reduces `Core₂ₐ` to `Core₁`. The model without its reads of
 other rows (`M2`, `paramAct`) and the built actions without their guards on other rows
 (`dropPR`) pass what `Core₁`'s step lemmas read of the check (`Base1`, `base_of_check2`). Such a
-read reads the pre-state only, so an update's or a delete's successors are those without it
-where it holds (`post_split`, `succ_core2a_label`; on a create, a child or free read does not
-read the row, `readHolds_now`). On the built side the guards on other rows hold iff the model's
-reads do (`other_guards`): `parent_read_eval` on a parent read (the owner names a present
-parent slot whose row satisfies the body), `child_read_eval` on a child read (some present
-child slot names the row and satisfies the body), `free_read_eval` on a free read, each lifted
-over the present slots from one row (`owner_cmp`, `present_enc1`, `rest_iff`). `act_step1Q` is `Core₁`'s step
-with that condition on the bound slot; `succ_enc2`, `inv_succ2` and `check2_sound` follow.
-Next: parent reads on creates (which bind the parent, D7), and quantifiers.
+read reads the pre-state and, of the step's row, its slot and owners only
+(`readHolds_owners`), so a step's successors are those without it, where it holds with the
+owners the step gives the row (`parentCond`, `post_split`, `succ_core2a_label`). On the built
+side the guards on other rows hold iff the model's reads do, at every binding the step admits
+(`other_guards`): `parent_read_eval` on a parent read of an update or a delete (the owner names a
+present parent slot whose row satisfies the body), `create_parent_eval` on one of a create (the
+param's slot is the owner, `fill_param`, and present), `child_read_eval` on a child read (some
+present child slot names the row and satisfies the body), `free_read_eval` on a free read, each
+from one row (`owner_cmp`, `present_enc1`, `rest_iff`, `eval_param`). `act_step1Q` is `Core₁`'s
+step with a condition on the binding, the model's on the slot and the owners; `succ_enc2`,
+`inv_succ2` and `check2_sound` follow. Next: quantifiers.
 
 ## Next
 
