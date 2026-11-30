@@ -138,4 +138,70 @@ theorem base_of_check2 (h : check2 M T β = true) : Base1 (M2 M) T β := by
         exact ⟨this.1.1, this.2⟩
   · cases this
 
+/-! ## A parent read reads the parent's row alike on both sides -/
+
+theorem operand_bound {e : Nat} {x : Built.Term} (hx : Built.Term.boundLocal T e x)
+    {s t s' t' : Built.State} {P P' : List Nat} {j j' : Nat}
+    (hs : ∀ v, OfEnt T e v → getV s v j = getV s' v j') :
+    T.operand s t P [j] x = T.operand s' t' P' [j'] x := by
+  match x, hx with
+  | .slot v (.bound 0), hx =>
+    simp only [Built.Term.boundLocal] at hx
+    have hv : OfEnt T e v := by
+      cases hvar : T.var? v with
+      | none => simp [hvar] at hx
+      | some y =>
+        rw [hvar] at hx
+        refine ⟨y, hvar, ?_⟩
+        cases hk : y.kind <;> simp_all
+    simp [TS.operand, TS.slotAt, hs v hv]
+  | .lit _, _ => rfl
+  | .int _, _ => rfl
+
+theorem eval_bound {e : Nat} {s t s' t' : Built.State} {P P' : List Nat} {j j' : Nat}
+    (hs : ∀ v, OfEnt T e v → getV s v j = getV s' v j') :
+    ∀ (p : Built.Pred), Built.Pred.boundLocal T e p →
+      T.eval s t P [j] p = T.eval s' t' P' [j'] p
+  | .tt, _ => by simp [TS.eval]
+  | .ff, _ => by simp [TS.eval]
+  | .cmp l op r, h => by
+    simp only [Built.Pred.boundLocal, Bool.and_eq_true] at h
+    simp only [TS.eval]
+    rw [operand_bound (t := t) (t' := t') (P := P) (P' := P') h.1 hs,
+      operand_bound (t := t) (t' := t') (P := P) (P' := P') h.2 hs]
+  | .inn x ys, h => by
+    simp only [Built.Pred.boundLocal, Bool.and_eq_true, List.all_eq_true] at h
+    simp only [TS.eval]
+    rw [operand_bound (t := t) (t' := t') (P := P) (P' := P') h.1 hs]
+    congr 1
+    funext ⟨y, hy⟩
+    rw [operand_bound (t := t) (t' := t') (P := P) (P' := P') (h.2 y hy) hs]
+  | .not p, h => by
+    simp only [Built.Pred.boundLocal] at h
+    simp only [TS.eval]
+    rw [eval_bound (t := t) (t' := t') (P := P) (P' := P') hs p h]
+  | .and ps, h => by
+    simp only [Built.Pred.boundLocal, List.all_eq_true] at h
+    simp only [TS.eval]
+    congr 1
+    funext ⟨p, hp⟩
+    exact eval_bound (t := t) (t' := t') (P := P) (P' := P') hs p (h ⟨p, hp⟩ (List.mem_attach _ _))
+  | .or ps, h => by
+    simp only [Built.Pred.boundLocal, List.all_eq_true] at h
+    simp only [TS.eval]
+    congr 1
+    funext ⟨p, hp⟩
+    exact eval_bound (t := t) (t' := t') (P := P) (P' := P') hs p (h ⟨p, hp⟩ (List.mem_attach _ _))
+  | .all _ _, h => by simp [Built.Pred.boundLocal] at h
+  | .any _ _, h => by simp [Built.Pred.boundLocal] at h
+  | .count _ _ _ _, h => by simp [Built.Pred.boundLocal] at h
+
+theorem isParentRead_some {g : Built.Pred} {pb ov : Nat} {rest : List Built.Pred}
+    (h : isParentRead g = some (pb, ov, rest)) :
+    g = .any pb (.and (.cmp (.slot ov (.param 0)) .eq (.index (.bound 0)) :: rest)) := by
+  unfold isParentRead at h
+  split at h
+  · cases h; rfl
+  · cases h
+
 end RdraIsh.Deep
