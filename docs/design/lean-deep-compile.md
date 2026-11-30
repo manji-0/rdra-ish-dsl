@@ -200,7 +200,9 @@ read, each from one row (`owner_cmp`, `present_enc1`, `rest_iff`, `rest_split`, 
 `linkedCount` slot by slot, at any binder (`quantShape_eval`, `count_congr`, `quants_all`,
 `Deep/Local2Quant.lean`). `act_step1Q` is `Core₁`'s step with a condition on the
 binding, the model's on the slot and the owners; `succ_enc2`, `inv_succ2` and `check2_sound`
-follow. Next: choice guards and copies on other rows, an `.optional()` parent a create reads,
+follow. Lemma E1 holds too (`Deep/Local2Inj.lean::check2_iso`): `Core₁`'s `enc1_inj` reads only
+`Base1`, which the model without its reads of other rows passes, and a reachable state keeps one
+row list per entity (`length_reach2`). Next: choice guards and copies on other rows, an `.optional()` parent a create reads,
 and quantifiers linked up (none on the dump).
 
 ## Next

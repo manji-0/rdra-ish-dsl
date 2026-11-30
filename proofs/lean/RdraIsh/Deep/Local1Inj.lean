@@ -74,7 +74,7 @@ theorem row_ev1 {m : Nat} {e : Ent} (hcn : (e.cols.map (·.name)).Nodup' = true)
 
 /-- Two rows of an entity whose owner vars agree at their slot have the same owners, given
 an owner per key, a mandatory one linked. -/
-theorem owners_eq1 {β : Bounds} (hc : Checked1 M T β) {bi i k : Nat} {en : Built.Ent} {e : Ent}
+theorem owners_eq1 {β : Bounds} (hc : Base1 M T β) {bi i k : Nat} {en : Built.Ent} {e : Ent}
     (hb : bent M T i = some bi) (hen : T.ent? bi = some en) (hm : ment M T bi = some i)
     (he : M.ents[i]? = some e) (hk : k < en.slots) {s s' : State}
     (hol : (s.row i k).owners.length = e.keys.length)
@@ -110,7 +110,7 @@ theorem owners_eq1 {β : Bounds} (hc : Checked1 M T β) {bi i k : Nat} {en : Bui
 
 /-- Lemma E1 of `Core₁`: on states of the model's number of entities satisfying `Inv1`, `enc1`
 is injective. -/
-theorem enc1_inj {β : Bounds} (hc : Checked1 M T β) {s s' : State}
+theorem enc1_inj {β : Bounds} (hc : Base1 M T β) {s s' : State}
     (hI : Inv1 M T β.intMax s) (hI' : Inv1 M T β.intMax s')
     (hl : s.length = M.ents.length) (hl' : s'.length = M.ents.length)
     (h : enc1 M T s = enc1 M T s') : s = s' := by
@@ -157,7 +157,7 @@ theorem check1_iso {β : Bounds} (hc : check1 M T β = true) :
       (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) ∧
     (∀ s s', (M.lts β).Reach s → (M.lts β).Reach s' → enc1 M T s = enc1 M T s' → s = s') :=
   ⟨(check1_sound hc).1, (check1_sound hc).2, fun _ _ hs hs' h =>
-    enc1_inj (Checked1.of hc) (inv_reach1 (Checked1.of hc) (inits_inv1 hc) hs)
+    enc1_inj (Checked1.of hc).base (inv_reach1 (Checked1.of hc) (inits_inv1 hc) hs)
       (inv_reach1 (Checked1.of hc) (inits_inv1 hc) hs') (length_reach1 hc hs)
       (length_reach1 hc hs') h⟩
 
