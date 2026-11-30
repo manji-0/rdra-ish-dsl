@@ -209,15 +209,17 @@ def core2a(m):
     """`Model.core2a` (Deep/Local2.lean), as far as the dump shows it."""
     def read_ok(a, r):
         pl = r["place"]
-        other = isinstance(pl, dict) and ("parent" in pl or "child" in pl)
-        return not r["quants"] and (pl == "param" or (a["kind"] != "create" and other))
+        if r["quants"] or pl == "other":
+            return False
+        return pl == "param" or "child" in pl or "free" in pl or a["kind"] != "create"
 
     def choice_ok(c):
         g = c["guard"] or []
         return c["copy"] is None and all(r["place"] == "param" and not r["quants"] for r in g)
 
     return (not m["splits"]
-            and all(c.get("variationValues") is None for e in m["ents"] for c in e["cols"])
+            and not any(isinstance(c["ty"], dict) and "variation" in c["ty"]
+                        for e in m["ents"] for c in e["cols"])
             and all(k["parent"] != i and k["parent"] < len(m["ents"])
                     for i, e in enumerate(m["ents"]) for k in e["keys"])
             and all(len({k["parent"] for k in e["keys"]}) == len(e["keys"]) for e in m["ents"])
