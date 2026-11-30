@@ -446,4 +446,49 @@ theorem act_step1Q {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
         ⟨by simpa using hq, hd, r, by simpa [hcr] using hr, rfl⟩⟩
 
 
+/-! ## The model's steps in `Core₂ₐ` -/
+
+theorem all_partition {α : Type} (p f : α → Bool) (l : List α) :
+    l.all f = ((l.filter p).all f && (l.filter (fun x => !p x)).all f) := by
+  induction l with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.all_cons, List.filter_cons, ih]
+    cases hp : p x <;> cases hf : f x <;> simp [hp, hf, Bool.and_comm, Bool.and_left_comm]
+
+/-- The parent reads of action `a` at slot `k` of its entity hold. -/
+def parentCond (M : Model) (s : State) (a : Act) (k : Nat) : Bool :=
+  (a.guard.filter fun rd => !(rd.place == .param)).all (M.readHolds s a.ent k (s.row a.ent k) none)
+
+/-- On an update or a delete, the model's successors are those without the parent reads, where
+the parent reads hold. -/
+theorem post_split {M : Model} {s : State} {a : Act} (hk : a.kind ≠ .create) {m : Nat} {e : Ent}
+    {k : Nat} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} :
+    a.post m e (M.guardHolds s a.ent k none) pv os (s.row a.ent k) =
+      if parentCond M s a k then (paramAct a).post m e (M.guardHolds s a.ent k none) pv os
+        (s.row a.ent k) else [] := by
+  have hsplit : M.guardHolds s a.ent k none (s.row a.ent k) a.guard =
+      (M.guardHolds s a.ent k none (s.row a.ent k) (paramAct a).guard && parentCond M s a k) := by
+    simp only [Model.guardHolds, parentCond, paramAct]
+    exact all_partition (fun rd : Read => rd.place == .param) _ _
+  cases hkd : a.kind with
+  | create => exact absurd hkd hk
+  | delete =>
+    simp only [Act.post, hkd, paramAct] at hsplit ⊢
+    rw [hsplit]
+    cases parentCond M s a k <;> simp
+  | update =>
+    simp only [Act.post, hkd, paramAct, reduceCtorEq, ↓reduceIte] at hsplit ⊢
+    split
+    · rename_i hpc
+      apply filterMap_congr'
+      intro pick _
+      simp only [hsplit, hpc, Bool.and_true]
+    · rename_i hpc
+      simp only [Bool.not_eq_true] at hpc
+      apply List.eq_nil_of_length_eq_zero
+      rw [List.length_eq_zero_iff, List.filterMap_eq_nil_iff]
+      intro pick _
+      simp [hsplit, hpc]
+
 end RdraIsh.Deep
