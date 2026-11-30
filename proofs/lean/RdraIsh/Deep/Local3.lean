@@ -10,7 +10,9 @@ writes such a step as one action with a param per row, each guard and effect on 
 the child's owner assigned from the parent's param. The check splits the step into two actions
 of one row each (`splitAct`, `splitB`): the parent's update, and the child's create, whose
 parent param on the link key is the parent's row. The split model and the split built system
-must pass `Core₂ₐ`'s check (`check2`), and the built action must be exactly the two parts.
+must pass `Core₂ₐ`'s check (`check2`), the built action must be exactly the two parts, and the
+built actions must have distinct names, each a model action's. `Local3Sound.lean` proves the
+check sound (`check3_sound`).
 -/
 
 namespace RdraIsh.Built
@@ -253,6 +255,9 @@ def Model.core3a (M : Model) : Bool := M.acts.all (twoOk M) && (M3 M).core2a
 
 def check3Why (M : Model) (T : TS) (β : Bounds) : String :=
   if !M.core3a then "outside Core₃ₐ"
+  else if !(M.acts.map (·.name)).Nodup' || !(T.acts.map (·.name)).Nodup' then "the actions' names"
+  else if !(T.acts.all fun b => M.acts.any (·.name == b.name)) then
+    "a built action no model action names"
   else match M.acts.find? fun a => match T.acts.find? (·.name == a.name) with
       | some b => !twoBOk M T a b
       | none => true with

@@ -367,4 +367,39 @@ grep -q 'fails' <<<"$out" || {
 }
 echo "planted (a dropped $place read): $(grep -m1 'fails' <<<"$out" | cut -c1-160)"
 done
+# A fault planted in built systems of Core₃ₐ: the assignment of a created child's owner from the
+# parent it is created with dropped from a two-entity action, as a builder that forgot the link
+# would. The local check of Core₃ₐ must report it.
+python3 -I - "$dump" "$work/planted-two.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    names = {a["name"] for a in l["model"]["acts"] if a["other"] is not None
+             and a["other"]["kind"] == "create" and "parentOf" in a["other"]["link"]}
+    for b in l["ts"]["acts"]:
+        owner = [e for e in b["effects"] if isinstance(e, dict) and "assign" in e
+                 and "param" in e["assign"]["rhs"]]
+        if b["name"] in names and owner:
+            b["effects"] = [e for e in b["effects"] if e not in owner]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no built two-entity action to drop an owner assignment from")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-two.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped owner assignment in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped owner assignment was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped owner assignment): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"
