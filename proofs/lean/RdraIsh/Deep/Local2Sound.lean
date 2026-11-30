@@ -328,6 +328,26 @@ theorem readsParent_paramAct {a : Act} {ki : Nat} (h : ∀ rd ∈ a.guard, rd.pl
     obtain ⟨r0, hr0, rfl⟩ := List.mem_map.mp hrd
     exact h r0 (List.mem_filter.mp hr0).1]
 
+/-- A `Core₂ₐ` action steps as its action without reads of other rows, where those reads hold. -/
+theorem post_core2a {M : Model} (hc : Core2a M) {m : Nat} {s : State} {a : Act} (ha : a ∈ M.acts)
+    (e : Ent) (k : Nat) (os : List (Option Nat)) :
+    a.post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os (s.row a.ent k) =
+      if parentCond M s a k os then
+        (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k) else [] := by
+  have hguards : ∀ g ∈ Act.guards (paramAct a), ∀ rd ∈ g, rd.place = .param ∧ rd.quants = [] := by
+    intro g hg rd hrd
+    simp only [Act.guards, paramAct, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
+    rcases hg with rfl | ⟨w, hw, c, hc', hcg⟩
+    · simp only [List.mem_map, List.mem_filter, beq_iff_eq] at hrd
+      obtain ⟨r0, ⟨-, hp0⟩, rfl⟩ := hrd
+      exact ⟨hp0, rfl⟩
+    · exact hc.choiceGuards a ha w hw c hc' g hcg rd hrd
+  have hrow : (paramAct a).post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os
+      (s.row a.ent k) = (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k) := by
+    rw [post_congr (h2 := rowHolds) fun x g hg => guardHolds_row M s a.ent k x (hguards g hg),
+      post_parent_congr (a := paramAct a) (hc.copies a ha)]
+  rw [post_split (hc.ups a ha), ← hrow]
+
 /-- Lemma S1 of `Core₂ₐ`: a successor by action `j` is one of the action without its reads of
 other rows, at a slot and with owners where those reads hold. -/
 theorem succ_core2a_label {M : Model} (hc : Core2a M) {m : Nat} {s t : State} (j : Nat) :
@@ -337,25 +357,7 @@ theorem succ_core2a_label {M : Model} (hc : Core2a M) {m : Nat} {s t : State} (j
         ∃ os ∈ (paramAct a).ownerChoices e s, parentCond M s a k os = true ∧
         ∃ r ∈ (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
           t = s.put a.ent k r := by
-  have hguards : ∀ a ∈ M.acts, ∀ g ∈ Act.guards (paramAct a), ∀ rd ∈ g,
-      rd.place = .param ∧ rd.quants = [] := by
-    intro a ha g hg rd hrd
-    simp only [Act.guards, paramAct, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
-    rcases hg with rfl | ⟨w, hw, c, hc', hcg⟩
-    · simp only [List.mem_map, List.mem_filter, beq_iff_eq] at hrd
-      obtain ⟨r0, ⟨-, hp0⟩, rfl⟩ := hrd
-      exact ⟨hp0, rfl⟩
-    · exact hc.choiceGuards a ha w hw c hc' g hcg rd hrd
-  have hpost : ∀ a ∈ M.acts, ∀ e (k : Nat) os,
-      a.post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os (s.row a.ent k) =
-        if parentCond M s a k os then
-          (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k) else [] := by
-    intro a ha e k os
-    have hrow : (paramAct a).post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os
-        (s.row a.ent k) = (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k) := by
-      rw [post_congr (h2 := rowHolds) fun x g hg => guardHolds_row M s a.ent k x (hguards a ha g hg),
-        post_parent_congr (a := paramAct a) (hc.copies a ha)]
-    rw [post_split (hc.ups a ha), ← hrow]
+  have hpost := fun a (ha : a ∈ M.acts) e k os => post_core2a (m := m) (s := s) hc ha e k os
   have hoc : ∀ a ∈ M.acts, ∀ e, M.ents[a.ent]? = some e →
       (paramAct a).ownerChoices e s = a.ownerChoices e s := by
     intro a ha e he
