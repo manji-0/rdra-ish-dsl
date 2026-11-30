@@ -597,4 +597,44 @@ theorem succ_core2a_label {M : Model} (hc : Core2a M) {m : Nat} {s t : State} (j
     rw [hpost a ha e k os, hpc]
     exact hr
 
+/-! ## The built guards of a `Core₂ₐ` action -/
+
+theorem place_of_readsParentAs {e : Ent} {bi m : Nat} {rd : Read} {g : Nat × Nat × List Pred}
+    (h : readsParentAs M T m e bi rd g = true) : ∃ ki, rd.place = .parent ki := by
+  unfold readsParentAs at h
+  split at h
+  · exact ⟨_, by assumption⟩
+  · cases h
+
+/-- The parent-read guards of a built action hold on `enc1 s` at slot `k` iff the model action's
+parent reads hold there. -/
+theorem parent_guards {M : Model} {β : Bounds} (hc : Base1 (M2 M) T β) (h2 : Core2a M)
+    {s : State} (hI : Inv1 M T β.intMax s) {a : Act} (ha : a ∈ M.acts) {e : Ent} {bi : Nat}
+    {en : Built.Ent} (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi)
+    (hen : T.ent? bi = some en) {b : Action} (hpo : parentOk M T β.intMax a e bi b = true)
+    {k : Nat} (hkl : k < (s.rows a.ent).length) (t : Built.State) (bd : List Nat)
+    (hbd : bd.getD 0 0 = k) :
+    ((b.guards.filter fun g => !(isParentRead g).isNone).all
+        fun g => T.eval (enc1 M T s) t bd [] g) = parentCond M s a k := by
+  simp only [parentOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.any_eq_true] at hpo
+  obtain ⟨⟨-, hreads⟩, hgot⟩ := hpo
+  rw [Bool.eq_iff_iff]
+  simp only [parentCond, List.all_eq_true, List.mem_filter]
+  constructor
+  · intro hg rd ⟨hrd, hnp⟩
+    obtain ⟨x, hx, hm⟩ := hreads rd (List.mem_filter.mpr ⟨hrd, by simpa [bne] using hnp⟩)
+    obtain ⟨g, hgm, hgx⟩ := List.mem_filterMap.mp hx
+    obtain ⟨ki, hki⟩ := place_of_readsParentAs hm
+    obtain ⟨pb, ov, rest⟩ := x
+    rw [← parent_read_eval hc hI he hbi hen hkl hki (h2.reads a ha rd hrd).1 hgx hm t bd hbd]
+    exact hg g ⟨hgm, by simp [hgx]⟩
+  · intro hr g ⟨hgm, hpr⟩
+    obtain ⟨x, hgx⟩ := Option.isSome_iff_exists.mp (by simpa using hpr)
+    obtain ⟨rd, hrdm, hm⟩ := hgot x (List.mem_filterMap.mpr ⟨g, hgm, hgx⟩)
+    obtain ⟨hrd, hnp⟩ := List.mem_filter.mp hrdm
+    obtain ⟨ki, hki⟩ := place_of_readsParentAs hm
+    obtain ⟨pb, ov, rest⟩ := x
+    rw [parent_read_eval hc hI he hbi hen hkl hki (h2.reads a ha rd hrd).1 hgx hm t bd hbd]
+    exact hr rd ⟨hrd, by simpa [bne] using hnp⟩
+
 end RdraIsh.Deep
