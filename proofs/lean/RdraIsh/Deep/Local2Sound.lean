@@ -38,4 +38,104 @@ theorem Inv1_M2 (m : Nat) (s : State) : Inv1 (M2 M) T m s = Inv1 M T m s := rfl
 
 theorem varsOk1_M2 : varsOk1 (M2 M) T = varsOk1 M T := rfl
 
+/-! ## `M2` and `dropPR` pass `Core₁`'s check, as far as the step lemmas read it -/
+
+theorem created_M2 : (M2 M).created = M.created := by
+  funext i
+  simp [Model.created, Model.allActs, M2, List.any_map, Function.comp_def, Act.writesAs, paramAct]
+
+theorem ownerStartOk_M2 : ownerStartOk (M2 M) T = ownerStartOk M T := by
+  funext i bi k
+  simp only [ownerStartOk, created_M2]
+  rfl
+
+theorem initOk1_M2 : initOk1 (M2 M) T β = initOk1 M T β := by
+  simp only [initOk1, ownerStartOk_M2, created_M2]
+  rfl
+
+theorem filterMap_isD9_dropPR (b : Action) :
+    (dropPR b).guards.filterMap isD9 = b.guards.filterMap isD9 := by
+  simp only [dropPR]
+  induction b.guards with
+  | nil => rfl
+  | cons g gs ih =>
+    simp only [List.filter_cons]
+    split
+    · simp [List.filterMap_cons, ih]
+    · rename_i h
+      have : isD9 g = none := by
+        cases hp : isParentRead g with
+        | none => simp [hp] at h
+        | some x =>
+          unfold isParentRead at hp
+          split at hp <;> first | (simp [isD9]; done) | cases hp
+      simp [List.filterMap_cons, this, ih]
+
+theorem keyOk_dropPR (a : Act) (e : Ent) (bi : Nat) (b : Action) :
+    keyOk M T a e bi (dropPR b) = keyOk M T a e bi b := by
+  simp only [keyOk, filterMap_isD9_dropPR]
+  rfl
+
+theorem strip_dropPR (b : Action) : strip T (dropPR b) = strip2 T b := by
+  simp only [strip, strip2, dropPR, List.filter_filter]
+  congr 2
+  funext g
+  exact Bool.and_comm _ _
+
+/-- What `Core₂ₐ`'s check gives `Core₁`'s step lemmas, for the model without parent reads. -/
+theorem core1_M2 (h : M.core2a = true) : (M2 M).core1 = true := by
+  simp only [Model.core2a, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨hs, hv⟩, hk⟩, hp⟩, ha⟩ := h
+  simp only [Model.core1, M2, Bool.and_eq_true, List.all_eq_true, List.mem_map]
+  refine ⟨⟨⟨⟨hs, hv⟩, hk⟩, hp⟩, ?_⟩
+  rintro _ ⟨a, ham, rfl⟩
+  obtain ⟨⟨ho, hg⟩, hw⟩ := ha a ham
+  refine ⟨⟨ho, fun r hr => ?_⟩, hw⟩
+  simp only [paramAct, List.mem_filter, beq_iff_eq] at hr
+  have := hg r hr.1
+  simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.or_eq_true, beq_iff_eq] at this
+  simp [hr.2, this.1]
+
+theorem keyOk_paramAct (a : Act) (e : Ent) (bi : Nat) (b : Action) :
+    keyOk M T (paramAct a) e bi b = keyOk M T a e bi b := rfl
+
+/-- What `Core₂ₐ`'s check gives `Core₁`'s step lemmas, for the model without parent reads. -/
+theorem base_of_check2 (h : check2 M T β = true) : Base1 (M2 M) T β := by
+  simp only [check2, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true,
+    beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hc, -⟩, hn⟩, hmn⟩, he⟩, hi⟩, hv⟩, -⟩, -⟩, hcn⟩, hacts⟩ := h
+  have hn' := hn
+  simp only [namesOk1, Bool.and_eq_true] at hn'
+  have hn'' := hn'.1
+  simp only [namesOk, Bool.and_eq_true] at hn''
+  have he' := he
+  simp only [entsOk1, Bool.and_eq_true] at he'
+  refine ⟨Core1.of (core1_M2 hc), hn'.1, hn'.2, hn''.1.1.1, hmn, he'.1, he, by rw [varsOk1_M2]; exact hv,
+    hcn, fun a' ha' => ?_, by rw [initOk1_M2]; exact hi⟩
+  simp only [M2, List.mem_map] at ha'
+  obtain ⟨a, ha, rfl⟩ := ha'
+  have := hacts a ha
+  split at this
+  · rename_i b _
+    refine ⟨dropPR b, ?_⟩
+    unfold actOk2 at this
+    unfold actOk1
+    show (match (M2 M).ents[a.ent]?, bent (M2 M) T a.ent with
+      | some e, some bi => keyOk (M2 M) T (paramAct a) e bi (dropPR b) &&
+          actOk (M2 M) T β.intMax (paramAct a) (strip T (dropPR b))
+      | _, _ => false) = true
+    simp only [keyOk_M2, keyOk_paramAct, keyOk_dropPR, actOk_M2, strip_dropPR]
+    show (match M.ents[a.ent]?, bent M T a.ent with
+      | some e, some bi => keyOk M T a e bi b && actOk M T β.intMax (paramAct a) (strip2 T b)
+      | _, _ => false) = true
+    cases he : M.ents[a.ent]? with
+    | none => simp [he] at this
+    | some e =>
+      cases hb : bent M T a.ent with
+      | none => simp [he, hb] at this
+      | some bi =>
+        simp only [he, hb, Bool.and_eq_true] at this ⊢
+        exact ⟨this.1.1, this.2⟩
+  · cases this
+
 end RdraIsh.Deep
