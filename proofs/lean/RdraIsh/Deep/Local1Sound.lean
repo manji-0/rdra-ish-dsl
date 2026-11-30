@@ -932,6 +932,29 @@ structure Checked1 (M : Model) (T : TS) (β : Bounds) : Prop where
     actOk1 M T β.intMax a b = true
   init : initOk1 M T β = true
 
+/-- What the proof of a Core₁ step reads of the check: `Checked1` but the lookup of the built
+action by name; every model action has some built action the check accepts. -/
+structure Base1 (M : Model) (T : TS) (β : Bounds) : Prop where
+  core : Core1 M
+  names : namesOk T = true
+  onames : (T.vars.filterMap fun v => match v.kind with
+    | .owner c p => some (c, p)
+    | _ => none).Nodup' = true
+  tnames : (T.ents.map (·.name)).Nodup' = true
+  mnames : (M.ents.map (·.name)).Nodup' = true
+  ents : entsOk T = true
+  ents1 : entsOk1 T = true
+  vars : varsOk1 M T = true
+  cnames : ∀ e ∈ M.ents, (e.cols.map (·.name)).Nodup' = true
+  ok : ∀ a ∈ M.acts, ∃ b, actOk1 M T β.intMax a b = true
+  init : initOk1 M T β = true
+
+theorem Checked1.base {β : Bounds} (hc : Checked1 M T β) : Base1 M T β :=
+  ⟨hc.core, hc.names, hc.onames, hc.tnames, hc.mnames, hc.ents, hc.ents1, hc.vars, hc.cnames,
+    fun a ha => let ⟨b, _, h⟩ := hc.acts a ha; ⟨b, h⟩, hc.init⟩
+
+instance {β : Bounds} : Coe (Checked1 M T β) (Base1 M T β) := ⟨Checked1.base⟩
+
 theorem Checked1.of {β : Bounds} (h : check1 M T β = true) : Checked1 M T β := by
   simp only [check1, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.any_eq_true,
     beq_iff_eq] at h
@@ -1214,7 +1237,7 @@ theorem ent_of_bent {M : Model} {i bi : Nat} (h : bent M T i = some bi) :
   exact ⟨T.ents[bi], List.getElem?_eq_getElem hlt⟩
 
 /-- One D9 guard of a delete, held to the model's delete guard on its key. -/
-theorem d9_key {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem d9_key {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {p bi : Nat} (hbi : bent M T p = some bi)
     {c : Ent} {ci : Nat} (hce : M.ents[ci]? = some c) {key : Key} {ki : Nat}
     (hkey : c.keys[ki]? = some key) (hpar : key.parent = p) {cb ov : Nat}
@@ -1238,7 +1261,7 @@ theorem d9_key {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
 
 /-- The D9 guards of a built action hold on `enc1 s` iff, for a delete, the model's delete
 guard holds. -/
-theorem d9_iff {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem d9_iff {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {b : Built.Action}
     (hbi : bent M T a.ent = some bi) (hkey : keyOk M T a e bi b = true) (t : Built.State)
     (bd : List Nat) :
@@ -1594,13 +1617,13 @@ theorem mand_rank :
 /-! ## Owner vars and keys are one per parent -/
 
 /-- One owner var per (child, parent). -/
-theorem ownerVar_unique {M : Model} {β : Bounds} (hc : Checked1 M T β) {c p w v : Nat} {x : Var}
+theorem ownerVar_unique {M : Model} {β : Bounds} (hc : Base1 M T β) {c p w v : Nat} {x : Var}
     (hw : ownerVar T c p = some w) (hx : T.var? v = some x) (hk : x.kind = .owner c p) : v = w := by
   obtain ⟨y, hy, hyk⟩ := ownerVar_spec hw
   exact filterMap_inj hc.onames hx hy (c := (c, p)) (by simp [hk]) (by simp [hyk])
 
 /-- One key per parent: two keys of an entity whose parents have one built entity are one. -/
-theorem key_unique {M : Model} {β : Bounds} (hc : Checked1 M T β) {e : Ent} (he : e ∈ M.ents)
+theorem key_unique {M : Model} {β : Bounds} (hc : Base1 M T β) {e : Ent} (he : e ∈ M.ents)
     {ki kj : Nat} {k1 k2 : Key} (h1 : e.keys[ki]? = some k1) (h2 : e.keys[kj]? = some k2)
     {pb : Nat} (hb1 : bent M T k1.parent = some pb) (hb2 : bent M T k2.parent = some pb) :
     ki = kj := by
@@ -1687,7 +1710,7 @@ theorem nodup'_filter_map {α β : Type} [BEq β] [LawfulBEq β] (f : α → β)
 
 /-- On a create, the owner var of each key holds at the step's slot, after the owner
 assignments, the encoded owner `fillOwners` gives the created row. -/
-theorem owner_slot_create {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem owner_slot_create {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {a : Act} (hkind : a.kind = .create) {e : Ent} {bi : Nat}
     {en : Built.Ent} {b : Built.Action} (he : M.ents[a.ent]? = some e)
     (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
@@ -1931,7 +1954,7 @@ theorem owner_slot_create {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : 
         rw [hb]
 
 /-- On an update or a delete, each owner var keeps the row's owner. -/
-theorem owner_slot_other {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem owner_slot_other {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {en : Built.Ent}
     (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
     {k : Nat} (hk : k ∈ a.slots s) {r : Row} (hr : r.owners = (s.row a.ent k).owners)
@@ -1986,7 +2009,7 @@ theorem ownerEff_of (hE : entsOk T = true) {o : Eff} (h : isOwnerAssign T o = tr
 
 /-- The guards of a Core₁ action on `enc1 s` and a successor `G t₀` are those of its row part on
 `enc s` and `t₀`, and the D9 guards. -/
-theorem guards_split {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem guards_split {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {b : Built.Action}
     (hbi : bent M T a.ent = some bi) (hkey : keyOk M T a e bi b = true)
     (hloc : ∀ g ∈ (strip T b).guards, Built.Pred.local T bi g) (k : Nat) (ps : List Nat)
@@ -2049,7 +2072,7 @@ theorem keyOk_targets {M : Model} {a : Act} {e : Ent} {bi : Nat} {b : Built.Acti
 
 /-- One binding of a Core₁ action: at slot `k` and parent slots `ps`, the built successors from
 `enc1 s` are the encodings of the model's successors with the owners those slots give. -/
-theorem bind_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem bind_step1 {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {a : Act} (ha : a ∈ M.acts) {b : Built.Action}
     (hab : actOk1 M T β.intMax a b = true) {e : Ent} {bi : Nat} {en : Built.Ent}
     (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en)
@@ -2199,7 +2222,7 @@ theorem candidates_enc1 {M : Model} (hE : entsOk T = true) (s : State) (p : Para
     simp only [getV_enc1_row hrv]
 
 /-- The slots a parent param binds are the parent's present slots. -/
-theorem candidates_parent {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem candidates_parent {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {ip pb : Nat} (hpb : bent M T ip = some pb) (hip : ip < M.ents.length) :
     T.candidates (enc1 M T s) ⟨pb, .parent⟩ = s.presentSlots ip := by
   obtain ⟨enp, henp⟩ := ent_of_bent hpb
@@ -2215,7 +2238,7 @@ theorem candidates_parent {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : 
   rw [getV_enc_exists henp hm he hxe hxk hj (hrows _ (row_mem (hlen ▸ hj))).2.2.2.1, encEx_one]
 
 /-- The slots param 0 of a Core₁ action binds are the model action's. -/
-theorem candidates_row {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem candidates_row {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {a : Act} {e : Ent} {bi : Nat} {en : Built.Ent}
     (he : M.ents[a.ent]? = some e) (hbi : bent M T a.ent = some bi) (hen : T.ent? bi = some en) :
     T.candidates (enc1 M T s) ⟨bi, if a.kind = .create then .new else .existing⟩ = a.slots s := by
@@ -2251,7 +2274,7 @@ theorem cartesian_length {α : Type} : ∀ {ls : List (List α)} {l : List α},
 
 /-- One Core₁ action: its built successors from `enc1 s`, over all bindings, are the encodings
 of the model's successors of that action. -/
-theorem act_step1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem act_step1 {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {a : Act} (ha : a ∈ M.acts) {b : Built.Action}
     (hab : actOk1 M T β.intMax a b = true) (t : Built.State) :
     t ∈ (T.bindings (enc1 M T s) b.params).flatMap (fun bd =>
@@ -2396,13 +2419,13 @@ def fixRow (a : Act) (os : List (Option Nat)) (x r : Row) : Row :=
            runs := if a.kind = .create then [] else x.runs }
 
 /-- Lemma I1 of `Core₁`, the step: `Inv1` holds of every successor of a state satisfying it. -/
-theorem inv_succ1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
+theorem inv_succ1 {M : Model} {β : Bounds} (hc : Base1 M T β) {s : State}
     (hI : Inv1 M T β.intMax s) {l : Label} {t : State} (hl : (l, t) ∈ M.succ β.intMax s) :
     Inv1 M T β.intMax t := by
   obtain ⟨a, hja, e, he, k, hk, -, os, hos, r, hr, rfl⟩ :=
     (succ_core1_label hc.core l.act).mp ⟨l, hl, rfl⟩
   have ha := List.mem_of_getElem? hja
-  obtain ⟨b, -, hab⟩ := hc.acts a ha
+  obtain ⟨b, hab⟩ := hc.ok a ha
   have hab' := hab
   unfold actOk1 at hab'
   cases hbi : bent M T a.ent with
@@ -2496,7 +2519,7 @@ theorem inv_succ1 {M : Model} {β : Bounds} (hc : Checked1 M T β) {s : State}
 
 /-! ## The reachable graphs of Core₁ -/
 
-theorem inv_reach1 {M : Model} {β : Bounds} (hc : Checked1 M T β)
+theorem inv_reach1 {M : Model} {β : Bounds} (hc : Base1 M T β)
     (hinv0 : ∀ s ∈ M.inits β, Inv1 M T β.intMax s) {s : State} (h : (M.lts β).Reach s) :
     Inv1 M T β.intMax s := by
   induction h with

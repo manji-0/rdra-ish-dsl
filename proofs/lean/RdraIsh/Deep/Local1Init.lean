@@ -506,7 +506,7 @@ theorem owner_init (hc : Checked1 M T β) (hc1 : M.core1 = true) {s : State}
   obtain ⟨pb', ov', x', hpb', hov', hx', hdom, hstart⟩ :=
     initOk1_key_start hc.init hce hbc hen (List.mem_of_getElem? hkey)
   rw [hb] at hpb'; cases hpb'
-  have := ownerVar_unique hc hov' hx hk
+  have := ownerVar_unique hc.base hov' hx hk
   subst this
   rw [hx] at hx'; cases hx'
   have hpl := hc.core.parentLt ce (List.mem_of_getElem? hce) key (List.mem_of_getElem? hkey)
@@ -876,7 +876,7 @@ theorem enc1_stateOf (hc : Checked1 M T β) (hc1 : M.core1 = true) {t : Built.St
       obtain ⟨pb', ov', x', hpb', hov', hx', -, -⟩ :=
         initOk1_key_start hc.init hce hbc hen (List.mem_of_getElem? hkey)
       rw [hpb] at hpb'; cases hpb'
-      have := ownerVar_unique hc hov' hx hk
+      have := ownerVar_unique hc.base hov' hx hk
       subst this
       simp only [hov', Option.getD_some]
       exact enc_decOwner key _
