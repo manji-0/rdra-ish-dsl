@@ -1,5 +1,6 @@
 import RdraIsh.Deep.Local3Model
 import RdraIsh.Deep.Local3Built
+import RdraIsh.Deep.Local2Inj
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
@@ -446,5 +447,173 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
               ⟨by simp [parentCond, otherCond, quantCond, childAct],
                 fun hd => absurd hd (by simp [childAct, h.okind]), r2,
                 by rw [hoc, hrow]; exact hr2, rfl⟩
+
+/-! ## The theorem -/
+
+/-- What `check3` gives, unpacked. -/
+structure Check3 (M : Model) (T : TS) (β : Bounds) : Prop where
+  split : Split3 M T β
+  two : ∀ a ∈ M.acts, twoOk M a = true
+  tnames : (T.acts.map (·.name)).Nodup' = true
+  tnamed : ∀ b ∈ T.acts, ∃ a ∈ M.acts, a.name = b.name
+  bok : ∀ a ∈ M.acts, ∃ b, T.acts.find? (·.name == a.name) = some b ∧ twoBOk M T a b = true
+
+theorem Check3.of (h : check3 M T β = true) : Check3 M T β := by
+  simp only [check3, Bool.and_eq_true, List.all_eq_true, List.any_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨⟨htwo, hmn⟩, htn⟩, htnamed⟩, hbo⟩, h2⟩ := h
+  obtain ⟨hc, h2a, hacts, -, hanames⟩ := check2_parts h2
+  refine ⟨⟨hc, h2a, hacts, hanames, hmn⟩, htwo, htn, ?_, fun a ha => ?_⟩
+  · intro b hb
+    obtain ⟨a, ha, hn⟩ := htnamed b hb
+    exact ⟨a, ha, hn⟩
+  · have := hbo a ha
+    split at this
+    · exact ⟨_, by assumption, this⟩
+    · cases this
+
+theorem Check3.ents (h : Check3 M T β) : entsOk T = true := h.split.base.ents
+
+theorem Check3.splits (h : Check3 M T β) : M.splits = [] := h.split.h2.splits
+
+/-- A two-entity step of `Core₃ₐ` writes two entities. -/
+theorem two_ne {a : Act} {o : Other} {b : Action} (hao : a.other = some o)
+    (h : twoBOk M T a b = true) : a.ent ≠ o.ent := by
+  cases htw : twoParams M T a.ent o.ent b with
+  | none => simp [twoBOk, hao, htw] at h
+  | some p =>
+    obtain ⟨pb, cb, -, -, hpb, hcb, hne, -⟩ := twoParams_spec htw
+    exact fun heq => hne (Option.some.inj (hpb.symm.trans (heq ▸ hcb)))
+
+/-- A reachable state of `M` is one of `M3`. -/
+theorem reach_M3 (h : Check3 M T β) {s : State} (hs : (M.lts β).Reach s) :
+    ((M3 M).lts β).Reach s := by
+  have h3 := h.split.h2
+  induction hs with
+  | @init s0 h0 => exact LTS.Reach.init (show s0 ∈ (M3 M).inits β by rw [inits_M3]; exact h0)
+  | @step s0 l t _ hst ih =>
+    obtain ⟨a, hja, l', hl'⟩ := (mem_succ_at h.splits l.act).mp ⟨l, hst, rfl⟩
+    have ha := List.mem_of_getElem? hja
+    cases hao : a.other with
+    | none =>
+      obtain ⟨j', hj'⟩ := List.mem_iff_getElem?.mp (oneAct_mem ha hao)
+      obtain ⟨l2, hl2⟩ := (branch_one hao l.act j' t).mp ⟨l', hl'⟩
+      rw [← branch_M3 (M := M)] at hl2
+      obtain ⟨l3, hl3, -⟩ := (mem_succ_at h3.splits j').mpr ⟨a, hj', l2, hl2⟩
+      exact LTS.Reach.step ih (show ((M3 M).lts β).step s0 l3 t from hl3)
+    | some o =>
+      obtain ⟨k, eo, htw⟩ := TwoAct.of hao (h.two a ha)
+      obtain ⟨b, -, hbok⟩ := h.bok a ha
+      rw [branch_two hao] at hl'
+      obtain ⟨e, he, i, hi, hpc, r1, hr1, j, hj, r2, hr2, rfl⟩ :=
+        (succ2_split h3 ha htw (two_ne hao hbok) l.act t).mp ⟨l', hl'⟩
+      obtain ⟨⟨l1, hl1⟩, ⟨l2, hl2⟩⟩ := two_steps_M3 h3 h.split.base.core ha htw
+        (two_ne hao hbok) he hi hpc hr1 hj hr2
+      exact LTS.Reach.step (LTS.Reach.step ih (show ((M3 M).lts β).step s0 l1 _ from hl1))
+        (show ((M3 M).lts β).step _ l2 _ from hl2)
+
+theorem inv_reach3 (h : Check3 M T β) {s : State} (hs : (M.lts β).Reach s) :
+    Inv1 M T β.intMax s := by
+  have hinv0 : ∀ s ∈ (M3 M).inits β, Inv1 (M3 M) (T3 M T) β.intMax s := by
+    intro s hs
+    exact inv_init1 h.split.base (core1_M2 h.split.core) (by rw [inits_M2]; exact hs)
+  exact inv_reach2 h.split.base h.split.h2 hinv0 (reach_M3 h hs)
+
+/-- The step of the theorem for `Core₃ₐ`. -/
+theorem succ_enc3 (h : Check3 M T β) {s : State} (hI : Inv1 M T β.intMax s) (n : String)
+    (t : Built.State) :
+    (∃ j b, T.acts[j]? = some b ∧ b.name = n ∧ (j, t) ∈ T.succ (enc1 M T s)) ↔
+      ∃ l t0 a, (l, t0) ∈ M.succ β.intMax s ∧ M.acts[l.act]? = some a ∧ a.name = n ∧
+        t = enc1 M T t0 := by
+  -- The built action of a model action steps as it.
+  have hact : ∀ {a : Act} {b : Action} {ja : Nat}, M.acts[ja]? = some a → b ∈ T.acts →
+      T.acts.find? (·.name == a.name) = some b →
+      (t ∈ stepOf T b (enc1 M T s) ↔
+        ∃ t0, (∃ l, (l, t0) ∈ M.branch β.intMax s a ja) ∧ t = enc1 M T t0) := by
+    intro a b ja hja hb hf
+    have ha := List.mem_of_getElem? hja
+    have hn : b.name = a.name := by simpa using List.find?_some hf
+    cases hao : a.other with
+    | none => exact one_act_step h.split ha hao hb hn hI ja t
+    | some o =>
+      obtain ⟨b', hf', hbok⟩ := h.bok a ha
+      rw [hf] at hf'; cases hf'
+      rw [branch_two hao]
+      exact two_act_step h.split h.ents ha hao (h.two a ha) hb hn hbok hI ja t
+  constructor
+  · rintro ⟨j, b, hb, rfl, hj⟩
+    obtain ⟨b', hb', ht⟩ := (mem_succ_iff _ j t).mp hj
+    rw [hb] at hb'; cases hb'
+    have hbm := List.mem_of_getElem? hb
+    obtain ⟨a, ha, han⟩ := h.tnamed b hbm
+    obtain ⟨ja, hja⟩ := List.mem_iff_getElem?.mp ha
+    have hf : T.acts.find? (·.name == a.name) = some b := by
+      rw [han]; exact find?_name (name := (·.name)) h.tnames hbm
+    obtain ⟨t0, ⟨l, hl⟩, rfl⟩ := (hact hja hbm hf).mp ht
+    obtain ⟨l', hl', hla⟩ := (mem_succ_at h.splits ja).mpr ⟨a, hja, l, hl⟩
+    exact ⟨l', t0, a, hl', hla ▸ hja, han, rfl⟩
+  · rintro ⟨l, t0, a, hl, hla, rfl, rfl⟩
+    obtain ⟨a', hja, l', hl'⟩ := (mem_succ_at h.splits l.act).mp ⟨l, hl, rfl⟩
+    rw [hla] at hja; cases hja
+    obtain ⟨b, hf, -⟩ := h.bok a (List.mem_of_getElem? hla)
+    have hbm := List.mem_of_find?_eq_some hf
+    have hbn : b.name = a.name := by simpa using List.find?_some hf
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hbm
+    exact ⟨j, b, hj, hbn, (mem_succ_iff _ j _).mpr
+      ⟨b, hj, (hact hla hbm hf).mpr ⟨t0, ⟨l', hl'⟩, rfl⟩⟩⟩
+
+/-- The soundness of the local check of `Core₃ₐ`: if `check3 M T β` holds, the built system's
+reachable states are the encodings `enc1` of the model's, and from each, the built steps by the
+action of a name are the encodings of the model's steps by the action of that name. -/
+theorem check3_sound (h : check3 M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc1 M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) := by
+  have hc := Check3.of h
+  have hinit : ∀ t, t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = enc1 M T s := by
+    intro t
+    have := inits_enc1_of hc.split.base (core1_M2 hc.split.core) t
+    rw [inits_M2, inits_M3] at this
+    exact this
+  have hstep : ∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0 := by
+    intro s hs n t
+    simp only [builtLts, namedLts]
+    rw [succ_enc3 hc (inv_reach3 hc hs) n t]
+    constructor
+    · rintro ⟨l, t0, a, hl, ha, hn, rfl⟩
+      exact ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+    · rintro ⟨t0, ⟨l, a, hl, ha, hn⟩, rfl⟩
+      exact ⟨l, t0, a, hl, ha, hn, rfl⟩
+  refine ⟨fun t => ⟨fun h => ?_, fun ⟨s, hs, ht⟩ => ?_⟩, hstep⟩
+  · induction h with
+    | init h =>
+      obtain ⟨s, hs, rfl⟩ := (hinit _).mp h
+      exact ⟨s, LTS.Reach.init hs, rfl⟩
+    | step _ hst ih =>
+      obtain ⟨s, hs, rfl⟩ := ih
+      obtain ⟨t0, ⟨l, -, hl, -⟩, rfl⟩ := (hstep s hs _ _).mp hst
+      exact ⟨t0, LTS.Reach.step hs (show (M.lts β).step s l t0 from hl), rfl⟩
+  · subst ht
+    induction hs with
+    | init h => exact LTS.Reach.init ((hinit _).mpr ⟨_, h, rfl⟩)
+    | @step s0 l t0 hs hst ih =>
+      obtain ⟨a, ha, -⟩ := (mem_succ_at hc.splits l.act).mp ⟨l, hst, rfl⟩
+      exact LTS.Reach.step (ih ⟨s0, hs, rfl⟩)
+        ((hstep s0 hs a.name _).mpr ⟨t0, ⟨l, a, hst, ha, rfl⟩, rfl⟩)
+
+/-- The local check of `Core₃ₐ` makes `enc1` an isomorphism of the reachable graphs:
+`check3_sound`, and `enc1` is one to one on the model's reachable states, which are the split
+model's (`Deep.reach_M3`). -/
+theorem check3_iso (h : check3 M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = enc1 M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (enc1 M T s) n t ↔ ∃ t0, (namedLts M β).step s n t0 ∧ t = enc1 M T t0) ∧
+    (∀ s s', (M.lts β).Reach s → (M.lts β).Reach s' → enc1 M T s = enc1 M T s' → s = s') := by
+  have hc := Check3.of h
+  have hc1 := core1_M2 hc.split.core
+  refine ⟨(check3_sound h).1, (check3_sound h).2, fun s s' hs hs' heq => ?_⟩
+  exact enc1_inj (M := M2 (M3 M)) hc.split.base (inv_reach3 hc hs) (inv_reach3 hc hs')
+    (length_reach2 hc.split.h2 hc1 (reach_M3 hc hs))
+    (length_reach2 hc.split.h2 hc1 (reach_M3 hc hs')) heq
 
 end RdraIsh.Deep

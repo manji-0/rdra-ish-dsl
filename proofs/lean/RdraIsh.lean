@@ -64,3 +64,10 @@ import RdraIsh.Deep.Local2Reads
 import RdraIsh.Deep.Local2Sound
 import RdraIsh.Deep.Local2Inj
 import RdraIsh.Deep.Local3
+import RdraIsh.Deep.Local3Ren
+import RdraIsh.Deep.Local3Comp
+import RdraIsh.Deep.Local3Step
+import RdraIsh.Deep.Local3Bind
+import RdraIsh.Deep.Local3Model
+import RdraIsh.Deep.Local3Built
+import RdraIsh.Deep.Local3Sound
