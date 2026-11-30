@@ -151,4 +151,124 @@ theorem mem_post_upd {a : Act} {m : Nat} {e : Ent} {holds : Row → Guard → Bo
         exact hfits w hw
       simp [this]]
 
+/-- A create without writes or a guard: its successors are its row present at base values, with
+its owners, forked over the variation columns. -/
+theorem mem_post_child {c : Act} {m : Nat} {e : Ent} {holds : Row → Guard → Bool}
+    {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r : Row}
+    (hk : c.kind = .create) (hw : c.writes = []) (hg : c.guard = [])
+    (hh : ∀ x, holds x [] = true) (n : Row) :
+    n ∈ c.post m e holds pv os r ↔ ∃ p ∈ product (forksOf e []),
+      n = { ex := .present, vals := p.foldl (fun vs (c, v, _) => vs.set c v) e.baseVals,
+            owners := os } := by
+  unfold Act.post
+  rw [hk]
+  simp only [↓reduceIte, hw, hg, List.map_nil, List.nil_append, List.mem_filterMap, List.all_nil,
+    List.foldl_nil, hh, Bool.and_true, Bool.true_and]
+  constructor
+  · rintro ⟨p, hp, hn⟩
+    refine ⟨p, hp, ?_⟩
+    have hpg : ∀ y : Row, (p.all fun x => (x.2.2.map (holds y)).getD true) = true := by
+      intro y
+      rw [List.all_eq_true]
+      intro x hx
+      rw [forks_none hp x hx]
+      rfl
+    simp only [hpg, ↓reduceIte, Option.some.injEq] at hn
+    exact hn.symm
+  · rintro ⟨p, hp, rfl⟩
+    refine ⟨p, hp, ?_⟩
+    have hpg : ∀ y : Row, (p.all fun x => (x.2.2.map (holds y)).getD true) = true := by
+      intro y
+      rw [List.all_eq_true]
+      intro x hx
+      rw [forks_none hp x hx]
+      rfl
+    simp [hpg]
+
+/-- A created row with owners `os` and the values a pick of its forks gives. -/
+def createdRow (e : Ent) (os : List (Option Nat)) (q : List (Nat × Val × Option Guard)) : Row :=
+  { ex := .present, vals := q.foldl (fun vs (c, v, _) => vs.set c v) e.baseVals, owners := os }
+
+/-- The two-entity step of `Core₃ₐ`: its row pairs are an update's row and a created child's,
+forked apart. -/
+theorem mem_post2 {a : Act} {o : Other} {m : Nat} {e eo : Ent}
+    {holds2 : Row → Row → Guard → Bool} {holds1 : Row → Guard → Bool}
+    {pv1 pv2 : Row → Nat → Nat → Option Val} {os oos : List (Option Nat)} {i j : Nat} {r ro : Row}
+    {k : Nat} (hk : a.kind = .update) (hok : o.kind = .create) (how : o.writes = [])
+    (hl : o.link = .parentOf k) (hh : ∀ x y, ∀ g ∈ Act.guards a, holds2 x y g = holds1 x g)
+    (n1 n2 : Row) :
+    (n1, n2) ∈ a.post2 o m e eo holds2 pv1 pv2 os oos i j r ro ↔
+      (∃ p ∈ product (updOpts a m e r pv1), holds1 r a.guard = true ∧
+        (p.all fun (_, _, g) => (g.map (holds1 r)).getD true) = true ∧
+        n1 = { r with vals := p.foldl (fun vs (c, v, _) => vs.set c v) r.vals }) ∧
+      ∃ q ∈ product (forksOf eo []), n2 = createdRow eo (oos.set k (some i)) q := by
+  have ho1 : (writeOpts a.kind a.writes m e r (a.starts2 o e eo os oos i j r ro).1 pv1).map
+      (fun (c, x) => ((true, c), x)) = tagOpts true (updOpts a m e r pv1) := by
+    simp only [writeOpts, hk, Act.starts2, startRow, hl, reduceCtorEq, ↓reduceIte, List.append_nil]
+    rfl
+  have ho2 : (writeOpts o.kind o.writes m eo ro (a.starts2 o e eo os oos i j r ro).2 pv2).map
+      (fun (c, x) => ((false, c), x)) = tagOpts false (forksOf eo []) := by
+    simp only [writeOpts, hok, how, reduceCtorEq, ↓reduceIte, List.map_nil, List.nil_append]
+    rfl
+  have hstart : a.starts2 o e eo os oos i j r ro = (r, createdRow eo (oos.set k (some i)) []) := by
+    simp [Act.starts2, startRow, hk, hok, hl, createdRow]
+  have hrows : ∀ p q, a.rows2 o (a.starts2 o e eo os oos i j r ro)
+      (tagPick true p ++ tagPick false q) =
+      ({ r with vals := p.foldl (fun vs (c, v, _) => vs.set c v) r.vals },
+        createdRow eo (oos.set k (some i)) q) := by
+    intro p q
+    rw [hstart]
+    unfold Act.rows2
+    dsimp only
+    rw [if_neg (by rw [hk]; decide), if_neg (by rw [hok]; decide), List.foldl_append,
+      List.foldl_append]
+    rw [set_tagged true p, set_skip (side := false) (other := true) (by decide),
+      set_skip (side := true) (other := false) (by decide), set_tagged false q]
+    rfl
+  have hguards : ∀ p ∈ product (updOpts a m e r pv1), ∀ q ∈ product (forksOf eo []), ∀ y,
+      ((tagPick true p ++ tagPick false q).all fun x => (x.2.2.map (holds2 r y)).getD true) =
+        (p.all fun x => (x.2.2.map (holds1 r)).getD true) := by
+    intro p hp q hq y
+    rw [List.all_append]
+    have hq' : ((tagPick false q).all fun x => (x.2.2.map (holds2 r y)).getD true) = true := by
+      simp only [tagPick, List.all_map, Function.comp_def, List.all_eq_true]
+      intro x hx
+      rw [forks_none hq x hx]
+      rfl
+    rw [hq', Bool.and_true]
+    simp only [tagPick, List.all_map, Function.comp_def]
+    apply all_congr_mem'
+    intro x hx
+    obtain ⟨ow, how', hm⟩ := mem_product_guard _ p hp x hx
+    simp only [updOpts, List.mem_map] at how'
+    obtain ⟨w, hw, rfl⟩ := how'
+    obtain ⟨c, hc, hcg⟩ := mem_options_guard hm
+    cases hg : x.2.2 with
+    | none => rfl
+    | some g =>
+      have hgm : g ∈ Act.guards a := by
+        simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap]
+        exact Or.inr ⟨w, hw, c, hc, by rw [← hcg, hg]⟩
+      simp only [Option.map_some, Option.getD_some, hh r y g hgm]
+  unfold Act.post2
+  simp only []
+  rw [ho1, ho2, product2_append, product2_tag, product2_tag]
+  simp only [hk, hok, reduceCtorEq, ↓reduceIte, List.mem_filterMap, List.mem_flatMap,
+    List.mem_map]
+  constructor
+  · rintro ⟨pick, ⟨_, ⟨p, hp, rfl⟩, _, ⟨q, hq, rfl⟩, rfl⟩, hn⟩
+    rw [hrows, hguards p hp q hq] at hn
+    split at hn
+    · rename_i hok'
+      simp only [Option.some.injEq, Prod.mk.injEq] at hn
+      obtain ⟨rfl, rfl⟩ := hn
+      simp only [Bool.and_eq_true] at hok'
+      rw [hh r _ a.guard (List.mem_cons_self ..)] at hok'
+      exact ⟨⟨p, hp, hok'.1, hok'.2, rfl⟩, q, hq, rfl⟩
+    · cases hn
+  · rintro ⟨⟨p, hp, hg, hpg, rfl⟩, q, hq, rfl⟩
+    refine ⟨_, ⟨_, ⟨p, hp, rfl⟩, _, ⟨q, hq, rfl⟩, rfl⟩, ?_⟩
+    rw [hrows, hguards p hp q hq, hh r _ a.guard (List.mem_cons_self ..), hg, hpg]
+    rfl
+
 end RdraIsh.Deep
