@@ -487,4 +487,44 @@ grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped choice guard of a child): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
+# A fault planted in built systems of Coreₛ: the run guard of a split use case's second step
+# dropped, as a builder that bound an earlier row whatever its run mark would. The local check of
+# Coreₛ must report it.
+python3 -I - "$dump" "$work/planted-run.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    m = l["model"]
+    if len(m["splits"]) != 1 or len(m["splits"][0]["steps"]) != 2:
+        continue
+    runs = [i for i, v in enumerate(l["ts"]["vars"]) if "run" in v["kind"]]
+    second = m["splits"][0]["steps"][1]["name"]
+    for b in l["ts"]["acts"]:
+        if b["name"] != second:
+            continue
+        hit = [g for g in b["guards"]
+               if g.get("cmp", {}).get("l", {}).get("slot", {}).get("var") in runs]
+        if hit:
+            b["guards"] = [g for g in b["guards"] if g is not hit[0]]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no split use case's second step to drop the run guard from")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-run.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped run guard in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Coreₛ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped run guard was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped run guard): $(grep -m1 'local check of Coreₛ' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"
