@@ -2,13 +2,13 @@ import RdraIsh.Deep.Local2
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
-# The local check of `Core₃ₐ`: an update of a parent that creates a child
+# The local check of `Core₃ₐ`: an update or create of a parent that creates a child
 
-docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may update a row and create
-one child that names it (`Act.other`, `Link.parentOf`, D7): one step writes two rows. The build
+docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may update or create a row
+and create one child that names it (`Act.other`, `Link.parentOf`, D7): one step writes two rows. The build
 writes such a step as one action with a param per row, each guard and effect on one of them, and
 the child's owner assigned from the parent's param. The check splits the step into two actions
-of one row each (`splitAct`, `splitB`): the parent's update, and the child's create, whose
+of one row each (`splitAct`, `splitB`): the parent's update or create, and the child's create, whose
 parent param on the link key is the parent's row. The split model and the split built system
 must pass `Core₂ₐ`'s check (`check2`), the built action must be exactly the two parts, and the
 built actions must have distinct names, each a model action's. `Local3Sound.lean` proves the
@@ -134,7 +134,7 @@ namespace RdraIsh.Deep
 
 /-! ## The split of a two-entity step -/
 
-/-- The parent's part of two-entity action `a`: its update. -/
+/-- The parent's part of two-entity action `a`: its update or create. -/
 def mainAct (a : Act) : Act := { a with name := a.name ++ "#main", other := none }
 
 /-- The child's part of two-entity action `a` with other row `o`: its create. -/
@@ -201,13 +201,16 @@ def T3 (M : Model) (T : TS) : TS := { T with acts := T.acts.flatMap (splitB M T)
 
 /-! ## The check -/
 
-/-- The two-entity steps of `Core₃ₐ`: an update of a row that creates one child naming it on its
-only mandatory key, with no writes of its own; the update reads no other row. -/
+/-- The two-entity steps of `Core₃ₐ`: an update of a row, or a create of a row with no mandatory
+key, that creates one child naming it on its only mandatory key, with no writes of its own; the
+main row's guard reads no other row. -/
 def twoOk (M : Model) (a : Act) : Bool :=
   match a.other with
   | none => true
   | some o =>
-    a.kind == .update && o.kind == .create && o.writes.isEmpty &&
+    (a.kind == .update ||
+      (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
+    o.kind == .create && o.writes.isEmpty &&
       a.guard.all (·.place != .other) &&
       match o.link, M.ents[o.ent]? with
       | .parentOf k, some ce => match ce.keys[k]? with
@@ -223,7 +226,8 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
   | none => true
   | some o => match twoParams M T a.ent o.ent b with
     | some (pm, pc) =>
-      (b.params.getD pm ⟨0, .new⟩).role == .existing &&
+      (b.params.getD pm ⟨0, .new⟩).role ==
+        (if a.kind = .create then .new else .existing) &&
       (b.params.getD pc ⟨0, .existing⟩).role == .new &&
       let pb := (b.params.getD pm ⟨0, .existing⟩).ent
       let mainVar (v : Nat) := varEntOf T v == some pb
@@ -232,7 +236,7 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
           g.quantEnts.all (· != pb)) &&
       b.effects.all fun x =>
         (x.row? == some pm && (match x with
-          | .assign _ _ (.param _) | .create _ | .delete _ | .tick => false
+          | .assign _ _ (.param _) | .delete _ | .tick => false
           | _ => true) && (x.var?.all mainVar)) ||
         (x.row? == some pc && (match x with
           | .assign _ _ (.param q) => q == pm

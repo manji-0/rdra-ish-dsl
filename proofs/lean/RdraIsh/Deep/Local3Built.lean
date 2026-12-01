@@ -105,7 +105,7 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     have := hx x hxm
     cases x <;> simp [isDelete, Built.Eff.row?, Built.Eff.var?] at this ⊢
   have hcls : ∀ x ∈ b.effects, (x.row? = some pm ∧ (∀ v ∈ x.var?, varEntOf T v = some pb) ∧
-        (∀ p, x ≠ .create p) ∧ ∀ v p q, x ≠ .assign v p (.param q)) ∨
+        ∀ v p q, x ≠ .assign v p (.param q)) ∨
       (x.row? = some pc ∧ (∀ v ∈ x.var?, varEntOf T v ≠ some pb) ∧
         ∀ v p q, x = .assign v p (.param q) → q = pm) := by
     intro x hxm
@@ -125,8 +125,11 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     · rcases hcls x hxm with ⟨hr, hm, -⟩ | ⟨hr, hm, -⟩
       · simp [hr, hwv, hm v hv]
       · simp [hr, hwv, hm v hv, hpm']
-    · rcases hcls _ hxm with ⟨-, -, hc, -⟩ | ⟨hr, -, -⟩
-      · exact absurd rfl (hc p)
+    · rcases hcls _ hxm with ⟨hr, -, -⟩ | ⟨hr, -, -⟩
+      · simp only [Built.Eff.row?, Option.some.injEq] at hr
+        subst hr
+        rw [hpbe] at hen
+        simp [hwe, varEntOf_exists hents hen, Built.Eff.row?]
       · simp only [Built.Eff.row?, Option.some.injEq] at hr
         subst hr
         rw [hcbe] at hen
@@ -154,7 +157,7 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     rw [varEntOf_exists hents hen]
     simpa using hq e he
   · intro x hxm hrow
-    rcases hcls x hxm with ⟨hr, -, hc, ha⟩ | ⟨hr, -, -⟩
+    rcases hcls x hxm with ⟨hr, -, ha⟩ | ⟨hr, -, -⟩
     · refine ⟨fun p hp => ?_, fun p hp => ?_⟩
       · cases x with
         | assign v p' rhs =>

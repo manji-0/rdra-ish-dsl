@@ -521,8 +521,10 @@ theorem quant_guards {M : Model} {β : Bounds} (hc : Base1 (M2 M) T β) {s : Sta
     (t : Built.State) (bd : List Nat) {k : Nat} (hbd : bd.getD 0 0 = k) (now : Row) :
     (((b.guards.filter fun g => !isOtherRead g).flatMap Built.Pred.split2).all fun g =>
         T.eval (enc1 M T s) t bd [] g) = quantCond s a k now := by
-  rw [quants_all hc hI hqo t bd [] rfl (k := k) (fun _ => hbd) now]
-  simp only [quantCond, List.all_flatMap]
+  simp only [quantsOk, Bool.or_eq_true] at hqo
+  rcases hqo with hqo | hqo <;>
+  · rw [quants_all hc hI hqo t bd [] rfl (k := k) (fun _ => hbd) now]
+    simp only [quantCond, List.all_flatMap]
 
 /-! ## The theorem for `Core₂ₐ` -/
 
