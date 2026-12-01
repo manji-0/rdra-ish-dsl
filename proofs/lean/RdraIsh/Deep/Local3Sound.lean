@@ -363,7 +363,7 @@ theorem twoBOk_links {a : Act} {o : Other} {b : Action} {pm pc : Nat}
 as its parent's part and then its child's. -/
 theorem two_step_b (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (bd : List Nat) (S t : Built.State) :
+    (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (bd : List Nat) (S t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
       ((b.guards.filter (linkG pm pc)).all fun g => T.eval S t bd [] g) = true ∧
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
@@ -372,7 +372,7 @@ theorem two_step_b (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
           (childB a b pm pc).guards.all fun g => T.eval t1 t (childBd o bd pm pc) [] g) := by
   obtain ⟨pb, cb, p0, p1, -, -, -, -, hcase⟩ := twoParams_spec htw
   have hpmc : pm ≠ pc := by rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ <;> decide
-  have h2 := two_step (twoStep_of hents hao htw hbok bd S) t
+  have h2 := two_step (twoStep_of hents hao htw hbok hkd bd S) t
   rw [mainB_rest hpmc, childB_rest] at h2
   rw [← h2, List.mem_filter, List.mem_filter, all_partition (linkG pm pc)]
   simp only [Bool.and_eq_true]
@@ -474,7 +474,7 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun _ =>
-          (two_step_b hents hao htw hbok bd _ t).trans ?_
+          (two_step_b hents hao htw hbok h.kind_ne bd _ t).trans ?_
         rw [(twoBOk_links hao htw hbok).1 hok]
         simp [childBd, hok]
     _ ↔ ∃ x ∈ a.slots s, ∃ y ∈ (childAct a o).slots s,
@@ -698,7 +698,7 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun hbd =>
-          (two_step_b hents hao htw hbok bd _ t).trans ?_
+          (two_step_b hents hao htw hbok (by rw [h.kind]; decide) bd _ t).trans ?_
         have hy : bd.getD pc 0 < enc.slots := by
           have := mem_bindings_two hps hcase' hbd ⟨0, .existing⟩
           rw [hpc'] at this

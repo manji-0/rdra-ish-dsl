@@ -568,7 +568,7 @@ theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
             (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)) = true)) ∧
           o.kind = .create ∧ o.writes = [] ∧ key.optional = false ∧
           ∀ ki kk, ce.keys[ki]? = some kk → ki ≠ k → kk.optional = true) ∨
-        (a.kind = .update ∧ o.kind = .update ∧
+        ((a.kind = .update ∨ a.kind = .delete) ∧ o.kind = .update ∧
           ∀ w ∈ o.writes, ∀ c ∈ w.choices, c.guard = none)) := by
   simp only [twoOk, hao, Bool.and_eq_true, List.all_eq_true, bne_iff_ne, ne_eq] at h
   obtain ⟨hno, hl⟩ := h
@@ -618,10 +618,36 @@ structure TwoActU (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
 
 theorem TwoActU.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
-    (h : twoOk M a = true) (hou : o.kind = .update) : ∃ k eo, TwoActU M a o k eo := by
-  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨hu, -, hg⟩⟩ := twoOk_spec hao h
+    (h : twoOk M a = true) (hou : o.kind = .update) (hu : a.kind = .update) :
+    ∃ k eo, TwoActU M a o k eo := by
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩⟩ := twoOk_spec hao h
   · rw [hou] at hok; cases hok
   · exact ⟨k, ce, hao, hu, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
+
+/-- The facts `twoOk` gives of a two-entity step that deletes a row and updates a child. -/
+structure TwoActD (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop where
+  other : a.other = some o
+  kind : a.kind = .delete
+  okind : o.kind = .update
+  noGuards : ∀ w ∈ o.writes, ∀ c ∈ w.choices, c.guard = none
+  noOther : ∀ rd ∈ a.guard, rd.place ≠ .other
+  link : o.link = .parentOf k
+  oent : M.ents[o.ent]? = some eo
+  key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
+
+theorem TwoActD.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
+    (h : twoOk M a = true) (hou : o.kind = .update) (hd : a.kind = .delete) :
+    ∃ k eo, TwoActD M a o k eo := by
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩⟩ := twoOk_spec hao h
+  · rw [hou] at hok; cases hok
+  · exact ⟨k, ce, hao, hd, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
+
+/-- The main row of a two-entity step that updates a child is updated or deleted. -/
+theorem twoU_kind {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
+    (h : twoOk M a = true) (hou : o.kind = .update) : a.kind = .update ∨ a.kind = .delete := by
+  obtain ⟨-, -, -, -, -, -, -, -, ⟨-, hok, -⟩ | ⟨hk, -, -⟩⟩ := twoOk_spec hao h
+  · rw [hou] at hok; cases hok
+  · exact hk
 
 theorem TwoAct.kind_ne {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
     (h : TwoAct M a o k eo) : a.kind ≠ .delete := by
@@ -892,6 +918,192 @@ theorem succ2_splitU {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       refine ⟨{ act := ja, slot := i, slot2 := some j }, i, hi, j, hj, ?_⟩
       rw [if_neg (Classical.not_not.mpr hown)]
       simp only [hsu, hso, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_map]
+      exact ⟨(r1, r2), (hpost2 e i j r1 r2).mpr ⟨⟨hpc, hr1⟩, hr2⟩, rfl⟩
+
+/-! ## A step that deletes a row and updates a child -/
+
+/-- The two-entity step of `Core₃ₐ` that deletes a row and updates a child: its row pairs are the
+delete of its main row and an update of the child's. -/
+theorem mem_post2D {a : Act} {o : Other} {m : Nat} {e eo : Ent}
+    {holds2 : Row → Row → Guard → Bool} {holds1 : Row → Guard → Bool}
+    {pv1 pv2 : Row → Nat → Nat → Option Val} {os oos : List (Option Nat)} {i j : Nat} {r ro : Row}
+    {k : Nat} (hk : a.kind = .delete) (hou : o.kind = .update)
+    (hog : ∀ w ∈ o.writes, ∀ c ∈ w.choices, c.guard = none)
+    (hl : o.link = .parentOf k) (hh : ∀ x y, holds2 x y a.guard = holds1 x a.guard)
+    (n1 n2 : Row) :
+    (n1, n2) ∈ a.post2 o m e eo holds2 pv1 pv2 os oos i j r ro ↔
+      n1 ∈ a.post m e holds1 pv1 os r ∧
+      ∃ q ∈ product (writeOpts .update o.writes m eo ro ro pv2), n2 = pickRow ro q := by
+  have hstart : a.starts2 o e eo os oos i j r ro = (startRow .delete e os r, ro) := by
+    unfold Act.starts2
+    simp only [hl, hk, hou, startRow, reduceCtorEq, decide_false, Bool.or_self,
+      Bool.false_eq_true, ↓reduceIte]
+  have ho1 : (writeOpts a.kind a.writes m e r (a.starts2 o e eo os oos i j r ro).1 pv1).map
+      (fun (c, x) => ((true, c), x)) = [] := by
+    simp [writeOpts, hk]
+  have ho2 : (writeOpts o.kind o.writes m eo ro (a.starts2 o e eo os oos i j r ro).2 pv2).map
+      (fun (c, x) => ((false, c), x)) = tagOpts false (writeOpts .update o.writes m eo ro ro pv2) := by
+    rw [hstart, hou]; rfl
+  have hrows : ∀ q, a.rows2 o (a.starts2 o e eo os oos i j r ro) (tagPick false q) =
+      (startRow .delete e os r, pickRow ro q) := by
+    intro q
+    rw [hstart]
+    unfold Act.rows2
+    dsimp only
+    rw [if_pos hk, if_neg (by rw [hou]; decide), set_tagged false q]
+    rfl
+  have hq' : ∀ q ∈ product (writeOpts .update o.writes m eo ro ro pv2), ∀ x y,
+      ((tagPick false q).all fun z => (z.2.2.map (holds2 x y)).getD true) = true := by
+    intro q hq x y
+    simp only [tagPick, List.all_map, Function.comp_def, List.all_eq_true]
+    intro z hz
+    cases hg : z.2.2 with
+    | none => rfl
+    | some g =>
+      obtain ⟨w, hw, c, hc, hcg⟩ := writeOpts_guard hq z hz g hg
+      rw [hog w hw c hc] at hcg
+      cases hcg
+  unfold Act.post2 Act.post
+  simp only []
+  rw [ho1, ho2, List.nil_append, product2_tag, hk]
+  simp only [List.mem_filterMap, List.mem_map, reduceCtorEq, ↓reduceIte]
+  constructor
+  · rintro ⟨_, ⟨q, hq, rfl⟩, hn⟩
+    rw [hrows, hq' q hq, hh] at hn
+    simp only [Bool.and_true, Option.ite_none_right_eq_some, Option.some.injEq,
+      Prod.mk.injEq] at hn
+    obtain ⟨hg, rfl, rfl⟩ := hn
+    refine ⟨?_, q, hq, rfl⟩
+    simp [hg, startRow]
+  · rintro ⟨hn1, q, hq, rfl⟩
+    refine ⟨_, ⟨q, hq, rfl⟩, ?_⟩
+    rw [hrows, hq' q hq, hh]
+    split at hn1
+    · rename_i hg
+      simp only [List.mem_singleton] at hn1
+      subst hn1
+      simp [hg, startRow]
+    · cases hn1
+
+theorem deleteOkExcept_none (M : Model) (s : State) (p i : Nat) :
+    M.deleteOkExcept s p i none = M.deleteOk s p i := by
+  unfold Model.deleteOkExcept Model.deleteOk
+  apply all_congr_mem'
+  rintro ⟨c, ci⟩ -
+  apply all_congr_mem'
+  rintro ⟨k, ki⟩ -
+  simp only [Option.some_ne_none, beq_iff_eq, reduceCtorEq, decide_false, Bool.or_false]
+  congr 1
+  rw [all_range _ { ex := .absent, vals := [] } (s.rows ci)]
+  apply all_congr_mem'
+  intro j _
+  have : (none == some (ci, j)) = false := rfl
+  rw [this, Bool.or_false]
+  rfl
+
+/-- The model's two-entity step of `Core₃ₐ` that deletes a row and updates a child naming it is the
+delete of its parent's part, then the update of its child's part, a child of the parent's slot, each where
+its guards hold. -/
+theorem succ2_splitD {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k : Nat} {eo : Ent}
+    (h3 : Core2a (M3 M)) (ha : a ∈ M.acts) (h : TwoActD M a o k eo) (ja : Nat) (t : State) :
+    (∃ l, (l, t) ∈ M.succ2 m s a ja o) ↔
+      ∃ e, M.ents[a.ent]? = some e ∧ ∃ i ∈ a.slots s, M.deleteOk s a.ent i = true ∧
+        parentCond M s (mainAct a) i e.baseOwners = true ∧
+        ∃ r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+            (s.row a.ent i),
+        ∃ j ∈ (childAct a o).slots s, (s.row o.ent j).owners.getD k none = some i ∧
+        ∃ r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
+            (s.row o.ent j),
+          t = (s.put a.ent i r1).put o.ent j r2 := by
+  have hmain := mainAct_mem ha h.other
+  have hchildm := childAct_mem ha h.other
+  have hccp := h3.copies (childAct a o) hchildm
+  have hchild : ∀ j r2, r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
+      eo.baseOwners (s.row o.ent j) ↔
+        ∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
+          (M.parentVal s o.ent)), r2 = pickRow (s.row o.ent j) q := by
+    intro j r2
+    have hk : (paramAct (childAct a o)).kind = .update := by simp [paramAct, childAct, h.okind]
+    rw [mem_post_nc (a := paramAct (childAct a o)) (by rw [hk]; decide) hccp]
+    simp only [show (paramAct (childAct a o)).kind = .update from hk,
+      show (paramAct (childAct a o)).writes = o.writes from rfl, startRow]
+    rw [writeOpts_read (ws := o.writes) (pv' := M.parentVal s o.ent) (start' := s.row o.ent j) hccp]
+    constructor
+    · rintro ⟨q, hq, -, -, rfl⟩
+      exact ⟨q, hq, rfl⟩
+    · rintro ⟨q, hq, rfl⟩
+      refine ⟨q, hq, rfl, ?_, rfl⟩
+      rw [List.all_eq_true]
+      intro z hz
+      cases hg : z.2.2 with
+      | none => rfl
+      | some g =>
+        obtain ⟨w, hw, c, hc, hcg⟩ := writeOpts_guard hq z hz g hg
+        rw [h.noGuards w hw c hc] at hcg
+        cases hcg
+  have hmpost : ∀ e i r1, (r1 ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent)
+      e.baseOwners (s.row a.ent i) ↔
+      parentCond M s (mainAct a) i e.baseOwners = true ∧
+        r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+          (s.row a.ent i)) := by
+    intro e i r1
+    have := post_core2a (m := m) (s := s) h3 hmain e i e.baseOwners
+    change r1 ∈ (mainAct a).post m e ((M3 M).guardHolds s (mainAct a).ent i none)
+      ((M3 M).parentVal s (mainAct a).ent) e.baseOwners (s.row (mainAct a).ent i) ↔
+      parentCond (M3 M) s (mainAct a) i e.baseOwners = true ∧
+        r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+          (s.row (mainAct a).ent i)
+    rw [this]
+    split <;> simp_all
+  have hpost2 : ∀ e i j r1 r2,
+      (r1, r2) ∈ a.post2 o m e eo (fun r1 r2 g => M.guardHolds s a.ent i (some (j, r2)) r1 g)
+          (M.parentVal s a.ent) (M.parentVal s o.ent) e.baseOwners eo.baseOwners i j
+          (s.row a.ent i) (s.row o.ent j) ↔
+        (parentCond M s (mainAct a) i e.baseOwners = true ∧
+          r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+            (s.row a.ent i)) ∧
+        r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
+            (s.row o.ent j) := by
+    intro e i j r1 r2
+    rw [mem_post2D (holds1 := M.guardHolds s a.ent i none) h.kind h.okind h.noGuards h.link
+      (fun x y => guardHolds_noOther M s a.ent i _ x h.noOther), hchild]
+    exact and_congr_left' (hmpost e i r1)
+  unfold Model.succ2
+  rw [h.oent]
+  cases he : M.ents[a.ent]? with
+  | none => simp
+  | some e =>
+    have hsu : ownerChoicesSkip .delete e s none a.readsParent = [e.baseOwners] := by
+      simp [ownerChoicesSkip]
+    have hso : ownerChoicesSkip .update eo s (some k) = [eo.baseOwners] := by
+      simp [ownerChoicesSkip]
+    simp only [Model.linkOk, h.link, childOk, h.okind, h.kind, ↓reduceIte, reduceCtorEq,
+      decide_false, Bool.false_and, Bool.or_false, Bool.false_eq_true,
+      hso, hsu, List.mem_flatMap, List.mem_map, List.mem_singleton, exists_eq_left,
+      Option.some.injEq, exists_eq_left', Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq,
+      Bool.not_eq_eq_eq_not, Bool.not_true]
+    have hsl : Kind.update.slots o.ent s = (childAct a o).slots s := by
+      simp only [Kind.slots, Act.slots, childAct, h.okind]
+    rw [hsl]
+    simp only [deleteOkExcept_none, decide_true, Bool.true_and]
+    constructor
+    · rintro ⟨l, i, hi, j, hj, hm⟩
+      by_cases hown : (s.row o.ent j).owners.getD k none = some i
+      · by_cases hd : M.deleteOk s a.ent i = true
+        · simp only [hown, hd, beq_self_eq_true, Bool.not_true, Bool.false_or, Bool.false_eq_true,
+            ↓reduceIte, hsu, hso, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+            List.mem_map] at hm
+          obtain ⟨⟨r1, r2⟩, hp, heq⟩ := hm
+          obtain ⟨⟨hpc, hr1⟩, hr2⟩ := (hpost2 e i j r1 r2).mp hp
+          simp only [Prod.mk.injEq] at heq
+          exact ⟨i, hi, hd, hpc, r1, hr1, j, hj, hown, r2, hr2, heq.2.symm⟩
+        · simp [hd] at hm
+      · simp at hm
+        exact absurd (by simpa [List.getD_eq_getElem?_getD] using hm.1.1) hown
+    · rintro ⟨i, hi, hd, hpc, r1, hr1, j, hj, hown, r2, hr2, rfl⟩
+      refine ⟨{ act := ja, slot := i, slot2 := some j }, i, hi, j, hj, ?_⟩
+      simp only [hown, hd, beq_self_eq_true, Bool.not_true, Bool.false_or, Bool.false_eq_true,
+        ↓reduceIte, hsu, hso, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_map]
       exact ⟨(r1, r2), (hpost2 e i j r1 r2).mpr ⟨⟨hpc, hr1⟩, hr2⟩, rfl⟩
 
 end RdraIsh.Deep

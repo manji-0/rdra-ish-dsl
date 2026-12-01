@@ -131,7 +131,7 @@ theorem childB_rest {a : Act} {b : Action} {pm pc : Nat} :
 
 theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (bd : List Nat) (S : Built.State) :
+    (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (bd : List Nat) (S : Built.State) :
     TwoStep T a (restB b pm pc) bd S pm pc
       (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd o bd pm pc) := by
   obtain ⟨pb, cb, p0, p1, hpb, hcb, hne, hps, hcase⟩ := twoParams_spec htw
@@ -139,6 +139,7 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   simp only [twoBOk, hao, htw, Bool.and_eq_true] at h
   obtain ⟨-, ⟨-, hg⟩, hx⟩ := h
   rw [List.all_eq_true] at hg hx
+  simp only [hkd, ↓reduceIte] at hx
   have hpbe : (b.params.getD pm ⟨0, .existing⟩).ent = pb := by
     rcases hcase with ⟨rfl, rfl, h0, -⟩ | ⟨rfl, rfl, -, h1⟩ <;> simp [*]
   have hcbe : ∀ d, (b.params.getD pc d).ent = cb := by
