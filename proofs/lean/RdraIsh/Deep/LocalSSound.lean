@@ -54,6 +54,7 @@ structure SCtx (M : Model) (T : TS) (β : Bounds) where
     (b.guards.all (!·.reads rv) && b.effects.all (·.var? != some rv) &&
       b.params.all notEarlier)) = true
   hc1 : check1 (MS M) (TS0 T rv) β = true
+  hidx : T.vars.findIdx? isRunVar = some rv
 
 theorem SCtx.of (h : checkS M T β = true) : Nonempty (SCtx M T β) := by
   unfold checkS at h
@@ -84,7 +85,7 @@ theorem SCtx.of (h : checkS M T β = true) : Nonempty (SCtx M T β) := by
             subst hp1'
             refine ⟨⟨sp, a1, a2, rv, bA, b1, b2, x, p0, hspl, hsteps, hAB, hkeys, hnames,
               ⟨by omega, fun e en hen => ?_⟩, hx, hxk, hxb, hxs, ?_, hbA, hb1, hb2, hr1, ?_,
-              hr2, hps, hp0, ?_, ?_, ?_, hc1⟩⟩
+              hr2, hps, hp0, ?_, ?_, ?_, hc1, hrv⟩⟩
             · have := hents en (List.mem_of_getElem? hen)
               refine ⟨this.1, fun hc => ?_⟩
               have h2 := this.2
