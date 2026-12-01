@@ -185,7 +185,7 @@ the child's `pc`; the effects split by their row, on disjoint vars (`q` the pare
 parent's guards read the successor on the parent's vars, the child's read the pre-state off
 them; and each part's renaming binds its params where `bd` does. -/
 structure TwoStep (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.State) (pm pc : Nat)
-    (q : Nat → Bool) : Prop where
+    (q : Nat → Bool) (cbd : List Nat) : Prop where
   split : SplitOk T b bd S (fun x => x.row? == some pm) q
   mainGuards : ∀ g ∈ b.guards, g.params.all (· == pm) = true → ∀ v ∈ g.nextVars, q v = true
   childGuards : ∀ g ∈ b.guards, g.params.all (· == pm) = false →
@@ -194,11 +194,12 @@ structure TwoStep (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.Sta
   mainRen : ∀ x ∈ b.effects, x.row? = some pm →
     RenOk (renMain pm) b (mainB a b pm) bd [bd.getD pm 0] x
   childRen : ∀ x ∈ b.effects, x.row? ≠ some pm →
-    RenOk (renChild pm pc) b (childB a b pm pc) bd [bd.getD pc 0, bd.getD pm 0] x
+    RenOk (renChild pm pc) b (childB a b pm pc) bd cbd x
   mainGRen : ∀ g ∈ b.guards, g.params.all (· == pm) = true →
     ∀ p ∈ g.params, [bd.getD pm 0].getD (renMain pm p) 0 = bd.getD p 0
   childGRen : ∀ g ∈ b.guards, g.params.all (· == pm) = false →
-    ∀ p ∈ g.params, [bd.getD pc 0, bd.getD pm 0].getD (renChild pm pc p) 0 = bd.getD p 0
+    ∀ p ∈ g.params, cbd.getD (renChild pm pc p) 0 = bd.getD p 0
+  noLink : ∀ g ∈ b.guards, linkG pm pc g = false
   inj : pm ≠ pc
 
 theorem renMain_inj (pm : Nat) : ∀ p q, renMain pm p = renMain pm q → p = q := by
@@ -223,12 +224,12 @@ theorem present_congr {S S' : Built.State} {e : Nat}
 /-- Under one binding, a two-entity action steps as its parent's part, then its child's part
 from the parent's successor. -/
 theorem two_step {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {pm pc : Nat}
-    {q : Nat → Bool} (h : TwoStep T a b bd S pm pc q) (t : Built.State) :
+    {q : Nat → Bool} {cbd : List Nat} (h : TwoStep T a b bd S pm pc q cbd) (t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
           (mainB a b pm).guards.all fun g => T.eval S t1 [bd.getD pm 0] [] g),
-        t ∈ (T.effects (childB a b pm pc) [bd.getD pc 0, bd.getD pm 0] t1).filter (fun t =>
-          (childB a b pm pc).guards.all fun g => T.eval t1 t [bd.getD pc 0, bd.getD pm 0] [] g) := by
+        t ∈ (T.effects (childB a b pm pc) cbd t1).filter (fun t =>
+          (childB a b pm pc).guards.all fun g => T.eval t1 t cbd [] g) := by
   have hsp := h.split
   -- Each part's effects are its group's, renamed.
   have hmain : ∀ S', T.effects (mainB a b pm) [bd.getD pm 0] S' =
@@ -238,7 +239,7 @@ theorem two_step {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {pm pc
     intro x hx
     have hx' := List.mem_filter.mp hx
     exact h.mainRen x hx'.1 (by simpa using hx'.2)
-  have hchild : ∀ S', T.effects (childB a b pm pc) [bd.getD pc 0, bd.getD pm 0] S' =
+  have hchild : ∀ S', T.effects (childB a b pm pc) cbd S' =
       T.effects { b with effects := b.effects.filter fun x => !(x.row? == some pm) } bd S' := by
     intro S'
     apply effects_ren (renChild_inj h.inj) S' rfl
@@ -299,10 +300,12 @@ theorem two_step {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {pm pc
       eval_next_congr g [] fun v hv k => (hC v (h.mainGuards g hg'.1 hg'.2 v hv) k).symm]
   have hGc : ∀ t1 t, (∀ v, q v = false → ∀ k, getV t1 v k = getV S v k) →
       ((childB a b pm pc).guards.all fun g =>
-          T.eval t1 t [bd.getD pc 0, bd.getD pm 0] [] g) =
+          T.eval t1 t cbd [] g) =
         ((b.guards.filter fun g => !g.params.all (· == pm)).all fun g => T.eval S t bd [] g) := by
     intro t1 t hA
     simp only [childB, List.all_map, Function.comp_def]
+    rw [List.filter_congr (q := fun g => !g.params.all (· == pm)) fun g hg => by
+      rw [h.noLink g hg]; simp]
     apply all_congr_mem'
     intro g hg
     have hg' := List.mem_filter.mp hg

@@ -83,14 +83,61 @@ theorem effC_var {bd : List Nat} {S : Built.State} {x : Built.Eff} {c : Nat × N
 theorem effReads_var {x : Built.Eff} {v : Nat} (hv : v ∈ effReads x) : v ∈ x.var? := by
   cases x <;> simp_all [effReads, Built.Eff.var?]
 
+/-- Built action `b` without its links. -/
+def restB (b : Action) (pm pc : Nat) : Action :=
+  { b with guards := b.guards.filter fun g => !linkG pm pc g }
+
+/-- The child's part's binding: the child's slot, and the parent's for a created child. -/
+def childBd (o : Other) (bd : List Nat) (pm pc : Nat) : List Nat :=
+  if o.kind = .create then [bd.getD pc 0, bd.getD pm 0] else [bd.getD pc 0]
+
+theorem childBd_head (o : Other) (bd : List Nat) (pm pc : Nat) :
+    (childBd o bd pm pc).getD 0 0 = bd.getD pc 0 := by
+  unfold childBd; split <;> rfl
+
+theorem childBd_one {o : Other} (h : o.kind = .create) (bd : List Nat) (pm pc : Nat) :
+    (childBd o bd pm pc).getD 1 0 = bd.getD pm 0 := by
+  simp [childBd, h]
+
+theorem linkG_params {pm pc : Nat} (hne : pm ≠ pc) {g : Pred} (h : linkG pm pc g = true) :
+    g.params.all (· == pm) = false := by
+  unfold linkG linkVar at h
+  split at h
+  · rename_i ov p q
+    split at h
+    · rename_i hpq
+      obtain ⟨rfl, rfl⟩ := hpq
+      simp [Built.Pred.params, Built.Term.params, Built.At.param?, Ne.symm hne]
+    · simp at h
+  · simp at h
+
+theorem mainB_rest {a : Act} {b : Action} {pm pc : Nat} (hne : pm ≠ pc) :
+    mainB a (restB b pm pc) pm = mainB a b pm := by
+  simp only [mainB, restB, List.filter_filter]
+  congr 2
+  apply List.filter_congr
+  intro g _
+  cases hl : linkG pm pc g
+  · simp
+  · simp [linkG_params hne hl]
+
+theorem childB_rest {a : Act} {b : Action} {pm pc : Nat} :
+    childB a (restB b pm pc) pm pc = childB a b pm pc := by
+  simp only [childB, restB, List.filter_filter]
+  congr 2
+  apply List.filter_congr
+  intro g _
+  cases linkG pm pc g <;> simp
+
 theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
     (hbok : twoBOk M T a b = true) (bd : List Nat) (S : Built.State) :
-    TwoStep T a b bd S pm pc (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) := by
+    TwoStep T a (restB b pm pc) bd S pm pc
+      (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd o bd pm pc) := by
   obtain ⟨pb, cb, p0, p1, hpb, hcb, hne, hps, hcase⟩ := twoParams_spec htw
   have h := hbok
   simp only [twoBOk, hao, htw, Bool.and_eq_true] at h
-  obtain ⟨-, hg, hx⟩ := h
+  obtain ⟨-, ⟨-, hg⟩, hx⟩ := h
   rw [List.all_eq_true] at hg hx
   have hpbe : (b.params.getD pm ⟨0, .existing⟩).ent = pb := by
     rcases hcase with ⟨rfl, rfl, h0, -⟩ | ⟨rfl, rfl, -, h1⟩ <;> simp [*]
@@ -100,6 +147,20 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   have hpmc : pm ≠ pc := by rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ <;> decide
   rw [hpbe]
   rw [hpbe] at hg hx
+  -- The guards without the links.
+  have hg' : ∀ g ∈ (restB b pm pc).guards, (if g.params.all (· == pm) = true then
+      g.nextVars.all fun v => varEntOf T v == some pb
+      else (g.params.all fun x => x == pc) && (g.slotVars.all fun x => !varEntOf T x == some pb) &&
+        g.quantEnts.all fun x => x != pb) = true := by
+    intro g hgm
+    obtain ⟨hgm, hl⟩ := List.mem_filter.mp hgm
+    have := hg g hgm
+    simp only [Bool.not_eq_true'] at hl
+    split at this
+    · rw [if_pos (by assumption)]; exact this
+    · rw [if_neg (by assumption)]
+      simpa [hl] using this
+  replace hg := hg'
   have hdel : ∀ x ∈ b.effects, isDelete x = false := by
     intro x hxm
     have := hx x hxm
@@ -107,7 +168,7 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   have hcls : ∀ x ∈ b.effects, (x.row? = some pm ∧ (∀ v ∈ x.var?, varEntOf T v = some pb) ∧
         ∀ v p q, x ≠ .assign v p (.param q)) ∨
       (x.row? = some pc ∧ (∀ v ∈ x.var?, varEntOf T v ≠ some pb) ∧
-        ∀ v p q, x = .assign v p (.param q) → q = pm) := by
+        ∀ v p q, x = .assign v p (.param q) → q = pm ∧ o.kind = .create) := by
     intro x hxm
     have := hx x hxm
     cases x with
@@ -117,9 +178,15 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
       | param q =>
         simp [Built.Eff.row?, Built.Eff.var?] at this
         simp [Built.Eff.row?, Built.Eff.var?, this]
+    | create p =>
+      simp [Built.Eff.row?, Built.Eff.var?] at this
+      rcases this with h1 | ⟨h1, -⟩ <;> simp [Built.Eff.row?, Built.Eff.var?, h1]
     | _ => simp [Built.Eff.row?, Built.Eff.var?] at this ⊢ <;> assumption
   have hpm' : (some pc == some pm) = false := by simpa using Ne.symm hpmc
-  refine ⟨⟨hdel, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, hpmc⟩
+  have hre : (restB b pm pc).effects = b.effects := rfl
+  have hrp : (restB b pm pc).params = b.params := rfl
+  refine ⟨⟨hdel, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hpmc⟩
+  all_goals try simp only [hre, hrp]
   · intro x hxm w hw
     rcases effW_var hw with ⟨v, hv, hwv⟩ | ⟨p, en, rfl, hen, hwe⟩
     · rcases hcls x hxm with ⟨hr, hm, -⟩ | ⟨hr, hm, -⟩
@@ -128,11 +195,11 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     · rcases hcls _ hxm with ⟨hr, -, -⟩ | ⟨hr, -, -⟩
       · simp only [Built.Eff.row?, Option.some.injEq] at hr
         subst hr
-        rw [hpbe] at hen
+        rw [hrp, hpbe] at hen
         simp [hwe, varEntOf_exists hents hen, Built.Eff.row?]
       · simp only [Built.Eff.row?, Option.some.injEq] at hr
         subst hr
-        rw [hcbe] at hen
+        rw [hrp, hcbe] at hen
         simp [hwe, varEntOf_exists hents hen, Built.Eff.row?, Ne.symm hne, hpm']
   · intro x hxm c hc
     have hv := effC_var hc
@@ -174,24 +241,36 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   · intro x hxm hrow
     rcases hcls x hxm with ⟨hr, -, -⟩ | ⟨hr, -, hq⟩
     · exact absurd hr hrow
-    · refine ⟨fun p hp => ?_, fun p hp => ?_⟩
+    · simp only [Built.Eff.row?] at hr
+      refine ⟨fun p hp => ?_, fun p hp => ?_⟩
       · cases x with
         | assign v p' rhs =>
+          simp only [Option.some.injEq] at hr
+          subst hr
           cases rhs with
-          | lit => simp_all [effBinds, Built.Eff.row?, renChild]
+          | lit =>
+            simp only [effBinds, List.mem_singleton] at hp
+            subst hp
+            simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
           | param q =>
-            have := hq v p' q rfl
-            simp only [Built.Eff.row?, Option.some.injEq] at hr
+            obtain ⟨rfl, hcr⟩ := hq v p' q rfl
             simp only [effBinds, List.mem_cons, List.not_mem_nil, or_false] at hp
             rcases hp with rfl | rfl
-            · simp [renChild, hr]
-            · simp [renChild, this, hpmc]
-        | tick => simp [effBinds] at hp
-        | _ => simp_all [effBinds, Built.Eff.row?, renChild]
-      · rw [hr] at hp
-        simp only [Option.toList_some, List.mem_singleton] at hp
-        subst hp
-        simp only [childB, renChild, ↓reduceIte, List.getD_cons_zero]
+            · simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+            · simp only [renChild, if_neg hpmc, ↓reduceIte]
+              exact childBd_one hcr _ _ _
+        | tick => simp at hr
+        | _ =>
+          simp only [Option.some.injEq] at hr
+          subst hr
+          simp only [effBinds, List.mem_singleton] at hp
+          subst hp
+          simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+      · have hp' : p = pc := by
+          cases x <;> simp only [Built.Eff.row?, Option.some.injEq, reduceCtorEq,
+            Option.toList_some, List.mem_singleton] at hr hp <;> exact hp.trans hr
+        subst hp'
+        simp only [childB, renChild, ↓reduceIte, List.getD_cons_zero, hrp]
         rw [hcbe, hcbe]
   · intro g hgm hall p hp
     have := (List.all_eq_true.mp hall) p hp
@@ -205,6 +284,8 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     have hp' := this.1.1 p hp
     simp only [beq_iff_eq] at hp'
     subst hp'
-    simp [renChild]
+    simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+  · intro g hgm
+    simpa using (List.mem_filter.mp hgm).2
 
 end RdraIsh.Deep
