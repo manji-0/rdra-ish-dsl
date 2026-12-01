@@ -451,4 +451,235 @@ theorem SKCtx.step_ord (c : SKCtx M T β) {s : State} (hI : c.Inv s) {b : Action
 
 end Ctx
 
+
+/-! ## The run columns after a split step -/
+
+theorem length_setCol (Rs : List (List Nat)) (i k x : Nat) : (setCol Rs i k x).length = Rs.length := by
+  simp [setCol]
+
+theorem getD_setCol (Rs : List (List Nat)) (i k x c : Nat) :
+    (setCol Rs i k x).getD c [] = if c = i then (Rs.getD i []).set k x else Rs.getD c [] := by
+  simp only [setCol, List.getD_eq_getElem?_getD, List.getElem?_set]
+  by_cases hc : c = i
+  · subst hc
+    by_cases hl : c < Rs.length
+    · simp [hl]
+    · simp [hl, List.getElem?_eq_none (by omega : Rs.length ≤ c)]
+  · have : i ≠ c := Ne.symm hc
+    simp [this, hc]
+
+theorem length_specFold (r0 : Nat) (P : List Nat) :
+    ∀ (specs : List (Nat × Nat × Nat)) (Rs : List (List Nat)),
+      (specFold r0 P specs Rs).length = Rs.length
+  | [], _ => rfl
+  | (v, p, y) :: specs, Rs => by
+    simp only [specFold, List.foldl_cons] at *
+    rw [show List.foldl (fun Rs (x : Nat × Nat × Nat) => setCol Rs (x.1 - r0) (P.getD x.2.1 0) x.2.2)
+      (setCol Rs (v - r0) (P.getD p 0) y) specs = specFold r0 P specs _ from rfl,
+      length_specFold r0 P specs, length_setCol]
+
+/-- A column of the run columns after run assignments, each of a distinct run var. -/
+theorem getD_specFold (r0 : Nat) (P : List Nat) (c : Nat) :
+    ∀ (specs : List (Nat × Nat × Nat)) (Rs : List (List Nat)),
+      (∀ sp ∈ specs, r0 ≤ sp.1) → (specs.map (·.1)).Nodup' = true →
+      (specFold r0 P specs Rs).getD c [] =
+        match specs.find? (·.1 == r0 + c) with
+        | some (_, p, y) => (Rs.getD c []).set (P.getD p 0) y
+        | none => Rs.getD c []
+  | [], _, _, _ => rfl
+  | (v, p, y) :: specs, Rs, hv, hnd => by
+    simp only [List.map_cons] at hnd
+    obtain ⟨hx, hnd⟩ := nodup'_cons_iff.mp hnd
+    have hv0 : r0 ≤ v := hv _ (List.mem_cons_self ..)
+    have ih := getD_specFold r0 P c specs (setCol Rs (v - r0) (P.getD p 0) y)
+      (fun sp hsp => hv sp (List.mem_cons_of_mem _ hsp)) hnd
+    simp only [specFold, List.foldl_cons] at ih ⊢
+    rw [ih, List.find?_cons]
+    by_cases hc : v = r0 + c
+    · subst hc
+      have hn : specs.find? (·.1 == r0 + c) = none := by
+        rw [List.find?_eq_none]
+        intro sp hsp he
+        simp only [beq_iff_eq] at he
+        exact hx (he ▸ List.mem_map.mpr ⟨sp, hsp, rfl⟩)
+      simp only [hn, beq_self_eq_true, getD_setCol]
+      simp
+    · have hc' : (v == r0 + c) = false := by simpa using hc
+      simp only [hc']
+      have hne : c ≠ v - r0 := by omega
+      rcases h : specs.find? (·.1 == r0 + c) with _ | ⟨_, p', y'⟩ <;>
+        simp only [h, getD_setCol, hne, ↓reduceIte]
+
+theorem nodup_runAssignsK (r0 L n k : Nat) :
+    ((runAssignsK r0 L n k).map (·.1)).Nodup' = true := by
+  have hr : ∀ m, ((List.range m).map fun s => r0 + s).Nodup' = true ∧
+      ∀ s ∈ (List.range m).map (fun s => r0 + s), s < r0 + m := by
+    intro m
+    induction m with
+    | zero => simp [List.Nodup']
+    | succ m ih =>
+      rw [List.range_succ, List.map_append]
+      refine ⟨?_, ?_⟩
+      · -- nodup of l ++ [x] with x larger than every element of l
+        have key : ∀ (l : List Nat) (x : Nat), l.Nodup' = true → (∀ y ∈ l, y < x) →
+            (l ++ [x]).Nodup' = true := by
+          intro l x
+          induction l with
+          | nil => intro _ _; simp [List.Nodup']
+          | cons y l ihl =>
+            intro hl hlt
+            simp only [List.Nodup', Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+              decide_eq_false_iff_not, List.cons_append] at hl ⊢
+            refine ⟨?_, ihl hl.2 fun z hz => hlt z (List.mem_cons_of_mem _ hz)⟩
+            simp only [List.mem_append, List.mem_singleton, not_or]
+            exact ⟨hl.1, by have := hlt y (List.mem_cons_self ..); omega⟩
+        exact key _ _ ih.1 ih.2
+      · intro s hs
+        simp only [List.mem_append, List.mem_map, List.mem_singleton] at hs
+        rcases hs with hs | ⟨_, rfl, rfl⟩
+        · have := ih.2 s (List.mem_map.mpr hs); omega
+        · omega
+  simp only [runAssignsK, List.map_append, List.map_map]
+  split
+  · rename_i hn
+    simp only [List.map_cons, List.map_nil, List.singleton_append, List.Nodup', Bool.and_eq_true,
+      Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not]
+    refine ⟨fun h => ?_, by simpa [Function.comp_def] using (hr n).1⟩
+    have := (hr n).2 (r0 + n) (by simpa [Function.comp_def] using h)
+    omega
+  · simpa [Function.comp_def] using (hr n).1
+
+theorem find_runAssignsK (r0 L n k c : Nat) :
+    (runAssignsK r0 L n k).find? (·.1 == r0 + c) =
+      if c = n ∧ n + 1 < k then some (r0 + n, 0, n + 1)
+      else if c < n then some (r0 + c, L + c, nextMark n k) else none := by
+  have hr : ∀ m, ((List.range m).map fun s => (r0 + s, L + s, nextMark n k)).find?
+      (·.1 == r0 + c) = if c < m then some (r0 + c, L + c, nextMark n k) else none := by
+    intro m
+    induction m with
+    | zero => simp
+    | succ m ih =>
+      rw [List.range_succ, List.map_append, List.find?_append, ih]
+      by_cases hc : c < m
+      · simp [hc, show c < m + 1 by omega]
+      · by_cases hcm : c = m
+        · subst hcm; simp
+        · simp [hc, hcm, show ¬ c < m + 1 by omega, Ne.symm hcm]
+  simp only [runAssignsK, List.find?_append, hr]
+  by_cases hn : n + 1 < k
+  · by_cases hc : c = n
+    · subst hc; simp [hn]
+    · simp [hn, hc, Ne.symm hc]
+  · simp [hn]
+
+section Cols
+
+variable {M : Model} {T : TS} {β : Bounds}
+
+theorem SKCtx.ent_inj (c : SKCtx M T β) {i j : Nat} {x y : Act} (hi : c.sp.steps[i]? = some x)
+    (hj : c.sp.steps[j]? = some y) (h : x.ent = y.ent) : i = j := by
+  obtain ⟨hil, rfl⟩ := List.getElem?_eq_some_iff.mp hi
+  obtain ⟨hjl, rfl⟩ := List.getElem?_eq_some_iff.mp hj
+  exact nodup'_inj c.hnd (by simpa using hil) (by simpa using hjl) (by simpa using h)
+
+theorem SKCtx.mem_take_ents (c : SKCtx M T β) {n : Nat} {e : Nat} :
+    e ∈ (c.sp.steps.take n).map (·.ent) ↔ ∃ s a, s < n ∧ c.sp.steps[s]? = some a ∧ a.ent = e := by
+  constructor
+  · intro h
+    obtain ⟨a, ha, rfl⟩ := List.mem_map.mp h
+    obtain ⟨s, hs⟩ := List.mem_iff_getElem?.mp ha
+    rw [List.getElem?_take] at hs
+    split at hs
+    · exact ⟨s, a, by assumption, hs, rfl⟩
+    · cases hs
+  · rintro ⟨s, a, hs, ha, rfl⟩
+    have hs' : (c.sp.steps.take n)[s]? = some a := by
+      rw [List.getElem?_take, if_pos hs]
+      exact ha
+    exact List.mem_map.mpr ⟨a, List.mem_iff_getElem?.mpr ⟨s, hs'⟩, rfl⟩
+
+theorem SKCtx.length_runEnts (c : SKCtx M T β) : c.runEnts.length = c.k - 1 := by
+  simp [SKCtx.runEnts, SKCtx.k]
+
+theorem SKCtx.runEnts_get (c : SKCtx M T β) {i : Nat} (hi : i < c.k - 1) :
+    ∃ a, c.sp.steps[i]? = some a ∧ c.runEnts[i]? = some a.ent := by
+  have hil : i < c.sp.steps.length := by simp only [SKCtx.k] at hi; omega
+  refine ⟨c.sp.steps[i], List.getElem?_eq_getElem hil, ?_⟩
+  simp only [SKCtx.runEnts, List.getElem?_map, List.getElem?_take]
+  rw [if_pos hi, List.getElem?_eq_getElem hil]
+  rfl
+
+theorem ext_getD {l1 l2 : List (List Nat)} (hl : l1.length = l2.length)
+    (h : ∀ i < l1.length, l1.getD i [] = l2.getD i []) : l1 = l2 := by
+  apply List.ext_getElem hl
+  intro i h1 h2
+  have := h i h1
+  simpa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h1, List.getElem?_eq_getElem h2]
+    using this
+
+/-- The run columns after step `n`: its own row's mark, if its entity has a run var, and each
+earlier row's, set as its run assignments say. -/
+theorem SKCtx.cols_step (c : SKCtx M T β) {s : State} (hR : RunInvK c.runEnts s) {n : Nat}
+    {a : Act} (hna : c.sp.steps[n]? = some a) {i : Nat} {r : Row} (hr01 : Runs01 r)
+    {bd js : List Nat} (hbd0 : bd.getD 0 0 = i) {L : Nat} (hbd : bd.length = L) (hL : 0 < L)
+    (hjs : js.length = n) :
+    c.cols (markRows (nextMark n c.k) (((c.sp.steps.take n).map (·.ent)).zip js)
+        (s.put a.ent i (r.setRun 0 (nextMark n c.k)))) =
+      specFold c.r0 (bd ++ js) (runAssignsK c.r0 L n c.k) (c.cols s) := by
+  have hnk : n < c.k := (List.getElem?_eq_some_iff.mp hna).1
+  have hlen_earl : ((c.sp.steps.take n).map (·.ent)).length = n := by
+    simp [List.length_take]; simp only [SKCtx.k] at hnk; omega
+  have hnd_earl : ((((c.sp.steps.take n).map (·.ent)).zip js).map (·.1)).Nodup' = true := by
+    rw [List.map_fst_zip (by omega)]
+    rw [List.map_take]
+    exact nodup'_take _ n c.hnd
+  apply ext_getD
+  · rw [length_specFold]; simp [SKCtx.cols]
+  intro c' hc'
+  have hc'k : c' < c.k - 1 := by simpa [SKCtx.cols, c.length_runEnts] using hc'
+  obtain ⟨a', ha', hre⟩ := c.runEnts_get hc'k
+  have hcolget : ∀ t, (c.cols t).getD c' [] = runCol a'.ent t := by
+    intro t
+    simp [SKCtx.cols, List.getD_eq_getElem?_getD, List.getElem?_map, hre]
+  rw [hcolget, getD_specFold c.r0 (bd ++ js) c' _ _ (fun _ h => runAssignsK_le h)
+    (nodup_runAssignsK _ _ _ _), find_runAssignsK, hcolget]
+  by_cases hcn : c' = n
+  · subst hcn
+    have heq : a' = a := Option.some.inj (ha'.symm.trans hna)
+    subst heq
+    have hnk1 : c' + 1 < c.k := by omega
+    simp only [hnk1, and_self, ↓reduceIte]
+    have hnot : a'.ent ∉ (((c.sp.steps.take c').map (·.ent)).zip js).map (·.1) := by
+      rw [List.map_fst_zip (by omega), c.mem_take_ents]
+      rintro ⟨s', a'', hs', hs'', he⟩
+      have := c.ent_inj hs'' hna he
+      omega
+    rw [runCol_markRows_ne _ _ _ hnot, runCol_put, setRun_runK hr01, getD_append_lt' (by omega),
+      hbd0]
+    simp [nextMark, hnk1]
+  · by_cases hlt : c' < n
+    · simp only [hcn, false_and, ↓reduceIte, hlt]
+      have hjc : c' < js.length := by omega
+      have hmem : (a'.ent, js[c']) ∈ ((c.sp.steps.take n).map (·.ent)).zip js := by
+        rw [List.mem_iff_getElem]
+        refine ⟨c', by rw [List.length_zip, hlen_earl]; omega, ?_⟩
+        obtain ⟨_, hga⟩ := List.getElem?_eq_some_iff.mp ha'
+        simp [List.getElem_zip, List.getElem_map, List.getElem_take, hga]
+      have hne : a.ent ≠ a'.ent := fun he => hcn (c.ent_inj ha' hna he.symm)
+      rw [runCol_markRows _ _ _ hnd_earl hmem, runCol_put_ne hne,
+        State.row_put_other _ _ _ _ _ _ (Or.inl (Ne.symm hne)), setRun_runK (hR.runs _ _)]
+      have hp : (bd ++ js).getD (L + c') 0 = js[c'] := by
+        simp [List.getD_eq_getElem?_getD, List.getElem?_append_right, hbd, hjc]
+      rw [hp]
+    · simp only [hcn, false_and, ↓reduceIte, hlt]
+      have hnot : a'.ent ∉ (((c.sp.steps.take n).map (·.ent)).zip js).map (·.1) := by
+        rw [List.map_fst_zip (by omega), c.mem_take_ents]
+        rintro ⟨s', a'', hs', hs'', he⟩
+        have := c.ent_inj hs'' ha' he
+        omega
+      have hne : a.ent ≠ a'.ent := fun he => hcn (c.ent_inj ha' hna he.symm)
+      rw [runCol_markRows_ne _ _ _ hnot, runCol_put_ne hne]
+
+end Cols
+
 end RdraIsh.Deep
