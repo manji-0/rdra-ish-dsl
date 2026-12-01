@@ -100,7 +100,7 @@ theorem getD_runCol (A : Nat) (s : State) (k : Nat) : (runCol A s).getD k 0 = (s
 theorem length_runCol (A : Nat) (s : State) : (runCol A s).length = (s.rows A).length := by
   simp [runCol]
 
-theorem eraseS_put_row {s : State} {e j : Nat} (hj : j < (s.rows e).length) :
+theorem put_row_self {s : State} {e j : Nat} (hj : j < (s.rows e).length) :
     s.put e j (s.row e j) = s := by
   unfold State.put
   have he := State.lt_length_of_rows' hj
@@ -490,5 +490,200 @@ theorem SCtx.inv_erase (c : SCtx M T β) {s : State}
   exact inv_succ1 c.checked.base hI hl
 
 end Inv
+
+/-! ## The built steps -/
+
+section Steps
+
+variable {M : Model} {T : TS} {β : Bounds}
+
+theorem name_inj {l : List Act} (hn : (l.map (·.name)).Nodup' = true) {a a' : Act} (ha : a ∈ l)
+    (ha' : a' ∈ l) (h : a.name = a'.name) : a = a' := by
+  have h1 := find?_name (name := (·.name)) hn ha
+  have h2 := find?_name (name := (·.name)) hn ha'
+  rw [← h] at h2
+  rw [h1] at h2
+  exact Option.some.inj h2
+
+theorem SCtx.tnames (c : SCtx M T β) : (T.acts.map (·.name)).Nodup' = true := by
+  have := c.checked.anames
+  simpa [TS0, List.map_map, Function.comp_def, stripRun] using this
+
+theorem SCtx.strip_other (c : SCtx M T β) {b : Action} (hb : b ∈ T.acts) (h1 : b.name ≠ c.a1.name)
+    (h2 : b.name ≠ c.a2.name) : stripRun c.rv b = b := by
+  have ho := (List.all_eq_true.mp c.hother) b hb
+  simp only [Bool.or_eq_true, beq_iff_eq, h1, h2, false_or, Bool.and_eq_true,
+    List.all_eq_true, Bool.not_eq_true'] at ho
+  obtain ⟨⟨hg, he⟩, hp⟩ := ho
+  cases b with
+  | mk name params guards effects =>
+  simp only [stripRun] at *
+  congr 1
+  · apply List.filter_eq_self.mpr
+    intro p hp'
+    have := hp p hp'
+    cases hr : p.role <;> simp_all [notEarlier]
+  · exact List.filter_eq_self.mpr (fun g hg' => by simp [hg g hg'])
+  · exact List.filter_eq_self.mpr (fun x hx => he x hx)
+
+/-- An ordinary built action steps as the use case of its name. -/
+theorem SCtx.step_ord (c : SCtx M T β) {s : State} (hI : c.Inv s) {b : Action} (hb : b ∈ T.acts)
+    (h1 : b.name ≠ c.a1.name) (h2 : b.name ≠ c.a2.name) (t : Built.State) :
+    t ∈ stepOf T b (c.enc s) ↔
+      ∃ t0, (∃ l, (l, t0) ∈ M.succActs β.intMax s ∧ (M.acts[l.act]?).map (·.name) = some b.name) ∧
+        t = c.enc t0 := by
+  have hsb := c.strip_other hb h1 h2
+  have hb0 : b ∈ (TS0 T c.rv).acts := List.mem_map.mpr ⟨b, hb, hsb⟩
+  obtain ⟨a, ha, han⟩ := c.checked.named b hb0
+  have haM : a ∈ M.acts := by
+    simp only [MS, c.hspl, c.hsteps, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+      List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with ha | rfl | rfl
+    · exact ha
+    · exact absurd han.symm h1
+    · exact absurd han.symm h2
+  obtain ⟨b', hf, hab⟩ := c.ok ha
+  have hfb : T.acts.find? (·.name == a.name) = some b := by
+    rw [han]; exact find?_name (name := (·.name)) c.tnames hb
+  rw [hfb] at hf; cases hf
+  rw [hsb] at hab
+  obtain ⟨e, he⟩ := ent_of_actOk1 hab
+  obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp haM
+  have hcp := c.copies ha
+  unfold SCtx.enc
+  rw [step_other c hb h1 h2 (c.length_enc1 s) _ t]
+  simp only [act_nokeys c.checked.base hI.1 ha hab he (c.keys he)]
+  constructor
+  · rintro ⟨_, ⟨k, hk, hd, r, hr, rfl⟩, rfl⟩
+    refine ⟨s.put a.ent k r, ?_, by rw [runCol_post hI.2 hk hcp hr]⟩
+    obtain ⟨l, hl, hla⟩ := (c.succActs_iff j).mpr ⟨a, hj, e, he, k, hk, hd, r, hr, rfl⟩
+    exact ⟨l, hl, by rw [hla, hj]; simp [han]⟩
+  · rintro ⟨t0, ⟨l, hl, hn⟩, rfl⟩
+    obtain ⟨a', hj', e', he', k, hk, hd, r, hr, rfl⟩ := (c.succActs_iff l.act).mp ⟨l, hl, rfl⟩
+    have : a' = a := by
+      rw [hj'] at hn
+      simp only [Option.map_some, Option.some.injEq] at hn
+      exact name_inj c.hnames (c.acts_mem (List.mem_of_getElem? hj')) ha (hn.trans han.symm)
+    subst this
+    obtain rfl : e' = e := Option.some.inj (he'.symm.trans he)
+    exact ⟨_, ⟨k, hk, hd, r, hr, rfl⟩, by rw [runCol_post hI.2 hk hcp hr]⟩
+
+theorem post_runs01 {A : Nat} {s : State} (hR : RunInv A s) {a : Act} {k : Nat}
+    (hk : k ∈ a.slots s) (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) {m : Nat}
+    {e : Ent} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r : Row}
+    (hr : r ∈ a.post m e rowHolds pv os (s.row a.ent k)) : r.runs = [] ∨ r.runs = [1] := by
+  rw [post_runs_eq hR hk hcp hr]; exact hR.runs a.ent k
+
+theorem enc1_put_setRun {M : Model} {T : TS} (s : State) (e k : Nat) (r : Row) (u v : Nat) :
+    enc1 M T (s.put e k (r.setRun u v)) = enc1 M T (s.put e k r) := by
+  rw [← enc1_erase, put_erase, eraseRow_setRun, ← put_erase, enc1_erase]
+
+/-- The first step's built action steps as the first step. -/
+theorem SCtx.step_b1 (c : SCtx M T β) {s : State} (hI : c.Inv s) (t : Built.State) :
+    t ∈ stepOf T c.b1 (c.enc s) ↔
+      ∃ t0, (∃ l, (l, t0) ∈ M.splitSucc β.intMax s 0 0 c.sp c.a1) ∧ t = c.enc t0 := by
+  have hab := c.ok1
+  obtain ⟨e, he⟩ := ent_of_actOk1 hab
+  obtain ⟨bi, en, hbi, hen, hbp⟩ := params_nokeys hab he (c.keys he)
+  have hcand := candidates_row c.checked.base hI.1 he hbi hen
+  rw [slots_erase, enc1_erase] at hcand
+  have hcp := c.copies c.mem1
+  have hg := c.guards c.mem1
+  have hsplit := fun t0 => mem_split0 (M := M) (m := β.intMax) (s := s) (t := t0) c.hsteps hg hcp
+  have hos : ([] : List (Option Nat)) ∈ c.a1.ownerChoices e s := by
+    rw [ownerChoices_nokeys (c.keys he)]; simp
+  -- The encoding of the first step's successor.
+  have henc : ∀ {k r}, k ∈ c.a1.slots s →
+      r ∈ c.a1.post β.intMax e rowHolds (fun _ _ _ => none) [] (s.row c.a1.ent k) →
+      c.enc (s.put c.a1.ent k (r.setRun 0 1)) =
+        enc1 (MS M) (TS0 T c.rv) (s.put c.a1.ent k r) ++ [(runCol c.a1.ent s).set k 1] := by
+    intro k r hk hr
+    simp only [SCtx.enc, runCol_put, setRun_run (post_runs01 hI.2 hk hcp hr), enc1_put_setRun]
+  unfold SCtx.enc stepOf
+  rw [bindings_app c.hrun (c.length_enc1 s), ← stripRun_params1 c, hbp]
+  simp only [TS.bindings, List.foldr_cons, List.foldr_nil, hcand, List.mem_flatMap,
+    List.mem_map, List.mem_singleton]
+  constructor
+  · rintro ⟨_, ⟨k, hk, _, rfl, rfl⟩, ht⟩
+    obtain ⟨hr0, t0, ht0, rfl⟩ := (step1_bind c (c.length_enc1 s) _ k t).mp ht
+    obtain ⟨hd, r, hr, rfl⟩ :=
+      (bind_nokeys c.checked.base hI.1 c.mem1 hab he (c.keys he) hk t0).mp ht0
+    refine ⟨s.put c.a1.ent k (r.setRun 0 1),
+      (hsplit _).mpr ⟨e, he, k, hk, ?_, hd, [], hos, r, hr, rfl⟩, (henc hk hr).symm⟩
+    rwa [getD_runCol] at hr0
+  · rintro ⟨t0, hl, rfl⟩
+    obtain ⟨e', he', k, hk, hr0, hd, os, hos', r, hr, rfl⟩ := (hsplit t0).mp hl
+    obtain rfl : e' = e := Option.some.inj (he'.symm.trans he)
+    rw [ownerChoices_nokeys (c.keys he), List.mem_singleton] at hos'
+    subst hos'
+    refine ⟨[k], ⟨k, hk, _, rfl, rfl⟩, (step1_bind c (c.length_enc1 s) _ k _).mpr
+      ⟨by rwa [getD_runCol], _, (bind_nokeys c.checked.base hI.1 c.mem1 hab he (c.keys he) hk
+        _).mpr ⟨hd, r, hr, rfl⟩, henc hk hr⟩⟩
+
+/-- The successor of the second step: its own row moved and cleared, and the first step's row
+cleared. -/
+theorem SCtx.enc_split2 (c : SCtx M T β) {s : State} (hR : RunInv c.a1.ent s) {y j : Nat}
+    (hj : j < (s.rows c.a1.ent).length) (r : Row) :
+    c.enc ((s.put c.a2.ent y (r.setRun 0 0)).put c.a1.ent j
+        (((s.put c.a2.ent y (r.setRun 0 0)).row c.a1.ent j).setRun 0 0)) =
+      enc1 (MS M) (TS0 T c.rv) (s.put c.a2.ent y r) ++ [(runCol c.a1.ent s).set j 0] := by
+  have hrow : (s.put c.a2.ent y (r.setRun 0 0)).row c.a1.ent j = s.row c.a1.ent j :=
+    State.row_put_other _ _ _ _ _ _ (Or.inl c.hAB)
+  have hj' : j < ((s.put c.a2.ent y (r.setRun 0 0)).rows c.a1.ent).length := by
+    rw [State.length_rows_put]; exact hj
+  unfold SCtx.enc
+  rw [enc1_put_setRun, put_row_self hj', enc1_put_setRun, runCol_put, runCol_put_ne c.hAB.symm,
+    hrow, setRun_run (hR.runs _ _)]
+
+/-- The second step's built action steps as the second step. -/
+theorem SCtx.step_b2 (c : SCtx M T β) {s : State} (hI : c.Inv s) (t : Built.State) :
+    t ∈ stepOf T c.b2 (c.enc s) ↔
+      ∃ t0, (∃ l, (l, t0) ∈ M.splitSucc β.intMax s 0 1 c.sp c.a2) ∧ t = c.enc t0 := by
+  have hab := c.ok2
+  obtain ⟨e, he⟩ := ent_of_actOk1 hab
+  obtain ⟨bi, en, hbi, hen, hbp⟩ := params_nokeys hab he (c.keys he)
+  rw [stripRun_params2 c, List.cons.injEq] at hbp
+  have hp0 := hbp.1
+  have hcand := candidates_row c.checked.base hI.1 he hbi hen
+  rw [slots_erase, enc1_erase, ← hp0] at hcand
+  -- The rows of the first step's entity.
+  obtain ⟨eA, heA⟩ := ent_of_actOk1 c.ok1
+  obtain ⟨enA, henA⟩ := ent_of_bent c.hbA
+  have hmA := ment_of_bent c.checked.mnames c.hbA
+  have hlenA : (s.rows c.a1.ent).length = enA.slots := by
+    rw [← length_rows_erase]; exact (hI.1 c.bA enA c.a1.ent eA henA hmA heA).2.1
+  have hcandA : (TS0 T c.rv).candidates (enc1 (MS M) (TS0 T c.rv) s) ⟨c.bA, .earlier 1⟩ =
+      List.range (s.rows c.a1.ent).length := by
+    simp [TS.candidates, ent?_TS0, henA, hlenA]
+  have hcp := c.copies c.mem2
+  have hg := c.guards c.mem2
+  have hsplit := fun t0 => mem_split1 (M := M) (m := β.intMax) (s := s) (t := t0) c.hsteps hg hcp
+  have hos : ([] : List (Option Nat)) ∈ c.a2.ownerChoices e s := by
+    rw [ownerChoices_nokeys (c.keys he)]; simp
+  unfold stepOf
+  conv => lhs; rw [SCtx.enc]
+  rw [bindings_app c.hrun (c.length_enc1 s), c.hp2]
+  simp only [TS.bindings, List.foldr_cons, List.foldr_nil, hcand, hcandA, List.mem_flatMap,
+    List.mem_map, List.mem_singleton, List.mem_range]
+  constructor
+  · rintro ⟨_, ⟨y, hy, _, ⟨j, hj, _, rfl, rfl⟩, rfl⟩, ht⟩
+    obtain ⟨hj1, t0, ht0, rfl⟩ := (step2_bind c (c.length_enc1 s) _ y j t).mp ht
+    obtain ⟨hd, r, hr, rfl⟩ :=
+      (bind_nokeys c.checked.base hI.1 c.mem2 hab he (c.keys he) hy t0).mp ht0
+    refine ⟨_, (hsplit _).mpr ⟨e, he, y, hy, Or.inr ?_, hd, [], hos, r, hr, j, hj, ?_, rfl⟩,
+      (c.enc_split2 hI.2 hj r).symm⟩
+    · simp [Row.run, hI.2.ne c.hAB.symm]
+    · rwa [getD_runCol] at hj1
+  · rintro ⟨t0, hl, rfl⟩
+    obtain ⟨e', he', y, hy, -, hd, os, hos', r, hr, j, hj, hj1, rfl⟩ := (hsplit t0).mp hl
+    obtain rfl : e' = e := Option.some.inj (he'.symm.trans he)
+    rw [ownerChoices_nokeys (c.keys he), List.mem_singleton] at hos'
+    subst hos'
+    refine ⟨[y, j], ⟨y, hy, _, ⟨j, hj, _, rfl, rfl⟩, rfl⟩,
+      (step2_bind c (c.length_enc1 s) _ y j _).mpr
+      ⟨by rwa [getD_runCol], _, (bind_nokeys c.checked.base hI.1 c.mem2 hab he (c.keys he) hy
+        _).mpr ⟨hd, r, hr, rfl⟩, c.enc_split2 hI.2 hj r⟩⟩
+
+end Steps
 
 end RdraIsh.Deep
