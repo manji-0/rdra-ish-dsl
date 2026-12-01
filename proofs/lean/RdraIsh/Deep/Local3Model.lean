@@ -7,7 +7,9 @@ open RdraIsh RdraIsh.Built RdraIsh.Deep
 docs/design/lean-deep-compile.md, "Core₃". A two-entity step of `Core₃ₐ` (an update or create of
 a row that creates a child naming it, `twoOk`) forks its two rows apart (`mem_post2`): the main
 row's successors are those of its step alone (`mainAct`), the child's those of a create of it
-(`childAct`) with the main row as its owner.
+(`childAct`) with the main row as its owner. The other shapes update or delete a row and update
+a child naming it (`mem_post2U`, `mem_post2D`), or create a row and move an existing child to it
+(`Local3Move.lean`).
 -/
 
 namespace RdraIsh.Deep
