@@ -521,3 +521,51 @@ theorem length_effects {T : TS} {a : Action} {bd : List Nat} {S t : Built.State}
   rw [length_applyPick, length_dels, length_applyPick]
 
 end RdraIsh.Deep
+
+namespace RdraIsh.Built
+
+theorem At.ren_id (a : At) : a.ren id = a := by cases a <;> rfl
+
+theorem Term.ren_id (x : Term) : x.ren id = x := by
+  cases x <;> simp [Term.ren, At.ren_id]
+
+theorem Pred.ren_id : ∀ (g : Pred), g.ren id = g
+  | .tt => by simp [Pred.ren]
+  | .ff => by simp [Pred.ren]
+  | .cmp l op r => by simp [Pred.ren, Term.ren_id]
+  | .inn x ys => by simp [Pred.ren, Term.ren_id]
+  | .not p => by simp [Pred.ren, Pred.ren_id p]
+  | .and ps => by
+    simp only [Pred.ren]
+    congr 1
+    conv => rhs; rw [← List.attach_map_subtype_val ps]
+    apply List.map_congr_left
+    rintro ⟨p, hp⟩ -
+    exact Pred.ren_id p
+  | .or ps => by
+    simp only [Pred.ren]
+    congr 1
+    conv => rhs; rw [← List.attach_map_subtype_val ps]
+    apply List.map_congr_left
+    rintro ⟨p, hp⟩ -
+    exact Pred.ren_id p
+  | .all e p => by simp [Pred.ren, Pred.ren_id p]
+  | .any e p => by simp [Pred.ren, Pred.ren_id p]
+  | .count e p op n => by simp [Pred.ren, Pred.ren_id p]
+
+theorem Rhs.ren_id (r : Rhs) : r.ren id = r := by cases r <;> rfl
+
+theorem Eff.ren_id (x : Eff) : x.ren id = x := by
+  cases x <;> simp [Eff.ren, Rhs.ren_id]
+
+end RdraIsh.Built
+
+namespace RdraIsh.Deep
+
+theorem row_mem_effBinds {x : Eff} {p : Nat} (h : x.row? = some p) : p ∈ effBinds x := by
+  cases x with
+  | assign v q rhs => cases rhs <;> simp_all [Built.Eff.row?, effBinds]
+  | tick => simp [Built.Eff.row?] at h
+  | _ => simp_all [Built.Eff.row?, effBinds]
+
+end RdraIsh.Deep

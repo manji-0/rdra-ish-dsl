@@ -240,4 +240,87 @@ theorem step1_bind (c : SCtx M T β) {S0 : Built.State} (hl : S0.length = c.rv) 
       intro g hgm
       exact eval_app c.hrun hl htl R _ (by simpa using (List.mem_filter.mp hgm).2)
 
+theorem stripRun_params2 (c : SCtx M T β) : (stripRun c.rv c.b2).params = [c.p0] := by
+  have h0 := c.hp0
+  unfold notEarlier at h0
+  simp only [stripRun, c.hp2, List.filter_cons, List.filter_nil]
+  cases hr : c.p0.role <;> simp_all
+
+/-- The second step's built action under one binding: where the bound row of the first step's
+entity carries the run mark, it steps as itself without the run var on its own row, and clears
+the mark. -/
+theorem step2_bind (c : SCtx M T β) {S0 : Built.State} (hl : S0.length = c.rv) (R : List Nat)
+    (y j : Nat) (t : Built.State) :
+    t ∈ (T.effects c.b2 [y, j] (S0 ++ [R])).filter
+        (fun t => c.b2.guards.all fun g => T.eval (S0 ++ [R]) t [y, j] [] g) ↔
+      R.getD j 0 = 1 ∧
+      ∃ t0 ∈ ((TS0 T c.rv).effects (stripRun c.rv c.b2) [y] S0).filter
+          (fun t0 => (stripRun c.rv c.b2).guards.all fun g => (TS0 T c.rv).eval S0 t0 [y] [] g),
+        t = t0 ++ [R.set j 0] := by
+  have hA := runAssigns_of_runOk c.hr2
+  have hra := runsAfter_one c.hr2 [y, j] R
+  simp only [List.getD_cons_succ, List.getD_cons_zero] at hra
+  have he2 := List.all_eq_true.mp c.he2
+  have hg2 := List.all_eq_true.mp c.hg2
+  -- The effects without the run var bind the child's own param alone.
+  have hstrip : (TS0 T c.rv).effects { c.b2 with
+      effects := (c.b2.effects.filter (·.var? != some c.rv)) } [y, j] S0 =
+      (TS0 T c.rv).effects (stripRun c.rv c.b2) [y] S0 := by
+    symm
+    apply effects_ren (σ := id) (fun p q h => h) S0
+    · simp only [stripRun, Built.Eff.ren_id, List.map_id']
+    · intro x hx
+      have hx' := List.mem_filter.mp hx
+      have hb0 : (effBinds x).all (· == 0) = true := by
+        rcases Bool.or_eq_true _ _ ▸ he2 x hx'.1 with h | h
+        · simp at h; simp [h] at hx'
+        · exact h
+      refine ⟨fun p hp => ?_, fun p hp => ?_⟩
+      · have : p = 0 := by simpa using (List.all_eq_true.mp hb0) p hp
+        subst this; rfl
+      · have hpr : x.row? = some p := by simpa using hp
+        have : p = 0 := by simpa using (List.all_eq_true.mp hb0) p (row_mem_effBinds hpr)
+        subst this
+        simp [stripRun_params2 c, c.hp2]
+  have hguard : ∀ t0, t0.length = c.rv →
+      (((c.b2.guards.filter fun g => !g.reads c.rv)).all fun g =>
+        T.eval (S0 ++ [R]) (t0 ++ [R.set j 0]) [y, j] [] g) =
+      ((stripRun c.rv c.b2).guards.all fun g => (TS0 T c.rv).eval S0 t0 [y] [] g) := by
+    intro t0 htl
+    simp only [stripRun]
+    apply all_congr_mem'
+    intro g hgm
+    have hgm' := List.mem_filter.mp hgm
+    have hr : g.reads c.rv = false := by simpa using hgm'.2
+    rw [eval_app c.hrun hl htl R _ hr]
+    have hp0 : g.params.all (· == 0) = true := by
+      rcases Bool.or_eq_true _ _ ▸ hg2 g hgm'.1 with h | h
+      · rw [hr] at h; cases h
+      · exact h
+    have := eval_ren (T := TS0 T c.rv) (S := S0) (t := t0) (σ := id) (P := [y, j]) (P' := [y])
+      g [] fun p hp => by
+        have : p = 0 := by simpa using (List.all_eq_true.mp hp0) p hp
+        subst this; rfl
+    rw [Built.Pred.ren_id] at this
+    exact this.symm
+  have hrg : ∀ t, ((c.b2.guards.filter (·.reads c.rv)).all fun g =>
+      T.eval (S0 ++ [R]) t [y, j] [] g) = (R.getD j 0 == 1) := by
+    intro t
+    rw [runGuards_eval c hl R c.hr2]
+    simp
+  rw [List.mem_filter, effects_app c.hrun hl R hA, hra, hstrip, List.mem_map,
+    all_partition (·.reads c.rv), hrg]
+  constructor
+  · rintro ⟨⟨t0, ht0, rfl⟩, hg⟩
+    have htl : t0.length = c.rv := (length_effects ht0).trans hl
+    simp only [Bool.and_eq_true, beq_iff_eq] at hg
+    obtain ⟨hr, hg⟩ := hg
+    exact ⟨hr, t0, List.mem_filter.mpr ⟨ht0, (hguard t0 htl) ▸ hg⟩, rfl⟩
+  · rintro ⟨hr, t0, ht0, rfl⟩
+    obtain ⟨ht0e, ht0g⟩ := List.mem_filter.mp ht0
+    have htl : t0.length = c.rv := (length_effects ht0e).trans hl
+    refine ⟨⟨t0, ht0e, rfl⟩, ?_⟩
+    simp only [Bool.and_eq_true, beq_iff_eq]
+    exact ⟨hr, (hguard t0 htl).symm ▸ ht0g⟩
+
 end RdraIsh.Deep
