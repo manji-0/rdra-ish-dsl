@@ -260,7 +260,7 @@ The proof (`Deep/Local3Ren.lean` to `Deep/Local3Sound.lean`) reduces `Core₃ₐ
 - **Each part.** Each part is a binding of an action of the split, so `Core₂ₐ`'s step at a
   binding (`bind_step2`) gives the step of each part.
 - **Assembly.** `Inv1` holds after the parent's part, because that part is a step of `M3`
-  (`inv_succ2`). A reachable state of the model is one of `M3` (`reach_M3`). `check3_sound`
+  (`inv_succ2`). A reachable state of the model keeps `Inv1` and its length (`reach_inv3`). `check3_sound`
   and `check3_iso` (Lemma E1, from `Core₁`'s `enc1_inj` on the split) follow.
 
 On 2026-12-01 the 81 systems of the dump in `Core₃ₐ` pass it: 58 update a parent, and 23 create
@@ -321,7 +321,20 @@ param; `mainG` gives it to the child's part. On 2026-12-01 the dump's systems in
 to 135. `scripts/check-lean-deep.sh` drops the first guard of each built two-row action whose
 model guard reads the other row, and `check3` must report it.
 
-Next: a create of a parent with an update of a child (9 systems), which re-parents the child.
+**A create of a parent that moves an existing child to it.** `twoOk` also admits a step that
+creates a row (its keys `.optional()`) and updates an existing child, which takes the created row
+as its owner on its key (shape (R)). The built action assigns the child's owner var from the
+parent's param (a *move*, `isMove`), and under `.optional()` guards that the child is unlinked
+(`isUnlink`, `cmp (slot ov (param pc)) eq (lit 0)`). The split leaves both out of the child's
+part, which is an update of `Core₂ₐ`; `twoBOk` asks for exactly one move, of the owner var, that
+no other effect writes it, that no guard reads it on the successor, and that unlink guards exist
+iff the key is `.optional()`. The model's step is the parent's create, the child's update and
+then the move of its owner (`moveRow`, `succ2_splitR`); the built step is the two parts and then
+the move's `setV` (`two_step_bR`), which is `enc1` of the moved state (`enc1_moveRow`). No action
+of `M3` moves an owner, so a reachable state of `M` is no longer one of `M3`: the proof keeps
+`Inv1` and the state's length along the path instead (`Inv3`, `reach_inv3`), which is all `E1`
+reads. On 2026-12-01 the dump's systems in `Core₃ₐ` rise to 152. `scripts/check-lean-deep.sh`
+drops the move from the built actions, and `check3` must report it.
 
 ## Split use cases (Coreₛ proved)
 

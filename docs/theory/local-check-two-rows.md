@@ -86,13 +86,15 @@ at any binder (`Pred.slotVars`), *reads on the successor* those of its `slot v (
 - **K1 (shape).** Every action passes `twoOk`. For `a` with `a.other = o`: the reads of the guard
   of `a` of the other row (`At.other`), written `G°` (`Local3Model.lean::otherReads`), have no
   quantifiers; `o.link = parentOf k` with key `k` of `C` on parent `P`; and one of
-  the three shapes holds (`Local3Model.lean::twoOk_spec`):
+  the four shapes holds (`Local3Model.lean::twoOk_spec`):
   - **(A)** `a` updates, or creates while every key of `P` is `.optional()`; `o` creates, has no
     writes, and `k` is `C`'s only mandatory key (`TwoAct`);
   - **(U)** `a` updates and `o` updates (`TwoActU`);
-  - **(D)** `a` deletes and `o` updates (`TwoActD`).
+  - **(D)** `a` deletes and `o` updates (`TwoActD`);
+  - **(R)** `a` creates while every key of `P` is `.optional()`, and `o` updates: the step
+    moves an existing child to the created row (`TwoActR`).
 
-  In (U) and (D) every guard of a choice of `o.writes` reads only the other row (`At.other`)
+  In (U), (D) and (R) every guard of a choice of `o.writes` reads only the other row (`At.other`)
   and has no quantifier.
 - **K2 (names).** The model's action names are distinct, and so are the built ones; every built
   action has a model action of its name, and every model action `a` a built action `b` of its
@@ -286,6 +288,21 @@ evaluate to this one value (`all_const`). B5 then gives the parts (`Local3Sound.
 creates, so its candidates are `Act.slots a s`, by `Core₁`'s `Local1Sound.lean::candidates_row`;
 param `pc` likewise, with `a^c`'s kind `o.kind`. ∎
 
+**Lemma B8 (a move).** In (R), `b` has one *move*, `assign ov pc (param pm)` with `ov` the owner
+var of `ι(C)` on `Π`, and under `.optional()` one or more *unlink* guards `cmp (slot ov (param pc))
+eq (lit 0)`, none otherwise; no other effect writes `ov`, and no guard reads `ov` on the successor
+(`twoBOk`'s move clause; `Local3Sound.lean::twoBOk_moves`). The split leaves both out of `b^c`
+(`childB`, `restB`). Then `t ∈ Step(b, d, S)` iff the unlink guards hold on `S`, and
+`t = setV t₂ ov d(pc) X` for a `t₂` of B5 on `b` without the move and the unlink guards, with `X`
+the value the move assigns, `d(pm)`, plus one under `.optional()` (`moveVal`).
+
+*Proof.* The move writes only `ov` and reads nothing, and no other effect writes `ov`, so B3
+splits it off as a group of its own (`effects_split`). The guards read `ov` only on the
+pre-state, so they read the successor as they read `t₂` (B4). ∎ (`two_step_bR`.) On
+`S = enc₁(s)`, an unlink guard holds iff the child at `d(pc)` has no owner on `k`, as `encOwner`
+writes none as `0` and a slot `q` as `q + 1` (`unlink_eval`). And `setV` of `ov` at `y` to
+`encOwner` of `x` is `enc₁` of the state with the child's owner moved (`enc1_moveRow`).
+
 ## The model side: one two-row step
 
 This section shows that the model's two-row step is its parent's part, then its child's part.
@@ -376,14 +393,29 @@ guard, so `Cond` holds; in (A) its owner choice binds the parent's slot `x`, whi
 and (D) its owners are the base ones. ∎ (`Local3Sound.lean::main_step_M3`, `two_steps_M3`,
 `main_step_M3U`, `child_step_M3U`, `main_step_M3D`, `child_step_M3D`.)
 
-**Lemma N5 (reachable states).** A state `M` reaches is one `M3 M` reaches, and it satisfies
-`Inv₁`.
+**Lemma N5 (reachable states).** A state `M` reaches satisfies `Inv₁` and has one row list per
+entity of `M` (`Local3Sound.lean::Inv3`).
 
-*Proof.* By induction on the path. The initial states agree (R0). A step by a one-row action is
-one of `M3 M`, whose action list holds it (`oneAct_mem`, `branch_one`: its successors do not read
-its index). A step by a two-row action is two steps of `M3 M` (N3, N4). So a path of `M` is a
-path of `M3 M` (`Local3Sound.lean::reach_M3`), and `M3 M` is in `Core₂ₐ` (K7), so I gives
-`Inv₁` (`inv_reach3`). ∎
+*Proof.* By induction on the path. The initial states are those of `M3 M` (R0), which satisfy
+both (`inv_init1`, `length_init`). A step by a one-row action is one of `M3 M`, whose action list
+holds it (`oneAct_mem`, `branch_one`: its successors do not read its index). A step by a
+two-row action is two steps of `M3 M` (N3, N4), and in (R) then the move of the child's owner
+(N6). A step of `M3 M` keeps both, as `M3 M` is in `Core₂ₐ` (K7; `Inv3.step`), and so does the
+move (`Inv3.move`). So every reachable state keeps them (`reach_inv3`; `inv_reach3`). In (R) a
+path of `M` is not one of `M3 M`: no action of `M3 M` changes an owner. ∎
+
+**Lemma N6 (a move).** In (R), for `e`, `x`, `r₁`, `y`, `r₂` as in N3, a state `t` is a successor
+of `s` by `Model.succ2` iff `t = (s.put P x r₁).put C y (moveRow r₂ k x)`, where
+`r₂ ∈ Post(a^c, s, y, eo.baseOwners)`, and under `.optional()` the child at `y` has no owner on
+`k` (`Local3Move.lean::succ2_splitR`). `moveRow r k x` is `r` with its owner on key `k` set to
+`x`. The move keeps `Inv₁`: owners are not read by `encRow`, the owner stays linked, and the
+child's row is present.
+
+*Proof.* `Act.starts2` of a created parent sets the existing child's owner on `k` to the parent's
+slot; the child is updated, so its writes and guards read its pre-row, and its successor rows are
+those of N2 with the owner moved (`Local3Move.lean::mem_post2R`). `childOk` of an updated child
+beside a created parent asks, under `.optional()`, that the child has no owner. The parent's
+owners are its base owners, as its keys are `.optional()` (`main_ownersR`). ∎
 
 ## Each part is a step of Core₂ₐ
 
@@ -469,8 +501,8 @@ matched, by A1 or A2, by a step of the built action of its name (K2) (`succ_enc3
 lemma (`Local1Init.lean::inits_enc1_of`) for the split pair, which has `M`'s initial states and
 `T`'s (R0). Then by induction on the path, in each direction, with 2 at each step. ∎
 
-*Proof of 3.* Two reachable states of `M` are reachable in `M3 M` (N5), so they satisfy `Inv₁` and
-have one row list per entity; `enc1_inj` on the split pair (E1, reading `Base1` of K7) gives
+*Proof of 3.* Two reachable states of `M` satisfy `Inv₁` and
+have one row list per entity (N5); `enc1_inj` on the split pair (E1, reading `Base1` of K7) gives
 `s = s'`. ∎
 
 ## The Lean proof
@@ -494,7 +526,8 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 | N2 | `Local3Model.lean::child_post`, `mem_post_child`, `fill_set` |
 | N3 | `Local3Model.lean::succ2_split`, `succ2_splitU`, `succ2_splitD`, `deleteOkExcept_none`, `main_owners`, `skip_owners`; `Local2Sound.lean::post_core2a` |
 | N4 | `Local3Sound.lean::main_step_M3`, `two_steps_M3`, `main_step_M3U`, `child_step_M3U`, `main_step_M3D`, `child_step_M3D`, `present_after_main`, `parentChoices_two`; `Local2Sound.lean::succ_core2a_label` |
-| N5 | `Local3Sound.lean::reach_M3`, `inv_reach3` |
+| N5 | `Local3Sound.lean::reach_inv3`, `Inv3.step`, `Inv3.move`, `inv_reach3` |
+| N6, B8 | `Local3Move.lean::succ2_splitR`, `mem_post2R`; `Local3Sound.lean::two_step_bR`, `enc1_moveRow`, `unlink_eval`, `two_act_stepR` |
 | P1 | `Local3Bind.lean::bind_step2`; `Local3Sound.lean::bind_step3` |
 | A1 | `Local3Sound.lean::one_act_step`; `Local2Sound.lean::act_step2` |
 | A2 | `Local3Sound.lean::two_act_step`, `two_act_stepU`, `two_act_stepD` |

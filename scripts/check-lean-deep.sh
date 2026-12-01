@@ -520,6 +520,42 @@ grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped read of the other row): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
+# A fault planted in built systems of Core₃ₐ: the assignment that moves an existing child to the
+# parent the step creates dropped, as a builder that forgot to re-parent the child would. The local
+# check of Core₃ₐ must report it.
+python3 -I - "$dump" "$work/planted-move.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    names = {a["name"] for a in l["model"]["acts"] if a["other"] is not None
+             and a["kind"] == "create" and a["other"]["kind"] == "update"}
+    for b in l["ts"]["acts"]:
+        if b["name"] not in names:
+            continue
+        hit = [x for x in b["effects"] if "assign" in x and "param" in x["assign"]["rhs"]]
+        if hit:
+            b["effects"] = [x for x in b["effects"] if x is not hit[0]]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no built step that moves a child to a created parent")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-move.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped move of a child in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped move of a child was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped move of a child): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
 # A fault planted in built systems of Coreₛ: the run guard of a split use case's second step
 # dropped, as a builder that bound an earlier row whatever its run mark would. The local check of
 # Coreₛ must report it.

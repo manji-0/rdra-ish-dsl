@@ -83,9 +83,47 @@ theorem effC_var {bd : List Nat} {S : Built.State} {x : Built.Eff} {c : Nat × N
 theorem effReads_var {x : Built.Eff} {v : Nat} (hv : v ∈ effReads x) : v ∈ x.var? := by
   cases x <;> simp_all [effReads, Built.Eff.var?]
 
-/-- Built action `b` without its links. -/
-def restB (b : Action) (pm pc : Nat) : Action :=
-  { b with guards := b.guards.filter fun g => !linkG pm pc g }
+/-- Built action `b` of two-entity action `a` without its links, and without a move's assignment
+and its unlink guards. -/
+def restB (a : Act) (b : Action) (pm pc : Nat) : Action :=
+  { b with guards := b.guards.filter (fun g => !linkG pm pc g && !isUnlink a pc g),
+           effects := b.effects.filter fun x => !isMove a pm pc x }
+
+/-- Without a move, only the links are left out. -/
+theorem restB_eq {a : Act} (h : moves a = false) (b : Action) (pm pc : Nat) :
+    restB a b pm pc = { b with guards := b.guards.filter fun g => !linkG pm pc g } := by
+  simp only [restB, isUnlink, h, Bool.false_and, Bool.not_false, Bool.and_true]
+  congr 1
+  exact List.filter_eq_self.mpr fun x _ => by
+    cases x with
+    | assign v p rhs => cases rhs <;> simp [isMove, h]
+    | _ => simp [isMove]
+
+theorem isMove_row {a : Act} {pm pc : Nat} {x : Built.Eff} (h : isMove a pm pc x = true) :
+    ∃ v, x = .assign v pc (.param pm) ∧ moves a = true := by
+  cases x with
+  | assign v p rhs =>
+    cases rhs with
+    | param q =>
+      simp only [isMove, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨⟨hm, rfl⟩, rfl⟩ := h
+      exact ⟨v, rfl, hm⟩
+    | lit => simp [isMove] at h
+  | _ => simp [isMove] at h
+
+theorem unlink_params {a : Act} {pc : Nat} {g : Pred} (h : isUnlink a pc g = true) :
+    g.params = [pc] := by
+  simp only [isUnlink, Bool.and_eq_true, Option.isSome_iff_exists] at h
+  obtain ⟨-, ov, hv⟩ := h
+  unfold unlinkVar at hv
+  split at hv
+  · rename_i ov' p
+    split at hv
+    · rename_i hp
+      subst hp
+      simp [Built.Pred.params, Built.Term.params, Built.At.param?]
+    · cases hv
+  · cases hv
 
 /-- The child's part's binding: the child's slot, and the parent's for a created child. -/
 def childBd (o : Other) (bd : List Nat) (pm pc : Nat) : List Nat :=
@@ -112,27 +150,38 @@ theorem linkG_params {a : Act} {pm pc : Nat} (hne : pm ≠ pc) {g : Pred} (h : l
   · simp at h
 
 theorem mainB_rest {a : Act} {b : Action} {pm pc : Nat} (hne : pm ≠ pc) :
-    mainB a (restB b pm pc) pm = mainB a b pm := by
+    mainB a (restB a b pm pc) pm = mainB a b pm := by
   simp only [mainB, restB, List.filter_filter]
   congr 2
-  apply List.filter_congr
-  intro g _
-  cases hl : linkG pm pc g
-  · simp
-  · simp [linkG_params hne hl]
+  · apply List.filter_congr
+    intro g _
+    cases hl : linkG pm pc g
+    · cases hu : isUnlink a pc g
+      · simp
+      · simp [mainG, unlink_params hu, Ne.symm hne]
+    · simp [linkG_params hne hl]
+  · apply List.filter_congr
+    intro x _
+    cases hm : isMove a pm pc x
+    · simp
+    · obtain ⟨v, rfl, -⟩ := isMove_row hm
+      simp [Built.Eff.row?, Ne.symm hne]
 
 theorem childB_rest {a : Act} {b : Action} {pm pc : Nat} :
-    childB a (restB b pm pc) pm pc = childB a b pm pc := by
+    childB a (restB a b pm pc) pm pc = childB a b pm pc := by
   simp only [childB, restB, List.filter_filter]
   congr 2
-  apply List.filter_congr
-  intro g _
-  cases linkG pm pc g <;> simp
+  · apply List.filter_congr
+    intro g _
+    cases linkG pm pc g <;> cases isUnlink a pc g <;> simp
+  · apply List.filter_congr
+    intro x _
+    cases isMove a pm pc x <;> simp
 
 theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
     (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (bd : List Nat) (S : Built.State) :
-    TwoStep T a (restB b pm pc) bd S pm pc
+    TwoStep T a (restB a b pm pc) bd S pm pc
       (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd o bd pm pc) := by
   obtain ⟨pb, cb, p0, p1, hpb, hcb, hne, hps, hcase⟩ := twoParams_spec htw
   have h := hbok
@@ -149,44 +198,56 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   rw [hpbe]
   rw [hpbe] at hg hx
   -- The guards without the links.
-  have hg' : ∀ g ∈ (restB b pm pc).guards, (if mainG a pm g = true then
+  have hg' : ∀ g ∈ (restB a b pm pc).guards, (if mainG a pm g = true then
       g.nextVars.all fun v => varEntOf T v == some pb
       else (g.params.all fun x => x == pc) && (g.slotVars.all fun x => !varEntOf T x == some pb) &&
         g.quantEnts.all fun x => x != pb) = true := by
     intro g hgm
     obtain ⟨hgm, hl⟩ := List.mem_filter.mp hgm
     have := hg g hgm
-    simp only [Bool.not_eq_true'] at hl
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hl
+    replace hl := hl.1
     split at this
     · rw [if_pos (by assumption)]; exact this
     · rw [if_neg (by assumption)]
       simpa [hl] using this
   replace hg := hg'
-  have hdel : ∀ x ∈ b.effects, isDelete x = false := by
+  have hdel : ∀ x ∈ b.effects.filter (fun x => !isMove a pm pc x), isDelete x = false := by
     intro x hxm
-    have := hx x hxm
+    have := hx x (List.mem_filter.mp hxm).1
     cases x <;> simp [isDelete, Built.Eff.row?, Built.Eff.var?] at this ⊢
-  have hcls : ∀ x ∈ b.effects, (x.row? = some pm ∧ (∀ v ∈ x.var?, varEntOf T v = some pb) ∧
+  have hcls : ∀ x ∈ b.effects.filter (fun x => !isMove a pm pc x), (x.row? = some pm ∧ (∀ v ∈ x.var?, varEntOf T v = some pb) ∧
         ∀ v p q, x ≠ .assign v p (.param q)) ∨
       (x.row? = some pc ∧ (∀ v ∈ x.var?, varEntOf T v ≠ some pb) ∧
         ∀ v p q, x = .assign v p (.param q) → q = pm ∧ o.kind = .create) := by
     intro x hxm
-    have := hx x hxm
+    have hnm := (List.mem_filter.mp hxm).2
+    have := hx x (List.mem_filter.mp hxm).1
     cases x with
     | assign v p rhs =>
       cases rhs with
       | lit => simpa [Built.Eff.row?, Built.Eff.var?] using this
       | param q =>
         simp [Built.Eff.row?, Built.Eff.var?] at this
-        simp [Built.Eff.row?, Built.Eff.var?, this]
+        obtain ⟨⟨rfl, rfl, hoc⟩, hv⟩ := this
+        right
+        refine ⟨rfl, by simpa [Built.Eff.var?] using hv, fun v' p' q' he => ?_⟩
+        simp only [Built.Eff.assign.injEq, Built.Rhs.param.injEq] at he
+        obtain ⟨-, -, rfl⟩ := he
+        refine ⟨rfl, ?_⟩
+        rcases hoc with hoc | hm
+        · exact hoc
+        · exfalso
+          revert hnm
+          simp_all [isMove, moves]
     | create p =>
       simp [Built.Eff.row?, Built.Eff.var?] at this
       rcases this with h1 | ⟨h1, -⟩ <;> simp [Built.Eff.row?, Built.Eff.var?, h1]
     | _ => simp [Built.Eff.row?, Built.Eff.var?] at this ⊢ <;> assumption
   have hpm' : (some pc == some pm) = false := by simpa using Ne.symm hpmc
-  have hre : (restB b pm pc).effects = b.effects := rfl
-  have hrp : (restB b pm pc).params = b.params := rfl
-  refine ⟨⟨hdel, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hpmc⟩
+  have hre : (restB a b pm pc).effects = b.effects.filter fun x => !isMove a pm pc x := rfl
+  have hrp : (restB a b pm pc).params = b.params := rfl
+  refine ⟨⟨hdel, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hpmc⟩
   all_goals try simp only [hre, hrp]
   · intro x hxm w hw
     rcases effW_var hw with ⟨v, hv, hwv⟩ | ⟨p, en, rfl, hen, hwe⟩
@@ -288,6 +349,13 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     subst hp'
     simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
   · intro g hgm
-    simpa using (List.mem_filter.mp hgm).2
+    have := (List.mem_filter.mp hgm).2
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+    exact this.1
+  · intro x hxm
+    simpa using (List.mem_filter.mp hxm).2
+  · intro g hgm
+    simp only [restB, List.mem_filter, Bool.and_eq_true, Bool.not_eq_true'] at hgm
+    exact hgm.2.2
 
 end RdraIsh.Deep

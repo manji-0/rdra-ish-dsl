@@ -200,6 +200,8 @@ structure TwoStep (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.Sta
   childGRen : ∀ g ∈ b.guards, mainG a pm g = false →
     ∀ p ∈ g.params, cbd.getD (renChild pm pc p) 0 = bd.getD p 0
   noLink : ∀ g ∈ b.guards, linkG pm pc g = false
+  noMove : ∀ x ∈ b.effects, isMove a pm pc x = false
+  noUnlink : ∀ g ∈ b.guards, isUnlink a pc g = false
   inj : pm ≠ pc
 
 theorem renMain_inj (pm : Nat) : ∀ p q, renMain pm p = renMain pm q → p = q := by
@@ -242,7 +244,10 @@ theorem two_step {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {pm pc
   have hchild : ∀ S', T.effects (childB a b pm pc) cbd S' =
       T.effects { b with effects := b.effects.filter fun x => !(x.row? == some pm) } bd S' := by
     intro S'
-    apply effects_ren (renChild_inj h.inj) S' rfl
+    apply effects_ren (renChild_inj h.inj) S' (by
+      simp only [childB]
+      congr 1
+      exact List.filter_congr fun x hx => by rw [h.noMove x hx]; simp [bne])
     intro x hx
     have hx' := List.mem_filter.mp hx
     exact h.childRen x hx'.1 (by simpa using hx'.2)
@@ -305,7 +310,7 @@ theorem two_step {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {pm pc
     intro t1 t hA
     simp only [childB, List.all_map, Function.comp_def]
     rw [List.filter_congr (q := fun g => !mainG a pm g) fun g hg => by
-      rw [h.noLink g hg]; simp]
+      rw [h.noLink g hg, h.noUnlink g hg]; simp]
     apply all_congr_mem'
     intro g hg
     have hg' := List.mem_filter.mp hg

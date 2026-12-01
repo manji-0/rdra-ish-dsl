@@ -206,16 +206,35 @@ def linkVar (pm pc : Nat) : Pred → Option Nat
 
 def linkG (pm pc : Nat) (g : Pred) : Bool := (linkVar pm pc g).isSome
 
+/-- Does two-entity action `a` create its parent and move an existing child to it? -/
+def moves (a : Act) : Bool := a.kind == .create && a.other.any (·.kind == .update)
+
+/-- The move of the child to the created parent in a step that `moves`: the child's owner var at
+its param assigned the parent's param's slot. -/
+def isMove (a : Act) (pm pc : Nat) : Built.Eff → Bool
+  | .assign _ p (.param q) => moves a && p == pc && q == pm
+  | _ => false
+
+/-- The guard of a step that `moves` that the child is unlinked (under `.optional()`): its owner
+var at its param is `0`. -/
+def unlinkVar (pc : Nat) : Pred → Option Nat
+  | .cmp (.slot ov (.param p)) .eq (.lit 0) => if p = pc then some ov else none
+  | _ => none
+
+def isUnlink (a : Act) (pc : Nat) (g : Pred) : Bool := moves a && (unlinkVar pc g).isSome
+
 /-- The child's part of built action `b`: the guards and effects on the child's param but the
-links, and for a created child the parent's param as the parent its key binds. -/
+links, a move's assignment and unlink guards, and for a created child the parent's param as the
+parent its key binds. -/
 def childB (a : Act) (b : Action) (pm pc : Nat) : Action :=
   { name := a.name ++ "#child",
     params := b.params.getD pc ⟨0, .new⟩ ::
       (if a.other.any (·.kind == .create) then
         [{ b.params.getD pm ⟨0, .existing⟩ with role := .parent }] else []),
-    guards := (b.guards.filter fun g => !mainG a pm g && !linkG pm pc g).map
+    guards := (b.guards.filter fun g => !mainG a pm g && !linkG pm pc g && !isUnlink a pc g).map
       (·.ren (renChild pm pc)),
-    effects := (b.effects.filter fun x => x.row? != some pm).map (·.ren (renChild pm pc)) }
+    effects := (b.effects.filter fun x => x.row? != some pm && !isMove a pm pc x).map
+      (·.ren (renChild pm pc)) }
 
 /-- The built actions of the split model: a two-entity action's built action split in two. -/
 def splitB (M : Model) (T : TS) (b : Action) : List Action :=
@@ -248,7 +267,9 @@ def twoOk (M : Model) (a : Act) : Bool :=
             (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
           o.kind == .create && o.writes.isEmpty && !key.optional &&
           (ce.keys.zipIdx.all fun (k', ki) => ki == k || k'.optional) ||
-         (a.kind == .update || a.kind == .delete) && o.kind == .update &&
+         (a.kind == .update || a.kind == .delete ||
+            (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
+          o.kind == .update &&
           o.writes.all fun w => w.choices.all fun c => c.guard.all fun g =>
             g.all fun rd => rd.place == .other && rd.quants.isEmpty)
       | none => false
@@ -270,9 +291,19 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
       let mainVar (v : Nat) := varEntOf T v == some pb
       let links := b.guards.filter (linkG pm pc)
       (if o.kind = .create then links.isEmpty
+        else if a.kind = .create then links.isEmpty
         else !links.isEmpty && match ownerVar T cb pb with
           | some ov => links.all (linkVar pm pc · == some ov)
           | none => false) &&
+      (!moves a || match ownerVar T cb pb, o.link with
+        | some ov, .parentOf k =>
+          let unlinks := b.guards.filter (isUnlink a pc)
+          (b.effects.filter (isMove a pm pc)).map Built.Eff.var? == [some ov] &&
+          unlinks.all (unlinkVar pc · == some ov) &&
+          unlinks.isEmpty == !M.keyOptional o.ent k &&
+          b.guards.all (fun g => !g.nextVars.contains ov) &&
+          b.effects.all (fun x => isMove a pm pc x || x.var? != some ov)
+        | _, _ => false) &&
       b.guards.all (fun g => if mainG a pm g then g.nextVars.all mainVar
         else linkG pm pc g || g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
           g.quantEnts.all (· != pb)) &&
@@ -281,7 +312,7 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
           | .assign _ _ (.param _) | .delete _ | .tick => false
           | _ => true) && (x.var?.all mainVar))) ||
         (x.row? == some pc && (match x with
-          | .assign _ _ (.param q) => q == pm && o.kind == .create
+          | .assign _ _ (.param q) => q == pm && (o.kind == .create || moves a)
           | .create _ => o.kind == .create
           | .delete _ | .tick => false
           | _ => true) && (x.var?.all (!mainVar ·)))
