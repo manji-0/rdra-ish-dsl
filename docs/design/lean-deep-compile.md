@@ -336,6 +336,15 @@ of `M3` moves an owner, so a reachable state of `M` is no longer one of `M3`: th
 reads. On 2026-12-01 the dump's systems in `Core₃ₐ` rise to 152. `scripts/check-lean-deep.sh`
 drops the move from the built actions, and `check3` must report it.
 
+**A created child on an `.optional()` key.** Shape (A) asks the created child's key to be
+mandatory, because `M3`'s create of the child binds a mandatory owner to a parent param, and
+leaves an optional one unlinked. With every key of the child `.optional()` (shape (O)), the step
+is read as a move too: the child's part creates the child unlinked, and the built action's
+assignment of its owner from the parent's param is the move, applied after both parts
+(`succ2_splitO`, `two_act_stepO`). Whether a step moves now reads the model (`moves M a`), so the
+model is threaded through `childB`, `restB` and the step facts. On 2026-12-01 the dump's systems
+in `Core₃ₐ` rise to 164. The plant that drops a move covers these steps too.
+
 ## Split use cases (Coreₛ proved)
 
 A use case whose writes form `k ≥ 2` transaction groups is `k` actions, its steps (D10,
