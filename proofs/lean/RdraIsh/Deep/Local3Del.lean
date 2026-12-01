@@ -268,6 +268,8 @@ structure TwoStepD (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.St
   childGRen : ∀ g ∈ b.guards, mainG a pm g = false →
     ∀ p ∈ g.params, cbd.getD (renChild pm pc p) 0 = bd.getD p 0
   noLink : ∀ g ∈ b.guards, linkG pm pc g = false
+  noMove : ∀ x ∈ b.effects, isMove a pm pc x = false
+  noUnlink : ∀ g ∈ b.guards, isUnlink a pc g = false
   inj : pm ≠ pc
 
 /-- Under one binding, a two-entity action that deletes its parent's row steps as the delete,
@@ -291,7 +293,10 @@ theorem two_step_del {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {p
   have hchild : ∀ S', T.effects (childB a b pm pc) cbd S' =
       T.effects { b with effects := b.effects.filter fun x => !(x.row? == some pm) } bd S' := by
     intro S'
-    apply effects_ren (renChild_inj h.inj) S' rfl
+    apply effects_ren (renChild_inj h.inj) S' (by
+      simp only [childB]
+      congr 1
+      exact List.filter_congr fun x hx => by rw [h.noMove x hx]; simp [bne])
     intro x hx
     have hx' := List.mem_filter.mp hx
     exact h.childRen x hx'.1 (by simpa using hx'.2)
@@ -348,7 +353,7 @@ theorem two_step_del {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {p
     intro t1 t hA
     simp only [childB, List.all_map, Function.comp_def]
     rw [List.filter_congr (q := fun g => !mainG a pm g) fun g hg => by
-      rw [h.noLink g hg]; simp]
+      rw [h.noLink g hg, h.noUnlink g hg]; simp]
     apply all_congr_mem'
     intro g hg
     have hg' := List.mem_filter.mp hg
@@ -399,9 +404,11 @@ variable {M : Model}
 theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
     (hbok : twoBOk M T a b = true) (hkd : a.kind = .delete) (bd : List Nat) (S : Built.State) :
-    TwoStepD T a (restB b pm pc) bd S pm pc
+    TwoStepD T a (restB a b pm pc) bd S pm pc
       (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd o bd pm pc) := by
   obtain ⟨pb, cb, p0, p1, hpb, hcb, hne, hps, hcase⟩ := twoParams_spec htw
+  have hmv : moves a = false := by simp [moves, hkd]
+  rw [restB_eq hmv]
   have h := hbok
   simp only [twoBOk, hao, htw, Bool.and_eq_true] at h
   obtain ⟨-, ⟨-, hg⟩, hx⟩ := h
@@ -416,7 +423,7 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
   rw [hpbe]
   rw [hpbe] at hg hx
   -- The guards without the links.
-  have hg' : ∀ g ∈ (restB b pm pc).guards, (if mainG a pm g = true then
+  have hg' : ∀ g ∈ (b.guards.filter fun g => !linkG pm pc g), (if mainG a pm g = true then
       g.nextVars.all fun v => varEntOf T v == some pb
       else (g.params.all fun x => x == pc) && (g.slotVars.all fun x => !varEntOf T x == some pb) &&
         g.quantEnts.all fun x => x != pb) = true := by
@@ -439,7 +446,7 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
       cases rhs with
       | lit => simpa [Built.Eff.row?, Built.Eff.var?, isDelete] using this
       | param q =>
-        simp [Built.Eff.row?, Built.Eff.var?] at this
+        simp [Built.Eff.row?, Built.Eff.var?, hmv] at this
         simp [Built.Eff.row?, Built.Eff.var?, isDelete, this]
     | delete p =>
       simp [Built.Eff.row?, Built.Eff.var?] at this
@@ -449,10 +456,8 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
       simp [Built.Eff.row?, Built.Eff.var?, isDelete, this]
     | _ => simp [Built.Eff.row?, Built.Eff.var?, isDelete] at this ⊢ <;> assumption
   have hpm' : (some pc == some pm) = false := by simpa using Ne.symm hpmc
-  have hre : (restB b pm pc).effects = b.effects := rfl
-  have hrp : (restB b pm pc).params = b.params := rfl
-  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hpmc⟩
-  all_goals try simp only [hre, hrp]
+  refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hpmc⟩
+  all_goals try dsimp only
   · intro x hxm hP
     rcases hcls x hxm with h1 | ⟨hr, -, -⟩
     · exact h1
@@ -476,7 +481,7 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
       · simp [hwv, hm v hv]
       · simp only [Built.Eff.row?, Option.some.injEq] at hr
         subst hr
-        rw [hrp, hcbe] at hen
+        rw [hcbe] at hen
         simp [hwe, varEntOf_exists hents hen, Ne.symm hne]
   · intro x hxm hP c hc
     rcases hcls x hxm with rfl | ⟨hr, -, hm, -⟩
@@ -543,7 +548,7 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
           cases x <;> simp only [Built.Eff.row?, Option.some.injEq, reduceCtorEq,
             Option.toList_some, List.mem_singleton] at hr hp <;> exact hp.trans hr
         subst hp'
-        simp only [childB, renChild, ↓reduceIte, List.getD_cons_zero, hrp]
+        simp only [childB, renChild, ↓reduceIte, List.getD_cons_zero]
         rw [hcbe, hcbe]
   · intro g hgm hall p hp
     simp only [mainG, Bool.and_eq_true] at hall
@@ -561,5 +566,11 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
     simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
   · intro g hgm
     simpa using (List.mem_filter.mp hgm).2
+  · intro x _
+    cases x with
+    | assign v p rhs => cases rhs <;> simp [isMove, hmv]
+    | _ => simp [isMove]
+  · intro g _
+    simp [isUnlink, hmv]
 
 end RdraIsh.Deep

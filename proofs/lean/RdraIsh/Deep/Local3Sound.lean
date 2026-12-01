@@ -1,4 +1,4 @@
-import RdraIsh.Deep.Local3Model
+import RdraIsh.Deep.Local3Move
 import RdraIsh.Deep.Local3Built
 import RdraIsh.Deep.Local3Del
 import RdraIsh.Deep.Local2Inj
@@ -341,16 +341,21 @@ some, each on the child's owner var of the parent. -/
 theorem twoBOk_links {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
     (hbok : twoBOk M T a b = true) :
-    (o.kind = .create → b.guards.filter (linkG pm pc) = []) ∧
-    (o.kind ≠ .create → b.guards.filter (linkG pm pc) ≠ [] ∧ ∃ ov,
+    (o.kind = .create ∨ a.kind = .create → b.guards.filter (linkG pm pc) = []) ∧
+    (o.kind ≠ .create → a.kind ≠ .create → b.guards.filter (linkG pm pc) ≠ [] ∧ ∃ ov,
       ownerVar T (b.params.getD pc ⟨0, .existing⟩).ent (b.params.getD pm ⟨0, .existing⟩).ent =
         some ov ∧ ∀ g ∈ b.guards.filter (linkG pm pc), linkVar pm pc g = some ov) := by
   simp only [twoBOk, hao, htw, Bool.and_eq_true] at hbok
-  obtain ⟨-, ⟨hl, -⟩, -⟩ := hbok
-  refine ⟨fun hc => ?_, fun hc => ?_⟩
-  · rw [if_pos hc] at hl
-    simpa using hl
-  · rw [if_neg hc] at hl
+  trace_state
+  obtain ⟨⟨⟨⟨-, hl⟩, -⟩, -⟩, -⟩ := hbok
+  refine ⟨fun hc => ?_, fun hc hca => ?_⟩
+  · rcases hc with hc | hc
+    · rw [if_pos hc] at hl
+      simpa using hl
+    · by_cases hoc : o.kind = .create
+      · rw [if_pos hoc] at hl; simpa using hl
+      · rw [if_neg hoc, if_pos hc] at hl; simpa using hl
+  · rw [if_neg hc, if_neg hca] at hl
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at hl
     obtain ⟨hne, hov⟩ := hl
     refine ⟨hne, ?_⟩
@@ -364,7 +369,7 @@ theorem twoBOk_links {a : Act} {o : Other} {b : Action} {pm pc : Nat}
 as its parent's part and then its child's. -/
 theorem two_step_b (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (bd : List Nat) (S t : Built.State) :
+    (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (hmv : moves a = false) (bd : List Nat) (S t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
       ((b.guards.filter (linkG pm pc)).all fun g => T.eval S t bd [] g) = true ∧
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
@@ -374,7 +379,7 @@ theorem two_step_b (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   obtain ⟨pb, cb, p0, p1, -, -, -, -, hcase⟩ := twoParams_spec htw
   have hpmc : pm ≠ pc := by rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ <;> decide
   have h2 := two_step (twoStep_of hents hao htw hbok hkd bd S) t
-  rw [mainB_rest hpmc, childB_rest] at h2
+  rw [mainB_rest hpmc, childB_rest, restB_eq hmv] at h2
   rw [← h2, List.mem_filter, List.mem_filter, all_partition (linkG pm pc)]
   simp only [Bool.and_eq_true]
   constructor
@@ -386,7 +391,7 @@ theorem two_step_b (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
 /-- `two_step_b` for a built two-entity action that deletes its parent's row. -/
 theorem two_step_b_del (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (hkd : a.kind = .delete) (bd : List Nat) (S t : Built.State) :
+    (hbok : twoBOk M T a b = true) (hkd : a.kind = .delete) (hmv : moves a = false) (bd : List Nat) (S t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
       ((b.guards.filter (linkG pm pc)).all fun g => T.eval S t bd [] g) = true ∧
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
@@ -396,7 +401,7 @@ theorem two_step_b_del (hents : entsOk T = true) {a : Act} {o : Other} {b : Acti
   obtain ⟨pb, cb, p0, p1, -, -, -, -, hcase⟩ := twoParams_spec htw
   have hpmc : pm ≠ pc := by rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ <;> decide
   have h2 := two_step_del (twoStepD_of hents hao htw hbok hkd bd S) t
-  rw [mainB_rest hpmc, childB_rest] at h2
+  rw [mainB_rest hpmc, childB_rest, restB_eq hmv] at h2
   rw [← h2, List.mem_filter, List.mem_filter, all_partition (linkG pm pc)]
   simp only [Bool.and_eq_true]
   constructor
@@ -497,8 +502,8 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun _ =>
-          (two_step_b hents hao htw hbok h.kind_ne bd _ t).trans ?_
-        rw [(twoBOk_links hao htw hbok).1 hok]
+          (two_step_b hents hao htw hbok h.kind_ne (by simp [moves, hao, h.okind]) bd _ t).trans ?_
+        rw [(twoBOk_links hao htw hbok).1 (Or.inl hok)]
         simp [childBd, hok]
     _ ↔ ∃ x ∈ a.slots s, ∃ y ∈ (childAct a o).slots s,
           ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
@@ -667,7 +672,7 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
     rcases hcase with ⟨rfl, rfl, -, h1⟩ | ⟨rfl, rfl, h0, -⟩ <;>
       simp only [hps, List.getD_cons_zero, List.getD_cons_succ, hou] at hrc ⊢ <;>
       cases p0 <;> cases p1 <;> simp_all
-  obtain ⟨hlne, ov, hov, hlv⟩ := (twoBOk_links hao htw hbok).2 (by rw [hou]; decide)
+  obtain ⟨hlne, ov, hov, hlv⟩ := (twoBOk_links hao htw hbok).2 (by rw [hou]; decide) (by rw [h.kind]; decide)
   rw [hpc', hpm] at hov
   -- The two parts are actions of the split.
   have hmf : M.acts.find? (·.name == b.name) = some a := by
@@ -722,7 +727,7 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun hbd =>
-          (two_step_b hents hao htw hbok (by rw [h.kind]; decide) bd _ t).trans ?_
+          (two_step_b hents hao htw hbok (by rw [h.kind]; decide) (by simp [moves, h.kind]) bd _ t).trans ?_
         have hy : bd.getD pc 0 < enc.slots := by
           have := mem_bindings_two hps hcase' hbd ⟨0, .existing⟩
           rw [hpc'] at this
@@ -846,7 +851,7 @@ theorem two_act_stepD (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
     rcases hcase with ⟨rfl, rfl, -, h1⟩ | ⟨rfl, rfl, h0, -⟩ <;>
       simp only [hps, List.getD_cons_zero, List.getD_cons_succ, hou] at hrc ⊢ <;>
       cases p0 <;> cases p1 <;> simp_all
-  obtain ⟨hlne, ov, hov, hlv⟩ := (twoBOk_links hao htw hbok).2 (by rw [hou]; decide)
+  obtain ⟨hlne, ov, hov, hlv⟩ := (twoBOk_links hao htw hbok).2 (by rw [hou]; decide) (by rw [h.kind]; decide)
   rw [hpc', hpm] at hov
   -- The two parts are actions of the split.
   have hmf : M.acts.find? (·.name == b.name) = some a := by
@@ -901,7 +906,7 @@ theorem two_act_stepD (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun hbd =>
-          (two_step_b_del hents hao htw hbok h.kind bd _ t).trans ?_
+          (two_step_b_del hents hao htw hbok h.kind (by simp [moves, h.kind]) bd _ t).trans ?_
         have hy : bd.getD pc 0 < enc.slots := by
           have := mem_bindings_two hps hcase' hbd ⟨0, .existing⟩
           rw [hpc'] at this

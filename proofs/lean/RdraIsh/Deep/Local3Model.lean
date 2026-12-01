@@ -602,7 +602,8 @@ theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
             (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)) = true)) ∧
           o.kind = .create ∧ o.writes = [] ∧ key.optional = false ∧
           ∀ ki kk, ce.keys[ki]? = some kk → ki ≠ k → kk.optional = true) ∨
-        ((a.kind = .update ∨ a.kind = .delete) ∧ o.kind = .update ∧
+        (((a.kind = .update ∨ a.kind = .delete) ∨ (a.kind = .create ∧
+            (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)) = true)) ∧ o.kind = .update ∧
           ∀ w ∈ o.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g → ∀ rd ∈ g, rd.place = .other ∧ rd.quants = [])) := by
   simp only [twoOk, hao, Bool.and_eq_true, List.all_eq_true, bne_iff_ne, ne_eq] at h
   obtain ⟨hno, hl⟩ := h
@@ -683,12 +684,43 @@ theorem TwoActD.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
   · rw [hou] at hok; cases hok
   · exact ⟨k, ce, hao, hd, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
 
-/-- The main row of a two-entity step that updates a child is updated or deleted. -/
+/-- The facts `twoOk` gives of a two-entity step that creates a row and moves an existing child to
+it. -/
+structure TwoActR (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop where
+  other : a.other = some o
+  kind : a.kind = .create
+  keys : ∀ e, M.ents[a.ent]? = some e → ∀ kk ∈ e.keys, kk.optional = true
+  okind : o.kind = .update
+  guards : ∀ w ∈ o.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g → ∀ rd ∈ g, rd.place = .other ∧ rd.quants = []
+  otherQ : ∀ rd ∈ a.guard, rd.place = .other → rd.quants = []
+  link : o.link = .parentOf k
+  oent : M.ents[o.ent]? = some eo
+  key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
+
+theorem TwoActR.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
+    (h : twoOk M a = true) (hou : o.kind = .update) (hc : a.kind = .create) :
+    ∃ k eo, TwoActR M a o k eo := by
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨hk, -, hg⟩⟩ := twoOk_spec hao h
+  · rw [hou] at hok; cases hok
+  · have hkeys : ∀ e, M.ents[a.ent]? = some e → ∀ kk ∈ e.keys, kk.optional = true := by
+      intro e he kk hkk
+      rcases hk with hk | ⟨-, hall⟩
+      · rcases hk with hk | hk <;> rw [hk] at hc <;> cases hc
+      · rw [he] at hall
+        simp only [Option.all_some, List.all_eq_true] at hall
+        exact hall kk hkk
+    exact ⟨k, ce, hao, hc, hkeys, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
+
+/-- The main row of a two-entity step that updates a child is updated, deleted or created. -/
 theorem twoU_kind {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
-    (h : twoOk M a = true) (hou : o.kind = .update) : a.kind = .update ∨ a.kind = .delete := by
+    (h : twoOk M a = true) (hou : o.kind = .update) :
+    a.kind = .update ∨ a.kind = .delete ∨ a.kind = .create := by
   obtain ⟨-, -, -, -, -, -, -, -, ⟨-, hok, -⟩ | ⟨hk, -, -⟩⟩ := twoOk_spec hao h
   · rw [hou] at hok; cases hok
-  · exact hk
+  · rcases hk with (hk | hk) | ⟨hk, -⟩
+    · exact Or.inl hk
+    · exact Or.inr (Or.inl hk)
+    · exact Or.inr (Or.inr hk)
 
 theorem TwoAct.kind_ne {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
     (h : TwoAct M a o k eo) : a.kind ≠ .delete := by
