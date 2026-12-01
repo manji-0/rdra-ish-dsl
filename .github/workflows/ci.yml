@@ -346,10 +346,12 @@ jobs:
         # dumps above already built. Then scripts/check-lean-deep.sh: the builder's whole run
         # of every corpus model in the semantic reference's subset, and of random models,
         # against the Lean deep embedding's `Model.inits`, `Model.succ` and rules
-        # (`dump_deep_models`, DeepCheckMain.lean); about 20 s. Only elan's wrappers go on PATH: the
-        # toolchain's own bin holds a clang and a linker that break cargo's link.
+        # (`dump_deep_models`, DeepCheckMain.lean); about 20 s, and its planted faults, each a
+        # whole run of the checkers, about 6 min with the split models (#674, #675). Only elan's
+        # wrappers go on PATH: the toolchain's own bin holds a clang and a linker that break
+        # cargo's link.
         run: PATH="$HOME/.elan/bin:$PATH" scripts/check-lean-certificates.sh --profile release
-        timeout-minutes: 10
+        timeout-minutes: 15
       - name: Reduced and unreduced verify agree on random models with params on a stub
         # `--stubs` draws models whose reduction binds a param on a stub to any slot
         # (`bind_stub_params`, claims A8 and T9): a folded S action's `Triggered` param, and a
