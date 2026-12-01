@@ -44,7 +44,9 @@ What it checks, by place and form of the backticked text:
 Checked text: all of proofs/lean/README.md; the doc comments (`/-- -/`, `/-! -/`) of
 proofs/lean/**/*.lean, for every form but the bare and dotted names; and
 docs/theory/claims.md and docs/theory/cones.md, for the same forms, in each paragraph or
-table row that names a Lean file (`.lean`) or `RdraIsh.`.
+table row that names a Lean file (`.lean`) or `RdraIsh.`; and docs/theory/local-check*.md,
+the paper proofs of the local check, for `File.lean::name` and `RdraIsh.name` only, which
+need not be listed in `CheckAxioms.lean`.
 
 What it does not see: bare names outside the README (in claims.md and cones.md they cannot
 be told from corpus cases and test names), single words (`Extended`, `stages`, `obs`),
@@ -61,6 +63,9 @@ README = "proofs/lean/README.md"
 LEAN = "proofs/lean"
 AXIOMS = "proofs/lean/CheckAxioms.lean"
 THEORY = ("docs/theory/claims.md", "docs/theory/cones.md")
+# The paper proofs of the local check: they cite the Lean lemmas they follow, theorems that
+# need not be headline ones, so `#print axioms` is not asked of them.
+PROOFS = "docs/theory/local-check"
 CRATE_ALIAS = {"core", "cli", "emit", "lsp", "syntax"}
 REFERENCE = "reference"  # the module of a speed-up's twin (CLAUDE.md, "A speed-up change")
 
@@ -337,6 +342,7 @@ def paragraphs(text):
 class Checker:
     def __init__(self, root):
         self.root = root
+        self.axioms_asked = True
         self.rust = rust_index(root)
         self.lean = Lean(root)
         # Last segments of the definitions outside a `reference` module: a bare name never
@@ -392,7 +398,7 @@ class Checker:
         full = self.lean.resolve(name, base)
         if not full:
             self.fail(where, f"`{file}::{name}`: no Lean declaration `{name}` in {base}")
-        elif full in self.lean.theorems and full not in self.lean.axioms:
+        elif full in self.lean.theorems and full not in self.lean.axioms and self.axioms_asked:
             self.fail(where, f"`{full}` is not listed in {AXIOMS} (`#print axioms {full}`)")
 
     def check_token(self, where, tok, ctx, readme):
@@ -407,7 +413,7 @@ class Checker:
             full = f"RdraIsh.{m.group(1)}"
             if full not in self.lean.decls:
                 self.fail(where, f"`{tok}`: no Lean declaration")
-            elif full in self.lean.theorems and full not in self.lean.axioms:
+            elif full in self.lean.theorems and full not in self.lean.axioms and self.axioms_asked:
                 self.fail(where, f"`{full}` is not listed in {AXIOMS} (`#print axioms {full}`)")
             return
         if m := RUST_PATH.match(tok):
@@ -485,6 +491,21 @@ class Checker:
                 for tok in TICK.findall(line):
                     self.check_token(f"{rel}:{line0 + k}", tok, ctx, False)
 
+    def check_proofs(self):
+        """docs/theory/local-check*.md: every `File.lean::name`, without asking for axioms."""
+        theory = os.path.join(self.root, "docs/theory")
+        self.axioms_asked = False
+        for name in sorted(os.listdir(theory)):
+            rel = f"docs/theory/{name}"
+            if not rel.startswith(PROOFS) or not name.endswith(".md"):
+                continue
+            for n, line in enumerate(open(os.path.join(self.root, rel), encoding="utf-8"), 1):
+                for tok in TICK.findall(line):
+                    tok = tok.strip()
+                    if LEAN_REF.match(tok) or QUALIFIED.match(tok):
+                        self.check_token(f"{rel}:{n}", tok, {}, False)
+        self.axioms_asked = True
+
     def check_theory(self):
         for doc in THEORY:
             for para in paragraphs(open(os.path.join(self.root, doc), encoding="utf-8").read()):
@@ -505,6 +526,7 @@ def main():
     c.check_readme()
     c.check_lean_docs()
     c.check_theory()
+    c.check_proofs()
     for full in sorted(c.lean.axioms - set(c.lean.decls)):
         c.fail(AXIOMS, f"`#print axioms {full}`: no such declaration under {LEAN}")
     if sides:

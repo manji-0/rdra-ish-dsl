@@ -10,7 +10,13 @@ This document proves, in prose, the soundness theorem
 encoding of states, at every number of slots. The Lean proof follows it lemma by lemma; each
 lemma names the definitions it reads.
 
-Code is cited as `File.lean::name`, relative to `proofs/lean/RdraIsh/Deep/`.
+Later chapters extend it, each reducing a larger fragment to the one before:
+[local-check-keys.md](./local-check-keys.md) (`Core₁`: keys, owners and the delete guard),
+[local-check-reads.md](./local-check-reads.md) (`Core₂ₐ`: guards that read other rows),
+[local-check-two-rows.md](./local-check-two-rows.md) (`Core₃ₐ`: steps that write two rows) and
+[local-check-splits.md](./local-check-splits.md) (`Coreₛ`: split use cases).
+
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
 
 ## Contents
 
@@ -253,7 +259,7 @@ the successors correspond, action by action (2); and `enc` is injective on state
 ## The Lean proof
 
 `LocalInit.lean::check_sound` proves the theorem, without `sorry` and on Lean's standard axioms
-(`CheckAxioms.lean`): if `check M T β = true`, the states `builtLts T` reaches are the
+(`proofs/lean/CheckAxioms.lean`): if `check M T β = true`, the states `builtLts T` reaches are the
 encodings `enc M T s` of the states `Model.lts M β` reaches, and from each such `s` the built
 steps by the action of a name are the encodings of the model's steps by the action of that name
 (`namedLts`). The lemmas map to Lean as follows.
