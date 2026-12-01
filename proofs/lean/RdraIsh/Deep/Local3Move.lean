@@ -257,4 +257,168 @@ theorem succ2_splitR {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       simp only [hsu, hso, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_map]
       exact ⟨(r1, moveRow r2 k i), (hpost2 e i j r1 _).mpr ⟨⟨hpc, hr1⟩, r2, hr2, rfl⟩, rfl⟩
 
+/-- A create of the parent reads no parent of its own: its keys are `.optional()`. -/
+theorem readsParent_mainO {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
+    (h3 : Core2a (M3 M)) (ha : a ∈ M.acts) (h : TwoActO M a o k eo) (hcr : a.kind = .create)
+    {e : Ent} (he : M.ents[a.ent]? = some e) (ki : Nat) : a.readsParent ki = false := by
+  have hmain := mainAct_mem ha h.other
+  have hopt := h.keys hcr e he
+  simp only [Act.readsParent, Bool.or_eq_false_iff, List.any_eq_false]
+  refine ⟨fun rd hrd hpl => ?_, fun w hw hw' => ?_⟩
+  · have hpl' : rd.place = .parent ki := by simpa using hpl
+    obtain ⟨key, hkey, hko⟩ := h3.createParents (mainAct a) hmain hcr rd
+      (List.mem_filter.mpr ⟨hrd, by simp [hpl']⟩) ki hpl'
+    have hkey' : e.keys[ki]? = some key := by
+      simpa [M3, mainAct, he] using hkey
+    have := hopt key (List.mem_of_getElem? hkey')
+    rw [hko] at this; cases this
+  · simp only [List.any_eq_true] at hw'
+    obtain ⟨c, hc, hc'⟩ := hw'
+    rw [h3.copies (mainAct a) hmain w hw c hc] at hc'
+    simp only [Bool.or_false] at hc'
+    cases hg : c.guard with
+    | none => rw [hg] at hc'; cases hc'
+    | some g =>
+      rw [hg] at hc'
+      simp only [Option.map_some, Option.getD_some, List.any_eq_true, beq_iff_eq] at hc'
+      obtain ⟨rd, hrd, hpl⟩ := hc'
+      have := (h3.choiceGuards (mainAct a) hmain w hw c hc g hg rd hrd).1
+      rw [hpl] at this; cases this
+
+/-- The main row's owners: its base owners, which an update keeps and a create of a row without
+mandatory keys takes. -/
+theorem main_ownersO {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
+    (h3 : Core2a (M3 M)) (ha : a ∈ M.acts) (h : TwoActO M a o k eo) {e : Ent}
+    (he : M.ents[a.ent]? = some e) (s : State) :
+    ownerChoicesSkip a.kind e s none a.readsParent = [e.baseOwners] := by
+  rcases h.kind with hu | hcr
+  · simp [ownerChoicesSkip, hu]
+  · have hopt := h.keys hcr e he
+    unfold ownerChoicesSkip
+    simp only [hcr, ↓reduceIte]
+    rw [show e.baseOwners = (e.keys.zipIdx.map fun (x : Key × Nat) => x.1.base) by
+      rw [show (e.keys.zipIdx.map fun (x : Key × Nat) => x.1.base) =
+          (e.keys.zipIdx.map Prod.fst).map Key.base by rw [List.map_map]; rfl,
+        List.zipIdx_map_fst]
+      rfl]
+    apply cartesian_single
+    rintro ⟨kk, ki⟩ hm
+    have hkk := List.mem_of_getElem? (List.mem_zipIdx_iff_getElem?.mp hm)
+    simp [hopt kk hkk, readsParent_mainO h3 ha h hcr he ki]
+
+theorem ownersOf_mainO {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
+    (h : TwoActO M a o k eo) {e : Ent} (he : M.ents[a.ent]? = some e) :
+    ownersOf (mainAct a) e [] = e.baseOwners := by
+  rcases h.kind with hu | hcr
+  · simp [ownersOf, mainAct, hu]
+  · simp only [ownersOf, mainAct, hcr, ↓reduceIte]
+    exact fill_optional e.keys [] (h.keys hcr e he)
+
+theorem expr_eval_moveRow (r : Row) (k i : Nat) :
+    ∀ e : Expr, e.eval (moveRow r k i) = e.eval r
+  | .atom a => rfl
+  | .not e => by simp only [Expr.eval, expr_eval_moveRow r k i e]
+  | .and a b => by simp only [Expr.eval, expr_eval_moveRow r k i a, expr_eval_moveRow r k i b]
+  | .or a b => by simp only [Expr.eval, expr_eval_moveRow r k i a, expr_eval_moveRow r k i b]
+  | .tt => rfl
+
+/-- A row's guard reads its values alone, not its owners. -/
+theorem rowHolds_moveRow (r : Row) (k i : Nat) (g : Guard) :
+    rowHolds (moveRow r k i) g = rowHolds r g := by
+  simp only [rowHolds, expr_eval_moveRow]
+
+/-- The model's two-entity step of `Core₃ₐ` that creates a child on an `.optional()` key is the
+update or create of its parent's part, then the create of its child's part unlinked, each where
+its guards hold, and then the move of the child's owner to the parent's row. -/
+theorem succ2_splitO {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k : Nat} {eo : Ent}
+    (h3 : Core2a (M3 M)) (ha : a ∈ M.acts) (h : TwoActO M a o k eo) (ja : Nat) (t : State) :
+    (∃ l, (l, t) ∈ M.succ2 m s a ja o) ↔
+      ∃ e, M.ents[a.ent]? = some e ∧ ∃ i ∈ a.slots s,
+        parentCond M s (mainAct a) i e.baseOwners = true ∧
+        ∃ r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+            (s.row a.ent i),
+        ∃ j ∈ (childAct a o).slots s,
+        ∃ r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
+            (s.row o.ent j),
+          t = (s.put a.ent i r1).put o.ent j (moveRow r2 k i) := by
+  have hmain := mainAct_mem ha h.other
+  have hchild : ∀ j r2, r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
+      eo.baseOwners (s.row o.ent j) ↔
+        (∃ q ∈ product (forksOf eo []), r2 = createdRow eo eo.baseOwners q) ∧
+          rowHolds r2 (otherReads a) = true := by
+    intro j r2
+    rw [mem_post_childG (c := paramAct (childAct a o)) (by simp [paramAct, childAct, h.okind])
+      (by simp [paramAct, childAct, h.owrites, childWrites]), rowHolds_childAct]
+    rfl
+  have hmpost : ∀ e i r1, (r1 ∈ (mainAct a).post m e (M.guardHolds s a.ent i none)
+      (M.parentVal s a.ent)
+      e.baseOwners (s.row a.ent i) ↔
+      parentCond M s (mainAct a) i e.baseOwners = true ∧
+        r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+          (s.row a.ent i)) := by
+    intro e i r1
+    have := post_core2a (m := m) (s := s) h3 hmain e i e.baseOwners
+    change r1 ∈ (mainAct a).post m e ((M3 M).guardHolds s (mainAct a).ent i none)
+      ((M3 M).parentVal s (mainAct a).ent) e.baseOwners (s.row (mainAct a).ent i) ↔
+      parentCond (M3 M) s (mainAct a) i e.baseOwners = true ∧
+        r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+          (s.row (mainAct a).ent i)
+    rw [this]
+    split <;> simp_all
+  have hguards : ∀ g ∈ Act.guards (mainAct a), ∀ rd ∈ g, rd.place ≠ .other := by
+    intro g hg rd hrd
+    simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
+    rcases hg with rfl | ⟨w, hw, c, hc, hcg⟩
+    · simpa using (List.mem_filter.mp hrd).2
+    · rw [(h3.choiceGuards (mainAct a) hmain w hw c hc g hcg rd hrd).1]
+      decide
+  have hkd : a.kind ≠ .delete := by rcases h.kind with h' | h' <;> rw [h'] <;> decide
+  have hpost2 : ∀ e i j r1 r2,
+      (r1, r2) ∈ a.post2 o m e eo (fun r1 r2 g => M.guardHolds s a.ent i (some (j, r2)) r1 g)
+          (M.parentVal s a.ent) (M.parentVal s o.ent) e.baseOwners eo.baseOwners i j
+          (s.row a.ent i) (s.row o.ent j) ↔
+        (parentCond M s (mainAct a) i e.baseOwners = true ∧
+          r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+            (s.row a.ent i)) ∧
+        ∃ r2' ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
+            (s.row o.ent j), r2 = moveRow r2' k i := by
+    intro e i j r1 r2
+    rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
+      (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
+      mem_post2 (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) hkd
+      (h3.copies (mainAct a) hmain) h.okind h.owrites h.link
+      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hmpost e i r1]
+    simp only [readRow, h.okind, ↓reduceIte]
+    constructor
+    · rintro ⟨⟨hm, q, hq, rfl⟩, ho⟩
+      refine ⟨hm, createdRow eo eo.baseOwners q, (hchild j _).mpr ⟨⟨q, hq, rfl⟩, ?_⟩, rfl⟩
+      rw [← rowHolds_moveRow _ k i]; exact ho
+    · rintro ⟨hm, r2', hr2', rfl⟩
+      obtain ⟨⟨q, hq, rfl⟩, ho⟩ := (hchild j r2').mp hr2'
+      exact ⟨⟨hm, q, hq, rfl⟩, by rw [rowHolds_moveRow]; exact ho⟩
+  have hopt' : ∀ ki kk, eo.keys[ki]? = some kk → ki ≠ k → kk.optional = true :=
+    fun ki kk hkk _ => h.opt kk (List.mem_of_getElem? hkk)
+  unfold Model.succ2
+  rw [h.oent]
+  cases he : M.ents[a.ent]? with
+  | none => simp
+  | some e =>
+    have hso := skip_owners (s := s) hopt'
+    have hsu := main_ownersO h3 ha h he s
+    simp only [Model.linkOk, h.link, childOk, h.okind, hkd, ↓reduceIte, Bool.not_true,
+      reduceCtorEq, decide_false, Bool.false_and, Bool.or_false, Bool.false_eq_true,
+      hso, hsu, List.mem_flatMap, List.mem_map, List.mem_singleton, exists_eq_left,
+      Option.some.injEq, exists_eq_left']
+    have hsl : Kind.create.slots o.ent s = (childAct a o).slots s := by
+      simp only [Kind.slots, Act.slots, childAct, h.okind]
+    rw [hsl]
+    constructor
+    · rintro ⟨l, i, hi, j, hj, ⟨r1, r2⟩, hp, heq⟩
+      obtain ⟨⟨hpc, hr1⟩, r2', hr2', rfl⟩ := (hpost2 e i j r1 r2).mp hp
+      simp only [Prod.mk.injEq] at heq
+      exact ⟨i, hi, hpc, r1, hr1, j, hj, r2', hr2', heq.2.symm⟩
+    · rintro ⟨i, hi, hpc, r1, hr1, j, hj, r2, hr2, rfl⟩
+      exact ⟨_, i, hi, j, hj, (r1, moveRow r2 k i), (hpost2 e i j r1 _).mpr ⟨⟨hpc, hr1⟩, r2, hr2, rfl⟩,
+        rfl⟩
+
 end RdraIsh.Deep

@@ -520,9 +520,9 @@ grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped read of the other row): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
-# A fault planted in built systems of Core₃ₐ: the assignment that moves an existing child to the
-# parent the step creates dropped, as a builder that forgot to re-parent the child would. The local
-# check of Core₃ₐ must report it.
+# A fault planted in built systems of Core₃ₐ: the assignment that moves a child to the parent row
+# dropped, as a builder that forgot to re-parent an existing child beside a created parent, or to
+# link a child created on an `.optional()` key, would. The local check of Core₃ₐ must report it.
 python3 -I - "$dump" "$work/planted-move.jsonl" <<'PY'
 import json
 import sys
@@ -531,8 +531,19 @@ src, out = sys.argv[1], sys.argv[2]
 lines = [json.loads(line) for line in open(src)]
 planted = []
 for l in lines:
-    names = {a["name"] for a in l["model"]["acts"] if a["other"] is not None
-             and a["kind"] == "create" and a["other"]["kind"] == "update"}
+    m = l["model"]
+
+    def moves(a):
+        o = a["other"]
+        if o is None:
+            return False
+        if a["kind"] == "create" and o["kind"] == "update":
+            return True
+        if o["kind"] == "create" and "parentOf" in o["link"]:
+            return m["ents"][o["ent"]]["keys"][o["link"]["parentOf"]["key"]]["optional"]
+        return False
+
+    names = {a["name"] for a in m["acts"] if moves(a)}
     for b in l["ts"]["acts"]:
         if b["name"] not in names:
             continue
@@ -541,7 +552,7 @@ for l in lines:
             b["effects"] = [x for x in b["effects"] if x is not hit[0]]
             planted.append(l["name"])
 if not planted:
-    sys.exit("check-lean-deep: no built step that moves a child to a created parent")
+    sys.exit("check-lean-deep: no built step that moves a child to its parent row")
 with open(out, "w") as f:
     f.writelines(json.dumps(l) + "\n" for l in lines)
 print(planted[0])
