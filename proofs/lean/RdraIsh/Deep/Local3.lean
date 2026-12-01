@@ -216,7 +216,8 @@ def T3 (M : Model) (T : TS) : TS := { T with acts := T.acts.flatMap (splitB M T)
 /-- The two-entity steps of `Core₃ₐ`, whose main row's guard reads no other row:
 - an update of a row, or a create of a row with no mandatory key, that creates one child naming
   it on its only mandatory key, with no writes of its own;
-- an update of a row and of one child naming it on a key, whose writes have no guards. -/
+- an update or a delete of a row and an update of one child naming it on a key, whose writes
+  have no guards. -/
 def twoOk (M : Model) (a : Act) : Bool :=
   match a.other with
   | none => true
@@ -229,7 +230,7 @@ def twoOk (M : Model) (a : Act) : Bool :=
             (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
           o.kind == .create && o.writes.isEmpty && !key.optional &&
           (ce.keys.zipIdx.all fun (k', ki) => ki == k || k'.optional) ||
-         a.kind == .update && o.kind == .update &&
+         (a.kind == .update || a.kind == .delete) && o.kind == .update &&
           o.writes.all fun w => w.choices.all (·.guard.isNone))
       | none => false
     | _, _ => false
@@ -257,9 +258,9 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
         else linkG pm pc g || g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
           g.quantEnts.all (· != pb)) &&
       b.effects.all fun x =>
-        (x.row? == some pm && (match x with
+        (x.row? == some pm && (if a.kind = .delete then (match x with | .delete _ => true | _ => false) else (match x with
           | .assign _ _ (.param _) | .delete _ | .tick => false
-          | _ => true) && (x.var?.all mainVar)) ||
+          | _ => true) && (x.var?.all mainVar))) ||
         (x.row? == some pc && (match x with
           | .assign _ _ (.param q) => q == pm && o.kind == .create
           | .create _ => o.kind == .create
