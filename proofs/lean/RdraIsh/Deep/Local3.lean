@@ -138,9 +138,17 @@ namespace RdraIsh.Deep
 /-- The parent's part of two-entity action `a`: its update or create. -/
 def mainAct (a : Act) : Act := { a with name := a.name ++ "#main", other := none }
 
+/-- A guard of the other row's write, read as a guard of the row's own step: its reads of the
+other row (`At.other`) read the param. -/
+def otherToParam (g : Guard) : Guard := g.map fun rd => { rd with place := .param }
+
+/-- The other row's writes, their guards read as the row's own. -/
+def childWrites (ws : List Write) : List Write :=
+  ws.map fun w => { w with choices := w.choices.map fun c => { c with guard := c.guard.map otherToParam } }
+
 /-- The child's part of two-entity action `a` with other row `o`: its create or update. -/
 def childAct (a : Act) (o : Other) : Act :=
-  { name := a.name ++ "#child", ent := o.ent, kind := o.kind, writes := o.writes }
+  { name := a.name ++ "#child", ent := o.ent, kind := o.kind, writes := childWrites o.writes }
 
 def splitAct (a : Act) : List Act :=
   match a.other with
@@ -216,8 +224,8 @@ def T3 (M : Model) (T : TS) : TS := { T with acts := T.acts.flatMap (splitB M T)
 /-- The two-entity steps of `Core₃ₐ`, whose main row's guard reads no other row:
 - an update of a row, or a create of a row with no mandatory key, that creates one child naming
   it on its only mandatory key, with no writes of its own;
-- an update or a delete of a row and an update of one child naming it on a key, whose writes
-  have no guards. -/
+- an update or a delete of a row and an update of one child naming it on a key, whose writes'
+  guards read the child alone, without quantifiers. -/
 def twoOk (M : Model) (a : Act) : Bool :=
   match a.other with
   | none => true
@@ -231,7 +239,8 @@ def twoOk (M : Model) (a : Act) : Bool :=
           o.kind == .create && o.writes.isEmpty && !key.optional &&
           (ce.keys.zipIdx.all fun (k', ki) => ki == k || k'.optional) ||
          (a.kind == .update || a.kind == .delete) && o.kind == .update &&
-          o.writes.all fun w => w.choices.all (·.guard.isNone))
+          o.writes.all fun w => w.choices.all fun c => c.guard.all fun g =>
+            g.all fun rd => rd.place == .other && rd.quants.isEmpty)
       | none => false
     | _, _ => false
 

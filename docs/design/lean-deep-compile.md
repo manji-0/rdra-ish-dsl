@@ -300,10 +300,17 @@ the delete, where the delete guard of D9 holds (`deleteOkExcept_none`), then the
 On 2026-12-01 the dump's systems in `Core₃ₐ` rise to 106. The plant that drops the links covers
 these steps too.
 
-Next: the other shapes of a two-row step:
+**Guards on the child's writes.** A choice of the updated child's write may have a guard that
+reads the child (`At.other`, without quantifiers). The model evaluates it on the child's row
+before the step. The child's part reads it as a guard of its own row (`otherToParam`,
+`childWrites`), as `Core₂ₐ` reads a choice's guard. Such a read is `rowHolds` of the child's row
+(`guardHolds_other_row`). The child's part's picks are the step's picks with the guards renamed
+(`options_childW`, `writeOpts_childW`, `product_mapG`, `child_post`). `mem_post2U` and `mem_post2D`
+keep the child's picks where their guards hold. On 2026-12-01 the dump's systems in `Core₃ₐ`
+rise to 127. `scripts/check-lean-deep.sh` drops a choice guard of a child from the built
+actions, and `check3` must report it.
 
-- a create of a parent with an update of a child (9 systems), which re-parents the child;
-- guards on a child's writes (33).
+Next: a create of a parent with an update of a child (9 systems), which re-parents the child.
 
 ## Next
 

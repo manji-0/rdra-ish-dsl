@@ -444,4 +444,47 @@ grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped link): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
+# A fault planted in built systems of Core₃ₐ: the guard of a choice of the updated child's write
+# dropped from a two-entity action, as a builder that forgot the `.when` would. The local check of
+# Core₃ₐ must report it.
+python3 -I - "$dump" "$work/planted-childguard.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    m = l["model"]
+    acts = {a["name"]: a for a in m["acts"] if a["other"] is not None
+            and a["other"]["kind"] == "update"
+            and any(c["guard"] for w in a["other"]["writes"] for c in w["choices"])}
+    names = [e["name"] for e in l["ts"]["ents"]]
+    for b in l["ts"]["acts"]:
+        a = acts.get(b["name"])
+        if a is None:
+            continue
+        cb = names.index(m["ents"][a["other"]["ent"]]["name"])
+        pc = next(i for i, p in enumerate(b["params"]) if p["ent"] == cb)
+        mark = json.dumps({"next": {"p": pc}})
+        hit = [g for g in b["guards"] if mark in json.dumps(g)]
+        if hit:
+            b["guards"] = [g for g in b["guards"] if g is not hit[0]]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no built two-entity action to drop a child's choice guard from")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-childguard.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped choice guard of a child in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped choice guard of a child was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped choice guard of a child): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"
