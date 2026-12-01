@@ -684,6 +684,127 @@ theorem SCtx.step_b2 (c : SCtx M T β) {s : State} (hI : c.Inv s) (t : Built.Sta
       ⟨by rwa [getD_runCol], _, (bind_nokeys c.checked.base hI.1 c.mem2 hab he (c.keys he) hy
         _).mpr ⟨hd, r, hr, rfl⟩, c.enc_split2 hI.2 hj r⟩⟩
 
+/-! ## The invariant, step and start -/
+
+theorem RunInv.cleared {A : Nat} {s : State} (hR : RunInv A s) (e i : Nat) {r : Row}
+    (hr : r.runs = [] ∨ r.runs = [1]) : RunInv A (s.put e i (r.setRun 0 0)) := by
+  have h0 : (r.setRun 0 0).runs = [] := by rw [setRun_runs hr]; rfl
+  exact hR.put (fun _ => h0) (Or.inl h0)
+
+/-- Lemma I1 of a split use case, the step: `SCtx.Inv` holds of every successor of a state
+satisfying it. -/
+theorem SCtx.inv_succ (c : SCtx M T β) {s : State} (hI : c.Inv s) {l : Label} {t : State}
+    (hl : (l, t) ∈ M.succ β.intMax s) : c.Inv t := by
+  rcases c.mem_succ.mp hl with h | h | h
+  · obtain ⟨a, hj, e, he, k, hk, hd, r, hr, rfl⟩ := (c.succActs_iff l.act).mp ⟨l, h, rfl⟩
+    have hjl : l.act < M.acts.length := (List.getElem?_eq_some_iff.mp hj).1
+    have ha := c.acts_mem (List.mem_of_getElem? hj)
+    exact ⟨c.inv_erase hI.1 (by rw [MS_acts_lt hjl]; exact hj) he hk hd hr,
+      hI.2.post hk (c.copies ha) hr⟩
+  · obtain ⟨e, he, i, hi, -, hd, os, hos, r, hr, rfl⟩ :=
+      (mem_split0 c.hsteps (c.guards c.mem1) (c.copies c.mem1)).mp ⟨l, h⟩
+    rw [ownerChoices_nokeys (c.keys he), List.mem_singleton] at hos
+    subst hos
+    have h01 := post_runs01 hI.2 hi (c.copies c.mem1) hr
+    refine ⟨?_, hI.2.put (fun h => absurd (show r.ex = .absent from h) (post_ne_absent hi hr))
+      (Or.inr ⟨rfl, by rw [setRun_runs h01]; rfl⟩)⟩
+    rw [put_erase, eraseRow_setRun, ← put_erase]
+    exact c.inv_erase hI.1 c.idx1 he hi hd hr
+  · obtain ⟨e, he, i, hi, -, hd, os, hos, r, hr, j, hj, -, rfl⟩ :=
+      (mem_split1 c.hsteps (c.guards c.mem2) (c.copies c.mem2)).mp ⟨l, h⟩
+    rw [ownerChoices_nokeys (c.keys he), List.mem_singleton] at hos
+    subst hos
+    have hR1 := hI.2.cleared c.a2.ent i (post_runs01 hI.2 hi (c.copies c.mem2) hr)
+    refine ⟨?_, hR1.cleared c.a1.ent j (hR1.runs _ _)⟩
+    have hj' : j < ((s.put c.a2.ent i (r.setRun 0 0)).rows c.a1.ent).length := by
+      rw [State.length_rows_put]; exact hj
+    rw [put_erase, eraseRow_setRun, ← put_erase, put_row_self hj', put_erase, eraseRow_setRun,
+      ← put_erase]
+    exact c.inv_erase hI.1 c.idx2 he hi hd hr
+
+theorem inits_MS (M : Model) (β : Bounds) : (MS M).inits β = M.inits β := by
+  have hc : (MS M).created = M.created := by
+    funext i
+    simp [Model.created, Model.allActs, MS]
+  have hst : (MS M).starts = M.starts := by
+    funext β e i k
+    simp only [Model.starts, hc]
+  simp only [Model.inits, Model.startVals, hst, hc]
+  rfl
+
+/-- Lemma I1 of a split use case, the start. -/
+theorem SCtx.inv_init (c : SCtx M T β) {s : State} (hs : s ∈ M.inits β) : c.Inv s := by
+  have hr := init_runs hs
+  refine ⟨?_, fun e r hr' => ⟨fun _ => hr e r hr', Or.inl (hr e r hr')⟩⟩
+  rw [eraseS_of_runs hr]
+  exact inits_inv1 c.hc1 s (by rw [inits_MS]; exact hs)
+
+theorem SCtx.inv_reach (c : SCtx M T β) {s : State} (h : (M.lts β).Reach s) : c.Inv s := by
+  induction h with
+  | init h => exact c.inv_init h
+  | step _ hst ih => exact c.inv_succ ih hst
+
+/-! ## The built initial states -/
+
+theorem cartesian_append_single {α : Type} (c : α) :
+    ∀ (L : List (List α)), cartesian (L ++ [[c]]) = (cartesian L).map (· ++ [c])
+  | [] => by simp [cartesian]
+  | xs :: L => by
+    simp only [List.cons_append, cartesian, cartesian_append_single c L, List.map_flatMap,
+      List.map_map]
+    rfl
+
+theorem SCtx.perVar_TS0 (c : SCtx M T β) {v : Nat} (hv : v ≠ c.rv) (y : Var) :
+    perVar1 (TS0 T c.rv) v y = perVar1 T v y := by
+  have hsv : (TS0 T c.rv).startVals v = T.startVals v := by
+    funext k
+    simp only [TS.startVals, c.hrun.var? hv]
+    rfl
+  simp only [perVar1, ent?_TS0, hsv]
+
+theorem SCtx.perVar_run (c : SCtx M T β) {enA : Built.Ent} (henA : T.ent? c.bA = some enA) :
+    perVar1 T c.rv c.x = [List.replicate enA.slots 0] := by
+  have hsv : (fun k => T.startVals c.rv k) = fun _ => [0] := by
+    funext k; simp [TS.startVals, c.hx, c.hxs, c.hxb]
+  have hne : (c.rv == enA.exists) = false := by
+    simp only [beq_eq_false_iff_ne]
+    exact fun h => (c.hrun.ents _ _ henA).1 h.symm
+  simp only [perVar1, c.hxk, Option.bind_some, henA, hne, Bool.false_eq_true, ↓reduceIte]
+  split
+  · rw [show (List.range enA.slots).map (T.startVals c.rv) =
+        (List.range enA.slots).map fun _ => [0] from by rw [← hsv],
+      cartesian_single (fun _ => [0]) (fun _ => 0) _ (fun _ _ => rfl)]
+    simp [List.map_const']
+  · rw [c.hxb]
+
+/-- The built initial states: those without the run var, with the run column at none. -/
+theorem SCtx.inits (c : SCtx M T β) {enA : Built.Ent} (henA : T.ent? c.bA = some enA) :
+    T.inits = (TS0 T c.rv).inits.map (· ++ [List.replicate enA.slots 0]) := by
+  have hl := c.hrun.last
+  have hvars : T.vars = (TS0 T c.rv).vars ++ [c.x] := by
+    have hd : T.vars.drop c.rv = [c.x] := by
+      have := c.hx
+      simp only [TS.var?] at this
+      rw [List.drop_eq_getElem_cons (by omega), List.drop_eq_nil_of_le (by omega)]
+      simp [List.getElem?_eq_some_iff.mp this |>.2]
+    simp only [TS0]
+    rw [← hd, List.take_append_drop]
+  rw [inits_cart, inits_cart, ← cartesian_append_single]
+  congr 1
+  conv => lhs; rw [hvars]
+  have hlen : (TS0 T c.rv).vars.length = c.rv := by simp [TS0]; omega
+  rw [List.zipIdx_append, List.map_append, hlen]
+  simp only [List.zipIdx_cons, List.zipIdx_nil, Nat.zero_add, List.map_cons, List.map_nil,
+    c.perVar_run henA]
+  congr 1
+  apply List.map_congr_left
+  rintro ⟨y, v⟩ hyv
+  have hv : v < c.rv := by
+    have := (List.mem_zipIdx hyv).2.1
+    rw [hlen] at this
+    omega
+  exact (c.perVar_TS0 (Nat.ne_of_lt hv) y).symm
+
 end Steps
 
 end RdraIsh.Deep
