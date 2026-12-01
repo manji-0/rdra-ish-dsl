@@ -1,4 +1,4 @@
-import RdraIsh.Deep.Local3
+import RdraIsh.Deep.Local3Ren
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
@@ -11,7 +11,7 @@ a run var of the first step's entity, read by a guard and written by an assignme
 
 The check reduces the model to one without the split, whose steps are ordinary actions (`MS`),
 and the built system to one without the run var, the guards and assignments of it and the
-earlier param (`TS0`), and asks `Core₂ₐ`'s check of those. It asks the run var's guards and
+earlier param (`TS0`), and asks `Core₁`'s check of those. It asks the run var's guards and
 assignments of each step's built action besides.
 -/
 
@@ -90,12 +90,14 @@ def checkS (M : Model) (T : TS) (β : Bounds) : Bool :=
           (match b2.params with
             | [p0, p1] => (match p0.role with | .earlier _ => false | _ => true) &&
                 p1.role == .earlier 1 && some p1.ent == bent M T a1.ent
-            | _ => false)
+            | _ => false) &&
+          (b2.effects.all fun x => x.var? == some rv || (effBinds x).all (· == 0)) &&
+          (b2.guards.all fun g => g.reads rv || g.params.all (· == 0))
         | _, _ => false) &&
       (T.acts.all fun b => b.name == a1.name || b.name == a2.name ||
         (b.guards.all (!·.reads rv) && b.effects.all (·.var? != some rv) &&
           b.params.all fun p => match p.role with | .earlier _ => false | _ => true)) &&
-      check2 (MS M) (TS0 T rv) β
+      check1 (MS M) (TS0 T rv) β
     | _ => false
   | _, _ => false
 
@@ -103,7 +105,7 @@ def checkS (M : Model) (T : TS) (β : Bounds) : Bool :=
 def Model.coreS (M : Model) : Bool :=
   match M.splits with
   | [sp] => match sp.steps with
-    | [a1, a2] => a1.ent != a2.ent && M.ents.all (·.keys.isEmpty) && (MS M).core2a
+    | [a1, a2] => a1.ent != a2.ent && M.ents.all (·.keys.isEmpty) && (MS M).core1
     | _ => false
   | _ => false
 
@@ -113,7 +115,7 @@ def checkSWhy (M : Model) (T : TS) (β : Bounds) : String :=
     | none => "no run var"
     | some rv =>
       if checkS M T β then "passes"
-      else if check2 (MS M) (TS0 T rv) β then "the run var's guards and assignments"
-      else check2Why (MS M) (TS0 T rv) β
+      else if check1 (MS M) (TS0 T rv) β then "the run var's guards and assignments"
+      else check1Why (MS M) (TS0 T rv) β
 
 end RdraIsh.Deep
