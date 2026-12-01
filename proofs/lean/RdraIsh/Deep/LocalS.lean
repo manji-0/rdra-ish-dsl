@@ -76,6 +76,7 @@ def checkS (M : Model) (T : TS) (β : Bounds) : Bool :=
     match sp.steps with
     | [a1, a2] =>
       a1.ent != a2.ent && M.ents.all (·.keys.isEmpty) &&
+      ((MS M).acts.map (·.name)).Nodup' &&
       rv + 1 == T.vars.length &&
       (match T.var? rv, bent M T a1.ent with
         | some x, some bA => x.kind == .run bA sp.name && x.base == 0 && x.start == .base &&
