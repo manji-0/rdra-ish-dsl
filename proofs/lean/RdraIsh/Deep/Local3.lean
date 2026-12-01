@@ -6,7 +6,7 @@ open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may write a row and one child
 that names it (`Act.other`, `Link.parentOf`, D7): update or create the row and create the child,
-or update both. The build writes such a step as one action with a param per row, each guard and
+or update or delete the row and update the child. The build writes such a step as one action with a param per row, each guard and
 effect on one of them, a created child's owner assigned from the parent's param, and an updated
 child linked to it by a guard on its owner var (`linkVar`). The check splits the step into two
 actions of one row each (`splitAct`, `splitB`): the parent's part, and the child's, whose parent
