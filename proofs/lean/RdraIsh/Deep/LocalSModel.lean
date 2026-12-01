@@ -134,4 +134,104 @@ theorem post_runs {a : Act} {m : Nat} {e : Ent} {pv : Row → Nat → Nat → Op
     | create => simp [pickRow, startRow, hka]
     | update => simp [pickRow, startRow, hka]
 
+/-! ## The split use case's steps -/
+
+theorem post_rowHolds (M : Model) (s : State) {a : Act} {m : Nat} {e : Ent} {k : Nat}
+    {os : List (Option Nat)} {r : Row}
+    (hg : ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = [])
+    (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) :
+    a.post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os r =
+      a.post m e rowHolds (fun _ _ _ => none) os r := by
+  rw [post_congr (h2 := rowHolds) fun x g hg' => guardHolds_row M s a.ent k x (hg g hg'),
+    post_parent_congr hcp]
+
+/-- The first step of a split use case of two steps: its row moves as an action of its kind
+moves it, where it carries no run mark but for a create, and takes the mark. -/
+theorem mem_split0 {M : Model} {m : Nat} {s t : State} {sp : Split} {a1 a2 : Act}
+    (hsp : sp.steps = [a1, a2])
+    (hg : ∀ g ∈ Act.guards a1, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = [])
+    (hcp : ∀ w ∈ a1.writes, ∀ c ∈ w.choices, c.copy = none) :
+    (∃ l, (l, t) ∈ M.splitSucc m s 0 0 sp a1) ↔
+      ∃ e, M.ents[a1.ent]? = some e ∧ ∃ i ∈ a1.slots s,
+        (a1.kind = .create ∨ (s.row a1.ent i).run 0 = 0) ∧
+        (a1.kind = .delete → M.deleteOk s a1.ent i = true) ∧ ∃ os ∈ a1.ownerChoices e s,
+        ∃ r ∈ a1.post m e rowHolds (fun _ _ _ => none) os (s.row a1.ent i),
+          t = s.put a1.ent i (r.setRun 0 1) := by
+  unfold Model.splitSucc
+  simp (config := { decide := true }) only [hsp, List.length_cons, List.length_nil,
+    Nat.zero_add, ↓reduceIte, List.take_zero, List.map_nil, List.eraseDups_nil, cartesian,
+    List.map_cons, List.map_nil, List.foldl_nil]
+  split
+  · rename_i he
+    simp [he]
+  · rename_i e he
+    simp only [List.mem_flatMap, List.mem_filter, List.mem_map, List.mem_singleton,
+      post_rowHolds M s hg hcp]
+    constructor
+    · rintro ⟨l, i, ⟨hi, hr0⟩, hm⟩
+      split at hm
+      · simp at hm
+      · rename_i hd
+        simp only [List.mem_flatMap, List.mem_map, List.mem_singleton] at hm
+        obtain ⟨os, hos, r, hr, -, ⟨_, rfl, rfl⟩, -⟩ := hm
+        refine ⟨e, he, i, hi, ?_, ?_, os, hos, r, hr, rfl⟩
+        · simpa using hr0
+        · intro hk; simpa [hk] using hd
+    · rintro ⟨e', he', i, hi, hr0, hd, os, hos, r, hr, rfl⟩
+      rw [he] at he'
+      cases he'
+      refine ⟨{ act := 0, slot := i, slot2 := some (1000 + 0) }, i, ⟨hi, by simpa using hr0⟩, ?_⟩
+      rw [if_neg (by cases hk : a1.kind <;> simp_all)]
+      simp only [List.mem_flatMap, List.mem_singleton]
+      exact ⟨os, hos, r, hr, rfl⟩
+
+/-- The second step of a split use case of two steps: its row moves as an action of its kind
+moves it, where it carries no run mark but for a create; and a row of the first step's entity
+that carries the mark of the first step loses it. -/
+theorem mem_split1 {M : Model} {m : Nat} {s t : State} {sp : Split} {a1 a2 : Act}
+    (hsp : sp.steps = [a1, a2])
+    (hg : ∀ g ∈ Act.guards a2, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = [])
+    (hcp : ∀ w ∈ a2.writes, ∀ c ∈ w.choices, c.copy = none) :
+    (∃ l, (l, t) ∈ M.splitSucc m s 0 1 sp a2) ↔
+      ∃ e, M.ents[a2.ent]? = some e ∧ ∃ i ∈ a2.slots s,
+        (a2.kind = .create ∨ (s.row a2.ent i).run 0 = 0) ∧
+        (a2.kind = .delete → M.deleteOk s a2.ent i = true) ∧ ∃ os ∈ a2.ownerChoices e s,
+        ∃ r ∈ a2.post m e rowHolds (fun _ _ _ => none) os (s.row a2.ent i),
+        ∃ j < (s.rows a1.ent).length, (s.row a1.ent j).run 0 = 1 ∧
+          t = (s.put a2.ent i (r.setRun 0 0)).put a1.ent j
+            (((s.put a2.ent i (r.setRun 0 0)).row a1.ent j).setRun 0 0) := by
+  unfold Model.splitSucc
+  simp (config := { decide := true }) only [hsp, List.length_cons, List.length_nil,
+    ↓reduceIte, List.take_succ_cons, List.take_zero, List.map_cons, List.map_nil,
+    List.eraseDups_cons, List.eraseDups_nil, List.filter_nil, cartesian]
+  split
+  · rename_i he
+    simp [he]
+  · rename_i e he
+    simp only [List.mem_flatMap, List.mem_filter, List.mem_map, List.mem_singleton,
+      post_rowHolds M s hg hcp]
+    constructor
+    · rintro ⟨l, i, ⟨hi, hr0⟩, hm⟩
+      split at hm
+      · simp at hm
+      · rename_i hd
+        simp only [List.mem_flatMap, List.mem_map, List.mem_singleton, List.mem_filter,
+          List.mem_range] at hm
+        obtain ⟨os, hos, r, hr, _, ⟨_, ⟨j, ⟨hj, hj1⟩, rfl⟩, rfl⟩, heq⟩ := hm
+        refine ⟨e, he, i, hi, ?_, ?_, os, hos, r, hr, j, hj, ?_, ?_⟩
+        · simpa using hr0
+        · intro hk; simpa [hk] using hd
+        · simpa using hj1
+        · simp only [Prod.mk.injEq] at heq
+          rw [← heq.2]
+          simp
+    · rintro ⟨e', he', i, hi, hr0, hd, os, hos, r, hr, j, hj, hj1, rfl⟩
+      rw [he] at he'
+      cases he'
+      refine ⟨{ act := 0, slot := i, slot2 := some (1000 + 1) }, i, ⟨hi, by simpa using hr0⟩, ?_⟩
+      rw [if_neg (by cases hk : a2.kind <;> simp_all)]
+      simp only [List.mem_flatMap, List.mem_map, List.mem_singleton, List.mem_filter,
+        List.mem_range]
+      exact ⟨os, hos, r, hr, _, ⟨_, ⟨j, ⟨hj, by simpa using hj1⟩, rfl⟩, rfl⟩, by simp⟩
+
 end RdraIsh.Deep
