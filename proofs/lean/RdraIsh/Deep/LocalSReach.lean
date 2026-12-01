@@ -369,4 +369,126 @@ theorem SCtx.succActs_iff (c : SCtx M T β) {m : Nat} {s t : State} (j : Nat) :
 
 end Ctx
 
+/-! ## A step's row and the run marks -/
+
+theorem setRun_run {r : Row} (h : r.runs = [] ∨ r.runs = [1]) (v : Nat) : (r.setRun 0 v).run 0 = v := by
+  simp only [Row.run, setRun_runs h]
+  cases v <;> simp [trimZeros]
+
+theorem post_ne_absent {a : Act} {s : State} {k : Nat} (hk : k ∈ a.slots s) {m : Nat} {e : Ent}
+    {hl : Row → Guard → Bool} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r : Row}
+    (hr : r ∈ a.post m e hl pv os (s.row a.ent k)) : r.ex ≠ .absent := by
+  obtain ⟨hc, hu, hd⟩ := Act.post_shape hr
+  have hex := (Act.ex_of_mem_slots hk).2
+  cases hkind : a.kind with
+  | create => simp [(hc hkind).1]
+  | update => simp [(hu hkind).1, hex, hkind]
+  | delete => simp [hd hkind]
+
+/-- A step's row keeps its run marks, but a created one, which had none. -/
+theorem post_runs_eq {A : Nat} {s : State} (hR : RunInv A s) {a : Act} {k : Nat}
+    (hk : k ∈ a.slots s) (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) {m : Nat}
+    {e : Ent} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r : Row}
+    (hr : r ∈ a.post m e rowHolds pv os (s.row a.ent k)) : r.runs = (s.row a.ent k).runs := by
+  rw [post_runs hcp hr]
+  split
+  · rename_i hc
+    have hex := (Act.ex_of_mem_slots hk).2
+    simp only [hc, ↓reduceIte] at hex
+    exact ((hR.row a.ent k).1 hex).symm
+  · rfl
+
+theorem RunInv.post {A : Nat} {s : State} (hR : RunInv A s) {a : Act} {k : Nat}
+    (hk : k ∈ a.slots s) (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) {m : Nat}
+    {e : Ent} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r : Row}
+    (hr : r ∈ a.post m e rowHolds pv os (s.row a.ent k)) : RunInv A (s.put a.ent k r) := by
+  have hrun := post_runs_eq hR hk hcp hr
+  apply hR.put
+  · intro h; exact absurd h (post_ne_absent hk hr)
+  · rw [hrun]; exact (hR.row a.ent k).2
+
+theorem runCol_post {A : Nat} {s : State} (hR : RunInv A s) {a : Act} {k : Nat}
+    (hk : k ∈ a.slots s) (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) {m : Nat}
+    {e : Ent} {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r : Row}
+    (hr : r ∈ a.post m e rowHolds pv os (s.row a.ent k)) :
+    runCol A (s.put a.ent k r) = runCol A s := by
+  by_cases hA : a.ent = A
+  · rw [← hA, runCol_put]
+    have hrun : r.run 0 = (s.row a.ent k).run 0 := by
+      simp only [Row.run, post_runs_eq hR hk hcp hr]
+    rw [hrun, ← getD_runCol]
+    have hkl : k < (runCol a.ent s).length := by
+      rw [length_runCol]; exact (Act.ex_of_mem_slots hk).1
+    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hkl, Option.getD_some,
+      List.set_getElem_self]
+  · exact runCol_put_ne hA
+
+theorem eraseRow_of_runs {r : Row} (h : r.runs = []) : eraseRow r = r := by
+  cases r; simp_all [eraseRow]
+
+theorem eraseS_of_runs {s : State} (h : ∀ e, ∀ r ∈ s.rows e, r.runs = []) : eraseS s = s := by
+  unfold eraseS
+  have hrows : ∀ rows ∈ s, rows.map eraseRow = rows := by
+    intro rows hrows
+    obtain ⟨e, he⟩ := List.mem_iff_getElem?.mp hrows
+    have : ∀ r ∈ rows, eraseRow r = r := fun r hr => eraseRow_of_runs (h e r
+      (by simp [State.rows, List.getD_eq_getElem?_getD, he, hr]))
+    rw [List.map_congr_left this, List.map_id']
+  rw [List.map_congr_left hrows, List.map_id']
+
+/-- The initial states carry no run marks. -/
+theorem init_runs {M : Model} {β : Bounds} {s : State} (hs : s ∈ M.inits β) :
+    ∀ e, ∀ r ∈ s.rows e, r.runs = [] := by
+  intro e r hr
+  unfold Model.inits at hs
+  cases hse : s[e]? with
+  | none => simp [State.rows, List.getD_eq_getElem?_getD, hse] at hr
+  | some rows =>
+    have hr' : r ∈ rows := by simpa [State.rows, List.getD_eq_getElem?_getD, hse] using hr
+    obtain ⟨xs, hxs, hrowsmem⟩ := mem_cartesian hs hse
+    simp only [List.getElem?_map, List.getElem?_zipIdx, Option.map_eq_some_iff] at hxs
+    obtain ⟨⟨ent, ei⟩, hent, rfl⟩ := hxs
+    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hr'
+    obtain ⟨ys, hys, hrow⟩ := mem_cartesian hrowsmem hi
+    simp only [List.getElem?_map, Option.map_eq_some_iff] at hys
+    obtain ⟨_, _, rfl⟩ := hys
+    simp only [List.mem_flatMap, List.mem_map] at hrow
+    obtain ⟨_, _, _, _, rfl⟩ := hrow
+    rfl
+
+/-! ## The invariant -/
+
+section Inv
+
+variable {M : Model} {T : TS} {β : Bounds}
+
+/-- The invariant of a split use case: `Inv1` of the model without the split, of the rows
+without their run marks; and `RunInv`. -/
+def SCtx.Inv (c : SCtx M T β) (s : State) : Prop :=
+  Inv1 (MS M) (TS0 T c.rv) β.intMax (eraseS s) ∧ RunInv c.a1.ent s
+
+theorem SCtx.guards (c : SCtx M T β) {a : Act} (ha : a ∈ (MS M).acts) :
+    ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = [] := c.core.guards a ha
+
+theorem SCtx.copies (c : SCtx M T β) {a : Act} (ha : a ∈ (MS M).acts) :
+    ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none := c.core.copies a ha
+
+/-- `Inv1` of the rows without their run marks holds after a step of the model without the
+split. -/
+theorem SCtx.inv_erase (c : SCtx M T β) {s : State}
+    (hI : Inv1 (MS M) (TS0 T c.rv) β.intMax (eraseS s)) {j : Nat} {a : Act}
+    (hj : (MS M).acts[j]? = some a) {e : Ent} (he : M.ents[a.ent]? = some e) {k : Nat}
+    (hk : k ∈ a.slots s) (hd : a.kind = .delete → M.deleteOk s a.ent k = true) {r : Row}
+    (hr : r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) [] (s.row a.ent k)) :
+    Inv1 (MS M) (TS0 T c.rv) β.intMax (eraseS (s.put a.ent k r)) := by
+  have hcp := c.copies (List.mem_of_getElem? hj)
+  obtain ⟨l, hl, -⟩ := (succ_core1_label c.core (m := β.intMax) (s := eraseS s)
+    (t := eraseS (s.put a.ent k r)) j).mpr
+    ⟨a, hj, e, he, k, by rw [slots_erase]; exact hk, by rw [deleteOk_erase]; exact hd, [],
+      by rw [ownerChoices_nokeys (c.keys he)]; simp, eraseRow r,
+      by rw [row_erase]; exact (post_erase hcp _ _).mpr ⟨r, hr, rfl⟩, put_erase _ _ _ _⟩
+  exact inv_succ1 c.checked.base hI hl
+
+end Inv
+
 end RdraIsh.Deep
