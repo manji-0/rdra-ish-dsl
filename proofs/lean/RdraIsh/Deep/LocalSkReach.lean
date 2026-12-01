@@ -682,4 +682,283 @@ theorem SKCtx.cols_step (c : SKCtx M T β) {s : State} (hR : RunInvK c.runEnts s
 
 end Cols
 
+/-! ## The built step of a split step -/
+
+section StepN
+
+variable {M : Model} {T : TS} {β : Bounds}
+
+/-- The built action of a `Core₁` action has its row's param first. -/
+theorem params_head {M : Model} {T : TS} {m : Nat} {a : Act} {b : Built.Action}
+    (hab : actOk1 M T m a b = true) : ∃ p0 P, b.params = p0 :: P := by
+  have hab' := hab
+  unfold actOk1 at hab'
+  cases he : M.ents[a.ent]? with
+  | none => simp [he] at hab'
+  | some e =>
+  cases hbi : bent M T a.ent with
+  | none => simp [he, hbi] at hab'
+  | some bi =>
+  obtain ⟨en, hen⟩ := ent_of_bent hbi
+  simp only [he, hbi, Bool.and_eq_true] at hab'
+  obtain ⟨-, hrow⟩ := hab'
+  have hloc : Built.Action.local T bi a.kind (strip T b) = true := by
+    unfold actOk at hrow
+    simp only [he, hbi, hen, Bool.and_eq_true] at hrow
+    exact hrow.1
+  have := (rowLocal_of_local hloc).params
+  cases hbp : b.params with
+  | nil => simp [strip, hbp] at this
+  | cons p0 P => exact ⟨p0, P, rfl⟩
+
+theorem bindings_append (T : TS) (S : Built.State) (P : List Param) :
+    ∀ (Q : List Param), T.bindings S (P ++ Q) =
+      (T.bindings S P).flatMap fun bd => (T.bindings S Q).map (bd ++ ·) := by
+  induction P with
+  | nil => intro Q; simp [TS.bindings]
+  | cons q P ih =>
+    intro Q
+    simp only [List.cons_append, TS.bindings, List.foldr_cons] at ih ⊢
+    rw [ih]
+    simp only [List.flatMap_assoc, List.map_flatMap, List.flatMap_map, List.map_map]
+    rfl
+
+theorem mem_bindings_range (T : TS) (S : Built.State) (g : Nat → Param) (len : Nat → Nat)
+    (hc : ∀ s, T.candidates S (g s) = List.range (len s)) :
+    ∀ (n : Nat) (js : List Nat), js ∈ T.bindings S ((List.range n).map g) ↔
+      js.length = n ∧ ∀ s (h : s < js.length), js[s] < len s
+  | 0, js => by simp [TS.bindings]; intro h; subst h; simp
+  | n + 1, js => by
+    rw [List.range_succ, List.map_append, List.map_singleton, bindings_append_one, hc,
+      List.mem_flatMap]
+    simp only [List.mem_map, List.mem_range]
+    constructor
+    · rintro ⟨bd, hbd, j, hj, rfl⟩
+      obtain ⟨hl, hall⟩ := (mem_bindings_range T S g len hc n bd).mp hbd
+      refine ⟨by simp [hl], fun s hs => ?_⟩
+      by_cases hsn : s < bd.length
+      · rw [List.getElem_append_left hsn]; exact hall s hsn
+      · have : s = bd.length := by simp at hs; omega
+        subst this
+        simp [hl, hj]
+    · rintro ⟨hl, hall⟩
+      refine ⟨js.take n, (mem_bindings_range T S g len hc n _).mpr ⟨by simp; omega, fun s hs => ?_⟩,
+        js[n]'(by omega), ?_, ?_⟩
+      · simp only [List.getElem_take]
+        exact hall s (by simp at hs; omega)
+      · exact hall n (by omega)
+      · conv => rhs; rw [← List.take_append_drop n js]
+        congr 1
+        rw [List.drop_eq_getElem_cons (by omega), List.drop_eq_nil_of_le (by omega)]
+
+theorem forall_zip_iff {xs js : List Nat} (hl : xs.length = js.length) {Q : Nat → Nat → Prop} :
+    (∀ p ∈ xs.zip js, Q p.1 p.2) ↔ ∀ s (h1 : s < xs.length) (h2 : s < js.length), Q xs[s] js[s] := by
+  constructor
+  · intro h s h1 h2
+    exact h (xs[s], js[s]) (List.mem_iff_getElem.mpr ⟨s, by simp; omega, by simp⟩)
+  · intro h p hp
+    obtain ⟨s, hs, rfl⟩ := List.mem_iff_getElem.mp hp
+    simp only [List.length_zip] at hs
+    simp only [List.getElem_zip]
+    exact h s (by omega) (by omega)
+
+theorem enc1_markRows {M : Model} {T : TS} (v : Nat) (bound : List (Nat × Nat)) (t : State)
+    (h : ∀ p ∈ bound, p.2 < (t.rows p.1).length) : enc1 M T (markRows v bound t) = enc1 M T t := by
+  rw [← enc1_erase, markRows_erase v bound t h, enc1_erase]
+
+/-- The run guards of step `n`, read on the run columns. -/
+theorem SKCtx.runGuards_iff (c : SKCtx M T β) {s : State} {n : Nat} {a : Act}
+    (hna : c.sp.steps[n]? = some a) {bd js : List Nat} {L : Nat} (hbd : bd.length = L)
+    (hL : 0 < L) (hjs : js.length = n) :
+    ((runGuardsK c.r0 L n c.k a.kind).all fun (v, p, x) =>
+        ((c.cols s).getD (v - c.r0) []).getD ((bd ++ js).getD p 0) 0 == x) = true ↔
+      (n + 1 < c.k ∧ a.kind ≠ .create → (s.row a.ent (bd.getD 0 0)).run 0 = 0) ∧
+      ∀ s' (h : s' < js.length) a', c.sp.steps[s']? = some a' → (s.row a'.ent js[s']).run 0 = n := by
+  have hnk : n < c.k := (List.getElem?_eq_some_iff.mp hna).1
+  have hcol : ∀ i a', c.sp.steps[i]? = some a' → i < c.k - 1 → ∀ j,
+      ((c.cols s).getD i []).getD j 0 = (s.row a'.ent j).run 0 := by
+    intro i a' ha' hi j
+    obtain ⟨a'', ha'', hre⟩ := c.runEnts_get hi
+    rw [ha'] at ha''; cases ha''
+    simp [SKCtx.cols, List.getD_eq_getElem?_getD, List.getElem?_map, hre, ← getD_runCol]
+  simp only [runGuardsK, List.all_append, Bool.and_eq_true, List.all_map, List.all_eq_true,
+    List.mem_range, Function.comp_apply, beq_iff_eq]
+  constructor
+  · rintro ⟨hown, hearl⟩
+    refine ⟨fun ⟨h1, h2⟩ => ?_, fun s' hs' a' ha' => ?_⟩
+    · have := hown (c.r0 + n, 0, 0) (by simp [h1, h2])
+      simp only [Nat.add_sub_cancel_left] at this
+      rw [hcol n a hna (by omega), getD_append_lt' (by omega)] at this
+      exact this
+    · have := hearl s' (by omega)
+      simp only [Nat.add_sub_cancel_left] at this
+      rw [hcol s' a' ha' (by omega)] at this
+      simpa [List.getD_eq_getElem?_getD, List.getElem?_append_right, hbd, hs'] using this
+  · rintro ⟨hown, hearl⟩
+    refine ⟨fun x hx => ?_, fun s' hs' => ?_⟩
+    · split at hx
+      · rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq] at hc
+        simp only [List.mem_singleton] at hx
+        subst hx
+        simp only [Nat.add_sub_cancel_left]
+        rw [hcol n a hna (by omega), getD_append_lt' (by omega)]
+        exact hown hc
+      · simp at hx
+    · simp only [Nat.add_sub_cancel_left]
+      obtain ⟨a', ha'⟩ : ∃ a', c.sp.steps[s']? = some a' :=
+        ⟨_, List.getElem?_eq_getElem (by simp only [SKCtx.k] at hnk; omega)⟩
+      rw [hcol s' a' ha' (by omega)]
+      have := hearl s' (by omega) a' ha'
+      simpa [List.getD_eq_getElem?_getD, List.getElem?_append_right, hbd, show s' < js.length by omega]
+        using this
+
+/-- The built action of step `n` steps as step `n`. -/
+theorem SKCtx.step_n (c : SKCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : Act}
+    (hna : c.sp.steps[n]? = some a) {b : Action} (hf : T.acts.find? (·.name == a.name) = some b)
+    (t : Built.State) :
+    t ∈ stepOf T b (c.enc s) ↔
+      ∃ t0, (∃ l, (l, t0) ∈ M.splitSucc β.intMax s 0 n c.sp a) ∧ t = c.enc t0 := by
+  have hnk : n < c.k := (List.getElem?_eq_some_iff.mp hna).1
+  obtain ⟨b', hf', hokb⟩ := c.act hna
+  rw [hf] at hf'; cases hf'
+  have hok := StepOk.of hokb
+  have ha := c.mem_step hna
+  obtain ⟨b'', hf'', hab⟩ := c.ok ha
+  rw [hf] at hf''; cases hf''
+  have hcp := c.copies ha
+  have hP := hok.params
+  have hparams : b.params = b.params.take (b.params.length - n) ++ earlierParams M T c.sp n := by
+    rw [← hok.hdrop, List.take_append_drop]
+  have hLlen : (b.params.take (b.params.length - n)).length = b.params.length - n := by
+    simp only [List.length_take]; omega
+  obtain ⟨p0, P', hp0⟩ := params_head hab
+  have hL : 0 < b.params.length - n := by
+    rw [← hLlen, ← hP, hp0]; simp
+  -- The earlier params bind the slots of the earlier steps' entities.
+  let len : Nat → Nat := fun s' => (((TSk T c.r0).ent? (((c.sp.steps[s']?).bind fun a =>
+    bent M T a.ent).getD 0)).map (·.slots)).getD 0
+  have hcE : ∀ s', (TSk T c.r0).candidates (enc1 (MS M) (TSk T c.r0) s)
+      ⟨((c.sp.steps[s']?).bind fun a => bent M T a.ent).getD 0, .earlier (s' + 1)⟩ =
+      List.range (len s') := by
+    intro s'
+    unfold TS.candidates
+    simp only [len]
+    cases (TSk T c.r0).ent? (((c.sp.steps[s']?).bind fun a => bent M T a.ent).getD 0) with
+    | none => rfl
+    | some en => rfl
+  have hlenE : ∀ s' a', s' < n → c.sp.steps[s']? = some a' → len s' = (s.rows a'.ent).length := by
+    intro s' a' hs' ha'
+    obtain ⟨-, bA, -, hbA, -⟩ := c.var ha' (by omega)
+    obtain ⟨en, hen⟩ := ent_of_bent hbA
+    obtain ⟨_, -, hab'⟩ := c.ok (c.mem_step ha')
+    obtain ⟨e', he'⟩ := ent_of_actOk1 hab'
+    have hm := ment_of_bent c.checked.mnames hbA
+    have := (hI.1 bA en a'.ent e' hen hm he').2.1
+    rw [length_rows_erase] at this
+    simp only [len, ha', Option.bind_some, hbA, Option.getD_some, ent?_TSk, hen, Option.map_some]
+    exact this.symm
+  have hmemE := mem_bindings_range (TSk T c.r0) (enc1 (MS M) (TSk T c.r0) s) _ len hcE n
+  have hlen_earl : ((c.sp.steps.take n).map (·.ent)).length = n := by
+    simp only [List.length_map, List.length_take]; simp only [SKCtx.k] at hnk; omega
+  have hearl_get : ∀ s' (h : s' < ((c.sp.steps.take n).map (·.ent)).length),
+      ∃ a', c.sp.steps[s']? = some a' ∧ ((c.sp.steps.take n).map (·.ent))[s'] = a'.ent := by
+    intro s' h
+    have hs' : s' < c.sp.steps.length := by simp only [SKCtx.k] at hnk; omega
+    exact ⟨c.sp.steps[s'], List.getElem?_eq_getElem hs', by simp⟩
+  have hsplit := fun t0 => mem_splitN (M := M) (m := β.intMax) (s := s) (t := t0) (sp := c.sp)
+    (n := n) c.hnd (c.guards ha) hcp
+  -- The own row's mark, at the last step.
+  have hlast : ¬ n + 1 < c.k → ∀ j, (s.row a.ent j).run 0 = 0 := by
+    intro hn j
+    have hnot : a.ent ∉ c.runEnts := by
+      rw [SKCtx.runEnts, c.mem_take_ents]
+      rintro ⟨s', a', hs', ha', he⟩
+      have := c.ent_inj ha' hna he
+      omega
+    simp [Row.run, hI.2.ne hnot]
+  have henc : ∀ {k e os r} {js bd : List Nat}, k ∈ a.slots s →
+      r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k) →
+      js.length = n → bd.getD 0 0 = k → bd.length = b.params.length - n →
+      (∀ s' (h1 : s' < ((c.sp.steps.take n).map (·.ent)).length) (h2 : s' < js.length),
+        js[s'] < (s.rows ((c.sp.steps.take n).map (·.ent))[s']).length) →
+      c.enc (markRows (nextMark n c.k) (((c.sp.steps.take n).map (·.ent)).zip js)
+          (s.put a.ent k (r.setRun 0 (nextMark n c.k)))) =
+        enc1 (MS M) (TSk T c.r0) (s.put a.ent k r) ++
+          specFold c.r0 (bd ++ js) (runAssignsK c.r0 (b.params.length - n) n c.k) (c.cols s) := by
+    intro k e os r js bd hk hr hjl hbd0 hbdl hrng
+    unfold SKCtx.enc
+    rw [enc1_markRows, enc1_put_setRun,
+      c.cols_step hI.2 hna (runs01_post hI.2 hk hcp hr) hbd0 hbdl hL hjl]
+    intro p hp
+    rw [State.length_rows_put]
+    exact (forall_zip_iff (xs := (c.sp.steps.take n).map (·.ent)) (js := js)
+      (Q := fun x j => j < (s.rows x).length) (by rw [hlen_earl, hjl])).mpr hrng p hp
+  unfold stepOf
+  conv => lhs; rw [SKCtx.enc]
+  rw [bindings_appK c.run (c.length_enc1 s), hparams, bindings_append]
+  simp only [List.mem_flatMap, List.mem_map]
+  constructor
+  · rintro ⟨_, ⟨bd, hbd, js, hjs, rfl⟩, ht⟩
+    have hbdl : bd.length = b.params.length - n := (length_mem_bindings hbd).trans hLlen
+    obtain ⟨hjl, hjr⟩ := (hmemE js).mp (by simpa [earlierParams] using hjs)
+    obtain ⟨hg, t0, ht0, rfl⟩ :=
+      (stepN_bind c hna hok (c.length_enc1 s) (c.cols s) hbdl t).mp ht
+    obtain ⟨e, he, hk, hd, os, hos, r, hr, rfl⟩ :=
+      (act_at_erase c.checked.base hI.1 ha hab (bd.getD 0 0) t0).mp
+        ⟨bd, by rw [hP]; exact hbd, rfl, ht0⟩
+    obtain ⟨hown, hearl⟩ := (c.runGuards_iff hna hbdl hL hjl).mp hg
+    have hrng : ∀ s' (h1 : s' < ((c.sp.steps.take n).map (·.ent)).length) (h2 : s' < js.length),
+        js[s'] < (s.rows ((c.sp.steps.take n).map (·.ent))[s']).length := by
+      intro s' h1 h2
+      obtain ⟨a', ha', he'⟩ := hearl_get s' h1
+      rw [he', ← hlenE s' a' (by omega) ha']
+      exact hjr s' h2
+    refine ⟨_, (hsplit _).mpr ⟨e, he, _, hk, ?_, hd, os, hos, r, hr, js, by rw [hlen_earl, hjl],
+      (forall_zip_iff (xs := (c.sp.steps.take n).map (·.ent)) (js := js)
+        (Q := fun x j => j < (s.rows x).length ∧ (s.row x j).run 0 = n)
+        (by rw [hlen_earl, hjl])).mpr fun s' h1 h2 => ⟨hrng s' h1 h2, ?_⟩, rfl⟩,
+      (henc hk hr hjl rfl hbdl hrng).symm⟩
+    · by_cases hcr : a.kind = .create
+      · exact Or.inl hcr
+      · by_cases hnk1 : n + 1 < c.k
+        · exact Or.inr (hown ⟨hnk1, hcr⟩)
+        · exact Or.inr (hlast hnk1 _)
+    · obtain ⟨a', ha', he'⟩ := hearl_get s' h1
+      rw [he']
+      exact hearl s' h2 a' ha'
+  · rintro ⟨t0, hl, rfl⟩
+    obtain ⟨e, he, k, hk, hr0, hd, os, hos, r, hr, js, hjl, hall, rfl⟩ := (hsplit t0).mp hl
+    rw [hlen_earl] at hjl
+    have hall' := (forall_zip_iff (xs := (c.sp.steps.take n).map (·.ent)) (js := js)
+      (Q := fun x j => j < (s.rows x).length ∧ (s.row x j).run 0 = n)
+      (by rw [hlen_earl, hjl])).mp hall
+    obtain ⟨bd, hbd, hbd0, ht0⟩ := (act_at_erase c.checked.base hI.1 ha hab k _).mpr
+      ⟨e, he, hk, hd, os, hos, r, hr, rfl⟩
+    rw [hP] at hbd
+    have hbdl : bd.length = b.params.length - n := (length_mem_bindings hbd).trans hLlen
+    have hrng : ∀ s' (h1 : s' < ((c.sp.steps.take n).map (·.ent)).length) (h2 : s' < js.length),
+        js[s'] < (s.rows ((c.sp.steps.take n).map (·.ent))[s']).length :=
+      fun s' h1 h2 => (hall' s' h1 h2).1
+    have hjs : js ∈ (TSk T c.r0).bindings (enc1 (MS M) (TSk T c.r0) s) (earlierParams M T c.sp n) := by
+      have := (hmemE js).mpr ⟨hjl, fun s' h2 => by
+        obtain ⟨a', ha', he'⟩ := hearl_get s' (by omega)
+        rw [hlenE s' a' (by omega) ha', ← he']
+        exact hrng s' (by omega) h2⟩
+      simpa [earlierParams] using this
+    refine ⟨_, ⟨bd, hbd, js, hjs, rfl⟩, (stepN_bind c hna hok (c.length_enc1 s) (c.cols s) hbdl _).mpr
+      ⟨(c.runGuards_iff hna hbdl hL hjl).mpr ⟨fun ⟨_, hcr⟩ => ?_, fun s' h2 a' ha' => ?_⟩, _, ht0,
+        henc hk hr hjl hbd0 hbdl hrng⟩⟩
+    · rw [hbd0]
+      rcases hr0 with h | h
+      · exact absurd h hcr
+      · exact h
+    · have := (hall' s' (by omega) h2).2
+      obtain ⟨a'', ha'', he''⟩ := hearl_get s' (by omega)
+      rw [ha'] at ha''; cases ha''
+      rw [he''] at this
+      exact this
+
+end StepN
+
 end RdraIsh.Deep
