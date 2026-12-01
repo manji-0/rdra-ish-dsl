@@ -220,6 +220,53 @@ follow. Lemma E1 holds too (`Deep/Local2Inj.lean::check2_iso`): `Core₁`'s `enc
 row list per entity (`length_reach2`). Next: choice guards and copies on other rows, an `.optional()` parent a create reads,
 and quantifiers linked up (none on the dump).
 
+## Core₃: steps that write two rows (Core₃ₐ proved)
+
+A use case may write a second row (`Act.other`, D7, D8): an update of a row that also creates a
+child naming it, a create of a parent with its first child, a delete of a row with one of its
+children. The model steps the two rows together (`Model.succ2`, `Act.post2`), and the build
+writes one action with a param per row, each guard and effect on one of them, and the child's
+owner assigned from the parent's param.
+
+**Core₃ₐ: an update of a parent that creates a child.** `Local3.lean::check3` admits the shape
+`twoOk` names: the main row is updated and reads no other row, and the other row is a create
+with no writes of its own, on an entity whose only mandatory key names the updated row
+(`Link.parentOf`). The check splits each such step into two actions of one row each
+(`splitAct`, `M3`): the parent's update (`mainAct`) and the child's create (`childAct`), whose
+parent param on the key is the updated row. It splits the built action alike (`splitB`, `T3`),
+by param (`twoParams`): the guards and effects on the parent's param, renamed to param 0
+(`mainB`), and the rest, the child's param at 0 and the parent's at 1 as the parent it is created
+with (`childB`). `twoBOk` asks that the built action be exactly the two parts. Each guard reads
+one part: a guard on the parent's param reads the parent's vars on the successor. A guard on the
+child's param reads no var of the parent's entity and quantifies over no row of it. Each effect
+writes one part: the parent's part assigns, moves or chooses the parent's own vars, and the
+child's part creates the child and assigns its vars, its owner from the parent's param. The
+split model and the split built system must pass `Core₂ₐ`'s check (`check2`). The built actions'
+names must be distinct, and each must name a model action.
+
+The proof (`Deep/Local3Ren.lean` to `Deep/Local3Sound.lean`) reduces `Core₃ₐ` to `Core₂ₐ`.
+
+- **Built side.** Under one binding, a built action that passes `twoBOk` steps as its parent's
+  part and then its child's part from the parent's successor (`two_step`, `twoStep_of`):
+  - The two groups of effects write apart (`effects_split`, `SplitOk`).
+  - Each part is its group with its params renamed (`effects_ren`, `eval_ren`).
+  - Each group's guards read what the other group leaves alone (`eval_next_congr`,
+    `eval_pre_congr`).
+- **Model side.** The model's two-row step is the parent's update, then the child's create with
+  the updated row as its owner (`mem_post2`, `succ2_split`): the forks of the two rows are a
+  product of the two rows' forks, and the child's owners are `fillOwners` of the updated slot.
+- **Each part.** Each part is a binding of an action of the split, so `Core₂ₐ`'s step at a
+  binding (`bind_step2`) gives the step of each part.
+- **Assembly.** `Inv1` holds after the parent's part, because that part is a step of `M3`
+  (`inv_succ2`). A reachable state of the model is one of `M3` (`reach_M3`). `check3_sound`
+  and `check3_iso` (Lemma E1, from `Core₁`'s `enc1_inj` on the split) follow.
+
+On 2026-11-30 the 58 systems of the dump in `Core₃ₐ` pass it. `scripts/check-lean-deep.sh`
+drops the owner assignment from the two-entity actions, and `check3` must report it.
+
+Next: the other shapes of a two-row step: a create of both rows, a delete, and an update of both
+rows.
+
 ## Next
 
 1. Quantifiers (`Core₂`) count rows the step does not bind; a check over one row does not reach

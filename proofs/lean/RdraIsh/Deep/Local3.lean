@@ -1,0 +1,267 @@
+import RdraIsh.Deep.Local2
+open RdraIsh RdraIsh.Built RdraIsh.Deep
+
+/-!
+# The local check of `Core₃ₐ`: an update of a parent that creates a child
+
+docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may update a row and create
+one child that names it (`Act.other`, `Link.parentOf`, D7): one step writes two rows. The build
+writes such a step as one action with a param per row, each guard and effect on one of them, and
+the child's owner assigned from the parent's param. The check splits the step into two actions
+of one row each (`splitAct`, `splitB`): the parent's update, and the child's create, whose
+parent param on the link key is the parent's row. The split model and the split built system
+must pass `Core₂ₐ`'s check (`check2`), the built action must be exactly the two parts, and the
+built actions must have distinct names, each a model action's. `Local3Sound.lean` proves the
+check sound (`check3_sound`).
+-/
+
+namespace RdraIsh.Built
+
+/-! ## Renaming params -/
+
+def At.ren (σ : Nat → Nat) : Built.At → Built.At
+  | .param p => .param (σ p)
+  | .next p => .next (σ p)
+  | .bound b => .bound b
+
+def Term.ren (σ : Nat → Nat) : Built.Term → Built.Term
+  | .slot v a => .slot v (a.ren σ)
+  | .index a => .index (a.ren σ)
+  | t => t
+
+def Pred.ren (σ : Nat → Nat) : Built.Pred → Built.Pred
+  | .tt => .tt
+  | .ff => .ff
+  | .cmp l op r => .cmp (l.ren σ) op (r.ren σ)
+  | .inn t ts => .inn (t.ren σ) (ts.map (·.ren σ))
+  | .not p => .not (p.ren σ)
+  | .and ps => .and (ps.attach.map fun ⟨p, _⟩ => p.ren σ)
+  | .or ps => .or (ps.attach.map fun ⟨p, _⟩ => p.ren σ)
+  | .all e p => .all e (p.ren σ)
+  | .any e p => .any e (p.ren σ)
+  | .count e p op n => .count e (p.ren σ) op n
+
+def Rhs.ren (σ : Nat → Nat) : Built.Rhs → Built.Rhs
+  | .lit v => .lit v
+  | .param q => .param (σ q)
+
+def Eff.ren (σ : Nat → Nat) : Built.Eff → Built.Eff
+  | .create p => .create (σ p)
+  | .delete p => .delete (σ p)
+  | .assign v p rhs => .assign v (σ p) (rhs.ren σ)
+  | .trans v p arms => .trans v (σ p) arms
+  | .choose v p vs => .choose v (σ p) vs
+  | .tick => .tick
+
+/-! ## The params a guard or an effect reads -/
+
+def At.param? : Built.At → Option Nat
+  | .param p => some p
+  | .next p => some p
+  | .bound _ => none
+
+def Term.params : Built.Term → List Nat
+  | .slot _ a => a.param?.toList
+  | .index a => a.param?.toList
+  | _ => []
+
+def Pred.params : Built.Pred → List Nat
+  | .cmp l _ r => l.params ++ r.params
+  | .inn t ts => t.params ++ ts.flatMap Built.Term.params
+  | .not p => p.params
+  | .and ps => ps.attach.flatMap fun ⟨p, _⟩ => p.params
+  | .or ps => ps.attach.flatMap fun ⟨p, _⟩ => p.params
+  | .all _ p => p.params
+  | .any _ p => p.params
+  | .count _ p _ _ => p.params
+  | _ => []
+
+def Term.slotVars : Built.Term → List Nat
+  | .slot v _ => [v]
+  | _ => []
+
+def Term.nextVars : Built.Term → List Nat
+  | .slot v (.next _) => [v]
+  | _ => []
+
+/-- The vars a guard reads at a slot. -/
+def Pred.slotVars : Built.Pred → List Nat
+  | .cmp l _ r => l.slotVars ++ r.slotVars
+  | .inn t ts => t.slotVars ++ ts.flatMap Built.Term.slotVars
+  | .not p => p.slotVars
+  | .and ps => ps.attach.flatMap fun ⟨p, _⟩ => p.slotVars
+  | .or ps => ps.attach.flatMap fun ⟨p, _⟩ => p.slotVars
+  | .all _ p => p.slotVars
+  | .any _ p => p.slotVars
+  | .count _ p _ _ => p.slotVars
+  | _ => []
+
+/-- The vars a guard reads on the successor. -/
+def Pred.nextVars : Built.Pred → List Nat
+  | .cmp l _ r => l.nextVars ++ r.nextVars
+  | .inn t ts => t.nextVars ++ ts.flatMap Built.Term.nextVars
+  | .not p => p.nextVars
+  | .and ps => ps.attach.flatMap fun ⟨p, _⟩ => p.nextVars
+  | .or ps => ps.attach.flatMap fun ⟨p, _⟩ => p.nextVars
+  | .all _ p => p.nextVars
+  | .any _ p => p.nextVars
+  | .count _ p _ _ => p.nextVars
+  | _ => []
+
+/-- The entities a guard quantifies over. -/
+def Pred.quantEnts : Built.Pred → List Nat
+  | .not p => p.quantEnts
+  | .and ps => ps.attach.flatMap fun ⟨p, _⟩ => p.quantEnts
+  | .or ps => ps.attach.flatMap fun ⟨p, _⟩ => p.quantEnts
+  | .all e p => e :: p.quantEnts
+  | .any e p => e :: p.quantEnts
+  | .count e p _ _ => e :: p.quantEnts
+  | _ => []
+
+/-- The var an effect writes. -/
+def Eff.var? : Built.Eff → Option Nat
+  | .assign v _ _ | .trans v _ _ | .choose v _ _ => some v
+  | _ => none
+
+/-- The row param of an effect. -/
+def Eff.row? : Built.Eff → Option Nat
+  | .create p | .delete p | .assign _ p _ | .trans _ p _ | .choose _ p _ => some p
+  | .tick => none
+
+end RdraIsh.Built
+
+namespace RdraIsh.Deep
+
+/-! ## The split of a two-entity step -/
+
+/-- The parent's part of two-entity action `a`: its update. -/
+def mainAct (a : Act) : Act := { a with name := a.name ++ "#main", other := none }
+
+/-- The child's part of two-entity action `a` with other row `o`: its create. -/
+def childAct (a : Act) (o : Other) : Act :=
+  { name := a.name ++ "#child", ent := o.ent, kind := o.kind, writes := o.writes }
+
+def splitAct (a : Act) : List Act :=
+  match a.other with
+  | some o => [mainAct a, childAct a o]
+  | none => [a]
+
+/-- The model with each two-entity action split into its two rows. -/
+def M3 (M : Model) : Model := { M with acts := M.acts.flatMap splitAct }
+
+/-- The built entity a var is the existence or a column of. -/
+def varEntOf (T : TS) (v : Nat) : Option Nat :=
+  (T.var? v).bind fun x => match x.kind with
+    | .exists e => some e
+    | .column e _ _ => some e
+    | _ => none
+
+/-- The params of built action `b` on model entities `pe` (the parent) and `ce` (the child):
+their indices, when `b` has exactly these two. -/
+def twoParams (M : Model) (T : TS) (pe ce : Nat) (b : Action) : Option (Nat × Nat) :=
+  match bent M T pe, bent M T ce, b.params with
+  | some pb, some cb, [p0, p1] =>
+    if pb == cb then none
+    else if p0.ent == pb && p1.ent == cb then some (0, 1)
+    else if p0.ent == cb && p1.ent == pb then some (1, 0)
+    else none
+  | _, _, _ => none
+
+/-- The renaming that puts param `pm` at 0 (the parent's part). -/
+def renMain (pm : Nat) (p : Nat) : Nat := if p = pm then 0 else p + 2
+
+/-- The renaming that puts param `pc` at 0 and `pm` at 1 (the child's part). -/
+def renChild (pm pc : Nat) (p : Nat) : Nat := if p = pc then 0 else if p = pm then 1 else p + 2
+
+/-- The parent's part of built action `b`: the guards and effects on the parent's param. -/
+def mainB (a : Act) (b : Action) (pm : Nat) : Action :=
+  { name := a.name ++ "#main", params := [b.params.getD pm ⟨0, .existing⟩],
+    guards := (b.guards.filter fun g => g.params.all (· == pm)).map (·.ren (renMain pm)),
+    effects := (b.effects.filter fun x => x.row? == some pm).map (·.ren (renMain pm)) }
+
+/-- The child's part of built action `b`: the guards and effects on the child's param, the
+parent's param as the parent its key binds. -/
+def childB (a : Act) (b : Action) (pm pc : Nat) : Action :=
+  { name := a.name ++ "#child",
+    params := [b.params.getD pc ⟨0, .new⟩, { b.params.getD pm ⟨0, .existing⟩ with role := .parent }],
+    guards := (b.guards.filter fun g => !g.params.all (· == pm)).map (·.ren (renChild pm pc)),
+    effects := (b.effects.filter fun x => x.row? != some pm).map (·.ren (renChild pm pc)) }
+
+/-- The built actions of the split model: a two-entity action's built action split in two. -/
+def splitB (M : Model) (T : TS) (b : Action) : List Action :=
+  match M.acts.find? (·.name == b.name) with
+  | some a => match a.other with
+    | some o => match twoParams M T a.ent o.ent b with
+      | some (pm, pc) => [mainB a b pm, childB a b pm pc]
+      | none => [b]
+    | none => [b]
+  | none => [b]
+
+def T3 (M : Model) (T : TS) : TS := { T with acts := T.acts.flatMap (splitB M T) }
+
+/-! ## The check -/
+
+/-- The two-entity steps of `Core₃ₐ`: an update of a row that creates one child naming it on its
+only mandatory key, with no writes of its own; the update reads no other row. -/
+def twoOk (M : Model) (a : Act) : Bool :=
+  match a.other with
+  | none => true
+  | some o =>
+    a.kind == .update && o.kind == .create && o.writes.isEmpty &&
+      a.guard.all (·.place != .other) &&
+      match o.link, M.ents[o.ent]? with
+      | .parentOf k, some ce => match ce.keys[k]? with
+        | some key => key.parent == a.ent && !key.optional &&
+            (ce.keys.zipIdx.all fun (k', ki) => ki == k || k'.optional)
+        | none => false
+      | _, _ => false
+
+/-- The built action of a two-entity step is its two parts: each guard on one row, each effect
+on one row, the child's on its param but for the assignment of its owner from the parent's. -/
+def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
+  match a.other with
+  | none => true
+  | some o => match twoParams M T a.ent o.ent b with
+    | some (pm, pc) =>
+      (b.params.getD pm ⟨0, .new⟩).role == .existing &&
+      (b.params.getD pc ⟨0, .existing⟩).role == .new &&
+      let pb := (b.params.getD pm ⟨0, .existing⟩).ent
+      let mainVar (v : Nat) := varEntOf T v == some pb
+      b.guards.all (fun g => if g.params.all (· == pm) then g.nextVars.all mainVar
+        else g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
+          g.quantEnts.all (· != pb)) &&
+      b.effects.all fun x =>
+        (x.row? == some pm && (match x with
+          | .assign _ _ (.param _) | .create _ | .delete _ | .tick => false
+          | _ => true) && (x.var?.all mainVar)) ||
+        (x.row? == some pc && (match x with
+          | .assign _ _ (.param q) => q == pm
+          | .delete _ | .tick => false
+          | _ => true) && (x.var?.all (!mainVar ·)))
+    | none => false
+
+/-- The local check of `Core₃ₐ`. -/
+def check3 (M : Model) (T : TS) (β : Bounds) : Bool :=
+  M.acts.all (twoOk M) && (M.acts.map (·.name)).Nodup' && (T.acts.map (·.name)).Nodup' &&
+    (T.acts.all fun b => M.acts.any (·.name == b.name)) &&
+    (M.acts.all fun a => match T.acts.find? (·.name == a.name) with
+      | some b => twoBOk M T a b
+      | none => false) &&
+    check2 (M3 M) (T3 M T) β
+
+/-- `Core₃ₐ`: the split model is in `Core₂ₐ`, and every two-entity step is of the shape the
+check splits. -/
+def Model.core3a (M : Model) : Bool := M.acts.all (twoOk M) && (M3 M).core2a
+
+def check3Why (M : Model) (T : TS) (β : Bounds) : String :=
+  if !M.core3a then "outside Core₃ₐ"
+  else if !(M.acts.map (·.name)).Nodup' || !(T.acts.map (·.name)).Nodup' then "the actions' names"
+  else if !(T.acts.all fun b => M.acts.any (·.name == b.name)) then
+    "a built action no model action names"
+  else match M.acts.find? fun a => match T.acts.find? (·.name == a.name) with
+      | some b => !twoBOk M T a b
+      | none => true with
+    | some a => s!"{a.name}: the two rows of the built action"
+    | none => if check3 M T β then "passes" else check2Why (M3 M) (T3 M T) β
+
+end RdraIsh.Deep
