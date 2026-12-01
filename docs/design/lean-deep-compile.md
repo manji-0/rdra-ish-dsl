@@ -287,10 +287,22 @@ leaves the links out (`linkG`, `restB`), and the child's part is an update of on
 On 2026-12-01 the dump's systems in `Core₃ₐ` rise to 91. `scripts/check-lean-deep.sh` also
 drops the links from the two-entity actions that update both rows, and `check3` must report it.
 
+**Core₃ₐ: a delete of a parent with an update of one of its children.** `twoOk` also admits a
+step that deletes its main row and updates one child naming it, as above, the child linked to
+it. The built action's parent's part only deletes the parent's row (`twoBOk`). A delete applies
+after the other effects, but writes only the vars of its row's entity (`delVars`), so it commutes
+with the child's writes and picks (`delStep_applyPick`, `getV_delStep_ne`). The action's
+successors are the delete's, then the child's part's from it (`effects_split_del`), and under one
+binding it steps as its two parts (`two_step_del`, `twoStepD_of`). On the model side the step is
+the delete, where the delete guard of D9 holds (`deleteOkExcept_none`), then the child's update
+(`mem_post2D`, `succ2_splitD`, `two_act_stepD`).
+
+On 2026-12-01 the dump's systems in `Core₃ₐ` rise to 106. The plant that drops the links covers
+these steps too.
+
 Next: the other shapes of a two-row step:
 
-- a delete of the parent with an update of a child (16 systems);
-- a create of a parent with an update of a child (9);
+- a create of a parent with an update of a child (9 systems), which re-parents the child;
 - guards on a child's writes (33).
 
 ## Next

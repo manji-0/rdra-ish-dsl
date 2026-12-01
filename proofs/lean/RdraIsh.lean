@@ -70,4 +70,5 @@ import RdraIsh.Deep.Local3Step
 import RdraIsh.Deep.Local3Bind
 import RdraIsh.Deep.Local3Model
 import RdraIsh.Deep.Local3Built
+import RdraIsh.Deep.Local3Del
 import RdraIsh.Deep.Local3Sound

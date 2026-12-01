@@ -451,6 +451,9 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.two_step
 #print axioms RdraIsh.Deep.succ2_split
 #print axioms RdraIsh.Deep.two_act_step
+#print axioms RdraIsh.Deep.two_act_stepU
+#print axioms RdraIsh.Deep.two_act_stepD
+#print axioms RdraIsh.Deep.effects_split_del
 #print axioms RdraIsh.Deep.quant_eval
 #print axioms RdraIsh.Deep.succ_enc2
 #print axioms RdraIsh.Deep.parent_read_eval
