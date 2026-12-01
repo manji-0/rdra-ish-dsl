@@ -268,8 +268,30 @@ one. A create's quantifiers are linked to `next 0` in its built guard, which `qu
 accepts beside `param 0` (they name one slot). `scripts/check-lean-deep.sh` drops the owner
 assignment from the two-entity actions, and `check3` must report it.
 
-Next: the other shapes of a two-row step: a delete, an update of both rows, and a create of a
-parent with an update of a child.
+**Core₃ₐ: an update of a parent and of one of its children.** `twoOk` also admits a step that
+updates its main row and one child naming it on a key (`Link.parentOf`), whose writes have no
+guards. The model asks that the child name the parent (`Model.linkOk`); the build writes this as
+a link, `cmp (slot ov (param pc)) eq (index (param pm))` on the child's owner var (`linkVar`).
+`twoBOk` asks for at least one link, each on the owner var of the key (`ownerVar`). The split
+leaves the links out (`linkG`, `restB`), and the child's part is an update of one row
+(`childAct`, `childB` with the child's param alone, `childBd`).
+
+- **Built side.** Under one binding, the built action steps where its links hold, as its
+  parent's part and then its child's (`two_step_b`). A link holds iff the child's row names the
+  parent's slot (`link_eval`, from `owner_cmp`).
+- **Model side.** The model's step is the parent's update, then the child's update, at a child
+  slot that names the parent (`mem_post2U`, `succ2_splitU`).
+- **Assembly.** `two_act_stepU`, and the two steps of `M3` (`main_step_M3U`,
+  `child_step_M3U`).
+
+On 2026-12-01 the dump's systems in `Core₃ₐ` rise to 91. `scripts/check-lean-deep.sh` also
+drops the links from the two-entity actions that update both rows, and `check3` must report it.
+
+Next: the other shapes of a two-row step:
+
+- a delete of the parent with an update of a child (16 systems);
+- a create of a parent with an update of a child (9);
+- guards on a child's writes (33).
 
 ## Next
 

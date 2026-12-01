@@ -2,17 +2,18 @@ import RdraIsh.Deep.Local2
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
-# The local check of `Core₃ₐ`: an update or create of a parent that creates a child
+# The local check of `Core₃ₐ`: a step that writes a parent and one of its children
 
-docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may update or create a row
-and create one child that names it (`Act.other`, `Link.parentOf`, D7): one step writes two rows. The build
-writes such a step as one action with a param per row, each guard and effect on one of them, and
-the child's owner assigned from the parent's param. The check splits the step into two actions
-of one row each (`splitAct`, `splitB`): the parent's update or create, and the child's create, whose
-parent param on the link key is the parent's row. The split model and the split built system
-must pass `Core₂ₐ`'s check (`check2`), the built action must be exactly the two parts, and the
-built actions must have distinct names, each a model action's. `Local3Sound.lean` proves the
-check sound (`check3_sound`).
+docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may write a row and one child
+that names it (`Act.other`, `Link.parentOf`, D7): update or create the row and create the child,
+or update both. The build writes such a step as one action with a param per row, each guard and
+effect on one of them, a created child's owner assigned from the parent's param, and an updated
+child linked to it by a guard on its owner var (`linkVar`). The check splits the step into two
+actions of one row each (`splitAct`, `splitB`): the parent's part, and the child's, whose parent
+param, for a created child, is the parent's row. The split model and the split built system
+must pass `Core₂ₐ`'s check (`check2`), the built action must be exactly the two parts and the
+links, and the built actions must have distinct names, each a model action's.
+`Local3Sound.lean` proves the check sound (`check3_sound`).
 -/
 
 namespace RdraIsh.Built
@@ -137,7 +138,7 @@ namespace RdraIsh.Deep
 /-- The parent's part of two-entity action `a`: its update or create. -/
 def mainAct (a : Act) : Act := { a with name := a.name ++ "#main", other := none }
 
-/-- The child's part of two-entity action `a` with other row `o`: its create. -/
+/-- The child's part of two-entity action `a` with other row `o`: its create or update. -/
 def childAct (a : Act) (o : Other) : Act :=
   { name := a.name ++ "#child", ent := o.ent, kind := o.kind, writes := o.writes }
 
@@ -179,12 +180,23 @@ def mainB (a : Act) (b : Action) (pm : Nat) : Action :=
     guards := (b.guards.filter fun g => g.params.all (· == pm)).map (·.ren (renMain pm)),
     effects := (b.effects.filter fun x => x.row? == some pm).map (·.ren (renMain pm)) }
 
-/-- The child's part of built action `b`: the guards and effects on the child's param, the
-parent's param as the parent its key binds. -/
+/-- A guard that links the child's row to the parent's: the child's owner var at its param is the
+parent's param's slot. -/
+def linkVar (pm pc : Nat) : Pred → Option Nat
+  | .cmp (.slot ov (.param p)) .eq (.index (.param q)) => if p = pc ∧ q = pm then some ov else none
+  | _ => none
+
+def linkG (pm pc : Nat) (g : Pred) : Bool := (linkVar pm pc g).isSome
+
+/-- The child's part of built action `b`: the guards and effects on the child's param but the
+links, and for a created child the parent's param as the parent its key binds. -/
 def childB (a : Act) (b : Action) (pm pc : Nat) : Action :=
   { name := a.name ++ "#child",
-    params := [b.params.getD pc ⟨0, .new⟩, { b.params.getD pm ⟨0, .existing⟩ with role := .parent }],
-    guards := (b.guards.filter fun g => !g.params.all (· == pm)).map (·.ren (renChild pm pc)),
+    params := b.params.getD pc ⟨0, .new⟩ ::
+      (if a.other.any (·.kind == .create) then
+        [{ b.params.getD pm ⟨0, .existing⟩ with role := .parent }] else []),
+    guards := (b.guards.filter fun g => !g.params.all (· == pm) && !linkG pm pc g).map
+      (·.ren (renChild pm pc)),
     effects := (b.effects.filter fun x => x.row? != some pm).map (·.ren (renChild pm pc)) }
 
 /-- The built actions of the split model: a two-entity action's built action split in two. -/
@@ -201,23 +213,26 @@ def T3 (M : Model) (T : TS) : TS := { T with acts := T.acts.flatMap (splitB M T)
 
 /-! ## The check -/
 
-/-- The two-entity steps of `Core₃ₐ`: an update of a row, or a create of a row with no mandatory
-key, that creates one child naming it on its only mandatory key, with no writes of its own; the
-main row's guard reads no other row. -/
+/-- The two-entity steps of `Core₃ₐ`, whose main row's guard reads no other row:
+- an update of a row, or a create of a row with no mandatory key, that creates one child naming
+  it on its only mandatory key, with no writes of its own;
+- an update of a row and of one child naming it on a key, whose writes have no guards. -/
 def twoOk (M : Model) (a : Act) : Bool :=
   match a.other with
   | none => true
   | some o =>
-    (a.kind == .update ||
-      (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
-    o.kind == .create && o.writes.isEmpty &&
-      a.guard.all (·.place != .other) &&
-      match o.link, M.ents[o.ent]? with
-      | .parentOf k, some ce => match ce.keys[k]? with
-        | some key => key.parent == a.ent && !key.optional &&
-            (ce.keys.zipIdx.all fun (k', ki) => ki == k || k'.optional)
-        | none => false
-      | _, _ => false
+    a.guard.all (·.place != .other) &&
+    match o.link, M.ents[o.ent]? with
+    | .parentOf k, some ce => match ce.keys[k]? with
+      | some key => key.parent == a.ent &&
+        ((a.kind == .update ||
+            (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
+          o.kind == .create && o.writes.isEmpty && !key.optional &&
+          (ce.keys.zipIdx.all fun (k', ki) => ki == k || k'.optional) ||
+         a.kind == .update && o.kind == .update &&
+          o.writes.all fun w => w.choices.all (·.guard.isNone))
+      | none => false
+    | _, _ => false
 
 /-- The built action of a two-entity step is its two parts: each guard on one row, each effect
 on one row, the child's on its param but for the assignment of its owner from the parent's. -/
@@ -228,18 +243,26 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
     | some (pm, pc) =>
       (b.params.getD pm ⟨0, .new⟩).role ==
         (if a.kind = .create then .new else .existing) &&
-      (b.params.getD pc ⟨0, .existing⟩).role == .new &&
+      (b.params.getD pc ⟨0, .existing⟩).role ==
+        (if o.kind = .create then .new else .existing) &&
       let pb := (b.params.getD pm ⟨0, .existing⟩).ent
+      let cb := (b.params.getD pc ⟨0, .existing⟩).ent
       let mainVar (v : Nat) := varEntOf T v == some pb
+      let links := b.guards.filter (linkG pm pc)
+      (if o.kind = .create then links.isEmpty
+        else !links.isEmpty && match ownerVar T cb pb with
+          | some ov => links.all (linkVar pm pc · == some ov)
+          | none => false) &&
       b.guards.all (fun g => if g.params.all (· == pm) then g.nextVars.all mainVar
-        else g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
+        else linkG pm pc g || g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
           g.quantEnts.all (· != pb)) &&
       b.effects.all fun x =>
         (x.row? == some pm && (match x with
           | .assign _ _ (.param _) | .delete _ | .tick => false
           | _ => true) && (x.var?.all mainVar)) ||
         (x.row? == some pc && (match x with
-          | .assign _ _ (.param q) => q == pm
+          | .assign _ _ (.param q) => q == pm && o.kind == .create
+          | .create _ => o.kind == .create
           | .delete _ | .tick => false
           | _ => true) && (x.var?.all (!mainVar ·)))
     | none => false
