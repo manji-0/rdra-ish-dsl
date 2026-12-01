@@ -8,7 +8,7 @@ open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 docs/design/lean-deep-compile.md, "Core₃". A model that passes `check3` steps as its split model
 `M3`, which passes `Core₂ₐ`'s check: a one-row action as itself, a two-entity one as its parent's
-update, then its child's create with the updated row as its owner (`succ2_split`). Under each
+update or create, then its child's create with the parent's row as its owner (`succ2_split`). Under each
 binding the built two-entity action steps as its two parts (`two_step`), each of which is a
 binding of an action of `M3` (`bind_step2`).
 -/
@@ -119,7 +119,7 @@ theorem parentChoices_two {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
   obtain ⟨key, hkey, hkp, hko⟩ := h.key
   simp [parentChoices, filter_mandatory eo.keys k hkey hko h.opt, cartesian, hkp]
 
-/-- The parent's row stays present after its update. -/
+/-- The parent's row is present after its update or create. -/
 theorem present_after_main {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
     (h3 : Core2a (M3 M)) (ha : a ∈ M.acts) (h : TwoAct M a o k eo) {m : Nat} {e : Ent}
     {s : State} {i : Nat} (hi : i ∈ a.slots s) {r1 : Row}
@@ -128,17 +128,36 @@ theorem present_after_main {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent
     i ∈ (s.put a.ent i r1).presentSlots a.ent := by
   obtain ⟨hil, hex⟩ := Act.ex_of_mem_slots hi
   have hmain := mainAct_mem ha h.other
-  obtain ⟨p, -, -, -, rfl⟩ := (mem_post_upd (a := paramAct (mainAct a)) h.kind
+  obtain ⟨p, -, -, -, rfl⟩ := (mem_post_nc (a := paramAct (mainAct a)) h.kind_ne
     (h3.copies (mainAct a) hmain) r1).mp hr1
   simp only [State.presentSlots, List.mem_filter, List.mem_range, State.length_rows_put]
   refine ⟨hil, ?_⟩
   rw [State.row_put_same _ _ _ _ (State.lt_length_of_rows' hil) hil]
-  simp only [h.kind, reduceCtorEq, ↓reduceIte] at hex
-  simp [hex]
+  rcases h.kind with hu | hc
+  · simp only [hu, reduceCtorEq, ↓reduceIte] at hex
+    simp [pickRow, startRow, paramAct, mainAct, hu, hex]
+  · simp [pickRow, startRow, paramAct, mainAct, hc]
+
+/-- The main row's owners are the one choice of its part. -/
+theorem main_owner_mem {a : Act} {o : Other} {k : Nat} {eo : Ent} (hc1 : Core1 (M2 (M3 M)))
+    (ha : a ∈ M.acts) (h : TwoAct M a o k eo) {e : Ent} (he : M.ents[a.ent]? = some e)
+    (s : State) : e.baseOwners ∈ (paramAct (mainAct a)).ownerChoices e s := by
+  rcases h.kind with hu | hcr
+  · simp [Act.ownerChoices, paramAct, mainAct, hu]
+  · have hcr' : (paramAct (mainAct a)).kind = .create := by simp [paramAct, mainAct, hcr]
+    rw [ownerChoices_create hc1 (List.mem_map_of_mem (mainAct_mem ha h.other)) hcr']
+    have hopt := h.keys hcr e he
+    have hf : e.keys.filter (!·.optional) = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro kk hkk
+      simp [hopt kk hkk]
+    rw [hf]
+    simp only [List.map_nil, cartesian, List.map_cons, List.mem_singleton]
+    exact (fill_optional e.keys [] hopt).symm
 
 /-- The first of the two steps of `M3` a two-entity step of `Core₃ₐ` takes. -/
 theorem main_step_M3 {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (M3 M))
-    (ha : a ∈ M.acts) (h : TwoAct M a o k eo) {m : Nat} {s : State} {e : Ent}
+    (hc1 : Core1 (M2 (M3 M))) (ha : a ∈ M.acts) (h : TwoAct M a o k eo) {m : Nat} {s : State} {e : Ent}
     (he : M.ents[a.ent]? = some e) {i : Nat} (hi : i ∈ a.slots s)
     (hpc : parentCond M s (mainAct a) i e.baseOwners = true) {r1 : Row}
     (hr1 : r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
@@ -146,8 +165,8 @@ theorem main_step_M3 {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (M3
     ∃ l, (l, s.put a.ent i r1) ∈ (M3 M).succ m s := by
   obtain ⟨jm, hjm⟩ := List.mem_iff_getElem?.mp (mainAct_mem ha h.other)
   obtain ⟨l, hl, -⟩ := (succ_core2a_label h3 jm).mpr ⟨mainAct a, hjm, e, he, i, hi,
-    fun hd => by simp [mainAct, h.kind] at hd, e.baseOwners,
-    by simp [Act.ownerChoices, paramAct, mainAct, h.kind], hpc, r1, hr1, rfl⟩
+    fun hd => absurd hd h.kind_ne, e.baseOwners, main_owner_mem hc1 ha h he s, hpc, r1, hr1,
+    rfl⟩
   exact ⟨l, hl⟩
 
 /-- The two steps of `M3` a two-entity step of `Core₃ₐ` takes. -/
@@ -166,10 +185,7 @@ theorem two_steps_M3 {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (M3
   obtain ⟨jm, hjm⟩ := List.mem_iff_getElem?.mp hmain
   obtain ⟨jc, hjc⟩ := List.mem_iff_getElem?.mp hchild
   refine ⟨?_, ?_⟩
-  · obtain ⟨l, hl, -⟩ := (succ_core2a_label h3 jm).mpr ⟨mainAct a, hjm, e, he, i, hi,
-      fun hd => by simp [mainAct, h.kind] at hd, e.baseOwners,
-      by simp [Act.ownerChoices, paramAct, mainAct, h.kind], hpc, r1, hr1, rfl⟩
-    exact ⟨l, hl⟩
+  · exact main_step_M3 h3 hc1 ha h he hi hpc hr1
   · have hpar := (parentChoices_two h (s.put a.ent i r1) i).mpr
       (present_after_main h3 ha h hi hr1)
     have hcr : (paramAct (childAct a o)).kind = .create := by simp [paramAct, childAct, h.okind]
@@ -344,7 +360,8 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
   have hroles := hbok
   simp only [twoBOk, hao, htw, Bool.and_eq_true, beq_iff_eq] at hroles
   obtain ⟨⟨hrm, hrc⟩, -⟩ := hroles
-  have hpm : b.params.getD pm ⟨0, .existing⟩ = ⟨pb, .existing⟩ := by
+  have hpm : b.params.getD pm ⟨0, .existing⟩ =
+      ⟨pb, if a.kind = .create then .new else .existing⟩ := by
     rcases hcase with ⟨rfl, rfl, h0, -⟩ | ⟨rfl, rfl, -, h1⟩ <;>
       simp only [hps, List.getD_cons_zero, List.getD_cons_succ] at hrm ⊢ <;>
       cases p0 <;> cases p1 <;> simp_all
@@ -373,14 +390,19 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
   cases hfc
   have hcase' : (pm = 0 ∧ pc = 1) ∨ (pm = 1 ∧ pc = 0) := by
     rcases hcase with ⟨h1, h2, -⟩ | ⟨h1, h2, -⟩ <;> simp [h1, h2]
-  have hmk : (mainAct a).kind ≠ .create := by simp [mainAct, h.kind]
+  have hmps : (mainAct a).kind = .create → [] ∈ parentChoices e s := by
+    intro hcr
+    have hopt := h.keys hcr e he
+    have hf : e.keys.filter (!·.optional) = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro kk hkk
+      simp [hopt kk hkk]
+    simp [parentChoices, hf, cartesian]
   have hck : (childAct a o).kind = .create := by simp [childAct, h.okind]
   -- The bindings: the parent's present slots and the child's lowest absent one.
   have hcm : T.candidates (enc1 M T s) (b.params.getD pm ⟨0, .existing⟩) = a.slots s := by
     rw [hpm]
-    have := candidates_row (M := M2 (M3 M)) (T := T3 M T) hs.base hI (a := a) he hpb hen
-    simp only [h.kind, reduceCtorEq, ↓reduceIte] at this
-    exact this
+    exact candidates_row (M := M2 (M3 M)) (T := T3 M T) hs.base hI (a := a) he hpb hen
   have hcc : T.candidates (enc1 M T s) (b.params.getD pc ⟨0, .existing⟩) =
       (childAct a o).slots s := by
     rw [hpc']
@@ -388,7 +410,7 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
       hcb henc
     simp only [hck, ↓reduceIte] at this
     exact this
-  have hom : ownersOf (mainAct a) e [] = e.baseOwners := by simp [ownersOf, mainAct, h.kind]
+  have hom : ownersOf (mainAct a) e [] = e.baseOwners := ownersOf_main h he
   have hoc : ∀ x, ownersOf (childAct a o) eo [x] = fillOwners eo.keys [x] := by
     intro x; simp [ownersOf, childAct, h.okind]
   have hrow : ∀ x r1 y, (s.put a.ent x r1).row (childAct a o).ent y = s.row o.ent y := by
@@ -421,9 +443,9 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
         constructor
         · rintro ⟨x, hx, y, hy, t1, ht1, ht⟩
           obtain ⟨hpcm, -, r1, hr1, rfl⟩ := (bind_step3 hs.base h3 hI hmain habm he (k := x)
-            (ps := []) hx (fun hcr => absurd hcr hmk) (fun _ => rfl) t1).mp ht1
+            (ps := []) hx hmps (fun _ => rfl) t1).mp ht1
           rw [hom] at hpcm hr1
-          obtain ⟨l1, hl1⟩ := main_step_M3 h3 ha h he hx hpcm hr1
+          obtain ⟨l1, hl1⟩ := main_step_M3 h3 hs.base.core ha h he hx hpcm hr1
           have hI1 : Inv1 M T β.intMax (s.put a.ent x r1) := inv_succ2 hs.base h3 hI hl1
           obtain ⟨-, -, r2, hr2, rfl⟩ := (bind_step3 hs.base h3 hI1 hchild habc h.oent (k := y)
             (ps := [x]) (by rw [slots_put_ne hne]; exact hy)
@@ -433,12 +455,12 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
           exact ⟨_, ⟨e, he, x, hx, hpcm, r1, hr1, y, hy, r2, hr2, rfl⟩, rfl⟩
         · rintro ⟨t0, ⟨e', he', x, hx, hpcm, r1, hr1, y, hy, r2, hr2, rfl⟩, rfl⟩
           rw [he] at he'; cases he'
-          obtain ⟨l1, hl1⟩ := main_step_M3 h3 ha h he hx hpcm hr1
+          obtain ⟨l1, hl1⟩ := main_step_M3 h3 hs.base.core ha h he hx hpcm hr1
           have hI1 : Inv1 M T β.intMax (s.put a.ent x r1) := inv_succ2 hs.base h3 hI hl1
           refine ⟨x, hx, y, hy, enc1 M T (s.put a.ent x r1), ?_, ?_⟩
           · exact (bind_step3 hs.base h3 hI hmain habm he (k := x) (ps := []) hx
-              (fun hcr => absurd hcr hmk) (fun _ => rfl) _).mpr
-              ⟨by rw [hom]; exact hpcm, fun hd => absurd hd (by simp [mainAct, h.kind]), r1,
+              hmps (fun _ => rfl) _).mpr
+              ⟨by rw [hom]; exact hpcm, fun hd => absurd hd h.kind_ne, r1,
                 by rw [hom]; exact hr1, rfl⟩
           · exact (bind_step3 hs.base h3 hI1 hchild habc h.oent (k := y) (ps := [x])
               (by rw [slots_put_ne hne]; exact hy)

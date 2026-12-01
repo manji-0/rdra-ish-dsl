@@ -227,10 +227,12 @@ def quantsPair (M : Model) (T : TS) (m d : Nat) (tgt : Built.At) (qs : List Quan
     got.all (fun g => qs.any fun q => readsQuantAs M T m d tgt q g)
 
 /-- The quantifiers of the model action's param reads are, one for one, the built action's
-quantifiers of its param reads. -/
+quantifiers of its param reads, linked to the row's slot (`param 0`, or `next 0` as a create's
+built guards name it). -/
 def quantsOk (M : Model) (T : TS) (m : Nat) (a : Act) (b : Action) : Bool :=
-  quantsPair M T m 0 (.param 0) ((a.guard.filter (·.place == .param)).flatMap (·.quants))
-    ((b.guards.filter fun g => !isOtherRead g).flatMap Built.Pred.split2)
+  let qs := (a.guard.filter (·.place == .param)).flatMap (·.quants)
+  let got := (b.guards.filter fun g => !isOtherRead g).flatMap Built.Pred.split2
+  quantsPair M T m 0 (.param 0) qs got || quantsPair M T m 0 (.next 0) qs got
 
 /-- Does built parent read `(pb', ov', rest)` read model read `rd` of an action on entity `e`
 (built `bi`)? `rest` reads the parent row alone and agrees with the read's body on every value
