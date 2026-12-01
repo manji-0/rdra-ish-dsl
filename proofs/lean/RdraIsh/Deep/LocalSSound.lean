@@ -136,15 +136,15 @@ structure SCtx (M : Model) (T : TS) (β : Bounds) where
     (b.guards.all (!·.readsFrom (T.vars.length - (sp.steps.length - 1))) &&
       b.effects.all (!·.runFrom (T.vars.length - (sp.steps.length - 1))) &&
       b.params.all notEarlier)) = true
-  hc1 : check1 (MS M) (TSk T (T.vars.length - (sp.steps.length - 1))) β = true
+  hc2 : check2 (MS M) (TSk T (T.vars.length - (sp.steps.length - 1))) β = true
 
 theorem SCtx.of (h : checkS M T β = true) : Nonempty (SCtx M T β) := by
   unfold checkS at h
   split at h
   · rename_i sp hspl
     simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hk, hle⟩, hnd⟩, hnames⟩, hvars⟩, hents⟩, hacts⟩, hother⟩, hc1⟩ := h
-    exact ⟨⟨sp, hspl, hk, hle, hnd, hnames, hvars, hents, hacts, hother, hc1⟩⟩
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hk, hle⟩, hnd⟩, hnames⟩, hvars⟩, hents⟩, hacts⟩, hother⟩, hc2⟩ := h
+    exact ⟨⟨sp, hspl, hk, hle, hnd, hnames, hvars, hents, hacts, hother, hc2⟩⟩
   · simp at h
 
 /-- The number of steps. -/
