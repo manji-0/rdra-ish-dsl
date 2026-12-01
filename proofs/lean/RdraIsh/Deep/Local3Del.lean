@@ -12,7 +12,7 @@ delete writes only the vars of its row's entity (`delStep_applyPick`, `getV_delS
 
 namespace RdraIsh.Deep
 
-variable {T : TS}
+variable {M : Model} {T : TS}
 
 /-! ## A delete commutes with writes of other vars -/
 
@@ -252,7 +252,7 @@ theorem effects_split_del {b : Action} {bd : List Nat} {S : Built.State} {P : Bu
 
 /-! ## One binding of a two-entity action that deletes its parent's row -/
 
-structure TwoStepD (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.State) (pm pc : Nat)
+structure TwoStepD (M : Model) (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.State) (pm pc : Nat)
     (q : Nat → Bool) (cbd : List Nat) : Prop where
   split : SplitDel T b bd S (fun x => x.row? == some pm) q pm
   mainGuards : ∀ g ∈ b.guards, mainG a pm g = true → ∀ v ∈ g.nextVars, q v = true
@@ -262,25 +262,25 @@ structure TwoStepD (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.St
   mainRen : ∀ x ∈ b.effects, x.row? = some pm →
     RenOk (renMain pm) b (mainB a b pm) bd [bd.getD pm 0] x
   childRen : ∀ x ∈ b.effects, x.row? ≠ some pm →
-    RenOk (renChild pm pc) b (childB a b pm pc) bd cbd x
+    RenOk (renChild pm pc) b (childB M a b pm pc) bd cbd x
   mainGRen : ∀ g ∈ b.guards, mainG a pm g = true →
     ∀ p ∈ g.params, [bd.getD pm 0].getD (renMain pm p) 0 = bd.getD p 0
   childGRen : ∀ g ∈ b.guards, mainG a pm g = false →
     ∀ p ∈ g.params, cbd.getD (renChild pm pc p) 0 = bd.getD p 0
   noLink : ∀ g ∈ b.guards, linkG pm pc g = false
-  noMove : ∀ x ∈ b.effects, isMove a pm pc x = false
-  noUnlink : ∀ g ∈ b.guards, isUnlink a pc g = false
+  noMove : ∀ x ∈ b.effects, isMove M a pm pc x = false
+  noUnlink : ∀ g ∈ b.guards, isUnlink M a pc g = false
   inj : pm ≠ pc
 
 /-- Under one binding, a two-entity action that deletes its parent's row steps as the delete,
 then its child's part from it. -/
 theorem two_step_del {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {pm pc : Nat}
-    {q : Nat → Bool} {cbd : List Nat} (h : TwoStepD T a b bd S pm pc q cbd) (t : Built.State) :
+    {q : Nat → Bool} {cbd : List Nat} (h : TwoStepD M T a b bd S pm pc q cbd) (t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
           (mainB a b pm).guards.all fun g => T.eval S t1 [bd.getD pm 0] [] g),
-        t ∈ (T.effects (childB a b pm pc) cbd t1).filter (fun t =>
-          (childB a b pm pc).guards.all fun g => T.eval t1 t cbd [] g) := by
+        t ∈ (T.effects (childB M a b pm pc) cbd t1).filter (fun t =>
+          (childB M a b pm pc).guards.all fun g => T.eval t1 t cbd [] g) := by
   have hsp := h.split
   -- Each part's effects are its group's, renamed.
   have hmain : ∀ S', T.effects (mainB a b pm) [bd.getD pm 0] S' =
@@ -290,7 +290,7 @@ theorem two_step_del {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {p
     intro x hx
     have hx' := List.mem_filter.mp hx
     exact h.mainRen x hx'.1 (by simpa using hx'.2)
-  have hchild : ∀ S', T.effects (childB a b pm pc) cbd S' =
+  have hchild : ∀ S', T.effects (childB M a b pm pc) cbd S' =
       T.effects { b with effects := b.effects.filter fun x => !(x.row? == some pm) } bd S' := by
     intro S'
     apply effects_ren (renChild_inj h.inj) S' (by
@@ -347,7 +347,7 @@ theorem two_step_del {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {p
     rw [eval_ren g [] (h.mainGRen g hg'.1 hg'.2),
       eval_next_congr g [] fun v hv k => (hC v (h.mainGuards g hg'.1 hg'.2 v hv) k).symm]
   have hGc : ∀ t1 t, (∀ v, q v = false → ∀ k, getV t1 v k = getV S v k) →
-      ((childB a b pm pc).guards.all fun g =>
+      ((childB M a b pm pc).guards.all fun g =>
           T.eval t1 t cbd [] g) =
         ((b.guards.filter fun g => !mainG a pm g).all fun g => T.eval S t bd [] g) := by
     intro t1 t hA
@@ -403,11 +403,11 @@ variable {M : Model}
 
 theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (hkd : a.kind = .delete) (bd : List Nat) (S : Built.State) :
-    TwoStepD T a (restB a b pm pc) bd S pm pc
-      (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd o bd pm pc) := by
+    (hbok : twoBOk M T a b = true) (hkd : a.kind = .delete) (hmv : moves M a = false)
+    (bd : List Nat) (S : Built.State) :
+    TwoStepD M T a (restB M a b pm pc) bd S pm pc
+      (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd M a o bd pm pc) := by
   obtain ⟨pb, cb, p0, p1, hpb, hcb, hne, hps, hcase⟩ := twoParams_spec htw
-  have hmv : moves a = false := by simp [moves, hkd]
   rw [restB_eq hmv]
   have h := hbok
   simp only [twoBOk, hao, htw, Bool.and_eq_true] at h
@@ -529,21 +529,21 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
           | lit =>
             simp only [effBinds, List.mem_singleton] at hp
             subst hp
-            simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+            simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
           | param q =>
             obtain ⟨rfl, hcr⟩ := hq v p' q rfl
             simp only [effBinds, List.mem_cons, List.not_mem_nil, or_false] at hp
             rcases hp with rfl | rfl
-            · simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+            · simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
             · simp only [renChild, if_neg hpmc, ↓reduceIte]
-              exact childBd_one hcr _ _ _
+              exact childBd_one hcr hmv _ _ _
         | tick => simp at hr
         | _ =>
           simp only [Option.some.injEq] at hr
           subst hr
           simp only [effBinds, List.mem_singleton] at hp
           subst hp
-          simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+          simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
       · have hp' : p = pc := by
           cases x <;> simp only [Built.Eff.row?, Option.some.injEq, reduceCtorEq,
             Option.toList_some, List.mem_singleton] at hr hp <;> exact hp.trans hr
@@ -563,7 +563,7 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
     have hp' := this.1.1 p hp
     simp only [beq_iff_eq] at hp'
     subst hp'
-    simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+    simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
   · intro g hgm
     simpa using (List.mem_filter.mp hgm).2
   · intro x _

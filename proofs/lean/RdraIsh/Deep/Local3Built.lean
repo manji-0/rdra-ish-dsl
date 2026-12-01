@@ -85,13 +85,13 @@ theorem effReads_var {x : Built.Eff} {v : Nat} (hv : v ∈ effReads x) : v ∈ x
 
 /-- Built action `b` of two-entity action `a` without its links, and without a move's assignment
 and its unlink guards. -/
-def restB (a : Act) (b : Action) (pm pc : Nat) : Action :=
-  { b with guards := b.guards.filter (fun g => !linkG pm pc g && !isUnlink a pc g),
-           effects := b.effects.filter fun x => !isMove a pm pc x }
+def restB (M : Model) (a : Act) (b : Action) (pm pc : Nat) : Action :=
+  { b with guards := b.guards.filter (fun g => !linkG pm pc g && !isUnlink M a pc g),
+           effects := b.effects.filter fun x => !isMove M a pm pc x }
 
 /-- Without a move, only the links are left out. -/
-theorem restB_eq {a : Act} (h : moves a = false) (b : Action) (pm pc : Nat) :
-    restB a b pm pc = { b with guards := b.guards.filter fun g => !linkG pm pc g } := by
+theorem restB_eq {a : Act} (h : moves M a = false) (b : Action) (pm pc : Nat) :
+    restB M a b pm pc = { b with guards := b.guards.filter fun g => !linkG pm pc g } := by
   simp only [restB, isUnlink, h, Bool.false_and, Bool.not_false, Bool.and_true]
   congr 1
   exact List.filter_eq_self.mpr fun x _ => by
@@ -99,8 +99,8 @@ theorem restB_eq {a : Act} (h : moves a = false) (b : Action) (pm pc : Nat) :
     | assign v p rhs => cases rhs <;> simp [isMove, h]
     | _ => simp [isMove]
 
-theorem isMove_row {a : Act} {pm pc : Nat} {x : Built.Eff} (h : isMove a pm pc x = true) :
-    ∃ v, x = .assign v pc (.param pm) ∧ moves a = true := by
+theorem isMove_row {a : Act} {pm pc : Nat} {x : Built.Eff} (h : isMove M a pm pc x = true) :
+    ∃ v, x = .assign v pc (.param pm) ∧ moves M a = true := by
   cases x with
   | assign v p rhs =>
     cases rhs with
@@ -111,7 +111,7 @@ theorem isMove_row {a : Act} {pm pc : Nat} {x : Built.Eff} (h : isMove a pm pc x
     | lit => simp [isMove] at h
   | _ => simp [isMove] at h
 
-theorem unlink_params {a : Act} {pc : Nat} {g : Pred} (h : isUnlink a pc g = true) :
+theorem unlink_params {a : Act} {pc : Nat} {g : Pred} (h : isUnlink M a pc g = true) :
     g.params = [pc] := by
   simp only [isUnlink, Bool.and_eq_true, Option.isSome_iff_exists] at h
   obtain ⟨-, ov, hv⟩ := h
@@ -125,17 +125,19 @@ theorem unlink_params {a : Act} {pc : Nat} {g : Pred} (h : isUnlink a pc g = tru
     · cases hv
   · cases hv
 
-/-- The child's part's binding: the child's slot, and the parent's for a created child. -/
-def childBd (o : Other) (bd : List Nat) (pm pc : Nat) : List Nat :=
-  if o.kind = .create then [bd.getD pc 0, bd.getD pm 0] else [bd.getD pc 0]
+/-- The child's part's binding: the child's slot, and the parent's for a created child its key
+binds (one that does not move). -/
+def childBd (M : Model) (a : Act) (o : Other) (bd : List Nat) (pm pc : Nat) : List Nat :=
+  if o.kind = .create ∧ moves M a = false then [bd.getD pc 0, bd.getD pm 0] else [bd.getD pc 0]
 
-theorem childBd_head (o : Other) (bd : List Nat) (pm pc : Nat) :
-    (childBd o bd pm pc).getD 0 0 = bd.getD pc 0 := by
+theorem childBd_head (M : Model) (a : Act) (o : Other) (bd : List Nat) (pm pc : Nat) :
+    (childBd M a o bd pm pc).getD 0 0 = bd.getD pc 0 := by
   unfold childBd; split <;> rfl
 
-theorem childBd_one {o : Other} (h : o.kind = .create) (bd : List Nat) (pm pc : Nat) :
-    (childBd o bd pm pc).getD 1 0 = bd.getD pm 0 := by
-  simp [childBd, h]
+theorem childBd_one {a : Act} {o : Other} (h : o.kind = .create) (hm : moves M a = false)
+    (bd : List Nat) (pm pc : Nat) :
+    (childBd M a o bd pm pc).getD 1 0 = bd.getD pm 0 := by
+  simp [childBd, h, hm]
 
 theorem linkG_params {a : Act} {pm pc : Nat} (hne : pm ≠ pc) {g : Pred} (h : linkG pm pc g = true) :
     mainG a pm g = false := by
@@ -150,39 +152,39 @@ theorem linkG_params {a : Act} {pm pc : Nat} (hne : pm ≠ pc) {g : Pred} (h : l
   · simp at h
 
 theorem mainB_rest {a : Act} {b : Action} {pm pc : Nat} (hne : pm ≠ pc) :
-    mainB a (restB a b pm pc) pm = mainB a b pm := by
+    mainB a (restB M a b pm pc) pm = mainB a b pm := by
   simp only [mainB, restB, List.filter_filter]
   congr 2
   · apply List.filter_congr
     intro g _
     cases hl : linkG pm pc g
-    · cases hu : isUnlink a pc g
+    · cases hu : isUnlink M a pc g
       · simp
       · simp [mainG, unlink_params hu, Ne.symm hne]
     · simp [linkG_params hne hl]
   · apply List.filter_congr
     intro x _
-    cases hm : isMove a pm pc x
+    cases hm : isMove M a pm pc x
     · simp
     · obtain ⟨v, rfl, -⟩ := isMove_row hm
       simp [Built.Eff.row?, Ne.symm hne]
 
 theorem childB_rest {a : Act} {b : Action} {pm pc : Nat} :
-    childB a (restB a b pm pc) pm pc = childB a b pm pc := by
+    childB M a (restB M a b pm pc) pm pc = childB M a b pm pc := by
   simp only [childB, restB, List.filter_filter]
   congr 2
   · apply List.filter_congr
     intro g _
-    cases linkG pm pc g <;> cases isUnlink a pc g <;> simp
+    cases linkG pm pc g <;> cases isUnlink M a pc g <;> simp
   · apply List.filter_congr
     intro x _
-    cases isMove a pm pc x <;> simp
+    cases isMove M a pm pc x <;> simp
 
 theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
     (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (bd : List Nat) (S : Built.State) :
-    TwoStep T a (restB a b pm pc) bd S pm pc
-      (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd o bd pm pc) := by
+    TwoStep M T a (restB M a b pm pc) bd S pm pc
+      (fun v => varEntOf T v == some (b.params.getD pm ⟨0, .existing⟩).ent) (childBd M a o bd pm pc) := by
   obtain ⟨pb, cb, p0, p1, hpb, hcb, hne, hps, hcase⟩ := twoParams_spec htw
   have h := hbok
   simp only [twoBOk, hao, htw, Bool.and_eq_true] at h
@@ -198,7 +200,7 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   rw [hpbe]
   rw [hpbe] at hg hx
   -- The guards without the links.
-  have hg' : ∀ g ∈ (restB a b pm pc).guards, (if mainG a pm g = true then
+  have hg' : ∀ g ∈ (restB M a b pm pc).guards, (if mainG a pm g = true then
       g.nextVars.all fun v => varEntOf T v == some pb
       else (g.params.all fun x => x == pc) && (g.slotVars.all fun x => !varEntOf T x == some pb) &&
         g.quantEnts.all fun x => x != pb) = true := by
@@ -212,14 +214,14 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     · rw [if_neg (by assumption)]
       simpa [hl] using this
   replace hg := hg'
-  have hdel : ∀ x ∈ b.effects.filter (fun x => !isMove a pm pc x), isDelete x = false := by
+  have hdel : ∀ x ∈ b.effects.filter (fun x => !isMove M a pm pc x), isDelete x = false := by
     intro x hxm
     have := hx x (List.mem_filter.mp hxm).1
     cases x <;> simp [isDelete, Built.Eff.row?, Built.Eff.var?] at this ⊢
-  have hcls : ∀ x ∈ b.effects.filter (fun x => !isMove a pm pc x), (x.row? = some pm ∧ (∀ v ∈ x.var?, varEntOf T v = some pb) ∧
+  have hcls : ∀ x ∈ b.effects.filter (fun x => !isMove M a pm pc x), (x.row? = some pm ∧ (∀ v ∈ x.var?, varEntOf T v = some pb) ∧
         ∀ v p q, x ≠ .assign v p (.param q)) ∨
       (x.row? = some pc ∧ (∀ v ∈ x.var?, varEntOf T v ≠ some pb) ∧
-        ∀ v p q, x = .assign v p (.param q) → q = pm ∧ o.kind = .create) := by
+        ∀ v p q, x = .assign v p (.param q) → q = pm ∧ o.kind = .create ∧ moves M a = false) := by
     intro x hxm
     have hnm := (List.mem_filter.mp hxm).2
     have := hx x (List.mem_filter.mp hxm).1
@@ -235,18 +237,17 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
         simp only [Built.Eff.assign.injEq, Built.Rhs.param.injEq] at he
         obtain ⟨-, -, rfl⟩ := he
         refine ⟨rfl, ?_⟩
+        have hmf : moves M a = false := by simpa [isMove] using hnm
         rcases hoc with hoc | hm
-        · exact hoc
-        · exfalso
-          revert hnm
-          simp_all [isMove, moves]
+        · exact ⟨hoc, hmf⟩
+        · rw [hmf] at hm; cases hm
     | create p =>
       simp [Built.Eff.row?, Built.Eff.var?] at this
       rcases this with h1 | ⟨h1, -⟩ <;> simp [Built.Eff.row?, Built.Eff.var?, h1]
     | _ => simp [Built.Eff.row?, Built.Eff.var?] at this ⊢ <;> assumption
   have hpm' : (some pc == some pm) = false := by simpa using Ne.symm hpmc
-  have hre : (restB a b pm pc).effects = b.effects.filter fun x => !isMove a pm pc x := rfl
-  have hrp : (restB a b pm pc).params = b.params := rfl
+  have hre : (restB M a b pm pc).effects = b.effects.filter fun x => !isMove M a pm pc x := rfl
+  have hrp : (restB M a b pm pc).params = b.params := rfl
   refine ⟨⟨hdel, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hpmc⟩
   all_goals try simp only [hre, hrp]
   · intro x hxm w hw
@@ -313,21 +314,21 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
           | lit =>
             simp only [effBinds, List.mem_singleton] at hp
             subst hp
-            simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+            simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
           | param q =>
             obtain ⟨rfl, hcr⟩ := hq v p' q rfl
             simp only [effBinds, List.mem_cons, List.not_mem_nil, or_false] at hp
             rcases hp with rfl | rfl
-            · simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+            · simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
             · simp only [renChild, if_neg hpmc, ↓reduceIte]
-              exact childBd_one hcr _ _ _
+              exact childBd_one hcr.1 hcr.2 _ _ _
         | tick => simp at hr
         | _ =>
           simp only [Option.some.injEq] at hr
           subst hr
           simp only [effBinds, List.mem_singleton] at hp
           subst hp
-          simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+          simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
       · have hp' : p = pc := by
           cases x <;> simp only [Built.Eff.row?, Option.some.injEq, reduceCtorEq,
             Option.toList_some, List.mem_singleton] at hr hp <;> exact hp.trans hr
@@ -347,7 +348,7 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
     have hp' := this.1.1 p hp
     simp only [beq_iff_eq] at hp'
     subst hp'
-    simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _
+    simp only [renChild, ↓reduceIte]; exact childBd_head _ _ _ _ _ _
   · intro g hgm
     have := (List.mem_filter.mp hgm).2
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at this

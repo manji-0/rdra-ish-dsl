@@ -351,7 +351,7 @@ jobs:
         # wrappers go on PATH: the toolchain's own bin holds a clang and a linker that break
         # cargo's link.
         run: PATH="$HOME/.elan/bin:$PATH" scripts/check-lean-certificates.sh --profile release
-        timeout-minutes: 15
+        timeout-minutes: 20
       - name: Reduced and unreduced verify agree on random models with params on a stub
         # `--stubs` draws models whose reduction binds a param on a stub to any slot
         # (`bind_stub_params`, claims A8 and T9): a folded S action's `Triggered` param, and a

@@ -606,7 +606,11 @@ theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
           ∀ ki kk, ce.keys[ki]? = some kk → ki ≠ k → kk.optional = true) ∨
         (((a.kind = .update ∨ a.kind = .delete) ∨ (a.kind = .create ∧
             (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)) = true)) ∧ o.kind = .update ∧
-          ∀ w ∈ o.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g → ∀ rd ∈ g, rd.place = .other ∧ rd.quants = [])) := by
+          ∀ w ∈ o.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g → ∀ rd ∈ g, rd.place = .other ∧ rd.quants = []) ∨
+        ((a.kind = .update ∨ (a.kind = .create ∧
+            (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)) = true)) ∧
+          o.kind = .create ∧ o.writes = [] ∧ key.optional = true ∧
+          ∀ kk ∈ ce.keys, kk.optional = true)) := by
   simp only [twoOk, hao, Bool.and_eq_true, List.all_eq_true, bne_iff_ne, ne_eq] at h
   obtain ⟨hno, hl⟩ := h
   refine ⟨fun rd hrd hp => ?_, ?_⟩
@@ -620,23 +624,26 @@ theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
         List.all_eq_true, List.isEmpty_iff, Option.isNone_iff_eq_none] at hl
       obtain ⟨hkp, hl⟩ := hl
       refine ⟨k, ce, key, hlk, hce, hkey, hkp, ?_⟩
-      rcases hl with ⟨⟨⟨⟨hk, hok⟩, how⟩, hko⟩, hall⟩ | ⟨⟨hu, hou⟩, hg⟩
+      rcases hl with (⟨⟨⟨⟨hk, hok⟩, how⟩, hko⟩, hall⟩ | ⟨⟨hu, hou⟩, hg⟩) | hO
       · refine Or.inl ⟨hk, hok, how, hko, fun ki kk hkk hne => ?_⟩
         rcases hall (kk, ki) (List.mem_zipIdx_iff_getElem?.mpr hkk) with h | h
         · exact absurd (by simpa using h) hne
         · exact h
-      · refine Or.inr ⟨hu, hou, fun w hw c hc g hcg rd hrd => ?_⟩
+      · refine Or.inr (Or.inl ⟨hu, hou, fun w hw c hc g hcg rd hrd => ?_⟩)
         have := hg w hw c hc
         rw [hcg] at this
         simp only [Option.all_some, List.all_eq_true, Bool.and_eq_true, beq_iff_eq,
           List.isEmpty_iff] at this
         exact this rd hrd
+      · exact Or.inr (Or.inr (by simpa [and_assoc] using hO))
     · cases hl
   · cases hl
 
 theorem TwoAct.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
-    (h : twoOk M a = true) (hok : o.kind = .create) : ∃ k eo, TwoAct M a o k eo := by
-  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, hc | ⟨-, hou, -⟩⟩ := twoOk_spec hao h
+    (h : twoOk M a = true) (hok : o.kind = .create) (hmv : moves M a = false) :
+    ∃ k eo, TwoAct M a o k eo := by
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, hc | ⟨-, hou, -⟩ | ⟨-, -, -, hko, -⟩⟩ :=
+    twoOk_spec hao h
   · obtain ⟨hk0, hok, how, hko, hopt⟩ := hc
     have hk : a.kind = .update ∨ a.kind = .create := hk0.imp id (·.1)
     have hkeys : a.kind = .create → ∀ e, M.ents[a.ent]? = some e → ∀ kk ∈ e.keys,
@@ -649,6 +656,39 @@ theorem TwoAct.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
         exact hall kk hkk
     exact ⟨k, ce, hao, hk, hkeys, hok, how, hno, hlk, hce, ⟨key, hkey, hkp, hko⟩, hopt⟩
   · rw [hok] at hou; cases hou
+  · simp [moves, hao, hok, hlk, Model.keyOptional, hce, hkey, hko] at hmv
+
+/-- The facts `twoOk` gives of a two-entity step that creates a child on an `.optional()` key. -/
+structure TwoActO (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop where
+  other : a.other = some o
+  kind : a.kind = .update ∨ a.kind = .create
+  keys : a.kind = .create → ∀ e, M.ents[a.ent]? = some e → ∀ kk ∈ e.keys, kk.optional = true
+  okind : o.kind = .create
+  owrites : o.writes = []
+  otherQ : ∀ rd ∈ a.guard, rd.place = .other → rd.quants = []
+  link : o.link = .parentOf k
+  oent : M.ents[o.ent]? = some eo
+  key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent ∧ key.optional = true
+  opt : ∀ kk ∈ eo.keys, kk.optional = true
+
+theorem TwoActO.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
+    (h : twoOk M a = true) (hok : o.kind = .create) (hmv : moves M a = true) :
+    ∃ k eo, TwoActO M a o k eo := by
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, -, -, hko, -⟩ | ⟨-, hou, -⟩ | hc⟩ :=
+    twoOk_spec hao h
+  · simp [moves, hao, hok, hlk, Model.keyOptional, hce, hkey, hko] at hmv
+  · rw [hok] at hou; cases hou
+  · obtain ⟨hk0, -, how, hko, hopt⟩ := hc
+    have hk : a.kind = .update ∨ a.kind = .create := hk0.imp id (·.1)
+    have hkeys : a.kind = .create → ∀ e, M.ents[a.ent]? = some e → ∀ kk ∈ e.keys,
+        kk.optional = true := by
+      intro hc e he kk hkk
+      rcases hk0 with hu | ⟨-, hall⟩
+      · rw [hu] at hc; cases hc
+      · rw [he] at hall
+        simp only [Option.all_some, List.all_eq_true] at hall
+        exact hall kk hkk
+    exact ⟨k, ce, hao, hk, hkeys, hok, how, hno, hlk, hce, ⟨key, hkey, hkp, hko⟩, hopt⟩
 
 /-- The facts `twoOk` gives of a two-entity step that updates a row and one child naming it. -/
 structure TwoActU (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop where
@@ -664,8 +704,8 @@ structure TwoActU (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
 theorem TwoActU.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hou : o.kind = .update) (hu : a.kind = .update) :
     ∃ k eo, TwoActU M a o k eo := by
-  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩⟩ := twoOk_spec hao h
-  · rw [hou] at hok; cases hok
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩ | ⟨-, hok', -⟩⟩ := twoOk_spec hao h
+  all_goals try (first | (rw [hou] at hok; cases hok) | (rw [hou] at hok'; cases hok'))
   · exact ⟨k, ce, hao, hu, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
 
 /-- The facts `twoOk` gives of a two-entity step that deletes a row and updates a child. -/
@@ -682,8 +722,8 @@ structure TwoActD (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
 theorem TwoActD.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hou : o.kind = .update) (hd : a.kind = .delete) :
     ∃ k eo, TwoActD M a o k eo := by
-  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩⟩ := twoOk_spec hao h
-  · rw [hou] at hok; cases hok
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩ | ⟨-, hok', -⟩⟩ := twoOk_spec hao h
+  all_goals try (first | (rw [hou] at hok; cases hok) | (rw [hou] at hok'; cases hok'))
   · exact ⟨k, ce, hao, hd, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
 
 /-- The facts `twoOk` gives of a two-entity step that creates a row and moves an existing child to
@@ -702,8 +742,8 @@ structure TwoActR (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
 theorem TwoActR.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hou : o.kind = .update) (hc : a.kind = .create) :
     ∃ k eo, TwoActR M a o k eo := by
-  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨hk, -, hg⟩⟩ := twoOk_spec hao h
-  · rw [hou] at hok; cases hok
+  obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨hk, -, hg⟩ | ⟨-, hok', -⟩⟩ := twoOk_spec hao h
+  all_goals try (first | (rw [hou] at hok; cases hok) | (rw [hou] at hok'; cases hok'))
   · have hkeys : ∀ e, M.ents[a.ent]? = some e → ∀ kk ∈ e.keys, kk.optional = true := by
       intro e he kk hkk
       rcases hk with hk | ⟨-, hall⟩
@@ -717,8 +757,8 @@ theorem TwoActR.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
 theorem twoU_kind {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hou : o.kind = .update) :
     a.kind = .update ∨ a.kind = .delete ∨ a.kind = .create := by
-  obtain ⟨-, -, -, -, -, -, -, -, ⟨-, hok, -⟩ | ⟨hk, -, -⟩⟩ := twoOk_spec hao h
-  · rw [hou] at hok; cases hok
+  obtain ⟨-, -, -, -, -, -, -, -, ⟨-, hok, -⟩ | ⟨hk, -, -⟩ | ⟨-, hok', -⟩⟩ := twoOk_spec hao h
+  all_goals try (first | (rw [hou] at hok; cases hok) | (rw [hou] at hok'; cases hok'))
   · rcases hk with (hk | hk) | ⟨hk, -⟩
     · exact Or.inl hk
     · exact Or.inr (Or.inl hk)

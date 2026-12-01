@@ -206,13 +206,22 @@ def linkVar (pm pc : Nat) : Pred → Option Nat
 
 def linkG (pm pc : Nat) (g : Pred) : Bool := (linkVar pm pc g).isSome
 
-/-- Does two-entity action `a` create its parent and move an existing child to it? -/
-def moves (a : Act) : Bool := a.kind == .create && a.other.any (·.kind == .update)
+/-- Does two-entity action `a` move its child to its parent's row by assigning the child's owner:
+when it creates its parent and updates an existing child, or creates a child on an `.optional()`
+key, whose owner the split's create of the child leaves unlinked? -/
+def moves (M : Model) (a : Act) : Bool :=
+  match a.other with
+  | some o =>
+    (a.kind == .create && o.kind == .update) ||
+      (o.kind == .create && match o.link with
+        | .parentOf k => M.keyOptional o.ent k
+        | .childOf _ => false)
+  | none => false
 
 /-- The move of the child to the created parent in a step that `moves`: the child's owner var at
 its param assigned the parent's param's slot. -/
-def isMove (a : Act) (pm pc : Nat) : Built.Eff → Bool
-  | .assign _ p (.param q) => moves a && p == pc && q == pm
+def isMove (M : Model) (a : Act) (pm pc : Nat) : Built.Eff → Bool
+  | .assign _ p (.param q) => moves M a && p == pc && q == pm
   | _ => false
 
 /-- The guard of a step that `moves` that the child is unlinked (under `.optional()`): its owner
@@ -221,19 +230,19 @@ def unlinkVar (pc : Nat) : Pred → Option Nat
   | .cmp (.slot ov (.param p)) .eq (.lit 0) => if p = pc then some ov else none
   | _ => none
 
-def isUnlink (a : Act) (pc : Nat) (g : Pred) : Bool := moves a && (unlinkVar pc g).isSome
+def isUnlink (M : Model) (a : Act) (pc : Nat) (g : Pred) : Bool := moves M a && (unlinkVar pc g).isSome
 
 /-- The child's part of built action `b`: the guards and effects on the child's param but the
 links, a move's assignment and unlink guards, and for a created child the parent's param as the
 parent its key binds. -/
-def childB (a : Act) (b : Action) (pm pc : Nat) : Action :=
+def childB (M : Model) (a : Act) (b : Action) (pm pc : Nat) : Action :=
   { name := a.name ++ "#child",
     params := b.params.getD pc ⟨0, .new⟩ ::
-      (if a.other.any (·.kind == .create) then
+      (if a.other.any (·.kind == .create) && !moves M a then
         [{ b.params.getD pm ⟨0, .existing⟩ with role := .parent }] else []),
-    guards := (b.guards.filter fun g => !mainG a pm g && !linkG pm pc g && !isUnlink a pc g).map
+    guards := (b.guards.filter fun g => !mainG a pm g && !linkG pm pc g && !isUnlink M a pc g).map
       (·.ren (renChild pm pc)),
-    effects := (b.effects.filter fun x => x.row? != some pm && !isMove a pm pc x).map
+    effects := (b.effects.filter fun x => x.row? != some pm && !isMove M a pm pc x).map
       (·.ren (renChild pm pc)) }
 
 /-- The built actions of the split model: a two-entity action's built action split in two. -/
@@ -241,7 +250,7 @@ def splitB (M : Model) (T : TS) (b : Action) : List Action :=
   match M.acts.find? (·.name == b.name) with
   | some a => match a.other with
     | some o => match twoParams M T a.ent o.ent b with
-      | some (pm, pc) => [mainB a b pm, childB a b pm pc]
+      | some (pm, pc) => [mainB a b pm, childB M a b pm pc]
       | none => [b]
     | none => [b]
   | none => [b]
@@ -253,8 +262,10 @@ def T3 (M : Model) (T : TS) : TS := { T with acts := T.acts.flatMap (splitB M T)
 /-- The two-entity steps of `Core₃ₐ`, whose guard reads the other row without quantifiers:
 - an update of a row, or a create of a row with no mandatory key, that creates one child naming
   it on its only mandatory key, with no writes of its own;
-- an update or a delete of a row and an update of one child naming it on a key, whose writes'
-  guards read the child alone, without quantifiers. -/
+- an update or a delete of a row, or a create of a row with no mandatory key, and an update of
+  one child naming it on a key, whose writes' guards read the child alone, without quantifiers;
+- an update of a row, or a create of a row with no mandatory key, that creates one child naming it
+  on an `.optional()` key, with no writes of its own and no mandatory key. -/
 def twoOk (M : Model) (a : Act) : Bool :=
   match a.other with
   | none => true
@@ -270,8 +281,11 @@ def twoOk (M : Model) (a : Act) : Bool :=
          (a.kind == .update || a.kind == .delete ||
             (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
           o.kind == .update &&
-          o.writes.all fun w => w.choices.all fun c => c.guard.all fun g =>
-            g.all fun rd => rd.place == .other && rd.quants.isEmpty)
+          (o.writes.all fun w => w.choices.all fun c => c.guard.all fun g =>
+            g.all fun rd => rd.place == .other && rd.quants.isEmpty) ||
+         (a.kind == .update ||
+            (a.kind == .create && (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)))) &&
+          o.kind == .create && o.writes.isEmpty && key.optional && ce.keys.all (·.optional))
       | none => false
     | _, _ => false
 
@@ -295,14 +309,14 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
         else !links.isEmpty && match ownerVar T cb pb with
           | some ov => links.all (linkVar pm pc · == some ov)
           | none => false) &&
-      (!moves a || match ownerVar T cb pb, o.link with
+      (!moves M a || match ownerVar T cb pb, o.link with
         | some ov, .parentOf k =>
-          let unlinks := b.guards.filter (isUnlink a pc)
-          (b.effects.filter (isMove a pm pc)).map Built.Eff.var? == [some ov] &&
+          let unlinks := b.guards.filter (isUnlink M a pc)
+          (b.effects.filter (isMove M a pm pc)).map Built.Eff.var? == [some ov] &&
           unlinks.all (unlinkVar pc · == some ov) &&
-          unlinks.isEmpty == !M.keyOptional o.ent k &&
+          unlinks.isEmpty == !(o.kind == .update && M.keyOptional o.ent k) &&
           b.guards.all (fun g => !g.nextVars.contains ov) &&
-          b.effects.all (fun x => isMove a pm pc x || x.var? != some ov)
+          b.effects.all (fun x => isMove M a pm pc x || x.var? != some ov)
         | _, _ => false) &&
       b.guards.all (fun g => if mainG a pm g then g.nextVars.all mainVar
         else linkG pm pc g || g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
@@ -312,7 +326,7 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
           | .assign _ _ (.param _) | .delete _ | .tick => false
           | _ => true) && (x.var?.all mainVar))) ||
         (x.row? == some pc && (match x with
-          | .assign _ _ (.param q) => q == pm && (o.kind == .create || moves a)
+          | .assign _ _ (.param q) => q == pm && (o.kind == .create || moves M a)
           | .create _ => o.kind == .create
           | .delete _ | .tick => false
           | _ => true) && (x.var?.all (!mainVar ·)))

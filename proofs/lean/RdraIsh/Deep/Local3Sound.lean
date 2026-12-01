@@ -372,13 +372,13 @@ theorem twoBOk_links {a : Act} {o : Other} {b : Action} {pm pc : Nat}
 as its parent's part and then its child's. -/
 theorem two_step_b (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (hmv : moves a = false) (bd : List Nat) (S t : Built.State) :
+    (hbok : twoBOk M T a b = true) (hkd : a.kind ≠ .delete) (hmv : moves M a = false) (bd : List Nat) (S t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
       ((b.guards.filter (linkG pm pc)).all fun g => T.eval S t bd [] g) = true ∧
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
           (mainB a b pm).guards.all fun g => T.eval S t1 [bd.getD pm 0] [] g),
-        t ∈ (T.effects (childB a b pm pc) (childBd o bd pm pc) t1).filter (fun t =>
-          (childB a b pm pc).guards.all fun g => T.eval t1 t (childBd o bd pm pc) [] g) := by
+        t ∈ (T.effects (childB M a b pm pc) (childBd M a o bd pm pc) t1).filter (fun t =>
+          (childB M a b pm pc).guards.all fun g => T.eval t1 t (childBd M a o bd pm pc) [] g) := by
   obtain ⟨pb, cb, p0, p1, -, -, -, -, hcase⟩ := twoParams_spec htw
   have hpmc : pm ≠ pc := by rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ <;> decide
   have h2 := two_step (twoStep_of hents hao htw hbok hkd bd S) t
@@ -394,16 +394,16 @@ theorem two_step_b (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
 /-- `two_step_b` for a built two-entity action that deletes its parent's row. -/
 theorem two_step_b_del (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (hkd : a.kind = .delete) (hmv : moves a = false) (bd : List Nat) (S t : Built.State) :
+    (hbok : twoBOk M T a b = true) (hkd : a.kind = .delete) (hmv : moves M a = false) (bd : List Nat) (S t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
       ((b.guards.filter (linkG pm pc)).all fun g => T.eval S t bd [] g) = true ∧
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
           (mainB a b pm).guards.all fun g => T.eval S t1 [bd.getD pm 0] [] g),
-        t ∈ (T.effects (childB a b pm pc) (childBd o bd pm pc) t1).filter (fun t =>
-          (childB a b pm pc).guards.all fun g => T.eval t1 t (childBd o bd pm pc) [] g) := by
+        t ∈ (T.effects (childB M a b pm pc) (childBd M a o bd pm pc) t1).filter (fun t =>
+          (childB M a b pm pc).guards.all fun g => T.eval t1 t (childBd M a o bd pm pc) [] g) := by
   obtain ⟨pb, cb, p0, p1, -, -, -, -, hcase⟩ := twoParams_spec htw
   have hpmc : pm ≠ pc := by rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ <;> decide
-  have h2 := two_step_del (twoStepD_of hents hao htw hbok hkd bd S) t
+  have h2 := two_step_del (twoStepD_of hents hao htw hbok hkd hmv bd S) t
   rw [mainB_rest hpmc, childB_rest, restB_eq hmv] at h2
   rw [← h2, List.mem_filter, List.mem_filter, all_partition (linkG pm pc)]
   simp only [Bool.and_eq_true]
@@ -417,13 +417,13 @@ theorem two_step_b_del (hents : entsOk T = true) {a : Act} {o : Other} {b : Acti
 binding, as its parent's part and then its child's, each a binding of an action of `M3`. -/
 theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o : Other}
     {b : Action} (ha : a ∈ M.acts) (hao : a.other = some o) (htwo : twoOk M a = true)
-    (hok : o.kind = .create)
+    (hok : o.kind = .create) (hmv : moves M a = false)
     (hb : b ∈ T.acts) (hn : b.name = a.name) (hbok : twoBOk M T a b = true) {s : State}
     (hI : Inv1 M T β.intMax s) (ja : Nat) (t : Built.State) :
     t ∈ stepOf T b (enc1 M T s) ↔
       ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
   have h3 := hs.h2
-  obtain ⟨k, eo, h⟩ := TwoAct.of hao htwo hok
+  obtain ⟨k, eo, h⟩ := TwoAct.of hao htwo hok hmv
   obtain ⟨pm, pc, htw⟩ : ∃ pm pc, twoParams M T a.ent o.ent b = some (pm, pc) := by
     cases htw' : twoParams M T a.ent o.ent b with
     | none => simp [twoBOk, hao, htw'] at hbok
@@ -451,11 +451,11 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
   -- The two parts are actions of the split.
   have hmf : M.acts.find? (·.name == b.name) = some a := by
     rw [hn]; exact find?_name (name := (·.name)) hs.mnames ha
-  have hsplit : splitB M T b = [mainB a b pm, childB a b pm pc] := by
+  have hsplit : splitB M T b = [mainB a b pm, childB M a b pm pc] := by
     simp [splitB, hmf, hao, htw]
   have hmB : mainB a b pm ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
-  have hcB : childB a b pm pc ∈ (T3 M T).acts :=
+  have hcB : childB M a b pm pc ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
   have hmain := mainAct_mem ha hao
   have hchild := childAct_mem ha hao
@@ -464,7 +464,7 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
     find?_name (name := (·.name)) hs.names hmB] at hfm
   cases hfm
   obtain ⟨bc, hfc, habc⟩ := hs.acts _ hchild
-  rw [show (childAct a o).name = (childB a b pm pc).name from rfl,
+  rw [show (childAct a o).name = (childB M a b pm pc).name from rfl,
     find?_name (name := (·.name)) hs.names hcB] at hfc
   cases hfc
   have hcase' : (pm = 0 ∧ pc = 1) ∨ (pm = 1 ∧ pc = 0) := by
@@ -500,24 +500,24 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
       ↔ ∃ bd ∈ T.bindings (enc1 M T s) b.params,
           (fun x y => ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y, x] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y, x] [] g))
+            t ∈ (T.effects (childB M a b pm pc) [y, x] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y, x] [] g))
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun _ =>
-          (two_step_b hents hao htw hbok h.kind_ne (by simp [moves, hao, h.okind]) bd _ t).trans ?_
+          (two_step_b hents hao htw hbok h.kind_ne hmv bd _ t).trans ?_
         rw [(twoBOk_links hao htw hbok).1 (Or.inl hok)]
-        simp [childBd, hok]
+        simp [childBd, hok, hmv]
     _ ↔ ∃ x ∈ a.slots s, ∃ y ∈ (childAct a o).slots s,
           ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y, x] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y, x] [] g) := by
+            t ∈ (T.effects (childB M a b pm pc) [y, x] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y, x] [] g) := by
         refine (exists_bindings_two (S := enc1 M T s) (pm := pm) (pc := pc) hps hcase' ⟨0, .existing⟩ ⟨0, .existing⟩
           (fun x y => ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y, x] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y, x] [] g))).trans ?_
+            t ∈ (T.effects (childB M a b pm pc) [y, x] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y, x] [] g))).trans ?_
         simp only [hcm, hcc]
     _ ↔ ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
         simp only [succ2_split h3 ha h hne ja]
@@ -680,11 +680,11 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
   -- The two parts are actions of the split.
   have hmf : M.acts.find? (·.name == b.name) = some a := by
     rw [hn]; exact find?_name (name := (·.name)) hs.mnames ha
-  have hsplit : splitB M T b = [mainB a b pm, childB a b pm pc] := by
+  have hsplit : splitB M T b = [mainB a b pm, childB M a b pm pc] := by
     simp [splitB, hmf, hao, htw]
   have hmB : mainB a b pm ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
-  have hcB : childB a b pm pc ∈ (T3 M T).acts :=
+  have hcB : childB M a b pm pc ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
   have hmain := mainAct_mem ha hao
   have hchild := childAct_mem ha hao
@@ -693,7 +693,7 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
     find?_name (name := (·.name)) hs.names hmB] at hfm
   cases hfm
   obtain ⟨bc, hfc, habc⟩ := hs.acts _ hchild
-  rw [show (childAct a o).name = (childB a b pm pc).name from rfl,
+  rw [show (childAct a o).name = (childB M a b pm pc).name from rfl,
     find?_name (name := (·.name)) hs.names hcB] at hfc
   cases hfc
   have hcase' : (pm = 0 ∧ pc = 1) ∨ (pm = 1 ∧ pc = 0) := by
@@ -725,12 +725,12 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           (fun x y => ((s.row o.ent y).owners.getD k none == some x) = true ∧
             ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))
+            t ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun hbd =>
-          (two_step_b hents hao htw hbok (by rw [h.kind]; decide) (by simp [moves, h.kind]) bd _ t).trans ?_
+          (two_step_b hents hao htw hbok (by rw [h.kind]; decide) (by simp [moves, h.other, h.kind, h.okind]) bd _ t).trans ?_
         have hy : bd.getD pc 0 < enc.slots := by
           have := mem_bindings_two hps hcase' hbd ⟨0, .existing⟩
           rw [hpc'] at this
@@ -741,15 +741,15 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           ((s.row o.ent y).owners.getD k none == some x) = true ∧
           ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y] [] g) := by
+            t ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y] [] g) := by
         refine (exists_bindings_two (S := enc1 M T s) (pm := pm) (pc := pc) hps hcase'
           ⟨0, .existing⟩ ⟨0, .existing⟩
           (fun x y => ((s.row o.ent y).owners.getD k none == some x) = true ∧
             ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))).trans ?_
+            t ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))).trans ?_
         simp only [hcm, hcc]
     _ ↔ ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
         simp only [succ2_splitU h3 ha h ja, beq_iff_eq]
@@ -859,11 +859,11 @@ theorem two_act_stepD (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
   -- The two parts are actions of the split.
   have hmf : M.acts.find? (·.name == b.name) = some a := by
     rw [hn]; exact find?_name (name := (·.name)) hs.mnames ha
-  have hsplit : splitB M T b = [mainB a b pm, childB a b pm pc] := by
+  have hsplit : splitB M T b = [mainB a b pm, childB M a b pm pc] := by
     simp [splitB, hmf, hao, htw]
   have hmB : mainB a b pm ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
-  have hcB : childB a b pm pc ∈ (T3 M T).acts :=
+  have hcB : childB M a b pm pc ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
   have hmain := mainAct_mem ha hao
   have hchild := childAct_mem ha hao
@@ -872,7 +872,7 @@ theorem two_act_stepD (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
     find?_name (name := (·.name)) hs.names hmB] at hfm
   cases hfm
   obtain ⟨bc, hfc, habc⟩ := hs.acts _ hchild
-  rw [show (childAct a o).name = (childB a b pm pc).name from rfl,
+  rw [show (childAct a o).name = (childB M a b pm pc).name from rfl,
     find?_name (name := (·.name)) hs.names hcB] at hfc
   cases hfc
   have hcase' : (pm = 0 ∧ pc = 1) ∨ (pm = 1 ∧ pc = 0) := by
@@ -904,12 +904,12 @@ theorem two_act_stepD (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           (fun x y => ((s.row o.ent y).owners.getD k none == some x) = true ∧
             ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))
+            t ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun hbd =>
-          (two_step_b_del hents hao htw hbok h.kind (by simp [moves, h.kind]) bd _ t).trans ?_
+          (two_step_b_del hents hao htw hbok h.kind (by simp [moves, h.other, h.kind, h.okind]) bd _ t).trans ?_
         have hy : bd.getD pc 0 < enc.slots := by
           have := mem_bindings_two hps hcase' hbd ⟨0, .existing⟩
           rw [hpc'] at this
@@ -920,15 +920,15 @@ theorem two_act_stepD (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           ((s.row o.ent y).owners.getD k none == some x) = true ∧
           ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y] [] g) := by
+            t ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y] [] g) := by
         refine (exists_bindings_two (S := enc1 M T s) (pm := pm) (pc := pc) hps hcase'
           ⟨0, .existing⟩ ⟨0, .existing⟩
           (fun x y => ((s.row o.ent y).owners.getD k none == some x) = true ∧
             ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            t ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))).trans ?_
+            t ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t [y] [] g))).trans ?_
         simp only [hcm, hcc]
     _ ↔ ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
         simp only [succ2_splitD h3 ha h ja, beq_iff_eq]
@@ -968,15 +968,15 @@ from the parent's param, the unlink guards on that var (some iff the key is `.op
 guard that reads it on the successor, and no other effect that writes it. -/
 theorem twoBOk_moves {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (hmv : moves a = true) :
+    (hbok : twoBOk M T a b = true) (hmv : moves M a = true) :
     ∃ ov k, ownerVar T (b.params.getD pc ⟨0, .existing⟩).ent
         (b.params.getD pm ⟨0, .existing⟩).ent = some ov ∧
       o.link = .parentOf k ∧
-      b.effects.filter (isMove a pm pc) = [.assign ov pc (.param pm)] ∧
-      (∀ g ∈ b.guards.filter (isUnlink a pc), unlinkVar pc g = some ov) ∧
-      ((b.guards.filter (isUnlink a pc)).isEmpty = !M.keyOptional o.ent k) ∧
+      b.effects.filter (isMove M a pm pc) = [.assign ov pc (.param pm)] ∧
+      (∀ g ∈ b.guards.filter (isUnlink M a pc), unlinkVar pc g = some ov) ∧
+      ((b.guards.filter (isUnlink M a pc)).isEmpty = !(o.kind == .update && M.keyOptional o.ent k)) ∧
       (∀ g ∈ b.guards, ov ∉ g.nextVars) ∧
-      (∀ x ∈ b.effects, isMove a pm pc x = false → x.var? ≠ some ov) := by
+      (∀ x ∈ b.effects, isMove M a pm pc x = false → x.var? ≠ some ov) := by
   simp only [twoBOk, hao, htw, Bool.and_eq_true] at hbok
   obtain ⟨-, ⟨⟨-, hm⟩, -⟩, -⟩ := hbok
   rw [hmv, Bool.not_true, Bool.false_or] at hm
@@ -986,9 +986,9 @@ theorem twoBOk_moves {a : Act} {o : Other} {b : Action} {pm pc : Nat}
     obtain ⟨⟨⟨⟨hmap, hun⟩, hemp⟩, hnext⟩, heff⟩ := hm
     refine ⟨ov, k, hov, hlk, ?_, fun g hg => by simpa using hun g hg, by simpa using hemp,
       fun g hg => by simpa using hnext g hg, fun x hx hxm => by simpa [hxm] using heff x hx⟩
-    have hall : ∀ x ∈ b.effects.filter (isMove a pm pc), ∃ v, x = .assign v pc (.param pm) :=
+    have hall : ∀ x ∈ b.effects.filter (isMove M a pm pc), ∃ v, x = .assign v pc (.param pm) :=
       fun x hx => let ⟨v, hv, _⟩ := isMove_row (List.mem_filter.mp hx).2; ⟨v, hv⟩
-    generalize b.effects.filter (isMove a pm pc) = L at hmap hall
+    generalize b.effects.filter (isMove M a pm pc) = L at hmap hall
     match L, hmap, hall with
     | [], hmap, _ => simp at hmap
     | x :: y :: L', hmap, _ => simp at hmap
@@ -1009,44 +1009,46 @@ def moveVal (T : TS) (v q : Nat) : Nat :=
 child's part, and then the assignment of the child's owner var. -/
 theorem two_step_bR (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} {pm pc ov : Nat}
     (hao : a.other = some o) (htw : twoParams M T a.ent o.ent b = some (pm, pc))
-    (hbok : twoBOk M T a b = true) (hmv : moves a = true)
-    (hmove : b.effects.filter (isMove a pm pc) = [.assign ov pc (.param pm)])
+    (hbok : twoBOk M T a b = true) (hmv : moves M a = true) (hkd : a.kind ≠ .delete)
+    (hmove : b.effects.filter (isMove M a pm pc) = [.assign ov pc (.param pm)])
     (hovk : ∃ x c p, T.var? ov = some x ∧ x.kind = .owner c p)
     (hnext : ∀ g ∈ b.guards, ov ∉ g.nextVars)
-    (heff : ∀ x ∈ b.effects, isMove a pm pc x = false → x.var? ≠ some ov)
+    (heff : ∀ x ∈ b.effects, isMove M a pm pc x = false → x.var? ≠ some ov)
     (bd : List Nat) (S t : Built.State) :
     t ∈ (T.effects b bd S).filter (fun t => b.guards.all fun g => T.eval S t bd [] g) ↔
-      ((b.guards.filter (isUnlink a pc)).all fun g => T.eval S t bd [] g) = true ∧
+      ((b.guards.filter (isUnlink M a pc)).all fun g => T.eval S t bd [] g) = true ∧
       ∃ t1 ∈ (T.effects (mainB a b pm) [bd.getD pm 0] S).filter (fun t1 =>
           (mainB a b pm).guards.all fun g => T.eval S t1 [bd.getD pm 0] [] g),
-        ∃ t2 ∈ (T.effects (childB a b pm pc) (childBd o bd pm pc) t1).filter (fun t2 =>
-          (childB a b pm pc).guards.all fun g => T.eval t1 t2 (childBd o bd pm pc) [] g),
+        ∃ t2 ∈ (T.effects (childB M a b pm pc) (childBd M a o bd pm pc) t1).filter (fun t2 =>
+          (childB M a b pm pc).guards.all fun g => T.eval t1 t2 (childBd M a o bd pm pc) [] g),
           t = setV t2 ov (bd.getD pc 0) (moveVal T ov (bd.getD pm 0)) := by
   obtain ⟨pb, cb, p0, p1, -, -, -, -, hcase⟩ := twoParams_spec htw
   have hpmc : pm ≠ pc := by rcases hcase with ⟨rfl, rfl, -⟩ | ⟨rfl, rfl, -⟩ <;> decide
-  have hkc : a.kind = .create := by
-    simp only [moves, Bool.and_eq_true, beq_iff_eq] at hmv; exact hmv.1
-  have hkd : a.kind ≠ .delete := by rw [hkc]; decide
   have hts := twoStep_of hents hao htw hbok hkd bd S
   have h2 := two_step hts
   rw [mainB_rest hpmc, childB_rest] at h2
   have hnolink : ∀ g ∈ b.guards, linkG pm pc g = false := by
     intro g hg
-    have := (twoBOk_links hao htw hbok).1 (Or.inr hkc)
+    have hoc' : o.kind = .create ∨ a.kind = .create := by
+      simp only [moves, hao, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hmv
+      rcases hmv with ⟨h1, -⟩ | ⟨h1, -⟩
+      · exact Or.inr h1
+      · exact Or.inl h1
+    have := (twoBOk_links hao htw hbok).1 hoc'
     rw [List.filter_eq_nil_iff] at this
     simpa using this g hg
   obtain ⟨xo, co, po, hxo, hxok⟩ := hovk
-  have hmv_eq : ∀ x ∈ b.effects, isMove a pm pc x = true → x = .assign ov pc (.param pm) := by
+  have hmv_eq : ∀ x ∈ b.effects, isMove M a pm pc x = true → x = .assign ov pc (.param pm) := by
     intro x hx hm
-    have : x ∈ b.effects.filter (isMove a pm pc) := List.mem_filter.mpr ⟨hx, hm⟩
+    have : x ∈ b.effects.filter (isMove M a pm pc) := List.mem_filter.mpr ⟨hx, hm⟩
     rw [hmove] at this
     simpa using this
-  have hsp : SplitOk T b bd S (fun x => !isMove a pm pc x) (fun v => v != ov) := by
+  have hsp : SplitOk T b bd S (fun x => !isMove M a pm pc x) (fun v => v != ov) := by
     refine ⟨fun x hx => ?_, fun x hx w hw => ?_, fun x hx c hc => ?_, fun x hx hP v hv => ?_⟩
-    · cases hm : isMove a pm pc x
+    · cases hm : isMove M a pm pc x
       · exact hts.split.del x (List.mem_filter.mpr ⟨hx, by simp [hm]⟩)
       · rw [hmv_eq x hx hm]; rfl
-    · cases hm : isMove a pm pc x
+    · cases hm : isMove M a pm pc x
       · rcases effW_var hw with ⟨v, hv, hwv⟩ | ⟨p, en, rfl, hen, hwe⟩
         · have hne := heff x hx hm
           rw [hwv]
@@ -1066,23 +1068,23 @@ theorem two_step_bR (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
           subst hv; simp [hwv]
         · cases he
     · have hcv := effC_var hc
-      cases hm : isMove a pm pc x
+      cases hm : isMove M a pm pc x
       · have hne := heff x hx hm
         simp only [Bool.not_false, bne_iff_ne, ne_eq]
         intro hvo; rw [hvo] at hcv; exact hne (by simpa using hcv)
       · rw [hmv_eq x hx hm] at hcv
         simp only [Built.Eff.var?, Option.mem_def, Option.some.injEq] at hcv
         simp [hcv]
-    · have hm : isMove a pm pc x = true := by simpa using hP
+    · have hm : isMove M a pm pc x = true := by simpa using hP
       rw [hmv_eq x hx hm] at hv
       simp [effReads] at hv
   have hsplit := effects_split hsp t
-  have hrest : T.effects { b with effects := b.effects.filter fun x => !isMove a pm pc x } bd S =
-      T.effects (restB a b pm pc) bd S := rfl
-  have hmoveE : ∀ t2, T.effects { b with effects := b.effects.filter fun x => !!isMove a pm pc x }
+  have hrest : T.effects { b with effects := b.effects.filter fun x => !isMove M a pm pc x } bd S =
+      T.effects (restB M a b pm pc) bd S := rfl
+  have hmoveE : ∀ t2, T.effects { b with effects := b.effects.filter fun x => !!isMove M a pm pc x }
       bd t2 = [setV t2 ov (bd.getD pc 0) (moveVal T ov (bd.getD pm 0))] := by
     intro t2
-    have hf : (b.effects.filter fun x => !!isMove a pm pc x) = [.assign ov pc (.param pm)] := by
+    have hf : (b.effects.filter fun x => !!isMove M a pm pc x) = [.assign ov pc (.param pm)] := by
       rw [← hmove]; congr 1; funext x; simp
     simp only [TS.effects, hf, List.foldl_cons, List.foldl_nil, TS.effStep, List.filter_nil,
       List.map_nil, List.foldl_nil, TS.picks, List.map_cons, TS.applyPick]
@@ -1098,7 +1100,7 @@ theorem two_step_bR (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
     intro v hv k
     apply getV_setV_ne
     left; intro hvo; subst hvo; exact hnext g hg hv
-  have hrestG : (restB a b pm pc).guards = b.guards.filter fun g => !isUnlink a pc g := by
+  have hrestG : (restB M a b pm pc).guards = b.guards.filter fun g => !isUnlink M a pc g := by
     simp only [restB]
     apply List.filter_congr
     intro g hg
@@ -1109,7 +1111,7 @@ theorem two_step_bR (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
     rw [hmoveE] at ht
     simp only [List.mem_singleton] at ht
     subst ht
-    rw [all_partition (isUnlink a pc), Bool.and_eq_true] at hg
+    rw [all_partition (isUnlink M a pc), Bool.and_eq_true] at hg
     refine ⟨hg.1, (h2 t2).mp (List.mem_filter.mpr ⟨by rw [← hrest]; exact ht2, ?_⟩) |>.imp
       fun t1 ⟨ht1, ht2'⟩ => ⟨ht1, t2, ht2', rfl⟩⟩
     have := hg.2
@@ -1119,7 +1121,7 @@ theorem two_step_bR (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
     have hb2 := (h2 t2).mpr ⟨t1, ht1, ht2⟩
     obtain ⟨he2, hg2⟩ := List.mem_filter.mp hb2
     refine ⟨⟨t2, by rw [hrest]; exact he2, by rw [hmoveE]; simp⟩, ?_⟩
-    rw [all_partition (isUnlink a pc), Bool.and_eq_true]
+    rw [all_partition (isUnlink M a pc), Bool.and_eq_true]
     refine ⟨hu, ?_⟩
     rw [hrestG] at hg2
     rw [hguards t2 _ fun g hg => (List.mem_filter.mp hg).1]
@@ -1317,7 +1319,7 @@ theorem two_act_stepR (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
       ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
   have h3 := hs.h2
   obtain ⟨k, eo, h⟩ := TwoActR.of hao htwo hou hkc
-  have hmv : moves a = true := by simp [moves, hkc, hao, hou]
+  have hmv : moves M a = true := by simp [moves, hkc, hao, hou]
   obtain ⟨pm, pc, htw⟩ : ∃ pm pc, twoParams M T a.ent o.ent b = some (pm, pc) := by
     cases htw' : twoParams M T a.ent o.ent b with
     | none => simp [twoBOk, hao, htw'] at hbok
@@ -1350,11 +1352,11 @@ theorem two_act_stepR (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
   -- The two parts are actions of the split.
   have hmf : M.acts.find? (·.name == b.name) = some a := by
     rw [hn]; exact find?_name (name := (·.name)) hs.mnames ha
-  have hsplit : splitB M T b = [mainB a b pm, childB a b pm pc] := by
+  have hsplit : splitB M T b = [mainB a b pm, childB M a b pm pc] := by
     simp [splitB, hmf, hao, htw]
   have hmB : mainB a b pm ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
-  have hcB : childB a b pm pc ∈ (T3 M T).acts :=
+  have hcB : childB M a b pm pc ∈ (T3 M T).acts :=
     List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
   have hmain := mainAct_mem ha hao
   have hchild := childAct_mem ha hao
@@ -1363,7 +1365,7 @@ theorem two_act_stepR (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
     find?_name (name := (·.name)) hs.names hmB] at hfm
   cases hfm
   obtain ⟨bc, hfc, habc⟩ := hs.acts _ hchild
-  rw [show (childAct a o).name = (childB a b pm pc).name from rfl,
+  rw [show (childAct a o).name = (childB M a b pm pc).name from rfl,
     find?_name (name := (·.name)) hs.names hcB] at hfc
   cases hfc
   have hcase' : (pm = 0 ∧ pc = 1) ∨ (pm = 1 ∧ pc = 0) := by
@@ -1400,15 +1402,16 @@ theorem two_act_stepR (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
   have hpbk : bent M T key.parent = some pb := by rw [hkp]; exact hpb
   -- The unlink guards read whether the child has no owner.
   have hunl : ∀ y, y < enc.slots → ∀ bd : List Nat, bd.getD pc 0 = y →
-      (((b.guards.filter (isUnlink a pc)).all fun g => T.eval (enc1 M T s) t bd [] g) = true ↔
+      (((b.guards.filter (isUnlink M a pc)).all fun g => T.eval (enc1 M T s) t bd [] g) = true ↔
         (M.keyOptional o.ent k = true → (s.row o.ent y).owners.getD k none = none)) := by
     intro y hy bd hbd
+    simp only [h.okind, beq_self_eq_true, Bool.true_and] at hemp
     cases hko : M.keyOptional o.ent k
     · rw [hko] at hemp
-      have : b.guards.filter (isUnlink a pc) = [] := by simpa using hemp
+      have : b.guards.filter (isUnlink M a pc) = [] := by simpa using hemp
       simp [this]
     · rw [hko] at hemp
-      have hne0 : b.guards.filter (isUnlink a pc) ≠ [] := by simpa using hemp
+      have hne0 : b.guards.filter (isUnlink M a pc) ≠ [] := by simpa using hemp
       rw [all_const hne0 fun g hg => unlink_eval hs hI h.oent ⟨key, hkey, hkp⟩ hko hpb hcb hov henc
         (hunv g hg) (bd := bd) (by rw [hbd]; exact hy) t, hbd]
       simp
@@ -1450,13 +1453,13 @@ theorem two_act_stepR (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           (fun x y => (M.keyOptional o.ent k = true → (s.row o.ent y).owners.getD k none = none) ∧
             ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            ∃ t2 ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t2 =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
+            ∃ t2 ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t2 =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
               t = setV t2 ov y (moveVal T ov x))
           (bd.getD pm 0) (bd.getD pc 0) := by
         simp only [stepOf, List.mem_flatMap]
         refine exists_congr fun bd => and_congr_right fun hbd =>
-          (two_step_bR hents hao htw hbok hmv hmove hovk hnext heff bd _ t).trans ?_
+          (two_step_bR hents hao htw hbok hmv (by rw [hkc]; decide) hmove hovk hnext heff bd _ t).trans ?_
         have hy : bd.getD pc 0 < enc.slots := by
           have := mem_bindings_two hps hcase' hbd ⟨0, .existing⟩
           rw [hpc'] at this
@@ -1467,16 +1470,16 @@ theorem two_act_stepR (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           (M.keyOptional o.ent k = true → (s.row o.ent y).owners.getD k none = none) ∧
             ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            ∃ t2 ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t2 =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
+            ∃ t2 ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t2 =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
               t = setV t2 ov y (moveVal T ov x) := by
         refine (exists_bindings_two (S := enc1 M T s) (pm := pm) (pc := pc) hps hcase'
           ⟨0, .existing⟩ ⟨0, .existing⟩
           (fun x y => (M.keyOptional o.ent k = true → (s.row o.ent y).owners.getD k none = none) ∧
             ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
               (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
-            ∃ t2 ∈ (T.effects (childB a b pm pc) [y] t1).filter (fun t2 =>
-              (childB a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
+            ∃ t2 ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t2 =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
               t = setV t2 ov y (moveVal T ov x))).trans ?_
         simp only [hcm, hcc]
     _ ↔ ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
@@ -1511,6 +1514,263 @@ theorem two_act_stepR (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           · exact (bind_step3 hs.base h3 hI1 hchild habc h.oent (k := y) (ps := [])
               (by rw [slots_put_ne hne]; exact hy)
               (fun hcr => absurd hcr hck) (fun _ => rfl) _).mpr
+              ⟨parentCond_childAct _ _ o _ _ h.otherQ,
+                fun hd => by simp [childAct, h.okind] at hd, r2,
+                by rw [hoc, hrow]; exact hr2, rfl⟩
+
+theorem main_owner_memO {a : Act} {o : Other} {k : Nat} {eo : Ent} (hc1 : Core1 (M2 (M3 M)))
+    (ha : a ∈ M.acts) (h : TwoActO M a o k eo) {e : Ent} (he : M.ents[a.ent]? = some e)
+    (s : State) : e.baseOwners ∈ (paramAct (mainAct a)).ownerChoices e s := by
+  rcases h.kind with hu | hcr
+  · simp [Act.ownerChoices, paramAct, mainAct, hu]
+  · have hcr' : (paramAct (mainAct a)).kind = .create := by simp [paramAct, mainAct, hcr]
+    rw [ownerChoices_create hc1 (List.mem_map_of_mem (mainAct_mem ha h.other)) hcr']
+    have hopt := h.keys hcr e he
+    have hf : e.keys.filter (!·.optional) = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro kk hkk
+      simp [hopt kk hkk]
+    rw [hf]
+    simp only [List.map_nil, cartesian, List.map_cons, List.mem_singleton]
+    exact (fill_optional e.keys [] hopt).symm
+
+theorem main_step_M3O {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (M3 M))
+    (hc1 : Core1 (M2 (M3 M))) (ha : a ∈ M.acts) (h : TwoActO M a o k eo) {m : Nat} {s : State}
+    {e : Ent} (he : M.ents[a.ent]? = some e) {i : Nat} (hi : i ∈ a.slots s)
+    (hpc : parentCond M s (mainAct a) i e.baseOwners = true) {r1 : Row}
+    (hr1 : r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
+      (s.row a.ent i)) :
+    ∃ l, (l, s.put a.ent i r1) ∈ (M3 M).succ m s := by
+  obtain ⟨jm, hjm⟩ := List.mem_iff_getElem?.mp (mainAct_mem ha h.other)
+  obtain ⟨l, hl, -⟩ := (succ_core2a_label h3 jm).mpr ⟨mainAct a, hjm, e, he, i, hi,
+    fun hd => by rcases h.kind with h' | h' <;> simp [mainAct, h'] at hd, e.baseOwners,
+    main_owner_memO hc1 ha h he s, hpc, r1, hr1, rfl⟩
+  exact ⟨l, hl⟩
+
+/-- The child's part of a step that creates a child on an `.optional()` key: a create of it
+unlinked. -/
+theorem child_step_M3O {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (M3 M))
+    (hc1 : Core1 (M2 (M3 M))) (ha : a ∈ M.acts) (h : TwoActO M a o k eo) (hne : a.ent ≠ o.ent)
+    {m : Nat} {s : State} {i : Nat} {r1 : Row} {j : Nat} (hj : j ∈ (childAct a o).slots s)
+    {r2 : Row}
+    (hr2 : r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
+      (s.row o.ent j)) :
+    ∃ l, (l, (s.put a.ent i r1).put o.ent j r2) ∈ (M3 M).succ m (s.put a.ent i r1) := by
+  have hchild := childAct_mem ha h.other
+  obtain ⟨jc, hjc⟩ := List.mem_iff_getElem?.mp hchild
+  have hrow : (s.put a.ent i r1).row (childAct a o).ent j = s.row o.ent j := by
+    show (s.put a.ent i r1).row o.ent j = s.row o.ent j
+    simp only [State.row, rows_put_ne hne]
+  have hown : eo.baseOwners ∈ (paramAct (childAct a o)).ownerChoices eo (s.put a.ent i r1) := by
+    have hcr' : (paramAct (childAct a o)).kind = .create := by simp [paramAct, childAct, h.okind]
+    rw [ownerChoices_create hc1 (List.mem_map_of_mem hchild) hcr']
+    have hf : eo.keys.filter (!·.optional) = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro kk hkk
+      simp [h.opt kk hkk]
+    rw [hf]
+    simp only [List.map_nil, cartesian, List.map_cons, List.mem_singleton]
+    exact (fill_optional eo.keys [] h.opt).symm
+  obtain ⟨l, hl, -⟩ := (succ_core2a_label (m := m) (s := s.put a.ent i r1)
+    (t := (s.put a.ent i r1).put o.ent j r2) h3 jc).mpr ⟨childAct a o, hjc, eo, h.oent, j,
+    by rw [slots_put_ne hne]; exact hj,
+    fun hd => by simp [childAct, h.okind] at hd, eo.baseOwners, hown,
+    parentCond_childAct _ _ o _ _ h.otherQ, r2, by rw [hrow]; exact hr2, rfl⟩
+  exact ⟨l, hl⟩
+
+/-- The built action of a step that creates a child on an `.optional()` key steps as the model
+action: its parent's part, its child's part unlinked, then the move of the child's owner. -/
+theorem two_act_stepO (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o : Other}
+    {b : Action} (ha : a ∈ M.acts) (hao : a.other = some o) (htwo : twoOk M a = true)
+    (hok : o.kind = .create) (hmv : moves M a = true)
+    (hb : b ∈ T.acts) (hn : b.name = a.name) (hbok : twoBOk M T a b = true) {s : State}
+    (hI : Inv1 M T β.intMax s) (ja : Nat) (t : Built.State) :
+    t ∈ stepOf T b (enc1 M T s) ↔
+      ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
+  have h3 := hs.h2
+  obtain ⟨k, eo, h⟩ := TwoActO.of hao htwo hok hmv
+  have hkd : a.kind ≠ .delete := by rcases h.kind with h' | h' <;> rw [h'] <;> decide
+  obtain ⟨pm, pc, htw⟩ : ∃ pm pc, twoParams M T a.ent o.ent b = some (pm, pc) := by
+    cases htw' : twoParams M T a.ent o.ent b with
+    | none => simp [twoBOk, hao, htw'] at hbok
+    | some p => exact ⟨p.1, p.2, rfl⟩
+  obtain ⟨pb, cb, p0, p1, hpb, hcb, hne', hps, hcase⟩ := twoParams_spec htw
+  have hne : a.ent ≠ o.ent := fun heq => hne' (Option.some.inj (hpb.symm.trans (heq ▸ hcb)))
+  obtain ⟨e, he⟩ : ∃ e, M.ents[a.ent]? = some e := by
+    cases hx : M.ents[a.ent]? with
+    | none => simp [bent, hx] at hpb
+    | some e => exact ⟨e, rfl⟩
+  obtain ⟨en, hen⟩ := ent_of_bent hpb
+  obtain ⟨enc, henc⟩ := ent_of_bent hcb
+  have hroles := hbok
+  simp only [twoBOk, hao, htw, Bool.and_eq_true, beq_iff_eq] at hroles
+  obtain ⟨⟨hrm, hrc⟩, -⟩ := hroles
+  have hpm : b.params.getD pm ⟨0, .existing⟩ =
+      ⟨pb, if a.kind = .create then .new else .existing⟩ := by
+    rcases hcase with ⟨rfl, rfl, h0, -⟩ | ⟨rfl, rfl, -, h1⟩ <;>
+      simp only [hps, List.getD_cons_zero, List.getD_cons_succ] at hrm ⊢ <;>
+      cases p0 <;> cases p1 <;> simp_all
+  have hpc' : b.params.getD pc ⟨0, .existing⟩ = ⟨cb, .new⟩ := by
+    rcases hcase with ⟨rfl, rfl, -, h1⟩ | ⟨rfl, rfl, h0, -⟩ <;>
+      simp only [hps, List.getD_cons_zero, List.getD_cons_succ, hok] at hrc ⊢ <;>
+      cases p0 <;> cases p1 <;> simp_all
+  obtain ⟨ov, k', hov, hlk, hmove, hunv, hemp, hnext, heff⟩ := twoBOk_moves hao htw hbok hmv
+  rw [h.link] at hlk; cases hlk
+  rw [hpc', hpm] at hov
+  have hovk : ∃ x c p, T.var? ov = some x ∧ x.kind = .owner c p := by
+    obtain ⟨x, hx, hxk⟩ := ownerVar_spec hov; exact ⟨x, _, _, hx, hxk⟩
+  -- The two parts are actions of the split.
+  have hmf : M.acts.find? (·.name == b.name) = some a := by
+    rw [hn]; exact find?_name (name := (·.name)) hs.mnames ha
+  have hsplit : splitB M T b = [mainB a b pm, childB M a b pm pc] := by
+    simp [splitB, hmf, hao, htw]
+  have hmB : mainB a b pm ∈ (T3 M T).acts :=
+    List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
+  have hcB : childB M a b pm pc ∈ (T3 M T).acts :=
+    List.mem_flatMap.mpr ⟨b, hb, by rw [hsplit]; simp⟩
+  have hmain := mainAct_mem ha hao
+  have hchild := childAct_mem ha hao
+  obtain ⟨bm, hfm, habm⟩ := hs.acts _ hmain
+  rw [show (mainAct a).name = (mainB a b pm).name from rfl,
+    find?_name (name := (·.name)) hs.names hmB] at hfm
+  cases hfm
+  obtain ⟨bc, hfc, habc⟩ := hs.acts _ hchild
+  rw [show (childAct a o).name = (childB M a b pm pc).name from rfl,
+    find?_name (name := (·.name)) hs.names hcB] at hfc
+  cases hfc
+  have hcase' : (pm = 0 ∧ pc = 1) ∨ (pm = 1 ∧ pc = 0) := by
+    rcases hcase with ⟨h1, h2, -⟩ | ⟨h1, h2, -⟩ <;> simp [h1, h2]
+  have hmps : (mainAct a).kind = .create → [] ∈ parentChoices e s := by
+    intro hcr
+    have hopt := h.keys hcr e he
+    have hf : e.keys.filter (!·.optional) = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro kk hkk
+      simp [hopt kk hkk]
+    simp [parentChoices, hf, cartesian]
+  have hck : (childAct a o).kind = .create := by simp [childAct, h.okind]
+  have hcps : ∀ s' : State, (childAct a o).kind = .create → [] ∈ parentChoices eo s' := by
+    intro s' _
+    have hf : eo.keys.filter (!·.optional) = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro kk hkk
+      simp [h.opt kk hkk]
+    simp [parentChoices, hf, cartesian]
+  have hcm : T.candidates (enc1 M T s) (b.params.getD pm ⟨0, .existing⟩) = a.slots s := by
+    rw [hpm]
+    exact candidates_row (M := M2 (M3 M)) (T := T3 M T) hs.base hI (a := a) he hpb hen
+  have hcc : T.candidates (enc1 M T s) (b.params.getD pc ⟨0, .existing⟩) =
+      (childAct a o).slots s := by
+    rw [hpc']
+    have := candidates_row (M := M2 (M3 M)) (T := T3 M T) hs.base hI (a := childAct a o) h.oent
+      hcb henc
+    simp only [hck, ↓reduceIte] at this
+    exact this
+  have hom : ownersOf (mainAct a) e [] = e.baseOwners := ownersOf_mainO h he
+  have hoc : ownersOf (childAct a o) eo [] = eo.baseOwners := by
+    simp only [ownersOf, childAct, h.okind, ↓reduceIte]
+    exact fill_optional eo.keys [] h.opt
+  have hrow : ∀ x r1 y, (s.put a.ent x r1).row (childAct a o).ent y = s.row o.ent y := by
+    intro x r1 y
+    show (s.put a.ent x r1).row o.ent y = s.row o.ent y
+    simp only [State.row, rows_put_ne hne]
+  obtain ⟨key, hkey, hkp, -⟩ := h.key
+  have hpbk : bent M T key.parent = some pb := by rw [hkp]; exact hpb
+  have hunl : (b.guards.filter (isUnlink M a pc)) = [] := by
+    have : (b.guards.filter (isUnlink M a pc)).isEmpty = true := by rw [hemp, h.okind]; rfl
+    simpa using this
+  -- The move of the owner is the assignment of its var.
+  have hmoveE : ∀ x r1 y r2, x ∈ a.slots s → y ∈ (childAct a o).slots s →
+      Inv1 M T β.intMax ((s.put a.ent x r1).put o.ent y r2) →
+      setV (enc1 M T ((s.put a.ent x r1).put o.ent y r2)) ov y (moveVal T ov x) =
+        enc1 M T ((s.put a.ent x r1).put o.ent y (moveRow r2 k x)) := by
+    intro x r1 y r2 hx hy hI2
+    have hm : ment M T cb = some o.ent := ment_of_bent hs.base.mnames hcb
+    obtain ⟨hi0, hlen0, hrows0⟩ := hI2 cb enc o.ent eo henc hm h.oent
+    have hyl0 : y < (s.rows o.ent).length := (Act.ex_of_mem_slots hy).1
+    have hyl : y < (((s.put a.ent x r1).put o.ent y r2).rows o.ent).length := by
+      rw [State.length_rows_put, State.length_rows_put]; exact hyl0
+    have hy' : y < enc.slots := by rw [← hlen0]; exact hyl
+    have hi1 : o.ent < (s.put a.ent x r1).length := by simpa [State.put] using hi0
+    have hyl1 : y < ((s.put a.ent x r1).rows o.ent).length := by
+      rw [State.length_rows_put]; exact hyl0
+    have hr2 : ((s.put a.ent x r1).put o.ent y r2).row o.ent y = r2 :=
+      State.row_put_same _ _ _ _ hi1 hyl1
+    obtain ⟨-, hol, -⟩ := hrows0 _ (row_mem hyl)
+    have hkl : k < (((s.put a.ent x r1).put o.ent y r2).row o.ent y).owners.length := by
+      rw [hol]; exact (List.getElem?_eq_some_iff.mp hkey).1
+    obtain ⟨xv, hxv, hdom, -⟩ := owner_cmp (M := M3 M) (T := T3 M T) hs.base hI2 h.oent hcb henc
+      hkey hpbk hov hy'
+    have hki : keyIdx M T eo pb = some k := keyIdx_of (M := M2 (M3 M)) (T := T3 M T)
+      hs.base.core hs.base.mnames (List.mem_of_getElem? h.oent) hkey hpbk
+    have := enc1_moveRow (M := M) (T := T) hs.base.tnames hm h.oent henc hy' hi0 hyl hkey hki hov
+      hxv hdom (fun v xx hx hk => ownerVar_unique hs.base hov hx hk) hkl x
+    rw [hr2, put_put_same] at this
+    exact this.symm
+  have hslot : ∀ y ∈ (childAct a o).slots s, y < enc.slots := by
+    intro y hy
+    have hm : ment M T cb = some o.ent := ment_of_bent hs.base.mnames hcb
+    obtain ⟨-, hlen, -⟩ := hI cb enc o.ent eo henc hm h.oent
+    rw [← hlen]; exact (Act.ex_of_mem_slots hy).1
+  calc t ∈ stepOf T b (enc1 M T s)
+      ↔ ∃ bd ∈ T.bindings (enc1 M T s) b.params,
+          (fun x y => ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
+              (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
+            ∃ t2 ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t2 =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
+              t = setV t2 ov y (moveVal T ov x))
+          (bd.getD pm 0) (bd.getD pc 0) := by
+        simp only [stepOf, List.mem_flatMap]
+        refine exists_congr fun bd => and_congr_right fun hbd =>
+          (two_step_bR hents hao htw hbok hmv hkd hmove hovk hnext heff bd _ t).trans ?_
+        rw [hunl]
+        simp [childBd, hmv]
+    _ ↔ ∃ x ∈ a.slots s, ∃ y ∈ (childAct a o).slots s,
+            ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
+              (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
+            ∃ t2 ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t2 =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
+              t = setV t2 ov y (moveVal T ov x) := by
+        refine (exists_bindings_two (S := enc1 M T s) (pm := pm) (pc := pc) hps hcase'
+          ⟨0, .existing⟩ ⟨0, .existing⟩
+          (fun x y => ∃ t1 ∈ (T.effects (mainB a b pm) [x] (enc1 M T s)).filter (fun t1 =>
+              (mainB a b pm).guards.all fun g => T.eval (enc1 M T s) t1 [x] [] g),
+            ∃ t2 ∈ (T.effects (childB M a b pm pc) [y] t1).filter (fun t2 =>
+              (childB M a b pm pc).guards.all fun g => T.eval t1 t2 [y] [] g),
+              t = setV t2 ov y (moveVal T ov x))).trans ?_
+        simp only [hcm, hcc]
+    _ ↔ ∃ t0, (∃ l, (l, t0) ∈ M.succ2 β.intMax s a ja o) ∧ t = enc1 M T t0 := by
+        simp only [succ2_splitO h3 ha h ja]
+        constructor
+        · rintro ⟨x, hx, y, hy, t1, ht1, t2, ht2, rfl⟩
+          obtain ⟨hpcm, -, r1, hr1, rfl⟩ := (bind_step3 hs.base h3 hI hmain habm he (k := x)
+            (ps := []) hx hmps (fun _ => rfl) t1).mp ht1
+          rw [hom] at hpcm hr1
+          obtain ⟨l1, hl1⟩ := main_step_M3O h3 hs.base.core ha h he hx hpcm hr1
+          have hI1 : Inv1 M T β.intMax (s.put a.ent x r1) := inv_succ2 hs.base h3 hI hl1
+          obtain ⟨-, -, r2, hr2, rfl⟩ := (bind_step3 hs.base h3 hI1 hchild habc h.oent (k := y)
+            (ps := []) (by rw [slots_put_ne hne]; exact hy)
+            (hcps _) (fun _ => rfl) t2).mp ht2
+          rw [hoc, hrow] at hr2
+          obtain ⟨l2, hl2⟩ := child_step_M3O (i := x) (r1 := r1) h3 hs.base.core ha h hne hy hr2
+          have hI2 := inv_succ2 hs.base h3 hI1 hl2
+          exact ⟨_, ⟨e, he, x, hx, hpcm, r1, hr1, y, hy, r2, hr2, rfl⟩,
+            hmoveE x r1 y r2 hx hy hI2⟩
+        · rintro ⟨t0, ⟨e', he', x, hx, hpcm, r1, hr1, y, hy, r2, hr2, rfl⟩, rfl⟩
+          rw [he] at he'; cases he'
+          obtain ⟨l1, hl1⟩ := main_step_M3O h3 hs.base.core ha h he hx hpcm hr1
+          have hI1 : Inv1 M T β.intMax (s.put a.ent x r1) := inv_succ2 hs.base h3 hI hl1
+          obtain ⟨l2, hl2⟩ := child_step_M3O (i := x) (r1 := r1) h3 hs.base.core ha h hne hy hr2
+          have hI2 := inv_succ2 hs.base h3 hI1 hl2
+          refine ⟨x, hx, y, hy, enc1 M T (s.put a.ent x r1), ?_,
+            enc1 M T ((s.put a.ent x r1).put o.ent y r2), ?_, (hmoveE x r1 y r2 hx hy hI2).symm⟩
+          · exact (bind_step3 hs.base h3 hI hmain habm he (k := x) (ps := []) hx
+              hmps (fun _ => rfl) _).mpr
+              ⟨by rw [hom]; exact hpcm, fun hd => absurd hd hkd, r1,
+                by rw [hom]; exact hr1, rfl⟩
+          · exact (bind_step3 hs.base h3 hI1 hchild habc h.oent (k := y) (ps := [])
+              (by rw [slots_put_ne hne]; exact hy)
+              (hcps _) (fun _ => rfl) _).mpr
               ⟨parentCond_childAct _ _ o _ _ h.otherQ,
                 fun hd => by simp [childAct, h.okind] at hd, r2,
                 by rw [hoc, hrow]; exact hr2, rfl⟩
@@ -1554,9 +1814,10 @@ theorem two_ne {a : Act} {o : Other} {b : Action} (hao : a.other = some o)
 /-- The other row of a two-entity step of `Core₃ₐ` is created or updated. -/
 theorem two_kind {a : Act} {o : Other} (hao : a.other = some o) (h : twoOk M a = true) :
     o.kind = .create ∨ o.kind = .update := by
-  obtain ⟨-, -, -, -, -, -, -, -, ⟨-, hok, -⟩ | ⟨-, hou, -⟩⟩ := twoOk_spec hao h
+  obtain ⟨-, -, -, -, -, -, -, -, ⟨-, hok, -⟩ | ⟨-, hou, -⟩ | ⟨-, hok, -⟩⟩ := twoOk_spec hao h
   · exact Or.inl hok
   · exact Or.inr hou
+  · exact Or.inl hok
 
 /-- What a reachable state of `M` keeps: `Core₁`'s invariant, and a list of rows per model
 entity. -/
@@ -1638,12 +1899,33 @@ theorem reach_inv3 (h : Check3 M T β) {s : State} (hs : (M.lts β).Reach s) : I
       obtain ⟨b, -, hbok⟩ := h.bok a ha
       rw [branch_two hao] at hl'
       rcases two_kind hao (h.two a ha) with hok | hou
-      · obtain ⟨k, eo, htw⟩ := TwoAct.of hao (h.two a ha) hok
-        obtain ⟨e, he, i, hi, hpc, r1, hr1, j, hj, r2, hr2, rfl⟩ :=
-          (succ2_split h3 ha htw (two_ne hao hbok) l.act t).mp ⟨l', hl'⟩
-        obtain ⟨⟨l1, hl1⟩, ⟨l2, hl2⟩⟩ := two_steps_M3 h3 h.split.base.core ha htw
-          (two_ne hao hbok) he hi hpc hr1 hj hr2
-        exact (ih.step h hl1).step h hl2
+      · cases hmv : moves M a
+        · obtain ⟨k, eo, htw⟩ := TwoAct.of hao (h.two a ha) hok hmv
+          obtain ⟨e, he, i, hi, hpc, r1, hr1, j, hj, r2, hr2, rfl⟩ :=
+            (succ2_split h3 ha htw (two_ne hao hbok) l.act t).mp ⟨l', hl'⟩
+          obtain ⟨⟨l1, hl1⟩, ⟨l2, hl2⟩⟩ := two_steps_M3 h3 h.split.base.core ha htw
+            (two_ne hao hbok) he hi hpc hr1 hj hr2
+          exact (ih.step h hl1).step h hl2
+        · obtain ⟨k, eo, htw⟩ := TwoActO.of hao (h.two a ha) hok hmv
+          have hne := two_ne hao hbok
+          obtain ⟨e, he, i, hi, hpc, r1, hr1, j, hj, r2, hr2, rfl⟩ :=
+            (succ2_splitO h3 ha htw l.act t).mp ⟨l', hl'⟩
+          obtain ⟨l1, hl1⟩ := main_step_M3O h3 h.split.base.core ha htw he hi hpc hr1
+          obtain ⟨l2, hl2⟩ := child_step_M3O (i := i) (r1 := r1) h3 h.split.base.core ha htw hne
+            hj hr2
+          have hI2 := (ih.step h hl1).step h hl2
+          obtain ⟨hjl, -⟩ := Act.ex_of_mem_slots hj
+          have hjl' : j < ((s0.put a.ent i r1).rows o.ent).length := by
+            rw [State.length_rows_put]; exact hjl
+          have hi1 : o.ent < (s0.put a.ent i r1).length := State.lt_length_of_rows' hjl'
+          have hrow : ((s0.put a.ent i r1).put o.ent j r2).row o.ent j = r2 :=
+            State.row_put_same _ _ _ _ hi1 hjl'
+          have hex : r2.ex ≠ .absent := by
+            have hk : (paramAct (childAct a o)).kind = .create := by
+              simp [paramAct, childAct, htw.okind]
+            rw [((Act.post_shape hr2).1 hk).1]; decide
+          have := hI2.move (i := o.ent) (j := j) (k := k) (x := i) (by rw [hrow]; exact hex)
+          rwa [hrow, put_put_same] at this
       · rcases twoU_kind hao (h.two a ha) hou with hku | hkd | hkc
         · obtain ⟨k, eo, htw⟩ := TwoActU.of hao (h.two a ha) hou hku
           obtain ⟨e, he, i, hi, hpc, r1, hr1, j, hj, -, r2, hr2, rfl⟩ :=
@@ -1704,7 +1986,9 @@ theorem succ_enc3 (h : Check3 M T β) {s : State} (hI : Inv1 M T β.intMax s) (n
       rw [hf] at hf'; cases hf'
       rw [branch_two hao]
       rcases two_kind hao (h.two a ha) with hok | hou
-      · exact two_act_step h.split h.ents ha hao (h.two a ha) hok hb hn hbok hI ja t
+      · cases hmv : moves M a
+        · exact two_act_step h.split h.ents ha hao (h.two a ha) hok hmv hb hn hbok hI ja t
+        · exact two_act_stepO h.split h.ents ha hao (h.two a ha) hok hmv hb hn hbok hI ja t
       · rcases twoU_kind hao (h.two a ha) hou with hku | hkd | hkc
         · exact two_act_stepU h.split h.ents ha hao (h.two a ha) hou hku hb hn hbok hI ja t
         · exact two_act_stepD h.split h.ents ha hao (h.two a ha) hou hkd hb hn hbok hI ja t
