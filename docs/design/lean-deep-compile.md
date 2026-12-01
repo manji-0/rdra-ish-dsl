@@ -328,13 +328,13 @@ to `n + 1`, or to `0` at the last step.
 `LocalS.lean::checkS` admits one split use case whose steps write distinct entities. It reduces
 the model to one without the split, whose steps are ordinary actions (`MS`), and the built
 system to one without the run vars, their guards and assignments and the `Earlier` params
-(`TSk`, `stripRunK`), and asks `Core₁`'s check of the two (`check1`). Besides, each run var must
+(`TSk`, `stripRunK`), and asks `Core₂ₐ`'s check of the two (`check2`): a step's guard, like a use case's, may read the parent its row names, a child of it, a row no key joins, and count linked rows. Besides, each run var must
 be at base `0` on a domain of `k` values (`runVarOk`) and no entity's existence or column. Each
 step's built action must have exactly the run guards and assignments above (`runGuardsK`,
 `runAssignsK`, `stepOkK`), its earlier params last (`earlierParams`), and its other guards and
 effects on its own params alone. No other built action may touch the run vars.
 
-The proof (`Deep/LocalSBuilt.lean` to `Deep/LocalSReach.lean`) reduces `Coreₛ` to `Core₁`. A
+The proof (`Deep/LocalSBuilt.lean` to `Deep/LocalSReach.lean`) reduces `Coreₛ` to `Core₂ₐ`. A
 model state `s` is encoded as `encS s = enc1 (MS M) (TSk T r0) s ++ cols s`, where `cols s` has
 one run column per step but the last: the run marks of that step's entity (`runCol`).
 
@@ -344,13 +344,15 @@ one run column per step but the last: the run marks of that step's entity (`runC
   hold on the run columns. It steps as its stripped action under `bd`, and sets the run
   columns as its run assignments say (`stepN_bind`, `specFold`). The `Earlier` params bind
   every slot (`TS.candidates`), so the guards alone pick the marked rows.
-- **Each step.** `Core₁`'s step of an action (`act_step1`), and at the bindings whose row is
-  one slot (`act_step1_at`), read on the state without its marks (`act_erase`,
-  `act_at_erase`): the parents a create binds, and the delete guard of D9, are `Core₁`'s.
+- **Each step.** `Core₂ₐ`'s step of an action, at the bindings whose row satisfies a condition
+  (`act_step2Q`), read on the state without its marks (`act_erase2Q`, `act_erase2`,
+  `act_at_erase2`). The parents a create binds, the delete guard of D9 and the reads of other
+  rows are `Core₂ₐ`'s. A read of another row does not see the run marks (`parentCond_erase`).
 - **Model side.** `Inv1` holds of a state's rows without their run marks (`eraseS`), and a
   step's row without its marks is a step of `MS` from the state without them (`post_erase`).
   Step `n` is `mem_splitN`: its own row's step, then the earlier rows marked (`markRows`),
-  which the erasure does not see (`markRows_erase`).
+  which the erasure does not see (`markRows_erase`). Its guards read as `Core₂ₐ` reads a use
+  case's (`post_core2a`, `SCtx.mem_split`).
 - **Run marks.** A reachable state carries no run mark but on the entities of the steps but the
   last, where a row that is not absent may carry one mark (`RunInvK`). An absent row carries
   none, so a create, which starts its row without marks (`startRow`), keeps the columns as the
@@ -368,8 +370,13 @@ case that writes `A` or `B` and `C`; its first step may create a child, binding 
 delete a parent under the guard of D9. The third is `gen::split3_model`, a use case that writes
 three entities no key joins, split into three steps. On 2026-12-01 the dump's 287 split
 systems (95, 100 and 92) agree with the Lean model of the step (`deep-check`), and all pass
-`checkS`. `scripts/check-lean-deep.sh` drops the run guard from the second step's built action
-of a two-step split, and `checkS` must report it.
+`checkS`. `gen::guarded_split_model` draws as `keyed_split_model` does, with guards that read the
+parent of the row they write, a child of it, the entity no key joins, or count children of a row
+they compare, on the use cases and on the split's first step. On 2026-12-01 its 88 systems agree
+with the Lean model of the step, and 86 pass `checkS`: 373 systems in `Coreₛ`. The other two are
+outside `Core₂ₐ` once the split is undone. `scripts/check-lean-deep.sh` drops the run guard from
+the second step's built action of a two-step split, and a read of another row from a split's
+first step, and `checkS` must report each.
 
 ## Next
 

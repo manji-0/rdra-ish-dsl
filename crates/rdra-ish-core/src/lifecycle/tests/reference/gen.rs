@@ -16,7 +16,8 @@
 //! `chooses` lines among the writes.
 //! `split_model` adds to it a use case that writes two unjoined entities, split into two
 //! steps (D10); `keyed_split_model` does the same over a parent, its child and an entity
-//! no key joins, and `split3_model` over three unjoined entities, in three steps;
+//! no key joins, `guarded_split_model` the same with guards that read other rows, and
+//! `split3_model` over three unjoined entities, in three steps;
 //! `copy_model` draws as `keyed_model` does, with variations, `chooses` and copies.
 
 use std::fmt::Write as _;

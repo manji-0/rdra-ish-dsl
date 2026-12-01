@@ -12,7 +12,7 @@ writes the mark of each step's entity but the last's as a run var, the last `k -
 `r0` on: step `s`'s at `r0 + s`.
 
 The check reduces the model to one without the split (`MS`) and the built system to one without
-the run vars, their guards and assignments and the earlier params (`TSk`), and asks `Core₁`'s
+the run vars, their guards and assignments and the earlier params (`TSk`), and asks `Core₂ₐ`'s
 check of those. It asks each step's built action for exactly the run guards and assignments
 above besides (`runGuardsK`, `runAssignsK`).
 -/
