@@ -490,4 +490,34 @@ theorem eval_runGuard {S0 t : Built.State} (hl : S0.length = rv) (R : List Nat) 
     rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
     exact Nat.compare_eq_eq
 
+/-! ## Lengths -/
+
+theorem length_delStep (T : TS) (a : Action) (bd : List Nat) (t : Built.State) (p : Nat) :
+    (T.delStep a bd t p).length = t.length := by
+  unfold TS.delStep
+  split
+  · dsimp only
+    rw [length_setV]
+    have : ∀ (cols : List Nat) (t : Built.State), (cols.foldl (fun t v => setV t v (bd.getD p 0)
+        ((T.var? v).map (·.base) |>.getD 0)) t).length = t.length := by
+      intro cols
+      induction cols with
+      | nil => intro; rfl
+      | cons v cols ih => intro t; simp only [List.foldl_cons]; rw [ih, length_setV]
+    rw [this]
+  · rfl
+
+theorem length_dels (T : TS) (a : Action) (bd : List Nat) :
+    ∀ (del : List Nat) (t : Built.State), (del.foldl (T.delStep a bd) t).length = t.length
+  | [], _ => rfl
+  | p :: del, t => by simp only [List.foldl_cons]; rw [length_dels T a bd del, length_delStep]
+
+theorem length_effects {T : TS} {a : Action} {bd : List Nat} {S t : Built.State}
+    (ht : t ∈ T.effects a bd S) : t.length = S.length := by
+  unfold TS.effects at ht
+  rw [fold_all S] at ht
+  simp only [List.nil_append, List.mem_map] at ht
+  obtain ⟨pk, -, rfl⟩ := ht
+  rw [length_applyPick, length_dels, length_applyPick]
+
 end RdraIsh.Deep

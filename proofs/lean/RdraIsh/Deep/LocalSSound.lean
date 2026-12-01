@@ -102,4 +102,142 @@ theorem SCtx.of (h : checkS M T β = true) : Nonempty (SCtx M T β) := by
     · simp at h
   · simp at h
 
+/-! ## The built actions -/
+
+/-- An ordinary built action steps as itself in the built system without the run var, the run
+column kept. -/
+theorem step_other (c : SCtx M T β) {b : Action} (hb : b ∈ T.acts) (h1 : b.name ≠ c.a1.name)
+    (h2 : b.name ≠ c.a2.name) {S0 : Built.State} (hl : S0.length = c.rv) (R : List Nat)
+    (t : Built.State) :
+    t ∈ stepOf T b (S0 ++ [R]) ↔ ∃ t0 ∈ stepOf (TS0 T c.rv) b S0, t = t0 ++ [R] := by
+  have ho := (List.all_eq_true.mp c.hother) b hb
+  simp only [Bool.or_eq_true, beq_iff_eq, h1, h2, false_or, Bool.and_eq_true,
+    List.all_eq_true, Bool.not_eq_true'] at ho
+  obtain ⟨⟨hg, he⟩, -⟩ := ho
+  have hA : RunAssigns c.rv b.effects := by
+    intro x hx hxv
+    have := he x hx
+    simp [hxv] at this
+  have hfe : b.effects.filter (·.var? != some c.rv) = b.effects :=
+    List.filter_eq_self.mpr fun x hx => he x hx
+  have hR : ∀ bd, runsAfter c.rv bd b.effects R = R := by
+    intro bd
+    rw [runsAfter_filter, List.filter_eq_nil_iff.mpr fun x hx hxv => by
+      have := he x hx; simp_all]
+    rfl
+  simp only [stepOf, List.mem_flatMap, bindings_app c.hrun hl]
+  constructor
+  · rintro ⟨bd, hbd, ht⟩
+    obtain ⟨hte, htg⟩ := List.mem_filter.mp ht
+    rw [effects_app c.hrun hl R hA, hfe, hR] at hte
+    obtain ⟨t0, ht0, rfl⟩ := List.mem_map.mp hte
+    have htl : t0.length = c.rv := (length_effects ht0).trans hl
+    refine ⟨t0, ⟨bd, hbd, List.mem_filter.mpr ⟨ht0, ?_⟩⟩, rfl⟩
+    rw [← htg]
+    apply all_congr_mem'
+    intro g hgm
+    exact (eval_app c.hrun hl htl R R (hg g hgm)).symm
+  · rintro ⟨t0, ⟨bd, hbd, ht0⟩, rfl⟩
+    obtain ⟨ht0e, ht0g⟩ := List.mem_filter.mp ht0
+    have htl : t0.length = c.rv := (length_effects ht0e).trans hl
+    refine ⟨bd, hbd, List.mem_filter.mpr ⟨?_, ?_⟩⟩
+    · rw [effects_app c.hrun hl R hA, hfe, hR]
+      exact List.mem_map_of_mem ht0e
+    · rw [← ht0g]
+      apply all_congr_mem'
+      intro g hgm
+      exact eval_app c.hrun hl htl R R (hg g hgm)
+
+theorem effects_guards (T : TS) (a : Action) (G : List Pred) :
+    T.effects { a with guards := G } = T.effects a := rfl
+
+/-- The run guards of a step's built action: none for a create of the first step, else one
+`run(param p) == x`, which reads the run column. -/
+theorem runGuards_eval (c : SCtx M T β) {S0 t : Built.State} (hl : S0.length = c.rv)
+    (R : List Nat) {P : List Nat} {p y : Nat} {x : Option Nat} {b : Action}
+    (h : runOk c.rv p x y b = true) :
+    ((b.guards.filter (·.reads c.rv)).all fun g => T.eval (S0 ++ [R]) t P [] g) =
+      match x with
+      | some x => (R.getD (P.getD p 0) 0 == x)
+      | none => true := by
+  simp only [runOk, Bool.and_eq_true] at h
+  obtain ⟨⟨hg, -⟩, -⟩ := h
+  cases x with
+  | none =>
+    simp only [List.isEmpty_iff] at hg
+    rw [hg]; rfl
+  | some x =>
+    simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hg
+    obtain ⟨hlen, hall⟩ := hg
+    obtain ⟨g0, hg0⟩ := List.length_eq_one_iff.mp hlen
+    rw [hg0]
+    simp only [List.all_cons, List.all_nil, Bool.and_true]
+    exact eval_runGuard hl R c.hx c.hxd (hall g0 (by rw [hg0]; exact List.mem_singleton_self _))
+
+theorem effects_ext {T : TS} {a a' : Action} (hp : a.params = a'.params)
+    (he : a.effects = a'.effects) : T.effects a = T.effects a' := by
+  cases a; cases a'
+  simp only at hp he
+  subst hp he
+  rfl
+
+theorem stripRun_params1 (c : SCtx M T β) : (stripRun c.rv c.b1).params = c.b1.params :=
+  List.filter_eq_self.mpr fun p hp => (List.all_eq_true.mp c.hp1) p hp
+
+/-- The first step's built action under one binding: where the row carries no run mark (but for
+a create), it steps as itself without the run var, and marks the row. -/
+theorem step1_bind (c : SCtx M T β) {S0 : Built.State} (hl : S0.length = c.rv) (R : List Nat)
+    (k : Nat) (t : Built.State) :
+    t ∈ (T.effects c.b1 [k] (S0 ++ [R])).filter
+        (fun t => c.b1.guards.all fun g => T.eval (S0 ++ [R]) t [k] [] g) ↔
+      (c.a1.kind = .create ∨ R.getD k 0 = 0) ∧
+      ∃ t0 ∈ ((TS0 T c.rv).effects (stripRun c.rv c.b1) [k] S0).filter
+          (fun t0 => (stripRun c.rv c.b1).guards.all fun g => (TS0 T c.rv).eval S0 t0 [k] [] g),
+        t = t0 ++ [R.set k 1] := by
+  have hA := runAssigns_of_runOk c.hr1
+  have hra := runsAfter_one c.hr1 [k] R
+  simp only [List.getD_cons_zero] at hra
+  have hstrip : (TS0 T c.rv).effects { c.b1 with
+      effects := (c.b1.effects.filter (·.var? != some c.rv)) } [k] S0 =
+      (TS0 T c.rv).effects (stripRun c.rv c.b1) [k] S0 := by
+    rw [effects_ext (T := TS0 T c.rv)
+      (a := { c.b1 with effects := (c.b1.effects.filter (·.var? != some c.rv)) })
+      (a' := stripRun c.rv c.b1) (stripRun_params1 c).symm rfl]
+  have hrg : ∀ t, ((c.b1.guards.filter (·.reads c.rv)).all fun g =>
+      T.eval (S0 ++ [R]) t [k] [] g) = (c.a1.kind == .create || R.getD k 0 == 0) := by
+    intro t
+    by_cases hcr : c.a1.kind = .create
+    · have h1 : runOk c.rv 0 none 1 c.b1 = true := by simpa [hcr] using c.hr1
+      rw [runGuards_eval c hl R h1]
+      simp [hcr]
+    · have h1 : runOk c.rv 0 (some 0) 1 c.b1 = true := by simpa [hcr] using c.hr1
+      rw [runGuards_eval c hl R h1]
+      simp [hcr]
+  rw [List.mem_filter, effects_app c.hrun hl R hA, hra, hstrip, List.mem_map,
+    all_partition (·.reads c.rv), hrg]
+  constructor
+  · rintro ⟨⟨t0, ht0, rfl⟩, hg⟩
+    have htl : t0.length = c.rv := (length_effects ht0).trans hl
+    simp only [Bool.and_eq_true] at hg
+    obtain ⟨hr, hg⟩ := hg
+    refine ⟨?_, t0, List.mem_filter.mpr ⟨ht0, ?_⟩, rfl⟩
+    · simpa using hr
+    · rw [← hg]
+      simp only [stripRun]
+      apply all_congr_mem'
+      intro g hgm
+      exact (eval_app c.hrun hl htl R _ (by simpa using (List.mem_filter.mp hgm).2)).symm
+  · rintro ⟨hr, t0, ht0, rfl⟩
+    obtain ⟨ht0e, ht0g⟩ := List.mem_filter.mp ht0
+    have htl : t0.length = c.rv := (length_effects ht0e).trans hl
+    refine ⟨⟨t0, ht0e, rfl⟩, ?_⟩
+    simp only [Bool.and_eq_true]
+    refine ⟨?_, ?_⟩
+    · simpa using hr
+    · rw [← ht0g]
+      simp only [stripRun]
+      apply all_congr_mem'
+      intro g hgm
+      exact eval_app c.hrun hl htl R _ (by simpa using (List.mem_filter.mp hgm).2)
+
 end RdraIsh.Deep
