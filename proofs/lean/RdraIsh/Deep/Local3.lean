@@ -2,17 +2,18 @@ import RdraIsh.Deep.Local2
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
-# The local check of `Core₃ₐ`: an update or create of a parent that creates a child
+# The local check of `Core₃ₐ`: a step that writes a parent and one of its children
 
-docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may update or create a row
-and create one child that names it (`Act.other`, `Link.parentOf`, D7): one step writes two rows. The build
-writes such a step as one action with a param per row, each guard and effect on one of them, and
-the child's owner assigned from the parent's param. The check splits the step into two actions
-of one row each (`splitAct`, `splitB`): the parent's update or create, and the child's create, whose
-parent param on the link key is the parent's row. The split model and the split built system
-must pass `Core₂ₐ`'s check (`check2`), the built action must be exactly the two parts, and the
-built actions must have distinct names, each a model action's. `Local3Sound.lean` proves the
-check sound (`check3_sound`).
+docs/design/lean-deep-compile.md, "Core₃". `Core₂ₐ`, and a use case may write a row and one child
+that names it (`Act.other`, `Link.parentOf`, D7): update or create the row and create the child,
+or update both. The build writes such a step as one action with a param per row, each guard and
+effect on one of them, a created child's owner assigned from the parent's param, and an updated
+child linked to it by a guard on its owner var (`linkVar`). The check splits the step into two
+actions of one row each (`splitAct`, `splitB`): the parent's part, and the child's, whose parent
+param, for a created child, is the parent's row. The split model and the split built system
+must pass `Core₂ₐ`'s check (`check2`), the built action must be exactly the two parts and the
+links, and the built actions must have distinct names, each a model action's.
+`Local3Sound.lean` proves the check sound (`check3_sound`).
 -/
 
 namespace RdraIsh.Built

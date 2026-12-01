@@ -402,4 +402,46 @@ grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped owner assignment): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
+# A fault planted in built systems of Core₃ₐ: the guard that the updated child names the parent
+# dropped from a two-entity action that updates both rows, as a builder that forgot the link would.
+# The local check of Core₃ₐ must report it.
+python3 -I - "$dump" "$work/planted-link.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+
+
+def link(g):
+    c = g.get("cmp") if isinstance(g, dict) else None
+    return (c is not None and c["op"] == "eq" and "index" in c["r"]
+            and "param" in c["r"]["index"]["at"] and "slot" in c["l"]
+            and "param" in c["l"]["slot"]["at"])
+
+
+for l in lines:
+    names = {a["name"] for a in l["model"]["acts"] if a["other"] is not None
+             and a["other"]["kind"] == "update" and "parentOf" in a["other"]["link"]}
+    for b in l["ts"]["acts"]:
+        if b["name"] in names and any(link(g) for g in b["guards"]):
+            b["guards"] = [g for g in b["guards"] if not link(g)]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no built two-entity action to drop a link from")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-link.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped link in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped link was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped link): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"
