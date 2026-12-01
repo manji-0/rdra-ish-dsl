@@ -341,7 +341,7 @@ impl Gen {
 
 /// The model of `seed`, and the bounds to compare it at.
 pub(super) fn model(seed: u64) -> (String, Bounds) {
-    model_with(Rng::new(seed), false, false)
+    model_with(Rng::new(seed), false, 0)
 }
 
 /// A random model as `model` draws it, with variation columns (some `@null`, some with a
@@ -349,19 +349,26 @@ pub(super) fn model(seed: u64) -> (String, Bounds) {
 /// created or an updated row. A pre-existing entity's variation columns start at any value
 /// (D4), and a created row's unwritten ones fork (D8).
 pub(super) fn variant_model(seed: u64) -> (String, Bounds) {
-    model_with(Rng::new(seed ^ 0x5641_5249), true, false)
+    model_with(Rng::new(seed ^ 0x5641_5249), true, 0)
 }
 
 /// A random model as `variant_model` draws it, with two entities and a use case `Both` that
 /// writes both: no key joins them, so it is split into two transaction groups (D10), each a
 /// step with its own `sets`, the second binding the row the first left by its run mark.
 pub(super) fn split_model(seed: u64) -> (String, Bounds) {
-    model_with(Rng::new(seed ^ 0x5350_4C54), true, true)
+    model_with(Rng::new(seed ^ 0x5350_4C54), true, 2)
 }
 
-fn model_with(mut rng: Rng, variants: bool, split: bool) -> (String, Bounds) {
+/// A random model as `split_model` draws it, of three unjoined entities, whose use case `Both`
+/// writes all three, split into three steps (D10).
+pub(super) fn split3_model(seed: u64) -> (String, Bounds) {
+    model_with(Rng::new(seed ^ 0x5350_4C33), true, 3)
+}
+
+/// `split` is the number of entities a split use case writes, or 0 for none.
+fn model_with(mut rng: Rng, variants: bool, split: usize) -> (String, Bounds) {
     let int_max = 1 + rng.below(3);
-    let ents = if split { 2 } else { 1 + rng.below(2) };
+    let ents = if split > 0 { split } else { 1 + rng.below(2) };
     let mut g = Gen {
         rng,
         int_max,
@@ -372,7 +379,7 @@ fn model_with(mut rng: Rng, variants: bool, split: bool) -> (String, Bounds) {
     };
     let mut per_entity = Vec::new();
     for e in 0..ents {
-        let name = ["A", "B"][e].to_string();
+        let name = ["A", "B", "C"][e].to_string();
         let cols = g.entity(&name);
         per_entity.push((name, cols));
     }
@@ -441,7 +448,7 @@ fn model_with(mut rng: Rng, variants: bool, split: bool) -> (String, Bounds) {
             g.rule(name, cols);
         }
     }
-    if split {
+    if split > 0 {
         let _ = writeln!(g.src, "usecase Both \"both\"");
         for (name, cols) in &per_entity {
             let kind = *g.rng.pick(&["creates", "updates", "updates", "deletes"]);
@@ -452,7 +459,7 @@ fn model_with(mut rng: Rng, variants: bool, split: bool) -> (String, Bounds) {
         }
     }
     let n = |g: &mut Gen| {
-        let most = if ents == 1 { 3 } else { 2 };
+        let most = if ents == 1 { 3 } else if ents == 2 { 2 } else { 1 };
         NonZeroU8::new(1 + g.rng.below(most) as u8).expect("n > 0")
     };
     let mut bounds = Bounds::uniform(n(&mut g), int_max as u8);
