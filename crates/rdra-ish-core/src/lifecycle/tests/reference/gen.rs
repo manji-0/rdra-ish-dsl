@@ -15,7 +15,8 @@
 //! `variant_model` draws as `model` does, with variation columns among the columns and
 //! `chooses` lines among the writes.
 //! `split_model` adds to it a use case that writes two unjoined entities, split into two
-//! steps (D10); `copy_model` draws as `keyed_model` does, with variations, `chooses` and
+//! steps (D10); `keyed_split_model` does the same over a parent, its child and an entity
+//! no key joins; `copy_model` draws as `keyed_model` does, with variations, `chooses` and
 //! copies.
 
 use std::fmt::Write as _;
@@ -664,6 +665,91 @@ fn keyed_with(mut rng: Rng, copies: bool) -> (String, Bounds) {
             NonZeroU8::new(1 + g.rng.below(3) as u8).expect("n > 0"),
         );
     }
+    (g.vars + &g.src, bounds)
+}
+
+/// A random model of three entities: a parent `A`, a child `B` of it by one `relate` of a
+/// random shape (`.optional()` and `.on_delete` at random), and `C`, which no key joins. Use
+/// cases write one entity, with guards on the row they write, and a use case `Both` writes `A`
+/// or `B` and `C`, split into two steps (D10). Bounds: one or two instances, Int range 0..=1 or
+/// 0..=2.
+pub(super) fn keyed_split_model(seed: u64) -> (String, Bounds) {
+    let mut rng = Rng::new(seed ^ 0x4B53_504C);
+    let int_max = 1 + rng.below(2);
+    let mut g = Gen {
+        rng,
+        int_max,
+        src: String::new(),
+        conds: 0,
+        variants: false,
+        vars: String::new(),
+    };
+    let names = ["A", "B", "C"];
+    let cols: Vec<Vec<Col>> = names.iter().map(|n| g.entity(n)).collect();
+    let mut line = match g.rng.below(5) {
+        0 => "relate(B, A, N:1)".to_string(),
+        1 => "relate(A, B, 1:N)".to_string(),
+        2 => "relate(B, A, 1:1)".to_string(),
+        3 => "relate(B, A, 1..*:1)".to_string(),
+        _ => "relate(B, A, 0..2:1)".to_string(),
+    };
+    if g.rng.chance(30) {
+        line.push_str(".optional()");
+    }
+    if g.rng.chance(30) {
+        let action = *g
+            .rng
+            .pick(&["cascade", "restrict", "set_null", "no_action"]);
+        let _ = write!(line, ".on_delete({action})");
+    }
+    let _ = writeln!(g.src, "{line}");
+    for (e, name) in names.iter().enumerate() {
+        let col = &cols[e];
+        if g.rng.chance(60) {
+            let uc = format!("Make{name}");
+            let _ = writeln!(g.src, "usecase {uc} \"make\"\ncreates({uc}, {name})");
+            if g.rng.chance(30) {
+                g.sets(&uc, name, col, col);
+            }
+            if g.rng.chance(25) {
+                let c = g.condition(name, col);
+                let _ = writeln!(g.src, "applies_to({c}, {uc})");
+            }
+        }
+        for u in 0..1 + g.rng.below(2) {
+            let uc = format!("Up{name}{u}");
+            let _ = writeln!(g.src, "usecase {uc} \"up\"\nupdates({uc}, {name})");
+            g.sets(&uc, name, col, col);
+            if g.rng.chance(30) {
+                let c = g.condition(name, col);
+                let _ = writeln!(g.src, "applies_to({c}, {uc})");
+            }
+        }
+        if g.rng.chance(25) {
+            let uc = format!("Del{name}");
+            let _ = writeln!(g.src, "usecase {uc} \"del\"\ndeletes({uc}, {name})");
+        }
+    }
+    let _ = writeln!(g.src, "usecase Both \"both\"");
+    let first = *g.rng.pick(&[0usize, 1]);
+    let mut written = [first, 2];
+    if g.rng.chance(50) {
+        written.swap(0, 1);
+    }
+    for e in written {
+        let kind = *g.rng.pick(&["creates", "updates", "updates", "deletes"]);
+        let _ = writeln!(g.src, "{kind}(Both, {})", names[e]);
+        if kind != "deletes" && g.rng.chance(60) {
+            g.sets("Both", names[e], &cols[e], &cols[e]);
+        }
+    }
+    for (e, name) in names.iter().enumerate() {
+        for _ in 0..1 + g.rng.below(2) {
+            g.rule(name, &cols[e]);
+        }
+    }
+    let n = |g: &mut Gen| NonZeroU8::new(1 + g.rng.below(2) as u8).expect("n > 0");
+    let bounds = Bounds::uniform(n(&mut g), int_max as u8);
     (g.vars + &g.src, bounds)
 }
 

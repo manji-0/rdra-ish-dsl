@@ -30,6 +30,9 @@ def isRunVar (x : Var) : Bool :=
   | .run _ _ => true
   | _ => false
 
+/-- Not a param an earlier step binds. -/
+def notEarlier (p : Param) : Bool := match p.role with | .earlier _ => false | _ => true
+
 /-- The model with its split use case's steps as ordinary actions. -/
 def MS (M : Model) : Model :=
   { M with splits := [], acts := M.acts ++ M.splits.flatMap (·.steps) }
@@ -38,7 +41,7 @@ def MS (M : Model) : Model :=
 params. -/
 def stripRun (rv : Nat) (b : Action) : Action :=
   { b with
-    params := b.params.filter fun p => match p.role with | .earlier _ => false | _ => true,
+    params := b.params.filter notEarlier,
     guards := b.guards.filter fun g => !g.reads rv,
     effects := b.effects.filter fun x => x.var? != some rv }
 
@@ -69,13 +72,14 @@ def runOk (rv p : Nat) (x : Option Nat) (y : Nat) (b : Action) : Bool :=
   (b.effects.filter (·.var? == some rv)).length == 1 &&
   (b.effects.filter (·.var? == some rv)).all (isRunAssign rv p y)
 
-/-- The local check of a split use case of two steps on two entities, without keys. -/
+/-- The local check of a split use case of two steps on two entities. The second step's built
+action binds its params, then the first step's row as `Earlier` (its last param, `n`). -/
 def checkS (M : Model) (T : TS) (β : Bounds) : Bool :=
   match M.splits, T.vars.findIdx? isRunVar with
   | [sp], some rv =>
     match sp.steps with
     | [a1, a2] =>
-      a1.ent != a2.ent && M.ents.all (·.keys.isEmpty) &&
+      a1.ent != a2.ent &&
       ((MS M).acts.map (·.name)).Nodup' &&
       rv + 1 == T.vars.length &&
       (match T.var? rv, bent M T a1.ent with
@@ -85,19 +89,20 @@ def checkS (M : Model) (T : TS) (β : Bounds) : Bool :=
         | _, _ => false) &&
       (match T.acts.find? (·.name == a1.name), T.acts.find? (·.name == a2.name) with
         | some b1, some b2 =>
+          let n := b2.params.length - 1
           runOk rv 0 (if a1.kind = .create then none else some 0) 1 b1 &&
-          b1.params.all (fun p => match p.role with | .earlier _ => false | _ => true) &&
-          runOk rv 1 (some 1) 0 b2 &&
-          (match b2.params with
-            | [p0, p1] => (match p0.role with | .earlier _ => false | _ => true) &&
-                p1.role == .earlier 1 && some p1.ent == bent M T a1.ent
-            | _ => false) &&
-          (b2.effects.all fun x => x.var? == some rv || (effBinds x).all (· == 0)) &&
-          (b2.guards.all fun g => g.reads rv || g.params.all (· == 0))
+          b1.params.all notEarlier &&
+          runOk rv n (some 1) 0 b2 &&
+          (match b2.params.getLast? with
+            | some p1 => p1.role == .earlier 1 && some p1.ent == bent M T a1.ent
+            | none => false) &&
+          b2.params.dropLast.all notEarlier &&
+          (b2.effects.all fun x => x.var? == some rv || (effBinds x).all (· < n)) &&
+          (b2.guards.all fun g => g.reads rv || g.params.all (· < n))
         | _, _ => false) &&
       (T.acts.all fun b => b.name == a1.name || b.name == a2.name ||
         (b.guards.all (!·.reads rv) && b.effects.all (·.var? != some rv) &&
-          b.params.all fun p => match p.role with | .earlier _ => false | _ => true)) &&
+          b.params.all notEarlier)) &&
       check1 (MS M) (TS0 T rv) β
     | _ => false
   | _, _ => false
@@ -106,7 +111,7 @@ def checkS (M : Model) (T : TS) (β : Bounds) : Bool :=
 def Model.coreS (M : Model) : Bool :=
   match M.splits with
   | [sp] => match sp.steps with
-    | [a1, a2] => a1.ent != a2.ent && M.ents.all (·.keys.isEmpty) && (MS M).core1
+    | [a1, a2] => a1.ent != a2.ent && (MS M).core1
     | _ => false
   | _ => false
 
