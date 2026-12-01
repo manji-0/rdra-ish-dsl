@@ -487,6 +487,39 @@ grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped choice guard of a child): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
+# A fault planted in built systems of Core₃ₐ: the guard of a two-entity action that reads the other
+# row dropped, as a builder that lost the use case's condition on the child would. The local check
+# of Core₃ₐ, which gives that read to the child's part, must report it.
+python3 -I - "$dump" "$work/planted-other-read.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    names = {a["name"] for a in l["model"]["acts"] if a["other"] is not None
+             and any(rd["place"] == "other" for rd in a["guard"])}
+    for b in l["ts"]["acts"]:
+        if b["name"] in names and b["guards"]:
+            b["guards"] = b["guards"][1:]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no built two-entity action whose guard reads the other row")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-other-read.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped read of the other row in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core₃ₐ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped read of the other row was not reported by the local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped read of the other row): $(grep -m1 'local check of Core₃ₐ' <<<"$out" | cut -c1-160)"
 # A fault planted in built systems of Coreₛ: the run guard of a split use case's second step
 # dropped, as a builder that bound an earlier row whatever its run mark would. The local check of
 # Coreₛ must report it.

@@ -255,17 +255,17 @@ theorem effects_split_del {b : Action} {bd : List Nat} {S : Built.State} {P : Bu
 structure TwoStepD (T : TS) (a : Act) (b : Action) (bd : List Nat) (S : Built.State) (pm pc : Nat)
     (q : Nat → Bool) (cbd : List Nat) : Prop where
   split : SplitDel T b bd S (fun x => x.row? == some pm) q pm
-  mainGuards : ∀ g ∈ b.guards, g.params.all (· == pm) = true → ∀ v ∈ g.nextVars, q v = true
-  childGuards : ∀ g ∈ b.guards, g.params.all (· == pm) = false →
+  mainGuards : ∀ g ∈ b.guards, mainG a pm g = true → ∀ v ∈ g.nextVars, q v = true
+  childGuards : ∀ g ∈ b.guards, mainG a pm g = false →
     (∀ v ∈ g.slotVars, q v = false) ∧
       ∀ e ∈ g.quantEnts, ∀ en, T.ent? e = some en → q en.exists = false
   mainRen : ∀ x ∈ b.effects, x.row? = some pm →
     RenOk (renMain pm) b (mainB a b pm) bd [bd.getD pm 0] x
   childRen : ∀ x ∈ b.effects, x.row? ≠ some pm →
     RenOk (renChild pm pc) b (childB a b pm pc) bd cbd x
-  mainGRen : ∀ g ∈ b.guards, g.params.all (· == pm) = true →
+  mainGRen : ∀ g ∈ b.guards, mainG a pm g = true →
     ∀ p ∈ g.params, [bd.getD pm 0].getD (renMain pm p) 0 = bd.getD p 0
-  childGRen : ∀ g ∈ b.guards, g.params.all (· == pm) = false →
+  childGRen : ∀ g ∈ b.guards, mainG a pm g = false →
     ∀ p ∈ g.params, cbd.getD (renChild pm pc p) 0 = bd.getD p 0
   noLink : ∀ g ∈ b.guards, linkG pm pc g = false
   inj : pm ≠ pc
@@ -333,7 +333,7 @@ theorem two_step_del {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {p
   -- The guards of each part, renamed, read as the action's own.
   have hGm : ∀ t1 t, (∀ v, q v = true → ∀ k, getV t v k = getV t1 v k) →
       ((mainB a b pm).guards.all fun g => T.eval S t1 [bd.getD pm 0] [] g) =
-        ((b.guards.filter fun g => g.params.all (· == pm)).all fun g => T.eval S t bd [] g) := by
+        ((b.guards.filter (mainG a pm)).all fun g => T.eval S t bd [] g) := by
     intro t1 t hC
     simp only [mainB, List.all_map, Function.comp_def]
     apply all_congr_mem'
@@ -344,22 +344,22 @@ theorem two_step_del {a : Act} {b : Action} {bd : List Nat} {S : Built.State} {p
   have hGc : ∀ t1 t, (∀ v, q v = false → ∀ k, getV t1 v k = getV S v k) →
       ((childB a b pm pc).guards.all fun g =>
           T.eval t1 t cbd [] g) =
-        ((b.guards.filter fun g => !g.params.all (· == pm)).all fun g => T.eval S t bd [] g) := by
+        ((b.guards.filter fun g => !mainG a pm g).all fun g => T.eval S t bd [] g) := by
     intro t1 t hA
     simp only [childB, List.all_map, Function.comp_def]
-    rw [List.filter_congr (q := fun g => !g.params.all (· == pm)) fun g hg => by
+    rw [List.filter_congr (q := fun g => !mainG a pm g) fun g hg => by
       rw [h.noLink g hg]; simp]
     apply all_congr_mem'
     intro g hg
     have hg' := List.mem_filter.mp hg
-    have hp : g.params.all (· == pm) = false := by simpa using hg'.2
+    have hp : mainG a pm g = false := by simpa using hg'.2
     obtain ⟨hsv, hqe⟩ := h.childGuards g hg'.1 hp
     rw [eval_ren g [] (h.childGRen g hg'.1 hp),
       eval_pre_congr g [] (fun v hv k => hA v (hsv v hv) k) fun e he k =>
         present_congr (fun en hen k => hA _ (hqe e he en hen) k) k]
   have hsplitG : ∀ t, (b.guards.all fun g => T.eval S t bd [] g) =
-      (((b.guards.filter fun g => g.params.all (· == pm)).all fun g => T.eval S t bd [] g) &&
-        ((b.guards.filter fun g => !g.params.all (· == pm)).all fun g => T.eval S t bd [] g)) :=
+      (((b.guards.filter (mainG a pm)).all fun g => T.eval S t bd [] g) &&
+        ((b.guards.filter fun g => !mainG a pm g).all fun g => T.eval S t bd [] g)) :=
     fun t => all_partition _ _ _
   constructor
   · intro ht
@@ -416,7 +416,7 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
   rw [hpbe]
   rw [hpbe] at hg hx
   -- The guards without the links.
-  have hg' : ∀ g ∈ (restB b pm pc).guards, (if g.params.all (· == pm) = true then
+  have hg' : ∀ g ∈ (restB b pm pc).guards, (if mainG a pm g = true then
       g.nextVars.all fun v => varEntOf T v == some pb
       else (g.params.all fun x => x == pc) && (g.slotVars.all fun x => !varEntOf T x == some pb) &&
         g.quantEnts.all fun x => x != pb) = true := by
@@ -546,7 +546,8 @@ theorem twoStepD_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action}
         simp only [childB, renChild, ↓reduceIte, List.getD_cons_zero, hrp]
         rw [hcbe, hcbe]
   · intro g hgm hall p hp
-    have := (List.all_eq_true.mp hall) p hp
+    simp only [mainG, Bool.and_eq_true] at hall
+    have := (List.all_eq_true.mp hall.1) p hp
     simp only [beq_iff_eq] at this
     subst this
     simp [renMain]

@@ -310,6 +310,17 @@ keep the child's picks where their guards hold. On 2026-12-01 the dump's systems
 rise to 127. `scripts/check-lean-deep.sh` drops a choice guard of a child from the built
 actions, and `check3` must report it.
 
+**Guards that read the other row.** The guard of a two-row step may read the other row
+(`At.other`, without quantifiers). The model reads it on the child's row after the step when the
+child is created, and before it otherwise, the row the child's part's own guard reads. So the
+split gives these reads to the child's part as reads of its param (`childAct`), and the parent's
+part keeps the rest of the guard (`mainAct`). The step's guard holds iff the parent's part's does
+and the reads hold on the child's row (`guardHolds_split`), and `mem_post2_other` keeps the
+step's pairs where they do. The builder may fold such a read to a constant guard that names no
+param; `mainG` gives it to the child's part. On 2026-12-01 the dump's systems in `Core₃ₐ` rise
+to 135. `scripts/check-lean-deep.sh` drops the first guard of each built two-row action whose
+model guard reads the other row, and `check3` must report it.
+
 Next: a create of a parent with an update of a child (9 systems), which re-parents the child.
 
 ## Split use cases (Coreₛ proved)
