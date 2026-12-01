@@ -200,7 +200,7 @@ theorem two_steps_M3 {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (M3
     obtain ⟨l, hl, -⟩ := (succ_core2a_label h3 jc).mpr ⟨childAct a o, hjc, eo, h.oent, j,
       by rw [slots_put_ne hne]; exact hj,
       fun hd => by simp [childAct, h.okind] at hd, fillOwners eo.keys [i], hown,
-      by simp [parentCond, otherCond, quantCond, childAct], r2, by rw [hrow]; exact hr2, rfl⟩
+      parentCond_childAct _ _ o _ _ h.otherQ, r2, by rw [hrow]; exact hr2, rfl⟩
     exact ⟨l, hl⟩
 
 /-! ## The built steps -/
@@ -539,7 +539,7 @@ theorem two_act_step (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {o
               (by rw [slots_put_ne hne]; exact hy)
               (fun _ => (parentChoices_two h _ x).mpr (present_after_main h3 ha h hx hr1))
               (fun hcr => absurd hck hcr) _).mpr
-              ⟨by simp [parentCond, otherCond, quantCond, childAct],
+              ⟨parentCond_childAct _ _ o _ _ h.otherQ,
                 fun hd => absurd hd (by simp [childAct, h.okind]), r2,
                 by rw [hoc, hrow]; exact hr2, rfl⟩
 
@@ -617,7 +617,7 @@ theorem child_step_M3U {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (
     by rw [slots_put_ne hne]; exact hj,
     fun hd => by simp [childAct, h.okind] at hd, eo.baseOwners,
     by simp [Act.ownerChoices, paramAct, childAct, h.okind],
-    by simp [parentCond, otherCond, quantCond, childAct], r2, by rw [hrow]; exact hr2, rfl⟩
+    parentCond_childAct _ _ o _ _ h.otherQ, r2, by rw [hrow]; exact hr2, rfl⟩
   exact ⟨l, hl⟩
 
 theorem all_const {α : Type} {l : List α} {f : α → Bool} {c : Bool} (hl : l ≠ [])
@@ -769,7 +769,7 @@ theorem two_act_stepU (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           · exact (bind_step3 hs.base h3 hI1 hchild habc h.oent (k := y) (ps := [])
               (by rw [slots_put_ne hne]; exact hy)
               (fun hcr => absurd hcr hck) (fun _ => rfl) _).mpr
-              ⟨by simp [parentCond, otherCond, quantCond, childAct],
+              ⟨parentCond_childAct _ _ o _ _ h.otherQ,
                 fun hd => by simp [childAct, h.okind] at hd, r2,
                 by rw [hoc, hrow]; exact hr2, rfl⟩
 
@@ -808,7 +808,7 @@ theorem child_step_M3D {a : Act} {o : Other} {k : Nat} {eo : Ent} (h3 : Core2a (
     by rw [slots_put_ne hne]; exact hj,
     fun hd => by simp [childAct, h.okind] at hd, eo.baseOwners,
     by simp [Act.ownerChoices, paramAct, childAct, h.okind],
-    by simp [parentCond, otherCond, quantCond, childAct], r2, by rw [hrow]; exact hr2, rfl⟩
+    parentCond_childAct _ _ o _ _ h.otherQ, r2, by rw [hrow]; exact hr2, rfl⟩
   exact ⟨l, hl⟩
 
 /-- The built action of a two-entity action of `Core₃ₐ` that deletes a row and updates a child steps as the model
@@ -949,7 +949,7 @@ theorem two_act_stepD (hs : Split3 M T β) (hents : entsOk T = true) {a : Act} {
           · exact (bind_step3 hs.base h3 hI1 hchild habc h.oent (k := y) (ps := [])
               (by rw [slots_put_ne hne]; exact hy)
               (fun hcr => absurd hcr hck) (fun _ => rfl) _).mpr
-              ⟨by simp [parentCond, otherCond, quantCond, childAct],
+              ⟨parentCond_childAct _ _ o _ _ h.otherQ,
                 fun hd => by simp [childAct, h.okind] at hd, r2,
                 by rw [hoc, hrow]; exact hr2, rfl⟩
 

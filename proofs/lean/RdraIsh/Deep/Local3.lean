@@ -135,8 +135,10 @@ namespace RdraIsh.Deep
 
 /-! ## The split of a two-entity step -/
 
-/-- The parent's part of two-entity action `a`: its update or create. -/
-def mainAct (a : Act) : Act := { a with name := a.name ++ "#main", other := none }
+/-- The parent's part of two-entity action `a`: its update or create, guarded by the reads of its
+guard that do not read the other row. -/
+def mainAct (a : Act) : Act :=
+  { a with name := a.name ++ "#main", other := none, guard := a.guard.filter (·.place != .other) }
 
 /-- A guard of the other row's write, read as a guard of the row's own step: its reads of the
 other row (`At.other`) read the param. -/
@@ -146,9 +148,11 @@ def otherToParam (g : Guard) : Guard := g.map fun rd => { rd with place := .para
 def childWrites (ws : List Write) : List Write :=
   ws.map fun w => { w with choices := w.choices.map fun c => { c with guard := c.guard.map otherToParam } }
 
-/-- The child's part of two-entity action `a` with other row `o`: its create or update. -/
+/-- The child's part of two-entity action `a` with other row `o`: its create or update, guarded by
+the reads of `a`'s guard of the other row, read as its own. -/
 def childAct (a : Act) (o : Other) : Act :=
-  { name := a.name ++ "#child", ent := o.ent, kind := o.kind, writes := childWrites o.writes }
+  { name := a.name ++ "#child", ent := o.ent, kind := o.kind, writes := childWrites o.writes,
+    guard := otherToParam (a.guard.filter (·.place == .other)) }
 
 def splitAct (a : Act) : List Act :=
   match a.other with
@@ -182,10 +186,16 @@ def renMain (pm : Nat) (p : Nat) : Nat := if p = pm then 0 else p + 2
 /-- The renaming that puts param `pc` at 0 and `pm` at 1 (the child's part). -/
 def renChild (pm pc : Nat) (p : Nat) : Nat := if p = pc then 0 else if p = pm then 1 else p + 2
 
+/-- A guard of built action `b` of two-entity action `a` that goes to the parent's part: one on
+the parent's param `pm` alone. A guard on no param, a constant the builder folded, goes to the
+child's part when `a`'s guard reads the other row, since such a read goes there. -/
+def mainG (a : Act) (pm : Nat) (g : Pred) : Bool :=
+  g.params.all (· == pm) && !(g.params.isEmpty && a.guard.any (·.place == .other))
+
 /-- The parent's part of built action `b`: the guards and effects on the parent's param. -/
 def mainB (a : Act) (b : Action) (pm : Nat) : Action :=
   { name := a.name ++ "#main", params := [b.params.getD pm ⟨0, .existing⟩],
-    guards := (b.guards.filter fun g => g.params.all (· == pm)).map (·.ren (renMain pm)),
+    guards := (b.guards.filter (mainG a pm)).map (·.ren (renMain pm)),
     effects := (b.effects.filter fun x => x.row? == some pm).map (·.ren (renMain pm)) }
 
 /-- A guard that links the child's row to the parent's: the child's owner var at its param is the
@@ -203,7 +213,7 @@ def childB (a : Act) (b : Action) (pm pc : Nat) : Action :=
     params := b.params.getD pc ⟨0, .new⟩ ::
       (if a.other.any (·.kind == .create) then
         [{ b.params.getD pm ⟨0, .existing⟩ with role := .parent }] else []),
-    guards := (b.guards.filter fun g => !g.params.all (· == pm) && !linkG pm pc g).map
+    guards := (b.guards.filter fun g => !mainG a pm g && !linkG pm pc g).map
       (·.ren (renChild pm pc)),
     effects := (b.effects.filter fun x => x.row? != some pm).map (·.ren (renChild pm pc)) }
 
@@ -221,7 +231,7 @@ def T3 (M : Model) (T : TS) : TS := { T with acts := T.acts.flatMap (splitB M T)
 
 /-! ## The check -/
 
-/-- The two-entity steps of `Core₃ₐ`, whose main row's guard reads no other row:
+/-- The two-entity steps of `Core₃ₐ`, whose guard reads the other row without quantifiers:
 - an update of a row, or a create of a row with no mandatory key, that creates one child naming
   it on its only mandatory key, with no writes of its own;
 - an update or a delete of a row and an update of one child naming it on a key, whose writes'
@@ -230,7 +240,7 @@ def twoOk (M : Model) (a : Act) : Bool :=
   match a.other with
   | none => true
   | some o =>
-    a.guard.all (·.place != .other) &&
+    a.guard.all (fun rd => rd.place != .other || rd.quants.isEmpty) &&
     match o.link, M.ents[o.ent]? with
     | .parentOf k, some ce => match ce.keys[k]? with
       | some key => key.parent == a.ent &&
@@ -263,7 +273,7 @@ def twoBOk (M : Model) (T : TS) (a : Act) (b : Action) : Bool :=
         else !links.isEmpty && match ownerVar T cb pb with
           | some ov => links.all (linkVar pm pc · == some ov)
           | none => false) &&
-      b.guards.all (fun g => if g.params.all (· == pm) then g.nextVars.all mainVar
+      b.guards.all (fun g => if mainG a pm g then g.nextVars.all mainVar
         else linkG pm pc g || g.params.all (· == pc) && g.slotVars.all (!mainVar ·) &&
           g.quantEnts.all (· != pb)) &&
       b.effects.all fun x =>

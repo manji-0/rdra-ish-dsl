@@ -185,6 +185,37 @@ theorem mem_post_child {c : Act} {m : Nat} {e : Ent} {holds : Row → Guard → 
       rfl
     simp [hpg]
 
+/-- A create of a row without writes: its rows are those of `mem_post_child` where its guard holds
+on the created row. -/
+theorem mem_post_childG {c : Act} {m : Nat} {e : Ent} {holds : Row → Guard → Bool}
+    {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} {r : Row}
+    (hk : c.kind = .create) (hw : c.writes = []) (n : Row) :
+    n ∈ c.post m e holds pv os r ↔ (∃ p ∈ product (forksOf e []),
+      n = { ex := .present, vals := p.foldl (fun vs (c, v, _) => vs.set c v) e.baseVals,
+            owners := os }) ∧ holds n c.guard = true := by
+  unfold Act.post
+  rw [hk]
+  simp only [↓reduceIte, hw, List.map_nil, List.nil_append, List.mem_filterMap, List.all_nil,
+    List.foldl_nil, Bool.true_and]
+  have hpg : ∀ p ∈ product (forksOf e []), ∀ y : Row,
+      (p.all fun x => (x.2.2.map (holds y)).getD true) = true := by
+    intro p hp y
+    rw [List.all_eq_true]
+    intro x hx
+    rw [forks_none hp x hx]
+    rfl
+  constructor
+  · rintro ⟨p, hp, hn⟩
+    simp only [hpg p hp, Bool.and_true] at hn
+    split at hn
+    · rename_i hok
+      cases hn
+      exact ⟨⟨p, hp, rfl⟩, hok⟩
+    · cases hn
+  · rintro ⟨⟨p, hp, rfl⟩, hg⟩
+    refine ⟨p, hp, ?_⟩
+    simp [hpg p hp, hg]
+
 /-- Row `start` with the values a pick gives its columns. -/
 def pickRow (start : Row) (p : List (Nat × Val × Option Guard)) : Row :=
   { start with vals := p.foldl (fun vs (c, v, _) => vs.set c v) start.vals }
@@ -556,7 +587,7 @@ structure TwoAct (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop w
   keys : a.kind = .create → ∀ e, M.ents[a.ent]? = some e → ∀ kk ∈ e.keys, kk.optional = true
   okind : o.kind = .create
   owrites : o.writes = []
-  noOther : ∀ rd ∈ a.guard, rd.place ≠ .other
+  otherQ : ∀ rd ∈ a.guard, rd.place = .other → rd.quants = []
   link : o.link = .parentOf k
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent ∧ key.optional = false
@@ -565,7 +596,7 @@ structure TwoAct (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop w
 /-- What `twoOk` gives of a two-entity step: its link, and the facts of one of its shapes. -/
 theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) :
-    (∀ rd ∈ a.guard, rd.place ≠ .other) ∧ ∃ k ce key, o.link = .parentOf k ∧
+    (∀ rd ∈ a.guard, rd.place = .other → rd.quants = []) ∧ ∃ k ce key, o.link = .parentOf k ∧
       M.ents[o.ent]? = some ce ∧ ce.keys[k]? = some key ∧ key.parent = a.ent ∧
       (((a.kind = .update ∨ (a.kind = .create ∧
             (M.ents[a.ent]?.all fun e => e.keys.all (·.optional)) = true)) ∧
@@ -575,7 +606,9 @@ theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
           ∀ w ∈ o.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g → ∀ rd ∈ g, rd.place = .other ∧ rd.quants = [])) := by
   simp only [twoOk, hao, Bool.and_eq_true, List.all_eq_true, bne_iff_ne, ne_eq] at h
   obtain ⟨hno, hl⟩ := h
-  refine ⟨hno, ?_⟩
+  refine ⟨fun rd hrd hp => ?_, ?_⟩
+  · have := hno rd hrd
+    simpa [hp] using this
   split at hl
   · rename_i k ce hlk hce
     split at hl
@@ -620,7 +653,7 @@ structure TwoActU (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
   kind : a.kind = .update
   okind : o.kind = .update
   guards : ∀ w ∈ o.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g → ∀ rd ∈ g, rd.place = .other ∧ rd.quants = []
-  noOther : ∀ rd ∈ a.guard, rd.place ≠ .other
+  otherQ : ∀ rd ∈ a.guard, rd.place = .other → rd.quants = []
   link : o.link = .parentOf k
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
@@ -638,7 +671,7 @@ structure TwoActD (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
   kind : a.kind = .delete
   okind : o.kind = .update
   guards : ∀ w ∈ o.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g → ∀ rd ∈ g, rd.place = .other ∧ rd.quants = []
-  noOther : ∀ rd ∈ a.guard, rd.place ≠ .other
+  otherQ : ∀ rd ∈ a.guard, rd.place = .other → rd.quants = []
   link : o.link = .parentOf k
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
@@ -689,7 +722,8 @@ theorem readsParent_main {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
   simp only [Act.readsParent, Bool.or_eq_false_iff, List.any_eq_false]
   refine ⟨fun rd hrd hpl => ?_, fun w hw hw' => ?_⟩
   · have hpl' : rd.place = .parent ki := by simpa using hpl
-    obtain ⟨key, hkey, hko⟩ := h3.createParents (mainAct a) hmain hcr rd hrd ki hpl'
+    obtain ⟨key, hkey, hko⟩ := h3.createParents (mainAct a) hmain hcr rd
+      (List.mem_filter.mpr ⟨hrd, by simp [hpl']⟩) ki hpl'
     have hkey' : e.keys[ki]? = some key := by
       simpa [M3, mainAct, he] using hkey
     have := hopt key (List.mem_of_getElem? hkey')
@@ -736,6 +770,65 @@ theorem ownersOf_main {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
   · simp only [ownersOf, mainAct, hcr, ↓reduceIte]
     exact fill_optional e.keys [] (h.keys hcr e he)
 
+theorem guardHolds_other_row (M : Model) (s : State) (ent i j : Nat) (x y : Row) {g : Guard}
+    (h : ∀ rd ∈ g, rd.place = .other ∧ rd.quants = []) :
+    M.guardHolds s ent i (some (j, y)) x g = rowHolds y g := by
+  unfold Model.guardHolds rowHolds
+  apply all_congr_mem'
+  intro rd hrd
+  obtain ⟨hp, hq⟩ := h rd hrd
+  unfold Model.readHolds
+  simp [hp, hq]
+
+/-- The reads of a two-entity step's guard of the other row. -/
+abbrev otherReads (a : Act) : Guard := a.guard.filter (·.place == .other)
+
+/-- A two-entity step's guard holds iff its parent's part's does and its reads of the other row
+hold on that row. -/
+theorem guardHolds_split (M : Model) (s : State) (ent i j : Nat) (x y : Row) {a : Act}
+    (h : ∀ rd ∈ a.guard, rd.place = .other → rd.quants = []) :
+    M.guardHolds s ent i (some (j, y)) x a.guard =
+      (M.guardHolds s ent i (some (j, y)) x (mainAct a).guard && rowHolds y (otherReads a)) := by
+  rw [← guardHolds_other_row M s ent i j x y (g := otherReads a) fun rd hrd => by
+    have hm := List.mem_filter.mp hrd
+    have hp : rd.place = .other := by simpa using hm.2
+    exact ⟨hp, h rd hm.1 hp⟩]
+  unfold Model.guardHolds
+  rw [all_partition (fun rd => rd.place != .other)]
+  congr 2
+  apply List.filter_congr
+  intro rd _
+  simp only [bne, Bool.not_not]
+
+/-- The child's part's guard is the step's reads of the other row. -/
+theorem rowHolds_childAct (a : Act) (o : Other) (x : Row) :
+    rowHolds x (paramAct (childAct a o)).guard = rowHolds x (otherReads a) := by
+  simp [rowHolds, paramAct, childAct, otherToParam, otherReads, List.filter_map,
+    Function.comp_def]
+
+/-- A two-entity step whose guard is its parent's part's and `holdsO` of the other row: its row
+pairs are those of the step with its parent's part's guard where `holdsO` holds on the other row,
+read on its post-state when created and its pre-state otherwise. -/
+theorem mem_post2_other {a : Act} {o : Other} {m : Nat} {e eo : Ent}
+    {holds2 : Row → Row → Guard → Bool} {holdsO : Row → Bool}
+    {pv1 pv2 : Row → Nat → Nat → Option Val} {os oos : List (Option Nat)} {i j : Nat} {r ro : Row}
+    (hh : ∀ x y, holds2 x y a.guard = (holds2 x y (mainAct a).guard && holdsO y))
+    (n1 n2 : Row) :
+    (n1, n2) ∈ a.post2 o m e eo holds2 pv1 pv2 os oos i j r ro ↔
+      (n1, n2) ∈ (mainAct a).post2 o m e eo holds2 pv1 pv2 os oos i j r ro ∧
+        holdsO (readRow o.kind n2 ro) = true := by
+  unfold Act.post2
+  rw [show (mainAct a).starts2 o e eo os oos i j r ro = a.starts2 o e eo os oos i j r ro from rfl]
+  generalize a.starts2 o e eo os oos i j r ro = st
+  simp only [show (mainAct a).kind = a.kind from rfl, show (mainAct a).writes = a.writes from rfl,
+    show ∀ p, (mainAct a).rows2 o st p = a.rows2 o st p from fun _ => rfl,
+    List.mem_filterMap, hh, Option.ite_none_right_eq_some, Bool.and_eq_true]
+  constructor
+  · rintro ⟨pick, hp, ⟨⟨h1, h2⟩, h3⟩, hN⟩
+    exact ⟨⟨pick, hp, ⟨h1, h3⟩, hN⟩, by rw [Option.some.inj hN] at h2; simpa [readRow] using h2⟩
+  · rintro ⟨⟨pick, hp, ⟨h1, h3⟩, hN⟩, ho⟩
+    exact ⟨pick, hp, ⟨⟨h1, by rw [Option.some.inj hN]; simpa [readRow] using ho⟩, h3⟩, hN⟩
+
 /-- The model's two-entity step of `Core₃ₐ` is the update or create of its parent's part, then the
 create of its child's part with the parent's row as its owner, each where its guards hold. -/
 theorem succ2_split {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k : Nat} {eo : Ent}
@@ -756,12 +849,14 @@ theorem succ2_split {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k :
     fill_set eo.keys k i hkey hko h.opt
   have hchild : ∀ i j r2, r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
       (fillOwners eo.keys [i]) (s.row o.ent j) ↔
-        ∃ q ∈ product (forksOf eo []), r2 = createdRow eo (eo.baseOwners.set k (some i)) q := by
+        (∃ q ∈ product (forksOf eo []), r2 = createdRow eo (eo.baseOwners.set k (some i)) q) ∧
+          rowHolds r2 (otherReads a) = true := by
     intro i j r2
-    rw [mem_post_child (c := paramAct (childAct a o)) (by simp [paramAct, childAct, h.okind])
-      (by simp [paramAct, childAct, h.owrites, childWrites]) rfl rowHolds_nil, hfill]
+    rw [mem_post_childG (c := paramAct (childAct a o)) (by simp [paramAct, childAct, h.okind])
+      (by simp [paramAct, childAct, h.owrites, childWrites]), hfill, rowHolds_childAct]
     rfl
-  have hmpost : ∀ e i r1, (r1 ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent)
+  have hmpost : ∀ e i r1, (r1 ∈ (mainAct a).post m e (M.guardHolds s a.ent i none)
+      (M.parentVal s a.ent)
       e.baseOwners (s.row a.ent i) ↔
       parentCond M s (mainAct a) i e.baseOwners = true ∧
         r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
@@ -775,11 +870,11 @@ theorem succ2_split {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k :
           (s.row (mainAct a).ent i)
     rw [this]
     split <;> simp_all
-  have hguards : ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place ≠ .other := by
+  have hguards : ∀ g ∈ Act.guards (mainAct a), ∀ rd ∈ g, rd.place ≠ .other := by
     intro g hg rd hrd
     simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
     rcases hg with rfl | ⟨w, hw, c, hc, hcg⟩
-    · exact h.noOther rd hrd
+    · simpa using (List.mem_filter.mp hrd).2
     · rw [(h3.choiceGuards (mainAct a) hmain w hw c hc g hcg rd hrd).1]
       decide
   have hpost2 : ∀ e i j r1 r2,
@@ -792,10 +887,12 @@ theorem succ2_split {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k :
         r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
             (fillOwners eo.keys [i]) (s.row o.ent j) := by
     intro e i j r1 r2
-    rw [mem_post2 (holds1 := M.guardHolds s a.ent i none) h.kind_ne
+    rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
+      (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
+      mem_post2 (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) h.kind_ne
       (h3.copies (mainAct a) hmain) h.okind h.owrites h.link
-      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild]
-    exact and_congr_left' (hmpost e i r1)
+      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild, hmpost e i r1]
+    simp only [readRow, h.okind, ↓reduceIte, and_assoc]
   unfold Model.succ2
   rw [h.oent]
   cases he : M.ents[a.ent]? with
@@ -817,16 +914,6 @@ theorem succ2_split {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k :
       exact ⟨i, hi, hpc, r1, hr1, j, hj, r2, hr2, heq.2.symm⟩
     · rintro ⟨i, hi, hpc, r1, hr1, j, hj, r2, hr2, rfl⟩
       exact ⟨_, i, hi, j, hj, (r1, r2), (hpost2 e i j r1 r2).mpr ⟨⟨hpc, hr1⟩, hr2⟩, rfl⟩
-
-theorem guardHolds_other_row (M : Model) (s : State) (ent i j : Nat) (x y : Row) {g : Guard}
-    (h : ∀ rd ∈ g, rd.place = .other ∧ rd.quants = []) :
-    M.guardHolds s ent i (some (j, y)) x g = rowHolds y g := by
-  unfold Model.guardHolds rowHolds
-  apply all_congr_mem'
-  intro rd hrd
-  obtain ⟨hp, hq⟩ := h rd hrd
-  unfold Model.readHolds
-  simp [hp, hq]
 
 /-! ## The child's writes, their guards read as its own -/
 
@@ -882,10 +969,10 @@ theorem child_post {a : Act} {o : Other} {m : Nat} {eo : Ent} {s : State} {M : M
     (hccp : ∀ w ∈ (childAct a o).writes, ∀ c ∈ w.choices, c.copy = none) (r2 : Row) :
     r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
         (s.row o.ent j) ↔
-      ∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
+      (∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
           (M.parentVal s o.ent)),
         (q.all fun z => (z.2.2.map (rowHolds (s.row o.ent j))).getD true) = true ∧
-        r2 = pickRow (s.row o.ent j) q := by
+        r2 = pickRow (s.row o.ent j) q) ∧ rowHolds (s.row o.ent j) (otherReads a) = true := by
   have hk : (paramAct (childAct a o)).kind = .update := by simp [paramAct, childAct, hou]
   have hcp : ∀ w ∈ o.writes, ∀ c ∈ w.choices, c.copy = none := by
     intro w hw c hc
@@ -894,7 +981,7 @@ theorem child_post {a : Act} {o : Other} {m : Nat} {eo : Ent} {s : State} {M : M
   rw [mem_post_nc (a := paramAct (childAct a o)) (by rw [hk]; decide) hccp]
   simp only [show (paramAct (childAct a o)).kind = .update from hk,
     show (paramAct (childAct a o)).writes = childWrites o.writes from rfl, startRow,
-    show (paramAct (childAct a o)).guard = [] from rfl, readRow, reduceCtorEq, ↓reduceIte]
+    rowHolds_childAct, readRow, reduceCtorEq, ↓reduceIte]
   rw [writeOpts_childW, product_mapG, writeOpts_read (ws := o.writes)
     (pv' := M.parentVal s o.ent) (start' := s.row o.ent j) hcp]
   have hall : ∀ q : List (Nat × Val × Option Guard),
@@ -908,10 +995,10 @@ theorem child_post {a : Act} {o : Other} {m : Nat} {eo : Ent} {s : State} {M : M
     cases g <;> simp [rowHolds_otherToParam]
   simp only [List.mem_map]
   constructor
-  · rintro ⟨_, ⟨q, hq, rfl⟩, -, hqg, rfl⟩
-    exact ⟨q, hq, (hall q) ▸ hqg, pickRow_mapG _ _ _⟩
-  · rintro ⟨q, hq, hqg, rfl⟩
-    exact ⟨_, ⟨q, hq, rfl⟩, rfl, (hall q).symm ▸ hqg, (pickRow_mapG _ _ _).symm⟩
+  · rintro ⟨_, ⟨q, hq, rfl⟩, hg, hqg, rfl⟩
+    exact ⟨⟨q, hq, (hall q) ▸ hqg, pickRow_mapG _ _ _⟩, hg⟩
+  · rintro ⟨⟨q, hq, hqg, rfl⟩, hg⟩
+    exact ⟨_, ⟨q, hq, rfl⟩, hg, (hall q).symm ▸ hqg, (pickRow_mapG _ _ _).symm⟩
 
 /-- The model's two-entity step of `Core₃ₐ` that updates a row and a child naming it is the update
 of its parent's part, then the update of its child's part, a child of the parent's slot, each where
@@ -932,11 +1019,13 @@ theorem succ2_splitU {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
   have hccp := h3.copies (childAct a o) hchildm
   have hchild : ∀ j r2, r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
       eo.baseOwners (s.row o.ent j) ↔
-        ∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
+        (∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
           (M.parentVal s o.ent)),
           (q.all fun z => (z.2.2.map (rowHolds (s.row o.ent j))).getD true) = true ∧
-          r2 = pickRow (s.row o.ent j) q := fun j r2 => child_post h.okind hccp r2
-  have hmpost : ∀ e i r1, (r1 ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent)
+          r2 = pickRow (s.row o.ent j) q) ∧ rowHolds (s.row o.ent j) (otherReads a) = true :=
+    fun j r2 => child_post h.okind hccp r2
+  have hmpost : ∀ e i r1, (r1 ∈ (mainAct a).post m e (M.guardHolds s a.ent i none)
+      (M.parentVal s a.ent)
       e.baseOwners (s.row a.ent i) ↔
       parentCond M s (mainAct a) i e.baseOwners = true ∧
         r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
@@ -950,11 +1039,11 @@ theorem succ2_splitU {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
           (s.row (mainAct a).ent i)
     rw [this]
     split <;> simp_all
-  have hguards : ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place ≠ .other := by
+  have hguards : ∀ g ∈ Act.guards (mainAct a), ∀ rd ∈ g, rd.place ≠ .other := by
     intro g hg rd hrd
     simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
     rcases hg with rfl | ⟨w, hw, c, hc, hcg⟩
-    · exact h.noOther rd hrd
+    · simpa using (List.mem_filter.mp hrd).2
     · rw [(h3.choiceGuards (mainAct a) hmain w hw c hc g hcg rd hrd).1]
       decide
   have hpost2 : ∀ e i j r1 r2,
@@ -967,12 +1056,14 @@ theorem succ2_splitU {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
         r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
             (s.row o.ent j) := by
     intro e i j r1 r2
-    rw [mem_post2U (holds1 := M.guardHolds s a.ent i none) (holdsC := rowHolds) h.kind
-      (h3.copies (mainAct a) hmain) h.okind
+    rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
+      (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
+      mem_post2U (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) (holdsC := rowHolds)
+      h.kind (h3.copies (mainAct a) hmain) h.okind
       (fun x y w hw c hc g hg => guardHolds_other_row M s a.ent i j x y (h.guards w hw c hc g hg))
       h.link
-      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild]
-    exact and_congr_left' (hmpost e i r1)
+      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild, hmpost e i r1]
+    simp only [readRow, h.okind, reduceCtorEq, ↓reduceIte, and_assoc]
   unfold Model.succ2
   rw [h.oent]
   cases he : M.ents[a.ent]? with
@@ -1110,11 +1201,13 @@ theorem succ2_splitD {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
   have hccp := h3.copies (childAct a o) hchildm
   have hchild : ∀ j r2, r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
       eo.baseOwners (s.row o.ent j) ↔
-        ∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
+        (∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
           (M.parentVal s o.ent)),
           (q.all fun z => (z.2.2.map (rowHolds (s.row o.ent j))).getD true) = true ∧
-          r2 = pickRow (s.row o.ent j) q := fun j r2 => child_post h.okind hccp r2
-  have hmpost : ∀ e i r1, (r1 ∈ a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent)
+          r2 = pickRow (s.row o.ent j) q) ∧ rowHolds (s.row o.ent j) (otherReads a) = true :=
+    fun j r2 => child_post h.okind hccp r2
+  have hmpost : ∀ e i r1, (r1 ∈ (mainAct a).post m e (M.guardHolds s a.ent i none)
+      (M.parentVal s a.ent)
       e.baseOwners (s.row a.ent i) ↔
       parentCond M s (mainAct a) i e.baseOwners = true ∧
         r1 ∈ (paramAct (mainAct a)).post m e rowHolds (fun _ _ _ => none) e.baseOwners
@@ -1138,11 +1231,15 @@ theorem succ2_splitD {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
         r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none) eo.baseOwners
             (s.row o.ent j) := by
     intro e i j r1 r2
-    rw [mem_post2D (holds1 := M.guardHolds s a.ent i none) (holdsC := rowHolds) h.kind h.okind
+    rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
+      (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
+      mem_post2D (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) (holdsC := rowHolds)
+      h.kind h.okind
       (fun x y w hw c hc g hg => guardHolds_other_row M s a.ent i j x y (h.guards w hw c hc g hg))
       h.link
-      (fun x y => guardHolds_noOther M s a.ent i _ x h.noOther), hchild]
-    exact and_congr_left' (hmpost e i r1)
+      (fun x y => guardHolds_noOther M s a.ent i _ x fun rd hrd => by
+        simpa using (List.mem_filter.mp hrd).2), hchild, hmpost e i r1]
+    simp only [readRow, h.okind, reduceCtorEq, ↓reduceIte, and_assoc]
   unfold Model.succ2
   rw [h.oent]
   cases he : M.ents[a.ent]? with
@@ -1180,5 +1277,16 @@ theorem succ2_splitD {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       simp only [hown, hd, beq_self_eq_true, Bool.not_true, Bool.false_or, Bool.false_eq_true,
         ↓reduceIte, hsu, hso, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.mem_map]
       exact ⟨(r1, r2), (hpost2 e i j r1 r2).mpr ⟨⟨hpc, hr1⟩, hr2⟩, rfl⟩
+
+/-- The child's part's guard reads its own row alone, without quantifiers: no other row's read
+and no quantifier can fail it. -/
+theorem parentCond_childAct (M : Model) (s : State) {a : Act} (o : Other) (j : Nat)
+    (os : List (Option Nat)) (hq : ∀ rd ∈ a.guard, rd.place = .other → rd.quants = []) :
+    parentCond M s (childAct a o) j os = true := by
+  simp [parentCond, otherCond, quantCond, childAct, otherToParam]
+  intro x hx
+  by_cases hp : x.place = .other
+  · right; simp [hq x hx hp]
+  · left; exact hp
 
 end RdraIsh.Deep

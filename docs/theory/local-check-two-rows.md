@@ -83,8 +83,9 @@ at any binder (`Pred.slotVars`), *reads on the successor* those of its `slot v (
 
 `check3 M T β = true` gives the following facts (K1–K7; `Local3Sound.lean::Check3.of`).
 
-- **K1 (shape).** Every action passes `twoOk`. For `a` with `a.other = o`: the guard of `a`
-  reads no `At.other` row; `o.link = parentOf k` with key `k` of `C` on parent `P`; and one of
+- **K1 (shape).** Every action passes `twoOk`. For `a` with `a.other = o`: the reads of the guard
+  of `a` of the other row (`At.other`), written `G°` (`Local3Model.lean::otherReads`), have no
+  quantifiers; `o.link = parentOf k` with key `k` of `C` on parent `P`; and one of
   the three shapes holds (`Local3Model.lean::twoOk_spec`):
   - **(A)** `a` updates, or creates while every key of `P` is `.optional()`; `o` creates, has no
     writes, and `k` is `C`'s only mandatory key (`TwoAct`);
@@ -105,7 +106,10 @@ at any binder (`Pred.slotVars`), *reads on the successor* those of its `slot v (
   var is the owner var of `ι(C)` on `Π` (`ownerVar`; `Local3Sound.lean::twoBOk_links`).
 - **K5 (guards).** Every guard `g` of `b` is one of: a *parent guard*, naming only `pm`, whose
   reads on the successor are in `V(Π)`; a link; or a *child guard*, naming only `pc`, reading no
-  var of `V(Π)` at any slot, and quantifying over no slot of `Π`.
+  var of `V(Π)` at any slot, and quantifying over no slot of `Π`. A guard that names no param, a
+  constant the builder folded, is a parent guard unless `G°` is not empty, and then a child
+  guard (`Local3.lean::mainG`): the builder folds a read of the other row whose body holds on
+  every row, or on none, to such a constant.
 - **K6 (effects).** Every effect of `b` is one of: a *parent effect*, on row `pm`, which in (A)
   and (U) is a create, a literal assignment, a transition or a choice of a var of `V(Π)`, and in
   (D) is `delete pm`; or a *child effect*, on row `pc`, which writes no var of `V(Π)`, is never
@@ -124,10 +128,12 @@ K7 is where the rows are compared: K1–K6 only say how each step falls into two
 **The split model** `M3 M` (`Local3.lean::M3`) has the entities of `M` and the actions
 `splitAct a`: a one-row action as itself, a two-row action as two one-row actions,
 
-- the *parent's part* `a^m = mainAct a`: `a` without its other row, named `a.name#main`;
+- the *parent's part* `a^m = mainAct a`: `a` without its other row and without `G°`, named
+  `a.name#main`;
 - the *child's part* `a^c = childAct a o`: an action of kind `o.kind` on `C`, named
-  `a.name#child`, with no guard of its own and the writes `childWrites o.writes`, whose choice
-  guards read the child's row through `At.param` in place of `At.other` (`otherToParam`).
+  `a.name#child`, with the guard `G°` and the writes `childWrites o.writes`, its guard and its
+  choice guards reading the child's row through `At.param` in place of `At.other`
+  (`otherToParam`).
 
 In (A), `a^c` creates a child whose only mandatory key `k` names the parent; `Core₂ₐ` binds that
 parent to a param of its own (D7).
@@ -290,14 +296,21 @@ quantifiers of `a'` (`Core₂ₐ`, `Local2Sound.lean::post_core2a`).
 
 **Lemma N1 (the forks are a product).** In each shape, for parent slot `x`, child slot `y` and
 pre-rows `r = s.row P x`, `r' = s.row C y`, a pair `(r₁, r₂)` is a successor pair of
-`Act.post2` iff `r₁` is a successor of the parent's step alone, `a.post` with its guard read by
-`Model.guardHolds` without the other row, and
+`Act.post2` iff `r₁` is a successor of the parent's step alone, `(a^m).post` with its guard read
+by `Model.guardHolds` without the other row, `G°` holds on the child's row as the guard reads it
+(`rowHolds`), and
 
 - (A): `r₂` is `C`'s row created at base values with owners `eo.baseOwners` but `x` on key `k`,
-  one value per variation column (`createdRow`, `forksOf`);
-- (U), (D): `r₂` is `r'` with one pick of `o.writes`' options on `r'` whose guards hold on `r'`.
+  one value per variation column (`createdRow`, `forksOf`), and `G°` is read on `r₂`;
+- (U), (D): `r₂` is `r'` with one pick of `o.writes`' options on `r'` whose guards hold on `r'`,
+  and `G°` is read on `r'`.
 
-*Proof.* No write of the parent copies (`Core2a (M3 M)` on `a^m`), so in (A) and (U) a successor
+*Proof.* The guard of `a` holds iff that of `a^m` does and `G°` holds on the other row
+(`Local3Model.lean::guardHolds_split`: a conjunction splits, and a read of the other row without
+quantifiers is its body on that row, `guardHolds_other_row`). `Act.post2` reads the other row on
+its post-state when created and on its pre-state otherwise, and keeps a pick when the guard and
+the picks' guards hold, so its pairs are those of `a^m`'s two-row step where `G°` holds on the
+row so read (`mem_post2_other`). The rest is the step of `a^m`. No write of the parent copies (`Core2a (M3 M)` on `a^m`), so in (A) and (U) a successor
 of the parent's step alone is its start with one pick of its writes' options where the guards hold, on the successor
 for a created row and on the pre-row otherwise (`Local3Model.lean::mem_post_nc`). `Act.post2`
 takes the product of the two rows' tagged options (`product2_append`, `product2_tag`), and each
@@ -315,16 +328,18 @@ and its picks' guards read no other row (K1 for the guard, `Core2a (M3 M)` for t
   deleted row and it has no options (`writeOpts` of a delete is empty). ∎
 
 **Lemma N2 (the child's part).** In (U) and (D), the rows of `Post(a^c, s, y, eo.baseOwners)` are
-the rows `r₂` of N1. In (A), those of `Post(a^c, s, y, fillOwners eo.keys [x])` are the rows
-`r₂` of N1.
+the rows `r₂` of N1, where `G°` holds on `r'`. In (A), those of
+`Post(a^c, s, y, fillOwners eo.keys [x])` are the rows `r₂` of N1, where `G°` holds on `r₂`.
 
 *Proof.* (U), (D): `a^c` is an update with the writes `childWrites o.writes`, whose options are
 those of `o.writes` with each guard mapped by `otherToParam` (`options_childW`,
 `writeOpts_childW`, `product_mapG`), and `rowHolds` of a mapped guard is `rowHolds` of the guard
-(`rowHolds_otherToParam`; `Local3Model.lean::child_post`). (A): `a^c` creates with no writes and
-no guard, so its successors are the created row forked over its variation columns
-(`mem_post_child`), and `fillOwners eo.keys [x]` is the base owners with `x` on key `k`, as `k`
-is the only mandatory key (`fill_set`). ∎
+(`rowHolds_otherToParam`; `Local3Model.lean::child_post`). (A): `a^c` creates with no writes, so
+its successors are the created row forked over its variation columns where its guard holds on
+that row (`mem_post_childG`), and `fillOwners eo.keys [x]` is the base owners with `x` on key `k`, as `k`
+is the only mandatory key (`fill_set`). In both, every read of `a^c`'s guard is on its param,
+so `paramAct` keeps it, and `rowHolds` of that guard is `rowHolds` of `G°`
+(`rowHolds_childAct`). ∎
 
 **Lemma N3 (the step splits).** Let `e` be `P`'s entity. A state `t` is a successor of `s` by
 `Model.succ2 M m s a j o` iff there are a parent slot `x ∈ Act.slots a s`, a row `r₁`, a child
@@ -416,7 +431,8 @@ model part a built action of its name that `actOk2` accepts. By P1 at `s`, slot 
 Then `s₁` is a successor of `s` in `M3 M` (N4), so `Inv₁(s₁)` (I). By P1 at `s₁`, slot `y`
 (a slot of `a^c` in `s₁`, as in `s`), and `ps = [x]` in (A) (`x` is present in `s₁`, N4) or
 `[]` otherwise: `t ∈ Step(b^c, d^c, enc₁(s₁))` iff `t = enc₁(s₁.put C y r₂)` with
-`r₂ ∈ Post(a^c, s₁, y, os)`; `Cond` of `a^c` holds as it has no guard, and `a^c` does not delete.
+`r₂ ∈ Post(a^c, s₁, y, os)`; `Cond` of `a^c` holds as its guard reads its own row alone, without quantifiers
+(`Local3Model.lean::parentCond_childAct`), and `a^c` does not delete.
 The child's rows in `s₁` are those of `s` (`P ≠ C`), so `Post(a^c, s₁, y, os) = Post(a^c, s, y, os)`.
 
 These are exactly the conditions of N3, so the built successors under the pair `(x, y)` are the

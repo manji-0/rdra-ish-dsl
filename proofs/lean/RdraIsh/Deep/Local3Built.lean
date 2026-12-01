@@ -99,15 +99,15 @@ theorem childBd_one {o : Other} (h : o.kind = .create) (bd : List Nat) (pm pc : 
     (childBd o bd pm pc).getD 1 0 = bd.getD pm 0 := by
   simp [childBd, h]
 
-theorem linkG_params {pm pc : Nat} (hne : pm ≠ pc) {g : Pred} (h : linkG pm pc g = true) :
-    g.params.all (· == pm) = false := by
+theorem linkG_params {a : Act} {pm pc : Nat} (hne : pm ≠ pc) {g : Pred} (h : linkG pm pc g = true) :
+    mainG a pm g = false := by
   unfold linkG linkVar at h
   split at h
   · rename_i ov p q
     split at h
     · rename_i hpq
       obtain ⟨rfl, rfl⟩ := hpq
-      simp [Built.Pred.params, Built.Term.params, Built.At.param?, Ne.symm hne]
+      simp [mainG, Built.Pred.params, Built.Term.params, Built.At.param?, Ne.symm hne]
     · simp at h
   · simp at h
 
@@ -149,7 +149,7 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
   rw [hpbe]
   rw [hpbe] at hg hx
   -- The guards without the links.
-  have hg' : ∀ g ∈ (restB b pm pc).guards, (if g.params.all (· == pm) = true then
+  have hg' : ∀ g ∈ (restB b pm pc).guards, (if mainG a pm g = true then
       g.nextVars.all fun v => varEntOf T v == some pb
       else (g.params.all fun x => x == pc) && (g.slotVars.all fun x => !varEntOf T x == some pb) &&
         g.quantEnts.all fun x => x != pb) = true := by
@@ -274,7 +274,8 @@ theorem twoStep_of (hents : entsOk T = true) {a : Act} {o : Other} {b : Action} 
         simp only [childB, renChild, ↓reduceIte, List.getD_cons_zero, hrp]
         rw [hcbe, hcbe]
   · intro g hgm hall p hp
-    have := (List.all_eq_true.mp hall) p hp
+    simp only [mainG, Bool.and_eq_true] at hall
+    have := (List.all_eq_true.mp hall.1) p hp
     simp only [beq_iff_eq] at this
     subst this
     simp [renMain]
