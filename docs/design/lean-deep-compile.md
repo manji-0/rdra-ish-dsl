@@ -314,57 +314,62 @@ Next: a create of a parent with an update of a child (9 systems), which re-paren
 
 ## Split use cases (Coreₛ proved)
 
-A use case whose writes form two transaction groups is two actions, its steps (D10,
-`Model.splitSucc`). The first step marks the row it binds with the run mark `1`; the second binds
-a row of the first step's entity that carries the mark (`Role.earlier`) and clears it. The build
-writes the mark as a run var of the first step's entity, `E._run_UC`: a guard `run(p) == 0` and
-an assignment `run(p) := 1` on the first step, unless it creates its row, and a guard
-`run(p1) == 1` and an assignment `run(p1) := 0` on the second, where `p1` is its last param,
-after its row's and the parents a create binds.
+A use case whose writes form `k ≥ 2` transaction groups is `k` actions, its steps (D10,
+`Model.splitSucc`). Step `n` (from 0) binds its own row, with no run mark unless it creates it,
+and, for each earlier step's entity, a row whose mark is `n` (`Role.earlier`). It sets the mark
+of every row it binds to `n + 1`, or clears it at the last step. The build writes the mark of
+each step's entity but the last's as a run var, `E._run_UC`, on a domain of `k` values. The run
+vars are the last `k - 1` vars, from `r0` on, step `s`'s at `r0 + s`. Step `n`'s built action
+has its own params first (its row's, then the parents a create binds), then one `Earlier` param
+per earlier step. Its run guards are `run_n(p0) == 0` (unless it creates its row, or is the
+last step) and `run_s(p) == n` on each earlier param. Its run assignments set the same marks
+to `n + 1`, or to `0` at the last step.
 
-`LocalS.lean::checkS` admits one split use case of two steps on two entities. It reduces the model to one without the split, whose steps are ordinary actions
-(`MS`), and the built system to one without the run var, the run var's guards and assignments
-and the `Earlier` param (`TS0`, `stripRun`). It asks `Core₁`'s check of the two (`check1`).
-Besides, the run var must be the last var, at base `0` on a domain of two values, and no
-entity's existence or column. Each step's built action must have exactly the guards and
-assignments of the run var above (`runOk`). The second step's other guards and effects must
-bind its own params alone (those before `p1`), and no other built action may touch the run var.
+`LocalS.lean::checkS` admits one split use case whose steps write distinct entities. It reduces
+the model to one without the split, whose steps are ordinary actions (`MS`), and the built
+system to one without the run vars, their guards and assignments and the `Earlier` params
+(`TSk`, `stripRunK`), and asks `Core₁`'s check of the two (`check1`). Besides, each run var must
+be at base `0` on a domain of `k` values (`runVarOk`) and no entity's existence or column. Each
+step's built action must have exactly the run guards and assignments above (`runGuardsK`,
+`runAssignsK`, `stepOkK`), its earlier params last (`earlierParams`), and its other guards and
+effects on its own params alone. No other built action may touch the run vars.
 
 The proof (`Deep/LocalSBuilt.lean` to `Deep/LocalSReach.lean`) reduces `Coreₛ` to `Core₁`. A
-model state `s` is encoded as `encS s = enc1 (MS M) (TS0 T rv) s ++ [runCol s]`: the run marks
-of the first step's entity form the last column.
+model state `s` is encoded as `encS s = enc1 (MS M) (TSk T r0) s ++ cols s`, where `cols s` has
+one run column per step but the last: the run marks of that step's entity (`runCol`).
 
-- **Built side.** A built action that leaves the run var alone steps as itself in `TS0`, the
-  run column kept (`effects_app`, `eval_app`, `step_other`). The first step's action, under a
-  binding whose row is slot `k`, steps where the column holds `0` at `k` (or always, for a
-  create), as its stripped action, and sets `1` at `k` (`step1_bind`). The second step's
-  action, under `bd ++ [j]`, steps where the column holds `1` at `j`, as its stripped action
-  under `bd`, and sets `0` at `j` (`step2_bind`). The `Earlier` param binds every slot
-  (`TS.candidates`), so the guard alone picks the marked rows.
+- **Built side.** A built action that leaves the run vars alone steps as itself in `TSk`, the
+  run columns kept (`effects_appK`, `eval_appK`, `SCtx.step_other`). Step `n`'s action, under
+  the binding `bd ++ js` of its own params and its earlier rows, steps where its run guards
+  hold on the run columns. It steps as its stripped action under `bd`, and sets the run
+  columns as its run assignments say (`stepN_bind`, `specFold`). The `Earlier` params bind
+  every slot (`TS.candidates`), so the guards alone pick the marked rows.
 - **Each step.** `Core₁`'s step of an action (`act_step1`), and at the bindings whose row is
   one slot (`act_step1_at`), read on the state without its marks (`act_erase`,
   `act_at_erase`): the parents a create binds, and the delete guard of D9, are `Core₁`'s.
 - **Model side.** `Inv1` holds of a state's rows without their run marks (`eraseS`), and a
   step's row without its marks is a step of `MS` from the state without them (`post_erase`).
-  The first and the second step are `mem_split0` and `mem_split1`.
-- **Run marks.** A reachable state carries no run mark but on the first step's entity, where a
-  row that is not absent may carry `1` (`RunInv`). An absent row carries none, so a create,
-  which starts its row without marks (`startRow`), keeps the column as the build does, which
-  writes no run var on a create. The second step's own row carries none, so the model's check
-  that it has none holds.
+  Step `n` is `mem_splitN`: its own row's step, then the earlier rows marked (`markRows`),
+  which the erasure does not see (`markRows_erase`).
+- **Run marks.** A reachable state carries no run mark but on the entities of the steps but the
+  last, where a row that is not absent may carry one mark (`RunInvK`). An absent row carries
+  none, so a create, which starts its row without marks (`startRow`), keeps the columns as the
+  build does, which writes no run var on a create. The last step's own row carries none, so the
+  model's check that it has none holds. The run columns after step `n` are the built ones
+  (`SCtx.cols_step`).
 - **Assembly.** `SCtx.step_named` matches a built action with the model's steps of its name
   (`Model.stepName`, which names a split step's label, `slot2 = 1000 + n`, by its step).
-  `checkS_sound` and `checkS_iso` (one to one, from `Core₁`'s `enc1_inj` on the states without
-  marks, and the run column) follow.
+  `checkS_sound` and `checkS_iso` follow. `checkS_iso` is one to one, from `Core₁`'s `enc1_inj`
+  on the states without marks, and from the run columns (`eq_of_eraseK`).
 
-On 2026-12-01 the 95 systems of the dump in `Coreₛ` pass it. `scripts/check-lean-deep.sh` drops
-the run guard from the second step's built action, and `checkS` must report it.
-
-**Keys.** The dump's split models (`gen::split_model`) have no keys. `gen::keyed_split_model`
-draws a parent `A`, its child `B` and an entity `C` no key joins, and splits a use case that
-writes `A` or `B` and `C`. The first step may create a child, binding its parent, or delete a
-parent under the guard of D9. On 2026-12-01 its 100 systems agree with the Lean model of the
-step (`deep-check`) and pass `checkS` too: 195 systems in `Coreₛ`.
+The dump's split models: `gen::split_model` (two steps, no keys) and `gen::keyed_split_model`.
+The latter draws a parent `A`, its child `B` and an entity `C` no key joins, and splits a use
+case that writes `A` or `B` and `C`; its first step may create a child, binding its parent, or
+delete a parent under the guard of D9. The third is `gen::split3_model`, a use case that writes
+three entities no key joins, split into three steps. On 2026-12-01 the dump's 287 split
+systems (95, 100 and 92) agree with the Lean model of the step (`deep-check`), and all pass
+`checkS`. `scripts/check-lean-deep.sh` drops the run guard from the second step's built action
+of a two-step split, and `checkS` must report it.
 
 ## Next
 

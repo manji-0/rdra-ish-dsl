@@ -3,58 +3,19 @@ import RdraIsh.Deep.Local3Del
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
-# The built system with its run var set apart
+# The built system with its run vars set apart
 
-docs/design/lean-deep-compile.md, "Split use cases". A built state of `T` is one of `TS0 T rv`
-with the run var's column appended. An effect or a guard that does not touch the run var reads
-and writes the first part as `TS0 T rv` does (`effects_app`, `eval_app`), and an assignment of
-the run var writes the last column alone.
+docs/design/lean-deep-compile.md, "Split use cases". A built state of `T` is one of `TSk T r0`
+with the run vars' columns, the vars from `r0` on, appended. An effect or a guard that does not
+touch the run vars reads and writes the first part as `TSk T r0` does (`effects_appK`,
+`eval_appK`), and an assignment of a run var writes its column alone.
 -/
 
 namespace RdraIsh.Deep
 
 variable {T : TS} {rv : Nat}
 
-/-! ## States with the run column appended -/
-
-theorem getV_app_ne {S0 : Built.State} (hl : S0.length = rv) (R : List Nat) {v : Nat}
-    (hv : v ≠ rv) (k : Nat) : getV (S0 ++ [R]) v k = getV S0 v k := by
-  unfold getV
-  congr 1
-  simp only [List.getD_eq_getElem?_getD]
-  rcases Nat.lt_or_ge v rv with h | h
-  · rw [List.getElem?_append_left (l₁ := S0) (l₂ := [R]) (by omega)]
-  · rw [List.getElem?_eq_none (l := S0 ++ [R]) (by simp; omega),
-      List.getElem?_eq_none (l := S0) (by omega)]
-
-theorem getV_app_rv {S0 : Built.State} (hl : S0.length = rv) (R : List Nat) (k : Nat) :
-    getV (S0 ++ [R]) rv k = R.getD k 0 := by
-  simp [getV, List.getD_eq_getElem?_getD, List.getElem?_append_right, hl]
-
-theorem setV_app_ne {S0 : Built.State} (hl : S0.length = rv) (R : List Nat) {v : Nat}
-    (hv : v ≠ rv) (k x : Nat) : setV (S0 ++ [R]) v k x = setV S0 v k x ++ [R] := by
-  simp only [setV]
-  rcases Nat.lt_or_ge v rv with h | h
-  · rw [List.set_append_left _ _ (by omega)]
-    simp only [List.getD_eq_getElem?_getD, List.getElem?_append_left (by omega : v < S0.length)]
-  · rw [List.set_eq_of_length_le (by simp; omega), List.set_eq_of_length_le (by omega)]
-
-theorem setV_app_rv {S0 : Built.State} (hl : S0.length = rv) (R : List Nat) (k x : Nat) :
-    setV (S0 ++ [R]) rv k x = S0 ++ [R.set k x] := by
-  simp only [setV]
-  rw [List.set_append_right _ _ (by omega)]
-  simp [hl, List.getD_eq_getElem?_getD, List.getElem?_append_right]
-
-theorem applyPick_app {S0 : Built.State} (hl : S0.length = rv) (R : List Nat) :
-    ∀ (L : List (Nat × Nat × Nat)), (∀ e ∈ L, e.1 ≠ rv) →
-      TS.applyPick (S0 ++ [R]) L = TS.applyPick S0 L ++ [R] := by
-  intro L
-  induction L generalizing S0 with
-  | nil => intro; rfl
-  | cons e L ih =>
-    intro h
-    rw [applyPick_cons, applyPick_cons, setV_app_ne hl R (h e (List.mem_cons_self ..))]
-    exact ih (by rw [length_setV]; exact hl) fun e' he' => h e' (List.mem_cons_of_mem _ he')
+/-! ## Picks -/
 
 theorem length_applyPick (S : Built.State) :
     ∀ (L : List (Nat × Nat × Nat)), (TS.applyPick S L).length = S.length := by
@@ -63,45 +24,7 @@ theorem length_applyPick (S : Built.State) :
   | nil => rfl
   | cons e L ih => rw [applyPick_cons, ih, length_setV]
 
-/-! ## The effects and guards that leave the run var alone -/
-
-/-- What the run var asks of the built system: it is the last var, and no entity's existence or
-column. -/
-structure RunVar (T : TS) (rv : Nat) : Prop where
-  last : rv + 1 = T.vars.length
-  ents : ∀ e en, T.ent? e = some en → en.exists ≠ rv ∧ rv ∉ en.columns
-
-theorem RunVar.var? (h : RunVar T rv) {v : Nat} (hv : v ≠ rv) : (TS0 T rv).var? v = T.var? v := by
-  simp only [TS.var?, TS0]
-  rcases Nat.lt_or_ge v rv with hl | hl
-  · rw [List.getElem?_take_of_lt hl]
-  · rw [List.getElem?_eq_none (by simp; omega), List.getElem?_eq_none (by have := h.last; omega)]
-
-theorem ent?_TS0 : (TS0 T rv).ent? = T.ent? := rfl
-
-/-- One run assignment, applied to the run var's column. -/
-def runStep (rv : Nat) (bd : List Nat) (R : List Nat) : Eff → List Nat
-  | .assign v p (.lit y) => if v = rv then R.set (bd.getD p 0) y else R
-  | _ => R
-
-/-- The run var's column after the run assignments of effects `xs` under binding `bd`. -/
-def runsAfter (rv : Nat) (bd : List Nat) (xs : List Eff) (R : List Nat) : List Nat :=
-  xs.foldl (runStep rv bd) R
-
-theorem runStep_ne {rv : Nat} {bd : List Nat} {R : List Nat} {x : Eff} (hx : x.var? ≠ some rv) :
-    runStep rv bd R x = R := by
-  cases x with
-  | assign v p rhs =>
-    cases rhs with
-    | lit y =>
-      have hv : v ≠ rv := fun he => hx (by simp [Built.Eff.var?, he])
-      simp [runStep, hv]
-    | param q => rfl
-  | _ => rfl
-
-/-- An effect on the run var is an assignment of a value. -/
-def RunAssigns (rv : Nat) (xs : List Eff) : Prop :=
-  ∀ x ∈ xs, x.var? = some rv → ∃ p y, x = .assign rv p (.lit y)
+/-! ## Effect steps -/
 
 theorem length_effStep0 {a : Action} {bd : List Nat} {S : Built.State} (acc : TS.Acc) (x : Eff) :
     (T.effStep a bd S acc x).1.length = acc.1.length := by
@@ -112,252 +35,13 @@ theorem length_effStep0 {a : Action} {bd : List Nat} {S : Built.State} (acc : TS
   | trans v p arms => simp only [TS.effStep]; split <;> simp [length_setV]
   | _ => rfl
 
-theorem effStep_app (h : RunVar T rv) {a : Action} {bd : List Nat} {S0 t0 : Built.State}
-    (hl : S0.length = rv) (htl : t0.length = rv) (R R' : List Nat) (del : List Nat)
-    (ch : List (Nat × Nat × List Nat)) {x : Eff} (hx : x.var? ≠ some rv) :
-    T.effStep a bd (S0 ++ [R]) (t0 ++ [R'], del, ch) x =
-      ((T.effStep a bd S0 (t0, del, ch) x).1 ++ [R'], (T.effStep a bd S0 (t0, del, ch) x).2) := by
-  cases x with
-  | create p =>
-    simp only [TS.effStep]
-    split
-    · rename_i en hen
-      rw [setV_app_ne htl R' (h.ents _ en hen).1]
-    · rfl
-  | delete p => rfl
-  | assign v p rhs =>
-    have hv : v ≠ rv := fun he => hx (by simp [Built.Eff.var?, he])
-    simp only [TS.effStep, setV_app_ne htl R' hv]
-  | trans v p arms =>
-    have hv : v ≠ rv := fun he => hx (by simp [Built.Eff.var?, he])
-    simp only [TS.effStep, getV_app_ne hl R hv]
-    split <;> simp [setV_app_ne htl R' hv]
-  | choose v p vs => rfl
-  | tick => rfl
-
-theorem effStep_TS0 (h : RunVar T rv) {a : Action} {bd : List Nat} {S0 : Built.State}
-    (acc : TS.Acc) {x : Eff} (hx : x.var? ≠ some rv) :
-    (TS0 T rv).effStep a bd S0 acc x = T.effStep a bd S0 acc x := by
-  obtain ⟨t, del, ch⟩ := acc
-  cases x with
-  | assign v p rhs =>
-    have hv : v ≠ rv := fun he => hx (by simp [Built.Eff.var?, he])
-    simp only [TS.effStep, h.var? hv]
-  | _ => rfl
-
-theorem fold_app (h : RunVar T rv) {a : Action} {bd : List Nat} {S0 : Built.State}
-    (hl : S0.length = rv) (R : List Nat) :
-    ∀ (xs : List Eff) (t0 : Built.State) (R' : List Nat) (del : List Nat)
-      (ch : List (Nat × Nat × List Nat)), t0.length = rv → RunAssigns rv xs →
-      xs.foldl (T.effStep a bd (S0 ++ [R])) (t0 ++ [R'], del, ch) =
-        (((xs.filter (·.var? != some rv)).foldl ((TS0 T rv).effStep a bd S0) (t0, del, ch)).1 ++
-            [runsAfter rv bd xs R'],
-          ((xs.filter (·.var? != some rv)).foldl ((TS0 T rv).effStep a bd S0) (t0, del, ch)).2)
-  | [], t0, R', del, ch, _, _ => rfl
-  | x :: xs, t0, R', del, ch, htl, hA => by
-    have hA' : RunAssigns rv xs := fun y hy => hA y (List.mem_cons_of_mem _ hy)
-    by_cases hx : x.var? = some rv
-    · obtain ⟨p, y, rfl⟩ := hA x (List.mem_cons_self ..) hx
-      have hxv : ((Eff.assign rv p (.lit y)).var? != some rv) = false := by
-        simp [Built.Eff.var?]
-      simp only [List.foldl_cons, List.filter_cons, hxv, Bool.false_eq_true, ↓reduceIte]
-      simp only [TS.effStep]
-      rw [setV_app_rv htl, fold_app h hl R xs t0 _ del ch htl hA']
-      simp [runsAfter, runStep]
-    · have hx' : (x.var? != some rv) = true := by simpa using hx
-      simp only [List.foldl_cons, List.filter_cons, hx', ↓reduceIte]
-      rw [effStep_app h hl htl R R' del ch hx, effStep_TS0 h _ hx]
-      have htl' : (T.effStep a bd S0 (t0, del, ch) x).1.length = rv := by
-        rw [length_effStep0]; exact htl
-      generalize T.effStep a bd S0 (t0, del, ch) x = E at htl' ⊢
-      obtain ⟨t1, d1, c1⟩ := E
-      rw [fold_app h hl R xs t1 R' d1 c1 htl' hA']
-      have hR : runsAfter rv bd (x :: xs) R' = runsAfter rv bd xs R' := by
-        simp only [runsAfter, List.foldl_cons, runStep_ne hx]
-      rw [hR]
-
-theorem delStep_app (h : RunVar T rv) {a : Action} {bd : List Nat} {t0 : Built.State}
-    (htl : t0.length = rv) (R : List Nat) (p : Nat) :
-    T.delStep a bd (t0 ++ [R]) p = (TS0 T rv).delStep a bd t0 p ++ [R] := by
-  unfold TS.delStep
-  rw [ent?_TS0]
-  split
-  · rename_i en hen
-    obtain ⟨hex, hcol⟩ := h.ents _ en hen
-    dsimp only
-    have key : ∀ (cols : List Nat) (t : Built.State), t.length = rv → rv ∉ cols →
-        cols.foldl (fun t v => setV t v (bd.getD p 0) ((T.var? v).map (·.base) |>.getD 0))
-          (t ++ [R]) =
-        cols.foldl (fun t v => setV t v (bd.getD p 0) (((TS0 T rv).var? v).map (·.base) |>.getD 0))
-          t ++ [R] := by
-      intro cols
-      induction cols with
-      | nil => intro _ _ _; rfl
-      | cons v cols ih =>
-        intro t htl hc
-        have hv : v ≠ rv := fun he => hc (he ▸ List.mem_cons_self ..)
-        simp only [List.foldl_cons]
-        rw [setV_app_ne htl R hv, h.var? hv]
-        exact ih _ (by rw [length_setV]; exact htl) fun hc' => hc (List.mem_cons_of_mem _ hc')
-    rw [key en.columns t0 htl hcol]
-    have hl' : (en.columns.foldl (fun t v => setV t v (bd.getD p 0)
-        (((TS0 T rv).var? v).map (·.base) |>.getD 0)) t0).length = rv := by
-      have : ∀ (cols : List Nat) (t : Built.State), (cols.foldl (fun t v => setV t v (bd.getD p 0)
-          (((TS0 T rv).var? v).map (·.base) |>.getD 0)) t).length = t.length := by
-        intro cols
-        induction cols with
-        | nil => intro; rfl
-        | cons v cols ih => intro t; simp only [List.foldl_cons]; rw [ih, length_setV]
-      rw [this]; exact htl
-    rw [setV_app_ne hl' R hex]
-  · rfl
-
-theorem dels_app (h : RunVar T rv) {a : Action} {bd : List Nat} (R : List Nat) :
-    ∀ (del : List Nat) (t0 : Built.State), t0.length = rv →
-      del.foldl (T.delStep a bd) (t0 ++ [R]) = del.foldl ((TS0 T rv).delStep a bd) t0 ++ [R]
-  | [], _, _ => rfl
-  | p :: del, t0, htl => by
-    simp only [List.foldl_cons]
-    rw [delStep_app h htl R p]
-    apply dels_app h R del
-    unfold TS.delStep
-    split
-    · dsimp only
-      rw [length_setV]
-      have : ∀ (cols : List Nat) (t : Built.State), (cols.foldl (fun t v => setV t v (bd.getD p 0)
-          (((TS0 T rv).var? v).map (·.base) |>.getD 0)) t).length = t.length := by
-        intro cols
-        induction cols with
-        | nil => intro; rfl
-        | cons v cols ih => intro t; simp only [List.foldl_cons]; rw [ih, length_setV]
-      rw [this]; exact htl
-    · exact htl
-
 theorem effStep_with (T : TS) (a : Action) (E : List Eff) :
     T.effStep { a with effects := E } = T.effStep a := rfl
 
 theorem delStep_with (T : TS) (a : Action) (E : List Eff) :
     T.delStep { a with effects := E } = T.delStep a := rfl
 
-/-- An action whose effects on the run var assign it: its successors are those of the action
-without them on `TS0 T rv`, with the run column they leave. -/
-theorem effects_app (h : RunVar T rv) {a : Action} {bd : List Nat} {S0 : Built.State}
-    (hl : S0.length = rv) (R : List Nat) (hA : RunAssigns rv a.effects) :
-    T.effects a bd (S0 ++ [R]) =
-      ((TS0 T rv).effects { a with effects := a.effects.filter (·.var? != some rv) } bd S0).map
-        (· ++ [runsAfter rv bd a.effects R]) := by
-  unfold TS.effects
-  rw [fold_app h hl R a.effects S0 R [] [] hl hA]
-  simp only [effStep_with, delStep_with]
-  rw [fold_all (T := TS0 T rv) S0]
-  simp only [List.nil_append]
-  have hW : (TS.applyPick S0 ((a.effects.filter (·.var? != some rv)).flatMap
-      (effW (TS0 T rv) a bd S0))).length = rv := by
-    rw [length_applyPick]; exact hl
-  rw [dels_app h _ _ _ hW, List.map_map]
-  apply List.map_congr_left
-  intro pk hpk
-  simp only [Function.comp_apply]
-  rw [applyPick_app]
-  · have : ∀ (del : List Nat) (t : Built.State), t.length = rv →
-        (del.foldl ((TS0 T rv).delStep a bd) t).length = rv := by
-      intro del
-      induction del with
-      | nil => intro t ht; exact ht
-      | cons p del ih =>
-        intro t ht
-        simp only [List.foldl_cons]
-        apply ih
-        unfold TS.delStep
-        split
-        · dsimp only
-          rw [length_setV]
-          have : ∀ (cols : List Nat) (t : Built.State),
-              (cols.foldl (fun t v => setV t v (bd.getD p 0)
-                (((TS0 T rv).var? v).map (·.base) |>.getD 0)) t).length = t.length := by
-            intro cols
-            induction cols with
-            | nil => intro; rfl
-            | cons v cols ih => intro t; simp only [List.foldl_cons]; rw [ih, length_setV]
-          rw [this]; exact ht
-        · exact ht
-    exact this _ _ hW
-  · intro e he
-    obtain ⟨c, hc, hce⟩ := pickOf_vars (mem_picks.mp hpk) e he
-    obtain ⟨c0, hc0, hcc⟩ := List.mem_map.mp hc
-    obtain ⟨x, hx, hcx⟩ := List.mem_flatMap.mp (List.mem_filter.mp hc0).1
-    have hxv := (List.mem_filter.mp hx).2
-    have hv := effC_var hcx
-    obtain ⟨v, p, vs⟩ := c0
-    have he1 : e.1 = v := by rw [← hce, ← hcc]
-    rw [he1]
-    intro hvr
-    subst hvr
-    have hxr : x.var? = some v := hv
-    simp [hxr] at hxv
-
-/-! ## Guards -/
-
-theorem operand_TS0 (h : RunVar T rv) {S t : Built.State} {P B : List Nat} {x : Built.Term}
-    (hx : ∀ v ∈ x.slotVars, v ≠ rv) :
-    (TS0 T rv).operand S t P B x = T.operand S t P B x := by
-  cases x with
-  | slot v a =>
-    simp only [TS.operand, h.var? (hx v (by simp [Built.Term.slotVars]))]
-  | _ => rfl
-
-theorem eval_TS0 (h : RunVar T rv) {S t : Built.State} {P : List Nat} :
-    ∀ (g : Built.Pred) (B : List Nat), (∀ v ∈ g.slotVars, v ≠ rv) →
-      (TS0 T rv).eval S t P B g = T.eval S t P B g
-  | .tt, _, _ => by simp [TS.eval]
-  | .ff, _, _ => by simp [TS.eval]
-  | .cmp l op r, B, hg => by
-    simp only [TS.eval]
-    rw [operand_TS0 h fun v hv => hg v (by simp [Built.Pred.slotVars, hv]),
-      operand_TS0 h fun v hv => hg v (by simp [Built.Pred.slotVars, hv])]
-  | .inn x ys, B, hg => by
-    simp only [TS.eval]
-    rw [operand_TS0 h fun v hv => hg v (by simp [Built.Pred.slotVars, hv])]
-    congr 1
-    funext ⟨y, hy⟩
-    rw [operand_TS0 h fun v hv => hg v (by
-      simp only [Built.Pred.slotVars, List.mem_append, List.mem_flatMap]
-      exact Or.inr ⟨y, hy, hv⟩)]
-  | .not p, B, hg => by
-    simp only [TS.eval]
-    rw [eval_TS0 h p B fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
-  | .and ps, B, hg => by
-    simp only [TS.eval]
-    congr 1
-    funext ⟨p, hp⟩
-    exact eval_TS0 h p B fun v hv => hg v (by
-      simp only [Built.Pred.slotVars, List.mem_flatMap, List.mem_attach, true_and, Subtype.exists]
-      exact ⟨p, hp, hv⟩)
-  | .or ps, B, hg => by
-    simp only [TS.eval]
-    congr 1
-    funext ⟨p, hp⟩
-    exact eval_TS0 h p B fun v hv => hg v (by
-      simp only [Built.Pred.slotVars, List.mem_flatMap, List.mem_attach, true_and, Subtype.exists]
-      exact ⟨p, hp, hv⟩)
-  | .all e p, B, hg => by
-    simp only [TS.eval]
-    congr 1
-    funext k
-    rw [eval_TS0 h p (B ++ [k]) fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
-    rfl
-  | .any e p, B, hg => by
-    simp only [TS.eval]
-    congr 1
-    funext k
-    rw [eval_TS0 h p (B ++ [k]) fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
-    rfl
-  | .count e p op n, B, hg => by
-    simp only [TS.eval]
-    congr 4
-    funext k
-    rw [eval_TS0 h p (B ++ [k]) fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
-    rfl
+/-! ## The vars a guard reads on the successor -/
 
 theorem term_next_sub {x : Built.Term} {v : Nat} (h : v ∈ x.nextVars) : v ∈ x.slotVars := by
   cases x with
@@ -397,98 +81,6 @@ theorem next_sub : ∀ (g : Built.Pred) {v : Nat}, v ∈ g.nextVars → v ∈ g.
     exact next_sub p h
   | .tt, v, h => by simp [Built.Pred.nextVars] at h
   | .ff, v, h => by simp [Built.Pred.nextVars] at h
-
-/-- A guard that does not read the run var reads a state with the run column appended as
-`TS0 T rv` reads the state without it. -/
-theorem eval_app (h : RunVar T rv) {S0 t0 : Built.State} (hl : S0.length = rv)
-    (htl : t0.length = rv) (R R' : List Nat) {P B : List Nat} {g : Built.Pred}
-    (hg : g.reads rv = false) :
-    T.eval (S0 ++ [R]) (t0 ++ [R']) P B g = (TS0 T rv).eval S0 t0 P B g := by
-  have hg' : ∀ v ∈ g.slotVars, v ≠ rv := by
-    intro v hv hvr
-    subst hvr
-    simp [Built.Pred.reads, List.contains_iff_mem, hv] at hg
-  rw [eval_TS0 h g B hg',
-    eval_pre_congr g B (fun v hv k => getV_app_ne hl R (hg' v hv) k) fun e _ k =>
-      present_congr (fun en hen k => getV_app_ne hl R (h.ents e en hen).1 k) k,
-    eval_next_congr g B fun v hv k => getV_app_ne htl R' (hg' v (next_sub g hv)) k]
-
-/-! ## Bindings, the run assignments and the run guards -/
-
-theorem candidates_app (h : RunVar T rv) {S0 : Built.State} (hl : S0.length = rv) (R : List Nat)
-    (p : Param) : T.candidates (S0 ++ [R]) p = (TS0 T rv).candidates S0 p := by
-  simp only [TS.candidates, ent?_TS0]
-  split
-  · rfl
-  · rename_i en hen
-    have hex := (h.ents _ en hen).1
-    simp only [getV_app_ne hl R hex]
-
-theorem bindings_app (h : RunVar T rv) {S0 : Built.State} (hl : S0.length = rv) (R : List Nat)
-    (ps : List Param) : T.bindings (S0 ++ [R]) ps = (TS0 T rv).bindings S0 ps := by
-  simp only [TS.bindings, candidates_app h hl R]
-
-theorem runsAfter_filter (rv : Nat) (bd : List Nat) :
-    ∀ (xs : List Eff) (R : List Nat),
-      runsAfter rv bd xs R = runsAfter rv bd (xs.filter (·.var? == some rv)) R
-  | [], _ => rfl
-  | x :: xs, R => by
-    by_cases hx : x.var? = some rv
-    · simp only [List.filter_cons, hx, beq_self_eq_true, ↓reduceIte, runsAfter, List.foldl_cons]
-      exact runsAfter_filter rv bd xs _
-    · have hx' : (x.var? == some rv) = false := by simpa using hx
-      simp only [List.filter_cons, hx', Bool.false_eq_true, ↓reduceIte, runsAfter,
-        List.foldl_cons, runStep_ne hx]
-      exact runsAfter_filter rv bd xs R
-
-/-- The run column after the one run assignment `runOk` asks. -/
-theorem runsAfter_one {rv p y : Nat} {x : Option Nat} {b : Action} (h : runOk rv p x y b = true)
-    (bd : List Nat) (R : List Nat) : runsAfter rv bd b.effects R = R.set (bd.getD p 0) y := by
-  rw [runsAfter_filter]
-  simp only [runOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  obtain ⟨⟨-, hlen⟩, hall⟩ := h
-  obtain ⟨x0, hx0⟩ := List.length_eq_one_iff.mp hlen
-  rw [hx0]
-  have := hall x0 (by rw [hx0]; exact List.mem_singleton_self _)
-  cases x0 with
-  | assign v q rhs =>
-    cases rhs with
-    | lit z =>
-      simp only [isRunAssign, Bool.and_eq_true, beq_iff_eq] at this
-      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := this
-      simp [runsAfter, runStep]
-    | param _ => simp [isRunAssign] at this
-  | _ => simp [isRunAssign] at this
-
-theorem runAssigns_of_runOk {rv p y : Nat} {x : Option Nat} {b : Action}
-    (h : runOk rv p x y b = true) : RunAssigns rv b.effects := by
-  intro e he hev
-  simp only [runOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
-  have := h.2 e (List.mem_filter.mpr ⟨he, by simp [hev]⟩)
-  cases e with
-  | assign v q rhs =>
-    cases rhs with
-    | lit z =>
-      simp only [isRunAssign, Bool.and_eq_true, beq_iff_eq] at this
-      exact ⟨q, z, by rw [this.1.1]⟩
-    | param _ => simp [isRunAssign] at this
-  | _ => simp [isRunAssign] at this
-
-/-- The guard `run(param p) == x` reads the run column at the param's slot. -/
-theorem eval_runGuard {S0 t : Built.State} (hl : S0.length = rv) (R : List Nat) {P B : List Nat}
-    {p x : Nat} {xv : Var} (hx : T.var? rv = some xv) (hd : ∃ d0 d1, xv.dom = .enum [d0, d1])
-    {g : Pred} (hg : isRunGuard rv p x g = true) :
-    T.eval (S0 ++ [R]) t P B g = (R.getD (P.getD p 0) 0 == x) := by
-  obtain ⟨d0, d1, hdom⟩ := hd
-  match g, hg with
-  | .cmp (.slot v (.param q)) .eq (.lit y), hg =>
-    simp only [isRunGuard, Bool.and_eq_true, beq_iff_eq] at hg
-    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hg
-    simp only [TS.eval, TS.operand, TS.slotAt, getV_app_rv hl, hx, Option.map_some, hdom,
-      compareOps, numericDom, Dom.numeric]
-    simp [Built.ordered]
-    rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
-    exact Nat.compare_eq_eq
 
 /-! ## Lengths -/
 
@@ -567,5 +159,326 @@ theorem row_mem_effBinds {x : Eff} {p : Nat} (h : x.row? = some p) : p ∈ effBi
   | assign v q rhs => cases rhs <;> simp_all [Built.Eff.row?, effBinds]
   | tick => simp [Built.Eff.row?] at h
   | _ => simp_all [Built.Eff.row?, effBinds]
+
+variable {T : TS} {r0 : Nat}
+
+/-! ## States with the run columns appended -/
+
+theorem getV_app_lt {S0 : Built.State} (hl : S0.length = r0) (Rs : List (List Nat)) {v : Nat}
+    (hv : v < r0) (k : Nat) : getV (S0 ++ Rs) v k = getV S0 v k := by
+  unfold getV
+  congr 1
+  simp only [List.getD_eq_getElem?_getD]
+  rw [List.getElem?_append_left (by omega)]
+
+theorem getV_app_ge {S0 : Built.State} (hl : S0.length = r0) (Rs : List (List Nat)) (i k : Nat) :
+    getV (S0 ++ Rs) (r0 + i) k = (Rs.getD i []).getD k 0 := by
+  simp [getV, List.getD_eq_getElem?_getD, List.getElem?_append_right, hl]
+
+theorem setV_app_lt {S0 : Built.State} (hl : S0.length = r0) (Rs : List (List Nat)) {v : Nat}
+    (hv : v < r0) (k x : Nat) : setV (S0 ++ Rs) v k x = setV S0 v k x ++ Rs := by
+  simp only [setV]
+  rw [List.set_append_left _ _ (by omega)]
+  simp only [List.getD_eq_getElem?_getD, List.getElem?_append_left (by omega : v < S0.length)]
+
+/-- A column of the run vars, set at a slot. -/
+def setCol (Rs : List (List Nat)) (i k x : Nat) : List (List Nat) :=
+  Rs.set i ((Rs.getD i []).set k x)
+
+theorem setV_app_ge {S0 : Built.State} (hl : S0.length = r0) (Rs : List (List Nat)) (i k x : Nat) :
+    setV (S0 ++ Rs) (r0 + i) k x = S0 ++ setCol Rs i k x := by
+  simp only [setV, setCol]
+  rw [List.set_append_right _ _ (by omega)]
+  simp [hl, List.getD_eq_getElem?_getD, List.getElem?_append_right]
+
+theorem applyPick_appK {S0 : Built.State} (hl : S0.length = r0) (Rs : List (List Nat)) :
+    ∀ (L : List (Nat × Nat × Nat)), (∀ e ∈ L, e.1 < r0) →
+      TS.applyPick (S0 ++ Rs) L = TS.applyPick S0 L ++ Rs := by
+  intro L
+  induction L generalizing S0 with
+  | nil => intro; rfl
+  | cons e L ih =>
+    intro h
+    rw [applyPick_cons, applyPick_cons, setV_app_lt hl Rs (h e (List.mem_cons_self ..))]
+    exact ih (by rw [length_setV]; exact hl) fun e' he' => h e' (List.mem_cons_of_mem _ he')
+
+/-! ## The effects and guards that leave the run vars alone -/
+
+/-- What the run vars ask of the built system: they are the vars from `r0` on, and no entity's
+existence or column. -/
+structure RunVarK (T : TS) (r0 : Nat) : Prop where
+  le : r0 ≤ T.vars.length
+  ents : ∀ e en, T.ent? e = some en → en.exists < r0 ∧ ∀ v ∈ en.columns, v < r0
+
+theorem RunVarK.var? (h : RunVarK T r0) {v : Nat} (hv : v < r0) :
+    (TSk T r0).var? v = T.var? v := by
+  simp only [TS.var?, TSk]
+  rw [List.getElem?_take_of_lt hv]
+
+theorem ent?_TSk : (TSk T r0).ent? = T.ent? := rfl
+
+/-- One run assignment, applied to the run vars' columns. -/
+def runStepK (r0 : Nat) (bd : List Nat) (Rs : List (List Nat)) : Eff → List (List Nat)
+  | .assign v p (.lit y) => if r0 ≤ v then setCol Rs (v - r0) (bd.getD p 0) y else Rs
+  | _ => Rs
+
+/-- The run vars' columns after the run assignments of effects `xs` under binding `bd`. -/
+def runsAfterK (r0 : Nat) (bd : List Nat) (xs : List Eff) (Rs : List (List Nat)) :
+    List (List Nat) :=
+  xs.foldl (runStepK r0 bd) Rs
+
+theorem lt_of_runFrom {x : Eff} (hx : x.runFrom r0 = false) {v : Nat} (hv : x.var? = some v) :
+    v < r0 := by
+  simp only [Built.Eff.runFrom, hv, Option.any_some, decide_eq_false_iff_not] at hx
+  omega
+
+theorem runStepK_ne {bd : List Nat} {Rs : List (List Nat)} {x : Eff} (hx : x.runFrom r0 = false) :
+    runStepK r0 bd Rs x = Rs := by
+  cases x with
+  | assign v p rhs =>
+    cases rhs with
+    | lit y =>
+      have hv : v < r0 := lt_of_runFrom hx (by simp [Built.Eff.var?])
+      simp [runStepK, show ¬ r0 ≤ v by omega]
+    | param q => rfl
+  | _ => rfl
+
+/-- An effect on a run var is an assignment of a value. -/
+def RunAssignsK (r0 : Nat) (xs : List Eff) : Prop :=
+  ∀ x ∈ xs, x.runFrom r0 = true → ∃ i p y, x = .assign (r0 + i) p (.lit y)
+
+theorem effStep_appK (h : RunVarK T r0) {a : Action} {bd : List Nat} {S0 t0 : Built.State}
+    (hl : S0.length = r0) (htl : t0.length = r0) (Rs Rs' : List (List Nat)) (del : List Nat)
+    (ch : List (Nat × Nat × List Nat)) {x : Eff} (hx : x.runFrom r0 = false) :
+    T.effStep a bd (S0 ++ Rs) (t0 ++ Rs', del, ch) x =
+      ((T.effStep a bd S0 (t0, del, ch) x).1 ++ Rs', (T.effStep a bd S0 (t0, del, ch) x).2) := by
+  cases x with
+  | create p =>
+    simp only [TS.effStep]
+    split
+    · rename_i en hen
+      rw [setV_app_lt htl Rs' (h.ents _ en hen).1]
+    · rfl
+  | delete p => rfl
+  | assign v p rhs =>
+    have hv : v < r0 := lt_of_runFrom hx (by simp [Built.Eff.var?])
+    simp only [TS.effStep, setV_app_lt htl Rs' hv]
+  | trans v p arms =>
+    have hv : v < r0 := lt_of_runFrom hx (by simp [Built.Eff.var?])
+    simp only [TS.effStep, getV_app_lt hl Rs hv]
+    split <;> simp [setV_app_lt htl Rs' hv]
+  | choose v p vs => rfl
+  | tick => rfl
+
+theorem effStep_TSk (h : RunVarK T r0) {a : Action} {bd : List Nat} {S0 : Built.State}
+    (acc : TS.Acc) {x : Eff} (hx : x.runFrom r0 = false) :
+    (TSk T r0).effStep a bd S0 acc x = T.effStep a bd S0 acc x := by
+  obtain ⟨t, del, ch⟩ := acc
+  cases x with
+  | assign v p rhs =>
+    have hv : v < r0 := lt_of_runFrom hx (by simp [Built.Eff.var?])
+    simp only [TS.effStep, h.var? hv]
+  | _ => rfl
+
+theorem fold_appK (h : RunVarK T r0) {a : Action} {bd : List Nat} {S0 : Built.State}
+    (hl : S0.length = r0) (Rs : List (List Nat)) :
+    ∀ (xs : List Eff) (t0 : Built.State) (Rs' : List (List Nat)) (del : List Nat)
+      (ch : List (Nat × Nat × List Nat)), t0.length = r0 → RunAssignsK r0 xs →
+      xs.foldl (T.effStep a bd (S0 ++ Rs)) (t0 ++ Rs', del, ch) =
+        (((xs.filter (!·.runFrom r0)).foldl ((TSk T r0).effStep a bd S0) (t0, del, ch)).1 ++
+            runsAfterK r0 bd xs Rs',
+          ((xs.filter (!·.runFrom r0)).foldl ((TSk T r0).effStep a bd S0) (t0, del, ch)).2)
+  | [], t0, Rs', del, ch, _, _ => rfl
+  | x :: xs, t0, Rs', del, ch, htl, hA => by
+    have hA' : RunAssignsK r0 xs := fun y hy => hA y (List.mem_cons_of_mem _ hy)
+    by_cases hx : x.runFrom r0 = true
+    · obtain ⟨i, p, y, rfl⟩ := hA x (List.mem_cons_self ..) hx
+      simp only [List.foldl_cons, List.filter_cons, hx, Bool.not_true, Bool.false_eq_true,
+        ↓reduceIte]
+      simp only [TS.effStep]
+      rw [setV_app_ge htl, fold_appK h hl Rs xs t0 _ del ch htl hA']
+      simp [runsAfterK, runStepK]
+    · have hx' : x.runFrom r0 = false := by simpa using hx
+      simp only [List.foldl_cons, List.filter_cons, hx', Bool.not_false, ↓reduceIte]
+      rw [effStep_appK h hl htl Rs Rs' del ch hx', effStep_TSk h _ hx']
+      have htl' : (T.effStep a bd S0 (t0, del, ch) x).1.length = r0 := by
+        rw [length_effStep0]; exact htl
+      generalize T.effStep a bd S0 (t0, del, ch) x = E at htl' ⊢
+      obtain ⟨t1, d1, c1⟩ := E
+      rw [fold_appK h hl Rs xs t1 Rs' d1 c1 htl' hA']
+      have hR : runsAfterK r0 bd (x :: xs) Rs' = runsAfterK r0 bd xs Rs' := by
+        simp only [runsAfterK, List.foldl_cons, runStepK_ne hx']
+      rw [hR]
+
+theorem cols_length {bd : List Nat} {p : Nat} (U : TS) :
+    ∀ (cols : List Nat) (t : Built.State), (cols.foldl (fun t v => setV t v (bd.getD p 0)
+      ((U.var? v).map (·.base) |>.getD 0)) t).length = t.length := by
+  intro cols
+  induction cols with
+  | nil => intro; rfl
+  | cons v cols ih => intro t; simp only [List.foldl_cons]; rw [ih, length_setV]
+
+theorem delStep_appK (h : RunVarK T r0) {a : Action} {bd : List Nat} {t0 : Built.State}
+    (htl : t0.length = r0) (Rs : List (List Nat)) (p : Nat) :
+    T.delStep a bd (t0 ++ Rs) p = (TSk T r0).delStep a bd t0 p ++ Rs := by
+  unfold TS.delStep
+  rw [ent?_TSk]
+  split
+  · rename_i en hen
+    obtain ⟨hex, hcol⟩ := h.ents _ en hen
+    dsimp only
+    have key : ∀ (cols : List Nat) (t : Built.State), t.length = r0 → (∀ v ∈ cols, v < r0) →
+        cols.foldl (fun t v => setV t v (bd.getD p 0) ((T.var? v).map (·.base) |>.getD 0))
+          (t ++ Rs) =
+        cols.foldl (fun t v => setV t v (bd.getD p 0) (((TSk T r0).var? v).map (·.base) |>.getD 0))
+          t ++ Rs := by
+      intro cols
+      induction cols with
+      | nil => intro _ _ _; rfl
+      | cons v cols ih =>
+        intro t htl hc
+        have hv : v < r0 := hc v (List.mem_cons_self ..)
+        simp only [List.foldl_cons]
+        rw [setV_app_lt htl Rs hv, h.var? hv]
+        exact ih _ (by rw [length_setV]; exact htl) fun v' hv' => hc v' (List.mem_cons_of_mem _ hv')
+    rw [key en.columns t0 htl hcol]
+    have hl' := (cols_length (bd := bd) (p := p) (TSk T r0) en.columns t0).trans htl
+    rw [setV_app_lt hl' Rs hex]
+  · rfl
+
+theorem dels_appK (h : RunVarK T r0) {a : Action} {bd : List Nat} (Rs : List (List Nat)) :
+    ∀ (del : List Nat) (t0 : Built.State), t0.length = r0 →
+      del.foldl (T.delStep a bd) (t0 ++ Rs) = del.foldl ((TSk T r0).delStep a bd) t0 ++ Rs
+  | [], _, _ => rfl
+  | p :: del, t0, htl => by
+    simp only [List.foldl_cons]
+    rw [delStep_appK h htl Rs p]
+    exact dels_appK h Rs del _ ((length_delStep _ _ _ _ _).trans htl)
+
+/-- An action whose effects on the run vars assign them: its successors are those of the
+action without them on `TSk T r0`, with the run columns they leave. -/
+theorem effects_appK (h : RunVarK T r0) {a : Action} {bd : List Nat} {S0 : Built.State}
+    (hl : S0.length = r0) (Rs : List (List Nat)) (hA : RunAssignsK r0 a.effects) :
+    T.effects a bd (S0 ++ Rs) =
+      ((TSk T r0).effects { a with effects := a.effects.filter (!·.runFrom r0) } bd S0).map
+        (· ++ runsAfterK r0 bd a.effects Rs) := by
+  unfold TS.effects
+  rw [fold_appK h hl Rs a.effects S0 Rs [] [] hl hA]
+  simp only [effStep_with, delStep_with]
+  rw [fold_all (T := TSk T r0) S0]
+  simp only [List.nil_append]
+  have hW : (TS.applyPick S0 ((a.effects.filter (!·.runFrom r0)).flatMap
+      (effW (TSk T r0) a bd S0))).length = r0 := by
+    rw [length_applyPick]; exact hl
+  rw [dels_appK h _ _ _ hW, List.map_map]
+  apply List.map_congr_left
+  intro pk hpk
+  simp only [Function.comp_apply]
+  rw [applyPick_appK]
+  · exact (length_dels _ _ _ _ _).trans hW
+  · intro e he
+    obtain ⟨c, hc, hce⟩ := pickOf_vars (mem_picks.mp hpk) e he
+    obtain ⟨c0, hc0, hcc⟩ := List.mem_map.mp hc
+    obtain ⟨x, hx, hcx⟩ := List.mem_flatMap.mp (List.mem_filter.mp hc0).1
+    have hxv : x.runFrom r0 = false := by simpa using (List.mem_filter.mp hx).2
+    have hv := effC_var hcx
+    obtain ⟨v, p, vs⟩ := c0
+    have he1 : e.1 = v := by rw [← hce, ← hcc]
+    rw [he1]
+    exact lt_of_runFrom hxv hv
+
+/-! ## Guards -/
+
+theorem operand_TSk (h : RunVarK T r0) {S t : Built.State} {P B : List Nat} {x : Built.Term}
+    (hx : ∀ v ∈ x.slotVars, v < r0) :
+    (TSk T r0).operand S t P B x = T.operand S t P B x := by
+  cases x with
+  | slot v a =>
+    simp only [TS.operand, h.var? (hx v (by simp [Built.Term.slotVars]))]
+  | _ => rfl
+
+theorem eval_TSk (h : RunVarK T r0) {S t : Built.State} {P : List Nat} :
+    ∀ (g : Built.Pred) (B : List Nat), (∀ v ∈ g.slotVars, v < r0) →
+      (TSk T r0).eval S t P B g = T.eval S t P B g
+  | .tt, _, _ => by simp [TS.eval]
+  | .ff, _, _ => by simp [TS.eval]
+  | .cmp l op r, B, hg => by
+    simp only [TS.eval]
+    rw [operand_TSk h fun v hv => hg v (by simp [Built.Pred.slotVars, hv]),
+      operand_TSk h fun v hv => hg v (by simp [Built.Pred.slotVars, hv])]
+  | .inn x ys, B, hg => by
+    simp only [TS.eval]
+    rw [operand_TSk h fun v hv => hg v (by simp [Built.Pred.slotVars, hv])]
+    congr 1
+    funext ⟨y, hy⟩
+    rw [operand_TSk h fun v hv => hg v (by
+      simp only [Built.Pred.slotVars, List.mem_append, List.mem_flatMap]
+      exact Or.inr ⟨y, hy, hv⟩)]
+  | .not p, B, hg => by
+    simp only [TS.eval]
+    rw [eval_TSk h p B fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
+  | .and ps, B, hg => by
+    simp only [TS.eval]
+    congr 1
+    funext ⟨p, hp⟩
+    exact eval_TSk h p B fun v hv => hg v (by
+      simp only [Built.Pred.slotVars, List.mem_flatMap, List.mem_attach, true_and, Subtype.exists]
+      exact ⟨p, hp, hv⟩)
+  | .or ps, B, hg => by
+    simp only [TS.eval]
+    congr 1
+    funext ⟨p, hp⟩
+    exact eval_TSk h p B fun v hv => hg v (by
+      simp only [Built.Pred.slotVars, List.mem_flatMap, List.mem_attach, true_and, Subtype.exists]
+      exact ⟨p, hp, hv⟩)
+  | .all e p, B, hg => by
+    simp only [TS.eval]
+    congr 1
+    funext k
+    rw [eval_TSk h p (B ++ [k]) fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
+    rfl
+  | .any e p, B, hg => by
+    simp only [TS.eval]
+    congr 1
+    funext k
+    rw [eval_TSk h p (B ++ [k]) fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
+    rfl
+  | .count e p op n, B, hg => by
+    simp only [TS.eval]
+    congr 4
+    funext k
+    rw [eval_TSk h p (B ++ [k]) fun v hv => hg v (by simpa [Built.Pred.slotVars] using hv)]
+    rfl
+
+/-- A guard that does not read the run vars reads a state with the run columns appended as
+`TSk T r0` reads the state without them. -/
+theorem eval_appK (h : RunVarK T r0) {S0 t0 : Built.State} (hl : S0.length = r0)
+    (htl : t0.length = r0) (Rs Rs' : List (List Nat)) {P B : List Nat} {g : Built.Pred}
+    (hg : g.readsFrom r0 = false) :
+    T.eval (S0 ++ Rs) (t0 ++ Rs') P B g = (TSk T r0).eval S0 t0 P B g := by
+  have hg' : ∀ v ∈ g.slotVars, v < r0 := by
+    intro v hv
+    simp only [Built.Pred.readsFrom, List.any_eq_false, decide_eq_true_eq] at hg
+    have := hg v hv
+    omega
+  rw [eval_TSk h g B hg',
+    eval_pre_congr g B (fun v hv k => getV_app_lt hl Rs (hg' v hv) k) fun e _ k =>
+      present_congr (fun en hen k => getV_app_lt hl Rs (h.ents e en hen).1 k) k,
+    eval_next_congr g B fun v hv k => getV_app_lt htl Rs' (hg' v (next_sub g hv)) k]
+
+/-! ## Bindings -/
+
+theorem candidates_appK (h : RunVarK T r0) {S0 : Built.State} (hl : S0.length = r0)
+    (Rs : List (List Nat)) (p : Param) : T.candidates (S0 ++ Rs) p = (TSk T r0).candidates S0 p := by
+  simp only [TS.candidates, ent?_TSk]
+  split
+  · rfl
+  · rename_i en hen
+    have hex := (h.ents _ en hen).1
+    simp only [getV_app_lt hl Rs hex]
+
+theorem bindings_appK (h : RunVarK T r0) {S0 : Built.State} (hl : S0.length = r0)
+    (Rs : List (List Nat)) (ps : List Param) : T.bindings (S0 ++ Rs) ps = (TSk T r0).bindings S0 ps := by
+  simp only [TS.bindings, candidates_appK h hl Rs]
 
 end RdraIsh.Deep

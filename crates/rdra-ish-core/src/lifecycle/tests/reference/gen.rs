@@ -16,8 +16,8 @@
 //! `chooses` lines among the writes.
 //! `split_model` adds to it a use case that writes two unjoined entities, split into two
 //! steps (D10); `keyed_split_model` does the same over a parent, its child and an entity
-//! no key joins; `copy_model` draws as `keyed_model` does, with variations, `chooses` and
-//! copies.
+//! no key joins, and `split3_model` over three unjoined entities, in three steps;
+//! `copy_model` draws as `keyed_model` does, with variations, `chooses` and copies.
 
 use std::fmt::Write as _;
 use std::num::NonZeroU8;
@@ -459,7 +459,13 @@ fn model_with(mut rng: Rng, variants: bool, split: usize) -> (String, Bounds) {
         }
     }
     let n = |g: &mut Gen| {
-        let most = if ents == 1 { 3 } else if ents == 2 { 2 } else { 1 };
+        let most = if ents == 1 {
+            3
+        } else if ents == 2 {
+            2
+        } else {
+            1
+        };
         NonZeroU8::new(1 + g.rng.below(most) as u8).expect("n > 0")
     };
     let mut bounds = Bounds::uniform(n(&mut g), int_max as u8);

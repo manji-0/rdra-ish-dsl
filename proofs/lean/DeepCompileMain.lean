@@ -7,7 +7,7 @@ import RdraIsh.Deep.Local
 import RdraIsh.Deep.Local1
 import RdraIsh.Deep.Local2
 import RdraIsh.Deep.Local3
-import RdraIsh.Deep.LocalSk
+import RdraIsh.Deep.LocalS
 
 /-! `lake exe deep-compile-check FILE`: per line of FILE, as the Rust test `dump_deep_models`
 writes it, the built system (`ts`, `Deep/Built.lean`) explored by the Lean model of the
@@ -101,12 +101,12 @@ def main (args : List String) : IO UInt32 := do
       else
         bad := bad + 1
         IO.eprintln s!"differs: {l.name}: the local check of Core₃ₐ fails: {Deep.check3Why l.model l.ts β}"
-    else if l.model.coreSk then
-      if Deep.checkSk l.model l.ts β then
+    else if l.model.coreS then
+      if Deep.checkS l.model l.ts β then
         localS := localS + 1
       else
         bad := bad + 1
-        IO.eprintln s!"differs: {l.name}: the local check of Coreₛ fails: {Deep.checkSkWhy l.model l.ts β}"
+        IO.eprintln s!"differs: {l.name}: the local check of Coreₛ fails: {Deep.checkSWhy l.model l.ts β}"
     else
       outside := outside + 1
     let want := (l.states.length, l.edges.length)
