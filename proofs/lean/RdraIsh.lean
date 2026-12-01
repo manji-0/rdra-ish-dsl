@@ -76,4 +76,5 @@ import RdraIsh.Deep.LocalS
 import RdraIsh.Deep.LocalSBuilt
 import RdraIsh.Deep.LocalSModel
 import RdraIsh.Deep.LocalSSound
+import RdraIsh.Deep.LocalSCore2
 import RdraIsh.Deep.LocalSReach

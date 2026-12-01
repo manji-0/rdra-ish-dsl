@@ -76,6 +76,7 @@ fn dump_deep_models() {
         ("split", gen::split_model),
         ("keyed split", gen::keyed_split_model),
         ("split3", gen::split3_model),
+        ("guarded split", gen::guarded_split_model),
     ] {
         // `RDRA_LEAN_DEEP_SEEDS=<n>` draws more seeds of each generator, by hand.
         let seeds =

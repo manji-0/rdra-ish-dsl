@@ -16,7 +16,8 @@
 //! `chooses` lines among the writes.
 //! `split_model` adds to it a use case that writes two unjoined entities, split into two
 //! steps (D10); `keyed_split_model` does the same over a parent, its child and an entity
-//! no key joins, and `split3_model` over three unjoined entities, in three steps;
+//! no key joins, `guarded_split_model` the same with guards that read other rows, and
+//! `split3_model` over three unjoined entities, in three steps;
 //! `copy_model` draws as `keyed_model` does, with variations, `chooses` and copies.
 
 use std::fmt::Write as _;
@@ -687,7 +688,17 @@ fn keyed_with(mut rng: Rng, copies: bool) -> (String, Bounds) {
 /// or `B` and `C`, split into two steps (D10). Bounds: one or two instances, Int range 0..=1 or
 /// 0..=2.
 pub(super) fn keyed_split_model(seed: u64) -> (String, Bounds) {
-    let mut rng = Rng::new(seed ^ 0x4B53_504C);
+    keyed_split_with(Rng::new(seed ^ 0x4B53_504C), false)
+}
+
+/// A random model as `keyed_split_model` draws it, whose guards may read the parent of the row
+/// they write, a child of it, the entity no key joins, or count children of a row they compare;
+/// `Both`'s guard, which applies to its first step, reads the parent or a child of `A` or `B`.
+pub(super) fn guarded_split_model(seed: u64) -> (String, Bounds) {
+    keyed_split_with(Rng::new(seed ^ 0x4753_504C), true)
+}
+
+fn keyed_split_with(mut rng: Rng, guarded: bool) -> (String, Bounds) {
     let int_max = 1 + rng.below(2);
     let mut g = Gen {
         rng,
@@ -716,6 +727,24 @@ pub(super) fn keyed_split_model(seed: u64) -> (String, Bounds) {
         let _ = write!(line, ".on_delete({action})");
     }
     let _ = writeln!(g.src, "{line}");
+    // A guard of a use case that writes `e`: on `e` alone, or, when `guarded`, on its parent, a
+    // child of it, `C`, or a count of `B` rows under an `A` row it compares.
+    let guard = |g: &mut Gen, uc: &str, e: usize| {
+        let x = if guarded {
+            *g.rng.pick(&match e {
+                0 => vec![0, 1, 2],
+                1 => vec![1, 0, 2],
+                _ => vec![2, 0, 1],
+            })
+        } else {
+            e
+        };
+        let c = g.condition(names[x], &cols[x]);
+        if guarded && x == 0 && g.rng.chance(40) {
+            g.quantify(names[1], &cols[1]);
+        }
+        let _ = writeln!(g.src, "applies_to({c}, {uc})");
+    };
     for (e, name) in names.iter().enumerate() {
         let col = &cols[e];
         if g.rng.chance(60) {
@@ -725,8 +754,7 @@ pub(super) fn keyed_split_model(seed: u64) -> (String, Bounds) {
                 g.sets(&uc, name, col, col);
             }
             if g.rng.chance(25) {
-                let c = g.condition(name, col);
-                let _ = writeln!(g.src, "applies_to({c}, {uc})");
+                guard(&mut g, &uc, e);
             }
         }
         for u in 0..1 + g.rng.below(2) {
@@ -734,8 +762,7 @@ pub(super) fn keyed_split_model(seed: u64) -> (String, Bounds) {
             let _ = writeln!(g.src, "usecase {uc} \"up\"\nupdates({uc}, {name})");
             g.sets(&uc, name, col, col);
             if g.rng.chance(30) {
-                let c = g.condition(name, col);
-                let _ = writeln!(g.src, "applies_to({c}, {uc})");
+                guard(&mut g, &uc, e);
             }
         }
         if g.rng.chance(25) {
@@ -755,6 +782,15 @@ pub(super) fn keyed_split_model(seed: u64) -> (String, Bounds) {
         if kind != "deletes" && g.rng.chance(60) {
             g.sets("Both", names[e], &cols[e], &cols[e]);
         }
+    }
+    if guarded && g.rng.chance(60) {
+        // The parent of `B`, or a child of `A`: rows the split's other step does not write.
+        let x = 1 - first;
+        let c = g.condition(names[x], &cols[x]);
+        if x == 1 && g.rng.chance(40) {
+            g.quantify(names[1], &cols[1]);
+        }
+        let _ = writeln!(g.src, "applies_to({c}, Both)");
     }
     for (e, name) in names.iter().enumerate() {
         for _ in 0..1 + g.rng.below(2) {

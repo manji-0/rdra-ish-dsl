@@ -1,4 +1,4 @@
-import RdraIsh.Deep.LocalSSound
+import RdraIsh.Deep.LocalSCore2
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
@@ -65,169 +65,7 @@ theorem put_row_self {s : State} {e j : Nat} (hj : j < (s.rows e).length) :
   rw [this]
   simp [State.rows, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem he]
 
-/-! ## A one-row action of `Core₁` from a state with run marks -/
-
-section Core1
-
 variable {M : Model} {T : TS} {β : Bounds}
-
-/-- `act_step1` at the bindings whose row is slot `k`. -/
-theorem act_step1_at {M : Model} {T : TS} {β : Bounds} (hc : Base1 M T β) {s : State}
-    (hI : Inv1 M T β.intMax s) {a : Act} (ha : a ∈ M.acts) {b : Built.Action}
-    (hab : actOk1 M T β.intMax a b = true) (k : Nat) (t : Built.State) :
-    (∃ bd ∈ T.bindings (enc1 M T s) b.params, bd.getD 0 0 = k ∧
-        t ∈ (T.effects b bd (enc1 M T s)).filter fun t =>
-          b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) ↔
-      ∃ e, M.ents[a.ent]? = some e ∧ k ∈ a.slots s ∧
-        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ a.ownerChoices e s,
-        ∃ r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
-          t = enc1 M T (s.put a.ent k r) := by
-  have hab' := hab
-  unfold actOk1 at hab'
-  cases he : M.ents[a.ent]? with
-  | none => simp [he] at hab'
-  | some e =>
-  cases hbi : bent M T a.ent with
-  | none => simp [he, hbi] at hab'
-  | some bi =>
-  obtain ⟨en, hen⟩ := ent_of_bent hbi
-  simp only [he, hbi, Bool.and_eq_true] at hab'
-  obtain ⟨hkey, hrow⟩ := hab'
-  -- The params: the row's, then one parent per mandatory key on a create.
-  have hloc : Built.Action.local T bi a.kind (strip T b) = true := by
-    have hm := ment_of_bent hc.mnames hbi
-    unfold actOk at hrow
-    simp only [he, hbi, hen, Bool.and_eq_true] at hrow
-    exact hrow.1
-  have hb := rowLocal_of_local hloc
-  obtain ⟨p0, P, hbp, hp0⟩ : ∃ p0 P, b.params = p0 :: P ∧
-      p0 = ⟨bi, if a.kind = .create then .new else .existing⟩ := by
-    have := hb.params
-    cases hbp : b.params with
-    | nil => simp [strip, hbp] at this
-    | cons p0 P =>
-      simp only [strip, hbp, List.take_succ_cons, List.take_zero, List.cons.injEq,
-        and_true] at this
-      exact ⟨p0, P, rfl, this⟩
-  subst hp0
-  rw [hbp]
-  simp only [TS.bindings, List.foldr_cons]
-  rw [show List.foldr (fun p acc => (T.candidates (enc1 M T s) p).flatMap fun k => acc.map (k :: ·)) [[]] P
-      = T.bindings (enc1 M T s) P from rfl, candidates_row hc hI he hbi hen,
-    bindings_cartesian]
-  simp only [List.mem_flatMap, List.mem_map]
-  have hstep := fun k hk ps hps hps' => bind_step1 hc hI ha hab he hbi hen (k := k) hk ps hps hps' t
-  by_cases hcr : a.kind = .create
-  · obtain ⟨hplen, ⟨l, hl, hpar, -⟩, -⟩ := keyOk_create hkey hcr
-    obtain ⟨hll, hlj⟩ := mapM_some hl
-    -- The parent params bind the parents' present slots, in key order.
-    have hPc : P.map (T.candidates (enc1 M T s)) =
-        (e.keys.filter (!·.optional)).map fun key => s.presentSlots key.parent := by
-      have hPl : P.length = (e.keys.filter (!·.optional)).length := by
-        simpa [hbp] using hplen
-      apply List.ext_getElem (by simp [hPl])
-      intro j h1 h2
-      simp only [List.getElem_map]
-      have hjm : j < (e.keys.filter (!·.optional)).length := by simpa using h2
-      have := hlj j (by simpa using hjm)
-      simp only [List.getElem_zipIdx, Option.bind_eq_some_iff, Option.map_eq_some_iff] at this
-      obtain ⟨pbj, hpbj, ovj, -, heq⟩ := this
-      have hpj := hpar (l[j]'(by simpa [hll] using hjm)) (List.getElem_mem _)
-      rw [← heq] at hpj
-      simp only [hbp, List.getElem?_cons_succ, Nat.zero_add] at hpj
-      have hPj : P[j]'(by simpa using h1) = ⟨pbj, .parent⟩ :=
-        Option.some.inj ((List.getElem?_eq_getElem _).symm.trans hpj)
-      rw [hPj]
-      have hkm := List.getElem_mem hjm
-      simp only [List.mem_filter] at hkm
-      have hip : (e.keys.filter (!·.optional))[j].parent < M.ents.length :=
-        hc.core.parentLt e (List.mem_of_getElem? he) _ hkm.1
-      exact candidates_parent hc hI hpbj hip
-    simp only [Option.some.injEq, exists_eq_left']
-    rw [hPc, ownerChoices_create hc.core ha hcr]
-    simp only [List.mem_map]
-    constructor
-    · rintro ⟨_, ⟨k', hk, ps, hps, rfl⟩, hk0, ht⟩
-      simp only [List.getD_cons_zero] at hk0
-      subst hk0
-      obtain ⟨hd, r, hr, rfl⟩ := (hstep k' hk ps (fun _ => (cartesian_length hps).trans (by simp))
-        (fun h => absurd hcr h)).mp ht
-      simp only [hcr, ↓reduceIte] at hr
-      exact ⟨hk, hd, _, ⟨ps, hps, rfl⟩, r, hr, rfl⟩
-    · rintro ⟨hk, hd, os, ⟨ps, hps, rfl⟩, r, hr, rfl⟩
-      refine ⟨_, ⟨k, hk, ps, hps, rfl⟩, rfl, (hstep k hk ps (fun _ => (cartesian_length hps).trans (by simp))
-        (fun h => absurd hcr h)).mpr ⟨hd, r, ?_, rfl⟩⟩
-      simpa [hcr] using hr
-  · obtain ⟨hP, -⟩ := keyOk_other hkey hcr
-    have hP0 : P = [] := by
-      cases P with
-      | nil => rfl
-      | cons q Q => simp [hbp, List.zipIdx_cons] at hP
-    subst hP0
-    simp only [List.map_nil, cartesian, List.mem_singleton, exists_eq_left,
-      Option.some.injEq, exists_eq_left']
-    have hoc : a.ownerChoices e s = [e.baseOwners] := by
-      simp [Act.ownerChoices, hcr]
-    rw [hoc]
-    simp only [List.mem_singleton, exists_eq_left]
-    constructor
-    · rintro ⟨_, ⟨k', hk, rfl⟩, hk0, ht⟩
-      simp only [List.getD_cons_zero] at hk0
-      subst hk0
-      obtain ⟨hd, r, hr, rfl⟩ := (hstep k' hk [] (fun h => absurd h hcr) (fun _ => rfl)).mp ht
-      simp only [hcr, ↓reduceIte] at hr
-      exact ⟨hk, hd, r, hr, rfl⟩
-    · rintro ⟨hk, hd, r, hr, rfl⟩
-      exact ⟨_, ⟨k, hk, rfl⟩, rfl, (hstep k hk [] (fun h => absurd h hcr) (fun _ => rfl)).mpr
-        ⟨hd, r, by simpa [hcr] using hr, rfl⟩⟩
-
-theorem post_put_erase {a : Act} (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) {m : Nat}
-    {e : Ent} {os : List (Option Nat)} {s : State} {k : Nat} {t : Built.State} :
-    (∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) os ((eraseS s).row a.ent k),
-        t = enc1 M T ((eraseS s).put a.ent k r)) ↔
-      ∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
-        t = enc1 M T (s.put a.ent k r) := by
-  rw [row_erase]
-  constructor
-  · rintro ⟨r', hr', rfl⟩
-    obtain ⟨r, hr, rfl⟩ := (post_erase hcp _ r').mp hr'
-    exact ⟨r, hr, by rw [← put_erase, enc1_erase]⟩
-  · rintro ⟨r, hr, rfl⟩
-    exact ⟨eraseRow r, (post_erase hcp _ _).mpr ⟨r, hr, rfl⟩, by rw [← put_erase, enc1_erase]⟩
-
-/-- A `Core₁` action's built steps from the encoding of a state whose rows without their run
-marks satisfy `Inv1`. -/
-theorem act_erase (hc : Base1 M T β) {s : State} (hI : Inv1 M T β.intMax (eraseS s))
-    {a : Act} (ha : a ∈ M.acts) {b : Built.Action} (hab : actOk1 M T β.intMax a b = true)
-    (t : Built.State) :
-    t ∈ stepOf T b (enc1 M T s) ↔
-      ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
-        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ a.ownerChoices e s,
-        ∃ r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
-          t = enc1 M T (s.put a.ent k r) := by
-  have h := act_step1 hc hI ha hab t
-  rw [enc1_erase] at h
-  unfold stepOf
-  rw [h]
-  simp only [slots_erase, deleteOk_erase, ownerChoices_erase, post_put_erase (hc.core.copies a ha)]
-
-/-- `act_erase` at the bindings whose row is slot `k`. -/
-theorem act_at_erase (hc : Base1 M T β) {s : State} (hI : Inv1 M T β.intMax (eraseS s))
-    {a : Act} (ha : a ∈ M.acts) {b : Built.Action} (hab : actOk1 M T β.intMax a b = true)
-    (k : Nat) (t : Built.State) :
-    (∃ bd ∈ T.bindings (enc1 M T s) b.params, bd.getD 0 0 = k ∧
-        t ∈ (T.effects b bd (enc1 M T s)).filter fun t =>
-          b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) ↔
-      ∃ e, M.ents[a.ent]? = some e ∧ k ∈ a.slots s ∧
-        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ a.ownerChoices e s,
-        ∃ r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
-          t = enc1 M T (s.put a.ent k r) := by
-  have h := act_step1_at hc hI ha hab k t
-  rw [enc1_erase] at h
-  rw [h]
-  simp only [slots_erase, deleteOk_erase, ownerChoices_erase, post_put_erase (hc.core.copies a ha)]
-
-end Core1
 
 /-! ## The model's steps by name -/
 
@@ -384,7 +222,6 @@ theorem inits_MS (M : Model) (β : Bounds) : (MS M).inits β = M.inits β := by
     simp only [Model.starts, hc]
   simp only [Model.inits, Model.startVals, hst, hc]
   rfl
-
 
 theorem cartesian_append_single {α : Type} (c : α) :
     ∀ (L : List (List α)), cartesian (L ++ [[c]]) = (cartesian L).map (· ++ [c])
@@ -611,9 +448,12 @@ without their run marks; and `RunInvK`. -/
 def SCtx.Inv (c : SCtx M T β) (s : State) : Prop :=
   Inv1 (MS M) (TSk T c.r0) β.intMax (eraseS s) ∧ RunInvK c.runEnts s
 
-theorem SCtx.checked (c : SCtx M T β) : Checked1 (MS M) (TSk T c.r0) β := Checked1.of c.hc1
+theorem SCtx.base (c : SCtx M T β) : Base1 (M2 (MS M)) (TSk T c.r0) β := (check2_parts c.hc2).1
 
-theorem SCtx.core (c : SCtx M T β) : Core1 (MS M) := c.checked.core
+theorem SCtx.core2 (c : SCtx M T β) : Core2a (MS M) := Core2a.of (check2_parts c.hc2).2.1
+
+theorem SCtx.core1 (c : SCtx M T β) : (M2 (MS M)).core1 = true :=
+  core1_M2 (check2_parts c.hc2).2.1
 
 theorem SCtx.acts_MS (c : SCtx M T β) : (MS M).acts = M.acts ++ c.sp.steps := by
   simp [MS, c.hspl]
@@ -629,11 +469,8 @@ theorem SCtx.mem_step (c : SCtx M T β) {n : Nat} {a : Act} (h : c.sp.steps[n]? 
 theorem SCtx.acts_mem (c : SCtx M T β) {a : Act} (ha : a ∈ M.acts) : a ∈ (MS M).acts := by
   rw [c.acts_MS]; exact List.mem_append_left _ ha
 
-theorem SCtx.guards (c : SCtx M T β) {a : Act} (ha : a ∈ (MS M).acts) :
-    ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = [] := c.core.guards a ha
-
 theorem SCtx.copies (c : SCtx M T β) {a : Act} (ha : a ∈ (MS M).acts) :
-    ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none := c.core.copies a ha
+    ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none := c.core2.copies a ha
 
 theorem SCtx.length_enc1 (c : SCtx M T β) (s : State) :
     (enc1 (MS M) (TSk T c.r0) s).length = c.r0 := by
@@ -649,8 +486,8 @@ theorem find?_TSk (r0 : Nat) (T : TS) (n : String) :
 /-- The built action of a model action without the split, without the run vars. -/
 theorem SCtx.ok (c : SCtx M T β) {a : Act} (ha : a ∈ (MS M).acts) :
     ∃ b, T.acts.find? (·.name == a.name) = some b ∧
-      actOk1 (MS M) (TSk T c.r0) β.intMax a (stripRunK c.r0 b) = true := by
-  obtain ⟨b0, hf, hab⟩ := c.checked.acts a ha
+      actOk2 (MS M) (TSk T c.r0) β.intMax a (stripRunK c.r0 b) = true := by
+  obtain ⟨b0, hf, hab⟩ := (check2_parts c.hc2).2.2.1 a ha
   rw [find?_TSk] at hf
   cases hf' : T.acts.find? (·.name == a.name) with
   | none => rw [hf'] at hf; cases hf
@@ -678,7 +515,7 @@ theorem SCtx.mem_succ (c : SCtx M T β) {m : Nat} {s t : State} {l : Label} :
 
 theorem SCtx.stepName_acts (c : SCtx M T β) {m : Nat} {s t : State} {l : Label}
     (h : (l, t) ∈ M.succActs m s) : M.stepName l = (M.acts[l.act]?).map (·.name) := by
-  have := succActs_label (fun a ha => c.core.other a (c.acts_mem ha)) h
+  have := succActs_label (fun a ha => c.core2.other a (c.acts_mem ha)) h
   simp [Model.stepName, this]
 
 theorem SCtx.stepName_split (c : SCtx M T β) {m : Nat} {s t : State} {l : Label} {n : Nat}
@@ -692,14 +529,51 @@ theorem SCtx.stepName_split (c : SCtx M T β) {m : Nat} {s t : State} {l : Label
 theorem SCtx.succActs_iff (c : SCtx M T β) {m : Nat} {s t : State} (j : Nat) :
     (∃ l, (l, t) ∈ M.succActs m s ∧ l.act = j) ↔
       ∃ a, M.acts[j]? = some a ∧ ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
-        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ a.ownerChoices e s,
-        ∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k), t = s.put a.ent k r := by
+        (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ (paramAct a).ownerChoices e s,
+        parentCond (MS M) s a k os = true ∧
+        ∃ r ∈ (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
+          t = s.put a.ent k r := by
   by_cases hj : j < M.acts.length
-  · rw [succActs_MS hj, succ_core1_label c.core j, MS_acts_lt hj]
+  · rw [succActs_MS hj, succ_core2a_label c.core2 j, MS_acts_lt hj]
     exact Iff.rfl
   · have hn : M.acts[j]? = none := List.getElem?_eq_none (by omega)
     rw [mem_succActs_at, hn]
     simp
+
+/-- Step `n` of the split, its guards read as `Core₂ₐ` reads them. -/
+theorem SCtx.mem_split (c : SCtx M T β) {m : Nat} {s t : State} {n : Nat} {a : Act}
+    (hna : c.sp.steps[n]? = some a) :
+    (∃ l, (l, t) ∈ M.splitSucc m s 0 n c.sp a) ↔
+      ∃ e, M.ents[a.ent]? = some e ∧ ∃ i ∈ a.slots s,
+        (a.kind = .create ∨ (s.row a.ent i).run 0 = 0) ∧
+        (a.kind = .delete → M.deleteOk s a.ent i = true) ∧ ∃ os ∈ (paramAct a).ownerChoices e s,
+        parentCond (MS M) s a i os = true ∧
+        ∃ r ∈ (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent i),
+        ∃ js : List Nat, js.length = ((c.sp.steps.take n).map (·.ent)).length ∧
+          (∀ p ∈ ((c.sp.steps.take n).map (·.ent)).zip js,
+            p.2 < (s.rows p.1).length ∧ (s.row p.1 p.2).run 0 = n) ∧
+          t = markRows (nextMark n c.sp.steps.length) (((c.sp.steps.take n).map (·.ent)).zip js)
+            (s.put a.ent i (r.setRun 0 (nextMark n c.sp.steps.length))) := by
+  have ha := c.mem_step hna
+  have hg : (MS M).guardHolds = M.guardHolds := rfl
+  have hp : (MS M).parentVal = M.parentVal := rfl
+  have hpost : ∀ e i os, a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) os
+      (s.row a.ent i) = if parentCond (MS M) s a i os then
+        (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent i) else [] := by
+    intro e i os
+    rw [← hg, ← hp]
+    exact post_core2a c.core2 ha e i os
+  rw [mem_splitN c.hnd hpost]
+  constructor
+  · rintro ⟨e, he, i, hi, h0, hd, os, hos, r, hr, rest⟩
+    split at hr
+    · rename_i hpc
+      exact ⟨e, he, i, hi, h0, hd, os, by rw [ownerChoices_paramAct c.core2 ha he]; exact hos, hpc,
+        r, hr, rest⟩
+    · cases hr
+  · rintro ⟨e, he, i, hi, h0, hd, os, hos, hpc, r, hr, rest⟩
+    exact ⟨e, he, i, hi, h0, hd, os, by rw [← ownerChoices_paramAct c.core2 ha he]; exact hos, r,
+      by rw [if_pos hpc]; exact hr, rest⟩
 
 /-- `Inv1` of the rows without their run marks holds after a step of the model without the
 split. -/
@@ -707,16 +581,18 @@ theorem SCtx.inv_erase (c : SCtx M T β) {s : State}
     (hI : Inv1 (MS M) (TSk T c.r0) β.intMax (eraseS s)) {j : Nat} {a : Act}
     (hj : (MS M).acts[j]? = some a) {e : Ent} (he : M.ents[a.ent]? = some e) {k : Nat}
     (hk : k ∈ a.slots s) (hd : a.kind = .delete → M.deleteOk s a.ent k = true)
-    {os : List (Option Nat)} (hos : os ∈ a.ownerChoices e s) {r : Row}
-    (hr : r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k)) :
+    {os : List (Option Nat)} (hos : os ∈ (paramAct a).ownerChoices e s)
+    (hpc : parentCond (MS M) s a k os = true) {r : Row}
+    (hr : r ∈ (paramAct a).post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k)) :
     Inv1 (MS M) (TSk T c.r0) β.intMax (eraseS (s.put a.ent k r)) := by
-  have hcp := c.copies (List.mem_of_getElem? hj)
-  obtain ⟨l, hl, -⟩ := (succ_core1_label c.core (m := β.intMax) (s := eraseS s)
+  have hcp0 := c.copies (List.mem_of_getElem? hj)
+  have hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := hcp0
+  obtain ⟨l, hl, -⟩ := (succ_core2a_label c.core2 (m := β.intMax) (s := eraseS s)
     (t := eraseS (s.put a.ent k r)) j).mpr
     ⟨a, hj, e, he, k, by rw [slots_erase]; exact hk, by rw [deleteOk_erase]; exact hd, os,
-      by rw [ownerChoices_erase]; exact hos, eraseRow r,
+      by rw [ownerChoices_erase]; exact hos, by rw [parentCond_erase]; exact hpc, eraseRow r,
       by rw [row_erase]; exact (post_erase hcp _ _).mpr ⟨r, hr, rfl⟩, put_erase _ _ _ _⟩
-  exact inv_succ1 c.checked.base hI hl
+  exact inv_succ2 c.base c.core2 hI hl
 
 theorem SCtx.cols_post (c : SCtx M T β) {s : State} (hR : RunInvK c.runEnts s) {a : Act}
     {k : Nat} (hk : k ∈ a.slots s) (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none)
@@ -726,7 +602,7 @@ theorem SCtx.cols_post (c : SCtx M T β) {s : State} (hR : RunInvK c.runEnts s) 
   simp only [SCtx.cols, runCol_postK hR hk hcp hr]
 
 theorem SCtx.tnames (c : SCtx M T β) : (T.acts.map (·.name)).Nodup' = true := by
-  have := c.checked.anames
+  have := (check2_parts c.hc2).2.2.2.2
   simpa [TSk, List.map_map, Function.comp_def, stripRunK] using this
 
 /-- A built action that is no step's. -/
@@ -800,7 +676,7 @@ theorem SCtx.step_ord (c : SCtx M T β) {s : State} (hI : c.Inv s) {b : Action}
         t = c.enc t0 := by
   have hsb := c.strip_other hb hn
   have hb0 : b ∈ (TSk T c.r0).acts := List.mem_map.mpr ⟨b, hb, hsb⟩
-  obtain ⟨a, ha, han⟩ := c.checked.named b hb0
+  obtain ⟨a, ha, han⟩ := (check2_parts c.hc2).2.2.2.1 b hb0
   have haM : a ∈ M.acts := by
     rw [c.acts_MS, List.mem_append] at ha
     rcases ha with ha | ha
@@ -812,24 +688,29 @@ theorem SCtx.step_ord (c : SCtx M T β) {s : State} (hI : c.Inv s) {b : Action}
   rw [hfb] at hf; cases hf
   rw [hsb] at hab
   obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp haM
-  have hcp := c.copies ha
+  have hcp0 := c.copies ha
+  have hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := hcp0
   unfold SCtx.enc
   rw [c.step_other hb hn (c.length_enc1 s) _ t]
-  simp only [act_erase c.checked.base hI.1 ha hab]
+  simp only [act_erase2 c.base c.core2 hI.1 ha hab]
   constructor
-  · rintro ⟨_, ⟨e, he, k, hk, hd, os, hos, r, hr, rfl⟩, rfl⟩
-    refine ⟨s.put a.ent k r, ?_, by rw [c.cols_post hI.2 hk hcp hr]⟩
-    obtain ⟨l, hl, hla⟩ := (c.succActs_iff j).mpr ⟨a, hj, e, he, k, hk, hd, os, hos, r, hr, rfl⟩
+  · rintro ⟨_, ⟨e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩, rfl⟩
+    refine ⟨s.put a.ent k r, ?_, by rw [show c.cols (s.put a.ent k r) = c.cols s from
+      c.cols_post (a := paramAct a) hI.2 hk hcp hr]⟩
+    obtain ⟨l, hl, hla⟩ := (c.succActs_iff j).mpr
+      ⟨a, hj, e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩
     exact ⟨l, hl, by rw [hla, hj]; simp [han]⟩
   · rintro ⟨t0, ⟨l, hl, hn'⟩, rfl⟩
-    obtain ⟨a', hj', e, he, k, hk, hd, os, hos, r, hr, rfl⟩ :=
+    obtain ⟨a', hj', e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩ :=
       (c.succActs_iff l.act).mp ⟨l, hl, rfl⟩
     have : a' = a := by
       rw [hj'] at hn'
       simp only [Option.map_some, Option.some.injEq] at hn'
       exact name_inj c.hnames (c.acts_mem (List.mem_of_getElem? hj')) ha (hn'.trans han.symm)
     subst this
-    exact ⟨_, ⟨e, he, k, hk, hd, os, hos, r, hr, rfl⟩, by rw [c.cols_post hI.2 hk hcp hr]⟩
+    exact ⟨_, ⟨e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩,
+      by rw [show c.cols (s.put a'.ent k r) = c.cols s from
+        c.cols_post (a := paramAct a') hI.2 hk hcp hr]⟩
 
 end Ctx
 
@@ -1207,13 +1088,15 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
   have ha := c.mem_step hna
   obtain ⟨b'', hf'', hab⟩ := c.ok ha
   rw [hf] at hf''; cases hf''
-  have hcp := c.copies ha
+  have hcp0 := c.copies ha
+  have hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := hcp0
   have hP := hok.params
   have hparams : b.params = b.params.take (b.params.length - n) ++ earlierParams M T c.sp n := by
     rw [← hok.hdrop, List.take_append_drop]
   have hLlen : (b.params.take (b.params.length - n)).length = b.params.length - n := by
     simp only [List.length_take]; omega
-  obtain ⟨p0, P', hp0⟩ := params_head hab
+  obtain ⟨p0, P', hp0⟩ := params_head (actOk1_of_actOk2 hab)
+  have hp0 : (stripRunK c.r0 b).params = p0 :: P' := hp0
   have hL : 0 < b.params.length - n := by
     rw [← hLlen, ← hP, hp0]; simp
   -- The earlier params bind the slots of the earlier steps' entities.
@@ -1233,8 +1116,9 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
     obtain ⟨-, bA, -, hbA, -⟩ := c.var ha' (by omega)
     obtain ⟨en, hen⟩ := ent_of_bent hbA
     obtain ⟨_, -, hab'⟩ := c.ok (c.mem_step ha')
-    obtain ⟨e', he'⟩ := ent_of_actOk1 hab'
-    have hm := ment_of_bent c.checked.mnames hbA
+    obtain ⟨e', he'⟩ := ent_of_actOk1 (actOk1_of_actOk2 hab')
+    have he' : (MS M).ents[a'.ent]? = some e' := he'
+    have hm := ment_of_bent c.base.mnames hbA
     have := (hI.1 bA en a'.ent e' hen hm he').2.1
     rw [length_rows_erase] at this
     simp only [len, ha', Option.bind_some, hbA, Option.getD_some, ent?_TSk, hen, Option.map_some]
@@ -1247,8 +1131,7 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
     intro s' h
     have hs' : s' < c.sp.steps.length := by simp only [SCtx.k] at hnk; omega
     exact ⟨c.sp.steps[s'], List.getElem?_eq_getElem hs', by simp⟩
-  have hsplit := fun t0 => mem_splitN (M := M) (m := β.intMax) (s := s) (t := t0) (sp := c.sp)
-    (n := n) c.hnd (c.guards ha) hcp
+  have hsplit := fun t0 => c.mem_split (m := β.intMax) (s := s) (t := t0) hna
   -- The own row's mark, at the last step.
   have hlast : ¬ n + 1 < c.k → ∀ j, (s.row a.ent j).run 0 = 0 := by
     intro hn j
@@ -1259,7 +1142,7 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
       omega
     simp [Row.run, hI.2.ne hnot]
   have henc : ∀ {k e os r} {js bd : List Nat}, k ∈ a.slots s →
-      r ∈ a.post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k) →
+      r ∈ (paramAct a).post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k) →
       js.length = n → bd.getD 0 0 = k → bd.length = b.params.length - n →
       (∀ s' (h1 : s' < ((c.sp.steps.take n).map (·.ent)).length) (h2 : s' < js.length),
         js[s'] < (s.rows ((c.sp.steps.take n).map (·.ent))[s']).length) →
@@ -1270,7 +1153,7 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
     intro k e os r js bd hk hr hjl hbd0 hbdl hrng
     unfold SCtx.enc
     rw [enc1_markRows, enc1_put_setRun,
-      c.cols_step hI.2 hna (runs01_post hI.2 hk hcp hr) hbd0 hbdl hL hjl]
+      c.cols_step hI.2 hna (runs01_post (a := paramAct a) hI.2 hk hcp hr) hbd0 hbdl hL hjl]
     intro p hp
     rw [State.length_rows_put]
     exact (forall_zip_iff (xs := (c.sp.steps.take n).map (·.ent)) (js := js)
@@ -1285,8 +1168,8 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
     obtain ⟨hjl, hjr⟩ := (hmemE js).mp (by simpa [earlierParams] using hjs)
     obtain ⟨hg, t0, ht0, rfl⟩ :=
       (stepN_bind c hna hok (c.length_enc1 s) (c.cols s) hbdl t).mp ht
-    obtain ⟨e, he, hk, hd, os, hos, r, hr, rfl⟩ :=
-      (act_at_erase c.checked.base hI.1 ha hab (bd.getD 0 0) t0).mp
+    obtain ⟨e, he, hk, hd, os, hos, hpc, r, hr, rfl⟩ :=
+      (act_at_erase2 c.base c.core2 hI.1 ha hab (bd.getD 0 0) t0).mp
         ⟨bd, by rw [hP]; exact hbd, rfl, ht0⟩
     obtain ⟨hown, hearl⟩ := (c.runGuards_iff hna hbdl hL hjl).mp hg
     have hrng : ∀ s' (h1 : s' < ((c.sp.steps.take n).map (·.ent)).length) (h2 : s' < js.length),
@@ -1295,7 +1178,8 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
       obtain ⟨a', ha', he'⟩ := hearl_get s' h1
       rw [he', ← hlenE s' a' (by omega) ha']
       exact hjr s' h2
-    refine ⟨_, (hsplit _).mpr ⟨e, he, _, hk, ?_, hd, os, hos, r, hr, js, by rw [hlen_earl, hjl],
+    refine ⟨_, (hsplit _).mpr ⟨e, he, _, hk, ?_, hd, os, hos, hpc, r, hr, js,
+      by rw [hlen_earl, hjl],
       (forall_zip_iff (xs := (c.sp.steps.take n).map (·.ent)) (js := js)
         (Q := fun x j => j < (s.rows x).length ∧ (s.row x j).run 0 = n)
         (by rw [hlen_earl, hjl])).mpr fun s' h1 h2 => ⟨hrng s' h1 h2, ?_⟩, rfl⟩,
@@ -1309,13 +1193,13 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
       rw [he']
       exact hearl s' h2 a' ha'
   · rintro ⟨t0, hl, rfl⟩
-    obtain ⟨e, he, k, hk, hr0, hd, os, hos, r, hr, js, hjl, hall, rfl⟩ := (hsplit t0).mp hl
+    obtain ⟨e, he, k, hk, hr0, hd, os, hos, hpc, r, hr, js, hjl, hall, rfl⟩ := (hsplit t0).mp hl
     rw [hlen_earl] at hjl
     have hall' := (forall_zip_iff (xs := (c.sp.steps.take n).map (·.ent)) (js := js)
       (Q := fun x j => j < (s.rows x).length ∧ (s.row x j).run 0 = n)
       (by rw [hlen_earl, hjl])).mp hall
-    obtain ⟨bd, hbd, hbd0, ht0⟩ := (act_at_erase c.checked.base hI.1 ha hab k _).mpr
-      ⟨e, he, hk, hd, os, hos, r, hr, rfl⟩
+    obtain ⟨bd, hbd, hbd0, ht0⟩ := (act_at_erase2 c.base c.core2 hI.1 ha hab k _).mpr
+      ⟨e, he, hk, hd, os, hos, hpc, r, hr, rfl⟩
     rw [hP] at hbd
     have hbdl : bd.length = b.params.length - n := (length_mem_bindings hbd).trans hLlen
     have hrng : ∀ s' (h1 : s' < ((c.sp.steps.take n).map (·.ent)).length) (h2 : s' < js.length),
@@ -1353,18 +1237,22 @@ satisfying it. -/
 theorem SCtx.inv_succ (c : SCtx M T β) {s : State} (hI : c.Inv s) {l : Label} {t : State}
     (hl : (l, t) ∈ M.succ β.intMax s) : c.Inv t := by
   rcases c.mem_succ.mp hl with h | ⟨n, a, hna, h⟩
-  · obtain ⟨a, hj, e, he, k, hk, hd, os, hos, r, hr, rfl⟩ :=
+  · obtain ⟨a, hj, e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩ :=
       (c.succActs_iff l.act).mp ⟨l, h, rfl⟩
     have hjl : l.act < M.acts.length := (List.getElem?_eq_some_iff.mp hj).1
     have ha := c.acts_mem (List.mem_of_getElem? hj)
-    exact ⟨c.inv_erase hI.1 (by rw [MS_acts_lt hjl]; exact hj) he hk hd hos hr,
-      hI.2.post hk (c.copies ha) hr⟩
+    have hcp0 := c.copies ha
+    have hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := hcp0
+    exact ⟨c.inv_erase hI.1 (by rw [MS_acts_lt hjl]; exact hj) he hk hd hos hpc hr,
+      hI.2.post (a := paramAct a) hk hcp hr⟩
   · have hnk : n < c.k := (List.getElem?_eq_some_iff.mp hna).1
     have ha := c.mem_step hna
-    obtain ⟨e, he, i, hi, -, hd, os, hos, r, hr, js, hjl, hall, rfl⟩ :=
-      (mem_splitN c.hnd (c.guards ha) (c.copies ha)).mp ⟨l, h⟩
+    obtain ⟨e, he, i, hi, -, hd, os, hos, hpc, r, hr, js, hjl, hall, rfl⟩ :=
+      (c.mem_split hna).mp ⟨l, h⟩
     rw [show c.sp.steps.length = c.k from rfl]
-    have h01 := runs01_post hI.2 hi (c.copies ha) hr
+    have hcp0 := c.copies ha
+    have hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := hcp0
+    have h01 := runs01_post (a := paramAct a) hI.2 hi hcp hr
     have hlen_earl : ((c.sp.steps.take n).map (·.ent)).length = n := by
       simp only [List.length_map, List.length_take]; simp only [SCtx.k] at hnk; omega
     have hrng : ∀ p ∈ ((c.sp.steps.take n).map (·.ent)).zip js,
@@ -1377,11 +1265,11 @@ theorem SCtx.inv_succ (c : SCtx M T β) {s : State} (hI : c.Inv s) {l : Label} {
       exact nodup'_take _ n c.hnd
     refine ⟨?_, ?_⟩
     · rw [markRows_erase _ _ _ hrng, put_erase, eraseRow_setRun, ← put_erase]
-      exact c.inv_erase hI.1 (by rw [c.idx]; exact hna) he hi hd hos hr
+      exact c.inv_erase hI.1 (by rw [c.idx]; exact hna) he hi hd hos hpc hr
     · have hR1 : RunInvK c.runEnts (s.put a.ent i (r.setRun 0 (nextMark n c.k))) := by
         apply hI.2.put
         · intro hab
-          exact absurd (show r.ex = .absent from hab) (post_ne_absent hi hr)
+          exact absurd (show r.ex = .absent from hab) (post_ne_absent (a := paramAct a) hi hr)
         · rw [setRun_runsK h01]
           split
           · exact Or.inl rfl
@@ -1501,7 +1389,7 @@ theorem SCtx.inv_init (c : SCtx M T β) {s : State} (hs : s ∈ M.inits β) : c.
   have hr := init_runs hs
   refine ⟨?_, fun e r hr' => ⟨fun _ => hr e r hr', Or.inl (hr e r hr')⟩⟩
   rw [eraseS_of_runs hr]
-  exact inits_inv1 c.hc1 s (by rw [inits_MS]; exact hs)
+  exact inv_init1 c.base c.core1 (by rw [inits_M2, inits_MS]; exact hs)
 
 theorem SCtx.inv_reach (c : SCtx M T β) {s : State} (h : (M.lts β).Reach s) : c.Inv s := by
   induction h with
@@ -1611,8 +1499,9 @@ theorem SCtx.inits_enc (c : SCtx M T β) (t : Built.State) :
     obtain ⟨-, bA, -, hbA, -⟩ := c.var ha (by omega)
     obtain ⟨en, hen⟩ := ent_of_bent hbA
     obtain ⟨_, -, hab⟩ := c.ok (c.mem_step ha)
-    obtain ⟨e', he'⟩ := ent_of_actOk1 hab
-    have hm := ment_of_bent c.checked.mnames hbA
+    obtain ⟨e', he'⟩ := ent_of_actOk1 (actOk1_of_actOk2 hab)
+    have he' : (MS M).ents[a.ent]? = some e' := he'
+    have hm := ment_of_bent c.base.mnames hbA
     have hlen := (hI.1 bA en a.ent e' hen hm he').2.1
     rw [length_rows_erase] at hlen
     have hsl : c.slotsAt i = en.slots := by simp [SCtx.slotsAt, ha, hbA, hen]
@@ -1629,11 +1518,11 @@ theorem SCtx.inits_enc (c : SCtx M T β) (t : Built.State) :
   rw [c.inits, List.mem_map]
   constructor
   · rintro ⟨t0, ht0, rfl⟩
-    obtain ⟨s, hs, rfl⟩ := (inits_enc1 c.hc1 t0).mp ht0
-    rw [inits_MS] at hs
+    obtain ⟨s, hs, rfl⟩ := (inits_enc1_of c.base c.core1 t0).mp ht0
+    rw [inits_M2, inits_MS] at hs
     exact ⟨s, hs, by rw [SCtx.enc, hcol s hs]; rfl⟩
   · rintro ⟨s, hs, rfl⟩
-    exact ⟨_, (inits_enc1 c.hc1 _).mpr ⟨s, by rw [inits_MS]; exact hs, rfl⟩,
+    exact ⟨_, (inits_enc1_of c.base c.core1 _).mpr ⟨s, by rw [inits_M2, inits_MS]; exact hs, rfl⟩,
       by rw [SCtx.enc, hcol s hs]; rfl⟩
 
 /-- The theorem for a split use case, in the context `checkS` gives. -/
@@ -1724,14 +1613,13 @@ theorem length_markRows (v : Nat) :
 theorem SCtx.length_reach (c : SCtx M T β) {s : State} (h : (M.lts β).Reach s) :
     s.length = M.ents.length := by
   induction h with
-  | init h => exact length_init (check1_core1 c.hc1) (by rw [inits_MS]; exact h)
+  | init h => exact length_init c.core1 (by rw [inits_M2, inits_MS]; exact h)
   | @step s0 l t0 _ hst ih =>
     rcases c.mem_succ.mp hst with h | ⟨n, a, hna, h⟩
-    · obtain ⟨a, -, e, -, k, -, -, os, -, r, -, rfl⟩ := (c.succActs_iff l.act).mp ⟨l, h, rfl⟩
+    · obtain ⟨a, -, e, -, k, -, -, os, -, -, r, -, rfl⟩ := (c.succActs_iff l.act).mp ⟨l, h, rfl⟩
       simpa [State.put] using ih
     · have ha := c.mem_step hna
-      obtain ⟨e, -, i, -, -, -, os, -, r, -, js, -, -, rfl⟩ :=
-        (mem_splitN c.hnd (c.guards ha) (c.copies ha)).mp ⟨l, h⟩
+      obtain ⟨e, -, i, -, -, -, os, -, -, r, -, js, -, -, rfl⟩ := (c.mem_split hna).mp ⟨l, h⟩
       rw [length_markRows]
       simpa [State.put] using ih
 
@@ -1748,7 +1636,7 @@ theorem SCtx.enc_inj (c : SCtx M T β) {s s' : State} (hs : (M.lts β).Reach s)
     simp only [SCtx.cols, List.getElem?_map, hi, Option.map_some, Option.some.injEq] at this
     exact this
   rw [← enc1_erase s, ← enc1_erase s'] at h1
-  exact enc1_inj c.checked.base hI.1 hI'.1 (by simp [eraseS, c.length_reach hs]; rfl)
+  exact enc1_inj (M := M2 (MS M)) c.base hI.1 hI'.1 (by simp [eraseS, c.length_reach hs]; rfl)
     (by simp [eraseS, c.length_reach hs']; rfl) h1
 
 end Thm

@@ -226,16 +226,17 @@ def markRows (v : Nat) (bound : List (Nat × Nat)) (t : State) : State :=
 
 /-- Step `n` of a split use case whose steps write distinct entities: its row moves as an action
 of its kind moves it, where it carries no run mark but for a create, and for each earlier
-step's entity a row whose mark is `n` is bound; every row bound takes the next mark. -/
+step's entity a row whose mark is `n` is bound; every row bound takes the next mark. The
+step's row moves as `F` says, which `hpost` reads its guards into. -/
 theorem mem_splitN {M : Model} {m : Nat} {s t : State} {sp : Split} {n : Nat} {a : Act}
-    (hnd : (sp.steps.map (·.ent)).Nodup' = true)
-    (hg : ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = [])
-    (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) :
+    (hnd : (sp.steps.map (·.ent)).Nodup' = true) {F : Ent → Nat → List (Option Nat) → List Row}
+    (hpost : ∀ e i os, a.post m e (M.guardHolds s a.ent i none) (M.parentVal s a.ent) os
+      (s.row a.ent i) = F e i os) :
     (∃ l, (l, t) ∈ M.splitSucc m s 0 n sp a) ↔
       ∃ e, M.ents[a.ent]? = some e ∧ ∃ i ∈ a.slots s,
         (a.kind = .create ∨ (s.row a.ent i).run 0 = 0) ∧
         (a.kind = .delete → M.deleteOk s a.ent i = true) ∧ ∃ os ∈ a.ownerChoices e s,
-        ∃ r ∈ a.post m e rowHolds (fun _ _ _ => none) os (s.row a.ent i),
+        ∃ r ∈ F e i os,
         ∃ js : List Nat, js.length = ((sp.steps.take n).map (·.ent)).length ∧
           (∀ p ∈ ((sp.steps.take n).map (·.ent)).zip js,
             p.2 < (s.rows p.1).length ∧ (s.row p.1 p.2).run 0 = n) ∧
@@ -252,7 +253,7 @@ theorem mem_splitN {M : Model} {m : Nat} {s t : State} {sp : Split} {n : Nat} {a
   · rename_i he
     simp [he]
   · rename_i e he
-    simp only [List.mem_flatMap, List.mem_filter, post_rowHolds M s hg hcp]
+    simp only [List.mem_flatMap, List.mem_filter, hpost]
     constructor
     · rintro ⟨l, i, ⟨hi, hr0⟩, hm⟩
       split at hm

@@ -527,4 +527,42 @@ grep -q 'local check of Coreₛ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped run guard): $(grep -m1 'local check of Coreₛ' <<<"$out" | cut -c1-160)"
+# A fault planted in built systems of Coreₛ: a guard of a split use case's first step that reads
+# another row dropped, as a builder that lost the use case's condition on a parent or a child
+# would. The local check of Coreₛ must report it.
+python3 -I - "$dump" "$work/planted-split-read.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    m = l["model"]
+    if len(m["splits"]) != 1 or planted:
+        continue
+    first = m["splits"][0]["steps"][0]["name"]
+    for b in l["ts"]["acts"]:
+        if b["name"] != first:
+            continue
+        hit = [g for g in b["guards"] if isinstance(g, dict) and "any" in g]
+        if hit:
+            b["guards"] = [g for g in b["guards"] if g is not hit[0]]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no split use case's first step with a read of another row to drop")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-split-read.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped read of another row in a split step was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Coreₛ fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped read of another row in a split step was not reported:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped read in a split step): $(grep -m1 'local check of Coreₛ' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"
