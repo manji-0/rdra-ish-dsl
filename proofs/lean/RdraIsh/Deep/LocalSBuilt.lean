@@ -79,11 +79,25 @@ theorem RunVar.var? (h : RunVar T rv) {v : Nat} (hv : v ≠ rv) : (TS0 T rv).var
 
 theorem ent?_TS0 : (TS0 T rv).ent? = T.ent? := rfl
 
+/-- One run assignment, applied to the run var's column. -/
+def runStep (rv : Nat) (bd : List Nat) (R : List Nat) : Eff → List Nat
+  | .assign v p (.lit y) => if v = rv then R.set (bd.getD p 0) y else R
+  | _ => R
+
 /-- The run var's column after the run assignments of effects `xs` under binding `bd`. -/
 def runsAfter (rv : Nat) (bd : List Nat) (xs : List Eff) (R : List Nat) : List Nat :=
-  xs.foldl (fun R x => match x with
-    | .assign v p (.lit y) => if v = rv then R.set (bd.getD p 0) y else R
-    | _ => R) R
+  xs.foldl (runStep rv bd) R
+
+theorem runStep_ne {rv : Nat} {bd : List Nat} {R : List Nat} {x : Eff} (hx : x.var? ≠ some rv) :
+    runStep rv bd R x = R := by
+  cases x with
+  | assign v p rhs =>
+    cases rhs with
+    | lit y =>
+      have hv : v ≠ rv := fun he => hx (by simp [Built.Eff.var?, he])
+      simp [runStep, hv]
+    | param q => rfl
+  | _ => rfl
 
 /-- An effect on the run var is an assignment of a value. -/
 def RunAssigns (rv : Nat) (xs : List Eff) : Prop :=
@@ -149,7 +163,7 @@ theorem fold_app (h : RunVar T rv) {a : Action} {bd : List Nat} {S0 : Built.Stat
       simp only [List.foldl_cons, List.filter_cons, hxv, Bool.false_eq_true, ↓reduceIte]
       simp only [TS.effStep]
       rw [setV_app_rv htl, fold_app h hl R xs t0 _ del ch htl hA']
-      simp [runsAfter]
+      simp [runsAfter, runStep]
     · have hx' : (x.var? != some rv) = true := by simpa using hx
       simp only [List.foldl_cons, List.filter_cons, hx', ↓reduceIte]
       rw [effStep_app h hl htl R R' del ch hx, effStep_TS0 h _ hx]
@@ -159,16 +173,7 @@ theorem fold_app (h : RunVar T rv) {a : Action} {bd : List Nat} {S0 : Built.Stat
       obtain ⟨t1, d1, c1⟩ := E
       rw [fold_app h hl R xs t1 R' d1 c1 htl' hA']
       have hR : runsAfter rv bd (x :: xs) R' = runsAfter rv bd xs R' := by
-        simp only [runsAfter, List.foldl_cons]
-        congr 1
-        cases x with
-        | assign v p rhs =>
-          cases rhs with
-          | lit y =>
-            have hv : v ≠ rv := fun he => hx (by simp [Built.Eff.var?, he])
-            simp [hv]
-          | param q => rfl
-        | _ => rfl
+        simp only [runsAfter, List.foldl_cons, runStep_ne hx]
       rw [hR]
 
 theorem delStep_app (h : RunVar T rv) {a : Action} {bd : List Nat} {t0 : Built.State}
@@ -407,5 +412,82 @@ theorem eval_app (h : RunVar T rv) {S0 t0 : Built.State} (hl : S0.length = rv)
     eval_pre_congr g B (fun v hv k => getV_app_ne hl R (hg' v hv) k) fun e _ k =>
       present_congr (fun en hen k => getV_app_ne hl R (h.ents e en hen).1 k) k,
     eval_next_congr g B fun v hv k => getV_app_ne htl R' (hg' v (next_sub g hv)) k]
+
+/-! ## Bindings, the run assignments and the run guards -/
+
+theorem candidates_app (h : RunVar T rv) {S0 : Built.State} (hl : S0.length = rv) (R : List Nat)
+    (p : Param) : T.candidates (S0 ++ [R]) p = (TS0 T rv).candidates S0 p := by
+  simp only [TS.candidates, ent?_TS0]
+  split
+  · rfl
+  · rename_i en hen
+    have hex := (h.ents _ en hen).1
+    simp only [getV_app_ne hl R hex]
+
+theorem bindings_app (h : RunVar T rv) {S0 : Built.State} (hl : S0.length = rv) (R : List Nat)
+    (ps : List Param) : T.bindings (S0 ++ [R]) ps = (TS0 T rv).bindings S0 ps := by
+  simp only [TS.bindings, candidates_app h hl R]
+
+theorem runsAfter_filter (rv : Nat) (bd : List Nat) :
+    ∀ (xs : List Eff) (R : List Nat),
+      runsAfter rv bd xs R = runsAfter rv bd (xs.filter (·.var? == some rv)) R
+  | [], _ => rfl
+  | x :: xs, R => by
+    by_cases hx : x.var? = some rv
+    · simp only [List.filter_cons, hx, beq_self_eq_true, ↓reduceIte, runsAfter, List.foldl_cons]
+      exact runsAfter_filter rv bd xs _
+    · have hx' : (x.var? == some rv) = false := by simpa using hx
+      simp only [List.filter_cons, hx', Bool.false_eq_true, ↓reduceIte, runsAfter,
+        List.foldl_cons, runStep_ne hx]
+      exact runsAfter_filter rv bd xs R
+
+/-- The run column after the one run assignment `runOk` asks. -/
+theorem runsAfter_one {rv p y : Nat} {x : Option Nat} {b : Action} (h : runOk rv p x y b = true)
+    (bd : List Nat) (R : List Nat) : runsAfter rv bd b.effects R = R.set (bd.getD p 0) y := by
+  rw [runsAfter_filter]
+  simp only [runOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  obtain ⟨⟨-, hlen⟩, hall⟩ := h
+  obtain ⟨x0, hx0⟩ := List.length_eq_one_iff.mp hlen
+  rw [hx0]
+  have := hall x0 (by rw [hx0]; exact List.mem_singleton_self _)
+  cases x0 with
+  | assign v q rhs =>
+    cases rhs with
+    | lit z =>
+      simp only [isRunAssign, Bool.and_eq_true, beq_iff_eq] at this
+      obtain ⟨⟨rfl, rfl⟩, rfl⟩ := this
+      simp [runsAfter, runStep]
+    | param _ => simp [isRunAssign] at this
+  | _ => simp [isRunAssign] at this
+
+theorem runAssigns_of_runOk {rv p y : Nat} {x : Option Nat} {b : Action}
+    (h : runOk rv p x y b = true) : RunAssigns rv b.effects := by
+  intro e he hev
+  simp only [runOk, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at h
+  have := h.2 e (List.mem_filter.mpr ⟨he, by simp [hev]⟩)
+  cases e with
+  | assign v q rhs =>
+    cases rhs with
+    | lit z =>
+      simp only [isRunAssign, Bool.and_eq_true, beq_iff_eq] at this
+      exact ⟨q, z, by rw [this.1.1]⟩
+    | param _ => simp [isRunAssign] at this
+  | _ => simp [isRunAssign] at this
+
+/-- The guard `run(param p) == x` reads the run column at the param's slot. -/
+theorem eval_runGuard {S0 t : Built.State} (hl : S0.length = rv) (R : List Nat) {P B : List Nat}
+    {p x : Nat} {xv : Var} (hx : T.var? rv = some xv) (hd : ∃ d0 d1, xv.dom = .enum [d0, d1])
+    {g : Pred} (hg : isRunGuard rv p x g = true) :
+    T.eval (S0 ++ [R]) t P B g = (R.getD (P.getD p 0) 0 == x) := by
+  obtain ⟨d0, d1, hdom⟩ := hd
+  match g, hg with
+  | .cmp (.slot v (.param q)) .eq (.lit y), hg =>
+    simp only [isRunGuard, Bool.and_eq_true, beq_iff_eq] at hg
+    obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hg
+    simp only [TS.eval, TS.operand, TS.slotAt, getV_app_rv hl, hx, Option.map_some, hdom,
+      compareOps, numericDom, Dom.numeric]
+    simp [Built.ordered]
+    rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
+    exact Nat.compare_eq_eq
 
 end RdraIsh.Deep
