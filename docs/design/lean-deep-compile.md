@@ -319,28 +319,31 @@ A use case whose writes form two transaction groups is two actions, its steps (D
 a row of the first step's entity that carries the mark (`Role.earlier`) and clears it. The build
 writes the mark as a run var of the first step's entity, `E._run_UC`: a guard `run(p) == 0` and
 an assignment `run(p) := 1` on the first step, unless it creates its row, and a guard
-`run(p1) == 1` and an assignment `run(p1) := 0` on the second.
+`run(p1) == 1` and an assignment `run(p1) := 0` on the second, where `p1` is its last param,
+after its row's and the parents a create binds.
 
-`LocalS.lean::checkS` admits one split use case of two steps on two entities, on a model
-without keys. It reduces the model to one without the split, whose steps are ordinary actions
+`LocalS.lean::checkS` admits one split use case of two steps on two entities. It reduces the model to one without the split, whose steps are ordinary actions
 (`MS`), and the built system to one without the run var, the run var's guards and assignments
 and the `Earlier` param (`TS0`, `stripRun`). It asks `Core₁`'s check of the two (`check1`).
 Besides, the run var must be the last var, at base `0` on a domain of two values, and no
 entity's existence or column. Each step's built action must have exactly the guards and
 assignments of the run var above (`runOk`). The second step's other guards and effects must
-bind its own param alone, and no other built action may touch the run var.
+bind its own params alone (those before `p1`), and no other built action may touch the run var.
 
 The proof (`Deep/LocalSBuilt.lean` to `Deep/LocalSReach.lean`) reduces `Coreₛ` to `Core₁`. A
 model state `s` is encoded as `encS s = enc1 (MS M) (TS0 T rv) s ++ [runCol s]`: the run marks
 of the first step's entity form the last column.
 
 - **Built side.** A built action that leaves the run var alone steps as itself in `TS0`, the
-  run column kept (`effects_app`, `eval_app`, `step_other`). The first step's action, under the
-  binding `[k]`, steps where the column holds `0` at `k` (or always, for a create), as its
-  stripped action, and sets `1` at `k` (`step1_bind`). The second step's action, under
-  `[y, j]`, steps where the column holds `1` at `j`, as its stripped action under `[y]`, and
-  sets `0` at `j` (`step2_bind`). The `Earlier` param binds every slot (`TS.candidates`), so the
-  guard alone picks the marked rows.
+  run column kept (`effects_app`, `eval_app`, `step_other`). The first step's action, under a
+  binding whose row is slot `k`, steps where the column holds `0` at `k` (or always, for a
+  create), as its stripped action, and sets `1` at `k` (`step1_bind`). The second step's
+  action, under `bd ++ [j]`, steps where the column holds `1` at `j`, as its stripped action
+  under `bd`, and sets `0` at `j` (`step2_bind`). The `Earlier` param binds every slot
+  (`TS.candidates`), so the guard alone picks the marked rows.
+- **Each step.** `Core₁`'s step of an action (`act_step1`), and at the bindings whose row is
+  one slot (`act_step1_at`), read on the state without its marks (`act_erase`,
+  `act_at_erase`): the parents a create binds, and the delete guard of D9, are `Core₁`'s.
 - **Model side.** `Inv1` holds of a state's rows without their run marks (`eraseS`), and a
   step's row without its marks is a step of `MS` from the state without them (`post_erase`).
   The first and the second step are `mem_split0` and `mem_split1`.
@@ -356,6 +359,12 @@ of the first step's entity form the last column.
 
 On 2026-12-01 the 95 systems of the dump in `Coreₛ` pass it. `scripts/check-lean-deep.sh` drops
 the run guard from the second step's built action, and `checkS` must report it.
+
+**Keys.** The dump's split models (`gen::split_model`) have no keys. `gen::keyed_split_model`
+draws a parent `A`, its child `B` and an entity `C` no key joins, and splits a use case that
+writes `A` or `B` and `C`. The first step may create a child, binding its parent, or delete a
+parent under the guard of D9. On 2026-12-01 its 100 systems agree with the Lean model of the
+step (`deep-check`) and pass `checkS` too: 195 systems in `Coreₛ`.
 
 ## Next
 

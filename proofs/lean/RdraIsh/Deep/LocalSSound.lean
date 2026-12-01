@@ -15,9 +15,6 @@ namespace RdraIsh.Deep
 
 variable {M : Model} {T : TS} {β : Bounds}
 
-/-- Not a param an earlier step binds. -/
-def notEarlier (p : Param) : Bool := match p.role with | .earlier _ => false | _ => true
-
 /-- What `checkS` gives, unpacked. -/
 structure SCtx (M : Model) (T : TS) (β : Bounds) where
   sp : Split
@@ -28,11 +25,10 @@ structure SCtx (M : Model) (T : TS) (β : Bounds) where
   b1 : Action
   b2 : Action
   x : Var
-  p0 : Param
+  P2 : List Param
   hspl : M.splits = [sp]
   hsteps : sp.steps = [a1, a2]
   hAB : a1.ent ≠ a2.ent
-  hkeys : ∀ e ∈ M.ents, e.keys = []
   hnames : ((MS M).acts.map (·.name)).Nodup' = true
   hrun : RunVar T rv
   hx : T.var? rv = some x
@@ -45,11 +41,11 @@ structure SCtx (M : Model) (T : TS) (β : Bounds) where
   hb2 : T.acts.find? (·.name == a2.name) = some b2
   hr1 : runOk rv 0 (if a1.kind = .create then none else some 0) 1 b1 = true
   hp1 : b1.params.all notEarlier = true
-  hr2 : runOk rv 1 (some 1) 0 b2 = true
-  hp2 : b2.params = [p0, ⟨bA, .earlier 1⟩]
-  hp0 : notEarlier p0 = true
-  he2 : (b2.effects.all fun x => x.var? == some rv || (effBinds x).all (· == 0)) = true
-  hg2 : (b2.guards.all fun g => g.reads rv || g.params.all (· == 0)) = true
+  hr2 : runOk rv P2.length (some 1) 0 b2 = true
+  hp2 : b2.params = P2 ++ [⟨bA, .earlier 1⟩]
+  hp0 : P2.all notEarlier = true
+  he2 : (b2.effects.all fun x => x.var? == some rv || (effBinds x).all (· < P2.length)) = true
+  hg2 : (b2.guards.all fun g => g.reads rv || g.params.all (· < P2.length)) = true
   hother : (T.acts.all fun b => b.name == a1.name || b.name == a2.name ||
     (b.guards.all (!·.reads rv) && b.effects.all (·.var? != some rv) &&
       b.params.all notEarlier)) = true
@@ -63,29 +59,32 @@ theorem SCtx.of (h : checkS M T β = true) : Nonempty (SCtx M T β) := by
     split at h
     · rename_i a1 a2 hsteps
       simp only [Bool.and_eq_true] at h
-      obtain ⟨⟨⟨⟨⟨⟨⟨hAB, hkeys⟩, hnames⟩, hlast⟩, hvar⟩, hacts⟩, hother⟩, hc1⟩ := h
+      obtain ⟨⟨⟨⟨⟨⟨hAB, hnames⟩, hlast⟩, hvar⟩, hacts⟩, hother⟩, hc1⟩ := h
       simp only [bne_iff_ne, ne_eq] at hAB
-      simp only [List.all_eq_true, List.isEmpty_iff] at hkeys
       simp only [beq_iff_eq] at hlast
       split at hvar
       · rename_i x bA hx hbA
         simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, bne_iff_ne, ne_eq,
-          Bool.not_eq_true', List.contains_iff_mem] at hvar
+          Bool.not_eq_true'] at hvar
         obtain ⟨⟨⟨⟨hxk, hxb⟩, hxs⟩, hxd⟩, hents⟩ := hvar
         split at hacts
         · rename_i b1 b2 hb1 hb2
           simp only [Bool.and_eq_true] at hacts
-          obtain ⟨⟨⟨⟨⟨hr1, hp1⟩, hr2⟩, hp2⟩, he2⟩, hg2⟩ := hacts
-          split at hp2
-          · rename_i p0 p1 hps
-            simp only [Bool.and_eq_true, beq_iff_eq, Option.some.injEq] at hp2
-            obtain ⟨⟨hp0, hp1r⟩, hp1e⟩ := hp2
+          obtain ⟨⟨⟨⟨⟨⟨hr1, hp1⟩, hr2⟩, hl⟩, hp0⟩, he2⟩, hg2⟩ := hacts
+          split at hl
+          · rename_i p1 hgl
+            simp only [Bool.and_eq_true, beq_iff_eq] at hl
+            obtain ⟨hp1r, hp1e⟩ := hl
             have hp1' : p1 = ⟨bA, .earlier 1⟩ := by
               cases p1; simp_all
             subst hp1'
-            refine ⟨⟨sp, a1, a2, rv, bA, b1, b2, x, p0, hspl, hsteps, hAB, hkeys, hnames,
-              ⟨by omega, fun e en hen => ?_⟩, hx, hxk, hxb, hxs, ?_, hbA, hb1, hb2, hr1, ?_,
-              hr2, hps, hp0, ?_, ?_, ?_, hc1, hrv⟩⟩
+            obtain ⟨ys, hps⟩ := List.getLast?_eq_some_iff.mp hgl
+            have hn : b2.params.length - 1 = ys.length := by rw [hps]; simp
+            rw [hn] at hr2 he2 hg2
+            rw [hps, List.dropLast_concat] at hp0
+            refine ⟨⟨sp, a1, a2, rv, bA, b1, b2, x, ys, hspl, hsteps, hAB, hnames,
+              ⟨by omega, fun e en hen => ?_⟩, hx, hxk, hxb, hxs, ?_, hbA, hb1, hb2, hr1, hp1,
+              hr2, hps, hp0, he2, hg2, hother, hc1, hrv⟩⟩
             · have := hents en (List.mem_of_getElem? hen)
               refine ⟨this.1, fun hc => ?_⟩
               have h2 := this.2
@@ -93,11 +92,7 @@ theorem SCtx.of (h : checkS M T β = true) : Nonempty (SCtx M T β) := by
             · split at hxd
               · exact ⟨_, _, by assumption⟩
               · cases hxd
-            · exact hp1
-            · exact he2
-            · exact hg2
-            · exact hother
-          · simp at hp2
+          · simp at hl
         · simp at hacts
       · simp at hvar
     · simp at h
@@ -188,24 +183,23 @@ theorem stripRun_params1 (c : SCtx M T β) : (stripRun c.rv c.b1).params = c.b1.
 /-- The first step's built action under one binding: where the row carries no run mark (but for
 a create), it steps as itself without the run var, and marks the row. -/
 theorem step1_bind (c : SCtx M T β) {S0 : Built.State} (hl : S0.length = c.rv) (R : List Nat)
-    (k : Nat) (t : Built.State) :
-    t ∈ (T.effects c.b1 [k] (S0 ++ [R])).filter
-        (fun t => c.b1.guards.all fun g => T.eval (S0 ++ [R]) t [k] [] g) ↔
-      (c.a1.kind = .create ∨ R.getD k 0 = 0) ∧
-      ∃ t0 ∈ ((TS0 T c.rv).effects (stripRun c.rv c.b1) [k] S0).filter
-          (fun t0 => (stripRun c.rv c.b1).guards.all fun g => (TS0 T c.rv).eval S0 t0 [k] [] g),
-        t = t0 ++ [R.set k 1] := by
+    (bd : List Nat) (t : Built.State) :
+    t ∈ (T.effects c.b1 bd (S0 ++ [R])).filter
+        (fun t => c.b1.guards.all fun g => T.eval (S0 ++ [R]) t bd [] g) ↔
+      (c.a1.kind = .create ∨ R.getD (bd.getD 0 0) 0 = 0) ∧
+      ∃ t0 ∈ ((TS0 T c.rv).effects (stripRun c.rv c.b1) bd S0).filter
+          (fun t0 => (stripRun c.rv c.b1).guards.all fun g => (TS0 T c.rv).eval S0 t0 bd [] g),
+        t = t0 ++ [R.set (bd.getD 0 0) 1] := by
   have hA := runAssigns_of_runOk c.hr1
-  have hra := runsAfter_one c.hr1 [k] R
-  simp only [List.getD_cons_zero] at hra
+  have hra := runsAfter_one c.hr1 bd R
   have hstrip : (TS0 T c.rv).effects { c.b1 with
-      effects := (c.b1.effects.filter (·.var? != some c.rv)) } [k] S0 =
-      (TS0 T c.rv).effects (stripRun c.rv c.b1) [k] S0 := by
+      effects := (c.b1.effects.filter (·.var? != some c.rv)) } bd S0 =
+      (TS0 T c.rv).effects (stripRun c.rv c.b1) bd S0 := by
     rw [effects_ext (T := TS0 T c.rv)
       (a := { c.b1 with effects := (c.b1.effects.filter (·.var? != some c.rv)) })
       (a' := stripRun c.rv c.b1) (stripRun_params1 c).symm rfl]
   have hrg : ∀ t, ((c.b1.guards.filter (·.reads c.rv)).all fun g =>
-      T.eval (S0 ++ [R]) t [k] [] g) = (c.a1.kind == .create || R.getD k 0 == 0) := by
+      T.eval (S0 ++ [R]) t bd [] g) = (c.a1.kind == .create || R.getD (bd.getD 0 0) 0 == 0) := by
     intro t
     by_cases hcr : c.a1.kind = .create
     · have h1 : runOk c.rv 0 none 1 c.b1 = true := by simpa [hcr] using c.hr1
@@ -241,52 +235,58 @@ theorem step1_bind (c : SCtx M T β) {S0 : Built.State} (hl : S0.length = c.rv) 
       intro g hgm
       exact eval_app c.hrun hl htl R _ (by simpa using (List.mem_filter.mp hgm).2)
 
-theorem stripRun_params2 (c : SCtx M T β) : (stripRun c.rv c.b2).params = [c.p0] := by
-  have h0 := c.hp0
-  unfold notEarlier at h0
-  simp only [stripRun, c.hp2, List.filter_cons, List.filter_nil]
-  cases hr : c.p0.role <;> simp_all
+theorem stripRun_params2 (c : SCtx M T β) : (stripRun c.rv c.b2).params = c.P2 := by
+  simp only [stripRun, c.hp2, List.filter_append, List.filter_cons, List.filter_nil]
+  rw [List.filter_eq_self.mpr (fun p hp => (List.all_eq_true.mp c.hp0) p hp)]
+  simp [notEarlier]
+
+theorem getD_append_self (bd : List Nat) (j : Nat) : (bd ++ [j]).getD bd.length 0 = j := by
+  simp [List.getD_eq_getElem?_getD]
+
+theorem getD_append_lt {bd : List Nat} (j : Nat) {p : Nat} (hp : p < bd.length) :
+    (bd ++ [j]).getD p 0 = bd.getD p 0 := by
+  simp [List.getD_eq_getElem?_getD, List.getElem?_append_left hp]
 
 /-- The second step's built action under one binding: where the bound row of the first step's
-entity carries the run mark, it steps as itself without the run var on its own row, and clears
-the mark. -/
+entity carries the run mark, it steps as itself without the run var under the binding of its
+own params, and clears the mark. -/
 theorem step2_bind (c : SCtx M T β) {S0 : Built.State} (hl : S0.length = c.rv) (R : List Nat)
-    (y j : Nat) (t : Built.State) :
-    t ∈ (T.effects c.b2 [y, j] (S0 ++ [R])).filter
-        (fun t => c.b2.guards.all fun g => T.eval (S0 ++ [R]) t [y, j] [] g) ↔
+    {bd : List Nat} (hbd : bd.length = c.P2.length) (j : Nat) (t : Built.State) :
+    t ∈ (T.effects c.b2 (bd ++ [j]) (S0 ++ [R])).filter
+        (fun t => c.b2.guards.all fun g => T.eval (S0 ++ [R]) t (bd ++ [j]) [] g) ↔
       R.getD j 0 = 1 ∧
-      ∃ t0 ∈ ((TS0 T c.rv).effects (stripRun c.rv c.b2) [y] S0).filter
-          (fun t0 => (stripRun c.rv c.b2).guards.all fun g => (TS0 T c.rv).eval S0 t0 [y] [] g),
+      ∃ t0 ∈ ((TS0 T c.rv).effects (stripRun c.rv c.b2) bd S0).filter
+          (fun t0 => (stripRun c.rv c.b2).guards.all fun g => (TS0 T c.rv).eval S0 t0 bd [] g),
         t = t0 ++ [R.set j 0] := by
   have hA := runAssigns_of_runOk c.hr2
-  have hra := runsAfter_one c.hr2 [y, j] R
-  simp only [List.getD_cons_succ, List.getD_cons_zero] at hra
+  have hra := runsAfter_one c.hr2 (bd ++ [j]) R
+  rw [← hbd, getD_append_self] at hra
   have he2 := List.all_eq_true.mp c.he2
   have hg2 := List.all_eq_true.mp c.hg2
-  -- The effects without the run var bind the child's own param alone.
+  -- The effects without the run var bind the step's own params alone.
   have hstrip : (TS0 T c.rv).effects { c.b2 with
-      effects := (c.b2.effects.filter (·.var? != some c.rv)) } [y, j] S0 =
-      (TS0 T c.rv).effects (stripRun c.rv c.b2) [y] S0 := by
+      effects := (c.b2.effects.filter (·.var? != some c.rv)) } (bd ++ [j]) S0 =
+      (TS0 T c.rv).effects (stripRun c.rv c.b2) bd S0 := by
     symm
     apply effects_ren (σ := id) (fun p q h => h) S0
     · simp only [stripRun, Built.Eff.ren_id, List.map_id']
     · intro x hx
       have hx' := List.mem_filter.mp hx
-      have hb0 : (effBinds x).all (· == 0) = true := by
+      have hb0 : (effBinds x).all (· < c.P2.length) = true := by
         rcases Bool.or_eq_true _ _ ▸ he2 x hx'.1 with h | h
         · simp at h; simp [h] at hx'
         · exact h
       refine ⟨fun p hp => ?_, fun p hp => ?_⟩
-      · have : p = 0 := by simpa using (List.all_eq_true.mp hb0) p hp
-        subst this; rfl
+      · have : p < c.P2.length := by simpa using (List.all_eq_true.mp hb0) p hp
+        exact (getD_append_lt j (hbd ▸ this)).symm
       · have hpr : x.row? = some p := by simpa using hp
-        have : p = 0 := by simpa using (List.all_eq_true.mp hb0) p (row_mem_effBinds hpr)
-        subst this
-        simp [stripRun_params2 c, c.hp2]
+        have : p < c.P2.length := by simpa using (List.all_eq_true.mp hb0) p (row_mem_effBinds hpr)
+        simp only [stripRun_params2 c, c.hp2, id]
+        simp [List.getD_eq_getElem?_getD, List.getElem?_append_left this]
   have hguard : ∀ t0, t0.length = c.rv →
       (((c.b2.guards.filter fun g => !g.reads c.rv)).all fun g =>
-        T.eval (S0 ++ [R]) (t0 ++ [R.set j 0]) [y, j] [] g) =
-      ((stripRun c.rv c.b2).guards.all fun g => (TS0 T c.rv).eval S0 t0 [y] [] g) := by
+        T.eval (S0 ++ [R]) (t0 ++ [R.set j 0]) (bd ++ [j]) [] g) =
+      ((stripRun c.rv c.b2).guards.all fun g => (TS0 T c.rv).eval S0 t0 bd [] g) := by
     intro t0 htl
     simp only [stripRun]
     apply all_congr_mem'
@@ -294,21 +294,22 @@ theorem step2_bind (c : SCtx M T β) {S0 : Built.State} (hl : S0.length = c.rv) 
     have hgm' := List.mem_filter.mp hgm
     have hr : g.reads c.rv = false := by simpa using hgm'.2
     rw [eval_app c.hrun hl htl R _ hr]
-    have hp0 : g.params.all (· == 0) = true := by
+    have hp0 : g.params.all (· < c.P2.length) = true := by
       rcases Bool.or_eq_true _ _ ▸ hg2 g hgm'.1 with h | h
       · rw [hr] at h; cases h
       · exact h
-    have := eval_ren (T := TS0 T c.rv) (S := S0) (t := t0) (σ := id) (P := [y, j]) (P' := [y])
+    have := eval_ren (T := TS0 T c.rv) (S := S0) (t := t0) (σ := id) (P := bd ++ [j]) (P' := bd)
       g [] fun p hp => by
-        have : p = 0 := by simpa using (List.all_eq_true.mp hp0) p hp
-        subst this; rfl
+        have : p < c.P2.length := by simpa using (List.all_eq_true.mp hp0) p hp
+        exact (getD_append_lt j (hbd ▸ this)).symm
     rw [Built.Pred.ren_id] at this
     exact this.symm
   have hrg : ∀ t, ((c.b2.guards.filter (·.reads c.rv)).all fun g =>
-      T.eval (S0 ++ [R]) t [y, j] [] g) = (R.getD j 0 == 1) := by
+      T.eval (S0 ++ [R]) t (bd ++ [j]) [] g) = (R.getD j 0 == 1) := by
     intro t
     rw [runGuards_eval c hl R c.hr2]
-    simp
+    simp only
+    rw [← hbd, getD_append_self]
   rw [List.mem_filter, effects_app c.hrun hl R hA, hra, hstrip, List.mem_map,
     all_partition (·.reads c.rv), hrg]
   constructor
