@@ -345,6 +345,24 @@ assignment of its owner from the parent's param is the move, applied after both 
 model is threaded through `childB`, `restB` and the step facts. On 2026-12-01 the dump's systems
 in `Core₃ₐ` rise to 164. The plant that drops a move covers these steps too.
 
+## Copies from the step's own row
+
+A write may copy another column of the row it writes (`Src.own`). The builder chooses the
+copied column among all its values and ties the choice to the source's pre-state value with a
+guard (`slot v (next 0) == slot v' (param 0)`, through the domains' encodings). An own copy reads
+the row alone, so the row comparison of `Core₀`, `Core₁` and `Core₂ₐ`, which tries every row
+value, holds the builder to it with no new comparison: the fragments admit a choice whose copy
+is own (`c.copy.all Src.isOwn` in `Model.core0`, `core1`, `core2a`), and the proofs only lose
+their premise that nothing copies (`OwnCopies`, `post_parent_congr`, `post_owners`). The two-row
+steps of `Core₃ₐ` and the split model of `Coreₛ` still copy nothing (`TwoCopies`,
+`SCtx.hcopies`): no dumped model copies there. On 2026-12-01 the dump gives `Core₁` 113, `Core₂ₐ`
+87 and `Core₃ₐ` 168 systems, 19 outside all five. `scripts/check-lean-deep.sh` drops the guard
+that ties a copied column to its source; the local check reports 8 of the 9 systems it plants
+in, and in the ninth (copy 58) the copying action can fire on no row at the dump's bounds.
+
+A copy from the parent's column stays outside: it writes a value read from another row, which
+needs a comparison of its own beside `Core₂ₐ`'s parent reads.
+
 ## Split use cases (Coreₛ proved)
 
 A use case whose writes form `k ≥ 2` transaction groups is `k` actions, its steps (D10,

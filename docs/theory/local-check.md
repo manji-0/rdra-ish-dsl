@@ -34,7 +34,8 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
 
 **The model.** `M : Model` is in `Core₀` (`Local.lean::Model.core0`): no splits, no keys, no
 variation columns, every action on one entity (`other = none`), and every guard and choice
-guard reads only the step's row (`place = param`, no quantifiers), with no copies. `β` is a
+guard reads only the step's row (`place = param`, no quantifiers), and a copy reads only a
+column of the step's own row (`Src.own`; `LocalSound.lean::OwnCopies`). `β` is a
 bound: `β.slots i` slots of entity `i` and Int values `0..m` with `m = β.intMax`. Its
 transition system is `Model.lts M β` (`Semantics.lean`): initial states `Model.inits M β`, and
 `s →(l) t` iff `(l, t) ∈ Model.succ M m s`.
@@ -211,7 +212,8 @@ for each owner choice, of which there is one, `[]`, as `i` has no keys
 `holds = Model.guardHolds s i k none`. Every read of a guard of `a` is at `place = param` with
 no quantifier (C1), and `Model.readHolds` then evaluates the read's body on the row it is
 given, so `Model.guardHolds s i k none x g = rowHolds x g`. The copy reader `parentVal` is
-never called, as there are no copies. ∎
+never called, as every copy reads the step's own row, which `Write.options` reads from the row
+itself (`post_parent_congr`). ∎
 
 **Lemma S2 (bindings).** For `s` with `Inv(s)` and action `a` on `i` with built action `b`,
 `TS.bindings T (enc s) b.params = [[k] | k ∈ Act.slots a s]`.
