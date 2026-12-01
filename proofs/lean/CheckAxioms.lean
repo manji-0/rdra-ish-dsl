@@ -448,6 +448,8 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.check2_iso
 #print axioms RdraIsh.Deep.check3_sound
 #print axioms RdraIsh.Deep.check3_iso
+#print axioms RdraIsh.Deep.checkS_sound
+#print axioms RdraIsh.Deep.checkS_iso
 #print axioms RdraIsh.Deep.two_step
 #print axioms RdraIsh.Deep.succ2_split
 #print axioms RdraIsh.Deep.two_act_step

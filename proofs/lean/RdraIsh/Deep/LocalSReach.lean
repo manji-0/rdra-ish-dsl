@@ -805,6 +805,291 @@ theorem SCtx.inits (c : SCtx M T β) {enA : Built.Ent} (henA : T.ent? c.bA = som
     omega
   exact (c.perVar_TS0 (Nat.ne_of_lt hv) y).symm
 
+/-! ## The theorem for split use cases -/
+
+theorem SCtx.idx_inj (c : SCtx M T β) {i j : Nat} {x y : Act} (hi : (MS M).acts[i]? = some x)
+    (hj : (MS M).acts[j]? = some y) (h : x.name = y.name) : i = j := by
+  obtain ⟨hil, rfl⟩ := List.getElem?_eq_some_iff.mp hi
+  obtain ⟨hjl, rfl⟩ := List.getElem?_eq_some_iff.mp hj
+  exact nodup'_inj c.hnames (by simpa using hil) (by simpa using hjl) (by simpa using h)
+
+theorem SCtx.name_acts_ne (c : SCtx M T β) {j : Nat} {a : Act} (hj : M.acts[j]? = some a) :
+    a.name ≠ c.a1.name ∧ a.name ≠ c.a2.name := by
+  have hjl : j < M.acts.length := (List.getElem?_eq_some_iff.mp hj).1
+  have hj' : (MS M).acts[j]? = some a := by rw [MS_acts_lt hjl]; exact hj
+  exact ⟨fun h => by have := c.idx_inj hj' c.idx1 h; omega,
+    fun h => by have := c.idx_inj hj' c.idx2 h; omega⟩
+
+theorem SCtx.name12 (c : SCtx M T β) : c.a1.name ≠ c.a2.name := fun h => by
+  have := c.idx_inj c.idx1 c.idx2 h; omega
+
+/-- The model's steps by the name of their action. -/
+theorem SCtx.named_iff (c : SCtx M T β) {m : Nat} {s t0 : State} {n : String} :
+    (∃ l, (l, t0) ∈ M.succ m s ∧ M.stepName l = some n) ↔
+      (∃ l, (l, t0) ∈ M.succActs m s ∧ (M.acts[l.act]?).map (·.name) = some n) ∨
+      (n = c.a1.name ∧ ∃ l, (l, t0) ∈ M.splitSucc m s 0 0 c.sp c.a1) ∨
+      (n = c.a2.name ∧ ∃ l, (l, t0) ∈ M.splitSucc m s 0 1 c.sp c.a2) := by
+  have h0 : c.sp.steps[0]? = some c.a1 := by rw [c.hsteps]; rfl
+  have h1 : c.sp.steps[1]? = some c.a2 := by rw [c.hsteps]; rfl
+  constructor
+  · rintro ⟨l, hl, hn⟩
+    rcases c.mem_succ.mp hl with h | h | h
+    · exact Or.inl ⟨l, h, by rw [← c.stepName_acts h]; exact hn⟩
+    · rw [c.stepName_split h, h0] at hn
+      exact Or.inr (Or.inl ⟨(Option.some.inj hn).symm, l, h⟩)
+    · rw [c.stepName_split h, h1] at hn
+      exact Or.inr (Or.inr ⟨(Option.some.inj hn).symm, l, h⟩)
+  · rintro (⟨l, h, hn⟩ | ⟨rfl, l, h⟩ | ⟨rfl, l, h⟩)
+    · exact ⟨l, c.mem_succ.mpr (Or.inl h), by rw [c.stepName_acts h]; exact hn⟩
+    · exact ⟨l, c.mem_succ.mpr (Or.inr (Or.inl h)), by rw [c.stepName_split h, h0]; rfl⟩
+    · exact ⟨l, c.mem_succ.mpr (Or.inr (Or.inr h)), by rw [c.stepName_split h, h1]; rfl⟩
+
+/-- A built action steps as the model's steps by its name. -/
+theorem SCtx.step_named (c : SCtx M T β) {s : State} (hI : c.Inv s) {b : Action}
+    (hb : b ∈ T.acts) (t : Built.State) :
+    t ∈ stepOf T b (c.enc s) ↔
+      ∃ t0, (∃ l, (l, t0) ∈ M.succ β.intMax s ∧ M.stepName l = some b.name) ∧ t = c.enc t0 := by
+  simp only [c.named_iff]
+  have hnot : ∀ {t0 : State} {n : String}, n = c.a1.name ∨ n = c.a2.name →
+      ¬ ∃ l, (l, t0) ∈ M.succActs β.intMax s ∧ (M.acts[l.act]?).map (·.name) = some n := by
+    rintro t0 n hn ⟨l, -, hl⟩
+    cases hj : M.acts[l.act]? with
+    | none => rw [hj] at hl; cases hl
+    | some a =>
+      rw [hj] at hl
+      have := c.name_acts_ne hj
+      simp only [Option.map_some, Option.some.injEq] at hl
+      rcases hn with rfl | rfl
+      · exact this.1 hl
+      · exact this.2 hl
+  by_cases h1 : b.name = c.a1.name
+  · have hbb : b = c.b1 := by
+      have := find?_name (name := (·.name)) c.tnames hb
+      rw [h1, c.hb1] at this
+      exact (Option.some.inj this).symm
+    subst hbb
+    rw [c.step_b1 hI]
+    constructor
+    · rintro ⟨t0, hl, rfl⟩; exact ⟨t0, Or.inr (Or.inl ⟨h1, hl⟩), rfl⟩
+    · rintro ⟨t0, h | ⟨-, hl⟩ | ⟨h2, -⟩, rfl⟩
+      · exact absurd h (hnot (Or.inl h1))
+      · exact ⟨t0, hl, rfl⟩
+      · exact absurd (h1.symm.trans h2) c.name12
+  by_cases h2 : b.name = c.a2.name
+  · have hbb : b = c.b2 := by
+      have := find?_name (name := (·.name)) c.tnames hb
+      rw [h2, c.hb2] at this
+      exact (Option.some.inj this).symm
+    subst hbb
+    rw [c.step_b2 hI]
+    constructor
+    · rintro ⟨t0, hl, rfl⟩; exact ⟨t0, Or.inr (Or.inr ⟨h2, hl⟩), rfl⟩
+    · rintro ⟨t0, h | ⟨h1', -⟩ | ⟨-, hl⟩, rfl⟩
+      · exact absurd h (hnot (Or.inr h2))
+      · exact absurd (h1'.symm.trans h2) c.name12
+      · exact ⟨t0, hl, rfl⟩
+  rw [c.step_ord hI hb h1 h2]
+  constructor
+  · rintro ⟨t0, hl, rfl⟩; exact ⟨t0, Or.inl hl, rfl⟩
+  · rintro ⟨t0, hl | ⟨h, -⟩ | ⟨h, -⟩, rfl⟩
+    · exact ⟨t0, hl, rfl⟩
+    · exact absurd h h1
+    · exact absurd h h2
+
+/-- Some built action has the name of each step of the model. -/
+theorem SCtx.built_of_named (c : SCtx M T β) {m : Nat} {s t0 : State} {n : String}
+    (h : ∃ l, (l, t0) ∈ M.succ m s ∧ M.stepName l = some n) :
+    ∃ b ∈ T.acts, b.name = n := by
+  have hfind : ∀ {a : Act} {b : Action}, T.acts.find? (·.name == a.name) = some b →
+      b ∈ T.acts ∧ b.name = a.name := fun hf =>
+    ⟨List.mem_of_find?_eq_some hf, by simpa using List.find?_some hf⟩
+  rcases c.named_iff.mp h with ⟨l, -, hn⟩ | ⟨rfl, -⟩ | ⟨rfl, -⟩
+  · cases hj : M.acts[l.act]? with
+    | none => rw [hj] at hn; cases hn
+    | some a =>
+      rw [hj] at hn
+      obtain ⟨b, hf, -⟩ := c.ok (c.acts_mem (List.mem_of_getElem? hj))
+      obtain ⟨hb, hbn⟩ := hfind hf
+      exact ⟨b, hb, hbn.trans (by simpa using hn)⟩
+  · exact ⟨c.b1, hfind c.hb1⟩
+  · exact ⟨c.b2, hfind c.hb2⟩
+
+/-- The built initial states are the encodings of the model's. -/
+theorem SCtx.inits_enc (c : SCtx M T β) (t : Built.State) :
+    t ∈ T.inits ↔ ∃ s ∈ M.inits β, t = c.enc s := by
+  obtain ⟨enA, henA⟩ := ent_of_bent c.hbA
+  obtain ⟨eA, heA⟩ := ent_of_actOk1 c.ok1
+  have hmA := ment_of_bent c.checked.mnames c.hbA
+  have hcol : ∀ s ∈ M.inits β, runCol c.a1.ent s = List.replicate enA.slots 0 := by
+    intro s hs
+    have hI := c.inv_init hs
+    have hr := init_runs hs
+    rw [List.eq_replicate_iff]
+    refine ⟨?_, ?_⟩
+    · rw [length_runCol, ← length_rows_erase]
+      exact (hI.1 c.bA enA c.a1.ent eA henA hmA heA).2.1
+    · intro x hx
+      obtain ⟨r, hr', rfl⟩ := List.mem_map.mp hx
+      simp [Row.run, hr _ r hr']
+  rw [c.inits henA, List.mem_map]
+  constructor
+  · rintro ⟨t0, ht0, rfl⟩
+    obtain ⟨s, hs, rfl⟩ := (inits_enc1 c.hc1 t0).mp ht0
+    rw [inits_MS] at hs
+    exact ⟨s, hs, by rw [SCtx.enc, hcol s hs]⟩
+  · rintro ⟨s, hs, rfl⟩
+    exact ⟨_, (inits_enc1 c.hc1 _).mpr ⟨s, by rw [inits_MS]; exact hs, rfl⟩,
+      by rw [SCtx.enc, hcol s hs]⟩
+
+/-- The theorem for a split use case, in the context `checkS` gives. -/
+theorem SCtx.sound (c : SCtx M T β) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = c.enc s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (c.enc s) n t ↔ ∃ t0, (namedLtsS M β).step s n t0 ∧ t = c.enc t0) := by
+  have hstep : ∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (c.enc s) n t ↔ ∃ t0, (namedLtsS M β).step s n t0 ∧ t = c.enc t0 := by
+    intro s hs n t
+    have hI := c.inv_reach hs
+    simp only [builtLts, namedLtsS]
+    constructor
+    · rintro ⟨j, b, hb, rfl, hj⟩
+      obtain ⟨b', hb', ht⟩ := (mem_succ_iff _ j t).mp hj
+      rw [hb] at hb'; cases hb'
+      exact (c.step_named hI (List.mem_of_getElem? hb) t).mp ht
+    · rintro ⟨t0, hn, rfl⟩
+      obtain ⟨b, hb, rfl⟩ := c.built_of_named hn
+      obtain ⟨j, hj⟩ := List.mem_iff_getElem?.mp hb
+      exact ⟨j, b, hj, rfl, (mem_succ_iff _ j _).mpr
+        ⟨b, hj, (c.step_named hI hb _).mpr ⟨t0, hn, rfl⟩⟩⟩
+  refine ⟨fun t => ⟨fun h => ?_, fun ⟨s, hs, ht⟩ => ?_⟩, hstep⟩
+  · induction h with
+    | init h =>
+      obtain ⟨s, hs, rfl⟩ := (c.inits_enc _).mp h
+      exact ⟨s, LTS.Reach.init hs, rfl⟩
+    | step _ hst ih =>
+      obtain ⟨s, hs, rfl⟩ := ih
+      obtain ⟨t0, ⟨l, hl, -⟩, rfl⟩ := (hstep s hs _ _).mp hst
+      exact ⟨t0, LTS.Reach.step hs (show (M.lts β).step s l t0 from hl), rfl⟩
+  · subst ht
+    induction hs with
+    | init h => exact LTS.Reach.init ((c.inits_enc _).mpr ⟨_, h, rfl⟩)
+    | @step s0 l t0 hs hst ih =>
+      have hn : ∃ n, M.stepName l = some n := by
+        rcases c.mem_succ.mp hst with h | h | h
+        · rw [c.stepName_acts h]
+          obtain ⟨a, ha, -⟩ := (c.succActs_iff l.act).mp ⟨l, h, rfl⟩
+          exact ⟨a.name, by rw [ha]; rfl⟩
+        · rw [c.stepName_split h, c.hsteps]; exact ⟨_, rfl⟩
+        · rw [c.stepName_split h, c.hsteps]; exact ⟨_, rfl⟩
+      obtain ⟨n, hn⟩ := hn
+      exact LTS.Reach.step (ih ⟨s0, hs, rfl⟩) ((hstep s0 hs n _).mpr ⟨t0, ⟨l, hst, hn⟩, rfl⟩)
+
+/-! ## One to one on the reachable states -/
+
+theorem eq_of_erase {A : Nat} {s s' : State} (hR : RunInv A s) (hR' : RunInv A s')
+    (he : eraseS s = eraseS s') (hc : runCol A s = runCol A s') : s = s' := by
+  have hlen : s.length = s'.length := by
+    have := congrArg List.length he; simpa [eraseS] using this
+  apply List.ext_getElem hlen
+  intro e h1 h2
+  have hr1 : s[e] = s.rows e := by
+    simp [State.rows, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h1]
+  have hr2 : s'[e] = s'.rows e := by
+    simp [State.rows, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h2]
+  rw [hr1, hr2]
+  have hre : (s.rows e).map eraseRow = (s'.rows e).map eraseRow := by
+    rw [← rows_erase, ← rows_erase, he]
+  have hl2 : (s.rows e).length = (s'.rows e).length := by
+    simpa using congrArg List.length hre
+  apply List.ext_getElem hl2
+  intro k hk hk'
+  have hw1 : (s.rows e)[k] = s.row e k := by
+    simp [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk]
+  have hw2 : (s'.rows e)[k] = s'.row e k := by
+    simp [State.row, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk']
+  rw [hw1, hw2]
+  have hx : eraseRow (s.row e k) = eraseRow (s'.row e k) := by
+    rw [← row_erase, ← row_erase, he]
+  have hruns : (s.row e k).runs = (s'.row e k).runs := by
+    by_cases hA : e = A
+    · subst hA
+      rw [run_of_runs (hR.runs e k), run_of_runs (hR'.runs e k), ← getD_runCol, ← getD_runCol, hc]
+    · rw [hR.ne hA, hR'.ne hA]
+  generalize s.row e k = r at hx hruns
+  generalize s'.row e k = r' at hx hruns
+  cases r; cases r'
+  simp_all [eraseRow]
+
+theorem SCtx.length_reach (c : SCtx M T β) {s : State} (h : (M.lts β).Reach s) :
+    s.length = M.ents.length := by
+  induction h with
+  | init h => exact length_init (check1_core1 c.hc1) (by rw [inits_MS]; exact h)
+  | @step s0 l t0 _ hst ih =>
+    rcases c.mem_succ.mp hst with h | h | h
+    · obtain ⟨a, -, e, -, k, -, -, r, -, rfl⟩ := (c.succActs_iff l.act).mp ⟨l, h, rfl⟩
+      simpa [State.put] using ih
+    · obtain ⟨e, -, i, -, -, -, os, -, r, -, rfl⟩ :=
+        (mem_split0 c.hsteps (c.guards c.mem1) (c.copies c.mem1)).mp ⟨l, h⟩
+      simpa [State.put] using ih
+    · obtain ⟨e, -, i, -, -, -, os, -, r, -, j, -, -, rfl⟩ :=
+        (mem_split1 c.hsteps (c.guards c.mem2) (c.copies c.mem2)).mp ⟨l, h⟩
+      simpa [State.put] using ih
+
+theorem SCtx.enc_inj (c : SCtx M T β) {s s' : State} (hs : (M.lts β).Reach s)
+    (hs' : (M.lts β).Reach s') (h : c.enc s = c.enc s') : s = s' := by
+  have hI := c.inv_reach hs
+  have hI' := c.inv_reach hs'
+  unfold SCtx.enc at h
+  obtain ⟨h1, h2⟩ := List.append_inj h (by rw [c.length_enc1, c.length_enc1])
+  apply eq_of_erase hI.2 hI'.2 _ (List.singleton_inj.mp h2)
+  rw [← enc1_erase s, ← enc1_erase s'] at h1
+  exact enc1_inj c.checked.base hI.1 hI'.1 (by simp [eraseS, c.length_reach hs]; rfl)
+    (by simp [eraseS, c.length_reach hs']; rfl) h1
+
 end Steps
+
+/-! ## The theorem -/
+
+/-- The run var of a built system: its first. -/
+def runIdx (T : TS) : Nat := (T.vars.findIdx? isRunVar).getD 0
+
+/-- The entity of the first step of a model's first split use case. -/
+def splitEnt (M : Model) : Nat := ((M.splits.head?.bind (·.steps.head?)).map (·.ent)).getD 0
+
+/-- The encoding of a model state of `Coreₛ`: `enc1` of the model without the split
+(`MS`) in the built system without the run var (`TS0`), with the run column of the first
+step's entity appended. -/
+def encS (M : Model) (T : TS) (s : State) : Built.State :=
+  enc1 (MS M) (TS0 T (runIdx T)) s ++ [runCol (splitEnt M) s]
+
+theorem SCtx.enc_eq {M : Model} {T : TS} {β : Bounds} (c : SCtx M T β) : c.enc = encS M T := by
+  funext s
+  simp [SCtx.enc, encS, runIdx, splitEnt, c.hidx, c.hspl, c.hsteps]
+
+/-- The soundness of the local check of `Coreₛ`: if `checkS M T β` holds, the built system's
+reachable states are the encodings `encS` of the model's, and from each, the built steps by
+the action of a name are the encodings of the model's steps by the action of that name, a
+split use case's step by its own. -/
+theorem checkS_sound {M : Model} {T : TS} {β : Bounds} (h : checkS M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = encS M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (encS M T s) n t ↔
+        ∃ t0, (namedLtsS M β).step s n t0 ∧ t = encS M T t0) := by
+  obtain ⟨c⟩ := SCtx.of h
+  rw [← c.enc_eq]
+  exact c.sound
+
+/-- The local check of `Coreₛ` makes `encS` an isomorphism of the reachable graphs:
+`checkS_sound`, and `encS` is one to one on the model's reachable states. -/
+theorem checkS_iso {M : Model} {T : TS} {β : Bounds} (h : checkS M T β = true) :
+    (∀ t, (builtLts T).Reach t ↔ ∃ s, (M.lts β).Reach s ∧ t = encS M T s) ∧
+    (∀ s, (M.lts β).Reach s → ∀ n t,
+      (builtLts T).step (encS M T s) n t ↔
+        ∃ t0, (namedLtsS M β).step s n t0 ∧ t = encS M T t0) ∧
+    (∀ s s', (M.lts β).Reach s → (M.lts β).Reach s' → encS M T s = encS M T s' → s = s') := by
+  obtain ⟨c⟩ := SCtx.of h
+  refine ⟨(checkS_sound h).1, (checkS_sound h).2, fun s s' hs hs' heq => ?_⟩
+  rw [← c.enc_eq] at heq
+  exact c.enc_inj hs hs' heq
 
 end RdraIsh.Deep

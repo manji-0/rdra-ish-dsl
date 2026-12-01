@@ -72,3 +72,8 @@ import RdraIsh.Deep.Local3Model
 import RdraIsh.Deep.Local3Built
 import RdraIsh.Deep.Local3Del
 import RdraIsh.Deep.Local3Sound
+import RdraIsh.Deep.LocalS
+import RdraIsh.Deep.LocalSBuilt
+import RdraIsh.Deep.LocalSModel
+import RdraIsh.Deep.LocalSSound
+import RdraIsh.Deep.LocalSReach
