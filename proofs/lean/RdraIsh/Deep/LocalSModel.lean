@@ -1,5 +1,5 @@
 import RdraIsh.Deep.LocalSBuilt
-import RdraIsh.Deep.Local3Model
+import RdraIsh.Deep.Local3Sound
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
@@ -233,5 +233,32 @@ theorem mem_split1 {M : Model} {m : Nat} {s t : State} {sp : Split} {a1 a2 : Act
       simp only [List.mem_flatMap, List.mem_map, List.mem_singleton, List.mem_filter,
         List.mem_range]
       exact ⟨os, hos, r, hr, _, ⟨_, ⟨j, ⟨hj, by simpa using hj1⟩, rfl⟩, rfl⟩, by simp⟩
+
+/-! ## The ordinary actions -/
+
+/-- The successors of the use cases labelled with action `j` are those of action `j`. -/
+theorem mem_succActs_at {M : Model} {m : Nat} {s t : State} (j : Nat) :
+    (∃ l, (l, t) ∈ M.succActs m s ∧ l.act = j) ↔
+      ∃ a, M.acts[j]? = some a ∧ ∃ l, (l, t) ∈ M.branch m s a j := by
+  rw [succActs_branch]
+  simp only [List.mem_flatMap, Prod.exists, List.mem_zipIdx_iff_getElem?]
+  constructor
+  · rintro ⟨l, ⟨a, k, hk, hl⟩, rfl⟩
+    have := branch_act hl
+    subst this
+    exact ⟨a, hk, l, hl⟩
+  · rintro ⟨a, hj, l, hl⟩
+    exact ⟨l, ⟨a, j, hj, hl⟩, branch_act hl⟩
+
+theorem branch_MS {M : Model} : (MS M).branch = M.branch := rfl
+
+theorem MS_acts_lt {M : Model} {j : Nat} (hj : j < M.acts.length) :
+    (MS M).acts[j]? = M.acts[j]? := by
+  simp [MS, List.getElem?_append_left hj]
+
+/-- An ordinary action's successors are those of the model without the split. -/
+theorem succActs_MS {M : Model} {m : Nat} {s t : State} {j : Nat} (hj : j < M.acts.length) :
+    (∃ l, (l, t) ∈ M.succActs m s ∧ l.act = j) ↔ ∃ l, (l, t) ∈ (MS M).succ m s ∧ l.act = j := by
+  rw [mem_succActs_at, mem_succ_at (M := MS M) (by rfl) j, MS_acts_lt hj, branch_MS]
 
 end RdraIsh.Deep
