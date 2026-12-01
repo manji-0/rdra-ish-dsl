@@ -280,7 +280,7 @@ theorem post_split {M : Model} {s : State} {a : Act}
 structure Core2a (M : Model) : Prop where
   splits : M.splits = []
   other : ∀ a ∈ M.acts, a.other = none
-  copies : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none
+  copies : ∀ a ∈ M.acts, OwnCopies a
   choiceGuards : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, ∀ g, c.guard = some g →
     ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []
   ups : ∀ a ∈ M.acts, ∀ rd ∈ a.guard, ∀ q ∈ rd.quants, ∀ kk, q.linked ≠ .up kk

@@ -645,4 +645,41 @@ grep -q 'local check of Coreₛ fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped read in a split step): $(grep -m1 'local check of Coreₛ' <<<"$out" | cut -c1-160)"
+# A fault planted in built systems whose actions copy from their own row: the guard that ties a
+# copied column's successor to its source dropped, as a builder that forgot the copy's source would.
+# The local check of the model's fragment must report it.
+python3 -I - "$dump" "$work/planted-copy.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    names = {a["name"] for a in l["model"]["acts"]
+             if any((c.get("copy") or {}).get("own") is not None
+                    for w in a["writes"] for c in w["choices"])}
+    for b in l["ts"]["acts"]:
+        if b["name"] not in names:
+            continue
+        hit = [g for g in b["guards"] if '"next"' in json.dumps(g)]
+        if hit:
+            b["guards"] = [g for g in b["guards"] if g is not hit[0]]
+            planted.append(l["name"])
+if not planted:
+    sys.exit("check-lean-deep: no built action that copies from its own row")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
+print(planted[0])
+PY
+if out=$("$compile" "$work/planted-copy.jsonl" 2>&1); then
+  echo "check-lean-deep: a dropped copy guard in a built system was accepted" >&2
+  exit 1
+fi
+grep -q 'local check of Core.* fails' <<<"$out" || {
+  echo "check-lean-deep: the dropped copy guard was not reported by a local check:" >&2
+  echo "$out" >&2
+  exit 1
+}
+echo "planted (a dropped copy guard): $(grep -m1 'local check of Core' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"

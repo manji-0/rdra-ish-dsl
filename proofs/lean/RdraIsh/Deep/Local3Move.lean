@@ -118,7 +118,7 @@ theorem readsParent_mainR {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
     rw [hko] at this; cases this
   · simp only [List.any_eq_true] at hw'
     obtain ⟨c, hc, hc'⟩ := hw'
-    rw [h3.copies (mainAct a) hmain w hw c hc] at hc'
+    rw [h.copies.main w hw c hc] at hc'
     simp only [Bool.or_false] at hc'
     cases hg : c.guard with
     | none => rw [hg] at hc'; cases hc'
@@ -166,7 +166,7 @@ theorem succ2_splitR {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
           t = (s.put a.ent i r1).put o.ent j (moveRow r2 k i) := by
   have hmain := mainAct_mem ha h.other
   have hchildm := childAct_mem ha h.other
-  have hccp := h3.copies (childAct a o) hchildm
+  have hccp := h.copies.child
   have hcpo : ∀ w ∈ o.writes, ∀ c ∈ w.choices, c.copy = none := by
     intro w hw c hc
     exact hccp _ (List.mem_map_of_mem hw) { c with guard := c.guard.map otherToParam }
@@ -212,7 +212,7 @@ theorem succ2_splitR {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
     rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
       (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
       mem_post2R (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) (holdsC := rowHolds)
-      h.kind (h3.copies (mainAct a) hmain) h.okind hcpo
+      h.kind (h.copies.main) h.okind hcpo
       (fun x y w hw c hc g hg => guardHolds_other_row M s a.ent i j x y (h.guards w hw c hc g hg))
       h.link
       (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hmpost e i r1]
@@ -274,7 +274,7 @@ theorem readsParent_mainO {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
     rw [hko] at this; cases this
   · simp only [List.any_eq_true] at hw'
     obtain ⟨c, hc, hc'⟩ := hw'
-    rw [h3.copies (mainAct a) hmain w hw c hc] at hc'
+    rw [h.copies.main w hw c hc] at hc'
     simp only [Bool.or_false] at hc'
     cases hg : c.guard with
     | none => rw [hg] at hc'; cases hc'
@@ -386,7 +386,7 @@ theorem succ2_splitO {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
     rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
       (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
       mem_post2 (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) hkd
-      (h3.copies (mainAct a) hmain) h.okind h.owrites h.link
+      (h.copies.main) h.okind h.owrites h.link
       (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hmpost e i r1]
     simp only [readRow, h.okind, ↓reduceIte]
     constructor

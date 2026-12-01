@@ -582,6 +582,28 @@ theorem fill_set : ∀ (keys : List Key) (k i : Nat) {key : Key}, keys[k]? = som
     rw [fill_set ks k i (by simpa using hk) hko fun ki x hx hne =>
       hopt (ki + 1) x (by simpa using hx) (by omega)]
 
+/-- A two-entity step copies nothing, on either row. -/
+def TwoCopies (a : Act) (o : Other) : Prop :=
+  ∀ w ∈ a.writes ++ o.writes, ∀ c ∈ w.choices, c.copy = none
+
+theorem two_copies {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
+    (h : twoOk M a = true) : TwoCopies a o := by
+  simp only [twoOk, hao, Bool.and_eq_true, List.all_eq_true, Option.isNone_iff_eq_none] at h
+  exact h.1.2
+
+theorem TwoCopies.main {a : Act} {o : Other} (h : TwoCopies a o) :
+    ∀ w ∈ (mainAct a).writes, ∀ c ∈ w.choices, c.copy = none :=
+  fun w hw c hc => h w (List.mem_append_left _ hw) c hc
+
+theorem TwoCopies.child {a : Act} {o : Other} (h : TwoCopies a o) :
+    ∀ w ∈ (childAct a o).writes, ∀ c ∈ w.choices, c.copy = none := by
+  intro w hw c hc
+  simp only [childAct, childWrites, List.mem_map] at hw
+  obtain ⟨w', hw', rfl⟩ := hw
+  simp only [List.mem_map] at hc
+  obtain ⟨c', hc', rfl⟩ := hc
+  exact h w' (List.mem_append_right _ hw') c' hc'
+
 /-- The facts `twoOk` gives of a two-entity step. -/
 structure TwoAct (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop where
   other : a.other = some o
@@ -594,6 +616,7 @@ structure TwoAct (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop w
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent ∧ key.optional = false
   opt : ∀ ki kk, eo.keys[ki]? = some kk → ki ≠ k → kk.optional = true
+  copies : TwoCopies a o
 
 /-- What `twoOk` gives of a two-entity step: its link, and the facts of one of its shapes. -/
 theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
@@ -612,7 +635,7 @@ theorem twoOk_spec {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
           o.kind = .create ∧ o.writes = [] ∧ key.optional = true ∧
           ∀ kk ∈ ce.keys, kk.optional = true)) := by
   simp only [twoOk, hao, Bool.and_eq_true, List.all_eq_true, bne_iff_ne, ne_eq] at h
-  obtain ⟨hno, hl⟩ := h
+  obtain ⟨⟨hno, -⟩, hl⟩ := h
   refine ⟨fun rd hrd hp => ?_, ?_⟩
   · have := hno rd hrd
     simpa [hp] using this
@@ -654,7 +677,7 @@ theorem TwoAct.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
       · rw [he] at hall
         simp only [Option.all_some, List.all_eq_true] at hall
         exact hall kk hkk
-    exact ⟨k, ce, hao, hk, hkeys, hok, how, hno, hlk, hce, ⟨key, hkey, hkp, hko⟩, hopt⟩
+    exact ⟨k, ce, hao, hk, hkeys, hok, how, hno, hlk, hce, ⟨key, hkey, hkp, hko⟩, hopt, two_copies hao h⟩
   · rw [hok] at hou; cases hou
   · simp [moves, hao, hok, hlk, Model.keyOptional, hce, hkey, hko] at hmv
 
@@ -670,6 +693,7 @@ structure TwoActO (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent ∧ key.optional = true
   opt : ∀ kk ∈ eo.keys, kk.optional = true
+  copies : TwoCopies a o
 
 theorem TwoActO.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hok : o.kind = .create) (hmv : moves M a = true) :
@@ -688,7 +712,7 @@ theorem TwoActO.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
       · rw [he] at hall
         simp only [Option.all_some, List.all_eq_true] at hall
         exact hall kk hkk
-    exact ⟨k, ce, hao, hk, hkeys, hok, how, hno, hlk, hce, ⟨key, hkey, hkp, hko⟩, hopt⟩
+    exact ⟨k, ce, hao, hk, hkeys, hok, how, hno, hlk, hce, ⟨key, hkey, hkp, hko⟩, hopt, two_copies hao h⟩
 
 /-- The facts `twoOk` gives of a two-entity step that updates a row and one child naming it. -/
 structure TwoActU (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop where
@@ -700,13 +724,14 @@ structure TwoActU (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
   link : o.link = .parentOf k
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
+  copies : TwoCopies a o
 
 theorem TwoActU.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hou : o.kind = .update) (hu : a.kind = .update) :
     ∃ k eo, TwoActU M a o k eo := by
   obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩ | ⟨-, hok', -⟩⟩ := twoOk_spec hao h
   all_goals try (first | (rw [hou] at hok; cases hok) | (rw [hou] at hok'; cases hok'))
-  · exact ⟨k, ce, hao, hu, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
+  · exact ⟨k, ce, hao, hu, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩, two_copies hao h⟩
 
 /-- The facts `twoOk` gives of a two-entity step that deletes a row and updates a child. -/
 structure TwoActD (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop where
@@ -718,13 +743,14 @@ structure TwoActD (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
   link : o.link = .parentOf k
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
+  copies : TwoCopies a o
 
 theorem TwoActD.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hou : o.kind = .update) (hd : a.kind = .delete) :
     ∃ k eo, TwoActD M a o k eo := by
   obtain ⟨hno, k, ce, key, hlk, hce, hkey, hkp, ⟨-, hok, -⟩ | ⟨-, -, hg⟩ | ⟨-, hok', -⟩⟩ := twoOk_spec hao h
   all_goals try (first | (rw [hou] at hok; cases hok) | (rw [hou] at hok'; cases hok'))
-  · exact ⟨k, ce, hao, hd, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
+  · exact ⟨k, ce, hao, hd, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩, two_copies hao h⟩
 
 /-- The facts `twoOk` gives of a two-entity step that creates a row and moves an existing child to
 it. -/
@@ -738,6 +764,7 @@ structure TwoActR (M : Model) (a : Act) (o : Other) (k : Nat) (eo : Ent) : Prop 
   link : o.link = .parentOf k
   oent : M.ents[o.ent]? = some eo
   key : ∃ key, eo.keys[k]? = some key ∧ key.parent = a.ent
+  copies : TwoCopies a o
 
 theorem TwoActR.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
     (h : twoOk M a = true) (hou : o.kind = .update) (hc : a.kind = .create) :
@@ -751,7 +778,7 @@ theorem TwoActR.of {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
       · rw [he] at hall
         simp only [Option.all_some, List.all_eq_true] at hall
         exact hall kk hkk
-    exact ⟨k, ce, hao, hc, hkeys, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩⟩
+    exact ⟨k, ce, hao, hc, hkeys, hou, hg, hno, hlk, hce, ⟨key, hkey, hkp⟩, two_copies hao h⟩
 
 /-- The main row of a two-entity step that updates a child is updated, deleted or created. -/
 theorem twoU_kind {M : Model} {a : Act} {o : Other} (hao : a.other = some o)
@@ -804,7 +831,7 @@ theorem readsParent_main {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent}
     rw [hko] at this; cases this
   · simp only [List.any_eq_true] at hw'
     obtain ⟨c, hc, hc'⟩ := hw'
-    rw [h3.copies (mainAct a) hmain w hw c hc] at hc'
+    rw [h.copies.main w hw c hc] at hc'
     simp only [Bool.or_false] at hc'
     cases hg : c.guard with
     | none => rw [hg] at hc'; cases hc'
@@ -964,7 +991,7 @@ theorem succ2_split {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k :
     rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
       (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
       mem_post2 (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) h.kind_ne
-      (h3.copies (mainAct a) hmain) h.okind h.owrites h.link
+      (h.copies.main) h.okind h.owrites h.link
       (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild, hmpost e i r1]
     simp only [readRow, h.okind, ↓reduceIte, and_assoc]
   unfold Model.succ2
@@ -1090,7 +1117,7 @@ theorem succ2_splitU {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
           t = (s.put a.ent i r1).put o.ent j r2 := by
   have hmain := mainAct_mem ha h.other
   have hchildm := childAct_mem ha h.other
-  have hccp := h3.copies (childAct a o) hchildm
+  have hccp := h.copies.child
   have hchild : ∀ j r2, r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
       eo.baseOwners (s.row o.ent j) ↔
         (∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)
@@ -1133,7 +1160,7 @@ theorem succ2_splitU {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
     rw [mem_post2_other (holdsO := fun y => rowHolds y (otherReads a))
       (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
       mem_post2U (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) (holdsC := rowHolds)
-      h.kind (h3.copies (mainAct a) hmain) h.okind
+      h.kind (h.copies.main) h.okind
       (fun x y w hw c hc g hg => guardHolds_other_row M s a.ent i j x y (h.guards w hw c hc g hg))
       h.link
       (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild, hmpost e i r1]
@@ -1272,7 +1299,7 @@ theorem succ2_splitD {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
           t = (s.put a.ent i r1).put o.ent j r2 := by
   have hmain := mainAct_mem ha h.other
   have hchildm := childAct_mem ha h.other
-  have hccp := h3.copies (childAct a o) hchildm
+  have hccp := h.copies.child
   have hchild : ∀ j r2, r2 ∈ (paramAct (childAct a o)).post m eo rowHolds (fun _ _ _ => none)
       eo.baseOwners (s.row o.ent j) ↔
         (∃ q ∈ product (writeOpts .update o.writes m eo (s.row o.ent j) (s.row o.ent j)

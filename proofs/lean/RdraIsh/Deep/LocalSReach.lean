@@ -470,7 +470,11 @@ theorem SCtx.acts_mem (c : SCtx M T β) {a : Act} (ha : a ∈ M.acts) : a ∈ (M
   rw [c.acts_MS]; exact List.mem_append_left _ ha
 
 theorem SCtx.copies (c : SCtx M T β) {a : Act} (ha : a ∈ (MS M).acts) :
-    ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none := c.core2.copies a ha
+    ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none := by
+  intro w hw ch hch
+  have := List.all_eq_true.mp c.hcopies a ha
+  simp only [List.all_eq_true, Option.isNone_iff_eq_none] at this
+  exact this w hw ch hch
 
 theorem SCtx.length_enc1 (c : SCtx M T β) (s : State) :
     (enc1 (MS M) (TSk T c.r0) s).length = c.r0 := by
@@ -692,7 +696,7 @@ theorem SCtx.step_ord (c : SCtx M T β) {s : State} (hI : c.Inv s) {b : Action}
   have hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := hcp0
   unfold SCtx.enc
   rw [c.step_other hb hn (c.length_enc1 s) _ t]
-  simp only [act_erase2 c.base c.core2 hI.1 ha hab]
+  simp only [act_erase2 c.base c.core2 hI.1 ha hab (c.copies ha)]
   constructor
   · rintro ⟨_, ⟨e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩, rfl⟩
     refine ⟨s.put a.ent k r, ?_, by rw [show c.cols (s.put a.ent k r) = c.cols s from
@@ -1169,7 +1173,7 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
     obtain ⟨hg, t0, ht0, rfl⟩ :=
       (stepN_bind c hna hok (c.length_enc1 s) (c.cols s) hbdl t).mp ht
     obtain ⟨e, he, hk, hd, os, hos, hpc, r, hr, rfl⟩ :=
-      (act_at_erase2 c.base c.core2 hI.1 ha hab (bd.getD 0 0) t0).mp
+      (act_at_erase2 c.base c.core2 hI.1 ha hab (c.copies ha) (bd.getD 0 0) t0).mp
         ⟨bd, by rw [hP]; exact hbd, rfl, ht0⟩
     obtain ⟨hown, hearl⟩ := (c.runGuards_iff hna hbdl hL hjl).mp hg
     have hrng : ∀ s' (h1 : s' < ((c.sp.steps.take n).map (·.ent)).length) (h2 : s' < js.length),
@@ -1198,7 +1202,7 @@ theorem SCtx.step_n (c : SCtx M T β) {s : State} (hI : c.Inv s) {n : Nat} {a : 
     have hall' := (forall_zip_iff (xs := (c.sp.steps.take n).map (·.ent)) (js := js)
       (Q := fun x j => j < (s.rows x).length ∧ (s.row x j).run 0 = n)
       (by rw [hlen_earl, hjl])).mp hall
-    obtain ⟨bd, hbd, hbd0, ht0⟩ := (act_at_erase2 c.base c.core2 hI.1 ha hab k _).mpr
+    obtain ⟨bd, hbd, hbd0, ht0⟩ := (act_at_erase2 c.base c.core2 hI.1 ha hab (c.copies ha) k _).mpr
       ⟨e, he, hk, hd, os, hos, hpc, r, hr, rfl⟩
     rw [hP] at hbd
     have hbdl : bd.length = b.params.length - n := (length_mem_bindings hbd).trans hLlen

@@ -732,21 +732,29 @@ theorem flatMap_congr' {α β : Type} {f g : α → List β} :
       flatMap_congr' fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
 theorem options_read_congr {m : Nat} {cols : List Col} {r : Row} {read1 read2 : Src → Option Val}
-    {w : Write} (h : ∀ c ∈ w.choices, c.copy = none) :
+    {w : Write} (h : ∀ c ∈ w.choices, ∀ src, c.copy = some src → read1 src = read2 src) :
     w.options m cols r read1 = w.options m cols r read2 := by
   simp only [Write.options]
   apply flatMap_congr'
   intro c hc
-  simp [h c hc]
+  cases hcp : c.copy with
+  | none => simp [hcp]
+  | some src => simp [hcp, h c hc src hcp]
 
 end RdraIsh.Deep
 
 namespace RdraIsh.Deep
 
-/-- Without copies, `Act.post` never reads a parent. -/
+/-- Every copy of `a` reads the step's own row. -/
+def OwnCopies (a : Act) : Prop := ∀ w ∈ a.writes, ∀ c ∈ w.choices, (c.copy.all Src.isOwn) = true
+
+theorem OwnCopies.of_none {a : Act} (h : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) :
+    OwnCopies a := fun w hw c hc => by simp [h w hw c hc]
+
+/-- With copies from the row alone, `Act.post` never reads a parent. -/
 theorem post_parent_congr {a : Act} {m : Nat} {e : Ent} {h : Row → Guard → Bool}
     {p1 p2 : Row → Nat → Nat → Option Val} {owners : List (Option Nat)} {r : Row}
-    (hc : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) :
+    (hc : OwnCopies a) :
     a.post m e h p1 owners r = a.post m e h p2 owners r := by
   unfold Act.post
   split
@@ -756,7 +764,12 @@ theorem post_parent_congr {a : Act} {m : Nat} {e : Ent} {h : Row → Guard → B
     congr 1
     apply List.map_congr_left
     intro w hw
-    rw [options_read_congr (hc w hw)]
+    rw [options_read_congr fun c hcm src hsrc => ?_]
+    have := hc w hw c hcm
+    rw [hsrc] at this
+    cases src with
+    | own col => rfl
+    | parent k col => simp [Src.isOwn] at this
 
 end RdraIsh.Deep
 
@@ -768,7 +781,7 @@ structure Core0 (M : Model) : Prop where
   keys : ∀ e ∈ M.ents, e.keys = []
   other : ∀ a ∈ M.acts, a.other = none
   guards : ∀ a ∈ M.acts, ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []
-  copies : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none
+  copies : ∀ a ∈ M.acts, OwnCopies a
 
 theorem Core0.of {M : Model} (h : M.core0 = true) : Core0 M := by
   simp only [Model.core0, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true,

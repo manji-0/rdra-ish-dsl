@@ -271,6 +271,7 @@ def twoOk (M : Model) (a : Act) : Bool :=
   | none => true
   | some o =>
     a.guard.all (fun rd => rd.place != .other || rd.quants.isEmpty) &&
+    (a.writes ++ o.writes).all (·.choices.all (·.copy.isNone)) &&
     match o.link, M.ents[o.ent]? with
     | .parentOf k, some ce => match ce.keys[k]? with
       | some key => key.parent == a.ent &&

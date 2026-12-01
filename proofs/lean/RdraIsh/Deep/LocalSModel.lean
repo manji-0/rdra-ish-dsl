@@ -142,7 +142,7 @@ theorem post_rowHolds (M : Model) (s : State) {a : Act} {m : Nat} {e : Ent} {k :
     a.post m e (M.guardHolds s a.ent k none) (M.parentVal s a.ent) os r =
       a.post m e rowHolds (fun _ _ _ => none) os r := by
   rw [post_congr (h2 := rowHolds) fun x g hg' => guardHolds_row M s a.ent k x (hg g hg'),
-    post_parent_congr hcp]
+    post_parent_congr (OwnCopies.of_none hcp)]
 
 /-! ## The ordinary actions -/
 

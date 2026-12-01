@@ -134,7 +134,7 @@ theorem present_after_main {M : Model} {a : Act} {o : Other} {k : Nat} {eo : Ent
   obtain ⟨hil, hex⟩ := Act.ex_of_mem_slots hi
   have hmain := mainAct_mem ha h.other
   obtain ⟨p, -, -, -, rfl⟩ := (mem_post_nc (a := paramAct (mainAct a)) h.kind_ne
-    (h3.copies (mainAct a) hmain) r1).mp hr1
+    (h.copies.main) r1).mp hr1
   simp only [State.presentSlots, List.mem_filter, List.mem_range, State.length_rows_put]
   refine ⟨hil, ?_⟩
   rw [State.row_put_same _ _ _ _ (State.lt_length_of_rows' hil) hil]

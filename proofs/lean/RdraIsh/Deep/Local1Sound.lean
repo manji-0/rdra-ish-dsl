@@ -43,20 +43,12 @@ theorem options_vals {m : Nat} {cols : List Col} {r r' : Row} {read : Src → Op
 /-- The successors of a row with owners are those of the row without, with its owners: the
 ones the step binds on a create, the row's own otherwise. -/
 theorem post_owners {a : Act} {m : Nat} {e : Ent}
-    (hcopy : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) (os : List (Option Nat))
+    (_hcopy : OwnCopies a) (os : List (Option Nat))
     (r : Row) :
     a.post m e rowHolds (fun _ _ _ => none) os r =
       (a.post m e rowHolds (fun _ _ _ => none) [] { ex := r.ex, vals := r.vals }).map
         (fun x => { x with owners := if a.kind = .create then os else r.owners,
                            runs := if a.kind = .create then [] else r.runs }) := by
-  have hown : ∀ w ∈ a.writes, w.ownCopy = none := by
-    intro w hw
-    simp only [Write.ownCopy]
-    split
-    · rename_i c hc
-      have := hcopy w hw c (by simp [hc])
-      simp [this]
-    · rfl
   cases hk : a.kind with
   | delete =>
     simp only [Act.post, hk, rowHolds_eq_rh]
@@ -784,7 +776,7 @@ structure Core1 (M : Model) : Prop where
   splits : M.splits = []
   other : ∀ a ∈ M.acts, a.other = none
   guards : ∀ a ∈ M.acts, ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []
-  copies : ∀ a ∈ M.acts, ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none
+  copies : ∀ a ∈ M.acts, OwnCopies a
   parents : ∀ e ∈ M.ents, (e.keys.map (·.parent)).Nodup' = true
   parentLt : ∀ e ∈ M.ents, ∀ k ∈ e.keys, k.parent < M.ents.length
 
@@ -1069,7 +1061,16 @@ theorem readsParent_core1 {M : Model} (hc : Core1 M) {a : Act} (ha : a ∈ M.act
     simp only [List.any_eq_true] at hany
     obtain ⟨c, hc', hcond⟩ := hany
     have hcopy := hc.copies a ha w hw c hc'
-    simp only [hcopy, Bool.or_false] at hcond
+    simp only [Bool.or_eq_true] at hcond
+    replace hcond : ((c.guard.map fun g => g.any (·.place == .parent ki)).getD false) = true := by
+      rcases hcond with h | h
+      · exact h
+      · exfalso
+        split at h
+        · rename_i k col hcp
+          rw [hcp] at hcopy
+          simp [Src.isOwn] at hcopy
+        · simp at h
     cases hg : c.guard with
     | none => simp [hg] at hcond
     | some g =>
