@@ -389,7 +389,7 @@ for l in lines:
 if not planted:
     sys.exit("check-lean-deep: no built two-entity action to drop an owner assignment from")
 with open(out, "w") as f:
-    f.writelines(json.dumps(l) + "\n" for l in lines)
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
 print(planted[0])
 PY
 if out=$("$compile" "$work/planted-two.jsonl" 2>&1); then
@@ -431,7 +431,7 @@ for l in lines:
 if not planted:
     sys.exit("check-lean-deep: no built two-entity action to drop a link from")
 with open(out, "w") as f:
-    f.writelines(json.dumps(l) + "\n" for l in lines)
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
 print(planted[0])
 PY
 if out=$("$compile" "$work/planted-link.jsonl" 2>&1); then
@@ -474,7 +474,7 @@ for l in lines:
 if not planted:
     sys.exit("check-lean-deep: no built two-entity action to drop a child's choice guard from")
 with open(out, "w") as f:
-    f.writelines(json.dumps(l) + "\n" for l in lines)
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
 print(planted[0])
 PY
 if out=$("$compile" "$work/planted-childguard.jsonl" 2>&1); then
@@ -507,7 +507,7 @@ for l in lines:
 if not planted:
     sys.exit("check-lean-deep: no built two-entity action whose guard reads the other row")
 with open(out, "w") as f:
-    f.writelines(json.dumps(l) + "\n" for l in lines)
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
 print(planted[0])
 PY
 if out=$("$compile" "$work/planted-other-read.jsonl" 2>&1); then
@@ -554,7 +554,7 @@ for l in lines:
 if not planted:
     sys.exit("check-lean-deep: no built step that moves a child to its parent row")
 with open(out, "w") as f:
-    f.writelines(json.dumps(l) + "\n" for l in lines)
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
 print(planted[0])
 PY
 if out=$("$compile" "$work/planted-move.jsonl" 2>&1); then
@@ -594,7 +594,7 @@ for l in lines:
 if not planted:
     sys.exit("check-lean-deep: no split use case's second step to drop the run guard from")
 with open(out, "w") as f:
-    f.writelines(json.dumps(l) + "\n" for l in lines)
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
 print(planted[0])
 PY
 if out=$("$compile" "$work/planted-run.jsonl" 2>&1); then
@@ -632,7 +632,7 @@ for l in lines:
 if not planted:
     sys.exit("check-lean-deep: no split use case's first step with a read of another row to drop")
 with open(out, "w") as f:
-    f.writelines(json.dumps(l) + "\n" for l in lines)
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
 print(planted[0])
 PY
 if out=$("$compile" "$work/planted-split-read.jsonl" 2>&1); then
