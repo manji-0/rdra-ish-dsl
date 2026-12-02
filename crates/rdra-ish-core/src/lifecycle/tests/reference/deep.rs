@@ -50,6 +50,14 @@ fn line(name: &str, model: &SemanticModel, b: &Bounds) -> Result<serde_json::Val
 /// (`gen::path_model`), so that `deep-check` holds Lean's `Model.pathsOk` to the builder on them.
 const MULTI: usize = 100;
 const BRANCHING: usize = 40;
+/// The floors of the lines with a path through the parent of the other row a step writes
+/// (Lean's `Bound.otherParent`), and with a write's `.when` guard along a path (`At.along`,
+/// `GuardPath.onWrite`), so that `deep-check` holds those readings to the builder too.
+const OTHER_PARENT: usize = 30;
+const ON_WRITE: usize = 50;
+/// The floor of the lines where that parent is on an `.optional()` key of a created other row,
+/// which the step binds only for the path (Lean's `Model.succBound`).
+const OTHER_BINDS: usize = 15;
 
 /// Writes the lines to the file `RDRA_LEAN_DEEP` names.
 #[test]
@@ -60,8 +68,10 @@ fn dump_deep_models() {
     let (mut written, mut skipped) = (0, std::collections::BTreeMap::<String, usize>::new());
     // The lines with an `after` read along a guard's path, and those whose run breaks one.
     let (mut joined, mut broken) = (0, 0);
-    // The lines with a guard path of two hops or more, and with one that branches.
+    // The lines with a guard path of two hops or more, and with one that branches; with a path
+    // through the other row's parent, and with a write's guard along a path.
     let (mut multi, mut branching) = (0, 0);
+    let (mut other_parent, mut on_write, mut other_binds) = (0, 0, 0);
     let mut take = |name: &str, model: &SemanticModel, b: &Bounds| match line(name, model, b) {
         Ok(v) => {
             writeln!(out, "{v}").expect("a line");
@@ -81,6 +91,31 @@ fn dump_deep_models() {
             };
             if paths.iter().any(branches) {
                 branching += 1;
+            }
+            let through_other = |g: &serde_json::Value| {
+                (g["nodes"].as_array().expect("nodes").iter())
+                    .any(|n| n["row"]["bound"]["b"].get("otherParent").is_some())
+            };
+            if paths.iter().any(through_other) {
+                other_parent += 1;
+            }
+            let model = &v["model"];
+            let binds = |g: &serde_json::Value| {
+                let other = &model["acts"][g["act"].as_u64().unwrap_or(0) as usize]["other"];
+                let keys = &model["ents"][other["ent"].as_u64().unwrap_or(0) as usize]["keys"];
+                g["step"].is_null()
+                    && other["kind"] == "create"
+                    && (g["nodes"].as_array().expect("nodes").iter()).any(|n| {
+                        let k = &n["row"]["bound"]["b"]["otherParent"]["key"];
+                        k.as_u64()
+                            .is_some_and(|k| keys[k as usize]["optional"] == true)
+                    })
+            };
+            if paths.iter().any(binds) {
+                other_binds += 1;
+            }
+            if paths.iter().any(|g| g["onWrite"] == true) {
+                on_write += 1;
             }
             let afters = v["model"]["afters"].as_array().expect("afters");
             let along = |a: &serde_json::Value| {
@@ -134,7 +169,7 @@ fn dump_deep_models() {
         }
     }
     eprintln!(
-        "{written} models written, {joined} with an after read along a guard's path, {broken} of them broken; {multi} with a guard path of two hops or more, {branching} with a branching one"
+        "{written} models written, {joined} with an after read along a guard's path, {broken} of them broken; {multi} with a guard path of two hops or more, {branching} with a branching one; {other_parent} with a path through the other row's parent ({other_binds} on an optional key of a created row), {on_write} with a write's guard along a path"
     );
     for (why, n) in &skipped {
         eprintln!("  skipped {n}: {why}");
@@ -147,5 +182,9 @@ fn dump_deep_models() {
     assert!(
         multi >= MULTI && branching >= BRANCHING,
         "{multi} models with a guard path of two hops or more, {branching} with a branching one"
+    );
+    assert!(
+        other_parent >= OTHER_PARENT && other_binds >= OTHER_BINDS && on_write >= ON_WRITE,
+        "{other_parent} models with a path through the other row's parent, {other_binds} of them on an optional key of a created row, {on_write} with a write's guard along a path"
     );
 }

@@ -2769,13 +2769,17 @@ impl ActBuilder<'_> {
         for (i, &f) in from.iter().enumerate() {
             links.push(Some((f, hop(self.ents, path[f], path[i + 1])?)));
         }
-        // A hop from a row the step creates to its parent binds that parent.
+        // A hop from a row the step creates to its parent binds that parent, unless the
+        // parent is the other row the step writes, which the key between them names (D7).
         for (n, link) in links.iter().enumerate() {
             let Some((f, h)) = *link else { continue };
-            let (child, key) = match h {
-                Hop::Up(k) => (f, k),
-                Hop::Down(k) => (n, k),
+            let (child, key, parent) = match h {
+                Hop::Up(k) => (f, k, n),
+                Hop::Down(k) => (n, k, f),
             };
+            if param(path[parent]).is_some() {
+                continue;
+            }
             let created = param(path[child]).filter(|&i| self.params[i].kind == Kind::Create);
             if let Some(i) = created {
                 let pp = ParentParam { param: i, key };

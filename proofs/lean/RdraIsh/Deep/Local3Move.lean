@@ -215,7 +215,7 @@ theorem succ2_splitR {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       h.kind (h.copies.main) h.okind hcpo
       (fun x y w hw c hc g hg => guardHolds_other_row M s a.ent i j x y (h.guards w hw c hc g hg))
       h.link
-      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hmpost e i r1]
+      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg) (h3.noAlong hmain g hg)), hmpost e i r1]
     simp only [readRow, h.okind, reduceCtorEq, ↓reduceIte]
     constructor
     · rintro ⟨⟨hm, q, hq, hqg, rfl⟩, ho⟩
@@ -223,7 +223,7 @@ theorem succ2_splitR {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
     · rintro ⟨hm, r2', hr2', rfl⟩
       obtain ⟨⟨q, hq, hqg, rfl⟩, ho⟩ := (hchild j r2').mp hr2'
       exact ⟨⟨hm, q, hq, hqg, rfl⟩, ho⟩
-  unfold Model.succ2
+  unfold Model.succ2 Model.succ2R
   rw [h.oent]
   cases he : M.ents[a.ent]? with
   | none => simp
@@ -387,7 +387,7 @@ theorem succ2_splitO {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
       mem_post2 (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) hkd
       (h.copies.main) h.okind h.owrites h.link
-      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hmpost e i r1]
+      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg) (h3.noAlong hmain g hg)), hmpost e i r1]
     simp only [readRow, h.okind, ↓reduceIte]
     constructor
     · rintro ⟨⟨hm, q, hq, rfl⟩, ho⟩
@@ -398,7 +398,7 @@ theorem succ2_splitO {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       exact ⟨⟨hm, q, hq, rfl⟩, by rw [rowHolds_moveRow]; exact ho⟩
   have hopt' : ∀ ki kk, eo.keys[ki]? = some kk → ki ≠ k → kk.optional = true :=
     fun ki kk hkk _ => h.opt kk (List.mem_of_getElem? hkk)
-  unfold Model.succ2
+  unfold Model.succ2 Model.succ2R
   rw [h.oent]
   cases he : M.ents[a.ent]? with
   | none => simp

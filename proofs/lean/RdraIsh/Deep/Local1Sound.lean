@@ -13,13 +13,6 @@ namespace RdraIsh.Deep
 
 /-! ## A step's row reads its values, not its owners -/
 
-theorem Expr.eval_vals {x y : Row} (h : x.vals = y.vals) : ∀ φ : Expr, φ.eval x = φ.eval y
-  | .atom a => by simp [Expr.eval, Atom.eval, Row.get, h]
-  | .not φ => by simp [Expr.eval, Expr.eval_vals h φ]
-  | .and φ ψ => by simp [Expr.eval, Expr.eval_vals h φ, Expr.eval_vals h ψ]
-  | .or φ ψ => by simp [Expr.eval, Expr.eval_vals h φ, Expr.eval_vals h ψ]
-  | .tt => rfl
-
 theorem rowHolds_vals {x y : Row} (h : x.vals = y.vals) (g : Guard) :
     rowHolds x g = rowHolds y g := by
   simp only [rowHolds]

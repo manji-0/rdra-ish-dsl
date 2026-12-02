@@ -738,3 +738,56 @@ fn the_builder_agrees_with_the_reference_on_along_paths() {
     tally.report("along paths");
     assert_eq!(tally.systems, 2 * cases.len());
 }
+
+/// A row a step creates on an `.optional()` key binds the parent a `.when` guard of one of its
+/// writes reads along a path, as it binds one the use case's own guard reads (D7 `Parent`): the
+/// build linked such a row only for the use case's guards, so the `.when` path never held and
+/// the step never ran, where the reference ran it. The step creates the row alone, and beside
+/// a child of it (the parent is then the other row's).
+#[test]
+fn a_when_along_a_path_binds_a_created_rows_optional_parent() {
+    let src = |writes: &str, path: &str| {
+        format!(
+            "entity G \"G\" {{\n  id: Int @pk\n  c: Bool @default(true)\n}}\n\
+             entity D \"D\" {{\n  id: Int @pk\n  n: Int @null\n}}\n\
+             entity A \"A\" {{\n  id: Int @pk\n  n: Int @null\n}}\n\
+             relate(A, G, N:1).optional()\nrelate(D, A, N:1)\n\
+             usecase MakeG \"make\"\ncreates(MakeG, G)\n\
+             usecase Go \"go\"\n{writes}\
+             condition Q \"q\"\nholds(Q, G.c == true).along({path})\n"
+        )
+    };
+    let cases = [
+        (
+            "alone",
+            src("creates(Go, A)\nsets(Go, A.n == 1).when(Q)\n", "A, G"),
+        ),
+        (
+            "beside a child",
+            src(
+                "creates(Go, D)\ncreates(Go, A)\nsets(Go, D.n == 1).when(Q)\n",
+                "D, A, G",
+            ),
+        ),
+    ];
+    let mut tally = Tally::default();
+    for (name, src) in &cases {
+        let model = try_model(src).unwrap_or_else(|| panic!("{name}: the model builds"));
+        for n in [1, 2] {
+            let b = bounds(n, 1);
+            let built = TransitionSystem::build(&model, b.clone(), &Scope::ALL);
+            let run = (built.ts.decoded_run(MOST_STATES)).expect("a run");
+            assert!(
+                run.edges.iter().any(|(_, a, _)| a == "Go"),
+                "{name} at {n}: Go never steps"
+            );
+            let outcome = compare(&model, &b);
+            if let Outcome::Skipped(why) = &outcome {
+                panic!("{name} at {n}: skipped: {why}");
+            }
+            tally.add(name, &b, outcome);
+        }
+    }
+    tally.report("a .when path through a created row's optional parent");
+    assert_eq!(tally.systems, 2 * cases.len());
+}

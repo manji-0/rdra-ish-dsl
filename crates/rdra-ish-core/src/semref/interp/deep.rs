@@ -6,6 +6,8 @@
 //! The rules the keys add are not written: Lean derives them from each key's shape
 //! (`Model.keyRules`), and the comparison of the violated sets checks the two derivations agree.
 
+use std::collections::BTreeMap;
+
 use serde_json::{json, Value};
 
 use super::{
@@ -87,8 +89,9 @@ fn kind(k: Kind) -> Value {
 
 /// An `.along(..)` path of `act` as Lean's `PathGuard`: per node its row (`bound`, read as
 /// the guard reads it, or a `witness`), its atoms, and the node it hangs off with the hop to
-/// it, which names the entity it reaches. `Err` for a node Lean's `Bound` has no place for in
-/// a guard: the parent of the other row.
+/// it, which names the entity it reaches. A parent row is the step's row's (`parent`) or the
+/// other row's (`otherParent`, which names the parent's entity). `Err` for a node Lean's
+/// `Bound` has no place for in a guard: an earlier row.
 fn path(ents: &[Ent], act: &Act, nodes: &[Node]) -> Result<Value, String> {
     let bound = |b: Bind| -> Result<(Value, usize), String> {
         Ok(match b {
@@ -98,11 +101,12 @@ fn path(ents: &[Ent], act: &Act, nodes: &[Node]) -> Result<Value, String> {
             ),
             Bind::Parent(j) => {
                 let pp = &act.parents[j];
-                if pp.param != 0 {
-                    return Err("an .along path through the parent of the other row".into());
-                }
-                let parent = ents[act.params[0].ent].keys[pp.key].parent;
-                (json!({ "parent": { "key": pp.key } }), parent)
+                let parent = ents[act.params[pp.param].ent].keys[pp.key].parent;
+                let place = match pp.param {
+                    0 => json!({ "parent": { "key": pp.key } }),
+                    _ => json!({ "otherParent": { "key": pp.key, "parent": parent } }),
+                };
+                (place, parent)
             }
             Bind::Earlier(_) => return Err("a guard's .along path through an earlier row".into()),
         })
@@ -148,10 +152,37 @@ fn path_parents(ents: &[Ent], act: &Act) -> Vec<Value> {
         .collect()
 }
 
+/// Where the `.along(..)` paths of the `.when` guards of one action's writes go: Lean's
+/// `Model.paths`, each marked `onWrite` and naming the action as `act` and `step` do, once per
+/// path of `Act::paths`.
+struct WritePaths<'a> {
+    ents: &'a [Ent],
+    paths: &'a mut Vec<Value>,
+    act: Value,
+    step: Value,
+    written: BTreeMap<usize, usize>,
+}
+
+impl WritePaths<'_> {
+    /// The index in `Model.paths` of the path `act.paths[p]`, written on first use.
+    fn index(&mut self, act: &Act, p: usize) -> Result<usize, String> {
+        if let Some(&i) = self.written.get(&p) {
+            return Ok(i);
+        }
+        let nodes = path(self.ents, act, &act.paths[p])?;
+        self.paths.push(json!({
+            "act": self.act, "step": self.step, "nodes": nodes, "onWrite": true,
+        }));
+        self.written.insert(p, self.paths.len() - 1);
+        Ok(self.paths.len() - 1)
+    }
+}
+
 /// A guard of `act`; `Err` for a read Lean's `At` has no place for: the parent or a child of
-/// the other row. Its `.along(..)` paths are not reads: `to_deep_json` writes them, and a
-/// choice's guard along a path is refused, since Lean's `Model.paths` guards actions only.
-fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
+/// the other row. An `.along(..)` path of the action's own guard is not a read: `to_deep_json`
+/// writes it to `Model.paths` (`paths` is `None`). One of a write's `.when` guard is a read
+/// (`At.along`) of the path `paths` writes there.
+fn guard(act: &Act, g: &[Read], mut paths: Option<&mut WritePaths>) -> Result<Value, String> {
     let mut out = Vec::new();
     for r in g {
         let place = match &r.at {
@@ -167,7 +198,10 @@ fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
             At::Child { ent, key, param: 0 } => json!({ "child": { "ent": ent, "key": key } }),
             At::Child { .. } => return Err("a guard on a child of the other row".into()),
             At::Free(e) => json!({ "free": { "ent": e } }),
-            At::Along(_) => continue,
+            At::Along(p) => match paths.as_deref_mut() {
+                None => continue,
+                Some(w) => json!({ "along": { "i": w.index(act, *p)? } }),
+            },
         };
         out.push(json!({
             "place": place,
@@ -178,7 +212,7 @@ fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
     Ok(Value::Array(out))
 }
 
-fn choice(act: &Act, param: usize, c: &Choice) -> Result<Value, String> {
+fn choice(act: &Act, param: usize, c: &Choice, paths: &mut WritePaths) -> Result<Value, String> {
     let copy = match (&c.copy, param) {
         (None, _) => Value::Null,
         (Some((At::Param(0), col)), 0) => json!({ "own": { "col": col } }),
@@ -187,34 +221,31 @@ fn choice(act: &Act, param: usize, c: &Choice) -> Result<Value, String> {
         }
         _ => return Err("a copy into or from the other row".into()),
     };
-    if (c.guard.iter().flatten()).any(|r| matches!(r.at, At::Along(_))) {
-        return Err("a choice's guard along an .along path".into());
-    }
     Ok(json!({
         "val": val(&c.val),
         "isPresent": false,
-        "guard": c.guard.as_ref().map(|g| guard(act, g)).transpose()?,
+        "guard": c.guard.as_ref().map(|g| guard(act, g, Some(paths))).transpose()?,
         "source": c.from.as_ref().map(val),
         "copy": copy,
     }))
 }
 
 /// The writes of `act`'s row `param`, one per column in the order they come.
-fn writes(act: &Act, param: usize) -> Result<Value, String> {
+fn writes(act: &Act, param: usize, paths: &mut WritePaths) -> Result<Value, String> {
     let mut out = Vec::new();
     for (p, col, choices) in &act.writes {
         if *p != param {
             continue;
         }
         let choices = (choices.iter())
-            .map(|c| choice(act, param, c))
+            .map(|c| choice(act, param, c, paths))
             .collect::<Result<Vec<_>, _>>()?;
         out.push(json!({ "col": col, "choices": choices }));
     }
     Ok(Value::Array(out))
 }
 
-fn act(ents: &[Ent], a: &Act) -> Result<Value, String> {
+fn act(ents: &[Ent], a: &Act, paths: &mut WritePaths) -> Result<Value, String> {
     let other = match a.params.len() {
         1 => Value::Null,
         2 => {
@@ -226,20 +257,20 @@ fn act(ents: &[Ent], a: &Act) -> Result<Value, String> {
             json!({
                 "ent": a.params[1].ent,
                 "kind": kind(a.params[1].kind),
-                "writes": writes(a, 1)?,
+                "writes": writes(a, 1, paths)?,
                 "link": link,
             })
         }
         n => return Err(format!("a use case that writes {n} rows")),
     };
-    let mut reads = guard(a, &a.guard)?;
+    let mut reads = guard(a, &a.guard, None)?;
     (reads.as_array_mut().expect("reads")).extend(path_parents(ents, a));
     Ok(json!({
         "name": a.name,
         "ent": a.params[0].ent,
         "kind": kind(a.params[0].kind),
         "guard": reads,
-        "writes": writes(a, 0)?,
+        "writes": writes(a, 0, paths)?,
         "other": other,
     }))
 }
@@ -291,21 +322,31 @@ impl RefModel {
         let mut splits: Vec<Value> = (self.splits.iter())
             .map(|id| json!({ "name": id, "steps": [] }))
             .collect();
-        // Each action's `.along(..)` paths, as Lean's `GuardPath`s naming it.
+        // Each action's `.along(..)` paths, as Lean's `GuardPath`s naming it: its guard's,
+        // then its writes' (`WritePaths`).
         let mut paths = Vec::new();
-        let mut push_paths = |a: &Act, at: Value, step: Value| -> Result<(), String> {
+        let ref_ents = &self.ents;
+        let mut deep_act = |a: &Act, at: Value, step: Value| -> Result<Value, String> {
             for r in &a.guard {
                 if let At::Along(p) = r.at {
-                    let nodes = path(&self.ents, a, &a.paths[p])?;
-                    paths.push(json!({ "act": at, "step": step, "nodes": nodes }));
+                    let nodes = path(ref_ents, a, &a.paths[p])?;
+                    paths
+                        .push(json!({ "act": at, "step": step, "nodes": nodes, "onWrite": false }));
                 }
             }
-            Ok(())
+            let mut w = WritePaths {
+                ents: ref_ents,
+                paths: &mut paths,
+                act: at,
+                step,
+                written: BTreeMap::new(),
+            };
+            act(ref_ents, a, &mut w)
         };
         for a in &self.acts {
             let Some(r) = &a.run else {
-                push_paths(a, json!(acts.len()), Value::Null)?;
-                acts.push(act(&self.ents, a)?);
+                let deep = deep_act(a, json!(acts.len()), Value::Null)?;
+                acts.push(deep);
                 continue;
             };
             // Lean's `Split` steps each write one entity.
@@ -316,8 +357,7 @@ impl RefModel {
             if steps.len() != r.step {
                 return Err("split steps out of order".into());
             }
-            push_paths(a, json!(r.split), json!(r.step))?;
-            steps.push(act(&self.ents, a)?);
+            steps.push(deep_act(a, json!(r.split), json!(r.step))?);
         }
         let rules: Vec<Value> = (self.rules.iter())
             .filter_map(|r| {
@@ -343,8 +383,7 @@ impl RefModel {
     /// An `after` assertion as Lean's `After`: its anchor, the index of its use case among
     /// the use cases that are not split or of its split use case; a `row` read per bound node,
     /// an `along` read per chain of witnesses from one, and an `every` read per entity read on
-    /// every present row. `Err` for a witness two others hang off, and for a row Lean's
-    /// `Bound` has no place for: the parent of the other row.
+    /// every present row. `Err` for a witness two others hang off.
     fn after_json(&self, x: &After) -> Result<Value, String> {
         let a = &self.acts[x.act];
         let anchor = match &a.run {
@@ -363,7 +402,11 @@ impl RefModel {
                 Bind::Parent(j) if a.parents[j].param == 0 => {
                     json!({ "parent": { "key": a.parents[j].key } })
                 }
-                Bind::Parent(_) => return Err("an after read of the other row's parent".into()),
+                Bind::Parent(j) => {
+                    let pp = &a.parents[j];
+                    let parent = self.ents[a.params[pp.param].ent].keys[pp.key].parent;
+                    json!({ "otherParent": { "key": pp.key, "parent": parent } })
+                }
                 Bind::Earlier(i) => {
                     let r = a.run.as_ref().expect("an earlier row of a split step");
                     json!({ "earlier": { "ent": r.earlier[i] } })
@@ -411,9 +454,9 @@ impl RefModel {
         Self::rows_json(s)
     }
 
-    /// Whether a guard of some action reads an `.along(..)` path, which `to_deep_json` writes
-    /// as Lean's `Model.paths`: outside the local checks of the built system
-    /// (`Model.pathFree`), which `deep-compile-check` counts apart.
+    /// Whether a guard of some action or of one of its writes reads an `.along(..)` path,
+    /// which `to_deep_json` writes as Lean's `Model.paths`: outside the local checks of the
+    /// built system (`Model.pathFree`), which `deep-compile-check` counts apart.
     pub fn reads_along(&self) -> bool {
         self.acts.iter().any(|a| !a.paths.is_empty())
     }
