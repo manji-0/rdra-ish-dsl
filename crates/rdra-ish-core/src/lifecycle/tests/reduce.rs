@@ -3065,3 +3065,64 @@ fn a_class_move_with_no_s_path_is_a_replay_error() {
         "the move back is state {back}"
     );
 }
+
+/// A client and a server that each wait on the other's status, both of which cycle: the
+/// client's cone holds the server, whose actions read the client's status, which is not
+/// monotone, so the reduction keeps the server in T (#682).
+const CLIENT_SERVER: &str = r#"
+entity Client "客" { id: Int @pk  status: Enum(idle, waiting, done) @default(idle) }
+entity Server "主" { id: Int @pk  status: Enum(ready, busy) @default(ready) }
+usecase Send "送る"
+usecase Serve "受ける"
+usecase Reply "返す"
+usecase Reset "戻す"
+usecase Restart "やり直す"
+transitions(Send, Client.status, idle -> waiting)
+transitions(Serve, Server.status, ready -> busy)
+transitions(Reply, Client.status, waiting -> done)
+transitions(Reset, Server.status, busy -> ready)
+transitions(Restart, Client.status, done -> idle)
+condition ServerReady "主が空いている"
+holds(ServerReady, Server.status == ready)
+applies_to(ServerReady, Send)
+condition ClientWaiting "客が待っている"
+holds(ClientWaiting, Client.status == waiting)
+applies_to(ClientWaiting, Serve)
+condition ServerBusy "主が受けた"
+holds(ServerBusy, Server.status == busy)
+applies_to(ServerBusy, Reply)
+condition ClientDone "客が受け取った"
+holds(ClientDone, Client.status == done)
+applies_to(ClientDone, Reset)
+"#;
+
+/// The report of #682 names the client's status as the var the server reads back: the
+/// reduction keeps the server in T, and the split that leaves readers of T in S leaves the
+/// server out. A sub-lifecycle the reduction already splits off is not reported.
+#[test]
+fn the_mutual_split_names_what_a_sub_lifecycle_reads_back() {
+    let model = model_from(CLIENT_SERVER);
+    let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+    let client = entity_target(&ts, "Client");
+    let (sys, local) = ts.cone_system(&ts.target_cone(client), [ts.target_seed(client)]);
+    assert!(
+        sys.reduced(&local, Caps::VERIFY).reduction().is_none(),
+        "the server reads the client's status, which cycles"
+    );
+    let m = sys
+        .mutual_split(&local)
+        .expect("a smaller T without the read-back rule");
+    assert!(m.t.len() < m.t_reduced);
+    let back: Vec<String> = m.back.iter().map(|v| sys.qualified_name(*v)).collect();
+    assert_eq!(back, ["Client.status"]);
+
+    let gate = model_from(GATE);
+    let ts = TransitionSystem::build(&gate, Bounds::VERIFY, &Scope::ALL).ts;
+    let job = entity_target(&ts, "Job");
+    let (sys, local) = ts.cone_system(&ts.target_cone(job), [ts.target_seed(job)]);
+    assert!(sys.reduced(&local, Caps::VERIFY).reduction().is_some());
+    assert!(
+        sys.mutual_split(&local).is_none(),
+        "the gate already reduces"
+    );
+}
