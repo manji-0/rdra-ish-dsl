@@ -40,11 +40,20 @@ impl Offsets {
         }
     }
 
-    /// The starts of a list built a row at a time: `[0]`, then `push` the length after each.
-    pub(crate) fn new() -> Self {
+    /// The starts of a list built a row at a time, with room for `rows` rows: `[0]`, then
+    /// `push` the length after each.
+    pub(crate) fn with_rows(rows: usize) -> Self {
         match cfg!(feature = "wide-edges") {
-            false => Offsets::Four(vec![0]),
-            true => Offsets::Eight(vec![0]),
+            false => {
+                let mut v = Vec::with_capacity(rows + 1);
+                v.push(0);
+                Offsets::Four(v)
+            }
+            true => {
+                let mut v = Vec::with_capacity(rows + 1);
+                v.push(0);
+                Offsets::Eight(v)
+            }
         }
     }
 
@@ -132,7 +141,7 @@ mod tests {
             cfg!(feature = "wide-edges")
         );
 
-        let mut built = Offsets::new();
+        let mut built = Offsets::with_rows(4);
         for end in [4, 9, u32::MAX as usize + 7, u32::MAX as usize + 9] {
             built.push(end);
         }

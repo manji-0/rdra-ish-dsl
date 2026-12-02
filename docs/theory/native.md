@@ -211,8 +211,9 @@ for a fixed sequence it is the same on every machine and thread count. Kani prov
 `store_bytes` never overflows; that each of its terms only grows, from which `store_bytes`,
 a saturating sum of products of those terms, all at least 0, does too (the harness
 `store_bytes_only_grows` does not call `store_bytes` itself); and that without the lists of
-segments it never counts more than a simpler model that charges an 8-byte parent per state
-and a 12-byte edge in doubling `Vec`s (the lists, 24 bytes a slot past `2 * SEG` rows, can make
+segments, on a run of at most `u32::MAX` edges, it never counts more than a simpler model
+that charges an 8-byte parent per state and a 12-byte edge in doubling `Vec`s (past that the
+first-edge index and the parent edge are 8 bytes each, `edges::EdgeNums`; the lists, 24 bytes a slot past `2 * SEG` rows, can make
 it count more at a power of two, as `store_bytes_is_at_most_the_model_before`'s comment says);
 the unit
 test `store_bytes_models_the_store_a_run_counts` (main only) holds the model above what a run counts.

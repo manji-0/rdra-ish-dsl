@@ -16,7 +16,9 @@ shadow = []
 # (#296, `src/perf.rs`); a release build leaves it off.
 perf = []
 # Edge numbers held as `u64` from a run's first edge, as a run past 2^32 edges holds them
-# (#699), so the tests read that path on small runs; a release build leaves it off.
+# (#699), so the tests read that path on small runs; a release build leaves it off. Not with
+# `shadow`, whose twin numbers edges as `u32` and whose byte check holds a run to the bytes
+# of that width.
 wide-edges = []
 
 [dependencies]

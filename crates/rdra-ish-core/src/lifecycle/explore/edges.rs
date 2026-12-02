@@ -751,6 +751,29 @@ impl StepEnds {
 mod tests {
     use super::*;
 
+    /// A run that keeps no edge list numbers no edge: past `u32::MAX` moves it still admits
+    /// states and reads their parents back (#699). Not under `shadow`, whose twin numbers
+    /// every edge as a `u32`.
+    #[cfg(not(feature = "shadow"))]
+    #[test]
+    fn a_run_without_an_edge_list_goes_past_u32_moves() {
+        let mut steps = Steps::new(false);
+        steps.admit(None);
+        steps.moves = u64::from(u32::MAX) + 5;
+        steps.admit(Some((0, 7)));
+        steps.push(0, 1, 7);
+        assert_eq!(steps.moves(), u64::from(u32::MAX) + 6);
+        assert_eq!(steps.parent(0), None);
+        assert_eq!(
+            steps.parent(1),
+            Some(Edge {
+                from: 0,
+                to: 1,
+                binding: 7
+            })
+        );
+    }
+
     /// Edge numbers past `u32::MAX` read back as pushed, those before them too, and the
     /// searches over them find what a slice's find (#699).
     #[test]

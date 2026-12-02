@@ -160,7 +160,7 @@ impl<'r> Product<'r> {
             .collect();
         let n = run.run.states.len();
         let edges = run.run.edges();
-        let mut en_start = Offsets::new();
+        let mut en_start = Offsets::with_rows(n);
         let mut en = Vec::new();
         let mut moves_on = vec![false; n];
         for r in 0..id32(n) {
