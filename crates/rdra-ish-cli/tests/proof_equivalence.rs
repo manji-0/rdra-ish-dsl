@@ -433,7 +433,7 @@ fn no_proved_rule_has_a_bounded_counterexample() {
             wider_int(),
         ));
     }
-    report_skipped("the samples", &not_compared, 130);
+    report_skipped("the samples", &not_compared, 135);
     assert!(proved_total > 0, "no sample rule was proved");
     assert_eq!(
         domain_unproved,

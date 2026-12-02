@@ -1,0 +1,110 @@
+module buc.oidc_signin
+
+import shared.actors
+import shared.biz
+import shared.protocol
+
+// Protocol layer. Core §3.1: the Authorization Code Flow, split between its two parties. The
+// microblog starts and finishes the sign-in on its session; the OP issues and redeems the code
+// on its own rows. Each side waits for the other: the OP serves only a session that is
+// waiting for it, and the session is signed in only once the OP's access token is valid.
+
+buc BucSignIn "Sign in through the OP"
+  description "The member starts a sign-in at the microblog and authenticates at the OP, which returns a code; the microblog redeems it for an access token and a refresh token and signs the member in."
+
+usecase StartSignIn "Start the sign-in"
+  description "The member clicks Sign in; the microblog sends the browser to the OP's authorization endpoint (Core §3.1.2.1)."
+
+usecase IssueCode "Issue an authorization code"
+  description "The member authenticates at the OP, which redirects back with a code (Core §3.1.2.5). A code issued earlier in the slot is replaced."
+
+usecase ExpireCode "Expire an unredeemed code" description "A code no one redeemed reaches its lifetime."
+
+usecase RedeemCode "Redeem the code for tokens"
+  description "The microblog posts the code to the token endpoint; the OP marks it redeemed and issues an access token and a new refresh token family (Core §3.1.3)."
+
+usecase CompleteSignIn "Complete the sign-in" description "The microblog stores the tokens and signs the member in."
+
+screen SignInScreen "Sign-in page"
+screen HomeScreen "Home"
+
+performs(Member, StartSignIn)
+performs(Member, IssueCode)
+performs(MicroblogBackend, RedeemCode)
+performs(MicroblogBackend, CompleteSignIn)
+belongs(BucSignIn, SignInWithOp)
+
+contains(BucSignIn, StartSignIn)
+contains(BucSignIn, IssueCode)
+contains(BucSignIn, ExpireCode)
+contains(BucSignIn, RedeemCode)
+contains(BucSignIn, CompleteSignIn)
+
+displays(StartSignIn, SignInScreen)
+displays(CompleteSignIn, HomeScreen)
+navigates(SignInScreen, HomeScreen).via(CompleteSignIn)
+
+// The OP side reads the session; the RP side reads the tokens.
+condition SessionAuthorizing "The microblog is waiting for the OP"
+holds(SessionAuthorizing, AppSession.status == authorizing)
+
+condition TokensIssued "The OP issued a valid access token"
+holds(TokensIssued, AccessToken.status == valid).along(AppSession, Grant, AccessToken)
+
+// ── The microblog ────────────────────────────────────────
+
+updates(StartSignIn, AppSession)
+transitions(StartSignIn, AppSession.status, anonymous -> authorizing)
+
+updates(CompleteSignIn, AppSession)
+reads(CompleteSignIn, AccessToken)
+transitions(CompleteSignIn, AppSession.status, authorizing -> authenticated)
+applies_to(TokensIssued, CompleteSignIn)
+
+// ── The OP ───────────────────────────────────────────────
+
+updates(IssueCode, Grant)
+updates(IssueCode, AuthorizationCode)
+reads(IssueCode, AppSession)
+transitions(IssueCode, AuthorizationCode.status, (none, issued, redeemed, expired) -> issued)
+applies_to(SessionAuthorizing, IssueCode)
+
+triggers(CodeLifetime, ExpireCode)
+updates(ExpireCode, AuthorizationCode)
+transitions(ExpireCode, AuthorizationCode.status, issued -> expired)
+
+// A new sign-in starts a new token family: whatever the slot held is replaced.
+updates(RedeemCode, Grant)
+updates(RedeemCode, AuthorizationCode)
+updates(RedeemCode, AccessToken)
+updates(RedeemCode, RefreshToken)
+reads(RedeemCode, AppSession)
+transitions(RedeemCode, AuthorizationCode.status, issued -> redeemed)
+transitions(RedeemCode, AccessToken.status, (none, valid, expired, revoked) -> valid)
+transitions(RedeemCode, RefreshToken.status, (none, active, rotated, revoked) -> active)
+applies_to(SessionAuthorizing, RedeemCode)
+
+flow SignInFlow "Sign-in"
+step StartStep "The member starts the sign-in"
+step AuthorizeStep "The member authenticates at the OP"
+step RedeemStep "The microblog redeems the code"
+step CompleteStep "The member is signed in"
+step CodeExpiryStep "The code expires before it is redeemed"
+
+contains(BucSignIn, SignInFlow)
+contains(SignInFlow, StartStep)
+contains(SignInFlow, AuthorizeStep)
+contains(SignInFlow, RedeemStep)
+contains(SignInFlow, CompleteStep)
+contains(SignInFlow, CodeExpiryStep)
+precedes(StartStep, AuthorizeStep)
+precedes(AuthorizeStep, RedeemStep)
+precedes(RedeemStep, CompleteStep)
+excepts(RedeemStep, CodeExpiryStep)
+precedes(CodeExpiryStep, AuthorizeStep)
+covers(StartStep, StartSignIn)
+covers(AuthorizeStep, IssueCode)
+covers(RedeemStep, RedeemCode)
+covers(CompleteStep, CompleteSignIn)
+covers(CodeExpiryStep, ExpireCode)
+covers(CodeExpiryStep, CodeLifetime)

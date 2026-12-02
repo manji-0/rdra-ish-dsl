@@ -1,0 +1,16 @@
+%% rdra-ish diagram=context scope=whole model=samples/microblog-oidc
+%% kinds: actor system
+%% omitted: buc usecase
+flowchart LR
+  actor__Member(["Microblog member"]):::actor
+  %% desc actor__Member: Signs in through the OP, writes, publishes, edits, and deletes posts, likes posts, and signs out.
+  actor__MicroblogBackend(["Microblog backend (the RP)"]):::actor
+  %% desc actor__MicroblogBackend: Redeems the authorization code, keeps the member's session, refreshes the tokens when the access token expires, and revokes them at sign-out.
+  system__Model["システム"]:::system
+  %% synthesized system__Model: no system is declared
+  actor__Member -.->|Like posts、Write and publish posts、Sign in through the OP、Sign out| system__Model
+  %% derived actor__Member -> system__Model via buc__BucLikes,buc__BucPosts,buc__BucSignIn,buc__BucSignOut
+  actor__MicroblogBackend -.->|Refresh the tokens、Sign in through the OP、Sign out| system__Model
+  %% derived actor__MicroblogBackend -> system__Model via buc__BucRefresh,buc__BucSignIn,buc__BucSignOut
+  classDef actor fill:#ffe3e3,stroke:#c92a2a,color:#000;
+  classDef system fill:#c5f6fa,stroke:#0b7285,color:#000;

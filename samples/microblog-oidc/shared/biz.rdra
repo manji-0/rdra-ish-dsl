@@ -1,0 +1,13 @@
+module shared.biz
+
+// The protocol layer: how a member's session at the microblog gets and keeps its tokens.
+business SignInWithOp "Sign-in with the OpenID Provider"
+  description "The microblog's session and the OP's code, access token, and refresh token, each guarded by the other side's state."
+
+// The app layer: what a signed-in member does at the microblog.
+business Microblogging "Microblogging"
+  description "Posts and likes. Every write needs a signed-in member whose access token is valid."
+
+// Expiry periods are timers. A timer has no parameter: its use case's arms pick the rows.
+timer CodeLifetime "Authorization code lifetime (10 minutes at most, RFC 6749 §4.1.2)"
+timer AccessTokenLifetime "Access token lifetime (OP policy, e.g. 1 hour)"

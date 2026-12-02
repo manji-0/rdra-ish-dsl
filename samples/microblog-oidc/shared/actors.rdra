@@ -1,0 +1,14 @@
+module shared.actors
+
+// Two systems meet in this model: the microblog, which is an OpenID Connect Relying Party
+// (RP), and the OpenID Provider (OP) its members sign in with. Sections cited as "Core §x"
+// are OpenID Connect Core 1.0.
+
+// Core §1.2: "End-User: Human participant." At the microblog the End-User is a member.
+actor Member "Microblog member"
+  description "Signs in through the OP, writes, publishes, edits, and deletes posts, likes posts, and signs out."
+
+// Core §1.2: the RP is the client application. The microblog's backend calls the OP's token
+// and revocation endpoints, so it is an actor of the protocol layer.
+actor MicroblogBackend "Microblog backend (the RP)"
+  description "Redeems the authorization code, keeps the member's session, refreshes the tokens when the access token expires, and revokes them at sign-out."

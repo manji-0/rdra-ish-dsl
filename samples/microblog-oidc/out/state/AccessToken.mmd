@@ -1,0 +1,32 @@
+%% rdra-ish diagram=state scope=entity:AccessToken model=samples/microblog-oidc
+%% kinds: statemodel state usecase
+%% omitted: (none)
+%% legend: stateunreachable = no reachable state holds it, statedeadlock = an instance cannot leave it, stateend = no transition out
+stateDiagram-v2
+  state "AccessToken.status" as statemodel__AccessToken_status {
+    [*] --> state__AccessToken_none
+    state "Not issued" as state__AccessToken_none
+    state "Valid" as state__AccessToken_valid
+    state "Expired" as state__AccessToken_expired
+    state "Revoked" as state__AccessToken_revoked
+    %% transition usecase__RedeemCode
+    state__AccessToken_none --> state__AccessToken_valid : Redeem the code for tokens [The microblog is waiting for the OP]
+    %% transition usecase__RedeemCode
+    state__AccessToken_valid --> state__AccessToken_valid : Redeem the code for tokens [The microblog is waiting for the OP]
+    %% transition usecase__ExpireAccessToken
+    state__AccessToken_valid --> state__AccessToken_expired : Expire the access token
+    %% transition usecase__DetectRefreshTokenReuse
+    state__AccessToken_valid --> state__AccessToken_revoked : Detect the reuse of a rotated refresh token
+    %% transition usecase__RevokeTokens
+    state__AccessToken_valid --> state__AccessToken_revoked : Revoke the session's tokens [The member signed out at the microblog]
+    %% transition usecase__RedeemCode
+    state__AccessToken_expired --> state__AccessToken_valid : Redeem the code for tokens [The microblog is waiting for the OP]
+    %% transition usecase__RefreshTokens
+    state__AccessToken_expired --> state__AccessToken_valid : Refresh the tokens [The microblog asked to refresh]
+    %% transition usecase__DetectRefreshTokenReuse
+    state__AccessToken_expired --> state__AccessToken_revoked : Detect the reuse of a rotated refresh token
+    %% transition usecase__RevokeTokens
+    state__AccessToken_expired --> state__AccessToken_revoked : Revoke the session's tokens [The member signed out at the microblog]
+    %% transition usecase__RedeemCode
+    state__AccessToken_revoked --> state__AccessToken_valid : Redeem the code for tokens [The microblog is waiting for the OP]
+  }

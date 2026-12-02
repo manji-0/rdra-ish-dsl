@@ -4,6 +4,7 @@ samples/patent-ops
 samples/food-permit-ops
 samples/insurance-claim-ops
 samples/oidc-auth
+samples/microblog-oidc
 samples/personal-info
 samples/api-contract
 samples/incremental-order/step-7-business-rules/src

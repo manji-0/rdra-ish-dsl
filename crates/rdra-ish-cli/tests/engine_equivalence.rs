@@ -111,6 +111,9 @@ const VERIFY_FALLBACK: &[(&str, &str)] = &[
         "samples/oidc-auth",
         "invariant Unique_AuthorizationCode_Grant",
     ),
+    // 713,131: the like's side times the OIDC layer, which the reduction cannot split off
+    // because the session and the tokens read each other's cycling status (#682).
+    ("samples/microblog-oidc", "entity Like"),
 ];
 
 fn repo() -> PathBuf {
@@ -1286,6 +1289,9 @@ const VERIFY_REDUCED_ONLY: &[(&str, &str)] = &[
         "samples/insurance-claim-ops",
         "after AfterAssert_StartSubrogation_1",
     ),
+    ("samples/microblog-oidc", "entity Post"),
+    ("samples/microblog-oidc", "after AfterAssert_LikePost_0"),
+    ("samples/microblog-oidc", "after AfterAssert_EditPost_2"),
 ];
 
 /// Named to sort first: libtest starts tests in name order, and this one is the longest in the

@@ -1,0 +1,34 @@
+%% rdra-ish diagram=information scope=whole model=samples/microblog-oidc
+%% kinds: entity statemodel
+%% omitted: columns usecase screen condition
+flowchart LR
+  entity__AccessToken[("Access token")]:::entity
+  entity__AppSession[("Microblog session")]:::entity
+  entity__AuthorizationCode[("Authorization code")]:::entity
+  entity__Grant[("Authorization grant at the OP")]:::entity
+  entity__Like[("Like")]:::entity
+  entity__MemberAccount[("Member account")]:::entity
+  entity__Post[("Post")]:::entity
+  entity__RefreshToken[("Refresh token (rotation family)")]:::entity
+  statemodel__AccessToken_status[["AccessToken.status"]]:::statemodel
+  statemodel__AppSession_status[["AppSession.status"]]:::statemodel
+  statemodel__AuthorizationCode_status[["AuthorizationCode.status"]]:::statemodel
+  statemodel__Like_status[["Like.status"]]:::statemodel
+  statemodel__Post_status[["Post.status"]]:::statemodel
+  statemodel__RefreshToken_status[["RefreshToken.status"]]:::statemodel
+  entity__AccessToken ---|1:1| entity__Grant
+  entity__AccessToken -.-> statemodel__AccessToken_status
+  entity__AppSession ---|1:1| entity__MemberAccount
+  entity__AppSession -.-> statemodel__AppSession_status
+  entity__AuthorizationCode ---|1:1| entity__Grant
+  entity__AuthorizationCode -.-> statemodel__AuthorizationCode_status
+  entity__Grant ---|1:1| entity__AppSession
+  entity__Like ---|N:1| entity__MemberAccount
+  entity__Like ---|N:1| entity__Post
+  entity__Like -.-> statemodel__Like_status
+  entity__Post ---|N:1| entity__MemberAccount
+  entity__Post -.-> statemodel__Post_status
+  entity__RefreshToken ---|1:1| entity__Grant
+  entity__RefreshToken -.-> statemodel__RefreshToken_status
+  classDef entity fill:#fff9db,stroke:#5c940d,color:#000;
+  classDef statemodel fill:#fff9db,stroke:#5c940d,color:#000;

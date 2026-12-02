@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- `samples/microblog-oidc`: a microblog on top of OpenID Connect sign-in. The RP's session
+  and the OP's code, access token and refresh token guard each other and cycle, the case
+  #682 measures; the posts and likes see the protocol only through one sign-in guard.
+
 ## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows

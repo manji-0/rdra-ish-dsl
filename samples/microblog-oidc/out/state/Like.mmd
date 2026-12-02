@@ -1,0 +1,17 @@
+%% rdra-ish diagram=state scope=entity:Like model=samples/microblog-oidc
+%% kinds: statemodel state usecase
+%% omitted: (none)
+%% legend: stateunreachable = no reachable state holds it, statedeadlock = an instance cannot leave it, stateend = no transition out, or declared by @end
+stateDiagram-v2
+  state "Like.status" as statemodel__Like_status {
+    [*] --> state__Like_active
+    state "Liked" as state__Like_active
+    state "Withdrawn" as state__Like_withdrawn
+    %% transition usecase__WithdrawLike
+    state__Like_active --> state__Like_withdrawn : Withdraw a like [The liker is signed in with a valid access token]
+    %% transition usecase__LikeAgain
+    state__Like_withdrawn --> state__Like_active : Like a post again [The liker is signed in with a valid access token, The liked post is published]
+    state__Like_withdrawn --> [*]
+  }
+  classDef stateend fill:#dfd,stroke:#383,color:#141
+  class state__Like_withdrawn stateend

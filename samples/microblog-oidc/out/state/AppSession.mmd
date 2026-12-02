@@ -1,0 +1,36 @@
+%% rdra-ish diagram=state scope=entity:AppSession model=samples/microblog-oidc
+%% kinds: statemodel state usecase
+%% omitted: (none)
+%% legend: stateunreachable = no reachable state holds it, statedeadlock = an instance cannot leave it, stateend = no transition out
+stateDiagram-v2
+  state "AppSession.status" as statemodel__AppSession_status {
+    [*] --> state__AppSession_anonymous
+    state "Signed out" as state__AppSession_anonymous
+    state "Waiting for the OP" as state__AppSession_authorizing
+    state "Signed in" as state__AppSession_authenticated
+    state "Access token expired" as state__AppSession_token_expired
+    state "Refreshing the tokens" as state__AppSession_refreshing
+    state "Signed out, tokens not yet revoked" as state__AppSession_logged_out
+    %% transition usecase__StartSignIn
+    state__AppSession_anonymous --> state__AppSession_authorizing : Start the sign-in
+    %% transition usecase__CompleteSignIn
+    state__AppSession_authorizing --> state__AppSession_authenticated : Complete the sign-in [The OP issued a valid access token]
+    %% transition usecase__NoticeExpiredToken
+    state__AppSession_authenticated --> state__AppSession_token_expired : Notice the expired access token [The access token expired]
+    %% transition usecase__DropRevokedSession
+    state__AppSession_authenticated --> state__AppSession_logged_out : Sign out a session whose token was revoked [The access token is revoked]
+    %% transition usecase__SignOut
+    state__AppSession_authenticated --> state__AppSession_logged_out : Sign out
+    %% transition usecase__StartRefresh
+    state__AppSession_token_expired --> state__AppSession_refreshing : Start a refresh
+    %% transition usecase__DropRevokedSession
+    state__AppSession_token_expired --> state__AppSession_logged_out : Sign out a session whose token was revoked [The access token is revoked]
+    %% transition usecase__SignOut
+    state__AppSession_token_expired --> state__AppSession_logged_out : Sign out
+    %% transition usecase__ResumeSession
+    state__AppSession_refreshing --> state__AppSession_authenticated : Resume the session [The OP issued a fresh access token]
+    %% transition usecase__RejectRefresh
+    state__AppSession_refreshing --> state__AppSession_logged_out : Give up on a revoked refresh token [The refresh token family is revoked]
+    %% transition usecase__ClearSession
+    state__AppSession_logged_out --> state__AppSession_anonymous : Clear the session [The OP revoked the refresh token family]
+  }

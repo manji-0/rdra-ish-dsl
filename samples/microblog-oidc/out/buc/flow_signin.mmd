@@ -1,0 +1,37 @@
+%% rdra-ish diagram=flow scope=buc:BucSignIn model=samples/microblog-oidc
+%% kinds: flow step timer usecase
+%% omitted: buc
+flowchart TD
+  subgraph flow__SignInFlow["Sign-in"]
+    step__AuthorizeStep["The member authenticates at the OP"]:::step
+    step__CodeExpiryStep["The code expires before it is redeemed"]:::step
+    step__CompleteStep["The member is signed in"]:::step
+    step__RedeemStep["The microblog redeems the code"]:::step
+    step__StartStep["The member starts the sign-in"]:::step
+  end
+  timer__CodeLifetime(("Authorization code lifetime (10 minutes at most, RFC 6749 §4.1.2)")):::timer
+  usecase__CompleteSignIn("Complete the sign-in"):::usecase
+  %% desc usecase__CompleteSignIn: The microblog stores the tokens and signs the member in.
+  usecase__ExpireCode("Expire an unredeemed code"):::usecase
+  %% desc usecase__ExpireCode: A code no one redeemed reaches its lifetime.
+  usecase__IssueCode("Issue an authorization code"):::usecase
+  %% desc usecase__IssueCode: The member authenticates at the OP, which redirects back with a code (Core §3.1.2.5). A code issued earlier in the slot is replaced.
+  usecase__RedeemCode("Redeem the code for tokens"):::usecase
+  %% desc usecase__RedeemCode: The microblog posts the code to the token endpoint; the OP marks it redeemed and issues an access token and a new refresh token family (Core §3.1.3).
+  usecase__StartSignIn("Start the sign-in"):::usecase
+  %% desc usecase__StartSignIn: The member clicks Sign in; the microblog sends the browser to the OP's authorization endpoint (Core §3.1.2.1).
+  step__AuthorizeStep -.-> usecase__IssueCode
+  step__AuthorizeStep -->|precedes| step__RedeemStep
+  step__CodeExpiryStep -.-> timer__CodeLifetime
+  step__CodeExpiryStep -.-> usecase__ExpireCode
+  step__CodeExpiryStep -->|precedes| step__AuthorizeStep
+  step__CompleteStep -.-> usecase__CompleteSignIn
+  step__RedeemStep -.-> usecase__RedeemCode
+  step__RedeemStep -.->|excepts| step__CodeExpiryStep
+  step__RedeemStep -->|precedes| step__CompleteStep
+  step__StartStep -.-> usecase__StartSignIn
+  step__StartStep -->|precedes| step__AuthorizeStep
+  classDef flow fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef step fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef timer fill:#ffe8cc,stroke:#d9480f,color:#000;
+  classDef usecase fill:#d0ebff,stroke:#1864ab,color:#000;
