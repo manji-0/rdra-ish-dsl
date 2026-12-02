@@ -47,7 +47,7 @@ pub(crate) fn run(
                 message: format!(
                     "the refined model `{}` does not exist ({})",
                     decl.path,
-                    crate::paths::shown(&high_path)
+                    high_path.display()
                 ),
                 site: decl.site.clone(),
             }],
@@ -56,10 +56,7 @@ pub(crate) fn run(
     }
     let high = load_project(std::slice::from_ref(&high_path), None)?;
     if !loaded(&high.program, &high.diags) {
-        let message = format!(
-            "the refined model {} did not load",
-            crate::paths::shown(&high_path)
-        );
+        let message = format!("the refined model {} did not load", high_path.display());
         println!(
             "FAIL: {message}{}",
             at.map_or(String::new(), |a| format!(" (refines at {a})"))
@@ -80,7 +77,7 @@ pub(crate) fn run(
         tla: false,
         scope: None,
     };
-    eprintln!("refines: {}", crate::paths::shown(&high_path));
+    eprintln!("refines: {}", high_path.display());
     let n = bounds.instances.get();
     let cap = match (caps.states, caps.memory) {
         (usize::MAX, Some(pool)) => format!("no state cap, memory {}", pool.limit()),
