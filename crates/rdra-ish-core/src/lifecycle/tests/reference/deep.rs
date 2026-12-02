@@ -3,7 +3,8 @@
 //! builder").
 //!
 //! For each corpus case and formal-verification sample in the subset, at the bounds the corpus
-//! comparison uses, and for random models of `gen.rs`, one JSON line: the model as Lean's
+//! comparison uses, and for random models of `gen.rs` (the `@per` models of `gen::per_model`
+//! among them), one JSON line: the model as Lean's
 //! `Deep.Model` (`RefModel::to_deep_json`), the bound, and the builder's whole run decoded to
 //! Lean's states (`TransitionSystem::decoded_run`): the initial states, the reachable states,
 //! the labelled edges, and the violated rules and `after` assertions. The Lean checker explores
@@ -157,6 +158,7 @@ fn dump_deep_models() {
         ("guarded split", gen::guarded_split_model, 1),
         ("after", gen::after_model, 3),
         ("path", gen::path_model, 2),
+        ("per", gen::per_model, 1),
     ] {
         // `RDRA_LEAN_DEEP_SEEDS=<n>` draws more seeds of each generator, by hand.
         let seeds =
