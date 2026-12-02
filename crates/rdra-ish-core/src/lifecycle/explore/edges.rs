@@ -220,8 +220,15 @@ impl EdgeNums {
         (0..self.len()).map(|i| self.get(i))
     }
 
-    pub(crate) fn bytes(&self, more: usize, list: bool) -> u64 {
+    /// The bytes the numbers take once `more` are pushed; at eight bytes a number when the
+    /// next push, of `next`, widens them, so the memory limit sees the widening before it
+    /// happens.
+    pub(crate) fn bytes(&self, more: usize, list: bool, next: u64) -> u64 {
         match self {
+            EdgeNums::Four(b) if next > u64::from(u32::MAX) => {
+                let (items, segments) = b.0.parts_with(more);
+                2 * items + if list { segments } else { 0 }
+            }
             EdgeNums::Four(b) => b.bytes(more, list),
             EdgeNums::Eight(b) => b.bytes(more, list),
         }
@@ -285,8 +292,9 @@ impl EdgeList {
         }
     }
 
-    fn bytes(&self, list: bool) -> u64 {
-        self.first.bytes(0, list) + self.to.bytes(0, list) + self.binding.bytes(0, list)
+    /// The bytes the list takes, the first edge of the next state read numbered `next`.
+    fn bytes(&self, list: bool, next: u64) -> u64 {
+        self.first.bytes(0, list, next) + self.to.bytes(0, list) + self.binding.bytes(0, list)
     }
 }
 
@@ -453,7 +461,9 @@ impl Steps {
     /// `bytes_with`, with the lists of segments when `list`.
     fn bytes(&self, more: usize, list: bool) -> u64 {
         match &self.kept {
-            Kept::Graph { edges, parents } => parents.bytes(more, list) + edges.bytes(list),
+            Kept::Graph { edges, parents } => {
+                parents.bytes(more, list, self.moves + 1) + edges.bytes(list, self.moves)
+            }
             Kept::Parents { from, binding } => from.bytes(more, list) + binding.bytes(more, list),
         }
     }
@@ -771,6 +781,29 @@ mod tests {
                 to: 1,
                 binding: 7
             })
+        );
+    }
+
+    /// The bytes a run is charged before it admits a state cover what it holds after, the
+    /// admission that widens its parent edges to `u64` included (#699).
+    #[test]
+    fn the_charge_covers_the_widening_of_the_parents() {
+        let mut steps = Steps::new(true);
+        for at in 0..40 {
+            steps.admit(None);
+            steps.read(at);
+        }
+        steps.moves = u64::from(u32::MAX);
+        let charged = steps.bytes_with(1);
+        steps.admit(Some((39, 0)));
+        let Kept::Graph { parents, .. } = &steps.kept else {
+            unreachable!("a run with an edge list")
+        };
+        assert!(parents.is_wide());
+        assert!(
+            steps.bytes_with(0) <= charged,
+            "{} > {charged}",
+            steps.bytes_with(0)
         );
     }
 
