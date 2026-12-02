@@ -650,7 +650,7 @@ pub(crate) fn render_violation(
 
 /// `  <header> (N steps<from>):`, then the start and each step with its changes and sites.
 /// `noun` names the trace in the note on a trace past the bound.
-fn trace_block(
+pub(crate) fn trace_block(
     program: &ResolvedProgram,
     model: &SemanticModel,
     (header, noun): (&str, &str),
@@ -723,7 +723,7 @@ fn step_text(model: &SemanticModel, step: &TraceStep) -> String {
     text
 }
 
-fn change_row(program: &ResolvedProgram, change: &Change) -> (String, Option<String>) {
+pub(crate) fn change_row(program: &ResolvedProgram, change: &Change) -> (String, Option<String>) {
     let indent = "         ";
     match change {
         Change::Create { at, values } if values.is_empty() => (format!("{indent}+ {at}"), None),

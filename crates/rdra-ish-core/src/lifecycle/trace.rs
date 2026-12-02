@@ -153,7 +153,7 @@ impl TransitionSystem {
         }
     }
 
-    fn field_name(&self, var: VarId) -> String {
+    pub(crate) fn field_name(&self, var: VarId) -> String {
         match &self.var(var).kind {
             VarKind::Column { column, .. } => column.clone(),
             VarKind::Prop { key, .. } => key.clone(),
@@ -190,7 +190,7 @@ impl TransitionSystem {
 
     /// What differs between `pre` and `post`, instance by instance in entity order. `cause`
     /// names the effect that wrote a `(var, slot)`.
-    fn changes(
+    pub(crate) fn changes(
         &self,
         pre: &StateSlice,
         post: &StateSlice,

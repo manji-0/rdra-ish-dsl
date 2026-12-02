@@ -356,6 +356,25 @@ pub(crate) enum Commands {
         #[arg(long, requires = "conformance", conflicts_with_all = ["code", "probe", "verus", "seal"])]
         adapter: bool,
     },
+    /// Check that the model refines the model its `refines(...)` block names: every initial
+    /// state maps to an initial state of that model, and every reachable step to a step of the
+    /// use case it maps to, or, for a stutter, to no change (docs/theory/refinement.md)
+    Refines {
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Cap on the states of the search of this model; a search past it decides nothing.
+        /// Default: none; --memory stops a search that outgrows it
+        #[arg(long)]
+        max_states: Option<usize>,
+        /// What the search may hold in memory, such as 4GiB or 512MiB. Default: `memory`
+        /// under [check] in rdra.toml, else 4GiB
+        #[arg(long, value_name = "SIZE")]
+        memory: Option<MemorySize>,
+        /// Both models are built at these bounds; each entity of the refined model gets the
+        /// slots of the entity it is mapped from
+        #[command(flatten)]
+        bounds: BoundsArgs,
+    },
     /// Derive reachable state patterns per entity (aggregated across BUCs)
     States {
         #[arg(required = true)]

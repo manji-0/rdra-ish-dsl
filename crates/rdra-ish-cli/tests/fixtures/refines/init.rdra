@@ -1,0 +1,44 @@
+// Planted: the order is master data here, present from the start, while order.rdra creates it.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed, confirmed) @default(draft)
+  request: Enum(idle, waiting) @default(idle) @end(idle)
+}
+
+usecase SendPlace "Send the place request"
+usecase RecvPlaceAck "Receive the place acknowledgement"
+usecase SendConfirm "Send the confirm request"
+usecase RecvConfirmOk "Receive the confirmation"
+
+buc BucOrderProtocol "Order protocol"
+contains(BucOrderProtocol, SendPlace)
+contains(BucOrderProtocol, RecvPlaceAck)
+contains(BucOrderProtocol, SendConfirm)
+contains(BucOrderProtocol, RecvConfirmOk)
+
+updates(SendPlace, Order)
+updates(RecvPlaceAck, Order)
+updates(SendConfirm, Order)
+updates(RecvConfirmOk, Order)
+
+condition Drafted "The order is a draft"
+holds(Drafted, Order.status == draft)
+applies_to(Drafted, SendPlace)
+
+condition Placed "The order is placed"
+holds(Placed, Order.status == placed)
+applies_to(Placed, SendConfirm)
+
+transitions(SendPlace, Order.request, idle -> waiting)
+transitions(RecvPlaceAck, Order.request, waiting -> idle)
+transitions(RecvPlaceAck, Order.status, draft -> placed)
+transitions(SendConfirm, Order.request, idle -> waiting)
+transitions(RecvConfirmOk, Order.request, waiting -> idle)
+transitions(RecvConfirmOk, Order.status, placed -> confirmed)
+
+refines("order.rdra")
+  .maps(Order, Order)
+  .maps(Order.status, Order.status)
+  .maps(RecvPlaceAck, Place)
+  .maps(RecvConfirmOk, Confirm)
+  .stutter(SendPlace, SendConfirm)

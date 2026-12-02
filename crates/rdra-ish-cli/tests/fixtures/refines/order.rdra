@@ -1,0 +1,23 @@
+// The use-case level the pairs of this directory refine: a copy of samples/formal-verification/refines_order.rdra.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed, confirmed) @default(draft)
+}
+
+usecase Open "Open an order"
+usecase Place "Place the order"
+usecase Confirm "Confirm the order"
+
+buc BucOrder "Order"
+contains(BucOrder, Open)
+contains(BucOrder, Place)
+contains(BucOrder, Confirm)
+
+creates(Open, Order)
+updates(Place, Order)
+updates(Confirm, Order)
+
+transitions(Place, Order.status, draft -> placed)
+transitions(Confirm, Order.status, placed -> confirmed)
+
+after(Confirm).assert(Order.status == confirmed)
