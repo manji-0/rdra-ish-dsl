@@ -43,7 +43,7 @@ What it checks, by place and form of the backticked text:
 
 Checked text: all of proofs/lean/README.md; the doc comments (`/-- -/`, `/-! -/`) of
 proofs/lean/**/*.lean, for every form but the bare and dotted names; and
-docs/theory/claims.md and docs/theory/cones.md, for the same forms, in each paragraph or
+docs/theory/claims.md, cones.md and refinement.md, for the same forms, in each paragraph or
 table row that names a Lean file (`.lean`) or `RdraIsh.`; and docs/theory/local-check*.md,
 the paper proofs of the local check, for `File.lean::name` and `RdraIsh.name` only, which
 need not be listed in `CheckAxioms.lean`.
@@ -62,7 +62,7 @@ import sys
 README = "proofs/lean/README.md"
 LEAN = "proofs/lean"
 AXIOMS = "proofs/lean/CheckAxioms.lean"
-THEORY = ("docs/theory/claims.md", "docs/theory/cones.md")
+THEORY = ("docs/theory/claims.md", "docs/theory/cones.md", "docs/theory/refinement.md")
 # The paper proofs of the local check: they cite the Lean lemmas they follow, theorems that
 # need not be headline ones, so `#print axioms` is not asked of them.
 PROOFS = "docs/theory/local-check"
