@@ -294,7 +294,13 @@ fn resolve_combines_target(
     };
     match (&qref.kind_qualifier, qref.parts.as_slice()) {
         (None, [_]) | (Some(Kind::Variation), _) => {
-            match resolve_arg(model, &PredicateArg::Ref(qref.clone()), ctx, diags)? {
+            match resolve_arg(
+                model,
+                &PredicateArg::Ref(qref.clone()),
+                &["variation"],
+                ctx,
+                diags,
+            )? {
                 NodeRef::Variation(key) => Some(CombinesTarget::Variation(key)),
                 other => {
                     push_error_qref(ctx, diags, qref, mismatch(other.kind_tag()));

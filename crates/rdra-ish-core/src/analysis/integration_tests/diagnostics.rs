@@ -154,16 +154,88 @@ performs(actor::Add, usecase::Add)
 
 #[test]
 fn test_ambiguous_unqualified_reference() {
+    // `contains`' second slot takes a use case and an API alike, so a bare `Add` there is
+    // ambiguous; `usecase::Add` picks one.
+    let src = r#"
+buc     Order "注文"
+usecase Add "追加UC"
+api     Add "追加API"
+contains(Order, Add)
+"#;
+    let (ast, _) = parse(src);
+    let (_, diags) = build_model(&ast);
+    let errors: Vec<_> = diags.iter().filter(|d| !d.is_warning).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let text = errors[0].error.to_string();
+    assert!(text.contains("ambiguous reference"), "{text}");
+    assert!(text.contains("usecase, api"), "{text}");
+
+    let (ast, _) = parse(&src.replace("contains(Order, Add)", "contains(Order, usecase::Add)"));
+    let (_, diags) = build_model(&ast);
+    assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+}
+
+/// A bare name that declarations of several kinds share resolves by the kind of the slot it
+/// is written in (#689): `performs` takes an actor first and a use case second.
+#[test]
+fn a_name_of_several_kinds_resolves_by_its_slot() {
     let src = r#"
 actor   Add "追加アクター"
 usecase Add "追加UC"
 performs(Add, Add)
 "#;
     let (ast, _) = parse(src);
+    let (model, diags) = build_model(&ast);
+    assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+    let performs: Vec<_> = (model.relations.iter())
+        .filter(|r| r.kind == RelKind::Performs)
+        .collect();
+    assert_eq!(performs.len(), 1);
+    assert!(matches!(performs[0].from, NodeRef::Actor(_)));
+    assert!(matches!(performs[0].to, NodeRef::UseCase(_)));
+}
+
+/// An actor and an entity of one name (#689): every entity slot reads the entity, every actor
+/// slot the actor, and `entity::Member` / `actor::Member` still pick one. A slot that takes
+/// neither kind is an error, as before.
+#[test]
+fn an_actor_and_an_entity_may_share_a_name() {
+    let src = r#"
+actor Member "Member"
+entity Member "Member account" {
+  id: Int @pk
+  status: Enum(a, b) @default(a)
+}
+entity Post "Post" {
+  id: Int @pk
+}
+relate(Post, Member, N:1)
+usecase Go "Go"
+performs(Member, Go)
+updates(Go, entity::Member)
+reads(Go, Member)
+transitions(Go, Member.status, a -> b)
+condition Active "active"
+holds(Active, Member.status == a).along(Post, Member)
+forbidden(Member, Member.status == b).label("never b")
+after(Go).assert(Member.status == b)
+"#;
+    let (ast, _) = parse(src);
+    let (model, diags) = build_model(&ast);
+    assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+    assert_eq!(model.foreign_keys().count(), 1);
+    let entity = |r: &&crate::model::Relation| matches!(r.to, NodeRef::Entity(_));
+    let rels = |kind: RelKind| {
+        (model.relations.iter())
+            .filter(|r| r.kind == kind)
+            .filter(entity)
+            .count()
+    };
+    assert_eq!(rels(RelKind::Updates), 1);
+    assert_eq!(rels(RelKind::Reads), 1);
+    let (ast, _) = parse("actor Member \"m\"\nentity Member \"m\" {\n  id: Int @pk\n}\nbuc B \"b\"\ncontains(B, Member)\n");
     let (_, diags) = build_model(&ast);
-    let errors: Vec<_> = diags.iter().filter(|d| !d.is_warning).collect();
-    assert!(!errors.is_empty());
-    assert!(errors[0].error.to_string().contains("ambiguous reference"));
+    assert!(diags.iter().any(|d| !d.is_warning), "{diags:?}");
 }
 
 #[test]

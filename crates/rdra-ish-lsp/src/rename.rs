@@ -9,7 +9,7 @@ use crate::refs::{
     SymbolTarget, ROLE_KIND,
 };
 use crate::uri::{paths_equal, ClientUris};
-use rdra_ish_core::WorkspaceAnalysis;
+use rdra_ish_core::{SemanticModel, SourceId, WorkspaceAnalysis};
 use rdra_ish_syntax::ast::{Ast, Item, Kind};
 use tower_lsp::lsp_types::{Range, TextEdit, Url, WorkspaceEdit};
 
@@ -34,13 +34,10 @@ pub fn prepare_rename_range(
     path: &Path,
     offset: usize,
 ) -> Option<Range> {
-    let (_, text, ast) = analysis
-        .program
-        .sources
-        .iter()
-        .find(|(source_path, _, _)| paths_equal(source_path, path))?;
+    let (source, (_, text, ast)) = (analysis.program.sources.iter().enumerate())
+        .find(|(_, (source_path, _, _))| paths_equal(source_path, path))?;
     let reference = reference_at_offset(ast, offset)?;
-    let target = symbol_target(&analysis.model, reference)?;
+    let target = symbol_target(&analysis.model, source, reference)?;
     let span = rename_span_at_offset(ast, text, &target, offset)?;
     Some(span_to_range(text, span))
 }
@@ -56,14 +53,11 @@ pub fn workspace_rename(
         return Err(RenameError::InvalidIdentifier);
     }
 
-    let (_, text, ast) = analysis
-        .program
-        .sources
-        .iter()
-        .find(|(source_path, _, _)| paths_equal(source_path, path))
+    let (source, (_, text, ast)) = (analysis.program.sources.iter().enumerate())
+        .find(|(_, (source_path, _, _))| paths_equal(source_path, path))
         .ok_or(RenameError::NoSymbol)?;
     let reference = reference_at_offset(ast, offset).ok_or(RenameError::NoSymbol)?;
-    let target = symbol_target(&analysis.model, reference).ok_or(RenameError::NoSymbol)?;
+    let target = symbol_target(&analysis.model, source, reference).ok_or(RenameError::NoSymbol)?;
 
     let taken = if target.kind == ROLE_KIND {
         analysis
@@ -84,8 +78,16 @@ pub fn workspace_rename(
     }
 
     let mut changes: HashMap<Url, Vec<TextEdit>> = HashMap::new();
-    for (source_path, source_text, source_ast) in &analysis.program.sources {
-        let edits = rename_edits_in_ast(source_ast, source_text, &target, new_name);
+    for (source, (source_path, source_text, source_ast)) in
+        analysis.program.sources.iter().enumerate()
+    {
+        let edits = rename_edits_in_ast(
+            (&analysis.model, source),
+            source_ast,
+            source_text,
+            &target,
+            new_name,
+        );
         if edits.is_empty() {
             continue;
         }
@@ -101,6 +103,7 @@ pub fn workspace_rename(
 }
 
 fn rename_edits_in_ast(
+    (model, source): (&SemanticModel, SourceId),
     ast: &Ast,
     text: &str,
     target: &SymbolTarget,
@@ -115,7 +118,7 @@ fn rename_edits_in_ast(
         }
     }
     spans.extend(
-        references_to(ast, target)
+        references_to(model, source, ast, target)
             .into_iter()
             .filter_map(|qref| id_span_in_qref(qref, text, target)),
     );
@@ -150,7 +153,7 @@ fn rename_span_at_offset(
             }
             None
         }
-        crate::refs::ReferenceAt::Symbol(qref) => id_span_in_qref(qref, text, target),
+        crate::refs::ReferenceAt::Symbol(qref, _) => id_span_in_qref(qref, text, target),
     }
 }
 
@@ -260,7 +263,7 @@ performs(Staff, Book)
         );
         let (_, _, ast) = &analysis.program.sources[0];
         let reference = reference_at_offset(ast, pick_at).expect("reference");
-        let decl = crate::refs::resolve_decl_site(&analysis.model, reference).expect("decl");
+        let decl = crate::refs::resolve_decl_site(&analysis.model, 0, reference).expect("decl");
         assert!(src[decl.span.clone()].starts_with("relate(App, Permit, N:1)"));
         std::fs::remove_dir_all(&root).ok();
     }

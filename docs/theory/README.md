@@ -144,12 +144,15 @@ to S6), so a fault there would be shared by all of them.
 ### The front end
 
 The resolver and `build_model`, which make the `SemanticModel` every engine and the semantic
-reference read ([frontend.md](./frontend.md); claims F1 to F4), are shared the same way.
+reference read ([frontend.md](./frontend.md); claims F1 to F6), are shared the same way.
 
 - The built system does not depend on the layout of the source or the spelling of its names
   (F1). The front end and the build return on every input (F2).
 - A reference to a name nothing declares is reported (F3), and a column a rule reads has a
   variable, or the build stops (F4).
+- `entity X @per(P)` builds the system of its explicit expansion, in which each parent slot has
+  exactly one `X` row from the start (F5, with a Lean proof of the second part), and a bare
+  name that several kinds share resolves by the kind of its slot (F6).
 
 ## Trust base and assumptions
 
@@ -174,7 +177,7 @@ verifies:
   parser, `build_model`, the choice of a cone, the staging of a property cone's runs, the
   quotient tables of a reduced cone, and `TlaNames`. The parser's own guarantees, and the
   libraries it rests on (logos, chumsky), are S1 to S6 of [syntax.md](./syntax.md); the front
-  end's are F1 to F4 of [frontend.md](./frontend.md).
+  end's are F1 to F6 of [frontend.md](./frontend.md).
 - **Paper arguments** that are sketches, not proofs: the nested case of the reduction (A8),
   the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
   [summary by evidence class](./claims.md#summary-by-evidence-class).
@@ -625,6 +628,11 @@ not a bound on what exists.
 - **F3.** One probe per name and context; a reference replaced by another declared name, which
   resolves wrongly, is not probed.
 - **F4.** Only reads through `read_slot` are checked.
+- **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
+  errors that only tests check; under a per-entity `--instance-count` that gives `X` fewer slots
+  than its parent, the parent slots past them have no `X` row.
+- **F6.** Only actors are renamed onto entities in the corpus; other pairs of kinds that share
+  a name are covered by unit tests alone, and no Lean proof covers name resolution.
 
 **Process**
 
@@ -646,7 +654,7 @@ not a bound on what exists.
 | [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model. Claims N1 to N18. |
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |
 | [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
-| [(f) The front end](./frontend.md) | The resolver and `build_model`: the built system does not depend on layout or spelling, the front end returns on every input, an unknown reference is reported, and a column a rule reads has a variable. Claims F1 to F4. |
+| [(f) The front end](./frontend.md) | The resolver and `build_model`: the built system does not depend on layout or spelling, the front end returns on every input, an unknown reference is reported, a column a rule reads has a variable, `@per` builds its explicit expansion, and a bare name resolves by the kind of its slot. Claims F1 to F6. |
 | [(g) The local check](./local-check.md) | Paper proofs (P-full) that the local check holds a built system to its model's transition system, at every number of slots, fragment by fragment: [`Core₀`](./local-check.md), [`Core₁`](./local-check-keys.md) (keys), [`Core₂ₐ`](./local-check-reads.md) (reads of other rows), [`Core₃ₐ`](./local-check-two-rows.md) (two-row steps), [`Coreₛ`](./local-check-splits.md) (split use cases). The Lean proofs in `proofs/lean/RdraIsh/Deep/` follow them lemma by lemma. Evidence for claim I1 on those fragments. |
 | [(h) Refinement between two models](./refinement.md) | Theory only; the implementation of #683 is pending. Paper proofs (P-full), checked in Lean, that a protocol-level model refining a use-case-level model under a state map and a label map with stutters inherits its state rules, `after` assertions and traces, that refinements compose, that the step condition on an inductive invariant suffices, and that leads-to properties transfer under a variant that falls on the stutters; the per-action conditions for a projection of variables; why `can_reach` and per-instance fairness do not transfer. No claim rows yet. |
 

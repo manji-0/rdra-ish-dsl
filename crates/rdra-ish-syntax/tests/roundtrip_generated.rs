@@ -568,6 +568,7 @@ impl Gen {
             bare_values: Vec::new(),
             columns: Vec::new(),
             variation_values: Vec::new(),
+            per: None,
             span: sp(),
         };
         // A few metadata clauses, quoted, in the slots `Metadata::collect` puts them in.
@@ -597,6 +598,10 @@ impl Gen {
         } else if self.rng.coin() {
             self.cover.hit("body:columns");
             decl.columns = (0..self.rng.below(4)).map(|_| self.column()).collect();
+        }
+        if kind == Kind::Entity && self.rng.below(3) == 0 {
+            self.cover.hit("entity:per");
+            decl.per = Some(self.qref());
         }
         decl
     }
@@ -809,6 +814,7 @@ fn every_generated_ast_prints_to_text_that_parses_back_to_it() {
         "item:predicate",
         "body:columns",
         "body:values",
+        "entity:per",
         "metadata",
         "column",
         "type:enum",

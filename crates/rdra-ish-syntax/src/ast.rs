@@ -326,6 +326,9 @@ pub struct InstanceDecl {
     pub columns: Vec<Column>,
     /// Non-empty only for `variation` declarations.
     pub variation_values: Vec<VariationValue>,
+    /// `@per(Parent)` before an entity's body: each `Parent` row has one row of this entity
+    /// from the start, joined 1:1 (`analysis::per` expands it). `None` on every other kind.
+    pub per: Option<QRef>,
     pub span: Span,
 }
 

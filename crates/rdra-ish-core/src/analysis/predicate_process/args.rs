@@ -20,9 +20,9 @@ pub(super) fn resolve_predicate_args(
     pred.args
         .iter()
         .enumerate()
-        .map(|(i, arg)| match node_kinds(sig.get(i)?) {
-            Some(_) => resolve_arg(model, arg, ctx, diags),
-            None => None,
+        .map(|(i, arg)| {
+            let kinds = node_kinds(sig.get(i)?)?;
+            resolve_arg(model, arg, &kinds, ctx, diags)
         })
         .collect()
 }

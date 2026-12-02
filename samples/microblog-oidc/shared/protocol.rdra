@@ -8,8 +8,10 @@ module shared.protocol
 // and the session moves on only when the OP's tokens say so. Both sides cycle, sign-in after
 // sign-out and refresh after expiry, so no status here only ever rises.
 //
-// Every row exists from the start, one per member: a status of `none` is a slot the OP has
-// not filled yet. Every status name is the model's assumption.
+// Every row exists from the start, one per member. The code and the two tokens are
+// `@per(Grant)`: each grant has one of each from the start, at the status `none` (a slot the
+// OP has not filled yet), which `@per` adds before the declared values. Every status name is
+// the model's assumption.
 
 // Microblog member account. The model keeps no column of it: it only joins the member's
 // session to the member's posts and likes.
@@ -24,6 +26,8 @@ entity AppSession "Microblog session" {
   status: Enum(anonymous "Signed out", authorizing "Waiting for the OP", authenticated "Signed in", token_expired "Access token expired", refreshing "Refreshing the tokens", logged_out "Signed out, tokens not yet revoked") @default(anonymous) @index
 }
 
+relate(AppSession, MemberAccount, 1:1)
+
 // The OP's record of the authorization the member gave the microblog: the code, the access
 // token, and the refresh token hang off it (RFC 6749 §4.1.2: tokens "issued based on that
 // authorization code"). It has no column of its own.
@@ -31,29 +35,25 @@ entity Grant "Authorization grant at the OP" {
   id: Int @pk
 }
 
+relate(Grant, AppSession, 1:1)
+
 // RFC 6749 §4.1.2: short-lived and single use. A new sign-in issues a new code in the slot.
-entity AuthorizationCode "Authorization code" {
+entity AuthorizationCode "Authorization code" @per(Grant) {
   id: Int @pk
-  status: Enum(none "Not issued", issued "Issued", redeemed "Redeemed", expired "Expired") @default(none) @index
+  status: Enum(issued "Issued", redeemed "Redeemed", expired "Expired") @index
 }
 
 // RFC 6749 §1.4. The row is the access token most recently issued under the grant: a refresh
 // or a new sign-in replaces it with a fresh, valid one.
-entity AccessToken "Access token" {
+entity AccessToken "Access token" @per(Grant) {
   id: Int @pk
-  status: Enum(none "Not issued", valid "Valid", expired "Expired", revoked "Revoked") @default(none) @index
+  status: Enum(valid "Valid", expired "Expired", revoked "Revoked") @index
 }
 
 // RFC 6749 §1.5 and RFC 9700 §4.14.2. The row is the rotation family: each refresh replaces
 // the value the RP holds and records that an older value exists (`rotated`); an older value
 // coming back revokes the family.
-entity RefreshToken "Refresh token (rotation family)" {
+entity RefreshToken "Refresh token (rotation family)" @per(Grant) {
   id: Int @pk
-  status: Enum(none "Not issued", active "Active, never rotated", rotated "Active, rotated", revoked "Revoked") @default(none)
+  status: Enum(active "Active, never rotated", rotated "Active, rotated", revoked "Revoked")
 }
-
-relate(AppSession, MemberAccount, 1:1)
-relate(Grant, AppSession, 1:1)
-relate(AuthorizationCode, Grant, 1:1)
-relate(AccessToken, Grant, 1:1)
-relate(RefreshToken, Grant, 1:1)

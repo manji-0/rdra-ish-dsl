@@ -34,6 +34,7 @@ const PIECES: &[&str] = &[
     "@default",
     "@check",
     "@end",
+    "@per",
     "now",
     "and",
     "or",

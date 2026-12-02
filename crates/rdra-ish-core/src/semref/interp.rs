@@ -1471,6 +1471,7 @@ impl Reader<'_> {
                 keys: keys.into_iter().map(|(k, _)| k).collect(),
             });
         }
+        per_start(m, &self.ent_of, &ents)?;
         let mut acts = Vec::new();
         let mut splits = Vec::new();
         for (uc, (groups, guards)) in &writes {
@@ -2890,6 +2891,48 @@ enum Rhs0<'a> {
     Values(&'a [EffectValue]),
     Column(&'a str),
     Now,
+}
+
+/// What `entity X @per(Parent)` means, read off this interpreter's own entities rather than
+/// taken from `analysis::per` (docs/theory/semantics.md, "Entities per parent"): `X` is
+/// pre-existing, has as many slots as `Parent`, starts slot `i` under parent slot `i` on a
+/// mandatory 1:1 key (D4, Identity), and its `status` is an Enum whose first value and base
+/// are `none`. So every initial state has exactly one present `X` row per parent slot, at
+/// `none`, linked to it. A model the expansion gives anything else is refused, with a reason
+/// that starts `@per`, which the `@per` sweep counts as a failure.
+fn per_start(
+    m: &SemanticModel,
+    ent_of: &HashMap<EntityKey, usize>,
+    ents: &[Ent],
+) -> Result<(), Why> {
+    for pk in &m.per_keys {
+        let (x, parent) = (&ents[ent_of[&pk.entity]], ent_of[&pk.parent]);
+        let fail = |what: &str| out(format!("@per on {}: {what}", x.name));
+        if !x.pre_existing {
+            return fail("created or deleted");
+        }
+        if x.slots != ents[parent].slots {
+            return fail("other slots than its parent");
+        }
+        let key = x.keys.iter().find(|k| k.fk == pk.fk.index());
+        let identity =
+            key.is_some_and(|k| k.parent == parent && !k.optional && k.start == Start::Identity);
+        let unique = m.foreign_keys[pk.fk.index()].unique();
+        if !identity || !unique {
+            return fail("no mandatory 1:1 key with an Identity start");
+        }
+        let status = x.cols.iter().find(|c| c.name == "status");
+        let starts = status.is_some_and(|c| match &c.ty {
+            Ty::Enum(vs) => {
+                vs.first().is_some_and(|v| v == "none") && c.base == Val::Enum("none".into())
+            }
+            _ => false,
+        });
+        if !starts {
+            return fail("no status that starts at `none`");
+        }
+    }
+    Ok(())
 }
 
 /// The declared value `name` names, matched exactly or else ignoring ASCII case.
