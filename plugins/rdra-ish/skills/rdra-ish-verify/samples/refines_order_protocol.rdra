@@ -1,18 +1,23 @@
-// expect refines: ok
-// expect refines --instance-count 2: ok
+// expect refines: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0
+// expect refines --instance-count 2: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0
 // The protocol level of refines_order.rdra (#683): placing and confirming each send a
 // request and wait for the answer. Sending is a stutter of the use-case level, and receiving
 // the answer is its step. `rdra-ish refines` checks the refinement: every reachable step of
-// this model is a step of refines_order.rdra on `status`, or leaves it unchanged.
+// this model is a step of refines_order.rdra on `status` and `paid`, or leaves them unchanged.
+// It then transfers that model's rules here, read on `status` and `paid`: no draft order of
+// this model is paid, and every step of RecvConfirmOk that confirms the order leaves it
+// confirmed, though this model states neither.
 entity Order "Order" {
   id: Int @pk
   status: Enum(draft, placed, confirmed) @default(draft)
+  paid: Bool @default(false)
   request: Enum(idle, waiting) @default(idle) @end(idle)
 }
 
 usecase Open "Open an order"
 usecase SendPlace "Send the place request"
 usecase RecvPlaceAck "Receive the place acknowledgement"
+usecase Pay "Pay for the order"
 usecase SendConfirm "Send the confirm request"
 usecase RecvConfirmOk "Receive the confirmation"
 
@@ -20,12 +25,14 @@ buc BucOrderProtocol "Order protocol"
 contains(BucOrderProtocol, Open)
 contains(BucOrderProtocol, SendPlace)
 contains(BucOrderProtocol, RecvPlaceAck)
+contains(BucOrderProtocol, Pay)
 contains(BucOrderProtocol, SendConfirm)
 contains(BucOrderProtocol, RecvConfirmOk)
 
 creates(Open, Order)
 updates(SendPlace, Order)
 updates(RecvPlaceAck, Order)
+updates(Pay, Order)
 updates(SendConfirm, Order)
 updates(RecvConfirmOk, Order)
 
@@ -35,7 +42,14 @@ applies_to(Drafted, SendPlace)
 
 condition Placed "The order is placed"
 holds(Placed, Order.status == placed)
+applies_to(Placed, Pay)
 applies_to(Placed, SendConfirm)
+
+condition Paid "The order is paid"
+holds(Paid, Order.paid == true)
+applies_to(Paid, SendConfirm)
+
+sets(Pay, Order.paid == true)
 
 transitions(SendPlace, Order.request, idle -> waiting)
 transitions(RecvPlaceAck, Order.request, waiting -> idle)
@@ -47,7 +61,9 @@ transitions(RecvConfirmOk, Order.status, placed -> confirmed)
 refines("refines_order.rdra")
   .maps(Order, Order)
   .maps(Order.status, Order.status)
+  .maps(Order.paid, Order.paid)
   .maps(Open, Open)
   .maps(RecvPlaceAck, Place)
+  .maps(Pay, Pay)
   .maps(RecvConfirmOk, Confirm)
   .stutter(SendPlace, SendConfirm)

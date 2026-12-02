@@ -395,7 +395,8 @@ where
             max_states,
             memory,
             bounds,
-        } => refines_cmd::run(&inputs, max_states, memory, &bounds)?,
+            no_transfer,
+        } => refines_cmd::run(&inputs, max_states, memory, &bounds, !no_transfer)?,
 
         Commands::States {
             inputs,
