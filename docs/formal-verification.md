@@ -991,7 +991,8 @@ Under `--with-tlc`, TLC gives the native verdict on every check it runs.
 ### Sample expectations
 
 Each sample root in `samples.txt` states what `check` and `verify` must report in `// expect`
-comment lines. `scripts/verify-samples.sh <binary>` runs both commands on every root,
+comment lines, and a root with a [`refines(...)` block](./language-reference.md#refinement-between-two-models-refines)
+what `refines` must. `scripts/verify-samples.sh <binary>` runs the commands on every root,
 with no TLC, and fails when a run differs from its header. With `--with-tlc` it runs every
 `verify` again beside TLC: each run must match the same header, print `tlc_result:`, and report
 no engine disagreement. With `--tlc-roots FILE` as well, TLC runs only on the roots FILE lists
@@ -1003,9 +1004,10 @@ The header is read from the root's first `.rdra` file in load order, which `rdra
 
 ```
 header       = "// expect " command [" " flags] ": " expectation
-command      = "check" | "verify"
+command      = "check" | "verify" | "refines"
 flags        = CLI words passed to the command as written, e.g. "--entity Order"
 check exp    = "ok" | "fail" " " Name { " " Name }
+refines exp  = "ok" | "fail" " " Name { " " Name }
 verify exp   = "ok" | "fail" " " Name { " " Name }
              | "tlc=" ("ok" | "counterexample") [" fail" " " Name { " " Name }]
                  (only when flags hold "--with-tlc")
@@ -1023,7 +1025,8 @@ Name         = [A-Za-z0-9_]+
   `--with-tlc` the script skips a line whose flags hold `--with-tlc`.
 - An `error: ...` line without a name, such as a load error, is a mismatch.
 - Each `(command, flags)` pair runs once and appears on one line only. A root with no `check`
-  line expects `check: ok`, and one with no `verify` line expects `verify: ok`. A root whose
+  line expects `check: ok`, and one with no `verify` line expects `verify: ok`. `refines` runs
+  only on the lines that name it. A root whose
   `verify` lines all carry flags runs only those: use this for a model whose default bounds do
   not finish (`samples/oidc-auth`).
 

@@ -8,7 +8,8 @@ description: >-
   invariant(E).when().none/has, Int/Money/Decimal/now arithmetic, multi-entity
   forbidden/invariant with .along, whether verify should complement rdra-ish
   states, a not decided result or the memory limit, or verify --prove (a rule
-  for any number of rows, a counterexample to induction, a .lemma()).
+  for any number of rows, a counterexample to induction, a .lemma()), or whether one
+  model refines another (refines(...), rdra-ish refines).
 license: MIT
 ---
 
@@ -68,6 +69,7 @@ OK: no errors within 2 instances per entity, Int 0..5; 2 of 2 rules proved for a
 | What does this output mean? Which rules does a guard protect? | `references/workflow.md` |
 | Does a rule hold for any number of rows? What is this CTI? | `references/prove.md` |
 | What do the bounds leave out? Which sample shows X? | `references/limits-and-samples.md` |
+| Does a protocol model refine the use-case model it implements? | `references/refines.md` |
 
 ## References
 
@@ -79,6 +81,8 @@ OK: no errors within 2 instances per entity, Int 0..5; 2 of 2 rules proved for a
 - `references/prove.md`: the proof `verify` runs, reading a CTI, and writing a `.lemma()`.
 - `references/limits-and-samples.md`: what the bounds approximate, and the bundled samples
   with their expected results.
+- `references/refines.md`: a `refines(...)` block and `rdra-ish refines`, which checks that
+  one model refines another.
 - `samples/*.rdra`: standalone models, each with its expected result in `// expect` lines.
 - `../rdra-ish-buc-analyze/references/state-patterns.md`: the lifecycle findings `check`
   and `verify` share (`Witness_*`, `Deadlock_*`, `Runs_*`, `Vacuous_*`).

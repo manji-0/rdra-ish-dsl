@@ -390,6 +390,18 @@ pub enum RdraError {
     #[error("transitions second argument must be `Entity.column`, got '{got}'\n  hint: write `transitions(CapturePayment, Order.status, pending -> paid)`")]
     InvalidTransitionsColumnRef { got: String },
 
+    #[error("refines takes the path of the model this one refines, as a string, got '{got}'\n  hint: write `refines(\"../order\")`, a `.rdra` file or a directory relative to this file")]
+    RefinesPath { got: String },
+
+    #[error("a model refines at most one other model, and this one already has a `refines(...)`\n  hint: merge the blocks into one")]
+    RefinesTwice,
+
+    #[error("{detail}\n  hint: write `.maps(LowEntity, HighEntity)`, `.maps(LowEntity.column, HighEntity.column)`, `.maps(LowUseCase, HighUseCase)`, or `.stutter(LowUseCase, ...)`")]
+    RefinesMapForm { detail: String },
+
+    #[error("'{name}' is mapped twice in `refines(...)`\n  hint: each entity, column and use case of this model is mapped at most once")]
+    RefinesMappedTwice { name: String },
+
     #[error("chooses second argument must be `Entity.column`, got '{got}'\n  hint: write `chooses(DraftResponse, OfficeAction.amendment)` or `chooses(DraftResponse, OfficeAction.amendment, limited)`")]
     InvalidChoosesColumnRef { got: String },
 

@@ -577,6 +577,10 @@ not a bound on what exists.
   of the build the reduction made, and every restriction asserts that it keeps `now` with a
   `Tick`.
 - **N17.** As N4: the output's independence from `RDRA_JOBS` has the same open items.
+- **N19.** `refines` checks variable projections only, and reports no verdict of the refined
+  model for the refining one yet, nor any variant. The Lean comparison covers pairs in the
+  semantic reference's subset of at most 400 states, and the projection on built states is
+  held to the one on deep states through the decoding `deep-check` compares, not by a proof.
 
 **Agreement with TLC**
 

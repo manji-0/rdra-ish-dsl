@@ -18,6 +18,7 @@ pub mod panic_report;
 mod paths;
 pub mod property_cone;
 mod prove;
+mod refines_cmd;
 mod session;
 mod state_findings;
 mod states;
@@ -388,6 +389,13 @@ where
             (instance_count, &instances, int_range_max),
             dialect,
         )?,
+
+        Commands::Refines {
+            inputs,
+            max_states,
+            memory,
+            bounds,
+        } => refines_cmd::run(&inputs, max_states, memory, &bounds)?,
 
         Commands::States {
             inputs,

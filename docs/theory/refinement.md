@@ -5,9 +5,11 @@
 This document states and proves, in prose, the theory behind layered models
 ([#683](https://github.com/manji-0/rdra-ish-dsl/issues/683)): a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
-say about `L`. The checker does not implement any of it yet; the implementation of #683 is
-pending. The theorems are stated for any two labelled transition systems, so that the
-implementation can cite them whatever the shape of its states.
+say about `L`. `rdra-ish refines` checks the refinement of two models under a variable
+projection, items 1 to 4 of [What an implementation must check](#what-an-implementation-must-check)
+in their search form ([The implementation](#the-implementation)); the transfer of `H`'s verdicts
+to `L` and the variant are not implemented yet. The theorems are stated for any two labelled
+transition systems, so that the implementation can cite them whatever the shape of its states.
 
 Every result is proved in Lean 4, in `proofs/lean/RdraIsh/Refinement.lean` (the general
 theory), `proofs/lean/RdraIsh/RefinementProj.lean` (the projection instance) and
@@ -29,9 +31,10 @@ step is given), and its evidence.
 8. [The projection instance](#the-projection-instance)
 9. [What transfers and what does not](#what-transfers-and-what-does-not)
 10. [What an implementation must check](#what-an-implementation-must-check)
-11. [The example](#the-example)
-12. [Not proved, and future work](#not-proved-and-future-work)
-13. [Open questions](#open-questions)
+11. [The implementation](#the-implementation)
+12. [The example](#the-example)
+13. [Not proved, and future work](#not-proved-and-future-work)
+14. [Open questions](#open-questions)
 
 ## The objects
 
@@ -423,6 +426,70 @@ On failure, (2) or (3) has a step `s →a t` from a state of `I`, and R4 gives t
 it should have been: the image of a trace of `L` to `s`, followed by `π(s) →b π(t)` or by
 nothing.
 
+## The implementation
+
+`rdra-ish refines L` (claim N19 of [claims.md](./claims.md)) checks items 1 to 4 above for the
+pair a `refines(...)` block of `L` names
+([language reference](../language-reference.md#refinement-between-two-models-refines)):
+
+```rdra
+refines("refines_order.rdra")
+  .maps(Order, Order)
+  .maps(Order.status, Order.status)
+  .maps(RecvPlaceAck, Place)
+  .stutter(SendPlace)
+```
+
+**The projection.** `L` and `H` are built at the same bounds, each entity of `H` at the slots
+of the entity of `L` it maps from (`core/refines.rs::Pair::build`). Every variable of `H`'s
+built system reads one variable of `L`'s, slot for slot, with the same domain and base value:
+an entity's existence its entity's existence, a column the column `.maps` names, a key the key
+between the two entities `L`'s rows are read from, with the same role. That is Definition P's
+`ι` and `π(s) = s ∘ ι` (`Pair::project`); `L`'s other variables are dropped. A column of `H`
+with no variable (one nothing reads or writes) holds its base value in every state of `H`,
+and needs no map. A variable of `H` nothing maps, two columns of different domains, a use case
+of `L` with a step and no map, and a name `H` does not have are errors before any state is
+explored, and so are the constructs the projection does not cover yet: a `drives` proposition,
+a split use case, an event or the clock in `H`, and a split use case of `L` mapped to a step.
+
+**The check.** (R-init) is checked on every initial state of `L` against `H`'s initial
+states. A search of `L` at the caps of `--max-states` and `--memory` then reads every move from
+every reached state, self-loops included, which is the check of Theorem R6 with
+`I = Reach(L)` (R6a): a move by an action of a use case mapped to `b` must have, among the
+moves `H`'s own successor function gives from `π(s)`, one by an action of `b` that reaches
+`π(t)`; a move of a stutter must have `π(t) = π(s)`. A search that stops at a cap decides
+nothing (`RefinesUndecided`).
+
+**Lemma P2 in the code.** A stutter whose write set (`action_writes`) holds no variable `π`
+reads meets condition (b) on every state, and its moves are not compared; the summary names
+these use cases and counts their steps. The write set is P2's frame: the successor is held to
+it as it writes (claims A1 and B6). In the sample, sending each request writes only the
+request column, which `π` drops, so both sends are discharged.
+
+**A failure (R4).** For the first failing move of each action of `L`, `refines` prints the
+trace of `L` from an initial state to the move's source and the move, the image of that trace
+in `H` (its mapped use cases with the stutters removed, the trace of Theorem R4) and the state
+it reaches, what the move does to the image, and what the use case of `H` does from there, or
+that it is not enabled there.
+
+**The Lean checker.** `proofs/lean/RdraIsh/Deep/Refines.lean` writes the same check over two
+models of the deep embedding: `Refines.Proj` is the projection, and `Refines.check` asks
+(R-init), that a list `I` of states holds the initial states of `L` and is closed under
+`Model.succ`, and (R-step) on `I`, every step of `H` asked of `Model.succ`.
+`Refines.check_sound` proves that a passing check gives `L ⊑ʳ_{π,g} H` between the two
+models' `namedLts`, by Theorem R6 with the invariant `I`, and `Refines.check_holds` and
+`Refines.check_trace` carry R2 and R4 to it. `scripts/check-lean-refines.sh`, in CI's
+`formal-verify` job, dumps about 400 pairs (`dump_refinement_pairs`): the pairs of
+`crates/rdra-ish-cli/tests/fixtures/refines`, the sample, and pairs drawn from the random
+models of the reference harness, each extended by a column and a stutter that moves it, with
+a mapped arm or `sets` changed to write another value, or the stutter made to write a mapped
+column, in some. `lake exe refines-check` explores each low-level model by `Model.explore`,
+and its verdict, its (R-init) and the use cases with a failing step must be those of
+`refines`, whose own search and successor functions are the Rust code's. The discharge by P2
+is held to it too: Lean compares every stutter step. Planted in the Rust check, a P2 that
+discharged every stutter made 78 lines differ, and accepting any step of `H` for a mapped one
+made 9.
+
 ## The example
 
 `RefinementExample.lean` writes the issue's `Place` protocol in the action model. `H` has one
@@ -440,16 +507,22 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
 
 ## Not proved, and future work
 
-- **The deep instance.** No theorem relates two deep models (`Deep.Model`, `namedLts`) by a
-  column projection. It needs a projection of `Deep.State` that drops columns, entities and run
-  marks, and a syntactic condition on the use cases under which `Model.succ` of `L` maps onto
-  that of `H`. Each use case of `Core₅` would then be an `ActSys` action per binding, and P1
-  would apply. This is future work; the general theorems already apply to `namedLts` of two
-  models as they stand.
+- **The deep instance.** `Deep/Refines.lean` relates two deep models by a column projection
+  through a computed check on the reachable states (above), not by a syntactic condition on
+  the use cases under which `Model.succ` of `L` maps onto that of `H`. With such a condition
+  each use case of `Core₅` would be an `ActSys` action per binding, P1 would apply without a
+  search, and the check would be local per action. This is future work.
 - **Computed columns.** P1 covers `f` a projection only. R6 covers any `f`, but the per-step
   condition is then not local per action.
-- **The relation to the code.** Nothing here reads the Rust code, which does not implement
-  #683 yet.
+- **The relation to the code.** The theorems do not read the Rust code. `refines` is held to
+  the Lean checker on the dumped pairs only, and that its projection of built states is the
+  Lean projection of deep states rests on the decoding `deep-check` compares, which is read,
+  not proved.
+- **What the implementation leaves for later.** The transfer of `H`'s verdicts (R2, R3a, R4:
+  `verify` on `L` reporting `H`'s rules and `after` assertions as decided by (A) and (B)), the
+  variant and liveness (items 5 and 6, R9 to R15), a user-given invariant in place of the
+  search (R6), computed columns, and maps of `H`'s propositions, split use cases, events and
+  clock.
 
 ## Open questions
 

@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Hold `rdra-ish refines` (crates/rdra-ish-core/src/lifecycle/refines.rs) to the Lean checker of
+# proofs/lean/RdraIsh/Deep/Refines.lean, whose soundness theorem `Refines.check_sound` makes a
+# pair it accepts a refinement between the two models' deep transition systems
+# (docs/theory/refinement.md, "The implementation").
+#
+#   scripts/check-lean-refines.sh [--profile PROFILE]
+#
+# PROFILE is the cargo profile the dump's test binary is built with (default: `test`).
+# scripts/check-lean-certificates.sh runs this script after scripts/check-lean-deep.sh.
+#
+# 1. The ignored Rust test `dump_refinement_pairs` (lifecycle/tests/reference/refines.rs)
+#    writes one line per model pair and bound: the hand-written pairs of
+#    crates/rdra-ish-cli/tests/fixtures/refines and the sample, and pairs drawn from the random
+#    models of the reference harness with faults planted in some, each with the Rust verdict,
+#    whether (R-init) held, and the use cases with a failing step.
+# 2. `lake build refines-check` builds the checker (RefinesCheckMain.lean), which explores
+#    each low-level model by `Model.succ` and must decide the same three on every line.
+# 3. Faults planted in copies of the dump's lines, one per part of the comparison, must each be
+#    reported, with the part named.
+#
+# Needs `lake` on PATH, as scripts/check-lean-proofs.sh does.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+dump="$work/refines.jsonl"
+profile=test
+if [[ "${1:-}" == --profile ]]; then
+  profile="$2"
+fi
+
+cd "$root"
+RDRA_LEAN_REFINES="$dump" cargo test -q --profile "$profile" -p rdra-ish-core --lib \
+  lifecycle::tests::reference::refines::dump_refinement_pairs -- --ignored --exact --nocapture
+
+cd "$root/proofs/lean"
+if ! lake build refines-check >"$work/lake.log" 2>&1; then
+  grep -v 'ld64.lld: warning' "$work/lake.log" >&2
+  echo "check-lean-refines: lake build failed" >&2
+  exit 1
+fi
+check=./.lake/build/bin/refines-check
+"$check" "$dump"
+
+# The faults: each changes one line of the dump as a fault of the Rust checker, or of its
+# mapping, would, and the checker must name the part it is in.
+python3 -I - "$dump" "$work" <<'PY'
+import json
+import sys
+
+dump, work = sys.argv[1], sys.argv[2]
+lines = [json.loads(l) for l in open(dump)]
+
+
+def first(pred):
+    for l in lines:
+        if pred(l):
+            return json.loads(json.dumps(l))
+    sys.exit("check-lean-refines: no line to plant in")
+
+
+def refining(l):
+    return l["rust"]["refines"]
+
+
+def step_failing(l):
+    return l["rust"]["init"] and l["rust"]["failing"]
+
+
+plants = []
+# The Rust checker accepts a pair whose step fails.
+l = first(step_failing)
+l["rust"]["refines"], l["rust"]["failing"] = True, []
+plants.append(("verdict", l))
+# It finds (R-init) broken where it holds.
+l = first(step_failing)
+l["rust"]["init"] = False
+plants.append(("R-init", l))
+# It misses one of the use cases whose step fails.
+l = first(lambda l: len(l["rust"]["failing"]) >= 2)
+l["rust"]["failing"].pop()
+plants.append(("failing use cases", l))
+# The mapping sends a stutter of a refining pair to a use case of the high-level model, which
+# the Rust checker would have to find failing.
+l = first(lambda l: refining(l) and any(h is None for _, h in l["acts"])
+          and any(h is not None for _, h in l["acts"]))
+target = next(h for _, h in l["acts"] if h is not None)
+l["acts"] = [[n, target if h is None else h] for n, h in l["acts"]]
+plants.append(("verdict", l))
+for n, (part, line) in enumerate(plants):
+    with open(f"{work}/planted-{n}.jsonl", "w") as f:
+        f.write(json.dumps(line) + "\n")
+    with open(f"{work}/planted-{n}.part", "w") as f:
+        f.write(part)
+PY
+for planted in "$work"/planted-*.jsonl; do
+  part=$(cat "${planted%.jsonl}.part")
+  if out=$("$check" "$planted" 2>&1); then
+    echo "check-lean-refines: a planted fault ($part) was accepted" >&2
+    exit 1
+  fi
+  if ! grep -q "^differs: .*$part" <<<"$out"; then
+    echo "check-lean-refines: the planted fault ($part) was not reported as such:" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  echo "planted ($part): $(grep '^differs: ' <<<"$out")"
+done
+echo "check-lean-refines: every pair agrees, every planted fault reported"

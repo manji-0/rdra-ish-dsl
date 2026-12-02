@@ -171,6 +171,20 @@ pub fn ast_references(ast: &Ast) -> Vec<&QRef> {
     let mut refs = Vec::new();
     for item in &ast.items {
         match item {
+            // The second name of `refines(..).maps(low, high)` is one of the refined model,
+            // which this workspace does not declare.
+            Item::Predicate(pred) if pred.name == "refines" => {
+                for call in &pred.chain {
+                    let names = if call.name == "maps" {
+                        1
+                    } else {
+                        call.args.len()
+                    };
+                    for arg in call.args.iter().take(names) {
+                        collect_arg_references(arg, &mut refs);
+                    }
+                }
+            }
             Item::Predicate(pred) => {
                 for arg in &pred.args {
                     collect_arg_references(arg, &mut refs);

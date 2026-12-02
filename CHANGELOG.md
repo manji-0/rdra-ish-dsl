@@ -4,6 +4,21 @@
 
 ### Added
 
+- `refines(...)` and `rdra-ish refines` (#683, first step): a model can state that it
+  refines another one, mapping each entity and state column of the other model to one of its
+  own and each of its use cases to a use case of the other model or to a stutter
+  (`refines("order.rdra").maps(Order.status, Order.status).maps(RecvAck, Place).stutter(SendReq)`).
+  `rdra-ish refines` builds both at the same bounds and checks, on a search of the refining
+  model, that every initial state maps to an initial state of the other, and every step to a
+  step of its use case there or, for a stutter, to no change (docs/theory/refinement.md,
+  Theorems P1, R6a). A stutter whose writes touch no mapped column is not compared (Lemma P2).
+  A failure prints the trace to the step, its image in the other model, and the step it
+  should have been (R4). The Lean checker of `proofs/lean/RdraIsh/Deep/Refines.lean`, proved
+  sound (`Refines.check_sound`), is held to it on about 400 model pairs with planted faults
+  (`scripts/check-lean-refines.sh`, in CI's `formal-verify`). `scripts/verify-samples.sh`
+  reads `// expect refines` lines; `samples/formal-verification/refines_order_protocol.rdra`
+  refines `refines_order.rdra`. `fmt` prints a `refines` block one map per line. The other
+  model's verdicts are not carried over yet.
 - `verify --havoc-split` (#682, experimental, off by default): each invariant and after-assert
   of a safety cone is decided first on a havoc split of the cone, which keeps the side the
   check reads whole (grown from one party's entities or one variable it reads) and the rest

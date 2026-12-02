@@ -75,6 +75,8 @@ exact set of error names. The repository's `scripts/verify-samples.sh` checks ev
 | `samples/min_card_met.rdra` | ok | ok | Place creates the Order and its first line in one transaction; `check` warns that AddLine never runs at one instance, `verify` runs it |
 | `samples/check_unmet.rdra` | fail `Check_CartLine_qty_0` | fail, on the same names | `@check(qty >= 1)`; ClearQty sets `qty` to 0 |
 | `samples/check_met.rdra` | ok | ok | The same check kept by every use case; a `forbidden` reads a Bool `@derived` column |
+| `samples/refines_order.rdra` | ok | ok | The use-case level of an order: Place and Confirm are one step each |
+| `samples/refines_order_protocol.rdra` | ok | ok | Its request/ack protocol; `rdra-ish refines` passes on it (`references/refines.md`) |
 | `samples/fail/order.rdra` | fail `Inv_Order_0` | fail, on the same names | DeliverOrder never sets `delivered_at` |
 
 `docs/formal-verification.md` in the repository holds the full mapping tables.

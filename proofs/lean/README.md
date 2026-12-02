@@ -1358,12 +1358,14 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
 
 ## Refinement between two models
 
-[refinement.md](../../docs/theory/refinement.md) proves these for issue #683, whose
-implementation is pending: a low-level model `L` refines a high-level model `H` under a state
-map `f` and a label map `g` (`none` is a stutter), and `H`'s verdicts then hold of `L` through
-`f`. The theorems are stated over any two `LTS`s, so they apply to `namedLts` of two deep
-models; no theorem yet relates two deep models by a column projection. Names below are in the
-namespace `Refinement`.
+[refinement.md](../../docs/theory/refinement.md) proves these for issue #683: a low-level
+model `L` refines a high-level model `H` under a state map `f` and a label map `g` (`none` is a
+stutter), and `H`'s verdicts then hold of `L` through `f`. The theorems are stated over any two
+`LTS`s, so they apply to `namedLts` of two deep models. `Deep/Refines.lean` checks the
+refinement of two deep models under a column projection on a closed list of states, the check
+`rdra-ish refines` makes, and `lake exe refines-check` (`RefinesCheckMain.lean`, run by
+`scripts/check-lean-refines.sh` in CI) holds `rdra-ish refines`'s verdicts to it. Names below
+are in the namespace `Refinement`, but for the rows of `Deep/Refines.lean`.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
@@ -1381,3 +1383,6 @@ namespace `Refinement`.
 | `Refinement.Proj.silent_of_frame`, `Refinement.Proj.variant_of_actions` | `RefinementProj.lean` | none (theory) | (b) from the write set of the action, and the variant from a per-action decrease. |
 | `Refinement.Example.refines`, `Refinement.Example.variant`, `Refinement.Example.placed_after_ack` | `RefinementExample.lean` | none | The issue's `Place` protocol (request, then acknowledgement) refines the one-step use case by the projection, with a variant, and an `after` assertion of `H` holds of its acknowledgement. |
 | `Refinement.Example.lost_canReach` | `RefinementExample.lean` | none | A refinement under which a `can_reach` of `H` fails on `L`: properties with an existential path quantifier do not transfer. |
+| `Deep.Refines.check_sound` | `Deep/Refines.lean` | N19 | A passing `Refines.check` of two deep models, under a projection that reads each column of `H` from a column of `L` (or keeps its base value) and each key from a key, on a list of states that holds `L`'s initial states and is closed under `Model.succ`, gives `RefinesReach` between the two models' `namedLts`: (R-init), and every step from a reachable state of `L` a step of `H` by its mapped use case, or a stutter. |
+| `Deep.Refines.check_holds`, `Deep.Refines.check_trace` | `Deep/Refines.lean` | N19 | With a passing check, an invariant of `H` holds of `L` read through the projection (R2), and a trace of `L` maps to the trace of `H` by its mapped use cases (R4). |
+| `Deep.Refines.check_eq` | `Deep/Refines.lean` | N19 | The check is the conjunction of (R-init), the closure of the list, and (R-step): the parts `refines-check` compares with the Rust verdict apart. |

@@ -26,3 +26,7 @@ root = "DeepCheckMain"
 [[lean_exe]]
 name = "deep-compile-check"
 root = "DeepCompileMain"
+
+[[lean_exe]]
+name = "refines-check"
+root = "RefinesCheckMain"

@@ -2,6 +2,7 @@
 
 mod args;
 mod effects;
+mod refines;
 mod relations;
 mod rules;
 mod structure;
@@ -97,6 +98,12 @@ pub(crate) fn process_predicate(
 
     if let Some(err) = arity_error(p, pred) {
         push_error(ctx, diags, pred.span.clone(), err);
+        return;
+    }
+
+    // The high-level names of `refines(...)` belong to another model: no resolution here.
+    if p == Predicate::Refines {
+        refines::process_refines_predicate(model, pred, ctx, diags);
         return;
     }
 

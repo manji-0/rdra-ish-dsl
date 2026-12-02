@@ -5,6 +5,7 @@ mod foreign_key;
 mod instances;
 mod keys;
 mod query;
+mod refines;
 mod refs;
 mod symbol;
 
@@ -15,6 +16,7 @@ pub use foreign_key::*;
 pub use instances::*;
 pub use keys::*;
 pub use query::*;
+pub use refines::*;
 pub use refs::*;
 pub use symbol::*;
 
@@ -363,6 +365,8 @@ pub struct SemanticModel {
     pub lemma_rules: Vec<RuleRef>,
     /// `property Id "..." leads_to/always/eventually(...)` 時相プロパティ
     pub temporal_properties: Vec<TemporalProperty>,
+    /// `refines("path").maps(..).stutter(..)`: the model this one refines (#683).
+    pub refines: Option<RefinesDecl>,
     /// What `exposes` and `shares` publish to other models.
     pub publication: Publication,
     pub symbols: SymbolTable,

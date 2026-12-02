@@ -395,6 +395,8 @@ performs(Staff, Book)
             ),
             ("chooses", "when") => (CONDITION_TGT, "chooses(U, A.status, x).when(Tgt)"),
             ("sets", "when") => (CONDITION_TGT, "sets(U, A.status == x).when(Tgt)"),
+            ("refines", "maps") => (USECASE_TGT, "refines(\"h.rdra\").maps(Tgt, Tgt)"),
+            ("refines", "stutter") => (USECASE_TGT, "refines(\"h.rdra\").stutter(Tgt)"),
             _ => panic!(
                 "`{pred}(...).{method}(...)` has no rename sample: add one, or `None` if it takes no symbol"
             ),

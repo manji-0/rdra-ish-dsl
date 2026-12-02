@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run `check` and `verify` on every sample root in samples.txt and compare each run with the
-# `// expect` headers in the root's first .rdra file in load order (`rdra-ish files`).
+# Run `check` and `verify` on every sample root in samples.txt, and `refines` on a root whose
+# header names it, and compare each run with the `// expect` headers in the root's first .rdra
+# file in load order (`rdra-ish files`).
 # The header grammar is in docs/formal-verification.md ("Sample expectations").
 # Usage: scripts/verify-samples.sh [--with-tlc [--tlc-roots FILE]] [--symmetry MODE] <rdra-ish binary>
 #
@@ -92,7 +93,7 @@ name_re='[A-Za-z0-9_]+'
 check_re="^(ok|fail( $name_re)+)$"
 # `tlc=` names TLC's verdict, so only a line whose flags hold --with-tlc may carry it.
 tlc_re="^(tlc=(ok|counterexample)( fail( $name_re)+)?|ok|fail( $name_re)+)$"
-header_re='^// expect (check|verify)( [^:]*)?: (.*)$'
+header_re='^// expect (check|verify|refines)( [^:]*)?: (.*)$'
 
 # Runs "$@" with combined output in $work/out; sets status, wall (s), and rss (MB).
 measure() {
@@ -218,8 +219,8 @@ while IFS= read -r root; do
     fi
     [[ "$cmd" == verify ]] && extra+=(${symmetry[@]+"${symmetry[@]}"})
     # shellcheck disable=SC2086 # header flags are CLI words
-    if [[ "$cmd" == check ]]; then
-      measure env -u RDRA_TLC_JAR PATH="$run_path" "$bin" check "$root" $flags
+    if [[ "$cmd" == check || "$cmd" == refines ]]; then
+      measure env -u RDRA_TLC_JAR PATH="$run_path" "$bin" "$cmd" "$root" $flags
     else
       measure env -u RDRA_TLC_JAR PATH="$run_path" "$bin" verify "$root" -o "$work/tla" ${extra[@]+"${extra[@]}"} $flags
     fi

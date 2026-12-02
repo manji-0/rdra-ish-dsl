@@ -571,3 +571,7 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Refinement.Example.placed_after_ack
 #print axioms RdraIsh.Refinement.Example.lost_canReach
 #print axioms RdraIsh.Refinement.leadsTo_map_wfNext
+#print axioms RdraIsh.Deep.Refines.check_sound
+#print axioms RdraIsh.Deep.Refines.check_holds
+#print axioms RdraIsh.Deep.Refines.check_trace
+#print axioms RdraIsh.Deep.Refines.check_eq
