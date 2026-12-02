@@ -652,3 +652,57 @@ fn a_value_past_a_byte_is_not_wrapped() {
     }
     tally.report("a value past a byte");
 }
+
+/// `holds(..).along(..)` (#77) and a path that ends in a brace (#688): the builder links the
+/// hops of the path on the action's rows, the reference reads one row per path entity linked
+/// on each hop's key, and the two agree at one and two instances. The models are those of
+/// `along_branches.rs`: a brace from a grant no step binds, the same comparisons split into
+/// two plain paths, a brace from the row a step writes, plain paths to one sibling, and a
+/// path from a created row through its parent.
+#[test]
+fn the_builder_agrees_with_the_reference_on_along_paths() {
+    use super::along_branches::{BRANCH, GRANTS, SESSION, SPLIT};
+    let session = |guard: &str| SESSION.replace("{GUARD}", guard).replace("{EXTRA}", "");
+    let cases = [
+        ("grants, brace", GRANTS.replace("{GUARD}", BRANCH)),
+        ("grants, split", GRANTS.replace("{GUARD}", SPLIT)),
+        ("grants, no guard", GRANTS.replace("{GUARD}", "")),
+        (
+            "session, brace",
+            session(".along(Session, Grant, {Access, Refresh})"),
+        ),
+        (
+            "session, brace of three",
+            session(".along(Grant, {Session, Access, Refresh})"),
+        ),
+        (
+            "session, plain to the access token",
+            session(".along(Session, Grant, Access)"),
+        ),
+        (
+            "session, plain to the refresh token",
+            session(".along(Session, Grant, Refresh)"),
+        ),
+        (
+            "session, from a created token",
+            session(".along(Session, Grant, {Access, Refresh})").replace(
+                "applies_to(CanResume, Resume)",
+                "applies_to(CanResume, IssueAccess)",
+            ),
+        ),
+    ];
+    let mut tally = Tally::default();
+    for (name, src) in &cases {
+        let model = try_model(src).unwrap_or_else(|| panic!("{name}: the model builds"));
+        for n in [1, 2] {
+            let b = bounds(n, 1);
+            let outcome = compare(&model, &b);
+            if let Outcome::Skipped(why) = &outcome {
+                panic!("{name} at {n}: skipped: {why}");
+            }
+            tally.add(name, &b, outcome);
+        }
+    }
+    tally.report("along paths");
+    assert_eq!(tally.systems, 2 * cases.len());
+}

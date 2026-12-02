@@ -8,7 +8,7 @@ use crate::model::CrossConstraintScope;
 /// its grant's refresh token is revoked, so no grant ever holds an expired access token beside
 /// an active refresh token. `Raise` records an alarm while `{GUARD}`; the rule says no alarm is
 /// ever raised.
-const GRANTS: &str = r#"
+pub(super) const GRANTS: &str = r#"
 entity Grant "権限" { id: Int @pk  status: Enum(open) @default(open) }
 entity Access "アクセストークン" { id: Int @pk  status: Enum(valid, expired) @default(valid) }
 entity Refresh "リフレッシュトークン" { id: Int @pk  status: Enum(active, revoked) @default(active) }
@@ -37,12 +37,12 @@ creates(Raise, Alarm)
 forbidden(Alarm, Alarm.status == raised)
 "#;
 
-const BRANCH: &str = "condition Stale \"古い\"\n\
+pub(super) const BRANCH: &str = "condition Stale \"古い\"\n\
     holds(Stale, Access.status == expired, Refresh.status == active).along(Grant, {Access, Refresh})\n\
     applies_to(Stale, Raise)";
 
 /// The same comparisons split into two conditions, one path each: each finds its own grant.
-const SPLIT: &str = "condition StaleAccess \"期限切れ\"\n\
+pub(super) const SPLIT: &str = "condition StaleAccess \"期限切れ\"\n\
     holds(StaleAccess, Access.status == expired).along(Grant, Access)\n\
     condition LiveRefresh \"有効\"\n\
     holds(LiveRefresh, Refresh.status == active).along(Grant, Refresh)\n\
@@ -76,7 +76,7 @@ fn a_brace_reads_the_siblings_of_one_row_where_two_paths_read_two() {
 }
 
 /// A session belongs to a grant; `Resume` moves the session while `{GUARD}`.
-const SESSION: &str = r#"
+pub(super) const SESSION: &str = r#"
 entity Grant "権限" { id: Int @pk }
 entity Session "セッション" { id: Int @pk  status: Enum(waiting, resumed) @default(waiting) }
 entity Access "アクセストークン" { id: Int @pk  status: Enum(valid, expired) @default(expired) }

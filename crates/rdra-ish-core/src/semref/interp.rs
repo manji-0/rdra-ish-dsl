@@ -55,6 +55,12 @@
 //!   that compares one entity may end in `.has`, `.none`, `.at_most`, `.at_least` or
 //!   `.exactly`, counting on the pre-state the present rows the one key between the two links
 //!   to the compared row, or every row when no key joins them (D5);
+//! - a `holds` body with `.along(A, B, ..)`, or one ending in a brace `.along(A, B, {C, D})`,
+//!   without `.role` or a quantifier: one row per entity the path names or the body compares
+//!   (the step's row for an entity it writes; the parent of a created row on a hop's key, or
+//!   a parent row the step binds; else some present row), the child's row of each hop naming
+//!   the parent's on the one key between them, a braced entity's hop from the entity before
+//!   the brace;
 //! - the rules `forbidden`, `invariant(..).when(..).then(..)`, `required`, `exclusive` on one
 //!   entity (with `.when(Cond)`), `@check`, and the quantifier rules
 //!   `invariant(E).when(..).has/none/at_most/at_least/exactly(R ..)` (`Quantifier_<E>_<i>`);
@@ -64,8 +70,9 @@
 //! Out (refused): N:M keys and junctions, several keys between two entities, a key from an
 //! entity to itself, `@soft_delete`; `@unique`; `drives`;
 //! `links`/`relinks`/`unlinks`; a copy from another row, or with `.when` or `.role`; `invokes` and APIs; `triggers`; published entities;
-//! `@derived`; `now` and the clock; multi-entity rules; `.along` and `.role` on a rule, a
-//! quantifier or a `holds` body; a quantifier over the parent of a row the step creates, or
+//! `@derived`; `now` and the clock; multi-entity rules; `.along` on a rule or a quantifier,
+//! `.role` on any of them or a `holds` body, and `.along` on a quantified `holds` body; an
+//! `.along` entity read on any row that is also a parent row the step reads; a quantifier over the parent of a row the step creates, or
 //! whose rows a key joins to another row the step binds; `after` assertions;
 //! a transaction group of entities no one key joins, a read of a row another step of the
 //! run writes, and a use case that deletes a child beside its parent's write; a guard read
@@ -294,13 +301,56 @@ enum At {
     Free(usize),
 }
 
-/// The atoms of a guard on one entity, the row they read, and the quantifiers that hang off
-/// that row, read on the pre-state.
+/// What a guard reads.
 #[derive(Clone, Debug)]
-struct Read {
-    at: At,
-    body: Expr,
-    quants: Vec<Quant>,
+enum Read {
+    /// The atoms of a guard on one entity, the row they read, and the quantifiers that hang
+    /// off that row, read on the pre-state.
+    Row {
+        at: At,
+        body: Expr,
+        quants: Vec<Quant>,
+    },
+    /// A body with an `.along` path.
+    Path(PathRead),
+}
+
+/// The row one entity of an `.along` body reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Node {
+    /// The step's row `Act::params[i]`: on the post-state when created, else the pre-state.
+    Param(usize),
+    /// The parent row `Act::parents[j]` the step binds.
+    Parent(usize),
+    /// Some present row of the entity.
+    Some(usize),
+}
+
+/// A `holds` body with `.along(..)` (language reference, "Conditions"): one row per entity
+/// the path names or the body compares; for each hop of the path, the row of its child entity
+/// names the row of its parent entity on the key between them; the atoms on an entity read
+/// its row. A path ending in a brace has a hop from the entity before the brace to each
+/// braced entity, so the entities before the brace are one row for every branch.
+#[derive(Clone, Debug)]
+struct PathRead {
+    nodes: Vec<Node>,
+    /// Per hop: the child node, the index of its key, and the parent node.
+    hops: Vec<(usize, usize, usize)>,
+    /// The atoms on each node's row.
+    atoms: Vec<(usize, Expr)>,
+}
+
+/// A `holds` body as `Reader::body` reads it, before the step binds its rows.
+enum BodyReads {
+    /// Per entity the body compares, its atoms and the quantifiers that hang off its row.
+    Rows(Vec<(usize, Expr, Vec<Quant>)>),
+    /// An `.along` body: the path's entities, the node each hop after the first joins from,
+    /// and the body's atoms by entity.
+    Path {
+        path: Vec<usize>,
+        from: Vec<usize>,
+        atoms: Vec<(usize, Expr)>,
+    },
 }
 
 /// A conjunction of reads.
@@ -975,30 +1025,65 @@ impl RefModel {
     fn guard_holds(&self, g: &Guard, c: &Ctx) -> bool {
         // The atoms on a row, and the quantifiers hanging off it on the pre-state: a row the
         // step creates is not among the counted rows, and one it updates is read as it was.
-        let on = |r: &Read, row: &Row, pre: &Row, slot: usize| {
-            holds(&r.body, row) && r.quants.iter().all(|q| quant_holds(q, c.s, pre, slot))
+        let on = |body: &Expr, quants: &[Quant], row: &Row, pre: &Row, slot: usize| {
+            holds(body, row) && quants.iter().all(|q| quant_holds(q, c.s, pre, slot))
         };
-        g.iter().all(|r| match &r.at {
-            At::Param(i) => {
-                let row = match c.act.params[*i].kind {
-                    Kind::Create => &c.post[*i],
-                    Kind::Update | Kind::Delete => c.pre[*i],
-                };
-                on(r, row, c.pre[*i], c.bound[*i])
+        g.iter().all(|r| match r {
+            Read::Path(p) => self.path_holds(p, c),
+            Read::Row { at, body, quants } => match at {
+                At::Param(i) => {
+                    let row = match c.act.params[*i].kind {
+                        Kind::Create => &c.post[*i],
+                        Kind::Update | Kind::Delete => c.pre[*i],
+                    };
+                    on(body, quants, row, c.pre[*i], c.bound[*i])
+                }
+                At::Parent(j) => {
+                    let row = &c.s[self.parent_ent(c.act, *j)][c.read[*j]];
+                    on(body, quants, row, row, c.read[*j])
+                }
+                At::Child { ent, key, param } => (c.s[*ent].iter().enumerate()).any(|(j, row)| {
+                    row.ex == Ex::Present
+                        && row.owners[*key] == Some(c.bound[*param])
+                        && on(body, quants, row, row, j)
+                }),
+                At::Free(e) => (c.s[*e].iter().enumerate())
+                    .any(|(j, row)| row.ex == Ex::Present && on(body, quants, row, row, j)),
+            },
+        })
+    }
+
+    /// The entity of the parent row `act.parents[j]`.
+    fn parent_ent(&self, act: &Act, j: usize) -> usize {
+        let pp = &act.parents[j];
+        self.ents[act.params[pp.param].ent].keys[pp.key].parent
+    }
+
+    /// Whether some present row of each `Node::Some` node, with the rows the step binds for
+    /// the others, links along every hop and meets every atom.
+    fn path_holds(&self, p: &PathRead, c: &Ctx) -> bool {
+        let choices: Vec<Vec<usize>> = (p.nodes.iter())
+            .map(|n| match n {
+                Node::Some(x) => (0..c.s[*x].len())
+                    .filter(|&j| c.s[*x][j].ex == Ex::Present)
+                    .collect(),
+                Node::Param(_) | Node::Parent(_) => vec![0],
+            })
+            .collect();
+        let at = |n: usize, pick: &[usize]| -> (&Row, usize) {
+            match p.nodes[n] {
+                Node::Param(i) => match c.act.params[i].kind {
+                    Kind::Create => (&c.post[i], c.bound[i]),
+                    Kind::Update | Kind::Delete => (c.pre[i], c.bound[i]),
+                },
+                Node::Parent(j) => (&c.s[self.parent_ent(c.act, j)][c.read[j]], c.read[j]),
+                Node::Some(x) => (&c.s[x][pick[n]], pick[n]),
             }
-            At::Parent(j) => {
-                let pp = &c.act.parents[*j];
-                let parent = self.ents[c.act.params[pp.param].ent].keys[pp.key].parent;
-                let row = &c.s[parent][c.read[*j]];
-                on(r, row, row, c.read[*j])
-            }
-            At::Child { ent, key, param } => (c.s[*ent].iter().enumerate()).any(|(j, row)| {
-                row.ex == Ex::Present
-                    && row.owners[*key] == Some(c.bound[*param])
-                    && on(r, row, row, j)
-            }),
-            At::Free(e) => (c.s[*e].iter().enumerate())
-                .any(|(j, row)| row.ex == Ex::Present && on(r, row, row, j)),
+        };
+        product(&choices).iter().any(|pick| {
+            (p.hops.iter()).all(|&(child, key, parent)| {
+                at(child, pick).0.owners[key] == Some(at(parent, pick).1)
+            }) && (p.atoms.iter()).all(|(n, body)| holds(body, at(*n, pick).0))
         })
     }
 
@@ -1742,16 +1827,12 @@ impl Reader<'_> {
     /// entity in the order they first appear; a body with quantifiers compares one entity,
     /// and they hang off its row.
     #[allow(clippy::type_complexity)]
-    fn body(
-        &self,
-        ents: &[Ent],
-        cond: ConditionKey,
-    ) -> Result<Vec<(usize, Expr, Vec<Quant>)>, Why> {
+    fn body(&self, ents: &[Ent], cond: ConditionKey) -> Result<BodyReads, Why> {
         let Some(body) = &self.model.conditions[cond].body else {
-            return Ok(Vec::new());
+            return Ok(BodyReads::Rows(Vec::new()));
         };
-        if !body.by.is_empty() || !matches!(body.along, CrossConstraintScope::GlobalProduct) {
-            return out("a holds body with .along/.role");
+        if !body.by.is_empty() {
+            return out("a holds body with .role");
         }
         let mut groups: Vec<(usize, Vec<Expr>)> = Vec::new();
         for c in &body.conds {
@@ -1760,6 +1841,34 @@ impl Reader<'_> {
                 Some((_, xs)) => xs.push(atom),
                 None => groups.push((e, vec![atom])),
             }
+        }
+        if let CrossConstraintScope::RelationPath {
+            path, branches, by, ..
+        } = &body.along
+        {
+            if !by.is_empty() {
+                return out("an .along path with .role");
+            }
+            if !body.quantifiers.is_empty() {
+                return out("a quantified holds body with .along");
+            }
+            let path: Vec<usize> = path.iter().map(|k| self.ent_of[k]).collect();
+            if path.len() < 2 {
+                return out("an .along path of one entity");
+            }
+            if (1..path.len()).any(|i| path[..i].contains(&path[i])) {
+                return out("an .along path that names an entity twice");
+            }
+            // A braced entity joins from the entity before the brace, any other from the one
+            // before it.
+            let brace = path.len() - branches;
+            let from = (1..path.len())
+                .map(|i| if i >= brace { brace - 1 } else { i - 1 })
+                .collect();
+            let atoms = (groups.into_iter())
+                .map(|(e, xs)| (e, Expr::And(xs)))
+                .collect();
+            return Ok(BodyReads::Path { path, from, atoms });
         }
         let mut quants = Vec::new();
         if !body.quantifiers.is_empty() {
@@ -1770,16 +1879,21 @@ impl Reader<'_> {
                 quants.push(self.quant(ents, *x, q)?);
             }
         }
-        Ok(groups
-            .into_iter()
-            .map(|(e, xs)| (e, Expr::And(xs), std::mem::take(&mut quants)))
-            .collect())
+        Ok(BodyReads::Rows(
+            groups
+                .into_iter()
+                .map(|(e, xs)| (e, Expr::And(xs), std::mem::take(&mut quants)))
+                .collect(),
+        ))
     }
 
     /// The comparisons of `cond`'s `holds` body, every one on entity `e` (a rule's `.when`).
     fn local_body(&self, ents: &[Ent], e: usize, cond: ConditionKey) -> Result<Vec<Expr>, Why> {
+        let BodyReads::Rows(groups) = self.body(ents, cond)? else {
+            return out("a rule's .when with .along");
+        };
         let mut out_ = Vec::new();
-        for (x, body, quants) in self.body(ents, cond)? {
+        for (x, body, quants) in groups {
             if x != e {
                 return out("a holds body that reads another entity");
             }
@@ -1829,6 +1943,7 @@ impl Reader<'_> {
             parents: Vec::new(),
             reads: Vec::new(),
             quants: Vec::new(),
+            free_nodes: Vec::new(),
             foreign,
         };
         // D7: a created child's parent on a mandatory key it does not take from the step.
@@ -2207,11 +2322,20 @@ struct ActBuilder<'a> {
     reads: Vec<At>,
     /// Per quantifier, the entity it hangs off and the entity it counts.
     quants: Vec<(usize, usize)>,
+    /// The entities of `.along` bodies read on some present row, to check once all parents
+    /// are known.
+    free_nodes: Vec<usize>,
 }
 
 impl ActBuilder<'_> {
-    /// The reads of a body's atoms, grouped by entity.
-    fn resolve(&mut self, groups: Vec<(usize, Expr, Vec<Quant>)>) -> Result<Guard, Why> {
+    /// The reads of a body: a path read, or its atoms grouped by entity.
+    fn resolve(&mut self, reads: BodyReads) -> Result<Guard, Why> {
+        let groups = match reads {
+            BodyReads::Rows(groups) => groups,
+            BodyReads::Path { path, from, atoms } => {
+                return Ok(vec![Read::Path(self.path(&path, &from, atoms)?)]);
+            }
+        };
         let mut g = Vec::new();
         for (x, body, quants) in groups {
             let at = self.at(x)?;
@@ -2231,9 +2355,82 @@ impl ActBuilder<'_> {
                 }
                 self.reads.push(at.clone());
             }
-            g.push(Read { at, body, quants });
+            g.push(Read::Row { at, body, quants });
         }
         Ok(g)
+    }
+
+    /// The rows of an `.along` body: entity `path[i]` joins from `path[from[i - 1]]` on the key
+    /// between them. A path entity or compared entity the step writes is its row; one that is
+    /// the parent of a created row on the key of a hop, or of a parent row the step already
+    /// binds, is that parent row (a created row takes the parent the hop names, as D7 binds
+    /// it); any other is some present row.
+    fn path(
+        &mut self,
+        path: &[usize],
+        from: &[usize],
+        atoms: Vec<(usize, Expr)>,
+    ) -> Result<PathRead, Why> {
+        let mut ents: Vec<usize> = path.to_vec();
+        ents.extend(atoms.iter().map(|(e, _)| *e).filter(|e| !path.contains(e)));
+        if ents.iter().any(|x| self.foreign.contains(x)) {
+            return out("a read of a row another step of the run writes");
+        }
+        let param = |x: usize| self.params.iter().position(|p| p.ent == x);
+        let mut hops = Vec::new();
+        for (i, &f) in from.iter().enumerate() {
+            let (a, b) = (f, i + 1);
+            let key = |c: usize, p: usize| {
+                (self.ents[path[c]].keys.iter()).position(|k| k.parent == path[p])
+            };
+            hops.push(match (key(a, b), key(b, a)) {
+                (Some(k), _) => (a, k, b),
+                (None, Some(k)) => (b, k, a),
+                (None, None) => return out("an .along hop no key joins"),
+            });
+        }
+        let mut nodes = Vec::new();
+        for (n, &x) in ents.iter().enumerate() {
+            if let Some(i) = param(x) {
+                nodes.push(Node::Param(i));
+                continue;
+            }
+            // A hop from a row the step creates to this entity binds that row's parent.
+            for &(child, key, parent) in &hops {
+                let created = param(ents[child]).filter(|&i| self.params[i].kind == Kind::Create);
+                if let (Some(i), true) = (created, parent == n) {
+                    let pp = ParentParam { param: i, key };
+                    if !self.parents.contains(&pp) {
+                        self.parents.push(pp);
+                    }
+                }
+            }
+            let parents: Vec<usize> = (0..self.parents.len())
+                .filter(|&j| {
+                    let pp = &self.parents[j];
+                    self.ents[self.params[pp.param].ent].keys[pp.key].parent == x
+                })
+                .collect();
+            nodes.push(match parents.as_slice() {
+                [] => {
+                    self.free_nodes.push(x);
+                    Node::Some(x)
+                }
+                [j] => Node::Parent(*j),
+                _ => return out("an .along entity that several parent rows of the step could be"),
+            });
+        }
+        let atoms = (atoms.into_iter())
+            .map(|(e, body)| {
+                (
+                    ents.iter()
+                        .position(|x| *x == e)
+                        .expect("a node per entity"),
+                    body,
+                )
+            })
+            .collect();
+        Ok(PathRead { nodes, hops, atoms })
     }
 
     fn at(&mut self, x: usize) -> Result<At, Why> {
@@ -2286,6 +2483,11 @@ impl ActBuilder<'_> {
         let parent_ents: BTreeSet<usize> = (self.parents.iter())
             .map(|pp| self.ents[self.params[pp.param].ent].keys[pp.key].parent)
             .collect();
+        if (self.free_nodes.iter()).any(|x| parent_ents.contains(x)) {
+            return out(
+                "an .along entity read on any row that is also a parent row the step reads",
+            );
+        }
         for at in &self.reads {
             let x = match at {
                 At::Child { ent, .. } | At::Free(ent) => *ent,

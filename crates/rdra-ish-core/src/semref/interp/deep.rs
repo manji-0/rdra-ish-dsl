@@ -89,7 +89,10 @@ fn kind(k: Kind) -> Value {
 fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
     let mut out = Vec::new();
     for r in g {
-        let place = match &r.at {
+        let Read::Row { at, body, quants } = r else {
+            return Err("a guard along an .along path, for which Lean's `At` has no place".into());
+        };
+        let place = match at {
             At::Param(0) => json!("param"),
             At::Param(_) => json!("other"),
             At::Parent(j) => {
@@ -105,8 +108,8 @@ fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
         };
         out.push(json!({
             "place": place,
-            "body": expr(&r.body),
-            "quants": r.quants.iter().map(quant).collect::<Vec<_>>(),
+            "body": expr(body),
+            "quants": quants.iter().map(quant).collect::<Vec<_>>(),
         }));
     }
     Ok(Value::Array(out))

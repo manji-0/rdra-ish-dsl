@@ -58,6 +58,11 @@ holds(TokenExpired, AccessToken.status == expired).along(AppSession, Grant, Acce
 condition TokenRefreshed "The OP issued a fresh access token"
 holds(TokenRefreshed, AccessToken.status == valid).along(AppSession, Grant, AccessToken)
 
+// The access token and the refresh token are siblings under the grant: the brace reads both
+// on the session's one grant.
+condition CanRefresh "The access token expired and its refresh token family is live"
+holds(CanRefresh, AccessToken.status == expired, RefreshToken.status in (active, rotated)).along(AppSession, Grant, {AccessToken, RefreshToken})
+
 condition FamilyRevoked "The refresh token family is revoked"
 holds(FamilyRevoked, RefreshToken.status == revoked).along(AppSession, Grant, RefreshToken)
 
@@ -90,6 +95,7 @@ applies_to(TokenExpired, NoticeExpiredToken)
 
 updates(StartRefresh, AppSession)
 transitions(StartRefresh, AppSession.status, token_expired -> refreshing)
+applies_to(CanRefresh, StartRefresh)
 
 updates(ResumeSession, AppSession)
 reads(ResumeSession, AccessToken)
