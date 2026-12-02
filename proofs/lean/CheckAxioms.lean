@@ -575,3 +575,7 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.Refines.check_holds
 #print axioms RdraIsh.Deep.Refines.check_trace
 #print axioms RdraIsh.Deep.Refines.check_eq
+#print axioms RdraIsh.Deep.per_frame
+#print axioms RdraIsh.Deep.per_init
+#print axioms RdraIsh.Deep.per_rows
+#print axioms RdraIsh.Deep.per_one_child
