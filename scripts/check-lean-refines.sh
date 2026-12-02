@@ -13,9 +13,14 @@
 #    writes one line per model pair and bound: the hand-written pairs of
 #    crates/rdra-ish-cli/tests/fixtures/refines and the sample, and pairs drawn from the random
 #    models of the reference harness with faults planted in some, each with the Rust verdict,
-#    whether (R-init) held, and the use cases with a failing step.
+#    whether (R-init) held, and the use cases with a failing step; and the transfer: the checks
+#    of the high-level model its own search finds holding and broken, and those `refines`
+#    reports as holding of the low-level model (`Pair::transfer`).
 # 2. `lake build refines-check` builds the checker (RefinesCheckMain.lean), which explores
-#    each low-level model by `Model.succ` and must decide the same three on every line.
+#    each low-level model by `Model.succ` and must decide the same three on every line. It
+#    explores each high-level model too, decides its checks there, and holds the transfer to
+#    them (`Refines.check_rule`, `Refines.check_after`); it also reads each transferred check
+#    directly on the low-level model's explored states.
 # 3. Faults planted in copies of the dump's lines, one per part of the comparison, must each be
 #    reported, with the part named.
 #
@@ -88,6 +93,25 @@ l = first(lambda l: refining(l) and any(h is None for _, h in l["acts"])
 target = next(h for _, h in l["acts"] if h is not None)
 l["acts"] = [[n, target if h is None else h] for n, h in l["acts"]]
 plants.append(("verdict", l))
+# The transfer. `refines` reports a check transferred that the high-level model breaks: the
+# rule of the fixture transfer.rdra's refined model that a confirmed order breaks, which the
+# low-level model's images break too, so Lean's direct reading on them fails as well.
+l = first(lambda l: l["name"].startswith("transfer.rdra") and "Forbidden_Order_0" in l["rust"]["broken"])
+l["rust"]["transferred"].append("Forbidden_Order_0")
+plants.append(("transferred", l))
+plants.append(("direct", l))
+# It reports a transfer for a pair that does not refine.
+l = first(lambda l: not refining(l) and l["rust"]["holds"])
+l["rust"]["transferred"] = list(l["rust"]["holds"])
+plants.append(("transferred", l))
+# It drops a check that transfers.
+l = first(lambda l: l["rust"]["transferred"])
+l["rust"]["transferred"].pop()
+plants.append(("transferred", l))
+# Its search of the high-level model finds a check broken that holds.
+l = first(lambda l: l["rust"]["holds"])
+l["rust"]["broken"].append(l["rust"]["holds"].pop())
+plants.append(("H verdict", l))
 for n, (part, line) in enumerate(plants):
     with open(f"{work}/planted-{n}.jsonl", "w") as f:
         f.write(json.dumps(line) + "\n")
