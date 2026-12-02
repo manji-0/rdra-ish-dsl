@@ -4,6 +4,8 @@
 flowchart LR
   condition__AuthorSignedIn{"The author is signed in with a valid access token"}:::condition
   %% holds condition__AuthorSignedIn: (AppSession.status == Signed in, AccessToken.status == Valid).along(Post, MemberAccount, AppSession, Grant, AccessToken)
+  condition__CanRefresh{"The access token expired and its refresh token family is live"}:::condition
+  %% holds condition__CanRefresh: (AccessToken.status == Expired, RefreshToken.status in (Active, never rotated, Active, rotated)).along(AppSession, Grant, {AccessToken, RefreshToken})
   condition__FamilyRevoked{"The refresh token family is revoked"}:::condition
   %% holds condition__FamilyRevoked: (RefreshToken.status == Revoked).along(AppSession, Grant, RefreshToken)
   condition__FamilyRevokedAtOp{"The OP revoked the refresh token family"}:::condition
@@ -62,6 +64,8 @@ flowchart LR
   %% desc usecase__ResumeSession: The microblog stores the new tokens and the member carries on.
   usecase__RevokeTokens("Revoke the session's tokens"):::usecase
   %% desc usecase__RevokeTokens: The microblog posts the refresh token to the revocation endpoint; the OP revokes the family and its access token.
+  usecase__StartRefresh("Start a refresh"):::usecase
+  %% desc usecase__StartRefresh: The microblog prepares a refresh_token grant request.
   usecase__UnpublishPost("Take a post back to draft"):::usecase
   %% desc usecase__UnpublishPost: The member hides a published post from the timeline.
   usecase__WithdrawLike("Withdraw a like"):::usecase
@@ -77,6 +81,11 @@ flowchart LR
   %% derived condition__AuthorSignedIn -> statemodel__AccessToken_status from holds
   condition__AuthorSignedIn -.-> statemodel__AppSession_status
   %% derived condition__AuthorSignedIn -> statemodel__AppSession_status from holds
+  condition__CanRefresh -.->|applies_to| usecase__StartRefresh
+  condition__CanRefresh -.-> statemodel__AccessToken_status
+  %% derived condition__CanRefresh -> statemodel__AccessToken_status from holds
+  condition__CanRefresh -.-> statemodel__RefreshToken_status
+  %% derived condition__CanRefresh -> statemodel__RefreshToken_status from holds
   condition__FamilyRevoked -.->|applies_to| usecase__RejectRefresh
   condition__FamilyRevoked -.-> statemodel__RefreshToken_status
   %% derived condition__FamilyRevoked -> statemodel__RefreshToken_status from holds
