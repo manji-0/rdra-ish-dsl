@@ -434,6 +434,22 @@ mod tests {
                 "'Go' is mapped twice",
             ),
             ("refines(\"h.rdra\").map(Go, A)", "unknown chain method"),
+            (
+                "refines(\"h.rdra\").variant(Order)",
+                "takes conditions on the rows of an entity",
+            ),
+            (
+                "refines(\"h.rdra\").variant()",
+                "takes at least one condition",
+            ),
+            (
+                "refines(\"h.rdra\").variant(Order.nope == a)",
+                "`nope` is no column",
+            ),
+            (
+                "refines(\"h.rdra\").variant(Order.status == a).variant(Order.status == b)",
+                "a block takes one `.variant(...)`",
+            ),
         ] {
             let (_, errors) = read(block);
             assert!(

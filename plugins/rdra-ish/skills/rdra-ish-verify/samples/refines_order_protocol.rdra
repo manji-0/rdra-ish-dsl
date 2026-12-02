@@ -1,12 +1,14 @@
-// expect refines: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0
-// expect refines --instance-count 2: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0
+// expect refines: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PlacedConfirmed OrderConfirmed
+// expect refines --instance-count 2: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PlacedConfirmed OrderConfirmed
 // The protocol level of refines_order.rdra (#683): placing and confirming each send a
 // request and wait for the answer. Sending is a stutter of the use-case level, and receiving
 // the answer is its step. `rdra-ish refines` checks the refinement: every reachable step of
 // this model is a step of refines_order.rdra on `status` and `paid`, or leaves them unchanged.
 // It then transfers that model's rules here, read on `status` and `paid`: no draft order of
 // this model is paid, and every step of RecvConfirmOk that confirms the order leaves it
-// confirmed, though this model states neither.
+// confirmed, though this model states neither. The variant, the orders with no request out,
+// falls on each send, so the sends cannot run forever, and that model's liveness transfers
+// too: under WF_vars(Next) every placed order of this model is confirmed in the end.
 entity Order "Order" {
   id: Int @pk
   status: Enum(draft, placed, confirmed) @default(draft)
@@ -67,3 +69,4 @@ refines("refines_order.rdra")
   .maps(Pay, Pay)
   .maps(RecvConfirmOk, Confirm)
   .stutter(SendPlace, SendConfirm)
+  .variant(Order.request == idle)

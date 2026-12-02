@@ -2305,6 +2305,7 @@ refines("order.rdra")
   .maps(Open, Open)
   .maps(RecvPlaceAck, Place)
   .stutter(SendPlace)
+  .variant(Order.request == idle)
 ```
 
 - The argument is the refined model: a `.rdra` file or a directory, as a command's input, relative
@@ -2316,6 +2317,13 @@ refines("order.rdra")
   first is a step of the second.
 - `.stutter(UseCase, ...)` lists use cases whose steps leave the refined model's state as it
   was.
+- `.variant(cond, ...)`, at most once, declares a variant: a measure the stutters must lower,
+  so that they cannot run forever. Each condition is a comparison of a column of one entity of
+  this model, as a predicate's argument (`Order.request == idle`, `Order.request in (idle)`);
+  the variant is the number of present rows that meet it, summed over the conditions. Above,
+  `SendPlace` takes an order's one request out, so the orders with no request out fall by
+  one. A name, a mark, a comparison of two entities' columns, or a second `.variant` is
+  `RefinesMapForm`.
 - This model's names are resolved when it is read: an unknown one is `UndefinedSymbol` or
   `UnknownColumn`, and a name mapped twice `RefinesMappedTwice`. The other model's names are
   resolved by [`rdra-ish refines`](./cli-reference.md#refines), which reports a missing one
@@ -2330,7 +2338,11 @@ refines("order.rdra")
 state of the refined model, and every reachable step to a step of the use case it maps to, or,
 for a stutter, to no change ([refinement.md](./theory/refinement.md#the-implementation)). It
 then reports the refined model's state rules and `after` assertions that hold there as
-holding of this model read through the map, at the same bounds; its temporal properties and
+holding of this model read through the map, at the same bounds. With a `.variant(...)`, it
+also checks that every stutter step lowers the variant, and reports the refined model's
+`eventually` and `leads_to` properties that hold there under `WF_vars(Next)` as holding of this
+model read through the map ([the liveness
+transfer](./theory/refinement.md#the-implementation)). Its other temporal properties and its
 `can_reach` goals are not carried over. The other model's propositions
 (`drives`), split use cases, events, and `now` are not mapped yet (`RefinesUnsupported`).
 
