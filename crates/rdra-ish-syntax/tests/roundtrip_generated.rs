@@ -399,7 +399,9 @@ impl Gen {
             } else {
                 "chain:along_branch"
             });
-            args.push(PredicateArg::Branches((0..n).map(|_| self.qref()).collect()));
+            args.push(PredicateArg::Branches(
+                (0..n).map(|_| self.qref()).collect(),
+            ));
         }
         self.cover.hit("chain");
         ChainCall {

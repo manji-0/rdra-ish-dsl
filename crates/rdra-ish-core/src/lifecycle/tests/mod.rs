@@ -27,6 +27,7 @@ macro_rules! shards {
 pub(crate) use shards;
 
 mod after_guard_rows;
+mod along_branches;
 mod along_guards;
 mod arm_guards;
 mod bare_values;

@@ -9,8 +9,8 @@ use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, Guard, GuardWhy, ModelRef, Param, ParamRole, Pred, Site};
 use crate::model::{
-    ApiKey, ConditionKey, CrossConstraintScope, EntityKey, FkId, HoldsBody, Join, QuantifierKind,
-    RelatedQuantifier, UseCaseKey,
+    along_hops, ApiKey, ConditionKey, CrossConstraintScope, EntityKey, FkId, HoldsBody, Join,
+    QuantifierKind, RelatedQuantifier, UseCaseKey,
 };
 use crate::tx::{UcWrite, WriteKind};
 
@@ -153,8 +153,9 @@ impl<'m> Builder<'m> {
     /// the action does not bind is a witness, or, when a `.has`/`.none` counts it and the body
     /// does not compare it, the quantifier's row, counted along the path from the nearest
     /// entity before it that the action binds or the body compares ([`Self::path_roles`]).
-    /// Without a path, each witness links to each bound entity or other witness that one key
-    /// joins it to.
+    /// Each entity of the path is one row, so the entities before a brace are one row for
+    /// every braced sibling, and each sibling links to that row. Without a path, each witness
+    /// links to each bound entity or other witness that one key joins it to.
     pub(in crate::lifecycle::build) fn body_pred(
         &mut self,
         uc: UseCaseKey,
@@ -187,9 +188,14 @@ impl<'m> Builder<'m> {
             binding.push((ek, at));
         }
         let read: Vec<EntityKey> = body.conds.iter().flat_map(cond_entities).collect();
-        let (path, keys): (&[EntityKey], &[Option<FkId>]) = match &body.along {
-            CrossConstraintScope::RelationPath { path, links, .. } => (path, links),
-            CrossConstraintScope::GlobalProduct => (&[], &[]),
+        let (path, keys, branches): (&[EntityKey], &[Option<FkId>], usize) = match &body.along {
+            CrossConstraintScope::RelationPath {
+                path,
+                links,
+                branches,
+                ..
+            } => (path, links, *branches),
+            CrossConstraintScope::GlobalProduct => (&[], &[], 0),
         };
         let roles = self.path_roles(uc, ck, body, path, &binding, &read, &body_site);
         let mut witnesses = Vec::new();
@@ -226,6 +232,14 @@ impl<'m> Builder<'m> {
                     parts.extend(self.owner_link(x, y, &body.by, &statement, &body_site));
                 }
             }
+        } else if branches > 0 {
+            // A branching path counts no entity of it (`AlongBranchCounted`), so each of its
+            // entities is bound or a witness, and each hop links in the outer scope.
+            debug_assert!(roles.iter().all(|r| r.is_outer()));
+            for (i, (a, b)) in along_hops(path.len(), branches).enumerate() {
+                let (hop, key) = ([path[a], path[b]], [keys.get(i).copied().flatten()]);
+                parts.extend(self.path_links(&hop, &key, &binding, &owner, &body_site));
+            }
         } else {
             // The hops between two entities of the outer scope link there; a hop into a
             // counted entity's chain links inside its quantifier.
@@ -244,8 +258,8 @@ impl<'m> Builder<'m> {
             if path.len() < 2 {
                 parts.extend(self.path_links(path, keys, &binding, &owner, &body_site));
             }
-            joined.extend(path.windows(2).map(|hop| (hop[0], hop[1])));
         }
+        joined.extend(along_hops(path.len(), branches).map(|(a, b)| (path[a], path[b])));
         self.unjoined_reads(uc, ck, &binding, &joined, &read, &body_site);
         parts.extend(
             body.conds

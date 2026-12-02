@@ -57,6 +57,7 @@ pub(super) fn predicate_arg_display(arg: &PredicateArg) -> String {
             format!("{} -> {to}", rdra_ish_syntax::format::format_sources(from))
         }
         PredicateArg::Card(c) | PredicateArg::Int(c) => c.clone(),
+        PredicateArg::Branches(_) => rdra_ish_syntax::format::format_predicate_arg(arg),
     }
 }
 

@@ -73,14 +73,31 @@ pub fn by_display(by: &[String]) -> String {
 
 /// `.along(A, B).role(r)` for a statement's path with its hop selectors, empty without one.
 pub fn along_display(model: &SemanticModel, scope: &CrossConstraintScope) -> String {
-    let CrossConstraintScope::RelationPath { path, by, .. } = scope else {
+    let CrossConstraintScope::RelationPath {
+        path, branches, by, ..
+    } = scope
+    else {
         return String::new();
     };
+    format!(
+        ".along({}){}",
+        along_path_display(model, path, *branches),
+        by_display(by)
+    )
+}
+
+/// `A, B, {C, D}`: the entities of an `.along` path whose last `branches` are braced.
+pub fn along_path_display(model: &SemanticModel, path: &[EntityKey], branches: usize) -> String {
     let ids: Vec<&str> = path
         .iter()
         .map(|e| model.entities[*e].id.as_str())
         .collect();
-    format!(".along({}){}", ids.join(", "), by_display(by))
+    let (stem, braced) = ids.split_at(ids.len() - branches);
+    let mut parts: Vec<String> = stem.iter().map(|id| id.to_string()).collect();
+    if !braced.is_empty() {
+        parts.push(format!("{{{}}}", braced.join(", ")));
+    }
+    parts.join(", ")
 }
 
 fn all_of(parts: &[String]) -> String {

@@ -13,8 +13,8 @@ use crate::lifecycle::types::{
     ModelRef, Pred, Property, Reach, Site, Start, Term, Value, VarId, VarKind,
 };
 use crate::model::{
-    ConditionKey, CrossConstraintScope, CrossEntityCondition, EffectValue, EntityKey, FkId,
-    SemanticModel, TemporalExpr, TemporalFormula, TemporalRhs,
+    along_route, ConditionKey, CrossConstraintScope, CrossEntityCondition, EffectValue, EntityKey,
+    FkId, SemanticModel, TemporalExpr, TemporalFormula, TemporalRhs,
 };
 
 impl Builder<'_> {
@@ -462,8 +462,9 @@ impl GuardPath {
 }
 
 /// The distinct `.along(..)` paths of `bodies` that reach `target` from an entity `binding`
-/// binds: each runs from the bound path entity nearest `target` (the one before it on a tie)
-/// to `target`, with the keys of its hops. Two bodies whose paths take the same rows through
+/// binds: each runs from the bound path entity nearest `target` (the one earlier on the path on
+/// a tie) to `target`, with the keys of its hops; on a branching path the route goes through
+/// the entity before the brace. Two bodies whose paths take the same rows through
 /// the same keys give one path. A path with a hop no key joins, or whose key no owner var
 /// holds (`linked`), is left out; the guard reports it (`UnbindableCondition`).
 fn guard_paths(
@@ -474,28 +475,30 @@ fn guard_paths(
 ) -> Vec<GuardPath> {
     let mut out: Vec<GuardPath> = Vec::new();
     for b in bodies {
-        let CrossConstraintScope::RelationPath { path, links, .. } = &b.body.along else {
+        let CrossConstraintScope::RelationPath {
+            path,
+            links,
+            branches,
+            ..
+        } = &b.body.along
+        else {
             continue;
         };
         let Some(t) = path.iter().position(|ek| *ek == target) else {
             continue;
         };
-        let bound = |i: &usize| at_of(binding, path[*i]).is_some();
-        let before = (0..t).rev().find(bound);
-        let after = (t + 1..path.len()).find(bound);
-        let from_after = |z: usize| -> (Vec<EntityKey>, Vec<Option<FkId>>) {
-            (
-                path[t..=z].iter().rev().copied().collect(),
-                links[t..z].iter().rev().copied().collect(),
-            )
+        // The route from each bound path entity to `target`, the fewest hops first, then the
+        // entity earlier on the path.
+        let nearest = (0..path.len())
+            .filter(|&i| i != t && at_of(binding, path[i]).is_some())
+            .map(|i| along_route(path.len(), *branches, i, t))
+            .min_by_key(|(rows, _)| rows.len());
+        let Some((rows, hops)) = nearest else {
+            continue;
         };
-        let (rows, keys) = match (before, after) {
-            (Some(a), Some(z)) if z - t < t - a => from_after(z),
-            (None, Some(z)) => from_after(z),
-            (Some(a), _) => (path[a..=t].to_vec(), links[a..t].to_vec()),
-            (None, None) => continue,
-        };
-        let Some(keys) = keys.into_iter().collect::<Option<Vec<FkId>>>() else {
+        let rows: Vec<EntityKey> = rows.iter().map(|&i| path[i]).collect();
+        let keys = hops.iter().map(|&h| links.get(h).copied().flatten());
+        let Some(keys) = keys.collect::<Option<Vec<FkId>>>() else {
             continue;
         };
         if !keys.iter().all(|fk| linked(*fk)) {

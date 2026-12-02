@@ -162,12 +162,67 @@ pub enum CrossConstraintScope {
     /// `.along(A, B, ..)`: only instances connected by the keys between neighbours.
     RelationPath {
         path: Vec<EntityKey>,
+        /// `.along(A, B, {C, D})`, in a `holds` body only: the last `branches` entities of
+        /// `path` are the braced siblings, each joined from the entity before the brace. 0 on
+        /// a path with no brace or a brace of one entity; otherwise at least 2, after at
+        /// least one entity.
+        branches: usize,
         /// `.role(role)`: on a hop that two keys join, the one with this role.
         by: Vec<String>,
-        /// The key joining `path[i]` and `path[i + 1]`. `None` when no key joins them, or
-        /// when the hop is ambiguous (reported as `AmbiguousOwnerLink`).
+        /// The key of each hop of [`along_hops`], in its order. `None` when no key joins the
+        /// hop's entities, or when the hop is ambiguous (reported as `AmbiguousOwnerLink`).
         links: Vec<Option<FkId>>,
     },
+}
+
+/// The hops of an `.along` path of `len` entities whose last `branches` are braced siblings:
+/// for each entity after the first, the index of the entity it joins from (the one before it,
+/// or for a sibling the one before the brace) and its own index. On a path with no brace,
+/// `(i, i + 1)`.
+pub fn along_hops(len: usize, branches: usize) -> impl Iterator<Item = (usize, usize)> {
+    let fork = len.saturating_sub(branches + 1);
+    (1..len).map(move |i| {
+        (
+            if branches > 0 && i > fork {
+                fork
+            } else {
+                i - 1
+            },
+            i,
+        )
+    })
+}
+
+/// The entities from path entity `from` to path entity `to` of an `.along` path of `len`
+/// entities whose last `branches` are braced siblings, both ends included, with the hop index
+/// (into [`along_hops`] and `links`) of each step.
+pub fn along_route(
+    len: usize,
+    branches: usize,
+    from: usize,
+    to: usize,
+) -> (Vec<usize>, Vec<usize>) {
+    let parent: Vec<usize> = std::iter::once(0)
+        .chain(along_hops(len, branches).map(|(p, _)| p))
+        .collect();
+    let up = |mut i: usize| {
+        let mut chain = vec![i];
+        while i > 0 {
+            i = parent[i];
+            chain.push(i);
+        }
+        chain
+    };
+    let (mut a, mut b) = (up(from), up(to));
+    while a.len() > 1 && b.len() > 1 && a[a.len() - 2] == b[b.len() - 2] {
+        a.pop();
+        b.pop();
+    }
+    // `a` and `b` now end at their lowest common entity; the route runs up `a` and down `b`.
+    b.pop();
+    let rows: Vec<usize> = a.iter().copied().chain(b.iter().rev().copied()).collect();
+    let hops = rows.windows(2).map(|w| w[0].max(w[1]) - 1).collect();
+    (rows, hops)
 }
 
 /// `forbidden(EntityA, EntityB, ...)`.

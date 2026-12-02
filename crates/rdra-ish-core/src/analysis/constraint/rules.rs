@@ -83,7 +83,7 @@ pub(crate) fn process_invariant(
     let mut requireds = Vec::new();
     let mut quantified = false;
     let label = rule_label(pred, ctx, diags);
-    let along = along_scope(model, &pred.name, &pred.chain, ctx, diags);
+    let along = along_scope(model, &pred.name, &pred.chain, false, ctx, diags);
     for (at, cc) in pred.chain.iter().enumerate() {
         match cc.name.as_str() {
             "when" => match when_condition_ref(model, &pred.name, cc, ctx, diags) {

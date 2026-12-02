@@ -826,9 +826,7 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
         both >= both_floor && neither >= neither_floor,
         "both {both}, neither {neither}, side {side}"
     );
-    let missing: Vec<&String> = (g.order.iter())
-        .filter(|r| !used.contains(*r))
-        .collect();
+    let missing: Vec<&String> = (g.order.iter()).filter(|r| !used.contains(*r)).collect();
     assert!(
         missing.is_empty(),
         "no input both sides accept uses the rules {missing:?}"

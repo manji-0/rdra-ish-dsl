@@ -702,7 +702,10 @@ fn an_along_path_ends_in_a_brace_of_siblings() {
     else {
         panic!("{:?}", pred.chain[0].args);
     };
-    assert_eq!((a.parts.as_slice(), b.parts.as_slice()), (&["AppSession".to_string()][..], &["Grant".to_string()][..]));
+    assert_eq!(
+        (a.parts.as_slice(), b.parts.as_slice()),
+        (&["AppSession".to_string()][..], &["Grant".to_string()][..])
+    );
     let siblings: Vec<&str> = siblings.iter().map(|r| r.parts[0].as_str()).collect();
     assert_eq!(siblings, ["AccessToken", "RefreshToken"]);
     assert_eq!(pred.chain[1].name, "role");
@@ -711,7 +714,10 @@ fn an_along_path_ends_in_a_brace_of_siblings() {
 #[test]
 fn a_brace_is_only_the_last_argument_of_along() {
     for (src, message) in [
-        ("holds(C, A.x == 1).has({A, B})", "argument only of `.along(...)`"),
+        (
+            "holds(C, A.x == 1).has({A, B})",
+            "argument only of `.along(...)`",
+        ),
         ("holds(C, A.x == 1).along({A, B}, C)", "put it last"),
         ("holds(C, A.x == 1).along(A, {})", ""),
         ("holds(C, A.x == 1).along(A, {B,})", ""),

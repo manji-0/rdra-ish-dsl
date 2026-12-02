@@ -439,9 +439,9 @@ pub(crate) fn resolve_along_links(model: &mut SemanticModel, diags: &mut Vec<Dia
         );
     let resolved: Vec<Vec<Option<FkId>>> = scopes
         .map(|(scope, site)| match scope {
-            CrossConstraintScope::RelationPath { path, by, .. } => {
-                along_links(model, path, by, site.as_ref(), diags)
-            }
+            CrossConstraintScope::RelationPath {
+                path, branches, by, ..
+            } => along_links(model, path, *branches, by, site.as_ref(), diags),
             CrossConstraintScope::GlobalProduct => Vec::new(),
         })
         .collect();
@@ -484,6 +484,7 @@ pub(crate) fn resolve_along_links(model: &mut SemanticModel, diags: &mut Vec<Dia
 fn along_links(
     model: &SemanticModel,
     path: &[EntityKey],
+    branches: usize,
     by: &[String],
     site: Option<&LocatedSpan>,
     diags: &mut Vec<Diagnostic>,
@@ -494,8 +495,11 @@ fn along_links(
             None => Diagnostic::error(err),
         });
     };
+    let hops: Vec<[EntityKey; 2]> = along_hops(path.len(), branches)
+        .map(|(a, b)| [path[a], path[b]])
+        .collect();
     let mut links = Vec::new();
-    for pair in path.windows(2) {
+    for pair in &hops {
         links.push(match model.join_key(pair[0], pair[1], by) {
             Join::Unrelated => None,
             Join::Key(id) => Some(id),
@@ -508,24 +512,23 @@ fn along_links(
             }
         });
     }
-    let path_keys: Vec<&ForeignKey> = path
-        .windows(2)
+    let path_keys: Vec<&ForeignKey> = hops
+        .iter()
         .flat_map(|pair| model.keys_between(pair[0], pair[1]).map(|(_, fk)| fk))
         .collect();
     for role in by {
         if path_keys.iter().any(|fk| model.key_named(fk, role)) {
             continue;
         }
-        let along: Vec<&str> = path
-            .iter()
-            .map(|e| model.entities[*e].id.as_str())
-            .collect();
         let roles: Vec<&str> = path_keys.iter().map(|fk| model.key_role(fk)).collect();
         push(
             diags,
             RdraError::UnknownOwnerRole {
                 role: role.clone(),
-                on: format!("on .along({})", along.join(", ")),
+                on: format!(
+                    "on .along({})",
+                    crate::rules::along_path_display(model, path, branches)
+                ),
                 roles: roles.join(", "),
             },
         );

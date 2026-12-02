@@ -497,7 +497,23 @@ pub(crate) fn process_holds_predicate(
         }
     }
     let by = selectors(&pred.chain, None);
-    let along = along_scope(model, &pred.name, &pred.chain, ctx, diags);
+    let along = along_scope(model, &pred.name, &pred.chain, true, ctx, diags);
+    if let CrossConstraintScope::RelationPath { path, branches, .. } = &along {
+        let counted = quantifiers.iter().find(|q| path.contains(&q.related));
+        if let Some(q) = counted.filter(|_| *branches > 0) {
+            let at = pred.chain.iter().position(|cc| cc.name == "along");
+            let span = at.map_or(pred.span.clone(), |at| pred.chain[at].span.clone());
+            push_error(
+                ctx,
+                diags,
+                span,
+                RdraError::AlongBranchCounted {
+                    method: q.kind.method().to_string(),
+                    entity: model.entities[q.related].id.clone(),
+                },
+            );
+        }
+    }
     model.conditions[condition].body = Some(HoldsBody {
         conds: body,
         quantifiers,

@@ -691,7 +691,7 @@ fn format_chain_call(chain: &ChainCall) -> String {
     format!(".{}({})", chain.name, args)
 }
 
-fn format_predicate_arg(arg: &PredicateArg) -> String {
+pub fn format_predicate_arg(arg: &PredicateArg) -> String {
     match arg {
         PredicateArg::Ref(qref) => format_qref(qref),
         PredicateArg::Lit(value) => quote_string(value),
