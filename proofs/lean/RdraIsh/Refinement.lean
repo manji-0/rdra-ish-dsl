@@ -26,7 +26,9 @@ What transfers from `H` to `L`:
   (`progress_map`, `compress`), so a leads-to property of every infinite run of `H` holds of
   the image of every progressing run of `L` (`leadsTo_map`), and the same under
   `WF_vars(Next)` of `H` when `H` has no self-loops (`leadsTo_map_wf`), and under
-  `WF_vars(Next)` of `L` when `L` also deadlocks only where `H` does (`leadsTo_map_wfNext`).
+  `WF_vars(Next)` of `L` when `L` also deadlocks only where `H` does (`leadsTo_map_wfNext`);
+  the last two also with the side conditions asked only of the steps that change `L`'s state
+  (`leadsTo_map_ch`, `leadsTo_map_wfNext_ch`), the form `rdra-ish refines` checks.
 
 Fairness of `L` is not carried to `H` beyond that: `liveHolds_map` takes the carrying as a
 hypothesis, and per-instance fairness (`FairP`) is not carried at all. Properties with an existential path quantifier, such as D22's `can_reach`, do not
@@ -605,6 +607,101 @@ theorem leadsTo_map_wfNext {v : σL → Nat} (h : RefinesReach L H f g) (hv : Va
       rw [← hq (max n n') (by omega), hc (max n n') (by omega)]
     rw [hq'] at hmv
     exact hstop (hdead _ (hb.reach n) hmv)
+
+/-! ### The side conditions on the changing steps
+
+`Behaviour` reads a step that changes nothing as a stutter, so the conditions `wfNext_map` and
+`leadsTo_map_wfNext` need only be asked of the steps of `L` that change its state: a variant
+that falls on those of them `g` maps to a stutter (`VariantCh`), and a step `g` maps to a step
+of `H` that changes the image (`ImageMoves`). Both are weaker than `Variant` and
+`NoSelfLoop H` (`Variant.ch`, `imageMoves_of_noSelfLoop`), and both are read on `L` alone, so
+a search of `L` decides them. -/
+
+/-- `v` falls on every step of `L` from a reachable state that changes the state and that `g`
+maps to a stutter. -/
+def VariantCh (L : LTS σL αL) (g : αL → Option αH) (v : σL → Nat) : Prop :=
+  ∀ s a t, L.Reach s → L.step s a t → t ≠ s → g a = none → v t < v s
+
+theorem Variant.ch {v : σL → Nat} (hv : Variant L g v) : VariantCh L g v :=
+  fun s a t hs hst _ hg => hv s a t hs hst hg
+
+/-- Every step of `L` from a reachable state that changes the state and that `g` maps to a step
+of `H` changes the image. -/
+def ImageMoves (L : LTS σL αL) (f : σL → σH) (g : αL → Option αH) : Prop :=
+  ∀ s a t b, L.Reach s → L.step s a t → t ≠ s → g a = some b → f t ≠ f s
+
+/-- With no self-loop in `H`, every mapped step of `L` changes the image. -/
+theorem imageMoves_of_noSelfLoop (h : RefinesReach L H f g) (hloop : NoSelfLoop H) :
+    ImageMoves L f g := by
+  intro s a t b hs hst _ hg
+  have hm := h.2 s a t hs hst
+  rw [hg] at hm
+  exact hloop _ _ _ (reach_map h hs) hm
+
+/-- **Changes of the image.** Under `VariantCh` and `ImageMoves`, the image of a behaviour of
+`L` that changes state infinitely often changes state infinitely often. From some index on the
+image would stand still, so every change of `L`'s state from there is a step `g` maps to a
+stutter, on which `v` falls, and `v` never rises: `no_descent`. -/
+theorem changes_map {v : σL → Nat} (hv : VariantCh L g v) (hmv : ImageMoves L f g)
+    {ρ : Nat → σL} (hb : L.Behaviour ρ) (hch : InfOften (fun n => ρ (n + 1) ≠ ρ n)) :
+    InfOften (fun n => f (ρ (n + 1)) ≠ f (ρ n)) := by
+  refine Classical.byContradiction fun hc => ?_
+  obtain ⟨N, hN⟩ := not_infOften hc
+  have hsame : ∀ m, N ≤ m → f (ρ (m + 1)) = f (ρ m) := fun m hm =>
+    Classical.byContradiction (hN m hm)
+  have hfall : ∀ m, N ≤ m → ρ (m + 1) ≠ ρ m → v (ρ (m + 1)) < v (ρ m) := by
+    intro m hm hne
+    rcases hb.2 m with he | ⟨a, ha⟩
+    · exact absurd he hne
+    · cases hg : g a with
+      | none => exact hv _ _ _ (hb.reach m) ha hne hg
+      | some b => exact absurd (hsame m hm) (hmv _ _ _ b (hb.reach m) ha hne hg)
+  apply no_descent (u := fun n => v (ρ n)) (N := N)
+  · intro m hm
+    by_cases hne : ρ (m + 1) = ρ m
+    · show v (ρ (m + 1)) ≤ v (ρ m)
+      rw [hne]
+      exact Nat.le_refl _
+    · exact Nat.le_of_lt (hfall m hm hne)
+  · intro n
+    obtain ⟨m, hnm, hm⟩ := hch (max n N)
+    exact ⟨m, by omega, hfall m (by omega) hm⟩
+
+/-- `wfNext_map` under the side conditions on the changing steps. -/
+theorem wfNext_map_ch {v : σL → Nat} (hv : VariantCh L g v) (hmv : ImageMoves L f g)
+    {ρ : Nat → σL} (hb : L.Behaviour ρ) (hch : InfOften (fun n => ρ (n + 1) ≠ ρ n)) :
+    H.WFNext (fun n => f (ρ n)) :=
+  fun _ => changes_map hv hmv hb hch
+
+/-- **Leads-to transfer to the behaviours that never stop (R14′).** Under `VariantCh` and
+`ImageMoves`, a leads-to verdict of `H` under `WF_vars(Next)` holds of the image of every
+behaviour of `L` that changes state infinitely often. -/
+theorem leadsTo_map_ch {v : σL → Nat} (h : RefinesReach L H f g) (hv : VariantCh L g v)
+    (hmv : ImageMoves L f g) {p q : σH → Prop} (hH : H.LiveHolds H.WFNext p q) :
+    L.LiveHolds (fun ρ => InfOften (fun n => ρ (n + 1) ≠ ρ n))
+      (fun s => p (f s)) (fun s => q (f s)) :=
+  liveHolds_map h (fun _ hb hch => wfNext_map_ch hv hmv hb hch) hH
+
+/-- **Leads-to transfer, `WF_vars(Next)` on both sides (R15′).** `leadsTo_map_wfNext` under
+the side conditions on the changing steps: with `VariantCh`, `ImageMoves`, and `L` deadlocking
+only where `H` does, a leads-to verdict of `H` under `WF_vars(Next)` holds of `L` under its own
+`WF_vars(Next)`. -/
+theorem leadsTo_map_wfNext_ch {v : σL → Nat} (h : RefinesReach L H f g)
+    (hv : VariantCh L g v) (hmv : ImageMoves L f g)
+    (hdead : ∀ s, L.Reach s → H.Moves (f s) → L.Moves s)
+    {p q : σH → Prop} (hH : H.LiveHolds H.WFNext p q) :
+    L.LiveHolds L.WFNext (fun s => p (f s)) (fun s => q (f s)) := by
+  refine liveHolds_map h (fun ρ hb hwf => ?_) hH
+  by_cases hch : InfOften (fun n => ρ (n + 1) ≠ ρ n)
+  · exact wfNext_map_ch hv hmv hb hch
+  · obtain ⟨n, hn⟩ := not_infOften hch
+    have hc := const_of_stutter (fun m hm => Classical.byContradiction (hn m hm))
+    have hstop : ¬ L.Moves (ρ n) := (L.wfNext_iff ρ).mp hwf n (ρ n) hc
+    refine (H.wfNext_iff _).mpr fun n' q' hq hmv' => ?_
+    have hq' : q' = f (ρ n) := by
+      rw [← hq (max n n') (by omega), hc (max n n') (by omega)]
+    rw [hq'] at hmv'
+    exact hstop (hdead _ (hb.reach n) hmv')
 
 end Live
 
