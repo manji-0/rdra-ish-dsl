@@ -558,6 +558,22 @@ fn split_models(shard: usize, of: usize) {
     sweep_with(gen::split_model, seeds, &what, 6);
 }
 
+// The builder's system equals the reference's on random models with an `after(UC).assert`
+// that reads the row a guard's `.along(..)` path joins (`gen::after_model`, D17): the
+// assertions' names and which of them some step breaks; in shards as the keyed models above.
+shards!(after_models, of 4:
+    the_builder_agrees_with_the_reference_on_random_after_models_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_random_after_models_shard_1 = 1,
+    the_builder_agrees_with_the_reference_on_random_after_models_shard_2 = 2,
+    the_builder_agrees_with_the_reference_on_random_after_models_shard_3 = 3,
+);
+
+fn after_models(shard: usize, of: usize) {
+    let seeds = super::shard(0..200, shard, of).map(|(_, seed)| seed);
+    let what = format!("after 0..200 shard {shard} of {of}");
+    sweep_with(gen::after_model, seeds, &what, 6);
+}
+
 fn sweep(seeds: std::ops::Range<u64>, what: &str) {
     sweep_with(gen::model, seeds, what, 9);
 }

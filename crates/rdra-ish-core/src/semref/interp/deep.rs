@@ -9,7 +9,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    Act, At, Body, Choice, Count, Expr, Kind, Linked, Op, Quant, Read, RefModel, Rhs, Ty, Val,
+    Act, After, At, Bind, Body, Choice, Count, Expr, Hop, Kind, Linked, Node, Op, PathRow, Quant,
+    Read, RefModel, Rhs, Ty, Val,
 };
 use crate::model::{Max, Min, SemanticModel};
 
@@ -84,15 +85,51 @@ fn kind(k: Kind) -> Value {
     })
 }
 
+/// An `.along(..)` path of `act` as Lean's reads: a path of one hop from the step's row, whose
+/// other end is a witness its key names (`parent`) or that names it (`child`), the parent a
+/// created row binds, or the other row. `Err` for a longer path, which Lean's `At` has no
+/// place for.
+fn along(act: &Act, nodes: &[Node]) -> Result<Vec<Value>, String> {
+    let read =
+        |place: Value, body: &Expr| json!({ "place": place, "body": expr(body), "quants": [] });
+    let [a, b] = nodes else {
+        return Err("an .along path of more than one hop".into());
+    };
+    let Some((0, hop)) = b.link else {
+        return Err("an .along path that is not a chain".into());
+    };
+    // The step's row first, and the hop from it.
+    let (row, far, hop) = match (a.row, b.row, hop) {
+        (PathRow::Bound(Bind::Param(0)), _, h) => (a, b, h),
+        (_, PathRow::Bound(Bind::Param(0)), Hop::Up(k)) => (b, a, Hop::Down(k)),
+        (_, PathRow::Bound(Bind::Param(0)), Hop::Down(k)) => (b, a, Hop::Up(k)),
+        _ => return Err("an .along path that does not start at the step's row".into()),
+    };
+    let place = match (far.row, hop) {
+        (PathRow::Witness(_), Hop::Up(k)) => json!({ "parent": { "key": k } }),
+        (PathRow::Witness(e), Hop::Down(k)) => json!({ "child": { "ent": e, "key": k } }),
+        (PathRow::Bound(Bind::Parent(j)), _) if act.parents[j].param == 0 => {
+            json!({ "parent": { "key": act.parents[j].key } })
+        }
+        (PathRow::Bound(Bind::Param(1)), _) => json!("other"),
+        _ => return Err("an .along hop to a row Lean's At has no place for".into()),
+    };
+    Ok(vec![
+        read(json!("param"), &row.body),
+        read(place, &far.body),
+    ])
+}
+
 /// A guard of `act`; `Err` for a read Lean's `At` has no place for: the parent or a child of
 /// the other row.
 fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
     let mut out = Vec::new();
     for r in g {
-        let Read::Row { at, body, quants } = r else {
-            return Err("a guard along an .along path, for which Lean's `At` has no place".into());
-        };
-        let place = match at {
+        if let At::Along(p) = r.at {
+            out.extend(along(act, &act.paths[p])?);
+            continue;
+        }
+        let place = match &r.at {
             At::Param(0) => json!("param"),
             At::Param(_) => json!("other"),
             At::Parent(j) => {
@@ -105,11 +142,12 @@ fn guard(act: &Act, g: &[Read]) -> Result<Value, String> {
             At::Child { ent, key, param: 0 } => json!({ "child": { "ent": ent, "key": key } }),
             At::Child { .. } => return Err("a guard on a child of the other row".into()),
             At::Free(e) => json!({ "free": { "ent": e } }),
+            At::Along(_) => unreachable!("read above"),
         };
         out.push(json!({
             "place": place,
-            "body": expr(body),
-            "quants": quants.iter().map(quant).collect::<Vec<_>>(),
+            "body": expr(&r.body),
+            "quants": r.quants.iter().map(quant).collect::<Vec<_>>(),
         }));
     }
     Ok(Value::Array(out))
@@ -250,11 +288,93 @@ impl RefModel {
                 Some(json!({ "name": r.name, "body": body }))
             })
             .collect();
-        Ok(json!({ "ents": ents, "acts": acts, "rules": rules, "splits": splits }))
+        let afters = (self.afters.iter())
+            .map(|x| self.after_json(x))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(json!({
+            "ents": ents, "acts": acts, "rules": rules, "splits": splits, "afters": afters,
+        }))
+    }
+
+    /// An `after` assertion as Lean's `After`: its anchor, the index of its use case among
+    /// the use cases that are not split or of its split use case; a `row` read per bound node,
+    /// an `along` read per chain of witnesses from one, and an `every` read per entity read on
+    /// every present row. `Err` for a witness two others hang off, and for a row Lean's
+    /// `Bound` has no place for: the parent of the other row.
+    fn after_json(&self, x: &After) -> Result<Value, String> {
+        let a = &self.acts[x.act];
+        let anchor = match &a.run {
+            None => {
+                let i = (self.acts[..x.act].iter())
+                    .filter(|b| b.run.is_none())
+                    .count();
+                json!({ "act": { "i": i } })
+            }
+            Some(r) => json!({ "split": { "u": r.split } }),
+        };
+        let bound = |b: Bind| -> Result<Value, String> {
+            Ok(match b {
+                Bind::Param(0) => json!("param"),
+                Bind::Param(_) => json!("other"),
+                Bind::Parent(j) if a.parents[j].param == 0 => {
+                    json!({ "parent": { "key": a.parents[j].key } })
+                }
+                Bind::Parent(_) => return Err("an after read of the other row's parent".into()),
+                Bind::Earlier(i) => {
+                    let r = a.run.as_ref().expect("an earlier row of a split step");
+                    json!({ "earlier": { "ent": r.earlier[i] } })
+                }
+            })
+        };
+        let children = |n: usize| {
+            (x.nodes.iter().enumerate()).filter(move |(_, c)| c.link.is_some_and(|(p, _)| p == n))
+        };
+        let mut reads = Vec::new();
+        for (n, node) in x.nodes.iter().enumerate() {
+            let PathRow::Bound(b) = node.row else {
+                continue;
+            };
+            reads.push(json!({ "row": { "place": bound(b)?, "body": expr(&node.body) } }));
+            for (mut c, mut child) in children(n) {
+                let mut hops = Vec::new();
+                loop {
+                    let (PathRow::Witness(e), Some((_, h))) = (child.row, child.link) else {
+                        return Err("a bound row past a witness".into());
+                    };
+                    let hop = match h {
+                        Hop::Up(k) => json!({ "up": { "key": k, "ent": e } }),
+                        Hop::Down(k) => json!({ "down": { "ent": e, "key": k } }),
+                    };
+                    hops.push(json!([hop, expr(&child.body)]));
+                    let mut next = children(c);
+                    match (next.next(), next.next()) {
+                        (None, _) => break,
+                        (Some(d), None) => (c, child) = d,
+                        (Some(_), Some(_)) => return Err("a witness two others hang off".into()),
+                    }
+                }
+                reads.push(json!({ "along": { "start": bound(b)?, "hops": hops } }));
+            }
+        }
+        for (e, body) in &x.every {
+            reads.push(json!({ "every": { "ent": e, "body": expr(body) } }));
+        }
+        Ok(json!({ "name": x.name, "anchor": anchor, "reads": reads }))
     }
 
     /// A state as Lean's `State`: per entity, per slot, a `Row`.
     pub fn state_json(s: &super::RState) -> Value {
+        Self::rows_json(s)
+    }
+
+    /// Whether a guard of some action reads an `.along(..)` path, which `to_deep_json` writes
+    /// as Lean's parent or child read: the build reads it as a witness the key links, which
+    /// Lean's local checks of the built system do not restate.
+    pub fn reads_along(&self) -> bool {
+        self.acts.iter().any(|a| !a.paths.is_empty())
+    }
+
+    fn rows_json(s: &super::RState) -> Value {
         let rows = |rows: &Vec<super::Row>| -> Value {
             (rows.iter())
                 .map(|r| {
