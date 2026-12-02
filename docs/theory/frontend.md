@@ -19,7 +19,7 @@ with `core-root/` (the same crate, for symmetry with syntax.md) or `cli/`.
 
 1. [What the front end does](#what-the-front-end-does)
 2. [What the order of the items decides](#what-the-order-of-the-items-decides)
-3. [Claims F1 to F4](#claims-f1-to-f4)
+3. [Claims F1 to F6](#claims-f1-to-f6)
 4. [Faults the claims found](#faults-the-claims-found)
 5. [Threats to validity](#threats-to-validity)
 
@@ -45,7 +45,7 @@ calls and rules. Two things do follow the order of the statements, and both are 
 So F1 moves the declarations among the statements and keeps the statements in their order. Moving
 a statement can rename a rule or reorder a use case's groups, which is a different model.
 
-## Claims F1 to F4
+## Claims F1 to F6
 
 ### F1: the built system does not depend on layout or spelling
 
@@ -115,6 +115,60 @@ found no variable and the atom became `False`, which the engines and the referen
 on. The check turns that into a stop.
 
 **Evidence.** R: every build. D: the regression test of the property fault below.
+
+### F5: `@per` builds the system of its explicit expansion
+
+**Claim.** An error-free model with `entity X @per(P)` builds the system of the model that
+spells out its expansion ([semantics.md, "Entities per parent"](./semantics.md#per)): the
+`none "Not issued"` value and `@default(none)` on `status`, and `relate(X, P, 1:1)` after the
+declaration. In every reachable state of it each parent slot `p < n_X` has exactly one present
+`X` row that names it, the row of slot `p`.
+
+**Argument.** `analysis/per.rs::expand` rewrites the items before anything reads them, so every
+later stage, the builder, the exports and the reference among them, reads the explicit model.
+The second sentence is a theorem of the deep embedding over that model's shape:
+`Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`), from `Deep.per_init` (D4 starts the
+rows present under their own parent slot) and `Deep.per_frame` (no step creates, deletes, moves
+or relinks one, which the errors of `analysis/per.rs::check` rule out, and an update keeps a
+row's existence and owners, D8).
+
+**Evidence.** M: the Lean theorems, checked by `scripts/check-lean-proofs.sh`. D:
+`lifecycle/tests/reference/per.rs::per_builds_the_system_of_its_explicit_encoding_on_random_models`
+writes 400 random `@per` models (`gen.rs::per_pair`: a parent created, updated and deleted at
+random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
+`status`) and their expansion by hand, and compares the built systems (`ts_dump`);
+`::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
+`samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form of before
+(`lifecycle/tests/microblog_protocol_explicit.rdra`) at the bounds of `check` and `verify`;
+and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
+reference interpreter on 200 of them, which checks on its own reading that each `@per` entity
+starts as the claim says (`semref/interp.rs::per_start`), and refuses, failing the sweep, one
+that does not. A planted `N:1` in place of `1:1` fails the first two and the third.
+
+### F6: a bare name resolves by the kind of its slot
+
+**Claim.** A bare name that declarations of several kinds share resolves to the one whose kind
+the slot it is written in takes ([language-reference.md, "Kind-qualified
+references"](../language-reference.md#kind-qualified-references)), and is an ambiguity error
+only where the slot takes more than one of them. An error-free model therefore builds the same
+system when an actor takes an entity's name.
+
+**Argument.** `analysis/arg_resolve.rs::resolve_arg` takes the kinds of its slot (the predicate
+signature, or what a chain method reads) and, for a bare name, looks it up as `kind::Name` for
+each kind the slot takes; one answer is the node, several an ambiguity, none the reading
+without a slot kind. No predicate slot takes both an actor and an entity, and actors are no
+variable, action or rule of the system. The analysis records each resolution by file and span
+(`SemanticModel::resolved_refs`), which the language server reads.
+
+**Evidence.** D: F1's test gains the layout "actors named as entities" (`frontend.rs::clashing`),
+which renames each actor declared once to the name of an entity declared once and declares an
+actor for each entity left, and builds the same system on all 97 compared models; without the
+slot rule all 97 fail. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
+names `samples/microblog-oidc`'s `MemberAccount` `Member` beside its actor `Member` and
+compares the systems. The language server's tests
+(`rdra-ish-lsp/src/refs.rs::an_actor_and_an_entity_of_one_name_are_told_apart`) tell the two
+apart in references and go to definition. No Lean proof: name resolution is not part of the
+deep embedding, whose models name entities by index.
 
 ## Faults the claims found
 

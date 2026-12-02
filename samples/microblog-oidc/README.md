@@ -76,7 +76,13 @@ session's own grant, and `check` reports no `UnjoinedGuardRead` for it.
   session, a grant, or a token: each is pre-existing, joined 1:1 down from `MemberAccount`
   (`AppSession`, then `Grant`, then the code and the two tokens), and a status of `none` is
   a slot the OP has not filled yet. A new sign-in reuses the slots, so the statuses cycle
-  instead of new rows piling up.
+  instead of new rows piling up. The code and the two tokens are declared `@per(Grant)`,
+  which adds the `none` status and the 1:1 key to the grant (the language reference, "One row
+  per parent"); the system is the one the explicit encoding built.
+- **The member entity is `MemberAccount`.** The actor is `Member`. The two could share the
+  name, since a name resolves by the kind of the slot it is written in, but the sample keeps
+  the entity's name, which the rule names (`Unique_AppSession_MemberAccount`) and the
+  diagrams carry.
 - **One row per token family.** `AccessToken` is the token most recently issued; a refresh
   or a new sign-in makes it valid again. `RefreshToken` is the rotation family: a refresh
   moves it to `rotated` (an older value now exists), and that older value coming back

@@ -104,11 +104,12 @@ raises(usecase::Cancel, event::Cancel)
 ```
 
 A slot that takes none of the kinds keeps the error of a bare name it cannot read. The slot of
-each argument is the predicate's signature (see [Relationship predicates](#relationship-predicates)); a chain method's
-argument takes what the method reads (`.when(..)` a condition, `.fair(..)` a use case,
-`.via(..)` a use case or an entity); `Entity.column` and `.along(..)` take an entity.
-The language server's go to definition, references, rename, hover and code lenses read each
-name as the analysis resolved it.
+each argument is the predicate's signature (see
+[Relationship predicates](#relationship-predicates)); a chain method's argument takes what the
+method reads (`.when(..)` a condition, `.fair(..)` a use case, `.via(..)` a use case or an
+entity); `Entity.column`, `.along(..)` and `@per(..)` take an entity. The language server's go
+to definition, references, rename, hover and code lenses read each name as the analysis
+resolved it.
 
 ---
 
@@ -941,6 +942,46 @@ entity Order "Order"
   [Query shapes](#query-shapes)). Bare (`rows 5000`) or quoted, where `_`, `,`, and an exponent
   are allowed (`rows "1_000_000"`, `rows "5e7"`). A value that is not a whole number is
   `InvalidRowEstimate`.
+
+#### One row per parent: `@per`
+
+`@per(Parent)` before the body says that each `Parent` row has exactly one row of the entity
+from the start, joined 1:1, which has not been issued yet. Use cases leave that state by a
+`transitions` arm, not by `creates`: a token that is issued, refreshed and revoked again and
+again keeps one row per grant.
+
+```rdra
+entity AccessToken "Access token" @per(Grant) {
+  id: Int @pk
+  status: Enum(valid "Valid", expired "Expired", revoked "Revoked") @index
+}
+transitions(RedeemCode, AccessToken.status, (none, valid, expired, revoked) -> valid)
+```
+
+It is sugar for the explicit encoding, which builds the same system
+([semantics.md, "Entities per parent"](./theory/semantics.md#per)):
+
+```rdra
+entity AccessToken "Access token" {
+  id: Int @pk
+  status: Enum(none "Not issued", valid "Valid", expired "Expired", revoked "Revoked") @default(none) @index
+}
+relate(AccessToken, Grant, 1:1)
+```
+
+- `status` gets the value `none "Not issued"` first and `@default(none)`. An entity that
+  declares no `status` gets `status: Enum(none "Not issued", issued "Issued") @default(none)`.
+- The entity is pre-existing, so every slot starts present, at `none`, under the parent slot of
+  its own index (D4, Identity). Give it as many slots as its parent when an
+  `--instance-count` override changes one of them.
+- `@per` nests (`entity RefreshFamily @per(AccessToken)`) and siblings share a parent.
+- Errors: `creates`, `deletes`, `links`, `relinks` or `unlinks` of the entity
+  (`PerEntityWritten`); `updates` of it beside `creates` of one of its parents in one use case,
+  which would move the row to the created parent (`PerEntityMoved`); another `relate` between
+  the entity and the parent (`PerRelateRepeated`); a `status` that is no Enum, lists `none`, or
+  has `@default` or `@null` (`PerStatusColumn`); `@per` of the entity itself (`PerOfItself`) or
+  a chain of `@per` that closes (`PerCycle`); `@per` on another kind (a parse error). A parent
+  that names no entity is `undefined symbol`.
 
 #### Column types
 

@@ -69,8 +69,32 @@ relation, and whether a relation crosses systems.
    `lint` `query-index-missing` names the `@index` a read, a timer's sweep by state, a
    `.has` / `.none` over a large entity, or an unjoined guard read wants. Give an entity
    `rows 5000` when its size is known; under 10,000 rows the warning is skipped.
-6. Add `owns(System, Entity)` only to show intended ownership before the API CRUD exists.
-7. Check `csv --kind business-inputs`: the columns each actor path is inferred to enter.
+6. A row that every parent row has once, from the start, and that use cases issue and reissue
+   (a token per grant, a slot per seat): declare it `@per(Parent)` instead of `creates`.
+   `@per` adds the status value `none "Not issued"` first, `@default(none)`, and
+   `relate(Child, Parent, 1:1)`; use cases leave `none` by `transitions`. `creates`,
+   `deletes`, `relinks` of it, or a second `relate` to the parent, is an error.
+
+```rdra
+entity Grant "Grant" {
+  id: Int @pk
+}
+
+entity AccessToken "Access token" @per(Grant) {
+  id: Int @pk
+  status: Enum(valid "Valid", revoked "Revoked")
+}
+
+usecase Issue "Issue the token"
+usecase Revoke "Revoke the token"
+updates(Issue, AccessToken)
+updates(Revoke, AccessToken)
+transitions(Issue, AccessToken.status, (none, revoked) -> valid)
+transitions(Revoke, AccessToken.status, valid -> revoked)
+```
+
+7. Add `owns(System, Entity)` only to show intended ownership before the API CRUD exists.
+8. Check `csv --kind business-inputs`: the columns each actor path is inferred to enter.
 
 ```rdra
 entity Order "Order" {

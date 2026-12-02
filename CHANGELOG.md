@@ -4,6 +4,24 @@
 
 ### Added
 
+- `entity X "…" @per(Parent) { … }` (#689): each `Parent` row has exactly one `X` row from the
+  start, joined 1:1, at the status `none "Not issued"`, which use cases leave by a
+  `transitions` arm instead of `creates`. It is sugar for the explicit encoding (`none` first
+  and `@default(none)` on `status`, or `status: Enum(none, issued)` when none is declared, and
+  `relate(X, Parent, 1:1)`), so the transition system is unchanged: random models and
+  `samples/microblog-oidc`, whose code and tokens are now `@per(Grant)`, build the system of
+  their explicit form (`ts_dump`). `check` rejects a `creates`, `deletes`, `links`, `relinks`
+  or `unlinks` of `X`, an `updates` of `X` beside a `creates` of its parent, a repeated
+  `relate`, a `status` that cannot start at `none`, and a `@per` of itself or in a cycle.
+  `Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves that in every reachable
+  state each parent slot has exactly one present `X` row naming it. Claim F5 of
+  docs/theory/frontend.md.
+- A bare name that declarations of several kinds share resolves by the kind of the slot it is
+  written in (#689): an actor and an entity may both be `Member`, since `performs` takes the
+  actor and `reads`, `relate`, `Member.status` and `.along` the entity. It is an ambiguity
+  error only where the slot takes more than one of the kinds; `kind::Name` still picks one.
+  The language server's go to definition, references, rename, hover, inlay hints and code
+  lenses read each name as the analysis resolved it. Claim F6.
 - `refines(...)` and `rdra-ish refines` (#683, first step): a model can state that it
   refines another one, mapping each entity and state column of the other model to one of its
   own and each of its use cases to a use case of the other model or to a stutter
