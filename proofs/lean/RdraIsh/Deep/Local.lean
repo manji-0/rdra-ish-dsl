@@ -68,6 +68,11 @@ def rowVals (T : TS) (m : Nat) (bi : Nat) (e : Ent) : List (List Val) :=
 
 /-! ## The fragment -/
 
+/-- A copy from the step's own row (D8). -/
+def Src.isOwn : Src → Bool
+  | .own _ => true
+  | .parent _ _ => false
+
 /-- The model is in `Core₀`. -/
 def Model.core0 (M : Model) : Bool :=
   M.splits.isEmpty && M.ents.all (·.keys.isEmpty) &&
@@ -76,7 +81,7 @@ def Model.core0 (M : Model) : Bool :=
       a.other.isNone &&
         (a.guard.all fun r => r.place == .param && r.quants.isEmpty) &&
         a.writes.all fun w => w.choices.all fun c =>
-          c.copy.isNone && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
+          (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
 
 /-- A guard on the step's row alone, read on `x`. -/
 def rowHolds (x : Row) (g : Guard) : Bool := g.all (·.body.eval x)

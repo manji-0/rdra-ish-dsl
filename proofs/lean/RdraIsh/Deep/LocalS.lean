@@ -133,13 +133,15 @@ def checkS (M : Model) (T : TS) (β : Bounds) : Bool :=
     (T.acts.all fun b => sp.steps.any (·.name == b.name) ||
       (b.guards.all (!·.readsFrom r0) && b.effects.all (!·.runFrom r0) &&
         b.params.all notEarlier)) &&
+    ((MS M).acts.all fun a => a.writes.all (·.choices.all (·.copy.isNone))) &&
     check2 (MS M) (TSk T r0) β
   | _ => false
 
 /-- Whether a model is of the fragment of `checkS`. -/
 def Model.coreS (M : Model) : Bool :=
   match M.splits with
-  | [sp] => 2 ≤ sp.steps.length && (sp.steps.map (·.ent)).Nodup' && (MS M).core2a
+  | [sp] => 2 ≤ sp.steps.length && (sp.steps.map (·.ent)).Nodup' && (MS M).core2a &&
+    (MS M).acts.all fun a => a.writes.all (·.choices.all (·.copy.isNone))
   | _ => false
 
 def checkSWhy (M : Model) (T : TS) (β : Bounds) : String :=

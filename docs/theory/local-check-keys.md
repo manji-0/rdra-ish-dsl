@@ -68,7 +68,8 @@ assignments. An *owner assignment* (`isOwnerAssign`) is an effect `assign v 0 (p
 unpacks them.
 
 - **K1 (fragment).** `M` is in `Core₁` (`Model.core1`): no splits; every action on one entity;
-  every guard and choice guard reads only the step's row, with no quantifier; no copies. No key
+  every guard and choice guard reads only the step's row, with no quantifier; a copy reads only
+  a column of the step's own row. No key
   goes from an entity to itself, every key's parent is an entity, and an entity has at most one
   key to a given parent. `T` has no clock.
 - **K2 (names and vars).** `namesOk` holds as in Core₀'s C2–C6, and there is at most one owner
@@ -160,8 +161,8 @@ each row's owners set to `os` and its run marks to `[]` when `a` creates, and to
 and run marks otherwise.
 
 *Proof.* `rowHolds` reads a row's values only (`rowHolds_vals`), and so do `Write.options` and
-the variation forks. The parent reader is never called and no write copies from the row
-itself, as `M` has no copies (K1). So the rows `Act.post` computes do not depend on the owners
+the variation forks, and an own copy reads a column of the row (K1). The parent reader is never
+called, as no copy reads a parent. So the rows `Act.post` computes do not depend on the owners
 it starts from. A create starts from `⟨present, baseVals, os⟩`; an update starts from `r` and
 keeps its owners and marks; a delete returns `⟨deleted, baseVals, r.owners, r.runs⟩`. ∎
 (`Local1Sound.lean::post_owners`.)
@@ -184,8 +185,8 @@ every optional key `none`. For an update or a delete it is `[baseOw(i)]`.
 
 *Proof.* `Act.ownerChoices` of a create is the product over all keys of: `[none]` on an
 optional key the action does not read the parent of, and the present parent slots otherwise. In
-`Core₁` no action reads a parent: every read is at `param`, and there are no copies
-(`readsParent_core1`). A product whose factor at each optional key is `[none]` is the product
+`Core₁` no action reads a parent: every read is at `param`, and every copy reads the step's own
+row (`readsParent_core1`). A product whose factor at each optional key is `[none]` is the product
 over the mandatory keys, each element padded with `none` at the optional positions; this is an
 induction on the key list (`cartesian_fill`). ∎ (`ownerChoices_create`.)
 

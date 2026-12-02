@@ -41,7 +41,7 @@ def Model.core2a (M : Model) : Bool :=
           | .free _ => true
           | .other => false) &&
         a.writes.all fun w => w.choices.all fun c =>
-          c.copy.isNone && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
+          (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
 
 /-- A built guard that reads the parent through owner var `ov`: its body but the owner test. -/
 def isParentRead : Pred → Option (Nat × Nat × List Pred)

@@ -144,7 +144,8 @@ theorem post_put_erase {a : Act} (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices,
 marks satisfy `Inv1`, at the bindings whose row satisfies `P`. -/
 theorem act_erase2Q (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State}
     (hI : Inv1 M T β.intMax (eraseS s)) {a : Act} {b : Action} (ha : a ∈ M.acts)
-    (hab : actOk2 M T β.intMax a b = true) (P : Nat → Bool) (t : Built.State) :
+    (hab : actOk2 M T β.intMax a b = true)
+    (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) (P : Nat → Bool) (t : Built.State) :
     t ∈ (T.bindings (enc1 M T s) b.params).flatMap (fun bd =>
         (T.effects b bd (enc1 M T s)).filter fun t =>
           (b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) && P (bd.getD 0 0)) ↔
@@ -156,7 +157,7 @@ theorem act_erase2Q (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State}
   have h := act_step2Q hc h2 hI ha hab P t
   rw [enc1_erase] at h
   rw [h]
-  have hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := h2.copies a ha
+  replace hcp : ∀ w ∈ (paramAct a).writes, ∀ c ∈ w.choices, c.copy = none := hcp
   simp only [slots_erase, deleteOk_erase, ownerChoices_erase, parentCond_erase]
   constructor
   · rintro ⟨e, he, k, hk, hd, os, hos, hpc, r, hr, ht⟩
@@ -167,21 +168,23 @@ theorem act_erase2Q (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State}
 /-- `act_erase2Q` over all bindings. -/
 theorem act_erase2 (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State}
     (hI : Inv1 M T β.intMax (eraseS s)) {a : Act} {b : Action} (ha : a ∈ M.acts)
-    (hab : actOk2 M T β.intMax a b = true) (t : Built.State) :
+    (hab : actOk2 M T β.intMax a b = true)
+    (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) (t : Built.State) :
     t ∈ stepOf T b (enc1 M T s) ↔
       ∃ e, M.ents[a.ent]? = some e ∧ ∃ k ∈ a.slots s,
         (a.kind = .delete → M.deleteOk s a.ent k = true) ∧ ∃ os ∈ (paramAct a).ownerChoices e s,
         parentCond M s a k os = true ∧
         ∃ r ∈ (paramAct a).post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
           t = enc1 M T (s.put a.ent k r) := by
-  have h := act_erase2Q hc h2 hI ha hab (fun _ => true) t
+  have h := act_erase2Q hc h2 hI ha hab hcp (fun _ => true) t
   simp only [Bool.and_true] at h
   exact h
 
 /-- `act_erase2Q` at the bindings whose row is slot `k`. -/
 theorem act_at_erase2 (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State}
     (hI : Inv1 M T β.intMax (eraseS s)) {a : Act} {b : Action} (ha : a ∈ M.acts)
-    (hab : actOk2 M T β.intMax a b = true) (k : Nat) (t : Built.State) :
+    (hab : actOk2 M T β.intMax a b = true)
+    (hcp : ∀ w ∈ a.writes, ∀ c ∈ w.choices, c.copy = none) (k : Nat) (t : Built.State) :
     (∃ bd ∈ T.bindings (enc1 M T s) b.params, bd.getD 0 0 = k ∧
         t ∈ (T.effects b bd (enc1 M T s)).filter fun t =>
           b.guards.all fun g => T.eval (enc1 M T s) t bd [] g) ↔
@@ -190,7 +193,7 @@ theorem act_at_erase2 (hc : Base1 (M2 M) T β) (h2 : Core2a M) {s : State}
         parentCond M s a k os = true ∧
         ∃ r ∈ (paramAct a).post β.intMax e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
           t = enc1 M T (s.put a.ent k r) := by
-  have h := act_erase2Q hc h2 hI ha hab (· == k) t
+  have h := act_erase2Q hc h2 hI ha hab hcp (· == k) t
   simp only [List.mem_flatMap, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at h
   constructor
   · rintro ⟨bd, hbd, hk, ht⟩

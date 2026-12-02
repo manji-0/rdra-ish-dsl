@@ -66,7 +66,7 @@ Every row and every count other than `x₀` is read on the pre-state `s`.
 an entity names the entity itself, every key's parent is an entity, and an entity's keys name
 distinct parents; every read of an action's guard is at `param`, `parent`, `child` or `free`;
 a create reads a parent only on a mandatory key; no quantifier is linked up; every choice guard
-reads only `param`, with no quantifier; and there are no copies.
+reads only `param`, with no quantifier; and every copy reads a column of the step's own row.
 
 **The built guards.** The build writes each read of another row as one built guard
 (`Local2.lean::isParentRead`, `isChildRead`, `isFreeRead`), over the present slots of the other
@@ -390,8 +390,9 @@ of `paramAct(a)` with `rowHolds` and no copy reader, if `parentCond(a, k, os)`, 
 otherwise (`Local2Sound.lean::post_core2a`).
 
 *Proof.* Every read of `paramAct(a)`'s guard and of its choice guards is at `param` with no
-quantifier (R1), where the model's guard is `rowHolds` (`LocalSound.lean::guardHolds_row`); there
-are no copies, so the copy reader is not called (`post_parent_congr`). ∎
+quantifier (R1), where the model's guard is `rowHolds` (`LocalSound.lean::guardHolds_row`); every
+copy reads the step's own row, so the parent's copy reader is not called (`post_parent_congr`,
+under `OwnCopies`). ∎
 
 **Lemma S1 (Core₂ₐ).** For `s`, `t` and an action index `j`: `s` has a successor `t` by a step
 labelled with action `j` iff, for `a = M.acts[j]` on entity `i` of `e`, there are a slot
@@ -551,5 +552,5 @@ proves no row step of its own, and every lemma of `Core₁` it calls
   pre-state, as the model's semantics gives it (D6) and as `TS.eval` reads quantifier bodies
   that read only bound slots (`Built.Pred.boundAt`). A guard that compared another row with
   the successor would fail R3–R7, which ask for bound or param reads alone.
-- **Out of scope.** Choice guards and copies on other rows, a create's read of an `.optional()`
+- **Out of scope.** Choice guards and copies on other rows (a copy from the parent's column), a create's read of an `.optional()`
   parent, and quantifiers linked up are outside `Core₂ₐ` (R1); `Model.core2a` rejects them.

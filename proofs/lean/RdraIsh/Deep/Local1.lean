@@ -22,7 +22,7 @@ def Model.core1 (M : Model) : Bool :=
       a.other.isNone &&
         (a.guard.all fun r => r.place == .param && r.quants.isEmpty) &&
         a.writes.all fun w => w.choices.all fun c =>
-          c.copy.isNone && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
+          (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
 
 /-- The owner var of child built entity `c` on its key to built entity `p`. -/
 def ownerVar (T : TS) (c p : Nat) : Option Nat := T.vars.findIdx? (·.kind == .owner c p)
