@@ -134,4 +134,160 @@ theorem sibling_chain (s : State) (b : Bound → Option (Nat × Row)) {e : Nat} 
     · rintro ⟨j, hj, ⟨hp, ho⟩, hb⟩
       exact ⟨j, ⟨hj, hp⟩, hb, ho⟩
 
+/-! ## What a path reads of a row
+
+A path reads of each row it chooses only its slot, its values and its owners (`PathNode.key`):
+not its existence, which the candidates already decide, nor its run marks. So two readings
+whose candidates agree on those agree (`nodesHoldK_key`). -/
+
+/-- What a path node reads of a row it chooses: its slot, values and owners. -/
+def PathNode.key (x : Nat × Row) : Nat × List Val × List (Option Nat) :=
+  (x.1, x.2.vals, x.2.owners)
+
+theorem Hop.links_key (h : Hop) {y y' x x' : Nat × Row} (hy : PathNode.key y = PathNode.key y')
+    (hx : PathNode.key x = PathNode.key x') : h.links y x = h.links y' x' := by
+  obtain ⟨j, r⟩ := y
+  obtain ⟨j', r'⟩ := y'
+  obtain ⟨i, x⟩ := x
+  obtain ⟨i', x''⟩ := x'
+  simp only [PathNode.key, Prod.mk.injEq] at hy hx
+  cases h <;> simp [Hop.links, hy, hx]
+
+theorem PathNode.fits_key (n : PathNode) {c c' : List (Nat × Row)}
+    (hc : c.map PathNode.key = c'.map PathNode.key) {x x' : Nat × Row}
+    (hx : PathNode.key x = PathNode.key x') : n.fits c x = n.fits c' x' := by
+  have hv : x.2.vals = x'.2.vals := by
+    simp only [PathNode.key, Prod.mk.injEq] at hx
+    exact hx.2.1
+  unfold PathNode.fits
+  rw [Expr.eval_vals hv n.body]
+  congr 1
+  cases n.link with
+  | none => rfl
+  | some ph =>
+    obtain ⟨p, h⟩ := ph
+    dsimp only
+    have hp : (c[p]?).map PathNode.key = (c'[p]?).map PathNode.key := by
+      rw [← List.getElem?_map, ← List.getElem?_map, hc]
+    cases hcp : c[p]? <;> cases hcp' : c'[p]? <;> simp only [hcp, hcp', Option.map] at hp
+    · rfl
+    · cases hp
+    · cases hp
+    · simp only [Option.some.injEq] at hp
+      exact h.links_key hp hx
+
+theorem any_key {l l' : List (Nat × Row)} (hl : l.map PathNode.key = l'.map PathNode.key)
+    {f g : Nat × Row → Bool} (h : ∀ x x', PathNode.key x = PathNode.key x' → f x = g x') :
+    l.any f = l'.any g := by
+  induction l generalizing l' with
+  | nil => cases l' <;> simp_all
+  | cons x l ih =>
+    cases l' with
+    | nil => simp at hl
+    | cons x' l' =>
+      simp only [List.map_cons, List.cons.injEq] at hl
+      simp only [List.any_cons, h x x' hl.1, ih hl.2]
+
+/-- Two readings of a path agree when the rows each node may choose agree on what the path reads
+of them, and so do the rows chosen before. -/
+theorem nodesHoldK_key {s s' : State} {b b' : Bound → Option (Nat × Row)} :
+    ∀ (ns : List PathNode) (c c' : List (Nat × Row)),
+      (∀ n ∈ ns, (s.candidates b n.row).map PathNode.key =
+        (s'.candidates b' n.row).map PathNode.key) →
+      c.map PathNode.key = c'.map PathNode.key →
+      s.nodesHoldK b (fun _ => true) ns c = s'.nodesHoldK b' (fun _ => true) ns c'
+  | [], _, _, _, _ => rfl
+  | n :: ns, c, c', hn, hc => by
+    simp only [State.nodesHoldK]
+    apply any_key (hn n (List.mem_cons_self ..))
+    intro x x' hx
+    rw [n.fits_key hc hx, nodesHoldK_key ns (c ++ [x]) (c' ++ [x'])
+      (fun m hm => hn m (List.mem_cons_of_mem _ hm)) (by simp [hc, hx])]
+
+theorem nodesHold_key {s s' : State} {b b' : Bound → Option (Nat × Row)} (ns : List PathNode)
+    (hn : ∀ n ∈ ns, (s.candidates b n.row).map PathNode.key =
+      (s'.candidates b' n.row).map PathNode.key) :
+    s.nodesHold b ns = s'.nodesHold b' ns :=
+  nodesHoldK_key ns [] [] hn rfl
+
+/-! ## A write's path, and the other row's parent
+
+A `.when` guard of a write along a path is a read `At.along i` of path `Model.paths[i]`, read on
+the rows the step binds as an action's own path is (`Model.readHolds_along`, beside
+`Model.pathsOk`). A node may read the parent the other row of a two-entity step names
+(`Bound.otherParent`): the row of the slot the other row names, present before the step
+(`Model.pathBound_otherParent`); when the other row is created and its key is `.optional()`, the
+step binds that parent (`Model.succBound`), so every successor names one
+(`Model.mem_succ_otherBinds`). -/
+
+/-- A read of a write's path holds exactly when that path does, on the step's row `now` and the
+other row `other` as `Model.pathsOk` reads an action's paths, and the pre-state `s`. -/
+theorem Model.readHolds_along (M : Model) (s : State) (ent slot : Nat) (now : Row)
+    (other : Option (Nat × Row)) {rd : Read} {i : Nat} {g : GuardPath} (hp : rd.place = .along i)
+    (hg : M.paths[i]? = some g) :
+    M.readHolds s ent slot now other rd = s.nodesHold (M.pathBound s ent slot now other) g.nodes := by
+  simp [Model.readHolds, hp, hg]
+
+/-- A read of a path the model does not have fails. -/
+theorem Model.readHolds_along_none (M : Model) (s : State) (ent slot : Nat) (now : Row)
+    (other : Option (Nat × Row)) {rd : Read} {i : Nat} (hp : rd.place = .along i)
+    (hg : M.paths[i]? = none) : M.readHolds s ent slot now other rd = false := by
+  simp [Model.readHolds, hp, hg]
+
+/-- A guard holds where it reads a write's path only when that path holds. -/
+theorem Model.guardHolds_along {M : Model} {s : State} {ent slot : Nat} {now : Row}
+    {other : Option (Nat × Row)} {g : Guard} (h : M.guardHolds s ent slot other now g = true)
+    {rd : Read} (hrd : rd ∈ g) {i : Nat} (hp : rd.place = .along i) :
+    ∃ gp, M.paths[i]? = some gp ∧ s.nodesHold (M.pathBound s ent slot now other) gp.nodes = true := by
+  have hr := List.all_eq_true.mp h rd hrd
+  cases hg : M.paths[i]? with
+  | none => rw [Model.readHolds_along_none M s ent slot now other hp hg] at hr; cases hr
+  | some gp => exact ⟨gp, rfl, by rwa [Model.readHolds_along M s ent slot now other hp hg] at hr⟩
+
+/-- A path node of the other row's parent on key `k` reads the slot the other row names on it,
+which must be present before the step, as the parent of the step's own row is read. -/
+theorem Model.pathBound_otherParent (M : Model) (s : State) (ent slot : Nat) (now : Row)
+    (j : Nat) (ro : Row) (k p : Nat) (q : Nat) (x : Row) :
+    M.pathBound s ent slot now (some (j, ro)) (.otherParent k p) = some (q, x) ↔
+      ro.owners.getD k none = some q ∧ (s.row p q).ex = .present ∧ x = s.row p q := by
+  simp only [Model.pathBound]
+  cases ho : ro.owners.getD k none with
+  | none => simp
+  | some q' =>
+    by_cases hq : (s.row p q').ex = .present
+    · simp only [hq, beq_self_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq]
+      constructor
+      · rintro ⟨rfl, rfl⟩; exact ⟨rfl, hq, rfl⟩
+      · rintro ⟨rfl, -, rfl⟩; exact ⟨rfl, rfl⟩
+    · simp only [hq, beq_iff_eq, ↓reduceIte, reduceCtorEq, false_iff, not_and]
+      intro he hp
+      cases he
+      exact absurd hp hq
+
+/-- Without another row, no node reads its parent. -/
+theorem Model.pathBound_otherParent_none (M : Model) (s : State) (ent slot : Nat) (now : Row)
+    (k p : Nat) : M.pathBound s ent slot now none (.otherParent k p) = none := rfl
+
+/-- A step of a use case whose other row it creates names, on every `.optional()` key on which a
+path of the use case reads that row's parent (`Model.otherBinds`), a parent slot. -/
+theorem Model.mem_succ_otherBinds {M : Model} {m : Nat} {s t : State} {l : Label} {a : Act}
+    {o : Other} {j ki : Nat} (h : (l, t) ∈ M.succ m s) (ha : M.acts[l.act]? = some a)
+    (ho : a.other = some o) (hj : l.slot2 = some j) (hlt : j < 1000)
+    (hk : ki ∈ M.otherBinds l.act o) : ∃ q, (t.row o.ent j).owners.getD ki none = some q := by
+  have hok := (List.mem_filter.mp h).2
+  have hs : M.stepAct l = some a := by simp [Model.stepAct, hj, Nat.not_le.mpr hlt, ha]
+  have hb : M.othersBound (l, t) = true := by
+    simp only [Model.pathsOk, hs, Bool.and_eq_true] at hok
+    exact hok.1
+  simp only [Model.othersBound, ha, hj, ho, Bool.or_eq_true, decide_eq_true_eq,
+    List.all_eq_true] at hb
+  rcases hb with hb | hb
+  · omega
+  · cases hq : (t.row o.ent j).owners.getD ki none with
+    | none =>
+      have := hb ki hk
+      rw [hq] at this
+      exact absurd this (by decide)
+    | some q => exact ⟨q, rfl⟩
+
 end RdraIsh.Deep

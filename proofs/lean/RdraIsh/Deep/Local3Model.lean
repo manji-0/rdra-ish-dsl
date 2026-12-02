@@ -543,9 +543,23 @@ theorem oneAct_mem {M : Model} {a : Act} (ha : a ∈ M.acts) (hao : a.other = no
     a ∈ (M3 M).acts :=
   List.mem_flatMap.mpr ⟨a, ha, by simp [splitAct, hao]⟩
 
-/-- A guard without reads of the other row holds whatever that row is. -/
+/-- No guard of a `Core₂ₐ` action, its own or a write's, reads a write's path (`At.along`). -/
+theorem Core2a.noAlong {M : Model} (hc : Core2a M) {a : Act} (ha : a ∈ M.acts) :
+    ∀ g ∈ Act.guards a, ∀ rd ∈ g, ∀ j, rd.place ≠ .along j := by
+  intro g hg rd hrd j hj
+  simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
+  rcases hg with rfl | ⟨w, hw, c, hc', hcg⟩
+  · rcases hc.places a ha rd hrd with hp | hp | hp | hp <;>
+      simp [hj, isParentPlace, isChildPlace, isFreePlace] at hp
+  · have hp := (hc.choiceGuards a ha w hw c hc' g hcg rd hrd).1
+    rw [hj] at hp
+    cases hp
+
+/-- A guard without reads of the other row, and without a write's path, which may read it,
+holds whatever that row is. -/
 theorem guardHolds_noOther (M : Model) (s : State) (ent i : Nat) (other : Option (Nat × Row))
-    (now : Row) {g : Guard} (h : ∀ rd ∈ g, rd.place ≠ .other) :
+    (now : Row) {g : Guard} (h : ∀ rd ∈ g, rd.place ≠ .other)
+    (ha : ∀ rd ∈ g, ∀ j, rd.place ≠ .along j) :
     M.guardHolds s ent i other now g = M.guardHolds s ent i none now g := by
   unfold Model.guardHolds
   apply all_congr_mem'
@@ -554,6 +568,7 @@ theorem guardHolds_noOther (M : Model) (s : State) (ent i : Nat) (other : Option
   unfold Model.readHolds
   cases hpl : rd.place with
   | other => exact absurd hpl hp
+  | along j => exact absurd hpl (ha rd hrd j)
   | _ => rfl
 
 theorem fill_optional : ∀ (keys : List Key) (ps : List Nat), (∀ kk ∈ keys, kk.optional = true) →
@@ -992,9 +1007,9 @@ theorem succ2_split {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k :
       (fun x y => guardHolds_split M s a.ent i j x y h.otherQ),
       mem_post2 (a := mainAct a) (holds1 := M.guardHolds s a.ent i none) h.kind_ne
       (h.copies.main) h.okind h.owrites h.link
-      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild, hmpost e i r1]
+      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg) (h3.noAlong hmain g hg)), hchild, hmpost e i r1]
     simp only [readRow, h.okind, ↓reduceIte, and_assoc]
-  unfold Model.succ2
+  unfold Model.succ2 Model.succ2R
   rw [h.oent]
   cases he : M.ents[a.ent]? with
   | none => simp
@@ -1163,9 +1178,9 @@ theorem succ2_splitU {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       h.kind (h.copies.main) h.okind
       (fun x y w hw c hc g hg => guardHolds_other_row M s a.ent i j x y (h.guards w hw c hc g hg))
       h.link
-      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg)), hchild, hmpost e i r1]
+      (fun x y g hg => guardHolds_noOther M s a.ent i _ x (hguards g hg) (h3.noAlong hmain g hg)), hchild, hmpost e i r1]
     simp only [readRow, h.okind, reduceCtorEq, ↓reduceIte, and_assoc]
-  unfold Model.succ2
+  unfold Model.succ2 Model.succ2R
   rw [h.oent]
   cases he : M.ents[a.ent]? with
   | none => simp
@@ -1338,10 +1353,11 @@ theorem succ2_splitD {M : Model} {m : Nat} {s : State} {a : Act} {o : Other} {k 
       h.kind h.okind
       (fun x y w hw c hc g hg => guardHolds_other_row M s a.ent i j x y (h.guards w hw c hc g hg))
       h.link
-      (fun x y => guardHolds_noOther M s a.ent i _ x fun rd hrd => by
-        simpa using (List.mem_filter.mp hrd).2), hchild, hmpost e i r1]
+      (fun x y => guardHolds_noOther M s a.ent i _ x (fun rd hrd => by
+        simpa using (List.mem_filter.mp hrd).2) (h3.noAlong hmain _ (List.mem_cons_self ..))),
+      hchild, hmpost e i r1]
     simp only [readRow, h.okind, reduceCtorEq, ↓reduceIte, and_assoc]
-  unfold Model.succ2
+  unfold Model.succ2 Model.succ2R
   rw [h.oent]
   cases he : M.ents[a.ent]? with
   | none => simp

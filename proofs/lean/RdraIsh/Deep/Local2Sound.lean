@@ -204,16 +204,21 @@ theorem all_congr_mem {α : Type} {f g : α → Bool} :
     simp only [List.all_cons, h x (List.mem_cons_self ..),
       all_congr_mem fun y hy => h y (List.mem_cons_of_mem _ hy)]
 
-/-- A read of another row reads of the step's row its owners alone. -/
+/-- A read of another row reads of the step's row its owners alone; a read of a write's path
+(`At.along`) may read the row itself. -/
 theorem readHolds_owners {M : Model} {s : State} {ent slot : Nat} {now now' : Row}
-    {o : Option (Nat × Row)} {rd : Read} (hp : rd.place ≠ .param) (h : now.owners = now'.owners) :
+    {o : Option (Nat × Row)} {rd : Read} (hp : rd.place ≠ .param) (ha : ∀ i, rd.place ≠ .along i)
+    (h : now.owners = now'.owners) :
     M.readHolds s ent slot now o rd = M.readHolds s ent slot now' o rd := by
-  cases hpl : rd.place <;> simp_all [Model.readHolds]
+  cases hpl : rd.place
+  case along i => exact absurd hpl (ha i)
+  all_goals simp_all [Model.readHolds]
 
 /-- The model's successors are those without the reads of other rows, where those reads hold:
 on a create, read with the owners it takes. -/
 theorem post_split {M : Model} {s : State} {a : Act}
-    (hup : ∀ rd ∈ a.guard, ∀ q ∈ rd.quants, ∀ kk, q.linked ≠ .up kk) {m : Nat} {e : Ent} {k : Nat}
+    (hup : ∀ rd ∈ a.guard, ∀ q ∈ rd.quants, ∀ kk, q.linked ≠ .up kk)
+    (hal : ∀ rd ∈ a.guard, ∀ i, rd.place ≠ .along i) {m : Nat} {e : Ent} {k : Nat}
     {pv : Row → Nat → Nat → Option Val} {os : List (Option Nat)} :
     a.post m e (M.guardHolds s a.ent k none) pv os (s.row a.ent k) =
       if parentCond M s a k os then (paramAct a).post m e (M.guardHolds s a.ent k none) pv os
@@ -236,7 +241,7 @@ theorem post_split {M : Model} {s : State} {a : Act}
       intro rd hrd
       simp only [List.mem_filter, Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq] at hrd
       rcases hn with ⟨hc, ho⟩ | ⟨hc, rfl⟩
-      · exact readHolds_owners hrd.2 (by simp [nowOf, hc, ho])
+      · exact readHolds_owners hrd.2 (hal rd hrd.1) (by simp [nowOf, hc, ho])
       · simp [nowOf, hc]
     simp only [Model.guardHolds, parentCond, paramAct]
     rw [all_partition (fun rd : Read => rd.place == .param),
@@ -347,7 +352,11 @@ theorem post_core2a {M : Model} (hc : Core2a M) {m : Nat} {s : State} {a : Act} 
       (s.row a.ent k) = (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k) := by
     rw [post_congr (h2 := rowHolds) fun x g hg => guardHolds_row M s a.ent k x (hguards g hg),
       post_parent_congr (a := paramAct a) (hc.copies a ha)]
-  rw [post_split (hc.ups a ha), ← hrow]
+  have hal : ∀ rd ∈ a.guard, ∀ i, rd.place ≠ .along i := by
+    intro rd hrd i hi
+    rcases hc.places a ha rd hrd with hp | hp | hp | hp <;>
+      simp [hi, isParentPlace, isChildPlace, isFreePlace] at hp
+  rw [post_split (hc.ups a ha) hal, ← hrow]
 
 /-- Lemma S1 of `Core₂ₐ`: a successor by action `j` is one of the action without its reads of
 other rows, at a slot and with owners where those reads hold. -/

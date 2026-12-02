@@ -228,7 +228,7 @@ binding and the successor (`eval_bound`, by induction on the predicate as Lemma 
 `encRow(y)` at 0 (`LocalSound.lean::enc_agree_oneRow`); `encRow(y)` is defined and
 `y.vals ∈ rowVals(i)` by `Inv₁`, as `y` is present. So `rest` on `enc₁ s` is `rest` on that
 `oneRow`, which is `φ(present, y.vals)` by hypothesis, and `φ` reads only a row's values
-(`Local1Sound.lean::Expr.eval_vals`), so that is `φ(y)`. ∎
+(`Semantics.lean::Expr.eval_vals`), so that is `φ(y)`. ∎
 
 ## Quantifiers
 

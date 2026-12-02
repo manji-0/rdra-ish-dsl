@@ -44,16 +44,17 @@ The fragment, `Core₅`:
   case joins to one, existentially, or on every present row;
 - guards along `.along(…)` paths of any length, plain or ending in a brace
   `.along(A, B, {C, D})` (D6): `Model.paths`, apart from the actions they guard, each a list of
-  nodes, a row the step binds or a witness, each hanging off an earlier one by a hop's key.
+  nodes, a row the step binds (the parent the other row of a two-entity step names among them)
+  or a witness, each hanging off an earlier one by a hop's key; and `.when` guards of writes
+  along such paths, a read (`At.along`) of a path of `Model.paths` marked `onWrite`.
 
 `Core₀` is the fragment without keys and with guards on the step's row only; `Core₁` adds the
 keys, `Core₂` the guards on other rows and the quantifiers, `Core₃` the variations and copies.
 None of them has a guard along a path (`Model.pathFree`).
 
 Left for later fragments: a step of a split use case that writes two entities, copies from
-the other row a step writes or an earlier step's row, a `.when` guard of a write along a path
-and a path through the other row's parent, events, `drives`, the clock, multi-entity rules and
-temporal properties.
+the other row a step writes or an earlier step's row, events, `drives`, the clock,
+multi-entity rules and temporal properties.
 docs/design/lean-deep-embedding.md gives the order.
 
 Columns and entities are referred to by their index in the model's lists, as the Rust
@@ -188,6 +189,10 @@ inductive At where
   | free (ent : Nat)
   /-- The other row a two-entity step writes: the post-state when created, else the pre-state. -/
   | other
+  /-- The `.along(…)` path `Model.paths[i]` of a write's `.when` guard (D6, D8): it holds when
+  that path does, read on the rows the step binds as an action's path is (`Model.pathsOk`). A
+  read with this place has no atoms or quantifiers of its own. -/
+  | along (i : Nat)
   deriving DecidableEq, Repr
 
 /-- The atoms of a guard on one entity, the row they read, and the quantifiers that hang off
@@ -267,18 +272,20 @@ def Hop.ent : Hop → Nat
 
 /-- A row the last step of a use case binds, which an `after` assertion reads (D17): the step's
 row, the other row of a two-entity step, the parent the step's row names on its key `key`
-(bound by the step, D7 `Parent`), or the row of entity `ent` an earlier step of a split use
-case wrote (D10 `Earlier`). -/
+(bound by the step, D7 `Parent`), the row of entity `ent` an earlier step of a split use case
+wrote (D10 `Earlier`), or the parent of entity `parent` the other row of a two-entity step
+names on its key `key` (bound as the step's row's is). -/
 inductive Bound where
   | param
   | other
   | parent (key : Nat)
   | earlier (ent : Nat)
+  | otherParent (key parent : Nat)
   deriving DecidableEq, Repr
 
 /-- A row of a guard's `.along(…)` path (D6): one the step binds (`Bound`, read as the guard
-reads it: the step's row, the other row, or the parent the step's row names; never an earlier
-row), or a witness, some present row of `ent` in the pre-state. -/
+reads it: the step's row, the other row, or the parent either names; never an earlier row), or
+a witness, some present row of `ent` in the pre-state. -/
 inductive PathRow where
   | bound (b : Bound)
   | witness (ent : Nat)
@@ -301,11 +308,14 @@ abbrev PathGuard := List PathNode
 
 /-- The `.along(…)` path `nodes` of an `applies_to` guard of action `Model.acts[act]`, or with
 `step = some n` of step `n` of split use case `Model.splits[act]`, read with the action's
-`guard` on the same rows (`Model.pathsOk`). -/
+`guard` on the same rows (`Model.pathsOk`). With `onWrite`, the path of a `.when` guard of one
+of the action's writes instead, read where a choice's guard names it (`At.along`) and not by
+`Model.pathsOk`. -/
 structure GuardPath where
   act : Nat
   step : Option Nat := none
   nodes : PathGuard
+  onWrite : Bool := false
   deriving DecidableEq, Repr
 
 /-- The action of a use case on one entity, or on two one key joins (D6). -/

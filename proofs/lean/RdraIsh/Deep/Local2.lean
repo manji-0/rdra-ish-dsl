@@ -39,7 +39,8 @@ def Model.core2a (M : Model) : Bool :=
             | none => false
           | .child _ _ => true
           | .free _ => true
-          | .other => false) &&
+          | .other => false
+          | .along _ => false) &&
         a.writes.all fun w => w.choices.all fun c =>
           (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)) &&
     M.pathFree

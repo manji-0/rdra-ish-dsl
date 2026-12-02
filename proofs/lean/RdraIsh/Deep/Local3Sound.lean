@@ -46,7 +46,7 @@ theorem branch_act {m : Nat} {s : State} {a : Act} {k : Nat} {l : Label} {t : St
     (h : (l, t) ∈ M.branch m s a k) : l.act = k := by
   unfold Model.branch at h
   split at h
-  · unfold Model.succ2 at h
+  · unfold Model.succ2 Model.succ2R at h
     split at h
     · simp at h
       obtain ⟨i, -, j, -, -, os, -, oos, -, r1, r2, -, rfl, -⟩ := h

@@ -135,7 +135,7 @@ theorem State.row_put_self (s : State) (e i : Nat) (r : Row) :
 /-- Every label of a two-entity step names its action's index. -/
 theorem succ2_act {M : Model} {m : Nat} {s t : State} {a : Act} {k : Nat} {o : Other}
     {l : Label} (h : (l, t) ∈ M.succ2 m s a k o) : l.act = k := by
-  unfold Model.succ2 at h
+  unfold Model.succ2 Model.succ2R at h
   split at h
   · simp only [List.mem_flatMap, List.mem_ite_nil_left, List.mem_map] at h
     obtain ⟨_, _, _, _, _, _, _, _, _, _, _, heq⟩ := h

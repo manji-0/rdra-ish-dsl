@@ -1,5 +1,6 @@
 import RdraIsh.Deep.LocalSSound
 import RdraIsh.Deep.Local2Inj
+import RdraIsh.Deep.Paths
 open RdraIsh RdraIsh.Built RdraIsh.Deep
 
 /-!
@@ -79,15 +80,57 @@ theorem linkedCount_erase (s : State) (q : Quant) (slot : Nat) (row : Row) :
 theorem linkedCount_eraseRow (s : State) (q : Quant) (slot : Nat) (row : Row) :
     s.linkedCount q slot (eraseRow row) = s.linkedCount q slot row := rfl
 
+theorem key_eraseRow (j : Nat) (x : Row) : PathNode.key (j, eraseRow x) = PathNode.key (j, x) :=
+  rfl
+
+/-- A path reads no run marks, of the state or of the step's row. -/
+theorem candidates_erase (M : Model) (s : State) (ent slot : Nat) (now : Row) (r : PathRow) :
+    ((eraseS s).candidates (M.pathBound (eraseS s) ent slot now none) r).map PathNode.key =
+      (s.candidates (M.pathBound s ent slot now none) r).map PathNode.key := by
+  cases r with
+  | witness e =>
+    simp only [State.candidates, presentSlots_erase, row_erase, List.map_map]
+    rfl
+  | bound b =>
+    cases b with
+    | parent k =>
+      simp only [State.candidates, Model.pathBound, row_erase]
+      split
+      · simp only [show ∀ r : Row, (eraseRow r).ex = r.ex from fun _ => rfl]
+        split <;> rfl
+      · rfl
+    | _ => rfl
+
+theorem candidates_eraseRow (M : Model) (s : State) (ent slot : Nat) (now : Row) (r : PathRow) :
+    (s.candidates (M.pathBound s ent slot (eraseRow now) none) r).map PathNode.key =
+      (s.candidates (M.pathBound s ent slot now none) r).map PathNode.key := by
+  cases r with
+  | witness e => rfl
+  | bound b => cases b <;> rfl
+
 theorem readHolds_erase (M : Model) (s : State) (ent slot : Nat) (now : Row) (rd : Read) :
     M.readHolds (eraseS s) ent slot now none rd = M.readHolds s ent slot now none rd := by
-  simp only [Model.readHolds, linkedCount_erase, row_erase, length_rows_erase, eval_eraseRow]
-  rfl
+  cases hpl : rd.place
+  case along i =>
+    simp only [Model.readHolds, hpl]
+    split
+    · exact nodesHold_key _ fun n _ => candidates_erase M s ent slot now n.row
+    · rfl
+  all_goals
+    simp only [Model.readHolds, hpl, linkedCount_erase, row_erase, length_rows_erase, eval_eraseRow]
+    try rfl
 
 theorem readHolds_eraseRow (M : Model) (s : State) (ent slot : Nat) (now : Row) (rd : Read) :
     M.readHolds s ent slot (eraseRow now) none rd = M.readHolds s ent slot now none rd := by
-  simp only [Model.readHolds, linkedCount_eraseRow, eval_eraseRow]
-  rfl
+  cases hpl : rd.place
+  case along i =>
+    simp only [Model.readHolds, hpl]
+    split
+    · exact nodesHold_key _ fun n _ => candidates_eraseRow M s ent slot now n.row
+    · rfl
+  all_goals
+    simp only [Model.readHolds, hpl, linkedCount_eraseRow, eval_eraseRow]
+    try rfl
 
 theorem parentCond_erase (M : Model) (s : State) (a : Act) (k : Nat) (os : List (Option Nat)) :
     parentCond M (eraseS s) a k os = parentCond M s a k os := by
