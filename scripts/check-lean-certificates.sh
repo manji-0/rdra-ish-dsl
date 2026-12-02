@@ -18,6 +18,9 @@
 #    of the extended sub-lifecycle and the shape of those runs, with their own checker.
 # 5. scripts/check-lean-syntax.sh, with the same profile: every built system in the slot
 #    syntax the Lean proofs assume (`WF`, `Built`, `Hyp`), with its own checker.
+# 6. scripts/check-lean-deep.sh: the builder's runs against the Lean deep embedding.
+# 7. scripts/check-lean-refines.sh: `rdra-ish refines`'s verdicts on model pairs against the
+#    Lean refinement checker of Deep/Refines.lean.
 #
 # Needs `lake` on PATH, as scripts/check-lean-proofs.sh does.
 set -euo pipefail
@@ -175,3 +178,4 @@ echo "check-lean-certificates: every certificate accepted, every planted fault r
 "$root/scripts/check-lean-partitions.sh" --profile "$profile"
 "$root/scripts/check-lean-syntax.sh" --profile "$profile"
 "$root/scripts/check-lean-deep.sh" --profile "$profile"
+"$root/scripts/check-lean-refines.sh" --profile "$profile"
