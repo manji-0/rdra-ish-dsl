@@ -21,6 +21,7 @@ rdra-ish <COMMAND> --help # or -h; every command takes it
 | [`csv`](#csv) | Write a CSV or Markdown table. |
 | [`export`](#export) | Write OpenAPI, AsyncAPI, DBML, SQL, JSON Schema, Mermaid ER, or TLA+. |
 | [`verify`](#verify) | Verify every rule and temporal property, each on its own cone. |
+| [`refines`](#refines) | Check that the model refines the model its `refines(...)` block names. |
 | [`list`](#list) | Print model elements as a table, JSON, CSV, or Markdown. |
 | [`states`](#states) | Derive the reachable state patterns of each entity. |
 | [`codegen`](#codegen) | Print the model's domain types and functions as TypeScript, Rust, or Go. |
@@ -1150,7 +1151,8 @@ form, so `fmt --write` migrates it; a removed form is a parse error. The layout:
 - A declaration on several lines is set off by one blank line each side. Between one-line
   items the source's grouping stands: a blank line is kept (several become one), none is
   added. Ids are not aligned.
-- Annotations use compact spacing; a predicate call keeps its chain on one line.
+- Annotations use compact spacing; a predicate call keeps its chain on one line, except
+  `refines(...)`, whose chain methods each get their own line, indented two spaces.
 - A trailing comment stays at the end of its line; an own-line comment stays above the line
   after it. A comment from a line `fmt` joins moves above its item.
 
@@ -1925,6 +1927,55 @@ invariant cone stopped at the memory limit is `ok` when z3 proves every rule in 
 [Proofs for any number of rows](./formal-verification.md#proofs-for-any-number-of-rows).
 
 ---
+
+## `refines`
+
+Check that the model refines the one its [`refines(...)` block](./language-reference.md#refinement-between-two-models-refines)
+names (#683; [refinement.md](./theory/refinement.md#the-implementation)).
+
+```
+rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>]
+                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--max-states <N>` | none | Cap on the states of the search of the model. Past it, `RefinesUndecided`. |
+| `--memory <SIZE>` | `memory` under `[check]`, else `4GiB` | As `check`. |
+| `--instance-count <N>` | `1` | Both models are built at it. |
+| `--instances <ENTITY=N>` | `instances` under `[check]` | An entity of this model; the refined model's entity it maps to gets the same slots. |
+| `--int-range-max <N>` | `5` | Both models are built at it. |
+
+Both models are built at the same bounds, and the refined model's state is read off this
+one's through the block's map. The command checks that every initial state maps to an
+initial state of the refined model, then searches this model's states and checks every step
+from a reached state: a step of a mapped use case must be a step of the use case it maps to
+between the two states' images, computed by the refined model's own step relation, and a
+stutter must leave the image unchanged. A stutter whose writes touch no mapped column is not
+compared: it cannot change the image.
+
+```text
+$ rdra-ish refines samples/formal-verification/refines_order_protocol.rdra
+refines: skills/rdra-ish-verify/samples/refines_order.rdra
+bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
+checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with their image; SendPlace, SendConfirm write no mapped variable, so their 2 stutter steps were not compared (Lemma P2)
+OK: no errors within 1 instance per entity, Int 0..5
+```
+
+A failure is `error[<name>]:`, at most one per use case:
+
+| Name | When |
+|---|---|
+| `RefinesInit` | An initial state maps to a state that is not initial in the refined model. |
+| `RefinesStep` | A step maps to a use case that has no step between the images. The trace of this model to it, the image of that trace in the refined model, what the step does to the image, and what the use case does there follow. |
+| `RefinesStutter` | A stutter changes the image. |
+| `RefinesUndecided` | The search stopped at `--max-states` or `--memory`. |
+| `RefinesUnknownName`, `RefinesUnmapped`, `RefinesDomainMismatch`, `RefinesUnsupported`, `RefinesModel` | The map cannot be checked as written ([the block](./language-reference.md#refinement-between-two-models-refines)); nothing is explored. |
+
+**Exit codes.** `0` when the model refines the other one at these bounds, `1` on any error, a
+model that does not load, or a search that stopped. A model without the block is an error.
+The verdict is about these bounds only, as `check`'s are. The refined model's rules are not
+reported for this model yet.
 
 ## `list`
 

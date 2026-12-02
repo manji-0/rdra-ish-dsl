@@ -2205,6 +2205,68 @@ samples `can_reach_unmet.rdra` and `can_reach_met.rdra`.
 | `InvalidTemporalProperty` | A column of `unchanged(...)` that is not a column. |
 | `DuplicateProperty` | Two properties with one id. |
 
+### Refinement between two models: `refines`
+
+A model can state that it refines another one (#683): it is the protocol a use case of the
+other model runs as several steps. `refines(...)` names the other model and maps its names to
+this model's:
+
+```rdra
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed) @default(draft)
+  request: Enum(idle, waiting) @default(idle) @end(idle)
+}
+
+usecase Open "Open an order"
+usecase SendPlace "Send the place request"
+usecase RecvPlaceAck "Receive the acknowledgement"
+
+creates(Open, Order)
+updates(SendPlace, Order)
+updates(RecvPlaceAck, Order)
+
+condition Drafted "The order is a draft"
+holds(Drafted, Order.status == draft)
+applies_to(Drafted, SendPlace)
+
+transitions(SendPlace, Order.request, idle -> waiting)
+transitions(RecvPlaceAck, Order.request, waiting -> idle)
+transitions(RecvPlaceAck, Order.status, draft -> placed)
+
+refines("order.rdra")
+  .maps(Order, Order)
+  .maps(Order.status, Order.status)
+  .maps(Open, Open)
+  .maps(RecvPlaceAck, Place)
+  .stutter(SendPlace)
+```
+
+- The argument is the refined model: a `.rdra` file or a directory, as a command's input, relative
+  to the directory of the file that holds the block. A model has at most one `refines`
+  (`RefinesTwice`).
+- `.maps(low, high)` names this model's side first. An entity maps to an entity (the rows of the
+  refined model's entity are read from this one's, slot for slot), a column `Entity.column` to
+  a column of the entity its entity maps to, and a use case to a use case: each step of the
+  first is a step of the second.
+- `.stutter(UseCase, ...)` lists use cases whose steps leave the refined model's state as it
+  was.
+- This model's names are resolved when it is read: an unknown one is `UndefinedSymbol` or
+  `UnknownColumn`, and a name mapped twice `RefinesMappedTwice`. The other model's names are
+  resolved by [`rdra-ish refines`](./cli-reference.md#refines), which reports a missing one
+  (`RefinesUnknownName`), an entity, a state column or a use case with a step left unmapped
+  (`RefinesUnmapped`), and two mapped columns of different values or defaults
+  (`RefinesDomainMismatch`). Keys need no map: a key of the refined model reads the key between
+  the entities its two ends map from. Columns this model adds, and its entities nothing maps,
+  are not part of the refined model's state.
+
+`check` and `verify` decide this model's own rules; the block does not change them.
+`rdra-ish refines` checks the refinement itself: that every initial state maps to an initial
+state of the refined model, and every reachable step to a step of the use case it maps to, or,
+for a stutter, to no change ([refinement.md](./theory/refinement.md#the-implementation)). It
+does not yet carry the refined model's rules over to this one. The other model's propositions
+(`drives`), split use cases, events, and `now` are not mapped yet (`RefinesUnsupported`).
+
 ### Comparison expressions in constraints
 
 `forbidden`, `required`, `exclusive`, multi-entity rules, `invariant`'s `.when` / `.then` /

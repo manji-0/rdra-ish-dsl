@@ -289,6 +289,8 @@ minor release.
 - **`RDRA_TLC_HEAP=states`.** Experimental: how it sizes a TLC run's heap from the states
   BFS counted may change or go away in any release.
 - **Diagram layout.** Where a renderer places the nodes, as above.
+- **`refines` and `rdra-ish refines`.** Experimental (#683): the block's form, the command's
+  flags and output, and which constructs it maps may change in any release.
 - **The rest of `codegen`, and `check --code`.** All of `codegen` except
   [its TypeScript types](#the-typescript-types-of-codegen) is experimental: its other flags,
   its Rust and Go output, the parts of the TypeScript output that the section excludes, and

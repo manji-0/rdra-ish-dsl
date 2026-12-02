@@ -32,6 +32,11 @@ well-formed is the language's static semantics. This document does not restate i
 there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
 with an error, `T_β(M)` is undefined. The tools print the error and give no verdict.
 
+A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
+[refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
+`T_β(M)`'s states onto those of the other model's `T_β'` and a label map, on which `rdra-ish
+refines` decides Definition R.
+
 D14 to D23 define the meaning of rules, properties, and verdicts on a transition system
 `T`, and D25 that of the deadlock finding. They apply to `T_β(M)` and to every system
 derived from it (a cone, a reduced cone, a quotient), and they cite code where a verdict is
