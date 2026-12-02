@@ -1,6 +1,6 @@
 //! Random models of the reference interpreter's subset, as source text, with the bounds to
-//! compare them at. `scripts/reduction-diff.py` draws `.along`, split use cases and timers,
-//! which the subset leaves out, so this generator is the subset's own. `model` draws no key;
+//! compare them at. `scripts/reduction-diff.py` draws constructs the subset leaves out, such
+//! as timers, so this generator is the subset's own. `model` draws no key;
 //! `keyed_model` draws keys and quantifiers (its own doc says which shapes).
 //!
 //! Each `model` has one or two entities of up to three columns (Enum, Bool, Int, nullable
@@ -18,7 +18,9 @@
 //! steps (D10); `keyed_split_model` does the same over a parent, its child and an entity
 //! no key joins, `guarded_split_model` the same with guards that read other rows, and
 //! `split3_model` over three unjoined entities, in three steps;
-//! `copy_model` draws as `keyed_model` does, with variations, `chooses` and copies.
+//! `copy_model` draws as `keyed_model` does, with variations, `chooses` and copies;
+//! `after_model` draws a chain of keys, a guard along it and an `after(UC).assert` on the row
+//! the guard's path joins (D17).
 
 use std::fmt::Write as _;
 use std::num::NonZeroU8;
@@ -827,4 +829,94 @@ impl Gen {
         self.src.push_str(&q);
         self.src.push('\n');
     }
+}
+
+/// A random model over a chain of keys `B -> A` and `C -> B`, whose use case `Go` writes one
+/// of the three under a guard `holds(G, ..).along(..)` from that entity up or down the chain,
+/// one hop or two, comparing the far end and at times the written row; and an
+/// `after(Go).assert(..)` on the far end, at times on the written row too, whose atom is the
+/// guard's own or another. The far end is a row `Go` does not bind, unless it is the parent a
+/// created row binds, so the assert reads the row the guard's path joins (D17); other use
+/// cases create, update and delete each entity.
+pub(super) fn after_model(seed: u64) -> (String, Bounds) {
+    let mut rng = Rng::new(seed ^ 0x4146_5452);
+    let int_max = 1 + rng.below(2);
+    let mut g = Gen {
+        rng,
+        int_max,
+        src: String::new(),
+        conds: 0,
+        variants: false,
+        vars: String::new(),
+    };
+    let names = ["A", "B", "C"];
+    let cols: Vec<Vec<Col>> = names.iter().map(|n| g.entity(n)).collect();
+    for (child, parent) in [("B", "A"), ("C", "B")] {
+        let shape = *g.rng.pick(&["N:1", "N:1", "1:1", "0..2:1"]);
+        let _ = writeln!(g.src, "relate({child}, {parent}, {shape})");
+    }
+    for (e, name) in names.iter().enumerate() {
+        if g.rng.chance(40) {
+            let uc = format!("Make{name}");
+            let _ = writeln!(g.src, "usecase {uc} \"make\"\ncreates({uc}, {name})");
+        }
+        let uc = format!("Up{name}");
+        let _ = writeln!(g.src, "usecase {uc} \"up\"\nupdates({uc}, {name})");
+        g.sets(&uc, name, &cols[e], &cols[e]);
+        if g.rng.chance(20) {
+            let uc = format!("Del{name}");
+            let _ = writeln!(g.src, "usecase {uc} \"del\"\ndeletes({uc}, {name})");
+        }
+    }
+    // The written entity, and the path from it along the chain.
+    let w = g.rng.below(3);
+    let paths: Vec<Vec<usize>> = match w {
+        0 => vec![vec![0, 1], vec![0, 1, 2]],
+        1 => vec![vec![1, 0], vec![1, 2]],
+        _ => vec![vec![2, 1], vec![2, 1, 0]],
+    };
+    let mut path = g.rng.pick(&paths).clone();
+    if g.rng.chance(20) {
+        path.reverse();
+    }
+    let far = match path[0] == w {
+        true => path[path.len() - 1],
+        false => path[0],
+    };
+    let kind = *g.rng.pick(&["creates", "updates", "updates", "deletes"]);
+    let _ = writeln!(g.src, "usecase Go \"go\"\n{kind}(Go, {})", names[w]);
+    if kind != "deletes" && g.rng.chance(70) {
+        g.sets("Go", names[w], &cols[w], &cols[w]);
+    }
+    let guard_atom = g.atom(&cols[far], &format!("{}.", names[far]));
+    if g.rng.chance(85) {
+        let mut atoms = vec![guard_atom.clone()];
+        if g.rng.chance(30) {
+            atoms.push(g.atom(&cols[w], &format!("{}.", names[w])));
+        }
+        let along: Vec<&str> = path.iter().map(|&e| names[e]).collect();
+        let _ = writeln!(g.src, "condition G \"g\"");
+        let _ = writeln!(
+            g.src,
+            "holds(G, {}).along({})",
+            atoms.join(", "),
+            along.join(", ")
+        );
+        let _ = writeln!(g.src, "applies_to(G, Go)");
+    }
+    let mut asserted = match g.rng.chance(60) {
+        true => vec![guard_atom],
+        false => vec![g.atom(&cols[far], &format!("{}.", names[far]))],
+    };
+    if g.rng.chance(30) {
+        asserted.push(g.atom(&cols[w], &format!("{}.", names[w])));
+    }
+    let _ = writeln!(g.src, "after(Go).assert({})", asserted.join(", "));
+    if g.rng.chance(30) {
+        let e = g.rng.below(3);
+        g.rule(names[e], &cols[e]);
+    }
+    let n = |g: &mut Gen| NonZeroU8::new(1 + g.rng.below(2) as u8).expect("n > 0");
+    let bounds = Bounds::uniform(n(&mut g), int_max as u8);
+    (g.vars + &g.src, bounds)
 }

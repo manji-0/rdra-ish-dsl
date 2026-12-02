@@ -8,16 +8,17 @@ import RdraIsh.Deep.Json
 Each line of FILE is one model at one bound, as the Rust test `dump_deep_models` writes it:
 `name`, `slots` (per entity), `intMax`, `model` (a `Deep.Model`), and the builder's whole run
 decoded to deep states: `initial`, `states`, `edges` (`[from, [use case, to]]`, by index in
-`states`) and `violated` (rule names). For each line the checker computes, from `model` alone,
+`states`) and `violated` (the names of rules and `after` assertions). For each line the checker computes, from `model` alone,
 
 - the initial states `Model.inits`,
 - the states a breadth-first search by `Model.succ` reaches, and its labelled edges, the
   label's action named by `Model.acts`, and
 - the rules, written and `Model.keyRules`, that some reached state breaks (`Model.ruleHolds`),
+  and the `after` assertions that some step from a reached state breaks (`Model.afterBroken`),
 
 and requires each to equal the builder's. `Model.lts` is defined by `Model.inits` and
 `Model.succ`, so an accepted line says the builder's run of that model is the transition
-system the deep embedding gives it, with the same violated rules. It exits 0 when every line
+system the deep embedding gives it, with the same violated rules and assertions. It exits 0 when every line
 agrees and there is at least one, and names each line that differs with what differs. -/
 
 open Lean RdraIsh.Deep
@@ -89,10 +90,11 @@ def check (l : Line) : List String := Id.run do
     let reached := seen.toList
     let violated := ((M.rules ++ M.keyRules).filter fun ρ =>
       reached.any fun s => !M.ruleHolds s ρ.body).map (·.name)
-    let a := violated.mergeSort (· ≤ ·)
+    let afters := (reached.flatMap (M.afterBroken β.intMax)).eraseDups
+    let a := (violated ++ afters).mergeSort (· ≤ ·)
     let b := l.violated.mergeSort (· ≤ ·)
     if a != b then
-      wrong := wrong ++ [s!"violated: {a} by Model.ruleHolds, {b} of the builder"]
+      wrong := wrong ++ [s!"violated: {a} by Model.ruleHolds and Model.afterHolds, {b} of the builder"]
   return wrong
 
 def main (args : List String) : IO UInt32 := do

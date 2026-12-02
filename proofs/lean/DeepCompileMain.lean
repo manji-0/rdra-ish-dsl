@@ -27,6 +27,10 @@ structure Line where
   states : List Deep.State
   edges : List (Nat × String × Nat)
   ts : Built.TS
+  /-- A guard of the model reads an `.along(…)` path, which the dump writes as a read of the
+  parent or a child; the builder reads it as a witness the key links, a compilation the local
+  checks do not restate, so the line is outside them. -/
+  along : Option Bool := none
   deriving FromJson
 
 /-- The states and distinct labelled edges a search of `T` reaches, or `none` past `cap`. -/
@@ -65,6 +69,7 @@ def main (args : List String) : IO UInt32 := do
   let mut local2 := 0
   let mut local3 := 0
   let mut localS := 0
+  let mut along := 0
   for raw in text.splitOn "\n" do
     if raw.isEmpty then continue
     let l ← match Json.parse raw >>= fromJson? (α := Line) with
@@ -77,7 +82,9 @@ def main (args : List String) : IO UInt32 := do
       skipped := skipped + 1
       continue
     let β : Deep.Bounds := { slots := fun i => l.slots.getD i 0, intMax := l.intMax }
-    if l.model.core0 then
+    if l.along == some true then
+      along := along + 1
+    else if l.model.core0 then
       if Deep.check l.model l.ts β then
         local_ := local_ + 1
       else
@@ -118,5 +125,5 @@ def main (args : List String) : IO UInt32 := do
       if got != want then
         bad := bad + 1
         IO.eprintln s!"differs: {l.name}: {got.1} states and {got.2} edges by the model of the step, {want.1} and {want.2} of the builder"
-  IO.println s!"deep-compile-check: {n} systems, {skipped} with a clock skipped; {local_} pass the local check of Core₀, {local1} that of Core₁, {local2} that of Core₂ₐ, {local3} that of Core₃ₐ, {localS} that of Coreₛ, {outside} outside all five; {bad} differ"
+  IO.println s!"deep-compile-check: {n} systems, {skipped} with a clock skipped; {local_} pass the local check of Core₀, {local1} that of Core₁, {local2} that of Core₂ₐ, {local3} that of Core₃ₐ, {localS} that of Coreₛ, {outside} outside all five, {along} with an .along guard outside them; {bad} differ"
   return if bad == 0 && n > 0 then 0 else 1

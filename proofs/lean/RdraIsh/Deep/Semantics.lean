@@ -676,4 +676,84 @@ def Model.violated (M : Model) (β : Bounds) (fuel : Nat) : List String :=
   ((M.rules ++ M.keyRules).filter fun ρ =>
     (M.explore β fuel).any fun s => !M.ruleHolds s ρ.body).map (·.name)
 
+/-! ## After assertions -/
+
+/-- The existential reading of an `.along(…)` path in `t` (D6, D17): from the row `r` at slot
+`i`, some present row per hop, linked to the row before it by the hop's key, meets the hop's
+atoms. An `up` hop reads the one row the key names; a `down` hop any row that names the row
+before. -/
+def State.chain (t : State) : Nat × Row → List (Hop × Expr) → Bool
+  | _, [] => true
+  | (i, r), (h, φ) :: rest =>
+    match h with
+    | .up k e =>
+      match r.owners.getD k none with
+      | some j => (t.row e j).ex == .present && φ.eval (t.row e j) && t.chain (j, t.row e j) rest
+      | none => false
+    | .down e k =>
+      (List.range (t.rows e).length).any fun j =>
+        let x := t.row e j
+        x.ex == .present && x.owners.getD k none == some i && φ.eval x && t.chain (j, x) rest
+
+/-- Whether step `l` from `s` to `t` is a step of the last action of the use case `A` is on:
+`Model.acts[i]`, whose labels carry no split step (`Model.succActs`), or the last step of split
+use case `u` (`Model.splitSucc` labels step `n` with `1000 + n`). -/
+def Model.lastStepOf (M : Model) (l : Label) : Anchor → Bool
+  | .act i => l.act == i && l.slot2.all (· < 1000)
+  | .split u =>
+    l.act == u && match M.splits[u]? with
+      | some sp => l.slot2 == some (1000 + (sp.steps.length - 1))
+      | none => false
+
+/-- The action whose step the assertion reads. -/
+def Model.anchorAct (M : Model) : Anchor → Option Act
+  | .act i => M.acts[i]?
+  | .split u => (M.splits[u]?).bind fun sp => sp.steps.getLast?
+
+/-- The slot and the row in `t` of a row step `l` of action `a` binds, from `s` (D17). The
+parent is the one the step's row names in `t`; an earlier row of split use case `u`'s last step
+is the row of the entity whose run mark was that step's in `s` and that the step clears (D10). -/
+def Model.boundRow (M : Model) (s t : State) (l : Label) (a : Act) (u : Option Nat) :
+    Bound → Option (Nat × Row)
+  | .param => some (l.slot, t.row a.ent l.slot)
+  | .other =>
+    match a.other, l.slot2 with
+    | some o, some j => some (j, t.row o.ent j)
+    | _, _ => none
+  | .parent k =>
+    match M.ents[a.ent]?.bind (·.keys[k]?), (t.row a.ent l.slot).owners.getD k none with
+    | some key, some p => some (p, t.row key.parent p)
+    | _, _ => none
+  | .earlier x =>
+    match u with
+    | some u =>
+      let n := ((M.splits[u]?).map (·.steps.length)).getD 0 - 1
+      ((List.range (s.rows x).length).find? fun j =>
+        (s.row x j).run u == n && (t.row x j).run u == 0).map fun j => (j, t.row x j)
+    | none => none
+
+/-- `after(UC).assert(ψ)` after step `l` of action `a` from `s` to `t` (D17): each read of
+`A`, on the rows the step binds as `Model.boundRow` gives them in `t`; it holds outright when an
+`every` read's entity has no present row in `t`, since those rows are bound outside. -/
+def Model.afterHolds (M : Model) (s t : State) (l : Label) (a : Act) (A : After) : Bool :=
+  let u := match A.anchor with
+    | .split u => some u
+    | .act _ => none
+  let vacuous := A.reads.any fun
+    | .every e _ => (t.presentSlots e).isEmpty
+    | _ => false
+  vacuous || A.reads.all fun
+    | .row b φ => ((M.boundRow s t l a u b).map fun (_, r) => φ.eval r).getD false
+    | .along b hops => ((M.boundRow s t l a u b).map fun p => t.chain p hops).getD false
+    | .every e φ => (t.rows e).all fun r => r.ex != .present || φ.eval r
+
+/-- The `after` assertions some step from `s` breaks, by name: a step of the use case's last
+action that changes the state, after which the assertion does not hold (D17). -/
+def Model.afterBroken (M : Model) (m : Nat) (s : State) : List String :=
+  (M.afters.filter fun A =>
+    match M.anchorAct A.anchor with
+    | some a => (M.succ m s).any fun (l, t) =>
+        M.lastStepOf l A.anchor && t != s && !M.afterHolds s t l a A
+    | none => false).map (·.name)
+
 end RdraIsh.Deep
