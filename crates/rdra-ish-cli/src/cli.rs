@@ -424,6 +424,12 @@ pub(crate) enum Commands {
         /// run already probes the first two steps
         #[arg(long)]
         certify: bool,
+        /// Experimental. Decide each invariant and after-assert of a cone first on its havoc
+        /// split: the side the checks read, with the rest of the cone reduced to its writes of
+        /// what that side reads. A pass there is a pass on the cone; a violation there is
+        /// decided on the cone. Temporal properties never use it
+        #[arg(long)]
+        havoc_split: bool,
         /// Run no proof: without this flag verify also tries to prove each state rule with z3
         /// (SMT inductive invariants) for any number of rows and every --int-range-max from L
         /// to M, the range the model builds at, and prints proved with that claim, unproved

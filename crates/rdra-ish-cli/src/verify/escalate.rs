@@ -182,7 +182,8 @@ fn passed_at(
             } if cone.passed() => *peak,
             _ => return None,
         },
-        BfsCone::Ran { .. } | BfsCone::Proved { .. } => return None,
+        // A havoc split measures no store of the cone's own run to grow from.
+        BfsCone::Ran { .. } | BfsCone::Proved { .. } | BfsCone::Havoc { .. } => return None,
     };
     (peak > 0).then_some((slots, peak))
 }

@@ -1,0 +1,86 @@
+// `python3 -I scripts/reduction-diff.py gen 17`: Forbidden_E2_0 is violated; its havoc split
+// finds a candidate, refines once, and leaves the counterexample to the cone (#682).
+// instance count 3
+entity E0 "e0" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+}
+
+entity E1 "e1" {
+  id: Int @pk
+  status: Enum(s0, s1, s2) @default(s0)
+  due: Date
+}
+
+entity E2 "e2" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+  flag: Bool @default(false)
+}
+
+relate(E1, E0, N:1)
+relate(E2, E1, N:1)
+
+usecase New0 "New0"
+creates(New0, E0)
+usecase New1 "New1"
+creates(New1, E1)
+usecase New2 "New2"
+creates(New2, E2)
+usecase T0_0 "T0_0"
+updates(T0_0, E0)
+usecase T0_1 "T0_1"
+updates(T0_1, E0)
+usecase T1_0 "T1_0"
+updates(T1_0, E1)
+usecase T1_1 "T1_1"
+updates(T1_1, E1)
+usecase T1_2 "T1_2"
+updates(T1_2, E1)
+usecase T2_0 "T2_0"
+updates(T2_0, E2)
+usecase T2_1 "T2_1"
+updates(T2_1, E2)
+usecase T2_2 "T2_2"
+updates(T2_2, E2)
+
+transitions(T0_0, E0.status, s0 -> s1)
+condition C0 "C0"
+holds(C0, E0.status == s0)
+transitions(T0_1, E0.status, s0 -> s1).when(C0)
+transitions(T1_0, E1.status, s2 -> s1)
+transitions(T1_1, E1.status, s0 -> s1)
+transitions(T1_1, E1.status, s1 -> s2)
+transitions(T1_2, E1.status, s1 -> s0)
+condition C1 "C1"
+holds(C1, E1.status == s1)
+sets(T1_2, E1.due == 4).when(C1)
+usecase Exp1 "Exp1"
+timer Tm1 "tm1"
+triggers(Tm1, Exp1)
+updates(Exp1, E1)
+condition Due1 "due1"
+holds(Due1, E1.due <= now)
+transitions(Exp1, E1.status, s0 -> s2).when(Due1)
+transitions(T2_0, E2.status, s0 -> s1)
+sets(T2_0, E2.flag == true)
+transitions(T2_1, E2.status, s0 -> s1)
+condition C2 "C2"
+holds(C2, E1.status == s2)
+applies_to(C2, T2_1)
+condition C3 "C3"
+holds(C3, E1.status == s1).none(E2)
+transitions(T2_2, E2.status, s0 -> s1).when(C3)
+condition C4 "C4"
+holds(C4, E1.status in (s0, s2)).has(E2.status == s1)
+applies_to(C4, T2_2)
+
+forbidden(E2, status == s1)
+after(T1_0).assert(E1.status == s0)
+property P0
+  always(E0.status != s1)
+property P1
+  leads_to(E1.status == s0, E1.status == s2)
+event Ev0 "ev0"
+raises(T1_2, Ev0)
+triggers(Ev0, New2)

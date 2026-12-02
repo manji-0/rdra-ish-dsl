@@ -411,6 +411,7 @@ where
             temporal_budget,
             deny_undecided,
             certify,
+            havoc_split,
             no_prove,
             prove,
             deny_unproved,
@@ -479,6 +480,7 @@ where
                     memory,
                     symmetry,
                     certify,
+                    havoc_split,
                 },
                 with_tlc.then_some(verify::WithTlc {
                     jar: tlc_jar,

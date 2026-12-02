@@ -133,6 +133,7 @@ readings of the language that the build gives on purpose and that a modeler may 
 | A26 | The memory limit bounds the BFS state stores (and TLC heaps), not the process; liveness, `can_reach`, the partition, lifting, and z3 run outside it. | formal-verification.md, "Memory, state caps, and threads" | none | none (a statement of scope; measured runs exceed the limit; an escalated run is bounded by min(pool left, 10 × peak) of BFS store only) | `cli/src/verify/mod.rs`; `core/explore/mod.rs::Caps` | none | The process's memory is not bounded. |
 | A27 | Covered safety cones: `ok (checked in Cone_X)` for a cone whose checks, variables, kept actions, and step shapes are contained in a passing cone's: `Reach(C_small) ⊆ π(Reach(C_large))`, so the large cone's `ok` is the small one's. | cones.md, Proposition A27; D23 | P-full | P-full relative to the covering cone's `ok` (Proposition A27: Theorem A2 on the covering cone, whose `ok` rests on A8 when it is reduced; the `steps` field of `ConeSystem` holds `(guards.len(), params.len())`, which for nested cones means equal sets) | `cli/src/verify/tlc.rs::Covered::covers`; `cli/src/verify/jobs.rs::ConeSystem`; `cli/src/verify/bfs.rs` (`BfsCone::Covered`) | none specific | No test of its own. |
 | A28 | Freed slots: a trace of a cone with no left-out mark that binds `c_E` new rows of each freed entity `E` lifts to `T_{β'}` with `n'_E = max(n_E, c_E)`; with every `c_E ≤ n_E` (`over_bound` empty) it is a trace of `T_β`. | cones.md, Proposition A28; state-derivation.md, "Exploration by cone of influence" | P-full, D | P-full ([cones.md](./cones.md#projection-and-lifting), Proposition A28); D: the tests check that a cone that frees slots never runs out of them and that a trace past a freed cone's count is marked | `core/trace.rs::over_bound`; `core/cone.rs::cone_frees_slots` | `core/tests/cone.rs::an_entity_the_view_does_not_read_never_runs_out_of_slots`; `core/tests/trace.rs::a_trace_that_takes_more_slots_than_a_freed_cone_counts_is_marked` | |
+| A29 | Havoc split (`verify --havoc-split`, opt-in): for a check `ρ` of a cone `C`, the havoc system `H` over `W = K ∪ I` (Definition 7: `K` closed under writers from an anchor, `I` what `K`'s actions and `ρ` read outside `K`), which keeps `K`'s actions whole and the other actions that write `W` restricted to `W`, reaches `π_W(Reach(C))` and more, so `H ⊨ ρ ⇒ C ⊨ ρ`. A violation on `H` decides nothing: it refines `W` by the reads of the dropped actions the trace ran, at most four times per cone, and then `C`'s own run decides every check. Temporal properties, `can_reach` and entity cones never use it. | cones.md, Theorem A29; cli-reference.md, `verify` | P-full, M, R, D | P-full given (H5), a reading of `Effect` ([cones.md](./cones.md#the-havoc-split), Theorem A29); M: Lean `proofs/lean/RdraIsh/Havoc.lean::Act.havoc_reach`, `::havoc_step`, `::havoc_holds`, `::havoc_after` over the action model, with (H5) as the hypothesis `HavocHyp.d_eff`, and `::havoc_le_free` (the code's `H` lies inside the free havoc of #682); `HavocExample.lean` discharges `HavocHyp` on a cone with a dropped variable; R: every `H` a run builds, refined ones included, is checked against Definition 7 from the actions' reads and writes (`havoc.rs::havoc_faults`: the checks in `H` and reading `W`, `W` closed under existences, the kept side reading only `W`, writing only `K` and kept whole, every other writer of `W` kept with its effects on `W`); a fault decides the cone without the split, with a warning, and a debug or `shadow` build panics with `shadow: havoc_split:`; D: the verdicts with and without the flag compared on every split safety cone of the cone test's samples and microblog-oidc, and with the CLI on samples and the engine corpus, and a planted havoc that drops the dropped side's writes caught by the certificate and by the comparison | `core/havoc.rs::TransitionSystem::havoc_cone`, `::havoc_parts`, `::havoc_faults`, `HavocSplit::refine`; `cli/src/verify/bfs.rs::havoc_first`; `cli/src/verify/jobs.rs::cone_jobs` | `core/tests/havoc.rs::the_havoc_split_decides_the_clients_rules_as_the_cone_does`, `::a_havoc_without_the_dropped_sides_writes_fails_its_certificate_and_its_verdict`, `::the_havoc_split_keeps_every_verdict_of_the_samples`; `cli/tests/verify_havoc.rs` | (H5) is read from the code, not checked: no harness proves that an effect's value on `W` reads only its variable. A counterexample of `H` is not replayed on `C`; a check `H` leaves open costs the runs of `H` on top of `C`'s. The vacuity of a check decided on `H` is read off `H`, so a `VacuousRule` warning `C`'s run would print can be missing. |
 
 ## (b) Theorem proving with z3
 
@@ -400,8 +401,8 @@ the semantic reference read that model, so its faults are common-mode faults as 
 
 ## Summary by evidence class
 
-93 rows: 3 in (0), 28 in (a), 18 in (b), 18 in (c), 16 in (d), 6 in (e), 4 in (f). A row counts once per class its
-Classes cell lists, so the columns add up to more than 93; a row whose parts carry different
+94 rows: 3 in (0), 29 in (a), 18 in (b), 18 in (c), 16 in (d), 6 in (e), 4 in (f). A row counts once per class its
+Classes cell lists, so the columns add up to more than 94; a row whose parts carry different
 classes (I1, A5, A6, A8, A10, A11, A15, A21, A23, B11) counts in each. Every (b) row also assumes z3 (H1), the printer
 (H2) and the order of z3's output, which H4 rests on past the answer reader's run-time check, and every (d) row assumes TLC; the **A** column counts only
 rows whose own evidence names an assumption. A test in `cli/tests/export_gate.rs` recounts
@@ -409,11 +410,11 @@ this table from the Classes cells.
 
 | Class | (0) | (a) | (b) | (c) | (d) | (e) | (f) | Rows |
 |---|---|---|---|---|---|---|---|---|
-| P-full | 0 | 22 | 9 | 7 | 0 | 3 | 0 | 41 |
+| P-full | 0 | 23 | 9 | 7 | 0 | 3 | 0 | 42 |
 | P-sketch | 0 | 10 | 5 | 4 | 3 | 0 | 0 | 22 |
-| M | 0 | 13 | 1 | 6 | 2 | 0 | 0 | 22 |
-| D | 3 | 25 | 15 | 15 | 13 | 6 | 4 | 81 |
-| R | 1 | 16 | 5 | 9 | 4 | 1 | 1 | 37 |
+| M | 0 | 14 | 1 | 6 | 2 | 0 | 0 | 23 |
+| D | 3 | 26 | 15 | 15 | 13 | 6 | 4 | 82 |
+| R | 1 | 17 | 5 | 9 | 4 | 1 | 1 | 38 |
 | A | 0 | 0 | 5 | 0 | 1 | 2 | 0 | 8 |
 | none written (true by construction, no argument in a note) | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 4 |
 | none | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |

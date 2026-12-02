@@ -4,6 +4,18 @@
 
 ### Added
 
+- `verify --havoc-split` (#682, experimental, off by default): each invariant and after-assert
+  of a safety cone is decided first on a havoc split of the cone, which keeps the side the
+  check reads whole (grown from one party's entities or one variable it reads) and the rest
+  only as its writes to what that side reads. A pass there is a pass on the cone (Theorem A29
+  of docs/theory/cones.md, with a Lean proof in `proofs/lean/RdraIsh/Havoc.lean`); a
+  violation refines the split up to four times, then the cone runs as before. Every split
+  passes a run-time check of its definition (`havoc_faults`) before a verdict reads it. At
+  `RDRA_JOBS=1`, the safety pass takes 0.59 s in place of 1.65 s on clinic-ops (a cone of
+  85,154 states decided on one of 21), 6 ms in place of 187 ms on patent-ops (47,593 states on
+  five systems of 2,689 together), and 1.03 s in place of 1.51 s on microblog-oidc, where
+  three of five cones are decided on the split; the entity cones, which the split does not
+  touch, take most of each run. `RDRA_ISH_HAVOC_STATS=1` prints each cone's cuts.
 - `samples/microblog-oidc`: a microblog on top of OpenID Connect sign-in. The RP's session
   and the OP's code, access token and refresh token guard each other and cycle, the case
   #682 measures; the posts and likes see the protocol only through one sign-in guard.
