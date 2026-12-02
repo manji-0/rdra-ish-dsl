@@ -93,7 +93,10 @@ pub use resolver::{
 pub use rules::{business_rules, BusinessRule};
 pub use screen_flow::{business_order, screen_navigations, BusinessOrder, Navigation};
 pub use surface::Surface;
-pub use system::{derive_system_boundaries, system_diagnostics, SystemBoundary};
+pub use system::{
+    derive_system_boundaries, entity_parties, is_party, system_diagnostics, usecase_parties,
+    SystemBoundary,
+};
 pub use tx::{
     infer_usecase_transactions, tx_diagnostics, TxGroup, TxKind, UcWrite, UsecaseTx, WriteKind,
 };

@@ -6,8 +6,10 @@ flowchart LR
   %% desc actor__Member: Signs in through the OP, writes, publishes, edits, and deletes posts, likes posts, and signs out.
   actor__MicroblogBackend(["Microblog backend (the RP)"]):::actor
   %% desc actor__MicroblogBackend: Redeems the authorization code, keeps the member's session, refreshes the tokens when the access token expires, and revokes them at sign-out.
+  system__OpenIdProvider["OpenID Provider"]:::system
+  system__RelyingParty["Microblog (the Relying Party)"]:::system
   system__Model["システム"]:::system
-  %% synthesized system__Model: no system is declared
+  %% synthesized system__Model: no declared system contains an API the use cases behind its edges invoke
   actor__Member -.->|Like posts、Write and publish posts、Sign in through the OP、Sign out| system__Model
   %% derived actor__Member -> system__Model via buc__BucLikes,buc__BucPosts,buc__BucSignIn,buc__BucSignOut
   actor__MicroblogBackend -.->|Refresh the tokens、Sign in through the OP、Sign out| system__Model
