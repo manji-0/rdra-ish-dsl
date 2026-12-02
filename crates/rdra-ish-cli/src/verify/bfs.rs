@@ -6,7 +6,7 @@ use super::WholeRun;
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, NotChecked, OrbitRun,
+    Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut, NotChecked, OrbitRun,
     PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope, Selection, Severity, StateDiag,
     StoredRun, Target, TargetExploration, TransitionSystem, Undecided, CLOSURE_MOVES,
     CLOSURE_STATES,
@@ -361,9 +361,23 @@ pub(super) enum BfsCone {
         /// does not decide it: no explored state was read for part of the proof's kept set
         /// (`prove::Held`). `None` when the proof was not asked to decide the cone.
         unchecked_proof: Option<String>,
+        /// Under `--havoc-split`, why the cone's havoc split did not decide it.
+        havoc: Option<String>,
     },
     /// The cone at this index of the jobs covers this one (`covering`) and passed.
     Covered(usize),
+    /// Under `--havoc-split`, the cone's havoc split passed every check to the end, so the
+    /// cone passes them (Theorem A29 of docs/theory/cones.md).
+    Havoc {
+        /// The states the havoc systems stored, summed.
+        states: usize,
+        /// The vars of the cone.
+        cone_vars: usize,
+        /// Per havoc system: its cut and its vars.
+        systems: Vec<(HavocCut, usize)>,
+        /// The refinements its havoc systems took (`HavocSplit::refine`).
+        refined: usize,
+    },
     /// BFS stopped at the memory limit after `states` states and before a violation, and
     /// the proof proved every check of the cone for any number of rows (`decide_by_proof`).
     Proved { states: usize },
@@ -493,6 +507,7 @@ impl BfsCone {
             peak: 0,
             closure: Closure::Skipped(ClosureSkip::Incomplete),
             unchecked_proof: None,
+            havoc: None,
         }
     }
 
@@ -577,7 +592,9 @@ impl BfsCone {
                 (true, RunEnd::Complete) => Some(Outcome::Ok),
                 (true, RunEnd::Capped | RunEnd::ChecksFailed) => None,
             },
-            BfsCone::Covered(_) | BfsCone::Proved { .. } => Some(Outcome::Ok),
+            BfsCone::Covered(_) | BfsCone::Proved { .. } | BfsCone::Havoc { .. } => {
+                Some(Outcome::Ok)
+            }
         }
     }
 
@@ -631,7 +648,7 @@ impl BfsCone {
             BfsCone::Ran {
                 found, rechecks, ..
             } => (found, rechecks),
-            BfsCone::Covered(_) | BfsCone::Proved { .. } => (&[], &[]),
+            BfsCone::Covered(_) | BfsCone::Proved { .. } | BfsCone::Havoc { .. } => (&[], &[]),
         };
         let vouched = found.iter().filter(|d| vouched(d));
         let rechecked = rechecks.iter().filter_map(|(_, r)| match r {
@@ -652,9 +669,13 @@ impl BfsCone {
                 rechecks,
                 closure,
                 unchecked_proof,
+                havoc,
                 ..
             } => {
                 let mut notes = Vec::new();
+                if let Some(why) = havoc {
+                    notes.push(format!("the havoc split did not decide it: {why}"));
+                }
                 let mut count = Some(*states as u64);
                 if let Some(o) = orbits {
                     count = None;
@@ -704,6 +725,28 @@ impl BfsCone {
                 None,
                 &[format!("checked in {}", jobs[*by].module)],
             ),
+            BfsCone::Havoc {
+                states,
+                cone_vars,
+                systems,
+                refined,
+            } => {
+                let each: Vec<String> = (systems.iter())
+                    .map(|(cut, vars)| format!("{vars} vars ({})", cut.as_str()))
+                    .collect();
+                let mut note = format!(
+                    "decided on its havoc split: {} of the cone's {cone_vars} vars: {}",
+                    match systems.len() {
+                        1 => "1 system".to_string(),
+                        n => format!("{n} systems"),
+                    },
+                    each.join(", ")
+                );
+                if *refined > 0 {
+                    note.push_str(&format!(", {refined} refined"));
+                }
+                run_line(module, checks, verdict, Some(*states as u64), &[note])
+            }
             BfsCone::Proved { states } => run_line(
                 module,
                 checks,
@@ -847,12 +890,21 @@ fn vacuous_on(
     at: usize,
     run: &impl StoredRun,
 ) -> Vec<Diag> {
-    std::iter::once(at)
-        .chain((0..jobs.len()).filter(|a| covers[*a] == Some(at)))
-        .filter_map(|a| safety_cone(jobs, a))
-        .flat_map(|c| c.targets.iter())
-        .filter_map(|t| ts.vacuity(*t, run))
+    vacuous_targets(jobs, covers, at)
+        .filter_map(|t| ts.vacuity(t, run))
         .collect()
+}
+
+/// The targets of the safety cone of `jobs[at]` and of the cones `covers` says it covers.
+fn vacuous_targets<'j>(
+    jobs: &'j [Job],
+    covers: &'j [Option<usize>],
+    at: usize,
+) -> impl Iterator<Item = Target> + 'j {
+    std::iter::once(at)
+        .chain((0..jobs.len()).filter(move |a| covers[*a] == Some(at)))
+        .filter_map(|a| safety_cone(jobs, a))
+        .flat_map(|c| c.targets.iter().copied())
 }
 
 /// Under `RDRA_ISH_SYMMETRY_STATS`, one line on stderr per run up to instance symmetry: the
@@ -877,6 +929,119 @@ pub(super) fn symmetry_stats(module: &str, run: &OrbitRun) {
         }
     );
 }
+
+/// What `bfs_cones` decides of a cone: its verdict, its vacuous checks, whether its run met
+/// the memory limit, and the plain answers of the properties on its system.
+type Decided = (BfsCone, Vec<Diag>, bool, Vec<(usize, Plain)>);
+
+/// The safety cone of `jobs[at]` decided on its havoc split (`--havoc-split`), when each of
+/// its havoc systems passes its checks to the end: by Theorem A29 the cone passes them. Each
+/// target's vacuity is read off the havoc system that holds it, and a check vacuous there is
+/// vacuous on the cone, which reaches no more. A candidate counterexample of a havoc system
+/// refines it (`HavocSplit::refine`) up to `HAVOC_REFINEMENTS` times over the cone; past them,
+/// or when the trace leaves nothing to refine, the cone's own run decides it. `Err` says why
+/// the split did not decide, `None` for a cone without a split; the cone is then decided as
+/// without the flag.
+fn havoc_first(
+    ts: &TransitionSystem,
+    jobs: &[Job],
+    covers: &[Option<usize>],
+    at: usize,
+    caps: Caps,
+) -> Result<Decided, Option<String>> {
+    let Some(split) = &safety_cone(jobs, at).expect("a safety cone").havoc else {
+        return Err(None);
+    };
+    let mut states = 0;
+    let mut vacuous = Vec::new();
+    let mut systems = Vec::new();
+    let mut refined = 0;
+    for first in &split.groups {
+        let mut owned = None;
+        let run = loop {
+            let group = owned.as_ref().unwrap_or(first);
+            // Reduced by its independent sub-lifecycle, as `verify` reduces every safety cone.
+            // A run that stops once every check fails evaluates them all; only the group's own
+            // are read: another check the system holds may read a step of the dropped side,
+            // which the havoc system does not keep whole.
+            let run = group.reduced(caps).run(caps.until_all_violated());
+            states += run.states.len();
+            let candidate = run.diags.iter().find(|d| {
+                matches!(
+                    &d.diag,
+                    StateDiag::ConstraintViolated { name, .. }
+                        | StateDiag::AfterAssertViolated { name, .. }
+                        if group.checks.contains(name)
+                )
+            });
+            let Some(found) = candidate else {
+                break run;
+            };
+            if std::env::var_os("RDRA_ISH_HAVOC_STATS").is_some() {
+                let steps: Vec<String> = found.diag.trace().map_or(Vec::new(), |t| {
+                    t.steps.iter().map(|s| s.action.clone()).collect()
+                });
+                eprintln!(
+                    "havoc-stats: {}: candidate {} on {} vars, along {}",
+                    jobs[at].module,
+                    found.diag.name(&[]),
+                    group.system.var_ids().count(),
+                    steps.join(", ")
+                );
+            }
+            let next = (refined < HAVOC_REFINEMENTS)
+                .then(|| found.diag.trace().and_then(|t| split.refine(group, t)))
+                .flatten();
+            match next {
+                Some(next) => {
+                    refined += 1;
+                    owned = Some(next);
+                }
+                None => {
+                    return Err(Some(format!(
+                        "a candidate counterexample there after {refined} refinement{}",
+                        if refined == 1 { "" } else { "s" }
+                    )))
+                }
+            }
+        };
+        let group = owned.as_ref().unwrap_or(first);
+        if (run.diags.iter()).any(|d| matches!(d.diag, StateDiag::LiftFault { .. })) {
+            return Err(Some(
+                "a trace of a reduced havoc system did not lift (a tool bug)".to_string(),
+            ));
+        }
+        // A run that met the memory limit is incomplete too: the cone's own run, which the
+        // caller runs again alone when it is crowded, decides.
+        if !run.complete {
+            return Err(Some(
+                "it stopped at the state cap (--max-states) or the memory limit".to_string(),
+            ));
+        }
+        systems.push((group.cut, group.system.var_ids().count()));
+        let name = |t: &Target| match *t {
+            Target::Invariant(i) => Some(&ts.invariants()[i].name),
+            Target::AfterAssert(i) => Some(&ts.after_asserts()[i].name),
+            Target::Entity(_) | Target::Reach(_) => None,
+        };
+        vacuous.extend(
+            vacuous_targets(jobs, covers, at)
+                .filter(|t| name(t).is_some_and(|n| group.checks.contains(n)))
+                .filter_map(|t| ts.vacuity(t, &run)),
+        );
+    }
+    let decided = BfsCone::Havoc {
+        states,
+        cone_vars: split.cone_vars(),
+        systems,
+        refined,
+    };
+    Ok((decided, vacuous, false, Vec::new()))
+}
+
+/// The most refinements one cone's havoc split runs, over all its groups, before the cone's
+/// own run decides it: each one runs a havoc system again, at most the cone's vars.
+const HAVOC_REFINEMENTS: usize = 4;
 
 fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
     match &jobs[at].kind {
@@ -941,18 +1106,29 @@ pub(super) fn bfs_cones(
         )
     };
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
-    // it holds is then violated, so neither vacuous nor covering another.
+    // it holds is then violated, so neither vacuous nor covering another. Under
+    // `--havoc-split` its havoc split runs first, and decides the cone when it passes.
     let alone = |at: usize, caps: Caps| {
-        if up_to_symmetry(at) {
-            return orbits(at, caps);
+        let havoc = match havoc_first(ts, jobs, covers, at, caps) {
+            Ok(decided) => return decided,
+            Err(why) => why,
+        };
+        let (mut verdict, vacuous, crowded, plains) = match up_to_symmetry(at) {
+            true => orbits(at, caps),
+            false => {
+                let run = cone(at)
+                    .expect("a safety cone")
+                    .system
+                    .clone()
+                    .run(caps.until_all_violated());
+                let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
+                (verdict, vacuous, crowded(&run), Vec::new())
+            }
+        };
+        if let BfsCone::Ran { havoc: note, .. } = &mut verdict {
+            *note = havoc;
         }
-        let run = cone(at)
-            .expect("a safety cone")
-            .system
-            .clone()
-            .run(caps.until_all_violated());
-        let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-        (verdict, vacuous, crowded(&run), Vec::new())
+        (verdict, vacuous, crowded, plains)
     };
     // The verdict of the cone at `at`, the vacuous checks of it and of the cones it covers,
     // and the plain answers of the properties on its system, read off its run; the run is
@@ -1137,6 +1313,7 @@ mod tests {
             memory: false,
             orbits: None,
             peak: 0,
+            havoc: None,
         };
         assert_eq!(cone(Vec::new()).verdict(), Some(Outcome::Ok));
         let faulty = cone(vec![fault]);
@@ -1183,6 +1360,7 @@ mod tests {
             orbits: None,
             peak: 0,
             unchecked_proof: None,
+            havoc: None,
         };
         let faulty = cone(closure.clone());
         assert_eq!(faulty.verdict(), Some(Outcome::ToolError));
@@ -1250,10 +1428,12 @@ mod tests {
             names: tla::print(&ts, PrintMode::Safety, "Cone_Test").names,
             system: ts.clone(),
             steps: BTreeMap::new(),
+            havoc: None,
         };
         let capped = || BfsCone::Ran {
             closure: Closure::Skipped(ClosureSkip::Incomplete),
             unchecked_proof: None,
+            havoc: None,
             states: 5,
             found: Vec::new(),
             faults: Vec::new(),

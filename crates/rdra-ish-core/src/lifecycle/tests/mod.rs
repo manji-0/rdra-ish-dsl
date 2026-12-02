@@ -51,6 +51,7 @@ mod explored;
 mod frontend;
 mod guard_quantifiers;
 mod guards;
+mod havoc;
 mod joins;
 mod lasso;
 mod liveness;

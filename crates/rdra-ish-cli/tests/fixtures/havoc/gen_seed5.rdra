@@ -1,0 +1,107 @@
+// `python3 -I scripts/reduction-diff.py gen 5`: verify --havoc-split decides Forbidden_E2_0 on
+// five havoc systems, three of them refined (#682).
+// instance count 3
+variation V2 "v2" {
+  a "a"
+  b "b"
+  c "c"
+}
+entity E0 "e0" {
+  id: Int @pk
+  status: Enum(s0, s1, s2) @default(s0)
+  flag: Bool @default(false)
+}
+
+entity E1 "e1" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+}
+
+entity E2 "e2" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+  due: Date
+  kind: V2
+}
+
+relate(E1, E0, N:1)
+relate(E2, E1, N:1)
+
+usecase New0 "New0"
+creates(New0, E0)
+usecase New1 "New1"
+creates(New1, E1)
+usecase New2 "New2"
+creates(New2, E2)
+usecase T0_0 "T0_0"
+updates(T0_0, E0)
+usecase T0_1 "T0_1"
+updates(T0_1, E0)
+usecase T0_2 "T0_2"
+updates(T0_2, E0)
+usecase T1_0 "T1_0"
+updates(T1_0, E1)
+usecase T2_0 "T2_0"
+updates(T2_0, E2)
+
+condition C0 "C0"
+holds(C0, E0.status == s2)
+transitions(T0_0, E0.status, s1 -> s2).when(C0)
+condition C1 "C1"
+holds(C1, E0.status == s0)
+sets(T0_0, E0.flag == true).when(C1)
+transitions(T0_1, E0.status, s1 -> s0)
+condition C2 "C2"
+holds(C2, E0.status in (s0, s2))
+sets(T0_1, E0.flag == true).when(C2)
+condition C3 "C3"
+holds(C3, E1.status == s1).has(E2)
+applies_to(C3, T0_1)
+condition C4 "C4"
+holds(C4, E1.status == s0)
+transitions(T0_2, E0.status, s0 -> s1).when(C4)
+condition C5 "C5"
+holds(C5, E1.status == s1)
+applies_to(C5, T0_2)
+condition C6 "C6"
+holds(C6, E0.status in (s1, s0))
+transitions(T1_0, E1.status, s0 -> s1).when(C6)
+transitions(T1_0, E1.status, s1 -> s0)
+condition C7 "C7"
+holds(C7, E0.status in (s0, s2))
+applies_to(C7, T1_0)
+transitions(T2_0, E2.status, s0 -> s1)
+chooses(T2_0, E2.kind)
+condition C8 "C8"
+holds(C8, E2.kind == a)
+sets(New2, E2.due == 4).when(C8)
+condition C9 "C9"
+holds(C9, E2.status == s1)
+sets(New2, E2.due == 1).when(C9)
+usecase Exp2 "Exp2"
+timer Tm2 "tm2"
+triggers(Tm2, Exp2)
+updates(Exp2, E2)
+condition Due2 "due2"
+holds(Due2, E2.due < now)
+transitions(Exp2, E2.status, s0 -> s1).when(Due2)
+forbidden(E2, status == s1, due > now)
+condition C10 "C10"
+holds(C10, E0.status in (s1, s0))
+applies_to(C10, New1)
+
+forbidden(E1, status == s1)
+forbidden(E1, E2, E1.status == s0, E2.status == s1).along(E1, E2)
+forbidden(E1, E2, E1.status == s1, E2.status == s1).along(E1, E2)
+after(T2_0).assert(E2.status == s0)
+after(T0_2).assert(E0.status == s0)
+property P0
+  leads_to(E1.status == s0, E1.status == s0)
+property P1
+  always(E1.status != s0)
+event Ev0 "ev0"
+raises(T1_0, Ev0)
+triggers(Ev0, New2)
+event Ev1 "ev1"
+raises(T0_2, Ev1)
+triggers(Ev1, New1)

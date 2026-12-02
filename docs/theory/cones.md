@@ -3,7 +3,7 @@
 <!-- derived-from ./semantics.md -->
 <!-- derived-from ./claims.md#a-cones-of-influence-and-reductions -->
 
-This document states, for rows A1 to A28 of the [claims inventory](./claims.md), when a run
+This document states, for rows A1 to A29 of the [claims inventory](./claims.md), when a run
 on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a cone reduced by
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
@@ -36,10 +36,11 @@ open gaps of each claim are in the rows of the
 7. [The reduction by an independent sub-lifecycle](#the-reduction-by-an-independent-sub-lifecycle)
 8. [`WF_vars(Next)` on a reduced cone](#wf_varsnext-on-a-reduced-cone)
 9. [Instance symmetry](#instance-symmetry)
-10. [Bound escalation](#bound-escalation)
-11. [Caps, the memory limit, and `not decided`](#caps-the-memory-limit-and-not-decided)
-12. [Related work](#related-work)
-13. [Threats to validity](#threats-to-validity)
+10. [The havoc split](#the-havoc-split)
+11. [Bound escalation](#bound-escalation)
+12. [Caps, the memory limit, and `not decided`](#caps-the-memory-limit-and-not-decided)
+13. [Related work](#related-work)
+14. [Threats to validity](#threats-to-validity)
 
 ---
 
@@ -2413,6 +2414,100 @@ covers the canonical form: one over a single call on a 2-slot parent and a 1-slo
 not finish in minutes. `Twin::Canonical`,
 `Twin::OrbitRun`, `Twin::ReducedOrbitRun` (up to 200,000 states). D: corpus `sym_*` cases, rule 8;
 for (G6) outside guards, `explore/symmetry/g6.rs::reads_outside_guards_meet_no_absent_owner`.
+
+---
+
+## The havoc split
+
+<!-- derived-from ../cli-reference.md#verify -->
+
+`verify --havoc-split` (#682) decides a safety cone first on smaller systems that keep the side
+a check reads whole and reduce the rest of the cone to its writes of what that side reads. Two
+sides that read each other's state that is not monotone fail Lemma 5, so the reduction leaves
+such a cone whole; the havoc split needs no hypothesis on the dropped side.
+
+**Definition 7 (havoc split).** Let `C` be a cone system with variables `V_C` and actions `A_C`,
+and `ρ` one of its invariants or after-assertions, with seed `σ_ρ` and kept set `K_ρ`
+(`target_seed`). For an anchor `X ⊆ V_C`:
+
+- `K` is the least set that holds `X` and the writes of every action that is in `K_ρ` or writes
+  `K`; those actions are the *kept side* `A_K` (`havoc.rs::kept_side`);
+- the *interface* is `I = (σ_ρ ∪ ⋃_{a ∈ A_K} Rd(a) ∪ Cp(a)) \ K`, and `W` is `K ∪ I` closed under
+  `ex` (`TransitionSystem::interface_closure`);
+- the *havoc system* is `H = restrict_to_mapped(W, K_ρ, false)` of `C`: an action of `A_K` keeps
+  every guard, parameter and effect (its reads are in `W`), an action outside `A_K` that writes
+  `W` keeps its effects on `W` and the guards whose reads lie in `W`, and loses its other guards
+  and the parameters on entities outside `W` with the guards that name them; every other action
+  goes.
+
+The anchors are the variables of each party's entities in `C` (#686) and each single variable
+of `σ_ρ`, as `mutual_split`'s `T` grows from one; `ρ` takes the anchor with the smallest `W`, a
+party's on a tie. A cone is split only when every check's `W` misses some variable of `C`. Checks
+with the same `K` and `W` share one `H` (`HavocGroup`).
+
+**Theorem A29 (havoc projection).** Let `H` be a havoc system of `C` for `ρ`. Then `π_W(Reach(C))
+⊆ Reach(H)`, and every step `s →_{a,p} s'` of `C` with `s` reachable projects to a step
+`π_W(s) →_{a|W, p|W} π_W(s')` of `H` (a stutter when `a` writes nothing in `W`). Hence `H ⊨ ρ ⇒
+C ⊨ ρ`, and by Theorem A2 `T ⊨ ρ`.
+
+*Hypotheses and code.*
+
+- (H1) `σ_ρ ⊆ W`, and `H` holds `ρ`: `havoc_faults`, clause `checks`.
+- (H2) `W` is closed under `ex` and `H` has no other variable: clauses `existences`, `vars`.
+- (H3) Every `a ∈ A_K` has `Rd(a) ∪ Cp(a) ⊆ W` and `Wr(a) ⊆ K`, and `H` keeps it whole: clause
+  `kept side`, which compares the counts of guards, parameters and effects.
+- (H4) Every other action that writes `W` is in `H` with each of its effects on `W` and no more
+  guards than it has: clause `interface`.
+- (H5) An effect's value on a variable of `W` reads at most that variable, the binding and
+  `now`: a literal, a slot, a transition arm of the variable, a choice, a delete's base, a tick.
+  This is a reading of `Effect`, the same fact step (3) of Lemma 2 uses.
+
+*Proof.* `I_H = π_W(I_C)` as in Lemma 2. Let `s →_{a,p} s'` be a step of `C`. If `a` writes
+nothing in `W`, `π_W(s') = π_W(s)`. If `a ∈ A_K`, then by (H3) its guards, parameters and effects
+are those of `a|W`, and they read only `W` (Lemma 2, (1)–(3), with (C1) replaced by `Rd(a) ⊆
+W`), so `π_W(s) →_{a|W, p|W} π_W(s')`. Otherwise, by (H4) `a|W` holds a subset of `a`'s guards,
+each reading `W`, so each holds on `π_W(s)` and `π_W(s')` as on `s` and `s'`; its parameters are
+a subset of `a`'s, each admitted by the same rule on an existence in `W`; and its effects on `W`
+are `a`'s, whose values on `W` read only `W` by (H5). So `π_W(s')` is a successor of `π_W(s)`
+under `a|W` and `p|W`. Induction on traces gives the inclusion. A state rule reads `σ_ρ ⊆ W`, so a
+violating state of `C` projects to a violating state of `H`. For an `after` assertion the checked
+step is in `K_ρ ⊆ A_K` and writes `Wr(a) ⊆ σ_ρ ⊆ W`, so it changes `π_W` iff it changes the state,
+and its projection violates the post-condition in `H`, as in Theorem A2. ∎
+
+The theorem needs nothing of the dropped side but (H4) and (H5). `K` closed under writers is
+what makes (H3) hold for the actions that write `K`, so that `ρ`'s own variables move only by
+exact steps; any larger `W` with the same `K` meets (H1)–(H4) too, which the refinement below
+uses. Theorem A29 is the restricted form of the issue's havoc, in which the dropped side sets the
+interface to any values: `H` lies between `C` and that free havoc (`Havoc.lean::havoc_le_free`,
+when no dropped action writes `K`).
+
+**What `verify` does with it.** `cli/src/verify/bfs.rs::havoc_first` runs each `H` of a cone,
+reduced by Lemma 5 for its group's checks, before the cone's own run (`bfs_cones`, the `alone`
+path: not on a cone the entity pass or a property shares). The run evaluates every check `H`
+holds and reads only the group's: another may read a step of the dropped side, which `H` does
+not keep whole. Every `H` passes its checks to the end: the cone is `ok`, by Theorem A29, and
+its line says `decided on its havoc split`. A candidate counterexample of `H` refines it: `W` grows by the reads of every action
+outside `A_K` whose name the trace runs (`HavocSplit::refine`, the variables the trace touched),
+up to `HAVOC_REFINEMENTS` (4) per cone; a trace that leaves `W` as it is, or a `W` that would be
+all of `C`, ends the split, and the cone's own run decides every check, with the note `the havoc
+split did not decide it`. A counterexample of `H` is never printed: it is not replayed on `C`.
+`H` that stops at a cap also leaves the cone to its own run. The vacuity of a check
+(`VacuousRule`) is read off its `H`: a premise no state of `H` meets is met by no state of `C`,
+so every warning printed is one the cone's run would print, but a premise met only in `H` hides
+one. Temporal properties, `can_reach`, and the entity cones never use the split.
+
+*Evidence.* P-full (this section, given (H5)). M: `proofs/lean/RdraIsh/Havoc.lean`
+(`Act.havoc_reach`, `Act.havoc_step`, `Act.havoc_holds`, `Act.havoc_after`, over the action model
+of `Actions.lean`, with (H5) as the hypothesis `HavocHyp.d_eff`), and `HavocExample.lean`, a cone
+with a dropped variable where the hypotheses are discharged. R: `havoc.rs::havoc_faults` on every
+`H` a run builds, refined ones included: a fault is a warning and the cone is decided without the
+split, and a debug or `shadow` build panics with `shadow: havoc_split:`. D:
+`core/tests/havoc.rs::the_havoc_split_keeps_every_verdict_of_the_samples` holds the verdict on
+every split safety cone of the cone test's samples and microblog-oidc to the cone's, and
+`::a_havoc_without_the_dropped_sides_writes_fails_its_certificate_and_its_verdict` plants the
+fault (H4) rules out (`dropped("havoc_writers")`) and shows both the certificate and the
+comparison catch it; `cli/tests/verify_havoc.rs` runs `verify` with and without the flag on
+microblog-oidc, clinic-ops, patent-ops and the engine corpus and compares every verdict.
 
 ---
 

@@ -1,11 +1,14 @@
 use crate::export::Modules;
 use crate::property_cone::{inexact, ConeRun, PropertyCone, Why};
 use rdra_ish_core::lifecycle::{
-    ActId, Caps, Cone, Fairness, LtlKind, QuotientCache, Target, TransitionSystem, VarSet,
+    ActId, Caps, Cone, Fairness, HavocSplit, LtlKind, QuotientCache, Target, TransitionSystem,
+    VarSet,
 };
+use rdra_ish_core::model::{EntityKey, SystemKey};
 use rdra_ish_core::{in_parallel, jobs};
 use rdra_ish_emit::tla::{self, PrintMode, TlaBundle, TlaNames};
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 /// A printed module and its cfg.
 pub(super) struct Spec {
@@ -193,11 +196,15 @@ pub(super) struct ConeSystem {
     /// a param whose entity it leaves out, so a larger cone may hold an action back where a
     /// smaller one lets it run (`covering`).
     pub(super) steps: BTreeMap<ActId, (usize, usize)>,
+    /// Under `--havoc-split`, the cone's havoc split, when one keeps fewer vars than the cone
+    /// and passes its certificate: BFS decides the cone on it first (`bfs_cones`).
+    pub(super) havoc: Option<HavocSplit>,
 }
 
 /// Each distinct cone of a selected invariant or after-assert, in target order, named after
 /// the first check that reads it. Cones over the same vars share one run: an action kept for
-/// an after-assert writes nothing in the cone, so it adds edges but no states.
+/// an after-assert writes nothing in the cone, so it adds edges but no states. With
+/// `parties` (`--havoc-split`), each cone also gets its havoc split.
 pub(super) fn cone_jobs(
     ts: &TransitionSystem,
     names: &TlaNames,
@@ -205,6 +212,7 @@ pub(super) fn cone_jobs(
     modules: &mut Modules,
     caps: Caps,
     quotients: &QuotientCache,
+    parties: Option<&HashMap<EntityKey, SystemKey>>,
 ) -> Vec<Job> {
     let mut at: BTreeMap<VarSet, usize> = BTreeMap::new();
     let mut order: Vec<(Cone, String, Vec<Target>)> = Vec::new();
@@ -247,6 +255,7 @@ pub(super) fn cone_jobs(
             .map(|i| n.invariant(i).to_string())
             .chain((0..sub.after_asserts().len()).map(|i| n.after(i).to_string()))
             .collect();
+        let havoc = parties.and_then(|p| ts.havoc_cone(&cone, |k| p.get(&k).copied()));
         Job {
             module: bundle.module_name,
             tla: bundle.tla,
@@ -254,6 +263,7 @@ pub(super) fn cone_jobs(
             faults: bundle.faults,
             checks,
             kind: JobKind::Cone(Box::new(ConeSystem {
+                havoc,
                 steps: ts
                     .restrict_to(&cone.vars, &cone.keep)
                     .actions()

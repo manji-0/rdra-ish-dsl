@@ -36,7 +36,8 @@ fn bfs_of(job: &Job, k: usize, natives: &Natives, explored: &Explored) -> Bfs {
                     BfsCone::Ran { states, .. } | BfsCone::Proved { states } => {
                         Some(*states as u64)
                     }
-                    BfsCone::Covered(_) => None,
+                    // The havoc system's states are not the module's.
+                    BfsCone::Covered(_) | BfsCone::Havoc { .. } => None,
                 }),
                 counted: cone.and_then(BfsCone::counted),
             }

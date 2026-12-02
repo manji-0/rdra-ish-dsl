@@ -73,6 +73,9 @@ not (
       | test(=a_rerun_cfg_named_like_a_property_module_leaves_that_cfg)
       | test(=symmetry_always_decides_entity_cones_the_memory_limit_stopped_at_any_jobs)))
   | (binary_id(rdra-ish-cli::engine_corpus) & test(=a_capped_graph_decides_nothing_the_full_graph_contradicts))
+  | (binary_id(rdra-ish-cli::verify_havoc) & (
+        test(=the_havoc_split_keeps_every_verdict_of_the_samples)
+      | test(=the_havoc_split_keeps_every_verdict_of_the_corpus)))
   | (binary_id(rdra-ish-cli::engine_equivalence) & (
         test(=a_job_past_the_time_limit_runs_as_a_process_and_is_no_fault)
       | test(=a_job_that_exits_the_batch_jvm_runs_as_a_process)

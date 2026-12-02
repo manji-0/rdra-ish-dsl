@@ -510,6 +510,10 @@ not a bound on what exists.
 - **A24.** That a counterexample a cap-stopped safety cone finds is real has no test.
 - **A26.** The memory limit does not bound the process.
 - **A27.** Covered cones have no test of their own.
+- **A29.** (H5), that an effect's value on `W` reads only its variable, is read from the code.
+  A counterexample of a havoc system is not replayed on the cone, so a check it leaves open
+  costs its runs on top of the cone's. A vacuity warning of a check the havoc split decides is
+  read off the havoc system, so one the cone's run would print can be missing.
 
 **Proofs with z3**
 
@@ -632,8 +636,8 @@ not a bound on what exists.
 | Document | Contents |
 |---|---|
 | [Semantics and notation](./semantics.md) | The transition system `T_β(M)` a model denotes, defined from the model's text, the meaning of every rule and property on it, fairness, scopes, and the verdict vocabulary. Definitions D1 to D25. |
-| [Claims inventory](./claims.md) | One row per guarantee the tools make or the docs claim, with its evidence classes, code, tests, and open gap: I1 to I3 (the build), A1 to A28, B1 to B18, N1 to N18, T1 to T16, and the summary by evidence class. |
-| [(a) Cones of influence and reductions](./cones.md) | The cone of a check and its closure; when a cone's reachable set is the projection of the model's and when it is a superset; the reduction by an independent sub-lifecycle and its quotient; `_WF` runs on reduced cones; instance symmetry (the group, orbits, entity cones, `DeletedRowOwner`); bound escalation to N+1 and N+2 instances; memory caps and the meaning of `not decided`. Claims A1 to A28. |
+| [Claims inventory](./claims.md) | One row per guarantee the tools make or the docs claim, with its evidence classes, code, tests, and open gap: I1 to I3 (the build), A1 to A29, B1 to B18, N1 to N18, T1 to T16, and the summary by evidence class. |
+| [(a) Cones of influence and reductions](./cones.md) | The cone of a check and its closure; when a cone's reachable set is the projection of the model's and when it is a superset; the reduction by an independent sub-lifecycle and its quotient; `_WF` runs on reduced cones; instance symmetry (the group, orbits, entity cones, `DeletedRowOwner`); the havoc split of a safety cone; bound escalation to N+1 and N+2 instances; memory caps and the meaning of `not decided`. Claims A1 to A29. |
 | [(b) Theorem proving with z3](./z3.md) | The SMT encoding (`prove/smt.rs`, `prove/encode.rs`), what is folded and how Int terms are bounded; induction with Houdini; the lemma candidate shapes; what `proved` covers for any number of rows and what `.lemma()` adds to the trust base; rlimit determinism; the certificate cache; how proof and BFS refutation interact. Claims B1 to B18. |
 | [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model. Claims N1 to N18. |
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |

@@ -20,6 +20,8 @@ import RdraIsh.SymmetryLivenessExample
 import RdraIsh.Restrict
 import RdraIsh.Lemma6
 import RdraIsh.Lemma6Example
+import RdraIsh.Havoc
+import RdraIsh.HavocExample
 import RdraIsh.SymActions
 import RdraIsh.SymActionsExample
 import RdraIsh.Search

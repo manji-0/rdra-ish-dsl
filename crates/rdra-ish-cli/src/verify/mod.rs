@@ -128,6 +128,9 @@ pub struct Budget {
     /// `--certify`: compare the system and its exact cones with the semantic reference
     /// (`certify::certify`) before any check runs.
     pub certify: bool,
+    /// `--havoc-split`: decide a safety cone first on its havoc split
+    /// (`TransitionSystem::havoc_cone`).
+    pub havoc_split: bool,
 }
 
 /// The proof `verify` runs unless `--no-prove`.
@@ -158,6 +161,7 @@ pub fn run(
         memory,
         symmetry,
         certify,
+        havoc_split,
     }: Budget,
     with_tlc: Option<WithTlc>,
 ) -> Result<()> {
@@ -223,7 +227,18 @@ pub fn run(
     // explored and partitioned once (#252). The entity pass, the last of them, drops it.
     let quotients = QuotientCache::new();
     rdra_ish_core::perf::pass("cone_jobs");
-    let mut jobs = cone_jobs(&ts, &names, &targets, &mut modules, caps, &quotients);
+    // Under `--havoc-split` each safety cone gets its havoc split, cut along the parties the
+    // model declares when that keeps fewer vars (#686).
+    let parties = havoc_split.then(|| rdra_ish_core::system::entity_parties(model));
+    let mut jobs = cone_jobs(
+        &ts,
+        &names,
+        &targets,
+        &mut modules,
+        caps,
+        &quotients,
+        parties.as_ref(),
+    );
     let cones = jobs.len();
     let line = print_plan(
         model,

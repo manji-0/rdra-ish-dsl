@@ -1005,6 +1005,59 @@ Over the slot model of [Theorem A18 over slots](#theorem-a18-over-slots), every 
 - **Consequences 2 to 4.** These are stated for `coneW`. `a8_actions_holds_iff` reads
   invariants on `cone` itself.
 
+## The havoc split over actions
+
+<!-- derived-from ../../docs/theory/cones.md#the-havoc-split -->
+
+`Havoc.lean` and `HavocExample.lean` state Theorem A29 of
+[cones.md](../../docs/theory/cones.md#the-havoc-split) over the action model of
+`Actions.lean`: `verify --havoc-split` decides a check on a system over `W = K ∪ iface`
+that keeps the kept side's actions whole and the dropped side's restricted to `W`
+(`lifecycle/havoc.rs`).
+
+The model (`Cut`, `havoc`, `free`):
+
+- **The cut.** `kv` is `K`, `iv` the interface, `ka` the kept side's actions, and `kept` the
+  conjuncts of a dropped-side action the havoc system keeps. A state of either system is a
+  valuation of `W` (`Cut.WV`), read on the cone's valuations through `Cut.proj` and extended
+  by a default outside `W` through `Cut.ext`.
+- **`havoc`.** A kept-side step is the cone's step on the extended valuation (`kStep`); a
+  dropped-side step keeps only the conjuncts `kept` names and its effect on `W` (`dStep`).
+  This is the system the code builds, `restrict_to_mapped(W, ..)` of the cone system.
+- **`free`.** The havoc of #682: kept-side steps as in `havoc`, and one step that sets the
+  interface to any values and keeps `K`. It reads no dropped-side action.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `Act.havoc_reach` | `Havoc.lean` | A29 | Under `HavocHyp`, every reachable valuation of the cone projects to a reachable valuation of `havoc`. |
+| `Act.havoc_step` | `Havoc.lean` | A29 | Every step of a kept-side action from a reachable valuation of the cone projects to a step of `havoc` with the same action and binding, from a reachable valuation. |
+| `Act.havoc_holds`, `Act.havoc_after` | `Havoc.lean` | A29 | A state predicate over `W` that holds on every reachable valuation of `havoc` holds on every reachable valuation of the cone; a predicate of the kept side's steps over `W` likewise. |
+| `Act.free_reach`, `Act.free_holds` | `Havoc.lean` | A29 | The same for `free`, under `FreeHyp`: the kept side as in `HavocHyp`, and no dropped-side action writes `K`. |
+| `Act.havoc_le_free`, `Act.havoc_reach_free` | `Havoc.lean` | A29 | When no dropped-side action writes `K`, every step of `havoc` is a step of `free`, so `havoc` reaches no more than `free`: the code's system lies between the cone and the havoc of the issue. |
+| `ExampleHavoc.hyp`, `holds`, `cone_holds` | `HavocExample.lean` | none | A three-variable cone whose kept side reads an interface variable that a dropped-side action sets under a conjunct on a dropped variable. `HavocHyp` is discharged; the rule `k → i` is proved on `havoc` by induction over its steps and read off for the cone through `havoc_holds`. |
+
+### What `HavocHyp` assumes
+
+`lifecycle/havoc.rs::havoc_faults` checks the fields marked (R) on every havoc system before
+a verdict reads it, from the actions' reads and writes; a fault decides the cone without the
+split:
+
+- `local_`: `Local`, as for Lemma 5.
+- `k_rd` (R): a kept-side action reads only `W`: every variable of the dropped side it reads
+  is at the interface. The code counts a copy guard's reads as split_with does.
+- `k_wr` (R): a kept-side action writes only `K`.
+- `kept_sub` (R, as a count of the guards each action keeps), `kept_rd`: a conjunct the
+  havoc system keeps is one of its action's, and reads only `W` (`restrict_to`'s own test).
+- `d_eff`: a dropped-side action's value on `W` depends only on `W`. The code's effects
+  write a literal, a slot, a transition arm applied to the variable it writes, a choice, or
+  `now + 1`, and each of those reads at most the variable it writes. The certificate checks
+  that a dropped-side action that writes `W` keeps every effect it has on `W`.
+
+The model leaves out what the action model of Lemma 5 leaves out: the parameters a
+restriction drops (`restrict_to_mapped` drops a parameter on an entity outside `W` with the
+conjuncts that name it, which only frees the step), and the initial valuations, taken as the
+projections of the cone's.
+
 ## Theorem A18 over slots
 
 <!-- derived-from ../../docs/theory/cones.md#instance-symmetry -->

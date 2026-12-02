@@ -147,6 +147,17 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Act.lemma5ab_of_closed
 #print axioms RdraIsh.Act.cone_reach_iff
 #print axioms RdraIsh.ExampleSplit.lemma5
+#print axioms RdraIsh.Act.havoc_reach
+#print axioms RdraIsh.Act.havoc_step
+#print axioms RdraIsh.Act.havoc_holds
+#print axioms RdraIsh.Act.havoc_after
+#print axioms RdraIsh.Act.free_reach
+#print axioms RdraIsh.Act.free_holds
+#print axioms RdraIsh.Act.havoc_le_free
+#print axioms RdraIsh.Act.havoc_reach_free
+#print axioms RdraIsh.ExampleHavoc.hyp
+#print axioms RdraIsh.ExampleHavoc.holds
+#print axioms RdraIsh.ExampleHavoc.cone_holds
 #print axioms RdraIsh.takes_act
 #print axioms RdraIsh.enabled_act
 #print axioms RdraIsh.Framed.fair_iff

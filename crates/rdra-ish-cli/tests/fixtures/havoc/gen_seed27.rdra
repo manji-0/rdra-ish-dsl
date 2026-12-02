@@ -1,0 +1,127 @@
+// `python3 -I scripts/reduction-diff.py gen 27`: verify --havoc-split decides Forbidden_E1_0 on
+// two havoc systems, one refined (#682).
+// instance count 3
+entity E0 "e0" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+  flag: Bool @default(false)
+}
+
+entity E1 "e1" {
+  id: Int @pk
+  status: Enum(s0, s1, s2) @default(s0)
+  flag: Bool @default(false)
+  due: Date
+}
+
+entity E2 "e2" {
+  id: Int @pk
+  status: Enum(s0, s1) @default(s0)
+}
+
+relate(E1, E0, N:1).optional()
+relate(E2, E1, N:1)
+
+usecase New0 "New0"
+creates(New0, E0)
+usecase New1 "New1"
+creates(New1, E1)
+usecase New2 "New2"
+creates(New2, E2)
+usecase T0_0 "T0_0"
+updates(T0_0, E0)
+usecase T0_1 "T0_1"
+updates(T0_1, E0)
+usecase T0_2 "T0_2"
+updates(T0_2, E0)
+usecase T1_0 "T1_0"
+updates(T1_0, E1)
+usecase T1_1 "T1_1"
+updates(T1_1, E1)
+usecase T1_2 "T1_2"
+updates(T1_2, E1)
+usecase T2_0 "T2_0"
+updates(T2_0, E2)
+usecase T2_1 "T2_1"
+updates(T2_1, E2)
+usecase T2_2 "T2_2"
+updates(T2_2, E2)
+
+transitions(T0_0, E0.status, s1 -> s0)
+condition C0 "C0"
+holds(C0, E1.status == s2)
+transitions(T0_1, E0.status, s0 -> s1).when(C0)
+sets(T0_1, E0.flag == true)
+transitions(T0_2, E0.status, s0 -> s1)
+condition C1 "C1"
+holds(C1, E1.status == s1)
+applies_to(C1, T0_2)
+transitions(T1_0, E1.status, s0 -> s2)
+sets(T1_0, E1.flag == true)
+condition C2 "C2"
+holds(C2, E1.status in (s1, s0)).has(E2.status == s0)
+transitions(T1_1, E1.status, s0 -> s1).when(C2)
+condition C3 "C3"
+holds(C3, E2.status == s1)
+applies_to(C3, T1_1)
+transitions(T1_2, E1.status, s1 -> s2)
+sets(T1_2, E1.flag == true)
+condition C4 "C4"
+holds(C4, E2.status == s1)
+applies_to(C4, T1_2)
+condition C5 "C5"
+holds(C5, E1.status == s2)
+sets(New1, E1.due == 3).when(C5)
+condition C6 "C6"
+holds(C6, E1.status == s1)
+sets(New1, E1.due == 4).when(C6)
+usecase Exp1 "Exp1"
+timer Tm1 "tm1"
+triggers(Tm1, Exp1)
+updates(Exp1, E1)
+condition Due1 "due1"
+holds(Due1, E1.due <= now)
+transitions(Exp1, E1.status, s1 -> s0).when(Due1)
+forbidden(E1, status == s0, due > now)
+transitions(T2_0, E2.status, s0 -> s1)
+condition C7 "C7"
+holds(C7, E1.status in (s2, s1))
+applies_to(C7, T2_0)
+transitions(T2_1, E2.status, s0 -> s1)
+condition C8 "C8"
+holds(C8, E1.status in (s1, s0)).has(E2.status == s0)
+transitions(T2_2, E2.status, s0 -> s1).when(C8)
+condition C9 "C9"
+holds(C9, E1.status in (s2, s1)).none(E2.status == s1)
+applies_to(C9, T2_2)
+usecase S "S"
+api SA "SA"
+api SB "SB"
+invokes(S, SA)
+updates(SA, E2)
+invokes(S, SB)
+updates(SB, E1)
+transitions(S, E2.status, s0 -> s1)
+transitions(S, E1.status, s1 -> s0)
+usecase S_2 "S_2"
+updates(S_2, E2)
+transitions(S_2, E2.status, s0 -> s1)
+condition C10 "C10"
+holds(C10, E2.status == s1)
+applies_to(C10, S)
+condition C11 "C11"
+holds(C11, E0.status == s0).none(E1)
+applies_to(C11, New1)
+condition C12 "C12"
+holds(C12, E1.status == s0)
+applies_to(C12, New2)
+
+forbidden(E2, status == s1)
+property P0
+  leads_to(E1.status == s2, E1.status == s0)
+event Ev0 "ev0"
+raises(T2_0, Ev0)
+triggers(Ev0, T1_0)
+event Ev1 "ev1"
+raises(T0_2, Ev1)
+triggers(Ev1, T1_1)
