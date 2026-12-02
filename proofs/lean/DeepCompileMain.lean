@@ -27,9 +27,9 @@ structure Line where
   states : List Deep.State
   edges : List (Nat × String × Nat)
   ts : Built.TS
-  /-- A guard of the model reads an `.along(…)` path, which the dump writes as a read of the
-  parent or a child; the builder reads it as a witness the key links, a compilation the local
-  checks do not restate, so the line is outside them. -/
+  /-- A guard of the model reads an `.along(…)` path (`Model.paths`); the builder compiles it
+  into witnesses the keys link, which the local checks do not restate, so the line is outside
+  them, as every fragment's `Model.pathFree` says. -/
   along : Option Bool := none
   deriving FromJson
 

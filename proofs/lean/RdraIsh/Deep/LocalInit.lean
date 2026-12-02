@@ -47,7 +47,7 @@ def initState (M : Model) (β : Bounds) : State :=
 theorem inits_core0 {M : Model} (h : M.core0 = true) (β : Bounds) :
     M.inits β = [initState M β] := by
   simp only [Model.core0, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff] at h
-  obtain ⟨⟨⟨_, hkeys⟩, hvar⟩, _⟩ := h
+  obtain ⟨⟨⟨⟨_, hkeys⟩, hvar⟩, _⟩, _⟩ := h
   simp only [Model.inits, initState]
   apply cartesian_single
   intro ⟨e, ei⟩ hm

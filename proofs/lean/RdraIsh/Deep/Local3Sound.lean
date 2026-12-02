@@ -59,10 +59,12 @@ theorem branch_act {m : Nat} {s : State} {a : Act} {k : Nat} {l : Label} {t : St
       rfl
 
 /-- The successors labelled with action `j` are those of action `j`. -/
-theorem mem_succ_at (hs : M.splits = []) {m : Nat} {s t : State} (j : Nat) :
+theorem mem_succ_at (hs : M.splits = []) (hp : M.pathFree = true) {m : Nat} {s t : State}
+    (j : Nat) :
     (∃ l, (l, t) ∈ M.succ m s ∧ l.act = j) ↔
       ∃ a, M.acts[j]? = some a ∧ ∃ l, (l, t) ∈ M.branch m s a j := by
-  unfold Model.succ
+  rw [Model.succ_pathFree hp]
+  unfold Model.succBase
   rw [hs, succActs_branch]
   simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil, List.mem_flatMap, Prod.exists,
     List.mem_zipIdx_iff_getElem?]
@@ -327,14 +329,14 @@ theorem one_act_step (hs : Split3 M T β) {a : Act} {b : Action} (ha : a ∈ M.a
   · rintro ⟨e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩
     obtain ⟨l, hl, hla⟩ := (succ_core2a_label h3 j').mpr ⟨a, hj', e, he, k, hk, hd, os, hos, hpc,
       r, hr, rfl⟩
-    obtain ⟨a', ha', l', hl'⟩ := (mem_succ_at h3.splits j').mp ⟨l, hl, hla⟩
+    obtain ⟨a', ha', l', hl'⟩ := (mem_succ_at h3.splits h3.pathFree j').mp ⟨l, hl, hla⟩
     rw [hj'] at ha'; cases ha'
     rw [branch_M3] at hl'
     exact ⟨_, (branch_one hao j' ja _).mp ⟨l', hl'⟩, rfl⟩
   · rintro ⟨t0, hl, rfl⟩
     obtain ⟨l, hl⟩ := (branch_one hao ja j' _).mp hl
     rw [← branch_M3 (M := M)] at hl
-    obtain ⟨l', hl', hla⟩ := (mem_succ_at h3.splits j').mpr ⟨a, hj', l, hl⟩
+    obtain ⟨l', hl', hla⟩ := (mem_succ_at h3.splits h3.pathFree j').mpr ⟨a, hj', l, hl⟩
     obtain ⟨a', ha', e, he, k, hk, hd, os, hos, hpc, r, hr, rfl⟩ :=
       (succ_core2a_label h3 j').mp ⟨l', hl', hla⟩
     rw [hj'] at ha'; cases ha'
@@ -1802,6 +1804,8 @@ theorem Check3.ents (h : Check3 M T β) : entsOk T = true := h.split.base.ents
 
 theorem Check3.splits (h : Check3 M T β) : M.splits = [] := h.split.h2.splits
 
+theorem Check3.pathFree (h : Check3 M T β) : M.pathFree = true := h.split.h2.pathFree
+
 /-- A two-entity step of `Core₃ₐ` writes two entities. -/
 theorem two_ne {a : Act} {o : Other} {b : Action} (hao : a.other = some o)
     (h : twoBOk M T a b = true) : a.ent ≠ o.ent := by
@@ -1886,14 +1890,14 @@ theorem reach_inv3 (h : Check3 M T β) {s : State} (hs : (M.lts β).Reach s) : I
     exact ⟨inv_init1 h.split.base hc1 (by rw [inits_M2]; exact h0'),
       length_reach2 h3 hc1 (LTS.Reach.init h0')⟩
   | @step s0 l t _ hst ih =>
-    obtain ⟨a, hja, l', hl'⟩ := (mem_succ_at h.splits l.act).mp ⟨l, hst, rfl⟩
+    obtain ⟨a, hja, l', hl'⟩ := (mem_succ_at h.splits h.pathFree l.act).mp ⟨l, hst, rfl⟩
     have ha := List.mem_of_getElem? hja
     cases hao : a.other with
     | none =>
       obtain ⟨j', hj'⟩ := List.mem_iff_getElem?.mp (oneAct_mem ha hao)
       obtain ⟨l2, hl2⟩ := (branch_one hao l.act j' t).mp ⟨l', hl'⟩
       rw [← branch_M3 (M := M)] at hl2
-      obtain ⟨l3, hl3, -⟩ := (mem_succ_at h3.splits j').mpr ⟨a, hj', l2, hl2⟩
+      obtain ⟨l3, hl3, -⟩ := (mem_succ_at h3.splits h3.pathFree j').mpr ⟨a, hj', l2, hl2⟩
       exact ih.step h hl3
     | some o =>
       obtain ⟨b, -, hbok⟩ := h.bok a ha
@@ -2003,10 +2007,10 @@ theorem succ_enc3 (h : Check3 M T β) {s : State} (hI : Inv1 M T β.intMax s) (n
     have hf : T.acts.find? (·.name == a.name) = some b := by
       rw [han]; exact find?_name (name := (·.name)) h.tnames hbm
     obtain ⟨t0, ⟨l, hl⟩, rfl⟩ := (hact hja hbm hf).mp ht
-    obtain ⟨l', hl', hla⟩ := (mem_succ_at h.splits ja).mpr ⟨a, hja, l, hl⟩
+    obtain ⟨l', hl', hla⟩ := (mem_succ_at h.splits h.pathFree ja).mpr ⟨a, hja, l, hl⟩
     exact ⟨l', t0, a, hl', hla ▸ hja, han, rfl⟩
   · rintro ⟨l, t0, a, hl, hla, rfl, rfl⟩
-    obtain ⟨a', hja, l', hl'⟩ := (mem_succ_at h.splits l.act).mp ⟨l, hl, rfl⟩
+    obtain ⟨a', hja, l', hl'⟩ := (mem_succ_at h.splits h.pathFree l.act).mp ⟨l, hl, rfl⟩
     rw [hla] at hja; cases hja
     obtain ⟨b, hf, -⟩ := h.bok a (List.mem_of_getElem? hla)
     have hbm := List.mem_of_find?_eq_some hf
@@ -2051,7 +2055,7 @@ theorem check3_sound (h : check3 M T β = true) :
     induction hs with
     | init h => exact LTS.Reach.init ((hinit _).mpr ⟨_, h, rfl⟩)
     | @step s0 l t0 hs hst ih =>
-      obtain ⟨a, ha, -⟩ := (mem_succ_at hc.splits l.act).mp ⟨l, hst, rfl⟩
+      obtain ⟨a, ha, -⟩ := (mem_succ_at hc.splits hc.pathFree l.act).mp ⟨l, hst, rfl⟩
       exact LTS.Reach.step (ih ⟨s0, hs, rfl⟩)
         ((hstep s0 hs a.name _).mpr ⟨t0, ⟨l, a, hst, ha, rfl⟩, rfl⟩)
 

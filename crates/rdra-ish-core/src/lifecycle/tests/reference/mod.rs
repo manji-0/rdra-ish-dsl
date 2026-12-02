@@ -574,6 +574,22 @@ fn after_models(shard: usize, of: usize) {
     sweep_with(gen::after_model, seeds, &what, 6);
 }
 
+// The builder's system equals the reference's on random models whose guard reads an
+// `.along(..)` path of two to four entities of a tree of keys, at times ending in a brace
+// (`gen::path_model`, D6), some with an `after` read along it (D17); in shards as above.
+shards!(path_models, of 4:
+    the_builder_agrees_with_the_reference_on_random_path_models_shard_0 = 0,
+    the_builder_agrees_with_the_reference_on_random_path_models_shard_1 = 1,
+    the_builder_agrees_with_the_reference_on_random_path_models_shard_2 = 2,
+    the_builder_agrees_with_the_reference_on_random_path_models_shard_3 = 3,
+);
+
+fn path_models(shard: usize, of: usize) {
+    let seeds = super::shard(0..120, shard, of).map(|(_, seed)| seed);
+    let what = format!("path 0..120 shard {shard} of {of}");
+    sweep_with(gen::path_model, seeds, &what, 5);
+}
+
 fn sweep(seeds: std::ops::Range<u64>, what: &str) {
     sweep_with(gen::model, seeds, what, 9);
 }

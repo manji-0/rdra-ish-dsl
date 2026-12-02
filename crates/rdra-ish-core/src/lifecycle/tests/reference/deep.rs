@@ -46,6 +46,11 @@ fn line(name: &str, model: &SemanticModel, b: &Bounds) -> Result<serde_json::Val
     }))
 }
 
+/// The floors of the lines whose guard reads a path of two hops or more, and one that branches
+/// (`gen::path_model`), so that `deep-check` holds Lean's `Model.pathsOk` to the builder on them.
+const MULTI: usize = 100;
+const BRANCHING: usize = 40;
+
 /// Writes the lines to the file `RDRA_LEAN_DEEP` names.
 #[test]
 #[ignore = "writes the input of scripts/check-lean-deep.sh"]
@@ -55,10 +60,28 @@ fn dump_deep_models() {
     let (mut written, mut skipped) = (0, std::collections::BTreeMap::<String, usize>::new());
     // The lines with an `after` read along a guard's path, and those whose run breaks one.
     let (mut joined, mut broken) = (0, 0);
+    // The lines with a guard path of two hops or more, and with one that branches.
+    let (mut multi, mut branching) = (0, 0);
     let mut take = |name: &str, model: &SemanticModel, b: &Bounds| match line(name, model, b) {
         Ok(v) => {
             writeln!(out, "{v}").expect("a line");
             written += 1;
+            let paths = v["model"]["paths"].as_array().expect("paths");
+            let links = |g: &serde_json::Value| -> Vec<u64> {
+                (g["nodes"].as_array().expect("nodes").iter())
+                    .filter_map(|n| n["link"][0].as_u64())
+                    .collect()
+            };
+            if paths.iter().any(|g| links(g).len() >= 2) {
+                multi += 1;
+            }
+            let branches = |g: &serde_json::Value| {
+                let l = links(g);
+                (0..l.len()).any(|i| l[i + 1..].contains(&l[i]))
+            };
+            if paths.iter().any(branches) {
+                branching += 1;
+            }
             let afters = v["model"]["afters"].as_array().expect("afters");
             let along = |a: &serde_json::Value| {
                 (a["reads"].as_array().expect("reads").iter()).any(|r| r.get("along").is_some())
@@ -86,8 +109,8 @@ fn dump_deep_models() {
             take(&at, &model, &b);
         }
     }
-    // Per generator, how many times the seeds: an `after` model reaches Lean only when its
-    // guard's path is one hop, and breaks its assertion only when it asserts another atom.
+    // Per generator, how many times the seeds: an `after` model breaks its assertion only when
+    // it asserts another atom, and a path model has a brace only at times.
     for (what, gen, times) in [
         ("random", gen::model as fn(u64) -> _, 1),
         ("keyed", gen::keyed_model, 1),
@@ -98,6 +121,7 @@ fn dump_deep_models() {
         ("split3", gen::split3_model, 1),
         ("guarded split", gen::guarded_split_model, 1),
         ("after", gen::after_model, 3),
+        ("path", gen::path_model, 2),
     ] {
         // `RDRA_LEAN_DEEP_SEEDS=<n>` draws more seeds of each generator, by hand.
         let seeds =
@@ -110,7 +134,7 @@ fn dump_deep_models() {
         }
     }
     eprintln!(
-        "{written} models written, {joined} with an after read along a guard's path, {broken} of them broken"
+        "{written} models written, {joined} with an after read along a guard's path, {broken} of them broken; {multi} with a guard path of two hops or more, {branching} with a branching one"
     );
     for (why, n) in &skipped {
         eprintln!("  skipped {n}: {why}");
@@ -119,5 +143,9 @@ fn dump_deep_models() {
     assert!(
         joined >= 20 && broken >= 5 && joined - broken >= 5,
         "{joined} models read an after along a guard's path, {broken} of them broken"
+    );
+    assert!(
+        multi >= MULTI && branching >= BRANCHING,
+        "{multi} models with a guard path of two hops or more, {branching} with a branching one"
     );
 }

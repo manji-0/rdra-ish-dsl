@@ -500,11 +500,15 @@ theorem SCtx.ok (c : SCtx M T β) {a : Act} (ha : a ∈ (MS M).acts) :
     cases hf
     exact ⟨b, rfl, hab⟩
 
+/-- No guard of the model reads a path: `MS M` keeps the model's paths. -/
+theorem SCtx.pathFree (c : SCtx M T β) : M.pathFree = true := c.core2.pathFree
+
 /-- A successor of the model is a use case's or one of the split's steps'. -/
 theorem SCtx.mem_succ (c : SCtx M T β) {m : Nat} {s t : State} {l : Label} :
     (l, t) ∈ M.succ m s ↔ (l, t) ∈ M.succActs m s ∨
       ∃ n a, c.sp.steps[n]? = some a ∧ (l, t) ∈ M.splitSucc m s 0 n c.sp a := by
-  unfold Model.succ
+  rw [Model.succ_pathFree c.pathFree]
+  unfold Model.succBase
   rw [c.hspl]
   simp only [List.mem_append, List.zipIdx_cons, List.zipIdx_nil, List.flatMap_cons,
     List.flatMap_nil, List.append_nil, List.mem_flatMap, Prod.exists,
@@ -538,7 +542,7 @@ theorem SCtx.succActs_iff (c : SCtx M T β) {m : Nat} {s t : State} (j : Nat) :
         ∃ r ∈ (paramAct a).post m e rowHolds (fun _ _ _ => none) os (s.row a.ent k),
           t = s.put a.ent k r := by
   by_cases hj : j < M.acts.length
-  · rw [succActs_MS hj, succ_core2a_label c.core2 j, MS_acts_lt hj]
+  · rw [succActs_MS c.pathFree hj, succ_core2a_label c.core2 j, MS_acts_lt hj]
     exact Iff.rfl
   · have hn : M.acts[j]? = none := List.getElem?_eq_none (by omega)
     rw [mem_succActs_at, hn]

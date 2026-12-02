@@ -728,4 +728,64 @@ if [[ "$reported" != "$planted" ]]; then
   exit 1
 fi
 echo "planted (a negated joined read, $planted lines): $(grep -m1 '^differs: ' <<<"$out" | cut -c1-160)"
+# A fault planted in the guards' `.along` paths: the hop of a path's last linked node, a braced
+# sibling on a branching path, moved to a key no row has, as a builder that joined the hop on
+# the wrong key would. The path then holds nowhere, so the action has no step in Lean, and on a
+# line whose run has a step of that action that changes the state, `deep-check` must report it.
+# Branching paths first, then paths of two hops or more.
+python3 -I - "$dump" "$work/planted-path.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+
+
+def branches(g):
+    links = [n["link"][0] for n in g["nodes"] if n["link"]]
+    return len(links) != len(set(links))
+
+
+def hops(g):
+    return sum(1 for n in g["nodes"] if n["link"])
+
+
+planted, branched = [], 0
+for want in (branches, lambda g: hops(g) >= 2):
+    for l in lines:
+        m = l["model"]
+        if l["name"] in planted:
+            continue
+        for g in m["paths"]:
+            if g["step"] is not None or not want(g):
+                continue
+            name = m["acts"][g["act"]]["name"]
+            if not any(f != t and u == name for f, (u, t) in l["edges"]):
+                continue
+            node = [n for n in g["nodes"] if n["link"]][-1]
+            (kind, hop), = node["link"][1].items()
+            hop["key"] = 99
+            planted.append(l["name"])
+            branched += want is branches
+            break
+        if len(planted) >= 5 * (1 + (want is not branches)):
+            break
+if branched < 3 or len(planted) < 6:
+    sys.exit(f"check-lean-deep: {len(planted)} guard paths to break a hop in, {branched} branching")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
+print(len(planted))
+PY
+planted=$(wc -l <"$work/planted-path.jsonl" | tr -d ' ')
+if out=$("$check" "$work/planted-path.jsonl" 2>&1); then
+  echo "check-lean-deep: a broken hop of a guard's path was accepted" >&2
+  exit 1
+fi
+reported=$(grep -c '^differs: ' <<<"$out" || true)
+if [[ "$reported" != "$planted" ]]; then
+  echo "check-lean-deep: $reported of $planted broken hops of a guard's path reported:" >&2
+  echo "$out" >&2
+  exit 1
+fi
+echo "planted (a broken hop of a guard's path, $planted lines): $(grep -m1 '^differs: ' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"

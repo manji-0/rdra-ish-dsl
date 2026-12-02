@@ -41,17 +41,19 @@ The fragment, `Core₅`:
   step ends the run;
 - `after(UC).assert` (D17), read after every step of the use case's last action that changes
   the state: on a row the step binds, on the row the `.along(…)` path of a guard of the use
-  case joins to one, existentially, or on every present row.
+  case joins to one, existentially, or on every present row;
+- guards along `.along(…)` paths of any length, plain or ending in a brace
+  `.along(A, B, {C, D})` (D6): `Model.paths`, apart from the actions they guard, each a list of
+  nodes, a row the step binds or a witness, each hanging off an earlier one by a hop's key.
 
 `Core₀` is the fragment without keys and with guards on the step's row only; `Core₁` adds the
 keys, `Core₂` the guards on other rows and the quantifiers, `Core₃` the variations and copies.
-
-A guard's `.along(…)` path is read here only when it is one hop from the step's row, where it is
-a guard on the parent or a child (`At`); an `after` assertion reads a path of any length.
+None of them has a guard along a path (`Model.pathFree`).
 
 Left for later fragments: a step of a split use case that writes two entities, copies from
-the other row a step writes or an earlier step's row, guards along paths of more than one
-hop, events, `drives`, the clock, multi-entity rules and temporal properties.
+the other row a step writes or an earlier step's row, a `.when` guard of a write along a path
+and a path through the other row's parent, events, `drives`, the clock, multi-entity rules and
+temporal properties.
 docs/design/lean-deep-embedding.md gives the order.
 
 Columns and entities are referred to by their index in the model's lists, as the Rust
@@ -250,6 +252,62 @@ structure Other where
   link : Link
   deriving DecidableEq, Repr
 
+/-- How a row of an `.along(…)` path joins the row before it (D6): the row before names it on
+its key `key` (`up`), or it names the row before on its own key `key` (`down`). `ent` is the
+entity of the row the hop reaches. -/
+inductive Hop where
+  | up (key ent : Nat)
+  | down (ent key : Nat)
+  deriving DecidableEq, Repr
+
+/-- The entity of the row a hop reaches. -/
+def Hop.ent : Hop → Nat
+  | .up _ e => e
+  | .down e _ => e
+
+/-- A row the last step of a use case binds, which an `after` assertion reads (D17): the step's
+row, the other row of a two-entity step, the parent the step's row names on its key `key`
+(bound by the step, D7 `Parent`), or the row of entity `ent` an earlier step of a split use
+case wrote (D10 `Earlier`). -/
+inductive Bound where
+  | param
+  | other
+  | parent (key : Nat)
+  | earlier (ent : Nat)
+  deriving DecidableEq, Repr
+
+/-- A row of a guard's `.along(…)` path (D6): one the step binds (`Bound`, read as the guard
+reads it: the step's row, the other row, or the parent the step's row names; never an earlier
+row), or a witness, some present row of `ent` in the pre-state. -/
+inductive PathRow where
+  | bound (b : Bound)
+  | witness (ent : Nat)
+  deriving DecidableEq, Repr
+
+/-- One row of a guard's `.along(…)` path (D6): the row, the atoms on it, and the node it hangs
+off, earlier in the path's list, with the hop from that node's row to this one; `none` for a
+node that hangs off none (the first, or an entity the body compares off the path). A path that
+ends in a brace `.along(A, B, {C, D})` hangs each braced entity off the entity before the brace,
+so a node list is a forest, not only a chain. -/
+structure PathNode where
+  row : PathRow
+  body : Expr := .tt
+  link : Option (Nat × Hop) := none
+  deriving DecidableEq, Repr
+
+/-- A guard's `.along(…)` path: it holds when some choice of a row per witness, all at once,
+links every node to the one it hangs off and meets every node's atoms (`State.nodesHold`). -/
+abbrev PathGuard := List PathNode
+
+/-- The `.along(…)` path `nodes` of an `applies_to` guard of action `Model.acts[act]`, or with
+`step = some n` of step `n` of split use case `Model.splits[act]`, read with the action's
+`guard` on the same rows (`Model.pathsOk`). -/
+structure GuardPath where
+  act : Nat
+  step : Option Nat := none
+  nodes : PathGuard
+  deriving DecidableEq, Repr
+
 /-- The action of a use case on one entity, or on two one key joins (D6). -/
 structure Act where
   name : String
@@ -312,30 +370,6 @@ structure Split where
   steps : List Act
   deriving DecidableEq, Repr
 
-/-- How a row of an `.along(…)` path joins the row before it (D6): the row before names it on
-its key `key` (`up`), or it names the row before on its own key `key` (`down`). `ent` is the
-entity of the row the hop reaches. -/
-inductive Hop where
-  | up (key ent : Nat)
-  | down (ent key : Nat)
-  deriving DecidableEq, Repr
-
-/-- The entity of the row a hop reaches. -/
-def Hop.ent : Hop → Nat
-  | .up _ e => e
-  | .down e _ => e
-
-/-- A row the last step of a use case binds, which an `after` assertion reads (D17): the step's
-row, the other row of a two-entity step, the parent the step's row names on its key `key`
-(bound by the step, D7 `Parent`), or the row of entity `ent` an earlier step of a split use
-case wrote (D10 `Earlier`). -/
-inductive Bound where
-  | param
-  | other
-  | parent (key : Nat)
-  | earlier (ent : Nat)
-  deriving DecidableEq, Repr
-
 /-- One part of `after(UC).assert(ψ)` (D17), read on the state after the step:
 
 - `row b φ`: `φ` on a row the step binds;
@@ -377,6 +411,9 @@ structure Model where
   splits : List Split := []
   /-- The `after` assertions (D17). -/
   afters : List After := []
+  /-- The `.along(…)` paths of the actions' guards (D6). A model with one is outside the
+  local-check fragments (`Model.pathFree`). -/
+  paths : List GuardPath := []
   deriving DecidableEq, Repr
 
 /-- A bound (D1): slots per entity, by index, and the top `m` of the integer range `0..m`. -/

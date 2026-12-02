@@ -920,3 +920,152 @@ pub(super) fn after_model(seed: u64) -> (String, Bounds) {
     let bounds = Bounds::uniform(n(&mut g), int_max as u8);
     (g.vars + &g.src, bounds)
 }
+
+/// A random model over a tree of keys, `S`, `A` and `R` children of `G` and `D` a child of
+/// `A` (left out at two instances), whose use case `Go` writes one entity under a guard `holds(P, ..).along(..)` along a
+/// walk of two to four entities of the tree, at times ending in a brace of two or three
+/// siblings of its last entity (`.along(S, G, {A, R})`), comparing one or two path entities
+/// and at times one off the path; and at times an `after(Go).assert(..)` on a path entity
+/// `Go` does not write. Other use cases create, update and delete each entity.
+pub(super) fn path_model(seed: u64) -> (String, Bounds) {
+    let mut rng = Rng::new(seed ^ 0x5041_5448);
+    let int_max = 1 + rng.below(2);
+    let mut g = Gen {
+        rng,
+        int_max,
+        src: String::new(),
+        conds: 0,
+        variants: false,
+        vars: String::new(),
+    };
+    // Two instances at times, then without `D`, to keep the state graph small.
+    let two = g.rng.chance(20);
+    let names = &["G", "S", "A", "R", "D"][..if two { 4 } else { 5 }];
+    let cols: Vec<Vec<Col>> = names.iter().map(|n| g.entity(n)).collect();
+    let edges = &[(1, 0), (2, 0), (3, 0), (4, 2)][..names.len() - 1];
+    for &(c, p) in edges {
+        let (child, parent) = (names[c], names[p]);
+        let mut line = match g.rng.below(4) {
+            0 => format!("relate({child}, {parent}, N:1)"),
+            1 => format!("relate({parent}, {child}, 1:N)"),
+            2 => format!("relate({child}, {parent}, 1:1)"),
+            _ => format!("relate({child}, {parent}, 0..2:1)"),
+        };
+        if g.rng.chance(20) {
+            line.push_str(".optional()");
+        }
+        let _ = writeln!(g.src, "{line}");
+    }
+    for (e, name) in names.iter().enumerate() {
+        if g.rng.chance(50) {
+            let uc = format!("Make{name}");
+            let _ = writeln!(g.src, "usecase {uc} \"make\"\ncreates({uc}, {name})");
+        }
+        let uc = format!("Up{name}");
+        let _ = writeln!(g.src, "usecase {uc} \"up\"\nupdates({uc}, {name})");
+        g.sets(&uc, name, &cols[e], &cols[e]);
+        if g.rng.chance(15) {
+            let uc = format!("Del{name}");
+            let _ = writeln!(g.src, "usecase {uc} \"del\"\ndeletes({uc}, {name})");
+        }
+    }
+    let near = |x: usize| -> Vec<usize> {
+        (edges.iter())
+            .filter_map(|&(c, p)| match (c == x, p == x) {
+                (true, _) => Some(p),
+                (_, true) => Some(c),
+                _ => None,
+            })
+            .collect()
+    };
+    // The written entity, and a walk of the tree, from it more often than not.
+    let w = g.rng.below(names.len());
+    let mut stem = vec![match g.rng.chance(60) {
+        true => w,
+        false => g.rng.below(names.len()),
+    }];
+    let len = 2 + g.rng.below(3);
+    while stem.len() < len {
+        let last = *stem.last().expect("a start");
+        let next: Vec<usize> = (near(last).into_iter())
+            .filter(|x| !stem.contains(x))
+            .collect();
+        if next.is_empty() {
+            break;
+        }
+        stem.push(*g.rng.pick(&next));
+    }
+    // A brace of the last entity's other neighbours, or of the neighbours of the one before.
+    let mut braced = Vec::new();
+    if g.rng.chance(60) {
+        let last = *stem.last().expect("a start");
+        let mut free: Vec<usize> = (near(last).into_iter())
+            .filter(|x| !stem.contains(x))
+            .collect();
+        if free.len() < 2 && stem.len() >= 2 {
+            let before = stem[stem.len() - 2];
+            let other: Vec<usize> = (near(before).into_iter())
+                .filter(|y| !stem[..stem.len() - 1].contains(y))
+                .collect();
+            if other.len() >= 2 {
+                stem.pop();
+                free = other;
+            }
+        }
+        if free.len() >= 2 {
+            let k = if free.len() > 2 && g.rng.chance(30) {
+                3
+            } else {
+                2
+            };
+            while braced.len() < k {
+                let x = *g.rng.pick(&free);
+                if !braced.contains(&x) {
+                    braced.push(x);
+                }
+            }
+        }
+    }
+    let path: Vec<usize> = stem.iter().chain(&braced).copied().collect();
+    let kind = *g.rng.pick(&["creates", "updates", "updates", "deletes"]);
+    let _ = writeln!(g.src, "usecase Go \"go\"\n{kind}(Go, {})", names[w]);
+    if kind != "deletes" && g.rng.chance(60) {
+        g.sets("Go", names[w], &cols[w], &cols[w]);
+    }
+    let mut compared: Vec<usize> = vec![*g.rng.pick(&path)];
+    if g.rng.chance(40) {
+        compared.push(*g.rng.pick(&path));
+    }
+    if g.rng.chance(15) {
+        compared.push(g.rng.below(names.len()));
+    }
+    compared.dedup();
+    let atoms: Vec<String> = (compared.iter())
+        .map(|&e| g.atom(&cols[e], &format!("{}.", names[e])))
+        .collect();
+    let mut along: Vec<String> = stem.iter().map(|&e| names[e].to_string()).collect();
+    if !braced.is_empty() {
+        let b: Vec<&str> = braced.iter().map(|&e| names[e]).collect();
+        along.push(format!("{{{}}}", b.join(", ")));
+    }
+    let _ = writeln!(g.src, "condition P \"p\"");
+    let _ = writeln!(
+        g.src,
+        "holds(P, {}).along({})",
+        atoms.join(", "),
+        along.join(", ")
+    );
+    let _ = writeln!(g.src, "applies_to(P, Go)");
+    let unwritten: Vec<usize> = path.iter().copied().filter(|&e| e != w).collect();
+    if kind != "deletes" && !unwritten.is_empty() && g.rng.chance(40) {
+        let e = *g.rng.pick(&unwritten);
+        let atom = g.atom(&cols[e], &format!("{}.", names[e]));
+        let _ = writeln!(g.src, "after(Go).assert({atom})");
+    }
+    if g.rng.chance(30) {
+        let e = g.rng.below(names.len());
+        g.rule(names[e], &cols[e]);
+    }
+    let n = NonZeroU8::new(1 + u8::from(two)).expect("n > 0");
+    (g.vars + &g.src, Bounds::uniform(n, int_max as u8))
+}

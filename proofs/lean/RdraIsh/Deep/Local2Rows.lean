@@ -102,9 +102,9 @@ theorem strip_dropPR (b : Action) : strip T (dropPR b) = strip2 T b := by
 rows. -/
 theorem core1_M2 (h : M.core2a = true) : (M2 M).core1 = true := by
   simp only [Model.core2a, Bool.and_eq_true, List.all_eq_true] at h
-  obtain ⟨⟨⟨hs, hk⟩, hp⟩, ha⟩ := h
+  obtain ⟨⟨⟨⟨hs, hk⟩, hp⟩, ha⟩, hpf⟩ := h
   simp only [Model.core1, M2, Bool.and_eq_true, List.all_eq_true, List.mem_map]
-  refine ⟨⟨⟨hs, hk⟩, hp⟩, ?_⟩
+  refine ⟨⟨⟨⟨hs, hk⟩, hp⟩, ?_⟩, hpf⟩
   rintro _ ⟨a, ham, rfl⟩
   obtain ⟨⟨ho, hg⟩, hw⟩ := ha a ham
   refine ⟨⟨ho, fun r hr => ?_⟩, hw⟩

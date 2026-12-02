@@ -20,8 +20,8 @@ assertion. Two theorems say so:
   keeps its row's keys, and no other row changes), so the guard's reading of its path on the
   state before the step gives the assertion's reading on the state after it.
 
-`readHolds_parent` ties the path read of one hop to the guard read of the parent (`At.parent`),
-which is how a one-hop `.along` guard is read (`semref/interp/deep.rs`).
+`readHolds_parent` ties the path read of one hop to the guard read of the parent (`At.parent`).
+A guard's own `.along` path is read by `State.nodesHold` (`Model.paths`, `Deep/Paths.lean`).
 -/
 
 namespace RdraIsh.Deep
