@@ -157,7 +157,8 @@ theorem Model.mem_succ {M : Model} {m : Nat} {s t : State} {l : Label}
     (h : (l, t) ∈ M.succ m s) :
     (l, t) ∈ M.succActs m s ∨
       ∃ (u n : Nat) (sp : Split) (a : Act), (l, t) ∈ M.splitSucc m s u n sp a := by
-  unfold Model.succ at h
+  replace h := (List.mem_filter.mp h).1
+  unfold Model.succBase at h
   rcases List.mem_append.mp h with h | h
   · exact Or.inl h
   · simp only [List.mem_flatMap] at h

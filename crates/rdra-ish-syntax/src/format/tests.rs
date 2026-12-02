@@ -45,6 +45,18 @@ fn formats_the_order_and_stability_forms() {
 }
 
 #[test]
+fn formats_a_brace_at_the_end_of_an_along_path() {
+    assert_formats_to(
+        "holds(C, A.x==1, B.y==2).along( S,G,{ A,B } ).role(owner)\n",
+        "holds(C, A.x == 1, B.y == 2).along(S, G, {A, B}).role(owner)\n",
+    );
+    assert_formats_to(
+        "holds(C, A.x == 1).along(S, {A})\n",
+        "holds(C, A.x == 1).along(S, {A})\n",
+    );
+}
+
+#[test]
 fn keeps_the_use_case_first_and_entity_column_forms() {
     assert_formats_to(
         "transitions( Pay,Order.status, pending->paid )\n",

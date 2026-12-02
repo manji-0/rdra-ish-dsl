@@ -467,5 +467,12 @@ performs(Staff, Book)
             "usecase Tgt \"t\"\nentity Order \"o\" {\n  id: Int @pk\n  status: String\n}\n",
             "property P leads_to(Order.status == open, Order.status == paid).fair(Tgt)",
         );
+        // An entity in the brace that ends an `.along(...)` path.
+        assert_chain_reference_renamed(
+            "holds-brace",
+            "along",
+            ENTITY_TGT,
+            "relate(A, B, N:1)\nrelate(Tgt, B, N:1)\ncondition C \"c\"\nholds(C, A.status == x, Tgt.status == y).along(B, {A, Tgt})",
+        );
     }
 }

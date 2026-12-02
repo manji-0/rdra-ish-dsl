@@ -392,6 +392,17 @@ impl Gen {
                 span: sp(),
             }));
         }
+        if name == "along" && self.rng.coin() {
+            let n = 1 + self.rng.below(3);
+            self.cover.hit(if n > 1 {
+                "chain:along_branches"
+            } else {
+                "chain:along_branch"
+            });
+            args.push(PredicateArg::Branches(
+                (0..n).map(|_| self.qref()).collect(),
+            ));
+        }
         self.cover.hit("chain");
         ChainCall {
             name,
@@ -847,6 +858,8 @@ fn every_generated_ast_prints_to_text_that_parses_back_to_it() {
         "qref:plain",
         "chain",
         "chain:caller_bare_word",
+        "chain:along_branch",
+        "chain:along_branches",
         "path_ident:keyword",
         "formula:always",
         "formula:eventually",

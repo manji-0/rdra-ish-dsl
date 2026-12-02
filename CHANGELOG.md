@@ -16,6 +16,20 @@
   rdra-ish-core map each entity and use case to its party, for #682's split.
   `samples/microblog-oidc` declares `OpenIdProvider` and `RelyingParty`; its `verify` output
   is unchanged.
+- A branching `.along` path (#688): `holds(..).along(A, B, {C, D})` follows `A` to `B` once
+  and joins `C` and `D` each from that `B` row, so one condition reads two siblings of one
+  parent. Only a `holds` body takes a brace, as the last element of its path. A brace of one
+  entity is the path without it. New errors: `AlongBranchOutsideHolds`,
+  `AlongBranchWithoutStem`, `AlongBranchRepeated` (a braced entity named twice or already on
+  the path: the guard reads one row per entity, so the branch could only rejoin that row), and
+  `AlongBranchCounted` (a quantifier counting an entity on a branching path). An `after`
+  atom on a braced entity reads the row the guard joins. `fmt`, the LSP (rename, highlighting)
+  and the grammar in `docs/theory/syntax.md` know the brace. The reference interpreter now
+  reads `holds` bodies with `.along`, plain or branching (without `.role` or a quantifier),
+  and agrees with the builder on them. The Lean deep embedding has no place for a path read
+  yet, so `to_deep_json` refuses such a model with its reason.
+  `samples/microblog-oidc` guards `StartRefresh` with `CanRefresh`, which reads the session's
+  access token and refresh token on one grant.
 
 ### Changed
 

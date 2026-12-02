@@ -779,15 +779,16 @@ structure Core1 (M : Model) : Prop where
   copies : ∀ a ∈ M.acts, OwnCopies a
   parents : ∀ e ∈ M.ents, (e.keys.map (·.parent)).Nodup' = true
   parentLt : ∀ e ∈ M.ents, ∀ k ∈ e.keys, k.parent < M.ents.length
+  pathFree : M.pathFree = true
 
 theorem Core1.of {M : Model} (h : M.core1 = true) : Core1 M := by
   simp only [Model.core1, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true,
     Option.isNone_iff_eq_none, beq_iff_eq] at h
-  obtain ⟨⟨⟨hs, hlt⟩, hp⟩, ha⟩ := h
+  obtain ⟨⟨⟨⟨hs, hlt⟩, hp⟩, ha⟩, hpf⟩ := h
   refine ⟨hs, fun a hm => (ha a hm).1.1, fun a hm g hg rd hrd => ?_,
     fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1, hp, fun e he k hk => by
       obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp he
-      simpa using (hlt (e, i) (List.mem_zipIdx_iff_getElem?.mpr hi) k hk).2⟩
+      simpa using (hlt (e, i) (List.mem_zipIdx_iff_getElem?.mpr hi) k hk).2, hpf⟩
   simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
   rcases hg with rfl | ⟨w, hw, c, hc, hcg⟩
   · exact (ha a hm).1.2 rd hrd
@@ -814,7 +815,8 @@ theorem succ_core1_label {M : Model} (hc : Core1 M) {m : Nat} {s t : State} (j :
   constructor
   · rintro ⟨l, h, rfl⟩
     have hsa : (l, t) ∈ M.succActs m s := by
-      unfold Model.succ at h
+      rw [Model.succ_pathFree hc.pathFree] at h
+      unfold Model.succBase at h
       rw [hc.splits] at h
       simpa using h
     rcases Model.mem_succActs hsa with ⟨a, e, k, os, r, ha, -, he, hk, hr, rfl, hdel, hos, hj⟩ |
@@ -825,7 +827,8 @@ theorem succ_core1_label {M : Model} (hc : Core1 M) {m : Nat} {s t : State} (j :
   · rintro ⟨a, hj, e, he, k, hk, hdel, os, hos, r, hr, rfl⟩
     have ha := List.mem_of_getElem? hj
     refine ⟨{ act := j, slot := k }, ?_, rfl⟩
-    unfold Model.succ
+    rw [Model.succ_pathFree hc.pathFree]
+    unfold Model.succBase
     rw [hc.splits]
     simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil]
     unfold Model.succActs

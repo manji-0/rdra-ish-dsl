@@ -499,3 +499,9 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.succActs_one
 #print axioms RdraIsh.Deep.guard_protects_after
 #print axioms RdraIsh.Deep.readHolds_parent
+#print axioms RdraIsh.Deep.Model.succ_pathFree
+#print axioms RdraIsh.Deep.nodesHoldK_append
+#print axioms RdraIsh.Deep.nodesHoldK_congr
+#print axioms RdraIsh.Deep.nodesHoldK_siblings
+#print axioms RdraIsh.Deep.nodesHold_brace
+#print axioms RdraIsh.Deep.sibling_chain

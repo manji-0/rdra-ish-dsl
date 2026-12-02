@@ -1141,6 +1141,33 @@ holds(SettlementSigned, Settlement.status == agreed).along(Claim, ClaimCase, Set
 applies_to(SettlementSigned, CompleteClaim)
 ```
 
+**Branching paths.** A path may end in a brace of sibling entities: `.along(A, B, {C, D})`
+follows `A` to `B` once, then joins `C` and `D` each from that `B` row. Each path entity is one
+row, so a body that compares `C` and `D` reads two siblings of the same parent. Two conditions
+with paths `.along(A, B, C)` and `.along(A, B, D)` read the same `B` only when `A` is a row the
+use case binds; from an entity it does not bind, each condition finds its own `B`.
+
+```rdra
+// The microblog starts a refresh only for a grant whose access token expired and whose
+// refresh token family is live.
+holds(CanRefresh, AccessToken.status == expired, RefreshToken.status in (active, rotated)).along(AppSession, Grant, {AccessToken, RefreshToken})
+applies_to(CanRefresh, StartRefresh)
+```
+
+- The brace ends the path, after at least one entity, and only a `holds` body takes it
+  (`AlongBranchOutsideHolds`, `AlongBranchWithoutStem`). `.role(role)` after the `.along`
+  picks the key of any hop, the braced ones included.
+- A brace of one entity is the path without the brace: `.along(A, {B})` is `.along(A, B)`.
+- A braced entity named twice, or already on the path, is the error `AlongBranchRepeated`. The
+  guard reads one row per entity, so a second branch to it would join the same row, never a
+  second one.
+- A `.has` / `.none` / `.at_most` / `.at_least` / `.exactly` that counts an entity on a branching
+  path is `AlongBranchCounted`: count it along a path with no brace, in a condition of its own.
+- Unknown entities in a brace, and a braced entity no key joins to the entity before the brace,
+  are reported as on a plain path.
+- An `after(UC).assert` atom on a braced entity reads the row the guard joins, through the
+  entity before the brace.
+
 **Quantified bodies.** A body may end in `.has(Related.col == v)` or `.none(Related.col == v)`:
 some, or no, related row matches. A bare entity, `.has(Related)` / `.none(Related)`, reads only
 the link. The rows are the present rows of the related entity the relate links to the bound

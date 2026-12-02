@@ -63,6 +63,10 @@ nothing is `UnbindableCondition`.
 - An entity two hops away needs the path:
   `holds(SettlementSigned, Settlement.status == agreed).along(Claim, ClaimCase, Settlement)`.
   Without it the guard reads any row, and `check` warns `UnjoinedGuardRead`.
+- Two siblings of one parent row take one path ending in a brace:
+  `holds(CanRefresh, AccessToken.status == expired, RefreshToken.status == active).along(AppSession, Grant, {AccessToken, RefreshToken})`.
+  Do not split it into two conditions with one path each: from a row the use case does not
+  bind, each finds its own parent.
 
 ## Effects
 

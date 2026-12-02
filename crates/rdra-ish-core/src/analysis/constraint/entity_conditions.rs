@@ -144,6 +144,7 @@ pub(crate) fn context_value_from_arg(
         PredicateArg::Transition { .. }
         | PredicateArg::Card(_)
         | PredicateArg::Int(_)
+        | PredicateArg::Branches(_)
         | PredicateArg::Expr(_) => None,
     }
 }
@@ -161,6 +162,7 @@ fn context_arg_id(arg: &PredicateArg) -> String {
         PredicateArg::Transition { .. } => "<transition>".to_string(),
         PredicateArg::Card(c) | PredicateArg::Int(c) => c.clone(),
         PredicateArg::Expr(_) => "<expr>".to_string(),
+        PredicateArg::Branches(_) => rdra_ish_syntax::format::format_predicate_arg(arg),
     }
 }
 

@@ -33,7 +33,8 @@ theorems that then become possible.
 | `Core₃` | variations and `chooses`, copies from the step's row and its parent | D4 clause 2, D8 copies and choices | `proofs/lean/RdraIsh/Deep/` |
 | `Core₄` | use cases over two entities one key joins: two rows a step binds, the child created under or moved to the parent it writes | D6 groups, D7, D8 owner effects | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` with `NoSwap` |
 | `Core₅` | split use cases and run marks, each step on one entity | D10 | `proofs/lean/RdraIsh/Deep/`; every theorem carried through `State.SameShape` |
-| `After` | `after(UC).assert`: on a row the use case's last step binds, on the row a guard's `.along` path joins to one (existentially, in the state after the step), or on every present row; guards along a path of one hop | D6 `.along`, D17 | `proofs/lean/RdraIsh/Deep/`; `guard_protects_after` |
+| `After` | `after(UC).assert`: on a row the use case's last step binds, on the row a guard's `.along` path joins to one (existentially, in the state after the step), or on every present row | D6 `.along`, D17 | `proofs/lean/RdraIsh/Deep/`; `guard_protects_after` |
+| Path guards | guards along `.along` paths of any length, plain or ending in a brace `.along(A, B, {C, D})`: `Model.paths`, each a list of nodes (a row the step binds or a witness, its atoms, and the earlier node it hangs off with the hop's key), read by `State.nodesHold`; `Model.succ` keeps a step of `Model.succBase` when its action's paths hold (`Model.pathsOk`). The local-check fragments `Core₀` to `Coreₛ` require `Model.pathFree`, so their theorems read `succBase` (`Model.succ_pathFree`) | D6 `.along` | `proofs/lean/RdraIsh/Deep/`; `nodesHold_brace`, `sibling_chain` |
 | `Core₆` | events and counted triggers, `drives`, the clock, split steps over two entities | D11, D12 | next |
 | Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
 
@@ -65,16 +66,38 @@ The models are every corpus case and formal-verification sample in the reference
 at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
 reference harness's random models: plain, keyed (keys and quantifiers), variant (variation
 columns and `chooses`), copy (copies from the row, its parent or the other row) and split (a
-use case split into two steps, D10), and 300 seeds of after models (`gen::after_model`: an
-`after` assertion on the row a guard's `.along` path joins, D17): 1,203 models, 290,391
-states and 1,799,427 edges on 2026-12-02, 152 of them with an `after` read along a guard's
-path and 11 of those broken, about seventeen seconds in Lean. `RDRA_LEAN_DEEP_SEEDS=<n>` draws
-more by hand. Outside the comparison: a copy into or from the other row of a two-entity step,
-a split step that writes two entities (Lean has no form for either), a guard along a path of
-more than one hop (Lean's `At` reads one hop), `invokes`, and what the reference refuses. A
-line whose guard reads a `.along` path is outside the local checks of the built system
-(`deep-compile-check`): the builder reads it as a witness the key links, not as the parent or
-child read the local checks restate.
+use case split into two steps, D10), 300 seeds of after models (`gen::after_model`: an
+`after` assertion on the row a guard's `.along` path joins, D17), and 200 seeds of path models
+(`gen::path_model`: a guard along a walk of two to four entities of a tree of keys, at times
+ending in a brace of two or three siblings, at times comparing an entity off the path, some
+with an `after` read along it): 1,476 models, 375,723 states and 2,302,368 edges on
+2026-12-02, 274 of them with an `after` read along a guard's path and 19 of those broken, 218
+with a guard path of two hops or more and 95 with a branching one, about twenty-five seconds
+in Lean. `dump_deep_models` asserts floors of 100 and 40 for the last two.
+`RDRA_LEAN_DEEP_SEEDS=<n>` draws more by hand. Outside the comparison: a copy into or from
+the other row of a two-entity step, a split step that writes two entities (Lean has no form
+for either), a guard path through the other row's parent, a `.when` guard of a write along a
+path (Lean's `Model.paths` guards actions only), `invokes`, and what the reference refuses.
+
+The guards' paths are `Model.paths`, apart from the action they guard, so that no existing
+constructor changes: a path guard is a list of nodes, each a row the step binds (the step's
+row, the other row, or the parent the step's row names) or a witness, some present row of an
+entity in the state before the step, with the atoms on it and the earlier node it hangs off by
+a hop's key. A brace hangs each sibling off the entity before it, so the list is a tree, and
+an entity the body compares off the path hangs off none. `State.nodesHold` reads it as some
+choice of a row per witness, all at once, as `semref/interp.rs::nodes_hold` does; `Model.succ`
+keeps the steps of `Model.succBase` whose action's paths hold (`Model.pathsOk`). A parent of a
+created row on an `.optional()` key that a path binds is also written as a read of the
+parent with no atoms, so that `Act.readsParent` binds it, as D7 does for a parent a guard
+reads. A line whose guard reads a path is outside the local checks of the built system
+(`deep-compile-check` counts it apart): every local-check fragment requires
+`Model.pathFree`, and the builder compiles the path into witnesses the key links, which the
+local checks do not restate. `nodesHold_brace` proves that a path ending in a brace holds
+exactly when some choice of rows for the stem, read once, lets every sibling find its own row
+hanging off the stem's, and `sibling_chain` that a sibling so read is one hop of the
+`State.chain` an `after` assertion reads. The plant after the `after` one moves the hop of a
+path's last linked node, a braced sibling first, to a key no row has, on lines whose run has
+a step of that action, and requires `deep-check` to report each.
 
 ## What the deep embedding found
 

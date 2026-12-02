@@ -22,7 +22,7 @@ stateDiagram-v2
     %% transition usecase__SignOut
     state__AppSession_authenticated --> state__AppSession_logged_out : Sign out
     %% transition usecase__StartRefresh
-    state__AppSession_token_expired --> state__AppSession_refreshing : Start a refresh
+    state__AppSession_token_expired --> state__AppSession_refreshing : Start a refresh [The access token expired and its refresh token family is live]
     %% transition usecase__DropRevokedSession
     state__AppSession_token_expired --> state__AppSession_logged_out : Sign out a session whose token was revoked [The access token is revoked]
     %% transition usecase__SignOut

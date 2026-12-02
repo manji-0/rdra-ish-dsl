@@ -782,13 +782,14 @@ structure Core0 (M : Model) : Prop where
   other : ∀ a ∈ M.acts, a.other = none
   guards : ∀ a ∈ M.acts, ∀ g ∈ Act.guards a, ∀ rd ∈ g, rd.place = .param ∧ rd.quants = []
   copies : ∀ a ∈ M.acts, OwnCopies a
+  pathFree : M.pathFree = true
 
 theorem Core0.of {M : Model} (h : M.core0 = true) : Core0 M := by
   simp only [Model.core0, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true,
     Option.isNone_iff_eq_none, beq_iff_eq] at h
-  obtain ⟨⟨⟨hs, hk⟩, -⟩, ha⟩ := h
+  obtain ⟨⟨⟨⟨hs, hk⟩, -⟩, ha⟩, hpf⟩ := h
   refine ⟨hs, hk, fun a hm => (ha a hm).1.1, fun a hm g hg rd hrd => ?_,
-    fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1⟩
+    fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1, hpf⟩
   simp only [Act.guards, List.mem_cons, List.mem_flatMap, List.mem_filterMap] at hg
   rcases hg with rfl | ⟨w, hw, c, hc, hcg⟩
   · exact (ha a hm).1.2 rd hrd
@@ -826,7 +827,8 @@ theorem succ_core0_label {M : Model} (hc : Core0 M) {m : Nat} {s t : State} (j :
   constructor
   · rintro ⟨l, h, rfl⟩
     have hsa : (l, t) ∈ M.succActs m s := by
-      unfold Model.succ at h
+      rw [Model.succ_pathFree hc.pathFree] at h
+      unfold Model.succBase at h
       rw [hc.splits] at h
       simpa using h
     rcases Model.mem_succActs hsa with ⟨a, e, k, os, r, ha, -, he, hk, hr, rfl, -, hos, hj⟩ |
@@ -838,7 +840,8 @@ theorem succ_core0_label {M : Model} (hc : Core0 M) {m : Nat} {s t : State} (j :
   · rintro ⟨a, hj, e, he, k, hk, r, hr, rfl⟩
     have ha := List.mem_of_getElem? hj
     refine ⟨{ act := j, slot := k }, ?_, rfl⟩
-    unfold Model.succ
+    rw [Model.succ_pathFree hc.pathFree]
+    unfold Model.succBase
     rw [hc.splits]
     simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil]
     unfold Model.succActs

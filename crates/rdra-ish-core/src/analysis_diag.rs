@@ -62,6 +62,10 @@ pub(crate) fn arg_span(arg: &PredicateArg) -> Span {
             let right = expr_span(b);
             left.start..right.end
         }
+        PredicateArg::Branches(refs) => match (refs.first(), refs.last()) {
+            (Some(first), Some(last)) => first.span.start..last.span.end,
+            _ => 0..0,
+        },
         PredicateArg::Lit(_)
         | PredicateArg::Transition { .. }
         | PredicateArg::Card(_)

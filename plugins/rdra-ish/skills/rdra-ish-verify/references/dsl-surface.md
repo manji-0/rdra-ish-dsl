@@ -186,7 +186,9 @@ invariant(Order, Payment).along(Order, Payment).when(Order.status == paid).then(
 - When two keys join one pair, name the key on every join with `.role(role)`, else
   `AmbiguousOwnerLink`, which prints the rewrite.
 - A `holds` guard that compares an entity no key joins to the use case's rows is
-  `UnjoinedGuardRead`: any row satisfies it. Add the `.along(...)` the warning names.
+  `UnjoinedGuardRead`: any row satisfies it. Add the `.along(...)` the warning names. For two
+  siblings of one parent, end the path in a brace: `.along(A, Parent, {B, C})`. Only a `holds`
+  body takes a brace (`AlongBranchOutsideHolds`).
 
 ## Null values
 

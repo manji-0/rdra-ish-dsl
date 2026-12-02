@@ -327,6 +327,18 @@ pub enum RdraError {
         reason: String,
     },
 
+    #[error("a brace `{{A, B}}` in `.along(...)` is for a `holds` body; `{pred}` takes a path with no brace\n  hint: write one `{pred}` per branch, each with `.along(..)` to its entity")]
+    AlongBranchOutsideHolds { pred: String },
+
+    #[error(".along({path}) has no entity before its brace to join the branches from\n  hint: name the entity the braced ones are joined to first, as in `.along(Parent, {{A, B}})`")]
+    AlongBranchWithoutStem { path: String },
+
+    #[error(".along({path}) names {entity} twice; a guard reads one row of each entity, so a second branch to it joins the same row\n  hint: drop the repeated branch, or name the sibling entity meant")]
+    AlongBranchRepeated { path: String, entity: String },
+
+    #[error("`.{method}(...)` counts {entity}, which is on a branching `.along(...)` path\n  hint: count it along a path with no brace, in a condition of its own")]
+    AlongBranchCounted { method: String, entity: String },
+
     #[error("`{pred}` has both `.global()` and `.along(...)`\n  hint: `.along(...)` limits the rule to related rows and `.global()` says it is meant for every combination; keep one")]
     GlobalWithAlong { pred: String },
 

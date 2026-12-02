@@ -44,7 +44,7 @@ and `RelyingParty` (`MemberAccount`, `AppSession`, `Post`, `Like`):
 | RP | `CompleteSignIn` | `AppSession` authorizing → authenticated | the access token valid |
 | OP | `ExpireAccessToken` | access token valid → expired | (a timer) |
 | RP | `NoticeExpiredToken` | `AppSession` authenticated → token_expired | the access token expired |
-| RP | `StartRefresh` | `AppSession` token_expired → refreshing | |
+| RP | `StartRefresh` | `AppSession` token_expired → refreshing | the access token expired and its refresh token live, on one grant |
 | OP | `RefreshTokens` | access token expired → valid; refresh token → rotated | the session refreshing |
 | RP | `ResumeSession` | `AppSession` refreshing → authenticated | the access token valid |
 | OP | `DetectRefreshTokenReuse` | refresh token rotated → revoked; access token → revoked | |
@@ -53,6 +53,11 @@ and `RelyingParty` (`MemberAccount`, `AppSession`, `Post`, `Like`):
 | OP | `RevokeTokens` | access token and refresh token → revoked | the session logged_out |
 | RP | `DropRevokedSession` | `AppSession` → logged_out | the access token revoked |
 | RP | `ClearSession` | `AppSession` logged_out → anonymous | the refresh token revoked |
+
+`CanRefresh`, the guard of `StartRefresh`, compares the access token and the refresh token,
+siblings under `Grant`, in one condition. Its path ends in a brace,
+`.along(AppSession, Grant, {AccessToken, RefreshToken})` (#688), so both are the tokens of the
+session's own grant, and `check` reports no `UnjoinedGuardRead` for it.
 
 ## Scenarios
 

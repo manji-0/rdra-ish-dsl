@@ -167,9 +167,10 @@ theorem MS_acts_lt {M : Model} {j : Nat} (hj : j < M.acts.length) :
   simp [MS, List.getElem?_append_left hj]
 
 /-- An ordinary action's successors are those of the model without the split. -/
-theorem succActs_MS {M : Model} {m : Nat} {s t : State} {j : Nat} (hj : j < M.acts.length) :
+theorem succActs_MS {M : Model} {m : Nat} {s t : State} {j : Nat} (hp : M.pathFree = true)
+    (hj : j < M.acts.length) :
     (∃ l, (l, t) ∈ M.succActs m s ∧ l.act = j) ↔ ∃ l, (l, t) ∈ (MS M).succ m s ∧ l.act = j := by
-  rw [mem_succActs_at, mem_succ_at (M := MS M) (by rfl) j, MS_acts_lt hj, branch_MS]
+  rw [mem_succActs_at, mem_succ_at (M := MS M) (by rfl) hp j, MS_acts_lt hj, branch_MS]
 
 theorem eraseDups_of_nodup' : ∀ (l : List Nat), l.Nodup' = true → l.eraseDups = l
   | [], _ => rfl

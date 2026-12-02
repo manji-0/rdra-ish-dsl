@@ -590,12 +590,110 @@ def Model.splitSucc (M : Model) (m : Nat) (s : State) (u n : Nat) (sp : Split) (
             ({ act := u, slot := i, slot2 := some (1000 + n) },
               bound.foldl (fun t (x, j) => t.put x j ((t.row x j).setRun u next)) t)
 
-/-- The successors of `s`, each with its label (D13): those of the use cases (`succActs`) and
-those of every step of every split use case (`splitSucc`). -/
-def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
+/-! ## Guards along paths -/
+
+/-- The row a guard's path binds (D6), from the step's row `now` at slot `slot` of entity `ent`
+and the other row `other` of a two-entity step: the step's row, the other row, or the parent
+the step's row names on key `k`, which must be present in the pre-state `s`. A guard reads no
+earlier row. -/
+def Model.pathBound (M : Model) (s : State) (ent slot : Nat) (now : Row)
+    (other : Option (Nat × Row)) : Bound → Option (Nat × Row)
+  | .param => some (slot, now)
+  | .other => other
+  | .parent k =>
+    match M.ents[ent]?.bind (·.keys[k]?), now.owners.getD k none with
+    | some key, some p =>
+      if (s.row key.parent p).ex == .present then some (p, s.row key.parent p) else none
+    | _, _ => none
+  | .earlier _ => none
+
+/-- Hop `h` links the row `r` at slot `i` to the row `x` at slot `j`: `r`'s key names `x`
+(`up`), or `x`'s key names `r` (`down`). -/
+def Hop.links : Hop → Nat × Row → Nat × Row → Bool
+  | .up k _, (_, r), (j, _) => r.owners.getD k none == some j
+  | .down _ k, (i, _), (_, x) => x.owners.getD k none == some i
+
+/-- The rows a node may read: the one it binds, or every present row of its entity in `s`. -/
+def State.candidates (s : State) (bound : Bound → Option (Nat × Row)) : PathRow → List (Nat × Row)
+  | .bound b => (bound b).toList
+  | .witness e => (s.presentSlots e).map fun j => (j, s.row e j)
+
+/-- A node read on `x`, after the rows `chosen` for the nodes before it: `x` meets its atoms and
+its hop links the row of the node it hangs off to `x`. -/
+def PathNode.fits (n : PathNode) (chosen : List (Nat × Row)) (x : Nat × Row) : Bool :=
+  n.body.eval x.2 &&
+    match n.link with
+    | none => true
+    | some (p, h) => match chosen[p]? with
+      | some y => h.links y x
+      | none => false
+
+/-- The nodes `ns` hold after the rows `chosen` for the nodes before them, and `k` holds of the
+rows chosen for all: some candidate row per node, chosen in order, fits it (D6). -/
+def State.nodesHoldK (s : State) (bound : Bound → Option (Nat × Row))
+    (k : List (Nat × Row) → Bool) : List PathNode → List (Nat × Row) → Bool
+  | [], chosen => k chosen
+  | n :: ns, chosen =>
+    (s.candidates bound n.row).any fun x => n.fits chosen x && s.nodesHoldK bound k ns (chosen ++ [x])
+
+/-- A guard's path holds on the pre-state `s` (D6): some row for every witness, all chosen at
+once, with the rows the step binds, links every node to the one it hangs off and meets every
+node's atoms. -/
+def State.nodesHold (s : State) (bound : Bound → Option (Nat × Row)) (ns : PathGuard) : Bool :=
+  s.nodesHoldK bound (fun _ => true) ns []
+
+/-- The action step `l` takes: `Model.acts[l.act]`, or step `n` of split use case `l.act` for a
+label `1000 + n` (`Model.splitSucc`). -/
+def Model.stepAct (M : Model) (l : Label) : Option Act :=
+  match l.slot2 with
+  | some k => if 1000 ≤ k then (M.splits[l.act]?).bind (·.steps[k - 1000]?) else M.acts[l.act]?
+  | none => M.acts[l.act]?
+
+/-- Guard path `g` is one of the action step `l` takes (`Model.stepAct`). -/
+def GuardPath.of (g : GuardPath) (l : Label) : Bool :=
+  g.act == l.act && match l.slot2 with
+    | some k => if 1000 ≤ k then g.step == some (k - 1000) else g.step.isNone
+    | none => g.step.isNone
+
+/-- Step `l` from `s` to `t` meets the `.along(…)` paths of its action's guard, each read as the
+guard is (D6): on the step's row and the other row, after the step when created and before it
+otherwise, and on the pre-state `s` for the parent and every witness. -/
+def Model.pathsOk (M : Model) (s : State) (lt : Label × State) : Bool :=
+  let (l, t) := lt
+  match M.stepAct l with
+  | none => true
+  | some a =>
+    let now := if a.kind = .create then t.row a.ent l.slot else s.row a.ent l.slot
+    let other := match a.other, l.slot2 with
+      | some o, some j => some (j, if o.kind = .create then t.row o.ent j else s.row o.ent j)
+      | _, _ => none
+    (M.paths.filter (·.of l)).all fun g => s.nodesHold (M.pathBound s a.ent l.slot now other) g.nodes
+
+/-- No guard reads an `.along(…)` path: the models of the local-check fragments. -/
+def Model.pathFree (M : Model) : Bool := M.paths.isEmpty
+
+/-- The successors of `s` before the guards' paths are read, each with its label (D13): those of
+the use cases (`succActs`) and those of every step of every split use case (`splitSucc`). -/
+def Model.succBase (M : Model) (m : Nat) (s : State) : List (Label × State) :=
   M.succActs m s ++
     M.splits.zipIdx.flatMap fun (sp, u) =>
       sp.steps.zipIdx.flatMap fun (a, n) => M.splitSucc m s u n sp a
+
+/-- The successors of `s`, each with its label (D13): those of `succBase` whose step meets the
+`.along(…)` paths of its action's guard (`pathsOk`). -/
+def Model.succ (M : Model) (m : Nat) (s : State) : List (Label × State) :=
+  (M.succBase m s).filter (M.pathsOk s)
+
+/-- Without paths, every successor of `succBase` is one. -/
+theorem Model.succ_pathFree {M : Model} (h : M.pathFree = true) (m : Nat) (s : State) :
+    M.succ m s = M.succBase m s := by
+  simp only [Model.pathFree, List.isEmpty_iff] at h
+  unfold Model.succ
+  apply List.filter_eq_self.mpr
+  rintro ⟨l, t⟩ -
+  cases ha : M.stepAct l with
+  | none => simp [Model.pathsOk, ha]
+  | some a => simp [Model.pathsOk, ha, h]
 
 /-- The transition system `T_β(M)` of D13, as an `LTS`. -/
 def Model.lts (M : Model) (β : Bounds) : LTS State Label where

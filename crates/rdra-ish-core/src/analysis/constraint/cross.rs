@@ -368,21 +368,66 @@ pub(crate) fn add_condition_entities_to_scope(
     }
 }
 
+/// The `.along(..)` of `chain`: its call index, its entities, and how many of them a brace
+/// at the end names (0 for a brace of one entity). A brace where `branching` is false, with
+/// no entity before it, or naming an entity twice or one before it is reported, and its
+/// entities are left out.
 fn collect_cross_along_path(
     model: &SemanticModel,
     pred: &str,
     chain: &[ChainCall],
+    branching: bool,
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
-) -> Option<(usize, Vec<EntityKey>)> {
+) -> Option<(usize, Vec<EntityKey>, usize)> {
     let at = chain.iter().position(|cc| cc.name == "along")?;
     let mut path = Vec::new();
+    let mut braced = Vec::new();
     for arg in &chain[at].args {
-        if let Some(entity) = resolve_entity_scope_arg(model, pred, arg, ctx, diags) {
-            path.push(entity);
+        let PredicateArg::Branches(refs) = arg else {
+            if let Some(entity) = resolve_entity_scope_arg(model, pred, arg, ctx, diags) {
+                path.push(entity);
+            }
+            continue;
+        };
+        for qref in refs {
+            let arg = PredicateArg::Ref(qref.clone());
+            braced.extend(resolve_entity_scope_arg(model, pred, &arg, ctx, diags));
+        }
+        let written = || {
+            let args: Vec<String> = (chain[at].args.iter())
+                .map(rdra_ish_syntax::format::format_predicate_arg)
+                .collect();
+            args.join(", ")
+        };
+        let err = if !branching {
+            Some(RdraError::AlongBranchOutsideHolds {
+                pred: pred.to_string(),
+            })
+        } else if path.is_empty() {
+            Some(RdraError::AlongBranchWithoutStem { path: written() })
+        } else {
+            let mut seen = path.clone();
+            braced
+                .iter()
+                .find(|ek| {
+                    let again = seen.contains(ek);
+                    seen.push(**ek);
+                    again
+                })
+                .map(|ek| RdraError::AlongBranchRepeated {
+                    path: written(),
+                    entity: model.entities[*ek].id.clone(),
+                })
+        };
+        if let Some(err) = err {
+            push_error(ctx, diags, chain[at].span.clone(), err);
+            braced.clear();
         }
     }
-    Some((at, path))
+    let branches = if braced.len() > 1 { braced.len() } else { 0 };
+    path.extend(braced);
+    Some((at, path, branches))
 }
 
 /// The scope of a cross-entity `forbidden`, `invariant` or `property`, from the chain of the
@@ -396,21 +441,23 @@ pub(crate) fn cross_scope_semantics_from_chain(
     diags: &mut Vec<Diagnostic>,
 ) -> CrossConstraintScope {
     report_leading_by(chain, ctx, diags);
-    along_scope(model, pred, chain, ctx, diags)
+    along_scope(model, pred, chain, false, ctx, diags)
 }
 
 /// The `.along(..)` path of a statement and the selectors of its hops, or `GlobalProduct`
-/// without one.
+/// without one. `branching`: the statement is a `holds` body, whose path may end in a brace.
 pub(crate) fn along_scope(
     model: &SemanticModel,
     pred: &str,
     chain: &[ChainCall],
+    branching: bool,
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
 ) -> CrossConstraintScope {
-    match collect_cross_along_path(model, pred, chain, ctx, diags) {
-        Some((at, path)) => CrossConstraintScope::RelationPath {
+    match collect_cross_along_path(model, pred, chain, branching, ctx, diags) {
+        Some((at, path, branches)) => CrossConstraintScope::RelationPath {
             path,
+            branches,
             by: selectors(chain, Some(at)),
             links: Vec::new(),
         },

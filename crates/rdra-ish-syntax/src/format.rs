@@ -691,7 +691,7 @@ fn format_chain_call(chain: &ChainCall) -> String {
     format!(".{}({})", chain.name, args)
 }
 
-fn format_predicate_arg(arg: &PredicateArg) -> String {
+pub fn format_predicate_arg(arg: &PredicateArg) -> String {
     match arg {
         PredicateArg::Ref(qref) => format_qref(qref),
         PredicateArg::Lit(value) => quote_string(value),
@@ -699,6 +699,10 @@ fn format_predicate_arg(arg: &PredicateArg) -> String {
         PredicateArg::Transition { from, to } => format!("{} -> {to}", format_sources(from)),
         PredicateArg::Card(card) => card.clone(),
         PredicateArg::Int(n) => n.clone(),
+        PredicateArg::Branches(refs) => {
+            let refs: Vec<String> = refs.iter().map(format_qref).collect();
+            format!("{{{}}}", refs.join(", "))
+        }
     }
 }
 

@@ -27,7 +27,7 @@ def Model.core2a (M : Model) : Bool :=
   M.splits.isEmpty &&
     M.ents.zipIdx.all (fun (e, i) => e.keys.all fun k => k.parent != i && k.parent < M.ents.length) &&
     M.ents.all (fun e => (e.keys.map (·.parent)).Nodup') &&
-    M.acts.all fun a =>
+    (M.acts.all fun a =>
       a.other.isNone &&
         (a.guard.all fun r =>
           (r.quants.all fun q => match q.linked with | .up _ => false | _ => true) &&
@@ -41,7 +41,8 @@ def Model.core2a (M : Model) : Bool :=
           | .free _ => true
           | .other => false) &&
         a.writes.all fun w => w.choices.all fun c =>
-          (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
+          (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)) &&
+    M.pathFree
 
 /-- A built guard that reads the parent through owner var `ov`: its body but the owner test. -/
 def isParentRead : Pred → Option (Nat × Nat × List Pred)

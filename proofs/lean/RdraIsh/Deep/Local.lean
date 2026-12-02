@@ -77,11 +77,12 @@ def Src.isOwn : Src → Bool
 def Model.core0 (M : Model) : Bool :=
   M.splits.isEmpty && M.ents.all (·.keys.isEmpty) &&
     M.ents.all (·.cols.all fun c => c.variationValues.isNone) &&
-    M.acts.all fun a =>
+    (M.acts.all fun a =>
       a.other.isNone &&
         (a.guard.all fun r => r.place == .param && r.quants.isEmpty) &&
         a.writes.all fun w => w.choices.all fun c =>
-          (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)
+          (c.copy.all Src.isOwn) && (c.guard.all fun g => g.all fun r => r.place == .param && r.quants.isEmpty)) &&
+    M.pathFree
 
 /-- A guard on the step's row alone, read on `x`. -/
 def rowHolds (x : Row) (g : Guard) : Bool := g.all (·.body.eval x)

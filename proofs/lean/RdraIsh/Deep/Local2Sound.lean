@@ -288,14 +288,15 @@ structure Core2a (M : Model) : Prop where
     isChildPlace rd.place = true ∨ isFreePlace rd.place = true
   createParents : ∀ a ∈ M.acts, a.kind = .create → ∀ rd ∈ a.guard, ∀ ki, rd.place = .parent ki →
     ∃ key, M.ents[a.ent]?.bind (·.keys[ki]?) = some key ∧ key.optional = false
+  pathFree : M.pathFree = true
 
 theorem Core2a.of (h : M.core2a = true) : Core2a M := by
   simp only [Model.core2a, Bool.and_eq_true, List.all_eq_true, List.isEmpty_iff,
     Option.isNone_iff_eq_none] at h
-  obtain ⟨⟨⟨hs, -⟩, -⟩, ha⟩ := h
+  obtain ⟨⟨⟨⟨hs, -⟩, -⟩, ha⟩, hpf⟩ := h
   refine ⟨hs, fun a hm => (ha a hm).1.1, fun a hm w hw c hc => ((ha a hm).2 w hw c hc).1,
     fun a hm w hw c hc g hg rd hrd => ?_, fun a hm rd hrd q hq kk => ?_,
-    fun a hm rd hrd => ?_, fun a hm hcr rd hrd ki hki => ?_⟩
+    fun a hm rd hrd => ?_, fun a hm hcr rd hrd ki hki => ?_, hpf⟩
   · have := ((ha a hm).2 w hw c hc).2
     rw [hg] at this
     simp only [Option.all_some, List.all_eq_true, Bool.and_eq_true, beq_iff_eq,
@@ -384,7 +385,8 @@ theorem succ_core2a_label {M : Model} (hc : Core2a M) {m : Nat} {s t : State} (j
   constructor
   · rintro ⟨l, h, rfl⟩
     have hsa : (l, t) ∈ M.succActs m s := by
-      unfold Model.succ at h
+      rw [Model.succ_pathFree hc.pathFree] at h
+      unfold Model.succBase at h
       rw [hc.splits] at h
       simpa using h
     rcases Model.mem_succActs hsa with ⟨a, e, k, os, r, ha, -, he, hk, hr, rfl, hdel, hos, hj⟩ |
@@ -398,7 +400,8 @@ theorem succ_core2a_label {M : Model} (hc : Core2a M) {m : Nat} {s t : State} (j
   · rintro ⟨a, hj, e, he, k, hk, hdel, os, hos, hpc, r, hr, rfl⟩
     have ha := List.mem_of_getElem? hj
     refine ⟨{ act := j, slot := k }, ?_, rfl⟩
-    unfold Model.succ
+    rw [Model.succ_pathFree hc.pathFree]
+    unfold Model.succBase
     rw [hc.splits]
     simp only [List.zipIdx_nil, List.flatMap_nil, List.append_nil]
     unfold Model.succActs
