@@ -8,7 +8,7 @@ use rdra_ish_syntax::ast::{Ast, Item, Span};
 use tower_lsp::lsp_types::{CodeLens, Command, Location, Url};
 
 use crate::convert::{byte_offset_to_position, span_to_range};
-use crate::refs::{ast_references, instance_id_span};
+use crate::refs::{instance_id_span, reference_kind, typed_references};
 use crate::uri::ClientUris;
 
 pub fn code_lenses(
@@ -99,7 +99,7 @@ fn reference_index<'a>(analysis: &'a WorkspaceAnalysis, uris: &ClientUris) -> Re
     }
 
     let mut index = ReferenceIndex::new();
-    for (path, text, ast) in &analysis.program.sources {
+    for (source, (path, text, ast)) in analysis.program.sources.iter().enumerate() {
         let Ok(uri) = uris.uri(path) else {
             continue;
         };
@@ -109,12 +109,13 @@ fn reference_index<'a>(analysis: &'a WorkspaceAnalysis, uris: &ClientUris) -> Re
                 push(inst.kind.name(), &inst.id, instance_id_span(inst, text));
             }
         }
-        for qref in ast_references(ast) {
+        for (qref, fixed) in typed_references(ast) {
             let Some(id) = qref.parts.last() else {
                 continue;
             };
-            match &qref.kind_qualifier {
-                Some(kind) => push(kind.name(), id, qref.span.clone()),
+            // As the analysis read it; one it resolved to nothing counts for every kind.
+            match reference_kind(&analysis.model, source, qref, fixed) {
+                Some(kind) => push(kind, id, qref.span.clone()),
                 None => {
                     for kind in kinds_by_id.get(id.as_str()).into_iter().flatten() {
                         push(kind, id, qref.span.clone());

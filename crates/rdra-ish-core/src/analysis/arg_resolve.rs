@@ -7,9 +7,16 @@ use crate::location::DiagCtxt;
 use crate::model::*;
 use rdra_ish_syntax::ast::*;
 
+/// The node `arg` names. `accepts` lists the kinds (`NodeRef::kind_tag`) the slot `arg` is
+/// written in takes, or is empty for a slot that takes any kind. A bare name that several
+/// declarations of different kinds share resolves to the one whose kind the slot takes: an
+/// actor and an entity named `Member` are `performs(Member, ..)`'s actor and
+/// `reads(.., Member)`'s entity. It is ambiguous only when the slot takes more than one of
+/// them; `kind::Name` picks one anywhere.
 pub(crate) fn resolve_arg(
     model: &SemanticModel,
     arg: &PredicateArg,
+    accepts: &[&str],
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<NodeRef> {
@@ -20,7 +27,7 @@ pub(crate) fn resolve_arg(
         | PredicateArg::Int(_)
         | PredicateArg::Branches(_) => None,
         PredicateArg::Expr(_) => None,
-        PredicateArg::Ref(qref) => resolve_qref(model, qref, ctx, diags),
+        PredicateArg::Ref(qref) => resolve_qref(model, qref, accepts, ctx, diags),
     }
 }
 
@@ -142,10 +149,31 @@ fn resolve_from_bindings(
     bindings: &[FlatBinding],
     qref: &QRef,
     display: &str,
+    accepts: &[&str],
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<NodeRef> {
     let kind = qref.kind_qualifier.as_ref();
+
+    if kind.is_none() {
+        match by_slot_kind(model, bindings, accepts).as_slice() {
+            [] => {}
+            [only] => return Some(only.clone()),
+            several => {
+                let kinds: Vec<&str> = several.iter().map(NodeRef::kind_tag).collect();
+                push_error(
+                    ctx,
+                    diags,
+                    qref.span.clone(),
+                    RdraError::AmbiguousReference {
+                        id: bindings[0].canonical_id.clone(),
+                        kinds: kinds.join(", "),
+                    },
+                );
+                return None;
+            }
+        }
+    }
 
     if let Some(kind) = kind {
         let mut found = None;
@@ -265,9 +293,28 @@ fn resolve_from_bindings(
     }
 }
 
+/// The distinct nodes `bindings` name whose kind is one of `accepts`, each found as
+/// `kind::Name` would find it. Empty when `accepts` is: the slot then resolves as before, and
+/// so does a name no declaration of an accepted kind answers (reported as undefined, as an
+/// ambiguity, or as a type mismatch, as without a slot kind).
+fn by_slot_kind(model: &SemanticModel, bindings: &[FlatBinding], accepts: &[&str]) -> Vec<NodeRef> {
+    let mut found: Vec<NodeRef> = Vec::new();
+    for kind in accepts.iter().filter_map(|tag| Kind::from_name(tag)) {
+        for binding in bindings {
+            if let Some(node) = resolve_binding(model, binding, Some(&kind)) {
+                if !found.contains(&node) {
+                    found.push(node);
+                }
+            }
+        }
+    }
+    found
+}
+
 fn resolve_qref(
     model: &SemanticModel,
     qref: &QRef,
+    accepts: &[&str],
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<NodeRef> {
@@ -331,5 +378,7 @@ fn resolve_qref(
             .unwrap_or_else(|| qref.parts.join("."))
     };
 
-    resolve_from_bindings(model, &bindings, qref, &display, ctx, diags)
+    let node = resolve_from_bindings(model, &bindings, qref, &display, accepts, ctx, diags)?;
+    (model.resolved_refs).record(ctx.source_id, &qref.span, node.kind_tag());
+    Some(node)
 }

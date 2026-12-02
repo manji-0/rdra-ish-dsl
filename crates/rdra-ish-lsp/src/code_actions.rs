@@ -218,9 +218,11 @@ mod tests {
 
     #[test]
     fn offers_kind_qualifier_for_ambiguous_reference() {
+        // `contains`' second slot takes a use case and an API alike (#689).
         let src = r#"usecase Book "Book"
-actor Book "Actor Book"
-performs(Book, Book)
+api Book "Api Book"
+contains(Shop, Book)
+buc Shop "Shop"
 "#;
         let root = std::env::temp_dir().join("rdra-code-action-test");
         let _ = std::fs::create_dir_all(&root);
@@ -237,11 +239,11 @@ performs(Book, Book)
         let range = Range {
             start: Position {
                 line: 2,
-                character: 10,
+                character: 15,
             },
             end: Position {
                 line: 2,
-                character: 14,
+                character: 19,
             },
         };
         let actions = code_actions(&analysis, source_id, src, uri, range);
@@ -249,7 +251,7 @@ performs(Book, Book)
             let CodeActionOrCommand::CodeAction(action) = action else {
                 return false;
             };
-            action.title.contains("usecase::Book") || action.title.contains("actor::Book")
+            action.title.contains("usecase::Book") || action.title.contains("api::Book")
         }));
 
         std::fs::remove_file(&file).ok();

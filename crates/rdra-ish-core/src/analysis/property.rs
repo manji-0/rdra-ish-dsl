@@ -147,7 +147,7 @@ fn fair_use_cases(
         let first = !decl.chain[..index].iter().any(|c| c.name == "fair");
         let mut well_formed = first && !cc.args.is_empty();
         for arg in &cc.args {
-            match resolve_arg(model, arg, ctx, diags) {
+            match resolve_arg(model, arg, &["usecase"], ctx, diags) {
                 Some(NodeRef::UseCase(uk)) if !fair.contains(&uk) => fair.push(uk),
                 // resolve_arg already reported an undefined or ambiguous reference.
                 None if matches!(arg, PredicateArg::Ref(_)) => ok = false,

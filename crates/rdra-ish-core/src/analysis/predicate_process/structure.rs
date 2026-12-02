@@ -57,7 +57,7 @@ pub(crate) fn process_dto_maps_predicate(
         parts: vec![dto_id.clone()],
         span: qref.span.clone(),
     });
-    let dto = match resolve_arg(model, &head, ctx, diags) {
+    let dto = match resolve_arg(model, &head, &["dto"], ctx, diags) {
         Some(NodeRef::Dto(dto)) => dto,
         Some(other) => {
             let err = RdraError::TypeMismatch {
@@ -237,7 +237,7 @@ fn mapped_column(
         parts: path.to_vec(),
         span: qref.span.clone(),
     });
-    let entity = match resolve_arg(model, &qualifier, ctx, diags) {
+    let entity = match resolve_arg(model, &qualifier, &["entity"], ctx, diags) {
         Some(NodeRef::Entity(entity)) => entity,
         Some(other) => {
             let err = RdraError::TypeMismatch {

@@ -1,6 +1,6 @@
 //! Hover documentation for symbols and predicates.
 
-use rdra_ish_core::{LookupResult, SemanticModel};
+use rdra_ish_core::{SemanticModel, SourceId};
 use rdra_ish_syntax::ast::{Ast, Kind};
 use tower_lsp::lsp_types::{
     Hover, HoverContents, MarkupContent, MarkupKind, SignatureHelp, SignatureInformation,
@@ -9,10 +9,15 @@ use tower_lsp::lsp_types::{
 use crate::predicates::{
     format_predicate_signature, predicate_call_context, predicate_signature_parameters,
 };
-use crate::refs::{reference_at_offset, ReferenceAt};
+use crate::refs::{reference_at_offset, reference_kind, ReferenceAt};
 
-pub fn hover_content(model: &SemanticModel, ast: &Ast, offset: usize) -> Option<Hover> {
-    if let Some(markup) = symbol_hover(model, ast, offset) {
+pub fn hover_content(
+    model: &SemanticModel,
+    source: SourceId,
+    ast: &Ast,
+    offset: usize,
+) -> Option<Hover> {
+    if let Some(markup) = symbol_hover(model, source, ast, offset) {
         return Some(Hover {
             contents: HoverContents::Markup(markup),
             range: None,
@@ -60,22 +65,19 @@ pub fn signature_help(source: &str, offset: usize) -> Option<SignatureHelp> {
     })
 }
 
-fn symbol_hover(model: &SemanticModel, ast: &Ast, offset: usize) -> Option<MarkupContent> {
+fn symbol_hover(
+    model: &SemanticModel,
+    source: SourceId,
+    ast: &Ast,
+    offset: usize,
+) -> Option<MarkupContent> {
     let reference = reference_at_offset(ast, offset)?;
     let (kind, id) = match reference {
         ReferenceAt::Declaration { kind, id } => (kind.to_string(), id.to_string()),
-        ReferenceAt::Symbol(qref) => {
+        ReferenceAt::Symbol(qref, fixed) => {
             let id = qref.parts.last()?.clone();
-            let kind = if let Some(kind) = &qref.kind_qualifier {
-                kind.name().to_string()
-            } else {
-                let node = match model.symbols.lookup(&id) {
-                    LookupResult::Found(node) => node,
-                    _ => return None,
-                };
-                node.kind_tag().to_string()
-            };
-            (kind, id)
+            let kind = reference_kind(model, source, qref, fixed)?;
+            (kind.to_string(), id)
         }
     };
 
@@ -112,7 +114,7 @@ mod tests {
         assert!(errs.is_empty());
         let (model, _) = build_model(&ast);
         let offset = src.find("Book").unwrap();
-        let hover = hover_content(&model, &ast, offset).expect("hover");
+        let hover = hover_content(&model, 0, &ast, offset).expect("hover");
         let markup = match hover.contents {
             HoverContents::Markup(markup) => markup,
             _ => panic!("expected markup"),
@@ -133,14 +135,14 @@ combines(CopayDue, Method)
         assert!(errs.is_empty());
         let (model, _) = build_model(&ast);
         let offset = src.find("CopayDue").unwrap();
-        let hover = hover_content(&model, &ast, offset).expect("hover");
+        let hover = hover_content(&model, 0, &ast, offset).expect("hover");
         let HoverContents::Markup(markup) = hover.contents else {
             panic!("expected markup");
         };
         assert!(markup.value.contains("condition"), "{}", markup.value);
         assert!(markup.value.contains("A copay is due"), "{}", markup.value);
         let offset = src.find("combines").unwrap();
-        let hover = hover_content(&model, &ast, offset).expect("hover");
+        let hover = hover_content(&model, 0, &ast, offset).expect("hover");
         let HoverContents::Markup(markup) = hover.contents else {
             panic!("expected markup");
         };
@@ -161,7 +163,7 @@ performs(Staff, Book)
         assert!(errs.is_empty());
         let (model, _) = build_model(&ast);
         let offset = program.find("performs").unwrap();
-        let hover = hover_content(&model, &ast, offset).expect("hover");
+        let hover = hover_content(&model, 0, &ast, offset).expect("hover");
         let markup = match hover.contents {
             HoverContents::Markup(markup) => markup,
             _ => panic!("expected markup"),

@@ -1,6 +1,6 @@
 //! Reference lookup at a cursor position.
 
-use rdra_ish_core::{DeclSite, LookupResult, SemanticModel};
+use rdra_ish_core::{DeclSite, LookupResult, SemanticModel, SourceId};
 
 /// The symbol kind of a `relate` key's role: declared by `relate(..).role(x)`, referred to
 /// by the `.role(x)` that picks the key of a join.
@@ -18,8 +18,13 @@ pub struct SymbolTarget {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReferenceAt<'a> {
-    Symbol(&'a QRef),
-    Declaration { kind: &'static str, id: &'a str },
+    /// A reference, and the kind its position alone fixes (the entity of `Entity.column`, the
+    /// use case of `.in_run(..)`), if any.
+    Symbol(&'a QRef, Option<&'static str>),
+    Declaration {
+        kind: &'static str,
+        id: &'a str,
+    },
 }
 
 pub fn reference_at_offset(ast: &Ast, offset: usize) -> Option<ReferenceAt<'_>> {
@@ -38,36 +43,59 @@ pub fn reference_at_offset(ast: &Ast, offset: usize) -> Option<ReferenceAt<'_>> 
             );
         }
     }
-    for qref in ast_references(ast) {
+    for (qref, fixed) in typed_references(ast) {
         consider(
             &mut best,
             offset,
             qref.span.clone(),
-            ReferenceAt::Symbol(qref),
+            ReferenceAt::Symbol(qref, fixed),
         );
     }
 
     best.map(|(_, reference)| reference)
 }
 
-pub fn resolve_decl_site(model: &SemanticModel, reference: ReferenceAt<'_>) -> Option<DeclSite> {
+/// The kind of the declaration `qref`, written in file `source`, names, as the analysis read
+/// it: the kind it is qualified with, the kind its position fixes (`fixed`), the kind the
+/// analysis resolved it to there (a bare name that several kinds share resolves by the slot
+/// it is written in, #689), or else the kind of the one declaration of that id.
+pub fn reference_kind(
+    model: &SemanticModel,
+    source: SourceId,
+    qref: &QRef,
+    fixed: Option<&'static str>,
+) -> Option<&'static str> {
+    if let Some(kind) = qref.kind_qualifier {
+        return Some(kind.name());
+    }
+    if fixed.is_some() {
+        return fixed;
+    }
+    if let Some(kind) = model.resolved_refs.kind(source, &qref.span) {
+        return Some(kind);
+    }
+    match model.symbols.lookup(qref.parts.last()?) {
+        LookupResult::Found(node) => Some(node.kind_tag()),
+        _ => None,
+    }
+}
+
+pub fn resolve_decl_site(
+    model: &SemanticModel,
+    source: SourceId,
+    reference: ReferenceAt<'_>,
+) -> Option<DeclSite> {
     match reference {
         ReferenceAt::Declaration { kind, id } => {
             model.decl_sites.get(Kind::from_name(kind)?, id).cloned()
         }
-        ReferenceAt::Symbol(qref) => {
+        ReferenceAt::Symbol(qref, fixed) => {
             let id = qref.parts.last()?;
-            let kind = if let Some(kind) = qref.kind_qualifier {
-                kind
-            } else {
-                let node = match model.symbols.lookup(id) {
-                    LookupResult::Found(node) => node,
-                    _ => return role_site(model, qref),
-                };
-                // A state has no declaration of its own.
-                node.kind()?
+            let Some(kind) = reference_kind(model, source, qref, fixed) else {
+                return role_site(model, qref);
             };
-            model.decl_sites.get(kind, id).cloned()
+            // A state has no declaration of its own.
+            model.decl_sites.get(Kind::from_name(kind)?, id).cloned()
         }
     }
 }
@@ -97,48 +125,63 @@ fn role_name<'a>(model: &SemanticModel, qref: &'a QRef) -> Option<&'a str> {
     .then_some(id.as_str())
 }
 
-pub fn symbol_target(model: &SemanticModel, reference: ReferenceAt<'_>) -> Option<SymbolTarget> {
+pub fn symbol_target(
+    model: &SemanticModel,
+    source: SourceId,
+    reference: ReferenceAt<'_>,
+) -> Option<SymbolTarget> {
     match reference {
         ReferenceAt::Declaration { kind, id } => Some(SymbolTarget {
             kind: kind.to_string(),
             id: id.to_string(),
         }),
-        ReferenceAt::Symbol(qref) => {
+        ReferenceAt::Symbol(qref, fixed) => {
             let id = qref.parts.last()?.clone();
-            let kind = if let Some(kind) = &qref.kind_qualifier {
-                kind.name().to_string()
-            } else {
-                let node = match model.symbols.lookup(&id) {
-                    LookupResult::Found(node) => node,
-                    _ => {
-                        return role_name(model, qref).map(|id| SymbolTarget {
-                            kind: ROLE_KIND.to_string(),
-                            id: id.to_string(),
-                        })
-                    }
-                };
-                node.kind_tag().to_string()
+            let Some(kind) = reference_kind(model, source, qref, fixed) else {
+                return role_name(model, qref).map(|id| SymbolTarget {
+                    kind: ROLE_KIND.to_string(),
+                    id: id.to_string(),
+                });
             };
-            Some(SymbolTarget { kind, id })
+            Some(SymbolTarget {
+                kind: kind.to_string(),
+                id,
+            })
         }
     }
 }
 
-pub fn find_symbol_references(ast: &Ast, target: &SymbolTarget) -> Vec<Span> {
-    references_to(ast, target)
+pub fn find_symbol_references(
+    model: &SemanticModel,
+    source: SourceId,
+    ast: &Ast,
+    target: &SymbolTarget,
+) -> Vec<Span> {
+    references_to(model, source, ast, target)
         .into_iter()
         .map(|qref| qref.span.clone())
         .collect()
 }
 
-/// The references in `ast` to `target`. A role is referred to only where a role is written,
-/// in `relate(..).role(x)` and in a `.role(x)` that picks a key, so a value or a medium
-/// spelled the same is not one of them.
-pub fn references_to<'a>(ast: &'a Ast, target: &SymbolTarget) -> Vec<&'a QRef> {
+/// The references in `ast`, file `source` of `model`, to `target`: those the analysis read as
+/// it (`reference_kind`), and those of its id it resolved to nothing, as in a file being
+/// typed. A role is referred to only where a role is written, in `relate(..).role(x)` and in
+/// a `.role(x)` that picks a key, so a value or a medium spelled the same is not one of them.
+pub fn references_to<'a>(
+    model: &SemanticModel,
+    source: SourceId,
+    ast: &'a Ast,
+    target: &SymbolTarget,
+) -> Vec<&'a QRef> {
     if target.kind != ROLE_KIND {
-        return ast_references(ast)
+        return typed_references(ast)
             .into_iter()
-            .filter(|qref| qref_matches_target(qref, target))
+            .filter(|(qref, fixed)| {
+                qref_matches_target(qref, target)
+                    && reference_kind(model, source, qref, *fixed)
+                        .is_none_or(|kind| kind == target.kind)
+            })
+            .map(|(qref, _)| qref)
             .collect();
     }
     let mut refs = Vec::new();
@@ -168,6 +211,16 @@ pub fn references_to<'a>(ast: &'a Ast, target: &SymbolTarget) -> Vec<&'a QRef> {
 /// up, lists or renames a reference reads this one list, so a chain method added later
 /// is covered without touching the features.
 pub fn ast_references(ast: &Ast) -> Vec<&QRef> {
+    typed_references(ast)
+        .into_iter()
+        .map(|(qref, _)| qref)
+        .collect()
+}
+
+/// `ast_references`, each with the kind its position alone fixes: an entity for the entity
+/// of `Entity.column` and of a mark, a use case for `.in_run(..)`'s, an event for
+/// `.raised(..)`'s; `None` for an argument, whose kind the analysis resolves by its slot.
+pub fn typed_references(ast: &Ast) -> Vec<(&QRef, Option<&'static str>)> {
     let mut refs = Vec::new();
     for item in &ast.items {
         match item {
@@ -198,19 +251,26 @@ pub fn ast_references(ast: &Ast) -> Vec<&QRef> {
                 if let AstTemporalFormula::Unchanged { columns, .. } = &prop.formula {
                     for operand in columns {
                         if let Operand::QualifiedColumn(col) = operand {
-                            refs.push(&col.entity);
+                            refs.push((&col.entity, Some(ENTITY)));
                         }
                     }
                 }
                 collect_chain_references(&prop.chain, &mut refs);
             }
-            Item::Instance(_) | Item::Import(_) | Item::Module(_, _) => {}
+            // `@per(Parent)` names the parent entity.
+            Item::Instance(inst) => refs.extend(inst.per.iter().map(|q| (q, Some(ENTITY)))),
+            Item::Import(_) | Item::Module(_, _) => {}
         }
     }
     refs
 }
 
-fn collect_chain_references<'a>(chain: &'a [ChainCall], refs: &mut Vec<&'a QRef>) {
+/// The kind name of an entity, which the entity part of `Entity.column` always names.
+const ENTITY: &str = "entity";
+
+type Typed<'a> = Vec<(&'a QRef, Option<&'static str>)>;
+
+fn collect_chain_references<'a>(chain: &'a [ChainCall], refs: &mut Typed<'a>) {
     for call in chain {
         for arg in &call.args {
             collect_arg_references(arg, refs);
@@ -218,10 +278,10 @@ fn collect_chain_references<'a>(chain: &'a [ChainCall], refs: &mut Vec<&'a QRef>
     }
 }
 
-fn collect_arg_references<'a>(arg: &'a PredicateArg, refs: &mut Vec<&'a QRef>) {
+fn collect_arg_references<'a>(arg: &'a PredicateArg, refs: &mut Typed<'a>) {
     match arg {
-        PredicateArg::Ref(qref) => refs.push(qref),
-        PredicateArg::Branches(qrefs) => refs.extend(qrefs),
+        PredicateArg::Ref(qref) => refs.push((qref, None)),
+        PredicateArg::Branches(qrefs) => refs.extend(qrefs.iter().map(|q| (q, None))),
         PredicateArg::Expr(expr) => collect_expr_references(expr, refs),
         PredicateArg::Transition { .. }
         | PredicateArg::Card(_)
@@ -230,20 +290,20 @@ fn collect_arg_references<'a>(arg: &'a PredicateArg, refs: &mut Vec<&'a QRef>) {
     }
 }
 
-fn collect_expr_references<'a>(expr: &'a Expr, refs: &mut Vec<&'a QRef>) {
+fn collect_expr_references<'a>(expr: &'a Expr, refs: &mut Typed<'a>) {
     match expr {
         Expr::Cmp(cmp) => {
             for operand in [&cmp.lhs, &cmp.rhs] {
                 if let Operand::QualifiedColumn(col) = operand {
-                    refs.push(&col.entity);
+                    refs.push((&col.entity, Some(ENTITY)));
                 }
             }
         }
         Expr::Mark(mark) => {
-            refs.push(&mark.entity);
+            refs.push((&mark.entity, Some(ENTITY)));
             refs.push(match &mark.mark {
-                rdra_ish_syntax::ast::MarkKind::InRun { usecase, .. } => usecase,
-                rdra_ish_syntax::ast::MarkKind::Raised { event } => event,
+                rdra_ish_syntax::ast::MarkKind::InRun { usecase, .. } => (usecase, Some("usecase")),
+                rdra_ish_syntax::ast::MarkKind::Raised { event } => (event, Some("event")),
             });
         }
         Expr::Not(inner) => collect_expr_references(inner, refs),
@@ -309,6 +369,58 @@ mod tests {
     use super::*;
     use rdra_ish_syntax::parse;
 
+    /// The references to `target` in `ast`, read against the model `ast` builds.
+    fn refs_of(ast: &Ast, target: &SymbolTarget) -> Vec<Span> {
+        let (model, _) = rdra_ish_core::build_model(ast);
+        find_symbol_references(&model, 0, ast, target)
+    }
+
+    /// An actor and an entity of one name (#689): each reference is the one the analysis
+    /// resolved it to, by the slot it is written in.
+    #[test]
+    fn an_actor_and_an_entity_of_one_name_are_told_apart() {
+        let src = r#"actor Member "m"
+entity Member "m" {
+  id: Int @pk
+  status: Enum(a, b)
+}
+usecase Go "go"
+performs(Member, Go)
+updates(Go, Member)
+forbidden(Member, Member.status == b)
+"#;
+        let (ast, errs) = parse(src);
+        assert!(errs.is_empty());
+        let (model, diags) = rdra_ish_core::build_model(&ast);
+        assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+        let target = |kind: &str| SymbolTarget {
+            kind: kind.to_string(),
+            id: "Member".to_string(),
+        };
+        let performs = src.find("performs(Member").unwrap() + "performs(".len();
+        let updates = src.find("Go, Member)").unwrap() + "Go, ".len();
+        let rule = src.find("forbidden(Member").unwrap() + "forbidden(".len();
+        let column = src.find("Member.status").unwrap();
+        assert_eq!(
+            refs_of(&ast, &target("actor")),
+            vec![performs..performs + 6]
+        );
+        assert_eq!(
+            refs_of(&ast, &target("entity")),
+            vec![updates..updates + 6, rule..rule + 6, column..column + 6]
+        );
+        let at = [
+            (performs, "actor"),
+            (updates, "entity"),
+            (rule, "entity"),
+            (column, "entity"),
+        ];
+        for (at, kind) in at {
+            let reference = reference_at_offset(&ast, at + 1).expect("a reference");
+            assert_eq!(symbol_target(&model, 0, reference), Some(target(kind)));
+        }
+    }
+
     #[test]
     fn finds_qref_in_predicate() {
         let src = r#"usecase Book "Book"
@@ -319,7 +431,7 @@ performs(Staff, Book)
         assert!(errs.is_empty());
         let offset = src.find(", Book)").unwrap() + 2;
         let reference = reference_at_offset(&ast, offset).expect("reference");
-        assert!(matches!(reference, ReferenceAt::Symbol(q) if q.parts == ["Book"]));
+        assert!(matches!(reference, ReferenceAt::Symbol(q, _) if q.parts == ["Book"]));
     }
 
     #[test]
@@ -355,7 +467,7 @@ invokes(Book, BookingApi)
             kind: "usecase".to_string(),
             id: "Book".to_string(),
         };
-        let spans = find_symbol_references(&ast, &target);
+        let spans = refs_of(&ast, &target);
         assert_eq!(spans.len(), 2);
     }
 
@@ -372,22 +484,22 @@ invariant(Sign).when(Sign.raised(EvShut)).then(Sign.state == dark).lemma()
         assert!(errs.is_empty(), "{errs:?}");
         let at = src.find("in_run(Open").unwrap() + "in_run(".len();
         let reference = reference_at_offset(&ast, at).expect("reference in in_run");
-        assert!(matches!(reference, ReferenceAt::Symbol(q) if q.parts == ["Open"]));
+        assert!(matches!(reference, ReferenceAt::Symbol(q, _) if q.parts == ["Open"]));
         let uc = SymbolTarget {
             kind: "usecase".to_string(),
             id: "Open".to_string(),
         };
-        assert_eq!(find_symbol_references(&ast, &uc), vec![at..at + 4]);
+        assert_eq!(refs_of(&ast, &uc), vec![at..at + 4]);
         let event = SymbolTarget {
             kind: "event".to_string(),
             id: "EvShut".to_string(),
         };
-        assert_eq!(find_symbol_references(&ast, &event).len(), 1);
+        assert_eq!(refs_of(&ast, &event).len(), 1);
         let door = SymbolTarget {
             kind: "entity".to_string(),
             id: "Door".to_string(),
         };
-        assert_eq!(find_symbol_references(&ast, &door).len(), 2);
+        assert_eq!(refs_of(&ast, &door).len(), 2);
     }
 
     #[test]
@@ -404,20 +516,17 @@ property P leads_to(Order.status == open, Order.status == paid).fair(Pay)
 
         let fair_at = src.find("fair(Pay)").unwrap() + "fair(".len();
         let reference = reference_at_offset(&ast, fair_at).expect("reference in .fair");
-        assert!(matches!(reference, ReferenceAt::Symbol(q) if q.parts == ["Pay"]));
+        assert!(matches!(reference, ReferenceAt::Symbol(q, _) if q.parts == ["Pay"]));
 
         let uc = SymbolTarget {
             kind: "usecase".to_string(),
             id: "Pay".to_string(),
         };
-        assert_eq!(
-            find_symbol_references(&ast, &uc),
-            vec![fair_at..fair_at + 3]
-        );
+        assert_eq!(refs_of(&ast, &uc), vec![fair_at..fair_at + 3]);
         let entity = SymbolTarget {
             kind: "entity".to_string(),
             id: "Order".to_string(),
         };
-        assert_eq!(find_symbol_references(&ast, &entity).len(), 2);
+        assert_eq!(refs_of(&ast, &entity).len(), 2);
     }
 }

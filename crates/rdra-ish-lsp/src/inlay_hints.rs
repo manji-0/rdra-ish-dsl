@@ -1,15 +1,16 @@
 //! Inlay hints for predicate parameters and symbol kinds.
 
-use rdra_ish_core::{LookupResult, SemanticModel};
+use rdra_ish_core::{SemanticModel, SourceId};
 use rdra_ish_syntax::ast::{Ast, Item, PredicateCall, QRef};
 use tower_lsp::lsp_types::{InlayHint, InlayHintKind, InlayHintLabel, Range};
 
 use crate::convert::byte_offset_to_position;
 use crate::predicates::predicate_signature_parameters;
-use crate::refs::ast_references;
+use crate::refs::{reference_kind, typed_references};
 
 pub fn inlay_hints(
     model: &SemanticModel,
+    source: SourceId,
     ast: &Ast,
     text: &str,
     range: Option<Range>,
@@ -22,9 +23,10 @@ pub fn inlay_hints(
         }
     }
     hints.extend(
-        ast_references(ast)
+        typed_references(ast)
             .into_iter()
-            .filter_map(|qref| reference_kind_hint(model, text, qref)),
+            .filter(|(_, fixed)| fixed.is_none())
+            .filter_map(|(qref, _)| reference_kind_hint(model, source, text, qref)),
     );
 
     if let Some(range) = range {
@@ -79,16 +81,16 @@ fn arg_delimiter_positions(source: &str, pred: &PredicateCall) -> Vec<usize> {
     positions
 }
 
-fn reference_kind_hint(model: &SemanticModel, text: &str, qref: &QRef) -> Option<InlayHint> {
+fn reference_kind_hint(
+    model: &SemanticModel,
+    source: SourceId,
+    text: &str,
+    qref: &QRef,
+) -> Option<InlayHint> {
     if qref.kind_qualifier.is_some() {
         return None;
     }
-    let id = qref.parts.last()?;
-    let node = match model.symbols.lookup(id) {
-        LookupResult::Found(node) => node,
-        _ => return None,
-    };
-    let kind = node.kind_tag();
+    let kind = reference_kind(model, source, qref, None)?;
     Some(InlayHint {
         position: byte_offset_to_position(text, qref.span.end),
         label: InlayHintLabel::String(kind.to_string()),
@@ -138,7 +140,7 @@ performs(Staff, Book)
         let (ast, errs) = parse(src);
         assert!(errs.is_empty());
         let (model, _) = build_model(&ast);
-        let hints = inlay_hints(&model, &ast, src, None);
+        let hints = inlay_hints(&model, 0, &ast, src, None);
         assert!(hints.iter().any(
             |hint| matches!(hint.label, InlayHintLabel::String(ref s) if s.contains("actor"))
         ));

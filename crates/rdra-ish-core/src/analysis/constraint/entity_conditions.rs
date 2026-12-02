@@ -123,7 +123,7 @@ pub(crate) fn context_value_from_arg(
     match arg {
         PredicateArg::Lit(s) => Some(BusinessMappingContextValue::Text(s.clone())),
         PredicateArg::Ref(_) => {
-            let node = resolve_arg(model, arg, ctx, diags)?;
+            let node = resolve_arg(model, arg, &[expected_kind], ctx, diags)?;
             let actual = node.kind_tag();
             if actual != expected_kind {
                 push_error(

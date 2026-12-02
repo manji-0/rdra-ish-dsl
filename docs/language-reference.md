@@ -79,12 +79,36 @@ a module's file is named otherwise. `rdra.toml` does not change resolution (see
 ## Kind-qualified references
 
 A bare id references an instance when it is unambiguous. When one id names several kinds
-after all imports are merged, prefix the kind; a bare reference is an ambiguity error:
+after all imports are merged, a bare reference resolves by the kind of the slot it is written
+in: the one declaration of that id whose kind the slot takes. An actor and an entity may share a
+name, because no slot takes both kinds:
+
+```rdra
+actor Member "Microblog member"
+entity Member "Member account" {
+  id: Int @pk
+}
+performs(Member, SignIn)   // the actor: `performs` takes an actor first
+reads(SignIn, Member)      // the entity: `reads` takes an entity second
+relate(Post, Member, N:1)  // the entity
+```
+
+A bare reference is an ambiguity error (`ambiguous reference`) only where the slot takes more
+than one of the kinds that share the id, as `contains(BucOrder, Cancel)` with a `usecase
+Cancel` and an `api Cancel`, since `contains` takes both. Prefix the kind to pick one; the
+prefix is allowed anywhere:
 
 ```rdra
 contains(BucOrder, usecase::Cancel)
 raises(usecase::Cancel, event::Cancel)
 ```
+
+A slot that takes none of the kinds keeps the error of a bare name it cannot read. The slot of
+each argument is the predicate's signature (see [Relationship predicates](#relationship-predicates)); a chain method's
+argument takes what the method reads (`.when(..)` a condition, `.fair(..)` a use case,
+`.via(..)` a use case or an entity); `Entity.column` and `.along(..)` take an entity.
+The language server's go to definition, references, rename, hover and code lenses read each
+name as the analysis resolved it.
 
 ---
 
