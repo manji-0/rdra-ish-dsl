@@ -250,3 +250,102 @@ fn low_name(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::analysis::build_model;
+    use crate::model::{RefinesLow, SemanticModel};
+
+    const DECLS: &str = "entity Order \"o\" {\n  id: Int @pk\n  status: Enum(a, b)\n}\nusecase Go \"g\"\nusecase Send \"s\"\n";
+
+    fn read(block: &str) -> (SemanticModel, Vec<String>) {
+        let (ast, errors) = rdra_ish_syntax::parse(&format!("{DECLS}{block}\n"));
+        assert!(errors.is_empty(), "{errors:?}");
+        let (model, diags) = build_model(&ast);
+        let errors = (diags.iter())
+            .filter(|d| !d.is_warning)
+            .map(|d| d.error.to_string())
+            .collect();
+        (model, errors)
+    }
+
+    /// Each kind of name of this model resolves, the other model's names are kept as written,
+    /// and `.stutter` maps to none.
+    #[test]
+    fn a_block_records_its_pairs() {
+        let (model, errors) = read(
+            "refines(\"h.rdra\").maps(Order, Ord).maps(Order.status, Ord.state).maps(Go, Place).stutter(Send)",
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let decl = model.refines.as_ref().expect("a block");
+        assert_eq!(decl.path, "h.rdra");
+        let pairs: Vec<(String, Option<String>)> = (decl.maps.iter())
+            .map(|m| {
+                let low = match &m.low {
+                    RefinesLow::Entity(e) => model.entities[*e].id.clone(),
+                    RefinesLow::Column(e, c) => format!("{}.{c}", model.entities[*e].id),
+                    RefinesLow::UseCase(u) => model.use_cases[*u].id.clone(),
+                };
+                (low, m.high.as_ref().map(|h| h.text()))
+            })
+            .collect();
+        let want: Vec<(String, Option<String>)> = [
+            ("Order", Some("Ord")),
+            ("Order.status", Some("Ord.state")),
+            ("Go", Some("Place")),
+            ("Send", None),
+        ]
+        .iter()
+        .map(|(l, h)| (l.to_string(), h.map(str::to_string)))
+        .collect();
+        assert_eq!(pairs, want);
+    }
+
+    /// The block's forms are checked as it is read.
+    #[test]
+    fn a_malformed_block_is_an_error() {
+        for (block, want) in [
+            ("refines(Order)", "takes the path of the model"),
+            (
+                "refines(\"h.rdra\")\nrefines(\"g.rdra\")",
+                "refines at most one other model",
+            ),
+            (
+                "refines(\"h.rdra\").maps(Order)",
+                "`.maps(...)` takes two names",
+            ),
+            (
+                "refines(\"h.rdra\").maps(Order.status, Ord)",
+                "maps to a column `Entity.column`",
+            ),
+            (
+                "refines(\"h.rdra\").maps(Go, Ord.x)",
+                "maps to an entity or a use case",
+            ),
+            ("refines(\"h.rdra\").stutter(Order)", "`Order` is not one"),
+            (
+                "refines(\"h.rdra\").stutter()",
+                "takes at least one use case",
+            ),
+            (
+                "refines(\"h.rdra\").maps(Nope, X)",
+                "undefined symbol: Nope",
+            ),
+            (
+                "refines(\"h.rdra\").maps(Order.nope, X.y)",
+                "no column 'nope'",
+            ),
+            (
+                "refines(\"h.rdra\").maps(Go, A).stutter(Go)",
+                "'Go' is mapped twice",
+            ),
+            ("refines(\"h.rdra\").map(Go, A)", "unknown chain method"),
+        ] {
+            let (_, errors) = read(block);
+            assert!(
+                errors.iter().any(|e| e.contains(want)),
+                "{block}: {errors:?} has no `{want}`"
+            );
+        }
+    }
+}

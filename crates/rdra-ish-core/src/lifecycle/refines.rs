@@ -244,9 +244,7 @@ impl Pair {
             }
         }
         for he in h.entity_ids() {
-            if entity_of[he.index()].is_none()
-                && !problems.iter().any(|p| p.name == "RefinesUnknownName")
-            {
+            if entity_of[he.index()].is_none() {
                 problems.push(at(
                     "RefinesUnmapped",
                     format!(
