@@ -38,14 +38,20 @@ The fragment, `Core₅`:
 - split use cases (D10): a use case whose writes form `k ≥ 2` transaction groups, each step on
   one entity, with the run mark each row of an entity a step before the last writes: step 1
   binds rows in no run, step `i` binds the rows step `i - 1` left (`Earlier`), and the last
-  step ends the run.
+  step ends the run;
+- `after(UC).assert` (D17), read after every step of the use case's last action that changes
+  the state: on a row the step binds, on the row the `.along(…)` path of a guard of the use
+  case joins to one, existentially, or on every present row.
 
 `Core₀` is the fragment without keys and with guards on the step's row only; `Core₁` adds the
 keys, `Core₂` the guards on other rows and the quantifiers, `Core₃` the variations and copies.
 
+A guard's `.along(…)` path is read here only when it is one hop from the step's row, where it is
+a guard on the parent or a child (`At`); an `after` assertion reads a path of any length.
+
 Left for later fragments: a step of a split use case that writes two entities, copies from
-the other row a step writes or an earlier step's row, split use cases and run marks, events, `drives`, the clock, multi-entity
-rules, `after` assertions and temporal properties.
+the other row a step writes or an earlier step's row, guards along paths of more than one
+hop, events, `drives`, the clock, multi-entity rules and temporal properties.
 docs/design/lean-deep-embedding.md gives the order.
 
 Columns and entities are referred to by their index in the model's lists, as the Rust
@@ -306,6 +312,60 @@ structure Split where
   steps : List Act
   deriving DecidableEq, Repr
 
+/-- How a row of an `.along(…)` path joins the row before it (D6): the row before names it on
+its key `key` (`up`), or it names the row before on its own key `key` (`down`). `ent` is the
+entity of the row the hop reaches. -/
+inductive Hop where
+  | up (key ent : Nat)
+  | down (ent key : Nat)
+  deriving DecidableEq, Repr
+
+/-- The entity of the row a hop reaches. -/
+def Hop.ent : Hop → Nat
+  | .up _ e => e
+  | .down e _ => e
+
+/-- A row the last step of a use case binds, which an `after` assertion reads (D17): the step's
+row, the other row of a two-entity step, the parent the step's row names on its key `key`
+(bound by the step, D7 `Parent`), or the row of entity `ent` an earlier step of a split use
+case wrote (D10 `Earlier`). -/
+inductive Bound where
+  | param
+  | other
+  | parent (key : Nat)
+  | earlier (ent : Nat)
+  deriving DecidableEq, Repr
+
+/-- One part of `after(UC).assert(ψ)` (D17), read on the state after the step:
+
+- `row b φ`: `φ` on a row the step binds;
+- `along b hops`: some present row per hop, each linked to the row before it by its hop, the
+  first to the bound row `b`, meets the hop's atoms: the row a guard's `.along(…)` path joins
+  to `b`, read existentially, as the guard reads its path;
+- `every e φ`: `φ` on every present row of entity `e`, which the step does not bind and no
+  guard's path joins. These are bound outside the witnesses, so an assertion with one whose
+  entity has no present row holds. -/
+inductive AfterRead where
+  | row (place : Bound) (body : Expr)
+  | along (start : Bound) (hops : List (Hop × Expr))
+  | every (ent : Nat) (body : Expr)
+  deriving DecidableEq, Repr
+
+/-- The use case an `after` assertion is on: `Model.acts[i]`, or the last step of split use
+case `Model.splits[u]`. -/
+inductive Anchor where
+  | act (i : Nat)
+  | split (u : Nat)
+  deriving DecidableEq, Repr
+
+/-- `after(UC).assert(ψ)` (D17): `ψ`, as its reads, holds after every step of the use case's
+last action that changes the state. -/
+structure After where
+  name : String
+  anchor : Anchor
+  reads : List AfterRead
+  deriving DecidableEq, Repr
+
 /-- A model of the fragment. An entity is created when some action creates it, and
 pre-existing otherwise (D4). `rules` are the written rules; the rules the keys add are
 `Model.keyRules`. -/
@@ -315,6 +375,8 @@ structure Model where
   rules : List Rule := []
   /-- The split use cases (D10), apart from `acts`. -/
   splits : List Split := []
+  /-- The `after` assertions (D17). -/
+  afters : List After := []
   deriving DecidableEq, Repr
 
 /-- A bound (D1): slots per entity, by index, and the top `m` of the integer range `0..m`. -/

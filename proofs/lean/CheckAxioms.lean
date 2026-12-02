@@ -491,3 +491,11 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.ExampleSplit.explored_states
 #print axioms RdraIsh.Deep.ExampleSplit.violated_rules
 #print axioms RdraIsh.Deep.ExampleSplit.explored_states_two
+#print axioms RdraIsh.Deep.chain_frame
+#print axioms RdraIsh.Deep.keeps_of_rows
+#print axioms RdraIsh.Deep.State.lt_of_present
+#print axioms RdraIsh.Deep.State.row_put_self
+#print axioms RdraIsh.Deep.succ2_act
+#print axioms RdraIsh.Deep.succActs_one
+#print axioms RdraIsh.Deep.guard_protects_after
+#print axioms RdraIsh.Deep.readHolds_parent

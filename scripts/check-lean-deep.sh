@@ -682,4 +682,50 @@ grep -q 'local check of Core.* fails' <<<"$out" || {
   exit 1
 }
 echo "planted (a dropped copy guard): $(grep -m1 'local check of Core' <<<"$out" | cut -c1-160)"
+# A fault planted in the after assertions: the atoms of the row a guard's `.along` path joins
+# negated, in an assertion the builder's run never breaks, as a builder that read the joined row
+# wrongly would. Each path follows keys `up` only, so it names one row; no read is of every row,
+# so none holds vacuously; and the use case's step changes the state somewhere, so the negated
+# assertion breaks: `deep-check` must report the
+# violated assertions on every line planted in.
+python3 -I - "$dump" "$work/planted-after.jsonl" <<'PY'
+import json
+import sys
+
+src, out = sys.argv[1], sys.argv[2]
+lines = [json.loads(line) for line in open(src)]
+planted = []
+for l in lines:
+    m = l["model"]
+    for a in m["afters"]:
+        if a["name"] in l["violated"] or "act" not in a["anchor"]:
+            continue
+        name = m["acts"][a["anchor"]["act"]["i"]]["name"]
+        if not any(f != t and u == name for f, (u, t) in l["edges"]):
+            continue
+        along = [r["along"] for r in a["reads"] if "along" in r]
+        vacuous = any("every" in r for r in a["reads"])
+        if along and not vacuous and all("up" in h for r in along for h, _ in r["hops"]):
+            hop = along[0]["hops"][-1]
+            hop[1] = {"not": {"e": hop[1]}}
+            planted.append(l["name"])
+            break
+if len(planted) < 3:
+    sys.exit(f"check-lean-deep: {len(planted)} after assertions to negate a joined read in")
+with open(out, "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in lines if l["name"] in planted)
+print(len(planted))
+PY
+planted=$(wc -l <"$work/planted-after.jsonl" | tr -d ' ')
+if out=$("$check" "$work/planted-after.jsonl" 2>&1); then
+  echo "check-lean-deep: a negated joined read in an after assertion was accepted" >&2
+  exit 1
+fi
+reported=$(grep -c '^differs: .*\[violated: ' <<<"$out" || true)
+if [[ "$reported" != "$planted" ]]; then
+  echo "check-lean-deep: $reported of $planted negated joined reads reported as violated:" >&2
+  echo "$out" >&2
+  exit 1
+fi
+echo "planted (a negated joined read, $planted lines): $(grep -m1 '^differs: ' <<<"$out" | cut -c1-160)"
 echo "check-lean-deep: every model agrees, every planted fault reported"

@@ -203,11 +203,21 @@ after(Publish).assert(Feed.status == fresh, Token.status == valid)
     assert!(violated(&split(SIGNED_IN, true)));
 }
 
-/// The reference interpreter reads no `after` assertion, so it refuses a model that reads a
-/// guard's row, with its reason, rather than read it some other way.
+/// The reference interpreter reads the assert on the guard's row on its own (D17), and finds
+/// it broken exactly where the build does: with the guard, without it, and with a guard
+/// that joins the row without reading it.
 #[test]
-fn the_reference_refuses_an_after_assert_on_a_guard_row() {
-    let model = model_from(&blog(SIGNED_IN, ""));
-    let why = crate::semref::RefModel::read(&model, |_| 2, 3).err();
-    assert_eq!(why.as_deref(), Some("after(..).assert"));
+fn the_reference_breaks_the_assert_where_the_build_does() {
+    let linked = "condition Linked \"連携\"\nholds(Linked, Post.status == draft).along(Post, Member, Token)\napplies_to(Linked, Publish)";
+    for (guard, broken) in [(SIGNED_IN, false), ("", true), (linked, true)] {
+        let model = model_from(&blog(guard, ""));
+        let r = crate::semref::RefModel::read(&model, |_| 2, 3).expect("in the subset");
+        let x = r.explore(100_000).expect("under the cap");
+        assert_eq!(
+            x.violated.contains("AfterAssert_Publish_0"),
+            broken,
+            "guard {guard:?}"
+        );
+        assert_eq!(violated(&blog(guard, "")), broken, "guard {guard:?}");
+    }
 }
