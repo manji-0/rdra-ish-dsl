@@ -34,7 +34,7 @@ theorems that then become possible.
 | `Core₄` | use cases over two entities one key joins: two rows a step binds, the child created under or moved to the parent it writes | D6 groups, D7, D8 owner effects | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` with `NoSwap` |
 | `Core₅` | split use cases and run marks, each step on one entity | D10 | `proofs/lean/RdraIsh/Deep/`; every theorem carried through `State.SameShape` |
 | `After` | `after(UC).assert`: on a row the use case's last step binds, on the row a guard's `.along` path joins to one (existentially, in the state after the step), or on every present row | D6 `.along`, D17 | `proofs/lean/RdraIsh/Deep/`; `guard_protects_after` |
-| Path guards | guards along `.along` paths of any length, plain or ending in a brace `.along(A, B, {C, D})`: `Model.paths`, each a list of nodes (a row the step binds or a witness, its atoms, and the earlier node it hangs off with the hop's key), read by `State.nodesHold`; `Model.succ` keeps a step of `Model.succBase` when its action's paths hold (`Model.pathsOk`). The local-check fragments `Core₀` to `Coreₛ` require `Model.pathFree`, so their theorems read `succBase` (`Model.succ_pathFree`) | D6 `.along` | `proofs/lean/RdraIsh/Deep/`; `nodesHold_brace`, `sibling_chain` |
+| Path guards | guards along `.along` paths of any length, plain or ending in a brace `.along(A, B, {C, D})`: `Model.paths`, each a list of nodes (a row the step binds, the other row's parent among them, or a witness, its atoms, and the earlier node it hangs off with the hop's key), read by `State.nodesHold`; `Model.succ` keeps a step of `Model.succBase` and `Model.succBound` when its action's paths hold (`Model.pathsOk`). A write's `.when` along a path is a read `At.along i` of a path marked `onWrite`. The local-check fragments `Core₀` to `Coreₛ` require `Model.pathFree`, so their theorems read `succBase` (`Model.succ_pathFree`) | D6 `.along`, D8 | `proofs/lean/RdraIsh/Deep/`; `nodesHold_brace`, `sibling_chain`, `nodesHold_key`, `Model.readHolds_along`, `Model.pathBound_otherParent`, `Model.mem_succ_otherBinds` |
 | `Core₆` | events and counted triggers, `drives`, the clock, split steps over two entities | D11, D12 | next |
 | Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
 
@@ -55,12 +55,13 @@ Lean derives them (`Model.keyRules`). For each line the checker computes `Model.
 states and edges a search by `Model.succ` reaches, the rules `Model.ruleHolds` finds broken,
 and the `after` assertions some step of their use case's last action breaks
 (`Model.afterBroken`, `Model.afterHolds`), and requires each to equal the builder's.
-`scripts/check-lean-deep.sh` runs both, then plants four faults in copies of the dump (an
-initial state dropped, a reached state's value changed, an edge relabelled, a violated rule
-left out) and requires each to be reported, and later plants in the built systems for the
-local checks; the last plant negates the atoms of the row a guard's path joins in `after`
-assertions the builder never breaks, and requires every such line to be reported as
-violated. CI runs it after `check-lean-syntax.sh`.
+`scripts/check-lean-deep.sh` runs both, then plants four faults in copies of the dump's
+lines (an initial state dropped, a reached state's value changed, an edge relabelled, a
+violated rule left out) and requires each to be reported, and later plants in the built
+systems for the local checks; then it negates the atoms of the row a guard's path joins in
+`after` assertions the builder never breaks, and requires every such line to be reported as
+violated, and breaks the paths' readings (below). It reads the dump once and writes, per
+plant, only the lines it changed. CI runs it after `check-lean-syntax.sh`.
 
 The models are every corpus case and formal-verification sample in the reference's subset,
 at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
@@ -70,26 +71,44 @@ use case split into two steps, D10), 300 seeds of after models (`gen::after_mode
 `after` assertion on the row a guard's `.along` path joins, D17), and 200 seeds of path models
 (`gen::path_model`: a guard along a walk of two to four entities of a tree of keys, at times
 ending in a brace of two or three siblings, at times comparing an entity off the path, some
-with an `after` read along it): 1,476 models, 375,723 states and 2,302,368 edges on
-2026-12-02, 274 of them with an `after` read along a guard's path and 19 of those broken, 218
-with a guard path of two hops or more and 95 with a branching one, about twenty-five seconds
-in Lean. `dump_deep_models` asserts floors of 100 and 40 for the last two.
-`RDRA_LEAN_DEEP_SEEDS=<n>` draws more by hand. Outside the comparison: a copy into or from
-the other row of a two-entity step, a split step that writes two entities (Lean has no form
-for either), a guard path through the other row's parent, a `.when` guard of a write along a
-path (Lean's `Model.paths` guards actions only), `invokes`, and what the reference refuses.
+with an `after` read along it; at times a use case that creates `D` and creates or updates its
+parent `A` beside it, on a path through `A`'s parent; at times a write whose `.when` reads
+along a walk, at times with no guard of the use case): 1,475 models, 393,221 states and
+2,429,031 edges on 2026-12-02, 263 of them with an `after` read along a guard's path and 21 of
+those broken, 213 with a guard path of two hops or more and 83 with a branching one, 55 with a
+path through the other row's parent (29 of them on an `.optional()` key of a created other
+row) and 82 with a write's `.when` along a path, about twenty-five seconds in Lean.
+`dump_deep_models` asserts floors of 100, 40, 30, 15 and 50 for the last five.
+`RDRA_LEAN_DEEP_SEEDS=<n>` draws more by hand. Outside the
+comparison: a copy into or from the other row of a two-entity step, a split step that writes
+two entities (Lean has no form for either), `invokes`, and what the reference refuses.
 
 The guards' paths are `Model.paths`, apart from the action they guard, so that no existing
 constructor changes: a path guard is a list of nodes, each a row the step binds (the step's
-row, the other row, or the parent the step's row names) or a witness, some present row of an
-entity in the state before the step, with the atoms on it and the earlier node it hangs off by
-a hop's key. A brace hangs each sibling off the entity before it, so the list is a tree, and
+row, the other row, the parent the step's row names, or the parent the other row names,
+`Bound.otherParent`) or a witness, some present row of an entity in the state before the step,
+with the atoms on it and the earlier node it hangs off by a hop's key. A brace hangs each sibling off the entity before it, so the list is a tree, and
 an entity the body compares off the path hangs off none. `State.nodesHold` reads it as some
 choice of a row per witness, all at once, as `semref/interp.rs::nodes_hold` does; `Model.succ`
 keeps the steps of `Model.succBase` whose action's paths hold (`Model.pathsOk`). A parent of a
 created row on an `.optional()` key that a path binds is also written as a read of the
 parent with no atoms, so that `Act.readsParent` binds it, as D7 does for a parent a guard
-reads. A line whose guard reads a path is outside the local checks of the built system
+reads. The other row's parent is read as the step's row's is, the slot the other row names,
+present before the step (`Model.pathBound_otherParent`); a created other row binds it, on an
+`.optional()` key too, as D7 binds a parent a guard reads. `Model.succ2` is `Model.succ2R` with
+an other row that reads no parent, and `Model.succBound` gives the steps of a use case whose
+paths read such a parent with the row linked to it (`Model.otherBinds`); `Model.pathsOk` drops
+the steps of `succBase` that leave it unlinked (`Model.othersBound`,
+`Model.mem_succ_otherBinds`). A write's `.when` along a path is a path of `Model.paths` marked
+`onWrite`, which `Model.pathsOk` skips, read where the choice's guard names it: a read
+`At.along i`, read by `Model.readHolds` on the rows the step binds as `pathsOk` reads an
+action's path (`Model.readHolds_along`), so a pick whose path fails is dropped, as the
+reference drops it (D8). `Model.pathFree` still says the model has no paths, so no read of a
+write's path and no node of the other row's parent: `Model.succ_pathFree` shows that then
+`succBound` is empty and every step meets `pathsOk`, and the local checks' fragments, which
+admit no `At.along` read, keep their proofs. `nodesHold_key` shows a path reads of a row only
+its slot, values and owners, not its run marks. A line whose guard reads a path is outside the
+local checks of the built system
 (`deep-compile-check` counts it apart): every local-check fragment requires
 `Model.pathFree`, and the builder compiles the path into witnesses the key links, which the
 local checks do not restate. `nodesHold_brace` proves that a path ending in a brace holds
@@ -97,7 +116,12 @@ exactly when some choice of rows for the stem, read once, lets every sibling fin
 hanging off the stem's, and `sibling_chain` that a sibling so read is one hop of the
 `State.chain` an `after` assertion reads. The plant after the `after` one moves the hop of a
 path's last linked node, a braced sibling first, to a key no row has, on lines whose run has
-a step of that action, and requires `deep-check` to report each.
+a step of that action, and requires `deep-check` to report each. Three more break the new
+readings on every line where each applies and whose run has a step of the action: the key a
+node reads the other row's parent on moved to a key no row has; a created other row's parent
+on an `.optional()` key read as any present row of its entity, so that Lean's step leaves the
+key unlinked; and a hop of a write's `.when` path moved to a key no row has, on a write whose
+one choice that path guards.
 
 ## What the deep embedding found
 
@@ -136,6 +160,22 @@ a step of that action, and requires `deep-check` to report each.
   itself reads the row after the step (D8); Lean read it as the step started, and kept a
   copied value outside the column's domain (`Write.ownCopy`, `Act.post`). With both fixed the
   4,066 models agree.
+
+- **A created row's optional parent that only a `.when` path reads.** The build linked a
+  created row to the parent on an `.optional()` key only when a guard of the use case read
+  it (`links.rs::owner_bindings`), not when a `.when` guard of one of its writes did, as D7
+  `Parent` ("a condition atom on a parent") and the reference read it; a write whose one
+  choice such a path guards then never ran. The builder-vs-reference comparison found it once
+  `gen::path_model` drew writes along paths in use cases with no guard of their own; the build
+  now reads the writes' `.when` bodies too (`a_when_along_a_path_binds_a_created_rows_optional_parent`).
+
+- **A hop over the key between a step's two rows bound a parent in the reference.** A path
+  from a created row to the other row the step writes, its parent on the key between them,
+  made the reference bind that parent as it binds one a path reads: any present row, so a step
+  that creates both rows had no successor when none was present, where the build has one. The
+  builder-vs-reference comparison found it once `gen::path_model` drew two-entity steps along
+  a path; the reference now leaves the key to the link (`semref/interp.rs`, `along`), as D7
+  does.
 
 ## Theorems to come
 

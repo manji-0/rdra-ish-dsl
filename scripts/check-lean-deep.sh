@@ -537,7 +537,7 @@ def plant_path(want):
     def plant(l):
         m = l["model"]
         for g in m["paths"]:
-            if g["step"] is not None or not want(g):
+            if g["step"] is not None or g["onWrite"] or not want(g):
                 continue
             name = m["acts"][g["act"]]["name"]
             if not any(f != t and u == name for f, (u, t) in l["edges"]):
@@ -565,6 +565,103 @@ for want, most in ((branches, 5), (lambda g: hops(g) >= 2, 10)):
 if branched < 3 or len(planted) < 6:
     sys.exit(f"check-lean-deep: {len(planted)} guard paths to break a hop in, {branched} branching")
 write("planted-path", planted, len(planted))
+
+
+# Faults planted in the new readings of paths: a path's node of the other row's parent, a created
+# other row's parent bound for a path, and a write's `.when` along a path. Each plants on every
+# line of the path models where it applies and whose run has a step of the action.
+def stepped(l, name):
+    return any(u == name for _, (u, _) in l["edges"])
+
+
+def other_parent(n):
+    b = n["row"].get("bound", {}).get("b")
+    return b["otherParent"] if isinstance(b, dict) and "otherParent" in b else None
+
+
+def alone(m, i, g):
+    """Path `i` of `Model.paths`, `g`, is the one guard of the one choice of a write."""
+    a = m["acts"][g["act"]]
+    writes = a["writes"] + (a["other"]["writes"] if a["other"] else [])
+    read = [{"place": {"along": {"i": i}}, "body": "tt", "quants": []}]
+    return any(len(w["choices"]) == 1 and w["choices"][0]["guard"] == read for w in writes)
+
+
+def blocking(l, i, g):
+    """A path `g` of a use case the line's run steps, which, when it holds nowhere, leaves the
+    use case no step: the use case's own, or the one guard of the one choice of a write."""
+    m = l["model"]
+    return (g["step"] is None and stepped(l, m["acts"][g["act"]]["name"])
+            and (not g["onWrite"] or alone(m, i, g)))
+
+
+def plant_other_parent(l):
+    """The key a path node reads the other row's parent on moved to a key no row has, as a
+    builder that read that parent through the wrong key would: the path holds nowhere, so the
+    action has no step in Lean."""
+    m = l["model"]
+    for i, g in enumerate(m["paths"]):
+        if not blocking(l, i, g):
+            continue
+        for n in g["nodes"]:
+            if other_parent(n) is not None:
+                other_parent(n)["key"] = 99
+                return True
+    return False
+
+
+def plant_other_binds(l):
+    """A path's node of the parent a created other row names on an `.optional()` key read as any
+    present row of its entity instead, as a builder that left the key unlinked rather than bind
+    the parent the path reads would: Lean's step then leaves it unlinked (`Model.succBound` has
+    no step), and every step of the action reaches a state the builder's does not."""
+    m = l["model"]
+    for g in m["paths"]:
+        if g["step"] is not None:
+            continue
+        a = m["acts"][g["act"]]
+        o = a["other"]
+        if o is None or o["kind"] != "create" or not stepped(l, a["name"]):
+            continue
+        keys = m["ents"][o["ent"]]["keys"]
+        for n in g["nodes"]:
+            op = other_parent(n)
+            if op is not None and keys[op["key"]]["optional"]:
+                # Every path of the use case that binds this parent reads it as a witness.
+                for h in m["paths"]:
+                    if h["act"] == g["act"] and h["step"] is None:
+                        for x in h["nodes"]:
+                            if other_parent(x) == op:
+                                x["row"] = {"witness": {"ent": op["parent"]}}
+                return True
+    return False
+
+
+def plant_write_path(l):
+    """A hop of a write's `.when` path moved to a key no row has, on a write whose one choice
+    that path guards, as a builder that joined the hop on the wrong key would: the write has no
+    value to give, so the action has no step in Lean."""
+    m = l["model"]
+    for i, g in enumerate(m["paths"]):
+        if not g["onWrite"] or not blocking(l, i, g):
+            continue
+        links = [n for n in g["nodes"] if n["link"]]
+        if links:
+            (_, hop), = links[-1]["link"][1].items()
+            hop["key"] = 99
+            return True
+    return False
+
+
+for name, plant, least in [
+    ("other-parent", plant_other_parent, 5),
+    ("other-binds", plant_other_binds, 5),
+    ("write-path", plant_write_path, 5),
+]:
+    planted = every(plant)
+    if len(planted) < least:
+        sys.exit(f"check-lean-deep: {len(planted)} lines to plant {name} in")
+    write(f"planted-{name}", planted, len(planted))
 PY
 for planted in "$work"/diff-*.jsonl; do
   IFS=$'\t' read -r name part <"${planted%.jsonl}.info"
@@ -670,4 +767,22 @@ if [[ "$reported" != "$planted" ]]; then
   exit 1
 fi
 echo "planted (a broken hop of a guard's path, $planted lines): $(grep -m1 '^differs: ' <<<"$out" | cut -c1-160)"
+# The new readings of paths, each broken on every line of the path models where it applies and
+# whose run has a step of the action (see the plants above): the key a node reads the other
+# row's parent on, a created other row's parent on an `.optional()` key read as any row, and a
+# hop of a write's `.when` path. `deep-check` must report every line.
+for name in other-parent other-binds write-path; do
+  planted=$(wc -l <"$work/planted-$name.jsonl" | tr -d ' ')
+  if out=$("$check" "$work/planted-$name.jsonl" 2>&1); then
+    echo "check-lean-deep: a broken reading ($name) was accepted" >&2
+    exit 1
+  fi
+  reported=$(grep -c '^differs: ' <<<"$out" || true)
+  if [[ "$reported" != "$planted" ]]; then
+    echo "check-lean-deep: $reported of $planted broken readings ($name) reported:" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  echo "planted (a broken reading, $name, $planted lines): $(grep -m1 '^differs: ' <<<"$out" | cut -c1-160)"
+done
 echo "check-lean-deep: every model agrees, every planted fault reported"

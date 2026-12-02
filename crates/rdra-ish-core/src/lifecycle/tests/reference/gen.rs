@@ -927,6 +927,11 @@ pub(super) fn after_model(seed: u64) -> (String, Bounds) {
 /// siblings of its last entity (`.along(S, G, {A, R})`), comparing one or two path entities
 /// and at times one off the path; and at times an `after(Go).assert(..)` on a path entity
 /// `Go` does not write. Other use cases create, update and delete each entity.
+///
+/// At times `Go` creates `D` and, beside it, creates or updates its parent `A` (one
+/// transaction group, D6), and its path runs through `G`, the parent of that other row; and
+/// at times a write of `Go` has a `.when` guard along a walk from the row it writes (D8), one
+/// line or two, and then at times `Go` has no guard of its own.
 pub(super) fn path_model(seed: u64) -> (String, Bounds) {
     let mut rng = Rng::new(seed ^ 0x5041_5448);
     let int_max = 1 + rng.below(2);
@@ -941,7 +946,18 @@ pub(super) fn path_model(seed: u64) -> (String, Bounds) {
     // Two instances at times, then without `D`, to keep the state graph small.
     let two = g.rng.chance(20);
     let names = &["G", "S", "A", "R", "D"][..if two { 4 } else { 5 }];
-    let cols: Vec<Vec<Col>> = names.iter().map(|n| g.entity(n)).collect();
+    // `D` and its parent `A` in one step, on a path through `G`, `A`'s parent. A step's rows
+    // are in the order their entities are declared, so `D` is declared before `A`, to make
+    // `A` the other row.
+    let pair = !two && g.rng.chance(45);
+    let order: &[usize] = match pair {
+        true => &[0, 1, 4, 2, 3],
+        false => &[0, 1, 2, 3, 4][..names.len()],
+    };
+    let mut cols: Vec<Vec<Col>> = vec![Vec::new(); names.len()];
+    for &e in order {
+        cols[e] = g.entity(names[e]);
+    }
     let edges = &[(1, 0), (2, 0), (3, 0), (4, 2)][..names.len() - 1];
     for &(c, p) in edges {
         let (child, parent) = (names[c], names[p]);
@@ -951,13 +967,16 @@ pub(super) fn path_model(seed: u64) -> (String, Bounds) {
             2 => format!("relate({child}, {parent}, 1:1)"),
             _ => format!("relate({child}, {parent}, 0..2:1)"),
         };
-        if g.rng.chance(20) {
+        // `A`'s key to `G` optional more often beside `D`: a created `A` then binds `G` only
+        // for the path that reads it (D7).
+        if g.rng.chance(if pair && c == 2 { 60 } else { 20 }) {
             line.push_str(".optional()");
         }
         let _ = writeln!(g.src, "{line}");
     }
     for (e, name) in names.iter().enumerate() {
-        if g.rng.chance(50) {
+        // Beside `D` and `A` in one step, every entity is made, so that `Go` has rows to bind.
+        if pair || g.rng.chance(50) {
             let uc = format!("Make{name}");
             let _ = writeln!(g.src, "usecase {uc} \"make\"\ncreates({uc}, {name})");
         }
@@ -978,22 +997,41 @@ pub(super) fn path_model(seed: u64) -> (String, Bounds) {
             })
             .collect()
     };
+    // A walk of the tree from `start`, of `len` entities or fewer.
+    let walk = |g: &mut Gen, start: usize, len: usize| {
+        let mut stem = vec![start];
+        while stem.len() < len {
+            let last = *stem.last().expect("a start");
+            let next: Vec<usize> = (near(last).into_iter())
+                .filter(|x| !stem.contains(x))
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            stem.push(*g.rng.pick(&next));
+        }
+        stem
+    };
     // The written entity, and a walk of the tree, from it more often than not.
-    let w = g.rng.below(names.len());
-    let mut stem = vec![match g.rng.chance(60) {
+    let w = if pair { 4 } else { g.rng.below(names.len()) };
+    let start = match g.rng.chance(60) {
         true => w,
         false => g.rng.below(names.len()),
-    }];
+    };
     let len = 2 + g.rng.below(3);
-    while stem.len() < len {
-        let last = *stem.last().expect("a start");
-        let next: Vec<usize> = (near(last).into_iter())
-            .filter(|x| !stem.contains(x))
-            .collect();
-        if next.is_empty() {
-            break;
-        }
-        stem.push(*g.rng.pick(&next));
+    let mut stem = walk(&mut g, start, len);
+    if pair {
+        stem = g
+            .rng
+            .pick(&[
+                &[4, 2, 0][..],
+                &[2, 0],
+                &[0, 2],
+                &[4, 2, 0, 1],
+                &[0, 2, 4],
+                &[3, 0, 2],
+            ])
+            .to_vec();
     }
     // A brace of the last entity's other neighbours, or of the neighbours of the one before.
     let mut braced = Vec::new();
@@ -1027,10 +1065,66 @@ pub(super) fn path_model(seed: u64) -> (String, Bounds) {
         }
     }
     let path: Vec<usize> = stem.iter().chain(&braced).copied().collect();
-    let kind = *g.rng.pick(&["creates", "updates", "updates", "deletes"]);
+    let kind = match pair {
+        // At one instance `D` names its only `A`, so a step that also creates `A` creates `D`.
+        true => "creates",
+        false => *g.rng.pick(&["creates", "updates", "updates", "deletes"]),
+    };
     let _ = writeln!(g.src, "usecase Go \"go\"\n{kind}(Go, {})", names[w]);
-    if kind != "deletes" && g.rng.chance(60) {
-        g.sets("Go", names[w], &cols[w], &cols[w]);
+    // The rows `Go` writes, and the column each `sets` took.
+    let mut written = vec![(w, None)];
+    if pair {
+        let other = *g.rng.pick(&["creates", "creates", "creates", "updates"]);
+        let _ = writeln!(g.src, "{other}(Go, A)");
+        written.push((2, None));
+    }
+    if kind != "deletes" {
+        for (x, taken) in &mut written {
+            if g.rng.chance(60) {
+                *taken = g.sets("Go", names[*x], &cols[*x], &cols[*x]);
+            }
+        }
+    }
+    // A write whose `.when` reads along a walk from its row: one line, or two, the other's
+    // guard plain or along a walk too.
+    let mut write_path = false;
+    if kind != "deletes" && g.rng.chance(65) {
+        let (x, taken) = g.rng.pick(&written).clone();
+        let free: Vec<Col> = (cols[x].iter())
+            .filter(|c| Some(c.name.as_str()) != taken.as_deref())
+            .cloned()
+            .collect();
+        if !free.is_empty() {
+            write_path = true;
+            let c = g.rng.pick(&free).clone();
+            for line in 0..1 + usize::from(g.rng.chance(25)) {
+                let v = g.value(&c);
+                let when = match line == 0 || g.rng.chance(50) {
+                    true => {
+                        let from = match pair && g.rng.chance(50) {
+                            true => *g.rng.pick(&[4, 2]),
+                            false => x,
+                        };
+                        let len = 2 + g.rng.below(2);
+                        let route = walk(&mut g, from, len);
+                        let e = *g.rng.pick(&route);
+                        let atom = g.atom(&cols[e], &format!("{}.", names[e]));
+                        g.conds += 1;
+                        let q = format!("Q{}", g.conds);
+                        let along: Vec<&str> = route.iter().map(|&r| names[r]).collect();
+                        let _ = writeln!(g.src, "condition {q} \"q\"");
+                        let _ = writeln!(g.src, "holds({q}, {atom}).along({})", along.join(", "));
+                        q
+                    }
+                    false => g.condition(names[x], &cols[x]),
+                };
+                let _ = writeln!(
+                    g.src,
+                    "sets(Go, {}.{} == {v}).when({when})",
+                    names[x], c.name
+                );
+            }
+        }
     }
     let mut compared: Vec<usize> = vec![*g.rng.pick(&path)];
     if g.rng.chance(40) {
@@ -1055,8 +1149,13 @@ pub(super) fn path_model(seed: u64) -> (String, Bounds) {
         atoms.join(", "),
         along.join(", ")
     );
-    let _ = writeln!(g.src, "applies_to(P, Go)");
-    let unwritten: Vec<usize> = path.iter().copied().filter(|&e| e != w).collect();
+    // Beside a write's path, at times no guard of the use case, so that it steps more often.
+    if !write_path || g.rng.chance(50) {
+        let _ = writeln!(g.src, "applies_to(P, Go)");
+    }
+    let unwritten: Vec<usize> = (path.iter().copied())
+        .filter(|&e| written.iter().all(|&(x, _)| x != e))
+        .collect();
     if kind != "deletes" && !unwritten.is_empty() && g.rng.chance(40) {
         let e = *g.rng.pick(&unwritten);
         let atom = g.atom(&cols[e], &format!("{}.", names[e]));
