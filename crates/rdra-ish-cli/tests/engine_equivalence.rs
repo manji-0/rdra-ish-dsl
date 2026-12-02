@@ -1291,7 +1291,7 @@ const VERIFY_REDUCED_ONLY: &[(&str, &str)] = &[
     ),
     ("samples/microblog-oidc", "entity Post"),
     ("samples/microblog-oidc", "after AfterAssert_LikePost_0"),
-    ("samples/microblog-oidc", "after AfterAssert_EditPost_2"),
+    ("samples/microblog-oidc", "after AfterAssert_EditPost_3"),
 ];
 
 /// Named to sort first: libtest starts tests in name order, and this one is the longest in the
