@@ -173,39 +173,13 @@ impl TransitionSystem {
     /// `inputs`, an S action may read monotone T vars, which become the inputs of S; without,
     /// every reader of a T var joins T.
     pub(in crate::lifecycle) fn split_with(&self, seeds: &[Seed], inputs: bool) -> Split {
-        // A copy's reads count here too: an S action that copies from T keeps the copy's
-        // guard through its inputs, or joins T.
-        let reads: Vec<VarSet> = self
-            .actions
-            .iter()
-            .map(|a| {
-                let mut r = self.action_reads(a);
-                for (_, c) in self.copy_reads(a) {
-                    r.extend(c);
-                }
-                r
-            })
-            .collect();
-        let writes: Vec<VarSet> = self.actions.iter().map(|a| self.action_writes(a)).collect();
+        let (reads, writes, keep) = self.split_parts(seeds);
         let monotone: Vec<bool> = if inputs {
             self.monotone_vars()
         } else {
             vec![false; self.vars.len()]
         };
-        let keep: BTreeSet<ActId> = seeds.iter().flat_map(|(_, k)| k.iter().copied()).collect();
-        let mut anchors: Vec<Option<VarId>> = seeds
-            .iter()
-            .flat_map(|(s, _)| s.iter().copied().map(Some))
-            .collect();
-        anchors.dedup();
-        if anchors.is_empty() {
-            anchors.push(None);
-        }
-        let (t, t_actions) = anchors
-            .into_iter()
-            .map(|a| self.split_at(a, &keep, &reads, &writes, &monotone))
-            .min_by_key(|(t, _)| t.len())
-            .expect("an anchor");
+        let (t, t_actions) = self.least_t(seeds, &keep, &reads, &writes, &monotone);
         let s: VarSet = self.var_ids().filter(|v| !t.contains(v)).collect();
         let s_actions: BTreeSet<ActId> = self
             .action_ids()
@@ -258,6 +232,95 @@ impl TransitionSystem {
             folds,
         }
     }
+}
+
+impl TransitionSystem {
+    /// What every split reads of the cone: each action's reads (a copy's included: an S action
+    /// that copies from T keeps the copy's guard through its inputs, or joins T), its writes,
+    /// and the actions the seeds keep.
+    fn split_parts(&self, seeds: &[Seed]) -> (Vec<VarSet>, Vec<VarSet>, BTreeSet<ActId>) {
+        let reads: Vec<VarSet> = self
+            .actions
+            .iter()
+            .map(|a| {
+                let mut r = self.action_reads(a);
+                for (_, c) in self.copy_reads(a) {
+                    r.extend(c);
+                }
+                r
+            })
+            .collect();
+        let writes: Vec<VarSet> = self.actions.iter().map(|a| self.action_writes(a)).collect();
+        let keep: BTreeSet<ActId> = seeds.iter().flat_map(|(_, k)| k.iter().copied()).collect();
+        (reads, writes, keep)
+    }
+
+    /// Of the splits anchored at each var the seeds read, the one with the smallest T, the
+    /// first on a tie.
+    fn least_t(
+        &self,
+        seeds: &[Seed],
+        keep: &BTreeSet<ActId>,
+        reads: &[VarSet],
+        writes: &[VarSet],
+        monotone: &[bool],
+    ) -> Seed {
+        let mut anchors: Vec<Option<VarId>> = seeds
+            .iter()
+            .flat_map(|(s, _)| s.iter().copied().map(Some))
+            .collect();
+        anchors.dedup();
+        if anchors.is_empty() {
+            anchors.push(None);
+        }
+        anchors
+            .into_iter()
+            .map(|a| self.split_at(a, keep, reads, writes, monotone))
+            .min_by_key(|(t, _)| t.len())
+            .expect("an anchor")
+    }
+
+    /// The split of #682, for the report only: `split_at` as if every var were monotone, so
+    /// that an action reading T stays in S and only writing T puts it in T. `None` when its T
+    /// is no smaller than the reduction's (`split_with` with inputs). Otherwise the S it
+    /// leaves would need T to be read as a free input it is not: `back` holds the T vars S
+    /// reads that are not monotone, the vars a check of S against a havoc of T would free.
+    pub(in crate::lifecycle) fn mutual_split(&self, seeds: &[Seed]) -> Option<MutualSplit> {
+        let (reads, writes, keep) = self.split_parts(seeds);
+        let monotone = self.monotone_vars();
+        let (t_red, _) = self.least_t(seeds, &keep, &reads, &writes, &monotone);
+        let all = vec![true; self.vars.len()];
+        let (t, t_actions) = self.least_t(seeds, &keep, &reads, &writes, &all);
+        if t.len() >= t_red.len() {
+            return None;
+        }
+        let mut back = VarSet::new();
+        for id in self.action_ids() {
+            if t_actions.contains(&id) || writes[id.index()].is_empty() {
+                continue;
+            }
+            back.extend(
+                reads[id.index()]
+                    .iter()
+                    .filter(|v| t.contains(v) && !monotone[v.index()]),
+            );
+        }
+        Some(MutualSplit {
+            t_reduced: t_red.len(),
+            t,
+            back,
+        })
+    }
+}
+
+/// What `mutual_split` reports of a cone.
+pub(in crate::lifecycle) struct MutualSplit {
+    /// The size of T in the reduction's split.
+    pub(in crate::lifecycle) t_reduced: usize,
+    /// T when non-monotone reads of T do not pull a reader into T.
+    pub(in crate::lifecycle) t: VarSet,
+    /// The non-monotone T vars the actions of the remaining S read.
+    pub(in crate::lifecycle) back: VarSet,
 }
 
 /// A topological order of a var's write graph, self-loops aside: every value an edge names,

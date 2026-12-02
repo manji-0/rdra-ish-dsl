@@ -2348,6 +2348,7 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 | `RDRA_ISH_SYMMETRY_STATS` | Per run up to symmetry, a stderr line of orbits, estimate, branch-cap cuts, and entities left out; see [Instance symmetry](#instance-symmetry). |
 | `RDRA_ISH_CLOSURE_STATS` | Per safety cone's complete run, a `closure:` stderr line of its states, the moves it read, what the closure check found, and how long the check took; see [What verify checks](./formal-verification.md#what-verify-checks). |
 | `RDRA_ISH_WF_REDUCED_STATS` | A stderr line per `WF_vars(Next)` run on a reduced cone. |
+| `RDRA_ISH_SPLIT_STATS` | A `split-stats:` stderr line per cone the reduction tries whose sub-lifecycle reads back a var of the target side that is not monotone: the size of T in the reduction's split, the size it would have if those reads were checked against a havoc of T, and the vars read back (#682). |
 | `RDRA_ISH_REDUCTION_SHAPE_STATS` | Test only: a `reduction-shape:` stderr line per reduction built, with its nesting depth, whether S ran up to `H`, the params on a stub bound to any slot (`scripts/reduction-diff.py` reads it), and the folds whose bits the check of Lemma 6's step (a) enumerated, found too large, or left as node folds (`exact_enumerated`, `exact_too_large`, `exact_linked`). |
 | `RDRA_ISH_TEST_QUOTIENT_HITS` | Test only: a `quotient-hits:` stderr line of how many cones took a shared quotient. |
 | `RDRA_ISH_NO_QUOTIENT_CACHE` | Do not share quotients between cones. |
