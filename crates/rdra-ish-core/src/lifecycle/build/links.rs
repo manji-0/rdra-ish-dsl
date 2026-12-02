@@ -12,10 +12,38 @@ use crate::model::{CrossConstraintScope, EntityKey, FkId, Join, LinkKind, SetVal
 use rdra_ish_syntax::ast::Kind;
 
 impl<'m> Builder<'m> {
+    /// The `holds` bodies of the `.when` guards of the writes of `uc` on the rows `a` binds:
+    /// a parent one of them reads is bound as one a guard of the action reads (D7 `Parent`).
+    fn when_bodies(&self, uc: UseCaseKey, a: &ActionDraft) -> Vec<AppliedBody<'m>> {
+        let model = self.model;
+        let here = |ek: &EntityKey| self.ent_of.get(ek).is_some_and(|e| a.row_of(*e).is_some());
+        let sets = (model.column_effects.iter())
+            .filter(|ce| ce.origin == uc && here(&ce.entity))
+            .filter_map(|ce| ce.guard);
+        let arms = (model.state_transitions.iter())
+            .filter(|st| st.usecase == uc && here(&st.entity))
+            .filter_map(|st| st.guard);
+        let chosen = (model.column_choices.iter())
+            .filter(|ch| ch.origin == uc && here(&ch.entity))
+            .flat_map(|ch| ch.values.iter().filter_map(|v| v.guard));
+        (sets.chain(arms).chain(chosen))
+            .filter_map(|cond| {
+                let body = model.conditions[cond].body.as_ref()?;
+                Some(AppliedBody {
+                    cond,
+                    usecase: uc,
+                    api: None,
+                    body,
+                })
+            })
+            .collect()
+    }
+
     /// R-bind: a created child belongs to its parent, a present one unless the relate is
     /// optional; a child the action updates must already belong to a parent the action only
     /// updates. An optional key also links a created child to a present parent when a guard
-    /// of the action reads the parent through that key. A row an earlier step of the run
+    /// of the action, or a `.when` guard of one of its writes, reads the parent through that
+    /// key. A row an earlier step of the run
     /// wrote (`Earlier`) is the action's row of its entity here, as a written one is.
     ///
     /// Relink: an action that creates the parent and updates an existing child links the child.
@@ -33,6 +61,7 @@ impl<'m> Builder<'m> {
         bodies: &[AppliedBody<'m>],
         a: &mut ActionDraft,
     ) {
+        let whens = self.when_bodies(uc, a);
         for &(var, child, parent) in &self.owners.clone() {
             let Some(c) = a.row_of(child) else { continue };
             let VarKind::Owner { fk, .. } = self.ts.vars[var.index()].kind else {
@@ -76,7 +105,8 @@ impl<'m> Builder<'m> {
                         site: site.clone(),
                     });
                 }
-                let guarded = || self.guard_reads_parent(bodies, fk);
+                let guarded =
+                    || self.guard_reads_parent(bodies, fk) || self.guard_reads_parent(&whens, fk);
                 let rhs = match written {
                     Some(p) => Rhs::Param(p),
                     None if optional && !(child_is_new && guarded()) => Rhs::Lit(Value::NULL),
