@@ -1,0 +1,56 @@
+module buc.app_likes
+
+// The whole model verifies at two instances per entity, in seconds.
+// expect check: ok
+// expect verify: ok
+
+import shared.actors
+import shared.biz
+import shared.protocol
+import shared.app
+
+// App layer. A member likes a published post, withdraws the like, and likes it again. As
+// with posts, the liker must be signed in with a valid access token (`LikerSignedIn`).
+
+buc BucLikes "Like posts" description "The member likes a published post and may withdraw the like."
+
+usecase LikePost "Like a post" description "The member likes a published post."
+usecase WithdrawLike "Withdraw a like" description "The member takes the like back."
+usecase LikeAgain "Like a post again" description "The member likes a post whose like they withdrew."
+
+performs(Member, BucLikes)
+belongs(BucLikes, Microblogging)
+
+contains(BucLikes, LikePost)
+contains(BucLikes, WithdrawLike)
+contains(BucLikes, LikeAgain)
+
+screen PostScreen "Post"
+displays(LikePost, PostScreen)
+displays(WithdrawLike, PostScreen)
+displays(LikeAgain, PostScreen)
+shows(PostScreen, Post)
+shows(PostScreen, Like)
+
+condition LikerSignedIn "The liker is signed in with a valid access token"
+holds(LikerSignedIn, AppSession.status == authenticated, AccessToken.status == valid).along(Like, MemberAccount, AppSession, Grant, AccessToken)
+
+condition LikedPostPublished "The liked post is published"
+holds(LikedPostPublished, Post.status == published).along(Like, Post)
+
+creates(LikePost, Like)
+reads(LikePost, Post)
+applies_to(LikerSignedIn, LikePost)
+applies_to(LikedPostPublished, LikePost)
+
+updates(WithdrawLike, Like)
+transitions(WithdrawLike, Like.status, active -> withdrawn)
+applies_to(LikerSignedIn, WithdrawLike)
+
+updates(LikeAgain, Like)
+reads(LikeAgain, Post)
+transitions(LikeAgain, Like.status, withdrawn -> active)
+applies_to(LikerSignedIn, LikeAgain)
+applies_to(LikedPostPublished, LikeAgain)
+
+after(LikePost).assert(Post.status == published).label("A like is given to a published post")

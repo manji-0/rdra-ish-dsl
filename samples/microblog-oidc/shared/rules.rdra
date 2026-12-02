@@ -1,0 +1,23 @@
+module shared.rules
+
+import shared.protocol
+
+// The protocol layer's safety rules. Each reads both parties, or the OP's token family, and
+// each holds only because one party's use cases wait for the other's state (README, "Rules").
+// The app layer's rules are `after` assertions beside its use cases.
+
+// RFC 9700 §4.14.2: once a rotated value came back, the family is revoked, and nothing the
+// OP issued under it is still good: a rotated refresh token buys no further access.
+forbidden(AccessToken, RefreshToken, AccessToken.status == valid, RefreshToken.status == revoked).along(AccessToken, Grant, RefreshToken).label("No access token stays valid once its refresh token family is revoked")
+
+// The RP side waits for the OP: the session is signed in on a token the OP issued.
+forbidden(AppSession, AccessToken, AppSession.status == authenticated, AccessToken.status == none).along(AppSession, Grant, AccessToken).label("A session is signed in only on an access token the OP issued")
+
+// The OP side waits for the RP: a fresh access token goes only to a session that asked for one.
+forbidden(AppSession, AccessToken, AppSession.status == token_expired, AccessToken.status == valid).along(AppSession, Grant, AccessToken).label("The OP issues a fresh access token only to a session that asked for one")
+
+// Both sides: a cleared session starts from nothing, since the sign-out revoked what the OP
+// had issued and the OP issues nothing to a session that is not signing in.
+forbidden(AppSession, AccessToken, AppSession.status == anonymous, AccessToken.status == valid).along(AppSession, Grant, AccessToken).label("A signed-out session holds no valid access token")
+
+forbidden(AppSession, RefreshToken, AppSession.status == anonymous, RefreshToken.status in (active, rotated)).along(AppSession, Grant, RefreshToken).label("A signed-out session holds no live refresh token")

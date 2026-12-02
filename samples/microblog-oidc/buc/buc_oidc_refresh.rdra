@@ -1,0 +1,136 @@
+module buc.oidc_refresh
+
+import shared.actors
+import shared.biz
+import shared.protocol
+
+// Protocol layer. Core §12 and RFC 9700 §4.14.2: the access token expires, the microblog
+// notices and asks for a refresh, the OP rotates the refresh token and issues a new access
+// token, and the microblog resumes the session. An older refresh token value coming back
+// revokes the family and its access token.
+
+buc BucRefresh "Refresh the tokens"
+  description "The access token expires; the microblog trades the refresh token for a new access token and a rotated refresh token. The reuse of a rotated value revokes the family."
+
+usecase ExpireAccessToken "Expire the access token" description "The access token reaches its expires_in."
+
+usecase NoticeExpiredToken "Notice the expired access token"
+  description "The microblog's call with the access token fails, or its exp has passed: the session needs a refresh."
+
+usecase StartRefresh "Start a refresh" description "The microblog prepares a refresh_token grant request."
+
+usecase RefreshTokens "Refresh the tokens"
+  description "The OP takes grant_type=refresh_token for a session that asked, rotates the refresh token, and issues a new access token (Core §12.1)."
+  error "invalid_grant: the refresh token is revoked."
+
+usecase ResumeSession "Resume the session" description "The microblog stores the new tokens and the member carries on."
+
+usecase RejectRefresh "Give up on a revoked refresh token"
+  description "The OP answers invalid_grant: the microblog ends the session."
+
+// RFC 9700 §4.14.2: "one of them will present an invalidated refresh token, which will inform
+// the authorization server of the breach."
+usecase DetectRefreshTokenReuse "Detect the reuse of a rotated refresh token"
+  description "A refresh token value already rotated comes back: the OP revokes the family and its access token."
+
+performs(MicroblogBackend, NoticeExpiredToken)
+performs(MicroblogBackend, StartRefresh)
+performs(MicroblogBackend, RefreshTokens)
+performs(MicroblogBackend, ResumeSession)
+performs(MicroblogBackend, RejectRefresh)
+performs(MicroblogBackend, DetectRefreshTokenReuse)
+belongs(BucRefresh, SignInWithOp)
+
+contains(BucRefresh, ExpireAccessToken)
+contains(BucRefresh, NoticeExpiredToken)
+contains(BucRefresh, StartRefresh)
+contains(BucRefresh, RefreshTokens)
+contains(BucRefresh, ResumeSession)
+contains(BucRefresh, RejectRefresh)
+contains(BucRefresh, DetectRefreshTokenReuse)
+
+condition SessionRefreshing "The microblog asked to refresh"
+holds(SessionRefreshing, AppSession.status == refreshing)
+
+condition TokenExpired "The access token expired"
+holds(TokenExpired, AccessToken.status == expired).along(AppSession, Grant, AccessToken)
+
+condition TokenRefreshed "The OP issued a fresh access token"
+holds(TokenRefreshed, AccessToken.status == valid).along(AppSession, Grant, AccessToken)
+
+condition FamilyRevoked "The refresh token family is revoked"
+holds(FamilyRevoked, RefreshToken.status == revoked).along(AppSession, Grant, RefreshToken)
+
+// ── The OP ───────────────────────────────────────────────
+
+triggers(AccessTokenLifetime, ExpireAccessToken)
+updates(ExpireAccessToken, AccessToken)
+transitions(ExpireAccessToken, AccessToken.status, valid -> expired)
+
+updates(RefreshTokens, Grant)
+updates(RefreshTokens, AccessToken)
+updates(RefreshTokens, RefreshToken)
+reads(RefreshTokens, AppSession)
+transitions(RefreshTokens, AccessToken.status, expired -> valid)
+transitions(RefreshTokens, RefreshToken.status, (active, rotated) -> rotated)
+applies_to(SessionRefreshing, RefreshTokens)
+
+updates(DetectRefreshTokenReuse, Grant)
+updates(DetectRefreshTokenReuse, RefreshToken)
+updates(DetectRefreshTokenReuse, AccessToken)
+transitions(DetectRefreshTokenReuse, RefreshToken.status, rotated -> revoked)
+transitions(DetectRefreshTokenReuse, AccessToken.status, (valid, expired) -> revoked)
+
+// ── The microblog ────────────────────────────────────────
+
+updates(NoticeExpiredToken, AppSession)
+reads(NoticeExpiredToken, AccessToken)
+transitions(NoticeExpiredToken, AppSession.status, authenticated -> token_expired)
+applies_to(TokenExpired, NoticeExpiredToken)
+
+updates(StartRefresh, AppSession)
+transitions(StartRefresh, AppSession.status, token_expired -> refreshing)
+
+updates(ResumeSession, AppSession)
+reads(ResumeSession, AccessToken)
+transitions(ResumeSession, AppSession.status, refreshing -> authenticated)
+applies_to(TokenRefreshed, ResumeSession)
+
+updates(RejectRefresh, AppSession)
+reads(RejectRefresh, RefreshToken)
+transitions(RejectRefresh, AppSession.status, refreshing -> logged_out)
+applies_to(FamilyRevoked, RejectRefresh)
+
+// RFC 9700 §4.14.2, on the OP's rows: a refresh rotates the family and issues a fresh access
+// token; a rotated value that comes back takes both down.
+after(RefreshTokens).assert(RefreshToken.status == rotated, AccessToken.status == valid).label("A refresh rotates the family and issues a fresh access token")
+after(DetectRefreshTokenReuse).assert(RefreshToken.status == revoked, AccessToken.status == revoked).label("A reused rotated refresh token revokes its family and its access token")
+
+flow RefreshFlow "Token refresh"
+step ExpiryStep "The access token expires"
+step NoticeStep "The microblog notices"
+step RefreshStep "The OP rotates and reissues"
+step ResumeStep "The session resumes"
+step ReuseStep "An old refresh token comes back"
+step RejectStep "The refresh is refused"
+
+contains(BucRefresh, RefreshFlow)
+contains(RefreshFlow, ExpiryStep)
+contains(RefreshFlow, NoticeStep)
+contains(RefreshFlow, RefreshStep)
+contains(RefreshFlow, ResumeStep)
+contains(RefreshFlow, ReuseStep)
+contains(RefreshFlow, RejectStep)
+precedes(ExpiryStep, NoticeStep)
+precedes(NoticeStep, RefreshStep)
+precedes(RefreshStep, ResumeStep)
+excepts(RefreshStep, ReuseStep)
+precedes(ReuseStep, RejectStep)
+covers(ExpiryStep, ExpireAccessToken)
+covers(ExpiryStep, AccessTokenLifetime)
+covers(NoticeStep, NoticeExpiredToken)
+covers(NoticeStep, StartRefresh)
+covers(RefreshStep, RefreshTokens)
+covers(ResumeStep, ResumeSession)
+covers(ReuseStep, DetectRefreshTokenReuse)
+covers(RejectStep, RejectRefresh)

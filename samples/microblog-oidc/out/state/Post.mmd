@@ -1,0 +1,22 @@
+%% rdra-ish diagram=state scope=entity:Post model=samples/microblog-oidc
+%% kinds: statemodel state usecase
+%% omitted: (none)
+%% legend: stateunreachable = no reachable state holds it, statedeadlock = an instance cannot leave it, stateend = no transition out
+stateDiagram-v2
+  state "Post.status" as statemodel__Post_status {
+    [*] --> state__Post_draft
+    state "Draft" as state__Post_draft
+    state "Published" as state__Post_published
+    state "Deleted" as state__Post_deleted
+    %% transition usecase__PublishPost
+    state__Post_draft --> state__Post_published : Publish a post [The author is signed in with a valid access token]
+    %% transition usecase__DeletePost
+    state__Post_draft --> state__Post_deleted : Delete a post [The author is signed in with a valid access token]
+    %% transition usecase__UnpublishPost
+    state__Post_published --> state__Post_draft : Take a post back to draft [The author is signed in with a valid access token]
+    %% transition usecase__DeletePost
+    state__Post_published --> state__Post_deleted : Delete a post [The author is signed in with a valid access token]
+    state__Post_deleted --> [*]
+  }
+  classDef stateend fill:#dfd,stroke:#383,color:#141
+  class state__Post_deleted stateend

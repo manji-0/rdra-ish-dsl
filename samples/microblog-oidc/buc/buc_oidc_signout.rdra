@@ -1,0 +1,91 @@
+module buc.oidc_signout
+
+import shared.actors
+import shared.biz
+import shared.protocol
+
+// Protocol layer. The member signs out at the microblog, which revokes the tokens at the OP
+// (RFC 7009 §2.1: revoking the refresh token invalidates the access tokens of the grant)
+// before the session is cleared. A session whose access token the OP revoked is signed out
+// too.
+
+buc BucSignOut "Sign out"
+  description "The member signs out; the OP revokes the tokens of the session, and the microblog clears it. A session whose token was revoked is signed out the same way."
+
+usecase SignOut "Sign out" description "The member clicks Sign out."
+
+usecase RevokeTokens "Revoke the session's tokens"
+  description "The microblog posts the refresh token to the revocation endpoint; the OP revokes the family and its access token."
+
+usecase DropRevokedSession "Sign out a session whose token was revoked"
+  description "The microblog's call with the access token comes back invalid_token: the OP revoked it."
+
+usecase ClearSession "Clear the session"
+  description "With the tokens revoked, the microblog forgets the session; the member may sign in again."
+
+screen SignedOutScreen "Signed out"
+
+performs(Member, SignOut)
+performs(MicroblogBackend, RevokeTokens)
+performs(MicroblogBackend, DropRevokedSession)
+performs(MicroblogBackend, ClearSession)
+belongs(BucSignOut, SignInWithOp)
+
+contains(BucSignOut, SignOut)
+contains(BucSignOut, RevokeTokens)
+contains(BucSignOut, DropRevokedSession)
+contains(BucSignOut, ClearSession)
+
+displays(ClearSession, SignedOutScreen)
+
+condition SessionLoggedOut "The member signed out at the microblog"
+holds(SessionLoggedOut, AppSession.status == logged_out)
+
+condition TokenRevoked "The access token is revoked"
+holds(TokenRevoked, AccessToken.status == revoked).along(AppSession, Grant, AccessToken)
+
+// RFC 7009 §2.1: the revocation of the refresh token takes the access tokens of the grant with
+// it, so the microblog waits for the family alone.
+condition FamilyRevokedAtOp "The OP revoked the refresh token family"
+holds(FamilyRevokedAtOp, RefreshToken.status == revoked).along(AppSession, Grant, RefreshToken)
+
+updates(SignOut, AppSession)
+transitions(SignOut, AppSession.status, (authenticated, token_expired) -> logged_out)
+
+updates(RevokeTokens, Grant)
+updates(RevokeTokens, AccessToken)
+updates(RevokeTokens, RefreshToken)
+reads(RevokeTokens, AppSession)
+transitions(RevokeTokens, AccessToken.status, (valid, expired) -> revoked)
+transitions(RevokeTokens, RefreshToken.status, (active, rotated) -> revoked)
+applies_to(SessionLoggedOut, RevokeTokens)
+
+updates(DropRevokedSession, AppSession)
+reads(DropRevokedSession, AccessToken)
+transitions(DropRevokedSession, AppSession.status, (authenticated, token_expired) -> logged_out)
+applies_to(TokenRevoked, DropRevokedSession)
+
+updates(ClearSession, AppSession)
+reads(ClearSession, RefreshToken)
+transitions(ClearSession, AppSession.status, logged_out -> anonymous)
+applies_to(FamilyRevokedAtOp, ClearSession)
+
+flow SignOutFlow "Sign-out"
+step SignOutStep "The member signs out"
+step RevokeStep "The OP revokes the tokens"
+step DropStep "A revoked token ends the session"
+step ClearStep "The session is cleared"
+
+contains(BucSignOut, SignOutFlow)
+contains(SignOutFlow, SignOutStep)
+contains(SignOutFlow, RevokeStep)
+contains(SignOutFlow, DropStep)
+contains(SignOutFlow, ClearStep)
+precedes(SignOutStep, RevokeStep)
+precedes(RevokeStep, ClearStep)
+branches(SignOutStep, DropStep)
+precedes(DropStep, ClearStep)
+covers(SignOutStep, SignOut)
+covers(RevokeStep, RevokeTokens)
+covers(DropStep, DropRevokedSession)
+covers(ClearStep, ClearSession)

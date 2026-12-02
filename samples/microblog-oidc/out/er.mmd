@@ -1,0 +1,51 @@
+%% rdra-ish diagram=er scope=whole model=samples/microblog-oidc
+%% kinds: entity
+%% omitted: (none)
+erDiagram
+  AccessToken {
+    Int id PK
+    Enum status
+    Int grant_id FK
+  }
+  AppSession {
+    Int id PK
+    Enum status
+    Int memberaccount_id FK
+  }
+  AuthorizationCode {
+    Int id PK
+    Enum status
+    Int grant_id FK
+  }
+  Grant {
+    Int id PK
+    Int appsession_id FK
+  }
+  Like {
+    Int id PK
+    Enum status
+    Int post_id FK
+    Int memberaccount_id FK
+  }
+  MemberAccount {
+    Int id PK
+  }
+  Post {
+    Int id PK
+    Enum status
+    DateTime edited_at
+    Int memberaccount_id FK
+  }
+  RefreshToken {
+    Int id PK
+    Enum status
+    Int grant_id FK
+  }
+  AccessToken ||--|| Grant : ""
+  AppSession ||--|| MemberAccount : ""
+  AuthorizationCode ||--|| Grant : ""
+  Grant ||--|| AppSession : ""
+  Like }o--|| MemberAccount : ""
+  Like }o--|| Post : ""
+  Post }o--|| MemberAccount : ""
+  RefreshToken ||--|| Grant : ""

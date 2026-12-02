@@ -1,0 +1,44 @@
+%% rdra-ish diagram=flow scope=buc:BucRefresh model=samples/microblog-oidc
+%% kinds: flow step timer usecase
+%% omitted: buc
+flowchart TD
+  subgraph flow__RefreshFlow["Token refresh"]
+    step__ExpiryStep["The access token expires"]:::step
+    step__NoticeStep["The microblog notices"]:::step
+    step__RefreshStep["The OP rotates and reissues"]:::step
+    step__RejectStep["The refresh is refused"]:::step
+    step__ResumeStep["The session resumes"]:::step
+    step__ReuseStep["An old refresh token comes back"]:::step
+  end
+  timer__AccessTokenLifetime(("Access token lifetime (OP policy, e.g. 1 hour)")):::timer
+  usecase__DetectRefreshTokenReuse("Detect the reuse of a rotated refresh token"):::usecase
+  %% desc usecase__DetectRefreshTokenReuse: A refresh token value already rotated comes back: the OP revokes the family and its access token.
+  usecase__ExpireAccessToken("Expire the access token"):::usecase
+  %% desc usecase__ExpireAccessToken: The access token reaches its expires_in.
+  usecase__NoticeExpiredToken("Notice the expired access token"):::usecase
+  %% desc usecase__NoticeExpiredToken: The microblog's call with the access token fails, or its exp has passed: the session needs a refresh.
+  usecase__RefreshTokens("Refresh the tokens"):::usecase
+  %% desc usecase__RefreshTokens: The OP takes grant_type=refresh_token for a session that asked, rotates the refresh token, and issues a new access token (Core §12.1).
+  usecase__RejectRefresh("Give up on a revoked refresh token"):::usecase
+  %% desc usecase__RejectRefresh: The OP answers invalid_grant: the microblog ends the session.
+  usecase__ResumeSession("Resume the session"):::usecase
+  %% desc usecase__ResumeSession: The microblog stores the new tokens and the member carries on.
+  usecase__StartRefresh("Start a refresh"):::usecase
+  %% desc usecase__StartRefresh: The microblog prepares a refresh_token grant request.
+  step__ExpiryStep -.-> timer__AccessTokenLifetime
+  step__ExpiryStep -.-> usecase__ExpireAccessToken
+  step__ExpiryStep -->|precedes| step__NoticeStep
+  step__NoticeStep -.-> usecase__NoticeExpiredToken
+  step__NoticeStep -.-> usecase__StartRefresh
+  step__NoticeStep -->|precedes| step__RefreshStep
+  step__RefreshStep -.-> usecase__RefreshTokens
+  step__RefreshStep -.->|excepts| step__ReuseStep
+  step__RefreshStep -->|precedes| step__ResumeStep
+  step__RejectStep -.-> usecase__RejectRefresh
+  step__ResumeStep -.-> usecase__ResumeSession
+  step__ReuseStep -.-> usecase__DetectRefreshTokenReuse
+  step__ReuseStep -->|precedes| step__RejectStep
+  classDef flow fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef step fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef timer fill:#ffe8cc,stroke:#d9480f,color:#000;
+  classDef usecase fill:#d0ebff,stroke:#1864ab,color:#000;

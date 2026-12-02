@@ -1,0 +1,25 @@
+module shared.app
+
+import shared.protocol
+
+// ── The app layer: the microblog ─────────────────────────
+//
+// Posts and likes have lifecycles of their own. They see the protocol layer only through
+// `SignedIn` (buc/buc_app_posts.rdra): the member's session is signed in and its access
+// token is valid. No app use case writes a protocol row.
+
+entity Post "Post" {
+  id: Int @pk
+  status: Enum(draft "Draft", published "Published", deleted "Deleted") @default(draft)
+  edited_at: DateTime @null
+}
+
+// A member's like of a post; withdrawing it keeps the row, and liking again reuses it.
+entity Like "Like" {
+  id: Int @pk
+  status: Enum(active "Liked", withdrawn "Withdrawn") @default(active) @end(withdrawn)
+}
+
+relate(Post, MemberAccount, N:1)
+relate(Like, Post, N:1)
+relate(Like, MemberAccount, N:1)

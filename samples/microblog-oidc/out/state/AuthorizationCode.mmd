@@ -1,0 +1,24 @@
+%% rdra-ish diagram=state scope=entity:AuthorizationCode model=samples/microblog-oidc
+%% kinds: statemodel state usecase
+%% omitted: (none)
+%% legend: stateunreachable = no reachable state holds it, statedeadlock = an instance cannot leave it, stateend = no transition out
+stateDiagram-v2
+  state "AuthorizationCode.status" as statemodel__AuthorizationCode_status {
+    [*] --> state__AuthorizationCode_none
+    state "Not issued" as state__AuthorizationCode_none
+    state "Issued" as state__AuthorizationCode_issued
+    state "Redeemed" as state__AuthorizationCode_redeemed
+    state "Expired" as state__AuthorizationCode_expired
+    %% transition usecase__IssueCode
+    state__AuthorizationCode_none --> state__AuthorizationCode_issued : Issue an authorization code [The microblog is waiting for the OP]
+    %% transition usecase__IssueCode
+    state__AuthorizationCode_issued --> state__AuthorizationCode_issued : Issue an authorization code [The microblog is waiting for the OP]
+    %% transition usecase__RedeemCode
+    state__AuthorizationCode_issued --> state__AuthorizationCode_redeemed : Redeem the code for tokens [The microblog is waiting for the OP]
+    %% transition usecase__ExpireCode
+    state__AuthorizationCode_issued --> state__AuthorizationCode_expired : Expire an unredeemed code
+    %% transition usecase__IssueCode
+    state__AuthorizationCode_redeemed --> state__AuthorizationCode_issued : Issue an authorization code [The microblog is waiting for the OP]
+    %% transition usecase__IssueCode
+    state__AuthorizationCode_expired --> state__AuthorizationCode_issued : Issue an authorization code [The microblog is waiting for the OP]
+  }

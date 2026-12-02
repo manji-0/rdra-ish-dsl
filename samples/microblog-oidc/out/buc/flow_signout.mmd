@@ -1,0 +1,29 @@
+%% rdra-ish diagram=flow scope=buc:BucSignOut model=samples/microblog-oidc
+%% kinds: flow step usecase
+%% omitted: buc
+flowchart TD
+  subgraph flow__SignOutFlow["Sign-out"]
+    step__ClearStep["The session is cleared"]:::step
+    step__DropStep["A revoked token ends the session"]:::step
+    step__RevokeStep["The OP revokes the tokens"]:::step
+    step__SignOutStep["The member signs out"]:::step
+  end
+  usecase__ClearSession("Clear the session"):::usecase
+  %% desc usecase__ClearSession: With the tokens revoked, the microblog forgets the session; the member may sign in again.
+  usecase__DropRevokedSession("Sign out a session whose token was revoked"):::usecase
+  %% desc usecase__DropRevokedSession: The microblog's call with the access token comes back invalid_token: the OP revoked it.
+  usecase__RevokeTokens("Revoke the session's tokens"):::usecase
+  %% desc usecase__RevokeTokens: The microblog posts the refresh token to the revocation endpoint; the OP revokes the family and its access token.
+  usecase__SignOut("Sign out"):::usecase
+  %% desc usecase__SignOut: The member clicks Sign out.
+  step__ClearStep -.-> usecase__ClearSession
+  step__DropStep -.-> usecase__DropRevokedSession
+  step__DropStep -->|precedes| step__ClearStep
+  step__RevokeStep -.-> usecase__RevokeTokens
+  step__RevokeStep -->|precedes| step__ClearStep
+  step__SignOutStep -->|branches| step__DropStep
+  step__SignOutStep -.-> usecase__SignOut
+  step__SignOutStep -->|precedes| step__RevokeStep
+  classDef flow fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef step fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef usecase fill:#d0ebff,stroke:#1864ab,color:#000;

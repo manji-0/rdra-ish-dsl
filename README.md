@@ -135,6 +135,7 @@ which goes where; [`prd.md`](./samples/clinic-ops/prd.md) and
 | `samples/clinic-ops` | APIs, events and access constraints, with a generated PRD and design document |
 | `samples/patent-ops`, `samples/food-permit-ops`, `samples/insurance-claim-ops` | Three Japanese business domains modeled from primary sources |
 | `samples/oidc-auth` | An OpenID Provider with every OpenID Connect authentication scenario ([scenarios](./samples/oidc-auth/README.md#scenarios)) |
+| `samples/microblog-oidc` | A microblog (app layer) on OpenID Connect sign-in (protocol layer), whose session and tokens each wait on the other ([layers](./samples/microblog-oidc/README.md#layers)) |
 | `samples/personal-info`, `samples/api-contract` | Personal data handling; API contract metadata and the OpenAPI export |
 | `samples/formal-verification`, `samples/formal-verification-fail` | Small `verify` examples, one file each |
 

@@ -633,6 +633,24 @@ samples/oidc-auth/out/buc/usecase_logout.mmd	diagram samples/oidc-auth --kind us
 samples/oidc-auth/out/buc/robustness_logout.mmd	diagram samples/oidc-auth --kind robustness --format mermaid --buc BucLogout
 samples/oidc-auth/out/buc/sequence_logout.mmd	diagram samples/oidc-auth --kind sequence --format mermaid --buc BucLogout
 samples/oidc-auth/out/buc/screen_logout.mmd	diagram samples/oidc-auth --kind screen --format mermaid --buc BucLogout
+samples/microblog-oidc/out/business.mmd	diagram samples/microblog-oidc --kind business --format mermaid
+samples/microblog-oidc/out/condition.mmd	diagram samples/microblog-oidc --kind condition --format mermaid
+samples/microblog-oidc/out/context.mmd	diagram samples/microblog-oidc --kind context --format mermaid
+samples/microblog-oidc/out/er.mmd	diagram samples/microblog-oidc --kind er --format mermaid
+samples/microblog-oidc/out/information.mmd	diagram samples/microblog-oidc --kind information --format mermaid
+samples/microblog-oidc/out/state_whole.mmd	diagram samples/microblog-oidc --kind state --format mermaid
+samples/microblog-oidc/out/state/AppSession.mmd	diagram samples/microblog-oidc --kind state --format mermaid --entity AppSession
+samples/microblog-oidc/out/state/AuthorizationCode.mmd	diagram samples/microblog-oidc --kind state --format mermaid --entity AuthorizationCode
+samples/microblog-oidc/out/state/AccessToken.mmd	diagram samples/microblog-oidc --kind state --format mermaid --entity AccessToken
+samples/microblog-oidc/out/state/RefreshToken.mmd	diagram samples/microblog-oidc --kind state --format mermaid --entity RefreshToken
+samples/microblog-oidc/out/state/Post.mmd	diagram samples/microblog-oidc --kind state --format mermaid --entity Post
+samples/microblog-oidc/out/state/Like.mmd	diagram samples/microblog-oidc --kind state --format mermaid --entity Like
+samples/microblog-oidc/out/transitions.md	list samples/microblog-oidc --kind transition --format markdown
+samples/microblog-oidc/out/rules.md	list samples/microblog-oidc --kind rule --format markdown
+samples/microblog-oidc/out/buc/flow_signin.mmd	diagram samples/microblog-oidc --kind flow --format mermaid --buc BucSignIn
+samples/microblog-oidc/out/buc/flow_refresh.mmd	diagram samples/microblog-oidc --kind flow --format mermaid --buc BucRefresh
+samples/microblog-oidc/out/buc/flow_signout.mmd	diagram samples/microblog-oidc --kind flow --format mermaid --buc BucSignOut
+samples/microblog-oidc/out/buc/flow_posts.mmd	diagram samples/microblog-oidc --kind flow --format mermaid --buc BucPosts
 samples/ec-site/out/actors.actor.csv	csv samples/ec-site --kind actor
 samples/ec-site/out/api_matrix.csv	csv samples/ec-site --kind api-matrix
 samples/ec-site/out/business.mmd	diagram samples/ec-site --kind business --format mermaid

@@ -1,0 +1,124 @@
+%% rdra-ish diagram=condition scope=whole model=samples/microblog-oidc
+%% kinds: condition statemodel usecase
+%% omitted: (none)
+flowchart LR
+  condition__AuthorSignedIn{"The author is signed in with a valid access token"}:::condition
+  %% holds condition__AuthorSignedIn: (AppSession.status == Signed in, AccessToken.status == Valid).along(Post, MemberAccount, AppSession, Grant, AccessToken)
+  condition__FamilyRevoked{"The refresh token family is revoked"}:::condition
+  %% holds condition__FamilyRevoked: (RefreshToken.status == Revoked).along(AppSession, Grant, RefreshToken)
+  condition__FamilyRevokedAtOp{"The OP revoked the refresh token family"}:::condition
+  %% holds condition__FamilyRevokedAtOp: (RefreshToken.status == Revoked).along(AppSession, Grant, RefreshToken)
+  condition__LikedPostPublished{"The liked post is published"}:::condition
+  %% holds condition__LikedPostPublished: (Post.status == Published).along(Like, Post)
+  condition__LikerSignedIn{"The liker is signed in with a valid access token"}:::condition
+  %% holds condition__LikerSignedIn: (AppSession.status == Signed in, AccessToken.status == Valid).along(Like, MemberAccount, AppSession, Grant, AccessToken)
+  condition__PostPublished{"The post is published"}:::condition
+  %% holds condition__PostPublished: Post.status == Published
+  condition__SessionAuthorizing{"The microblog is waiting for the OP"}:::condition
+  %% holds condition__SessionAuthorizing: AppSession.status == Waiting for the OP
+  condition__SessionLoggedOut{"The member signed out at the microblog"}:::condition
+  %% holds condition__SessionLoggedOut: AppSession.status == Signed out, tokens not yet revoked
+  condition__SessionRefreshing{"The microblog asked to refresh"}:::condition
+  %% holds condition__SessionRefreshing: AppSession.status == Refreshing the tokens
+  condition__TokenExpired{"The access token expired"}:::condition
+  %% holds condition__TokenExpired: (AccessToken.status == Expired).along(AppSession, Grant, AccessToken)
+  condition__TokenRefreshed{"The OP issued a fresh access token"}:::condition
+  %% holds condition__TokenRefreshed: (AccessToken.status == Valid).along(AppSession, Grant, AccessToken)
+  condition__TokenRevoked{"The access token is revoked"}:::condition
+  %% holds condition__TokenRevoked: (AccessToken.status == Revoked).along(AppSession, Grant, AccessToken)
+  condition__TokensIssued{"The OP issued a valid access token"}:::condition
+  %% holds condition__TokensIssued: (AccessToken.status == Valid).along(AppSession, Grant, AccessToken)
+  statemodel__AccessToken_status[["AccessToken.status"]]:::statemodel
+  statemodel__AppSession_status[["AppSession.status"]]:::statemodel
+  statemodel__Post_status[["Post.status"]]:::statemodel
+  statemodel__RefreshToken_status[["RefreshToken.status"]]:::statemodel
+  usecase__ClearSession("Clear the session"):::usecase
+  %% desc usecase__ClearSession: With the tokens revoked, the microblog forgets the session; the member may sign in again.
+  usecase__CompleteSignIn("Complete the sign-in"):::usecase
+  %% desc usecase__CompleteSignIn: The microblog stores the tokens and signs the member in.
+  usecase__DeletePost("Delete a post"):::usecase
+  %% desc usecase__DeletePost: The member deletes a draft or a published post.
+  usecase__DropRevokedSession("Sign out a session whose token was revoked"):::usecase
+  %% desc usecase__DropRevokedSession: The microblog's call with the access token comes back invalid_token: the OP revoked it.
+  usecase__EditPost("Edit a published post"):::usecase
+  %% desc usecase__EditPost: The member changes a published post; it shows as edited.
+  usecase__IssueCode("Issue an authorization code"):::usecase
+  %% desc usecase__IssueCode: The member authenticates at the OP, which redirects back with a code (Core §3.1.2.5). A code issued earlier in the slot is replaced.
+  usecase__LikeAgain("Like a post again"):::usecase
+  %% desc usecase__LikeAgain: The member likes a post whose like they withdrew.
+  usecase__LikePost("Like a post"):::usecase
+  %% desc usecase__LikePost: The member likes a published post.
+  usecase__NoticeExpiredToken("Notice the expired access token"):::usecase
+  %% desc usecase__NoticeExpiredToken: The microblog's call with the access token fails, or its exp has passed: the session needs a refresh.
+  usecase__PublishPost("Publish a post"):::usecase
+  %% desc usecase__PublishPost: The member publishes a draft to the timeline.
+  usecase__RedeemCode("Redeem the code for tokens"):::usecase
+  %% desc usecase__RedeemCode: The microblog posts the code to the token endpoint; the OP marks it redeemed and issues an access token and a new refresh token family (Core §3.1.3).
+  usecase__RefreshTokens("Refresh the tokens"):::usecase
+  %% desc usecase__RefreshTokens: The OP takes grant_type=refresh_token for a session that asked, rotates the refresh token, and issues a new access token (Core §12.1).
+  usecase__RejectRefresh("Give up on a revoked refresh token"):::usecase
+  %% desc usecase__RejectRefresh: The OP answers invalid_grant: the microblog ends the session.
+  usecase__ResumeSession("Resume the session"):::usecase
+  %% desc usecase__ResumeSession: The microblog stores the new tokens and the member carries on.
+  usecase__RevokeTokens("Revoke the session's tokens"):::usecase
+  %% desc usecase__RevokeTokens: The microblog posts the refresh token to the revocation endpoint; the OP revokes the family and its access token.
+  usecase__UnpublishPost("Take a post back to draft"):::usecase
+  %% desc usecase__UnpublishPost: The member hides a published post from the timeline.
+  usecase__WithdrawLike("Withdraw a like"):::usecase
+  %% desc usecase__WithdrawLike: The member takes the like back.
+  usecase__WritePost("Write a draft"):::usecase
+  %% desc usecase__WritePost: The member starts a new post.
+  condition__AuthorSignedIn -.->|applies_to| usecase__DeletePost
+  condition__AuthorSignedIn -.->|applies_to| usecase__EditPost
+  condition__AuthorSignedIn -.->|applies_to| usecase__PublishPost
+  condition__AuthorSignedIn -.->|applies_to| usecase__UnpublishPost
+  condition__AuthorSignedIn -.->|applies_to| usecase__WritePost
+  condition__AuthorSignedIn -.-> statemodel__AccessToken_status
+  %% derived condition__AuthorSignedIn -> statemodel__AccessToken_status from holds
+  condition__AuthorSignedIn -.-> statemodel__AppSession_status
+  %% derived condition__AuthorSignedIn -> statemodel__AppSession_status from holds
+  condition__FamilyRevoked -.->|applies_to| usecase__RejectRefresh
+  condition__FamilyRevoked -.-> statemodel__RefreshToken_status
+  %% derived condition__FamilyRevoked -> statemodel__RefreshToken_status from holds
+  condition__FamilyRevokedAtOp -.->|applies_to| usecase__ClearSession
+  condition__FamilyRevokedAtOp -.-> statemodel__RefreshToken_status
+  %% derived condition__FamilyRevokedAtOp -> statemodel__RefreshToken_status from holds
+  condition__LikedPostPublished -.->|applies_to| usecase__LikeAgain
+  condition__LikedPostPublished -.->|applies_to| usecase__LikePost
+  condition__LikedPostPublished -.-> statemodel__Post_status
+  %% derived condition__LikedPostPublished -> statemodel__Post_status from holds
+  condition__LikerSignedIn -.->|applies_to| usecase__LikeAgain
+  condition__LikerSignedIn -.->|applies_to| usecase__LikePost
+  condition__LikerSignedIn -.->|applies_to| usecase__WithdrawLike
+  condition__LikerSignedIn -.-> statemodel__AccessToken_status
+  %% derived condition__LikerSignedIn -> statemodel__AccessToken_status from holds
+  condition__LikerSignedIn -.-> statemodel__AppSession_status
+  %% derived condition__LikerSignedIn -> statemodel__AppSession_status from holds
+  condition__PostPublished -.->|applies_to| usecase__EditPost
+  condition__PostPublished -.-> statemodel__Post_status
+  %% derived condition__PostPublished -> statemodel__Post_status from holds
+  condition__SessionAuthorizing -.->|applies_to| usecase__IssueCode
+  condition__SessionAuthorizing -.->|applies_to| usecase__RedeemCode
+  condition__SessionAuthorizing -.-> statemodel__AppSession_status
+  %% derived condition__SessionAuthorizing -> statemodel__AppSession_status from holds
+  condition__SessionLoggedOut -.->|applies_to| usecase__RevokeTokens
+  condition__SessionLoggedOut -.-> statemodel__AppSession_status
+  %% derived condition__SessionLoggedOut -> statemodel__AppSession_status from holds
+  condition__SessionRefreshing -.->|applies_to| usecase__RefreshTokens
+  condition__SessionRefreshing -.-> statemodel__AppSession_status
+  %% derived condition__SessionRefreshing -> statemodel__AppSession_status from holds
+  condition__TokenExpired -.->|applies_to| usecase__NoticeExpiredToken
+  condition__TokenExpired -.-> statemodel__AccessToken_status
+  %% derived condition__TokenExpired -> statemodel__AccessToken_status from holds
+  condition__TokenRefreshed -.->|applies_to| usecase__ResumeSession
+  condition__TokenRefreshed -.-> statemodel__AccessToken_status
+  %% derived condition__TokenRefreshed -> statemodel__AccessToken_status from holds
+  condition__TokenRevoked -.->|applies_to| usecase__DropRevokedSession
+  condition__TokenRevoked -.-> statemodel__AccessToken_status
+  %% derived condition__TokenRevoked -> statemodel__AccessToken_status from holds
+  condition__TokensIssued -.->|applies_to| usecase__CompleteSignIn
+  condition__TokensIssued -.-> statemodel__AccessToken_status
+  %% derived condition__TokensIssued -> statemodel__AccessToken_status from holds
+  classDef condition fill:#f3d9fa,stroke:#862e9c,color:#000;
+  classDef statemodel fill:#fff9db,stroke:#5c940d,color:#000;
+  classDef usecase fill:#d0ebff,stroke:#1864ab,color:#000;

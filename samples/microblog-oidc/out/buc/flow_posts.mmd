@@ -1,0 +1,38 @@
+%% rdra-ish diagram=flow scope=buc:BucPosts model=samples/microblog-oidc
+%% kinds: flow step usecase
+%% omitted: buc
+flowchart TD
+  subgraph flow__PostingFlow["Posting"]
+    step__DeleteStep["The member deletes"]:::step
+    step__DraftStep["The member drafts"]:::step
+    step__EditStep["The member edits"]:::step
+    step__PublishStep["The member publishes"]:::step
+    step__TimelineStep["Readers see the timeline"]:::step
+    step__UnpublishStep["The member unpublishes"]:::step
+  end
+  usecase__DeletePost("Delete a post"):::usecase
+  %% desc usecase__DeletePost: The member deletes a draft or a published post.
+  usecase__EditPost("Edit a published post"):::usecase
+  %% desc usecase__EditPost: The member changes a published post; it shows as edited.
+  usecase__PublishPost("Publish a post"):::usecase
+  %% desc usecase__PublishPost: The member publishes a draft to the timeline.
+  usecase__ReadTimeline("Read the timeline"):::usecase
+  %% desc usecase__ReadTimeline: The published posts, newest first.
+  usecase__UnpublishPost("Take a post back to draft"):::usecase
+  %% desc usecase__UnpublishPost: The member hides a published post from the timeline.
+  usecase__WritePost("Write a draft"):::usecase
+  %% desc usecase__WritePost: The member starts a new post.
+  step__DeleteStep -.-> usecase__DeletePost
+  step__DraftStep -.-> usecase__WritePost
+  step__DraftStep -->|precedes| step__PublishStep
+  step__EditStep -.-> usecase__EditPost
+  step__PublishStep -.-> usecase__PublishPost
+  step__PublishStep -->|precedes| step__TimelineStep
+  step__TimelineStep -->|branches| step__DeleteStep
+  step__TimelineStep -->|branches| step__UnpublishStep
+  step__TimelineStep -.-> usecase__ReadTimeline
+  step__TimelineStep -->|repeats| step__EditStep
+  step__UnpublishStep -.-> usecase__UnpublishPost
+  classDef flow fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef step fill:#d3f9d8,stroke:#2b8a3e,color:#000;
+  classDef usecase fill:#d0ebff,stroke:#1864ab,color:#000;

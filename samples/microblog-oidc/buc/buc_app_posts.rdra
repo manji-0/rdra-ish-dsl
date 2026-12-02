@@ -1,0 +1,107 @@
+module buc.app_posts
+
+import shared.actors
+import shared.biz
+import shared.protocol
+import shared.app
+
+// App layer. A member writes a draft, publishes it, edits it, takes it back to a draft, and
+// deletes it. Every write needs the author signed in with a valid access token
+// (`AuthorSignedIn`): that is all a post reads of the protocol layer. Reading the timeline
+// writes nothing, so it needs no guard.
+
+buc BucPosts "Write and publish posts"
+  description "The member drafts, publishes, edits, unpublishes, and deletes posts; anyone reads the timeline."
+
+usecase WritePost "Write a draft" description "The member starts a new post."
+usecase PublishPost "Publish a post" description "The member publishes a draft to the timeline."
+usecase EditPost "Edit a published post" description "The member changes a published post; it shows as edited."
+usecase UnpublishPost "Take a post back to draft" description "The member hides a published post from the timeline."
+usecase DeletePost "Delete a post" description "The member deletes a draft or a published post."
+usecase ReadTimeline "Read the timeline" description "The published posts, newest first."
+
+screen EditorScreen "Post editor"
+screen TimelineScreen "Timeline"
+
+performs(Member, BucPosts)
+belongs(BucPosts, Microblogging)
+
+contains(BucPosts, WritePost)
+contains(BucPosts, PublishPost)
+contains(BucPosts, EditPost)
+contains(BucPosts, UnpublishPost)
+contains(BucPosts, DeletePost)
+contains(BucPosts, ReadTimeline)
+
+displays(WritePost, EditorScreen)
+displays(PublishPost, EditorScreen)
+displays(EditPost, EditorScreen)
+displays(UnpublishPost, TimelineScreen)
+displays(DeletePost, TimelineScreen)
+displays(ReadTimeline, TimelineScreen)
+navigates(EditorScreen, TimelineScreen).via(PublishPost)
+shows(TimelineScreen, Post)
+shows(EditorScreen, Post)
+
+// The one thing the app layer asks of the protocol layer.
+condition AuthorSignedIn "The author is signed in with a valid access token"
+holds(AuthorSignedIn, AppSession.status == authenticated, AccessToken.status == valid).along(Post, MemberAccount, AppSession, Grant, AccessToken)
+
+creates(WritePost, Post)
+reads(WritePost, MemberAccount)
+applies_to(AuthorSignedIn, WritePost)
+
+updates(PublishPost, Post)
+transitions(PublishPost, Post.status, draft -> published)
+applies_to(AuthorSignedIn, PublishPost)
+
+condition PostPublished "The post is published"
+holds(PostPublished, Post.status == published)
+
+updates(EditPost, Post)
+sets(EditPost, Post.edited_at == present)
+applies_to(PostPublished, EditPost)
+applies_to(AuthorSignedIn, EditPost)
+
+updates(UnpublishPost, Post)
+transitions(UnpublishPost, Post.status, published -> draft)
+applies_to(AuthorSignedIn, UnpublishPost)
+
+updates(DeletePost, Post)
+transitions(DeletePost, Post.status, (draft, published) -> deleted)
+applies_to(AuthorSignedIn, DeletePost)
+
+reads(ReadTimeline, Post).order(id.desc).page(cursor)
+
+flow PostingFlow "Posting"
+step DraftStep "The member drafts"
+step PublishStep "The member publishes"
+step EditStep "The member edits"
+step UnpublishStep "The member unpublishes"
+step DeleteStep "The member deletes"
+step TimelineStep "Readers see the timeline"
+
+contains(BucPosts, PostingFlow)
+contains(PostingFlow, DraftStep)
+contains(PostingFlow, PublishStep)
+contains(PostingFlow, EditStep)
+contains(PostingFlow, UnpublishStep)
+contains(PostingFlow, DeleteStep)
+contains(PostingFlow, TimelineStep)
+precedes(DraftStep, PublishStep)
+precedes(PublishStep, TimelineStep)
+repeats(TimelineStep, EditStep)
+branches(TimelineStep, UnpublishStep)
+branches(TimelineStep, DeleteStep)
+covers(DraftStep, WritePost)
+covers(PublishStep, PublishPost)
+covers(EditStep, EditPost)
+covers(UnpublishStep, UnpublishPost)
+covers(DeleteStep, DeletePost)
+covers(TimelineStep, ReadTimeline)
+
+// The app layer's rules on its own rows. That each write ran on a valid access token is
+// `AuthorSignedIn`; an `after` assertion cannot read the session or the token, which the use
+// case only joins through its guard (README, "Known gaps").
+after(PublishPost).assert(Post.status == published).label("Publishing leaves the post on the timeline")
+after(EditPost).assert(Post.status == published, Post.edited_at == present).label("An edit is made to a published post and marks it edited")

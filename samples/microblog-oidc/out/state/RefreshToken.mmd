@@ -1,0 +1,30 @@
+%% rdra-ish diagram=state scope=entity:RefreshToken model=samples/microblog-oidc
+%% kinds: statemodel state usecase
+%% omitted: (none)
+%% legend: stateunreachable = no reachable state holds it, statedeadlock = an instance cannot leave it, stateend = no transition out
+stateDiagram-v2
+  state "RefreshToken.status" as statemodel__RefreshToken_status {
+    [*] --> state__RefreshToken_none
+    state "Not issued" as state__RefreshToken_none
+    state "Active, never rotated" as state__RefreshToken_active
+    state "Active, rotated" as state__RefreshToken_rotated
+    state "Revoked" as state__RefreshToken_revoked
+    %% transition usecase__RedeemCode
+    state__RefreshToken_none --> state__RefreshToken_active : Redeem the code for tokens [The microblog is waiting for the OP]
+    %% transition usecase__RedeemCode
+    state__RefreshToken_active --> state__RefreshToken_active : Redeem the code for tokens [The microblog is waiting for the OP]
+    %% transition usecase__RefreshTokens
+    state__RefreshToken_active --> state__RefreshToken_rotated : Refresh the tokens [The microblog asked to refresh]
+    %% transition usecase__RevokeTokens
+    state__RefreshToken_active --> state__RefreshToken_revoked : Revoke the session's tokens [The member signed out at the microblog]
+    %% transition usecase__RedeemCode
+    state__RefreshToken_rotated --> state__RefreshToken_active : Redeem the code for tokens [The microblog is waiting for the OP]
+    %% transition usecase__RefreshTokens
+    state__RefreshToken_rotated --> state__RefreshToken_rotated : Refresh the tokens [The microblog asked to refresh]
+    %% transition usecase__DetectRefreshTokenReuse
+    state__RefreshToken_rotated --> state__RefreshToken_revoked : Detect the reuse of a rotated refresh token
+    %% transition usecase__RevokeTokens
+    state__RefreshToken_rotated --> state__RefreshToken_revoked : Revoke the session's tokens [The member signed out at the microblog]
+    %% transition usecase__RedeemCode
+    state__RefreshToken_revoked --> state__RefreshToken_active : Redeem the code for tokens [The microblog is waiting for the OP]
+  }
