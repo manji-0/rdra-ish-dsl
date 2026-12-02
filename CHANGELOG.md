@@ -17,6 +17,20 @@
   `samples/microblog-oidc` declares `OpenIdProvider` and `RelyingParty`; its `verify` output
   is unchanged.
 
+### Changed
+
+- An `after(UC).assert(...)` atom on an entity no step of the run binds reads the row a guard
+  of the use case joins to the run's rows (#687): a `holds(...).along(...)` applied to `UC`
+  whose path reaches the entity from an entity the last step binds. The assertion holds when
+  some row the path joins satisfies it after the run, the guard's own reading of its path.
+  Before, such an atom read every present row and warned `UnboundAfterRead`, which it still
+  does when no guard path reaches the entity. Two guard paths that reach it through
+  different keys are the new error `AmbiguousAfterRead`. `samples/microblog-oidc` states its
+  sign-in rules as `after` assertions, and `check --guards` lists `AuthorSignedIn` and
+  `LikerSignedIn` as protecting them. A verdict can change: such an atom used to hold
+  vacuously when no row was present and to fail on any unjoined row; it now fails when the
+  path joins no row and ignores unjoined rows.
+
 ## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows

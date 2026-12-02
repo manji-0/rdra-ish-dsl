@@ -510,8 +510,17 @@ the rule.
 <a id="d17"></a>**D17 (After assertion).** `after(UC).assert(ψ)` holds iff `ψ` holds in `s'`
 for every `s ∈ Reach(T)` and every step `s →_a s'` with `s' ≠ s`, where `a` is the *last*
 step of `UC` (of every variant `UC_by_Ev`). In `s'` the action's parameters are bound to
-their slots, and the scope entities the action does not bind are universally quantified over
-present slots of `s'`. States between two steps of a run are not checked, and neither is a
+their slots. A scope entity `E` the action does not bind is read on a guard's path when the
+`.along(E₀, …, Eₙ)` paths of the `holds` bodies applied to `UC` that name `E` and an entity
+the action binds give one segment `B = F₀, F₁, …, Fₖ = E`, from the bound entity `F₀`
+nearest `E` to `E`, with the keys `κ₁, …, κₖ` of its hops. Then `F₁ … Fₖ` are existentially
+quantified over present slots of `s'`, each linked to the one before by `κᵢ`, and `ψ` holds
+under them: `∃ f₁ … fₖ . ⋀ᵢ link_κᵢ(fᵢ₋₁, fᵢ) ∧ ψ`, the guard's own existential reading
+of its path ("Conditions as guards" under [D6](#d6)) taken in `s'`. Segments that agree on
+a prefix share its slots. Two different segments for one `E` are `AmbiguousAfterRead`, an
+error. The remaining scope
+entities the action does not bind are universally quantified over present slots of `s'`,
+outside the existentials. States between two steps of a run are not checked, and neither is a
 last step that changes nothing. The native run skips the check on a self-loop
 (`explore/bfs.rs`, `Probe::Loop`, in every build). TLC checks the `PROPERTY`
 `[][(\A p : UC(p) => post')]_vars`, which every stuttering step satisfies. This is the

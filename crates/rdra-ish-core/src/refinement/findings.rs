@@ -56,6 +56,7 @@ pub(super) fn owning_stage(model: &SemanticModel, diag: &StateDiag) -> StageId {
         | StateDiag::UnjoinedGuardRead { .. }
         | StateDiag::UnjoinedWrite { .. }
         | StateDiag::UnboundAfterRead { .. }
+        | StateDiag::AmbiguousAfterRead { .. }
         | StateDiag::UnanchoredTrigger { .. }
         | StateDiag::UnjoinedTrigger { .. }
         | StateDiag::TriggerNeverRuns { .. }

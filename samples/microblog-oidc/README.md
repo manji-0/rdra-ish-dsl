@@ -96,7 +96,7 @@ and `RelyingParty` (`MemberAccount`, `AppSession`, `Post`, `Like`):
 
 ## Rules
 
-`shared/rules.rdra` holds five rules over the protocol layer; the use case files hold five
+`shared/rules.rdra` holds five rules over the protocol layer; the use case files hold eleven
 `after` assertions. `rdra-ish check samples/microblog-oidc --guards` drops each guard in turn
 and lists the rules that then fail:
 
@@ -112,6 +112,17 @@ and lists the rules that then fail:
 | Publishing leaves the post on the timeline | the arm of `PublishPost` |
 | An edit is made to a published post and marks it edited | `PostPublished` on `EditPost` |
 | A like is given to a published post | `LikedPostPublished` on `LikePost` |
+| A post is written only while its author is signed in with a valid access token | `AuthorSignedIn` on `WritePost` |
+| A post is published only while its author is signed in with a valid access token | `AuthorSignedIn` on `PublishPost` |
+| A post is edited only while its author is signed in with a valid access token | `AuthorSignedIn` on `EditPost` |
+| A post is taken back to draft only while its author is signed in with a valid access token | `AuthorSignedIn` on `UnpublishPost` |
+| A post is deleted only while its author is signed in with a valid access token | `AuthorSignedIn` on `DeletePost` |
+| A like is given only while the liker is signed in with a valid access token | `LikerSignedIn` on `LikePost` |
+
+The sign-in assertions read `AppSession` and `AccessToken`, which no step of a post or like use
+case binds. Each is read on the rows the guard's `.along(...)` joins to the run's post or like
+(`AuthorSignedIn` from `Post`, `LikerSignedIn` from `Like`, through `MemberAccount`,
+`AppSession`, and `Grant`): the author's or liker's session and token.
 
 ## Verification
 
@@ -128,13 +139,12 @@ reading back `AccessToken.status` and `RefreshToken.status`.
 
 ## Known gaps
 
-- **The app rules cannot name the token.** That no post is published, edited, or deleted
-  and no like given without a valid access token at the time is the guard `AuthorSignedIn`
-  or `LikerSignedIn`, and no rule restates it. An `after` assertion reads only the rows its
-  use case writes or binds, and a post use case reaches the session and the token only
-  through its guard's `.along` path (`UnboundAfterRead`). A state rule cannot say it either:
-  a published post stays published after its author's token expires. So `--guards` lists
-  the two sign-in guards as protecting no rule.
+- **Withdrawing and liking again state no sign-in rule.** `LikerSignedIn` guards
+  `WithdrawLike` and `LikeAgain`, and `--guards` lists it there as protecting no rule. An
+  `after` assertion on either would read the like's status beside both members' protocol rows,
+  a cone of over 700,000 states at two instances, past what the engine-equivalence test
+  compares with TLC at that bound. The assertions above add one cone, of 2,759 states, to
+  the ones the sample had.
 - **One session per member.** A member who signs in on two devices would need a second
   session row and a second grant; the model keeps one of each.
 - **Revocation is atomic at the OP.** `RevokeTokens` and `DetectRefreshTokenReuse` take the

@@ -54,3 +54,7 @@ applies_to(LikerSignedIn, LikeAgain)
 applies_to(LikedPostPublished, LikeAgain)
 
 after(LikePost).assert(Post.status == published).label("A like is given to a published post")
+
+// Read on the row `LikerSignedIn`'s `.along` path joins to the like: the liker's session and
+// its access token.
+after(LikePost).assert(AppSession.status == authenticated, AccessToken.status == valid).label("A like is given only while the liker is signed in with a valid access token")

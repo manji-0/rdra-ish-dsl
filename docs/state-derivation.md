@@ -617,11 +617,18 @@ after(ExecuteCertIssue).assert(CertificateOrder.status == executed, ClientCertif
 ```
 
 An entity the last step binds is read on that row: the row the step writes, the row an earlier
-step wrote, or else its one parent parameter. An entity bound through several parent parameters
-is read on every present row, since an `after` has no `.role`. An entity no step binds is read on
-every present row too, with the warning `UnboundAfterRead`. A step that ends in a state that
-fails the predicate is `AfterAssertViolated`. An `after` on a use case with no action is
-`AssertOnInertUseCase`.
+step wrote, or else its one parent parameter. Any other entity is read on the row a guard of
+the use case joins to the step's rows. The guard is a `holds` body applied to the use case
+whose `.along(...)` path names the entity and an entity the step binds. The path runs from the
+bound entity nearest the read entity (the one before it on a tie), and each entity past the
+bound one is existentially bound in the post-state, linked by the key of its hop:
+`∃ rows of the path . links ∧ predicate`. This is the guard's own reading of its path, on the
+state after the step. Two guards whose paths reach the entity through different keys are the
+error `AmbiguousAfterRead`; two that take the same rows through the same keys are one path. An
+entity bound through several parent parameters, and one no step binds and no guard path
+reaches, is read on every present row, since an `after` has no `.role`; the second also warns
+`UnboundAfterRead`. A step that ends in a state that fails the predicate is
+`AfterAssertViolated`. An `after` on a use case with no action is `AssertOnInertUseCase`.
 
 ### Multi-entity and quantifier constraints
 
@@ -686,7 +693,8 @@ headers of the samples list these names
 | `UnjoinedGuardRead { condition, usecase, entity, fix }` | `UnjoinedGuardRead_<E>_<condition>_<usecase>` | warning | A `holds` body compares an entity no key joins to a row the use case binds; `fix` names the `.along(...)` to add. |
 | `UnjoinedWrite { usecase, a, b, path }` | `UnjoinedWrite_<usecase>_<a>_<b>` | warning | One step writes rows of `a` and `b` that nothing joins, while their key path runs through entities the step does not bind, so one run may write rows of different parents. One instance per entity cannot show it; two can. Fix it by writing the entities between, or silence it with `.apart()`. |
 | `GuardReadsLaterStep { condition, usecase, entity, step, apis }` | `GuardReadsLaterStep_<E>_<condition>_<usecase>` | warning | A `holds` body on a split use case compares an entity only a later group creates. The message names `applies_to(Cond, Api)` for that group's APIs. |
-| `UnboundAfterRead { anchor, entity }` | `UnboundAfterRead_<E>_<anchor>` | warning | An `after` atom reads an entity no step of the run binds. |
+| `UnboundAfterRead { anchor, entity }` | `UnboundAfterRead_<E>_<anchor>` | warning | An `after` atom reads an entity no step of the run binds and no `.along` of the use case's guards reaches. |
+| `AmbiguousAfterRead { anchor, entity, paths }` | `AmbiguousAfterRead_<E>_<anchor>` | error | An `after` atom reads an entity no step of the run binds, and two guards of the use case reach it along `.along` paths of different keys; `paths` names both. |
 | `UnanchoredTrigger { event, usecase, raisers, site }` | `UnanchoredTrigger_<E>_<event>_<usecase>` | info | The raisers bind no entity in common, so the event is free ([Triggers](#triggers)). |
 | `UnjoinedTrigger { event, usecase, entity, site }` | `UnjoinedTrigger_<E>_<event>_<usecase>` | info | The triggered use case binds no row the event is raised on, and no key joins one, so any raised row lets it run. |
 | `TriggerNeverRuns { usecase, event, site }` | `TriggerNeverRuns_<E>_<usecase>_<event>` | info | A use case several events trigger never runs after this event, while it runs after another. |

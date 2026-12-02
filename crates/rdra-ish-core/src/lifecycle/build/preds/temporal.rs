@@ -5,14 +5,16 @@ use std::collections::HashSet;
 
 use super::display::cross_display;
 use super::{at_of, cmp_op, collect_vars, columns_cmp, Binding};
+use crate::analysis::{applied_bodies, AppliedBody};
 use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{
-    ActId, ActionOrigin, AfterAssert, AfterStep, At, CmpOp, Effect, Guard, GuardWhy, Ltl, ModelRef,
-    Pred, Property, Reach, Site, Start, Term, Value, VarId, VarKind,
+    ActId, ActionOrigin, AfterAssert, AfterStep, At, CmpOp, Effect, EntId, Guard, GuardWhy, Ltl,
+    ModelRef, Pred, Property, Reach, Site, Start, Term, Value, VarId, VarKind,
 };
 use crate::model::{
-    CrossEntityCondition, EffectValue, EntityKey, TemporalExpr, TemporalFormula, TemporalRhs,
+    ConditionKey, CrossConstraintScope, CrossEntityCondition, EffectValue, EntityKey, FkId,
+    SemanticModel, TemporalExpr, TemporalFormula, TemporalRhs,
 };
 
 impl Builder<'_> {
@@ -20,9 +22,13 @@ impl Builder<'_> {
     /// variant of a use case several events trigger), so a split use case is checked once
     /// per run, after its last transaction group, on the run's rows: an entity an earlier
     /// step wrote is the last step's `Earlier` param. An entity no param of the step binds is
-    /// universally bound, and `UnboundAfterRead`.
+    /// read on the row a `holds(..).along(..)` guard of the use case joins to a param
+    /// ([`guard_paths`]): with one such path, under `Exists` over the rows of the path
+    /// past the param, linked hop by hop; with two that differ, `AmbiguousAfterRead`. With
+    /// none it is universally bound, and `UnboundAfterRead`.
     pub(in crate::lifecycle::build) fn after_asserts(&mut self) {
         let model = self.model;
+        let applied = applied_bodies(model);
         for (i, ta) in model.temporal_assertions.iter().enumerate() {
             let site = Site::new(ModelRef::TemporalAssertion(i), &ta.site);
             let anchor = model.use_cases[ta.anchor].id.clone();
@@ -35,6 +41,8 @@ impl Builder<'_> {
                 }
                 continue;
             };
+            let bodies: Vec<&AppliedBody> =
+                applied.iter().filter(|b| b.usecase == ta.anchor).collect();
             let mut entities: Vec<EntityKey> = ta.scope.clone();
             for cond in &ta.requireds {
                 let ek = match cond {
@@ -58,29 +66,71 @@ impl Builder<'_> {
             let mut steps = Vec::new();
             for act in lasts {
                 let params = self.ts.actions[act.index()].params.clone();
-                let mut binding: Binding = Vec::new();
-                let mut binders = Vec::new();
-                for &ek in &entities {
-                    let e = self.ent_of[&ek];
-                    match self.read_param(&params, e, &[]) {
-                        Some(p) => binding.push((ek, At::Param(p))),
-                        None => {
-                            binding.push((ek, At::Bound(id8(binders.len()))));
-                            binders.push(e);
-                            if !params.iter().any(|p| p.entity == e) {
-                                self.diag(
-                                    vec![ek],
-                                    StateDiag::UnboundAfterRead {
-                                        anchor: anchor.clone(),
-                                        entity: model.entities[ek].id.clone(),
-                                        site: site.clone(),
-                                    },
-                                );
-                            }
+                // The row of each entity the step binds.
+                let mut bound: Binding = Vec::new();
+                for p in &params {
+                    let ek = self.ts.entities[p.entity.index()].key;
+                    if at_of(&bound, ek).is_none() {
+                        if let Some(i) = self.read_param(&params, p.entity, &[]) {
+                            bound.push((ek, At::Param(i)));
                         }
                     }
                 }
+                let mut binding: Binding = Vec::new();
+                let mut unbound = Vec::new();
+                for &ek in &entities {
+                    match at_of(&bound, ek) {
+                        Some(at) => binding.push((ek, at)),
+                        None => unbound.push(ek),
+                    }
+                }
+                let mut joined = Vec::new();
+                let mut binders = Vec::new();
+                for ek in unbound {
+                    let e = self.ent_of[&ek];
+                    let linked = |fk: FkId| {
+                        self.owners.iter().any(|(var, ..)| {
+                            matches!(self.ts.vars[var.index()].kind, VarKind::Owner { fk: id, .. } if id == fk)
+                        })
+                    };
+                    let paths = guard_paths(&bodies, &bound, ek, linked);
+                    if let [path] = paths.as_slice() {
+                        joined.push((ek, path.clone()));
+                        continue;
+                    }
+                    binding.push((ek, At::Bound(id8(binders.len()))));
+                    binders.push(e);
+                    let entity = model.entities[ek].id.clone();
+                    if paths.len() > 1 {
+                        let paths = paths.iter().map(|p| p.display(model)).collect();
+                        let diag = StateDiag::AmbiguousAfterRead {
+                            anchor: anchor.clone(),
+                            entity,
+                            paths,
+                            site: site.clone(),
+                        };
+                        self.diag(vec![ek], diag);
+                    } else if !params.iter().any(|p| p.entity == e) {
+                        let diag = StateDiag::UnboundAfterRead {
+                            anchor: anchor.clone(),
+                            entity,
+                            site: site.clone(),
+                        };
+                        self.diag(vec![ek], diag);
+                    }
+                }
+                let (witnesses, links) = self.join_paths(&joined, &mut binding, binders.len());
                 let post = self.cross_all(&ta.requireds, &binding, &site);
+                let post = match witnesses.is_empty() {
+                    true => post,
+                    false => witnesses.into_iter().rev().fold(
+                        Pred::And(links.into_iter().chain([post]).collect()),
+                        |inner, entity| Pred::Exists {
+                            entity,
+                            body: Box::new(inner),
+                        },
+                    ),
+                };
                 steps.push(AfterStep { act, binders, post });
             }
             self.ts.after.push(AfterAssert {
@@ -92,6 +142,40 @@ impl Builder<'_> {
                 site,
             });
         }
+    }
+
+    /// Binds the target of each of `joined`'s paths in `binding`, after `depth` binders. The
+    /// rows of a path past its first entity, which the step binds, are witnesses, one per
+    /// distinct prefix so that two paths that start alike share their rows, bound at
+    /// `depth`, `depth + 1`, .. in order; each hop is the owner link of its key. Returns the
+    /// witnesses' entities and the links.
+    fn join_paths(
+        &self,
+        joined: &[(EntityKey, GuardPath)],
+        binding: &mut Binding,
+        depth: usize,
+    ) -> (Vec<EntId>, Vec<Pred>) {
+        let mut prefixes: Vec<(&[EntityKey], &[FkId], At)> = Vec::new();
+        let mut witnesses = Vec::new();
+        let mut links = Vec::new();
+        for (target, path) in joined {
+            let mut at = path.start;
+            for hop in 1..path.rows.len() {
+                let (rows, keys) = (&path.rows[..=hop], &path.keys[..hop]);
+                if let Some(&(.., next)) = prefixes.iter().find(|p| (p.0, p.1) == (rows, keys)) {
+                    at = next;
+                    continue;
+                }
+                let next = At::Bound(id8(depth + witnesses.len()));
+                witnesses.push(self.ent_of[&rows[hop]]);
+                let link = self.key_link(keys[hop - 1], (rows[hop - 1], at), (rows[hop], next));
+                links.push(link.expect("guard_paths keeps the keys an owner var holds"));
+                prefixes.push((rows, keys, next));
+                at = next;
+            }
+            binding.push((*target, at));
+        }
+        (witnesses, links)
     }
 
     pub(in crate::lifecycle::build) fn properties(&mut self) {
@@ -354,4 +438,78 @@ impl Builder<'_> {
             );
         }
     }
+}
+
+/// An `.along(..)` path of a `holds` body applied to an after-assert's use case, from an
+/// entity the step binds (`rows[0]`, read at `start`) to the entity the assert reads, with the
+/// key of each hop.
+#[derive(Clone, Debug)]
+struct GuardPath {
+    cond: ConditionKey,
+    start: At,
+    rows: Vec<EntityKey>,
+    keys: Vec<FkId>,
+}
+
+impl GuardPath {
+    /// `Cond: A -> B -> C`.
+    fn display(&self, model: &SemanticModel) -> String {
+        let rows: Vec<&str> = (self.rows.iter())
+            .map(|ek| model.entities[*ek].id.as_str())
+            .collect();
+        format!("{}: {}", model.conditions[self.cond].id, rows.join(" -> "))
+    }
+}
+
+/// The distinct `.along(..)` paths of `bodies` that reach `target` from an entity `binding`
+/// binds: each runs from the bound path entity nearest `target` (the one before it on a tie)
+/// to `target`, with the keys of its hops. Two bodies whose paths take the same rows through
+/// the same keys give one path. A path with a hop no key joins, or whose key no owner var
+/// holds (`linked`), is left out; the guard reports it (`UnbindableCondition`).
+fn guard_paths(
+    bodies: &[&AppliedBody],
+    binding: &Binding,
+    target: EntityKey,
+    linked: impl Fn(FkId) -> bool,
+) -> Vec<GuardPath> {
+    let mut out: Vec<GuardPath> = Vec::new();
+    for b in bodies {
+        let CrossConstraintScope::RelationPath { path, links, .. } = &b.body.along else {
+            continue;
+        };
+        let Some(t) = path.iter().position(|ek| *ek == target) else {
+            continue;
+        };
+        let bound = |i: &usize| at_of(binding, path[*i]).is_some();
+        let before = (0..t).rev().find(bound);
+        let after = (t + 1..path.len()).find(bound);
+        let from_after = |z: usize| -> (Vec<EntityKey>, Vec<Option<FkId>>) {
+            (
+                path[t..=z].iter().rev().copied().collect(),
+                links[t..z].iter().rev().copied().collect(),
+            )
+        };
+        let (rows, keys) = match (before, after) {
+            (Some(a), Some(z)) if z - t < t - a => from_after(z),
+            (None, Some(z)) => from_after(z),
+            (Some(a), _) => (path[a..=t].to_vec(), links[a..t].to_vec()),
+            (None, None) => continue,
+        };
+        let Some(keys) = keys.into_iter().collect::<Option<Vec<FkId>>>() else {
+            continue;
+        };
+        if !keys.iter().all(|fk| linked(*fk)) {
+            continue;
+        }
+        if !out.iter().any(|p| (&p.rows, &p.keys) == (&rows, &keys)) {
+            let start = at_of(binding, rows[0]).expect("a path starts at a bound entity");
+            out.push(GuardPath {
+                cond: b.cond,
+                start,
+                rows,
+                keys,
+            });
+        }
+    }
+    out
 }

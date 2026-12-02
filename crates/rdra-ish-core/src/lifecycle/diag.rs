@@ -501,11 +501,21 @@ pub enum StateDiag {
         path: Vec<String>,
         site: Site,
     },
-    /// An `after(UC).assert` atom reads an entity no step of the use case's run binds, so it
-    /// is read on every present row.
+    /// An `after(UC).assert` atom reads an entity no step of the use case's run binds and no
+    /// `.along` path of its guards reaches, so it is read on every present row.
     UnboundAfterRead {
         anchor: String,
         entity: String,
+        site: Site,
+    },
+    /// An `after(UC).assert` atom reads an entity no step of the use case's run binds, and
+    /// the `.along` paths of two of its guards reach it along different keys, so no one row
+    /// is the one the guard joins.
+    AmbiguousAfterRead {
+        anchor: String,
+        entity: String,
+        /// Each path, `Cond: A -> B -> E`, from the row the step binds.
+        paths: Vec<String>,
         site: Site,
     },
     /// The use cases that raise an event bind no entity in common, so the event has no row to
@@ -742,6 +752,7 @@ impl StateDiag {
                 format!("UnjoinedWrite_{usecase}_{a}_{b}")
             }
             StateDiag::UnboundAfterRead { anchor, .. } => with("UnboundAfterRead", &[anchor]),
+            StateDiag::AmbiguousAfterRead { anchor, .. } => with("AmbiguousAfterRead", &[anchor]),
             StateDiag::UnanchoredTrigger { event, usecase, .. } => {
                 with("UnanchoredTrigger", &[event, usecase])
             }
@@ -848,6 +859,7 @@ impl StateDiag {
             | StateDiag::UnjoinedGuardRead { site, .. }
             | StateDiag::UnjoinedWrite { site, .. }
             | StateDiag::UnboundAfterRead { site, .. }
+            | StateDiag::AmbiguousAfterRead { site, .. }
             | StateDiag::UnanchoredTrigger { site, .. }
             | StateDiag::UnjoinedTrigger { site, .. }
             | StateDiag::UncountedTrigger { site, .. }
@@ -953,6 +965,7 @@ impl StateDiag {
             | StateDiag::UnbindableCondition { .. }
             | StateDiag::UnboundCopySource { .. }
             | StateDiag::AmbiguousOwnerLink { .. }
+            | StateDiag::AmbiguousAfterRead { .. }
             | StateDiag::UnsupportedComparison { .. }
             | StateDiag::NoSuchMark { .. }
             | StateDiag::UncountedTrigger { .. }
@@ -1431,7 +1444,17 @@ impl fmt::Display for StateDiag {
             }
             StateDiag::UnboundAfterRead { anchor, entity, .. } => write!(
                 f,
-                "after({anchor}) reads {entity}, which no step of {anchor} binds, so every present {entity} row must satisfy it; write {entity} in {anchor} to read the run's row"
+                "after({anchor}) reads {entity}, which no step of {anchor} binds and no `.along` of its guards reaches, so every present {entity} row must satisfy it; write {entity} in {anchor} to read the run's row"
+            ),
+            StateDiag::AmbiguousAfterRead {
+                anchor,
+                entity,
+                paths,
+                ..
+            } => write!(
+                f,
+                "after({anchor}) reads {entity}, which no step of {anchor} binds, and its guards reach {entity} along different paths ({}), so no one row is the guard's; write {entity} in {anchor}, or make the guards' `.along` paths to {entity} agree",
+                paths.join("; ")
             ),
             StateDiag::UnanchoredTrigger {
                 event,

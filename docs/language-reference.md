@@ -1857,8 +1857,29 @@ after(Pay).assert(Order.status == paid, Payment.status == captured)
 - A last step that changes nothing (every column it sets already holds that value) is not
   checked, as in TLA+, where `[][…]_vars` admits a stuttering step. When the last step only ever
   runs that way, the assertion was never evaluated and `Vacuous_AfterAssert_*` says so.
-- An atom on an entity no step writes or binds reads every present row: the warning
-  `UnboundAfterRead`. Write the entity in the use case.
+- An atom on an entity no step writes or binds reads the row that a guard of the use case
+  joins to the run's rows: a `holds(...).along(...)` applied to the use case whose path runs
+  from an entity the last step binds to the entity. The assertion holds when some row the path
+  joins, after the run, satisfies it, as the guard holds when some joined row satisfies its
+  body. An entity the step binds keeps its row; the path is read only for one it does not.
+
+  ```rdra
+  holds(AuthorSignedIn, AppSession.status == authenticated, AccessToken.status == valid)
+    .along(Post, MemberAccount, AppSession, Grant, AccessToken)
+  applies_to(AuthorSignedIn, PublishPost)
+
+  // AppSession and AccessToken are read on the rows the path joins to the published post.
+  after(PublishPost).assert(AppSession.status == authenticated, AccessToken.status == valid)
+  ```
+
+  `check --guards` then lists the guard as protecting the assertion. The path is read from the
+  entity the step binds nearest the read entity. Two guards whose paths reach the entity
+  through different keys are the error `AmbiguousAfterRead`, which names both paths. A guard
+  of a split use case is on its first step, and the row is read after the last: a step
+  between two steps of the run that changes the row fails the assertion.
+- An atom on an entity no step binds and no guard path reaches reads every present row: the
+  warning `UnboundAfterRead`. Write the entity in the use case, or join it in a guard's
+  `.along`.
 - An `after` on a use case that changes nothing is `AssertOnInertUseCase`.
 
 ### Temporal path properties
