@@ -1958,7 +1958,7 @@ compared: it cannot change the image.
 $ rdra-ish refines samples/formal-verification/refines_order_protocol.rdra
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
-checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with their image; SendPlace, SendConfirm write no mapped variable, so their 2 stutter steps were not compared (Lemma P2)
+checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
 OK: no errors within 1 instance per entity, Int 0..5
 ```
 

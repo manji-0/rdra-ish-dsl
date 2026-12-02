@@ -227,7 +227,7 @@ fn changes(program: &ResolvedProgram, cs: &[Change]) -> String {
 fn summary(out: &Outcome) -> String {
     let plural = |n: u64, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     let mut text = format!(
-        "checked: {}, {} and {} of this model; {} checked against the steps of the refined model, {} compared with their image",
+        "checked: {}, {} and {} of this model; {} checked against the steps of the refined model, {} compared with the image",
         plural(out.initial as u64, "initial state"),
         plural(out.states as u64, "state"),
         plural(out.steps, "step"),
@@ -236,12 +236,17 @@ fn summary(out: &Outcome) -> String {
     );
     if !out.discharged.is_empty() {
         text.push_str(&format!(
-            "; {} write no mapped variable, so their {} not compared (Lemma P2)",
-            out.discharged.join(", "),
+            "; {} of {} not compared: {} no mapped variable (Lemma P2)",
             match out.discharged_steps {
-                1 => "1 stutter step was".to_string(),
-                n => format!("{n} stutter steps were"),
-            }
+                1 => "the 1 stutter step".to_string(),
+                n => format!("the {n} stutter steps"),
+            },
+            out.discharged.join(", "),
+            if out.discharged_steps == 1 {
+                "it writes"
+            } else {
+                "they write"
+            },
         ));
     }
     text

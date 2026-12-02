@@ -62,7 +62,7 @@ fn the_sample_refines_its_use_case_level() {
         "\
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
-checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with their image; SendPlace, SendConfirm write no mapped variable, so their 2 stutter steps were not compared (Lemma P2)
+checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
 "
     );
     // At two instances per entity both models are built with two slots of `Order`.
@@ -82,7 +82,7 @@ fn a_stutter_that_writes_a_mapped_column_is_compared() {
     let (code, _, stderr) = refines(&fixture("stutter_same"), &[]);
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
-        stderr.contains("1 stutter step compared with their image; SendConfirm write no mapped variable, so their 1 stutter step was not compared"),
+        stderr.contains("1 stutter step compared with the image; the 1 stutter step of SendConfirm not compared: it writes no mapped variable"),
         "{stderr}"
     );
 }
