@@ -21,6 +21,12 @@
 #    explores each high-level model too, decides its checks there, and holds the transfer to
 #    them (`Refines.check_rule`, `Refines.check_after`); it also reads each transferred check
 #    directly on the low-level model's explored states.
+#    With a variant (the fixtures' `.variant(...)`, and `A.rf == r0` on the drawn pairs, or
+#    `A.rf == r1`, which `RfStep` raises, in some), each line also carries the side conditions of
+#    the liveness transfer, which Lean recomputes (`Refines.variantOk`, `Refines.imageMovesOk`,
+#    `Refines.deadlockOk`), and the liveness properties transferred, which must be what
+#    `Refines.check_leadsTo` and `Refines.check_leadsTo_changing` license of Rust's verdicts on
+#    the high-level model (taken as given: the deep embedding has no temporal properties).
 # 3. Faults planted in copies of the dump's lines, one per part of the comparison, must each be
 #    reported, with the part named.
 #
@@ -112,6 +118,32 @@ plants.append(("transferred", l))
 l = first(lambda l: l["rust"]["holds"])
 l["rust"]["broken"].append(l["rust"]["holds"].pop())
 plants.append(("H verdict", l))
+# The liveness side. Rust accepts a variant that a stutter step does not lower.
+l = first(lambda l: l["rust"]["variantOk"] is False)
+l["rust"]["variantOk"] = True
+plants.append(("variant", l))
+# The variant of a line Rust accepts is made one that every stutter step raises, as if Rust
+# had read another condition: Lean's variant check fails where Rust's held.
+l = first(lambda l: refining(l) and l["rust"]["variantOk"] is True and l["name"].startswith("random"))
+l["variant"] = [[e, {"not": {"e": x}}] for e, x in l["variant"]]
+plants.append(("variant", l))
+# It misses a mapped step that leaves the image unchanged.
+l = first(lambda l: l["rust"]["imageMoves"] is False)
+l["rust"]["imageMoves"] = True
+plants.append(("image moves", l))
+# It misses a state that stops where the high-level model moves.
+l = first(lambda l: l["rust"]["deadlockFree"] is False and l["rust"]["liveChanging"])
+l["rust"]["deadlockFree"] = True
+plants.append(("deadlock", l))
+# It reports a liveness transfer when the variant failed.
+l = first(lambda l: l["rust"]["variantOk"] is False and l["rust"]["liveHolds"])
+l["rust"]["live"] = list(l["rust"]["liveHolds"])
+plants.append(("live transferred", l))
+# It transfers under WF_vars(Next) a property that holds only of the behaviours that never
+# stop.
+l = first(lambda l: l["rust"]["liveChanging"])
+l["rust"]["live"], l["rust"]["liveChanging"] = l["rust"]["liveChanging"], []
+plants.append(("live transferred", l))
 for n, (part, line) in enumerate(plants):
     with open(f"{work}/planted-{n}.jsonl", "w") as f:
         f.write(json.dumps(line) + "\n")

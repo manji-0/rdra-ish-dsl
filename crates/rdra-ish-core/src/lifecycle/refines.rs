@@ -30,9 +30,9 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU8;
 
 use super::diag::has_errors;
-use super::narrow::id32;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
+use super::narrow::id32;
 use super::select::Scope;
 use super::trace::{Change, Trace};
 use super::types::{ActId, ActionOrigin, Bounds, Domain, EntId, Ltl, Pred, VarId, VarKind};
