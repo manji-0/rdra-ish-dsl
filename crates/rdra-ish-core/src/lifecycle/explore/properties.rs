@@ -171,23 +171,22 @@ impl ComponentRun {
     /// trigger and `x` never hold.
     fn unlatched_state(&self, p: &Property, x: &Pred, y: &Pred) -> Option<(u32, Vec<Edge>)> {
         let ts = &self.system;
-        let mut out: Vec<Vec<u32>> = vec![Vec::new(); self.states.len()];
         let edges = self.edges();
-        for (k, e) in edges.iter().enumerate() {
-            out[e.from as usize].push(id32(k));
-        }
         let mut best: Option<(u32, Vec<Edge>)> = None;
         for bd in ts.binder_slots(&p.binders) {
             let on = |s: &StateSlice, pred: &Pred| {
                 ts.triggers(p, &bd, s) && ts.holds_bound(pred, s, &bd)
             };
             let open: Vec<bool> = self.states.iter().map(|s| !on(&s, x)).collect();
-            // Per reached state: the edge into it, or `None` for an initial state.
-            let mut via: Vec<Option<Option<u32>>> = vec![None; self.states.len()];
+            // Per state: `UNREACHED`, `INITIAL` for an initial state reached, else 2 more than
+            // the number of the edge into it, which may pass `u32::MAX` (#699).
+            const UNREACHED: u64 = 0;
+            const INITIAL: u64 = 1;
+            let mut via: Vec<u64> = vec![UNREACHED; self.states.len()];
             let mut queue: VecDeque<u32> = VecDeque::new();
             for k in 0..self.states.len() {
                 if self.parent(id32(k)).is_none() && open[k] {
-                    via[k] = Some(None);
+                    via[k] = INITIAL;
                     queue.push_back(id32(k));
                 }
             }
@@ -197,10 +196,10 @@ impl ComponentRun {
                     found = Some(k);
                     break;
                 }
-                for &ek in &out[k as usize] {
-                    let to = edges.get(ek as usize).to as usize;
-                    if open[to] && via[to].is_none() {
-                        via[to] = Some(Some(ek));
+                for ek in edges.range_of(k) {
+                    let to = edges.get(ek).to as usize;
+                    if open[to] && via[to] == UNREACHED {
+                        via[to] = ek as u64 + 2;
                         queue.push_back(id32(to));
                     }
                 }
@@ -209,8 +208,9 @@ impl ComponentRun {
                 continue;
             };
             let mut path = Vec::new();
-            while let Some(Some(ek)) = via[at as usize] {
-                let e = edges.get(ek as usize);
+            while via[at as usize] > INITIAL {
+                let e =
+                    edges.get(usize::try_from(via[at as usize] - 2).expect("an edge in memory"));
                 path.push(e);
                 at = e.from;
             }

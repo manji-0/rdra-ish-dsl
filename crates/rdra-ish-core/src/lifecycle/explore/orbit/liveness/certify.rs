@@ -42,6 +42,7 @@ use crate::fasthash::FastMap;
 use crate::lifecycle::expr::StateSlice;
 use crate::lifecycle::lasso::Fairness;
 use crate::lifecycle::narrow::id32;
+use crate::lifecycle::offsets::Offsets;
 use crate::lifecycle::types::{Ltl, Pred, Property};
 
 use super::super::super::liveness::{EquiFault, EquiPart, Faults, SearchClause, SearchFault};
@@ -488,27 +489,24 @@ fn equi_fault(
 /// node 0 reaches every node, and every node reaches node 0.
 fn strongly_connected(nodes: usize, edges: &[(u32, u32, usize)]) -> bool {
     let reach = |forward: bool| {
-        let mut start = vec![0u32; nodes + 1];
+        let mut counts = vec![0u32; nodes + 1];
         for &(a, b, _) in edges {
             let from = if forward { a } else { b };
-            start[from as usize + 1] += 1;
+            counts[from as usize + 1] += 1;
         }
-        for x in 0..nodes {
-            start[x + 1] += start[x];
-        }
+        let start = Offsets::from_counts(counts);
         let mut fill = start.clone();
         let mut next = vec![0u32; edges.len()];
         for &(a, b, _) in edges {
             let (from, to) = if forward { (a, b) } else { (b, a) };
-            next[fill[from as usize] as usize] = to;
-            fill[from as usize] += 1;
+            next[fill.bump(from as usize)] = to;
         }
         let mut seen = vec![false; nodes];
         let mut stack = vec![0u32];
         seen[0] = true;
         let mut reached = 1;
         while let Some(x) = stack.pop() {
-            for &y in &next[start[x as usize] as usize..start[x as usize + 1] as usize] {
+            for &y in &next[start.row(x as usize)] {
                 if !seen[y as usize] {
                     seen[y as usize] = true;
                     reached += 1;

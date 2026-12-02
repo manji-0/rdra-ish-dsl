@@ -20,6 +20,7 @@
 //! and reads nothing of how the table, the marks or the inner split were made. A fault makes
 //! `reduced_with` decide the cone unreduced.
 
+use crate::lifecycle::offsets::Offsets;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -326,10 +327,10 @@ pub(super) fn loop_faults(
         x != y && c == class[y as usize] && !loops[c as usize]
     };
     let mut into = vec![0u32; n];
-    let mut start = vec![0u32; n + 1];
+    let mut counts = vec![0u32; n + 1];
     let (mut any, mut sorted, mut last) = (false, true, 0);
     for e in silent {
-        start[e.0 as usize + 1] += 1;
+        counts[e.0 as usize + 1] += 1;
         sorted &= last <= e.0;
         last = e.0;
         if inside(e) {
@@ -353,9 +354,7 @@ pub(super) fn loop_faults(
             &copy[..]
         }
     };
-    for i in 0..n {
-        start[i + 1] += start[i];
-    }
+    let start = Offsets::from_counts(counts);
     // A state is peeled once nothing enters it, in index order; one whose last edge in goes
     // after the scan passed it waits on `late`. A peeled state's count is `PEELED`.
     const PEELED: u32 = u32::MAX;
@@ -367,7 +366,7 @@ pub(super) fn loop_faults(
         late.push(root);
         while let Some(x) = late.pop() {
             into[x as usize] = PEELED;
-            let out = &edges[start[x as usize] as usize..start[x as usize + 1] as usize];
+            let out = &edges[start.row(x as usize)];
             for e in out.iter().filter(|e| inside(e)) {
                 let y = e.1 as usize;
                 into[y] -= 1;

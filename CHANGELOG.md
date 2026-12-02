@@ -72,6 +72,16 @@
   vacuously when no row was present and to fail on any unjoined row; it now fails when the
   path joins no row and ignores unjoined rows.
 
+### Fixed
+
+- `verify` no longer panics with "edges fit in u32" when one BFS run passes 2^32 moves
+  (#699). A run keeps each state's first edge, its parent edge and its orbit self-edges as
+  `u32` until an edge number passes `u32::MAX`, then widens them to `u64`, a buffer segment at
+  a time; the adjacency lists the temporal, reduction and orbit passes build over the edges
+  hold their row starts the same way. A run below 2^32 moves keeps the bytes it took before.
+  One past it takes 8 more bytes per state, which `--memory` counts. The state count stays
+  capped at `u32::MAX`, as before.
+
 ## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows

@@ -77,9 +77,8 @@ which runs in the release jobs only and needs TLC; marks as in
 and by the twin `Twin::EachEnabled` (`explore/moves/reference.rs`), which compares the
 planned enumeration with a filter over all bindings. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
-back the edges it recorded (every edge number is a checked conversion, through
-`explore/edges.rs::edge_number` except an orbit self-edge's index, [The state store and its
-encoding](#the-state-store-and-its-encoding)).
+back the edges it recorded (every edge number is held in as many bits as it needs,
+`explore/edges.rs::EdgeNums`, [The state store and its encoding](#the-state-store-and-its-encoding)).
 
 ## The state store and its encoding
 
@@ -125,13 +124,16 @@ readers (`findings.rs::can_leave`, `explore/orbit/findings.rs`). An offset that 
 would merge distinct successors and unpack stored rows to states `T` does not have, which
 would reach every verdict and warning that reads the store.
 
-The edge index is checked the same way: every edge number (`first`, the edge being pushed, a
-parent edge) goes through `explore/edges.rs::edge_number`, which panics past the last `u32`
-below the `INITIAL` marker instead of wrapping. The one exception is the index of an orbit
-self-edge: `explore/bfs.rs::Bfs::take` converts it with a `u32::try_from(…).expect` of its own,
-which panics past `u32::MAX` but, unlike `edge_number`, does not exclude the `INITIAL` marker. A
+An edge number is not narrowed at all. The edge numbers a run keeps (`EdgeList::first`, the
+parent edges, the orbit self-edges) are `explore/edges.rs::EdgeNums`: each a `u32` until one
+passes `u32::MAX`, then every one a `u64`, so a run below 2^32 edges keeps four bytes per
+number and one past it goes on. The readers that build an adjacency list over the edges, or
+over the pairs of a state and a binding they move between, hold its starts in
+`offsets.rs::Offsets`, which widens the same way, and read an edge by its `usize` index. A
 wrapped index in `EdgeList::first` would attribute edges to the wrong sources, and liveness,
-`can_reach` and deadlocks would read a graph that is not `G`. A run also stops, as at the state
+`can_reach` and deadlocks would read a graph that is not `G`; a count of edges or of pair
+moves that is still a `u32`, such as a state's degree, panics rather than wraps, since every
+build has overflow checks. A run also stops, as at the state
 cap, before it numbers a state `u32::MAX`, the marker of an unresolved move and of an
 unnumbered component (`Bfs::admit_packed`, `MOST_STATES`).
 
@@ -188,7 +190,9 @@ The bounds are pinned by tests, not by Kani:
   reference interpreter's `core/tests/reference/mod.rs::a_value_past_a_byte_is_not_wrapped`,
   which decodes each native state through `Domain`'s documented encoding rather than the
   builder's tables.
-- Edge numbers. `explore/edges.rs::tests::an_edge_number_past_u32_panics`.
+- Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back`,
+  `offsets.rs::tests::starts_past_u32_widen`, and the core tests under the `wide-edges`
+  feature, which hold every edge number and start as a `u64` from the first.
 
 ## Memory accounting and the stop rule
 

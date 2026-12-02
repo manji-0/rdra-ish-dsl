@@ -16,6 +16,8 @@ path = "src/main.rs"
 shadow = ["rdra-ish-core/shadow", "rdra-ish-emit/shadow"]
 # `rdra-ish-core`'s `perf`, and a global allocator that counts what it hands out.
 perf = ["rdra-ish-core/perf"]
+# `rdra-ish-core`'s `wide-edges`: every run holds its edge numbers as `u64`.
+wide-edges = ["rdra-ish-core/wide-edges"]
 
 [dependencies]
 rdra-ish-syntax = { path = "../rdra-ish-syntax" }

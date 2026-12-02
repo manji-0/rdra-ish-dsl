@@ -15,16 +15,6 @@ fn block(n: usize) -> u64 {
     n.div_ceil(16) as u64 * 16
 }
 
-/// A `Vec`'s buffer once `more` items are pushed: it doubles when full.
-fn vec_bytes<T>(v: &Vec<T>, more: usize) -> u64 {
-    let cap = if v.len() + more <= v.capacity() {
-        v.capacity()
-    } else {
-        (v.capacity() * 2).max(v.len() + more).max(4)
-    };
-    (cap * size_of::<T>()) as u64
-}
-
 /// One binding: its entry in `Bindings::list` and its key in `Bindings::index`.
 pub(super) fn binding_bytes(params: &[u8]) -> u64 {
     2 * block(params.len())
@@ -53,8 +43,9 @@ pub struct Shape {
 /// is the least power of two of at least `n * 8 / 7`. Each state is `w` bytes in `states`,
 /// packed: each cell in the bits its domain needs, `ceil(log2(size))`, the sum rounded up to
 /// whole bytes (#296 item 2.3);
-/// with an edge list it has a 4-byte parent edge and the 4-byte index of its first edge, and
-/// an edge is a 4-byte target and a binding id; without one its parent is a 4-byte source and
+/// with an edge list it has a 4-byte parent edge and the 4-byte index of its first edge, 8
+/// bytes each past `u32::MAX` edges (`edges::EdgeNums`), and an edge is a 4-byte target and a
+/// binding id; without one its parent is a 4-byte source and
 /// a binding id. `seen` holds a 4-byte index and a control byte per bucket, and the 4 bytes
 /// per state more stand for the bindings and the layers. It models
 /// `Bfs::bytes_with_one_more` at a run's end and is never under what that counts
@@ -76,7 +67,7 @@ fn store_bytes_in<const S: u32>(
     shape: Shape,
 ) -> u64 {
     let (n, e) = (u128::from(states), u128::from(edges));
-    let (per_state, per_edge, edge_buffers) = coefficients(shape);
+    let (per_state, per_edge, edge_buffers) = coefficients(shape, wide_edges(edges));
     let list = |x: u128| if lists { list::<S>(x) } else { 0 };
     // Each term fits in u128; the product with a width near `usize::MAX` and the sums need not.
     let total = (width as u128 + per_state + 4)
@@ -88,12 +79,18 @@ fn store_bytes_in<const S: u32>(
     u64::try_from(total).unwrap_or(u64::MAX)
 }
 
+/// Whether a run of `edges` edges holds its edge numbers as `u64` (`edges::EdgeNums`).
+fn wide_edges(edges: u64) -> bool {
+    cfg!(feature = "wide-edges") || edges > u64::from(u32::MAX)
+}
+
 /// The bytes per state besides the state, per edge, and the buffers of edges a run of
-/// `shape` keeps.
-fn coefficients(shape: Shape) -> (u128, u128, u128) {
+/// `shape` keeps, its edge numbers `u64` when `wide`.
+fn coefficients(shape: Shape, wide: bool) -> (u128, u128, u128) {
     let b = shape.binding as u128;
+    let number = if wide { 8 } else { 4 };
     match shape.graph {
-        true => (4 + 4, 4 + b, 2),
+        true => (number + number, 4 + b, 2),
         false => (4 + b, 0, 0),
     }
 }
@@ -202,7 +199,7 @@ impl Bfs<'_> {
     fn kept_with(&self, more: usize) -> u64 {
         self.states.bytes_with(more)
             + self.steps.bytes_with(more)
-            + vec_bytes::<u32>(&self.orbit_self, 0)
+            + self.orbit_self.bytes(0, true)
             + self.perms.as_ref().map_or(0, |p| p.bytes())
             + self.bindings.bytes
             + self.layers.bytes()
@@ -216,7 +213,7 @@ impl Bfs<'_> {
         let states = (self.states.len() + 1).max(4).next_power_of_two() * self.states.width();
         states as u64
             + self.steps.bytes_before_with(1)
-            + vec_bytes::<u32>(&self.orbit_self, 0)
+            + self.orbit_self.bytes(0, true)
             + self.perms.as_ref().map_or(0, |p| p.bytes())
             + self.bindings.bytes
             + self.layers.bytes()
@@ -288,7 +285,9 @@ mod proofs {
         assert!(buckets(x) <= buckets(y));
         let (s, t) = (any_shape(), any_shape());
         kani::assume(s.binding <= t.binding && (!s.graph || t.graph));
-        let ((a, b, c), (d, e, f)) = (coefficients(s), coefficients(t));
+        let (u, v): (bool, bool) = (kani::any(), kani::any());
+        kani::assume(!u || v);
+        let ((a, b, c), (d, e, f)) = (coefficients(s, u), coefficients(t, v));
         assert!(a <= d && b <= e && c <= f);
     }
 
@@ -296,9 +295,12 @@ mod proofs {
     /// it, which charged an 8-byte parent per state and a 12-byte edge in doubling `Vec`s: the
     /// rows of a cone that the old model said fits still do. The lists, 24 bytes a slot past
     /// `2 * SEG` rows, can make it count more at a power of two (the owner accepted this).
+    /// Past `u32::MAX` edges the model before had no run to count: its edge numbers stopped
+    /// there.
     #[kani::proof]
     fn store_bytes_is_at_most_the_model_before() {
         let (n, w, e): (u64, usize, u64) = (kani::any(), kani::any(), kani::any());
+        kani::assume(e <= u64::from(u32::MAX));
         let before = |n: u64, w: usize, e: u64| {
             let p2 = |x: u128| x.max(4).next_power_of_two();
             let n = u128::from(n);

@@ -130,7 +130,7 @@ fn a_run_up_to_symmetry_is_the_same_on(shard: usize, of: usize) {
     let (one, _, one_parts) = run(Threads::Fixed(0));
     // Enough states that the workers take most of them.
     assert!(one.states.len() >= 1_000, "{} states", one.states.len());
-    assert!(!one_parts.orbit_self.is_empty());
+    assert!(one_parts.orbit_self.len() > 0);
     let mine: Vec<usize> = (crate::lifecycle::tests::shard(THREADS, shard, of))
         .map(|(_, threads)| threads)
         .collect();
@@ -146,7 +146,10 @@ fn a_run_up_to_symmetry_is_the_same_on(shard: usize, of: usize) {
         assert_eq!(parents(&many), parents(&one), "{threads} threads");
         assert_eq!(many.diags, one.diags, "{threads} threads");
         assert_eq!(many.peak, one.peak, "{threads} threads");
-        assert_eq!(parts.orbit_self, one_parts.orbit_self, "{threads} threads");
+        assert!(
+            parts.orbit_self.iter().eq(one_parts.orbit_self.iter()),
+            "{threads} threads"
+        );
         assert_eq!(parts.orbits, one_parts.orbits, "{threads} threads");
     }
 }
@@ -377,7 +380,17 @@ fn store_bytes_saturates_and_scales_the_edges_by_the_states_expanded() {
         graph: false,
     };
     assert_eq!(store_bytes(u64::MAX, 16, u64::MAX, graph), u64::MAX);
-    assert_eq!(store_bytes(0, 0, 0, graph), 12 * 4 + 5 * 4 + 5 * 4);
+    // A state's parent and first edge are 4 bytes each, 8 with `u64` edge numbers.
+    let state = if cfg!(feature = "wide-edges") { 20 } else { 12 };
+    assert_eq!(store_bytes(0, 0, 0, graph), state * 4 + 5 * 4 + 5 * 4);
+    // Past `u32::MAX` edges they are 8 bytes each.
+    assert_eq!(
+        store_bytes(0, 0, 1 << 32, graph) - store_bytes(0, 0, (1 << 32) - 1, graph),
+        match cfg!(feature = "wide-edges") {
+            true => 0,
+            false => 8 * 4,
+        }
+    );
     // Without an edge list a state is a source and a 2-byte id more, and an edge nothing.
     assert_eq!(store_bytes(0, 0, 1 << 30, checks), 10 * 4 + 5 * 4);
     // 10 states reached, 5 of them expanded: 4 edges per expanded state.

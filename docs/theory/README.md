@@ -219,8 +219,9 @@ Every run, in every build:
   the successor, and stops as a tool error on a write outside them (A1, B6);
 - holds every growth of a run's state table to the indices it was to refile, and stops the
   run as a tool error at a growth that left one out (`explore/table.rs::check_grown`, N2);
-- panics on an edge number past `u32` instead of wrapping it (`core/explore/edges.rs::edge_number`,
-  and the orbit self-edge index of `core/explore/bfs.rs::Bfs::take`, N1);
+- holds every edge number, and every start of an adjacency list over edges or over pairs of
+  a state and a binding, in a `u64` once one passes `u32::MAX` rather than wrapping it
+  (`core/explore/edges.rs::EdgeNums`, `core/offsets.rs::Offsets`, N1);
 - checks the split of a reduced cone against Lemma 5 and the counted rule, with the
   topological order of each input's write graph as the witness that the graph has no cycle
   (`reduce/lemma5.rs::split_faults`, A8, A10, A12, A3) and the extended sub-lifecycle against
