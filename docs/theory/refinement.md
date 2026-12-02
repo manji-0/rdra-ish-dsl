@@ -7,8 +7,9 @@ This document states and proves, in prose, the theory behind layered models
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
 say about `L`. `rdra-ish refines` checks the refinement of two models under a variable
 projection, items 1 to 4 of [What an implementation must check](#what-an-implementation-must-check)
-in their search form ([The implementation](#the-implementation)); the transfer of `H`'s verdicts
-to `L` and the variant are not implemented yet. The theorems are stated for any two labelled
+in their search form ([The implementation](#the-implementation)), and then reports which of
+`H`'s state rules and `after` assertions hold of `L` by R2 and R3a; the variant, and with it
+the transfer of liveness, is not implemented yet. The theorems are stated for any two labelled
 transition systems, so that the implementation can cite them whatever the shape of its states.
 
 Every result is proved in Lean 4, in `proofs/lean/RdraIsh/Refinement.lean` (the general
@@ -436,7 +437,9 @@ pair a `refines(...)` block of `L` names
 refines("refines_order.rdra")
   .maps(Order, Order)
   .maps(Order.status, Order.status)
+  .maps(Order.paid, Order.paid)
   .maps(RecvPlaceAck, Place)
+  .maps(Pay, Pay)
   .stutter(SendPlace)
 ```
 
@@ -472,13 +475,68 @@ in `H` (its mapped use cases with the stutters removed, the trace of Theorem R4)
 it reaches, what the move does to the image, and what the use case of `H` does from there, or
 that it is not enabled there.
 
+**The transfer (R2, R3a).** After a passing check, `refines` decides `H`'s own checks and
+reports which of them hold of `L` (`core/refines.rs::Pair::transfer`; `--no-transfer` skips
+it). A search of `H` at the bounds it was built at, the bounds above with each entity at the
+slots of the entity of `L` it maps from, under the same caps, evaluates every state rule and
+`after` assertion of `H`, as `verify` does on their cones (a cone's verdict is the whole
+model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
+
+- a state rule `P` (D16) that holds on `Reach(H)` is printed
+  `transferred: <name>: holds on every reachable state of this model, read through the mapping (R2)`:
+  `P ∘ π` holds on `Reach(L)`, `L ⊨ π⁻¹(P)`. This is a statement about `L`'s rows read as
+  `H`'s, not a rule of `L`; a rule `L` states itself is decided by `verify` on `L`.
+- an `after(b).assert(ψ)` (D17) that holds on `H` is printed `transferred: <name>: after b:
+  holds, read through the mapping, after every step of <the use cases of L mapped to b> that
+  changes the image (R3a)`. A step of `L` mapped to `b` that leaves the image unchanged is
+  not covered, as D17 does not cover such a step of `H`.
+- a check `H` breaks is printed `not transferred: <name>: the refined model breaks it`, with
+  `H`'s counterexample on stderr. Nothing follows for `L`: R4 maps traces of `L` into `H`, not
+  back, so `L` may or may not break `P ∘ π`.
+- `H`'s temporal properties and `can_reach` goals are printed `not transferred` with the
+  reason: `eventually` and `leads_to` need the variant (R12 to R15, item 5), `can_reach`
+  never transfers (`lost_canReach`), and `always`, `stable`, `unchanged` and `precedes`, which
+  R2 and R3 would cover, are not carried yet. Each is decided on `L` by `verify`.
+
+A search of `H` that stops at a cap transfers nothing it did not find broken, and a failed
+refinement transfers nothing. The exit status is the refinement's: a check `H` breaks is `H`'s
+finding, for `verify` on `H`.
+
+*Bounds.* Both verdicts are bounded: the refinement holds at the bounds the `bounds:` line
+names, and `H`'s verdict is taken at the bounds `H` was built at for it. So a transferred
+check holds of `L` at those bounds. `verify` may prove a rule of `H` for any number of rows
+with z3; that adds nothing here, because R2 needs `L ⊑ʳ H` at the same bounds, and the
+refinement check is a search at fixed bounds. A claim for every bound would need the
+refinement at every bound, which the local form of R6 (a user-given inductive invariant,
+item 4) could give and the search cannot.
+
+*Not skipped.* `verify` on `L` still explores `L` for `L`'s own rules, even one that reads as
+a rule of `H` through `π`. Skipping it would need `L`'s rule to be shown equal to `P ∘ π`
+and the refinement to be checked at `verify`'s bounds, which `verify` does not do; and the
+transfer needs the refinement's verdict, which `verify` does not compute. So `refines`, not
+`verify`, reports the transfer, and `verify`'s output, its TLC comparison and the samples'
+`verify` headers are those of a model without the block.
+
+In the sample, `H`'s `forbidden(Order, Order.status == draft, Order.paid == true)` transfers:
+no reachable state of the protocol model has a draft order that is paid, though the protocol
+model states no such rule; and `after(Confirm).assert(Order.status == confirmed)` transfers
+to the steps of `RecvConfirmOk`.
+
 **The Lean checker.** `proofs/lean/RdraIsh/Deep/Refines.lean` writes the same check over two
 models of the deep embedding: `Refines.Proj` is the projection, and `Refines.check` asks
 (R-init), that a list `I` of states holds the initial states of `L` and is closed under
 `Model.succ`, and (R-step) on `I`, every step of `H` asked of `Model.succ`.
 `Refines.check_sound` proves that a passing check gives `L ⊑ʳ_{π,g} H` between the two
 models' `namedLts`, by Theorem R6 with the invariant `I`, and `Refines.check_holds` and
-`Refines.check_trace` carry R2 and R4 to it. `scripts/check-lean-refines.sh`, in CI's
+`Refines.check_trace` carry R2 and R4 to it. For the transfer, `Refines.check_rule` proves
+that with a passing check, a state rule `r` of `H` (`Model.ruleHolds`) that holds on a list
+`J` of states of `H` closed under `Model.succ` and holding its initial states
+(`Refines.closed`, so `Reach(H) ⊆ J` by `Refines.reach_mem_of_closed`) holds, read through
+`π`, on every reachable state of `namedLts L`; and `Refines.check_after` that an `after`
+assertion of `H` that holds after every step from `J` (`Refines.afterOn`, the reading of
+`Model.afterBroken`) holds after every step of `H` of its use case from `π(s)` to `π(t)`, for
+every step `s →a t` of `L` from a reachable state mapped to some `b` that changes the image,
+and that a step of `H` by `b` goes from `π(s)` to `π(t)`. `scripts/check-lean-refines.sh`, in CI's
 `formal-verify` job, dumps about 400 pairs (`dump_refinement_pairs`): the pairs of
 `crates/rdra-ish-cli/tests/fixtures/refines`, the sample, and pairs drawn from the random
 models of the reference harness, each extended by a column and a stutter that moves it, with
@@ -489,6 +547,20 @@ and its verdict, its (R-init) and the use cases with a failing step must be thos
 is held to it too: Lean compares every stutter step. Planted in the Rust check, a P2 that
 discharged every stutter made 78 lines differ, and accepting any step of `H` for a mapped one
 made 9.
+
+The transfer is held to it the same way. Each line also carries the checks of `H` that Rust's
+search of `H` finds holding and broken, and those `refines` reports transferred; Lean
+explores `H` by `Model.explore`, decides each check by `Refines.ruleOn` and `Refines.afterOn`,
+and requires both lists and the transferred ones (all that hold when the pair refines, none
+otherwise) to be Rust's. As a check of `check_rule` and `check_after` on data, it also reads
+each transferred check directly on the explored states of `L`. On the dump of
+2026-12-02, 712 checks transfer and 490 are broken on `H`, and no line differs. Five faults
+planted in the dump's lines (a transfer of a rule `H` breaks, which the direct reading also
+rejects; a transfer for a pair that does not refine; a dropped transfer; a check of `H`
+reported broken that holds) are each reported. Planted in the Rust code, a transfer that
+ignored the refinement's verdict made 120 lines differ, and a search of `H` blind to broken
+`after` assertions made the 2 lines of the fixture `transfer.rdra` differ, in the `H` verdict,
+the transfer and the direct reading.
 
 ## The example
 
@@ -518,11 +590,12 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   the Lean checker on the dumped pairs only, and that its projection of built states is the
   Lean projection of deep states rests on the decoding `deep-check` compares, which is read,
   not proved.
-- **What the implementation leaves for later.** The transfer of `H`'s verdicts (R2, R3a, R4:
-  `verify` on `L` reporting `H`'s rules and `after` assertions as decided by (A) and (B)), the
-  variant and liveness (items 5 and 6, R9 to R15), a user-given invariant in place of the
-  search (R6), computed columns, and maps of `H`'s propositions, split use cases, events and
-  clock.
+- **What the implementation leaves for later.** The variant and liveness (items 5 and 6, R9
+  to R15), the transfer of `H`'s `always`, `stable`, `unchanged` and `precedes` properties
+  (R2, R3; the deep embedding has no properties to hold it to yet), skipping in `verify` on
+  `L` a rule of `L` that is a rule of `H` read through `π`, a user-given invariant in place of
+  the search (R6), computed columns, and maps of `H`'s propositions, split use cases, events
+  and clock.
 
 ## Open questions
 

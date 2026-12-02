@@ -22,6 +22,18 @@
   error only where the slot takes more than one of the kinds; `kind::Name` still picks one.
   The language server's go to definition, references, rename, hover, inlay hints and code
   lenses read each name as the analysis resolved it. Claim F6.
+- `rdra-ish refines` transfers the refined model's verdicts (#683, second step): after a
+  passing check it decides the refined model's state rules and `after` assertions by that
+  model's own search at the same bounds and prints `transferred: <name>` for each that holds
+  there, which then holds of the refining model read through the map (R2 for a state rule;
+  R3a for an `after`, on the steps mapped to its use case that change the image), at those
+  bounds. A check the refined model breaks, and its temporal properties and `can_reach` goals,
+  print `not transferred: <name>` with the reason; `--no-transfer` skips the step.
+  `Deep.Refines.check_rule` and `Deep.Refines.check_after` prove the two transfers for the
+  Lean checker, and `scripts/check-lean-refines.sh` holds the report to Lean's own on every
+  dumped pair. `samples/formal-verification/refines_order.rdra` gains `paid`, `Pay` and a
+  rule that transfers, and a `// expect refines` line may name the checks
+  (`ok; transferred: A B; not transferred: C`). Claim N19 of docs/theory/claims.md.
 - `refines(...)` and `rdra-ish refines` (#683, first step): a model can state that it
   refines another one, mapping each entity and state column of the other model to one of its
   own and each of its use cases to a use case of the other model or to a stutter
