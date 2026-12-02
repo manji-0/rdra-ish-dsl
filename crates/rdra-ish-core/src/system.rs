@@ -931,3 +931,53 @@ transitions(SignIn, Session.status, anonymous -> authenticated)
         );
     }
 }
+
+/// Parties change no step (#686): `samples/microblog-oidc` builds the same transition system
+/// with its `parties.rdra` and without it, at the bounds `check` and `verify` use.
+#[cfg(test)]
+mod party_steps {
+    use crate::lifecycle::{Bounds, Scope, TransitionSystem};
+    use std::path::{Path, PathBuf};
+
+    fn files(skip: Option<&str>) -> Vec<PathBuf> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/microblog-oidc");
+        let mut out = Vec::new();
+        for dir in ["shared", "buc"] {
+            for f in std::fs::read_dir(root.join(dir))
+                .expect("sample dir")
+                .flatten()
+            {
+                let p = f.path();
+                if p.extension().is_some_and(|e| e == "rdra")
+                    && skip.is_none_or(|s| p.file_name().is_some_and(|n| n != s))
+                {
+                    out.push(p);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn parties_change_no_step_of_microblog_oidc() {
+        let with = crate::load_project(&files(None), None)
+            .expect("with parties")
+            .model;
+        let without = crate::load_project(&files(Some("parties.rdra")), None)
+            .expect("without parties")
+            .model;
+        assert!(!with.systems.is_empty() && without.systems.is_empty());
+        for bounds in [Bounds::STATES, Bounds::VERIFY] {
+            let a = TransitionSystem::build(&with, bounds.clone(), &Scope::ALL).ts;
+            let b = TransitionSystem::build(&without, bounds, &Scope::ALL).ts;
+            // `ts_dump` is the lossless dump of the built system the Lean checks read; it
+            // leaves out the source keys and spans, which the extra file moves.
+            assert_eq!(
+                a.ts_dump(),
+                b.ts_dump(),
+                "the parties changed the transition system"
+            );
+        }
+    }
+}
