@@ -41,5 +41,8 @@ transitions(Confirm, Order.status, placed -> confirmed)
 forbidden(Order, Order.status == draft, Order.paid == true)
 after(Confirm).assert(Order.status == confirmed)
 
-property PlacedConfirmed leads_to(Order.status == placed, Order.status == confirmed)
-property OrderConfirmed eventually(Order.status == confirmed)
+property PlacedConfirmed
+  leads_to(Order.status == placed, Order.status == confirmed)
+
+property OrderConfirmed
+  eventually(Order.status == confirmed)
