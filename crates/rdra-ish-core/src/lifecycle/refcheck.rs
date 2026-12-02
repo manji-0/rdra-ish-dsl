@@ -16,7 +16,8 @@
 //!   within two steps passes it.
 //! - `certify`, under `verify --certify`: the run of the whole system, and of every exact
 //!   cone, of at most `CERTIFY_STATES` states, equals the reference's graph projected onto
-//!   it: initial states, reachable states, labelled edges, rule names and the violated set.
+//!   it: initial states, reachable states, labelled edges, the names of the rules and `after`
+//!   assertions, and the violated set.
 //! - `path_fault` and `violation_fault`, on every trace and lasso a run of a system that
 //!   carries its reference prints: the first state is the reference's initial state, every
 //!   step one the reference takes, and an invariant's last state breaks the reference's rule.
@@ -390,7 +391,9 @@ struct Want {
 impl Want {
     fn of(dec: &Decoder, x: &Explored, ts: &TransitionSystem) -> Want {
         let acts: BTreeSet<&str> = ts.actions().iter().map(|a| a.name.as_str()).collect();
-        let rules: BTreeSet<&str> = ts.invariants().iter().map(|i| i.name.as_str()).collect();
+        let rules: BTreeSet<&str> = (ts.invariants().iter().map(|i| i.name.as_str()))
+            .chain(ts.after_asserts().iter().map(|a| a.name.as_str()))
+            .collect();
         let mut states = Vec::new();
         let mut ids: HashMap<RState, usize> = HashMap::new();
         // Each reference state's projected id, each state projected once.
@@ -744,8 +747,12 @@ impl TransitionSystem {
                 shown_or_none(only_ref)
             ));
         }
-        let names: BTreeSet<String> = self.invariants().iter().map(|i| i.name.clone()).collect();
-        let rule_names: BTreeSet<String> = r.rules.iter().map(|x| x.name.clone()).collect();
+        let names: BTreeSet<String> = (self.invariants().iter().map(|i| i.name.clone()))
+            .chain(self.after_asserts().iter().map(|a| a.name.clone()))
+            .collect();
+        let rule_names: BTreeSet<String> = (r.rules.iter().map(|x| x.name.clone()))
+            .chain(r.afters.iter().map(|a| a.name.clone()))
+            .collect();
         let rules_agree = match dec.cone {
             false => names == rule_names,
             true => names.is_subset(&rule_names),
@@ -765,7 +772,8 @@ impl TransitionSystem {
         }
         let violated: BTreeSet<String> = (run.diags.iter())
             .filter_map(|d| match &d.diag {
-                StateDiag::ConstraintViolated { name, .. } => Some(name.clone()),
+                StateDiag::ConstraintViolated { name, .. }
+                | StateDiag::AfterAssertViolated { name, .. } => Some(name.clone()),
                 _ => None,
             })
             .collect();
@@ -929,7 +937,8 @@ impl TransitionSystem {
             .collect();
         let violated = (run.diags.iter())
             .filter_map(|d| match &d.diag {
-                StateDiag::ConstraintViolated { name, .. } => Some(name.clone()),
+                StateDiag::ConstraintViolated { name, .. }
+                | StateDiag::AfterAssertViolated { name, .. } => Some(name.clone()),
                 _ => None,
             })
             .collect();

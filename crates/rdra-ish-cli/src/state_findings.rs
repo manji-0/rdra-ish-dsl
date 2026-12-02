@@ -1004,6 +1004,7 @@ violation_message(text, pattern_desc)
         | StateDiag::UnjoinedGuardRead { .. }
         | StateDiag::UnjoinedWrite { .. }
         | StateDiag::UnboundAfterRead { .. }
+        | StateDiag::AmbiguousAfterRead { .. }
         | StateDiag::UnanchoredTrigger { .. }
         | StateDiag::UnjoinedTrigger { .. }
         | StateDiag::TriggerNeverRuns { .. }

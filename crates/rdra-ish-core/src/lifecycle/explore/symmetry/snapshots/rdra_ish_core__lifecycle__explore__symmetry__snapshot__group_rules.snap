@@ -11,7 +11,7 @@ Entity lines that name each rule or reason:
   JointTooLarge: 0: fires in no cone
   MixedIds: 0: fires in no cone
   Observed:input: 36
-  Observed:named by T: 37 (kept without a witness of its own)
+  Observed:named by T: 38 (kept without a witness of its own)
   Observed:named by an input: 3 (kept without a witness of its own)
   Observed:named by obs: 23 (kept without a witness of its own)
   Observed:obs: 100
@@ -20,12 +20,12 @@ Entity lines that name each rule or reason:
   OwnerChoice: 0: fires in no cone
   OwnerLiteral: 0: fires in no cone
   PinnedStart: 0: fires in no cone
-  Reduced:S: 334
-  Reduced:S action param: 337 (kept without a witness of its own)
-  Reduced:S var: 334 (kept without a witness of its own)
+  Reduced:S: 340
+  Reduced:S action param: 342 (kept without a witness of its own)
+  Reduced:S var: 340 (kept without a witness of its own)
   Reduced:bit key: 25 (kept without a witness of its own)
   Reduced:input: 16 (kept without a witness of its own)
-  Reduced:named by S: 105 (kept without a witness of its own)
+  Reduced:named by S: 108 (kept without a witness of its own)
   Reduced:named by an input: 3 (kept without a witness of its own)
   UnlinkedCreate: 0: fires in no cone
 
@@ -900,7 +900,7 @@ Entity lines that name each rule or reason:
     OpSession[2] moves
     UserAccount[2] moves
 == samples/microblog-oidc
-  [entity AccessToken, entity AppSession, entity AuthorizationCode, entity Grant, entity RefreshToken, MultiForbidden_AccessToken_0, MultiForbidden_AppSession_1, MultiForbidden_AppSession_2, MultiForbidden_AppSession_3, MultiForbidden_AppSession_4, AfterAssert_RefreshTokens_3, AfterAssert_DetectRefreshTokenReuse_4] unreduced
+  [entity AccessToken, entity AppSession, entity AuthorizationCode, entity Grant, entity RefreshToken, MultiForbidden_AccessToken_0, MultiForbidden_AppSession_1, MultiForbidden_AppSession_2, MultiForbidden_AppSession_3, MultiForbidden_AppSession_4, AfterAssert_RefreshTokens_9, AfterAssert_DetectRefreshTokenReuse_10] unreduced
     AccessToken[2] moves
     AppSession[2] moves
     AuthorizationCode[2] moves
@@ -917,7 +917,7 @@ Entity lines that name each rule or reason:
     RefreshToken[2] stays G_T=S,S var,S action param
   [entity MemberAccount] unreduced
     MemberAccount[2] moves
-  [entity Post, AfterAssert_EditPost_2] reduced, H at depth 4
+  [entity Post, AfterAssert_EditPost_3, AfterAssert_EditPost_6] reduced, H at depth 4
     AccessToken[2] stays G_T=S,S var,S action param
     AppSession[2] stays G_T=S,S var,named by S,S action param
     AuthorizationCode[2] stays G_T=S,S var,S action param
@@ -940,7 +940,7 @@ Entity lines that name each rule or reason:
   [Unique_RefreshToken_Grant] reduced, H at depth 1
     Grant[2] stays G_T=S,S var | H stays H=named by T
     RefreshToken[2] stays
-  [AfterAssert_LikePost_0] reduced, H at depth 6
+  [AfterAssert_LikePost_0, AfterAssert_LikePost_1] reduced, H at depth 6
     AccessToken[2] stays G_T=S,S var,S action param
     AppSession[2] stays G_T=S,S var,named by S,S action param
     AuthorizationCode[2] stays G_T=S,S var,S action param
@@ -949,7 +949,15 @@ Entity lines that name each rule or reason:
     MemberAccount[2] stays G_T=S,S var,named by S,S action param | H stays H=named by T
     Post[2] stays G_T=S,S var,S action param
     RefreshToken[2] stays G_T=S,S var,S action param
-  [AfterAssert_PublishPost_1] reduced, H at depth 4
+  [AfterAssert_PublishPost_2, AfterAssert_PublishPost_5, AfterAssert_UnpublishPost_7, AfterAssert_DeletePost_8] reduced, H at depth 4
+    AccessToken[2] stays G_T=S,S var,S action param
+    AppSession[2] stays G_T=S,S var,named by S,S action param
+    AuthorizationCode[2] stays G_T=S,S var,S action param
+    Grant[2] stays G_T=S,S var,named by S,S action param
+    MemberAccount[2] stays G_T=S,S var,named by S | H stays H=named by T
+    Post[2] moves
+    RefreshToken[2] stays G_T=S,S var,S action param
+  [AfterAssert_WritePost_4] reduced, H at depth 4
     AccessToken[2] stays G_T=S,S var,S action param
     AppSession[2] stays G_T=S,S var,named by S,S action param
     AuthorizationCode[2] stays G_T=S,S var,S action param

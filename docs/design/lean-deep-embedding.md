@@ -33,6 +33,7 @@ theorems that then become possible.
 | `Core₃` | variations and `chooses`, copies from the step's row and its parent | D4 clause 2, D8 copies and choices | `proofs/lean/RdraIsh/Deep/` |
 | `Core₄` | use cases over two entities one key joins: two rows a step binds, the child created under or moved to the parent it writes | D6 groups, D7, D8 owner effects | `proofs/lean/RdraIsh/Deep/`; `dangling_holds` with `NoSwap` |
 | `Core₅` | split use cases and run marks, each step on one entity | D10 | `proofs/lean/RdraIsh/Deep/`; every theorem carried through `State.SameShape` |
+| `After` | `after(UC).assert`: on a row the use case's last step binds, on the row a guard's `.along` path joins to one (existentially, in the state after the step), or on every present row; guards along a path of one hop | D6 `.along`, D17 | `proofs/lean/RdraIsh/Deep/`; `guard_protects_after` |
 | `Core₆` | events and counted triggers, `drives`, the clock, split steps over two entities | D11, D12 | next |
 | Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
 
@@ -48,22 +49,32 @@ bound: the model as a `Deep.Model` (`semref/interp/deep.rs::RefModel::to_deep_js
 reference's `RefModel`, so the `SemanticModel` is not read a second time), and the builder's
 whole run decoded to deep states through the decoder `certify` uses
 (`refcheck.rs::TransitionSystem::decoded_run`): initial states, reachable states, labelled
-edges and violated rules. The rules the keys add are not written; Lean derives them
-(`Model.keyRules`). For each line the checker computes `Model.inits`, the states and edges a
-search by `Model.succ` reaches, and the rules `Model.ruleHolds` finds broken, and requires
-each to equal the builder's. `scripts/check-lean-deep.sh` runs both, then plants four faults
-in copies of the dump (an initial state dropped, a reached state's value changed, an edge
-relabelled, a violated rule left out) and requires each to be reported; CI runs it after
-`check-lean-syntax.sh`.
+edges, and violated rules and `after` assertions. The rules the keys add are not written;
+Lean derives them (`Model.keyRules`). For each line the checker computes `Model.inits`, the
+states and edges a search by `Model.succ` reaches, the rules `Model.ruleHolds` finds broken,
+and the `after` assertions some step of their use case's last action breaks
+(`Model.afterBroken`, `Model.afterHolds`), and requires each to equal the builder's.
+`scripts/check-lean-deep.sh` runs both, then plants four faults in copies of the dump (an
+initial state dropped, a reached state's value changed, an edge relabelled, a violated rule
+left out) and requires each to be reported, and later plants in the built systems for the
+local checks; the last plant negates the atoms of the row a guard's path joins in `after`
+assertions the builder never breaks, and requires every such line to be reported as
+violated. CI runs it after `check-lean-syntax.sh`.
 
 The models are every corpus case and formal-verification sample in the reference's subset,
 at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
 reference harness's random models: plain, keyed (keys and quantifiers), variant (variation
 columns and `chooses`), copy (copies from the row, its parent or the other row) and split (a
-use case split into two steps, D10): 700 models, 178,802 states and 1,145,080 edges on
-2026-11-29, about ten seconds in Lean. `RDRA_LEAN_DEEP_SEEDS=<n>` draws more by hand. Outside
-the comparison: a copy into or from the other row of a two-entity step, a split step that
-writes two entities (Lean has no form for either), `invokes`, and what the reference refuses.
+use case split into two steps, D10), and 300 seeds of after models (`gen::after_model`: an
+`after` assertion on the row a guard's `.along` path joins, D17): 1,203 models, 290,391
+states and 1,799,427 edges on 2026-12-02, 152 of them with an `after` read along a guard's
+path and 11 of those broken, about seventeen seconds in Lean. `RDRA_LEAN_DEEP_SEEDS=<n>` draws
+more by hand. Outside the comparison: a copy into or from the other row of a two-entity step,
+a split step that writes two entities (Lean has no form for either), a guard along a path of
+more than one hop (Lean's `At` reads one hop), `invokes`, and what the reference refuses. A
+line whose guard reads a `.along` path is outside the local checks of the built system
+(`deep-compile-check`): the builder reads it as a witness the key links, not as the parent or
+child read the local checks restate.
 
 ## What the deep embedding found
 

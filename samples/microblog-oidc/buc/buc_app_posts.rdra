@@ -100,8 +100,15 @@ covers(UnpublishStep, UnpublishPost)
 covers(DeleteStep, DeletePost)
 covers(TimelineStep, ReadTimeline)
 
-// The app layer's rules on its own rows. That each write ran on a valid access token is
-// `AuthorSignedIn`; an `after` assertion cannot read the session or the token, which the use
-// case only joins through its guard (README, "Known gaps").
+// The app layer's rules on its own rows.
 after(PublishPost).assert(Post.status == published).label("Publishing leaves the post on the timeline")
 after(EditPost).assert(Post.status == published, Post.edited_at == present).label("An edit is made to a published post and marks it edited")
+
+// The rules the app layer asks of the protocol layer. No step of the use case binds the
+// session or the token, so each is read on the row `AuthorSignedIn`'s `.along` path joins to
+// the post: the post's author's session and its access token.
+after(WritePost).assert(AppSession.status == authenticated, AccessToken.status == valid).label("A post is written only while its author is signed in with a valid access token")
+after(PublishPost).assert(AppSession.status == authenticated, AccessToken.status == valid).label("A post is published only while its author is signed in with a valid access token")
+after(EditPost).assert(AppSession.status == authenticated, AccessToken.status == valid).label("A post is edited only while its author is signed in with a valid access token")
+after(UnpublishPost).assert(AppSession.status == authenticated, AccessToken.status == valid).label("A post is taken back to draft only while its author is signed in with a valid access token")
+after(DeletePost).assert(AppSession.status == authenticated, AccessToken.status == valid).label("A post is deleted only while its author is signed in with a valid access token")

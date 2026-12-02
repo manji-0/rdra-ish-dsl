@@ -134,7 +134,11 @@ after(Sell).assert(Item.sold >= 1)
 - Each becomes `AfterAssert_<UC>_<n>`, checked after the last step of each run of the use
   case, on that run's rows. A use case split into transaction groups satisfies it once per
   run; the states between its steps are not checked.
-- An atom on an entity no step binds reads every present row (`UnboundAfterRead`).
+- An atom on an entity no step binds reads the row a guard's `.along(...)` joins to the
+  run's rows, when the use case has a `holds(...).along(...)` guard whose path reaches it:
+  `after(PublishPost).assert(AccessToken.status == valid)` reads the post's author's token.
+  Two guard paths that reach it through different keys are `AmbiguousAfterRead`. With no
+  such path it reads every present row (`UnboundAfterRead`).
 - An `after` on a use case that changes nothing is `AssertOnInertUseCase`.
 - `precondition`, `guard`, and `postcondition` clauses on a use case are review text that
   nothing checks. Use `after(UC).assert(...)` for a machine-checked postcondition.

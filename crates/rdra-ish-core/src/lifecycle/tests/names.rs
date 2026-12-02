@@ -229,6 +229,15 @@ fn one_of_each() -> Vec<StateDiag> {
             entity: "Desk".into(),
             site: site(),
         },
+        StateDiag::AmbiguousAfterRead {
+            anchor: "Pay".into(),
+            entity: "Desk".into(),
+            paths: vec![
+                "Open: Order -> Desk".into(),
+                "Staffed: Order -> Clerk -> Desk".into(),
+            ],
+            site: site(),
+        },
         StateDiag::DeleteLeavesChildren {
             usecase: "DeleteParent".into(),
             parent: "Parent".into(),
@@ -346,6 +355,7 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::UnjoinedGuardRead { .. }
             | StateDiag::UnjoinedWrite { .. }
             | StateDiag::UnboundAfterRead { .. }
+            | StateDiag::AmbiguousAfterRead { .. }
             | StateDiag::UnanchoredTrigger { .. }
             | StateDiag::UnjoinedTrigger { .. }
             | StateDiag::TriggerNeverRuns { .. }
