@@ -7,6 +7,15 @@
 - `samples/microblog-oidc`: a microblog on top of OpenID Connect sign-in. The RP's session
   and the OP's code, access token and refresh token guard each other and cycle, the case
   #682 measures; the posts and likes see the protocol only through one sign-in guard.
+- Parties (#686): a `system` that contains no API is a party. Its `owns` declare which side
+  owns which entities without adding an API, so no transaction group or step changes. A
+  party's `owns` no longer warns `OwnedEntityWithoutApiOperation`; a `relate` with a party on
+  either side no longer warns `CrossSystemEntityRelation`; `coordinates` needs no API on a
+  party's side. The new warning `UseCaseWritesAcrossParties` reports a use case that writes
+  entities of two parties without `coordinates`. `entity_parties` and `usecase_parties` in
+  rdra-ish-core map each entity and use case to its party, for #682's split.
+  `samples/microblog-oidc` declares `OpenIdProvider` and `RelyingParty`; its `verify` output
+  is unchanged.
 
 ## v4.0.0 - 2026-11-30
 

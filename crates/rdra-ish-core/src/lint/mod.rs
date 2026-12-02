@@ -222,6 +222,7 @@ fn is_consistency_diag(err: &RdraError) -> bool {
             | RdraError::CrossSystemEntityRelation { .. }
             | RdraError::CoordinationNotCrossSystem { .. }
             | RdraError::CoordinationMissingApi { .. }
+            | RdraError::UseCaseWritesAcrossParties { .. }
             | RdraError::PublishedEntityMutated { .. }
             | RdraError::PublishedEntityReadByOwner { .. }
             | RdraError::PublishedEntityKeysInternal { .. }

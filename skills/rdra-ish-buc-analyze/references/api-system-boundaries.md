@@ -4,7 +4,8 @@ A system's entities derive from its APIs: `contains(System, Api)` places an API,
 CRUD says which entities it operates, and `invokes(UseCase, Api)` ties a business action to
 it. `coordinates(UseCase, Entity, Entity)` explains a `relate` that crosses two systems.
 `owns(System, Entity)` records intended ownership before the API CRUD exists, and `check`
-compares it with the derived one.
+compares it with the derived one. A system with `owns` and no API is a *party*: it says which
+side owns which rows without adding a transaction group, and the API warnings skip it.
 
 ## Commands
 
@@ -33,6 +34,7 @@ rdra-ish diagram src/ --kind rdra --format mermaid --buc <BucId>
 | `CrossSystemEntityRelation` | `coordinates(UseCase, A, B)`, or revisit ownership |
 | `CoordinationMissingApi` | The coordinating use case invokes an API on each side |
 | `CoordinationNotCrossSystem` | Remove or retarget `coordinates` |
+| `UseCaseWritesAcrossParties` | Split the use case so each party writes its own rows, or `coordinates(UseCase, A, B)` |
 
 ```rdra
 coordinates(ChangeCustomer, Order, CustomerAccount)

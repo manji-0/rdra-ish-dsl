@@ -32,7 +32,9 @@ rdra-ish diagram samples/microblog-oidc --kind state --entity AppSession
 
 No app use case writes a protocol row, and no protocol use case reads an app row. Within the
 protocol layer, the RP's use cases write `AppSession` and read the tokens; the OP's write the
-code and the tokens and read `AppSession`:
+code and the tokens and read `AppSession`. `shared/parties.rdra` declares the two sides as
+the parties `OpenIdProvider` (`Grant`, `AuthorizationCode`, `AccessToken`, `RefreshToken`)
+and `RelyingParty` (`MemberAccount`, `AppSession`, `Post`, `Like`):
 
 | Side | Use case | Writes | Waits for |
 |---|---|---|---|
@@ -79,6 +81,11 @@ code and the tokens and read `AppSession`:
   session update are two use cases. So `RedeemCode` leaves the session `authorizing`, and
   `CompleteSignIn` signs the member in only once the access token is valid. A single use case
   for both would hide the mutual dependency in one action.
+- **The two sides are parties, not systems with APIs.** `OpenIdProvider` and `RelyingParty`
+  contain no API, so their `owns` change no step: an invoked API's writes would be one
+  transaction group, and a use case invoking both sides would split into steps. Each use case
+  writes one party's rows, which `check` confirms (`UseCaseWritesAcrossParties` would report
+  one that wrote both), and guards read across freely.
 - **`Grant` joins the OP's rows.** Each OP use case that writes several token rows also
   `updates` the grant, so the rows it writes are one grant's, and its guard on `AppSession`
   reads the grant's session.

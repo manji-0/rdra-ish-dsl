@@ -668,6 +668,9 @@ pub enum RdraError {
         system: String,
     },
 
+    #[error("usecase '{usecase}' writes entities of several parties: {parties}\n  hint: split the use case so each party writes only its own rows, or add `coordinates({usecase}, A, B)` with an entity of each party when one step must write both")]
+    UseCaseWritesAcrossParties { usecase: String, parties: String },
+
     #[error("invalid temporal property '{id}': {message}\n  hint: use always/eventually/leads_to/stable/precedes, or unchanged over stored columns, with ==/!= or Int comparisons (<,>,<=,>=) over entity columns, combining with and / or / not (`/\\` `\\/` `~` remain aliases)")]
     InvalidTemporalProperty { id: String, message: String },
 

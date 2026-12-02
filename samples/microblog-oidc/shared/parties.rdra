@@ -1,0 +1,27 @@
+module shared.parties
+
+import shared.protocol
+import shared.app
+
+// ── The two parties ──────────────────────────────────────
+//
+// Each system here contains no API, so it is a party: it says which side owns which rows and
+// changes no step. Each use case writes the rows of one party only, and its guards read the
+// other's (`UseCaseWritesAcrossParties` would report one that wrote both).
+
+// Core §1.2: "OpenID Provider (OP): OAuth 2.0 Authorization Server that is capable of
+// Authenticating the End-User and providing Claims to a Relying Party".
+system OpenIdProvider "OpenID Provider"
+owns(OpenIdProvider, Grant)
+owns(OpenIdProvider, AuthorizationCode)
+owns(OpenIdProvider, AccessToken)
+owns(OpenIdProvider, RefreshToken)
+
+// Core §1.2: "Relying Party (RP): OAuth 2.0 Client application requiring End-User
+// Authentication and Claims from an OpenID Provider". The microblog keeps its members, their
+// sessions, and the app layer's posts and likes.
+system RelyingParty "Microblog (the Relying Party)"
+owns(RelyingParty, MemberAccount)
+owns(RelyingParty, AppSession)
+owns(RelyingParty, Post)
+owns(RelyingParty, Like)

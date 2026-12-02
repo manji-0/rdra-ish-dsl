@@ -781,6 +781,29 @@ use case with no actor needs one for its permissions (`UseCasePermissionNoActor`
   `coordinates(UseCase, A, B)`, which must invoke an API in each system that operates its
   entity.
 
+**Parties.** A system that contains no API is a *party*. It declares which side owns which
+entities, and nothing more: with no API it adds no transaction group and changes no step.
+
+```rdra
+system OpenIdProvider "OpenID Provider"
+system RelyingParty "Microblog"
+owns(OpenIdProvider, AccessToken)
+owns(RelyingParty, AppSession)
+relate(AccessToken, AppSession, 1:1)
+```
+
+- A party's `owns` does not warn `OwnedEntityWithoutApiOperation`.
+- A `relate` with a party on either side does not warn `CrossSystemEntityRelation`. Parties
+  share keys by design: the relation is the path one side's guards read the other's rows
+  through.
+- `coordinates` needs no API on a party's side (`CoordinationMissingApi`).
+- A use case belongs to the party whose entities it writes. A use case that writes (creates,
+  updates, deletes, `sets`, or transitions) entities of two parties warns
+  `UseCaseWritesAcrossParties`, unless it `coordinates` an entity of each. Reads, guards
+  included, may cross parties freely.
+- A system gains its first `contains(System, Api)` and stops being a party: the API
+  warnings above apply to it again.
+
 | Diagnostic (warning) | When |
 |---|---|
 | `ApiNeverInvoked` | No use case invokes the API. |
@@ -788,11 +811,12 @@ use case with no actor needs one for its permissions (`UseCasePermissionNoActor`
 | `ApiInMultipleSystems` | An API is in several systems. |
 | `EntityInMultipleSystems` | APIs of several systems operate the entity. |
 | `EntityOwnedByMultipleSystems` | Several `owns` of one entity. |
-| `OwnedEntityWithoutApiOperation` | A system owns an entity no API of it operates yet. |
+| `OwnedEntityWithoutApiOperation` | A system with APIs owns an entity none of them operates yet. |
 | `ApiOperatesEntityOutsideOwner` | An API operates an entity another system owns. |
-| `CrossSystemEntityRelation` | A `relate` crosses system entity sets. |
+| `CrossSystemEntityRelation` | A `relate` crosses the entity sets of two systems with APIs. |
 | `CoordinationNotCrossSystem` | `coordinates` names a pair that does not cross two systems. |
 | `CoordinationMissingApi` | The coordinating use case invokes no API on one side. |
+| `UseCaseWritesAcrossParties` | A use case writes entities of two parties and `coordinates` no pair of them. |
 
 ### API contracts
 
