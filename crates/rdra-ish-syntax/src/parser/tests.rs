@@ -689,6 +689,45 @@ fn test_parse_cross_forbidden_with_along_chain() {
 }
 
 #[test]
+fn an_along_path_ends_in_a_brace_of_siblings() {
+    let ast = parse_ok(
+        "holds(CanRefresh, AccessToken.status == expired, RefreshToken.status == active).along(AppSession, Grant, {AccessToken, RefreshToken}).role(owner)",
+    );
+    let Some(Item::Predicate(pred)) = ast.items.first() else {
+        panic!("no predicate: {ast:?}");
+    };
+    assert_eq!(pred.chain[0].name, "along");
+    let [PredicateArg::Ref(a), PredicateArg::Ref(b), PredicateArg::Branches(siblings)] =
+        pred.chain[0].args.as_slice()
+    else {
+        panic!("{:?}", pred.chain[0].args);
+    };
+    assert_eq!((a.parts.as_slice(), b.parts.as_slice()), (&["AppSession".to_string()][..], &["Grant".to_string()][..]));
+    let siblings: Vec<&str> = siblings.iter().map(|r| r.parts[0].as_str()).collect();
+    assert_eq!(siblings, ["AccessToken", "RefreshToken"]);
+    assert_eq!(pred.chain[1].name, "role");
+}
+
+#[test]
+fn a_brace_is_only_the_last_argument_of_along() {
+    for (src, message) in [
+        ("holds(C, A.x == 1).has({A, B})", "argument only of `.along(...)`"),
+        ("holds(C, A.x == 1).along({A, B}, C)", "put it last"),
+        ("holds(C, A.x == 1).along(A, {})", ""),
+        ("holds(C, A.x == 1).along(A, {B,})", ""),
+    ] {
+        let (_, errors) = parse(src);
+        assert!(
+            errors.iter().any(|e| match e.reason() {
+                chumsky::error::SimpleReason::Custom(m) => m.contains(message),
+                _ => message.is_empty(),
+            }),
+            "{src}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn test_parse_multi_chain_invariant() {
     let ast = parse_ok(
         r#"invariant(Order).when(status == delivered).when(refunded == false).then(refund_id == null)"#,

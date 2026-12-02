@@ -120,9 +120,10 @@ formula      ← 'leads_to' "(" logical "," logical ")"
                / 'precedes' "(" logical "," logical ")"
 
 predicate    ← IDENT "(" sep(arg, ",") ")" chain*                predicate_call
-chain        ← "." IDENT "(" sep(arg / ("actor" / "system"), ",") ")"           chain_call
+chain        ← "." IDENT "(" sep(arg / ("actor" / "system") / branch, ",") ")"   chain_call
 arg          ← (mark / comparison) / transition / card / (STRING / qref) / INT   predicate_arg
 qref         ← KIND "::" IDENT / IDENT ("." IDENT)*              qref
+branch       ← "{" qref ("," qref)* "}"                          branch_arg
 transition   ← (IDENT / "(" IDENT ("," IDENT)* ")") "->" IDENT   transition_arg
 card         ← side ":" side                                     card_arg
 side         ← INT ".." (INT / "*") / 'N' / 'M' / "1"
@@ -185,7 +186,7 @@ when more of the file follows; a `try_map` that failed the parse let a later tok
 | `instance` | a `variation` without values, with columns, or with a value twice; values on any other kind | `parser.rs::instance_decl`, `check_variation_values` |
 | `instance` | `baseline` on a kind other than `goal`; `slo`, `availability`, `resilience`, `audit`, `logging`, `retention`, `privacy` on a `goal` | `parser.rs::check_goal_metadata` |
 | `clause` | `acceptance` and `acceptance criteria` (removed spellings) | `metadata.rs::metadata_clause` |
-| `chain` | `actor` / `system` as a bare word outside `.caller(...)`; a bare integer outside `.counted`, `.at_most`, `.at_least`, `.exactly` | `parser.rs::chain_call` |
+| `chain` | `actor` / `system` as a bare word outside `.caller(...)`; a bare integer outside `.counted`, `.at_most`, `.at_least`, `.exactly`; a `branch` outside `.along(...)`, or before its last argument | `parser.rs::chain_call` |
 | `membership` | `in ()`, an empty list | `parser.rs::empty_sets` |
 | `logical` | a tree depth past 256 (each `and`, `or` and `not` above a comparison is a level), or parentheses nested past 256 | `parser.rs::nested_expr`, `MAX_EXPR_DEPTH` |
 | any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |
@@ -566,7 +567,8 @@ compares the ASTs. The test asserts that the generator reached every production 
 checks: every item kind, both declaration bodies, every column type, every annotation, both
 column-expression forms, every operand, every comparison operator and both memberships, `not`,
 `and` and `or`, both marks, every predicate-argument form, typed, dotted and plain references,
-chain calls with bare kind words, kind words used as names, and all seven temporal formulas.
+chain calls with bare kind words, braces of one and of several entities ending an `.along`,
+kind words used as names, and all seven temporal formulas.
 Two planted faults, run by hand, are caught: the printer writing `a or b` without parentheses
 (an AST that parses back as another one) and `predicate_arg` trying a plain reference before a
 transition (a printed transition that no longer parses). `tests/fmt_samples.rs::fmt_keeps_every_sample_the_same_model_and_is_idempotent`
@@ -600,7 +602,9 @@ corpus file the parser accepts, the grammar accepts.
 duplication, an insertion, half of them punctuation); on each, the parser accepts only what the
 grammar accepts, and an input the grammar accepts either parses with no error or has an error
 that is a side condition (`Simple::custom`). Every production is used by an input both accept,
-in some shard.
+in each shard. Each shard also judges one written input, `holds(C, A.x in (1, 2)).along(S, G,
+{A, B}).role(r)`, since no generated chain call is named `along` and a generated membership
+seldom parses.
 A planted fault, a trailing comma allowed in `in (...)`, is caught. The test found four places
 where this document was wrong (a cardinality side `1` is an integer token, not a word; `in (...)`
 and a column's type arguments take no trailing comma and may be empty; `PATHWORD` admits

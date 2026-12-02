@@ -789,6 +789,11 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
             }
             inputs.push(m.join(" "));
         }
+        // A brace is an argument only of a chain call named `along`, which no generated name
+        // is, and a generated membership seldom parses: one written input per shard has both.
+        if case < 3 {
+            inputs.push("holds(C, A.x in (1, 2)).along(S, G, {A, B}).role(r)".to_string());
+        }
         cases.push(inputs);
     }
     let mut used = BTreeSet::new();
@@ -822,25 +827,13 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
         "both {both}, neither {neither}, side {side}"
     );
     let missing: Vec<&String> = (g.order.iter())
-        .filter(|r| !used.contains(*r) && !MAY_MISS[shard].contains(&r.as_str()))
+        .filter(|r| !used.contains(*r))
         .collect();
     assert!(
         missing.is_empty(),
         "no input both sides accept uses the rules {missing:?}"
     );
-    // A rule this shard may leave unused is used in another shard.
-    for rule in MAY_MISS[shard] {
-        assert!(
-            MAY_MISS.iter().any(|other| !other.contains(rule)),
-            "no shard uses the rule {rule}"
-        );
-    }
 }
-
-/// Per shard, the rules no input of it that both sides accept may use. Every rule is used in
-/// some shard (each shard checks that the rules it may leave are used in another), so the
-/// shards together use every rule, as the 1,200 cases did when one test ran them all.
-const MAY_MISS: [&[&str]; 3] = [&["membership"], &["membership"], &[]];
 
 /// A side condition is reported by its own message even when more of the file follows it. Each
 /// of these was reported as an unexpected token after it while its check failed the parse
@@ -855,6 +848,14 @@ fn a_side_condition_names_its_rule_when_more_input_follows() {
         (
             "forbidden(Order).lemma(1).counted(2)",
             "a bare number is an argument only of",
+        ),
+        (
+            "forbidden(Order).lemma({A, B}).label(\"x\")",
+            "a brace `{A, B}` is an argument only of `.along(...)`",
+        ),
+        (
+            "holds(C, A.x == 1).along(A, {B, C}, D).label(\"x\")",
+            "a brace `{A, B}` ends an `.along(...)` path; put it last",
         ),
         (
             "entity E \"e\" { a: Int @end() b: Int }",

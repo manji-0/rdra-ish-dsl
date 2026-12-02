@@ -699,6 +699,10 @@ fn format_predicate_arg(arg: &PredicateArg) -> String {
         PredicateArg::Transition { from, to } => format!("{} -> {to}", format_sources(from)),
         PredicateArg::Card(card) => card.clone(),
         PredicateArg::Int(n) => n.clone(),
+        PredicateArg::Branches(refs) => {
+            let refs: Vec<String> = refs.iter().map(format_qref).collect();
+            format!("{{{}}}", refs.join(", "))
+        }
     }
 }
 

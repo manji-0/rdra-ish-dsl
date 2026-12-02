@@ -530,6 +530,9 @@ pub enum PredicateArg {
     Card(std::string::String),
     /// A bare integer, as written: the `3` of `.at_most(3, ...)`, the `2` of `.counted(2)`.
     Int(std::string::String),
+    /// `{A, B}`, the last argument of `.along(..)`: sibling entities, each joined from the
+    /// entity before the brace. Never empty.
+    Branches(Vec<QRef>),
 }
 
 // ── Chain call ────────────────────────────────────────────────────────────────

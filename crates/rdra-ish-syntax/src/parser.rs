@@ -1087,8 +1087,17 @@ fn kind_word_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + 
     })
 }
 
+/// `{A, B}`: the sibling entities that end an `.along(..)` path.
+fn branch_arg() -> impl Parser<Token, PredicateArg, Error = Simple<Token>> + Clone {
+    qref()
+        .separated_by(just(Token::Comma))
+        .at_least(1)
+        .delimited_by(just(Token::LBrace), just(Token::RBrace))
+        .map(PredicateArg::Branches)
+}
+
 /// `.method(args...)` のチェーン呼び出し1件。`.caller(...)` alone also takes the kind keywords
-/// `actor` and `system` as bare words.
+/// `actor` and `system` as bare words, and `.along(...)` alone a brace as its last argument.
 fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone {
     just(Token::Dot)
         .ignore_then(ident())
@@ -1097,6 +1106,7 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone 
             predicate_arg()
                 .map(|arg| (arg, false))
                 .or(kind_word_arg().map(|arg| (arg, true)))
+                .or(branch_arg().map(|arg| (arg, false)))
                 .separated_by(just(Token::Comma))
                 .allow_trailing(),
         )
@@ -1118,6 +1128,18 @@ fn chain_call() -> impl Parser<Token, ChainCall, Error = Simple<Token>> + Clone 
                     span.clone(),
                     "a bare number is an argument only of `.counted(k)`, `.at_most(n, ..)`, `.at_least(n, ..)`, and `.exactly(n, ..)`",
                 ));
+            }
+            let branch = |(arg, _): &(PredicateArg, bool)| matches!(arg, PredicateArg::Branches(_));
+            match args.iter().position(branch) {
+                Some(_) if name != "along" => emit(Simple::custom(
+                    span.clone(),
+                    "a brace `{A, B}` is an argument only of `.along(...)`",
+                )),
+                Some(at) if at + 1 != args.len() => emit(Simple::custom(
+                    span.clone(),
+                    "a brace `{A, B}` ends an `.along(...)` path; put it last",
+                )),
+                _ => {}
             }
             let args = args.into_iter().map(|(arg, _)| arg).collect();
             ChainCall { name, args, span }
