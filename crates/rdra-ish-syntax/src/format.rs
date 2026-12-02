@@ -365,6 +365,10 @@ fn instance_lines(instance: &InstanceDecl) -> Vec<Line> {
             .collect()
     };
     let opener = if body.is_empty() { "" } else { " {" };
+    // `@per(Parent)` closes the header, before the body: on the declaration's last line when
+    // that is the header, else on a line of its own.
+    let per = (instance.per.as_ref()).map(|parent| format!("@per({})", format_qref(parent)));
+    let per_width = per.as_ref().map_or(0, |p| p.len() + 1);
 
     // A declaration whose only clause is its description keeps it on its own line while
     // the line fits; any other clause goes on an indented line of its own.
@@ -373,11 +377,21 @@ fn instance_lines(instance: &InstanceDecl) -> Vec<Line> {
         // `  description …` with one of its two indenting spaces kept as the separator.
         [description]
             if instance.description.is_some()
-                && lines[0].text.width() + description[1..].width() + opener.len() <= MAX_WIDTH =>
+                && lines[0].text.width() + description[1..].width() + per_width + opener.len()
+                    <= MAX_WIDTH =>
         {
             lines[0].text.push_str(&description[1..]);
         }
         _ => lines.extend(metadata.into_iter().map(|text| Line::new(text, None, ""))),
+    }
+    if let Some(per) = per {
+        match lines.as_mut_slice() {
+            [header] => {
+                header.text.push(' ');
+                header.text.push_str(&per);
+            }
+            _ => lines.push(Line::new(format!("  {per}"), None, "")),
+        }
     }
 
     if !body.is_empty() {

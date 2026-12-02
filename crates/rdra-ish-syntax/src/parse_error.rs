@@ -63,6 +63,7 @@ impl fmt::Display for Token {
             Token::AtGenerated => "@generated",
             Token::AtOnUpdate => "@on_update",
             Token::AtVersion => "@version",
+            Token::AtPer => "@per",
             Token::Now => "now",
             Token::LBrace => "{",
             Token::RBrace => "}",

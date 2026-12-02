@@ -478,14 +478,28 @@ fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = Simple<Token>> + 
         .ignore_then(metadata_value())
         .or_not();
 
+    let per = just(Token::AtPer)
+        .ignore_then(qref().delimited_by(just(Token::LParen), just(Token::RParen)))
+        .or_not();
+
     kind_token()
         .then(ident())
         .then(string_lit())
         .then(description)
         .then(metadata_clause().repeated())
+        .then(per)
         .then(body.or_not())
         .try_map(
-            |(((((kind, id), label), description), clauses), body), span| {
+            |((((((kind, id), label), description), clauses), per), body), span| {
+                if per.is_some() && kind != Kind::Entity {
+                    return Err(Simple::custom(
+                        span,
+                        format!(
+                            "only an `entity` takes `@per(Parent)`; `{}` does not",
+                            kind.name()
+                        ),
+                    ));
+                }
                 let (columns, variation_values) = match body {
                     None => (Vec::new(), Vec::new()),
                     Some(DeclBody::Columns(columns)) => (columns, Vec::new()),
@@ -533,6 +547,7 @@ fn instance_decl() -> impl Parser<Token, InstanceDecl, Error = Simple<Token>> + 
                     bare_values: metadata.bare_values,
                     columns,
                     variation_values,
+                    per,
                     span,
                 })
             },
