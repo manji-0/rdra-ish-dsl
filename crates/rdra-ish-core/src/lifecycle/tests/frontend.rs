@@ -602,6 +602,27 @@ fn an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus() {
     assert!(probed > 1_000, "probed only {probed} references");
 }
 
+/// Token `n` is in the second argument of a `refines(..)` chain's `.maps(low, high)`: a name
+/// of the refined model, another file, which the front end does not read. `rdra-ish refines`
+/// resolves it against that model (`RefinesUnknownName`; `refines_cli.rs`,
+/// `mapping_errors_are_reported_before_the_search`).
+fn names_the_refined_model(tokens: &[(Token, std::ops::Range<usize>)], n: usize) -> bool {
+    let (mut depth, mut comma) = (0usize, false);
+    for m in (0..n).rev() {
+        match &tokens[m].0 {
+            Token::RParen => depth += 1,
+            Token::LParen if depth > 0 => depth -= 1,
+            Token::LParen => {
+                return comma
+                    && matches!(tokens.get(m.wrapping_sub(1)), Some((Token::Ident(w), _)) if w == "maps");
+            }
+            Token::Comma if depth == 0 => comma = true,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The probes of each model `keep` admits; fails on a silent one. How many it probed, and per
 /// reason how many models it left out.
 fn probe_unknown_names(keep: impl Fn(&str) -> bool) -> (usize, BTreeMap<&'static str, usize>) {
@@ -677,7 +698,7 @@ fn probe_unknown_names(keep: impl Fn(&str) -> bool) -> (usize, BTreeMap<&'static
                 || tokens
                     .get(n + 1)
                     .is_some_and(|(t, _)| matches!(t, Token::Colon));
-            if declares {
+            if declares || names_the_refined_model(&tokens, n) {
                 continue;
             }
             let probe = format!("{}Zq9{}", &src[..span.start], &src[span.end..]);
