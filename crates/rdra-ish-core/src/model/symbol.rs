@@ -26,7 +26,7 @@ pub struct SymbolEntry {
 ///
 /// Qualified references (`usecase::Add`) resolve when unique for that kind.
 /// Module-scoped lookup disambiguates same-kind ids from different modules.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SymbolTable {
     by_id: HashMap<std::string::String, Vec<SymbolEntry>>,
 }

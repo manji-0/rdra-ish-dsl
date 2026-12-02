@@ -3,7 +3,7 @@
 //! read; the high-level side names a declaration of the other model, which only
 //! `refines::check` loads, so it is kept as written.
 
-use super::{EntityKey, UseCaseKey};
+use super::{EntityKey, TemporalExpr, UseCaseKey};
 use crate::location::LocatedSpan;
 
 /// The `refines(...)` block of a model: the model it refines and the refinement mapping.
@@ -15,6 +15,21 @@ pub struct RefinesDecl {
     pub site: Option<LocatedSpan>,
     /// Each `.maps(low, high)` and each `.stutter(UseCase)`, in source order.
     pub maps: Vec<RefinesMap>,
+    /// `.variant(cond, ...)`: the measure every stutter must lower, the number of present rows
+    /// that meet each condition, summed (docs/theory/refinement.md, Definition V). Empty
+    /// without one.
+    pub variant: Vec<VariantTerm>,
+}
+
+/// One condition of `.variant(...)`: a predicate on the rows of one entity of this model, read
+/// as a property's operand is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariantTerm {
+    pub entity: EntityKey,
+    pub cond: TemporalExpr,
+    /// The condition as written.
+    pub text: String,
+    pub site: Option<LocatedSpan>,
 }
 
 /// One pair of the mapping.
