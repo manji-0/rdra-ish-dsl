@@ -31,7 +31,7 @@ use super::cone::{Cone, Seed, VarSet};
 use super::explore::symmetry::dropped;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
-use super::types::{ActId, EntId, Pred, Value, VarId};
+use super::types::{ActId, EntId, Pred, Value, VarId, VarKind};
 use super::TransitionSystem;
 
 mod cache;
@@ -772,6 +772,9 @@ impl TransitionSystem {
         caps: Caps,
         cache: &QuotientCache,
     ) -> (TransitionSystem, bool) {
+        if split_stats() {
+            self.report_mutual_split(seeds);
+        }
         let mut clean = true;
         let out = match self.reduced_with(seeds, caps, true, cache, &mut clean) {
             Ok(out) => out,
@@ -781,6 +784,33 @@ impl TransitionSystem {
             Err(Unreduced::Nothing | Unreduced::Untrusted) => self.clone(),
         };
         (out, clean)
+    }
+
+    /// `RDRA_ISH_SPLIT_STATS`: one stderr line per cone whose reduction leaves out an S that
+    /// reads T vars that are not monotone (#682): how small T would be if those reads were
+    /// checked against a havoc of T, and which vars they are.
+    fn report_mutual_split(&self, seeds: &[Seed]) {
+        let Some(m) = self.mutual_split(seeds) else {
+            return;
+        };
+        let back: Vec<String> = m.back.iter().map(|v| self.qualified_name(*v)).collect();
+        eprintln!(
+            "split-stats: cone of {} vars: T {} -> {} with S read against a havoc of T; back-reads: {}",
+            self.vars.len(),
+            m.t_reduced,
+            m.t.len(),
+            back.join(", ")
+        );
+    }
+
+    /// A var's name with its entity: `var_name`, prefixed for a column.
+    pub(in crate::lifecycle) fn qualified_name(&self, v: VarId) -> String {
+        match &self.var(v).kind {
+            VarKind::Column { entity, column, .. } => {
+                format!("{}.{column}", self.entity(*entity).id)
+            }
+            _ => self.var_name(v),
+        }
     }
 
     /// One attempt at `reduced`, with or without the inputs of S. `clean` turns false when a
@@ -1205,4 +1235,10 @@ impl TransitionSystem {
         }
         out.reduced = buffers;
     }
+}
+
+/// Whether `RDRA_ISH_SPLIT_STATS` is set (`report_mutual_split`).
+fn split_stats() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("RDRA_ISH_SPLIT_STATS").is_some())
 }
