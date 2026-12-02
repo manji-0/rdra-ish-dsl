@@ -1302,3 +1302,29 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
   the dumped representatives, checks `Extended` on the reachable part of `X`, and reaches
   (B2) through `Sweep.b2_of_marking`. That either accepts every partition that passes
   `Cert` is not proved.
+
+## Refinement between two models
+
+[refinement.md](../../docs/theory/refinement.md) proves these for issue #683, whose
+implementation is pending: a low-level model `L` refines a high-level model `H` under a state
+map `f` and a label map `g` (`none` is a stutter), and `H`'s verdicts then hold of `L` through
+`f`. The theorems are stated over any two `LTS`s, so they apply to `namedLts` of two deep
+models; no theorem yet relates two deep models by a column projection. Names below are in the
+namespace `Refinement`.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `Refinement.reach_map`, `Refinement.holds_map` | `Refinement.lean` | none (theory) | `f` maps every reachable state of `L` to a reachable state of `H`, so an invariant `P` of `H` gives the invariant `P ∘ f` of `L`. |
+| `Refinement.stepHolds_map`, `Refinement.stepHolds_map_refl`, `Refinement.after_map` | `Refinement.lean` | none (theory) | A predicate on the labelled steps of `H` holds of the image of every step of `L` that `g` maps to a step; one that holds of each reachable state paired with itself holds of the stutters too. An `after` assertion of `H` (D17) holds of each step of `L` mapped to its use case that changes the image. |
+| `Refinement.trace_map`, `Refinement.trace_map_init` | `Refinement.lean` | none (theory) | A finite trace of `L` maps to a trace of `H` by its labels with the stutters removed. |
+| `Refinement.Refines.trans`, `Refinement.RefinesReach.trans` | `Refinement.lean` | none (theory) | Refinements compose, the label maps by `Option.bind`. |
+| `Refinement.refinesReach_of_inv`, `Refinement.refinesReach_iff_inv` | `Refinement.lean` | none (theory) | The step condition on the states of an inductive invariant of `L` gives the refinement on its reachable states, and some such invariant exists whenever the refinement holds. |
+| `Refinement.behaviour_map`, `Refinement.run_map`, `Refinement.run_of_behaviour` | `Refinement.lean` | none (theory) | The image of a behaviour or a run of `L` is one of `H`. A behaviour has labels that make it a run. |
+| `Refinement.no_descent`, `Refinement.progress_map` | `Refinement.lean` | none (theory) | Under a variant that falls on every stutter step, the image of a run of `L` with infinitely many steps has infinitely many steps of `H`. |
+| `Refinement.compress`, `Refinement.violates_compress`, `Refinement.infinite_map` | `Refinement.lean` | none (theory) | A run with infinitely many steps has a stutter-free run through the same states in order, and a leads-to violation carries over to it. |
+| `Refinement.leadsTo_map` | `Refinement.lean` | none (theory) | Under a variant, `□(p ⇒ ◇q)` on every infinite run of `H` gives `□(p ∘ f ⇒ ◇(q ∘ f))` on every run of `L` with infinitely many steps. |
+| `Refinement.liveHolds_map`, `Refinement.wfNext_map`, `Refinement.leadsTo_map_wf`, `Refinement.leadsTo_map_wfNext` | `Refinement.lean` | none (theory) | A liveness verdict of `H` under a fairness the image carries holds of `L`. Under a variant and with no self-loop in `H`, `WF_vars(Next)` of `H` is carried from the behaviours of `L` that change state infinitely often, and from all of `L`'s under its own `WF_vars(Next)` when `L` deadlocks only where `H` does. |
+| `Refinement.Proj.refinesReach_proj`, `Refinement.Proj.refines_proj` | `RefinementProj.lean` | none (theory) | For systems given by guards and effects over valuations, with `f` dropping `L`'s extra variables: (a) a mapped action's guard implies its image's and its effect on `H`'s variables is its image's, and (b) a stutter action writes none of `H`'s variables, together give the refinement. |
+| `Refinement.Proj.silent_of_frame`, `Refinement.Proj.variant_of_actions` | `RefinementProj.lean` | none (theory) | (b) from the write set of the action, and the variant from a per-action decrease. |
+| `Refinement.Example.refines`, `Refinement.Example.variant`, `Refinement.Example.placed_after_ack` | `RefinementExample.lean` | none | The issue's `Place` protocol (request, then acknowledgement) refines the one-step use case by the projection, with a variant, and an `after` assertion of `H` holds of its acknowledgement. |
+| `Refinement.Example.lost_canReach` | `RefinementExample.lean` | none | A refinement under which a `can_reach` of `H` fails on `L`: properties with an existential path quantifier do not transfer. |

@@ -1,0 +1,474 @@
+# Refinement between two models
+
+<!-- derived-from ./semantics.md -->
+
+This document states and proves, in prose, the theory behind layered models
+([#683](https://github.com/manji-0/rdra-ish-dsl/issues/683)): a protocol-level model `L`
+refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
+say about `L`. The checker does not implement any of it yet; the implementation of #683 is
+pending. The theorems are stated for any two labelled transition systems, so that the
+implementation can cite them whatever the shape of its states.
+
+Every result is proved in Lean 4, in `proofs/lean/RdraIsh/Refinement.lean` (the general
+theory), `proofs/lean/RdraIsh/RefinementProj.lean` (the projection instance) and
+`proofs/lean/RdraIsh/RefinementExample.lean` (the issue's example and a counter-example), and
+each is listed in `proofs/lean/CheckAxioms.lean`. Code is cited as File.lean::name,
+relative to `proofs/lean/RdraIsh/`; a name cited without a file is in the namespace
+`Refinement`, or `Refinement.Proj` for the projection instance. Each result has a statement, its hypotheses, a proof (P-full: every
+step is given), and its evidence.
+
+## Contents
+
+1. [The objects](#the-objects)
+2. [What it means for rdra-ish](#what-it-means-for-rdra-ish)
+3. [Reachability and safety](#reachability-and-safety)
+4. [Traces](#traces)
+5. [Transitivity](#transitivity)
+6. [The local check](#the-local-check)
+7. [Liveness under a variant](#liveness-under-a-variant)
+8. [The projection instance](#the-projection-instance)
+9. [What transfers and what does not](#what-transfers-and-what-does-not)
+10. [What an implementation must check](#what-an-implementation-must-check)
+11. [The example](#the-example)
+12. [Not proved, and future work](#not-proved-and-future-work)
+13. [Open questions](#open-questions)
+
+## The objects
+
+**Systems.** A labelled transition system `M = (S, I, →)` has states `S`, initial states
+`I ⊆ S` and steps `s →a t` labelled by actions (`LTS.lean::LTS`, D13 of
+[semantics.md](./semantics.md)). `Reach(M)` is the set of states at the end of a finite trace
+from `I` (`LTS.Reach`, D14). The deep embedding gives each model `M` at bounds `β` such a
+system, `LocalSound.lean::namedLts`, with states `Deep.State` and steps labelled by use-case
+name, so every theorem below applies to two deep models.
+
+**Step or stutter.** For `o ∈ Option(A)`, `s →o t` means `s →b t` when `o = some b` and
+`t = s` when `o = none` (`StepOpt`).
+
+**Refinement mapping.** `L = (S_L, I_L, →_L)` over labels `A_L`, `H = (S_H, I_H, →_H)` over
+labels `A_H`, a state map `f : S_L → S_H` and a label map `g : A_L → Option(A_H)`. `g a = none`
+declares `a` a stutter.
+
+**Definition R (refinement).** `L ⊑_{f,g} H` (`Refines`) iff
+
+- (R-init) `f(s) ∈ I_H` for every `s ∈ I_L`, and
+- (R-step) for every step `s →a t` of `L`, `f(s) →_{g a} f(t)` in `H`: a step by `b` when
+  `g a = some b`, and `f(t) = f(s)` when `g a = none`.
+
+`L ⊑ʳ_{f,g} H` (`RefinesReach`) asks (R-step) only for `s ∈ Reach(L)`. A checker can only
+establish this weaker form, so every theorem below assumes it. `Refines.toReach` gives it
+from the strong form.
+
+**Runs.** A run of `M` is a pair `(ρ, ℓ)` of a sequence of states `ρ : ℕ → S` and a sequence
+of labels `ℓ : ℕ → Option(A)` with `ρ(0) ∈ I` and `ρ(n) →_{ℓ(n)} ρ(n+1)` for every `n`
+(`Run`). The labels separate a stutter (`ℓ(n) = none`) from a step that loops
+(`ρ(n) →b ρ(n)`); a behaviour in the sense of D14 (`Behaviour.lean::LTS.Behaviour`), a sequence
+of states each equal to or a step from the one before, cannot. A run *progresses* when
+`ℓ(n) ≠ none` for infinitely many `n` (`Progress`). Every run is a behaviour
+(`Run.behaviour`), and every behaviour has labels that make it a run with a step at every
+index where its state changes (`Refinement.lean::run_of_behaviour`).
+
+**Leads-to.** `ρ` violates `□(p ⇒ ◇q)` when some `i` has `p(ρ(i))` and no `j ≥ i` has
+`q(ρ(j))` (`Behaviour.lean::Violates`, D21 at a fixed binding). Under a fairness condition
+`F` on behaviours, `M ⊨_F □(p ⇒ ◇q)` when no behaviour of `M` that meets `F` violates it
+(`LTS.LiveHolds`).
+
+## What it means for rdra-ish
+
+`H` is the use-case-level model: `Order: Draft → Placed` is one step of the use case `Place`.
+`L` is the protocol model that implements it: a request, a wait, an acknowledgement. `f`
+reads `H`'s columns off `L`'s rows, and `g` names, for each use case of `L`, the use case of
+`H` it completes, or `stutter`. In the issue's picture `send req` and `send commit` are
+stutters, `recv ack` maps to `Place` and `recv ok` to `Confirm`.
+
+The point of the split is to check each level once. `verify` decides `H`'s rules on the small
+model (the issue's (A)); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
+variant (C). The theorems below turn (A), (B) and (C) into verdicts about `L`, so `L` need not
+be explored against `H`'s rules again.
+
+Two existing results are instances. The local check (`Local3Sound.lean::check3_sound`,
+`LocalSReach.lean::checkS_sound`;
+[local-check.md](./local-check.md)) relates a built system to its model step for step under
+an encoding: a refinement with an injective `f` and no stutters. A cone (Lemma 2 of
+[cones.md](./cones.md)) maps the steps outside the cone to stutters under the projection
+`π_W`.
+
+## Reachability and safety
+
+**Theorem R1 (reachability; `Refinement.lean::reach_map`).** If `L ⊑ʳ_{f,g} H` then
+`f(Reach(L)) ⊆ Reach(H)`.
+
+*Hypotheses.* (R-init), and (R-step) on `Reach(L)`.
+
+*Proof.* Induction on the derivation of `s ∈ Reach(L)`. If `s ∈ I_L`, `f(s) ∈ I_H ⊆ Reach(H)`
+by (R-init). If `s ∈ Reach(L)` and `s →a t`, then `f(s) ∈ Reach(H)` by induction, and (R-step)
+gives `f(s) →_{g a} f(t)`. For `g a = some b` this is a step of `H` from a reachable state, so
+`f(t) ∈ Reach(H)`; for `g a = none`, `f(t) = f(s)` (`stepOpt_reach`). ∎
+
+**Theorem R2 (safety transfer; `Refinement.lean::holds_map`).** If `L ⊑ʳ_{f,g} H` and the
+state predicate `P` holds on `Reach(H)`, then `P ∘ f` holds on `Reach(L)`.
+
+*Proof.* For `s ∈ Reach(L)`, `f(s) ∈ Reach(H)` by R1, so `P(f(s))`. ∎
+
+So every state rule of `H` (D16) holds of `L` read through `f`: `L ⊨ P ∘ f`, the issue's
+`L ⊨ f⁻¹(P)`.
+
+**Theorem R3 (step predicates; `Refinement.lean::stepHolds_map`,
+`Refinement.lean::stepHolds_map_refl`).** Let `L ⊑ʳ_{f,g} H`.
+
+1. If `Q(x, b, y)` holds for every step `x →b y` of `H` with `x ∈ Reach(H)`, then
+   `Q(f(s), b, f(t))` holds for every step `s →a t` of `L` with `s ∈ Reach(L)` and
+   `g a = some b`.
+2. If `Q(x, y)` holds for every step `x →b y` of `H` from `Reach(H)`, and `Q(x, x)` for every
+   `x ∈ Reach(H)`, then `Q(f(s), f(t))` holds for every step `s →a t` of `L` from `Reach(L)`,
+   stutters included.
+
+*Proof.* Take `s ∈ Reach(L)` and `s →a t`. (R-step) gives `f(s) →_{g a} f(t)`, and
+`f(s) ∈ Reach(H)` by R1. If `g a = some b`, this is a step of `H` from a reachable state, and
+the hypothesis on `H` gives both conclusions. If `g a = none` (case 2 only), `f(t) = f(s)` and
+`Q(f(s), f(s))` holds by the second hypothesis. ∎
+
+**Corollary R3a (`after`; `Refinement.lean::after_map`).** If `after(b).assert(ψ)` holds on
+`H` (D17: `ψ(y)` for every step `x →b y` with `x ∈ Reach(H)` and `y ≠ x`), then for every step
+`s →a t` of `L` from `Reach(L)` with `g a = some b` and `f(t) ≠ f(s)`, `ψ(f(t))`.
+
+*Proof.* R3.1 with `Q(x, b', y) := b' = b ⇒ y ≠ x ⇒ ψ(y)`. ∎
+
+The `after` assertion lands on the use cases of `L` that `g` maps to `b`, read through `f`.
+It says nothing about a step of `L` whose image does not change (`f(t) = f(s)`), just as D17
+says nothing about a step of `H` that does not change the state.
+
+## Traces
+
+A finite trace `s →a₁ … →aₙ t` of `M` is `Trace M s [a₁, …, aₙ] t` (`Trace`). For a list
+`as`, `filterMap g as` is the list of the `b` with `g a = some b`, in order: the labels with
+the stutters removed.
+
+**Theorem R4 (traces; `Refinement.lean::trace_map`, `Refinement.lean::trace_map_init`).** If
+`L ⊑ʳ_{f,g} H`, `s ∈ Reach(L)` and `Trace L s as t`, then `Trace H f(s) (filterMap g as) f(t)`.
+If moreover `s ∈ I_L`, then `f(s) ∈ I_H`.
+
+*Proof.* Induction on the trace, carrying `s ∈ Reach(L)`. The empty trace maps to the empty
+trace. For `s →a u` followed by `Trace L u as t`: `u ∈ Reach(L)`, so by induction
+`Trace H f(u) (filterMap g as) f(t)`. If `g a = none`, `filterMap g (a :: as) = filterMap g as`
+and `f(u) = f(s)`, so the same trace starts at `f(s)`. If `g a = some b`,
+`filterMap g (a :: as) = b :: filterMap g as`, and `f(s) →b f(u)` by (R-step) prepends to it.
+The second sentence is (R-init). ∎
+
+A counterexample trace of `H` thus has a counterpart in `L` only in the other direction: every
+trace of `L` has an image in `H`, not every trace of `H` a preimage in `L`.
+
+## Transitivity
+
+**Theorem R5 (`Refinement.lean::Refines.trans`, `Refinement.lean::RefinesReach.trans`).** If
+`L ⊑_{f,g} M` and `M ⊑_{f',g'} H`, then `L ⊑_{f'∘f, g''} H` with
+`g''(a) = g(a) >>= g'` (`some b ↦ g'(b)`, `none ↦ none`). The same holds for `⊑ʳ`.
+
+*Proof.* (R-init): `s ∈ I_L ⇒ f(s) ∈ I_M ⇒ f'(f(s)) ∈ I_H`. (R-step), for `s →a t` in `L`
+(`stepOpt_comp`): if `g a = none`, then `f(t) = f(s)`, so `f'(f(t)) = f'(f(s))` and
+`g''(a) = none`. If `g a = some b`, then `f(s) →b f(t)` in `M`, and (R-step) of the second
+refinement gives `f'(f(s)) →_{g' b} f'(f(t))`, with `g' b = g''(a)`. For `⊑ʳ` the second
+refinement is applied at `f(s)`, which is in `Reach(M)` by R1 of the first. ∎
+
+A stutter at either level is a stutter of the composite. A chain of three models (business,
+protocol, transport) can be checked one link at a time.
+
+## The local check
+
+(R-step) quantifies over `Reach(L)`. An implementation can compute it by a search of `L`, or
+replace it by a user-given inductive invariant, which makes the check local per action in the
+style of `check2`.
+
+**Theorem R6 (local check; `Refinement.lean::refinesReach_of_inv`).** Let `I ⊆ S_L` with
+
+1. `I_L ⊆ I`,
+2. `s ∈ I ∧ s →a t ⇒ t ∈ I`,
+3. (R-init), and
+4. `f(s) →_{g a} f(t)` for every step `s →a t` with `s ∈ I`.
+
+Then `L ⊑ʳ_{f,g} H`.
+
+*Proof.* By (1) and (2), induction on `Reach(L)` gives `Reach(L) ⊆ I`. So (4) covers every
+step from `Reach(L)`, which with (3) is `⊑ʳ`. ∎
+
+**Theorem R6a (completeness; `Refinement.lean::refinesReach_iff_inv`).** `L ⊑ʳ_{f,g} H` iff
+(R-init) holds and some `I` meets (1), (2) and (4).
+
+*Proof.* `⇐` is R6. `⇒`: take `I = Reach(L)`, which meets (1) and (2) by the definition of
+`Reach`, and (4) is (R-step) on `Reach(L)`. ∎
+
+So a BFS of `L` that checks (R-step) on each explored step is the check of R6 with the least
+`I`, and no inductive invariant can succeed where it fails.
+
+## Liveness under a variant
+
+Safety needs only (A) and (B). Liveness needs more: `L` could take stutters forever, and its
+image would then stand still in `H`, which `H`'s liveness verdict may not cover.
+
+**Definition V (variant; `Variant`).** `v : S_L → ℕ` is a variant of `L` for `g` when
+`v(t) < v(s)` for every step `s →a t` with `s ∈ Reach(L)` and `g a = none`. Since `v` takes
+values in ℕ, it never goes below zero.
+
+**Lemma R7 (images of behaviours and runs; `Refinement.lean::behaviour_map`,
+`Refinement.lean::run_map`).** If `L ⊑ʳ_{f,g} H`, the image `f ∘ ρ` of a behaviour `ρ` of `L`
+is a behaviour of `H`, and the image `(f ∘ ρ, n ↦ ℓ(n) >>= g)` of a run `(ρ, ℓ)` of `L` is a
+run of `H`.
+
+*Proof.* `f(ρ(0)) ∈ I_H` by (R-init). Every `ρ(n)` is in `Reach(L)` (`Run.reach`,
+`Behaviour.reach`). At index `n`, a stutter `ρ(n+1) = ρ(n)` maps to a stutter. A step
+`ρ(n) →a ρ(n+1)` maps by (R-step) to `f(ρ(n)) →_{g a} f(ρ(n+1))`: a step of `H` by `b` when
+`g a = some b`, and a stutter when `g a = none`. ∎
+
+**Lemma R8 (no infinite descent; `Refinement.lean::no_descent`).** No `u : ℕ → ℕ` has, for
+some `N`, `u(m+1) ≤ u(m)` for every `m ≥ N`, and `u(m+1) < u(m)` for infinitely many `m`.
+
+*Proof.* From `m ≥ n ≥ N`, `u(m) ≤ u(n)` by induction on `m - n`. Show by induction on `c`
+that no `n ≥ N` has `u(n) ≤ c`; `c = u(N)` and `n = N` then give the contradiction. Given
+`n ≥ N` with `u(n) ≤ c`, pick `m ≥ n` with `u(m+1) < u(m) ≤ u(n) ≤ c`. If `c = 0`, this is
+impossible. Otherwise `u(m+1) ≤ c - 1` with `m + 1 ≥ N`, which the induction hypothesis
+rules out. ∎
+
+**Theorem R9 (progress; `Refinement.lean::progress_map`).** If `v` is a variant of `L` for
+`g` and `(ρ, ℓ)` is a progressing run of `L`, its image run `(f ∘ ρ, ℓ >>= g)` progresses.
+
+*Proof.* Suppose not. Then there is `N` with `ℓ(m) >>= g = none` for every `m ≥ N`. Let
+`u(m) = v(ρ(m))`. For `m ≥ N`, either `ℓ(m) = none` and `ρ(m+1) = ρ(m)`, so
+`u(m+1) = u(m)`; or `ℓ(m) = some a` with `g a = none`, a step from `ρ(m) ∈ Reach(L)`, so
+`u(m+1) < u(m)` by Definition V. Since `(ρ, ℓ)` progresses, the second case occurs at
+infinitely many `m ≥ N`. This contradicts R8. ∎
+
+**Lemma R10 (removing the stutters; `Refinement.lean::compress`,
+`Refinement.lean::violates_compress`).** Every progressing run `(ρ, ℓ)` of `M` has a run
+`(ρ', ℓ')` of `M` with `ℓ'(k) ≠ none` for every `k` such that every `i` has a `k` with
+`ρ'(k) = ρ(i)` and, for every `k' ≥ k`, some `j ≥ i` with `ρ'(k') = ρ(j)`. Hence if `ρ`
+violates `□(p ⇒ ◇q)`, so does `ρ'`.
+
+*Proof.* Let `idx(k)` be the `k`-th index with `ℓ(idx(k)) ≠ none`: `idx(0)` is the least such
+index, and `idx(k+1)` the least such index above `idx(k)` (`stepIdx`; the least index exists
+because the run progresses, and `firstSome` finds it by a bounded search up from the start).
+Set `ρ'(k) = ρ(idx(k))` and `ℓ'(k) = ℓ(idx(k))`. Let `start(0) = 0` and
+`start(k+1) = idx(k) + 1` (`segStart`). Every label in `[start(k), idx(k))` is `none`, so `ρ`
+is constant on `[start(k), idx(k)]` (`Run.const`).
+
+- `ρ'(0) = ρ(idx(0)) = ρ(0) ∈ I`.
+- `ρ(idx(k)) →_{ℓ(idx(k))} ρ(idx(k) + 1) = ρ(start(k+1)) = ρ(idx(k+1))`, which is the step of
+  `(ρ', ℓ')` at `k`.
+- `idx` is increasing, and the segments `[start(k), idx(k)]` cover ℕ: by induction on `i`,
+  `0 ∈ [start(0), idx(0)]`, and if `i ∈ [start(k), idx(k)]` then `i + 1` is in the same
+  segment or, when `i = idx(k)`, in `[start(k+1), idx(k+1)]` (`seg_cover`). For `i` in
+  segment `k`, `ρ'(k) = ρ(idx(k)) = ρ(i)`, and for `k' ≥ k`, `ρ'(k') = ρ(idx(k'))` with
+  `idx(k') ≥ idx(k) ≥ i`.
+
+For the last sentence: if `p(ρ(i))` and no `j ≥ i` has `q(ρ(j))`, take `k` as above. Then
+`p(ρ'(k))`, and every `ρ'(k')` with `k' ≥ k` is some `ρ(j)` with `j ≥ i`, so not `q`. ∎
+
+**Theorem R11 (infinite behaviours; `Refinement.lean::infinite_map`).** If `L ⊑ʳ_{f,g} H` and
+`v` is a variant, every progressing run of `L` maps to a run of `H` with a step at every index
+that visits the images of `L`'s states in order, in the sense of R10.
+
+*Proof.* R7, then R9, then R10 on the image run. ∎
+
+**Theorem R12 (leads-to transfer; `Refinement.lean::leadsTo_map`).** Let `L ⊑ʳ_{f,g} H`, `v` a
+variant, and suppose no run of `H` with a step at every index violates `□(p ⇒ ◇q)`. Then no
+progressing run of `L` violates `□(p ∘ f ⇒ ◇(q ∘ f))`.
+
+*Proof.* A violation by `ρ` is a violation of `p, q` by `f ∘ ρ`. R11 gives the run `ρ'` of
+`H`, and R10 turns the violation by `f ∘ ρ` into one by `ρ'`, against the hypothesis. ∎
+
+R12 asks `H`'s property of every infinite run of `H`, with no fairness. The temporal verdicts
+of rdra-ish are under fairness (D20, D21), so the next three results carry fairness.
+
+**Theorem R13 (fairness by hand; `Refinement.lean::liveHolds_map`).** If `L ⊑ʳ_{f,g} H`, and
+`f ∘ ρ` meets `F_H` for every behaviour `ρ` of `L` that meets `F_L`, then
+`H ⊨_{F_H} □(p ⇒ ◇q)` gives `L ⊨_{F_L} □(p ∘ f ⇒ ◇(q ∘ f))`.
+
+*Proof.* A behaviour `ρ` of `L` that meets `F_L` and violates the property on `L` has the image
+`f ∘ ρ`, a behaviour of `H` (R7) that meets `F_H` and violates `□(p ⇒ ◇q)`. ∎
+
+**Theorem R14 (`WF_vars(Next)` of `H`; `Refinement.lean::wfNext_map`,
+`Refinement.lean::leadsTo_map_wf`).** Let `L ⊑ʳ_{f,g} H`, `v` a variant, and suppose `H` has
+no self-loop from a reachable state (`x →b y`, `x ∈ Reach(H)` imply `y ≠ x`; `NoSelfLoop`).
+Then the image of every behaviour of `L` that changes state infinitely often meets
+`WF_vars(Next)` of `H`. So `H ⊨_{WF} □(p ⇒ ◇q)` gives `□(p ∘ f ⇒ ◇(q ∘ f))` on every
+behaviour of `L` that changes state infinitely often.
+
+*Proof.* Label the behaviour as a run (`run_of_behaviour`). It progresses, since every index
+where the state changes is a step. By R9 the image run takes infinitely many steps of `H`,
+each from a reachable state, so each changes the image's state. A sequence that changes state
+infinitely often meets `WF_vars(Next)`, whose conclusion is exactly that. The second sentence
+is R13 with `F_L` "changes infinitely often" and `F_H = WF_vars(Next)`. ∎
+
+**Theorem R15 (`WF_vars(Next)` on both sides; `Refinement.lean::leadsTo_map_wfNext`).** Add
+to R14 that `L` deadlocks only where `H` does: for `s ∈ Reach(L)`, if some step leaves `f(s)`
+for another state of `H`, some step leaves `s` for another state of `L` (`Moves`). Then
+`H ⊨_{WF} □(p ⇒ ◇q)` gives `L ⊨_{WF} □(p ∘ f ⇒ ◇(q ∘ f))`, each side under its own
+`WF_vars(Next)`.
+
+*Proof.* By R13 it suffices that the image of a behaviour `ρ` of `L` under `WF_vars(Next)`
+meets `WF_vars(Next)` of `H`. If `ρ` changes state infinitely often, this is R14. Otherwise
+`ρ` is constant from some `n` on (`const_of_stutter`), and by `wfNext_iff` on `L`, no step
+leaves `ρ(n)`. `ρ(n) ∈ Reach(L)`, so by the deadlock condition no step leaves `f(ρ(n))`. The
+image is constant at `f(ρ(n))` from `n` on, and by `wfNext_iff` on `H` it meets
+`WF_vars(Next)`. ∎
+
+## The projection instance
+
+The first implementation would allow only projections: `L`'s state is a valuation over a
+superset of `H`'s variables, and `f` drops `L`'s extra variables. Then (R-step) splits into a
+condition per action.
+
+**The action model** (`RefinementProj.lean::ActSys`). A system is given by an initial
+predicate on valuations `V → Val`, and for each action `a` a guard `guard(a)` and an effect
+`eff(a) : (V → Val) → (V → Val)`, with `s →a t` iff `guard(a)(s)` and `t = eff(a)(s)`
+(`ActSys.lts`). A binding of parameters or a nondeterministic choice is part of the label, so
+the effect is a function. This is the shape of the action model of `Actions.lean`, defined
+apart from it.
+
+**The projection.** `ι : V_H → V_L` names each variable of `H` as one of `L`, and
+`π(s) = s ∘ ι` (`proj`).
+
+**Definition P (per-action conditions; `ActOk`).** For an action `a` of `L` and a set of
+states `I`:
+
+- (a) if `g a = some b`: for every `s ∈ I` with `guard_L(a)(s)`, `guard_H(b)(π(s))` holds, and
+  `π(eff_L(a)(s)) = eff_H(b)(π(s))`: the guard of `a` implies the guard of `b`, and `a`'s
+  effect on `H`'s variables is `b`'s effect;
+- (b) if `g a = none`: for every `s ∈ I` with `guard_L(a)(s)`, `π(eff_L(a)(s)) = π(s)`: `a`
+  writes no variable of `H`.
+
+**Theorem P1 (`RefinementProj.lean::refinesReach_proj`, `RefinementProj.lean::refines_proj`).**
+If `π(I_L) ⊆ I_H`, `I_L ⊆ I`, `I` is closed under every action
+(`s ∈ I ∧ guard(a)(s) ⇒ eff(a)(s) ∈ I`), and (a) and (b) hold for every action, then
+`L ⊑ʳ_{π,g} H`. With `I` everything, `L ⊑_{π,g} H`.
+
+*Proof.* R6 with this `I`. For a step `s →a t` with `s ∈ I`, `t = eff_L(a)(s)` and
+`guard_L(a)(s)`. If `g a = some b`, (a) gives `guard_H(b)(π(s))` and
+`π(t) = eff_H(b)(π(s))`, which is the step `π(s) →b π(t)` of `H`. If `g a = none`, (b) gives
+`π(t) = π(s)`. ∎
+
+**Lemma P2 ((b) from the write set; `RefinementProj.lean::silent_of_frame`).** If every action
+`a` keeps every variable outside a write set `wr(a)` (`Frame`), an action whose write set
+holds no `ι(x)` meets (b) on every state.
+
+*Proof.* For each `x ∈ V_H`, `ι(x) ∉ wr(a)`, so `eff(a)(s)(ι(x)) = s(ι(x))`. ∎
+
+(b) is thus a syntactic check on the write set the build already computes. (a) compares two
+effects on `H`'s variables and implies one guard by another; for effects that assign
+expressions and guards that are conjunctions of atoms, both are syntactic too when `a`'s
+assignments to `H`'s variables are `b`'s and `a`'s guard contains `b`'s conjuncts.
+
+**Lemma P3 (the variant per action; `RefinementProj.lean::variant_of_actions`).** If `I` is
+as in P1 and `v(eff(a)(s)) < v(s)` for every action `a` with `g a = none` and every `s ∈ I`
+with `guard(a)(s)`, then `v` is a variant of `L` for `g`.
+
+*Proof.* `Reach(L) ⊆ I` by induction, and a step `s →a t` is `t = eff(a)(s)` under
+`guard(a)(s)`. ∎
+
+## What transfers and what does not
+
+In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
+
+| Check on `H` | Transfers to `L` | Under | Result |
+|---|---|---|---|
+| state rule `P` (D16) | `P ∘ f` on `Reach(L)` | `L ⊑` | R2 |
+| `after(b).assert(ψ)` (D17) | `ψ ∘ f` after each `a` with `g a = some b` that changes the image | `L ⊑` | R3a |
+| a step predicate reflexive on states | the same of every step of `L`, stutters included | `L ⊑` | R3 |
+| reachable states, traces | images of `L`'s are `H`'s | `L ⊑` | R1, R4 |
+| `□(p ⇒ ◇q)` on every infinite run | on every progressing run of `L` | `L ⊑`, variant | R12 |
+| `□(p ⇒ ◇q)` under `WF_vars(Next)` | on every behaviour of `L` that changes state infinitely often | `L ⊑`, variant, no self-loop in `H` | R14 |
+| `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15 |
+| `□(p ⇒ ◇q)` under `Fair_P` | not without an argument that `f` carries `L`'s fairness to `H`'s | `L ⊑` and that argument | R13 |
+| `can_reach(g)` (D22) | **no** | | `lost_canReach` |
+| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | `lost_canReach` |
+
+**`can_reach` does not transfer** (`RefinementExample.lean::lost_canReach`). Let `L` have one
+state and no steps, and `H` two states `false → true`, `f` constant `false`. `L ⊑_{f,g} H`
+holds, every reachable state of `H` can reach `true`, and no state of `L` reaches a state that
+maps to `true`. The reason is general: refinement maps `L`'s paths into `H`'s, so it preserves
+properties of the form "every path …", never "some path …". The same `L` has a deadlock that
+`H` does not have. A `can_reach` of `L` has to be decided on `L`.
+
+**Why `Fair_P` does not transfer.** `Fair_P` (D20) asks, per fair instance, that an instance
+enabled from some point on is taken infinitely often. An instance of `H` enabled at `f(s)` need
+not correspond to any instance of `L` enabled at `s`, and an instance of `L` taken infinitely
+often may map to stutters only. Carrying `Fair_P` needs a relation between the instances of
+the two models, which #683 does not define yet; R13 states what would have to be shown.
+
+**Self-loops of `H`.** R14 needs that no step of `H` from a reachable state leaves the state
+unchanged. Without it, the image of a progressing run of `L` can take infinitely many
+self-loops of `H` and still violate `WF_vars(Next)` of `H` (which counts changes of state),
+and `H`'s verdict says nothing about it. R12 does not need it, because its hypothesis covers
+every infinite run.
+
+## What an implementation must check
+
+For variable projections (P1), per model pair:
+
+1. **Initial states.** `π(I_L) ⊆ I_H`. With D4's per-component start sets, this is a check per
+   variable of `H`: its start set in `L` is contained in its start set in `H`.
+2. **Mapped actions.** For each use case `a` of `L` mapped to `b`: condition (a) of
+   Definition P on `I`.
+3. **Stutters.** For each use case of `L` mapped to `stutter`: condition (b), by its write set
+   (P2).
+4. **The invariant `I`.** Either `I = Reach(L)`, by a BFS of `L` that checks (2) and (3) on
+   every explored step (R6a), or a user-given `I` proved inductive, which makes (2) and (3)
+   local per action (R6).
+5. **The variant**, only for liveness. A measure `v` that every stutter action lowers on `I`
+   (P3). Until the variant is checked, `eventually` and `leads_to` are decided on `L`
+   directly.
+6. **For the fair verdicts**: that `H` has no self-loop on its reachable states (R14) and,
+   for R15, that `L` can move wherever the image of its state can move in `H`.
+
+On failure, (2) or (3) has a step `s →a t` from a state of `I`, and R4 gives the trace of `H`
+it should have been: the image of a trace of `L` to `s`, followed by `π(s) →b π(t)` or by
+nothing.
+
+## The example
+
+`RefinementExample.lean` writes the issue's `Place` protocol in the action model. `H` has one
+variable, the order (`false` draft, `true` placed), and the action `place`. `L` adds a request
+flag (`false` idle, `true` waiting) and two actions: `send` (idle and draft to waiting), mapped
+to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
+
+- `RefinementExample.lean::refines`: `L ⊑ʳ H` by P1, with the invariant "waiting implies
+  draft". (a) for `ack` needs the invariant: `ack`'s guard (waiting) implies `place`'s guard
+  (draft) only on it.
+- `RefinementExample.lean::variant`: the measure "1 while idle, 0 while waiting" is a variant,
+  by P3.
+- `RefinementExample.lean::placed_after_ack`: `after(place).assert(order = placed)` on `H`
+  holds of every `ack` step of `L` that changes the order, by R3a.
+
+## Not proved, and future work
+
+- **The deep instance.** No theorem relates two deep models (`Deep.Model`, `namedLts`) by a
+  column projection. It needs a projection of `Deep.State` that drops columns, entities and run
+  marks, and a syntactic condition on the use cases under which `Model.succ` of `L` maps onto
+  that of `H`. Each use case of `Core₅` would then be an `ActSys` action per binding, and P1
+  would apply. This is future work; the general theorems already apply to `namedLts` of two
+  models as they stand.
+- **Computed columns.** P1 covers `f` a projection only. R6 covers any `f`, but the per-step
+  condition is then not local per action.
+- **The relation to the code.** Nothing here reads the Rust code, which does not implement
+  #683 yet.
+
+## Open questions
+
+These are carried over from #683.
+
+- **How general is `f`?** Projection only, or computed columns, such as "Placed iff an ack was
+  received"? R1 to R15 hold for any `f`; only P1 to P3 need a projection. A computed column
+  loses the per-action locality of (B).
+- **Many-to-many steps.** One step of `L` may complete two steps of `H` (batched acks), and one
+  step of `H` may be split across actors. Definition R maps a step to at most one step. A step
+  of `L` that maps to a path of `H` would need `g : A_L → List(A_H)` and a trace version of
+  (R-step); R1, R2 and R4 extend to it directly, R14 does not without a condition on the
+  intermediate states.
+- **Relation to split use cases.** D10 (`Coreₛ`) runs one use case as `k` steps with run marks.
+  Take for `f` the map that reads a row with a pending run as it was before the run, and for
+  `g` the map that sends the last step to the use case and the others to `stutter`. That this
+  `f` meets (R-step) is not proved here; if it does, a split use case is an instance of
+  Definition R. Whether the checker should describe it that way, and share one check, is
+  open.
+- **Codegen.** The low-level model could drive conformance tests of the protocol
+  implementation (#590), with `H` as the oracle through `f`: R4 says every trace the tests
+  observe must map to a trace of `H`.
