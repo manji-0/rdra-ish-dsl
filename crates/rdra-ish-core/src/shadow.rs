@@ -14,7 +14,9 @@
 //!
 //! | Fast path | Twin |
 //! |---|---|
-//! | `each_planned` (`explore/moves.rs`, #253) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
+//! | `each_planned` (`explore/moves.rs`, #253), each param's candidates one mask (`ParamSlots`, #296) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
+//! | `Successor::fork`, a step's open choices made in place in one state (`explore/successor.rs`, #296) | `explore/successor/reference.rs`: each combination built in a state of its own, counted as `fork` |
+//! | a chunk expanded into the buffers of one already read (`Scratch::spare`, `explore/bfs.rs`, #296) | `explore/bfs/reference.rs`: the chunk expanded into fresh buffers, every move, end and probe compared, counted as `recycled` |
 //! | `Seen` (`explore/arena.rs`, #240) | `explore/arena/reference.rs`: an ordered map of the state bytes |
 //! | `observe`'s source pattern, looked up once per state (`explore/bfs.rs`, #251) | `explore/bfs/reference.rs`: the lookup on every edge |
 //! | `observe`'s skip of a row whose columns are unchanged (#251) | `explore/bfs/reference.rs`: what the edge would intern |
@@ -23,6 +25,7 @@
 //! | a run of S another quotient key ran (`QuotientCache::run_of_s`, #296) | a fresh run of the sub-lifecycle |
 //! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
 //! | the reduced step's class moves (`moves_of_into`, #252) | `reduce/reference.rs`: `moves_from` |
+//! | a reduced state's key, input bytes and S part copied a run of adjacent vars at a time (`Runs`, `reduce/mod.rs`, #296) | `reduce/reference.rs`: the copies one var's span at a time, counted as `reduction_runs` |
 //! | `Canon::canonical`, the canonical form under instance symmetry (`explore/symmetry/canon.rs`, #212) | `explore/symmetry/reference.rs`: the least layout over every element of `G_s`, when it has at most 6^4 |
 //! | `OrbitRun`, a run up to instance symmetry (`explore/orbit.rs`, #212) | `explore/orbit/reference.rs`: the plain run of the same cone, up to `SHADOW_CAP` states |
 //! | `OrbitRun` on a #74-reduced cone, up to `G_T` (#212 phase 3) | the same twin, counted as `reduced_orbit_run` |
@@ -90,9 +93,12 @@ pub(crate) enum Twin {
     Writes,
     GroupSpec,
     SharedCone,
+    ReductionRuns,
+    Recycled,
+    Fork,
 }
 
-const TWINS: [(Twin, &str); 28] = [
+const TWINS: [(Twin, &str); 31] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
@@ -121,6 +127,9 @@ const TWINS: [(Twin, &str); 28] = [
     (Twin::Writes, "writes"),
     (Twin::GroupSpec, "group_spec"),
     (Twin::SharedCone, "shared_cone"),
+    (Twin::ReductionRuns, "reduction_runs"),
+    (Twin::Recycled, "recycled"),
+    (Twin::Fork, "fork"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

@@ -75,7 +75,9 @@ D13 (every admissible binding of D7, every fork of D8); that is evidenced differ
 which runs in the release jobs only and needs TLC; marks as in
 [claims.md](./claims.md#how-to-read-a-row))
 and by the twin `Twin::EachEnabled` (`explore/moves/reference.rs`), which compares the
-planned enumeration with a filter over all bindings. Two further premises are not part of
+planned enumeration with a filter over all bindings, and the twin `Twin::Fork`
+(`explore/successor/reference.rs`), which compares the forks made in place with every
+combination built apart. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is a checked conversion, through
 `explore/edges.rs::edge_number` except an orbit self-edge's index, [The state store and its
@@ -339,6 +341,7 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
 | `Twin::Seen` | `Seen` lookups | yes | every `shadow` run |
 | `Twin::Hit` | `Probe::Hit` | no (`Probing::Off`) | `shadow` runs under `RDRA_ISH_FORCE_PROBES` (one CI run, clinic-ops) |
 | `Twin::Recent` | the reader's `Recent` lookup | no | `shadow` runs under `RDRA_ISH_FORCE_PROBES` |
+| `Twin::Recycled` | a chunk expanded into the buffers of a chunk already read (`Scratch::spare`) | yes | every `shadow` run, when no probe ran |
 | `Twin::SeenGrowth` | the growth of `Seen`'s index, after every insert: the shared table's (`table::Writer`) under probing, the plain one's otherwise | yes | every `shadow` run |
 
 The unit test `explore/tests.rs::a_run_is_the_same_on_any_number_of_threads` (main only) compares 1, 2,

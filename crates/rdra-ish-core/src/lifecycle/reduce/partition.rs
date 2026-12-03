@@ -94,7 +94,7 @@ pub(super) struct Quotient {
 #[derive(PartialEq)]
 pub(super) struct Classes {
     pub(super) reps: Vec<Box<[u8]>>,
-    pub(super) class_of: HashMap<Box<[u8]>, u32>,
+    pub(super) class_of: FastMap<Box<[u8]>, u32>,
     pub(super) init: HashMap<Box<[u8]>, u32>,
     /// Per class, its moves in the extended sub-lifecycle's ids, each `(class, action,
     /// params, class)` once, in the order the run's edges first show it.
@@ -249,7 +249,7 @@ impl Classes {
         let initial = ext.system.initial_states();
         let rep = initial.first().expect("an initial state").0.clone();
         Classes {
-            class_of: HashMap::from([(rep.clone(), 0)]),
+            class_of: FastMap::from_iter([(rep.clone(), 0)]),
             reps: vec![rep],
             init: initial.iter().map(|st| (st.0.clone(), 0)).collect(),
             moves: vec![Vec::new()],
@@ -492,7 +492,7 @@ impl Classes {
         let mut class_of_block: Vec<u32> =
             vec![u32::MAX; blocks.iter().max().map_or(0, |b| *b as usize + 1)];
         let mut reps: Vec<Box<[u8]>> = Vec::new();
-        let mut class_of: HashMap<Box<[u8]>, u32> = HashMap::new();
+        let mut class_of: FastMap<Box<[u8]>, u32> = FastMap::default();
         let mut class: Vec<u32> = Vec::with_capacity(n);
         #[cfg(test)]
         let mut rep_at: Vec<u32> = Vec::new();
