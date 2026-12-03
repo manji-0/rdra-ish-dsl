@@ -1,4 +1,5 @@
-// The use-case level the pairs of this directory refine: a copy of samples/formal-verification/refines_order.rdra.
+// The use-case level most pairs of this directory refine: samples/formal-verification/refines_order.rdra
+// without its `paid` column.
 entity Order "Order" {
   id: Int @pk
   status: Enum(draft, placed, confirmed) @default(draft)

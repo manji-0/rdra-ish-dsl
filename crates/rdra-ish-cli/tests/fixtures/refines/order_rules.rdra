@@ -1,0 +1,33 @@
+// order.rdra with a rule and an `after` assertion it breaks, and two properties: transfer.rdra
+// refines it, and `refines` transfers its first `after` assertion and nothing for the rest.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed, confirmed) @default(draft)
+}
+
+usecase Open "Open an order"
+usecase Place "Place the order"
+usecase Confirm "Confirm the order"
+
+buc BucOrder "Order"
+contains(BucOrder, Open)
+contains(BucOrder, Place)
+contains(BucOrder, Confirm)
+
+creates(Open, Order)
+updates(Place, Order)
+updates(Confirm, Order)
+
+transitions(Place, Order.status, draft -> placed)
+transitions(Confirm, Order.status, placed -> confirmed)
+
+after(Confirm).assert(Order.status == confirmed)
+
+forbidden(Order, Order.status == confirmed)
+after(Place).assert(Order.status == confirmed)
+
+property PlacedLeadsToConfirmed "a placed order is confirmed"
+  leads_to(Order.status == placed, Order.status == confirmed)
+
+property CanConfirm "an order can still be confirmed"
+  can_reach(Order.status == confirmed)

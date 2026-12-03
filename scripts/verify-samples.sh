@@ -93,6 +93,8 @@ name_re='[A-Za-z0-9_]+'
 check_re="^(ok|fail( $name_re)+)$"
 # `tlc=` names TLC's verdict, so only a line whose flags hold --with-tlc may carry it.
 tlc_re="^(tlc=(ok|counterexample)( fail( $name_re)+)?|ok|fail( $name_re)+)$"
+# `refines` may also name the refined model's checks it transfers and those it does not.
+refines_re="^(ok|fail( $name_re)+)(; transferred:( $name_re)+)?(; not transferred:( $name_re)+)?$"
 header_re='^// expect (check|verify|refines)( [^:]*)?: (.*)$'
 
 # Runs "$@" with combined output in $work/out; sets status, wall (s), and rss (MB).
@@ -154,6 +156,7 @@ while IFS= read -r root; do
     exp="${BASH_REMATCH[3]}"
     re="$check_re"
     [[ "$cmd" == verify && " $flags " == *" --with-tlc "* ]] && re="$tlc_re"
+    [[ "$cmd" == refines ]] && re="$refines_re"
     if [[ ! "$exp" =~ $re ]]; then
       malformed="$line"
       break
@@ -197,6 +200,15 @@ while IFS= read -r root; do
     want_exit=0
     want_tlc=none
     want_names=""
+    # The transfer of a `refines` line: the names after `transferred:` and `not transferred:`,
+    # each sorted, against the run's `transferred: <name>:` and `not transferred: <name>:` lines.
+    want_moved=""
+    want_kept=""
+    if [[ "$cmd" == refines ]]; then
+      want_moved="$(sed -nE 's/.*; transferred:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
+      want_kept="$(sed -nE 's/.*; not transferred:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
+      exp="${exp%%;*}"
+    fi
     for tok in $exp; do
       case "$tok" in
         ok) ;;
@@ -227,6 +239,12 @@ while IFS= read -r root; do
     got_tlc="$(sed -nE 's/^tlc_result: ([a-z_]+).*/\1/p' "$work/out" | head -n 1)"
     got_tlc="${got_tlc:-none}"
     got_names="$(error_names "$work/out")"
+    got_moved=""
+    got_kept=""
+    if [[ "$cmd" == refines ]]; then
+      got_moved="$(sed -nE 's/^transferred: ([A-Za-z0-9_]+):.*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
+      got_kept="$(sed -nE 's/^not transferred: ([A-Za-z0-9_]+):.*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
+    fi
     # Without a `tlc=` the header says nothing of TLC's verdict, but a run with TLC prints one.
     if [[ "$want_tlc" == none ]]; then
       want_tlc="$got_tlc"
@@ -245,7 +263,8 @@ while IFS= read -r root; do
 
     label="$cmd${flags:+ $flags}"
     $native && label="$label (native)"
-    if [[ "$status" == "$want_exit" && "$got_tlc" == "$want_tlc" && "$got_names" == "$want_names" && "$unnamed" == 0 ]] && $tlc_line; then
+    if [[ "$status" == "$want_exit" && "$got_tlc" == "$want_tlc" && "$got_names" == "$want_names" && "$unnamed" == 0 \
+      && "$got_moved" == "$want_moved" && "$got_kept" == "$want_kept" ]] && $tlc_line; then
       verdict=ok
     else
       verdict=MISMATCH
@@ -260,6 +279,9 @@ while IFS= read -r root; do
     if [[ "$verdict" == MISMATCH ]]; then
       echo "  expected: exit=$want_exit tlc_result=$want_tlc errors=[$want_names]  ($exp)"
       echo "  actual:   exit=$status tlc_result=$got_tlc errors=[$got_names]"
+      if [[ "$cmd" == refines ]]; then
+        echo "  transferred: expected [$want_moved], actual [$got_moved]; not transferred: expected [$want_kept], actual [$got_kept]"
+      fi
       $tlc_line || echo "  no TLC 'violated: Error: ...' line for the counterexample"
       [[ "$unnamed" == 0 ]] || echo "  $unnamed unnamed 'error: ...' line(s); every error must print error[<name>]:"
       tail -n 40 "$work/out" | sed 's/^/  | /'

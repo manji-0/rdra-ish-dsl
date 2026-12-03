@@ -48,7 +48,10 @@ refines("order.rdra")
 $ rdra-ish refines samples/refines_order_protocol.rdra
 refines: samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
-checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
+checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
+transfer: the refined model's state rules and `after` assertions, decided by its own search (5 states) at the bounds above, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a of docs/theory/refinement.md)
+transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
+transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
 OK: no errors within 1 instance per entity, Int 0..5
 ```
 
@@ -57,5 +60,18 @@ case; the trace of this model to it and the step it should have been follow),
 `error[RefinesStutter]` (a stutter that changes the other model's state), `error[RefinesInit]`,
 or a mapping error (`RefinesUnmapped`, `RefinesUnknownName`, `RefinesDomainMismatch`,
 `RefinesUnsupported`), which stops the run before any state is explored. The verdict holds at
-the bounds the `bounds:` line names. `refines` does not yet report the other model's rules as
-holding of this one: run `verify` on each model for its own rules.
+the bounds the `bounds:` line names.
+
+After a passing check `refines` decides the other model's state rules and `after` assertions
+there and reports them for this one:
+
+- `transferred: <name>` holds of this model at the `bounds:` line's bounds, read on its rows
+  through the map: a state rule on every reachable state, an `after` assertion after every
+  step of the use cases mapped to its use case that changes the mapped columns. Report it as
+  "holds by refinement", not as a rule of this model.
+- `not transferred: <name>` says nothing about this model: the other model breaks the rule
+  (its counterexample follows), its search stopped, or the check is a temporal property or a
+  `can_reach` goal, which needs this model's own `verify`.
+
+Run `verify` on this model for its own rules, its temporal properties, and its `can_reach`
+goals. `--no-transfer` stops after the check.

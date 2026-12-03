@@ -162,4 +162,83 @@ theorem check_eq (L H : Model) (βL βH : Bounds) (π : State → State)
         I.all (fun s => (L.succ βL.intMax s).all (stepOk L H βH π g s))) := by
   simp only [check, initOk, closed, Bool.and_assoc]
 
+/-! ## Transfer: `H`'s verdicts read on `L`
+
+What `rdra-ish refines` reports after a passing check (docs/theory/refinement.md, "What
+transfers and what does not"): a state rule (D16) that holds on every reachable state of `H`
+holds of every reachable state of `L` read through `π` (R2), and an `after` assertion (D17)
+that holds on `H` holds of the image of every step of `L` mapped to its use case that changes
+the image (R3a). `H`'s verdict is taken on a list `J` of its states that holds its initial
+states and is closed under `Model.succ` (`closed H βH J`), as `Model.explore` gives it; the
+transfer needs nothing else of `J`. -/
+
+/-- A list that holds the initial states of `M` and is closed under its steps holds every
+reachable state of `namedLts M β`. -/
+theorem reach_mem_of_closed {M : Model} {β : Bounds} {J : List State}
+    (hc : closed M β J = true) {s : State} (hs : (namedLts M β).Reach s) : s ∈ J := by
+  simp only [closed, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hc
+  obtain ⟨hinit, hstep⟩ := hc
+  induction hs with
+  | init h => exact hinit _ h
+  | @step x n y _ hxy ih =>
+    obtain ⟨l, a, hmem, -, -⟩ := hxy
+    exact hstep x ih (l, y) hmem
+
+/-- The state rule `r` holds on every state of `J`: `H`'s verdict on `r`. -/
+def ruleOn (M : Model) (J : List State) (r : Rule) : Bool :=
+  J.all fun s => M.ruleHolds s r.body
+
+/-- The `after` assertion `A` holds after every step from `x` of its use case's last action
+that changes the state (D17), as `Model.afterBroken` reads it. -/
+def afterAt (M : Model) (m : Nat) (A : After) (x : State) : Bool :=
+  match M.anchorAct A.anchor with
+  | some an => (M.succ m x).all fun lt =>
+      !(M.lastStepOf lt.1 A.anchor && lt.2 != x) || M.afterHolds x lt.2 lt.1 an A
+  | none => true
+
+/-- `A` holds after every such step from a state of `J`: `H`'s verdict on `A`. -/
+def afterOn (M : Model) (m : Nat) (J : List State) (A : After) : Bool :=
+  J.all (afterAt M m A)
+
+/-- **Rule transfer (R2).** With a passing check, a state rule of `H` that holds on a closed
+list of its states holds, read through `π`, on every reachable state of `L`. -/
+theorem check_rule {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I J : List State} {r : Rule}
+    (h : check L H βL βH π g I = true) (hc : closed H βH J = true)
+    (hr : ruleOn H J r = true) :
+    (namedLts L βL).Holds (fun s => H.ruleHolds (π s) r.body = true) := by
+  refine check_holds h (P := fun x => H.ruleHolds x r.body = true) ?_
+  intro x hx
+  simp only [ruleOn, List.all_eq_true] at hr
+  exact hr x (reach_mem_of_closed hc hx)
+
+/-- **`after` transfer (R3a).** With a passing check and an `after` assertion `A` that holds on
+a closed list of states of `H`: every step `s →a t` of `L` from a reachable state, mapped to
+`b`, that changes the image has a step of `H` by `b` from `π(s)` to `π(t)`, and `A` holds after
+every step of its use case from `π(s)` to `π(t)`: on the image of `t`, with the rows such a
+step binds. -/
+theorem check_after {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I J : List State} {A : After}
+    (h : check L H βL βH π g I = true) (hc : closed H βH J = true)
+    (hA : afterOn H βH.intMax J A = true)
+    {s t : State} {l : Label} {a : Act} {b : String}
+    (hs : (namedLts L βL).Reach s) (hst : (l, t) ∈ L.succ βL.intMax s)
+    (ha : L.acts[l.act]? = some a) (hg : g a.name = some b) (hne : π t ≠ π s) :
+    (∃ l' a', (l', π t) ∈ H.succ βH.intMax (π s) ∧ H.acts[l'.act]? = some a' ∧ a'.name = b) ∧
+      ∀ l', (l', π t) ∈ H.succ βH.intMax (π s) → H.lastStepOf l' A.anchor = true →
+        ∀ an, H.anchorAct A.anchor = some an → H.afterHolds (π s) (π t) l' an A = true := by
+  have hr := check_sound h
+  have hstep : (namedLts L βL).step s a.name t := ⟨l, a, hst, ha, rfl⟩
+  have himg := hr.2 s a.name t hs hstep
+  rw [hg] at himg
+  refine ⟨himg, ?_⟩
+  intro l' hl' hlast an han
+  have hx : π s ∈ J := reach_mem_of_closed hc (reach_map hr hs)
+  simp only [afterOn, List.all_eq_true] at hA
+  have hat := hA (π s) hx
+  simp only [afterAt, han, List.all_eq_true] at hat
+  have := hat (l', π t) hl'
+  have hb : (π t != π s) = true := bne_iff_ne.mpr hne
+  simpa [hlast, hb] using this
+
 end RdraIsh.Deep.Refines

@@ -10,13 +10,22 @@ writes it: `name`; `low` and `high` (each a `Deep.Model`) with their slots per e
 shared `intMax`; the projection `proj` and the label map `acts` (per use-case name of the
 low-level model, the one of the high-level model or `null` for a stutter); and the Rust
 checker's verdict: `refines`, whether (R-init) held (`init`), and the use cases with a step
-that fails (R-step) (`failing`).
+that fails (R-step) (`failing`); and its transfer: the state rules and `after` assertions of the
+high-level model that its search finds holding (`holds`) and broken (`broken`), and those
+`refines` reports as holding of the low-level model through `π` (`transferred`).
 
 For each line the checker explores the low-level model by `Model.explore` and computes, by
 `Refines.check` and its parts, the same three; it requires its search to have closed (`I`
 holds the initial states and is closed under `Model.succ`) and each to equal the Rust one. By
 `Refines.check_sound`, a line Lean accepts as refining is a refinement between the two models'
-transition systems. It exits 0 when every line agrees, and there are lines that refine and
+transition systems.
+
+It also explores the high-level model and decides each of its checks there (`Refines.ruleOn`,
+`Refines.afterOn`); the two lists must be Rust's, and the transferred ones exactly those that
+hold, when the pair refines, and none otherwise. By `Refines.check_rule` and
+`Refines.check_after` each transferred check then holds of the low-level model; as a check of
+those theorems on data, each is also read directly on the explored states of the low-level
+model (`direct`). It exits 0 when every line agrees, and there are lines that refine and
 lines that fail, and names each line that differs with what differs. -/
 
 open Lean RdraIsh.Deep RdraIsh.Deep.Refines
@@ -27,6 +36,11 @@ structure Rust where
   refines : Bool
   init : Bool
   failing : List String
+  /-- The checks of the high-level model its own search finds holding, and broken. -/
+  holds : List String
+  broken : List String
+  /-- The checks `refines` reports as holding of the low-level model through `π`. -/
+  transferred : List String
   deriving FromJson
 
 structure Line where
@@ -56,12 +70,76 @@ def decideLine (l : Line) : Bool × Bool × List String × Bool := Id.run do
   let fails := (failing l.low l.high βL βH π g I).mergeSort (· ≤ ·)
   return (verdict, initOk l.low l.high βL βH π, fails, closed l.low βL I)
 
+/-- The checks of `H` by name: its written rules and key rules, then its `after` assertions. -/
+def highNames (H : Model) : List String :=
+  (H.rules ++ H.keyRules).map (·.name) ++ H.afters.map (·.name)
+
+/-- What Lean decides of the transfer: the checks of `H` that hold on `J`, those that do not,
+and those that transfer (all that hold, when `L` refines `H`; by `Refines.check_rule` and
+`Refines.check_after` each holds of `L` through `π`). -/
+def transferOf (H : Model) (βH : Bounds) (J : List State) (verdict : Bool) :
+    List String × List String × List String :=
+  let rules := (H.rules ++ H.keyRules).map fun r => (r.name, ruleOn H J r)
+  let afters := H.afters.map fun A => (A.name, afterOn H βH.intMax J A)
+  let all := rules ++ afters
+  let holds := (all.filter (·.2)).map (·.1)
+  let broken := (all.filter (!·.2)).map (·.1)
+  (holds, broken, if verdict then holds else [])
+
+/-- The check named `n` of `H` read directly on the states `I` of `L` through `π`, apart from
+the theorems: a rule on the image of every state; an `after` after every step of `H` of its
+use case from the image of a step of `L` mapped to that use case that changes the image.
+`none` when `H` has no check by that name. -/
+def direct (L H : Model) (βL βH : Bounds) (π : State → State) (g : String → Option String)
+    (I : List State) (n : String) : Option Bool :=
+  match (H.rules ++ H.keyRules).find? (·.name == n) with
+  | some r => some (I.all fun s => H.ruleHolds (π s) r.body)
+  | none =>
+    (H.afters.find? (·.name == n)).map fun A =>
+      match H.anchorAct A.anchor with
+      | none => true
+      | some an =>
+        I.all fun s => (L.succ βL.intMax s).all fun lt =>
+          match L.acts[lt.1.act]? with
+          | none => true
+          | some a =>
+            g a.name != some an.name || π lt.2 == π s ||
+              (H.succ βH.intMax (π s)).all fun lt' =>
+                lt'.2 != π lt.2 || !H.lastStepOf lt'.1 A.anchor ||
+                  H.afterHolds (π s) (π lt.2) lt'.1 an A
+
+def sorted (xs : List String) : List String := xs.mergeSort (· ≤ ·)
+
+/-- How the transfer of line `l` differs from Lean's, one entry per part. -/
+def transferDiffers (l : Line) (verdict : Bool) : List String := Id.run do
+  let βL : Bounds := { slots := fun i => l.lowSlots.getD i 0, intMax := l.intMax }
+  let βH : Bounds := { slots := fun i => l.highSlots.getD i 0, intMax := l.intMax }
+  let J := l.high.explore βH fuel
+  let mut wrong : List String := []
+  if !closed l.high βH J then
+    wrong := wrong ++ [s!"Lean's search of the high-level model did not close within {fuel} expansions"]
+  let (holds, broken, moved) := transferOf l.high βH J verdict
+  if sorted holds != sorted l.rust.holds || sorted broken != sorted l.rust.broken then
+    wrong := wrong ++ [s!"H verdict: Lean holds {sorted holds} broken {sorted broken}, Rust holds {sorted l.rust.holds} broken {sorted l.rust.broken}"]
+  if sorted moved != sorted l.rust.transferred then
+    wrong := wrong ++ [s!"transferred: Lean {sorted moved}, Rust {sorted l.rust.transferred}"]
+  -- Every check Rust reports transferred, read directly on the low-level model's states.
+  let π := l.proj.state l.high
+  let I := l.low.explore βL fuel
+  for n in l.rust.transferred do
+    match direct l.low l.high βL βH π (label l.acts) I n with
+    | some true => pure ()
+    | some false => wrong := wrong ++ [s!"direct: {n} does not hold of the low-level model through π"]
+    | none => wrong := wrong ++ [s!"direct: the high-level model has no check {n}"]
+  return wrong
+
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do
     IO.eprintln "usage: refines-check FILE"
     return 2
   let text ← IO.FS.readFile path
   let mut (n, refining, failing, bad) := (0, 0, 0, 0)
+  let mut (moved, kept) := (0, 0)
   for raw in text.splitOn "\n" do
     if raw.isEmpty then continue
     let l ← match Json.parse raw >>= fromJson? (α := Line) with
@@ -81,10 +159,13 @@ def main (args : List String) : IO UInt32 := do
       wrong := wrong ++ [s!"R-init: Lean {init}, Rust {l.rust.init}"]
     if fails != want then
       wrong := wrong ++ [s!"failing use cases: Lean {fails}, Rust {want}"]
+    wrong := wrong ++ transferDiffers l verdict
+    moved := moved + l.rust.transferred.length
+    kept := kept + l.rust.broken.length
     match wrong with
     | [] => if verdict then refining := refining + 1 else failing := failing + 1
     | ws =>
       bad := bad + 1
       IO.eprintln s!"differs: {l.name}: {ws}"
-  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {bad} differ"
+  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {moved} checks transferred, {kept} broken on the high-level model; {bad} differ"
   return if bad == 0 && refining > 0 && failing > 0 then 0 else 1

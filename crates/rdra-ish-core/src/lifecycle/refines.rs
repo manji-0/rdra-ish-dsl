@@ -134,6 +134,69 @@ impl Outcome {
     }
 }
 
+/// What `H`'s own search decided of one of its checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HighVerdict {
+    /// It holds on every reachable state (every reachable step, for an `after`) of `H`.
+    Holds,
+    /// `H` breaks it: the violation, with its trace in `H`.
+    Broken(Box<super::StateDiag>),
+    /// The search of `H` stopped at a cap before it found a violation.
+    Undecided,
+}
+
+/// The steps of `L` an `after` assertion of `H` lands on (Corollary R3a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterOn {
+    /// The use case of `H` it is on.
+    pub use_case: String,
+    /// The actions of `L` mapped to that use case.
+    pub low: Vec<String>,
+}
+
+/// A state rule (`after: None`) or an `after` assertion of `H`, and `H`'s verdict on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HighCheck {
+    pub name: String,
+    pub after: Option<AfterOn>,
+    pub verdict: HighVerdict,
+}
+
+/// Why a property of `H` is not transferred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// `eventually` or `leads_to`: needs a variant (Theorems R12 to R15).
+    Liveness,
+    /// `always`, `stable`, `unchanged` or `precedes`: R2 and R3 cover the safety forms, but
+    /// this check does not carry `H`'s properties yet.
+    Property,
+    /// `can_reach`: never transfers (`RefinementExample.lean::lost_canReach`).
+    CanReach,
+}
+
+/// What `H`'s verdicts say of `L` (`Pair::transfer`).
+#[derive(Clone, Debug)]
+pub struct Transfer {
+    /// `L ⊑ʳ_{π,g} H` at these bounds: the outcome of `check` passed.
+    pub refines: bool,
+    /// The states of `H` its search reached.
+    pub states: usize,
+    /// The search of `H` reached every reachable state.
+    pub complete: bool,
+    /// `H`'s state rules, then its `after` assertions, by name.
+    pub checks: Vec<HighCheck>,
+    /// `H`'s temporal properties and `can_reach` goals, which are decided on `L` itself.
+    pub kept: Vec<(String, Kept)>,
+}
+
+impl Transfer {
+    /// The checks of `H` that hold of `L` read through `π`: those `H` holds, when `L` refines
+    /// `H`; none otherwise.
+    pub fn transferred(&self) -> impl Iterator<Item = &HighCheck> {
+        (self.checks.iter()).filter(move |c| self.refines && c.verdict == HighVerdict::Holds)
+    }
+}
+
 /// The bounds `H` is built at: `low`'s, with each entity of `H` at the slots of the entity of
 /// `L` it maps from.
 fn high_bounds(low: &SemanticModel, decl: &RefinesDecl, bounds: &Bounds) -> Bounds {
@@ -679,6 +742,83 @@ impl Pair {
             });
         }
         out
+    }
+
+    /// Decides `H`'s state rules and `after` assertions by its own search under `caps`, at
+    /// the bounds the pair was built at, and says which of them hold of `L` read through `π`
+    /// given `out`, the outcome of `check` (docs/theory/refinement.md, "What transfers and
+    /// what does not"): with `L ⊑ʳ_{π,g} H`, a state rule `P` of `H` that holds on `Reach(H)`
+    /// holds as `P ∘ π` on `Reach(L)` (Theorem R2), and an `after(b).assert(ψ)` that holds on
+    /// `H` holds after every step of `L` mapped to `b` that changes the image (Corollary R3a).
+    /// `H`'s temporal properties and `can_reach` goals are listed as not transferred.
+    pub fn transfer(&self, out: &Outcome, caps: Caps) -> Transfer {
+        let h = &self.high;
+        let run = h.clone().run_checking(caps.without_views(), Checks::All);
+        let broken: HashMap<&str, &super::StateDiag> = (run.diags.iter())
+            .filter_map(|d| match &d.diag {
+                super::StateDiag::ConstraintViolated { name, .. }
+                | super::StateDiag::AfterAssertViolated { name, .. } => {
+                    Some((name.as_str(), &d.diag))
+                }
+                _ => None,
+            })
+            .collect();
+        let verdict = |name: &str| match broken.get(name) {
+            Some(d) => HighVerdict::Broken(Box::new((*d).clone())),
+            None if run.complete => HighVerdict::Holds,
+            None => HighVerdict::Undecided,
+        };
+        let mut checks: Vec<HighCheck> = Vec::new();
+        for inv in h.invariants() {
+            if checks.iter().any(|c| c.name == inv.name) {
+                continue;
+            }
+            checks.push(HighCheck {
+                name: inv.name.clone(),
+                after: None,
+                verdict: verdict(&inv.name),
+            });
+        }
+        for a in h.after_asserts() {
+            if checks.iter().any(|c| c.name == a.name) {
+                continue;
+            }
+            // The actions of `L` whose steps the assertion lands on: those mapped to its use
+            // case.
+            let mut low: Vec<String> = Vec::new();
+            for (act, label) in self.low.actions().iter().zip(&self.labels) {
+                if matches!(label, Label::Step { name, .. } if *name == a.anchor)
+                    && !low.contains(&act.name)
+                {
+                    low.push(act.name.clone());
+                }
+            }
+            checks.push(HighCheck {
+                name: a.name.clone(),
+                after: Some(AfterOn {
+                    use_case: a.anchor.clone(),
+                    low,
+                }),
+                verdict: verdict(&a.name),
+            });
+        }
+        let mut kept: Vec<(String, Kept)> = (h.properties().iter())
+            .map(|p| {
+                let why = match p.formula.kind().is_liveness() {
+                    true => Kept::Liveness,
+                    false => Kept::Property,
+                };
+                (p.name.clone(), why)
+            })
+            .collect();
+        kept.extend((h.reach_properties().iter()).map(|r| (r.name.clone(), Kept::CanReach)));
+        Transfer {
+            refines: out.refines(),
+            states: run.states.len(),
+            complete: run.complete,
+            checks,
+            kept,
+        }
     }
 
     /// The present rows of a state of `H`, each with its columns and owners.

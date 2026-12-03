@@ -4,8 +4,10 @@
 //! One JSON line per pair and bound: both models as Lean's `Deep.Model`, their slots, the
 //! projection and the label map of the pair's `refines(...)` block in the deep model's
 //! indices, and what `lifecycle::refines` decided: the verdict, whether (R-init) held, and the
-//! use cases with a failing step. Lean explores the low-level model by `Model.succ` and must
-//! decide the same three.
+//! use cases with a failing step; and the transfer (`Pair::transfer`): the state rules and
+//! `after` assertions of the high-level model its own search finds holding and broken, and
+//! those reported as holding of the low-level model. Lean explores both models by
+//! `Model.succ` and must decide the same.
 //!
 //! The pairs are the hand-written ones of `crates/rdra-ish-cli/tests/fixtures/refines` and the
 //! sample `samples/formal-verification/refines_order*.rdra`, and pairs drawn from the random
@@ -22,7 +24,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::{bounds, gen, repo_root, try_model, Bounds, MOST_STATES};
-use crate::lifecycle::refines::{FailureKind, Pair};
+use crate::lifecycle::refines::{FailureKind, HighVerdict, Pair};
 use crate::lifecycle::types::VarKind;
 use crate::lifecycle::Caps;
 use crate::model::{RefinesLow, SemanticModel};
@@ -122,6 +124,21 @@ fn line(
             _ => None,
         })
         .collect();
+    // The transfer: the checks of `H` its own search finds holding and broken, and those
+    // `refines` reports as holding of `L`.
+    let t = pair.transfer(&out, Caps::new(usize::MAX, MOST_STATES));
+    if !t.complete {
+        return Err("the search of H stopped".into());
+    }
+    let by = |want: &dyn Fn(&HighVerdict) -> bool| -> Vec<&str> {
+        (t.checks.iter())
+            .filter(|c| want(&c.verdict))
+            .map(|c| c.name.as_str())
+            .collect()
+    };
+    let holds = by(&|v| *v == HighVerdict::Holds);
+    let broken = by(&|v| matches!(v, HighVerdict::Broken(_)));
+    let transferred: Vec<&str> = t.transferred().map(|c| c.name.as_str()).collect();
     let failing: BTreeSet<&str> = (out.failures.iter())
         .filter(|f| f.kind != FailureKind::Init)
         .map(|f| f.action.as_str())
@@ -139,6 +156,9 @@ fn line(
             "refines": out.refines(),
             "init": !out.failures.iter().any(|f| f.kind == FailureKind::Init),
             "failing": failing,
+            "holds": holds,
+            "broken": broken,
+            "transferred": transferred,
         },
     }))
 }

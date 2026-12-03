@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
-use rdra_ish_core::lifecycle::refines::{Failure, FailureKind, Outcome, Pair, Problem};
+use rdra_ish_core::lifecycle::refines::{
+    Failure, FailureKind, HighVerdict, Kept, Outcome, Pair, Problem, Transfer,
+};
 use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally};
 use rdra_ish_core::memory::MemorySize;
 use rdra_ish_core::{format_location, load_project, Project, ResolvedProgram, SemanticModel};
@@ -13,13 +15,14 @@ use rdra_ish_core::{format_location, load_project, Project, ResolvedProgram, Sem
 use crate::cli::BoundsArgs;
 use crate::load::eprint_diagnostic;
 use crate::memory::{charged, Budgeted};
-use crate::state_findings::{change_row, trace_block};
+use crate::state_findings::{change_row, render_violation, trace_block, TraceSource};
 
 pub(crate) fn run(
     inputs: &[PathBuf],
     max_states: Option<usize>,
     memory: Option<MemorySize>,
     bounds: &BoundsArgs,
+    transfer: bool,
 ) -> Result<()> {
     let Project {
         program,
@@ -110,11 +113,75 @@ pub(crate) fn run(
     }
     eprintln!("{}", summary(&out));
     if tally.errors > 0 {
+        if transfer {
+            eprintln!("transfer: none, since the refinement does not hold at these bounds");
+        }
         println!("{}", line.fail(tally.errors, tally.warnings));
         std::process::exit(1);
     }
+    if transfer {
+        let t = pair.transfer(&out, caps);
+        report_transfer(&t, &high.program, &high.model);
+    }
     println!("{}", line.ok());
     Ok(())
+}
+
+/// What the refined model's own verdicts say of this model, now that it refines it
+/// (docs/theory/refinement.md, "What transfers and what does not"): one stdout line per check
+/// of the refined model, `transferred: <name>` or `not transferred: <name>`, and on stderr the
+/// counterexample of each check the refined model breaks.
+fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticModel) {
+    let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+    match t.complete {
+        true => eprintln!(
+            "transfer: the refined model's state rules and `after` assertions, decided by its own search ({}) at the bounds above, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a of docs/theory/refinement.md)",
+            plural(t.states, "state")
+        ),
+        false => eprintln!(
+            "transfer: the search of the refined model stopped after {}, so a check it did not find broken is undecided there and transfers nothing; raise --max-states or --memory",
+            plural(t.states, "state")
+        ),
+    }
+    for c in &t.checks {
+        let what = match &c.after {
+            None => "holds on every reachable state of this model, read through the mapping (R2)"
+                .to_string(),
+            Some(on) if on.low.is_empty() => format!(
+                "after {}: no use case of this model maps to {}, so it says nothing here (R3a)",
+                on.use_case, on.use_case
+            ),
+            Some(on) => format!(
+                "after {}: holds, read through the mapping, after every step of {} that changes the image (R3a)",
+                on.use_case,
+                on.low.join(", ")
+            ),
+        };
+        match &c.verdict {
+            HighVerdict::Holds => println!("transferred: {}: {what}", c.name),
+            HighVerdict::Undecided => println!(
+                "not transferred: {}: undecided on the refined model, whose search stopped at a cap",
+                c.name
+            ),
+            HighVerdict::Broken(d) => {
+                println!(
+                    "not transferred: {}: the refined model breaks it, so nothing follows for this model; decide it here with `verify`",
+                    c.name
+                );
+                if let Some(text) = render_violation(program, model, d, TraceSource::Bfs) {
+                    eprintln!("in the refined model: {text}");
+                }
+            }
+        }
+    }
+    for (name, why) in &t.kept {
+        let why = match why {
+            Kept::Liveness => "a liveness property transfers only under a variant (R12 to R15), which `refines` does not check yet",
+            Kept::Property => "`refines` does not carry the refined model's temporal properties yet",
+            Kept::CanReach => "a `can_reach` goal does not transfer (refinement keeps every path, not some path)",
+        };
+        println!("not transferred: {name}: {why}; decide it here with `verify`");
+    }
 }
 
 /// Prints the diagnostics of a load; whether it had no error.

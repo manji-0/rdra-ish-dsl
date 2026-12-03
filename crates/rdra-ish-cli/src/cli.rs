@@ -358,7 +358,9 @@ pub(crate) enum Commands {
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial
     /// state maps to an initial state of that model, and every reachable step to a step of the
-    /// use case it maps to, or, for a stutter, to no change (docs/theory/refinement.md)
+    /// use case it maps to, or, for a stutter, to no change; then report the refined model's
+    /// state rules and `after` assertions that hold there as holding of this model read
+    /// through the mapping (docs/theory/refinement.md)
     Refines {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
@@ -374,6 +376,11 @@ pub(crate) enum Commands {
         /// slots of the entity it is mapped from
         #[command(flatten)]
         bounds: BoundsArgs,
+        /// Skip the transfer: after a passing check, `refines` decides the refined model's
+        /// state rules and `after` assertions by its own search and reports those that hold
+        /// of this model read through the mapping (R2, R3a)
+        #[arg(long)]
+        no_transfer: bool,
     },
     /// Derive reachable state patterns per entity (aggregated across BUCs)
     States {

@@ -2329,7 +2329,9 @@ refines("order.rdra")
 `rdra-ish refines` checks the refinement itself: that every initial state maps to an initial
 state of the refined model, and every reachable step to a step of the use case it maps to, or,
 for a stutter, to no change ([refinement.md](./theory/refinement.md#the-implementation)). It
-does not yet carry the refined model's rules over to this one. The other model's propositions
+then reports the refined model's state rules and `after` assertions that hold there as
+holding of this model read through the map, at the same bounds; its temporal properties and
+`can_reach` goals are not carried over. The other model's propositions
 (`drives`), split use cases, events, and `now` are not mapped yet (`RefinesUnsupported`).
 
 ### Comparison expressions in constraints

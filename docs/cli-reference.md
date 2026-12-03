@@ -1934,7 +1934,7 @@ Check that the model refines the one its [`refines(...)` block](./language-refer
 names (#683; [refinement.md](./theory/refinement.md#the-implementation)).
 
 ```
-rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>]
+rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>] [--no-transfer]
                  [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
 ```
 
@@ -1945,6 +1945,7 @@ rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>]
 | `--instance-count <N>` | `1` | Both models are built at it. |
 | `--instances <ENTITY=N>` | `instances` under `[check]` | An entity of this model; the refined model's entity it maps to gets the same slots. |
 | `--int-range-max <N>` | `5` | Both models are built at it. |
+| `--no-transfer` | off | Stop after the check: do not decide the refined model's rules or report them for this model. |
 
 Both models are built at the same bounds, and the refined model's state is read off this
 one's through the block's map. The command checks that every initial state maps to an
@@ -1954,11 +1955,29 @@ between the two states' images, computed by the refined model's own step relatio
 stutter must leave the image unchanged. A stutter whose writes touch no mapped column is not
 compared: it cannot change the image.
 
+After a passing check, `refines` decides the refined model's state rules and `after`
+assertions by a search of that model at the same bounds, and prints one stdout line per check
+([The transfer](./theory/refinement.md#the-implementation)):
+
+- `transferred: <name>: ...` when the refined model's search finds it holding. A state rule
+  then holds on every reachable state of this model, read through the map (R2); an `after`
+  assertion holds after every step of the use cases mapped to its use case that changes the
+  image (R3a). The claim is for the `bounds:` line's bounds.
+- `not transferred: <name>: ...` when the refined model breaks it (its counterexample follows
+  on stderr), when that model's search stopped at a cap, and for each temporal property and
+  `can_reach` goal of the refined model, with the reason. Decide these with `verify` on this
+  model.
+
+A failed check transfers nothing.
+
 ```text
 $ rdra-ish refines samples/formal-verification/refines_order_protocol.rdra
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
-checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
+checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
+transfer: the refined model's state rules and `after` assertions, decided by its own search (5 states) at the bounds above, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a of docs/theory/refinement.md)
+transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
+transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
 OK: no errors within 1 instance per entity, Int 0..5
 ```
 
@@ -1974,8 +1993,8 @@ A failure is `error[<name>]:`, at most one per use case:
 
 **Exit codes.** `0` when the model refines the other one at these bounds, `1` on any error, a
 model that does not load, or a search that stopped. A model without the block is an error.
-The verdict is about these bounds only, as `check`'s are. The refined model's rules are not
-reported for this model yet.
+The verdict is about these bounds only, as `check`'s are. A check the refined model breaks
+does not change the exit code: it is that model's finding, for `verify` on it.
 
 ## `list`
 

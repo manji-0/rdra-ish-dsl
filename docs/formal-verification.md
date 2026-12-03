@@ -1007,7 +1007,9 @@ header       = "// expect " command [" " flags] ": " expectation
 command      = "check" | "verify" | "refines"
 flags        = CLI words passed to the command as written, e.g. "--entity Order"
 check exp    = "ok" | "fail" " " Name { " " Name }
-refines exp  = "ok" | "fail" " " Name { " " Name }
+refines exp  = ("ok" | "fail" " " Name { " " Name })
+               ["; transferred:" " " Name { " " Name }]
+               ["; not transferred:" " " Name { " " Name }]
 verify exp   = "ok" | "fail" " " Name { " " Name }
              | "tlc=" ("ok" | "counterexample") [" fail" " " Name { " " Name }]
                  (only when flags hold "--with-tlc")
@@ -1020,6 +1022,9 @@ Name         = [A-Za-z0-9_]+
   `after` name (`MultiForbidden_Order_0`, `AfterAssert_DeliverOrder_0`), a property name, a
   `Witness_<Entity>_<column>_<value>`, a `Deadlock_<Entity>_<column>_<value>`, or a build
   error's name ([Diagnostics](./state-derivation.md#diagnostics)).
+- On a `refines` line, `transferred:` and `not transferred:` name the refined model's checks
+  of the run's `transferred: <Name>:` and `not transferred: <Name>:` lines, all of them and no
+  others; a line without one expects none.
 - `tlc=` names TLC's verdict and must equal the `tlc_result:` line. `tlc=counterexample` also
   needs TLC's own `violated:` line. A line without `tlc=` says nothing of TLC. Without
   `--with-tlc` the script skips a line whose flags hold `--with-tlc`.

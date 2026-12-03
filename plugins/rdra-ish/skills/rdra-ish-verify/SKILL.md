@@ -82,7 +82,7 @@ OK: no errors within 2 instances per entity, Int 0..5; 2 of 2 rules proved for a
 - `references/limits-and-samples.md`: what the bounds approximate, and the bundled samples
   with their expected results.
 - `references/refines.md`: a `refines(...)` block and `rdra-ish refines`, which checks that
-  one model refines another.
+  one model refines another and reports the other model's rules that then hold of it.
 - `samples/*.rdra`: standalone models, each with its expected result in `// expect` lines.
 - `../rdra-ish-buc-analyze/references/state-patterns.md`: the lifecycle findings `check`
   and `verify` share (`Witness_*`, `Deadlock_*`, `Runs_*`, `Vacuous_*`).
