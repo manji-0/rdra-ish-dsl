@@ -159,6 +159,14 @@
 
 ### Changed
 
+- `verify` is faster with the same output: entity cones that differ but reduce to one system
+  are explored once (#296). The entity pass plans each cone (its reduced system, its caps and
+  the checks it evaluates) before it explores any, and a cone whose plan equals an earlier
+  cone's takes that cone's run, compared with `==` on the whole plan; a run that stopped is not
+  shared. insurance-claim-ops explored one 4.58-million-state system twice, and oidc-auth at
+  `--instance-count 1` two systems three times each. Under the `shadow` feature each shared
+  run is held to a fresh run of the cone's own plan (`shared_cone`).
+
 - An `after(UC).assert(...)` atom on an entity no step of the run binds reads the row a guard
   of the use case joins to the run's rows (#687): a `holds(...).along(...)` applied to `UC`
   whose path reaches the entity from an entity the last step binds. The assertion holds when

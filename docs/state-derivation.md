@@ -401,7 +401,9 @@ assertion) is explored on its cone of influence:
   been raised`. The view's own witnesses, deadlocks, and `NeverRuns` are judged with the order.
   A counter of a [counted trigger](#counted-triggers) is never left out, so a cone of a raiser
   holds the handler too.
-- **Shared.** Targets with the same cone are explored once.
+- **Shared.** Targets with the same cone are explored once. Two cones that differ but whose
+  systems, reduced as `verify` reduces them, are equal, with the same caps and the same checks,
+  are explored once too (#296); each still counts as a cone of its own.
 - **Reduced in `verify`.** `verify` explores a cone reduced by its independent sub-lifecycle
   ([Reduction](./formal-verification.md#reduction-by-an-independent-sub-lifecycle)). `check` and
   `states` explore it unreduced.
