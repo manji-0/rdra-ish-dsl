@@ -1,5 +1,5 @@
-// expect refines: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PlacedConfirmed OrderConfirmed
-// expect refines --instance-count 2: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PlacedConfirmed OrderConfirmed
+// expect refines: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
+// expect refines --instance-count 2: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
 // The protocol level of refines_order.rdra (#683): placing and confirming each send a
 // request and wait for the answer. Sending is a stutter of the use-case level, and receiving
 // the answer is its step. `rdra-ish refines` checks the refinement: every reachable step of
