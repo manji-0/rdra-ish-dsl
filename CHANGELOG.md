@@ -167,6 +167,20 @@
   `--instance-count 1` two systems three times each. Under the `shadow` feature each shared
   run is held to a fresh run of the cone's own plan (`shared_cone`).
 
+- `verify` generates successors with less copying and allocation, with the same output (#296).
+  Each param's candidate slots are one bit mask, so an action that cannot run costs a few
+  byte compares and no cleared array; a reduced step copies a state's key, input bytes and
+  class representative a run of adjacent vars at a time and writes a class move's successor
+  where the move list holds it; a step's open choices are made in place in one state rather
+  than cloned per combination; a chunk of 128 states is expanded into the buffers of the
+  chunk read before it; a quantifier's binders, a short packed word and a hash's tail no
+  longer allocate or call `memcpy`. At `RDRA_JOBS=1` patent-ops retires 18% fewer
+  instructions (62.3 to 51.2 billion, callgrind), the five runs of `scripts/perf-tables.py`
+  take 17% to 26% less user CPU (91 s to 74 s together), and food-permit-ops's entity pass
+  allocates 2.6 GB where it allocated 20.4 GB. Under the `shadow` feature the masks are held
+  to the `each_enabled` twin as before, and each new fast path to a twin of its own:
+  `reduction_runs`, `fork` and `recycled`.
+
 - An `after(UC).assert(...)` atom on an entity no step of the run binds reads the row a guard
   of the use case joins to the run's rows (#687): a `holds(...).along(...)` applied to `UC`
   whose path reaches the entity from an entity the last step binds. The assertion holds when
