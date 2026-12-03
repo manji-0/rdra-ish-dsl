@@ -1474,22 +1474,36 @@ pub(super) fn partition(
 }
 
 /// Each state's block before refinement: its bytes of `key_vars`, numbered as they first show
-/// in discovery order. Each state is unpacked into one buffer and its key looked up by
-/// reference, so a state allocates nothing unless its key is new.
+/// in discovery order. A key of at most 16 bytes is read cell by cell off the packed rows into
+/// one word, which the map holds; a longer one is read off each state unpacked into one buffer
+/// and looked up by reference, so a state allocates nothing unless its key is new.
 fn initial_labels(system: &TransitionSystem, run: &ComponentRun, key_vars: &VarSet) -> Vec<u32> {
-    let spans: Vec<(usize, usize)> = (key_vars.iter())
-        .map(|v| (system.offset(*v), system.slots_of(&system.var(*v).kind)))
+    let cells: Vec<usize> = (key_vars.iter())
+        .flat_map(|v| {
+            let at = system.offset(*v);
+            at..at + system.slots_of(&system.var(*v).kind)
+        })
         .collect();
-    let mut state = vec![0u8; run.states.width()];
-    let mut key: Vec<u8> = Vec::new();
+    let states = &run.states;
+    if cells.len() <= 16 {
+        let mut index: FastMap<u128, u32> = FastMap::default();
+        return (0..states.len())
+            .map(|i| {
+                let key =
+                    (cells.iter()).fold(0u128, |k, c| k << 8 | u128::from(states.cell(i, *c)));
+                let len = id32(index.len());
+                *index.entry(key).or_insert(len)
+            })
+            .collect();
+    }
+    let mut state = vec![0u8; states.width()];
+    let mut key: Vec<u8> = Vec::with_capacity(cells.len());
     let mut index: FastMap<Box<[u8]>, u32> = FastMap::default();
-    (0..run.states.len())
+    (0..states.len())
         .map(|i| {
-            run.states.read_into(i, &mut state);
+            states.read_into(i, &mut state);
             key.clear();
-            for &(at, w) in &spans {
-                key.extend_from_slice(&state[at..at + w]);
-            }
+            key.extend(cells.iter().map(|c| state[*c]));
             match index.get(key.as_slice()) {
                 Some(l) => *l,
                 None => {
