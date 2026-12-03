@@ -123,7 +123,7 @@ The offsets matter because `pack_into` and `unpack_into` count offsets as they g
 `Packing::patch` and `Packing::cell` read the stored offsets. On a plain run every successor
 takes the patch path (`explore/probe.rs::Probes::read`); on a run up to symmetry the successor is the
 canonical form packed whole (`States::pack_into`), and `Packing::cell` serves the deadlock
-readers (`findings.rs::can_leave`, `explore/orbit/findings.rs`). An offset that did not hold its cell
+readers (`States::column`, which `findings.rs::first_stuck` reads, and `explore/orbit/findings.rs`). An offset that did not hold its cell
 would merge distinct successors and unpack stored rows to states `T` does not have, which
 would reach every verdict and warning that reads the store.
 
@@ -460,13 +460,16 @@ have `E[k]` present, `c[k] = v`, and no path from `s` through states where `E[k]
 reaches an edge that changes `c[k]` or makes `E[k]` non-present. The state reported is the
 least such `s` in BFS order (over all slots).
 
-*Proof.* `findings.rs::TransitionSystem::can_leave` marks the sources of leaving edges
+*Proof.* `findings.rs::leave_cells` marks the sources of leaving edges
 (source present, and target not present or with another value) and closes backwards
 through present predecessors; this is `E[present U leave]` per slot, as in N8. A state not
 marked has no such path, which is the definition. The reported state is the minimum over
-`(idx, k)`. ∎ On a stopped graph every candidate value is `Progress::NotDecided`. Both
-`can_leave` and the trace read packed cells through `Packing::cell`, so they rest on N2's
-preconditions.
+`(idx, k)` (`findings.rs::TransitionSystem::first_stuck`). ∎ On a stopped graph every
+candidate value is `Progress::NotDecided`. `leave_cells` reads the column's and the slot's
+cells of every state, which `States::column` reads into a byte per state, and the trace reads
+packed cells too, both through `Packing::cell`, so they rest on N2's preconditions. A
+`shadow` build holds `first_stuck` to `findings/reference.rs`, which reads every cell from the
+packed rows per edge (`can_leave`) and per state (`Twin::FirstStuck`).
 The evidence is in [row N14](./claims.md#c-the-native-verifier). The naive oracle there picks
 the open values with the checker's own filter (`exits`, `has_way_on`), so a fault in which
 values count as open passes it.

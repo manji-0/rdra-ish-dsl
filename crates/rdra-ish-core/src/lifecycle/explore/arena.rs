@@ -260,6 +260,37 @@ impl States {
         }
     }
 
+    /// Cell `c` of every state in order, `cell(i, c)` for each `i`, read a segment of rows at
+    /// a time rather than a row at a time.
+    pub(crate) fn column(&self, c: usize) -> Vec<u8> {
+        let (n, w) = (self.len(), self.packing.bytes());
+        let mut out = Vec::with_capacity(n);
+        let mut i = 0;
+        while i < n {
+            let end = Rows::<u8>::segment_end(i).min(n);
+            match w {
+                // No cell takes a bit: every row is empty.
+                0 => out.extend((i..end).map(|_| self.packing.cell(&[], c))),
+                _ => out.extend(
+                    (self.rows.run(i..end).chunks_exact(w)).map(|row| self.packing.cell(row, c)),
+                ),
+            }
+            i = end;
+        }
+        #[cfg(feature = "shadow")]
+        {
+            for (i, &got) in out.iter().enumerate() {
+                let want = self.twin.row(i)[c];
+                assert!(
+                    got == want,
+                    "shadow: States::column({c}): state {i} packed {got}, reference {want}"
+                );
+            }
+            crate::shadow::compared(crate::shadow::Twin::Packed);
+        }
+        out
+    }
+
     /// State `i`'s packed bytes.
     pub(super) fn packed_row(&self, i: usize) -> &[u8] {
         self.rows.row(i)
