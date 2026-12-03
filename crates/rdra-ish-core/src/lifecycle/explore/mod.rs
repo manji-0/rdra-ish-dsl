@@ -501,6 +501,31 @@ impl Moves {
         self.acts.len()
     }
 
+    /// No moves, as `Moves::default`, keeping the buffers' allocations for the next chunk.
+    pub(crate) fn clear(&mut self) {
+        let Moves {
+            acts,
+            params,
+            param_ends,
+            next,
+            width,
+            canon,
+            found,
+            perm,
+            perm_width,
+            reduced: _,
+        } = self;
+        acts.clear();
+        params.clear();
+        param_ends.clear();
+        next.clear();
+        *width = 0;
+        canon.clear();
+        found.clear();
+        perm.clear();
+        *perm_width = 0;
+    }
+
     pub fn push(&mut self, act: ActId, params: &[u8], next: &StateSlice) {
         debug_assert!(self.acts.is_empty() || self.width == next.0.len());
         self.width = next.0.len();
@@ -508,6 +533,13 @@ impl Moves {
         self.params.extend_from_slice(params);
         self.param_ends.push(self.params.len());
         self.next.extend_from_slice(&next.0);
+    }
+
+    /// `push`, and the successor's bytes as `self` holds them, to change in place.
+    pub fn push_mut(&mut self, act: ActId, params: &[u8], next: &StateSlice) -> &mut StateSlice {
+        self.push(act, params, next);
+        let at = self.next.len() - self.width;
+        StateSlice::new_mut(&mut self.next[at..])
     }
 
     /// Move `i`: its action, its params, and its successor's bytes.

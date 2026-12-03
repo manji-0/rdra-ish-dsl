@@ -22,7 +22,7 @@ impl StateSlice {
         unsafe { &*(bytes as *const [u8] as *const StateSlice) }
     }
 
-    fn new_mut(bytes: &mut [u8]) -> &mut StateSlice {
+    pub(crate) fn new_mut(bytes: &mut [u8]) -> &mut StateSlice {
         // SAFETY: as in `new`.
         unsafe { &mut *(bytes as *mut [u8] as *mut StateSlice) }
     }
@@ -245,8 +245,18 @@ impl TransitionSystem {
         state: &StateSlice,
         params: &[u8],
     ) -> Option<Vec<u8>> {
+        // The binders' slots go in a buffer this thread keeps from one call to the next: BFS
+        // checks each rule on every state it admits, and a fresh `Vec` would be allocated
+        // and freed on each of those calls.
+        thread_local! {
+            static BOUND: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+        }
         let mut env = Env::new(params);
-        self.search(binders, body, state, &mut env)
+        env.bound = BOUND.take();
+        env.bound.clear();
+        let found = self.search(binders, body, state, &mut env);
+        BOUND.set(env.bound);
+        found
     }
 
     fn search(

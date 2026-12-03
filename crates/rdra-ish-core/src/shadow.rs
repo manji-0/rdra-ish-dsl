@@ -88,9 +88,11 @@ pub(crate) enum Twin {
     LeaveColumns,
     Writes,
     GroupSpec,
+    ReductionRuns,
+    Recycled,
 }
 
-const TWINS: [(Twin, &str); 27] = [
+const TWINS: [(Twin, &str); 29] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
@@ -118,6 +120,8 @@ const TWINS: [(Twin, &str); 27] = [
     (Twin::LeaveColumns, "leave_columns"),
     (Twin::Writes, "writes"),
     (Twin::GroupSpec, "group_spec"),
+    (Twin::ReductionRuns, "reduction_runs"),
+    (Twin::Recycled, "recycled"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

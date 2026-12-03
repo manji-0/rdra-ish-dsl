@@ -75,14 +75,35 @@ pub(super) struct Shared {
 }
 
 impl Probes {
-    /// No moves yet, of successors packed into `width` bytes; under symmetry (`canonical`)
-    /// each move is keyed by its successor's canonical form.
-    pub(super) fn new(width: usize, canonical: bool) -> Self {
-        Probes {
-            width,
-            canonical,
-            ..Probes::default()
-        }
+    /// Empties `self` for a new chunk, its buffers keeping their allocations: no moves yet,
+    /// of successors packed into `width` bytes; under symmetry (`canonical`) each move is
+    /// keyed by its successor's canonical form.
+    pub(super) fn reuse(&mut self, width: usize, canonical: bool) {
+        let Probes {
+            probe,
+            hash,
+            packed,
+            number,
+            width: w,
+            canonical: c,
+            published,
+        } = self;
+        probe.clear();
+        hash.clear();
+        packed.clear();
+        number.clear();
+        (*w, *c, *published) = (width, canonical, 0);
+    }
+
+    /// Whether `self` and `other` read the same of every move, field by field.
+    #[cfg(feature = "shadow")]
+    pub(super) fn same(&self, other: &Probes) -> bool {
+        (self.probe == other.probe)
+            && self.hash == other.hash
+            && self.packed == other.packed
+            && self.number == other.number
+            && (self.width, self.canonical, self.published)
+                == (other.width, other.canonical, other.published)
     }
 
     /// The states the moves were probed against: those below this.

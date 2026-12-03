@@ -85,6 +85,7 @@ impl Probing {
 
 /// The moves from a run of states, in state order, where each state's moves end, and what
 /// the expanding thread read off each move (`Probes`).
+#[derive(Default)]
 struct Expanded {
     moves: Moves,
     ends: Vec<usize>,
@@ -96,6 +97,11 @@ struct Expanded {
 struct Scratch {
     canon: Canon,
     dedup: Dedup,
+    /// A chunk read and done with, whose buffers the next chunk this thread expands is
+    /// written into: a chunk's moves take a few hundred kilobytes, which a fresh `Expanded`
+    /// would grow by doubling, copying them on each step. A `shadow` build holds a chunk
+    /// expanded so to one expanded into fresh buffers (`bfs/reference.rs`).
+    spare: Option<Expanded>,
 }
 
 /// What expanding a chunk of a run reads besides the chunk: the same on every thread.
@@ -111,6 +117,38 @@ struct Expander<'a> {
 /// and each move's `Probe` and binding number: the expanding thread canonicalizes, packs,
 /// hashes and numbers, so the reader only looks these up.
 fn expand(
+    expander: Expander,
+    states: &States,
+    range: Range<usize>,
+    scratch: &mut Scratch,
+    shared: Option<Shared>,
+) -> Expanded {
+    // The buffers of a chunk the reader has read, when this thread has one (`Scratch::spare`).
+    let spare = scratch.spare.take();
+    #[cfg(feature = "shadow")]
+    let fresh = (spare.is_some() && shared.is_none()).then(|| {
+        let mut fresh = Expanded::default();
+        expand_into(
+            expander,
+            states,
+            range.clone(),
+            &mut Scratch::default(),
+            None,
+            &mut fresh,
+        );
+        fresh
+    });
+    let mut out = spare.unwrap_or_default();
+    expand_into(expander, states, range, scratch, shared, &mut out);
+    #[cfg(feature = "shadow")]
+    if let Some(fresh) = fresh {
+        reference::check_recycled(&out, &fresh);
+    }
+    out
+}
+
+/// `expand` into `out`, whose buffers are emptied first and keep their allocations.
+fn expand_into(
     Expander {
         ts,
         group,
@@ -120,35 +158,33 @@ fn expand(
     range: Range<usize>,
     scratch: &mut Scratch,
     shared: Option<Shared>,
-) -> Expanded {
-    let mut moves = Moves::default();
-    let mut probes = Probes::new(states.packed_width(), group.is_some());
+    out: &mut Expanded,
+) {
+    let Expanded {
+        moves,
+        ends,
+        probes,
+    } = out;
+    moves.clear();
+    ends.clear();
+    probes.reuse(states.packed_width(), group.is_some());
     let Some(mut next) = states.get(range.start).map(Unpacked::into_state) else {
-        return Expanded {
-            moves,
-            ends: Vec::new(),
-            probes,
-        };
+        return;
     };
     scratch.dedup.start(shared);
     // The state being expanded, unpacked from the store.
     let mut at = next.clone();
-    let mut ends = Vec::with_capacity(range.len());
+    ends.reserve(range.len());
     for i in range {
         let from = moves.len();
         states.read_into(i, &mut at.0);
-        ts.moves_into(&at, &mut next, &mut moves);
+        ts.moves_into(&at, &mut next, moves);
         if let Some(group) = group {
             moves.canonicalize(ts, group, &mut scratch.canon, from);
         }
-        probes.read(states, i, &at, &moves, from, &mut scratch.dedup);
-        probes.number_bindings(numbering, &moves, from);
+        probes.read(states, i, &at, moves, from, &mut scratch.dedup);
+        probes.number_bindings(numbering, moves, from);
         ends.push(moves.len());
-    }
-    Expanded {
-        moves,
-        ends,
-        probes,
     }
 }
 
@@ -185,9 +221,16 @@ type Chunk = (usize, States, Option<Shared>);
 struct Queue {
     chunks: Mutex<(VecDeque<Chunk>, bool)>,
     ready: Condvar,
+    /// Chunks the reader has read, for a worker to expand its next chunk into
+    /// (`Scratch::spare`).
+    spare: Mutex<Vec<Expanded>>,
 }
 
 impl Queue {
+    /// A chunk read and done with, if there is one.
+    fn spare(&self) -> Option<Expanded> {
+        self.spare.lock().ok()?.pop()
+    }
     /// The oldest chunk no thread has claimed, waiting for one when `wait`; `None` once the
     /// run has ended, or when none is there and not `wait`.
     fn claim(&self, wait: bool) -> Option<Chunk> {
@@ -300,6 +343,9 @@ impl<'scope, 'env> Workers<'scope, 'env> {
                 crate::stack::spawn_scoped(self.scope, move || {
                     let mut scratch = Scratch::default();
                     while let Some((number, states, shared)) = queue.claim(true) {
+                        if scratch.spare.is_none() {
+                            scratch.spare = queue.spare();
+                        }
                         let expanded = catch_unwind(AssertUnwindSafe(|| {
                             let all = 0..states.len();
                             expand(expander, &states, all, &mut scratch, shared)
@@ -337,6 +383,16 @@ impl<'scope, 'env> Workers<'scope, 'env> {
         match self.waiting.pop_front().flatten().expect("a result") {
             Ok(expanded) => expanded,
             Err(panic) => resume_unwind(panic),
+        }
+    }
+
+    /// Keeps `chunk`, which the reader has read, for the next chunk a thread expands: the
+    /// caller's own (`scratch`) first, then a worker's.
+    fn recycle(&self, chunk: Expanded, scratch: &mut Scratch) {
+        if scratch.spare.is_none() {
+            scratch.spare = Some(chunk);
+        } else if let Some(Ok(mut spare)) = self.queue.as_ref().map(|q| q.spare.lock()) {
+            spare.push(chunk);
         }
     }
 }
@@ -700,6 +756,7 @@ impl<'t> Bfs<'t> {
                 from = end;
                 next += 1;
             }
+            workers.recycle(expanded, &mut scratch);
         }
     }
 

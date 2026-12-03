@@ -35,3 +35,29 @@ pub(super) fn row_ids(
         view.id(&ts.pattern_key(s2, e, slot)),
     )
 }
+
+/// Holds `got`, a chunk expanded into the buffers of one read before (`Scratch::spare`), to
+/// `fresh`, the same chunk expanded into new buffers, as `expand` did before it reused them:
+/// every move, successor, canonical form, permutation, end and probe alike.
+pub(super) fn check_recycled(got: &super::Expanded, fresh: &super::Expanded) {
+    let (a, b) = (&got.moves, &fresh.moves);
+    let same = a.acts == b.acts
+        && a.params == b.params
+        && a.param_ends == b.param_ends
+        && a.next == b.next
+        && a.canon == b.canon
+        && a.found == b.found
+        && a.perm == b.perm
+        && (a.width, a.perm_width) == (b.width, b.perm_width)
+        && got.ends == fresh.ends
+        && got.probes.same(&fresh.probes);
+    assert!(
+        same,
+        "shadow: expand into reused buffers: {} moves, ends {:?}; into fresh ones: {} moves, ends {:?}",
+        a.len(),
+        got.ends,
+        b.len(),
+        fresh.ends
+    );
+    crate::shadow::compared(crate::shadow::Twin::Recycled);
+}
