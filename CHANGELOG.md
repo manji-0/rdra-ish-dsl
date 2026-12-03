@@ -4,6 +4,25 @@
 
 ### Added
 
+- A refinement by an inductive invariant (#683, Theorem R6): `refines(..).invariant(r,
+  ...).when(g, ...)` declares, as the rule `invariant(E).when(g...).then(r...)` reads, an
+  invariant of the refining model. `rdra-ish refines` proves it inductive with z3 and checks
+  the refinement action by action on its states, for any number of rows (Definition P per use
+  case, the refined model's step lifted onto the refining model's encoding), instead of on a
+  search; without z3, or with `--bounded`, on its states at the bounds. Failures name the use
+  case and the condition with a state from the solver's model (`RefinesInvariant`,
+  `RefinesInvariantInit`, `RefinesLocalStep`, `RefinesLocalStutter`). The lifted conditions
+  are held to the native moves from every state of the invariant at the bounds, and the search
+  still runs and must agree. A `refinement:` line names how the refinement was established;
+  with the invariant and z3, a rule of the refined model z3 proves transfers for any number of
+  rows. Lean: `Deep.Refines.checkInv` and its soundness, `checkInv_reach` and `checkInv_rule`,
+  and `Refinement.holds_map_family` and `Refinement.Proj.holds_proj_family` for the composition
+  at every bound; `scripts/check-lean-refines.sh` holds Rust's bounded check by the invariant to
+  Lean's on every dumped pair with one, and z3's verdict to Lean's search. The protocol sample
+  declares that a placed order waits for confirmation only once paid, and its `// expect
+  refines` lines name `refinement=` and `; for any rows:`, which `scripts/verify-samples.sh`
+  now reads.
+
 - Temporal properties in the Lean deep embedding, and their transfer by `rdra-ish refines`
   (#683, fourth step). `Model.props` holds a model's `always`, `eventually`, `leads_to`,
   `stable`, `unchanged`, `precedes` and `can_reach` properties, with their `.along` links and

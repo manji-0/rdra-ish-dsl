@@ -93,8 +93,11 @@ name_re='[A-Za-z0-9_]+'
 check_re="^(ok|fail( $name_re)+)$"
 # `tlc=` names TLC's verdict, so only a line whose flags hold --with-tlc may carry it.
 tlc_re="^(tlc=(ok|counterexample)( fail( $name_re)+)?|ok|fail( $name_re)+)$"
-# `refines` may also name the refined model's checks it transfers and those it does not.
-refines_re="^(ok|fail( $name_re)+)(; transferred:( $name_re)+)?(; not transferred:( $name_re)+)?$"
+# `refines` may also name how it established the refinement (`refinement=`, the first words of
+# its `refinement:` line: `search`, `invariant-any-rows` or `invariant-bounded`), the refined
+# model's checks it transfers, those of them it transfers for any number of rows, and those it
+# does not transfer.
+refines_re="^(ok|fail( $name_re)+)( refinement=(search|invariant-any-rows|invariant-bounded))?(; transferred:( $name_re)+)?(; for any rows:( $name_re)+)?(; not transferred:( $name_re)+)?$"
 header_re='^// expect (check|verify|refines)( [^:]*)?: (.*)$'
 
 # Runs "$@" with combined output in $work/out; sets status, wall (s), and rss (MB).
@@ -204,7 +207,10 @@ while IFS= read -r root; do
     # each sorted, against the run's `transferred: <name>:` and `not transferred: <name>:` lines.
     want_moved=""
     want_kept=""
+    want_any=""
+    want_ref=none
     if [[ "$cmd" == refines ]]; then
+      want_any="$(sed -nE 's/.*; for any rows:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
       want_moved="$(sed -nE 's/.*; transferred:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
       want_kept="$(sed -nE 's/.*; not transferred:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
       exp="${exp%%;*}"
@@ -214,6 +220,7 @@ while IFS= read -r root; do
         ok) ;;
         fail) want_exit=1 ;;
         tlc=*) want_tlc="${tok#tlc=}" ;;
+        refinement=*) want_ref="${tok#refinement=}" ;;
         *) want_names="$want_names $tok" ;;
       esac
     done
@@ -241,7 +248,16 @@ while IFS= read -r root; do
     got_names="$(error_names "$work/out")"
     got_moved=""
     got_kept=""
+    got_any=""
+    got_ref=none
     if [[ "$cmd" == refines ]]; then
+      got_any="$(sed -nE 's/^transferred: ([A-Za-z0-9_]+):.*, for any number of rows .*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
+      case "$(sed -n 's/^refinement: established by //p' "$work/out" | head -n 1)" in
+        "the search"*) got_ref=search ;;
+        "the invariant (R6), with z3, for any number of rows"*) got_ref=invariant-any-rows ;;
+        "the invariant (R6) on its states"*) got_ref=invariant-bounded ;;
+      esac
+      [[ "$want_ref" == none ]] && want_ref="$got_ref"
       got_moved="$(sed -nE 's/^transferred: ([A-Za-z0-9_]+):.*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
       got_kept="$(sed -nE 's/^not transferred: ([A-Za-z0-9_]+):.*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
     fi
@@ -264,7 +280,8 @@ while IFS= read -r root; do
     label="$cmd${flags:+ $flags}"
     $native && label="$label (native)"
     if [[ "$status" == "$want_exit" && "$got_tlc" == "$want_tlc" && "$got_names" == "$want_names" && "$unnamed" == 0 \
-      && "$got_moved" == "$want_moved" && "$got_kept" == "$want_kept" ]] && $tlc_line; then
+      && "$got_moved" == "$want_moved" && "$got_kept" == "$want_kept" \
+      && "$got_any" == "$want_any" && "$got_ref" == "$want_ref" ]] && $tlc_line; then
       verdict=ok
     else
       verdict=MISMATCH
@@ -281,6 +298,7 @@ while IFS= read -r root; do
       echo "  actual:   exit=$status tlc_result=$got_tlc errors=[$got_names]"
       if [[ "$cmd" == refines ]]; then
         echo "  transferred: expected [$want_moved], actual [$got_moved]; not transferred: expected [$want_kept], actual [$got_kept]"
+        echo "  for any rows: expected [$want_any], actual [$got_any]; refinement: expected $want_ref, actual $got_ref"
       fi
       $tlc_line || echo "  no TLC 'violated: Error: ...' line for the counterexample"
       [[ "$unnamed" == 0 ]] || echo "  $unnamed unnamed 'error: ...' line(s); every error must print error[<name>]:"

@@ -27,6 +27,14 @@
 #    `Refines.deadlockOk`), and the liveness properties transferred, which must be what
 #    `Refines.check_leadsTo` and `Refines.check_leadsTo_changing` license of Rust's verdicts on
 #    the high-level model (taken as given: the deep embedding has no temporal properties).
+#    With an invariant (`refines(..).invariant(..)`: the fixtures inv_*.rdra and the sample, and
+#    on the drawn pairs one every state meets, or `A.rf == r0`, which `RfStep` breaks, in
+#    some), each line carries Rust's check by it at the bounds (`Pair::check_bounded`) and, on
+#    some, with z3 for any number of rows (`Pair::prove_local`). Lean enumerates the states the
+#    bounded check ranges over (`Refines.wfStates`) and requires its parts and verdict
+#    (`Refines.checkInv`) to be Rust's; where z3 proves the invariant inductive, every state
+#    Lean's search reaches must meet it, and where z3 establishes the refinement, Lean's search
+#    (R6a) must agree.
 # 3. Faults planted in copies of the dump's lines, one per part of the comparison, must each be
 #    reported, with the part named.
 #
@@ -161,6 +169,43 @@ plants.append(("properties transferred", l))
 l = first(lambda l: l["rust"]["propTransferred"])
 l["rust"]["propTransferred"].pop()
 plants.append(("properties transferred", l))
+# The invariant (`refines(..).invariant(..)`). Rust's bounded check accepts an invariant a step
+# leaves, as a check that skipped its closure would.
+def bounded(l):
+    return l["rust"]["inv"] and l["rust"]["inv"]["bounded"]
+
+
+def z3(l):
+    return l["rust"]["inv"] and l["rust"]["inv"]["z3"]
+
+
+l = first(lambda l: bounded(l) and bounded(l)["leaves"])
+b = bounded(l)
+b["leaves"] = []
+b["refines"] = b["init"] and not b["initOutside"] and not b["failing"]
+plants.append(("steps that leave the invariant", l))
+# It misses an initial state outside the invariant.
+l = first(lambda l: bounded(l) and bounded(l)["initOutside"])
+bounded(l)["initOutside"] = False
+plants.append(("an initial state outside the invariant", l))
+# It misses a step that fails Definition P on a state of the invariant that no search reaches:
+# the weak invariant of the fixture inv_weak.rdra, where the search passes.
+l = first(lambda l: refining(l) and bounded(l) and bounded(l)["failing"])
+bounded(l)["failing"] = []
+plants.append(("bounded: failing use cases", l))
+# The invariant read otherwise than Lean reads it: each condition negated, on a line the
+# bounded check accepts.
+l = first(lambda l: bounded(l) and bounded(l)["refines"] and l["name"].startswith("inv_ok"))
+l["invariant"] = [[e, {"not": {"e": x}}] for e, x in l["invariant"]]
+plants.append(("bounded", l))
+# z3 establishes, for any number of rows, a refinement the search refutes.
+l = first(lambda l: not refining(l) and bounded(l))
+l["rust"]["inv"]["z3"] = {"refines": True, "proved": True}
+plants.append(("z3: the refinement is established", l))
+# z3 proves an invariant inductive that a reachable state breaks.
+l = first(lambda l: z3(l) and not z3(l)["proved"] and l["name"].startswith("inv_open"))
+z3(l)["proved"] = True
+plants.append(("z3: the invariant is proved inductive", l))
 for n, (part, line) in enumerate(plants):
     with open(f"{work}/planted-{n}.jsonl", "w") as f:
         f.write(json.dumps(line) + "\n")

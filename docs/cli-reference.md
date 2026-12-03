@@ -1935,6 +1935,7 @@ names (#683; [refinement.md](./theory/refinement.md#the-implementation)).
 
 ```
 rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>] [--no-transfer]
+                 [--z3 <PATH>] [--bounded]
                  [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
 ```
 
@@ -1946,6 +1947,8 @@ rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>] [--no-transfer
 | `--instances <ENTITY=N>` | `instances` under `[check]` | An entity of this model; the refined model's entity it maps to gets the same slots. |
 | `--int-range-max <N>` | `5` | Both models are built at it. |
 | `--no-transfer` | off | Stop after the check: do not decide the refined model's rules or report them for this model. |
+| `--z3 <PATH>` | `RDRA_Z3`, else `z3` on PATH | The z3 that proves the block's `.invariant(...)` for any number of rows. |
+| `--bounded` | off | Check the block's `.invariant(...)` at the bounds only, on its states enumerated without a search, even where z3 is found. |
 
 Both models are built at the same bounds, and the refined model's state is read off this
 one's through the block's map. The command checks that every initial state maps to an
@@ -1988,14 +1991,37 @@ stdout line per check ([The transfer](./theory/refinement.md#the-implementation)
 
 A failed check transfers nothing.
 
+With an [`.invariant(...)`](./language-reference.md#refinement-between-two-models-refines), the
+refinement is checked by the invariant first, action by action and not on the search
+([The invariant](./theory/refinement.md#the-implementation)): with z3, the invariant is proved
+inductive and each use case's step shown to map on every state of it, for any number of rows;
+without z3, or with `--bounded`, the same on every state of it at the bounds. `invariant:` lines
+on stderr say what was proved: each condition `inductive`, the lemmas kept with it, Definition
+P per use case, and the native moves the lifted conditions were held to. A stdout line names how
+the refinement was established, `refinement: established by the invariant (R6), with z3, for
+any number of rows at Int 0..<m>`, `... on its states at these bounds, without a search and
+without z3`, or `... by the search (R6a) at these bounds`. Where the invariant fails and the
+search passes, the transfer is at the bounds and the run exits 1 for the invariant's error.
+Where it establishes the refinement with z3, a state rule of the refined model that z3 proves
+there transfers for any number of rows: `transferred: <name>: holds on every reachable state of
+this model, read through the mapping, for any number of rows at Int 0..<m> (R2 with ...)`.
+
 ```text
 $ rdra-ish refines samples/formal-verification/refines_order_protocol.rdra
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
+invariant (Z3 version 4.8.12 - 64 bit): Order.paid == true when Order.request == waiting, Order.status == placed; checked for any number of rows at Int 0..5
+invariant: inductive: Order.paid == true when Order.request == waiting, Order.status == placed
+invariant: lemma: an absent Order row holds base values
+invariant: lemma: no Order row is ever deleted
+invariant: Definition P under the invariant: initial states: map to initial states; RecvPlaceAck -> Place: holds; RecvConfirmOk -> Confirm: holds; Open -> Open: holds; Pay -> Pay: holds; SendPlace, SendConfirm: stutters discharged by their write sets (Lemma P2)
+invariant: the lifted conditions held to 18 native moves of this model at these bounds, from the 7 states its search reaches and the 12 states where the invariant and its lemmas hold, reached or not
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
 variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
+refinement: established by the invariant (R6), with z3, for any number of rows at Int 0..5
+variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
 transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)
-transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
+transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping, for any number of rows at Int 0..5 (R2 with the refinement by the invariant and the refined model's proof of it)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
 transferred: PaidStaysPaid: holds of every step of this model, a stutter included, read through the mapping (R3)
 transferred: PaidBeforeConfirmed: holds of every finite trace of this model, read through the mapping (R4a)
@@ -2012,11 +2038,18 @@ A failure is `error[<name>]:`, at most one per use case:
 | `RefinesStep` | A step maps to a use case that has no step between the images. The trace of this model to it, the image of that trace in the refined model, what the step does to the image, and what the use case does there follow. |
 | `RefinesStutter` | A stutter changes the image. |
 | `RefinesVariant` | A stutter's step that changes the state does not lower the variant. Its trace, and the variant before and after it. The rules still transfer; no liveness property does. |
-| `RefinesUndecided` | The search stopped at `--max-states` or `--memory`. |
+| `RefinesUndecided` | The search stopped at `--max-states` or `--memory`, with no invariant that establishes the refinement; or the invariant's states at the bounds are too many for `--bounded`. |
+| `RefinesInvariant` | A condition of the invariant is not inductive: a step breaks it from a state of the invariant (with z3, the step and its rows from the solver's model; at the bounds, the two states). |
+| `RefinesInvariantInit` | An initial state breaks a condition of the invariant. |
+| `RefinesLocalStep` | From a state of the invariant, a step of a mapped use case has no step of its use case between the images: its guard does not imply that use case's on the image, or its effect on the mapped columns is not that use case's (Definition P (a)). The state and the step follow. |
+| `RefinesLocalStutter` | From a state of the invariant, a stutter changes the image (Definition P (b)). |
+| `RefinesLocalInit` | z3 could not show that the initial states map to initial states. |
 | `RefinesUnknownName`, `RefinesUnmapped`, `RefinesDomainMismatch`, `RefinesUnsupported`, `RefinesModel` | The map cannot be checked as written ([the block](./language-reference.md#refinement-between-two-models-refines)); nothing is explored. |
 
-**Exit codes.** `0` when the model refines the other one at these bounds and its variant, if
-it has one, holds, `1` on any error, a model that does not load, or a search that stopped. A model without the block is an error.
+**Exit codes.** `0` when the model refines the other one at these bounds and its variant and
+invariant, if it has them, hold, `1` on any error, a model that does not load, or a search that
+stopped with no invariant that establishes the refinement. A `fault:` line (a check of the
+invariant's own output failed, a tool bug) is an error. A model without the block is an error.
 The verdict is about these bounds only, as `check`'s are. A check the refined model breaks
 does not change the exit code: it is that model's finding, for `verify` on it.
 

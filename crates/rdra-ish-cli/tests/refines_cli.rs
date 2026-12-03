@@ -10,6 +10,10 @@ use std::process::Command;
 mod root;
 use root::repo;
 
+#[path = "common/tools.rs"]
+mod tools;
+use tools::tool;
+
 const FIXTURES: &str = "crates/rdra-ish-cli/tests/fixtures/refines";
 
 /// The exit code, stdout and stderr of `rdra-ish refines <file> <flags>` run at the
@@ -53,14 +57,17 @@ fn errors(stderr: &str) -> Vec<String> {
 /// (R15′).
 #[test]
 fn the_sample_refines_its_use_case_level() {
+    // `--bounded`: the invariant on its states at these bounds, with no z3, so the output
+    // does not depend on the solver.
     let (code, stdout, stderr) = refines(
         "samples/formal-verification/refines_order_protocol.rdra",
-        &[],
+        &["--bounded"],
     );
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout,
         "\
+refinement: established by the invariant (R6) on its states at these bounds, without a search and without z3
 transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
 transferred: PaidStaysPaid: holds of every step of this model, a stutter included, read through the mapping (R3)
@@ -75,6 +82,8 @@ OK: no errors within 1 instance per entity, Int 0..5
         "\
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
+invariant (--bounded): Order.paid == true when Order.request == waiting, Order.status == placed; checked on its states at these bounds only, enumerated without a search (R6 at these bounds); with z3 it is proved for any number of rows
+invariant: 13 of the 14 states at these bounds meet it, moves from them read: 10; SendPlace, SendConfirm discharged by the write set (Lemma P2)
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
 variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
 transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)
@@ -83,7 +92,7 @@ transfer: the refined model's state rules, `after` assertions and temporal prope
     // At two instances per entity both models are built with two slots of `Order`.
     let (code, stdout, stderr) = refines(
         "samples/formal-verification/refines_order_protocol.rdra",
-        &["--instance-count", "2"],
+        &["--instance-count", "2", "--bounded"],
     );
     assert_eq!(code, Some(0), "{stderr}");
     assert!(stdout.contains("within 2 instances per entity"), "{stdout}");
@@ -99,17 +108,125 @@ transfer: the refined model's state rules, `after` assertions and temporal prope
         ]
     );
     assert!(stderr.contains("43 states and 98 steps"), "{stderr}");
+    assert!(
+        stderr.contains("169 of the 196 states at these bounds meet it"),
+        "{stderr}"
+    );
     // `--no-transfer` stops after the check.
     let (code, stdout, stderr) = refines(
         "samples/formal-verification/refines_order_protocol.rdra",
-        &["--no-transfer"],
+        &["--no-transfer", "--bounded"],
     );
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(
         stdout,
-        "OK: no errors within 1 instance per entity, Int 0..5\n"
+        "refinement: established by the invariant (R6) on its states at these bounds, without a search and without z3\nOK: no errors within 1 instance per entity, Int 0..5\n"
     );
     assert!(!stderr.contains("transfer"), "{stderr}");
+}
+
+/// With z3, the sample's invariant is proved inductive and the refinement shown action by
+/// action for any number of rows (Theorem R6); the refined model's rule z3 proves transfers
+/// for any number of rows.
+#[test]
+fn the_sample_refines_for_any_number_of_rows_with_z3() {
+    if !tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let (code, stdout, stderr) = refines(
+        "samples/formal-verification/refines_order_protocol.rdra",
+        &[],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stdout.starts_with("refinement: established by the invariant (R6), with z3, for any number of rows at Int 0..5\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping, for any number of rows at Int 0..5"),
+        "{stdout}"
+    );
+    for line in [
+        "invariant: inductive: Order.paid == true when Order.request == waiting, Order.status == placed",
+        "invariant: Definition P under the invariant: initial states: map to initial states; RecvPlaceAck -> Place: holds; RecvConfirmOk -> Confirm: holds; Open -> Open: holds; Pay -> Pay: holds; SendPlace, SendConfirm: stutters discharged by their write sets (Lemma P2)",
+        "invariant: the lifted conditions held to 18 native moves of this model at these bounds, from the 7 states its search reaches and the 12 states where the invariant and its lemmas hold, reached or not",
+    ] {
+        assert!(stderr.contains(line), "{line}\n{stderr}");
+    }
+}
+
+/// The invariant's failures: one that misses an initial state, one that is not inductive, and
+/// one inductive but too weak, which lets a mapped step's guard fall short of its use case's
+/// on a state no search reaches. Each fails Theorem R6 where the search (R6a) passes, so the
+/// refinement holds at these bounds and transfers there, and `refines` exits 1. Both ways:
+/// with z3 for any number of rows and at these bounds.
+#[test]
+fn an_invariant_that_does_not_establish_the_refinement_fails() {
+    let z3 = tool("z3", "RDRA_REQUIRE_Z3");
+    for (name, want) in [
+        ("inv_init", "RefinesInvariantInit"),
+        ("inv_open", "RefinesInvariant"),
+        ("inv_weak", "RefinesLocalStep"),
+    ] {
+        let modes: &[&[&str]] = match z3 {
+            true => &[&[], &["--bounded"]],
+            false => &[&["--bounded"]],
+        };
+        for flags in modes {
+            let (code, stdout, stderr) = refines(&fixture(name), flags);
+            assert_eq!(code, Some(1), "{name} {flags:?}: {stderr}");
+            assert!(
+                errors(&stderr).iter().all(|e| e == want),
+                "{name} {flags:?}: {stderr}"
+            );
+            assert!(
+                stdout.starts_with("refinement: established by the search (R6a) at these bounds; the invariant does not establish it"),
+                "{name} {flags:?}: {stdout}"
+            );
+            assert!(
+                name == "inv_init" || stdout.contains("transferred: "),
+                "{name} {flags:?}: {stdout}"
+            );
+        }
+    }
+    // The weak invariant's counterexample is the waiting, placed, unpaid order.
+    let (_, _, stderr) = refines(&fixture("inv_weak"), &["--bounded"]);
+    assert!(
+        stderr.contains("from: Order#1 {status=placed, paid=false, request=waiting}"),
+        "{stderr}"
+    );
+    if z3 {
+        let (_, _, stderr) = refines(&fixture("inv_weak"), &[]);
+        assert!(
+            stderr.contains("Order#1 (present) status=placed, paid=false, request=waiting -> status=confirmed, request=idle"),
+            "{stderr}"
+        );
+    }
+}
+
+/// With the invariant established, a search that stops at its cap decides nothing on its own
+/// but does not undo the refinement: the invariant needs no search.
+#[test]
+fn the_invariant_establishes_the_refinement_without_a_complete_search() {
+    let (code, stdout, stderr) = refines(&fixture("inv_ok"), &["--bounded", "--max-states", "3"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stdout.starts_with(
+            "refinement: established by the invariant (R6) on its states at these bounds"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("note: the search of this model stopped after"),
+        "{stderr}"
+    );
+    // The liveness transfer reads the search, so it is not made.
+    assert!(
+        stdout.contains(
+            "not transferred: PlacedConfirmed: the search of this model stopped at a cap"
+        ),
+        "{stdout}"
+    );
 }
 
 /// The names of the `transferred: <name>:` and `not transferred: <name>:` lines, in order.

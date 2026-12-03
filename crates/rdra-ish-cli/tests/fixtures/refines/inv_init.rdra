@@ -1,0 +1,26 @@
+// The gate with a lock: an invariant that misses the initial state, where the lock is off.
+entity Gate "Gate" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  lock: Enum(off, on) @default(off)
+}
+
+usecase Lock "Lock the gate"
+usecase Close "Close the gate"
+
+buc BucGate "Gate"
+contains(BucGate, Lock)
+contains(BucGate, Close)
+
+updates(Lock, Gate)
+updates(Close, Gate)
+
+transitions(Lock, Gate.lock, off -> on)
+transitions(Close, Gate.status, open -> closed)
+
+refines("inv_gate.rdra")
+  .maps(Gate, Gate)
+  .maps(Gate.status, Gate.status)
+  .maps(Close, Close)
+  .stutter(Lock)
+  .invariant(Gate.lock == on)

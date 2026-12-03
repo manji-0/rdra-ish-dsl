@@ -404,6 +404,14 @@ performs(Staff, Book)
                 ENTITY_TGT,
                 "refines(\"h.rdra\").variant(Tgt.status == x)",
             ),
+            ("refines", "invariant") => (
+                ENTITY_TGT,
+                "refines(\"h.rdra\").invariant(Tgt.status == x)",
+            ),
+            ("refines", "when") => (
+                ENTITY_TGT,
+                "refines(\"h.rdra\").invariant(Tgt.status == x).when(Tgt.status == y)",
+            ),
             _ => panic!(
                 "`{pred}(...).{method}(...)` has no rename sample: add one, or `None` if it takes no symbol"
             ),

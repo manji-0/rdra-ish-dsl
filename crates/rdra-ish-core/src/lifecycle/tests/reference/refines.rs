@@ -32,12 +32,27 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::{bounds, gen, repo_root, try_model, Bounds, MOST_STATES};
-use crate::lifecycle::refines::{FailureKind, HighVerdict, LiveForm, Pair};
+use crate::lifecycle::prove;
+use crate::lifecycle::refines::{FailureKind, HighVerdict, LiveForm, LocalKind, Pair};
 use crate::lifecycle::types::VarKind;
 use crate::lifecycle::Caps;
 use crate::model::{RefinesLow, SemanticModel};
 use crate::semref::deep_cond;
 use crate::semref::RefModel;
+
+/// The most states the bounded check by an invariant reads (`Pair::check_bounded`).
+const BOUNDED_CAP: usize = 200_000;
+
+/// The z3 on PATH, or `RDRA_Z3`'s, for the check by an invariant for any number of rows.
+fn z3() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("RDRA_Z3").filter(|p| !p.is_empty()) {
+        return Some(p.into());
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join("z3"))
+        .find(|p| p.is_file())
+}
 
 /// The most states of a pair's low-level model: Lean's search and check hold states in lists,
 /// whose lookups make them quadratic in the states, and a few drawn models of 2000 states
@@ -50,6 +65,7 @@ fn line(
     low: &SemanticModel,
     high: &SemanticModel,
     b: &Bounds,
+    prove: bool,
 ) -> Result<Value, String> {
     let decl = low.refines.as_ref().ok_or("no refines block")?;
     let pair = Pair::build(low, decl, high, b.clone())
@@ -141,7 +157,7 @@ fn line(
         .collect();
     // The transfer: the checks of `H` its own search finds holding and broken, and those
     // `refines` reports as holding of `L`.
-    let t = pair.transfer(&out, Caps::new(usize::MAX, MOST_STATES));
+    let t = pair.transfer(&out, out.refines(), Caps::new(usize::MAX, MOST_STATES));
     if !t.complete {
         return Err("the search of H stopped".into());
     }
@@ -179,6 +195,53 @@ fn line(
                 terms.push(json!([li, deep_cond(&rl.ents[li].cols, &term.cond)?]));
             }
             Value::from(terms)
+        }
+    };
+    // The invariant in the deep model's indices, and the checks by it: at these bounds on its
+    // states (`check_bounded`), and with z3 for any number of rows (`prove_local`).
+    let (invariant, inv) = match decl.invariant.is_empty() {
+        true => (Value::Null, Value::Null),
+        false => {
+            let mut terms = Vec::new();
+            for term in &decl.invariant {
+                let id = &low.entities[term.entity].id;
+                let li = l_ent(id).ok_or("an invariant entity outside the deep model")?;
+                terms.push(json!([li, deep_cond(&rl.ents[li].cols, &term.cond)?]));
+            }
+            let bounded = pair.check_bounded(BOUNDED_CAP);
+            let names = |want: &dyn Fn(&LocalKind) -> bool| -> BTreeSet<String> {
+                (bounded.failures.iter())
+                    .filter(|f| want(&f.kind))
+                    .map(|f| f.action.clone())
+                    .collect()
+            };
+            let bounded_json = match bounded.complete {
+                false => Value::Null,
+                true => json!({
+                    "refines": bounded.refines(),
+                    "init": bounded.init,
+                    "initOutside": !names(&|k| *k == LocalKind::InitOutside).is_empty(),
+                    "leaves": names(&|k| *k == LocalKind::Leaves),
+                    "failing": names(&|k| matches!(k, LocalKind::Step { .. } | LocalKind::Stutter)),
+                }),
+            };
+            let z3_json = match (prove, z3()) {
+                (true, Some(binary)) => {
+                    let mut solvers = [prove::Z3::start(&binary).map_err(|e| e.0)?];
+                    let r = pair
+                        .prove_local(&mut solvers, prove::ProveOptions::default())
+                        .map_err(|e| format!("z3: {}", e.0))?;
+                    json!({
+                        "refines": r.refines(&pair.targets()),
+                        "proved": r.inductive(),
+                    })
+                }
+                _ => Value::Null,
+            };
+            (
+                Value::from(terms),
+                json!({ "bounded": bounded_json, "z3": z3_json }),
+            )
         }
     };
     let side = out.live.as_ref();
@@ -222,8 +285,10 @@ fn line(
             "propTransferred": prop_transferred,
             "live": live_in(LiveForm::WfNext),
             "liveChanging": live_in(LiveForm::Changing),
+            "inv": inv,
         },
         "variant": variant,
+        "invariant": invariant,
     }))
 }
 
@@ -302,7 +367,7 @@ fn derived(src: &str, high: &SemanticModel, plant: Plant) -> Option<String> {
         .lines()
         .filter(|l| l.starts_with("sets(") && l.contains(", A.") && l.contains(" == v"));
     match plant {
-        Plant::None | Plant::Variant => {}
+        Plant::None | Plant::Variant | Plant::Invariant => {}
         // A mapped use case writes another value of the column: an arm's target, or the value
         // of a `sets` of an Enum column.
         Plant::Step => {
@@ -355,6 +420,13 @@ fn derived(src: &str, high: &SemanticModel, plant: Plant) -> Option<String> {
         Plant::Variant => "  .variant(A.rf == r1)\n",
         _ => "  .variant(A.rf == r0)\n",
     });
+    low.push_str(match plant {
+        // An invariant `RfStep` breaks.
+        Plant::Invariant => "  .invariant(A.rf == r0)\n",
+        // One that holds of every state: R6 then holds where Definition P needs nothing of the
+        // reachable states, and fails where it does, with the search passing.
+        _ => "  .invariant(A.rf != r1)\n  .when(A.rf == r0)\n",
+    });
     Some(low)
 }
 
@@ -364,6 +436,7 @@ enum Plant {
     Step,
     Stutter,
     Variant,
+    Invariant,
 }
 
 /// Writes the lines to the file `RDRA_LEAN_REFINES` names.
@@ -376,30 +449,52 @@ fn dump_refinement_pairs() {
     let (mut written_lines, mut refining, mut failing, mut planted_failing) = (0, 0, 0, 0);
     // `H`'s safety properties transferred, and its liveness properties transferred.
     let (mut props_moved, mut live_moved) = (0, 0);
-    let mut take =
-        |name: &str, low: &SemanticModel, high: &SemanticModel, b: &Bounds, planted: bool| {
-            match line(name, low, high, b) {
-                Ok(v) => {
-                    writeln!(out, "{v}").expect("a line");
-                    written_lines += 1;
-                    let n = |k: &str| v["rust"][k].as_array().map_or(0, Vec::len);
-                    props_moved += n("propTransferred");
-                    live_moved += n("live") + n("liveChanging");
-                    match v["rust"]["refines"].as_bool() == Some(true) {
-                        true => refining += 1,
-                        false => {
-                            failing += 1;
-                            planted_failing += usize::from(planted);
-                        }
+    // Pairs with an invariant, those z3 ran on, and those it establishes for any number of rows.
+    let (mut invariants, mut proved, mut by_z3) = (0, 0, 0);
+    // A planted fault of the Rust code for the comparison to find (`RDRA_LEAN_REFINES_PLANT`,
+    // as `symmetry::dropped` names it), applied to every pair.
+    let plant = std::env::var("RDRA_LEAN_REFINES_PLANT").ok();
+    let mut take = |name: &str,
+                    low: &SemanticModel,
+                    high: &SemanticModel,
+                    b: &Bounds,
+                    planted: bool,
+                    prove: bool| {
+        let got = match &plant {
+            Some(p) => crate::lifecycle::explore::symmetry::witnesses::dropping(p, || {
+                line(name, low, high, b, prove)
+            }),
+            None => line(name, low, high, b, prove),
+        };
+        match got {
+            Ok(v) => {
+                writeln!(out, "{v}").expect("a line");
+                written_lines += 1;
+                let n = |k: &str| v["rust"][k].as_array().map_or(0, Vec::len);
+                props_moved += n("propTransferred");
+                if !v["invariant"].is_null() {
+                    invariants += 1;
+                }
+                if !v["rust"]["inv"]["z3"].is_null() {
+                    proved += 1;
+                    by_z3 += usize::from(v["rust"]["inv"]["z3"]["refines"] == true);
+                }
+                live_moved += n("live") + n("liveChanging");
+                match v["rust"]["refines"].as_bool() == Some(true) {
+                    true => refining += 1,
+                    false => {
+                        failing += 1;
+                        planted_failing += usize::from(planted);
                     }
                 }
-                Err(why) => *skipped.entry(why).or_default() += 1,
             }
-        };
+            Err(why) => *skipped.entry(why).or_default() += 1,
+        }
+    };
     for (name, low, high) in written() {
         for b in [bounds(1, 5), bounds(2, 3)] {
             let at = format!("{name} at {} instances, int max {}", b.instances, b.int_max);
-            take(&at, &low, &high, &b, false);
+            take(&at, &low, &high, &b, false, true);
         }
     }
     let mut unbuilt = 0;
@@ -421,11 +516,13 @@ fn dump_refinement_pairs() {
                 (Plant::Step, " step plant"),
                 (Plant::Stutter, " stutter plant"),
                 (Plant::Variant, " variant plant"),
+                (Plant::Invariant, " invariant plant"),
             ] {
                 // A third of the clean pairs: the drawn models refine, and the plants are rarer.
                 // A sixth for the variant's plant, whose pairs refine as the clean ones do.
                 if matches!(plant, Plant::None) && seed % 3 != 0
                     || matches!(plant, Plant::Variant) && seed % 6 != 1
+                    || matches!(plant, Plant::Invariant) && seed % 6 != 2
                 {
                     continue;
                 }
@@ -442,11 +539,15 @@ fn dump_refinement_pairs() {
                     &high,
                     &b,
                     !matches!(plant, Plant::None),
+                    // z3 on the clean pairs of every other kept seed, and on every pair whose
+                    // invariant is planted.
+                    matches!(plant, Plant::Invariant)
+                        || matches!(plant, Plant::None) && seed % 2 == 0,
                 );
             }
         }
     }
-    eprintln!("{written_lines} pairs written, {refining} refine, {failing} fail ({planted_failing} planted); {unbuilt} derived models do not build; {props_moved} always, stable, unchanged or precedes transferred, {live_moved} eventually or leads_to");
+    eprintln!("{written_lines} pairs written, {refining} refine, {failing} fail ({planted_failing} planted); {unbuilt} derived models do not build; {props_moved} always, stable, unchanged or precedes transferred, {live_moved} eventually or leads_to; {invariants} with an invariant, z3 on {proved}, which establishes {by_z3} for any number of rows");
     for (why, n) in &skipped {
         eprintln!("  skipped {n}: {why}");
     }

@@ -17,6 +17,8 @@ mod encode;
 #[cfg(not(kani))]
 mod explored;
 mod mine;
+#[cfg(not(kani))]
+mod refine;
 mod smt;
 mod solver;
 mod strengthen;
@@ -25,6 +27,8 @@ mod uniform;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(not(kani))]
+pub use refine::{prove_refinement, Obligation, Refinement, Spec, Target, Validated};
 #[cfg(test)]
 pub(crate) use solver::Plant;
 pub use solver::{Sat, Solver, SolverError, SMT_DUMP_ENV, Z3};
@@ -440,15 +444,35 @@ pub fn prove_offered<S: Solver + Send>(
     options: ProveOptions,
     offer: Option<&Certificate>,
 ) -> Result<Certified, SolverError> {
+    prove_kept(ts, twin, rules, refuted, solvers, options, offer, false).map(|(c, _)| c)
+}
+
+/// `prove_offered`, with the lemmas the proof kept, as formulas: with the proved rules, they
+/// are the kept set K, which is inductive (`refine.rs` assumes it). With `helpers_only`, the
+/// candidates are the rules and the helper lemmas every model gets (`lemmas`), with no mined
+/// lemma and no lemma from a CTI: the rules must then be inductive as the user stated them,
+/// up to those structural facts. The miner still runs, for the checks of the kept set.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn prove_kept<S: Solver + Send>(
+    ts: &TransitionSystem,
+    twin: Option<&TransitionSystem>,
+    rules: &[usize],
+    refuted: &BTreeSet<usize>,
+    solvers: &mut [S],
+    options: ProveOptions,
+    offer: Option<&Certificate>,
+    helpers_only: bool,
+) -> Result<(Certified, Vec<(String, Formula)>), SolverError> {
     assert!(!solvers.is_empty(), "a proof needs a solver");
     if let Some(why) = premise(&mut solvers[0], &Enc { ts }, options.rlimit)? {
-        return Ok(unfounded(ts, rules, refuted, why));
+        return Ok((unfounded(ts, rules, refuted, why), Vec::new()));
     }
     let (mined, reached) = mine::mine(ts, twin, rules);
     #[cfg(kani)]
     let _ = reached;
     let mined: Vec<(Origin, Formula, u8)> = mined
         .into_iter()
+        .filter(|_| !helpers_only)
         .map(|m| (Origin::Lemma(m.text), m.formula, m.wait))
         .collect();
     let mut extra: Vec<(String, Formula)> = Vec::new();
@@ -460,7 +484,7 @@ pub fn prove_offered<S: Solver + Send>(
             .into_iter()
             .filter(|(t, _)| !extra.iter().any(|(u, _)| u == t))
             .collect();
-        if new.is_empty() || round == STRENGTHEN_ROUNDS {
+        if new.is_empty() || round == STRENGTHEN_ROUNDS || helpers_only {
             #[cfg(not(kani))]
             certify(
                 ts,
@@ -473,9 +497,7 @@ pub fn prove_offered<S: Solver + Send>(
                 &reached,
                 &mut certified.proof,
             );
-            #[cfg(kani)]
-            let _ = kept;
-            return Ok(certified);
+            return Ok((certified, kept));
         }
         extra.extend(new);
     }
