@@ -1963,14 +1963,17 @@ model can leave its image (a `note:` with the trace to it). A `variant:` line on
 what the check read.
 
 After a passing check, `refines` decides the refined model's state rules, `after`
-assertions, and `eventually` and `leads_to` properties by a search of that model at the same
-bounds, the last under `WF_vars(Next)` alone (each property's `.fair` dropped), and prints one
+assertions, and temporal properties by a search of that model at the same bounds, `eventually`
+and `leads_to` under `WF_vars(Next)` alone (each property's `.fair` dropped), and prints one
 stdout line per check ([The transfer](./theory/refinement.md#the-implementation)):
 
 - `transferred: <name>: ...` when the refined model's search finds it holding. A state rule
   then holds on every reachable state of this model, read through the map (R2); an `after`
   assertion holds after every step of the use cases mapped to its use case that changes the
-  image (R3a). The claim is for the `bounds:` line's bounds.
+  image (R3a). An `always` holds on every reachable state of this model, read through the map
+  (R2); a `stable` or `unchanged` of every step of this model, a stutter included (R3); a
+  `precedes` of every finite trace of this model (R4a). The claim is for the `bounds:` line's
+  bounds.
 - `transferred: <name>: holds of this model under WF_vars(Next), ... (R15′)` for an `eventually`
   or `leads_to` the refined model holds, when the variant falls on every stutter step, every
   mapped step that changes this model's state changes the image, and this model stops only
@@ -1980,9 +1983,8 @@ stdout line per check ([The transfer](./theory/refinement.md#the-implementation)
 - `not transferred: <name>: ...` when the refined model breaks it (its counterexample follows
   on stderr), when that model's search stopped at a cap, for a liveness property without a
   variant, with a variant that fails or a mapped step that leaves the image, or that the
-  refined model holds only under its `.fair(...)`, and for each other temporal property and
-  `can_reach` goal of the refined model, with the reason. Decide these with `verify` on this
-  model.
+  refined model holds only under its `.fair(...)`, and for each `can_reach` goal of the
+  refined model, with the reason. Decide these with `verify` on this model.
 
 A failed check transfers nothing.
 
@@ -1992,9 +1994,11 @@ refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
 variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
-transfer: the refined model's state rules, `after` assertions and liveness properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a, R14′ and R15′ of docs/theory/refinement.md)
+transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)
 transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
+transferred: PaidStaysPaid: holds of every step of this model, a stutter included, read through the mapping (R3)
+transferred: PaidBeforeConfirmed: holds of every finite trace of this model, read through the mapping (R4a)
 transferred: PlacedConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 transferred: OrderConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 OK: no errors within 1 instance per entity, Int 0..5

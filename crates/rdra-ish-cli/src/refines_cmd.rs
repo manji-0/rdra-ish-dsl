@@ -8,7 +8,7 @@ use anyhow::{bail, Result};
 use rdra_ish_core::lifecycle::refines::{
     Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept, Outcome, Pair, Problem, Transfer,
 };
-use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally};
+use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally, LtlKind};
 use rdra_ish_core::memory::MemorySize;
 use rdra_ish_core::{format_location, load_project, Project, ResolvedProgram, SemanticModel};
 
@@ -189,7 +189,7 @@ fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticMode
     let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     match t.complete {
         true => eprintln!(
-            "transfer: the refined model's state rules, `after` assertions and liveness properties, decided by its own search ({}) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a, R14′ and R15′ of docs/theory/refinement.md)",
+            "transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search ({}) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)",
             plural(t.states, "state")
         ),
         false => eprintln!(
@@ -210,6 +210,33 @@ fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticMode
                 on.use_case,
                 on.low.join(", ")
             ),
+        };
+        match &c.verdict {
+            HighVerdict::Holds => println!("transferred: {}: {what}", c.name),
+            HighVerdict::Undecided => println!(
+                "not transferred: {}: undecided on the refined model, whose search stopped at a cap",
+                c.name
+            ),
+            HighVerdict::Broken(d) => {
+                println!(
+                    "not transferred: {}: the refined model breaks it, so nothing follows for this model; decide it here with `verify`",
+                    c.name
+                );
+                if let Some(text) = render_violation(program, model, d, TraceSource::Bfs) {
+                    eprintln!("in the refined model: {text}");
+                }
+            }
+        }
+    }
+    for c in &t.props {
+        let what = match c.kind {
+            LtlKind::Always => {
+                "holds on every reachable state of this model, read through the mapping (R2)"
+            }
+            LtlKind::Stable | LtlKind::Unchanged => {
+                "holds of every step of this model, a stutter included, read through the mapping (R3)"
+            }
+            _ => "holds of every finite trace of this model, read through the mapping (R4a)",
         };
         match &c.verdict {
             HighVerdict::Holds => println!("transferred: {}: {what}", c.name),
@@ -263,9 +290,6 @@ fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticMode
     }
     for (name, why) in &t.kept {
         let why = match why {
-            Kept::Property => {
-                "`refines` does not carry the refined model's temporal properties yet"
-            }
             Kept::CanReach => {
                 "a `can_reach` goal does not transfer (refinement keeps every path, not some path)"
             }

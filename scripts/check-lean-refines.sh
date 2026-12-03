@@ -144,6 +144,23 @@ plants.append(("live transferred", l))
 l = first(lambda l: l["rust"]["liveChanging"])
 l["rust"]["live"], l["rust"]["liveChanging"] = l["rust"]["liveChanging"], []
 plants.append(("live transferred", l))
+# The high-level model's properties, which Lean decides itself. Rust's search finds a liveness
+# property broken that holds.
+l = first(lambda l: l["rust"]["liveHolds"])
+l["rust"]["liveBroken"].append(l["rust"]["liveHolds"].pop())
+plants.append(("H liveness", l))
+# It finds an `always`, `stable`, `unchanged` or `precedes` broken that holds.
+l = first(lambda l: l["rust"]["propHolds"])
+l["rust"]["propBroken"].append(l["rust"]["propHolds"].pop())
+plants.append(("H properties", l))
+# `refines` transfers one the high-level model breaks.
+l = first(lambda l: refining(l) and l["rust"]["propBroken"])
+l["rust"]["propTransferred"].append(l["rust"]["propBroken"][0])
+plants.append(("properties transferred", l))
+# It drops one that transfers.
+l = first(lambda l: l["rust"]["propTransferred"])
+l["rust"]["propTransferred"].pop()
+plants.append(("properties transferred", l))
 for n, (part, line) in enumerate(plants):
     with open(f"{work}/planted-{n}.jsonl", "w") as f:
         f.write(json.dumps(line) + "\n")
@@ -163,4 +180,36 @@ for planted in "$work"/planted-*.jsonl; do
   fi
   echo "planted ($part): $(grep '^differs: ' <<<"$out")"
 done
+# A binding misread: `.present()` flipped on every `eventually` and `leads_to` of the high-level
+# models, with Rust's verdicts kept. Lean must find the verdict of some line changed (few
+# high-level models have a goal its base values meet; `check-lean-deep.sh` plants the misreads
+# on many more).
+python3 -I - "$dump" "$work/misread.jsonl" <<'PY'
+import json
+import sys
+
+out = []
+for raw in open(sys.argv[1]):
+    l = json.loads(raw)
+    hit = False
+    for p in l["high"]["props"]:
+        if list(p["kind"])[0] in ("eventually", "leadsTo"):
+            p["present"] = not p["present"]
+            hit = True
+    if hit:
+        out.append(l)
+with open(sys.argv[2], "w") as f:
+    f.writelines(json.dumps(l) + "\n" for l in out)
+PY
+if out=$("$check" "$work/misread.jsonl" 2>&1); then
+  echo "check-lean-refines: a misread .present() was accepted" >&2
+  exit 1
+fi
+reported=$(grep -c '^differs: .*H liveness' <<<"$out" || true)
+if (( reported < 1 )); then
+  echo "check-lean-refines: $reported lines with a misread .present() reported:" >&2
+  echo "$out" >&2
+  exit 1
+fi
+echo "planted (a misread .present(), $(wc -l <"$work/misread.jsonl" | tr -d ' ') lines): $reported differ"
 echo "check-lean-refines: every pair agrees, every planted fault reported"

@@ -4,6 +4,22 @@
 
 ### Added
 
+- Temporal properties in the Lean deep embedding, and their transfer by `rdra-ish refines`
+  (#683, fourth step). `Model.props` holds a model's `always`, `eventually`, `leads_to`,
+  `stable`, `unchanged`, `precedes` and `can_reach` properties, with their `.along` links and
+  `.present()`; `Deep/Temporal.lean` gives each its meaning per binding (D18 to D22, the
+  liveness forms under `WF_vars(Next)`) and a decision on an explored graph
+  (`proofs/lean/RdraIsh/GraphCheck.lean`), proved sound (`Property.decide_sound`).
+  `scripts/check-lean-deep.sh` holds the engine's verdicts on every dumped model's properties
+  to Lean's (450 properties, among them those of a new generator of property models), and
+  plants a flipped verdict and three misread bindings. `refines` now transfers the refined
+  model's `always` (R2), `stable` and `unchanged` (R3, on every step, the stutters included)
+  and `precedes` (R4a, on every trace) properties that hold there, with the refinement alone;
+  `Deep.Refines.check_always`, `::check_stepProp` and `::check_precedes` prove it. Lean decides
+  the refined model's liveness verdicts itself: `Deep.Refines.check_prop_leadsTo` no longer
+  takes them as a hypothesis, and `scripts/check-lean-refines.sh` compares them with Rust's.
+  The order sample's refined model gains a `stable` and a `precedes`, which transfer.
+
 - `entity X "…" @per(Parent) { … }` (#689): each `Parent` row has exactly one `X` row from the
   start, joined 1:1, at the status `none "Not issued"`, which use cases leave by a
   `transitions` arm instead of `creates`. It is sugar for the explicit encoding (`none` first

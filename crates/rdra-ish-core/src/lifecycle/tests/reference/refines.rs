@@ -10,13 +10,15 @@
 //! the deep model's indices, the side conditions of the liveness transfer that the search of
 //! the low-level model found (`LiveSide`), the `eventually` and `leads_to` properties of the
 //! high-level model that hold there under `WF_vars(Next)` alone, and those `refines` transfers
-//! in each form. Lean explores both models by `Model.succ` and must decide the same; it takes
-//! the high-level model's liveness verdicts as given, the deep embedding having no temporal
-//! properties.
+//! in each form; and the high-level model's `always`, `stable`, `unchanged` and `precedes`
+//! properties that hold, those broken, and those transferred. Lean explores both models by
+//! `Model.succ` and must decide the same, the high-level model's property verdicts included,
+//! which it decides itself (`Deep/Temporal.lean`); a pair whose high-level model has a property
+//! outside the deep fragment is left out.
 //!
 //! The pairs are the hand-written ones of `crates/rdra-ish-cli/tests/fixtures/refines` and the
 //! sample `samples/formal-verification/refines_order*.rdra`, and pairs drawn from the random
-//! models of `gen.rs`: the low-level model is the drawn one with a column `rf` added to entity
+//! models of `gen.rs` (`gen::prop_model` among them, for properties of every form): the low-level model is the drawn one with a column `rf` added to entity
 //! `A` and a use case `RfStep` that moves it, a stutter, and maps everything else to itself,
 //! with the variant `A.rf == r0`, which `RfStep` lowers. Three faults are planted in copies of
 //! it: a mapped `transitions` arm that writes another value, `RfStep` moving a mapped column as
@@ -33,67 +35,9 @@ use super::{bounds, gen, repo_root, try_model, Bounds, MOST_STATES};
 use crate::lifecycle::refines::{FailureKind, HighVerdict, LiveForm, Pair};
 use crate::lifecycle::types::VarKind;
 use crate::lifecycle::Caps;
-use crate::model::{CmpOpModel, EffectValue, RefinesLow, SemanticModel, TemporalExpr, TemporalRhs};
-use crate::semref::{Col, RefModel, Ty};
-
-/// A value of a comparison in the deep model's JSON, read against the column's type.
-fn deep_val(c: &Col, v: &EffectValue) -> Result<Value, String> {
-    Ok(match (&c.ty, v) {
-        (_, EffectValue::Null) => json!("null"),
-        (_, EffectValue::Present) => json!("present"),
-        (_, EffectValue::Bool(b)) => json!({ "bool": { "b": b } }),
-        (_, EffectValue::Int(n)) => json!({ "int": { "n": n } }),
-        (Ty::Enum(vs) | Ty::Variation(vs), EffectValue::EnumVariant(name)) => {
-            let found = (vs.iter().find(|v| *v == name))
-                .or_else(|| vs.iter().find(|v| v.eq_ignore_ascii_case(name)))
-                .ok_or("a variant value outside its column")?;
-            json!({ "enum": { "name": found } })
-        }
-        _ => return Err("a variant value of another type".into()),
-    })
-}
-
-/// A condition of `.variant(...)` on rows with the columns `cols` as the deep model's `Expr`: written
-/// apart from the build, from the condition as the model reads it.
-fn deep_cond(cols: &[Col], x: &TemporalExpr) -> Result<Value, String> {
-    Ok(match x {
-        TemporalExpr::Not(e) => json!({ "not": { "e": deep_cond(cols, e)? } }),
-        TemporalExpr::And(a, b) => {
-            json!({ "and": { "a": deep_cond(cols, a)?, "b": deep_cond(cols, b)? } })
-        }
-        TemporalExpr::Or(a, b) => {
-            json!({ "or": { "a": deep_cond(cols, a)?, "b": deep_cond(cols, b)? } })
-        }
-        TemporalExpr::Atom(a) => {
-            let index = |name: &str| {
-                (cols.iter())
-                    .position(|c| c.name == name && c.ty != Ty::Unread)
-                    .ok_or_else(|| "a variant column with no variable".to_string())
-            };
-            let col = index(&a.column)?;
-            let op = match a.op {
-                CmpOpModel::Eq | CmpOpModel::In => "eq",
-                CmpOpModel::Ne | CmpOpModel::NotIn => "ne",
-                CmpOpModel::Lt => "lt",
-                CmpOpModel::Le => "le",
-                CmpOpModel::Gt => "gt",
-                CmpOpModel::Ge => "ge",
-            };
-            let rhs = match &a.rhs {
-                TemporalRhs::Value(v) => json!({ "lit": { "v": deep_val(&cols[col], v)? } }),
-                TemporalRhs::IntLit(n) => json!({ "lit": { "v": { "int": { "n": n } } } }),
-                TemporalRhs::Values(vs) => {
-                    let vs: Vec<Value> = (vs.iter())
-                        .map(|v| deep_val(&cols[col], v))
-                        .collect::<Result<_, _>>()?;
-                    json!({ "set": { "isIn": a.op == CmpOpModel::In, "vs": vs } })
-                }
-                TemporalRhs::Column { column, .. } => json!({ "col": { "i": index(column)? } }),
-            };
-            json!({ "atom": { "a": { "col": col, "op": op, "rhs": rhs } } })
-        }
-    })
-}
+use crate::model::{RefinesLow, SemanticModel};
+use crate::semref::deep_cond;
+use crate::semref::RefModel;
 
 /// The most states of a pair's low-level model: Lean's search and check hold states in lists,
 /// whose lookups make them quadratic in the states, and a few drawn models of 2000 states
@@ -119,6 +63,12 @@ fn line(
     let rl = RefModel::read(low, |id| slots_of(&pair.low, id), int_max)?;
     let rh = RefModel::read(high, |id| slots_of(&pair.high, id), int_max)?;
     let (dl, dh) = (rl.to_deep_json(low)?, rh.to_deep_json(high)?);
+    // Lean decides `H`'s properties itself, so every one must be in its fragment.
+    if let Some((name, why)) = rh.props_left_out(high).into_iter().next() {
+        return Err(format!(
+            "a property outside the deep fragment ({name}): {why}"
+        ));
+    }
     let out = pair.check(Caps::new(usize::MAX, MOST_STATES));
     if !out.complete || out.states > MOST_PAIR_STATES {
         return Err(format!("more than {MOST_PAIR_STATES} states"));
@@ -204,6 +154,16 @@ fn line(
     let holds = by(&|v| *v == HighVerdict::Holds);
     let broken = by(&|v| matches!(v, HighVerdict::Broken(_)));
     let transferred: Vec<&str> = t.transferred().map(|c| c.name.as_str()).collect();
+    // `H`'s `always`, `stable`, `unchanged` and `precedes`, and those transferred.
+    let props_by = |want: &dyn Fn(&HighVerdict) -> bool| -> Vec<&str> {
+        (t.props.iter())
+            .filter(|c| want(&c.verdict))
+            .map(|c| c.name.as_str())
+            .collect()
+    };
+    let prop_holds = props_by(&|v| *v == HighVerdict::Holds);
+    let prop_broken = props_by(&|v| matches!(v, HighVerdict::Broken(_)));
+    let prop_transferred: Vec<&str> = t.props_transferred().map(|c| c.name.as_str()).collect();
     let failing: BTreeSet<&str> = (out.failures.iter())
         .filter(|f| f.kind != FailureKind::Init)
         .map(|f| f.action.as_str())
@@ -224,6 +184,10 @@ fn line(
     let side = out.live.as_ref();
     let live_holds: Vec<&str> = (t.live.iter())
         .filter(|c| c.verdict == HighVerdict::Holds)
+        .map(|c| c.name.as_str())
+        .collect();
+    let live_broken: Vec<&str> = (t.live.iter())
+        .filter(|c| matches!(c.verdict, HighVerdict::Broken(_)))
         .map(|c| c.name.as_str())
         .collect();
     let live_in = |form: LiveForm| -> Vec<&str> {
@@ -252,6 +216,10 @@ fn line(
             "imageMoves": side.map(|s| s.still.is_none()),
             "deadlockFree": side.map(|s| s.stuck.is_none()),
             "liveHolds": live_holds,
+            "liveBroken": live_broken,
+            "propHolds": prop_holds,
+            "propBroken": prop_broken,
+            "propTransferred": prop_transferred,
             "live": live_in(LiveForm::WfNext),
             "liveChanging": live_in(LiveForm::Changing),
         },
@@ -406,12 +374,17 @@ fn dump_refinement_pairs() {
     let mut out = std::io::BufWriter::new(std::fs::File::create(path).expect("the output"));
     let mut skipped = std::collections::BTreeMap::<String, usize>::new();
     let (mut written_lines, mut refining, mut failing, mut planted_failing) = (0, 0, 0, 0);
+    // `H`'s safety properties transferred, and its liveness properties transferred.
+    let (mut props_moved, mut live_moved) = (0, 0);
     let mut take =
         |name: &str, low: &SemanticModel, high: &SemanticModel, b: &Bounds, planted: bool| {
             match line(name, low, high, b) {
                 Ok(v) => {
                     writeln!(out, "{v}").expect("a line");
                     written_lines += 1;
+                    let n = |k: &str| v["rust"][k].as_array().map_or(0, Vec::len);
+                    props_moved += n("propTransferred");
+                    live_moved += n("live") + n("liveChanging");
                     match v["rust"]["refines"].as_bool() == Some(true) {
                         true => refining += 1,
                         false => {
@@ -436,6 +409,7 @@ fn dump_refinement_pairs() {
         ("random", gen::model as fn(u64) -> _),
         ("keyed", gen::keyed_model),
         ("variant", gen::variant_model),
+        ("prop", gen::prop_model),
     ] {
         for seed in 0..seeds {
             let (src, b) = gen(seed);
@@ -472,7 +446,7 @@ fn dump_refinement_pairs() {
             }
         }
     }
-    eprintln!("{written_lines} pairs written, {refining} refine, {failing} fail ({planted_failing} planted); {unbuilt} derived models do not build");
+    eprintln!("{written_lines} pairs written, {refining} refine, {failing} fail ({planted_failing} planted); {unbuilt} derived models do not build; {props_moved} always, stable, unchanged or precedes transferred, {live_moved} eventually or leads_to");
     for (why, n) in &skipped {
         eprintln!("  skipped {n}: {why}");
     }
@@ -480,5 +454,9 @@ fn dump_refinement_pairs() {
     assert!(
         refining >= 20 && planted_failing >= 20,
         "{refining} refine, {planted_failing} planted fail"
+    );
+    assert!(
+        props_moved >= 20 && live_moved >= 20,
+        "{props_moved} safety properties transferred, {live_moved} liveness properties"
     );
 }

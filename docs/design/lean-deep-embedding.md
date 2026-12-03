@@ -99,9 +99,9 @@ and of its reading of the property's bindings (D18, D21) against a proved one. B
 corpus's properties, 100 seeds of `gen::prop_model` (a keyed model with one to four properties
 of random forms over one entity, or over the parent and the child, linked by `.along(B, A)` or
 not, with `.present()` at times) give properties of every form; `dump_deep_models` asserts at
-least 100 holding, 100 broken and 20 of each form. On 2026-12-03: 1,678 models, 444 properties
-in 211 of them, 263 holding and 181 broken (66 `always`, 69 `eventually`, 124 `leads_to`, 50
-`stable`, 43 `unchanged`, 51 `precedes`, 41 `can_reach`; 39 with an `.along` link), no line
+least 100 holding, 100 broken and 20 of each form. On 2026-12-03: 1,678 models, 450 properties
+in 211 of them, 269 holding and 181 broken (66 `always`, 69 `eventually`, 124 `leads_to`, 53
+`stable`, 43 `unchanged`, 54 `precedes`, 41 `can_reach`; 39 with an `.along` link), no line
 differs, and the properties add under a second to the twenty-five. Four plants hold it: a
 holding property reported broken (the one-line plant above), and, on every line where each
 applies, a property's link dropped (6 of 31 lines differ), an atom read on another binder's row

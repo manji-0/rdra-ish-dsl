@@ -55,9 +55,11 @@ refines: samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
 variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
-transfer: the refined model's state rules, `after` assertions and liveness properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a, R14′ and R15′ of docs/theory/refinement.md)
+transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)
 transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
+transferred: PaidStaysPaid: holds of every step of this model, a stutter included, read through the mapping (R3)
+transferred: PaidBeforeConfirmed: holds of every finite trace of this model, read through the mapping (R4a)
 transferred: PlacedConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 transferred: OrderConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 OK: no errors within 1 instance per entity, Int 0..5
@@ -72,12 +74,14 @@ or a mapping error (`RefinesUnmapped`, `RefinesUnknownName`, `RefinesDomainMisma
 the bounds the `bounds:` line names.
 
 After a passing check `refines` decides the other model's state rules, `after` assertions,
-and, under `WF_vars(Next)` alone, `eventually` and `leads_to` properties there, and reports
-them for this one:
+`always`, `stable`, `unchanged` and `precedes` properties, and, under `WF_vars(Next)` alone,
+`eventually` and `leads_to` properties there, and reports them for this one:
 
 - `transferred: <name>` holds of this model at the `bounds:` line's bounds, read on its rows
   through the map: a state rule on every reachable state, an `after` assertion after every
-  step of the use cases mapped to its use case that changes the mapped columns. Report it as
+  step of the use cases mapped to its use case that changes the mapped columns, an `always`
+  on every reachable state, a `stable` or `unchanged` on every step (the stutters too), a
+  `precedes` on every trace. Report it as
   "holds by refinement", not as a rule of this model. A liveness property transferred `under
   WF_vars(Next) (R15′)` holds of every behaviour of this model that keeps moving while it can;
   one transferred `on every behaviour of this model that never stops (R14′)` says nothing of a
@@ -86,8 +90,8 @@ them for this one:
 - `not transferred: <name>` says nothing about this model: the other model breaks the rule
   (its counterexample follows), its search stopped, a liveness property has no variant, a
   failed one, or a mapped step that leaves the other model's state unchanged (a `note:`), the
-  other model needs the property's `.fair(...)`, or the check is another temporal property or a
-  `can_reach` goal, which needs this model's own `verify`.
+  other model needs the property's `.fair(...)`, or the check is a `can_reach` goal, which
+  needs this model's own `verify`.
 
 Run `verify` on this model for its own rules, its temporal properties, and its `can_reach`
 goals. `--no-transfer` stops after the check.

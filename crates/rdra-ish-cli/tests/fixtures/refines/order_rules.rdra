@@ -1,5 +1,7 @@
-// order.rdra with a rule and an `after` assertion it breaks, and two properties: transfer.rdra
-// refines it, and `refines` transfers its first `after` assertion and nothing for the rest.
+// order.rdra with a rule and an `after` assertion it breaks, and four properties: transfer.rdra
+// refines it, and `refines` transfers its first `after` assertion and the `unchanged` it holds,
+// and nothing for the rest: the `precedes` it breaks, the `leads_to` (no variant) and the
+// `can_reach`.
 entity Order "Order" {
   id: Int @pk
   status: Enum(draft, placed, confirmed) @default(draft)
@@ -25,6 +27,12 @@ after(Confirm).assert(Order.status == confirmed)
 
 forbidden(Order, Order.status == confirmed)
 after(Place).assert(Order.status == confirmed)
+
+property ConfirmedKept "a confirmed order stays confirmed"
+  unchanged(Order.status).when(Order.status == confirmed)
+
+property ConfirmedFirst "no order is placed before it is confirmed"
+  precedes(Order.status == confirmed, Order.status == placed)
 
 property PlacedLeadsToConfirmed "a placed order is confirmed"
   leads_to(Order.status == placed, Order.status == confirmed)

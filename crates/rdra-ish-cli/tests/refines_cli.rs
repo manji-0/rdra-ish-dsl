@@ -46,7 +46,8 @@ fn errors(stderr: &str) -> Vec<String> {
 /// The sample refines its use-case level: every step of RecvPlaceAck, Pay and RecvConfirmOk is
 /// a step of Place, Pay and Confirm, and the two sends write only `request`, which the mapping
 /// drops, so Lemma P2 discharges them without comparing a step. The use-case level's rule and
-/// `after` assertion hold there, so they hold here read through the mapping (R2, R3a). Each
+/// `after` assertion hold there, so they hold here read through the mapping (R2, R3a), and so
+/// do its `stable` and `precedes` properties (R3, R4a). Each
 /// send lowers the variant, the orders with no request out, and the use-case level's two
 /// liveness properties hold there under WF_vars(Next), so they hold here under this model's
 /// (R15′).
@@ -62,6 +63,8 @@ fn the_sample_refines_its_use_case_level() {
         "\
 transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
+transferred: PaidStaysPaid: holds of every step of this model, a stutter included, read through the mapping (R3)
+transferred: PaidBeforeConfirmed: holds of every finite trace of this model, read through the mapping (R4a)
 transferred: PlacedConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 transferred: OrderConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 OK: no errors within 1 instance per entity, Int 0..5
@@ -74,7 +77,7 @@ refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
 variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
-transfer: the refined model's state rules, `after` assertions and liveness properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a, R14′ and R15′ of docs/theory/refinement.md)
+transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)
 "
     );
     // At two instances per entity both models are built with two slots of `Order`.
@@ -89,6 +92,8 @@ transfer: the refined model's state rules, `after` assertions and liveness prope
         [
             "Forbidden_Order_0",
             "AfterAssert_Confirm_0",
+            "PaidStaysPaid",
+            "PaidBeforeConfirmed",
             "PlacedConfirmed",
             "OrderConfirmed"
         ]
@@ -118,9 +123,10 @@ fn transfer(stdout: &str) -> (Vec<&str>, Vec<&str>) {
     (names("transferred: "), names("not transferred: "))
 }
 
-/// A rule the refined model breaks transfers nothing: its counterexample in the refined model
-/// is printed and the run still passes, since the refinement holds. Its temporal properties
-/// are left to this model.
+/// A rule or property the refined model breaks transfers nothing: its counterexample in the
+/// refined model is printed and the run still passes, since the refinement holds. An
+/// `unchanged` it holds transfers to every step of this model (R3); its `leads_to` without a
+/// variant and its `can_reach` are left to this model.
 #[test]
 fn a_rule_the_refined_model_breaks_does_not_transfer() {
     let (code, stdout, stderr) = refines(&fixture("transfer"), &[]);
@@ -128,14 +134,23 @@ fn a_rule_the_refined_model_breaks_does_not_transfer() {
     assert_eq!(
         transfer(&stdout),
         (
-            vec!["AfterAssert_Confirm_0"],
+            vec!["AfterAssert_Confirm_0", "ConfirmedKept"],
             vec![
                 "Forbidden_Order_0",
                 "AfterAssert_Place_1",
+                "ConfirmedFirst",
                 "PlacedLeadsToConfirmed",
                 "CanConfirm"
             ]
         )
+    );
+    assert!(
+        stdout.contains("transferred: ConfirmedKept: holds of every step of this model, a stutter included, read through the mapping (R3)\n"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("in the refined model: property ConfirmedFirst is violated"),
+        "{stderr}"
     );
     assert!(
         stdout.contains("not transferred: Forbidden_Order_0: the refined model breaks it, so nothing follows for this model; decide it here with `verify`\n"),
@@ -152,7 +167,7 @@ fn a_rule_the_refined_model_breaks_does_not_transfer() {
     let file = fixture("order_rules");
     assert!(
         stderr.contains(&format!(
-            "in the refined model: invariant Forbidden_Order_0 is violated: forbidden state is reachable: status=confirmed witnessed by status=confirmed\n  rule: {file}:26:1\n  counterexample (3 steps):\n"
+            "in the refined model: invariant Forbidden_Order_0 is violated: forbidden state is reachable: status=confirmed witnessed by status=confirmed\n  rule: {file}:28:1\n  counterexample (3 steps):\n"
         )),
         "{stderr}"
     );
