@@ -2324,6 +2324,16 @@ refines("order.rdra")
   `SendPlace` takes an order's one request out, so the orders with no request out fall by
   one. A name, a mark, a comparison of two entities' columns, or a second `.variant` is
   `RefinesMapForm`.
+- `.invariant(r, ...)`, optionally followed by `.when(g, ...)`, declares a condition of an
+  invariant of this model, read as the rule `invariant(E).when(g...).then(r...)` is: every
+  present row of the entity they read that meets every `g` meets every `r`. Each argument is a
+  comparison of a column of that one entity. A block may give several; the invariant is all of
+  them. With it, `refines` proves the invariant inductive and checks the refinement action by
+  action on its states, with z3 for any number of rows, instead of on a search
+  ([refinement.md](./theory/refinement.md#the-implementation)). For the model above,
+  `.invariant(Order.status == draft).when(Order.request == waiting)`: an order waits only to
+  be placed. A name, a mark, two entities, or a `.when` that does not follow an `.invariant`
+  is `RefinesMapForm`.
 - This model's names are resolved when it is read: an unknown one is `UndefinedSymbol` or
   `UnknownColumn`, and a name mapped twice `RefinesMappedTwice`. The other model's names are
   resolved by [`rdra-ish refines`](./cli-reference.md#refines), which reports a missing one

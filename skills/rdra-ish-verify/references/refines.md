@@ -46,17 +46,31 @@ refines("order.rdra")
   over: the number of rows that meet the conditions, summed, must fall on every stutter step.
   Count what each stutter uses up, such as the orders with no request out, which each send
   lowers.
+- `.invariant(r, ...)`, optionally followed by `.when(g, ...)`, states a fact of this model's
+  reachable rows, read as `invariant(E).when(g...).then(r...)`. Declare one when a mapped use
+  case reads less than the use case it maps to, and the difference holds only on the states
+  this model reaches: with it `refines` proves the refinement for any number of rows with z3,
+  use case by use case, instead of at the bounds by a search. Above, every waiting order is a
+  draft: `.invariant(Order.status == draft).when(Order.request == waiting)`.
 
-`samples/refines_order_protocol.rdra` refines `samples/refines_order.rdra`:
+`samples/refines_order_protocol.rdra` refines `samples/refines_order.rdra`. The protocol sample's `RecvConfirmOk` does not read `paid`, and `Confirm` needs it, so it
+declares that a placed order waits for confirmation only once paid. With z3 on PATH:
 
 ```text
 $ rdra-ish refines samples/refines_order_protocol.rdra
 refines: samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
+...
+invariant: inductive: Order.paid == true when Order.request == waiting, Order.status == placed
+invariant: lemma: an absent Order row holds base values
+invariant: lemma: no Order row is ever deleted
+invariant: Definition P under the invariant: initial states: map to initial states; RecvPlaceAck -> Place: holds; RecvConfirmOk -> Confirm: holds; Open -> Open: holds; Pay -> Pay: holds; SendPlace, SendConfirm: stutters discharged by their write sets (Lemma P2)
+invariant: the lifted conditions held to 18 native moves of this model at these bounds, from the 7 states its search reaches and the 12 states where the invariant and its lemmas hold, reached or not
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
+refinement: established by the invariant (R6), with z3, for any number of rows at Int 0..5
 variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
 transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)
-transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
+transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping, for any number of rows at Int 0..5 (R2 with the refinement by the invariant and the refined model's proof of it)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
 transferred: PaidStaysPaid: holds of every step of this model, a stutter included, read through the mapping (R3)
 transferred: PaidBeforeConfirmed: holds of every finite trace of this model, read through the mapping (R4a)
@@ -71,14 +85,24 @@ case; the trace of this model to it and the step it should have been follow),
 `error[RefinesVariant]` (a stutter step the variant does not fall on), `error[RefinesInit]`,
 or a mapping error (`RefinesUnmapped`, `RefinesUnknownName`, `RefinesDomainMismatch`,
 `RefinesUnsupported`), which stops the run before any state is explored. The verdict holds at
-the bounds the `bounds:` line names.
+the bounds the `bounds:` line names, unless the `refinement:` line says the invariant
+established it `for any number of rows`.
+
+With an invariant, its own failures come first: `error[RefinesInvariant]` (a step breaks a
+condition from a state of the invariant: strengthen or fix the condition),
+`error[RefinesInvariantInit]` (an initial state breaks it), and `error[RefinesLocalStep]` (from
+a state of the invariant, a mapped step is no step of its use case: the invariant is too weak,
+or the mapping is wrong; the state is shown). When the search still passes, the `refinement:`
+line says `by the search (R6a) at these bounds`, everything transfers at the bounds, and the run
+exits 1 for the invariant's error. Without z3 the invariant is checked on its states at the
+bounds (`--bounded` forces this), and the line says so.
 
 After a passing check `refines` decides the other model's state rules, `after` assertions,
 `always`, `stable`, `unchanged` and `precedes` properties, and, under `WF_vars(Next)` alone,
 `eventually` and `leads_to` properties there, and reports them for this one:
 
-- `transferred: <name>` holds of this model at the `bounds:` line's bounds, read on its rows
-  through the map: a state rule on every reachable state, an `after` assertion after every
+- `transferred: <name>` holds of this model at the `bounds:` line's bounds (for any number of
+  rows, when the line says so), read on its rows through the map: a state rule on every reachable state, an `after` assertion after every
   step of the use cases mapped to its use case that changes the mapped columns, an `always`
   on every reachable state, a `stable` or `unchanged` on every step (the stutters too), a
   `precedes` on every trace. Report it as

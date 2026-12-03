@@ -11,6 +11,9 @@ in their search form ([The implementation](#the-implementation)), and then repor
 `H`'s state rules, `after` assertions and `always`, `stable`, `unchanged` and `precedes`
 properties hold of `L` by R2, R3, R3a and R4a. With a variant it also checks items 5 and 6 and
 reports which of `H`'s `eventually` and `leads_to` properties hold of `L` by R14′ and R15′.
+With an invariant it checks item 4 in its local form (R6), with z3 for any number of rows, and
+reports which of `H`'s rules, proved by z3 for any number of rows too, hold of `L` for any
+number of rows (Corollary R2∞).
 The theorems are stated for any two labelled transition systems, so that the implementation
 can cite them whatever the shape of its states.
 
@@ -216,7 +219,31 @@ step from `Reach(L)`, which with (3) is `⊑ʳ`. ∎
 `Reach`, and (4) is (R-step) on `Reach(L)`. ∎
 
 So a BFS of `L` that checks (R-step) on each explored step is the check of R6 with the least
-`I`, and no inductive invariant can succeed where it fails.
+`I`, and no inductive invariant can succeed where it fails. The converse fails: an inductive
+`I` larger than `Reach(L)` may hold a state from which (4) fails, where the search, which
+reads only `Reach(L)`, passes. That is the incompleteness of a given invariant, not a fault of
+either check; a stronger `I` closes it.
+
+**Corollary R6b (safety through an invariant; `Refinement.lean::holds_of_inv`,
+`::reach_of_inv`).** With `I` as in R6, `Reach(L) ⊆ I`, and a state predicate `P` that holds on
+`Reach(H)` holds as `P ∘ f` on `Reach(L)`.
+
+*Proof.* The first is the induction in the proof of R6. The second is R6, then R2. ∎
+
+**Corollary R2∞ (every bound; `Refinement.lean::holds_map_family`,
+`RefinementProj.lean::holds_proj_family`).** Let `L_b` and `H_b` be families of systems indexed
+by a set `B` of bounds (slot counts per entity, an Int range), with maps `f_b` and one `g`, and
+`P_b` a state predicate of `H_b` for each `b`. If `L_b ⊑ʳ_{f_b,g} H_b` and `P_b` holds on
+`Reach(H_b)` for every `b ∈ B`, then `P_b ∘ f_b` holds on `Reach(L_b)` for every `b ∈ B`. In the
+projection instance the hypothesis on `L_b` is that of P1 at each `b`, with an invariant `I_b`.
+
+*Proof.* R2 at each `b`. ∎
+
+The two hypotheses must hold at the same bounds. A search of `L` gives the first at the bounds
+it ran at only, so a rule of `H` proved for any number of rows (z3.md, Theorem 1) transfers by a
+search only at those bounds. A proof of R6's conditions for any number of rows, which an SMT
+encoding whose rows are unbounded gives (z3.md, Proposition 2), gives the first for every slot
+count, and the composition then holds for every slot count.
 
 ## Liveness under a variant
 
@@ -585,10 +612,9 @@ finding, for `verify` on `H`.
 *Bounds.* Both verdicts are bounded: the refinement holds at the bounds the `bounds:` line
 names, and `H`'s verdict is taken at the bounds `H` was built at for it. So a transferred
 check holds of `L` at those bounds. `verify` may prove a rule of `H` for any number of rows
-with z3; that adds nothing here, because R2 needs `L ⊑ʳ H` at the same bounds, and the
-refinement check is a search at fixed bounds. A claim for every bound would need the
-refinement at every bound, which the local form of R6 (a user-given inductive invariant,
-item 4) could give and the search cannot.
+with z3; that adds nothing to a refinement by the search, because R2 needs `L ⊑ʳ H` at the same
+bounds (Corollary R2∞), and the search is at fixed bounds. A refinement by an invariant,
+proved with z3 for any number of rows, gives it at every slot count (below).
 
 *Not skipped.* `verify` on `L` still explores `L` for `L`'s own rules, even one that reads as
 a rule of `H` through `π`. Skipping it would need `L`'s rule to be shown equal to `P ∘ π`
@@ -674,6 +700,107 @@ from 1 to 0, `H`'s `leads_to(Order.status == placed, Order.status == confirmed)`
 `eventually(Order.status == confirmed)` transfer under the protocol model's `WF_vars(Next)`:
 every placed order of the protocol model is confirmed in the end, though the protocol model
 states neither property, and `verify` on it would need them written there to decide them.
+
+**The invariant (item 4 in its local form, R6).** The block may declare an invariant of `L`:
+
+```rdra
+refines("refines_order.rdra")
+  ...
+  .invariant(Order.paid == true)
+  .when(Order.request == waiting, Order.status == placed)
+```
+
+Each `.invariant(r, ...)`, with the `.when(g, ...)` that may follow it, is one condition: every
+present row of the entity they read that meets every `g` meets every `r`, the reading of the
+rule `invariant(E).when(g...).then(r...)` (D16). `I` is the set of states of `L` that meet every
+condition. This is the smallest form that states the invariants the projection instance needs,
+an implication between the columns of a row, in operands the language already has: a chain
+method takes comparisons only, not `or` or `not`, and a `.when` after an `.invariant` is the
+rule's own `.when ... .then`. A condition is built as the property `always(not (g...) or
+(r...))` over its entity (`refines.rs::with_conditions`), read as the variant's conditions
+are, and then held as a rule of `L` (`refines.rs::conditioned`). Not chosen: a condition
+across two entities (`.along`), which the property form reads but a one-binder rule of the
+prover does not; a list of `forbidden` combinations, which states the same per row but reads
+backwards; a `.variant`-style list of single comparisons, which cannot state an implication.
+
+`refines` then checks the refinement by R6 with `I`, action by action, with no search
+(`prove/refine.rs::prove_refinement`), over the encoding `prove` uses (z3.md), whose states
+hold any number of rows:
+
+1. *`I` is inductive*: `prove` proves the conditions as rules of `L`, with the helper lemmas
+   every model gets (an absent row holds base values, a row of an entity nothing deletes is
+   never deleted, a key never names a parent that does not exist yet) and no mined lemma or
+   lemma from a counterexample to induction, so that `I` is the user's. The kept set `K` (the
+   conditions and the kept helper lemmas) is inductive and holds the initial states, and
+   `K ⊆ I`; R6 is applied with `K`. A condition that is not inductive is
+   `RefinesInvariant` with the step that breaks it, one an initial state breaks
+   `RefinesInvariantInit`.
+2. *(R-init)*: `Decl_L ∧ Init_L ∧ ¬Init_H∘π` is unsatisfiable, where `Init_H∘π` is `H`'s
+   initial facts with each function of `H` read as the function of `L` its variable is read
+   from, and each sort of `H` as the sort of the entity it is read from (`refine.rs::lift`,
+   by `smt.rs::Expr::rewrite`).
+3. *Definition P (a)*, per action `a` of `L` mapped to `b`:
+   `Decl_L ∧ K ∧ Step_L(a) ∧ ⋀_{b', σ} ¬Match(b', σ)` is unsatisfiable, over the actions `b'` of
+   `b` and the bindings `σ` of their params to the params of `a` of the entity they map from.
+   `Match(b', σ)` is `H`'s step of `b'` lifted: its guards on the image of the pre-state, and its
+   successor functions equal, on every row, to those of `a` on the variables `π` reads. A fresh
+   choice of `b'` is taken to be the value `a`'s successor holds in its cell, the one value any
+   match can choose. A param of `b'` with no param of `a` of its entity is left to an `exists`.
+   A failure is `RefinesLocalStep` with the solver's model decoded to rows, as `prove` prints a
+   counterexample to induction.
+4. *Definition P (b)*, per stutter whose write set holds a variable `π` reads (Lemma P2
+   discharges the others): `Decl_L ∧ K ∧ Step_L(a) ∧ π(t) ≠ π(s)` is unsatisfiable;
+   `RefinesLocalStutter` otherwise.
+
+Every query is sound for the encoding's states, which include every state of `L` at every slot
+count (z3.md, Proposition 2), so `unsat` for all of them is P1's hypothesis at every slot count,
+at the run's Int range: `L ⊑ʳ_{π,g} H` there (Theorem P1, R6). The binding of params and the
+choice of fresh values are a sufficient form of the match, never a wider one: a step of `H` they
+miss fails the query, it does not pass it. A step of `H` whose encoding drops a guard or leaves
+a write free is refused (out of scope), since its lifted match would admit more than `H` does.
+
+*Translation validation.* The lifting is new code between two encodings, so its output is held
+to the native semantics (`refine.rs::validate`). On every move of a search of `L` at the run's
+bounds, and on every move from every state of `L` at those bounds (reached or not, absent rows
+at base) where `K` holds, read by the encoding's ground evaluator: where the lifted match of a
+mapped action holds, `H`'s own successor function must have the step from `π(s)` to `π(t)`;
+the lifted "image unchanged" of a stutter must agree with `π(t) = π(s)`; where `H`'s lifted
+initial facts hold on an initial state of `L`, its image must be initial in `H`. `H`'s own
+encoding is held to its native steps and comparisons as `prove` holds `L`'s (`step_faults`,
+`compare_faults`), and `K` to explored states by `prove`'s `certify`. A disagreement is a
+`fault:` line, and the refinement is not claimed. `refines` still searches `L`: where the
+invariant establishes the refinement and the search is complete, the search must agree, or it
+is a fault; where the invariant does not, the search's verdict (R6a) carries the transfer at
+the bounds, and `refines` exits 1 for the invariant's error. A search that stops at a cap does
+not undo a refinement the invariant established; the liveness side conditions, read on the
+search, then transfer nothing.
+
+*Without z3*, or with `--bounded`, the same three conditions are checked at the bounds on every
+state of `L` that meets `I` and whose absent rows hold base values, enumerated without a search
+(`refines.rs::Pair::check_bounded`; deleted rows keep base columns and any key): that is R6
+with that set at those bounds, and the output says so. Past two million such states it decides
+nothing.
+
+The output names how the refinement was established: `refinement: established by the
+invariant (R6), with z3, for any number of rows at Int 0..m`, `... on its states at these
+bounds, without a search and without z3`, or `... by the search (R6a) at these bounds`.
+
+*For any number of rows.* With the refinement by the invariant and z3, `refines` also asks
+`prove` for `H`'s state rules, and a rule it proves (for any number of rows) is printed
+`transferred: <name>: holds on every reachable state of this model, read through the mapping,
+for any number of rows at Int 0..m (R2 with the refinement by the invariant and the refined
+model's proof of it)`. By Corollary R2∞ over the slot counts at the run's Int range: the
+refinement holds at each (the queries above), and the rule of `H` at each (z3.md, Theorem 1,
+whose scope holds every slot count). The other transfers stay at the bounds of `H`'s search.
+
+In the sample, `RecvConfirmOk` reads no `paid` and maps to `Confirm`, which needs a paid order,
+so its step maps only on states where a waiting, placed order is paid: the invariant above.
+z3 proves it inductive and every query unsatisfiable, so the refinement holds for any number of
+rows, and `H`'s `forbidden(Order, Order.status == draft, Order.paid == true)`, which z3 proves on
+`H`, holds of every reachable state of the protocol model for any number of orders. The fixture
+`inv_weak.rdra` declares instead that a waiting order is not confirmed: inductive, but it keeps
+the waiting, placed, unpaid order no search reaches, from which `RecvConfirmOk` confirms where
+`Confirm` cannot; R6 fails there with that state, and the search (R6a) passes.
 
 **The Lean checker.** `proofs/lean/RdraIsh/Deep/Refines.lean` writes the same check over two
 models of the deep embedding: `Refines.Proj` is the projection, and `Refines.check` asks
@@ -789,6 +916,39 @@ lines differ, a deadlock check that counted `H`'s self-loops as moves 204, and a
 ignored a failed variant 1 (on the dump of 2026-12-02), and a transfer of the safety
 properties that ignored the refinement's verdict 43 (2026-12-03).
 
+The invariant is held to Lean the same way. `Refines.checkInv` is Theorem R6 on two deep models
+with a Boolean invariant of `L` (`Refines.Inv`, per condition an entity and a row predicate)
+read on a list `U` of states: (R-init); every initial state meets it and is in `U`; from every
+state of `U` that meets it, every step reaches a state of `U` that meets it and meets (R-step).
+`Refines.checkInv_sound` proves a passing check `RefinesReach` between the two models'
+`namedLts` (via `refinesReach_of_inv` with `· ∈ U ∧ inv ·`), `Refines.checkInv_reach` that
+every reachable state of `L` meets the invariant, and `Refines.checkInv_rule` R2 through it. The
+dump gives each line with an invariant its conditions in the deep model's indices, Rust's
+bounded check (`check_bounded`: its verdict, (R-init), whether an initial state is outside the
+invariant, the use cases with a step that leaves it and those with a step that fails), and, on
+the fixtures, the sample and some drawn pairs, z3's verdict (`prove_local`: the invariant
+proved inductive, the refinement established). The fixtures `inv_ok`, `inv_init`, `inv_open`,
+`inv_weak` and `inv_guard` declare an invariant that establishes the refinement, one that
+misses an initial state, one not inductive, one inductive but too weak (R6 fails, R6a passes:
+the expected incompleteness), and one where both fail; the drawn pairs get a condition every
+state meets, or `A.rf == r0`, which `RfStep` breaks, in some. `refines-check` enumerates every
+state of `L` at the bounds whose absent rows hold base values (`Refines.wfStates`, the states
+`check_bounded` ranges over; a column the lifecycle never reads keeps its base, as it has no
+variable in Rust), up to 3,000, reads each part on them, requires each to be Rust's and a
+passing one to pass `checkInv`; where z3 proves the invariant inductive it requires every state
+of its own search of `L` to meet it, and where z3 establishes the refinement it requires its
+own search (R6a) to agree. On the dump of 2026-12-03, of 719 pairs 702 have an invariant, the
+bounded check is compared on 394 (155 refine by it), z3 runs on 162 and establishes 80 for any
+number of rows, 2 with an inductive invariant too weak where the search passes; no line
+differs. Six faults planted in the lines are each reported: Rust's bounded check accepting an
+invariant a step leaves, missing an initial state outside it, missing the step of the weak
+invariant that fails, the invariant read negated, z3 establishing a refinement the search
+refutes, and z3 proving inductive an invariant a reachable state breaks. Planted in the Rust
+code, a bounded check that skipped its closure made 50 lines differ, each in the steps that
+leave the invariant; a lifting of `H`'s step that dropped its guards is caught by the
+translation validation on `inv_guard` and `inv_weak` (`core/tests/refines_inv.rs`), the second
+only on a state no search reaches.
+
 *What remains.* Lean decides `H`'s properties under `WF_vars(Next)` alone: a `.fair(...)` is
 not in the deep model, as `refines` drops it too (R13). The comparison holds the verdicts on
 the dumped models only, each graph checked by `Graph.ok` against `Model.succ`; that the Rust
@@ -829,9 +989,13 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   `.fair` in the deep embedding (Lean decides `H`'s properties under `WF_vars(Next)` alone),
   a property of `H` with a comparison of two entities' columns in the Lean comparison (outside
   the deep fragment, so a pair whose `H` has one is not compared), skipping in `verify` on
-  `L` a rule of `L` that is a rule of `H` read through `π`, a user-given invariant in place of
-  the search (R6), computed columns, and maps of `H`'s propositions, split use cases, events
-  and clock.
+  `L` a rule of `L` that is a rule of `H` read through `π`, computed columns, and maps of `H`'s
+  propositions, split use cases, events and clock. Of the invariant (R6): a condition across
+  two entities; the variant and the side conditions of the liveness transfer checked per action
+  on the invariant (Lemma P3 with `I`) rather than on the search, so that liveness, too,
+  transfers for any number of rows; the transfer of `H`'s `after` assertions and temporal
+  properties for any number of rows, which `prove` does not prove; and the claim for every Int
+  range, which needs Lemma U of z3.md held for both builds.
 
 ## Open questions
 
