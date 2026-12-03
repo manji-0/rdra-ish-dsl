@@ -87,12 +87,6 @@ impl<'a> Values<'a> {
             Values::Raw(values) => values[i],
         }
     }
-
-    /// The values, in order.
-    #[cfg(feature = "shadow")]
-    fn iter(self) -> impl Iterator<Item = Value> + use<'a> {
-        std::iter::successors(self.first(), move |&i| self.after(i)).map(move |i| self.at(i))
-    }
 }
 
 /// A successor of `s` under one action, started as a copy of `s`, and where it goes once its
@@ -163,7 +157,7 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
             }
         }
         #[cfg(feature = "shadow")]
-        let (want, mut got) = (reference::forked(self.next, forks, at), Vec::new());
+        let (want, mut got) = (reference::forked(ts, self.next, forks), Vec::new());
         if !empty {
             let mut base = BASE.take();
             base.clear();

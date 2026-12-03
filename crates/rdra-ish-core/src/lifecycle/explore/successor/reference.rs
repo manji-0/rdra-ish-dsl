@@ -4,16 +4,31 @@
 //! fork to it, counted as `fork`.
 
 use crate::lifecycle::expr::State;
-use crate::lifecycle::types::Action;
+use crate::lifecycle::types::{Action, Value};
+use crate::lifecycle::TransitionSystem;
 
-use super::Fork;
+use super::{Fork, Values};
 
-/// The successors of `base` under `forks`, whose cells are `at`'s first fields, in the order
-/// `fork` hands them on.
-pub(super) fn forked(base: &State, forks: &[Fork<'_>], at: &[(usize, usize)]) -> Vec<State> {
+/// The values of `values`, read off the action as `each_successor` read them before: the `to`
+/// of each arm from the slot's value, or each listed value.
+fn read(values: Values<'_>) -> Vec<Value> {
+    match values {
+        Values::Arms { arms, from } => (arms.iter())
+            .filter(|arm| arm.from == from)
+            .map(|arm| arm.to)
+            .collect(),
+        Values::Listed(values) => values.iter().map(|c| c.value).collect(),
+        #[cfg(test)]
+        Values::Raw(values) => values.to_vec(),
+    }
+}
+
+/// The successors of `base` under `forks`, in the order `fork` hands them on.
+pub(super) fn forked(ts: &TransitionSystem, base: &State, forks: &[Fork<'_>]) -> Vec<State> {
     let mut out = vec![base.clone()];
-    for (fork, &(cell, _)) in forks.iter().zip(at) {
-        let values: Vec<_> = fork.values.iter().collect();
+    for fork in forks {
+        let cell = ts.offset(fork.var) + fork.slot;
+        let values = read(fork.values);
         out = out
             .into_iter()
             .flat_map(|st| {
