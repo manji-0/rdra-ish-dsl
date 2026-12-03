@@ -105,6 +105,29 @@ impl<'a> Env<'a> {
     }
 }
 
+thread_local! {
+    /// A buffer for the binders' slots of an `Env` that has none (`with_binders`), kept from
+    /// one call to the next.
+    static BOUND: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// `f` on `env`, whose `bound` it may push binders onto and pops them off again. When `bound`
+/// holds no allocation, as an `Env::new` does not, it borrows this thread's buffer for the
+/// call: a guard with a quantifier or a count is read on many bindings of every state BFS
+/// expands, and each rule on every state it admits, each through a fresh `Env`, so a
+/// binder's `push` would otherwise allocate and free a `Vec` on each of those calls.
+fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
+    if env.bound.capacity() != 0 {
+        return f(env);
+    }
+    env.bound = BOUND.take();
+    let out = f(env);
+    let mut buffer = std::mem::take(&mut env.bound);
+    buffer.clear();
+    BOUND.set(buffer);
+    out
+}
+
 pub(crate) enum Operand<'d> {
     Value(Value, Option<&'d Domain>),
     Number(i64),
@@ -154,16 +177,18 @@ impl TransitionSystem {
     /// The present slots of `entity` for which `body` holds, with the slot as the next
     /// binder.
     fn count(&self, entity: EntId, body: &Pred, state: &StateSlice, env: &mut Env) -> usize {
-        let mut count = 0;
-        for slot in 0..self.slots(entity) {
-            if !state.is_present(self, entity, slot) {
-                continue;
+        with_binders(env, |env| {
+            let mut count = 0;
+            for slot in 0..self.slots(entity) {
+                if !state.is_present(self, entity, slot) {
+                    continue;
+                }
+                env.bound.push(id8(slot));
+                count += usize::from(self.eval(body, state, env));
+                env.bound.pop();
             }
-            env.bound.push(id8(slot));
-            count += usize::from(self.eval(body, state, env));
-            env.bound.pop();
-        }
-        count
+            count
+        })
     }
 
     fn quantify(
@@ -174,18 +199,20 @@ impl TransitionSystem {
         env: &mut Env,
         all: bool,
     ) -> bool {
-        for slot in 0..self.slots(entity) {
-            if !state.is_present(self, entity, slot) {
-                continue;
+        with_binders(env, |env| {
+            for slot in 0..self.slots(entity) {
+                if !state.is_present(self, entity, slot) {
+                    continue;
+                }
+                env.bound.push(id8(slot));
+                let holds = self.eval(body, state, env);
+                env.bound.pop();
+                if holds != all {
+                    return !all;
+                }
             }
-            env.bound.push(id8(slot));
-            let holds = self.eval(body, state, env);
-            env.bound.pop();
-            if holds != all {
-                return !all;
-            }
-        }
-        all
+            all
+        })
     }
 
     /// Which of a rule's binders a premise asks rows of: those `pred` reads, or every one
@@ -245,18 +272,9 @@ impl TransitionSystem {
         state: &StateSlice,
         params: &[u8],
     ) -> Option<Vec<u8>> {
-        // The binders' slots go in a buffer this thread keeps from one call to the next: BFS
-        // checks each rule on every state it admits, and a fresh `Vec` would be allocated
-        // and freed on each of those calls.
-        thread_local! {
-            static BOUND: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
-        }
-        let mut env = Env::new(params);
-        env.bound = BOUND.take();
-        env.bound.clear();
-        let found = self.search(binders, body, state, &mut env);
-        BOUND.set(env.bound);
-        found
+        with_binders(&mut Env::new(params), |env| {
+            self.search(binders, body, state, env)
+        })
     }
 
     fn search(
