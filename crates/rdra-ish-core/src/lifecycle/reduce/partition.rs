@@ -19,6 +19,8 @@ pub(crate) mod dump;
 pub(super) mod reference;
 #[cfg(any(test, feature = "shadow"))]
 mod up_to_h;
+#[cfg(test)]
+mod tmp_bench;
 
 /// What the quotient of an observed S comes to (`Classes::of`).
 #[derive(Clone, PartialEq)]
@@ -134,50 +136,89 @@ pub(super) fn quotient_blocks(
     rises: &[(u32, u32)],
     initial: &[u32],
 ) -> Vec<u32> {
-    let stutter = Stutter::new(n, silent);
-    let mut block = stutter.blocks(initial);
-    if rises.is_empty() {
-        return block;
-    }
-    let by_source = Adj::new(n, rises);
-    // Each state's signature: the blocks its rises enter, ascending, end to end.
-    let mut signatures: Vec<u32> = Vec::with_capacity(rises.len());
-    let mut ends: Vec<usize> = Vec::with_capacity(n);
+    let graph = Stutter::new(n, silent, rises);
+    let mut labels: Vec<u32> = initial.to_vec();
     loop {
-        signatures.clear();
-        ends.clear();
-        for x in 0..id32(n) {
-            let start = signatures.len();
-            signatures.extend(by_source.of(x).iter().map(|y| block[*y as usize]));
-            signatures[start..].sort_unstable();
-            let mut kept = start;
-            for k in start..signatures.len() {
-                if k == start || signatures[k] != signatures[kept - 1] {
-                    signatures[kept] = signatures[k];
-                    kept += 1;
+        // With no silent cycle inside a block, the rises split blocks in the same passes as
+        // the silent edges.
+        let Some(inert) = Inert::of(&graph, &labels) else {
+            #[cfg(test)]
+            PATHS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut refiner = Refiner::new(&graph, labels);
+            refiner.run();
+            return refiner.block;
+        };
+        // The contracted graph's rises are not each node's states': the silent edges refine
+        // first, and the rises then split blocks of the stable partition, by the set of
+        // blocks each state enters by one, until they split none.
+        let by_source = Adj::new(n, rises);
+        let mut refiner = Refiner::new(&inert.graph, inert.labels(&labels));
+        refiner.run();
+        loop {
+            let block = inert.expand(&refiner.block);
+            let Some(refined) = split_by_rises(n, &by_source, &block) else {
+                return block;
+            };
+            // Unless a split cuts a contracted cycle, whose states then are no longer one
+            // node, the refinement goes on from the stable partition, the parts splitters.
+            match inert.node_labels(&refined) {
+                Some(finer) => {
+                    #[cfg(test)]
+                    PATHS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    refiner.split_by(&finer)
+                }
+                None => {
+                    #[cfg(test)]
+                    PATHS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    labels = refined;
+                    break;
                 }
             }
-            signatures.truncate(kept);
-            ends.push(kept);
+            refiner.run();
         }
-        let mut index: FastMap<(u32, &[u32]), u32> = FastMap::default();
-        let refined: Vec<u32> = (0..n)
-            .map(|i| {
-                let from = i.checked_sub(1).map_or(0, |i| ends[i]);
-                let len = id32(index.len());
-                *index
-                    .entry((block[i], &signatures[from..ends[i]]))
-                    .or_insert(len)
-            })
-            .collect();
-        if index.len() == distinct(&block) {
-            return block;
-        }
-        block = stutter.blocks(&refined);
     }
 }
 
+#[cfg(test)]
+pub(super) static PATHS: [std::sync::atomic::AtomicUsize; 3] = [const { std::sync::atomic::AtomicUsize::new(0) }; 3];
+
+/// `block` split by the set of blocks each state enters by one of `rises` (by source), or
+/// `None` when that splits no block. Each state's new block is numbered as it first shows.
+fn split_by_rises(n: usize, rises: &Adj, block: &[u32]) -> Option<Vec<u32>> {
+    // Each state's signature: the blocks its rises enter, ascending, end to end.
+    let mut signatures: Vec<u32> = Vec::with_capacity(rises.list.len());
+    let mut ends: Vec<usize> = Vec::with_capacity(n);
+    for x in 0..id32(n) {
+        let start = signatures.len();
+        signatures.extend(rises.of(x).iter().map(|y| block[*y as usize]));
+        signatures[start..].sort_unstable();
+        let mut kept = start;
+        for k in start..signatures.len() {
+            if k == start || signatures[k] != signatures[kept - 1] {
+                signatures[kept] = signatures[k];
+                kept += 1;
+            }
+        }
+        signatures.truncate(kept);
+        ends.push(kept);
+    }
+    let mut index: FastMap<(u32, &[u32]), u32> = FastMap::default();
+    let refined: Vec<u32> = (0..n)
+        .map(|i| {
+            let from = i.checked_sub(1).map_or(0, |i| ends[i]);
+            let len = id32(index.len());
+            *index
+                .entry((block[i], &signatures[from..ends[i]]))
+                .or_insert(len)
+        })
+        .collect();
+    let mut seen = vec![false; block.iter().max().map_or(0, |b| *b as usize + 1)];
+    block.iter().for_each(|b| seen[*b as usize] = true);
+    (index.len() != seen.iter().filter(|s| **s).count()).then_some(refined)
+}
+
 /// How many distinct values `block` holds.
+#[cfg(any(test, feature = "shadow"))]
 fn distinct(block: &[u32]) -> usize {
     let mut seen = vec![false; block.iter().max().map_or(0, |b| *b as usize + 1)];
     block.iter().for_each(|b| seen[*b as usize] = true);
@@ -989,55 +1030,354 @@ impl<'a> Succ<'a> {
     }
 }
 
-/// The silent edges between distinct states, by target and by source: what
-/// `Stutter::blocks` refines a partition by.
+/// The graph `Refiner` refines a partition by: the silent edges between distinct states, by
+/// target and by source, and the rises by target.
 struct Stutter {
     n: usize,
     pred: Adj,
     succ: Adj,
+    rise_pred: Adj,
 }
 
 impl Stutter {
-    fn new(n: usize, edges: &[(u32, u32)]) -> Self {
-        let inter: Vec<(u32, u32)> = edges.iter().copied().filter(|(a, b)| a != b).collect();
-        let pred_pairs: Vec<(u32, u32)> = inter.iter().map(|&(a, b)| (b, a)).collect();
-        Stutter {
-            n,
-            pred: Adj::new(n, &pred_pairs),
-            succ: Adj::new(n, &inter),
-        }
+    fn new(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
+        let inter: Vec<(u32, u32)> = (silent.iter().copied())
+            .filter(|(a, b)| a != b)
+            .collect();
+        Stutter::of_pairs(n, &inter, rises)
     }
 
-    /// Divergence-blind stuttering equivalence refining `initial`, the block of each state:
-    /// the coarsest partition in which, for any two blocks B and B', either every state of B
-    /// reaches B' through B or none does. Returns each state's block.
-    ///
-    /// A worklist of splitters. A block C is stable under a splitter S when all or none of
-    /// its states reach S through C; that reads only C, S and the edges, so it changes only
-    /// when C or S splits. Every block is stable under every splitter not on the list: a
-    /// splitter's pass splits each block into the states that reach it and the rest, both
-    /// stable under it; the parts of a split block go on the list, as splitters of the
-    /// others, and so does every block an edge from them enters, the only splitters a part
-    /// can have become unstable under (a state reaches S only by an edge into S). An empty
-    /// list leaves a stable partition, and a pass splits only states that are not equivalent,
-    /// so it is the coarsest one, whatever order the splitters come in.
-    fn blocks(&self, initial: &[u32]) -> Vec<u32> {
-        let mut block: Vec<u32> = initial.to_vec();
+    /// The graph of `silent`, none a self-loop, and `rises`.
+    fn of_pairs(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
+        let back = |edges: &[(u32, u32)]| -> Vec<(u32, u32)> {
+            edges.iter().map(|&(a, b)| (b, a)).collect()
+        };
+        Stutter {
+            n,
+            pred: Adj::new(n, &back(silent)),
+            succ: Adj::new(n, silent),
+            rise_pred: Adj::new(n, &back(rises)),
+        }
+    }
+}
+
+/// The states of `n` whose `same` neighbours by `succ` reach one another: each state's
+/// strongly connected component of the edges `x -> y` with `same(x, y)`, and how many there
+/// are (Tarjan's algorithm, iterative).
+fn components(n: usize, succ: &Adj, same: impl Fn(u32, u32) -> bool) -> (Vec<u32>, usize) {
+    const NONE: u32 = u32::MAX;
+    let mut index = vec![NONE; n];
+    let mut low = vec![0u32; n];
+    let mut comp = vec![NONE; n];
+    let mut stack: Vec<u32> = Vec::new();
+    let mut calls: Vec<(u32, u32)> = Vec::new();
+    let (mut next, mut count) = (0u32, 0u32);
+    for root in 0..id32(n) {
+        if index[root as usize] != NONE {
+            continue;
+        }
+        index[root as usize] = next;
+        low[root as usize] = next;
+        next += 1;
+        stack.push(root);
+        calls.push((root, succ.start[root as usize]));
+        while let Some(&mut (v, ref mut k)) = calls.last_mut() {
+            let vi = v as usize;
+            if *k < succ.start[vi + 1] {
+                let w = succ.list[*k as usize];
+                *k += 1;
+                let wi = w as usize;
+                if !same(v, w) {
+                    continue;
+                }
+                if index[wi] == NONE {
+                    index[wi] = next;
+                    low[wi] = next;
+                    next += 1;
+                    stack.push(w);
+                    calls.push((w, succ.start[wi]));
+                } else if comp[wi] == NONE {
+                    // On the stack: in no finished component yet.
+                    low[vi] = low[vi].min(index[wi]);
+                }
+                continue;
+            }
+            calls.pop();
+            if let Some(&(u, _)) = calls.last() {
+                low[u as usize] = low[u as usize].min(low[vi]);
+            }
+            if low[vi] == index[vi] {
+                loop {
+                    let w = stack.pop().expect("v is on the stack");
+                    comp[w as usize] = count;
+                    if w == v {
+                        break;
+                    }
+                }
+                count += 1;
+            }
+        }
+    }
+    (comp, count as usize)
+}
+
+/// The silent cycles inside the blocks of a partition, each contracted to one node. The
+/// states of one reach one another through their block, so every divergence-blind stuttering
+/// partition that refines the blocks holds them in one block (Groote and Vaandrager 1990):
+/// the stuttering partition of the contracted graph, read back through `node`, is the one of
+/// the states. The rises are not contracted: the states of a node can enter different blocks
+/// by one.
+struct Inert {
+    /// Each state's node.
+    node: Vec<u32>,
+    /// Each node's first state.
+    first: Vec<u32>,
+    /// The silent edges between distinct nodes, each once, and no rise.
+    graph: Stutter,
+}
+
+impl Inert {
+    /// The contraction of the silent cycles of `graph` inside the blocks of `labels`, or
+    /// `None` when each is one state.
+    fn of(graph: &Stutter, labels: &[u32]) -> Option<Inert> {
+        let n = graph.n;
+        let same = |x: u32, y: u32| labels[x as usize] == labels[y as usize];
+        let (node, nodes) = components(n, &graph.succ, same);
+        if nodes == n {
+            return None;
+        }
+        // Each node's states, then its edges to other nodes, each once.
+        let mut first = vec![u32::MAX; nodes];
+        let mut start = vec![0u32; nodes + 1];
+        for (i, &c) in node.iter().enumerate() {
+            start[c as usize + 1] += 1;
+            if first[c as usize] == u32::MAX {
+                first[c as usize] = id32(i);
+            }
+        }
+        for c in 0..nodes {
+            start[c + 1] += start[c];
+        }
+        let mut fill = start.clone();
+        let mut states = vec![0u32; n];
+        for (i, &c) in node.iter().enumerate() {
+            states[fill[c as usize] as usize] = id32(i);
+            fill[c as usize] += 1;
+        }
+        let mut seen = vec![u32::MAX; nodes];
+        let mut silent: Vec<(u32, u32)> = Vec::new();
+        for c in 0..id32(nodes) {
+            seen[c as usize] = c;
+            for &x in &states[start[c as usize] as usize..start[c as usize + 1] as usize] {
+                for &y in graph.succ.of(x) {
+                    let d = node[y as usize];
+                    if seen[d as usize] != c {
+                        seen[d as usize] = c;
+                        silent.push((c, d));
+                    }
+                }
+            }
+        }
+        Some(Inert {
+            graph: Stutter::of_pairs(nodes, &silent, &[]),
+            node,
+            first,
+        })
+    }
+
+    /// Each node's label: the label of its states, which share one.
+    fn labels(&self, labels: &[u32]) -> Vec<u32> {
+        self.first.iter().map(|&i| labels[i as usize]).collect()
+    }
+
+    /// Each node's label in `labels`, or `None` when two states of a node differ in it.
+    fn node_labels(&self, labels: &[u32]) -> Option<Vec<u32>> {
+        let out = self.labels(labels);
+        (self.node.iter().zip(labels))
+            .all(|(c, l)| out[*c as usize] == *l)
+            .then_some(out)
+    }
+
+    /// Each state's block, given each node's.
+    fn expand(&self, block: &[u32]) -> Vec<u32> {
+        self.node.iter().map(|c| block[*c as usize]).collect()
+    }
+}
+
+/// Partition refinement under the edges of `graph` by a worklist of splitters (`run`).
+///
+/// A block C is stable under a splitter S when all or none of its states reach S through C,
+/// and all or none of them enter S by a rise; that reads only C, S and the edges, so it
+/// changes only when C or S splits. Every block is stable under every splitter not on the
+/// list: a splitter's pass splits each block into the states that reach it and the rest,
+/// then each block into the states that rise into it and the rest, every part stable under
+/// it; the parts of a split block go on the list, as splitters of the others, and so does
+/// every block a silent edge from them enters, the only splitters a part can have become
+/// unstable under (a state reaches S only by an edge into S; the states of a part rise into
+/// S all or none, as those of the block did). An empty list leaves a stable partition, and a
+/// pass splits only states that are not equivalent, so it is the coarsest one, whatever
+/// order the splitters come in.
+struct Refiner<'a> {
+    graph: &'a Stutter,
+    block: Vec<u32>,
+    members: Vec<Vec<u32>>,
+    queued: Vec<bool>,
+    work: VecDeque<u32>,
+    marked: Vec<bool>,
+    stack: Vec<u32>,
+    touched: Vec<u32>,
+    /// Per block, how many touched states it holds, during a pass.
+    count: Vec<u32>,
+    /// Per block, the block its touched states move to, during a pass.
+    part: Vec<u32>,
+    hit: Vec<u32>,
+}
+
+impl<'a> Refiner<'a> {
+    /// `block`, each node's block, with every block on the list.
+    fn new(graph: &'a Stutter, block: Vec<u32>) -> Self {
         let nblocks = block.iter().max().map_or(0, |b| *b as usize + 1);
         let mut members: Vec<Vec<u32>> = vec![Vec::new(); nblocks];
         for (i, &b) in block.iter().enumerate() {
             members[b as usize].push(id32(i));
         }
-        let mut queued = vec![true; nblocks];
-        let mut work: VecDeque<u32> = (0..id32(nblocks)).collect();
-        let mut marked = vec![false; self.n];
-        let mut stack: Vec<u32> = Vec::new();
-        let mut touched: Vec<u32> = Vec::new();
-        while let Some(splitter) = work.pop_front() {
-            queued[splitter as usize] = false;
+        Refiner {
+            graph,
+            block,
+            members,
+            queued: vec![true; nblocks],
+            work: (0..id32(nblocks)).collect(),
+            marked: vec![false; graph.n],
+            stack: Vec::new(),
+            touched: Vec::new(),
+            count: vec![0; nblocks],
+            part: vec![u32::MAX; nblocks],
+            hit: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, c: u32) {
+        if !self.queued[c as usize] {
+            self.queued[c as usize] = true;
+            self.work.push_back(c);
+        }
+    }
+
+    /// Puts `b`, a block that changed, on the list, and every block a silent edge from it
+    /// enters.
+    fn changed(&mut self, b: u32) {
+        let graph = self.graph;
+        self.push(b);
+        for k in 0..self.members[b as usize].len() {
+            let x = self.members[b as usize][k];
+            for &y in graph.succ.of(x) {
+                self.push(self.block[y as usize]);
+            }
+        }
+    }
+
+    /// Splits every block by `finer`, a partition of the nodes that refines it: the nodes of
+    /// a block whose label is the first one seen in it keep the block, and each further label
+    /// takes a new one. The parts go on the list as a pass's do.
+    fn split_by(&mut self, finer: &[u32]) {
+        let labels = finer.iter().max().map_or(0, |l| *l as usize + 1);
+        let mut to = vec![u32::MAX; labels];
+        // Per block: 1 once a label kept it, 2 once another label left it too.
+        let mut seen = vec![0u8; self.members.len()];
+        let mut changed: Vec<u32> = Vec::new();
+        for (x, &l) in finer.iter().enumerate() {
+            let b = self.block[x];
+            if to[l as usize] == u32::MAX {
+                to[l as usize] = match seen[b as usize] {
+                    0 => {
+                        seen[b as usize] = 1;
+                        b
+                    }
+                    s => {
+                        if s == 1 {
+                            seen[b as usize] = 2;
+                            changed.push(b);
+                        }
+                        let nb = self.fresh();
+                        changed.push(nb);
+                        nb
+                    }
+                };
+            }
+            let nb = to[l as usize];
+            if nb != b {
+                self.block[x] = nb;
+                self.members[nb as usize].push(id32(x));
+            }
+        }
+        for &b in &changed {
+            let block = &self.block;
+            self.members[b as usize].retain(|m| block[*m as usize] == b);
+        }
+        for b in changed {
+            self.changed(b);
+        }
+    }
+
+    /// A new, empty block, off the list.
+    fn fresh(&mut self) -> u32 {
+        self.members.push(Vec::new());
+        self.queued.push(false);
+        self.count.push(0);
+        self.part.push(u32::MAX);
+        id32(self.members.len() - 1)
+    }
+
+    /// Splits each block some but not all of whose states `touched` holds, each once and
+    /// unmarked: the touched ones move to a new block.
+    fn split_touched(&mut self) {
+        self.hit.clear();
+        for &x in &self.touched {
+            let b = self.block[x as usize] as usize;
+            if self.count[b] == 0 {
+                self.hit.push(id32(b));
+            }
+            self.count[b] += 1;
+        }
+        for k in 0..self.hit.len() {
+            let b = self.hit[k] as usize;
+            if (self.count[b] as usize) < self.members[b].len() {
+                self.part[b] = self.fresh();
+            }
+            self.count[b] = 0;
+        }
+        for &x in &self.touched {
+            let nb = self.part[self.block[x as usize] as usize];
+            if nb != u32::MAX {
+                self.block[x as usize] = nb;
+                self.members[nb as usize].push(x);
+            }
+        }
+        for k in 0..self.hit.len() {
+            let b = self.hit[k];
+            let nb = self.part[b as usize];
+            if nb == u32::MAX {
+                continue;
+            }
+            self.part[b as usize] = u32::MAX;
+            let block = &self.block;
+            self.members[b as usize].retain(|m| block[*m as usize] == b);
+            self.changed(b);
+            self.changed(nb);
+        }
+    }
+
+    /// Refines until the list is empty.
+    fn run(&mut self) {
+        let graph = self.graph;
+        while let Some(splitter) = self.work.pop_front() {
+            self.queued[splitter as usize] = false;
+            // The states outside the splitter that reach it through their block.
+            let (block, marked) = (&self.block, &mut self.marked);
+            let (stack, touched) = (&mut self.stack, &mut self.touched);
             touched.clear();
-            for &t in &members[splitter as usize] {
-                for &p in self.pred.of(t) {
+            for &t in &self.members[splitter as usize] {
+                for &p in graph.pred.of(t) {
                     if block[p as usize] != splitter && !marked[p as usize] {
                         marked[p as usize] = true;
                         stack.push(p);
@@ -1046,7 +1386,7 @@ impl Stutter {
                 }
             }
             while let Some(x) = stack.pop() {
-                for &p in self.pred.of(x) {
+                for &p in graph.pred.of(x) {
                     if block[p as usize] == block[x as usize] && !marked[p as usize] {
                         marked[p as usize] = true;
                         stack.push(p);
@@ -1054,43 +1394,26 @@ impl Stutter {
                     }
                 }
             }
-            for &x in &touched {
+            for &x in touched.iter() {
                 marked[x as usize] = false;
             }
-            touched.sort_unstable_by_key(|&x| (block[x as usize], x));
-            let mut k = 0;
-            while k < touched.len() {
-                let b = block[touched[k] as usize];
-                let end = k + touched[k..]
-                    .iter()
-                    .take_while(|x| block[**x as usize] == b)
-                    .count();
-                if end - k < members[b as usize].len() {
-                    let nb = id32(members.len());
-                    for &x in &touched[k..end] {
-                        block[x as usize] = nb;
-                    }
-                    members.push(touched[k..end].to_vec());
-                    members[b as usize].retain(|m| block[*m as usize] == b);
-                    queued.push(false);
-                    let mut push = |c: u32| {
-                        if !queued[c as usize] {
-                            queued[c as usize] = true;
-                            work.push_back(c);
-                        }
-                    };
-                    push(b);
-                    push(nb);
-                    for &x in members[b as usize].iter().chain(&members[nb as usize]) {
-                        for &y in self.succ.of(x) {
-                            push(block[y as usize]);
-                        }
+            self.split_touched();
+            // The states that rise into the splitter, which a silent pass never splits.
+            let (marked, touched) = (&mut self.marked, &mut self.touched);
+            touched.clear();
+            for &t in &self.members[splitter as usize] {
+                for &p in graph.rise_pred.of(t) {
+                    if !marked[p as usize] {
+                        marked[p as usize] = true;
+                        touched.push(p);
                     }
                 }
-                k = end;
             }
+            for &x in touched.iter() {
+                marked[x as usize] = false;
+            }
+            self.split_touched();
         }
-        block
     }
 }
 
@@ -1133,16 +1456,9 @@ pub(super) fn partition(
     run: &ComponentRun,
 ) -> Partition {
     let key_vars: VarSet = ext.obs_local.union(&ext.inputs_local).copied().collect();
-    let mut index: HashMap<State, u32> = HashMap::new();
-    let initial: Vec<u32> = run
-        .states
-        .iter()
-        .map(|st| {
-            let key = system.project(&st, &key_vars);
-            let len = id32(index.len());
-            *index.entry(key).or_insert(len)
-        })
-        .collect();
+    let initial = initial_labels(system, run, &key_vars);
+    #[cfg(any(test, feature = "shadow"))]
+    reference::check_labels(system, run, &key_vars, &initial);
     let (silent, rises) = split_edges(run, &ext.rise);
     let blocks = quotient_blocks(run.states.len(), &silent, &rises, &initial);
     Partition {
@@ -1151,6 +1467,35 @@ pub(super) fn partition(
         initial,
         blocks,
     }
+}
+
+/// Each state's block before refinement: its bytes of `key_vars`, numbered as they first show
+/// in discovery order. Each state is unpacked into one buffer and its key looked up by
+/// reference, so a state allocates nothing unless its key is new.
+fn initial_labels(system: &TransitionSystem, run: &ComponentRun, key_vars: &VarSet) -> Vec<u32> {
+    let spans: Vec<(usize, usize)> = (key_vars.iter())
+        .map(|v| (system.offset(*v), system.slots_of(&system.var(*v).kind)))
+        .collect();
+    let mut state = vec![0u8; run.states.width()];
+    let mut key: Vec<u8> = Vec::new();
+    let mut index: FastMap<Box<[u8]>, u32> = FastMap::default();
+    (0..run.states.len())
+        .map(|i| {
+            run.states.read_into(i, &mut state);
+            key.clear();
+            for &(at, w) in &spans {
+                key.extend_from_slice(&state[at..at + w]);
+            }
+            match index.get(key.as_slice()) {
+                Some(l) => *l,
+                None => {
+                    let l = id32(index.len());
+                    index.insert(key.as_slice().into(), l);
+                    l
+                }
+            }
+        })
+        .collect()
 }
 
 /// Compressed adjacency.
