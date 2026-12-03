@@ -16,8 +16,6 @@ use crate::memory::Watched;
 #[cfg(test)]
 pub(crate) mod dump;
 pub(super) mod reference;
-#[cfg(test)]
-mod tmp_bench;
 #[cfg(any(test, feature = "shadow"))]
 mod up_to_h;
 
@@ -142,7 +140,7 @@ pub(super) fn quotient_blocks(
         // the silent edges.
         let Some(inert) = Inert::of(&graph, &labels) else {
             #[cfg(test)]
-            PATHS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            took(0);
             let mut refiner = Refiner::new(&graph, labels);
             refiner.run();
             return refiner.block;
@@ -163,12 +161,12 @@ pub(super) fn quotient_blocks(
             match inert.node_labels(&refined) {
                 Some(finer) => {
                     #[cfg(test)]
-                    PATHS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    took(1);
                     refiner.split_by(&finer)
                 }
                 None => {
                     #[cfg(test)]
-                    PATHS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    took(2);
                     labels = refined;
                     break;
                 }
@@ -179,8 +177,21 @@ pub(super) fn quotient_blocks(
 }
 
 #[cfg(test)]
-pub(super) static PATHS: [std::sync::atomic::AtomicUsize; 3] =
-    [const { std::sync::atomic::AtomicUsize::new(0) }; 3];
+thread_local! {
+    /// How often `quotient_blocks` took each of its routes on this thread, for the tests: no
+    /// silent cycle inside a block, a rise split that left every contracted cycle whole, and
+    /// one that cut one.
+    static ROUTES: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+#[cfg(test)]
+fn took(route: usize) {
+    ROUTES.with(|r| {
+        let mut routes = r.get();
+        routes[route] += 1;
+        r.set(routes);
+    });
+}
 
 /// `block` split by the set of blocks each state enters by one of `rises` (by source), or
 /// `None` when that splits no block. Each state's new block is numbered as it first shows.
@@ -212,13 +223,10 @@ fn split_by_rises(n: usize, rises: &Adj, block: &[u32]) -> Option<Vec<u32>> {
                 .or_insert(len)
         })
         .collect();
-    let mut seen = vec![false; block.iter().max().map_or(0, |b| *b as usize + 1)];
-    block.iter().for_each(|b| seen[*b as usize] = true);
-    (index.len() != seen.iter().filter(|s| **s).count()).then_some(refined)
+    (index.len() != distinct(block)).then_some(refined)
 }
 
 /// How many distinct values `block` holds.
-#[cfg(any(test, feature = "shadow"))]
 fn distinct(block: &[u32]) -> usize {
     let mut seen = vec![false; block.iter().max().map_or(0, |b| *b as usize + 1)];
     block.iter().for_each(|b| seen[*b as usize] = true);
@@ -1671,6 +1679,11 @@ property JobStarts eventually(Job.status == running).fair(Start)
                 "seed {seed0}: the worklist's partition is certified"
             );
         }
+        let routes = ROUTES.with(std::cell::Cell::get);
+        assert!(
+            routes.iter().all(|r| *r > 0),
+            "every route of quotient_blocks is taken: {routes:?}"
+        );
     }
 
     /// Claims A8, A9: the certificate the reduction checks every partition against rejects one that
