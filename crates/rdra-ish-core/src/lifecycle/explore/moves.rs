@@ -9,7 +9,7 @@ use crate::lifecycle::types::{
 };
 use crate::lifecycle::TransitionSystem;
 
-use super::plan::Plan;
+use super::plan::{Plan, MASK_PARAMS};
 use super::successor::Successor;
 use super::{Move, Moves};
 
@@ -113,7 +113,7 @@ impl TransitionSystem {
 
     /// The bindings of `action` in `state` before any guard reads them: each param on one of
     /// its `candidate_slots`, the last param varying fastest. `each_planned` falls back to it
-    /// past 16 slots or params, and the guard scan reads it.
+    /// past `MASK_SLOTS` slots or `MASK_PARAMS` params, and the guard scan reads it.
     pub(super) fn bindings(&self, action: &Action, state: &StateSlice) -> Vec<Vec<u8>> {
         self.bindings_for(action, state, false)
     }
@@ -199,7 +199,8 @@ impl TransitionSystem {
     /// The row tests are conjuncts of the guards that read that slot alone, so dropping the
     /// slot drops only bindings the guards reject, and the rest keep their order. It walks the
     /// choices in buffers on the stack, so a state where the action cannot run costs no
-    /// allocation.
+    /// allocation. Each param's candidates are one mask (`ParamSlots`), so an action that
+    /// cannot run is turned down after a few byte compares, with nothing to clear first.
     pub(super) fn each_planned(
         &self,
         action: &Action,
@@ -207,34 +208,27 @@ impl TransitionSystem {
         state: &StateSlice,
         mut found: impl FnMut(&[u8]),
     ) {
-        const MAX: usize = 16;
-        let count = action.params.len();
-        if self.most_slots() > MAX || count > MAX {
+        let Some(slots) = plan.params.as_deref() else {
             for params in self.bindings(action, state) {
                 if self.pre_guards_hold(action, state, &params) {
                     found(&params);
                 }
             }
             return;
-        }
-        // Per param: how many candidate slots it has, and the slots, lowest first.
-        let mut choices = [(0usize, [0u8; MAX]); MAX];
-        for (i, (p, (n, list))) in action.params.iter().zip(&mut choices).enumerate() {
-            for s in self.candidate_slots(p, state) {
-                if plan.row_holds(i, state, usize::from(s)) {
-                    list[*n] = s;
-                    *n += 1;
-                }
-            }
-            if *n == 0 {
+        };
+        let count = slots.len();
+        // Per param: its candidate slots, bit `s` for slot `s`.
+        let mut masks = [0u64; MASK_PARAMS];
+        for (i, (p, mask)) in slots.iter().zip(&mut masks).enumerate() {
+            *mask = plan.row_mask(i, state, p.candidates(state));
+            if *mask == 0 {
                 return;
             }
         }
-        let choices = &choices[..count];
-        let mut at = [0usize; MAX];
-        let mut params = [0u8; MAX];
-        for (param, (_, list)) in params.iter_mut().zip(choices) {
-            *param = list[0];
+        let masks = &masks[..count];
+        let mut params = [0u8; MASK_PARAMS];
+        for (param, mask) in params.iter_mut().zip(masks) {
+            *param = lowest(*mask);
         }
         loop {
             if self.rest_holds(plan, state, &params[..count]) {
@@ -247,13 +241,12 @@ impl TransitionSystem {
                     return;
                 }
                 i -= 1;
-                at[i] += 1;
-                if at[i] < choices[i].0 {
-                    params[i] = choices[i].1[at[i]];
+                let above = masks[i] & (u64::MAX << params[i] << 1);
+                if above != 0 {
+                    params[i] = lowest(above);
                     break;
                 }
-                at[i] = 0;
-                params[i] = choices[i].1[0];
+                params[i] = lowest(masks[i]);
             }
         }
     }
@@ -413,4 +406,12 @@ impl TransitionSystem {
             });
         }
     }
+}
+
+/// The lowest slot of a mask that has one.
+#[inline]
+#[allow(clippy::cast_possible_truncation)]
+fn lowest(mask: u64) -> u8 {
+    // At most 63.
+    mask.trailing_zeros() as u8
 }

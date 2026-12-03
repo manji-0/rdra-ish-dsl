@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use crate::lifecycle::expr::{Env, StateSlice};
-use crate::lifecycle::types::{Action, At, Pred, Term, VarId};
+use crate::lifecycle::types::{Action, At, ParamRole, Pred, Term, VarId};
 use crate::lifecycle::TransitionSystem;
 
 /// Per action of a system, in action order.
@@ -13,6 +13,10 @@ pub(crate) struct Plan {
     /// Per param, the tests a slot must pass to be a candidate: the pre-state guard conjuncts
     /// that read that param's row and nothing else but literals.
     pub rows: Box<[Box<[RowTest]>]>,
+    /// Per param, the slots it may bind before any guard reads them (`ParamSlots`); `None`
+    /// when the action has more than `MASK_PARAMS` params or a param's entity more than
+    /// `MASK_SLOTS` slots, and `each_planned` walks `bindings` instead.
+    pub params: Option<Box<[ParamSlots]>>,
     /// What is left of the pre-state guards once the row tests hold, in guard order: whole
     /// guards, or the conjuncts of a guard that the row tests do not decide.
     pub pre: Box<[Pred]>,
@@ -38,6 +42,40 @@ pub(crate) struct RowTest {
     pub offset: usize,
     /// Bit `b` is set when the conjunct holds on a slot whose byte is `b`.
     pub values: [u64; 4],
+}
+
+/// The most params, and the most slots of a param's entity, whose candidates `each_planned`
+/// holds in one `u64` mask per param.
+pub(crate) const MASK_PARAMS: usize = 16;
+pub(crate) const MASK_SLOTS: usize = 64;
+
+/// Where a param's candidate slots are read: the `exists` var of its entity, what that var
+/// must hold for the param's role to bind a slot (`ParamRole::binds_exists`), and whether
+/// only the lowest such slot is a candidate (`ParamRole::New`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ParamSlots {
+    /// `TransitionSystem::offset` of the entity's `exists` var.
+    exists: usize,
+    slots: usize,
+    wanted: Option<u8>,
+    lowest: bool,
+}
+
+impl ParamSlots {
+    /// `TransitionSystem::candidate_slots` as a mask: bit `s` is set when slot `s` is a
+    /// candidate.
+    #[inline]
+    pub fn candidates(&self, state: &StateSlice) -> u64 {
+        let row = &state.0[self.exists..self.exists + self.slots];
+        let mut mask = 0u64;
+        for (s, &b) in row.iter().enumerate() {
+            mask |= u64::from(self.wanted.is_none_or(|w| b == w)) << s;
+        }
+        if self.lowest {
+            mask &= mask.wrapping_neg();
+        }
+        mask
+    }
 }
 
 impl RowTest {
@@ -75,11 +113,20 @@ impl std::fmt::Debug for Plans {
 }
 
 impl Plan {
-    /// Whether `slot` passes the row tests of param `param`.
-    pub fn row_holds(&self, param: usize, state: &StateSlice, slot: usize) -> bool {
-        self.rows[param]
-            .iter()
-            .all(|t| t.admits(state.0[t.offset + slot]))
+    /// `mask`, slots of param `param`, less those that fail its row tests.
+    #[inline]
+    pub fn row_mask(&self, param: usize, state: &StateSlice, mut mask: u64) -> u64 {
+        for t in &self.rows[param] {
+            let mut left = mask;
+            while left != 0 {
+                let s = left.trailing_zeros() as usize;
+                left &= left - 1;
+                if !t.admits(state.0[t.offset + s]) {
+                    mask &= !(1 << s);
+                }
+            }
+        }
+        mask
     }
 }
 
@@ -128,8 +175,24 @@ impl TransitionSystem {
         for tests in &mut rows {
             tests.retain(|t| t.values != [u64::MAX; 4]);
         }
+        let params = (action.params.len() <= MASK_PARAMS)
+            .then(|| {
+                (action.params.iter())
+                    .map(|p| {
+                        let slots = self.slots(p.entity);
+                        (slots <= MASK_SLOTS).then(|| ParamSlots {
+                            exists: self.offset(self.entity(p.entity).exists),
+                            slots,
+                            wanted: p.role.binds_exists().map(|v| v.0),
+                            lowest: p.role == ParamRole::New,
+                        })
+                    })
+                    .collect::<Option<Box<[ParamSlots]>>>()
+            })
+            .flatten();
         Plan {
             rows: rows.into_iter().map(Vec::into_boxed_slice).collect(),
+            params,
             #[cfg(feature = "perf")]
             pre_kinds: pre.iter().map(super::perf::Kind::of).collect(),
             pre: pre.into(),
