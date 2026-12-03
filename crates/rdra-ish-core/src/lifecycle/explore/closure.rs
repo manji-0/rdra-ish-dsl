@@ -37,12 +37,15 @@ use std::hash::BuildHasherDefault;
 
 use crate::fasthash::FastHasher;
 use crate::lifecycle::diag::StateDiag;
-use crate::lifecycle::expr::{Env, StateSlice};
+use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::types::ActId;
 
-use super::{ComponentRun, Move};
+use super::{ComponentRun, Moves};
 use crate::lifecycle::TransitionSystem;
 use crate::parallel::{in_parallel, Helpers};
+
+#[cfg(feature = "shadow")]
+mod reference;
 
 /// The most stored states a run may have for `verify` to check its closure. The check holds a
 /// second, unpacked copy of them in a hash set, about `width + 20` bytes a state, which the
@@ -168,8 +171,15 @@ impl ComponentRun {
         let found = in_parallel(chunks, helpers.count() + 1, |range| {
             let mut first: Firsts = Default::default();
             let mut read = 0u64;
+            // The moves of one state at a time, in buffers kept for the next.
+            let mut buffers = Buffers::new(row(range.start));
             for i in range {
-                read += check_state(ts, (&rules, &afters), &stored, i, row(i), &mut first);
+                let s = StateSlice::new(row(i));
+                moves_from(ts, s, &mut buffers);
+                let moves = &buffers.moves;
+                #[cfg(feature = "shadow")]
+                reference::check_moves(ts, s, moves);
+                read += check_state(ts, (&rules, &afters), &stored, (i, s), moves, &mut first);
             }
             (first, read)
         });
@@ -215,17 +225,17 @@ fn add(first: &mut Firsts, clause: ClosureClause, what: impl FnOnce() -> String)
     first[clause as usize].get_or_insert_with(what);
 }
 
-/// The `Rule`, `Successor` and `AfterAssert` clauses on stored state `i`, `row`: `rules` and
-/// `afters` are the state rules and `after` assertions the run passed. The moves it read.
+/// The `Rule`, `Successor` and `AfterAssert` clauses on stored state `i`, `s`, whose moves are
+/// `moves` (`moves_from`): `rules` and `afters` are the state rules and `after` assertions the
+/// run passed. The moves it read.
 fn check_state(
     ts: &TransitionSystem,
     (rules, afters): (&[usize], &[usize]),
     stored: &Stored,
-    i: usize,
-    row: &[u8],
+    (i, s): (usize, &StateSlice),
+    moves: &Moves,
     first: &mut Firsts,
 ) -> u64 {
-    let s = StateSlice::new(row);
     for &r in rules {
         if ts.invariant_violation(r, s).is_some() {
             add(first, ClosureClause::Rule, || {
@@ -233,28 +243,27 @@ fn check_state(
             });
         }
     }
-    let moves = moves_from(ts, s);
-    for m in &moves {
-        let name = || &ts.actions()[m.act.index()].name;
-        if !stored.contains(&m.next.0[..]) {
+    for m in 0..moves.len() {
+        let (act, params, next) = moves.get(m);
+        let name = || &ts.actions()[act.index()].name;
+        if !stored.contains(next) {
             add(first, ClosureClause::Successor, || {
                 format!(
-                    "a successor of stored state {i} under {} {:?} is not stored",
+                    "a successor of stored state {i} under {} {params:?} is not stored",
                     name(),
-                    m.params
                 )
             });
         }
-        if m.next.0[..] == *row {
+        if *next == s.0 {
             continue;
         }
+        let next = StateSlice::new(next);
         for &a in afters {
-            if (ts.after_violation(a, m.act, &m.params, &m.next)).is_some() {
+            if (ts.after_violation(a, act, params, next)).is_some() {
                 add(first, ClosureClause::AfterAssert, || {
                     format!(
-                        "the move {} {:?} from stored state {i} breaks {}",
+                        "the move {} {params:?} from stored state {i} breaks {}",
                         name(),
-                        m.params,
                         ts.after_asserts()[a].name
                     )
                 });
@@ -264,41 +273,90 @@ fn check_state(
     moves.len() as u64
 }
 
-/// The moves from `s` the closure check reads. On an unreduced system, as D13 states
-/// them: every binding `bindings` lists whose pre-state guards hold, each successor
-/// `successors` gives it whose post-state guards hold, each guard read by `eval`, not
-/// through the guard plans. On a reduced one, the reduced step BFS takes (`moves`), whose
-/// class moves have no such statement.
-fn moves_from(ts: &TransitionSystem, s: &StateSlice) -> Vec<Move> {
-    if ts.reduction().is_some() {
-        return ts.moves(s).collect();
-    }
-    let mut out = Vec::new();
-    for (ai, action) in ts.actions().iter().enumerate() {
-        let act = ActId::at(ai);
-        for params in ts.bindings(action, s) {
-            if !ts.pre_guards_hold(action, s, &params) {
-                continue;
-            }
-            for next in ts.successors(act, &params, s) {
-                let mut env = Env {
-                    next: Some(&next),
-                    ..Env::new(&params)
-                };
-                let posts = (action.guards.iter())
-                    .filter(|g| g.reads_successor())
-                    .all(|g| ts.eval(&g.pred, s, &mut env));
-                if posts {
-                    out.push(Move {
-                        act,
-                        params: params.clone().into_boxed_slice(),
-                        next,
-                    });
-                }
-            }
+/// What `moves_from` writes the moves of one state into and reuses for the next.
+struct Buffers {
+    /// The moves.
+    moves: Moves,
+    /// Any state of the system, overwritten by the reduced step.
+    scratch: State,
+    /// Per param of an action, its candidate slots.
+    slots: Vec<Vec<u8>>,
+    /// The binding being read, and per param its place in the param's slots.
+    params: Vec<u8>,
+    at: Vec<usize>,
+}
+
+impl Buffers {
+    /// Buffers for the moves of `s`'s system.
+    fn new(s: &[u8]) -> Self {
+        Buffers {
+            moves: Moves::default(),
+            scratch: State(s.into()),
+            slots: Vec::new(),
+            params: Vec::new(),
+            at: Vec::new(),
         }
     }
-    out
+}
+
+/// The moves from `s` the closure check reads, into `buffers.moves`, which it clears first. On
+/// an unreduced system, as D13 states them: every binding `bindings` lists whose pre-state
+/// guards hold, each successor `successors` gives it whose post-state guards hold, each guard
+/// read by `eval`, not through the guard plans. The bindings are walked in `bindings` order,
+/// each param on one of its `candidate_slots` and the last param varying fastest, rather than
+/// listed. On a reduced system, the reduced step BFS takes (`moves_into`), whose class moves
+/// have no such statement. A `shadow` build holds them to `reference::moves_from`, the
+/// bindings listed by `bindings` and each move in a `Move` of its own.
+fn moves_from(ts: &TransitionSystem, s: &StateSlice, buffers: &mut Buffers) {
+    let Buffers {
+        moves: out,
+        scratch,
+        slots,
+        params,
+        at,
+    } = buffers;
+    out.clear();
+    if ts.reduction().is_some() {
+        return ts.moves_into(s, scratch, out);
+    }
+    for (ai, action) in ts.actions().iter().enumerate() {
+        let act = ActId::at(ai);
+        let n = action.params.len();
+        slots.resize_with(slots.len().max(n), Vec::new);
+        for (p, slots) in action.params.iter().zip(slots.iter_mut()) {
+            slots.clear();
+            slots.extend(ts.candidate_slots(p, s));
+        }
+        if slots[..n].iter().any(Vec::is_empty) {
+            continue;
+        }
+        // The binding's place in each param's slots: an odometer, the last param fastest.
+        at.clear();
+        at.resize(n, 0);
+        loop {
+            params.clear();
+            params.extend((0..n).map(|p| slots[p][at[p]]));
+            if ts.pre_guards_hold(action, s, params) {
+                for next in ts.successors(act, params, s) {
+                    let mut env = Env {
+                        next: Some(&next),
+                        ..Env::new(params)
+                    };
+                    let posts = (action.guards.iter())
+                        .filter(|g| g.reads_successor())
+                        .all(|g| ts.eval(&g.pred, s, &mut env));
+                    if posts {
+                        out.push(act, params, &next);
+                    }
+                }
+            }
+            let Some(p) = (0..n).rev().find(|&p| at[p] + 1 < slots[p].len()) else {
+                break;
+            };
+            at[p] += 1;
+            at[p + 1..n].fill(0);
+        }
+    }
 }
 
 const CLAUSE_ORDER: [ClosureClause; CLAUSES] = [

@@ -45,6 +45,7 @@
 //! | a graph's predecessors built alone, its successors only once a reader walks forward (`Graph::backward`, `Graph::forward`, `explore/graph.rs`) | `Adjacency::new`: its predecessors, and the whole once the successors are added, counted as `backward_adjacency` |
 //! | the states that can leave each column and slot, side by side (`leave_columns`, `findings/reference.rs`, #296 3.1) | `can_leave` on each column and slot in turn |
 //! | the first stuck instance of each open state, each column and slot's two cells read once into a byte per state (`first_stuck`, `findings.rs`) | `findings/reference.rs`: the cells read from the packed rows per edge and per state, the states that can leave held for every column and slot (`leave_columns`) |
+//! | the closure check's moves from a stored state written into buffers it keeps from one state to the next (`moves_from`, `explore/closure.rs`) | `explore/closure/reference.rs`: the same moves each in a `Move` of its own, compared in order, counted as `closure_moves` |
 //! | every step of an action changes only the vars `action_writes` names, which the cones read as `Wr(a)` (claims A1 and B6 of docs/theory/claims.md) | the bytes the step changed, against `Plan::writes`; not a fast path but the over-approximation Lemma 2 of docs/theory/cones.md rests on, also checked by a debug build |
 //!
 //! A `shadow` build also runs the checks `shadow_assert!` makes, as a debug build does: each
@@ -93,6 +94,7 @@ pub(crate) enum Twin {
     SideBySideAdjacency,
     LeaveColumns,
     FirstStuck,
+    ClosureMoves,
     BackwardAdjacency,
     Writes,
     GroupSpec,
@@ -102,7 +104,7 @@ pub(crate) enum Twin {
     Fork,
 }
 
-const TWINS: [(Twin, &str); 33] = [
+const TWINS: [(Twin, &str); 34] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
@@ -129,6 +131,7 @@ const TWINS: [(Twin, &str); 33] = [
     (Twin::SideBySideAdjacency, "side_by_side_adjacency"),
     (Twin::LeaveColumns, "leave_columns"),
     (Twin::FirstStuck, "first_stuck"),
+    (Twin::ClosureMoves, "closure_moves"),
     (Twin::BackwardAdjacency, "backward_adjacency"),
     (Twin::Writes, "writes"),
     (Twin::GroupSpec, "group_spec"),
