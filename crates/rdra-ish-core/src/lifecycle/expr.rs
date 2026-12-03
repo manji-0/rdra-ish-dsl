@@ -105,6 +105,7 @@ impl<'a> Env<'a> {
     }
 }
 
+#[cfg(not(kani))]
 thread_local! {
     /// A buffer for the binders' slots of an `Env` that has none (`with_binders`), kept from
     /// one call to the next.
@@ -116,6 +117,10 @@ thread_local! {
 /// call: a guard with a quantifier or a count is read on many bindings of every state BFS
 /// expands, and each rule on every state it admits, each through a fresh `Env`, so a
 /// binder's `push` would otherwise allocate and free a `Vec` on each of those calls.
+///
+/// Under Kani the thread's buffer is not used: the compiler does not take a `thread_local!`
+/// whose value needs dropping, and a fresh `Vec` is the same buffer to the harnesses.
+#[cfg(not(kani))]
 fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
     if env.bound.capacity() != 0 {
         return f(env);
@@ -126,6 +131,11 @@ fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
     buffer.clear();
     BOUND.set(buffer);
     out
+}
+
+#[cfg(kani)]
+fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
+    f(env)
 }
 
 pub(crate) enum Operand<'d> {
