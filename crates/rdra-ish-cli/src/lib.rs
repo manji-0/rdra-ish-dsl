@@ -430,6 +430,7 @@ where
             deny_undecided,
             certify,
             havoc_split,
+            no_refines_skip,
             no_prove,
             prove,
             deny_unproved,
@@ -499,6 +500,7 @@ where
                     symmetry,
                     certify,
                     havoc_split,
+                    refines_skip: !no_refines_skip,
                 },
                 with_tlc.then_some(verify::WithTlc {
                     jar: tlc_jar,

@@ -13,7 +13,10 @@ properties hold of `L` by R2, R3, R3a and R4a. With a variant it also checks ite
 reports which of `H`'s `eventually` and `leads_to` properties hold of `L` by R14′ and R15′.
 With an invariant it checks item 4 in its local form (R6), with z3 for any number of rows, and
 reports which of `H`'s rules, proved by z3 for any number of rows too, hold of `L` for any
-number of rows (Corollary R2∞).
+number of rows (Corollary R2∞). `verify` on `L` leaves to the refinement the checks of `L` that
+are, as built, checks of `H` read through the projection, when the refinement holds at its
+bounds and `H`'s search finds them holding ([Checks verify leaves to the refinement](#the-implementation),
+`proofs/lean/RdraIsh/Deep/RefinesSkip.lean`).
 The theorems are stated for any two labelled transition systems, so that the implementation
 can cite them whatever the shape of its states.
 
@@ -616,12 +619,81 @@ with z3; that adds nothing to a refinement by the search, because R2 needs `L �
 bounds (Corollary R2∞), and the search is at fixed bounds. A refinement by an invariant,
 proved with z3 for any number of rows, gives it at every slot count (below).
 
-*Not skipped.* `verify` on `L` still explores `L` for `L`'s own rules, even one that reads as
-a rule of `H` through `π`. Skipping it would need `L`'s rule to be shown equal to `P ∘ π`
-and the refinement to be checked at `verify`'s bounds, which `verify` does not do; and the
-transfer needs the refinement's verdict, which `verify` does not compute. So `refines`, not
-`verify`, reports the transfer, and `verify`'s output, its TLC comparison and the samples'
-`verify` headers are those of a model without the block.
+*In `verify`.* `refines` reports the transfer; `verify` on `L` uses it only for the checks of
+`L` that are checks of `H` read through `π`, as the next part says.
+
+**Checks `verify` leaves to the refinement.** `verify` on `L` does not explore a check of `L`
+that is, as built, a check of `H` read through the mapping, when the refinement holds at
+`verify`'s own bounds and `H`'s own search finds the check holding there
+(`core/refined.rs`, `cli/src/verify/refined.rs`). `--no-refines-skip` turns this off, and the
+run is then the run of a model without the block, its output byte for byte.
+
+- *The equivalence (`Pair::same_checks`).* A check of `L` is *the same* as a check of `H` when
+  it equals, as `verify` builds it, `H`'s check as `H` is built, with each variable `v` of `H`
+  replaced by `ι(v)`, the variable of `L` that `π` reads it from (a column by the column
+  `.maps` names, never by its name), and each entity of `H` by the entity of `L` its rows are
+  read from. It is compared only after the system `verify` built of `L` is found to have the
+  variables and entities of the one the mapping was built on, and every entity of `H` the
+  slots of its entity of `L` and that entity's existence. Then, at every state `s` of `L`, the
+  check of `L` reads at each slot what the check of `H` reads at that slot of `π(s)`: the same
+  values, of the same domains (`Pair::build` requires them), over binders that range over the
+  same slots, present in `s` exactly where they are present in `π(s)`. So the check of `L` holds
+  at `s` exactly when the check of `H` holds at `π(s)`. Two forms are compared, each in full:
+  a state rule over the present rows of one entity (`forbidden`, `invariant`, `required`,
+  `exclusive`: the same kind, binders, body and premises), and a temporal property with no
+  `.fair(...)` on either side (the same binders, link, form, operands and `unchanged` columns).
+  Nothing else is the same as anything: an `after` assertion reads the rows its step binds,
+  and the refinement matches a step of `L` with a step of `H` by its image, not by those rows
+  (and R3a says nothing of a step of `L` that leaves the image unchanged, where D17 checks
+  `L`'s); a rule the keys add, a rule over two entities, a quantifier and a `@check` are not
+  compared yet; and a `can_reach` does not transfer.
+- *When the refinement decides it.* The run is a whole one (no `--entity` or `--buc`), the
+  block's mapping builds at `verify`'s bounds, with `H` built at the bounds `refines` builds it
+  at for them (each entity at the slots of the entity of `L` it is read from), and the
+  refinement holds at those bounds: by the search of `L` (R6a), which `verify` runs as `refines`
+  does, under `verify`'s state cap and memory limit; or, when the search does not show it and
+  finds no failing step, by the block's `.invariant(...)` (R6), with the z3 of `verify`'s proof
+  for any number of rows, or without z3 on the invariant's states at these bounds. `H`'s own
+  search at those bounds (`Pair::transfer`) must then find `H`'s check holding: a state rule
+  and `always` transfer by R2, `stable` and `unchanged` by R3, `precedes` by R4a. An
+  `eventually` or `leads_to` is left to the refinement only when it transfers in the form
+  R15′, under `L`'s `WF_vars(Next)`, which is how `verify` reads a property of `L` without a
+  `.fair(...)`; the form R14′ says less (only of the behaviours that never stop), and such a
+  property is checked on `L`.
+- *Soundness, in Lean.* `Deep/RefinesSkip.lean` renames a rule body and a property of `H` by
+  the projection (`Proj.renBody`, `Proj.renProp`), and proves that a renamed check reads at a
+  state what the check reads at its image (`ruleHolds_ren`; `trig_ren`, `ev_ren`, `goal_ren`,
+  `liveTrig_ren`, `liveGoal_ren`, `stepOk_ren`, `both_ren`), from the fact that a row of
+  `π(s)` agrees with the row it is read from on every column and key the projection reads
+  (`Proj.row_agree`). Composed with the transfer theorems, `skip_rule` and `skip_prop` say
+  that with a passing check of the refinement, `H`'s verdict, and `L`'s check the renamed one,
+  `L`'s check holds of `L`: a rule on every reachable state, a property at every binding in
+  the form `verify` decides it.
+- *What `verify` prints.* The plan says what the block decided:
+  `refines: <H>: the refinement is established by the search (R6a) at these bounds; <n> of the
+  <m> checks of this model that are its checks read through the mapping hold there, ...`, or,
+  when it decides nothing, `refines: <H>: <why>, so each check of this model is checked here`.
+  Each check it decides is printed, before `result:`, as
+  `transferred: <name>: ok (by refinement: <check of H> on <H>, R2)` (or `R3`, `R4a`, `R15′`).
+- *TLC and the engine comparison.* A check left to the refinement leaves the run before its
+  cones and property runs are built: no BFS cone, property run, TLA+ module or TLC run reads
+  it, so `--with-tlc` has nothing of it to compare, and the comparison of the two engines on
+  the other checks is unchanged. Its verdict comes from neither engine, but from the
+  refinement and `H`'s search; it is held instead to `L`'s own search by a differential (claim
+  N19), and `--no-refines-skip` checks it on `L` with both engines. The proof still reads a
+  state rule left to the refinement: the refinement at `verify`'s bounds says nothing of other
+  numbers of rows. A check left to the refinement is not read for vacuity (D18): that some
+  reachable state meets a premise is a "some path" property, which a refinement does not carry.
+- *Models without the block* run as before: `verify` reads the block only when there is one.
+
+In the sample, the protocol model states `H`'s rule
+`forbidden(Order, Order.status == draft, Order.paid == true)` and its
+`leads_to(Order.status == placed, Order.status == confirmed)` itself. `verify` on it leaves both
+to the refinement (`// expect verify: ok; transferred: Forbidden_Order_0 PlacedConfirmed`), and
+`verify --no-refines-skip` explores them, `ok` too. The fixture `swap.rdra` maps its two Bool
+columns crosswise: it states `H`'s rule on the column that is `H`'s `paid` through the mapping,
+which `verify` leaves to the refinement, and the same text on its own `paid`, which is another
+rule of `L`, which `L` breaks, and which `verify` checks and fails on.
 
 **The variant (item 5).** The block may declare one variant, a list of conditions on the rows
 of `L`'s entities:
@@ -988,14 +1060,19 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   correspondence between the instances of the two models), a variant beyond counts of rows,
   `.fair` in the deep embedding (Lean decides `H`'s properties under `WF_vars(Next)` alone),
   a property of `H` with a comparison of two entities' columns in the Lean comparison (outside
-  the deep fragment, so a pair whose `H` has one is not compared), skipping in `verify` on
-  `L` a rule of `L` that is a rule of `H` read through `π`, computed columns, and maps of `H`'s
+  the deep fragment, so a pair whose `H` has one is not compared), computed columns, and maps of `H`'s
   propositions, split use cases, events and clock. Of the invariant (R6): a condition across
   two entities; the variant and the side conditions of the liveness transfer checked per action
   on the invariant (Lemma P3 with `I`) rather than on the search, so that liveness, too,
   transfers for any number of rows; the transfer of `H`'s `after` assertions and temporal
   properties for any number of rows, which `prove` does not prove; and the claim for every Int
-  range, which needs Lemma U of z3.md held for both builds.
+  range, which needs Lemma U of z3.md held for both builds. Of the checks `verify` leaves to
+  the refinement: an `after` assertion (it needs the rows a step of `L` binds to be the rows
+  the matched step of `H` binds, and, for D17's steps that leave the image unchanged,
+  `ImageMoves`), the rules the keys add, quantifiers, `@check` rules and rules over two
+  entities, which `same_checks` does not compare yet; and the proof of a rule left to the
+  refinement, which Corollary R2∞ would replace when the invariant establishes the refinement
+  for any number of rows and z3 proves `H`'s rule.
 
 ## Open questions
 

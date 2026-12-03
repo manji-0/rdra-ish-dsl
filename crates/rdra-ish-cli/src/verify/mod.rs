@@ -32,6 +32,7 @@ mod escalate;
 mod jobs;
 mod native;
 mod plan;
+mod refined;
 mod refuted;
 mod report;
 mod schedule;
@@ -131,6 +132,9 @@ pub struct Budget {
     /// `--havoc-split`: decide a safety cone first on its havoc split
     /// (`TransitionSystem::havoc_cone`).
     pub havoc_split: bool,
+    /// Not `--no-refines-skip`: leave to the model's `refines(...)` block the checks it decides
+    /// (`refined::decide`).
+    pub refines_skip: bool,
 }
 
 /// The proof `verify` runs unless `--no-prove`.
@@ -162,12 +166,13 @@ pub fn run(
         symmetry,
         certify,
         havoc_split,
+        refines_skip,
     }: Budget,
     with_tlc: Option<WithTlc>,
 ) -> Result<()> {
     rdra_ish_core::perf::pass("build_ts");
     let built = checked_system(model, bounds.clone(), scope)?;
-    let (ts, selection) = (built.ts, built.selection);
+    let (mut ts, selection) = (built.ts, built.selection);
     #[cfg(feature = "perf")]
     ts.perf_guards_line();
     let (out, whole_name) = out_names(out);
@@ -188,7 +193,7 @@ pub fn run(
     // no cone runs for one: a lemma that joins two large cones would cost more than the rules
     // it helps. `check` still checks it.
     let lemmas = rdra_ish_core::lifecycle::prove::lemma_invariants(model, &ts);
-    let targets: Vec<Target> = selection
+    let mut targets: Vec<Target> = selection
         .targets
         .iter()
         .copied()
@@ -223,6 +228,27 @@ pub fn run(
         budget: whole_time,
         states: max_states,
     };
+    // The checks the model's `refines(...)` block decides at these bounds leave the run: no
+    // cone, property run or TLC run checks them, and the proof alone still reads a rule
+    // (`refined.rs`). The proof keeps the whole selection; the plan, the cones and the entity
+    // pass see what is left.
+    let refined = match refines_skip {
+        true => {
+            let z3 = prove.as_ref().and_then(|p| find_z3(p.z3.clone()).ok());
+            self::refined::decide(program, model, &ts, scope, &targets, &bounds, caps, z3)
+        }
+        false => None,
+    };
+    let proof_selection = selection.clone();
+    let mut selection = selection;
+    if let Some(r) = &refined {
+        let left = |t: &Target| !matches!(t, Target::Invariant(i) if r.decides_rule(&ts.invariants()[*i].name));
+        targets.retain(left);
+        selection.targets.retain(left);
+        ts.drop_properties(|p| r.decides_property(&p.name));
+    }
+    let ts = ts;
+    let selection = selection;
     // The quotients the passes that reduce cones share: a sub-lifecycle many cones have is
     // explored and partitioned once (#252). The entity pass, the last of them, drops it.
     let quotients = QuotientCache::new();
@@ -249,6 +275,9 @@ pub fn run(
         (cones, temporal, with_tlc.is_some()),
         budget.budget,
     );
+    if let Some(r) = &refined {
+        r.print_plan();
+    }
     // `--certify` runs before BFS, so its line follows the plan's. A system that differs from
     // the reference is what every verdict would be read from: the run stops before any.
     if certify {
@@ -353,7 +382,7 @@ pub fn run(
         let proof = match (&prove, z3) {
             (Some(Prove { deny_unproved, .. }), Some(z3)) => {
                 let refuted = refuted::refuted(&ts, &jobs, &safety);
-                let (ts, selection, pool, deny) = (&ts, &selection, &pool, *deny_unproved);
+                let (ts, selection, pool, deny) = (&ts, &proof_selection, &pool, *deny_unproved);
                 Some(spawn_scoped(threads, move || {
                     let _cores = pool.hold_cores(rdra_ish_core::jobs());
                     let z3 = z3.map(|z3| {
@@ -498,11 +527,19 @@ pub fn run(
             index_path.display()
         );
     }
-    if jobs.is_empty() && end.explored.checked == 0 && ts.reach_properties().is_empty() {
+    let transferred = refined.as_ref().map_or(0, |r| r.decided.len());
+    if jobs.is_empty()
+        && end.explored.checked == 0
+        && ts.reach_properties().is_empty()
+        && transferred == 0
+    {
         println!("nothing to check");
     }
     end.safety = report_bfs_cones(program, model, &jobs, &natives.safety);
     end.temporal = report_properties(program, model, &ts, &jobs, &natives, &whole_modules);
+    if let Some(r) = &refined {
+        r.print_checks();
+    }
     let undecided = natives.undecided_lines(&names);
     // Under `-o` the whole-model module of each property its cone leaves undecided is
     // written, for a run by hand, as TLC's whole-model run writes it.

@@ -91,8 +91,11 @@ fi
 
 name_re='[A-Za-z0-9_]+'
 check_re="^(ok|fail( $name_re)+)$"
+# `verify` may also name the checks it leaves to the model's `refines(...)` block, each printed
+# `transferred: <name>: ok (by refinement: ...)`.
+verify_re="^(ok|fail( $name_re)+)(; transferred:( $name_re)+)?$"
 # `tlc=` names TLC's verdict, so only a line whose flags hold --with-tlc may carry it.
-tlc_re="^(tlc=(ok|counterexample)( fail( $name_re)+)?|ok|fail( $name_re)+)$"
+tlc_re="^(tlc=(ok|counterexample)( fail( $name_re)+)?|ok|fail( $name_re)+)(; transferred:( $name_re)+)?$"
 # `refines` may also name how it established the refinement (`refinement=`, the first words of
 # its `refinement:` line: `search`, `invariant-any-rows` or `invariant-bounded`), the refined
 # model's checks it transfers, those of them it transfers for any number of rows, and those it
@@ -158,6 +161,7 @@ while IFS= read -r root; do
     flags="${BASH_REMATCH[2]# }"
     exp="${BASH_REMATCH[3]}"
     re="$check_re"
+    [[ "$cmd" == verify ]] && re="$verify_re"
     [[ "$cmd" == verify && " $flags " == *" --with-tlc "* ]] && re="$tlc_re"
     [[ "$cmd" == refines ]] && re="$refines_re"
     if [[ ! "$exp" =~ $re ]]; then
@@ -205,6 +209,7 @@ while IFS= read -r root; do
     want_names=""
     # The transfer of a `refines` line: the names after `transferred:` and `not transferred:`,
     # each sorted, against the run's `transferred: <name>:` and `not transferred: <name>:` lines.
+    # A `verify` line has only `transferred:`, the checks it leaves to the `refines(...)` block.
     want_moved=""
     want_kept=""
     want_any=""
@@ -213,6 +218,9 @@ while IFS= read -r root; do
       want_any="$(sed -nE 's/.*; for any rows:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
       want_moved="$(sed -nE 's/.*; transferred:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
       want_kept="$(sed -nE 's/.*; not transferred:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
+      exp="${exp%%;*}"
+    elif [[ "$cmd" == verify ]]; then
+      want_moved="$(sed -nE 's/.*; transferred:(( [A-Za-z0-9_]+)+).*/\1/p' <<<"$exp" | tr ' ' '\n' | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
       exp="${exp%%;*}"
     fi
     for tok in $exp; do
@@ -260,6 +268,8 @@ while IFS= read -r root; do
       [[ "$want_ref" == none ]] && want_ref="$got_ref"
       got_moved="$(sed -nE 's/^transferred: ([A-Za-z0-9_]+):.*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
       got_kept="$(sed -nE 's/^not transferred: ([A-Za-z0-9_]+):.*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
+    elif [[ "$cmd" == verify ]]; then
+      got_moved="$(sed -nE 's/^transferred: ([A-Za-z0-9_]+): ok \(by refinement: .*/\1/p' "$work/out" | sort | tr '\n' ' ' | sed 's/ $//')"
     fi
     # Without a `tlc=` the header says nothing of TLC's verdict, but a run with TLC prints one.
     if [[ "$want_tlc" == none ]]; then
@@ -296,6 +306,9 @@ while IFS= read -r root; do
     if [[ "$verdict" == MISMATCH ]]; then
       echo "  expected: exit=$want_exit tlc_result=$want_tlc errors=[$want_names]  ($exp)"
       echo "  actual:   exit=$status tlc_result=$got_tlc errors=[$got_names]"
+      if [[ "$cmd" == verify ]]; then
+        echo "  transferred: expected [$want_moved], actual [$got_moved]"
+      fi
       if [[ "$cmd" == refines ]]; then
         echo "  transferred: expected [$want_moved], actual [$got_moved]; not transferred: expected [$want_kept], actual [$got_kept]"
         echo "  for any rows: expected [$want_any], actual [$got_any]; refinement: expected $want_ref, actual $got_ref"

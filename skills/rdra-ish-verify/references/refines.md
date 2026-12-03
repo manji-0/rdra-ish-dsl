@@ -119,3 +119,18 @@ After a passing check `refines` decides the other model's state rules, `after` a
 
 Run `verify` on this model for its own rules, its temporal properties, and its `can_reach`
 goals. `--no-transfer` stops after the check.
+
+`verify` on this model leaves to the refinement a check of its own that is one of the other
+model's read through the map: a `forbidden`, `invariant`, `required` or `exclusive` rule of one
+entity, or a property without `.fair(...)`, written as the other model's with each mapped
+column in place of the one it maps to. It checks the refinement at its own bounds first and
+reads the other model's verdict there; such a check prints, before `result:`,
+
+```text
+transferred: Forbidden_Order_0: ok (by refinement: Forbidden_Order_0 on refines_order.rdra, R2)
+```
+
+and no cone or TLC run explores it. Report it as "holds by refinement". A check written with
+the same column names but mapped to other columns is another check, and `verify` explores it.
+The plan's `refines:` line says what the block decided, or why it decided nothing.
+`--no-refines-skip` explores every check here.

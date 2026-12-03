@@ -663,7 +663,7 @@ fn loaded(program: &ResolvedProgram, diags: &[rdra_ish_core::Diagnostic]) -> boo
 }
 
 /// The refined model's path: `path` relative to the directory of the file that declares it.
-fn high_path(
+pub(crate) fn high_path(
     program: &ResolvedProgram,
     site: Option<&rdra_ish_core::location::LocatedSpan>,
     path: &str,

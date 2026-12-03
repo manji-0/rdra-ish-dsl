@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import RdraIsh.Deep.Json
 import RdraIsh.Deep.Refines
+import RdraIsh.Deep.RefinesSkip
 
 /-! `lake exe refines-check FILE`: hold `rdra-ish refines` to the Lean checker of
 `RdraIsh/Deep/Refines.lean`.
@@ -48,6 +49,17 @@ the pair refines and the three conditions hold (`live`), and what
 `WF_vars(Next)` is also decided directly on the low-level model's graph, its trigger and goal
 read through `π`, by `Graph.live`.
 
+Each line also carries what `verify` on the low-level model leaves to the refinement
+(`lifecycle/refined.rs`): the checks of the low-level model Rust finds the same as a check of
+the high-level model read through the mapping (`same`), and those it leaves to the refinement
+(`decided`). Lean recomputes the equivalence on the deep models by renaming
+(`Proj.renBody`, `Proj.renProp`): each pair Rust finds the same must be one Lean's renaming
+makes equal, which by `ruleHolds_ren` and the property lemmas is the semantic equivalence. Each
+check left to the refinement must be one `skip_rule` or `skip_prop` licenses from Lean's own
+verdicts (the pair refines, `H`'s check holds, and for a liveness property the three side
+conditions hold), and, apart from the theorems, holds when Lean decides it directly on the
+low-level model (`direct`).
+
 It exits 0 when every line agrees, and there are lines that refine and lines that fail, and
 names each line that differs with what differs. -/
 
@@ -78,6 +90,15 @@ structure RustInv where
   z3 : Option RustZ3
   deriving FromJson
 
+/-- A check of the low-level model (`low`) Rust finds the same as one of the high-level model
+(`high`) read through the mapping, and its form: `rule`, `always`, `step`, `precedes` or
+`live`. -/
+structure SameJ where
+  low : String
+  high : String
+  form : String
+  deriving FromJson
+
 structure Rust where
   refines : Bool
   init : Bool
@@ -106,6 +127,10 @@ structure Rust where
   liveChanging : List String
   /-- With an invariant: its checks. -/
   inv : Option RustInv
+  /-- The checks of the low-level model the same as one of the high-level model read through
+  the mapping, and those `verify` leaves to the refinement. -/
+  same : List SameJ
+  decided : List String
   deriving FromJson
 
 structure Line where
@@ -272,6 +297,60 @@ def liveDiffers (l : Line) (verdict : Bool) : List String := Id.run do
       | none => wrong := wrong ++ [s!"direct: the high-level model has no liveness property {n}"]
   return wrong
 
+/-- How what `verify` leaves to the refinement differs from what Lean licenses, one entry per
+part, and the pairs of checks Lean's renaming makes equal that Rust does not compare. -/
+def skipDiffers (l : Line) (verdict : Bool) : List String × Nat := Id.run do
+  let βL : Bounds := { slots := fun i => l.lowSlots.getD i 0, intMax := l.intMax }
+  let βH : Bounds := { slots := fun i => l.highSlots.getD i 0, intMax := l.intMax }
+  let p := l.proj
+  let H := l.high
+  let L := l.low
+  let π := p.state H
+  let g := label l.acts
+  let mut wrong : List String := []
+  -- Lean's own equivalence, by renaming.
+  let rules : List (String × String) := L.rules.flatMap fun rL =>
+    (H.rules.filter fun rH => p.renBody H rH.body == some rL.body).map fun rH => (rL.name, rH.name)
+  let props : List (String × String) := L.props.flatMap fun PL =>
+    (H.props.filter fun PH => p.renProp H PL.name PH == some PL).map fun PH => (PL.name, PH.name)
+  for s in l.rust.same do
+    let lean := if s.form == "rule" then rules else props
+    if !lean.contains (s.low, s.high) then
+      wrong := wrong ++ [s!"same: Rust finds {s.low} the same as {s.high} of the refined model, and Lean's renaming does not"]
+  let rustPairs := l.rust.same.map fun s => (s.low, s.high)
+  let leanOnly := ((rules ++ props).filter (!rustPairs.contains ·)).length
+  -- Each check left to the refinement: licensed by `skip_rule` or `skip_prop` from Lean's own
+  -- verdicts, and holding when Lean decides it on the low-level model.
+  let J := H.explore βH fuel
+  let GH := namedGraph H βH fuel
+  let I := L.explore βL fuel
+  let GL := namedGraph L βL fuel
+  let side := match l.variant with
+    | some v => variantOk L βL g v I && imageMovesOk L βL π g I && deadlockOk L H βL βH π I
+    | none => false
+  for n in l.rust.decided do
+    match l.rust.same.find? (·.low == n) with
+    | none => wrong := wrong ++ [s!"decided: {n} is left to the refinement, and Rust finds it the same as no check"]
+    | some s =>
+      if s.form == "rule" then
+        match L.rules.find? (·.name == n), H.rules.find? (·.name == s.high) with
+        | some rL, some rH =>
+          if !(verdict && ruleOn H J rH && p.renBody H rH.body == some rL.body) then
+            wrong := wrong ++ [s!"decided: {n} is left to the refinement, which skip_rule does not license"]
+          if !I.all (L.ruleHolds · rL.body) then
+            wrong := wrong ++ [s!"decided: direct: {n} is left to the refinement, and the low-level model breaks it"]
+        | _, _ => wrong := wrong ++ [s!"decided: {n} or {s.high} is no rule of the deep models"]
+      else
+        match L.props.find? (·.name == n), H.props.find? (·.name == s.high) with
+        | some PL, some PH =>
+          let live := PH.kind.isLive
+          if !(verdict && PH.decide GH && p.renProp H PL.name PH == some PL && (!live || side)) then
+            wrong := wrong ++ [s!"decided: {n} is left to the refinement, which skip_prop does not license"]
+          if !PL.decide GL then
+            wrong := wrong ++ [s!"decided: direct: {n} is left to the refinement, and the low-level model breaks it"]
+        | _, _ => wrong := wrong ++ [s!"decided: {n} or {s.high} is no property of the deep models"]
+  return (wrong, leanOnly)
+
 /-- The most states of the low-level model's universe Lean reads for the bounded check by an
 invariant: `checkInv` asks membership in a list, so it is quadratic in them. -/
 def universeCap : Nat := 3000
@@ -346,6 +425,7 @@ def main (args : List String) : IO UInt32 := do
   let mut (variants, variantFails, stills, stucks, liveMoved) := (0, 0, 0, 0, 0)
   let mut (propsMoved, liveDecided) := (0, 0)
   let mut (invs, invBounded, invBoundedOk, invZ3, invZ3Ok, invIncomplete) := (0, 0, 0, 0, 0, 0)
+  let mut (sames, skips, leanOnly) := (0, 0, 0)
   for raw in text.splitOn "\n" do
     if raw.isEmpty then continue
     let l ← match Json.parse raw >>= fromJson? (α := Line) with
@@ -369,6 +449,11 @@ def main (args : List String) : IO UInt32 := do
     wrong := wrong ++ liveDiffers l verdict
     let (iw, compared) := invDiffers l verdict
     wrong := wrong ++ iw
+    let (sw, only) := skipDiffers l verdict
+    wrong := wrong ++ sw
+    sames := sames + l.rust.same.length
+    skips := skips + l.rust.decided.length
+    leanOnly := leanOnly + only
     if l.invariant.isSome then invs := invs + 1
     if compared then
       invBounded := invBounded + 1
@@ -395,6 +480,6 @@ def main (args : List String) : IO UInt32 := do
     | ws =>
       bad := bad + 1
       IO.eprintln s!"differs: {l.name}: {ws}"
-  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {moved} checks transferred, {kept} broken on the high-level model; {variants} with a variant, {variantFails} failing it, {stills} with a mapped step that leaves the image, {stucks} that stop where the high-level model moves; {liveDecided} liveness properties of the high-level model decided, {liveMoved} transferred; {propsMoved} always, stable, unchanged or precedes transferred; {invs} with an invariant: the bounded check compared on {invBounded} ({invBoundedOk} refine by it), z3 on {invZ3} ({invZ3Ok} refine for any number of rows, {invIncomplete} with an inductive invariant too weak where the search passes); {bad} differ"
+  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {moved} checks transferred, {kept} broken on the high-level model; {variants} with a variant, {variantFails} failing it, {stills} with a mapped step that leaves the image, {stucks} that stop where the high-level model moves; {liveDecided} liveness properties of the high-level model decided, {liveMoved} transferred; {propsMoved} always, stable, unchanged or precedes transferred; {invs} with an invariant: the bounded check compared on {invBounded} ({invBoundedOk} refine by it), z3 on {invZ3} ({invZ3Ok} refine for any number of rows, {invIncomplete} with an inductive invariant too weak where the search passes); for verify, {sames} checks of the low-level models the same as the high-level ones' read through the mapping, which Lean's renaming confirms ({leanOnly} more it makes equal that Rust does not compare), {skips} left to the refinement, each licensed and holding; {bad} differ"
   return if bad == 0 && refining > 0 && failing > 0 && variantFails > 0 && liveMoved > 0 &&
-    propsMoved > 0 && invBounded > 0 && invBoundedOk > 0 then 0 else 1
+    propsMoved > 0 && invBounded > 0 && invBoundedOk > 0 && skips > 0 then 0 else 1

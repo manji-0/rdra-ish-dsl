@@ -936,6 +936,11 @@ impl Pair {
         })
     }
 
+    /// The var of `L` the var `hv` of `H` reads: `ι(hv)` of Definition P.
+    pub fn source_of(&self, hv: VarId) -> VarId {
+        self.source[hv.index()]
+    }
+
     /// The label of each action of `L`.
     pub fn labels(&self) -> &[Label] {
         &self.labels

@@ -35,6 +35,11 @@
 #    (`Refines.checkInv`) to be Rust's; where z3 proves the invariant inductive, every state
 #    Lean's search reaches must meet it, and where z3 establishes the refinement, Lean's search
 #    (R6a) must agree.
+#    Each line also carries what `verify` on the low-level model leaves to the refinement
+#    (`lifecycle/refined.rs`): the checks Rust finds the same as one of the high-level model read
+#    through the mapping, and those it decides. Lean recomputes the equivalence by renaming
+#    (`Deep/RefinesSkip.lean`), requires every check left to the refinement to be one
+#    `skip_rule` or `skip_prop` licenses, and decides each directly on the low-level model.
 # 3. Faults planted in copies of the dump's lines, one per part of the comparison, must each be
 #    reported, with the part named.
 #
@@ -206,6 +211,20 @@ plants.append(("z3: the refinement is established", l))
 l = first(lambda l: z3(l) and not z3(l)["proved"] and l["name"].startswith("inv_open"))
 z3(l)["proved"] = True
 plants.append(("z3: the invariant is proved inductive", l))
+# What `verify` leaves to the refinement. Rust finds the same, on swap.rdra, whose columns are
+# mapped crosswise, the rule written with the refined model's column names, which is another
+# rule there, as a comparison by name would.
+l = first(lambda l: l["name"].startswith("swap.rdra"))
+l["rust"]["same"].append({"low": "Forbidden_Order_0", "high": "Forbidden_Order_0", "form": "rule"})
+plants.append(("same", l))
+# It leaves that rule to the refinement too: the low-level model breaks it.
+l = json.loads(json.dumps(l))
+l["rust"]["decided"].append("Forbidden_Order_0")
+plants.append(("decided: direct", l))
+# It leaves checks to a refinement that does not hold.
+l = first(lambda l: not refining(l) and l["rust"]["same"])
+l["rust"]["decided"] = [x["low"] for x in l["rust"]["same"]]
+plants.append(("skip_rule does not license", l))
 for n, (part, line) in enumerate(plants):
     with open(f"{work}/planted-{n}.jsonl", "w") as f:
         f.write(json.dumps(line) + "\n")

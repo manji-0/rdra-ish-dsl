@@ -76,7 +76,7 @@ exact set of error names. The repository's `scripts/verify-samples.sh` checks ev
 | `samples/check_unmet.rdra` | fail `Check_CartLine_qty_0` | fail, on the same names | `@check(qty >= 1)`; ClearQty sets `qty` to 0 |
 | `samples/check_met.rdra` | ok | ok | The same check kept by every use case; a `forbidden` reads a Bool `@derived` column |
 | `samples/refines_order.rdra` | ok | ok | The use-case level of an order: Place, Pay and Confirm are one step each, and a draft order is never paid |
-| `samples/refines_order_protocol.rdra` | ok | ok | Its request/ack protocol; `rdra-ish refines` passes on it and transfers the use-case level's rule and `after` (`references/refines.md`) |
+| `samples/refines_order_protocol.rdra` | ok | ok | Its request/ack protocol; `rdra-ish refines` passes on it and transfers the use-case level's rule and `after` (`references/refines.md`); `verify` leaves its own copy of that rule and of `PlacedConfirmed` to the refinement (`transferred: ...: ok (by refinement: ...)`) |
 | `samples/fail/order.rdra` | fail `Inv_Order_0` | fail, on the same names | DeliverOrder never sets `delivered_at` |
 
 `docs/formal-verification.md` in the repository holds the full mapping tables.

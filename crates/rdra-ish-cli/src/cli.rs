@@ -465,6 +465,14 @@ pub(crate) enum Commands {
         /// decided on the cone. Temporal properties never use it
         #[arg(long)]
         havoc_split: bool,
+        /// Check here every check of a model with a `refines(...)` block. Without it, a state
+        /// rule or a temporal property without `.fair(...)` that is, read through the block's
+        /// mapping, one of the refined model's checks is decided by the refinement when it
+        /// holds at these bounds and the refined model's own search finds the check holding:
+        /// it is printed `transferred: <name>: ok (by refinement: ...)` and not explored here
+        /// (docs/theory/refinement.md, "Checks verify leaves to the refinement")
+        #[arg(long)]
+        no_refines_skip: bool,
         /// Run no proof: without this flag verify also tries to prove each state rule with z3
         /// (SMT inductive invariants) for any number of rows and every --int-range-max from L
         /// to M, the range the model builds at, and prints proved with that claim, unproved

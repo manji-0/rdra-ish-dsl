@@ -33,9 +33,12 @@ use serde_json::{json, Value};
 
 use super::{bounds, gen, repo_root, try_model, Bounds, MOST_STATES};
 use crate::lifecycle::prove;
-use crate::lifecycle::refines::{FailureKind, HighVerdict, LiveForm, LocalKind, Pair};
+use crate::lifecycle::refined::{decided, Form, Same};
+use crate::lifecycle::refines::{FailureKind, HighVerdict, LiveForm, LocalKind, Pair, Transfer};
 use crate::lifecycle::types::VarKind;
-use crate::lifecycle::Caps;
+use crate::lifecycle::{
+    Caps, Checks, Fairness, PropertyVerdict, Scope, StateDiag, TransitionSystem,
+};
 use crate::model::{RefinesLow, SemanticModel};
 use crate::semref::deep_cond;
 use crate::semref::RefModel;
@@ -58,6 +61,69 @@ fn z3() -> Option<std::path::PathBuf> {
 /// whose lookups make them quadratic in the states, and a few drawn models of 2000 states
 /// took most of the comparison's time.
 const MOST_PAIR_STATES: usize = 400;
+
+/// What `verify` on `L` leaves to the pair's refinement (`lifecycle/refined.rs`): the checks of
+/// `L`, as `verify` builds it, that are `H`'s read through the mapping (`same`), those of them
+/// the transfer `t` decides (`decided`), and per decided check whether `L`'s own search finds
+/// it holding, as `verify --no-refines-skip` decides it (`direct`).
+struct Skipped {
+    same: Vec<Same>,
+    decided: Vec<Same>,
+    direct: Vec<(String, bool)>,
+}
+
+fn skipped(low: &SemanticModel, pair: &Pair, t: &Transfer, b: &Bounds) -> Result<Skipped, String> {
+    let ts = TransitionSystem::build(low, b.clone(), &Scope::ALL).ts;
+    let same = (pair.same_checks(&ts, |_| true)).map_err(|e| format!("not compared: {e:?}"))?;
+    let decided: Vec<Same> = decided(&same, t).into_iter().cloned().collect();
+    let run = ts
+        .clone()
+        .run_checking(Caps::new(usize::MAX, MOST_STATES), Checks::All);
+    if !run.complete {
+        return Err("the search of L for its own checks stopped".into());
+    }
+    let broken: BTreeSet<&str> = (run.diags.iter())
+        .filter_map(|d| match &d.diag {
+            StateDiag::ConstraintViolated { name, .. } => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let direct = (decided.iter())
+        .map(|s| {
+            let ok = match s.form {
+                Form::Rule => !broken.contains(s.low.as_str()),
+                form => {
+                    let i = (ts.properties().iter())
+                        .position(|p| p.name == s.low)
+                        .expect("a property of L");
+                    // `L`'s property has no `.fair(...)`: `verify` decides it under
+                    // `WF_vars(Next)`.
+                    let v = match form {
+                        Form::Live => run.decide_liveness(i, Fairness::WfNext).ok(),
+                        _ => run.decide_property(i),
+                    };
+                    matches!(v, Some(PropertyVerdict::Holds))
+                }
+            };
+            (s.low.clone(), ok)
+        })
+        .collect();
+    Ok(Skipped {
+        same,
+        decided,
+        direct,
+    })
+}
+
+fn form_name(f: Form) -> &'static str {
+    match f {
+        Form::Rule => "rule",
+        Form::Always => "always",
+        Form::Step => "step",
+        Form::Precedes => "precedes",
+        Form::Live => "live",
+    }
+}
 
 /// The line of the pair `low` (whose block names `high`) at `b`, or why it has none.
 fn line(
@@ -259,6 +325,12 @@ fn line(
             .map(|(c, _)| c.name.as_str())
             .collect()
     };
+    // What `verify` on `L` leaves to the refinement.
+    let skip = skipped(low, &pair, &t, b)?;
+    let same: Vec<Value> = (skip.same.iter())
+        .map(|s| json!({ "low": s.low, "high": s.high, "form": form_name(s.form) }))
+        .collect();
+    let skip_decided: Vec<&str> = skip.decided.iter().map(|s| s.low.as_str()).collect();
     Ok(json!({
         "name": name,
         "low": dl,
@@ -286,6 +358,8 @@ fn line(
             "live": live_in(LiveForm::WfNext),
             "liveChanging": live_in(LiveForm::Changing),
             "inv": inv,
+            "same": same,
+            "decided": skip_decided,
         },
         "variant": variant,
         "invariant": invariant,
@@ -437,6 +511,100 @@ enum Plant {
     Stutter,
     Variant,
     Invariant,
+}
+
+/// The checks of `L` the pair `low`, `high` decides at `b`, with `L`'s own verdict on each; `None`
+/// when the pair is not one `verify` would read.
+fn skips_of(low: &SemanticModel, high: &SemanticModel, b: &Bounds) -> Option<Skipped> {
+    let decl = low.refines.as_ref()?;
+    let pair = Pair::build(low, decl, high, b.clone()).ok()?;
+    let caps = Caps::new(usize::MAX, MOST_STATES);
+    let out = pair.check(caps);
+    if !out.complete {
+        return None;
+    }
+    let t = pair.transfer(&out, out.refines(), caps);
+    skipped(low, &pair, &t, b).ok()
+}
+
+/// The differential of `verify` with and without `--no-refines-skip` (claim N19 of
+/// docs/theory/claims.md): on every pair of the dump's kinds, every check of the low-level model
+/// that `verify` leaves to the refinement holds when `L`'s own search decides it, so the two
+/// runs give every check the same verdict (a check not left to the refinement is decided the
+/// same way in both).
+fn differential(seeds: u64) -> (usize, Vec<String>, [usize; 5]) {
+    let (mut pairs, mut wrong, mut forms) = (0, Vec::new(), [0usize; 5]);
+    let mut take = |name: &str, low: &SemanticModel, high: &SemanticModel, b: &Bounds| {
+        let Some(skip) = skips_of(low, high, b) else {
+            return;
+        };
+        pairs += 1;
+        for s in &skip.decided {
+            forms[s.form as usize] += 1;
+        }
+        for (check, ok) in &skip.direct {
+            if !ok {
+                wrong.push(format!(
+                    "{name}: {check} is left to the refinement, and L breaks it"
+                ));
+            }
+        }
+    };
+    for (name, low, high) in written() {
+        for b in [bounds(1, 5), bounds(2, 3)] {
+            take(&name, &low, &high, &b);
+        }
+    }
+    for (what, gen) in [
+        ("random", gen::model as fn(u64) -> _),
+        ("keyed", gen::keyed_model),
+        ("variant", gen::variant_model),
+        ("prop", gen::prop_model),
+    ] {
+        for seed in 0..seeds {
+            let (src, b) = gen(seed);
+            let Some(high) = try_model(&src) else {
+                continue;
+            };
+            let Some(low) = derived(&src, &high, Plant::None).and_then(|s| try_model(&s)) else {
+                continue;
+            };
+            take(&format!("{what} {seed}"), &low, &high, &b);
+        }
+    }
+    (pairs, wrong, forms)
+}
+
+#[test]
+fn checks_verify_leaves_to_the_refinement_hold_of_the_model() {
+    let (pairs, wrong, forms) = differential(24);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let [rules, always, step, precedes, live] = forms;
+    eprintln!("{pairs} pairs: left to the refinement {rules} rules, {always} always, {step} stable or unchanged, {precedes} precedes, {live} eventually or leads_to; each holds of L");
+    assert!(pairs >= 40, "only {pairs} pairs");
+    assert!(
+        rules >= 10 && always + step + precedes >= 10 && live >= 3,
+        "{forms:?}"
+    );
+}
+
+/// The plant: a comparison by column name, not by the var the mapping reads. On swap.rdra,
+/// whose columns are mapped crosswise, it leaves to the refinement a rule this model breaks, and
+/// the differential finds it.
+#[test]
+fn a_comparison_by_column_name_is_caught() {
+    let (_, wrong, _) = differential(0);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let (_, wrong, _) =
+        crate::lifecycle::explore::symmetry::witnesses::dropping("refines_same_by_name", || {
+            differential(0)
+        });
+    assert!(
+        wrong
+            .iter()
+            .any(|w| w.starts_with("swap.rdra: Forbidden_Order_0")),
+        "{wrong:#?}"
+    );
 }
 
 /// Writes the lines to the file `RDRA_LEAN_REFINES` names.

@@ -587,3 +587,133 @@ fn a_malformed_variant_is_refused_when_the_model_is_read() {
         assert!(stderr.contains(want), "no `{want}` in {stderr}");
     }
 }
+
+/// The exit code, stdout and stderr of `rdra-ish verify <file> --no-prove <flags>` at the
+/// repository root.
+fn verify(file: &str, flags: &[&str]) -> (Option<i32>, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(repo())
+        .args(["verify", file, "--no-prove"])
+        .args(flags)
+        .output()
+        .expect("rdra-ish runs");
+    let text = |b: &[u8]| common::relative_to(&String::from_utf8_lossy(b), &repo());
+    (
+        output.status.code(),
+        text(&output.stdout),
+        text(&output.stderr),
+    )
+}
+
+/// Per check a `verify` run names on stdout, its verdict: a cone or property line's for each of
+/// its checks, `ok` for a `transferred: <name>: ok (by refinement: ...)` line, and the names
+/// of the `error[<name>]:` lines as `counterexample`.
+fn verdicts(stdout: &str, stderr: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for line in stdout.lines() {
+        if let Some(rest) = line.strip_prefix("transferred: ") {
+            let (name, verdict) = rest.split_once(": ").expect("a transferred line");
+            assert!(verdict.starts_with("ok (by refinement: "), "{line}");
+            out.insert(name.to_string(), "ok".to_string());
+        } else if let Some(rest) = line.strip_prefix("property ") {
+            if let Some((name, verdict)) = rest.split_once(" (BFS on its cone): ") {
+                out.insert(name.to_string(), verdict.to_string());
+            }
+        } else if let Some((head, verdict)) = line.split_once("]: ") {
+            if let Some((_, checks)) = head.split_once(" [") {
+                let verdict = verdict.split(' ').next().unwrap_or("").to_string();
+                for c in checks.split(", ") {
+                    out.insert(c.to_string(), verdict.clone());
+                }
+            }
+        }
+    }
+    for name in errors(stderr) {
+        out.insert(name, "counterexample".to_string());
+    }
+    out
+}
+
+/// `verify` leaves to the refinement the sample's own copies of the use-case level's rule and
+/// `leads_to`: it explores neither, and prints each as decided by the refinement (R2, R15′).
+/// With `--no-refines-skip` it explores both, and every check has the verdict it has without
+/// the flag.
+#[test]
+fn verify_leaves_the_samples_copies_of_the_refined_checks_to_the_refinement() {
+    let file = "samples/formal-verification/refines_order_protocol.rdra";
+    let (code, stdout, stderr) = verify(file, &[]);
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    for want in [
+        "refines: refines_order.rdra: the refinement is established by the search (R6a) at these bounds; 2 of the 2 checks of this model that are its checks read through the mapping hold there",
+        "transferred: Forbidden_Order_0: ok (by refinement: Forbidden_Order_0 on refines_order.rdra, R2)",
+        "transferred: PlacedConfirmed: ok (by refinement: PlacedConfirmed on refines_order.rdra, R15′)",
+        "cones: 0 for 0 invariant(s)",
+    ] {
+        assert!(stdout.contains(want), "no `{want}` in {stdout}");
+    }
+    assert!(!stdout.contains("Cone_"), "{stdout}");
+    let (direct_code, direct, direct_err) = verify(file, &["--no-refines-skip"]);
+    assert_eq!(direct_code, Some(0), "{direct}\n{direct_err}");
+    assert!(
+        !direct.contains("refines:") && !direct.contains("transferred:"),
+        "{direct}"
+    );
+    assert!(
+        direct.contains("Cone_Forbidden_Order_0 [Forbidden_Order_0]: ok"),
+        "{direct}"
+    );
+    assert!(
+        direct.contains("Cone_PlacedConfirmed [PlacedConfirmed]: ok"),
+        "{direct}"
+    );
+    let (skipped, checked) = (verdicts(&stdout, &stderr), verdicts(&direct, &direct_err));
+    assert_eq!(skipped.len(), 2, "{skipped:?}");
+    for (name, verdict) in &skipped {
+        assert_eq!(
+            checked.get(name),
+            Some(verdict),
+            "{name}: {skipped:?} {checked:?}"
+        );
+    }
+}
+
+/// swap.rdra maps its two Bool columns crosswise. Its rule on `shipped` is the refined model's
+/// rule on `paid` read through the mapping, so `verify` leaves it to the refinement; its rule
+/// on `paid`, written as the refined model's rule is, is another rule here, which this model
+/// breaks: `verify` explores it and fails. The same for the two `stable` properties, which
+/// both hold. `--no-refines-skip` gives every check the same verdict.
+#[test]
+fn a_check_with_the_refined_models_column_names_but_other_columns_is_explored() {
+    let file = &fixture("swap");
+    let (code, stdout, stderr) = verify(file, &[]);
+    assert_eq!(code, Some(1), "{stdout}\n{stderr}");
+    assert_eq!(errors(&stderr), ["Forbidden_Order_0"], "{stderr}");
+    for want in [
+        "transferred: Forbidden_Order_1: ok (by refinement: Forbidden_Order_0 on swap_high.rdra, R2)",
+        "transferred: ShippedStays: ok (by refinement: PaidStays on swap_high.rdra, R3)",
+        "Cone_Forbidden_Order_0 [Forbidden_Order_0]: counterexample",
+        "property PaidStays (BFS on its cone): ok",
+    ] {
+        assert!(stdout.contains(want), "no `{want}` in {stdout}");
+    }
+    let (direct_code, direct, direct_err) = verify(file, &["--no-refines-skip"]);
+    assert_eq!(direct_code, Some(1), "{direct}\n{direct_err}");
+    let (skipped, checked) = (verdicts(&stdout, &stderr), verdicts(&direct, &direct_err));
+    assert_eq!(skipped, checked);
+    assert_eq!(skipped.len(), 4, "{skipped:?}");
+}
+
+/// A block that decides nothing says why, and every check is explored: here the refinement
+/// fails.
+#[test]
+fn verify_explores_every_check_when_the_refinement_fails() {
+    let (_, stdout, _) = verify(&fixture("step_wrong"), &[]);
+    let line = (stdout.lines())
+        .find(|l| l.starts_with("refines: "))
+        .expect("a refines line");
+    assert!(
+        line.ends_with(", so each check of this model is checked here"),
+        "{line}"
+    );
+    assert!(!stdout.contains("transferred:"), "{stdout}");
+}

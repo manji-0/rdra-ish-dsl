@@ -2343,7 +2343,10 @@ refines("order.rdra")
   the entities its two ends map from. Columns this model adds, and its entities nothing maps,
   are not part of the refined model's state.
 
-`check` and `verify` decide this model's own rules; the block does not change them.
+`check` decides this model's own rules; the block does not change them. `verify` decides them
+too, but leaves to the refinement a rule or property of this model that is one of the refined
+model's written with the mapped names, when the refinement holds at its bounds and the refined
+model's check holds there ([Checks left to a refinement](./cli-reference.md#checks-left-to-a-refinement)).
 `rdra-ish refines` checks the refinement itself: that every initial state maps to an initial
 state of the refined model, and every reachable step to a step of the use case it maps to, or,
 for a stutter, to no change ([refinement.md](./theory/refinement.md#the-implementation)). It

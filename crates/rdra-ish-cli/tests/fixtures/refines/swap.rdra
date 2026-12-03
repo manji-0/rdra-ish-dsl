@@ -1,0 +1,55 @@
+// swap_high.rdra with its two Bool columns read crosswise: this model's `shipped` is that
+// model's `paid`, and its `paid` is that model's `shipped`. It states that model's rule and
+// property each twice: once read through the mapping (on `shipped`), which `verify` leaves to
+// the refinement, and once by the column names alone (on `paid`), which is another check here.
+// This model breaks that rule, since Ship sets `paid` on a draft order; it keeps the property.
+// A comparison by column name would leave both to the refinement.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed) @default(draft)
+  paid: Bool @default(false)
+  shipped: Bool @default(false)
+}
+
+usecase Open "Open an order"
+usecase Place "Place the order"
+usecase Pay "Pay for the order"
+usecase Ship "Ship the order"
+
+buc BucOrder "Order"
+contains(BucOrder, Open)
+contains(BucOrder, Place)
+contains(BucOrder, Pay)
+contains(BucOrder, Ship)
+
+creates(Open, Order)
+updates(Place, Order)
+updates(Pay, Order)
+updates(Ship, Order)
+
+condition Placed "The order is placed"
+holds(Placed, Order.status == placed)
+applies_to(Placed, Pay)
+
+transitions(Place, Order.status, draft -> placed)
+sets(Pay, Order.shipped == true)
+sets(Ship, Order.paid == true)
+
+forbidden(Order, Order.status == draft, Order.paid == true)
+forbidden(Order, Order.status == draft, Order.shipped == true)
+
+property PaidStays "a paid order stays paid"
+  stable(Order.paid == true)
+
+property ShippedStays "a shipped order stays shipped"
+  stable(Order.shipped == true)
+
+refines("swap_high.rdra")
+  .maps(Order, Order)
+  .maps(Order.status, Order.status)
+  .maps(Order.paid, Order.shipped)
+  .maps(Order.shipped, Order.paid)
+  .maps(Open, Open)
+  .maps(Place, Place)
+  .maps(Pay, Pay)
+  .maps(Ship, Ship)
