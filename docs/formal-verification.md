@@ -1012,9 +1012,10 @@ refines exp  = ("ok" | "fail" " " Name { " " Name })
                ["; transferred:" " " Name { " " Name }]
                ["; for any rows:" " " Name { " " Name }]
                ["; not transferred:" " " Name { " " Name }]
-verify exp   = "ok" | "fail" " " Name { " " Name }
+verify exp   = ("ok" | "fail" " " Name { " " Name }
              | "tlc=" ("ok" | "counterexample") [" fail" " " Name { " " Name }]
-                 (only when flags hold "--with-tlc")
+                 (only when flags hold "--with-tlc"))
+               ["; transferred:" " " Name { " " Name }]
 Name         = [A-Za-z0-9_]+
 ```
 
@@ -1031,6 +1032,10 @@ Name         = [A-Za-z0-9_]+
   `refinement=` names how the run's `refinement:` line says it established the refinement: by
   the search (R6a), by the invariant with z3 for any number of rows, or by the invariant at the
   bounds; a line without it says nothing of how.
+- On a `verify` line, `transferred:` names the checks the run leaves to the model's
+  `refines(...)` block, its `transferred: <Name>: ok (by refinement: ...)` lines, all of them
+  and no others; a line without one expects none
+  ([Checks left to a refinement](./cli-reference.md#checks-left-to-a-refinement)).
 - `tlc=` names TLC's verdict and must equal the `tlc_result:` line. `tlc=counterexample` also
   needs TLC's own `violated:` line. A line without `tlc=` says nothing of TLC. Without
   `--with-tlc` the script skips a line whose flags hold `--with-tlc`.

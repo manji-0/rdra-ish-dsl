@@ -4,6 +4,25 @@
 
 ### Added
 
+- `verify` on a model with a `refines(...)` block leaves to the refinement its checks that are
+  the refined model's read through the mapping (#683): a `forbidden`, `invariant`, `required`
+  or `exclusive` rule of one entity, or a temporal property without `.fair(...)`, equal as built
+  to the refined model's with each column, key and entity replaced by the one the mapping reads
+  it from. When the refinement holds at `verify`'s bounds (by the search, or by the block's
+  invariant) and the refined model's own search finds the check holding there (an `eventually`
+  or `leads_to` under the variant's R15′), the check is not explored: the plan's `refines:`
+  line says what the block decided, and the check prints `transferred: <name>: ok (by
+  refinement: <check> on <model>, R2)` (`R3`, `R4a`, `R15′`). No cone, TLA+ module or TLC
+  run reads it; the proof still tries a rule for any number of rows. `--no-refines-skip` checks
+  every check here, as for a model without the block, whose output is unchanged. Lean:
+  `Deep/RefinesSkip.lean` proves the renamed check reads at a state what the original reads at
+  its image (`ruleHolds_ren` and the property lemmas) and composes it with the transfer
+  (`skip_rule`, `skip_prop`); `scripts/check-lean-refines.sh` recomputes the equivalence on
+  every dumped pair and decides each check left to the refinement on the low-level model, and a
+  core test holds every such check to the low-level model's own search. The protocol sample
+  states the use-case level's rule and `leads_to` itself, and `// expect verify` lines may name
+  `; transferred:`, which `scripts/verify-samples.sh` reads.
+
 - A refinement by an inductive invariant (#683, Theorem R6): `refines(..).invariant(r,
   ...).when(g, ...)` declares, as the rule `invariant(E).when(g...).then(r...)` reads, an
   invariant of the refining model. `rdra-ish refines` proves it inductive with z3 and checks

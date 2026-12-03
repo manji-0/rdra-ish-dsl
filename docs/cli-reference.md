@@ -1677,7 +1677,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
                 [--max-states <N>] [--max-patterns <N>] [--memory <SIZE>] [--symmetry never|always]
                 [--temporal-budget <SECS>] [--deny-undecided] [--certify] [--havoc-split]
-                [--no-prove | [--prove] [--deny-unproved] [--z3 <PATH>]]
+                [--no-refines-skip] [--no-prove | [--prove] [--deny-unproved] [--z3 <PATH>]]
                 [--buc <ID>]... [--entity <ID>]... [--without-usecase <ID>]...
                 [--without-buc <ID>]... [--actor <ID>]...
 ```
@@ -1697,6 +1697,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 | `--deny-undecided` | off | Exit 1 when a finding is left undecided: a property past the budget, or a check, state, deadlock, or use case a cone left at a cap. What `--buc` or `--entity` leaves open does not count. |
 | `--certify` | off | Compare the built system, and the exact cone of each check and entity, with the semantic reference: an interpreter of a subset of the language that reads the model without the builder. Each of them of at most 20,000 states is explored by both again, so the run costs about twice as much on those. Prints `certify: <k> of <n> systems (the whole system and its cones) equal the semantic reference (<s> states, <e> edges)`, with `; not compared: <count> <why>` for the rest, or `certify: not compared with the semantic reference: <why>` for a model outside the subset, a scope, or a clock. A difference prints `error[ReferenceFault]: <system>: <difference>`, and the run ends `tool_error` before any check runs. Without the flag every run on the subset of at most 1,024 initial states still probes the first two steps and checks every printed trace against the reference ([What verify checks](./formal-verification.md#what-verify-checks)). |
 | `--havoc-split` | off | Experimental. Decide each invariant and after-assert of a safety cone first on its havoc split: a smaller system that keeps whole the side the check reads (grown from one party's entities, or from one variable the check reads, by every use case that writes it) and keeps of the rest of the cone only its writes to what that side reads, under the guards that read no more ([The havoc split](./theory/cones.md#the-havoc-split)). When every check of the cone passes there, the cone is `ok` and its line says `decided on its havoc split: <n> systems of the cone's <v> vars: ...`, with the states of those systems. A violation there refines the split up to four times per cone; past that the cone runs as without the flag, and its line says `the havoc split did not decide it`. No counterexample comes from the split, so the verdicts are those of a run without it. A `VacuousRule` warning of a check the split decides is read off the split, so one can be missing. Temporal properties, `can_reach` and the entity cones never use it. `RDRA_ISH_HAVOC_STATS=1` prints a `havoc-stats:` line per cone. |
+| `--no-refines-skip` | off | Check here every check of a model with a `refines(...)` block, as of a model without one; the output is then that of a run without the block. See [Checks left to a refinement](#checks-left-to-a-refinement). |
 | `--no-prove` | off: the proof runs | Run no proof. Without it `verify` also tries to prove each selected state rule (`forbidden`, `invariant`, `required`, `@check`, quantifiers, `Unique_*`, `MinCard_*`) for any number of rows and every Int range the model builds at, with z3; see [Proofs](#proofs). Without z3 ([Getting z3](#getting-z3)) the run prints a `note:`, skips the proof, and prints and exits as under `--no-prove`. With `--prove`, `--deny-unproved`, or `--z3`: a usage error (exit 2). |
 | `--prove` | off | Accepted for scripts; the proof runs anyway. With it a missing z3 is an error (exit 1), not a note. |
 | `--deny-unproved` | off | Exit 1 when a rule is unproved. A rule out of scope, or one BFS refuted (already an error), does not count. A missing z3 is an error (exit 1), as under `--prove`. |
@@ -1736,6 +1737,36 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 
 A condition's `holds` body applied to a use case is a guard of the step relation and of the
 TLC spec; `verify` prints no notice for conditions.
+
+<a id="checks-left-to-a-refinement"></a>**Checks left to a refinement.** In a model with a
+[`refines(...)` block](./language-reference.md#refinement-between-two-models-refines), a
+whole run (no `--entity` or `--buc`) does not explore a check that is, as built, one of the
+refined model's checks read through the block's mapping: a state rule over one entity
+(`forbidden`, `invariant`, `required`, `exclusive`) with the refined model's rule as its body,
+each column replaced by the column `.maps` reads it from, or a temporal property without
+`.fair(...)` on either side, likewise. It does so only when the refinement holds at `verify`'s
+bounds (by the search of `rdra-ish refines`, run here under `--max-states` and `--memory`, or by
+the block's `.invariant(...)`, with the proof's z3) and the refined model's own search at those
+bounds finds the check holding; an `eventually` or `leads_to` also needs the variant and the
+side conditions of the liveness transfer under `WF_vars(Next)` (R15′). The plan says what the
+block decided, and each check it decides prints before `result:`:
+
+```text
+$ rdra-ish verify samples/formal-verification/refines_order_protocol.rdra
+...
+refines: refines_order.rdra: the refinement is established by the search (R6a) at these bounds; 2 of the 2 checks of this model that are its checks read through the mapping hold there, so they are decided there, not here (--no-refines-skip checks them here)
+...
+transferred: Forbidden_Order_0: ok (by refinement: Forbidden_Order_0 on refines_order.rdra, R2)
+transferred: PlacedConfirmed: ok (by refinement: PlacedConfirmed on refines_order.rdra, R15′)
+result: ok
+```
+
+No cone, property run, TLA+ module or TLC run reads such a check, so `--with-tlc` compares
+nothing of it; the proof still tries a state rule for any number of rows, and no `Vacuous_`
+warning is read for it. A block that decides nothing says why:
+`refines: <model>: <why>, so each check of this model is checked here`. `--no-refines-skip`
+checks every check here. The theory, and the Lean proof that a check so renamed holds of this
+model, are in [refinement.md](./theory/refinement.md#the-implementation).
 
 **Output.** stdout names the bounds (`bounds: 2 instances per entity, Int 0..5 (TLA+
 InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 16GiB; ...`), the cone
