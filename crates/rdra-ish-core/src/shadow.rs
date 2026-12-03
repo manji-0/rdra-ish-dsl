@@ -92,9 +92,10 @@ pub(crate) enum Twin {
     SharedCone,
     ReductionRuns,
     Recycled,
+    Fork,
 }
 
-const TWINS: [(Twin, &str); 30] = [
+const TWINS: [(Twin, &str); 31] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
@@ -125,6 +126,7 @@ const TWINS: [(Twin, &str); 30] = [
     (Twin::SharedCone, "shared_cone"),
     (Twin::ReductionRuns, "reduction_runs"),
     (Twin::Recycled, "recycled"),
+    (Twin::Fork, "fork"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

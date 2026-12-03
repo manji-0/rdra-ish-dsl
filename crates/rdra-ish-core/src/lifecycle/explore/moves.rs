@@ -10,7 +10,7 @@ use crate::lifecycle::types::{
 use crate::lifecycle::TransitionSystem;
 
 use super::plan::{Plan, MASK_PARAMS};
-use super::successor::Successor;
+use super::successor::{Fork, Successor, Values};
 use super::{Move, Moves};
 
 #[cfg(any(debug_assertions, feature = "shadow"))]
@@ -277,23 +277,43 @@ impl TransitionSystem {
     /// hands it on before the post-guards: one, or one per value of each choice the effects
     /// leave open. `next` is the only handle this function has that can write a state, and
     /// it holds every write to the cells of `action_writes` (`Successor`).
-    fn each_successor<F: FnMut(&mut State)>(
+    fn each_successor<'a, F: FnMut(&mut State)>(
         &self,
-        action: &Action,
+        action: &'a Action,
         params: &[u8],
         s: &StateSlice,
         mut next: Successor<'_, F>,
     ) {
         let slot = |p: u8| usize::from(params[usize::from(p)]);
-        let mut deleted: Vec<u8> = Vec::new();
-        let mut choices: Vec<(VarId, u8, Vec<Value>)> = Vec::new();
+        let deletes = || {
+            (action.effects.iter()).filter_map(|eff| match eff {
+                Effect::Delete { param } => Some(*param),
+                _ => None,
+            })
+        };
+        // The choices the effects leave open, in effect order: on the stack up to `FEW`.
+        const FEW: usize = 8;
+        let mut few = [Fork::NONE; FEW];
+        let mut many: Vec<Fork<'_>> = Vec::new();
+        let mut count = 0;
+        let mut choose = |fork: Fork<'a>| {
+            if count < FEW {
+                few[count] = fork;
+            } else {
+                if many.is_empty() {
+                    many.extend_from_slice(&few);
+                }
+                many.push(fork);
+            }
+            count += 1;
+        };
         for eff in &action.effects {
             match eff {
                 Effect::Create { param } => {
                     let e = action.params[usize::from(*param)].entity;
                     next.set(self, self.entity(e).exists, slot(*param), Value::PRESENT);
                 }
-                Effect::Delete { param } => deleted.push(*param),
+                Effect::Delete { .. } => {}
                 Effect::Assign {
                     var, param, rhs, ..
                 } => {
@@ -312,15 +332,22 @@ impl TransitionSystem {
                         (None, _) => {}
                         (Some(to), None) => next.set(self, *var, slot(*param), to),
                         // A choice forks after every other effect, so each arm carries them.
-                        (Some(first), Some(second)) => {
-                            let tos = [first, second].into_iter().chain(tos).collect();
-                            choices.push((*var, *param, tos));
-                        }
+                        (Some(_), Some(_)) => choose(Fork {
+                            var: *var,
+                            param: *param,
+                            slot: slot(*param),
+                            values: Values::Arms { arms, from },
+                        }),
                     }
                 }
                 Effect::Choose {
                     var, param, values, ..
-                } => choices.push((*var, *param, values.iter().map(|c| c.value).collect())),
+                } => choose(Fork {
+                    var: *var,
+                    param: *param,
+                    slot: slot(*param),
+                    values: Values::Listed(values),
+                }),
                 Effect::Tick => {
                     let now = self.now.expect("tick without a clock");
                     let v = s.get(self, now, 0);
@@ -328,7 +355,7 @@ impl TransitionSystem {
                 }
             }
         }
-        for &p in &deleted {
+        for p in deletes() {
             let e = action.params[usize::from(p)].entity;
             let decl = self.entity(e);
             // A deleted row keeps its keys: it names the rows it named, so a later step that
@@ -339,14 +366,22 @@ impl TransitionSystem {
             }
             next.set(self, decl.exists, slot(p), Value::DELETED);
         }
-        choices.retain(|(_, p, _)| !deleted.contains(p));
-        if choices.is_empty() {
+        let forks = match count {
+            0..=FEW => &mut few[..count],
+            _ => &mut many[..],
+        };
+        // A deleted row's choices are not made.
+        let mut kept = 0;
+        for i in 0..forks.len() {
+            if !deletes().any(|p| p == forks[i].param) {
+                forks[kept] = forks[i];
+                kept += 1;
+            }
+        }
+        if kept == 0 {
             return next.finish();
         }
-        let choices = (choices.into_iter())
-            .map(|(var, p, values)| (var, slot(p), values))
-            .collect();
-        next.fork(self, choices);
+        next.fork(self, &forks[..kept]);
     }
 
     /// Every move from `s`, in BFS order: actions by index, then `bindings`, then the
