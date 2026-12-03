@@ -11,10 +11,84 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use super::{
-    Act, After, At, Bind, Body, Choice, Count, Ent, Expr, Hop, Kind, Linked, Node, Op, PathRow,
-    Quant, Read, RefModel, Rhs, Ty, Val,
+    Act, After, At, Bind, Body, Choice, Col, Count, Ent, Expr, Hop, Kind, Linked, Node, Op,
+    PathRow, Quant, Read, RefModel, Rhs, Ty, Val,
 };
-use crate::model::{Max, Min, SemanticModel};
+use crate::model::{
+    along_hops, CmpOpModel, CrossConstraintScope, EffectValue, EntityKey, Max, Min, SemanticModel,
+    TemporalExpr, TemporalFormula, TemporalProperty, TemporalRhs,
+};
+
+/// The binder of entity `e` among a property's `binders`, added when none binds it yet.
+fn bind(binders: &mut Vec<usize>, e: usize) -> usize {
+    match binders.iter().position(|b| *b == e) {
+        Some(k) => k,
+        None => {
+            binders.push(e);
+            binders.len() - 1
+        }
+    }
+}
+
+/// A value of a comparison in the deep model's JSON, read against the column's type.
+fn deep_val(c: &Col, v: &EffectValue) -> Result<Value, String> {
+    Ok(match (&c.ty, v) {
+        (_, EffectValue::Null) => json!("null"),
+        (_, EffectValue::Present) => json!("present"),
+        (_, EffectValue::Bool(b)) => json!({ "bool": { "b": b } }),
+        (_, EffectValue::Int(n)) => json!({ "int": { "n": n } }),
+        (Ty::Enum(vs) | Ty::Variation(vs), EffectValue::EnumVariant(name)) => {
+            let found = (vs.iter().find(|v| *v == name))
+                .or_else(|| vs.iter().find(|v| v.eq_ignore_ascii_case(name)))
+                .ok_or("a value outside its column")?;
+            json!({ "enum": { "name": found } })
+        }
+        _ => return Err("a value of another type".into()),
+    })
+}
+
+/// A condition on rows with the columns `cols` as the deep model's `Expr`, written apart from
+/// the build, from the condition as the model reads it: a term of a `refines` block's
+/// `.variant(...)`, or an atom of a property.
+pub(crate) fn deep_cond(cols: &[Col], x: &TemporalExpr) -> Result<Value, String> {
+    Ok(match x {
+        TemporalExpr::Not(e) => json!({ "not": { "e": deep_cond(cols, e)? } }),
+        TemporalExpr::And(a, b) => {
+            json!({ "and": { "a": deep_cond(cols, a)?, "b": deep_cond(cols, b)? } })
+        }
+        TemporalExpr::Or(a, b) => {
+            json!({ "or": { "a": deep_cond(cols, a)?, "b": deep_cond(cols, b)? } })
+        }
+        TemporalExpr::Atom(a) => {
+            let index = |name: &str| {
+                (cols.iter())
+                    .position(|c| c.name == name && c.ty != Ty::Unread)
+                    .ok_or_else(|| format!("a column {name} with no variable"))
+            };
+            let col = index(&a.column)?;
+            let op = match a.op {
+                CmpOpModel::Eq | CmpOpModel::In => "eq",
+                CmpOpModel::Ne | CmpOpModel::NotIn => "ne",
+                CmpOpModel::Lt => "lt",
+                CmpOpModel::Le => "le",
+                CmpOpModel::Gt => "gt",
+                CmpOpModel::Ge => "ge",
+            };
+            let rhs = match &a.rhs {
+                TemporalRhs::Value(v) => json!({ "lit": { "v": deep_val(&cols[col], v)? } }),
+                TemporalRhs::IntLit(n) => json!({ "lit": { "v": { "int": { "n": n } } } }),
+                TemporalRhs::Values(vs) => {
+                    let vs: Vec<Value> = (vs.iter())
+                        .map(|v| deep_val(&cols[col], v))
+                        .collect::<Result<_, _>>()?;
+                    json!({ "set": { "isIn": a.op == CmpOpModel::In, "vs": vs } })
+                }
+                TemporalRhs::Column { column, .. } => json!({ "col": { "i": index(column)? } }),
+            };
+            json!({ "atom": { "a": { "col": col, "op": op, "rhs": rhs } } })
+        }
+    })
+}
 
 fn val(v: &Val) -> Value {
     match v {
@@ -374,10 +448,149 @@ impl RefModel {
         let afters = (self.afters.iter())
             .map(|x| self.after_json(x))
             .collect::<Result<Vec<_>, _>>()?;
+        let props: Vec<Value> = (model.temporal_properties.iter())
+            .filter_map(|p| self.prop_json(model, p).ok())
+            .collect();
         Ok(json!({
             "ents": ents, "acts": acts, "rules": rules, "splits": splits, "afters": afters,
-            "paths": paths,
+            "paths": paths, "props": props,
         }))
+    }
+
+    /// The temporal properties of `model` that Lean's `Property` cannot hold, each with the
+    /// reason; `to_deep_json` leaves them out of `props`.
+    pub fn props_left_out(&self, model: &SemanticModel) -> Vec<(String, String)> {
+        (model.temporal_properties.iter())
+            .filter_map(|p| self.prop_json(model, p).err().map(|e| (p.id.clone(), e)))
+            .collect()
+    }
+
+    /// A temporal property as Lean's `Property` (D18), read from the property as the model
+    /// states it, apart from the build: its binders the entities of its scope, then those of
+    /// its `.along(..)` path, then those its operands read, one per entity; its link an owner
+    /// equality per hop of the path, on the key the path resolved for it; each atom of an
+    /// operand on the binder of its entity. Its `.fair(..)` is left out: Lean decides a
+    /// property under `WF_vars(Next)` alone. `Err` names what Lean's fragment does not hold: a
+    /// comparison of two entities' columns, or a column no variable holds.
+    fn prop_json(&self, model: &SemanticModel, p: &TemporalProperty) -> Result<Value, String> {
+        let ent = |ek: EntityKey| -> Result<usize, String> {
+            let id = &model.entities[ek].id;
+            (self.ents.iter())
+                .position(|e| e.name == *id)
+                .ok_or_else(|| format!("an entity {id} outside the deep model"))
+        };
+        let mut binders: Vec<usize> = Vec::new();
+        for &ek in &p.scope {
+            bind(&mut binders, ent(ek)?);
+        }
+        let mut links = Vec::new();
+        if let CrossConstraintScope::RelationPath {
+            path,
+            branches,
+            links: keys,
+            ..
+        } = &p.scope_semantics
+        {
+            let on_path: Vec<usize> = path.iter().map(|ek| ent(*ek)).collect::<Result<_, _>>()?;
+            for &e in &on_path {
+                bind(&mut binders, e);
+            }
+            for (h, (i, j)) in along_hops(path.len(), *branches).enumerate() {
+                let fk = keys.get(h).copied().flatten().ok_or("a hop no key joins")?;
+                let (a, b) = (on_path[i], on_path[j]);
+                let key_of = |c: usize, parent: usize| {
+                    (self.ents[c].keys.iter())
+                        .position(|k| k.fk == fk.index() && k.parent == parent)
+                };
+                let (child, key, parent) = match (key_of(a, b), key_of(b, a)) {
+                    (Some(k), _) => (a, k, b),
+                    (None, Some(k)) => (b, k, a),
+                    (None, None) => return Err("a hop whose key joins neither way".into()),
+                };
+                let (c, q) = (bind(&mut binders, child), bind(&mut binders, parent));
+                links.push(json!({ "child": c, "key": key, "parent": q }));
+            }
+        }
+        let operand = |x: &TemporalExpr, binders: &mut Vec<usize>| -> Result<Value, String> {
+            self.pexpr(x, &ent, binders)
+        };
+        let kind = match &p.formula {
+            TemporalFormula::Always(x) => json!({ "always": { "x": operand(x, &mut binders)? } }),
+            TemporalFormula::Eventually(x) => {
+                json!({ "eventually": { "x": operand(x, &mut binders)? } })
+            }
+            TemporalFormula::LeadsTo {
+                antecedent,
+                consequent,
+            } => {
+                let x = operand(antecedent, &mut binders)?;
+                let y = operand(consequent, &mut binders)?;
+                json!({ "leadsTo": { "x": x, "y": y } })
+            }
+            TemporalFormula::Stable(x) => json!({ "stable": { "p": operand(x, &mut binders)? } }),
+            TemporalFormula::Unchanged { columns, when } => {
+                let mut cols = Vec::new();
+                for c in columns {
+                    let e = ent(c.entity)?;
+                    let k = bind(&mut binders, e);
+                    // A column no variable holds never changes.
+                    if let Some(i) = (self.ents[e].cols.iter())
+                        .position(|x| x.name == c.column && x.ty != Ty::Unread)
+                    {
+                        cols.push(json!([k, i]));
+                    }
+                }
+                let when = match when {
+                    Some(x) => operand(x, &mut binders)?,
+                    None => json!("tt"),
+                };
+                json!({ "unchanged": { "cols": cols, "when": when } })
+            }
+            TemporalFormula::Precedes { first, then } => {
+                let x = operand(first, &mut binders)?;
+                let y = operand(then, &mut binders)?;
+                json!({ "precedes": { "p": x, "q": y } })
+            }
+            TemporalFormula::CanReach(x) => {
+                json!({ "canReach": { "g": operand(x, &mut binders)? } })
+            }
+        };
+        Ok(json!({
+            "name": p.id,
+            "binders": binders,
+            "links": links,
+            "kind": kind,
+            "present": p.present_goal,
+        }))
+    }
+
+    /// An operand as Lean's `PExpr`: each atom on the binder of its entity, bound when no
+    /// binder has it yet.
+    fn pexpr(
+        &self,
+        x: &TemporalExpr,
+        ent: &dyn Fn(EntityKey) -> Result<usize, String>,
+        binders: &mut Vec<usize>,
+    ) -> Result<Value, String> {
+        Ok(match x {
+            TemporalExpr::Not(e) => json!({ "not": { "e": self.pexpr(e, ent, binders)? } }),
+            TemporalExpr::And(a, b) => {
+                let (a, b) = (self.pexpr(a, ent, binders)?, self.pexpr(b, ent, binders)?);
+                json!({ "and": { "a": a, "b": b } })
+            }
+            TemporalExpr::Or(a, b) => {
+                let (a, b) = (self.pexpr(a, ent, binders)?, self.pexpr(b, ent, binders)?);
+                json!({ "or": { "a": a, "b": b } })
+            }
+            TemporalExpr::Atom(a) => {
+                if matches!(&a.rhs, TemporalRhs::Column { entity, .. } if *entity != a.entity) {
+                    return Err("a comparison of two entities' columns".into());
+                }
+                let e = ent(a.entity)?;
+                let k = bind(binders, e);
+                json!({ "atom": { "binder": k, "x": deep_cond(&self.ents[e].cols, x)? } })
+            }
+        })
     }
 
     /// An `after` assertion as Lean's `After`: its anchor, the index of its use case among

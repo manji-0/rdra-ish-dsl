@@ -26,6 +26,7 @@ use std::fmt::Write as _;
 use std::num::NonZeroU8;
 
 use super::Bounds;
+use crate::model::ColumnType;
 
 /// A xorshift generator: the same seed gives the same model on every platform.
 struct Rng(u64);
@@ -1353,4 +1354,87 @@ pub(super) fn per_pair(seed: u64) -> (String, String, Bounds) {
 pub(super) fn per_model(seed: u64) -> (String, Bounds) {
     let (sugar, _, bounds) = per_pair(seed);
     (sugar, bounds)
+}
+
+/// A random model as `keyed_model` draws it, with one to four temporal properties of random
+/// forms appended: `always`, `eventually` and `leads_to` (with `.present()` at times),
+/// `stable`, `unchanged(..).when(..)`, `precedes` and `can_reach`, each over the Enum and Bool
+/// columns of one entity, or of the parent `A` and the child `B`, joined by `.along(B, A)` or
+/// over every pair of rows. `deep-check` holds the engine's verdicts on them to Lean's
+/// (`Deep/Temporal.lean`).
+pub(super) fn prop_model(seed: u64) -> (String, Bounds) {
+    let (mut src, b) = keyed_model(seed);
+    let mut rng = Rng::new(seed ^ 0x5052_4F50);
+    let Some(model) = super::try_model(&src) else {
+        return (src, b);
+    };
+    // Per entity: its name, its atoms `E.c == v` over Enum and Bool columns, and those columns.
+    let mut atoms: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    for (_, e) in model.entities.iter() {
+        let mut xs = Vec::new();
+        let mut cols = Vec::new();
+        for c in (e.columns.iter()).filter(|c| !c.is_pk) {
+            match &c.col_type {
+                ColumnType::Enum(vs) => {
+                    cols.push(c.name.clone());
+                    xs.extend(vs.iter().map(|v| format!("{}.{} == {v}", e.id, c.name)));
+                }
+                ColumnType::Bool => {
+                    cols.push(c.name.clone());
+                    xs.push(format!("{}.{} == true", e.id, c.name));
+                    xs.push(format!("{}.{} == false", e.id, c.name));
+                }
+                _ => {}
+            }
+        }
+        if !xs.is_empty() {
+            atoms.push((e.id.clone(), xs, cols));
+        }
+    }
+    if atoms.is_empty() {
+        return (src, b);
+    }
+    let pair: Option<Vec<usize>> = ["A", "B"]
+        .iter()
+        .map(|n| atoms.iter().position(|a| a.0 == *n))
+        .collect();
+    for i in 0..1 + rng.below(4) {
+        let ents = match &pair {
+            Some(p) if rng.chance(35) => p.clone(),
+            _ => vec![rng.below(atoms.len())],
+        };
+        let op = |rng: &mut Rng| -> String {
+            let atom = |rng: &mut Rng| {
+                let e = ents[rng.below(ents.len())];
+                rng.pick(&atoms[e].1).clone()
+            };
+            let x = atom(rng);
+            match rng.below(5) {
+                0 => format!("{x} and {}", atom(rng)),
+                1 => format!("{x} or {}", atom(rng)),
+                _ => x,
+            }
+        };
+        let present = if rng.chance(30) { ".present()" } else { "" };
+        let form = match rng.below(7) {
+            0 => format!("always({})", op(&mut rng)),
+            1 => format!("eventually({}){present}", op(&mut rng)),
+            2 => format!("leads_to({}, {}){present}", op(&mut rng), op(&mut rng)),
+            3 => format!("stable({})", op(&mut rng)),
+            4 => {
+                let e = &atoms[ents[rng.below(ents.len())]];
+                let c = rng.pick(&e.2).clone();
+                format!("unchanged({}.{c}).when({})", e.0, op(&mut rng))
+            }
+            5 => format!("precedes({}, {})", op(&mut rng), op(&mut rng)),
+            _ => format!("can_reach({})", op(&mut rng)),
+        };
+        let along = if ents.len() == 2 && rng.chance(70) {
+            ".along(B, A)"
+        } else {
+            ""
+        };
+        let _ = writeln!(src, "property GenP{i} {form}{along}");
+    }
+    (src, b)
 }

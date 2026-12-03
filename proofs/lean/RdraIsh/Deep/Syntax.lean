@@ -53,8 +53,9 @@ keys, `Core₂` the guards on other rows and the quantifiers, `Core₃` the vari
 None of them has a guard along a path (`Model.pathFree`).
 
 Left for later fragments: a step of a split use case that writes two entities, copies from
-the other row a step writes or an earlier step's row, events, `drives`, the clock,
-multi-entity rules and temporal properties.
+the other row a step writes or an earlier step's row, events, `drives`, the clock and
+multi-entity rules. The temporal properties (D18 to D22) are `Model.props`, which nothing that
+builds the transition system reads; `Deep/Temporal.lean` gives their meaning.
 docs/design/lean-deep-embedding.md gives the order.
 
 Columns and entities are referred to by their index in the model's lists, as the Rust
@@ -410,6 +411,51 @@ structure After where
   reads : List AfterRead
   deriving DecidableEq, Repr
 
+/-! ## Temporal properties (D18 to D22) -/
+
+/-- An operand of a property (D18): a formula over the rows its binders bind, each comparison
+on one binder's row. `atom k x` reads `x` (D5) on the row binder `k` binds, whatever its
+existence. -/
+inductive PExpr where
+  | atom (binder : Nat) (x : Expr)
+  | not (e : PExpr)
+  | and (a b : PExpr)
+  | or (a b : PExpr)
+  | tt
+  deriving DecidableEq, Repr
+
+/-- One owner equality of a property's `.along(…)` link (D18): the row binder `child` binds
+names the row binder `parent` binds on its key `key`. -/
+structure PLink where
+  child : Nat
+  key : Nat
+  parent : Nat
+  deriving DecidableEq, Repr
+
+/-- The form of a property (D19, D21, D22), with its operands. `unchanged` lists its columns as
+(binder, column) pairs; its `.when` is `PExpr.tt` without one. -/
+inductive PKind where
+  | always (x : PExpr)
+  | eventually (x : PExpr)
+  | leadsTo (x y : PExpr)
+  | stable (p : PExpr)
+  | unchanged (cols : List (Nat × Nat)) (when : PExpr)
+  | precedes (p q : PExpr)
+  | canReach (g : PExpr)
+  deriving DecidableEq, Repr
+
+/-- A property (D18): its binders, each an entity by index, the owner equalities of its link
+(none without `.along`), its form, and `.present()` on a goal (D21). Its `.fair(…)` is not
+kept: the deep embedding decides a property under `WF_vars(Next)` alone
+(docs/theory/refinement.md, "The liveness transfer"). -/
+structure Property where
+  name : String
+  binders : List Nat
+  links : List PLink := []
+  kind : PKind
+  present : Bool := false
+  deriving DecidableEq, Repr
+
 /-- A model of the fragment. An entity is created when some action creates it, and
 pre-existing otherwise (D4). `rules` are the written rules; the rules the keys add are
 `Model.keyRules`. -/
@@ -424,6 +470,9 @@ structure Model where
   /-- The `.along(…)` paths of the actions' guards (D6). A model with one is outside the
   local-check fragments (`Model.pathFree`). -/
   paths : List GuardPath := []
+  /-- The temporal properties (D18 to D22), read by `Deep/Temporal.lean` and by nothing that
+  builds the transition system. -/
+  props : List Property := []
   deriving DecidableEq, Repr
 
 /-- A bound (D1): slots per entity, by index, and the top `m` of the integer range `0..m`. -/
