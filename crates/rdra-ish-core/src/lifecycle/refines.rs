@@ -35,7 +35,9 @@ use super::expr::{State, StateSlice};
 use super::narrow::id32;
 use super::select::Scope;
 use super::trace::{Change, Trace};
-use super::types::{ActId, ActionOrigin, Bounds, Domain, EntId, Ltl, Pred, VarId, VarKind};
+use super::types::{
+    ActId, ActionOrigin, Bounds, Domain, EntId, Ltl, LtlKind, Pred, VarId, VarKind,
+};
 use super::{Checks, ComponentRun, Fairness, PropertyVerdict, TransitionSystem};
 use crate::location::LocatedSpan;
 use crate::model::{
@@ -222,11 +224,20 @@ pub struct HighCheck {
 /// Why a property of `H` is not transferred.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
-    /// `always`, `stable`, `unchanged` or `precedes`: R2 and R3 cover the safety forms, but
-    /// this check does not carry `H`'s properties yet.
-    Property,
     /// `can_reach`: never transfers (`RefinementExample.lean::lost_canReach`).
     CanReach,
+}
+
+/// An `always`, `stable`, `unchanged` or `precedes` of `H`, and `H`'s verdict on it. One that
+/// holds transfers with the refinement alone: `always` read through `π` on every reachable
+/// state of `L` (R2), `stable` and `unchanged` on every step of `L`, a stutter included (R3,
+/// both hold of a step that leaves the image as it was), `precedes` on every finite trace of
+/// `L` (R4a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropCheck {
+    pub name: String,
+    pub kind: LtlKind,
+    pub verdict: HighVerdict,
 }
 
 /// What `H`'s verdicts say of `L` (`Pair::transfer`).
@@ -240,9 +251,11 @@ pub struct Transfer {
     pub complete: bool,
     /// `H`'s state rules, then its `after` assertions, by name.
     pub checks: Vec<HighCheck>,
+    /// `H`'s `always`, `stable`, `unchanged` and `precedes` properties.
+    pub props: Vec<PropCheck>,
     /// `H`'s `eventually` and `leads_to` properties, and what each says of `L`.
     pub live: Vec<LiveCheck>,
-    /// `H`'s other temporal properties and `can_reach` goals, which are decided on `L` itself.
+    /// `H`'s `can_reach` goals, which are decided on `L` itself.
     pub kept: Vec<(String, Kept)>,
 }
 
@@ -317,6 +330,12 @@ impl Transfer {
     /// `H`; none otherwise.
     pub fn transferred(&self) -> impl Iterator<Item = &HighCheck> {
         (self.checks.iter()).filter(move |c| self.refines && c.verdict == HighVerdict::Holds)
+    }
+
+    /// The `always`, `stable`, `unchanged` and `precedes` properties of `H` that hold of `L`
+    /// read through `π`: those `H` holds, when `L` refines `H`; none otherwise.
+    pub fn props_transferred(&self) -> impl Iterator<Item = &PropCheck> {
+        (self.props.iter()).filter(move |c| self.refines && c.verdict == HighVerdict::Holds)
     }
 
     /// The `eventually` and `leads_to` properties of `H` that hold of `L` read through `π`, and
@@ -1011,8 +1030,10 @@ impl Pair {
     /// `WF_vars(Next)` alone, each with its `.fair(...)` dropped, and one that holds there holds
     /// of `L` read through `π` when the variant and the side conditions held on `L`'s search
     /// (`LiveSide`): under `L`'s `WF_vars(Next)` with R15's deadlock condition (R15′), and
-    /// otherwise on every behaviour of `L` that never stops (R14′). Its other temporal
-    /// properties and `can_reach` goals are listed as not transferred.
+    /// otherwise on every behaviour of `L` that never stops (R14′). Its `always`, `stable`,
+    /// `unchanged` and `precedes` properties are decided on the same search, as `verify`
+    /// decides them on a graph, and one that holds there holds of `L` read through `π` with the
+    /// refinement alone (R2, R3, R4a). Its `can_reach` goals are listed as not transferred.
     pub fn transfer(&self, out: &Outcome, caps: Caps) -> Transfer {
         let h = &self.high;
         // `WF_vars(Next)` alone: per-instance fairness is not carried (R13).
@@ -1071,10 +1092,20 @@ impl Pair {
         }
         let side = out.live.as_ref();
         let mut live = Vec::new();
-        let mut kept = Vec::new();
+        let mut props = Vec::new();
         for (i, p) in h.properties().iter().enumerate() {
             if !p.formula.kind().is_liveness() {
-                kept.push((p.name.clone(), Kept::Property));
+                // The search of `H` decides it on its graph, as `verify` does on a cone's.
+                let verdict = match run.decide_property(i) {
+                    Some(PropertyVerdict::Holds) => HighVerdict::Holds,
+                    Some(PropertyVerdict::Violated(d)) => HighVerdict::Broken(d),
+                    _ => HighVerdict::Undecided,
+                };
+                props.push(PropCheck {
+                    name: p.name.clone(),
+                    kind: p.formula.kind(),
+                    verdict,
+                });
                 continue;
             }
             let verdict = match run.decide_liveness(i, Fairness::WfNext) {
@@ -1101,12 +1132,15 @@ impl Pair {
                 transfer,
             });
         }
-        kept.extend((h.reach_properties().iter()).map(|r| (r.name.clone(), Kept::CanReach)));
+        let kept = (h.reach_properties().iter())
+            .map(|r| (r.name.clone(), Kept::CanReach))
+            .collect();
         Transfer {
             refines: out.refines(),
             states: run.states.len(),
             complete: run.complete,
             checks,
+            props,
             live,
             kept,
         }

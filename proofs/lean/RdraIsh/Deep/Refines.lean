@@ -1,4 +1,5 @@
 import RdraIsh.Deep.LocalSound
+import RdraIsh.Deep.Temporal
 import RdraIsh.Refinement
 
 /-!
@@ -257,8 +258,8 @@ steps of `namedLts L` from a list `I` of states that holds the reachable ones:
 `check_leadsTo` then carries a leads-to verdict of `H` under `WF_vars(Next)`, for any two state
 predicates, to `L` under its own `WF_vars(Next)`, read through `π`; `check_leadsTo_changing`
 carries it, without `deadlockOk`, to the behaviours of `L` that change state infinitely often.
-`H`'s verdict is a hypothesis: the deep embedding has no temporal properties, so Lean does not
-decide it (docs/theory/refinement.md, "Not proved, and future work"). -/
+Here `H`'s verdict is a hypothesis, for any two predicates; `check_prop_leadsTo` below takes it
+from Lean's own decision of a property of `H`. -/
 
 /-- A measure on the states of `L`: per term, an entity of `L` by index and a predicate on its
 rows. -/
@@ -388,5 +389,126 @@ theorem check_leadsTo_changing {L H : Model} {βL βH : Bounds} {π : State → 
     (namedLts L βL).LiveHolds (fun ρ => InfOften (fun n => ρ (n + 1) ≠ ρ n))
       (fun s => p (π s)) (fun s => q (π s)) :=
   leadsTo_map_ch (check_sound h) (variant_sound h hv) (imageMoves_sound h hm) hH
+
+/-! ## `H`'s properties, decided by Lean (#683, step 4)
+
+`H`'s temporal properties (`Model.props`, `Deep/Temporal.lean`) decided on a graph of
+`namedLts H βH` (`Graph.ok` with `namedNext`), and what each says of `L` with a passing check:
+
+* `check_prop_leadsTo`, `check_prop_leadsTo_changing`: an `eventually` or `leads_to` that the
+  graph decides holds of `L` under the side conditions, by R15′ and R14′, per binding, with the
+  trigger, cause and goal Lean reads from the property (D21) through `π`. `H`'s verdict is no
+  hypothesis: `Property.decide_sound` gives it.
+* `check_always` (R2): `always(x)` read through `π` on every reachable state of `L`.
+* `check_stepProp` (R3, with stutters): `stable` and `unchanged` read through `π` on every step
+  of `L` from a reachable state, stutters included, since a step that leaves the image unchanged
+  meets both (`Property.stepOk_refl`).
+* `check_precedes`: `precedes(p, q)` read through `π` on every finite trace of `L`
+  (`Refinement.precedes_map`). -/
+
+/-- The successors of `s` in `namedLts M β`: those of `Model.succ` by a use case of `M.acts`. -/
+def namedNext (M : Model) (m : Nat) (s : State) : List State :=
+  ((M.succ m s).filter fun lt => (M.acts[lt.1.act]?).isSome).map Prod.snd
+
+theorem namedLts_next_iff (M : Model) (β : Bounds) (s t : State) :
+    (namedLts M β).Next s t ↔ t ∈ namedNext M β.intMax s := by
+  simp only [LTS.Next, namedLts, namedNext, List.mem_map, List.mem_filter, Prod.exists]
+  constructor
+  · rintro ⟨n, l, a, hm, ha, -⟩
+    exact ⟨l, t, ⟨hm, by simp [ha]⟩, rfl⟩
+  · rintro ⟨l, t', ⟨hm, hs⟩, rfl⟩
+    obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hs
+    exact ⟨a.name, l, a, hm, ha, rfl⟩
+
+theorem namedLts_init_iff (M : Model) (β : Bounds) (s : State) :
+    (namedLts M β).init s ↔ s ∈ M.inits β := Iff.rfl
+
+/-- The graph of `namedLts M β` a search of `fuel` expansions numbers. -/
+def namedGraph (M : Model) (β : Bounds) (fuel : Nat) : Graph State :=
+  Graph.build (M.inits β) (namedNext M β.intMax) fuel
+
+/-- A property decided on a graph of `namedLts H βH` holds of it. -/
+theorem prop_holds {H : Model} {βH : Bounds} {G : Graph State} {P : Property}
+    (hG : G.ok (H.inits βH) (namedNext H βH.intMax) = true) (hP : P.decide G = true) :
+    P.Holds (namedLts H βH) :=
+  Property.decide_sound hG (namedLts_init_iff H βH) (namedLts_next_iff H βH) hP
+
+/-- **Leads-to transfer, decided (R15′).** With a passing check and the three side conditions,
+an `eventually` or `leads_to` of `H` that Lean decides on a graph of `H` holds of `L` under
+`L`'s `WF_vars(Next)`, at every binding, read through `π`. -/
+theorem check_prop_leadsTo {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {v : Measure} {G : Graph State} {P : Property}
+    (h : check L H βL βH π g I = true) (hv : variantOk L βL g v I = true)
+    (hm : imageMovesOk L βL π g I = true) (hd : deadlockOk L H βL βH π I = true)
+    (hG : G.ok (H.inits βH) (namedNext H βH.intMax) = true) (hP : P.decide G = true)
+    (hk : P.kind.isLive = true) {b : List Nat} (hb : b.length = P.binders.length) :
+    (namedLts L βL).LiveHolds (namedLts L βL).WFNext (fun s => P.liveTrig b (π s) = true)
+      (fun s => P.liveGoal b (π s) = true) :=
+  check_leadsTo h hv hm hd (liveHolds_of_holdsAt hk (prop_holds hG hP b hb))
+
+/-- **Leads-to transfer, decided, to the behaviours that never stop (R14′).** -/
+theorem check_prop_leadsTo_changing {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {v : Measure} {G : Graph State} {P : Property}
+    (h : check L H βL βH π g I = true) (hv : variantOk L βL g v I = true)
+    (hm : imageMovesOk L βL π g I = true)
+    (hG : G.ok (H.inits βH) (namedNext H βH.intMax) = true) (hP : P.decide G = true)
+    (hk : P.kind.isLive = true) {b : List Nat} (hb : b.length = P.binders.length) :
+    (namedLts L βL).LiveHolds (fun ρ => InfOften (fun n => ρ (n + 1) ≠ ρ n))
+      (fun s => P.liveTrig b (π s) = true) (fun s => P.liveGoal b (π s) = true) :=
+  check_leadsTo_changing h hv hm (liveHolds_of_holdsAt hk (prop_holds hG hP b hb))
+
+/-- **`always` transfer (R2).** With a passing check, an `always(x)` of `H` that Lean decides
+holds of `L` read through `π`: on every reachable state of `L`, at every binding, where the
+trigger holds of the image, `x` holds of it. -/
+theorem check_always {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {G : Graph State} {P : Property} {x : PExpr}
+    (h : check L H βL βH π g I = true)
+    (hG : G.ok (H.inits βH) (namedNext H βH.intMax) = true) (hP : P.decide G = true)
+    (hk : P.kind = .always x) {b : List Nat} (hb : b.length = P.binders.length) :
+    (namedLts L βL).Holds fun s => P.trig (π s) b = true → P.ev (π s) b x = true := by
+  have hH := prop_holds hG hP b hb
+  unfold Property.HoldsAt at hH
+  rw [hk] at hH
+  exact check_holds h hH
+
+/-- **`stable`, `unchanged` transfer (R3).** With a passing check, a `stable` or `unchanged` of
+`H` that Lean decides holds of the image of every step of `L` from a reachable state, at every
+binding, a stutter included. -/
+theorem check_stepProp {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {G : Graph State} {P : Property}
+    (h : check L H βL βH π g I = true)
+    (hG : G.ok (H.inits βH) (namedNext H βH.intMax) = true) (hP : P.decide G = true)
+    (hk : (∃ p, P.kind = .stable p) ∨ ∃ cs w, P.kind = .unchanged cs w)
+    {b : List Nat} (hb : b.length = P.binders.length) {s t : State} {n : String}
+    (hs : (namedLts L βL).Reach s) (hst : (namedLts L βL).step s n t) :
+    P.stepOk b (π s) (π t) = true := by
+  have hH := prop_holds hG hP b hb
+  have hQ : StepHolds (namedLts H βH) (fun x _ y => P.stepOk b x y = true) := by
+    intro x a y hx hxy
+    unfold Property.HoldsAt at hH
+    rcases hk with ⟨p, hk⟩ | ⟨cs, w, hk⟩ <;> rw [hk] at hH <;> exact hH x y hx ⟨a, hxy⟩
+  exact stepHolds_map_refl (check_sound h) hQ (fun x _ => P.stepOk_refl b x) s n t hs hst
+
+/-- **`precedes` transfer.** With a passing check, a `precedes(p, q)` of `H` that Lean decides
+holds of `L` read through `π`: no finite trace of `L` whose images all fail `trig ∧ p` ends in
+one of `trig ∧ q`, at every binding. -/
+theorem check_precedes {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {G : Graph State} {P : Property}
+    {p q : PExpr} (h : check L H βL βH π g I = true)
+    (hG : G.ok (H.inits βH) (namedNext H βH.intMax) = true) (hP : P.decide G = true)
+    (hk : P.kind = .precedes p q) {b : List Nat} (hb : b.length = P.binders.length)
+    {s₀ s : State} (h0 : (namedLts L βL).init s₀)
+    (hp : (namedLts L βL).PathWithin (fun x => P.both b p (π x) = false) s₀ s) :
+    P.both b q (π s) = false := by
+  have hH := prop_holds hG hP b hb
+  unfold Property.HoldsAt at hH
+  rw [hk] at hH
+  have := precedes_map (check_sound h) (A := fun y => P.both b p y = true)
+    (B := fun y => P.both b q y = true)
+    (fun x₀ x hx0 px => by
+      have := hH x₀ x hx0 (by simpa using px)
+      simp [this])
+    h0 (by simpa using hp)
+  simpa using this
 
 end RdraIsh.Deep.Refines

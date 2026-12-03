@@ -27,15 +27,26 @@ hold, when the pair refines, and none otherwise. By `Refines.check_rule` and
 those theorems on data, each is also read directly on the explored states of the low-level
 model (`direct`).
 
+The high-level model's temporal properties (`Model.props`) Lean decides itself, by
+`Property.decide` on the graph of `namedLts H` (`Refines.namedGraph`, checked by `Graph.ok`), so
+that by `Refines.prop_holds` each it finds holding holds of `H`. Its verdicts must be Rust's: on
+the `always`, `stable`, `unchanged` and `precedes` properties (`propHolds`, `propBroken`), and on
+the `eventually` and `leads_to` ones under `WF_vars(Next)` (`liveHolds`, `liveBroken`). The
+safety ones `refines` transfers (`propTransferred`) must be all that hold when the pair refines,
+none otherwise; by `Refines.check_always`, `Refines.check_stepProp` and
+`Refines.check_precedes` each then holds of `L` through `π`, and each is also decided directly
+on the image of the low-level model's graph (`direct`).
+
 A line with a `variant` (per condition, an entity of the low-level model and a predicate on
 its rows) carries Rust's side conditions of the liveness transfer, which Lean recomputes on its
 own search by `Refines.variantOk`, `Refines.imageMovesOk` and `Refines.deadlockOk`; each must be
-Rust's. The liveness properties of the high-level model that hold under `WF_vars(Next)`
-(`liveHolds`) are Rust's verdicts, which Lean takes as given: the deep embedding has no
-temporal properties. Those `refines` transfers must then be exactly what
-`Refines.check_leadsTo` licenses, all of `liveHolds` when the pair refines and the three
-conditions hold (`live`), and what `Refines.check_leadsTo_changing` licenses when only the
-deadlock condition fails (`liveChanging`); none otherwise, and none without a variant.
+Rust's. The liveness properties `refines` transfers must then be exactly what
+`Refines.check_prop_leadsTo` licenses of Lean's own verdicts on `H`, all those that hold when
+the pair refines and the three conditions hold (`live`), and what
+`Refines.check_prop_leadsTo_changing` licenses when only the deadlock condition fails
+(`liveChanging`); none otherwise, and none without a variant. Each transferred under
+`WF_vars(Next)` is also decided directly on the low-level model's graph, its trigger and goal
+read through `π`, by `Graph.live`.
 
 It exits 0 when every line agrees, and there are lines that refine and lines that fail, and
 names each line that differs with what differs. -/
@@ -57,8 +68,15 @@ structure Rust where
   variantOk : Option Bool
   imageMoves : Option Bool
   deadlockFree : Option Bool
-  /-- The liveness properties of the high-level model that hold under `WF_vars(Next)`. -/
+  /-- The liveness properties of the high-level model that hold under `WF_vars(Next)`, and
+  those it breaks there. -/
   liveHolds : List String
+  liveBroken : List String
+  /-- Its `always`, `stable`, `unchanged` and `precedes` properties that hold, those broken,
+  and those `refines` transfers. -/
+  propHolds : List String
+  propBroken : List String
+  propTransferred : List String
   /-- Those `refines` transfers under `WF_vars(Next)` of the low-level model (R15′), and to
   its behaviours that never stop (R14′). -/
   live : List String
@@ -146,8 +164,28 @@ def transferDiffers (l : Line) (verdict : Bool) : List String := Id.run do
     wrong := wrong ++ [s!"H verdict: Lean holds {sorted holds} broken {sorted broken}, Rust holds {sorted l.rust.holds} broken {sorted l.rust.broken}"]
   if sorted moved != sorted l.rust.transferred then
     wrong := wrong ++ [s!"transferred: Lean {sorted moved}, Rust {sorted l.rust.transferred}"]
-  -- Every check Rust reports transferred, read directly on the low-level model's states.
+  -- `H`'s properties, decided by Lean on the graph of `namedLts H`.
+  let GH := namedGraph l.high βH fuel
+  if !GH.ok (l.high.inits βH) (namedNext l.high βH.intMax) then
+    wrong := wrong ++ [s!"Lean's graph of the high-level model is not its system"]
   let π := l.proj.state l.high
+  let safe := l.high.props.filter (·.kind.isSafety)
+  let pHolds := (safe.filter (·.decide GH)).map (·.name)
+  let pBroken := (safe.filter (!·.decide GH)).map (·.name)
+  if sorted pHolds != sorted l.rust.propHolds || sorted pBroken != sorted l.rust.propBroken then
+    wrong := wrong ++ [s!"H properties: Lean holds {sorted pHolds} broken {sorted pBroken}, Rust holds {sorted l.rust.propHolds} broken {sorted l.rust.propBroken}"]
+  let pMoved := if verdict then pHolds else []
+  if sorted pMoved != sorted l.rust.propTransferred then
+    wrong := wrong ++ [s!"properties transferred: Lean {sorted pMoved}, Rust {sorted l.rust.propTransferred}"]
+  -- Each property Rust reports transferred, decided directly on the image of `L`'s graph.
+  let GL := namedGraph l.low βL fuel
+  let image : RdraIsh.Graph State := { GL with states := GL.states.map π }
+  for n in l.rust.propTransferred do
+    match safe.find? (·.name == n) with
+    | some P => if !P.decide image then
+        wrong := wrong ++ [s!"direct: {n} does not hold of the low-level model through π"]
+    | none => wrong := wrong ++ [s!"direct: the high-level model has no property {n}"]
+  -- Every check Rust reports transferred, read directly on the low-level model's states.
   let I := l.low.explore βL fuel
   for n in l.rust.transferred do
     match direct l.low l.high βL βH π (label l.acts) I n with
@@ -163,6 +201,13 @@ def liveDiffers (l : Line) (verdict : Bool) : List String := Id.run do
   let π := l.proj.state l.high
   let g := label l.acts
   let mut wrong : List String := []
+  -- `H`'s liveness verdicts, decided by Lean on the graph of `namedLts H`.
+  let GH := namedGraph l.high βH fuel
+  let live := l.high.props.filter (·.kind.isLive)
+  let holds := (live.filter (·.decide GH)).map (·.name)
+  let broken := (live.filter (!·.decide GH)).map (·.name)
+  if sorted holds != sorted l.rust.liveHolds || sorted broken != sorted l.rust.liveBroken then
+    wrong := wrong ++ [s!"H liveness: Lean holds {sorted holds} broken {sorted broken}, Rust holds {sorted l.rust.liveHolds} broken {sorted l.rust.liveBroken}"]
   match l.variant with
   | none =>
     if l.rust.variantOk.isSome || l.rust.imageMoves.isSome || l.rust.deadlockFree.isSome then
@@ -180,14 +225,25 @@ def liveDiffers (l : Line) (verdict : Bool) : List String := Id.run do
       wrong := wrong ++ [s!"image moves: Lean {mOk}, Rust {l.rust.imageMoves}"]
     if l.rust.deadlockFree != some dOk then
       wrong := wrong ++ [s!"deadlock: Lean {dOk}, Rust {l.rust.deadlockFree}"]
-    -- What `check_leadsTo` and `check_leadsTo_changing` license of Rust's verdicts on `H`.
+    -- What `check_prop_leadsTo` and `check_prop_leadsTo_changing` license of Lean's own
+    -- verdicts on `H`.
     let base := verdict && vOk && mOk
-    let wf := if base && dOk then l.rust.liveHolds else []
-    let ch := if base && !dOk then l.rust.liveHolds else []
+    let wf := if base && dOk then holds else []
+    let ch := if base && !dOk then holds else []
     if sorted wf != sorted l.rust.live then
       wrong := wrong ++ [s!"live transferred: Lean {sorted wf}, Rust {sorted l.rust.live}"]
     if sorted ch != sorted l.rust.liveChanging then
       wrong := wrong ++ [s!"live transferred to endless behaviours: Lean {sorted ch}, Rust {sorted l.rust.liveChanging}"]
+    -- Each transferred under `WF_vars(Next)`, decided directly on `L`'s graph through `π`.
+    let GL := namedGraph l.low βL fuel
+    for n in l.rust.live do
+      match live.find? (·.name == n) with
+      | some P =>
+        let ok := (P.bindings GH).all fun b =>
+          GL.live (fun s => P.liveTrig b (π s)) (fun s => P.liveGoal b (π s))
+        if !ok then
+          wrong := wrong ++ [s!"direct: {n} does not hold of the low-level model under WF_vars(Next) through π"]
+      | none => wrong := wrong ++ [s!"direct: the high-level model has no liveness property {n}"]
   return wrong
 
 def main (args : List String) : IO UInt32 := do
@@ -198,6 +254,7 @@ def main (args : List String) : IO UInt32 := do
   let mut (n, refining, failing, bad) := (0, 0, 0, 0)
   let mut (moved, kept) := (0, 0)
   let mut (variants, variantFails, stills, stucks, liveMoved) := (0, 0, 0, 0, 0)
+  let mut (propsMoved, liveDecided) := (0, 0)
   for raw in text.splitOn "\n" do
     if raw.isEmpty then continue
     let l ← match Json.parse raw >>= fromJson? (α := Line) with
@@ -224,6 +281,8 @@ def main (args : List String) : IO UInt32 := do
     if l.rust.imageMoves == some false then stills := stills + 1
     if l.rust.deadlockFree == some false then stucks := stucks + 1
     liveMoved := liveMoved + l.rust.live.length + l.rust.liveChanging.length
+    propsMoved := propsMoved + l.rust.propTransferred.length
+    liveDecided := liveDecided + l.rust.liveHolds.length + l.rust.liveBroken.length
     moved := moved + l.rust.transferred.length
     kept := kept + l.rust.broken.length
     match wrong with
@@ -231,5 +290,6 @@ def main (args : List String) : IO UInt32 := do
     | ws =>
       bad := bad + 1
       IO.eprintln s!"differs: {l.name}: {ws}"
-  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {moved} checks transferred, {kept} broken on the high-level model; {variants} with a variant, {variantFails} failing it, {stills} with a mapped step that leaves the image, {stucks} that stop where the high-level model moves; {liveMoved} liveness properties transferred; {bad} differ"
-  return if bad == 0 && refining > 0 && failing > 0 && variantFails > 0 && liveMoved > 0 then 0 else 1
+  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {moved} checks transferred, {kept} broken on the high-level model; {variants} with a variant, {variantFails} failing it, {stills} with a mapped step that leaves the image, {stucks} that stop where the high-level model moves; {liveDecided} liveness properties of the high-level model decided, {liveMoved} transferred; {propsMoved} always, stable, unchanged or precedes transferred; {bad} differ"
+  return if bad == 0 && refining > 0 && failing > 0 && variantFails > 0 && liveMoved > 0 &&
+    propsMoved > 0 then 0 else 1

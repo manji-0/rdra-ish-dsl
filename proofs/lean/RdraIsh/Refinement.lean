@@ -132,6 +132,34 @@ theorem after_map (h : RefinesReach L H f g) {b : αH} {ψ : σH → Prop}
     StepHolds L (fun s a t => g a = some b → f t ≠ f s → ψ (f t)) :=
   fun s a t hs hst hg hne => stepHolds_map h hH s a t hs hst b hg rfl hne
 
+/-- A path of `L` from a reachable state whose states all meet `inv ∘ f` maps to a path of `H`
+whose states all meet `inv`: each step to its image step, each stutter to nothing. -/
+theorem pathWithin_map (h : RefinesReach L H f g) {inv : σH → Prop} {s t : σL}
+    (hs : L.Reach s) (p : L.PathWithin (fun x => inv (f x)) s t) :
+    H.PathWithin inv (f s) (f t) := by
+  induction p with
+  | refl hi => exact .refl hi
+  | @cons s u t hi hsu _ ih =>
+    obtain ⟨a, ha⟩ := hsu
+    have hm := h.2 s a u hs ha
+    have hu := Reach.step hs ha
+    cases hg : g a with
+    | none =>
+      rw [hg] at hm
+      rw [← show f u = f s from hm]
+      exact ih hu
+    | some b =>
+      rw [hg] at hm
+      exact .cons hi ⟨b, hm⟩ (ih hu)
+
+/-- **`precedes` transfer** (D19). If no finite trace of `H` whose states all fail `A` ends in a
+state of `B`, then no finite trace of `L` whose states all fail `A ∘ f` ends in a state of
+`B ∘ f`: the image of such a trace of `L` is one of `H`, its stutters removed (R4). -/
+theorem precedes_map (h : RefinesReach L H f g) {A B : σH → Prop}
+    (hH : ∀ x₀ x, H.init x₀ → H.PathWithin (fun y => ¬ A y) x₀ x → ¬ B x)
+    {s₀ s : σL} (h0 : L.init s₀) (p : L.PathWithin (fun y => ¬ A (f y)) s₀ s) : ¬ B (f s) :=
+  hH _ _ (h.1 _ h0) (pathWithin_map h (.init h0) p)
+
 /-! ## Finite traces -/
 
 /-- `Trace M s as t`: from `s`, steps by the labels `as`, in order, lead to `t`. -/

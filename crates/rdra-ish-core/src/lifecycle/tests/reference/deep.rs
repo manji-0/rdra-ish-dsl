@@ -8,7 +8,10 @@
 //! `Deep.Model` (`RefModel::to_deep_json`), the bound, and the builder's whole run decoded to
 //! Lean's states (`TransitionSystem::decoded_run`): the initial states, the reachable states,
 //! the labelled edges, and the violated rules and `after` assertions. The Lean checker explores
-//! the model by `Model.succ` and must find the same four.
+//! the model by `Model.succ` and must find the same four. The model's temporal properties are
+//! in it too (`Model.props`, from the properties as the model states them), with the engine's
+//! verdicts on them (`prop_verdicts`), which Lean must find by deciding each on its own graph
+//! (`Deep/Temporal.lean`); `gen::prop_model` draws models with properties of every form.
 
 use std::io::Write;
 
@@ -16,6 +19,7 @@ use serde_json::json;
 
 use super::{bounds, corpus, gen, try_model, Bounds, Scope, TransitionSystem, MOST_STATES};
 use crate::lifecycle::diag::Severity;
+use crate::lifecycle::{Caps, Fairness, PropertyVerdict};
 use crate::model::SemanticModel;
 use crate::semref::RefModel;
 
@@ -33,6 +37,10 @@ fn line(name: &str, model: &SemanticModel, b: &Bounds) -> Result<serde_json::Val
     }
     let run = built.ts.decoded_run(MOST_STATES)?;
     let states = |ss: &[_]| ss.iter().map(RefModel::state_json).collect::<Vec<_>>();
+    let names: Vec<&str> = (deep["props"].as_array().expect("props").iter())
+        .map(|p| p["name"].as_str().expect("a name"))
+        .collect();
+    let (holds, broken) = prop_verdicts(&built.ts, &names)?;
     Ok(json!({
         "name": name,
         "slots": r.ents.iter().map(|e| e.slots).collect::<Vec<_>>(),
@@ -42,10 +50,63 @@ fn line(name: &str, model: &SemanticModel, b: &Bounds) -> Result<serde_json::Val
         "states": states(&run.states),
         "edges": run.edges.iter().map(|(f, a, t)| json!([f, [a, t]])).collect::<Vec<_>>(),
         "violated": run.violated,
+        "propHolds": holds,
+        "propBroken": broken,
         "ts": built.ts.ts_dump(),
         "along": r.reads_along(),
     }))
 }
+
+/// The engine's verdicts on the properties named `names`, as `verify` decides them on the
+/// whole system: `always`, `stable`, `unchanged` and `precedes` by `decide_property` on their
+/// cones, `eventually` and `leads_to` by `decide_liveness` under `WF_vars(Next)` alone with
+/// every `.fair(..)` dropped (as `refines` decides the high-level model's, and as Lean's
+/// `Property.HoldsAt` reads them), and `can_reach` by `reach_failure` on the explored graph.
+/// The names that hold, and those broken; `Err` when a verdict is undecided or a fault.
+fn prop_verdicts(
+    ts: &TransitionSystem,
+    names: &[&str],
+) -> Result<(Vec<String>, Vec<String>), String> {
+    let caps = Caps::new(usize::MAX, MOST_STATES);
+    let mut plain = ts.clone();
+    for p in plain.properties.iter_mut() {
+        p.fair.clear();
+    }
+    let run = plain.run(caps);
+    if !run.complete {
+        return Err("the run of the properties stopped".into());
+    }
+    let (mut holds, mut broken) = (Vec::new(), Vec::new());
+    for name in names {
+        let ok = if let Some(i) = ts.properties().iter().position(|p| p.name == *name) {
+            let verdict = match ts.properties()[i].formula.kind().is_liveness() {
+                true => run
+                    .decide_liveness(i, Fairness::WfNext)
+                    .map_err(|e| format!("a lasso fault: {e:?}"))?,
+                false => ts.decide_property(i, caps, caps),
+            };
+            match verdict {
+                PropertyVerdict::Holds => true,
+                PropertyVerdict::Violated(_) => false,
+                v => return Err(format!("property {name} not decided: {v:?}")),
+            }
+        } else if let Some(i) = ts.reach_properties().iter().position(|r| r.name == *name) {
+            run.system.reach_failure(i, &run.graph()).is_none()
+        } else {
+            return Err(format!("a property {name} the build left out"));
+        };
+        match ok {
+            true => holds.push(name.to_string()),
+            false => broken.push(name.to_string()),
+        }
+    }
+    Ok((holds, broken))
+}
+
+/// The floors of the properties the engine finds holding and broken, and of the properties of
+/// each of the seven forms (`gen::prop_model` draws them, beside the corpus's).
+const PROPS: usize = 100;
+const PROPS_PER_FORM: usize = 20;
 
 /// The floors of the lines whose guard reads a path of two hops or more, and one that branches
 /// (`gen::path_model`), so that `deep-check` holds Lean's `Model.pathsOk` to the builder on them.
@@ -73,6 +134,9 @@ fn dump_deep_models() {
     // through the other row's parent, and with a write's guard along a path.
     let (mut multi, mut branching) = (0, 0);
     let (mut other_parent, mut on_write, mut other_binds) = (0, 0, 0);
+    // Per property form, the properties written, and those the engine finds holding and broken.
+    let mut forms = std::collections::BTreeMap::<String, usize>::new();
+    let (mut prop_holds, mut prop_broken) = (0, 0);
     let mut take = |name: &str, model: &SemanticModel, b: &Bounds| match line(name, model, b) {
         Ok(v) => {
             writeln!(out, "{v}").expect("a line");
@@ -118,6 +182,12 @@ fn dump_deep_models() {
             if paths.iter().any(|g| g["onWrite"] == true) {
                 on_write += 1;
             }
+            for p in v["model"]["props"].as_array().expect("props") {
+                let kind = p["kind"].as_object().and_then(|k| k.keys().next());
+                *forms.entry(kind.expect("a form").clone()).or_default() += 1;
+            }
+            prop_holds += v["propHolds"].as_array().expect("holds").len();
+            prop_broken += v["propBroken"].as_array().expect("broken").len();
             let afters = v["model"]["afters"].as_array().expect("afters");
             let along = |a: &serde_json::Value| {
                 (a["reads"].as_array().expect("reads").iter()).any(|r| r.get("along").is_some())
@@ -159,6 +229,7 @@ fn dump_deep_models() {
         ("after", gen::after_model, 3),
         ("path", gen::path_model, 2),
         ("per", gen::per_model, 1),
+        ("prop", gen::prop_model, 1),
     ] {
         // `RDRA_LEAN_DEEP_SEEDS=<n>` draws more seeds of each generator, by hand.
         let seeds =
@@ -176,6 +247,15 @@ fn dump_deep_models() {
     for (why, n) in &skipped {
         eprintln!("  skipped {n}: {why}");
     }
+    eprintln!("properties: {prop_holds} holding, {prop_broken} broken; per form {forms:?}");
+    assert!(
+        prop_holds >= PROPS && prop_broken >= PROPS && forms.len() == 7,
+        "{prop_holds} properties holding, {prop_broken} broken, forms {forms:?}"
+    );
+    assert!(
+        forms.values().all(|n| *n >= PROPS_PER_FORM),
+        "too few properties of a form: {forms:?}"
+    );
     assert!(written >= 300, "only {written} models written");
     assert!(
         joined >= 20 && broken >= 5 && joined - broken >= 5,
