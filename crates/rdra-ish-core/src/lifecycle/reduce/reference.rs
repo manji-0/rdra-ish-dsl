@@ -129,7 +129,7 @@ pub(super) fn check_written(got: &StateSlice, want: &State) {
         *got == **want,
         "shadow: Reduction::write: by runs {:?}, by spans {:?}",
         &got.0,
-        &want.0
+        want.0
     );
     crate::shadow::compared(crate::shadow::Twin::ReductionRuns);
 }
