@@ -22,6 +22,7 @@
 //! | `observe`'s skip of a row whose columns are unchanged (#251) | `explore/bfs/reference.rs`: what the edge would intern |
 //! | `quotient_blocks` (`reduce/partition.rs`, #252), silent cycles inside a block contracted and the rises split in the silent edges' passes | `reduce/partition/reference.rs`: the sweeps, on quotients of up to `SHADOW_CAP` states |
 //! | each state's `obs` and input label read into one buffer and looked up by reference (`initial_labels`, `reduce/partition.rs`) | `reduce/partition/reference.rs`: each state projected into a state of its own, in a map of states, counted as `initial_labels` |
+//! | a rise's source told to be its class's representative by its index in the run (`Classes::of_graph`, `reduce/partition.rs`) | `reduce/partition/reference.rs`: the source unpacked and its bytes compared with the representative's, counted as `rep_index` |
 //! | a `QuotientCache` hit (`reduce/cache.rs`, #252), a declined entry's included (#289) | `Classes::of` itself, through a cache that holds nothing |
 //! | a run of S another quotient key ran (`QuotientCache::run_of_s`, #296) | a fresh run of the sub-lifecycle |
 //! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
@@ -75,6 +76,7 @@ pub(crate) enum Twin {
     UnchangedRow,
     Partition,
     Labels,
+    RepIndex,
     CacheHit,
     ClassMoves,
     Canonical,
@@ -106,13 +108,14 @@ pub(crate) enum Twin {
     Fork,
 }
 
-const TWINS: [(Twin, &str); 35] = [
+const TWINS: [(Twin, &str); 36] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
     (Twin::UnchangedRow, "unchanged_row"),
     (Twin::Partition, "quotient_blocks"),
     (Twin::Labels, "initial_labels"),
+    (Twin::RepIndex, "rep_index"),
     (Twin::CacheHit, "cache_hit"),
     (Twin::ClassMoves, "class_moves"),
     (Twin::Canonical, "canonical"),

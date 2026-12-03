@@ -335,6 +335,19 @@ pub(super) fn check_labels(
     crate::shadow::compared(crate::shadow::Twin::Labels);
 }
 
+/// The twin of telling a rise's source `x` to be its class's representative by its index
+/// (`Classes::of_graph`): its bytes against the representative's, as `of_graph` compared
+/// them before. Panics naming the call when the two answers differ.
+#[cfg(feature = "shadow")]
+pub(super) fn check_rep(run: &ComponentRun, rep: &[u8], x: usize, by_index: bool) {
+    let by_bytes = *rep == run.states.at(x).0;
+    assert!(
+        by_bytes == by_index,
+        "shadow: Classes::of_graph: state {x} is its class's representative by its bytes: {by_bytes}, by its index: {by_index}"
+    );
+    crate::shadow::compared(crate::shadow::Twin::RepIndex);
+}
+
 /// Two partitions are the same up to the numbering of their blocks.
 pub(super) fn same_partition(a: &[u32], b: &[u32]) -> bool {
     let mut ab: HashMap<u32, u32> = HashMap::new();

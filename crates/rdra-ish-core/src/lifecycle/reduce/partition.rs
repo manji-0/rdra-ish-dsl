@@ -9,7 +9,6 @@ use super::*;
 use crate::fasthash::FastMap;
 use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::explore::{Adjacency, Caps, Checks, ComponentRun, OrbitRun};
-use crate::lifecycle::expr::State;
 use crate::lifecycle::types::{ActId, Domain, EntId, VarId};
 use crate::lifecycle::{StateDiag, TransitionSystem};
 use crate::memory::Watched;
@@ -17,10 +16,10 @@ use crate::memory::Watched;
 #[cfg(test)]
 pub(crate) mod dump;
 pub(super) mod reference;
-#[cfg(any(test, feature = "shadow"))]
-mod up_to_h;
 #[cfg(test)]
 mod tmp_bench;
+#[cfg(any(test, feature = "shadow"))]
+mod up_to_h;
 
 /// What the quotient of an observed S comes to (`Classes::of`).
 #[derive(Clone, PartialEq)]
@@ -180,7 +179,8 @@ pub(super) fn quotient_blocks(
 }
 
 #[cfg(test)]
-pub(super) static PATHS: [std::sync::atomic::AtomicUsize; 3] = [const { std::sync::atomic::AtomicUsize::new(0) }; 3];
+pub(super) static PATHS: [std::sync::atomic::AtomicUsize; 3] =
+    [const { std::sync::atomic::AtomicUsize::new(0) }; 3];
 
 /// `block` split by the set of blocks each state enters by one of `rises` (by source), or
 /// `None` when that splits no block. Each state's new block is numbered as it first shows.
@@ -535,15 +535,16 @@ impl Classes {
         let mut reps: Vec<Box<[u8]>> = Vec::new();
         let mut class_of: FastMap<Box<[u8]>, u32> = FastMap::default();
         let mut class: Vec<u32> = Vec::with_capacity(n);
-        #[cfg(test)]
+        // Each class's representative, by its index in the run: a state is unpacked only when
+        // it is one.
         let mut rep_at: Vec<u32> = Vec::new();
-        for (i, st) in run.states.iter().enumerate() {
-            let c = &mut class_of_block[blocks[i] as usize];
+        for (i, b) in blocks.iter().enumerate() {
+            let c = &mut class_of_block[*b as usize];
             if *c == u32::MAX {
                 *c = id32(reps.len());
+                let st = run.states.at(i);
                 reps.push(st.0.into());
                 class_of.insert(st.0.into(), *c);
-                #[cfg(test)]
                 rep_at.push(id32(i));
             }
             class.push(*c);
@@ -594,7 +595,12 @@ impl Classes {
             if ext.rise[act.index()] {
                 // Every state of a block rises into the same blocks; the representative's
                 // edges are enough.
-                if *reps[class[x] as usize] == run.states.at(x).0 {
+                // The run's states are distinct: the representative is state `x` when its
+                // index is.
+                let is_rep = rep_at[class[x] as usize] == id32(x);
+                #[cfg(feature = "shadow")]
+                reference::check_rep(run, &reps[class[x] as usize], x, is_rep);
+                if is_rep {
                     // A test may plant a fault: the rise keyed by the inputs it leaves.
                     let at = if keyed_by_source { x } else { y };
                     let inputs = sub.project(&run.states.at(at), &ext.inputs_local).0;
@@ -1041,9 +1047,7 @@ struct Stutter {
 
 impl Stutter {
     fn new(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
-        let inter: Vec<(u32, u32)> = (silent.iter().copied())
-            .filter(|(a, b)| a != b)
-            .collect();
+        let inter: Vec<(u32, u32)> = (silent.iter().copied()).filter(|(a, b)| a != b).collect();
         Stutter::of_pairs(n, &inter, rises)
     }
 
