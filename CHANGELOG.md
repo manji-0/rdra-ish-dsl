@@ -181,6 +181,22 @@
   to the `each_enabled` twin as before, and each new fast path to a twin of its own:
   `reduction_runs`, `fork` and `recycled`.
 
+- `verify` spends less after each search, with the same output (#296). The deadlock pass reads
+  a column's and a slot's cells of every stored state once, into a byte per state, rather than
+  two packed cells per edge and per state, and keeps no per-column vector past the slot it
+  decides; it and `can_reach` build a graph's predecessors alone, and its successors only to
+  walk from a finding they report. The closure check of a run writes each stored state's moves
+  into buffers it keeps from one state to the next, and on an unreduced system walks the
+  bindings in their order rather than listing them. At `RDRA_JOBS=1` with `--no-prove`,
+  callgrind counts 15% fewer instructions on patent-ops (51.2 to 43.6 billion) and
+  insurance-claim-ops (513.2 to 432.9), 12% fewer on clinic-ops and on oidc-auth at
+  `--instance-count 1`, and 9% fewer on food-permit-ops; the five runs of
+  `scripts/perf-tables.py` take 3% to 20% less user CPU (75 s to 66 s together), and peak RSS
+  falls from 164 to 136 MB on patent-ops and from 756 to 619 MB on food-permit-ops.
+  Under the `shadow` feature the deadlock scan is held to the scan it replaces
+  (`first_stuck`), the closure check's moves to the moves it read before (`closure_moves`),
+  and the predecessors built alone to the whole adjacency (`backward_adjacency`).
+
 - An `after(UC).assert(...)` atom on an entity no step of the run binds reads the row a guard
   of the use case joins to the run's rows (#687): a `holds(...).along(...)` applied to `UC`
   whose path reaches the entity from an entity the last step binds. The assertion holds when
