@@ -396,7 +396,16 @@ where
             memory,
             bounds,
             no_transfer,
-        } => refines_cmd::run(&inputs, max_states, memory, &bounds, !no_transfer)?,
+            z3,
+            bounded,
+        } => refines_cmd::run(
+            &inputs,
+            max_states,
+            memory,
+            &bounds,
+            !no_transfer,
+            refines_cmd::Local { z3, bounded },
+        )?,
 
         Commands::States {
             inputs,

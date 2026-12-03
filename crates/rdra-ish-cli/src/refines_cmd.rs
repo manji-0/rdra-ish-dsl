@@ -5,8 +5,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
+use rdra_ish_core::lifecycle::prove::{self, Obligation, ProveOptions, Target, Verdict, Z3};
 use rdra_ish_core::lifecycle::refines::{
-    Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept, Outcome, Pair, Problem, Transfer,
+    Bounded, Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept, LocalKind, Outcome, Pair,
+    Problem, Transfer,
 };
 use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally, LtlKind};
 use rdra_ish_core::memory::MemorySize;
@@ -17,12 +19,34 @@ use crate::load::eprint_diagnostic;
 use crate::memory::{charged, Budgeted};
 use crate::state_findings::{change_row, render_violation, trace_block, TraceSource};
 
+/// How the block's `.invariant(...)` is checked: by z3 (`--z3`, `RDRA_Z3`, PATH), or at the
+/// bounds only (`--bounded`, or no z3).
+pub(crate) struct Local {
+    pub z3: Option<PathBuf>,
+    pub bounded: bool,
+}
+
+/// The most states of this model the bounded check by the invariant reads.
+const BOUNDED_CAP: usize = 2_000_000;
+
+/// How the refinement was established, as the `refinement:` line says it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Established {
+    /// Theorem R6 with the invariant, by z3, for any number of rows.
+    AnyRows,
+    /// Theorem R6 with the invariant, on its states at these bounds.
+    Bounded,
+    /// Theorem R6a: the search.
+    Search,
+}
+
 pub(crate) fn run(
     inputs: &[PathBuf],
     max_states: Option<usize>,
     memory: Option<MemorySize>,
     bounds: &BoundsArgs,
     transfer: bool,
+    local: Local,
 ) -> Result<()> {
     let Project {
         program,
@@ -67,6 +91,7 @@ pub(crate) fn run(
         std::process::exit(1);
     }
     let bounds = bounds.bounds(&model, manifest.as_ref())?;
+    let int_top = bounds.int_max;
     let default = Caps::for_instances(bounds.most().get().into());
     let caps = charged(
         Caps::new(default.patterns, max_states.unwrap_or(default.states)),
@@ -99,20 +124,65 @@ pub(crate) fn run(
     };
     let out = pair.check(caps);
     let mut tally = FindingTally::default();
+    // The invariant (Theorem R6), by z3 for any number of rows, or at these bounds.
+    let mut z3_binary = None;
+    let by_invariant = match pair.has_invariant() {
+        false => None,
+        true => {
+            let (how, errors, binary) =
+                check_invariant(&pair, &decl.invariant, &local, &out, int_top)?;
+            tally.errors += errors;
+            z3_binary = binary;
+            how
+        }
+    };
+    let search_ok = out.refines();
     for f in &out.failures {
         tally.errors += 1;
         eprintln!("{}", failure_text(&program, &model, f));
     }
     if !out.complete {
-        tally.errors += 1;
-        eprintln!(
-            "error[RefinesUndecided]: the search of this model stopped after {} states ({}), so the steps past them were not checked; raise --max-states or --memory",
-            out.states,
-            out.stopped.as_deref().unwrap_or("a cap")
-        );
+        match by_invariant {
+            // The invariant decides without the search.
+            Some(_) => eprintln!(
+                "note: the search of this model stopped after {} states ({}), so it held the invariant's verdict to those states only",
+                out.states,
+                out.stopped.as_deref().unwrap_or("a cap")
+            ),
+            None => {
+                tally.errors += 1;
+                eprintln!(
+                    "error[RefinesUndecided]: the search of this model stopped after {} states ({}), so the steps past them were not checked; raise --max-states or --memory",
+                    out.states,
+                    out.stopped.as_deref().unwrap_or("a cap")
+                );
+            }
+        }
     }
     eprintln!("{}", summary(&out));
-    if tally.errors > 0 {
+    let refines = by_invariant.is_some() && out.failures.is_empty() || search_ok;
+    let established = match by_invariant {
+        Some(how) if out.failures.is_empty() => Some(how),
+        _ if search_ok => Some(Established::Search),
+        _ => None,
+    };
+    match established {
+        Some(Established::AnyRows) => println!(
+            "refinement: established by the invariant (R6), with z3, for any number of rows at Int 0..{int_top}"
+        ),
+        Some(Established::Bounded) => println!(
+            "refinement: established by the invariant (R6) on its states at these bounds, without a search and without z3"
+        ),
+        Some(Established::Search) => println!(
+            "refinement: established by the search (R6a) at these bounds{}",
+            match pair.has_invariant() {
+                true => "; the invariant does not establish it (see above)",
+                false => "",
+            }
+        ),
+        None => {}
+    }
+    if !refines {
         if transfer {
             eprintln!("transfer: none, since the refinement does not hold at these bounds");
         }
@@ -147,8 +217,14 @@ pub(crate) fn run(
         }
     }
     if transfer {
-        let t = pair.transfer(&out, caps);
-        report_transfer(&t, &high.program, &high.model);
+        let t = pair.transfer(&out, refines, caps);
+        // For any number of rows: the refined model's rules z3 proves, with the refinement by
+        // the invariant for any number of rows (R2 at every slot count).
+        let any_rows = match (established, &z3_binary) {
+            (Some(Established::AnyRows), Some(binary)) => any_rows(&pair, &t, binary)?,
+            _ => Vec::new(),
+        };
+        report_transfer(&t, &any_rows, int_top, &high.program, &high.model);
     }
     if tally.errors > 0 {
         println!("{}", line.fail(tally.errors, tally.warnings));
@@ -156,6 +232,272 @@ pub(crate) fn run(
     }
     println!("{}", line.ok());
     Ok(())
+}
+
+/// The refinement by the invariant: by z3 when it is found and `--bounded` is not given, else at
+/// these bounds. Prints what it found; returns how it established the refinement (`None` when
+/// it did not), the errors, and the z3 it ran.
+fn check_invariant(
+    pair: &Pair,
+    terms: &[rdra_ish_core::model::VariantTerm],
+    local: &Local,
+    out: &Outcome,
+    int_top: u8,
+) -> Result<(Option<Established>, usize, Option<PathBuf>)> {
+    let conds: Vec<&str> = terms.iter().map(|t| t.text.as_str()).collect();
+    let z3 = match local.bounded {
+        true => None,
+        false => crate::prove::find_z3(local.z3.clone()).ok(),
+    };
+    let Some(binary) = z3 else {
+        let why = match local.bounded {
+            true => "--bounded",
+            false => "z3 not found",
+        };
+        eprintln!(
+            "invariant ({why}): {}; checked on its states at these bounds only, enumerated without a search (R6 at these bounds); with z3 it is proved for any number of rows",
+            conds.join("; ")
+        );
+        let b = pair.check_bounded(BOUNDED_CAP);
+        let errors = report_bounded(pair, &b);
+        return Ok((b.refines().then_some(Established::Bounded), errors, None));
+    };
+    let version = Z3::version(&binary).unwrap_or_default();
+    let mut solvers = (0..rdra_ish_core::jobs())
+        .map(|_| Z3::start(&binary))
+        .collect::<Result<Vec<_>, _>>()?;
+    let r = pair
+        .prove_local(&mut solvers, ProveOptions::default())
+        .map_err(|e| anyhow::anyhow!("z3 failed: {e}"))?;
+    let solver = match version.as_str() {
+        "" => String::new(),
+        v => format!(" ({v})"),
+    };
+    let rows = format!("for any number of rows at Int 0..{int_top}");
+    eprintln!("invariant{solver}: {}; checked {rows}", conds.join("; "));
+    let mut errors = 0;
+    for rule in &r.proof.rules {
+        let name = &pair.low.invariants()[rule.inv].name;
+        match &rule.verdict {
+            Verdict::Proved => eprintln!("invariant: inductive: {name}"),
+            Verdict::Unproved(prove::Unproved::NotInductive(cti)) => {
+                errors += 1;
+                eprintln!(
+                    "error[RefinesInvariant]: the invariant's condition `{name}` is not inductive: a step breaks it from a state where the invariant holds\n  step: {}{}",
+                    cti.step,
+                    cti.rows.iter().map(|r| format!("\n  {r}")).collect::<String>()
+                );
+            }
+            Verdict::Unproved(prove::Unproved::Initial) => {
+                errors += 1;
+                eprintln!(
+                    "error[RefinesInvariantInit]: an initial state of this model breaks the invariant's condition `{name}`"
+                );
+            }
+            v => {
+                errors += 1;
+                eprintln!(
+                    "error[RefinesInvariant]: the invariant's condition `{name}` is not proved: {}",
+                    match v {
+                        Verdict::OutOfScope(why) => format!("out of scope ({why})"),
+                        _ => "z3 gave up".to_string(),
+                    }
+                );
+            }
+        }
+    }
+    for lemma in &r.proof.lemmas {
+        eprintln!("invariant: lemma: {lemma}");
+    }
+    let mut parts = Vec::new();
+    match &r.init {
+        Obligation::Holds => parts.push("initial states: map to initial states".to_string()),
+        o => {
+            errors += 1;
+            eprintln!(
+                "error[RefinesLocalInit]: an initial state of this model may map to a state that is not initial in the refined model ({})",
+                obligation_text(o)
+            );
+        }
+    }
+    let targets = pair.targets();
+    let mut discharged = Vec::new();
+    for (a, (o, t)) in r.actions.iter().zip(&targets).enumerate() {
+        let name = &pair.low.actions()[a].name;
+        let high = match (t, &pair.labels()[a]) {
+            (Target::Discharged, _) => {
+                discharged.push(name.as_str());
+                continue;
+            }
+            (_, rdra_ish_core::lifecycle::refines::Label::Step { name, .. }) => Some(name.as_str()),
+            _ => None,
+        };
+        match (o, high) {
+            (Obligation::Holds, Some(b)) => parts.push(format!("{name} -> {b}: holds")),
+            (Obligation::Holds, None) => parts.push(format!("{name}: stutter, holds")),
+            (Obligation::Unchecked, _) => {}
+            (Obligation::Fails(cti), Some(b)) => {
+                errors += 1;
+                eprintln!(
+                    "error[RefinesLocalStep]: a step of {name} maps to {b}, but from a state of the invariant no step of {b} matches it: its guard does not imply {b}'s on the image, or its effect on the refined model's variables is not {b}'s (Definition P (a))\n  step: {}{}",
+                    cti.step,
+                    cti.rows.iter().map(|r| format!("\n  {r}")).collect::<String>()
+                );
+            }
+            (Obligation::Fails(cti), None) => {
+                errors += 1;
+                eprintln!(
+                    "error[RefinesLocalStutter]: a step of {name} is a stutter, but from a state of the invariant it changes the image (Definition P (b))\n  step: {}{}",
+                    cti.step,
+                    cti.rows.iter().map(|r| format!("\n  {r}")).collect::<String>()
+                );
+            }
+            (o, _) => {
+                errors += 1;
+                eprintln!(
+                    "error[RefinesLocalStep]: the step of {name} is not shown to map ({})",
+                    obligation_text(o)
+                );
+            }
+        }
+    }
+    if !discharged.is_empty() {
+        parts.push(format!(
+            "{}: stutters discharged by their write sets (Lemma P2)",
+            discharged.join(", ")
+        ));
+    }
+    if !r.inductive() {
+        parts
+            .push("the steps were not checked, since the invariant is not proved inductive".into());
+    }
+    eprintln!(
+        "invariant: Definition P under the invariant: {}",
+        parts.join("; ")
+    );
+    let v = &r.validated;
+    for fault in &r.faults {
+        errors += 1;
+        eprintln!(
+            "fault: a check of the refinement by the invariant failed, so it is not claimed (a tool bug): {fault}"
+        );
+    }
+    // The search's verdict is held to the invariant's: where z3 says it refines, every
+    // complete search must agree.
+    let proved = r.refines(&targets);
+    if proved && out.complete && !out.failures.is_empty() {
+        errors += 1;
+        eprintln!(
+            "fault: the invariant establishes the refinement for any number of rows, but the search of this model finds a step that fails it at these bounds (a tool bug)"
+        );
+    }
+    eprintln!(
+        "invariant: held to the native moves of {} states and {} moves of this model at these bounds{}{}",
+        v.states,
+        v.moves,
+        if v.complete { "" } else { " (capped)" },
+        match v.missed {
+            0 => String::new(),
+            n => format!("; {n} matched steps the lifted match misses"),
+        }
+    );
+    let ok = proved && errors == 0;
+    Ok((ok.then_some(Established::AnyRows), errors, Some(binary)))
+}
+
+fn obligation_text(o: &Obligation) -> String {
+    match o {
+        Obligation::Holds => "holds".into(),
+        Obligation::Fails(cti) => format!("{} {}", cti.step, cti.rows.join("; ")),
+        Obligation::Unknown => "z3 gave up".into(),
+        Obligation::OutOfScope(why) => format!("out of scope: {why}"),
+        Obligation::Unchecked => "not checked".into(),
+    }
+}
+
+/// Prints what the bounded check by the invariant found; the errors.
+fn report_bounded(pair: &Pair, b: &Bounded) -> usize {
+    let mut errors = 0;
+    if !b.complete {
+        eprintln!(
+            "error[RefinesUndecided]: the invariant's states at these bounds lie among {} states, past the {BOUNDED_CAP} the bounded check reads; install z3 to prove it for any number of rows",
+            b.universe
+        );
+        errors += 1;
+    }
+    if !b.init {
+        errors += 1;
+        eprintln!(
+            "error[RefinesInit]: an initial state of this model maps to a state that is not initial in the refined model"
+        );
+    }
+    for f in &b.failures {
+        errors += 1;
+        let head = match &f.kind {
+            LocalKind::InitOutside => format!(
+                "error[RefinesInvariantInit]: an initial state of this model is outside the invariant\n  state: {}",
+                f.state
+            ),
+            LocalKind::Leaves => format!(
+                "error[RefinesInvariant]: the invariant is not inductive: a step of {} leaves it\n  from: {}\n  to:   {}",
+                f.action, f.state, f.next
+            ),
+            LocalKind::Step { high } => format!(
+                "error[RefinesLocalStep]: a step of {} from a state of the invariant maps to {high}, but no step of {high} in the refined model matches it (Definition P (a))\n  from: {}\n  to:   {}",
+                f.action, f.state, f.next
+            ),
+            LocalKind::Stutter => format!(
+                "error[RefinesLocalStutter]: a step of {} is a stutter, but from a state of the invariant it changes the image (Definition P (b))\n  from: {}\n  to:   {}",
+                f.action, f.state, f.next
+            ),
+        };
+        eprintln!("{head}");
+    }
+    eprintln!(
+        "invariant: {} of the {} states at these bounds meet it, moves from them read: {}{}",
+        b.states,
+        b.universe,
+        b.moves,
+        match pair.discharged().is_empty() {
+            true => String::new(),
+            false => format!(
+                "; {} discharged by the write set (Lemma P2)",
+                pair.discharged().join(", ")
+            ),
+        }
+    );
+    errors
+}
+
+/// The refined model's state rules z3 proves for any number of rows, by name; each one the
+/// refined model's search does not break.
+fn any_rows(pair: &Pair, t: &Transfer, binary: &Path) -> Result<Vec<String>> {
+    let h = &pair.high;
+    let rules: Vec<usize> = (0..h.invariants().len()).collect();
+    let refuted = (h.invariants().iter().enumerate())
+        .filter(|(_, inv)| {
+            t.checks
+                .iter()
+                .any(|c| c.name == inv.name && c.verdict != HighVerdict::Holds)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let mut solvers = (0..rdra_ish_core::jobs())
+        .map(|_| Z3::start(binary))
+        .collect::<Result<Vec<_>, _>>()?;
+    let proof = prove::prove(
+        h,
+        pair.high_twin(),
+        &rules,
+        &refuted,
+        &mut solvers,
+        ProveOptions::default(),
+    )
+    .map_err(|e| anyhow::anyhow!("z3 failed: {e}"))?;
+    Ok((proof.rules.iter())
+        .filter(|r| matches!(r.verdict, Verdict::Proved))
+        .map(|r| h.invariants()[r.inv].name.clone())
+        .collect())
 }
 
 /// `variant: ...`: what the variant's check read, and whether it held.
@@ -185,7 +527,13 @@ fn variant_summary(
 /// (docs/theory/refinement.md, "What transfers and what does not"): one stdout line per check
 /// of the refined model, `transferred: <name>` or `not transferred: <name>`, and on stderr the
 /// counterexample of each check the refined model breaks.
-fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticModel) {
+fn report_transfer(
+    t: &Transfer,
+    any_rows: &[String],
+    int_top: u8,
+    program: &ResolvedProgram,
+    model: &SemanticModel,
+) {
     let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     match t.complete {
         true => eprintln!(
@@ -199,6 +547,9 @@ fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticMode
     }
     for c in &t.checks {
         let what = match &c.after {
+            None if any_rows.contains(&c.name) => format!(
+                "holds on every reachable state of this model, read through the mapping, for any number of rows at Int 0..{int_top} (R2 with the refinement by the invariant and the refined model's proof of it)"
+            ),
             None => "holds on every reachable state of this model, read through the mapping (R2)"
                 .to_string(),
             Some(on) if on.low.is_empty() => format!(
@@ -277,6 +628,7 @@ fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticMode
                     LiveKept::Broken => "the refined model breaks it under WF_vars(Next), so nothing follows for this model",
                     LiveKept::NeedsFair => "the refined model breaks it without its `.fair(...)`, and a verdict under per-instance fairness transfers only with a correspondence between the two models' instances, which `refines` does not have (R13)",
                     LiveKept::Undecided => "undecided on the refined model, whose search stopped at a cap",
+                    LiveKept::SearchStopped => "the search of this model stopped at a cap, so the variant and the side conditions were not read on all its states",
                 };
                 println!("not transferred: {}: {why}; decide it here with `verify`", c.name);
                 let broken = matches!(c.transfer, Err(LiveKept::Broken | LiveKept::NeedsFair));

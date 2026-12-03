@@ -381,6 +381,15 @@ pub(crate) enum Commands {
         /// of this model read through the mapping (R2, R3a)
         #[arg(long)]
         no_transfer: bool,
+        /// The z3 binary that proves the block's `.invariant(...)` for any number of rows;
+        /// `RDRA_Z3` sets it when the flag is absent, else `z3` on PATH. Without z3 the
+        /// invariant is checked at these bounds only
+        #[arg(long, value_name = "PATH")]
+        z3: Option<PathBuf>,
+        /// Check the block's `.invariant(...)` at these bounds only, on its states enumerated
+        /// without a search, even where z3 is available
+        #[arg(long)]
+        bounded: bool,
     },
     /// Derive reachable state patterns per entity (aggregated across BUCs)
     States {

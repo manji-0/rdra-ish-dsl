@@ -1,0 +1,64 @@
+// The order protocol with the invariant of the sample: a placed order waits only once paid.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed, confirmed) @default(draft)
+  paid: Bool @default(false)
+  request: Enum(idle, waiting) @default(idle) @end(idle)
+}
+
+usecase Open "Open an order"
+usecase SendPlace "Send the place request"
+usecase RecvPlaceAck "Receive the place acknowledgement"
+usecase Pay "Pay for the order"
+usecase SendConfirm "Send the confirm request"
+usecase RecvConfirmOk "Receive the confirmation"
+
+buc BucOrderProtocol "Order protocol"
+contains(BucOrderProtocol, Open)
+contains(BucOrderProtocol, SendPlace)
+contains(BucOrderProtocol, RecvPlaceAck)
+contains(BucOrderProtocol, Pay)
+contains(BucOrderProtocol, SendConfirm)
+contains(BucOrderProtocol, RecvConfirmOk)
+
+creates(Open, Order)
+updates(SendPlace, Order)
+updates(RecvPlaceAck, Order)
+updates(Pay, Order)
+updates(SendConfirm, Order)
+updates(RecvConfirmOk, Order)
+
+condition Drafted "The order is a draft"
+holds(Drafted, Order.status == draft)
+applies_to(Drafted, SendPlace)
+
+condition Placed "The order is placed"
+holds(Placed, Order.status == placed)
+applies_to(Placed, Pay)
+applies_to(Placed, SendConfirm)
+
+condition Paid "The order is paid"
+holds(Paid, Order.paid == true)
+applies_to(Paid, SendConfirm)
+
+sets(Pay, Order.paid == true)
+
+transitions(SendPlace, Order.request, idle -> waiting)
+transitions(RecvPlaceAck, Order.request, waiting -> idle)
+transitions(RecvPlaceAck, Order.status, draft -> placed)
+transitions(SendConfirm, Order.request, idle -> waiting)
+transitions(RecvConfirmOk, Order.request, waiting -> idle)
+transitions(RecvConfirmOk, Order.status, placed -> confirmed)
+
+refines("inv_order.rdra")
+  .maps(Order, Order)
+  .maps(Order.status, Order.status)
+  .maps(Order.paid, Order.paid)
+  .maps(Open, Open)
+  .maps(RecvPlaceAck, Place)
+  .maps(Pay, Pay)
+  .maps(RecvConfirmOk, Confirm)
+  .stutter(SendPlace, SendConfirm)
+  .variant(Order.request == idle)
+  .invariant(Order.paid == true)
+  .when(Order.request == waiting, Order.status == placed)

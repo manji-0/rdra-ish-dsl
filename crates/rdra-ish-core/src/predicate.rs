@@ -289,7 +289,7 @@ impl Predicate {
             Creates | Updates | Deletes => &["apart"],
             Triggers => &["counted"],
             Reads => &["by", "order", "page", "count", "sum"],
-            Refines => &["maps", "stutter", "variant"],
+            Refines => &["maps", "stutter", "variant", "invariant", "when"],
             _ => &[],
         }
     }

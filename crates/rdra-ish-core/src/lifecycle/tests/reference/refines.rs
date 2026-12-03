@@ -141,7 +141,7 @@ fn line(
         .collect();
     // The transfer: the checks of `H` its own search finds holding and broken, and those
     // `refines` reports as holding of `L`.
-    let t = pair.transfer(&out, Caps::new(usize::MAX, MOST_STATES));
+    let t = pair.transfer(&out, out.refines(), Caps::new(usize::MAX, MOST_STATES));
     if !t.complete {
         return Err("the search of H stopped".into());
     }

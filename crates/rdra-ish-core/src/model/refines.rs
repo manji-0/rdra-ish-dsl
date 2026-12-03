@@ -19,10 +19,15 @@ pub struct RefinesDecl {
     /// that meet each condition, summed (docs/theory/refinement.md, Definition V). Empty
     /// without one.
     pub variant: Vec<VariantTerm>,
+    /// `.invariant(cond, ...)`: a set of states of this model, those where every present row of
+    /// each condition's entity meets it, that `refines` proves inductive and checks the
+    /// refinement on action by action instead of on a search (docs/theory/refinement.md,
+    /// Theorem R6). Empty without one.
+    pub invariant: Vec<VariantTerm>,
 }
 
-/// One condition of `.variant(...)`: a predicate on the rows of one entity of this model, read
-/// as a property's operand is.
+/// One condition of `.variant(...)` or `.invariant(...)`: a predicate on the rows of one entity of
+/// this model, read as a property's operand is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VariantTerm {
     pub entity: EntityKey,

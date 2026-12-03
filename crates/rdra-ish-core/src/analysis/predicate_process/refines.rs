@@ -37,8 +37,13 @@ pub(super) fn process_refines_predicate(
     }
     let mut maps: Vec<RefinesMap> = Vec::new();
     let mut variant: Vec<VariantTerm> = Vec::new();
+    let mut invariant: Vec<VariantTerm> = Vec::new();
     let mut variants = 0;
+    // Each `.invariant(...)` and the `.when(...)` that follows it, if any.
+    let mut pending: Vec<(&ChainCall, Option<&ChainCall>)> = Vec::new();
+    let mut prev: Option<&str> = None;
     for cc in &pred.chain {
+        let before = prev.replace(cc.name.as_str());
         match cc.name.as_str() {
             "variant" => {
                 variants += 1;
@@ -64,11 +69,35 @@ pub(super) fn process_refines_predicate(
                     );
                 }
                 for arg in &cc.args {
-                    if let Some(term) = variant_term(model, arg, ctx, diags) {
+                    if let Some(term) = row_condition(model, arg, "variant", ctx, diags) {
                         variant.push(term);
                     }
                 }
             }
+            "invariant" => {
+                if cc.args.is_empty() {
+                    push_error(
+                        ctx,
+                        diags,
+                        cc.span.clone(),
+                        RdraError::RefinesMapForm {
+                            detail: "`.invariant(...)` takes at least one condition on the rows of an entity of this model".into(),
+                        },
+                    );
+                }
+                pending.push((cc, None));
+            }
+            "when" => match (pending.last_mut(), before) {
+                (Some((_, when @ None)), Some("invariant")) => *when = Some(cc),
+                _ => push_error(
+                    ctx,
+                    diags,
+                    cc.span.clone(),
+                    RdraError::RefinesMapForm {
+                        detail: "`.when(...)` follows an `.invariant(...)` and gives the conditions under which its own hold".into(),
+                    },
+                ),
+            },
             "maps" => {
                 let [PredicateArg::Ref(low), PredicateArg::Ref(high)] = cc.args.as_slice() else {
                     push_error(
@@ -169,6 +198,11 @@ pub(super) fn process_refines_predicate(
             _ => {}
         }
     }
+    for (then, when) in pending {
+        if let Some(term) = invariant_term(model, then, when, ctx, diags) {
+            invariant.push(term);
+        }
+    }
     // Each low-level name is mapped at most once.
     for (i, m) in maps.iter().enumerate() {
         if maps[..i].iter().any(|n| n.low == m.low) {
@@ -190,14 +224,111 @@ pub(super) fn process_refines_predicate(
         site: Some(ctx.locate(pred.span.clone())),
         maps,
         variant,
+        invariant,
     });
 }
 
-/// One condition of `.variant(...)`: a comparison or a logical combination of comparisons on
-/// the columns of one entity of this model, lowered as a property's operand is.
-fn variant_term(
+/// One `.invariant(r, ...)` and its `.when(g, ...)`: every present row of the entity they read
+/// that meets every `g` meets every `r`, as the rule `invariant(E).when(g...).then(r...)` reads;
+/// lowered as the property operand `not (g and ...) or (r and ...)`.
+fn invariant_term(
+    model: &SemanticModel,
+    then: &ChainCall,
+    when: Option<&ChainCall>,
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<VariantTerm> {
+    let form = |detail: String| RdraError::RefinesMapForm { detail };
+    let mut exprs = |cc: &ChainCall| -> Option<Option<Expr>> {
+        let mut all: Option<Expr> = None;
+        for arg in &cc.args {
+            let text = rdra_ish_syntax::format::format_predicate_arg(arg);
+            let expr = match arg {
+                PredicateArg::Expr(e @ Expr::Cmp(_)) => e.clone(),
+                PredicateArg::Expr(Expr::Mark(_)) => {
+                    let err = form(format!(
+                        "`.{}(...)` of an invariant reads columns, not run or raised marks: `{text}`",
+                        cc.name
+                    ));
+                    push_error(ctx, diags, arg_span(arg), err);
+                    return None;
+                }
+                _ => {
+                    let err = form(format!(
+                        "`.{}(...)` of an invariant takes conditions on the rows of an entity, such as `Order.paid == true`, got `{text}`",
+                        cc.name
+                    ));
+                    push_error(ctx, diags, arg_span(arg), err);
+                    return None;
+                }
+            };
+            all = Some(match all {
+                None => expr,
+                Some(a) => Expr::And(Box::new(a), Box::new(expr)),
+            });
+        }
+        Some(all)
+    };
+    let reqs = exprs(then)??;
+    let guards = match when {
+        Some(w) => exprs(w)?,
+        None => None,
+    };
+    let text_of = |cc: &ChainCall| {
+        (cc.args.iter())
+            .map(rdra_ish_syntax::format::format_predicate_arg)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let text = match when {
+        Some(w) => format!("{} when {}", text_of(then), text_of(w)),
+        None => text_of(then),
+    };
+    let expr = match guards {
+        Some(g) => Expr::Or(Box::new(Expr::Not(Box::new(g))), Box::new(reqs)),
+        None => reqs,
+    };
+    let span = match when {
+        Some(w) => then.span.start..w.span.end,
+        None => then.span.clone(),
+    };
+    let (cond, entities) =
+        match crate::analysis::property::lower_condition(model, &expr, "invariant") {
+            Ok(lowered) => lowered,
+            Err(Ok(column)) => {
+                let err = form(format!(
+                    "`.invariant(...)`: `{column}` is no column of an entity of this model"
+                ));
+                push_error(ctx, diags, span, err);
+                return None;
+            }
+            Err(Err(err)) => {
+                push_error(ctx, diags, span, err);
+                return None;
+            }
+        };
+    let [entity] = entities.as_slice() else {
+        let err = form(format!(
+            "an `.invariant(...)` and its `.when(...)` read the rows of one entity, and `{text}` reads {}",
+            entities.len()
+        ));
+        push_error(ctx, diags, span, err);
+        return None;
+    };
+    Some(VariantTerm {
+        entity: *entity,
+        cond,
+        text,
+        site: Some(ctx.locate(span)),
+    })
+}
+
+/// One condition of `.variant(...)` (`method`): a comparison or a logical combination of
+/// comparisons on the columns of one entity of this model, lowered as a property's operand is.
+fn row_condition(
     model: &SemanticModel,
     arg: &PredicateArg,
+    method: &str,
     ctx: DiagCtxt,
     diags: &mut Vec<Diagnostic>,
 ) -> Option<VariantTerm> {
@@ -205,7 +336,7 @@ fn variant_term(
     let form = |detail: String| RdraError::RefinesMapForm { detail };
     let PredicateArg::Expr(expr) = arg else {
         let err = form(format!(
-            "`.variant(...)` takes conditions on the rows of an entity, such as `Order.request == idle`, got `{text}`"
+            "`.{method}(...)` takes conditions on the rows of an entity, such as `Order.request == idle`, got `{text}`"
         ));
         push_error(ctx, diags, arg_span(arg), err);
         return None;
@@ -220,16 +351,16 @@ fn variant_term(
     }
     if has_mark(expr) {
         let err = form(format!(
-            "`.variant(...)` reads columns, not run or raised marks: `{text}`"
+            "`.{method}(...)` reads columns, not run or raised marks: `{text}`"
         ));
         push_error(ctx, diags, arg_span(arg), err);
         return None;
     }
-    let (cond, entities) = match crate::analysis::property::lower_condition(model, expr) {
+    let (cond, entities) = match crate::analysis::property::lower_condition(model, expr, method) {
         Ok(lowered) => lowered,
         Err(Ok(column)) => {
             let err = form(format!(
-                "`.variant(...)`: `{column}` is no column of an entity of this model"
+                "`.{method}(...)`: `{column}` is no column of an entity of this model"
             ));
             push_error(ctx, diags, arg_span(arg), err);
             return None;
@@ -241,7 +372,7 @@ fn variant_term(
     };
     let [entity] = entities.as_slice() else {
         let err = form(format!(
-            "each condition of `.variant(...)` reads the rows of one entity, and `{text}` reads {}",
+            "each condition of `.{method}(...)` reads the rows of one entity, and `{text}` reads {}",
             entities.len()
         ));
         push_error(ctx, diags, arg_span(arg), err);
@@ -449,6 +580,26 @@ mod tests {
             (
                 "refines(\"h.rdra\").variant(Order.status == a).variant(Order.status == b)",
                 "a block takes one `.variant(...)`",
+            ),
+            (
+                "refines(\"h.rdra\").invariant(Order)",
+                "`.invariant(...)` of an invariant takes conditions on the rows of an entity",
+            ),
+            (
+                "refines(\"h.rdra\").invariant()",
+                "`.invariant(...)` takes at least one condition",
+            ),
+            (
+                "refines(\"h.rdra\").invariant(Order.nope == a)",
+                "`.invariant(...)`: `nope` is no column",
+            ),
+            (
+                "refines(\"h.rdra\").when(Order.status == a)",
+                "`.when(...)` follows an `.invariant(...)`",
+            ),
+            (
+                "refines(\"h.rdra\").invariant(Order.status == a).when(Order.status == b).when(Order.status == c)",
+                "`.when(...)` follows an `.invariant(...)`",
             ),
         ] {
             let (_, errors) = read(block);
