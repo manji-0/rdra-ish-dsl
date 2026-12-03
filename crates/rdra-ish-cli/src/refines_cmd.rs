@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
 use rdra_ish_core::lifecycle::refines::{
-    Failure, FailureKind, HighVerdict, Kept, Outcome, Pair, Problem, Transfer,
+    Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept, Outcome, Pair, Problem, Transfer,
 };
 use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally};
 use rdra_ish_core::memory::MemorySize;
@@ -119,12 +119,66 @@ pub(crate) fn run(
         println!("{}", line.fail(tally.errors, tally.warnings));
         std::process::exit(1);
     }
+    // The variant and the side conditions of the liveness transfer. A variant that does not
+    // fall is an error of the block; the side conditions only limit the transfer.
+    if let Some(side) = &out.live {
+        for f in &side.variant_failures {
+            tally.errors += 1;
+            eprintln!("{}", failure_text(&program, &model, f));
+        }
+        eprintln!("{}", variant_summary(side, &decl.variant));
+        if let Some(f) = &side.still {
+            eprintln!("{}", failure_text(&program, &model, f));
+        }
+        if let Some(stuck) = &side.stuck {
+            let mut text = format!(
+                "note: this model can stop where the refined model can move ({}), so a liveness property transfers only to the behaviours of this model that never stop (R14′, not R15′)\n  image: {}",
+                stuck.high.join(", "),
+                stuck.image
+            );
+            text.push_str(&trace_block(
+                &program,
+                &model,
+                ("trace of this model to the state", "trace"),
+                &stuck.trace,
+                "",
+            ));
+            eprintln!("{text}");
+        }
+    }
     if transfer {
         let t = pair.transfer(&out, caps);
         report_transfer(&t, &high.program, &high.model);
     }
+    if tally.errors > 0 {
+        println!("{}", line.fail(tally.errors, tally.warnings));
+        std::process::exit(1);
+    }
     println!("{}", line.ok());
     Ok(())
+}
+
+/// `variant: ...`: what the variant's check read, and whether it held.
+fn variant_summary(
+    side: &rdra_ish_core::lifecycle::refines::LiveSide,
+    terms: &[rdra_ish_core::model::VariantTerm],
+) -> String {
+    let what: Vec<&str> = terms.iter().map(|t| t.text.as_str()).collect();
+    let (lo, hi) = side.range;
+    let steps = match side.stutter_steps {
+        1 => "1 stutter step that changes the state".to_string(),
+        n => format!("{n} stutter steps that change the state"),
+    };
+    match side.variant_ok() {
+        true => format!(
+            "variant: the number of rows that meet {} ({lo} to {hi} on the reached states) falls on each of the {steps} (P3)",
+            what.join(" plus those that meet ")
+        ),
+        false => format!(
+            "variant: the number of rows that meet {} does not fall on every one of the {steps}, so no liveness property transfers",
+            what.join(" plus those that meet ")
+        ),
+    }
 }
 
 /// What the refined model's own verdicts say of this model, now that it refines it
@@ -135,7 +189,7 @@ fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticMode
     let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
     match t.complete {
         true => eprintln!(
-            "transfer: the refined model's state rules and `after` assertions, decided by its own search ({}) at the bounds above, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a of docs/theory/refinement.md)",
+            "transfer: the refined model's state rules, `after` assertions and liveness properties, decided by its own search ({}) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a, R14′ and R15′ of docs/theory/refinement.md)",
             plural(t.states, "state")
         ),
         false => eprintln!(
@@ -174,11 +228,47 @@ fn report_transfer(t: &Transfer, program: &ResolvedProgram, model: &SemanticMode
             }
         }
     }
+    for c in &t.live {
+        let fair = match c.fair {
+            true => ", which holds on the refined model without its `.fair(...)`",
+            false => "",
+        };
+        match c.transfer {
+            Ok(LiveForm::WfNext) => println!(
+                "transferred: {}: holds of this model under WF_vars(Next), read through the mapping{fair} (R15′)",
+                c.name
+            ),
+            Ok(LiveForm::Changing) => println!(
+                "transferred: {}: holds, read through the mapping, on every behaviour of this model that never stops{fair}; this model can stop where the refined model moves, so not under WF_vars(Next) (R14′)",
+                c.name
+            ),
+            Err(why) => {
+                let why = match why {
+                    LiveKept::NoVariant => "a liveness property transfers only under a variant: declare `.variant(...)` in the `refines` block (R14′, R15′)",
+                    LiveKept::VariantFails => "the variant does not fall on every stutter step (error above), so the stutters may run forever",
+                    LiveKept::Still => "a step of this model maps to a step of the refined model but leaves the image unchanged (note above), so the image of a behaviour may stand still where the refined model must move (R14′)",
+                    LiveKept::Broken => "the refined model breaks it under WF_vars(Next), so nothing follows for this model",
+                    LiveKept::NeedsFair => "the refined model breaks it without its `.fair(...)`, and a verdict under per-instance fairness transfers only with a correspondence between the two models' instances, which `refines` does not have (R13)",
+                    LiveKept::Undecided => "undecided on the refined model, whose search stopped at a cap",
+                };
+                println!("not transferred: {}: {why}; decide it here with `verify`", c.name);
+                let broken = matches!(c.transfer, Err(LiveKept::Broken | LiveKept::NeedsFair));
+                if let (true, HighVerdict::Broken(d)) = (broken, &c.verdict) {
+                    if let Some(text) = render_violation(program, model, d, TraceSource::Bfs) {
+                        eprintln!("in the refined model: {text}");
+                    }
+                }
+            }
+        }
+    }
     for (name, why) in &t.kept {
         let why = match why {
-            Kept::Liveness => "a liveness property transfers only under a variant (R12 to R15), which `refines` does not check yet",
-            Kept::Property => "`refines` does not carry the refined model's temporal properties yet",
-            Kept::CanReach => "a `can_reach` goal does not transfer (refinement keeps every path, not some path)",
+            Kept::Property => {
+                "`refines` does not carry the refined model's temporal properties yet"
+            }
+            Kept::CanReach => {
+                "a `can_reach` goal does not transfer (refinement keeps every path, not some path)"
+            }
         };
         println!("not transferred: {name}: {why}; decide it here with `verify`");
     }
@@ -236,6 +326,14 @@ fn failure_text(program: &ResolvedProgram, model: &SemanticModel, f: &Failure) -
             "error[RefinesStutter]: a step of {} is a stutter, but it changes the image in the refined model",
             f.action
         ),
+        FailureKind::Variant { before, after } => format!(
+            "error[RefinesVariant]: a step of {} is a stutter, but the variant goes from {before} to {after} on it; it must fall on every stutter step that changes the state",
+            f.action
+        ),
+        FailureKind::Still { high } => format!(
+            "note: a step of {} maps to {high} and changes this model's state, but not the image in the refined model, so no liveness property transfers",
+            f.action
+        ),
     };
     if f.kind == FailureKind::Init {
         out.push_str("\n  the initial state of this model:");
@@ -276,7 +374,7 @@ fn failure_text(program: &ResolvedProgram, model: &SemanticModel, f: &Failure) -
             out.push_str("\n  image of the step, which should change nothing:");
             out.push_str(&changes(program, &f.image_change));
         }
-        FailureKind::Init => {}
+        FailureKind::Init | FailureKind::Variant { .. } | FailureKind::Still { .. } => {}
     }
     out
 }

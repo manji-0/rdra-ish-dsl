@@ -6,15 +6,21 @@
 //! indices, and what `lifecycle::refines` decided: the verdict, whether (R-init) held, and the
 //! use cases with a failing step; and the transfer (`Pair::transfer`): the state rules and
 //! `after` assertions of the high-level model its own search finds holding and broken, and
-//! those reported as holding of the low-level model. Lean explores both models by
-//! `Model.succ` and must decide the same.
+//! those reported as holding of the low-level model; and with a `.variant(...)`, the variant in
+//! the deep model's indices, the side conditions of the liveness transfer that the search of
+//! the low-level model found (`LiveSide`), the `eventually` and `leads_to` properties of the
+//! high-level model that hold there under `WF_vars(Next)` alone, and those `refines` transfers
+//! in each form. Lean explores both models by `Model.succ` and must decide the same; it takes
+//! the high-level model's liveness verdicts as given, the deep embedding having no temporal
+//! properties.
 //!
 //! The pairs are the hand-written ones of `crates/rdra-ish-cli/tests/fixtures/refines` and the
 //! sample `samples/formal-verification/refines_order*.rdra`, and pairs drawn from the random
 //! models of `gen.rs`: the low-level model is the drawn one with a column `rf` added to entity
-//! `A` and a use case `RfStep` that moves it, a stutter, and maps everything else to itself.
-//! Two faults are planted in copies of it: a mapped `transitions` arm that writes another
-//! value, and `RfStep` moving a mapped column as well.
+//! `A` and a use case `RfStep` that moves it, a stutter, and maps everything else to itself,
+//! with the variant `A.rf == r0`, which `RfStep` lowers. Three faults are planted in copies of
+//! it: a mapped `transitions` arm that writes another value, `RfStep` moving a mapped column as
+//! well, and the variant `A.rf == r1`, which `RfStep` raises.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -24,11 +30,70 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::{bounds, gen, repo_root, try_model, Bounds, MOST_STATES};
-use crate::lifecycle::refines::{FailureKind, HighVerdict, Pair};
+use crate::lifecycle::refines::{FailureKind, HighVerdict, LiveForm, Pair};
 use crate::lifecycle::types::VarKind;
 use crate::lifecycle::Caps;
-use crate::model::{RefinesLow, SemanticModel};
-use crate::semref::RefModel;
+use crate::model::{CmpOpModel, EffectValue, RefinesLow, SemanticModel, TemporalExpr, TemporalRhs};
+use crate::semref::{Col, RefModel, Ty};
+
+/// A value of a comparison in the deep model's JSON, read against the column's type.
+fn deep_val(c: &Col, v: &EffectValue) -> Result<Value, String> {
+    Ok(match (&c.ty, v) {
+        (_, EffectValue::Null) => json!("null"),
+        (_, EffectValue::Present) => json!("present"),
+        (_, EffectValue::Bool(b)) => json!({ "bool": { "b": b } }),
+        (_, EffectValue::Int(n)) => json!({ "int": { "n": n } }),
+        (Ty::Enum(vs) | Ty::Variation(vs), EffectValue::EnumVariant(name)) => {
+            let found = (vs.iter().find(|v| *v == name))
+                .or_else(|| vs.iter().find(|v| v.eq_ignore_ascii_case(name)))
+                .ok_or("a variant value outside its column")?;
+            json!({ "enum": { "name": found } })
+        }
+        _ => return Err("a variant value of another type".into()),
+    })
+}
+
+/// A condition of `.variant(...)` on rows with the columns `cols` as the deep model's `Expr`: written
+/// apart from the build, from the condition as the model reads it.
+fn deep_cond(cols: &[Col], x: &TemporalExpr) -> Result<Value, String> {
+    Ok(match x {
+        TemporalExpr::Not(e) => json!({ "not": { "e": deep_cond(cols, e)? } }),
+        TemporalExpr::And(a, b) => {
+            json!({ "and": { "a": deep_cond(cols, a)?, "b": deep_cond(cols, b)? } })
+        }
+        TemporalExpr::Or(a, b) => {
+            json!({ "or": { "a": deep_cond(cols, a)?, "b": deep_cond(cols, b)? } })
+        }
+        TemporalExpr::Atom(a) => {
+            let index = |name: &str| {
+                (cols.iter())
+                    .position(|c| c.name == name && c.ty != Ty::Unread)
+                    .ok_or_else(|| "a variant column with no variable".to_string())
+            };
+            let col = index(&a.column)?;
+            let op = match a.op {
+                CmpOpModel::Eq | CmpOpModel::In => "eq",
+                CmpOpModel::Ne | CmpOpModel::NotIn => "ne",
+                CmpOpModel::Lt => "lt",
+                CmpOpModel::Le => "le",
+                CmpOpModel::Gt => "gt",
+                CmpOpModel::Ge => "ge",
+            };
+            let rhs = match &a.rhs {
+                TemporalRhs::Value(v) => json!({ "lit": { "v": deep_val(&cols[col], v)? } }),
+                TemporalRhs::IntLit(n) => json!({ "lit": { "v": { "int": { "n": n } } } }),
+                TemporalRhs::Values(vs) => {
+                    let vs: Vec<Value> = (vs.iter())
+                        .map(|v| deep_val(&cols[col], v))
+                        .collect::<Result<_, _>>()?;
+                    json!({ "set": { "isIn": a.op == CmpOpModel::In, "vs": vs } })
+                }
+                TemporalRhs::Column { column, .. } => json!({ "col": { "i": index(column)? } }),
+            };
+            json!({ "atom": { "a": { "col": col, "op": op, "rhs": rhs } } })
+        }
+    })
+}
 
 /// The most states of a pair's low-level model: Lean's search and check hold states in lists,
 /// whose lookups make them quadratic in the states, and a few drawn models of 2000 states
@@ -143,6 +208,30 @@ fn line(
         .filter(|f| f.kind != FailureKind::Init)
         .map(|f| f.action.as_str())
         .collect();
+    // The variant in the deep model's indices, and the liveness transfer.
+    let variant = match decl.variant.is_empty() {
+        true => Value::Null,
+        false => {
+            let mut terms = Vec::new();
+            for term in &decl.variant {
+                let id = &low.entities[term.entity].id;
+                let li = l_ent(id).ok_or("a variant entity outside the deep model")?;
+                terms.push(json!([li, deep_cond(&rl.ents[li].cols, &term.cond)?]));
+            }
+            Value::from(terms)
+        }
+    };
+    let side = out.live.as_ref();
+    let live_holds: Vec<&str> = (t.live.iter())
+        .filter(|c| c.verdict == HighVerdict::Holds)
+        .map(|c| c.name.as_str())
+        .collect();
+    let live_in = |form: LiveForm| -> Vec<&str> {
+        (t.live_transferred())
+            .filter(|(_, f)| *f == form)
+            .map(|(c, _)| c.name.as_str())
+            .collect()
+    };
     Ok(json!({
         "name": name,
         "low": dl,
@@ -159,7 +248,14 @@ fn line(
             "holds": holds,
             "broken": broken,
             "transferred": transferred,
+            "variantOk": side.map(|s| s.variant_ok()),
+            "imageMoves": side.map(|s| s.still.is_none()),
+            "deadlockFree": side.map(|s| s.stuck.is_none()),
+            "liveHolds": live_holds,
+            "live": live_in(LiveForm::WfNext),
+            "liveChanging": live_in(LiveForm::Changing),
         },
+        "variant": variant,
     }))
 }
 
@@ -186,7 +282,10 @@ fn written() -> Vec<(String, SemanticModel, SemanticModel)> {
     for path in lows {
         let src = std::fs::read_to_string(&path).expect("a model");
         // The pairs whose low-level model does not load are the CLI test's.
-        if !src.contains("refines(") || path.ends_with("names.rdra") {
+        if !src.contains("refines(")
+            || path.ends_with("names.rdra")
+            || path.ends_with("variant_forms.rdra")
+        {
             continue;
         }
         let low = load(&path);
@@ -235,7 +334,7 @@ fn derived(src: &str, high: &SemanticModel, plant: Plant) -> Option<String> {
         .lines()
         .filter(|l| l.starts_with("sets(") && l.contains(", A.") && l.contains(" == v"));
     match plant {
-        Plant::None => {}
+        Plant::None | Plant::Variant => {}
         // A mapped use case writes another value of the column: an arm's target, or the value
         // of a `sets` of an Enum column.
         Plant::Step => {
@@ -283,6 +382,11 @@ fn derived(src: &str, high: &SemanticModel, plant: Plant) -> Option<String> {
         let _ = writeln!(low, "  .maps({0}, {0})", u.id);
     }
     low.push_str("  .stutter(RfStep)\n");
+    low.push_str(match plant {
+        // A variant `RfStep` raises.
+        Plant::Variant => "  .variant(A.rf == r1)\n",
+        _ => "  .variant(A.rf == r0)\n",
+    });
     Some(low)
 }
 
@@ -291,6 +395,7 @@ enum Plant {
     None,
     Step,
     Stutter,
+    Variant,
 }
 
 /// Writes the lines to the file `RDRA_LEAN_REFINES` names.
@@ -341,9 +446,13 @@ fn dump_refinement_pairs() {
                 (Plant::None, ""),
                 (Plant::Step, " step plant"),
                 (Plant::Stutter, " stutter plant"),
+                (Plant::Variant, " variant plant"),
             ] {
                 // A third of the clean pairs: the drawn models refine, and the plants are rarer.
-                if matches!(plant, Plant::None) && seed % 3 != 0 {
+                // A sixth for the variant's plant, whose pairs refine as the clean ones do.
+                if matches!(plant, Plant::None) && seed % 3 != 0
+                    || matches!(plant, Plant::Variant) && seed % 6 != 1
+                {
                     continue;
                 }
                 let Some(low_src) = derived(&src, &high, plant) else {

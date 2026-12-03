@@ -8,8 +8,9 @@ refines a use-case-level model `H` under a refinement mapping, and what `H`'s ve
 say about `L`. `rdra-ish refines` checks the refinement of two models under a variable
 projection, items 1 to 4 of [What an implementation must check](#what-an-implementation-must-check)
 in their search form ([The implementation](#the-implementation)), and then reports which of
-`H`'s state rules and `after` assertions hold of `L` by R2 and R3a; the variant, and with it
-the transfer of liveness, is not implemented yet. The theorems are stated for any two labelled
+`H`'s state rules and `after` assertions hold of `L` by R2 and R3a. With a variant it also
+checks items 5 and 6 and reports which of `H`'s `eventually` and `leads_to` properties hold of
+`L` by R14′ and R15′. The theorems are stated for any two labelled
 transition systems, so that the implementation can cite them whatever the shape of its states.
 
 Every result is proved in Lean 4, in `proofs/lean/RdraIsh/Refinement.lean` (the general
@@ -315,6 +316,55 @@ leaves `ρ(n)`. `ρ(n) ∈ Reach(L)`, so by the deadlock condition no step leave
 image is constant at `f(ρ(n))` from `n` on, and by `wfNext_iff` on `H` it meets
 `WF_vars(Next)`. ∎
 
+R14 and R15 read a behaviour, a sequence of states, so a step of `L` that changes nothing
+plays no part in them: `run_of_behaviour` labels only the indices where the state changes. Their
+hypotheses can therefore be asked of the steps that change `L`'s state only, which is the form a
+search of `L` decides without a search of `H`.
+
+**Definition V′ (`VariantCh`, `ImageMoves`).** `v : S_L → ℕ` is a *variant on the changing
+steps* when `v(t) < v(s)` for every step `s →a t` with `s ∈ Reach(L)`, `t ≠ s` and
+`g a = none`. The mapped steps *move the image* when `f(t) ≠ f(s)` for every step `s →a t`
+with `s ∈ Reach(L)`, `t ≠ s` and `g a = some b`.
+
+A variant is a variant on the changing steps (`Variant.ch`). If `L ⊑ʳ_{f,g} H` and `H` has no
+self-loop from a reachable state, the mapped steps move the image (`imageMoves_of_noSelfLoop`):
+such a step is a step `f(s) →b f(t)` of `H` from `f(s) ∈ Reach(H)` (R-step, R1). The converse
+fails: a self-loop of `H` that no step of `L` maps to, or one that `L` maps only a step that
+changes nothing to, does not stop the mapped steps from moving the image. And a stutter of `L`
+that changes nothing, such as a use case that writes the value a column holds, has no variant
+in the sense of Definition V, and needs none in that of V′.
+
+**Lemma R14a (changes of the image; `Refinement.lean::changes_map`).** If `v` is a variant on the
+changing steps and the mapped steps move the image, the image `f ∘ ρ` of a behaviour `ρ` of `L`
+that changes state infinitely often changes state infinitely often.
+
+*Proof.* Suppose not: from some `N` on, `f(ρ(m+1)) = f(ρ(m))`. Let `u(m) = v(ρ(m))`. For
+`m ≥ N`, either `ρ(m+1) = ρ(m)` and `u(m+1) = u(m)`, or `ρ(m) →a ρ(m+1)` for some `a` with
+`ρ(m) ∈ Reach(L)` (`Behaviour.reach`). In the second case `g a = some b` is impossible, since the
+mapped steps move the image and the image stands still; so `g a = none`, and `u(m+1) < u(m)`.
+`ρ` changes state at infinitely many `m ≥ N`, so `u` falls infinitely often and never rises
+from `N` on, against R8. ∎
+
+**Theorem R14′ (`Refinement.lean::wfNext_map_ch`, `Refinement.lean::leadsTo_map_ch`).** Let
+`L ⊑ʳ_{f,g} H`, `v` a variant on the changing steps, and let the mapped steps move the image.
+Then the image of every behaviour of `L` that changes state infinitely often meets
+`WF_vars(Next)` of `H`, and `H ⊨_{WF} □(p ⇒ ◇q)` gives `□(p ∘ f ⇒ ◇(q ∘ f))` on every such
+behaviour of `L`.
+
+*Proof.* The image changes state infinitely often by R14a, which is the conclusion of
+`WF_vars(Next)`. The second sentence is R13 with `F_L` "changes infinitely often" and
+`F_H = WF_vars(Next)`. ∎
+
+**Theorem R15′ (`Refinement.lean::leadsTo_map_wfNext_ch`).** Add to R14′ that `L` deadlocks
+only where `H` does, as in R15. Then `H ⊨_{WF} □(p ⇒ ◇q)` gives
+`L ⊨_{WF} □(p ∘ f ⇒ ◇(q ∘ f))`.
+
+*Proof.* R15's, with R14′ in place of R14 for a behaviour that changes state infinitely
+often. ∎
+
+By `Variant.ch` and `imageMoves_of_noSelfLoop`, R14′ and R15′ give R14 and R15. They are the
+forms `rdra-ish refines` checks.
+
 ## The projection instance
 
 The first implementation would allow only projections: `L`'s state is a valuation over a
@@ -381,6 +431,8 @@ In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
 | `□(p ⇒ ◇q)` on every infinite run | on every progressing run of `L` | `L ⊑`, variant | R12 |
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | on every behaviour of `L` that changes state infinitely often | `L ⊑`, variant, no self-loop in `H` | R14 |
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15 |
+| `□(p ⇒ ◇q)` under `WF_vars(Next)` | on every behaviour of `L` that changes state infinitely often | `L ⊑`, variant on the changing steps, the mapped steps move the image | R14′ |
+| `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15′ |
 | `□(p ⇒ ◇q)` under `Fair_P` | not without an argument that `f` carries `L`'s fairness to `H`'s | `L ⊑` and that argument | R13 |
 | `can_reach(g)` (D22) | **no** | | `lost_canReach` |
 | deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | `lost_canReach` |
@@ -402,7 +454,9 @@ the two models, which #683 does not define yet; R13 states what would have to be
 unchanged. Without it, the image of a progressing run of `L` can take infinitely many
 self-loops of `H` and still violate `WF_vars(Next)` of `H` (which counts changes of state),
 and `H`'s verdict says nothing about it. R12 does not need it, because its hypothesis covers
-every infinite run.
+every infinite run. R14′ asks less: only that the steps of `L` that change its state and map
+to a step of `H` change the image, so a self-loop of `H` that `L` never takes, or takes only
+by a step that changes nothing, does not matter.
 
 ## What an implementation must check
 
@@ -418,10 +472,12 @@ For variable projections (P1), per model pair:
    every explored step (R6a), or a user-given `I` proved inductive, which makes (2) and (3)
    local per action (R6).
 5. **The variant**, only for liveness. A measure `v` that every stutter action lowers on `I`
-   (P3). Until the variant is checked, `eventually` and `leads_to` are decided on `L`
-   directly.
-6. **For the fair verdicts**: that `H` has no self-loop on its reachable states (R14) and,
-   for R15, that `L` can move wherever the image of its state can move in `H`.
+   (P3), or, for R14′ and R15′, every step of a stutter from `I` that changes the state.
+   Without a variant, `eventually` and `leads_to` are decided on `L` directly.
+6. **For the fair verdicts**: that `H` has no self-loop on its reachable states (R14), or,
+   for R14′, that every step of a mapped use case from `I` that changes the state changes
+   the image; and, for R15 and R15′, that `L` can move wherever the image of its state can
+   move in `H`.
 
 On failure, (2) or (3) has a step `s →a t` from a state of `I`, and R4 gives the trace of `H`
 it should have been: the image of a trace of `L` to `s`, followed by `π(s) →b π(t)` or by
@@ -493,10 +549,11 @@ model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
 - a check `H` breaks is printed `not transferred: <name>: the refined model breaks it`, with
   `H`'s counterexample on stderr. Nothing follows for `L`: R4 maps traces of `L` into `H`, not
   back, so `L` may or may not break `P ∘ π`.
-- `H`'s temporal properties and `can_reach` goals are printed `not transferred` with the
-  reason: `eventually` and `leads_to` need the variant (R12 to R15, item 5), `can_reach`
-  never transfers (`lost_canReach`), and `always`, `stable`, `unchanged` and `precedes`, which
-  R2 and R3 would cover, are not carried yet. Each is decided on `L` by `verify`.
+- `H`'s `eventually` and `leads_to` properties transfer under a variant, as the next part
+  says. Its other temporal properties and its `can_reach` goals are printed `not transferred`
+  with the reason: `can_reach` never transfers (`lost_canReach`), and `always`, `stable`,
+  `unchanged` and `precedes`, which R2 and R3 would cover, are not carried yet. Each is
+  decided on `L` by `verify`.
 
 A search of `H` that stops at a cap transfers nothing it did not find broken, and a failed
 refinement transfers nothing. The exit status is the refinement's: a check `H` breaks is `H`'s
@@ -517,10 +574,81 @@ transfer needs the refinement's verdict, which `verify` does not compute. So `re
 `verify`, reports the transfer, and `verify`'s output, its TLC comparison and the samples'
 `verify` headers are those of a model without the block.
 
+**The variant (item 5).** The block may declare one variant, a list of conditions on the rows
+of `L`'s entities:
+
+```rdra
+refines("refines_order.rdra")
+  ...
+  .stutter(SendPlace, SendConfirm)
+  .variant(Order.request == idle)
+```
+
+Its value at a state is the number of present rows of each condition's entity that meet the
+condition, summed over the conditions (`core/refines.rs::Pair::variant_value`). Each
+condition is one comparison of a column of one entity, the form of a predicate's argument,
+read on a row as a property's operand is (the build reads it as the operand of a property
+`always(cond)` of a copy of `L`, `refines.rs::with_variant`). A count is a natural number, so
+the variant never goes below zero: Definition V's `v : S_L → ℕ` holds by construction, and a
+variant that could go negative cannot be written. This is the smallest form P3 licenses that
+the language's predicate arguments express. Not chosen: a conjunction of comparisons per term,
+which predicate arguments do not parse; an Int column summed, which would need the domain's
+lower bound in the argument; a lexicographic tuple, which Definition V does not cover (a
+bounded tuple can be encoded in ℕ, but the variant would then have to be written as that
+encoding); and a variant per stutter use case, which no theorem licenses, since one measure
+has to fall on the stutters of every use case together.
+
+On the search of `L` that checks the refinement, `refines` checks, on every step of `L` from a
+reached state that changes the state:
+
+- a step of a stutter, discharged by P2 or not, lowers the variant (`VariantCh` of
+  Definition V′, Lemma P3 with `I = Reach(L)`). One that does not is the error
+  `RefinesVariant`, with the trace of `L` to the step and the variant's value before and
+  after it, at most one per use case;
+- a step of a mapped use case changes the image (`ImageMoves`). The first one that does not is
+  printed as a note with its trace. It is no error, since the refinement holds, but no
+  liveness property transfers;
+- for R15′: a reached state of `L` with no step to another state has none in `H` from its
+  image either, by `H`'s successor function from `π(s)`. The first one that does is printed
+  with the use cases of `H` that move there and the trace of `L` to it.
+
+**The liveness transfer (R14′, R15′).** `H`'s search for the transfer decides each of its
+`eventually` and `leads_to` properties under `WF_vars(Next)` alone
+(`ComponentRun::decide_liveness` with `Fairness::WfNext` on a copy of `H` with every `.fair`
+dropped, so `Fair_P = true` by D20). A property `H` holds there is printed
+
+- `transferred: <name>: holds of this model under WF_vars(Next), read through the mapping (R15′)`
+  when the refinement, the variant, the mapped steps and the deadlock condition hold: by R15′
+  per binding of D21, with `p` the trigger and cause of the binding and `q` its goal, every
+  behaviour of `L` under `L`'s `WF_vars(Next)` meets the property read through `π`;
+- `transferred: <name>: holds, read through the mapping, on every behaviour of this model that never stops; ... (R14′)`
+  when all but the deadlock condition hold: by R14′, on every behaviour of `L` that changes
+  state infinitely often. A behaviour that stops where `H` can move may break it.
+
+A property of `H` with a `.fair(...)` that holds without it transfers the same way, the claim
+being under `WF_vars(Next)` alone, which implies it under any fairness `L` adds. One that `H`
+breaks without its `.fair` is not transferred: its verdict holds under `Fair_P`, and carrying
+`Fair_P` needs a correspondence between the instances of the two models (R13), which `refines`
+does not have. The others are `not transferred` with the reason: no variant, a variant that
+fails, a mapped step that leaves the image, a property `H` breaks under `WF_vars(Next)` (its
+counterexample in `H` on stderr), or a search of `H` that stopped. A variant that fails makes
+`refines` exit 1, after the transfer of the rules, which the variant does not affect.
+
+*Fairness and bounds.* The claim is always under `WF_vars(Next)` of `L` (or on its behaviours
+that never stop), never under a `.fair` of `L`: `L`'s own properties are `L`'s, and `refines`
+transfers `H`'s. The bounds are those of the transfer of the rules: the refinement and the side
+conditions at the bounds the `bounds:` line names, `H`'s verdict at the bounds it was built at
+for it; so a transferred property holds of `L` at those bounds.
+
 In the sample, `H`'s `forbidden(Order, Order.status == draft, Order.paid == true)` transfers:
 no reachable state of the protocol model has a draft order that is paid, though the protocol
 model states no such rule; and `after(Confirm).assert(Order.status == confirmed)` transfers
-to the steps of `RecvConfirmOk`.
+to the steps of `RecvConfirmOk`. With the variant `Order.request == idle`, the orders with no
+request out, which each send lowers from 1 to 0, `H`'s
+`leads_to(Order.status == placed, Order.status == confirmed)` and
+`eventually(Order.status == confirmed)` transfer under the protocol model's `WF_vars(Next)`:
+every placed order of the protocol model is confirmed in the end, though the protocol model
+states neither property, and `verify` on it would need them written there to decide them.
 
 **The Lean checker.** `proofs/lean/RdraIsh/Deep/Refines.lean` writes the same check over two
 models of the deep embedding: `Refines.Proj` is the projection, and `Refines.check` asks
@@ -562,6 +690,43 @@ ignored the refinement's verdict made 120 lines differ, and a search of `H` blin
 `after` assertions made the 2 lines of the fixture `transfer.rdra` differ, in the `H` verdict,
 the transfer and the direct reading.
 
+The liveness transfer is held to it on the side conditions and on the transfer's logic.
+`Refines.variantOk`, `Refines.imageMovesOk` and `Refines.deadlockOk` are the three checks above
+on a list `I` of states of `L` and a measure (`Refines.Measure`, per condition an entity and a
+row predicate of the deep model; `Measure.value` counts the present rows that meet it).
+`Refines.variant_sound`, `Refines.imageMoves_sound` and `Refines.deadlock_sound` prove that,
+with a passing `check`, they give `VariantCh`, `ImageMoves` and R15's deadlock condition
+between the two models' `namedLts`, and `Refines.check_leadsTo` and
+`Refines.check_leadsTo_changing` carry a verdict `H ⊨_{WF} □(p ⇒ ◇q)`, for any two state
+predicates, to `L` by R15′ and R14′. The dump writes each pair's variant in the deep model's
+indices, translated from the condition as the model reads it apart from the build, Rust's three
+side conditions, the liveness properties of `H` its search finds holding under
+`WF_vars(Next)`, and those `refines` transfers in each form; the drawn pairs get the variant
+`A.rf == r0`, which `RfStep` lowers, or in some `A.rf == r1`, which it raises, and the fixtures
+`live.rdra`, `variant_rises.rdra`, `variant_still.rdra` and `variant_stuck.rdra` a variant
+that holds, one that fails, a mapped step that leaves the image, and a model that stops where
+`H` moves. `lake exe refines-check` recomputes the three conditions on its own search and
+requires them to be Rust's, and the transferred properties to be exactly what the two theorems
+license of Rust's verdicts on `H`. On the dump of 2026-12-02, 448 of 460 pairs have a
+variant, 50 fail it, 1 has a mapped step that leaves the image, 27 stop where `H` moves, 6
+liveness properties transfer, and no line differs. Six faults planted in the lines (Rust
+accepting a variant a step does not lower; a variant Rust reads otherwise than Lean; a missed
+mapped step that leaves the image; a missed stop; a liveness transfer after a failed variant;
+a transfer under `WF_vars(Next)` of one licensed only for the behaviours that never stop) are
+each reported. Planted in the Rust code, a variant check that skipped the stutters P2
+discharges made 50 lines differ, a deadlock check that counted `H`'s self-loops as moves 204,
+and a transfer that ignored a failed variant 1.
+
+*The gap.* Lean does not decide `H`'s liveness verdict: the deep embedding has no temporal
+properties, so `refines-check` takes the list of `H`'s properties that hold from Rust, and the
+theorems take `H ⊨_{WF} □(p ⇒ ◇q)` as a hypothesis. What is held to Lean is the variant and
+the side conditions, and that a property transfers exactly when they hold and Rust's verdict on
+`H` is `holds`. The verdict itself rests on `decide_liveness`, the search `verify` decides
+liveness with, whose witness of no counterexample is held to its own certificate. Nor is the
+reading of a property's trigger, cause and goal per binding (D21) as the predicates `p` and `q`
+of the theorems proved against the deep model: it is the reading D21 states and `verify`
+decides.
+
 ## The example
 
 `RefinementExample.lean` writes the issue's `Place` protocol in the action model. `H` has one
@@ -590,8 +755,10 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   the Lean checker on the dumped pairs only, and that its projection of built states is the
   Lean projection of deep states rests on the decoding `deep-check` compares, which is read,
   not proved.
-- **What the implementation leaves for later.** The variant and liveness (items 5 and 6, R9
-  to R15), the transfer of `H`'s `always`, `stable`, `unchanged` and `precedes` properties
+- **What the implementation leaves for later.** A `.fair` verdict of `H` (R13, which needs a
+  correspondence between the instances of the two models), a variant beyond counts of rows,
+  temporal properties in the deep embedding, so that Lean decides `H`'s liveness verdict too
+  (the gap above), the transfer of `H`'s `always`, `stable`, `unchanged` and `precedes` properties
   (R2, R3; the deep embedding has no properties to hold it to yet), skipping in `verify` on
   `L` a rule of `L` that is a rule of `H` read through `π`, a user-given invariant in place of
   the search (R6), computed columns, and maps of `H`'s propositions, split use cases, events

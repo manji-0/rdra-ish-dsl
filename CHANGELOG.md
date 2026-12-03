@@ -22,6 +22,21 @@
   error only where the slot takes more than one of the kinds; `kind::Name` still picks one.
   The language server's go to definition, references, rename, hover, inlay hints and code
   lenses read each name as the analysis resolved it. Claim F6.
+- `refines(..).variant(cond, ...)` and the transfer of liveness (#683, third step): the
+  variant is the number of present rows that meet each condition, summed, and `rdra-ish
+  refines` checks on its search that every stutter step that changes the state lowers it
+  (`RefinesVariant`, with the trace, otherwise), that every mapped step that changes the state
+  changes the image, and where the model stops while its image can move. It then decides the
+  refined model's `eventually` and `leads_to` properties under `WF_vars(Next)` alone and prints
+  `transferred: <name>` for each that holds there: it holds of the refining model read through
+  the map under its `WF_vars(Next)` (R15′), or, when the model can stop where the refined one
+  moves, on its behaviours that never stop (R14′). A property the refined model holds only
+  under its `.fair(...)` does not transfer (R13). R14′ and R15′
+  (`Refinement.lean::leadsTo_map_ch`, `::leadsTo_map_wfNext_ch`) ask the variant and the change
+  of the image only of the steps that change the state; `Deep/Refines.lean` proves Lean's
+  checks of them sound (`Refines.check_leadsTo`), and `scripts/check-lean-refines.sh` holds
+  `refines` to them on every dumped pair. The order sample's two liveness properties transfer
+  to its protocol model.
 - `rdra-ish refines` transfers the refined model's verdicts (#683, second step): after a
   passing check it decides the refined model's state rules and `after` assertions by that
   model's own search at the same bounds and prints `transferred: <name>` for each that holds

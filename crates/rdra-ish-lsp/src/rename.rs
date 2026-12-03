@@ -400,6 +400,10 @@ performs(Staff, Book)
             ("sets", "when") => (CONDITION_TGT, "sets(U, A.status == x).when(Tgt)"),
             ("refines", "maps") => (USECASE_TGT, "refines(\"h.rdra\").maps(Tgt, Tgt)"),
             ("refines", "stutter") => (USECASE_TGT, "refines(\"h.rdra\").stutter(Tgt)"),
+            ("refines", "variant") => (
+                ENTITY_TGT,
+                "refines(\"h.rdra\").variant(Tgt.status == x)",
+            ),
             _ => panic!(
                 "`{pred}(...).{method}(...)` has no rename sample: add one, or `None` if it takes no symbol"
             ),

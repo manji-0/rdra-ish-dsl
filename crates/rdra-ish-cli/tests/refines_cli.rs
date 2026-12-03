@@ -46,7 +46,10 @@ fn errors(stderr: &str) -> Vec<String> {
 /// The sample refines its use-case level: every step of RecvPlaceAck, Pay and RecvConfirmOk is
 /// a step of Place, Pay and Confirm, and the two sends write only `request`, which the mapping
 /// drops, so Lemma P2 discharges them without comparing a step. The use-case level's rule and
-/// `after` assertion hold there, so they hold here read through the mapping (R2, R3a).
+/// `after` assertion hold there, so they hold here read through the mapping (R2, R3a). Each
+/// send lowers the variant, the orders with no request out, and the use-case level's two
+/// liveness properties hold there under WF_vars(Next), so they hold here under this model's
+/// (R15′).
 #[test]
 fn the_sample_refines_its_use_case_level() {
     let (code, stdout, stderr) = refines(
@@ -59,6 +62,8 @@ fn the_sample_refines_its_use_case_level() {
         "\
 transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
+transferred: PlacedConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
+transferred: OrderConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 OK: no errors within 1 instance per entity, Int 0..5
 "
     );
@@ -68,7 +73,8 @@ OK: no errors within 1 instance per entity, Int 0..5
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
-transfer: the refined model's state rules and `after` assertions, decided by its own search (5 states) at the bounds above, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a of docs/theory/refinement.md)
+variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
+transfer: the refined model's state rules, `after` assertions and liveness properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a, R14′ and R15′ of docs/theory/refinement.md)
 "
     );
     // At two instances per entity both models are built with two slots of `Order`.
@@ -80,7 +86,12 @@ transfer: the refined model's state rules and `after` assertions, decided by its
     assert!(stdout.contains("within 2 instances per entity"), "{stdout}");
     assert_eq!(
         transfer(&stdout).0,
-        ["Forbidden_Order_0", "AfterAssert_Confirm_0"]
+        [
+            "Forbidden_Order_0",
+            "AfterAssert_Confirm_0",
+            "PlacedConfirmed",
+            "OrderConfirmed"
+        ]
     );
     assert!(stderr.contains("43 states and 98 steps"), "{stderr}");
     // `--no-transfer` stops after the check.
@@ -131,7 +142,7 @@ fn a_rule_the_refined_model_breaks_does_not_transfer() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("not transferred: PlacedLeadsToConfirmed: a liveness property transfers only under a variant (R12 to R15)"),
+        stdout.contains("not transferred: PlacedLeadsToConfirmed: a liveness property transfers only under a variant: declare `.variant(...)` in the `refines` block (R14′, R15′)"),
         "{stdout}"
     );
     assert!(
@@ -327,4 +338,120 @@ fn a_search_past_the_state_cap_is_undecided() {
     let (code, _, stderr) = refines(&fixture("protocol"), &["--max-states", "3"]);
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(errors(&stderr), ["RefinesUndecided"]);
+}
+
+/// Under the variant, a liveness property the refined model holds under WF_vars(Next) alone
+/// transfers under this model's WF_vars(Next) (R15′); one that holds there only under
+/// `.fair(...)` does not (R13), and the refined model's counterexample without it is printed.
+#[test]
+fn a_liveness_property_transfers_under_the_variant() {
+    let (code, stdout, stderr) = refines(&fixture("live"), &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        transfer(&stdout),
+        (vec!["PlacedConfirmed"], vec!["DraftPlaced"])
+    );
+    assert!(
+        stdout.contains("transferred: PlacedConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(
+            "not transferred: DraftPlaced: the refined model breaks it without its `.fair(...)`"
+        ),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 8 stutter steps that change the state (P3)\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("in the refined model: property DraftPlaced is violated"),
+        "{stderr}"
+    );
+}
+
+/// A stutter step that does not lower the variant is an error with its trace, and no
+/// liveness property transfers; the refinement holds, so the rules still would.
+#[test]
+fn a_stutter_that_does_not_lower_the_variant_fails() {
+    let (code, stdout, stderr) = refines(&fixture("variant_rises"), &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(errors(&stderr), ["RefinesVariant", "RefinesVariant"]);
+    assert_eq!(
+        transfer(&stdout),
+        (vec![], vec!["PlacedConfirmed", "DraftPlaced"])
+    );
+    assert!(
+        stdout.contains("not transferred: PlacedConfirmed: the variant does not fall on every stutter step (error above)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.ends_with("FAIL: 2 errors, 0 warnings within 1 instance per entity, Int 0..5\n"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("error[RefinesVariant]: a step of SendPlace is a stutter, but the variant goes from 0 to 1 on it; it must fall on every stutter step that changes the state\n  trace of this model (2 steps):\n"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("  image in the refined model of the trace before the step: Open, reaching Order#1 {status=draft, note=n0, reviewed=false}\n"),
+        "{stderr}"
+    );
+}
+
+/// A step of a mapped use case that changes this model's state but not the image stops the
+/// liveness transfer: the image of a behaviour could stand still where the refined model must
+/// move. It is no error.
+#[test]
+fn a_mapped_step_that_leaves_the_image_stops_the_liveness_transfer() {
+    let (code, stdout, stderr) = refines(&fixture("variant_still"), &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        transfer(&stdout),
+        (vec![], vec!["PlacedConfirmed", "DraftPlaced"])
+    );
+    assert!(
+        stderr.contains("note: a step of Remind maps to Review and changes this model's state, but not the image in the refined model, so no liveness property transfers\n  trace of this model"),
+        "{stderr}"
+    );
+}
+
+/// A model that stops where the refined model moves takes a liveness property only on the
+/// behaviours that never stop (R14′): here every behaviour that places an order stops there.
+#[test]
+fn a_model_that_stops_where_the_refined_one_moves_takes_liveness_on_endless_behaviours() {
+    let (code, stdout, stderr) = refines(&fixture("variant_stuck"), &[]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        transfer(&stdout),
+        (vec!["PlacedConfirmed"], vec!["DraftPlaced"])
+    );
+    assert!(
+        stdout.contains("transferred: PlacedConfirmed: holds, read through the mapping, on every behaviour of this model that never stops; this model can stop where the refined model moves, so not under WF_vars(Next) (R14′)\n"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("note: this model can stop where the refined model can move (Confirm), so a liveness property transfers only to the behaviours of this model that never stop (R14′, not R15′)\n  image: Order#1 {status=placed, note=n0, reviewed=true}\n"),
+        "{stderr}"
+    );
+}
+
+/// The forms of `.variant(...)` are checked as the model is read.
+#[test]
+fn a_malformed_variant_is_refused_when_the_model_is_read() {
+    let (code, stdout, stderr) = refines(&fixture("variant_forms"), &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(
+        stdout,
+        "FAIL: the model did not load, so nothing was checked\n"
+    );
+    for want in [
+        "`.variant(...)` takes conditions on the rows of an entity, such as `Order.request == idle`, got `Order`",
+        "`.variant(...)`: `nope` is no column of an entity of this model",
+        "each condition of `.variant(...)` reads the rows of one entity, and `Order.status == Line.status` reads 2",
+        "a block takes one `.variant(...)`",
+    ] {
+        assert!(stderr.contains(want), "no `{want}` in {stderr}");
+    }
 }

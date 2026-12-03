@@ -35,12 +35,17 @@ refines("order.rdra")
   .maps(Open, Open)
   .maps(RecvPlaceAck, Place)
   .stutter(SendPlace)
+  .variant(Order.request == idle)
 ```
 
 - `.maps(low, high)` puts this model's name first: an entity, a column `Entity.column`, or a
   use case each of whose steps is a step of the other model's use case.
 - `.stutter(UseCase, ...)` lists the use cases that leave the other model's state unchanged.
 - Map every entity and every state column of the other model, and every use case of this one.
+- `.variant(cond, ...)` is needed only to carry the other model's `eventually` and `leads_to`
+  over: the number of rows that meet the conditions, summed, must fall on every stutter step.
+  Count what each stutter uses up, such as the orders with no request out, which each send
+  lowers.
 
 `samples/refines_order_protocol.rdra` refines `samples/refines_order.rdra`:
 
@@ -49,28 +54,39 @@ $ rdra-ish refines samples/refines_order_protocol.rdra
 refines: samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
-transfer: the refined model's state rules and `after` assertions, decided by its own search (5 states) at the bounds above, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a of docs/theory/refinement.md)
+variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
+transfer: the refined model's state rules, `after` assertions and liveness properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3a, R14′ and R15′ of docs/theory/refinement.md)
 transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping (R2)
 transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
+transferred: PlacedConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
+transferred: OrderConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 OK: no errors within 1 instance per entity, Int 0..5
 ```
 
 Report a failure by its name: `error[RefinesStep]` (a mapped step that is no step of its use
 case; the trace of this model to it and the step it should have been follow),
-`error[RefinesStutter]` (a stutter that changes the other model's state), `error[RefinesInit]`,
+`error[RefinesStutter]` (a stutter that changes the other model's state),
+`error[RefinesVariant]` (a stutter step the variant does not fall on), `error[RefinesInit]`,
 or a mapping error (`RefinesUnmapped`, `RefinesUnknownName`, `RefinesDomainMismatch`,
 `RefinesUnsupported`), which stops the run before any state is explored. The verdict holds at
 the bounds the `bounds:` line names.
 
-After a passing check `refines` decides the other model's state rules and `after` assertions
-there and reports them for this one:
+After a passing check `refines` decides the other model's state rules, `after` assertions,
+and, under `WF_vars(Next)` alone, `eventually` and `leads_to` properties there, and reports
+them for this one:
 
 - `transferred: <name>` holds of this model at the `bounds:` line's bounds, read on its rows
   through the map: a state rule on every reachable state, an `after` assertion after every
   step of the use cases mapped to its use case that changes the mapped columns. Report it as
-  "holds by refinement", not as a rule of this model.
+  "holds by refinement", not as a rule of this model. A liveness property transferred `under
+  WF_vars(Next) (R15′)` holds of every behaviour of this model that keeps moving while it can;
+  one transferred `on every behaviour of this model that never stops (R14′)` says nothing of a
+  behaviour that stops, since this model can stop where the other one moves (a `note:` shows
+  where).
 - `not transferred: <name>` says nothing about this model: the other model breaks the rule
-  (its counterexample follows), its search stopped, or the check is a temporal property or a
+  (its counterexample follows), its search stopped, a liveness property has no variant, a
+  failed one, or a mapped step that leaves the other model's state unchanged (a `note:`), the
+  other model needs the property's `.fair(...)`, or the check is another temporal property or a
   `can_reach` goal, which needs this model's own `verify`.
 
 Run `verify` on this model for its own rules, its temporal properties, and its `can_reach`

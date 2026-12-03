@@ -241,4 +241,152 @@ theorem check_after {L H : Model} {βL βH : Bounds} {π : State → State}
   have hb : (π t != π s) = true := bne_iff_ne.mpr hne
   simpa [hlast, hb] using this
 
+/-! ## Liveness: the variant and the side conditions (R14′, R15′)
+
+What `rdra-ish refines` checks on its search of `L` before it carries `H`'s `eventually` and
+`leads_to` verdicts (docs/theory/refinement.md, "Liveness under a variant"), each on the
+steps of `namedLts L` from a list `I` of states that holds the reachable ones:
+
+* `variantOk`: every step that changes the state and that `g` maps to a stutter lowers the
+  measure `v` (`VariantCh`; Lemma P3 with the invariant `I`). The measure counts rows, so it is
+  a natural number and never goes below zero;
+* `imageMovesOk`: every step that changes the state and that `g` maps to a step of `H` changes
+  the image (`ImageMoves`);
+* `deadlockOk`: from every state of `I` whose image can move in `H`, `L` can move (R15).
+
+`check_leadsTo` then carries a leads-to verdict of `H` under `WF_vars(Next)`, for any two state
+predicates, to `L` under its own `WF_vars(Next)`, read through `π`; `check_leadsTo_changing`
+carries it, without `deadlockOk`, to the behaviours of `L` that change state infinitely often.
+`H`'s verdict is a hypothesis: the deep embedding has no temporal properties, so Lean does not
+decide it (docs/theory/refinement.md, "Not proved, and future work"). -/
+
+/-- A measure on the states of `L`: per term, an entity of `L` by index and a predicate on its
+rows. -/
+abbrev Measure := List (Nat × Expr)
+
+/-- The number of present rows of entity `e` that meet `x`. -/
+def countRows (s : State) (e : Nat) (x : Expr) : Nat :=
+  ((s.rows e).filter fun r => r.ex == .present && x.eval r).length
+
+/-- The value of `v` at `s`: its terms' counts, summed. -/
+def Measure.value (v : Measure) (s : State) : Nat :=
+  v.foldr (fun t acc => countRows s t.1 t.2 + acc) 0
+
+/-- The step `(l, t)` of `L` from `s` meets `VariantCh`: it is no step of `namedLts`, `g` maps
+it to a use case of `H`, it changes nothing, or it lowers `v`. -/
+def variantStep (L : Model) (g : String → Option String) (v : Measure) (s : State)
+    (lt : Label × State) : Bool :=
+  match L.acts[lt.1.act]? with
+  | none => true
+  | some a => (g a.name).isSome || lt.2 == s || decide (v.value lt.2 < v.value s)
+
+def variantOk (L : Model) (βL : Bounds) (g : String → Option String) (v : Measure)
+    (I : List State) : Bool :=
+  I.all fun s => (L.succ βL.intMax s).all (variantStep L g v s)
+
+/-- The step `(l, t)` of `L` from `s` meets `ImageMoves`. -/
+def movesStep (L : Model) (π : State → State) (g : String → Option String) (s : State)
+    (lt : Label × State) : Bool :=
+  match L.acts[lt.1.act]? with
+  | none => true
+  | some a => (g a.name).isNone || lt.2 == s || π lt.2 != π s
+
+def imageMovesOk (L : Model) (βL : Bounds) (π : State → State) (g : String → Option String)
+    (I : List State) : Bool :=
+  I.all fun s => (L.succ βL.intMax s).all (movesStep L π g s)
+
+/-- Some step of `namedLts M` leaves `s` for another state. -/
+def movesAt (M : Model) (m : Nat) (s : State) : Bool :=
+  (M.succ m s).any fun lt => lt.2 != s && (M.acts[lt.1.act]?).isSome
+
+/-- From every state of `I` whose image can move in `H`, `L` can move. -/
+def deadlockOk (L H : Model) (βL βH : Bounds) (π : State → State) (I : List State) : Bool :=
+  I.all fun s => !movesAt H βH.intMax (π s) || movesAt L βL.intMax s
+
+theorem moves_of_movesAt {M : Model} {β : Bounds} {s : State}
+    (h : movesAt M β.intMax s = true) : (namedLts M β).Moves s := by
+  simp only [movesAt, List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+  obtain ⟨⟨l, t⟩, hmem, hne, hsome⟩ := h
+  obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hsome
+  exact ⟨t, hne, a.name, l, a, hmem, ha, rfl⟩
+
+theorem movesAt_of_moves {M : Model} {β : Bounds} {s : State}
+    (h : (namedLts M β).Moves s) : movesAt M β.intMax s = true := by
+  obtain ⟨t, hne, n, l, a, hmem, ha, -⟩ := h
+  simp only [movesAt, List.any_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq]
+  exact ⟨(l, t), hmem, hne, by simp [ha]⟩
+
+theorem closed_of_check {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State}
+    (h : check L H βL βH π g I = true) : closed L βL I = true := by
+  rw [check_eq] at h
+  simp only [Bool.and_eq_true] at h
+  exact h.1.2
+
+/-- **The variant (P3).** With a passing check, `variantOk` gives `VariantCh` of `v`'s value. -/
+theorem variant_sound {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {v : Measure}
+    (h : check L H βL βH π g I = true) (hv : variantOk L βL g v I = true) :
+    VariantCh (namedLts L βL) g v.value := by
+  rintro s n t hs ⟨l, a, hst, ha, rfl⟩ hne hg
+  have hsI := reach_mem_of_closed (closed_of_check h) hs
+  simp only [variantOk, List.all_eq_true] at hv
+  have hok := hv s hsI (l, t) hst
+  simp only [variantStep, ha, hg, Option.isSome_none, Bool.false_or, Bool.or_eq_true,
+    beq_iff_eq, decide_eq_true_eq] at hok
+  rcases hok with heq | hlt
+  · exact absurd heq hne
+  · exact hlt
+
+/-- With a passing check, `imageMovesOk` gives `ImageMoves`. -/
+theorem imageMoves_sound {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State}
+    (h : check L H βL βH π g I = true) (hm : imageMovesOk L βL π g I = true) :
+    ImageMoves (namedLts L βL) π g := by
+  rintro s n t b hs ⟨l, a, hst, ha, rfl⟩ hne hg
+  have hsI := reach_mem_of_closed (closed_of_check h) hs
+  simp only [imageMovesOk, List.all_eq_true] at hm
+  have hok := hm s hsI (l, t) hst
+  simp only [movesStep, ha, hg, Option.isNone_some, Bool.false_or, Bool.or_eq_true,
+    beq_iff_eq, bne_iff_ne, ne_eq] at hok
+  rcases hok with heq | hne'
+  · exact absurd heq hne
+  · exact hne'
+
+/-- With a passing check, `deadlockOk` gives the deadlock condition of R15. -/
+theorem deadlock_sound {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State}
+    (h : check L H βL βH π g I = true) (hd : deadlockOk L H βL βH π I = true) :
+    ∀ s, (namedLts L βL).Reach s → (namedLts H βH).Moves (π s) → (namedLts L βL).Moves s := by
+  intro s hs hmv
+  have hsI := reach_mem_of_closed (closed_of_check h) hs
+  simp only [deadlockOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hd
+  rcases hd s hsI with hno | hyes
+  · rw [movesAt_of_moves hmv] at hno
+    cases hno
+  · exact moves_of_movesAt hyes
+
+/-- **Leads-to transfer (R15′).** With a passing check and the three side conditions, a
+leads-to verdict of `H` under `WF_vars(Next)` holds of `L` under its own `WF_vars(Next)`, read
+through `π`. `eventually(x)` is the case `p = trig`, `q = x` (D21). -/
+theorem check_leadsTo {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {v : Measure}
+    (h : check L H βL βH π g I = true) (hv : variantOk L βL g v I = true)
+    (hm : imageMovesOk L βL π g I = true) (hd : deadlockOk L H βL βH π I = true)
+    {p q : State → Prop} (hH : (namedLts H βH).LiveHolds (namedLts H βH).WFNext p q) :
+    (namedLts L βL).LiveHolds (namedLts L βL).WFNext (fun s => p (π s)) (fun s => q (π s)) :=
+  leadsTo_map_wfNext_ch (check_sound h) (variant_sound h hv) (imageMoves_sound h hm)
+    (deadlock_sound h hd) hH
+
+/-- **Leads-to transfer to the behaviours that never stop (R14′).** Without the deadlock
+condition, the verdict holds of every behaviour of `L` that changes state infinitely often. -/
+theorem check_leadsTo_changing {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {I : List State} {v : Measure}
+    (h : check L H βL βH π g I = true) (hv : variantOk L βL g v I = true)
+    (hm : imageMovesOk L βL π g I = true)
+    {p q : State → Prop} (hH : (namedLts H βH).LiveHolds (namedLts H βH).WFNext p q) :
+    (namedLts L βL).LiveHolds (fun ρ => InfOften (fun n => ρ (n + 1) ≠ ρ n))
+      (fun s => p (π s)) (fun s => q (π s)) :=
+  leadsTo_map_ch (check_sound h) (variant_sound h hv) (imageMoves_sound h hm) hH
+
 end RdraIsh.Deep.Refines

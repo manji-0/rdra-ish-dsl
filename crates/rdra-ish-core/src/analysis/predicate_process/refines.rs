@@ -36,8 +36,39 @@ pub(super) fn process_refines_predicate(
         return;
     }
     let mut maps: Vec<RefinesMap> = Vec::new();
+    let mut variant: Vec<VariantTerm> = Vec::new();
+    let mut variants = 0;
     for cc in &pred.chain {
         match cc.name.as_str() {
+            "variant" => {
+                variants += 1;
+                if variants > 1 {
+                    push_error(
+                        ctx,
+                        diags,
+                        cc.span.clone(),
+                        RdraError::RefinesMapForm {
+                            detail: "a block takes one `.variant(...)`; list every condition in it, and their counts are summed".into(),
+                        },
+                    );
+                    continue;
+                }
+                if cc.args.is_empty() {
+                    push_error(
+                        ctx,
+                        diags,
+                        cc.span.clone(),
+                        RdraError::RefinesMapForm {
+                            detail: "`.variant(...)` takes at least one condition on the rows of an entity of this model".into(),
+                        },
+                    );
+                }
+                for arg in &cc.args {
+                    if let Some(term) = variant_term(model, arg, ctx, diags) {
+                        variant.push(term);
+                    }
+                }
+            }
             "maps" => {
                 let [PredicateArg::Ref(low), PredicateArg::Ref(high)] = cc.args.as_slice() else {
                     push_error(
@@ -158,7 +189,70 @@ pub(super) fn process_refines_predicate(
         path,
         site: Some(ctx.locate(pred.span.clone())),
         maps,
+        variant,
     });
+}
+
+/// One condition of `.variant(...)`: a comparison or a logical combination of comparisons on
+/// the columns of one entity of this model, lowered as a property's operand is.
+fn variant_term(
+    model: &SemanticModel,
+    arg: &PredicateArg,
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<VariantTerm> {
+    let text = rdra_ish_syntax::format::format_predicate_arg(arg);
+    let form = |detail: String| RdraError::RefinesMapForm { detail };
+    let PredicateArg::Expr(expr) = arg else {
+        let err = form(format!(
+            "`.variant(...)` takes conditions on the rows of an entity, such as `Order.request == idle`, got `{text}`"
+        ));
+        push_error(ctx, diags, arg_span(arg), err);
+        return None;
+    };
+    fn has_mark(x: &Expr) -> bool {
+        match x {
+            Expr::Mark(_) => true,
+            Expr::Cmp(_) => false,
+            Expr::Not(a) => has_mark(a),
+            Expr::And(a, b) | Expr::Or(a, b) => has_mark(a) || has_mark(b),
+        }
+    }
+    if has_mark(expr) {
+        let err = form(format!(
+            "`.variant(...)` reads columns, not run or raised marks: `{text}`"
+        ));
+        push_error(ctx, diags, arg_span(arg), err);
+        return None;
+    }
+    let (cond, entities) = match crate::analysis::property::lower_condition(model, expr) {
+        Ok(lowered) => lowered,
+        Err(Ok(column)) => {
+            let err = form(format!(
+                "`.variant(...)`: `{column}` is no column of an entity of this model"
+            ));
+            push_error(ctx, diags, arg_span(arg), err);
+            return None;
+        }
+        Err(Err(err)) => {
+            push_error(ctx, diags, arg_span(arg), err);
+            return None;
+        }
+    };
+    let [entity] = entities.as_slice() else {
+        let err = form(format!(
+            "each condition of `.variant(...)` reads the rows of one entity, and `{text}` reads {}",
+            entities.len()
+        ));
+        push_error(ctx, diags, arg_span(arg), err);
+        return None;
+    };
+    Some(VariantTerm {
+        entity: *entity,
+        cond,
+        text,
+        site: Some(ctx.locate(arg_span(arg))),
+    })
 }
 
 /// The low-level side of a pair: `Entity`, `Entity.column` or `UseCase` of this model, by id.
@@ -340,6 +434,22 @@ mod tests {
                 "'Go' is mapped twice",
             ),
             ("refines(\"h.rdra\").map(Go, A)", "unknown chain method"),
+            (
+                "refines(\"h.rdra\").variant(Order)",
+                "takes conditions on the rows of an entity",
+            ),
+            (
+                "refines(\"h.rdra\").variant()",
+                "takes at least one condition",
+            ),
+            (
+                "refines(\"h.rdra\").variant(Order.nope == a)",
+                "`nope` is no column",
+            ),
+            (
+                "refines(\"h.rdra\").variant(Order.status == a).variant(Order.status == b)",
+                "a block takes one `.variant(...)`",
+            ),
         ] {
             let (_, errors) = read(block);
             assert!(

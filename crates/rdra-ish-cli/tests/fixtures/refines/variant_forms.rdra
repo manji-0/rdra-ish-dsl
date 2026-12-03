@@ -1,0 +1,33 @@
+// protocol.rdra with malformed variants: a name for a condition, an unknown column, a
+// condition on two entities, and a second `.variant`.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed, confirmed) @default(draft)
+  request: Enum(idle, waiting) @default(idle) @end(idle)
+}
+
+entity Line "Line" {
+  id: Int @pk
+  status: Enum(draft, placed, confirmed) @default(draft)
+}
+
+usecase Open "Open an order"
+usecase SendPlace "Send the place request"
+usecase RecvPlaceAck "Receive the place acknowledgement"
+
+creates(Open, Order)
+updates(SendPlace, Order)
+updates(RecvPlaceAck, Order)
+
+transitions(SendPlace, Order.request, idle -> waiting)
+transitions(RecvPlaceAck, Order.request, waiting -> idle)
+transitions(RecvPlaceAck, Order.status, draft -> placed)
+
+refines("order.rdra")
+  .maps(Order, Order)
+  .maps(Order.status, Order.status)
+  .maps(Open, Open)
+  .maps(RecvPlaceAck, Place)
+  .stutter(SendPlace)
+  .variant(Order, Order.nope == idle, Order.status == Line.status)
+  .variant(Order.request == idle)

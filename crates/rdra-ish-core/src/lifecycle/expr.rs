@@ -145,6 +145,12 @@ impl TransitionSystem {
         }
     }
 
+    /// The present slots of `entity` for which `body` holds, read with the slot as its one
+    /// binder: the value of a `refines` variant's condition (`refines.rs::Pair::variant_value`).
+    pub(crate) fn count_rows(&self, entity: EntId, body: &Pred, state: &StateSlice) -> usize {
+        self.count(entity, body, state, &mut Env::new(&[]))
+    }
+
     /// The present slots of `entity` for which `body` holds, with the slot as the next
     /// binder.
     fn count(&self, entity: EntId, body: &Pred, state: &StateSlice, env: &mut Env) -> usize {

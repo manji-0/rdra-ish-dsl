@@ -19,6 +19,12 @@
 //!
 //! A failed step comes with the trace of `L` to its source and the step itself, and, per
 //! Theorem R4, the image of that trace in `H` with the step it should have been.
+//!
+//! With a `.variant(...)`, the same search checks the side conditions of the liveness transfer
+//! ("Liveness under a variant", R14′ and R15′): every step of a stutter that changes the state
+//! lowers the variant (`VariantCh`, Lemma P3 with `I = Reach(L)`), every step of a mapped use
+//! case that changes the state changes the image (`ImageMoves`), and every reached state whose
+//! image can move in `H` can move (R15's deadlock condition).
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU8;
@@ -26,12 +32,16 @@ use std::num::NonZeroU8;
 use super::diag::has_errors;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
+use super::narrow::id32;
 use super::select::Scope;
 use super::trace::{Change, Trace};
-use super::types::{ActId, ActionOrigin, Bounds, Domain, EntId, VarId, VarKind};
-use super::{Checks, TransitionSystem};
+use super::types::{ActId, ActionOrigin, Bounds, Domain, EntId, Ltl, Pred, VarId, VarKind};
+use super::{Checks, ComponentRun, Fairness, PropertyVerdict, TransitionSystem};
 use crate::location::LocatedSpan;
-use crate::model::{EntityKey, RefinesDecl, RefinesLow, SemanticModel, UseCaseKey};
+use crate::model::{
+    CrossConstraintScope, EntityKey, RefinesDecl, RefinesLow, SemanticModel, TemporalFormula,
+    TemporalProperty, UseCaseKey,
+};
 
 /// A pair that cannot be checked as written: a name the high-level model does not have, a
 /// var of it nothing maps, two mapped columns of different domains, a use case of the
@@ -70,6 +80,9 @@ pub struct Pair {
     pub entity_of: Vec<EntId>,
     /// Per key of `H` by its owner var, the owner var of `L` (also in `source`).
     pub owner_of: Vec<(VarId, VarId)>,
+    /// `.variant(...)`: per condition, the entity of `L` it counts the rows of and the
+    /// condition, read on the row as the next `Bound`. Empty without a variant.
+    variant: Vec<(EntId, Pred)>,
 }
 
 /// Why the check failed at a state or a step.
@@ -81,6 +94,12 @@ pub enum FailureKind {
     Step { high: String },
     /// A stutter of `L` that changes the image.
     Stutter,
+    /// A step of a stutter of `L` that changes the state and does not lower the variant: its
+    /// value before and after.
+    Variant { before: u64, after: u64 },
+    /// A step of `L` mapped to use case `high` that changes the state of `L` and not the image
+    /// (not `ImageMoves`); not an error, a reason the liveness transfer stops.
+    Still { high: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +144,44 @@ pub struct Outcome {
     pub stopped: Option<String>,
     /// At most one per action of `L` (and one for the initial states), the first found.
     pub failures: Vec<Failure>,
+    /// With a `.variant(...)`, its check and the side conditions of the liveness transfer.
+    pub live: Option<LiveSide>,
+}
+
+/// What the search of `L` found of the variant and the side conditions of the liveness
+/// transfer (docs/theory/refinement.md, "Liveness under a variant").
+#[derive(Clone, Debug, Default)]
+pub struct LiveSide {
+    /// The steps of a stutter that change the state, each held to the variant.
+    pub stutter_steps: u64,
+    /// The least and the greatest value of the variant on the reached states.
+    pub range: (u64, u64),
+    /// At most one per action of `L`: a step of a stutter that changes the state and does not
+    /// lower the variant (`FailureKind::Variant`). The variant counts rows, so it never goes
+    /// below zero.
+    pub variant_failures: Vec<Failure>,
+    /// The first step of a mapped use case that changes the state and not the image
+    /// (`FailureKind::Still`).
+    pub still: Option<Failure>,
+    /// The first reached state of `L` that no step leaves while its image can move in `H`.
+    pub stuck: Option<Stuck>,
+}
+
+impl LiveSide {
+    /// `VariantCh`: every changing stutter step lowers the variant.
+    pub fn variant_ok(&self) -> bool {
+        self.variant_failures.is_empty()
+    }
+}
+
+/// A reached state of `L` with no step to another state, whose image has one in `H`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stuck {
+    /// The trace of `L` to it.
+    pub trace: Trace,
+    pub image: String,
+    /// The use cases of `H` with a step from the image to another state.
+    pub high: Vec<String>,
 }
 
 impl Outcome {
@@ -165,8 +222,6 @@ pub struct HighCheck {
 /// Why a property of `H` is not transferred.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
-    /// `eventually` or `leads_to`: needs a variant (Theorems R12 to R15).
-    Liveness,
     /// `always`, `stable`, `unchanged` or `precedes`: R2 and R3 cover the safety forms, but
     /// this check does not carry `H`'s properties yet.
     Property,
@@ -185,8 +240,76 @@ pub struct Transfer {
     pub complete: bool,
     /// `H`'s state rules, then its `after` assertions, by name.
     pub checks: Vec<HighCheck>,
-    /// `H`'s temporal properties and `can_reach` goals, which are decided on `L` itself.
+    /// `H`'s `eventually` and `leads_to` properties, and what each says of `L`.
+    pub live: Vec<LiveCheck>,
+    /// `H`'s other temporal properties and `can_reach` goals, which are decided on `L` itself.
     pub kept: Vec<(String, Kept)>,
+}
+
+/// An `eventually` or `leads_to` of `H`, its verdict, and whether it transfers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveCheck {
+    pub name: String,
+    /// It has a `.fair(...)`; `verdict` is decided without it.
+    pub fair: bool,
+    /// `H`'s verdict under `WF_vars(Next)` alone, its `.fair` dropped.
+    pub verdict: HighVerdict,
+    pub transfer: Result<LiveForm, LiveKept>,
+}
+
+/// What a transferred liveness property says of `L`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveForm {
+    /// It holds of `L` under `L`'s `WF_vars(Next)` (R15′, `leadsTo_map_wfNext_ch`).
+    WfNext,
+    /// It holds of every behaviour of `L` that changes state infinitely often (R14′,
+    /// `leadsTo_map_ch`): `L` can stop where `H` can move, so not under `WF_vars(Next)`.
+    Changing,
+}
+
+/// Why an `eventually` or `leads_to` of `H` does not transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveKept {
+    /// The block declares no `.variant(...)`.
+    NoVariant,
+    /// A changing stutter step does not lower the variant.
+    VariantFails,
+    /// A changing step of a mapped use case leaves the image unchanged.
+    Still,
+    /// `H` breaks it under `WF_vars(Next)`, and it has no `.fair`.
+    Broken,
+    /// `H` breaks it without its `.fair(...)`; a verdict under `Fair_P` needs a correspondence
+    /// between the instances of the two models (R13), which `refines` does not have.
+    NeedsFair,
+    /// `H`'s search stopped at a cap, or did not decide it.
+    Undecided,
+}
+
+/// The name of the property the `i`-th condition of `.variant(...)` is built as; no property id
+/// has a space.
+fn variant_name(i: usize) -> String {
+    format!("refines variant {i}")
+}
+
+/// `low` with each condition of its `.variant(...)` as the operand of a property `always(cond)`
+/// over the condition's entity, so the build reads the condition as it reads a property's
+/// operand on a row (D21). `Pair::build` takes the properties out again.
+fn with_variant(low: &SemanticModel, decl: &RefinesDecl) -> SemanticModel {
+    let mut model = low.clone();
+    for (i, term) in decl.variant.iter().enumerate() {
+        model.temporal_properties.push(TemporalProperty {
+            id: variant_name(i),
+            label: term.text.clone(),
+            formula: TemporalFormula::Always(term.cond.clone()),
+            scope: vec![term.entity],
+            scope_semantics: CrossConstraintScope::GlobalProduct,
+            global: false,
+            fair: Vec::new(),
+            present_goal: false,
+            site: term.site.clone(),
+        });
+    }
+    model
 }
 
 impl Transfer {
@@ -194,6 +317,15 @@ impl Transfer {
     /// `H`; none otherwise.
     pub fn transferred(&self) -> impl Iterator<Item = &HighCheck> {
         (self.checks.iter()).filter(move |c| self.refines && c.verdict == HighVerdict::Holds)
+    }
+
+    /// The `eventually` and `leads_to` properties of `H` that hold of `L` read through `π`, and
+    /// in which form; none when `L` does not refine `H`.
+    pub fn live_transferred(&self) -> impl Iterator<Item = (&LiveCheck, LiveForm)> {
+        (self.live.iter()).filter_map(move |c| match (self.refines, c.transfer) {
+            (true, Ok(form)) => Some((c, form)),
+            _ => None,
+        })
     }
 }
 
@@ -231,7 +363,10 @@ impl Pair {
         };
         let block = &decl.site;
         let hb = high_bounds(low, decl, &bounds);
-        let built_low = TransitionSystem::build(low, bounds, &Scope::ALL);
+        let built_low = match decl.variant.is_empty() {
+            true => TransitionSystem::build(low, bounds, &Scope::ALL),
+            false => TransitionSystem::build(&with_variant(low, decl), bounds, &Scope::ALL),
+        };
         let built_high = TransitionSystem::build(high, hb, &Scope::ALL);
         let mut problems = Vec::new();
         for (built, which) in [
@@ -256,7 +391,28 @@ impl Pair {
         if has_errors(&built_low.diags) || has_errors(&built_high.diags) {
             return Err(problems);
         }
-        let (l, h) = (built_low.ts, built_high.ts);
+        let (mut l, h) = (built_low.ts, built_high.ts);
+        // The variant's conditions, out of the properties `with_variant` built them as.
+        let mut variant = Vec::new();
+        for (i, term) in decl.variant.iter().enumerate() {
+            let name = variant_name(i);
+            let built =
+                (l.properties.iter().position(|p| p.name == name)).map(|k| l.properties.remove(k));
+            match built {
+                Some(p) if p.binders.len() == 1 => match p.formula {
+                    Ltl::Always(pred) => variant.push((p.binders[0], pred)),
+                    _ => unreachable!("built as `always`"),
+                },
+                _ => problems.push(at(
+                    "RefinesUnsupported",
+                    format!(
+                        "the variant's condition `{}` reads no entity of this model's lifecycle",
+                        term.text
+                    ),
+                    &term.site,
+                )),
+            }
+        }
         for (ts, which) in [(&l, "this model"), (&h, "the refined model")] {
             if ts.now().is_some() {
                 problems.push(at(
@@ -606,8 +762,19 @@ impl Pair {
                 .map(|e| e.expect("every entity is mapped"))
                 .collect(),
             owner_of,
+            variant,
             low: l,
             high: h,
+        })
+    }
+
+    /// The variant at `s`: the present rows of each condition's entity that meet it, summed.
+    /// `None` without a `.variant(...)`.
+    pub fn variant_value(&self, s: &StateSlice) -> Option<u64> {
+        (!self.variant.is_empty()).then(|| {
+            (self.variant.iter())
+                .map(|(e, cond)| self.low.count_rows(*e, cond, s) as u64)
+                .sum()
         })
     }
 
@@ -631,7 +798,8 @@ impl Pair {
             .collect()
     }
 
-    /// Checks (R-init) and, on a search of `L` under `caps`, (R-step).
+    /// Checks (R-init) and, on a search of `L` under `caps`, (R-step); with a `.variant(...)`,
+    /// on the same search, the variant and the side conditions of the liveness transfer.
     pub fn check(&self, caps: Caps) -> Outcome {
         let (l, h) = (&self.low, &self.high);
         let mut out = Outcome {
@@ -666,11 +834,53 @@ impl Pair {
                 .find(|d| d.diag.severity() == super::Severity::Error)
                 .map(|d| d.diag.name(&[]));
         }
+        let live = !self.variant.is_empty();
+        let mut side = LiveSide::default();
+        // Per reached state: some step leaves it for another state; and its variant.
+        let mut leaves = vec![false; if live { run.states.len() } else { 0 }];
+        let values: Vec<u64> = match live {
+            true => (0..run.states.len())
+                .map(|i| self.variant_value(&run.states.at(i)).unwrap_or(0))
+                .collect(),
+            false => Vec::new(),
+        };
+        if let (Some(lo), Some(hi)) = (values.iter().min(), values.iter().max()) {
+            side.range = (*lo, *hi);
+        }
+        let mut variant_failed: HashSet<ActId> = HashSet::new();
         let mut offered: HashMap<State, Vec<(ActId, State)>> = HashMap::new();
         let mut failed: HashSet<ActId> = HashSet::new();
         for (from, to, act, params) in run.graph().bound_edges() {
             out.steps += 1;
             let label = &self.labels[act.index()];
+            if live && from != to {
+                leaves[from as usize] = true;
+                match label {
+                    Label::Stutter { .. } => {
+                        side.stutter_steps += 1;
+                        let (before, after) = (values[from as usize], values[to as usize]);
+                        if after >= before && variant_failed.insert(act) {
+                            let kind = FailureKind::Variant { before, after };
+                            side.variant_failures.push(self.failure(
+                                &run,
+                                (from, to, act, params),
+                                kind,
+                                Vec::new(),
+                            ));
+                        }
+                    }
+                    Label::Step { name, .. } if side.still.is_none() => {
+                        let s = run.states.at(from as usize);
+                        let t = run.states.at(to as usize);
+                        if self.project(&s) == self.project(&t) {
+                            let kind = FailureKind::Still { high: name.clone() };
+                            side.still =
+                                Some(self.failure(&run, (from, to, act, params), kind, Vec::new()));
+                        }
+                    }
+                    Label::Step { .. } => {}
+                }
+            }
             if matches!(label, Label::Stutter { discharged: true }) {
                 out.discharged_steps += 1;
                 continue;
@@ -701,47 +911,93 @@ impl Pair {
             if !failed.insert(act) {
                 continue;
             }
-            // The trace of `L` to `s`, then the step.
-            let path = run.path_to(from);
-            let first = path.first().map_or(from, |e| e.from);
-            let mut steps: Vec<super::reduce::Step> = (path.iter())
-                .map(|e| {
-                    let (a, p) = run.step(e);
-                    (a, p.into(), run.states.at(e.to as usize).into())
-                })
-                .collect();
-            let image_trace = (steps.iter())
-                .filter_map(|(a, ..)| match &self.labels[a.index()] {
-                    Label::Step { name, .. } => Some(name.clone()),
-                    Label::Stutter { .. } => None,
-                })
-                .collect();
-            steps.push((act, params.into(), t.into()));
-            let start: State = run.states.at(first as usize).into();
-            let offered_here = match &kind {
-                FailureKind::Step { .. } => {
-                    let acts = match label {
-                        Label::Step { high, .. } => &self.high_acts[high],
-                        Label::Stutter { .. } => unreachable!("a step failure has a mapped label"),
-                    };
+            let offered_here = match label {
+                Label::Step { high, .. } => {
+                    let acts = &self.high_acts[high];
                     (offered[&ps].iter())
                         .filter(|(a, _)| acts.contains(a))
                         .map(|(_, n)| h.changes(&ps, n, |_, _| None))
                         .collect()
                 }
-                _ => Vec::new(),
+                Label::Stutter { .. } => Vec::new(),
             };
-            out.failures.push(Failure {
-                kind,
-                action: l.actions()[act.index()].name.clone(),
-                trace: l.trace_from(&start, &steps),
-                image_trace,
-                image: self.show_high(&ps),
-                image_change: h.changes(&ps, &pt, |_, _| None),
-                offered: offered_here,
-            });
+            out.failures
+                .push(self.failure(&run, (from, to, act, params), kind, offered_here));
+        }
+        if live {
+            // R15's deadlock condition: a reached state no step leaves, whose image has a
+            // step of `H` to another state.
+            for (i, _) in leaves.iter().enumerate().filter(|(_, leaves)| !**leaves) {
+                let ps = self.project(&run.states.at(i));
+                let mut high: Vec<String> = (h.moves(&ps))
+                    .filter(|m| m.next != ps)
+                    .map(|m| h.actions()[m.act.index()].name.clone())
+                    .collect();
+                if high.is_empty() {
+                    continue;
+                }
+                high.sort();
+                high.dedup();
+                let path = run.path_to(id32(i));
+                let first = path.first().map_or(id32(i), |e| e.from);
+                let steps: Vec<super::reduce::Step> = (path.iter())
+                    .map(|e| {
+                        let (a, p) = run.step(e);
+                        (a, p.into(), run.states.at(e.to as usize).into())
+                    })
+                    .collect();
+                let start: State = run.states.at(first as usize).into();
+                side.stuck = Some(Stuck {
+                    trace: l.trace_from(&start, &steps),
+                    image: self.show_high(&ps),
+                    high,
+                });
+                break;
+            }
+            out.live = Some(side);
         }
         out
+    }
+
+    /// The failure `kind` of the step `from → to` by `act` bound to `params`: the trace of `L`
+    /// to `from` and the step, the image of the trace before it in `H` (R4), and what the step
+    /// does to the image.
+    fn failure(
+        &self,
+        run: &ComponentRun,
+        (from, to, act, params): (u32, u32, ActId, &[u8]),
+        kind: FailureKind,
+        offered: Vec<Vec<super::Change>>,
+    ) -> Failure {
+        let (l, h) = (&self.low, &self.high);
+        let ps = self.project(&run.states.at(from as usize));
+        let t: State = run.states.at(to as usize).into();
+        let pt = self.project(&t);
+        let path = run.path_to(from);
+        let first = path.first().map_or(from, |e| e.from);
+        let mut steps: Vec<super::reduce::Step> = (path.iter())
+            .map(|e| {
+                let (a, p) = run.step(e);
+                (a, p.into(), run.states.at(e.to as usize).into())
+            })
+            .collect();
+        let image_trace = (steps.iter())
+            .filter_map(|(a, ..)| match &self.labels[a.index()] {
+                Label::Step { name, .. } => Some(name.clone()),
+                Label::Stutter { .. } => None,
+            })
+            .collect();
+        steps.push((act, params.into(), t));
+        let start: State = run.states.at(first as usize).into();
+        Failure {
+            kind,
+            action: l.actions()[act.index()].name.clone(),
+            trace: l.trace_from(&start, &steps),
+            image_trace,
+            image: self.show_high(&ps),
+            image_change: h.changes(&ps, &pt, |_, _| None),
+            offered,
+        }
     }
 
     /// Decides `H`'s state rules and `after` assertions by its own search under `caps`, at
@@ -750,10 +1006,21 @@ impl Pair {
     /// what does not"): with `L ⊑ʳ_{π,g} H`, a state rule `P` of `H` that holds on `Reach(H)`
     /// holds as `P ∘ π` on `Reach(L)` (Theorem R2), and an `after(b).assert(ψ)` that holds on
     /// `H` holds after every step of `L` mapped to `b` that changes the image (Corollary R3a).
-    /// `H`'s temporal properties and `can_reach` goals are listed as not transferred.
+    ///
+    /// `H`'s `eventually` and `leads_to` properties are decided on the same search under
+    /// `WF_vars(Next)` alone, each with its `.fair(...)` dropped, and one that holds there holds
+    /// of `L` read through `π` when the variant and the side conditions held on `L`'s search
+    /// (`LiveSide`): under `L`'s `WF_vars(Next)` with R15's deadlock condition (R15′), and
+    /// otherwise on every behaviour of `L` that never stops (R14′). Its other temporal
+    /// properties and `can_reach` goals are listed as not transferred.
     pub fn transfer(&self, out: &Outcome, caps: Caps) -> Transfer {
         let h = &self.high;
-        let run = h.clone().run_checking(caps.without_views(), Checks::All);
+        // `WF_vars(Next)` alone: per-instance fairness is not carried (R13).
+        let mut plain = h.clone();
+        let fair: Vec<bool> = (plain.properties.iter_mut())
+            .map(|p| !std::mem::take(&mut p.fair).is_empty())
+            .collect();
+        let run = plain.run_checking(caps.without_views(), Checks::All);
         let broken: HashMap<&str, &super::StateDiag> = (run.diags.iter())
             .filter_map(|d| match &d.diag {
                 super::StateDiag::ConstraintViolated { name, .. }
@@ -802,21 +1069,45 @@ impl Pair {
                 verdict: verdict(&a.name),
             });
         }
-        let mut kept: Vec<(String, Kept)> = (h.properties().iter())
-            .map(|p| {
-                let why = match p.formula.kind().is_liveness() {
-                    true => Kept::Liveness,
-                    false => Kept::Property,
-                };
-                (p.name.clone(), why)
-            })
-            .collect();
+        let side = out.live.as_ref();
+        let mut live = Vec::new();
+        let mut kept = Vec::new();
+        for (i, p) in h.properties().iter().enumerate() {
+            if !p.formula.kind().is_liveness() {
+                kept.push((p.name.clone(), Kept::Property));
+                continue;
+            }
+            let verdict = match run.decide_liveness(i, Fairness::WfNext) {
+                Ok(PropertyVerdict::Holds) => HighVerdict::Holds,
+                Ok(PropertyVerdict::Violated(d)) => HighVerdict::Broken(d),
+                Ok(PropertyVerdict::Undecided | PropertyVerdict::Fault(_)) | Err(_) => {
+                    HighVerdict::Undecided
+                }
+            };
+            let transfer = match (side, &verdict) {
+                (None, _) => Err(LiveKept::NoVariant),
+                (Some(s), _) if !s.variant_ok() => Err(LiveKept::VariantFails),
+                (Some(s), _) if s.still.is_some() => Err(LiveKept::Still),
+                (_, HighVerdict::Broken(_)) if fair[i] => Err(LiveKept::NeedsFair),
+                (_, HighVerdict::Broken(_)) => Err(LiveKept::Broken),
+                (_, HighVerdict::Undecided) => Err(LiveKept::Undecided),
+                (Some(s), HighVerdict::Holds) if s.stuck.is_some() => Ok(LiveForm::Changing),
+                (Some(_), HighVerdict::Holds) => Ok(LiveForm::WfNext),
+            };
+            live.push(LiveCheck {
+                name: p.name.clone(),
+                fair: fair[i],
+                verdict,
+                transfer,
+            });
+        }
         kept.extend((h.reach_properties().iter()).map(|r| (r.name.clone(), Kept::CanReach)));
         Transfer {
             refines: out.refines(),
             states: run.states.len(),
             complete: run.complete,
             checks,
+            live,
             kept,
         }
     }
