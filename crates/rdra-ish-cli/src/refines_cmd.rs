@@ -392,10 +392,14 @@ fn check_invariant(
         );
     }
     eprintln!(
-        "invariant: held to the native moves of {} states and {} moves of this model at these bounds{}{}",
-        v.states,
+        "invariant: the lifted conditions held to {} native moves of this model at these bounds, from the {} states its search reaches{} and {}{}",
         v.moves,
+        v.states,
         if v.complete { "" } else { " (capped)" },
+        match v.kept_states {
+            Some(n) => format!("the {n} states where the invariant and its lemmas hold, reached or not"),
+            None => "not from the states the search does not reach (too many to read)".to_string(),
+        },
         match v.missed {
             0 => String::new(),
             n => format!("; {n} matched steps the lifted match misses"),

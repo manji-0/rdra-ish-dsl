@@ -149,7 +149,7 @@ fn the_sample_refines_for_any_number_of_rows_with_z3() {
     for line in [
         "invariant: inductive: Order.paid == true when Order.request == waiting, Order.status == placed",
         "invariant: Definition P under the invariant: initial states: map to initial states; RecvPlaceAck -> Place: holds; RecvConfirmOk -> Confirm: holds; Open -> Open: holds; Pay -> Pay: holds; SendPlace, SendConfirm: stutters discharged by their write sets (Lemma P2)",
-        "invariant: held to the native moves of 7 states and 8 moves of this model at these bounds",
+        "invariant: the lifted conditions held to 18 native moves of this model at these bounds, from the 7 states its search reaches and the 12 states where the invariant and its lemmas hold, reached or not",
     ] {
         assert!(stderr.contains(line), "{line}\n{stderr}");
     }

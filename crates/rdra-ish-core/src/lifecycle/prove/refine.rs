@@ -51,6 +51,9 @@ use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::types::{ActId, EntId, GuardWhy, Pred, VarId};
 use crate::lifecycle::TransitionSystem;
 
+/// Calls its argument with each state of a set; `false` when the set is too large to read.
+pub type Universe<'a> = dyn Fn(&mut dyn FnMut(&StateSlice)) -> bool + 'a;
+
 /// What an action of `L` maps to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -81,6 +84,10 @@ pub struct Spec<'a> {
     pub invariant: &'a [usize],
     /// `π` on native states.
     pub project: &'a dyn Fn(&StateSlice) -> State,
+    /// Calls its argument with every state of `L` at its bounds whose absent rows hold base
+    /// values (`refines.rs::Pair::check_bounded`'s universe); `false` when there are too many
+    /// to read.
+    pub universe: &'a Universe<'a>,
 }
 
 /// The verdict of one query.
@@ -115,6 +122,10 @@ pub struct Validated {
     /// Moves of a mapped action that `H` matches and the lifted match does not: not a fault
     /// (the binding of params is incomplete), but such a move would fail the query.
     pub missed: usize,
+    /// The states of `L` at its bounds, reached or not, where the kept set holds, from which
+    /// the moves were read as well; `None` when there were too many, or the queries were not
+    /// asked.
+    pub kept_states: Option<usize>,
 }
 
 /// What the check found.
@@ -246,6 +257,7 @@ fn matches(spec: &Spec, a: ActId, b: ActId) -> Result<Vec<Expr>, Unsupported> {
             )));
         }
     }
+    let planted_guards = crate::lifecycle::explore::symmetry::dropped("refines_lift_guards");
     let mut out = Vec::new();
     for binding in bindings {
         let mut quantified = Vec::new();
@@ -275,6 +287,8 @@ fn matches(spec: &Spec, a: ActId, b: ActId) -> Result<Vec<Expr>, Unsupported> {
         let mut parts = Vec::new();
         for c in &terms.commands {
             match c {
+                // A planted fault for the tests: the refined model's guards dropped.
+                Command::Assert(_) if planted_guards => {}
                 Command::Assert(e) => parts.push(lift(spec, e, &params, &fresh)),
                 Command::DefineFun(f, xs, body) if f.name != "now_n" => {
                     let k = numbered(f.name.strip_suffix("_n").unwrap_or(""), "v")
@@ -427,7 +441,9 @@ pub fn prove_refinement<S: Solver + Send>(
     };
 
     // (a) and (b), under the kept set, once the invariant is proved inductive.
-    if out.inductive() && proof_ok(&out.proof) {
+    let mut kept: Vec<Expr> = Vec::new();
+    let asked = out.inductive() && proof_ok(&out.proof);
+    if asked {
         let mut hyps = Script::default();
         let proved = (out.proof.rules.iter()).map(|r| {
             let inv = &l.invariants()[r.inv];
@@ -439,7 +455,10 @@ pub fn prove_refinement<S: Solver + Send>(
         });
         for f in proved.chain(lemmas.iter().map(|(_, f)| f.clone())) {
             match enc.holds(&f, Frame::Pre) {
-                Ok(e) => hyps.push(Command::Assert(e)),
+                Ok(e) => {
+                    hyps.push(Command::Assert(e.clone()));
+                    kept.push(e);
+                }
                 Err(_) => unreachable!("a kept formula encodes"),
             }
         }
@@ -498,12 +517,10 @@ pub fn prove_refinement<S: Solver + Send>(
         })
         .collect();
     faults.extend(encode::compare_faults(h, &guards));
-    let (validated, found) = validate(spec, &goals, init_goal.as_ref().ok(), cap);
+    let kept = asked.then_some(kept.as_slice());
+    let (validated, found) = validate(spec, &goals, init_goal.as_ref().ok(), kept, cap);
     faults.extend(found);
     out.validated = validated;
-    if crate::lifecycle::explore::symmetry::dropped("refines_inv_fault") {
-        faults.push("a planted fault".to_string());
-    }
     out.faults = faults;
     Ok(out)
 }
@@ -515,10 +532,16 @@ fn proof_ok(p: &Proof) -> bool {
 
 /// Holds the lifted goals to the native moves of a search of `L` at its bounds, up to `cap`
 /// moves (module doc): the faults found.
+///
+/// Where the queries were asked under the kept set `kept`, the same is read on the moves from
+/// every state of `L` at its bounds where `kept` holds, reached or not (`Spec::universe`): the
+/// states the queries range over at these bounds. So a lifted condition that holds of a move
+/// `H` does not match is a fault there too, not only on the moves a search reaches.
 fn validate(
     spec: &Spec,
     goals: &[Option<Result<Expr, Unsupported>>],
     init: Option<&Expr>,
+    kept: Option<&[Expr]>,
     cap: usize,
 ) -> (Validated, Vec<String>) {
     use super::smt::eval::{eval_in, Val};
@@ -548,6 +571,36 @@ fn validate(
             queue.push_back(s);
         }
     }
+    // Each move from `s` held to the lifted goal of its action; the moves, for the search.
+    let moves_from = |s: &StateSlice, out: &mut Validated, faults: &mut Vec<String>| {
+        let ps = (spec.project)(s);
+        let high_moves: Vec<(ActId, State)> = h.moves(&ps).map(|m| (m.act, m.next)).collect();
+        let moves: Vec<_> = l.moves(s).collect();
+        for m in &moves {
+            out.moves += 1;
+            let a = m.act.index();
+            let Some(Ok(goal)) = &goals[a] else { continue };
+            let pt = (spec.project)(&m.next);
+            let native = match &spec.targets[a] {
+                Target::Step(bs) => high_moves.iter().any(|(b, n)| bs.contains(b) && *n == pt),
+                _ => pt == ps,
+            };
+            let model = encode::Model::step(l, s, &m.params, &m.next);
+            let name = &l.actions()[a].name;
+            match (eval(goal, &model), &spec.targets[a]) {
+                (Ok(true), _) if !native => faults.push(format!(
+                    "the lifted condition of {name} holds of a move the refined model does not match"
+                )),
+                (Ok(false), Target::Step(_)) if native => out.missed += 1,
+                (Ok(false), _) if native => faults.push(format!(
+                    "the lifted condition of the stutter {name} fails on a move that leaves the image"
+                )),
+                (Ok(_), _) => {}
+                (Err(why), _) => faults.push(format!("the lifted condition of {name}: {why}")),
+            }
+        }
+        moves
+    };
     out.complete = true;
     while let Some(s) = queue.pop_front() {
         if out.moves >= cap {
@@ -555,36 +608,27 @@ fn validate(
             break;
         }
         out.states += 1;
-        let ps = (spec.project)(&s);
-        let high_moves: Vec<(ActId, State)> = h.moves(&ps).map(|m| (m.act, m.next)).collect();
-        for m in l.moves(&s) {
-            out.moves += 1;
-            let a = m.act.index();
-            if let Some(Ok(goal)) = &goals[a] {
-                let pt = (spec.project)(&m.next);
-                let native = match &spec.targets[a] {
-                    Target::Step(bs) => high_moves.iter().any(|(b, n)| bs.contains(b) && *n == pt),
-                    _ => pt == ps,
-                };
-                let model = encode::Model::step(l, &s, &m.params, &m.next);
-                let name = &l.actions()[a].name;
-                match (eval(goal, &model), &spec.targets[a]) {
-                    (Ok(true), _) if !native => faults.push(format!(
-                        "the lifted condition of {name} holds of a move the refined model does not match"
-                    )),
-                    (Ok(false), Target::Step(_)) if native => out.missed += 1,
-                    (Ok(false), _) if native => faults.push(format!(
-                        "the lifted condition of the stutter {name} fails on a move that leaves the image"
-                    )),
-                    (Ok(_), _) => {}
-                    (Err(why), _) => faults.push(format!("the lifted condition of {name}: {why}")),
-                }
-            }
+        for m in moves_from(&s, &mut out, &mut faults) {
             if seen.insert(m.next.clone()) {
                 queue.push_back(m.next);
             }
         }
     }
+    // Every state of the bounds where the kept set holds.
+    if let Some(kept) = kept {
+        let mut n = 0;
+        let read = (spec.universe)(&mut |s: &StateSlice| {
+            let holds = kept
+                .iter()
+                .all(|k| eval(k, &encode::Model::of(l, s)) == Ok(true));
+            if holds {
+                n += 1;
+                moves_from(s, &mut out, &mut faults);
+            }
+        });
+        out.kept_states = read.then_some(n);
+    }
+    faults.sort();
     faults.dedup();
     (out, faults)
 }

@@ -222,7 +222,37 @@ theorem refinesReach_iff_inv :
   · rintro ⟨hinit, I, hI0, hI, hstep⟩
     exact refinesReach_of_inv hinit hI0 hI hstep
 
+/-- An inductive invariant holds on every reachable state: `Reach(L) ⊆ I`. -/
+theorem reach_of_inv {I : σL → Prop} (hI0 : ∀ s, L.init s → I s)
+    (hI : ∀ s a t, I s → L.step s a t → I t) : L.Holds I := by
+  intro s hs
+  induction hs with
+  | init h0 => exact hI0 _ h0
+  | step _ hst ih => exact hI _ _ _ ih hst
+
+/-- **Safety transfer through an invariant (R6, then R2).** With the local check of R6 on an
+inductive invariant `I`, a state predicate that holds on `Reach(H)` holds, read through `f`, on
+`Reach(L)`: `I ⊇ Reach(L)` is all the transfer needs of `I`. -/
+theorem holds_of_inv {I : σL → Prop} (hinit : ∀ s, L.init s → H.init (f s))
+    (hI0 : ∀ s, L.init s → I s) (hI : ∀ s a t, I s → L.step s a t → I t)
+    (hstep : ∀ s a t, I s → L.step s a t → StepOpt H (f s) (g a) (f t))
+    {P : σH → Prop} (hP : H.Holds P) : L.Holds (fun s => P (f s)) :=
+  holds_map (refinesReach_of_inv hinit hI0 hI hstep) hP
+
 end Refine
+
+/-- **At every bound.** For two families of systems indexed by a bound `b` (a number of rows
+per entity, an Int range), a refinement at each bound and a state predicate of `H` that holds
+at each bound give the predicate, read through the map, on the reachable states of `L` at each
+bound. This is how a refinement proved for any number of rows (Theorem R6 with an invariant,
+by z3) and a rule of `H` proved for any number of rows compose: R2 at every bound, with no
+bound shared between the two proofs but the one both hold at. -/
+theorem holds_map_family {B : Type u} {σL : B → Type v} {αL : Type w} {σH : B → Type x}
+    {αH : Type y} {L : ∀ b, LTS (σL b) αL} {H : ∀ b, LTS (σH b) αH} {f : ∀ b, σL b → σH b}
+    {g : αL → Option αH} (h : ∀ b, RefinesReach (L b) (H b) (f b) g)
+    {P : ∀ b, σH b → Prop} (hP : ∀ b, (H b).Holds (P b)) :
+    ∀ b, (L b).Holds (fun s => P b (f b s)) :=
+  fun b => holds_map (h b) (hP b)
 
 /-! ## Transitivity -/
 

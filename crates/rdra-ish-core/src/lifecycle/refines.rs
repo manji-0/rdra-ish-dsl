@@ -441,6 +441,10 @@ impl Bounded {
     }
 }
 
+/// The most states of the universe of `check_bounded` the translation validation of
+/// `prove_local` reads.
+const UNIVERSE_TV: usize = 200_000;
+
 /// A bounded check that skips its closure (`Leaves`), for the consistency check's plant only.
 fn planted_open() -> bool {
     super::explore::symmetry::dropped("refines_inv_open")
@@ -979,7 +983,15 @@ impl Pair {
     ) -> Result<prove::Refinement, prove::SolverError> {
         let targets = self.targets();
         let project = |s: &StateSlice| self.project(s);
+        let universe = |f: &mut dyn FnMut(&StateSlice)| match self.universe() <= UNIVERSE_TV {
+            true => {
+                self.each_state(f);
+                true
+            }
+            false => false,
+        };
         let spec = prove::Spec {
+            universe: &universe,
             low: &self.low,
             high: &self.high,
             low_twin: self.low_twin.as_ref(),
@@ -1075,14 +1087,61 @@ impl Pair {
             return out;
         }
         out.complete = true;
+        let mut failed: HashSet<(ActId, u8)> = HashSet::new();
+        let mut offered: HashMap<State, Vec<(ActId, State)>> = HashMap::new();
+        self.each_state(&mut |s: &StateSlice| {
+            if !self.invariant_holds(s) {
+                return;
+            }
+            out.states += 1;
+            let ps = self.project(s);
+            for m in l.moves(s) {
+                out.moves += 1;
+                let mut fail = |kind: LocalKind, tag: u8, out: &mut Bounded| {
+                    if failed.insert((m.act, tag)) {
+                        out.failures.push(LocalFailure {
+                            kind,
+                            action: l.actions()[m.act.index()].name.clone(),
+                            state: show(l, s),
+                            next: show(l, &m.next),
+                        });
+                    }
+                };
+                if !planted_open() && !self.invariant_holds(&m.next) {
+                    fail(LocalKind::Leaves, 0, &mut out);
+                }
+                let pt = self.project(&m.next);
+                match &self.labels[m.act.index()] {
+                    Label::Stutter { discharged: true } => {}
+                    Label::Stutter { discharged: false } => {
+                        if pt != ps {
+                            fail(LocalKind::Stutter, 1, &mut out);
+                        }
+                    }
+                    Label::Step { high, name } => {
+                        let acts = &self.high_acts[high];
+                        let moves = offered
+                            .entry(ps.clone())
+                            .or_insert_with(|| h.moves(&ps).map(|m| (m.act, m.next)).collect());
+                        if !moves.iter().any(|(a, n)| acts.contains(a) && *n == pt) {
+                            fail(LocalKind::Step { high: name.clone() }, 1, &mut out);
+                        }
+                    }
+                }
+            }
+        });
+        out
+    }
+
+    /// Calls `f` with every state of the universe of `check_bounded` (`row_options`), in turn.
+    fn each_state(&self, f: &mut dyn FnMut(&StateSlice)) {
+        let l = &self.low;
         let opts = self.row_options();
         // The cells: per entity, per slot, an index into its rows.
         let cells: Vec<(usize, usize)> = (l.entity_ids().enumerate())
             .flat_map(|(k, e)| (0..l.slots(e)).map(move |slot| (k, slot)))
             .collect();
         let mut pick = vec![0usize; cells.len()];
-        let mut failed: HashSet<(ActId, u8)> = HashSet::new();
-        let mut offered: HashMap<State, Vec<(ActId, State)>> = HashMap::new();
         loop {
             let state = l.state_from(|v, slot| {
                 let e = l.var_entity(v)?;
@@ -1092,49 +1151,14 @@ impl Pair {
                 let at = vars.iter().position(|x| *x == v)?;
                 Some(rows[pick[c]][at])
             });
-            if let Some(s) = state.filter(|s| self.invariant_holds(s)) {
-                out.states += 1;
-                let ps = self.project(&s);
-                for m in l.moves(&s) {
-                    out.moves += 1;
-                    let mut fail = |kind: LocalKind, tag: u8, out: &mut Bounded| {
-                        if failed.insert((m.act, tag)) {
-                            out.failures.push(LocalFailure {
-                                kind,
-                                action: l.actions()[m.act.index()].name.clone(),
-                                state: show(l, &s),
-                                next: show(l, &m.next),
-                            });
-                        }
-                    };
-                    if !planted_open() && !self.invariant_holds(&m.next) {
-                        fail(LocalKind::Leaves, 0, &mut out);
-                    }
-                    let pt = self.project(&m.next);
-                    match &self.labels[m.act.index()] {
-                        Label::Stutter { discharged: true } => {}
-                        Label::Stutter { discharged: false } => {
-                            if pt != ps {
-                                fail(LocalKind::Stutter, 1, &mut out);
-                            }
-                        }
-                        Label::Step { high, name } => {
-                            let acts = &self.high_acts[high];
-                            let moves = offered
-                                .entry(ps.clone())
-                                .or_insert_with(|| h.moves(&ps).map(|m| (m.act, m.next)).collect());
-                            if !moves.iter().any(|(a, n)| acts.contains(a) && *n == pt) {
-                                fail(LocalKind::Step { high: name.clone() }, 1, &mut out);
-                            }
-                        }
-                    }
-                }
+            if let Some(s) = state {
+                f(&s);
             }
             // The next pick, as an odometer over the cells.
             let mut i = 0;
             loop {
                 if i == cells.len() {
-                    return out;
+                    return;
                 }
                 pick[i] += 1;
                 if pick[i] < opts[cells[i].0].1.len() {

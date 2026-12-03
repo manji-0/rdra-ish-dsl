@@ -511,4 +511,137 @@ theorem check_precedes {L H : Model} {βL βH : Bounds} {π : State → State}
     h0 (by simpa using hp)
   simpa using this
 
+/-! ## The refinement by an invariant (Theorem R6)
+
+`refines(..).invariant(..)` declares an invariant of `L`: per condition, an entity of `L` and a
+predicate on its rows that every present row meets (`Inv`). `checkInv` is Theorem R6 with it, on
+a list `U` of states of `L`: (R-init); every initial state meets the invariant and is in `U`;
+from every state of `U` that meets it, every step reaches a state of `U` that meets it and
+meets (R-step). `checkInv_sound` makes a passing check `RefinesReach`, whatever `U` is;
+`lake exe refines-check` takes for `U` every state of `L` at the bounds whose absent rows hold
+base values (`wfStates`), as `rdra-ish refines --bounded` enumerates them, and holds
+Rust's bounded verdict to Lean's. `checkInv_reach` gives `Reach(L) ⊆ I`, and `checkInv_rule`
+the transfer of a rule of `H` (R2), as `check_rule` does for the search. -/
+
+/-- An invariant of `L`: per condition, an entity of `L` by index and a predicate on its rows. -/
+abbrev Inv := List (Nat × Expr)
+
+/-- Every present row of each condition's entity meets it. -/
+def Inv.holds (I : Inv) (s : State) : Bool :=
+  I.all fun t => (s.rows t.1).all fun r => r.ex != .present || t.2.eval r
+
+/-- Theorem R6 with the invariant `inv`, on the states `U`. -/
+def checkInv (L H : Model) (βL βH : Bounds) (π : State → State) (g : String → Option String)
+    (inv : State → Bool) (U : List State) : Bool :=
+  initOk L H βL βH π &&
+  (L.inits βL).all (fun s => inv s && decide (s ∈ U)) &&
+  U.all (fun s => !inv s || (L.succ βL.intMax s).all fun lt => inv lt.2 && decide (lt.2 ∈ U)) &&
+  U.all (fun s => !inv s || (L.succ βL.intMax s).all (stepOk L H βH π g s))
+
+/-- A step of `namedLts L` whose (R-step) check passes is a `StepOpt` of `H`. -/
+theorem stepOpt_of_stepOk {L H : Model} {βH : Bounds} {π : State → State}
+    {g : String → Option String} {s t : State} {l : Label} {a : Act}
+    (ha : L.acts[l.act]? = some a) (hok : stepOk L H βH π g s (l, t) = true) :
+    StepOpt (namedLts H βH) (π s) (g a.name) (π t) := by
+  simp only [stepOk, ha] at hok
+  cases hg : g a.name with
+  | none =>
+    rw [hg] at hok
+    exact (beq_iff_eq.mp hok)
+  | some b =>
+    rw [hg] at hok
+    obtain ⟨⟨l', t'⟩, hmem, hmatch⟩ := List.any_eq_true.mp hok
+    simp only [Bool.and_eq_true, beq_iff_eq] at hmatch
+    obtain ⟨hname, rfl⟩ := hmatch
+    cases ha' : H.acts[l'.act]? with
+    | none => rw [ha'] at hname; cases hname
+    | some a' =>
+      rw [ha'] at hname
+      simp only [Option.map_some, Option.some.injEq] at hname
+      exact ⟨l', a', hmem, ha', hname⟩
+
+/-- **Soundness of the check by an invariant.** A passing `checkInv` is a refinement of `H` by
+`L` from the reachable states of `L`, by Theorem R6 with the invariant `· ∈ U ∧ inv ·`. -/
+theorem checkInv_sound {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {inv : State → Bool} {U : List State}
+    (h : checkInv L H βL βH π g inv U = true) :
+    RefinesReach (namedLts L βL) (namedLts H βH) π g := by
+  simp only [checkInv, initOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨hinit, hI0⟩, hclosed⟩, hsteps⟩ := h
+  refine refinesReach_of_inv (I := fun s => s ∈ U ∧ inv s = true) ?_ ?_ ?_ ?_
+  · intro s hs
+    exact hinit s hs
+  · intro s hs
+    exact ⟨(hI0 s hs).2, (hI0 s hs).1⟩
+  · rintro s n t ⟨hU, hinv⟩ ⟨l, a, hst, -, -⟩
+    have hc := hclosed s hU
+    simp only [hinv, Bool.not_true, Bool.false_or, List.all_eq_true, Bool.and_eq_true,
+      decide_eq_true_eq] at hc
+    exact ⟨(hc (l, t) hst).2, (hc (l, t) hst).1⟩
+  · rintro s n t ⟨hU, hinv⟩ ⟨l, a, hst, ha, rfl⟩
+    have hc := hsteps s hU
+    simp only [hinv, Bool.not_true, Bool.false_or, List.all_eq_true] at hc
+    exact stepOpt_of_stepOk ha (hc (l, t) hst)
+
+/-- **`I ⊇ Reach`.** With a passing `checkInv`, every reachable state of `L` meets the
+invariant. -/
+theorem checkInv_reach {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {inv : State → Bool} {U : List State}
+    (h : checkInv L H βL βH π g inv U = true) :
+    (namedLts L βL).Holds (fun s => inv s = true) := by
+  simp only [checkInv, initOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨-, hI0⟩, hclosed⟩, -⟩ := h
+  have : (namedLts L βL).Holds (fun s => s ∈ U ∧ inv s = true) := by
+    refine reach_of_inv ?_ ?_
+    · intro s hs
+      exact ⟨(hI0 s hs).2, (hI0 s hs).1⟩
+    · rintro s n t ⟨hU, hinv⟩ ⟨l, a, hst, -, -⟩
+      have hc := hclosed s hU
+      simp only [hinv, Bool.not_true, Bool.false_or, List.all_eq_true, Bool.and_eq_true,
+        decide_eq_true_eq] at hc
+      exact ⟨(hc (l, t) hst).2, (hc (l, t) hst).1⟩
+  exact fun s hs => (this s hs).2
+
+/-- **Rule transfer through the invariant (R6, then R2).** With a passing `checkInv`, a state
+rule of `H` that holds on a closed list of its states holds, read through `π`, on every
+reachable state of `L`. -/
+theorem checkInv_rule {L H : Model} {βL βH : Bounds} {π : State → State}
+    {g : String → Option String} {inv : State → Bool} {U J : List State} {r : Rule}
+    (h : checkInv L H βL βH π g inv U = true) (hc : closed H βH J = true)
+    (hr : ruleOn H J r = true) :
+    (namedLts L βL).Holds (fun s => H.ruleHolds (π s) r.body = true) := by
+  refine holds_map (checkInv_sound h) (P := fun x => H.ruleHolds x r.body = true) ?_
+  intro x hx
+  simp only [ruleOn, List.all_eq_true] at hr
+  exact hr x (reach_mem_of_closed hc hx)
+
+/-- The rows a slot of entity `e` may hold in the states the bounded check by an invariant
+ranges over, as `rdra-ish refines --bounded` enumerates them (`Pair::row_options`): absent with
+every column and owner at base, present with any value of each column and any owner, deleted
+with its columns at base and any owner. A column the lifecycle never reads has no values in the
+deep model and keeps its base, as it has no variable in Rust's. -/
+def rowOptions (β : Bounds) (e : Ent) : List Row :=
+  let owners := cartesian (e.keys.map fun k =>
+    (if k.optional then [none] else []) ++ (List.range (β.slots k.parent)).map some)
+  let absent : Row := { ex := .absent, vals := e.baseVals, owners := e.keys.map (·.base) }
+  -- A column of no declared value is one the lifecycle never reads (a key column, or an unread
+  -- one): it keeps its base.
+  let dom (c : Col) := match c.ty with
+    | .enum [] => [c.base]
+    | _ => c.domain β.intMax
+  let present := (cartesian (e.cols.map dom)).flatMap fun vals =>
+    owners.map fun os => ({ ex := .present, vals, owners := os } : Row)
+  let deleted := owners.map fun os => ({ ex := .deleted, vals := e.baseVals, owners := os } : Row)
+  absent :: (present ++ deleted)
+
+/-- The number of states of `wfStates`, without building them. -/
+def wfStatesSize (M : Model) (β : Bounds) : Nat :=
+  M.ents.zipIdx.foldl (fun n (e, ei) => n * (rowOptions β e).length ^ β.slots ei) 1
+
+/-- Every state of `M` at `β` whose rows are among `rowOptions`: the states the bounded check by
+an invariant ranges over. -/
+def wfStates (M : Model) (β : Bounds) : List State :=
+  cartesian <| M.ents.zipIdx.map fun (e, ei) =>
+    cartesian <| (List.range (β.slots ei)).map fun _ => rowOptions β e
+
 end RdraIsh.Deep.Refines

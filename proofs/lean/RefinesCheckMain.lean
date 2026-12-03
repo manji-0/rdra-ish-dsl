@@ -55,6 +55,29 @@ open Lean RdraIsh.Deep RdraIsh.Deep.Refines
 
 deriving instance FromJson for Proj
 
+/-- Rust's check by the invariant at these bounds, on its states (`Pair::check_bounded`). -/
+structure RustBounded where
+  refines : Bool
+  init : Bool
+  initOutside : Bool
+  /-- The actions with a step from a state of the invariant to a state outside it. -/
+  leaves : List String
+  /-- The actions with a step from a state of the invariant that fails (R-step). -/
+  failing : List String
+  deriving FromJson
+
+/-- Rust's check by the invariant with z3, for any number of rows (`Pair::prove_local`). -/
+structure RustZ3 where
+  refines : Bool
+  /-- The invariant is proved inductive. -/
+  proved : Bool
+  deriving FromJson
+
+structure RustInv where
+  bounded : Option RustBounded
+  z3 : Option RustZ3
+  deriving FromJson
+
 structure Rust where
   refines : Bool
   init : Bool
@@ -81,6 +104,8 @@ structure Rust where
   its behaviours that never stop (R14′). -/
   live : List String
   liveChanging : List String
+  /-- With an invariant: its checks. -/
+  inv : Option RustInv
   deriving FromJson
 
 structure Line where
@@ -93,6 +118,7 @@ structure Line where
   proj : Proj
   acts : List (String × Option String)
   variant : Option Measure
+  invariant : Option Inv
   rust : Rust
   deriving FromJson
 
@@ -246,6 +272,70 @@ def liveDiffers (l : Line) (verdict : Bool) : List String := Id.run do
       | none => wrong := wrong ++ [s!"direct: the high-level model has no liveness property {n}"]
   return wrong
 
+/-- The most states of the low-level model's universe Lean reads for the bounded check by an
+invariant: `checkInv` asks membership in a list, so it is quadratic in them. -/
+def universeCap : Nat := 3000
+
+/-- What the invariant's checks of line `l` say against Lean's: the entries that differ, and
+whether Lean compared the bounded check (`checkInv` on `wfStates`). Lean decides
+independently that the invariant holds on every state its own search of the low-level model
+reaches (`checkInv_reach` needs it of a passing check), the bounded check's parts on every
+state of the universe at the bounds, and, where z3 establishes the refinement for any number of
+rows, that the search (R6a) agrees at these bounds. -/
+def invDiffers (l : Line) (verdict : Bool) : List String × Bool := Id.run do
+  let βL : Bounds := { slots := fun i => l.lowSlots.getD i 0, intMax := l.intMax }
+  let βH : Bounds := { slots := fun i => l.highSlots.getD i 0, intMax := l.intMax }
+  let π := l.proj.state l.high
+  let g := label l.acts
+  match l.invariant, l.rust.inv with
+  | none, none => return ([], false)
+  | none, some _ => return (["invariant: Rust checks one for a pair without one"], false)
+  | some _, none => return (["invariant: no Rust check for a pair with one"], false)
+  | some I, some r =>
+    let inv := I.holds
+    let E := l.low.explore βL fuel
+    let reachInv := E.all inv
+    let mut wrong : List String := []
+    match r.z3 with
+    | some z =>
+      if z.proved && !reachInv then
+        wrong := wrong ++ ["z3: the invariant is proved inductive, but a state Lean's search reaches breaks it"]
+      if z.refines && !(reachInv && verdict) then
+        wrong := wrong ++ [s!"z3: the refinement is established for any number of rows, but Lean's search (R6a) gives {verdict}"]
+    | none => pure ()
+    let mut compared := false
+    match r.bounded with
+    | none => pure ()
+    | some b =>
+      if l.low.splits.isEmpty && wfStatesSize l.low βL ≤ universeCap then
+        compared := true
+        let U := wfStates l.low βL
+        let init := initOk l.low l.high βL βH π
+        let initOutside := (l.low.inits βL).any (!inv ·)
+        let name (lt : Label × State) := (l.low.acts[lt.1.act]?.map (·.name)).toList
+        let leaves := (U.filter inv).flatMap fun s =>
+          ((l.low.succ βL.intMax s).filter (!inv ·.2)).flatMap name
+        let fails := (U.filter inv).flatMap fun s =>
+          ((l.low.succ βL.intMax s).filter (!stepOk l.low l.high βH π g s ·)).flatMap name
+        let ok := init && !initOutside && leaves.isEmpty && fails.isEmpty
+        if ok && !checkInv l.low l.high βL βH π g inv U then
+          wrong := wrong ++ ["bounded: the parts pass but checkInv does not (a state outside the universe)"]
+        if b.refines != ok then
+          wrong := wrong ++ [s!"bounded verdict: Lean {ok}, Rust {b.refines}"]
+        if b.init != init then
+          wrong := wrong ++ [s!"bounded R-init: Lean {init}, Rust {b.init}"]
+        if b.initOutside != initOutside then
+          wrong := wrong ++ [s!"bounded: an initial state outside the invariant: Lean {initOutside}, Rust {b.initOutside}"]
+        if sorted leaves.eraseDups != sorted b.leaves then
+          wrong := wrong ++ [s!"bounded: steps that leave the invariant: Lean {sorted leaves.eraseDups}, Rust {sorted b.leaves}"]
+        if sorted fails.eraseDups != sorted b.failing then
+          wrong := wrong ++ [s!"bounded: failing use cases: Lean {sorted fails.eraseDups}, Rust {sorted b.failing}"]
+        -- A passing bounded check by an invariant (`checkInv_reach`) holds every reachable
+        -- state.
+        if ok && !reachInv then
+          wrong := wrong ++ ["bounded: the check passes, but a state Lean's search reaches breaks the invariant"]
+    return (wrong, compared)
+
 def main (args : List String) : IO UInt32 := do
   let [path] := args | do
     IO.eprintln "usage: refines-check FILE"
@@ -255,6 +345,7 @@ def main (args : List String) : IO UInt32 := do
   let mut (moved, kept) := (0, 0)
   let mut (variants, variantFails, stills, stucks, liveMoved) := (0, 0, 0, 0, 0)
   let mut (propsMoved, liveDecided) := (0, 0)
+  let mut (invs, invBounded, invBoundedOk, invZ3, invZ3Ok, invIncomplete) := (0, 0, 0, 0, 0, 0)
   for raw in text.splitOn "\n" do
     if raw.isEmpty then continue
     let l ← match Json.parse raw >>= fromJson? (α := Line) with
@@ -276,6 +367,20 @@ def main (args : List String) : IO UInt32 := do
       wrong := wrong ++ [s!"failing use cases: Lean {fails}, Rust {want}"]
     wrong := wrong ++ transferDiffers l verdict
     wrong := wrong ++ liveDiffers l verdict
+    let (iw, compared) := invDiffers l verdict
+    wrong := wrong ++ iw
+    if l.invariant.isSome then invs := invs + 1
+    if compared then
+      invBounded := invBounded + 1
+      if (l.rust.inv.bind (·.bounded)).any (·.refines) then invBoundedOk := invBoundedOk + 1
+    match l.rust.inv.bind (·.z3) with
+    | some z =>
+      invZ3 := invZ3 + 1
+      if z.refines then invZ3Ok := invZ3Ok + 1
+      -- The expected incompleteness: an inductive invariant too weak for Definition P on
+      -- states the search does not reach.
+      if z.proved && !z.refines && verdict then invIncomplete := invIncomplete + 1
+    | none => pure ()
     if l.variant.isSome then variants := variants + 1
     if l.rust.variantOk == some false then variantFails := variantFails + 1
     if l.rust.imageMoves == some false then stills := stills + 1
@@ -290,6 +395,6 @@ def main (args : List String) : IO UInt32 := do
     | ws =>
       bad := bad + 1
       IO.eprintln s!"differs: {l.name}: {ws}"
-  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {moved} checks transferred, {kept} broken on the high-level model; {variants} with a variant, {variantFails} failing it, {stills} with a mapped step that leaves the image, {stucks} that stop where the high-level model moves; {liveDecided} liveness properties of the high-level model decided, {liveMoved} transferred; {propsMoved} always, stable, unchanged or precedes transferred; {bad} differ"
+  IO.println s!"refines-check: {n} pairs, {refining} refine, {failing} fail; {moved} checks transferred, {kept} broken on the high-level model; {variants} with a variant, {variantFails} failing it, {stills} with a mapped step that leaves the image, {stucks} that stop where the high-level model moves; {liveDecided} liveness properties of the high-level model decided, {liveMoved} transferred; {propsMoved} always, stable, unchanged or precedes transferred; {invs} with an invariant: the bounded check compared on {invBounded} ({invBoundedOk} refine by it), z3 on {invZ3} ({invZ3Ok} refine for any number of rows, {invIncomplete} with an inductive invariant too weak where the search passes); {bad} differ"
   return if bad == 0 && refining > 0 && failing > 0 && variantFails > 0 && liveMoved > 0 &&
-    propsMoved > 0 then 0 else 1
+    propsMoved > 0 && invBounded > 0 && invBoundedOk > 0 then 0 else 1

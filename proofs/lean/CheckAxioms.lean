@@ -611,6 +611,15 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.Refines.check_always
 #print axioms RdraIsh.Deep.Refines.check_stepProp
 #print axioms RdraIsh.Deep.Refines.check_precedes
+#print axioms RdraIsh.Refinement.reach_of_inv
+#print axioms RdraIsh.Refinement.holds_of_inv
+#print axioms RdraIsh.Refinement.holds_map_family
+#print axioms RdraIsh.Refinement.Proj.holds_proj
+#print axioms RdraIsh.Refinement.Proj.holds_proj_family
+#print axioms RdraIsh.Deep.Refines.stepOpt_of_stepOk
+#print axioms RdraIsh.Deep.Refines.checkInv_sound
+#print axioms RdraIsh.Deep.Refines.checkInv_reach
+#print axioms RdraIsh.Deep.Refines.checkInv_rule
 #print axioms RdraIsh.Deep.per_frame
 #print axioms RdraIsh.Deep.per_init
 #print axioms RdraIsh.Deep.per_rows
