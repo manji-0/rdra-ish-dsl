@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use super::explore::Held;
+use super::explore::{Held, MOST_STATES};
 use super::lasso::Loop;
 use super::targets::UndecidedWhy;
 use super::trace::{Inst, Trace};
@@ -1111,6 +1111,10 @@ impl fmt::Display for StateDiag {
                     "pattern cap {cap} reached (bound {bound}); results are incomplete"
                 )
             }
+            StateDiag::StateCapReached { cap, growth } if *cap >= MOST_STATES => write!(
+                f,
+                "state cap {cap} reached, the most states one run numbers; results are incomplete: {growth}"
+            ),
             StateDiag::StateCapReached { cap, growth } => {
                 write!(f, "state cap {cap} reached; results are incomplete: {growth}")
             }

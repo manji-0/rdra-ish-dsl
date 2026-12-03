@@ -102,6 +102,13 @@
   vacuously when no row was present and to fail on any unjoined row; it now fails when the
   path joins no row and ignores unjoined rows.
 
+### Fixed
+
+- A cone that stops at 4294967295 states (`u32::MAX`), the most one run numbers, now says so:
+  `StateCapReached` and the undecided lines name that limit, and the advice is `--instances`,
+  `--entity` or `--buc` (or `.fair(...)` for a whole-model property) instead of
+  `--max-states`, which cannot raise it (#699).
+
 ## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows

@@ -52,7 +52,7 @@ pub use explore::{
     ClosureSkip, ComponentRun, Edge, EdgeIter, Edges, Ends, EquiFault, EquiPart, Estimate, Graph,
     Held, LabelledEdge, LabelledEdges, LassoFault, Layers, LeftOut, Listed, OrbitRun,
     PropertyVerdict, ReducedVerdict, RunEnd, SearchClause, SearchFault, Shape, Spurious, States,
-    StoredRun, Symmetry, SymmetryRule, CLOSURE_MOVES, CLOSURE_STATES,
+    StoredRun, Symmetry, SymmetryRule, CLOSURE_MOVES, CLOSURE_STATES, MOST_STATES,
 };
 pub use expr::{State, StateSlice};
 pub use findings::{

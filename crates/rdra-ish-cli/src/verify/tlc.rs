@@ -65,6 +65,8 @@ impl Decision {
 pub(super) enum Stop {
     Budget,
     StateCap,
+    /// A native run reached `MOST_STATES`, which `--max-states` cannot raise.
+    StateNumbers,
     Memory,
 }
 
@@ -426,6 +428,7 @@ fn run_cfg(
 pub(super) fn undecided_hint(stop: Stop) -> &'static str {
     match stop {
         Stop::StateCap => "the model has more states than the cap; --temporal-budget does not lift it, so raise --max-states (memory and time grow with it), or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone, or shrink the model",
+        Stop::StateNumbers => "the model has more states than one run numbers; --max-states, --memory and --temporal-budget do not lift it, so narrow with --instances, or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone, or shrink the model",
         Stop::Budget => "raise --temporal-budget, or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone",
         Stop::Memory => "raise --memory, or name the use cases the property relies on with .fair(UseCase, ...) to decide it on its cone",
     }
@@ -879,6 +882,15 @@ mod hint_tests {
         assert!(hint.contains("does not lift"), "{hint}");
         assert!(hint.contains(".fair(UseCase, ...)"), "{hint}");
         assert!(!hint.starts_with("raise --temporal-budget"), "{hint}");
+    }
+
+    /// No flag lifts the numbering of states, so that hint offers none to raise (#699).
+    #[test]
+    fn a_state_numbers_hint_offers_no_cap_to_raise() {
+        let hint = undecided_hint(Stop::StateNumbers);
+        assert!(!hint.contains("raise"), "{hint}");
+        assert!(hint.contains("--instances"), "{hint}");
+        assert!(hint.contains(".fair(UseCase, ...)"), "{hint}");
     }
 
     #[test]

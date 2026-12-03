@@ -157,6 +157,9 @@ fn rule_name(ts: &TransitionSystem, target: Target) -> String {
 fn undecided_text(why: rdra_ish_core::lifecycle::UndecidedWhy) -> String {
     use rdra_ish_core::lifecycle::UndecidedWhy;
     match why {
+        UndecidedWhy::StateCap(cap) if cap >= rdra_ish_core::lifecycle::MOST_STATES => format!(
+            "without the guard its cone stopped at {cap} states, the most one run numbers"
+        ),
         UndecidedWhy::StateCap(cap) => {
             format!("without the guard its cone stopped at the state cap ({cap} states)")
         }
