@@ -93,7 +93,7 @@ impl TransitionSystem {
     /// The slots param `p` may bind in `state` before any guard reads it, lowest first: those
     /// whose `exists` var holds what the param's role binds (`ParamRole::binds_exists`), and
     /// of those only the lowest for a `New` param.
-    fn candidate_slots<'a>(
+    pub(super) fn candidate_slots<'a>(
         &'a self,
         p: &Param,
         state: &'a StateSlice,

@@ -22,7 +22,7 @@ impl TransitionSystem {
         assert!(graph.complete, "a capped graph decides no can_reach");
         let r = &self.reach[i];
         let n = graph.states.len();
-        let adjacency = graph.adjacency();
+        let mut adjacency = graph.backward();
         let mut worst: Option<(u32, Vec<u8>, Vec<bool>)> = None;
         for binding in self.binder_slots(&r.binders) {
             let present: Vec<bool> = graph
@@ -54,6 +54,7 @@ impl TransitionSystem {
             }
         }
         let (at, binding, present) = worst?;
+        graph.forward(&mut adjacency);
         // The states reachable from `at` through states where the instance is present.
         let confined = adjacency.forward_from(at, |to| present[to as usize]);
         let diag = StateDiag::GoalUnreachable {
