@@ -510,7 +510,7 @@ jobs:
           release = runs[3]
           idle = [t for t in ("each_enabled", "enable_mask", "seen", "seen_growth", "same_as",
                               "dense_binding", "packed", "edges", "reduction_runs", "recycled", "fork",
-                              "first_stuck", "closure_moves", "backward_adjacency",
+                              "first_stuck", "closure_moves", "backward_adjacency", "rule_skip",
                               "quotient_blocks", "initial_labels", "rep_index")
                 if release[t][0] == 0]
           assert not idle, f"twins of a release build's path that compared nothing there: {idle}"
