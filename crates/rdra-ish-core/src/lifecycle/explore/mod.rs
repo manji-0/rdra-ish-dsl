@@ -3,6 +3,7 @@
 //! edges as they are found. The run keeps every edge and, per state, the edge that first
 //! reached it.
 
+mod admission;
 mod arena;
 mod bfs;
 mod closure;
@@ -699,6 +700,11 @@ struct Bfs<'t> {
     caps: Caps,
     /// The invariants the run evaluates, by index, in order.
     invariants: Vec<usize>,
+    /// Per entry of `invariants`: the bits of a packed state it reads, so that a successor
+    /// whose step changed none of them skips it at admission (#710).
+    rule_reads: admission::RuleReads,
+    /// Scratch for the bits in which a successor's packing differs from its parent's.
+    changed: Vec<u64>,
     /// The after-asserts the run evaluates, by index, in order.
     after: Vec<usize>,
     states: States,

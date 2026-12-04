@@ -20,6 +20,7 @@ use crate::parallel::Helpers;
 
 use hashbrown::HashTable;
 
+use super::admission::RuleReads;
 use super::arena::{Seen, Segment};
 use super::step_cache::StepCache;
 use super::edges::{StepEnds, Steps};
@@ -572,9 +573,11 @@ impl<'t> Bfs<'t> {
         group: Option<&'t Group>,
     ) -> Self {
         let probing = Probing::of_build();
-        let invariants = (0..ts.invariants.len())
+        let invariants: Vec<usize> = (0..ts.invariants.len())
             .filter(|&i| checks.reads(&ts.invariants[i].name))
             .collect();
+        let packing = super::packing::Packing::of(ts);
+        let rule_reads = RuleReads::of(ts, &packing, &invariants);
         let after = (0..ts.after.len())
             .filter(|&i| checks.reads(&ts.after[i].name))
             .collect();
@@ -582,8 +585,10 @@ impl<'t> Bfs<'t> {
             ts,
             caps,
             invariants,
+            rule_reads,
+            changed: Vec::new(),
             after,
-            states: States::packed(std::sync::Arc::new(super::packing::Packing::of(ts))),
+            states: States::packed(std::sync::Arc::new(packing)),
             seen: Seen::new(probing != Probing::Off),
             probing,
             packed: Vec::new(),
@@ -1033,7 +1038,7 @@ impl<'t> Bfs<'t> {
                 return false;
             }
         }
-        self.check_invariants(s, id32(self.states.len()));
+        self.check_invariants(s, packed, parent.map(|(p, _)| p), id32(self.states.len()));
         self.orbits.admit(found);
         self.states.push_packed(packed, s);
         self.seen
@@ -1240,16 +1245,57 @@ impl<'t> Bfs<'t> {
         }
     }
 
-    fn check_invariants(&mut self, s: &StateSlice, at: u32) {
+    /// Evaluates each open invariant on `s`, the state being admitted as number `at`, packed
+    /// as `packed`. With `parent`, the state whose move reached `s`, a rule that reads no bit
+    /// in which the two packings differ is skipped: the parent was admitted first, so the rule
+    /// held there or was already reported (`admission.rs`). The closure check evaluates every
+    /// rule on every state regardless (claim N5). A `shadow` build evaluates the skipped rules
+    /// as well, and holds the rules found violated to its twin's, which evaluates them all.
+    fn check_invariants(&mut self, s: &StateSlice, packed: &[u8], parent: Option<u32>, at: u32) {
         let ts = self.ts;
+        let changed = parent.map(|p| {
+            let mut changed = std::mem::take(&mut self.changed);
+            let row = self.states.packed_row(p as usize);
+            self.rule_reads.changed(row, packed, &mut changed);
+            changed
+        });
+        #[cfg(feature = "shadow")]
+        let want = reference::violated_rules(ts, &self.invariants, &self.violated, s);
+        #[cfg(feature = "shadow")]
+        let mut found = Vec::new();
         for k in 0..self.invariants.len() {
             let i = self.invariants[k];
             if self.violated.has(i) {
                 continue;
             }
+            if changed
+                .as_ref()
+                .is_some_and(|c| !self.rule_reads.reads_any(k, c))
+            {
+                #[cfg(feature = "shadow")]
+                if ts.invariant_violation(i, s).is_some() {
+                    skipped_violated(ts, i, at, parent);
+                }
+                continue;
+            }
             if let Some(d) = ts.invariant_violation(i, s) {
+                #[cfg(feature = "shadow")]
+                found.push(i);
                 self.violation(i, d, Reach::State { at, inv: i });
             }
+        }
+        #[cfg(feature = "shadow")]
+        {
+            assert!(
+                found == want,
+                "shadow: Bfs::check_invariants(state {at}): violated {found:?}, reference {want:?}"
+            );
+            if changed.is_some() {
+                crate::shadow::compared(crate::shadow::Twin::RuleSkip);
+            }
+        }
+        if let Some(changed) = changed {
+            self.changed = changed;
         }
     }
 
@@ -1273,6 +1319,19 @@ impl<'t> Bfs<'t> {
             }
         }
     }
+}
+
+/// The fault a `shadow` build found in the admission check: it skipped rule `i` on state
+/// `at`, whose step changed no bit the rule reads, yet the rule is violated there.
+#[cfg(feature = "shadow")]
+#[cold]
+#[inline(never)]
+fn skipped_violated(ts: &TransitionSystem, i: usize, at: u32, parent: Option<u32>) -> ! {
+    panic!(
+        "shadow: Bfs::check_invariants(state {at}, parent {parent:?}) skipped rule {:?}, which \
+         the state violates: its read set misses a cell the step changed",
+        ts.invariants[i].name
+    );
 }
 
 #[cfg(test)]

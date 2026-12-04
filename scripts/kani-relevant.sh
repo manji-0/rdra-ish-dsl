@@ -19,6 +19,8 @@ while IFS= read -r path; do
     crates/rdra-ish-core/src/lifecycle/explore/arena.rs) relevant=true ;;
     crates/rdra-ish-core/src/lifecycle/explore/edges.rs) relevant=true ;;
     crates/rdra-ish-core/src/lifecycle/explore/packing.rs) relevant=true ;;
+    # `admission::changed`, which the packing harness of the admission check's masks runs.
+    crates/rdra-ish-core/src/lifecycle/explore/admission.rs) relevant=true ;;
     crates/rdra-ish-core/src/lifecycle/explore/segments.rs) relevant=true ;;
     crates/rdra-ish-core/src/lifecycle/explore/store.rs) relevant=true ;;
     crates/rdra-ish-core/src/lifecycle/explore/table.rs) relevant=true ;;

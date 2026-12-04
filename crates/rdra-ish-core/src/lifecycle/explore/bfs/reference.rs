@@ -61,3 +61,27 @@ pub(super) fn check_recycled(got: &super::Expanded, fresh: &super::Expanded) {
     );
     crate::shadow::compared(crate::shadow::Twin::Recycled);
 }
+
+/// The open rules of `rules` that `s` violates, each evaluated: what the admission check
+/// found before it skipped a rule whose read cells the step left as they were (#710). As the
+/// run reports one violation per name, a rule whose name an earlier one here took is left out.
+pub(super) fn violated_rules(
+    ts: &TransitionSystem,
+    rules: &[usize],
+    violated: &super::Violated,
+    s: &StateSlice,
+) -> Vec<usize> {
+    let mut names: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    for &i in rules {
+        let name = ts.invariants[i].name.as_str();
+        if violated.has(i) || names.contains(&name) {
+            continue;
+        }
+        if ts.invariant_violation(i, s).is_some() {
+            names.push(name);
+            out.push(i);
+        }
+    }
+    out
+}
