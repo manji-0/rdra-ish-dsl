@@ -159,6 +159,30 @@
 
 ### Changed
 
+- `verify` generates fewer moves from scratch, with the same output (#709). Each thread that
+  expands states keeps, per action, a cache of the action's moves keyed by the bytes of the
+  cells a step of it reads (`step_reads`: what its guards read by `pred_reads`, its
+  transitions' vars, the clock, and the existence of the entities its params bind), as LTSmin's
+  `--cache` does on its read matrix. A hit compares the whole key, never only a hash, and hands
+  on the state with the writes the moves recorded, in the order the generator would. A probe
+  run first found that 99.6% to 100% of an action's look-ups on the five default samples read
+  values it had read before, with keys of 1 to 22 bytes; the cache as built hits 89.6%
+  (insurance-claim-ops) to 99.9% (clinic-ops) of them. A key is up to four
+  8-byte windows of the state, the bytes outside the action's cells zeroed; an action whose
+  cells need more windows (3.1% of food-permit-ops' look-ups, 8.5% of insurance-claim-ops',
+  1.4% of oidc-auth's) or whose first 1,024 look-ups hit less than half the time is generated
+  uncached. Per thread and run the tables take 512 entries per action and at most 16 MiB of
+  moves; they are not charged to `--memory`. The closure check never reads a cache. At
+  `RDRA_JOBS=1` with `--no-prove`, callgrind counts 9.5% fewer instructions on patent-ops
+  (39.6 to 35.8 billion), 13.8% on clinic-ops (125.5 to 108.2), 12.2% on food-permit-ops
+  (199.1 to 174.7), 4.2% on insurance-claim-ops (411.9 to 394.4) and 13.0% on oidc-auth at
+  one instance (49.8 to 43.3), at the same peak RSS. User CPU moves less than the instructions, within
+  this machine's run-to-run noise: over five runs each, the median is 3.8% lower on
+  patent-ops, 4.1% on food-permit-ops and 6.1% on oidc-auth, 0.6% on insurance-claim-ops, and
+  5.8% higher on clinic-ops (1.1% at the minimum). A debug or `shadow` build recomputes every hit
+  uncached and compares the moves (`step_cache`); about 5% more time on a `shadow` verify of
+  clinic-ops. A `perf` build prints the look-ups as a `perf-steps` line, which
+  `scripts/perf-tables.py` reads.
 - `verify` evaluates fewer state rules during the search, with the same output (#710). When the
   BFS admits a state reached by a move, it skips each rule that reads no cell the move changed
   (the rule's binders' existence and every slot of each var it reads, so a rule that
