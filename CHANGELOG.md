@@ -163,9 +163,10 @@
   param's candidate slots and the row tests they must pass are worked out once per system as a
   test that every action's param with the same test shares, and a state's mask for each such
   test is computed once, when the first action reads it, rather than once per action. At
-  `RDRA_JOBS=1` with `--no-prove`, callgrind counts PATENT_NUMBERS and CLINIC_NUMBERS. Under
-  the `shadow` feature the shared masks are held to each action's own (`each_planned`, now in
-  `explore/moves/reference.rs`), counted as `enable_mask`.
+  `RDRA_JOBS=1` with `--no-prove`, callgrind counts 2.3% fewer instructions on patent-ops
+  (43.6 to 42.6 billion) and 2.9% fewer on clinic-ops (128.9 to 125.1); user CPU moves within
+  noise. Under the `shadow` feature the shared masks are held to each action's own
+  (`each_planned`, now in `explore/moves/reference.rs`), counted as `enable_mask`.
 
 - `verify` is faster with the same output: entity cones that differ but reduce to one system
   are explored once (#296). The entity pass plans each cone (its reduced system, its caps and
