@@ -53,16 +53,7 @@ impl RuleReads {
     /// The bits in which the packed states `a` and `b` differ, into `out`.
     #[inline]
     pub(super) fn changed(&self, a: &[u8], b: &[u8], out: &mut Vec<u64>) {
-        out.clear();
-        let (a_words, a_rest) = a.as_chunks::<8>();
-        let (b_words, b_rest) = b.as_chunks::<8>();
-        for (x, y) in a_words.iter().zip(b_words) {
-            out.push(u64::from_le_bytes(*x) ^ u64::from_le_bytes(*y));
-        }
-        if !a_rest.is_empty() {
-            let word = |rest: &[u8]| rest.iter().rev().fold(0u64, |w, &b| w << 8 | u64::from(b));
-            out.push(word(a_rest) ^ word(b_rest));
-        }
+        changed(a, b, out);
         debug_assert_eq!(out.len(), self.words);
     }
 
@@ -71,6 +62,23 @@ impl RuleReads {
     pub(super) fn reads_any(&self, k: usize, changed: &[u64]) -> bool {
         let mask = &self.masks[k * self.words..(k + 1) * self.words];
         mask.iter().zip(changed).any(|(m, c)| m & c != 0)
+    }
+}
+
+/// The bits in which the packed states `a` and `b`, of one length, differ, into `out`: as
+/// little-endian 64-bit words, the last one's missing high bytes 0, as `Packing::mark_cell`
+/// reads a packed state.
+#[inline]
+pub(super) fn changed(a: &[u8], b: &[u8], out: &mut Vec<u64>) {
+    out.clear();
+    let (a_words, a_rest) = a.as_chunks::<8>();
+    let (b_words, b_rest) = b.as_chunks::<8>();
+    for (x, y) in a_words.iter().zip(b_words) {
+        out.push(u64::from_le_bytes(*x) ^ u64::from_le_bytes(*y));
+    }
+    if !a_rest.is_empty() {
+        let word = |rest: &[u8]| rest.iter().rev().fold(0u64, |w, &b| w << 8 | u64::from(b));
+        out.push(word(a_rest) ^ word(b_rest));
     }
 }
 
