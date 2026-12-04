@@ -508,8 +508,7 @@ jobs:
           assert not unexpected, f"calls a twin let through (run, twin, skipped, stopped): {unexpected}"
           release = runs[3]
           idle = [t for t in ("each_enabled", "enable_mask", "seen", "seen_growth", "same_as",
-                              "dense_binding",
-                              "packed", "edges", "reduction_runs", "recycled", "fork",
+                              "dense_binding", "packed", "edges", "reduction_runs", "recycled", "fork",
                               "first_stuck", "closure_moves", "backward_adjacency",
                               "quotient_blocks", "initial_labels", "rep_index")
                 if release[t][0] == 0]

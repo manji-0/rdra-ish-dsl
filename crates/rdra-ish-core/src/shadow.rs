@@ -112,7 +112,7 @@ pub(crate) enum Twin {
     Parents,
 }
 
-const TWINS: [(Twin, &str); 36] = [
+const TWINS: [(Twin, &str); 38] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
