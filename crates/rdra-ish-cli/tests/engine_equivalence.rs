@@ -373,8 +373,9 @@ fn assert_batch_ran() {
     );
     assert!(
         !required || (counts.answered > 0 && pool.sound()),
-        "TLC batch JVMs lost jobs: {counts:?}, {:?}",
-        pool.why_off()
+        "TLC batch JVMs lost jobs: {counts:?}, {:?}\n{}",
+        pool.why_off(),
+        pool.losses().join("\n")
     );
 }
 
