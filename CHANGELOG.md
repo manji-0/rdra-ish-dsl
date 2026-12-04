@@ -167,13 +167,15 @@
   state at the move that first reaches it, so its parent is the first edge into it, found
   among the edges of at most 64 states read (the list notes the count of states admitted every
   64 states read). `--memory` still charges such a run for the parents it kept before, so a
-  run stops at the memory limit where it stopped before. At `RDRA_JOBS=1` with
-  `--no-prove`, callgrind counts 2.2% fewer instructions on patent-ops (43.9 to 43.0
-  billion), 2.4% fewer on clinic-ops (136.5 to 133.3) and 1.9% fewer on oidc-auth at
-  `--instance-count 1` (58.7 to 57.6); peak RSS falls from 135 to 128 MB on patent-ops, 619 to
-  593 MB on food-permit-ops and 550 to 541 MB on clinic-ops. Under the `shadow` feature the
-  shared masks are held to each action's own (`each_planned`, `enable_mask`) and each parent
-  read on a run with an edge list to the edge its admission recorded (`parents`).
+  run stops at the memory limit where it stopped before. At `RDRA_JOBS=1` with `--no-prove`,
+  callgrind counts 2.5% fewer instructions on patent-ops (43.6 to 42.5 billion) and on
+  oidc-auth at `--instance-count 1` (51.2 to 49.9), and 3.1% fewer on clinic-ops (128.9 to
+  124.8); user CPU moves within the noise of the runs. Peak RSS falls from 135 to 128 MB on
+  patent-ops, from 647 to 621 MB on food-permit-ops, from 558 to 550 MB on clinic-ops and
+  from 313 to 309 MB on oidc-auth, and stays at 608 MB on insurance-claim-ops. Under the
+  `shadow` feature the shared masks are held to each action's own (`each_planned`,
+  `enable_mask`), and each parent read on a run with an edge list to the edge its admission
+  recorded (`parents`).
 
 - `verify` is faster with the same output: entity cones that differ but reduce to one system
   are explored once (#296). The entity pass plans each cone (its reduced system, its caps and
