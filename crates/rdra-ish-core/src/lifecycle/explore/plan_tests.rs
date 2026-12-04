@@ -90,15 +90,19 @@ fn assert_planned_agrees(name: &str, ts: &TransitionSystem, state: &StateSlice) 
             .filter(|params| ts.pre_guards_hold(action, state, params))
             .map(Vec::into_boxed_slice)
             .collect();
-        let mut got: Vec<Box<[u8]>> = Vec::new();
-        ts.each_planned(action, plan, state, |params| got.push(params.into()));
-        assert_eq!(got, want, "{name}: {} in {state:?}", action.name);
+        // `each_planned` is the twin, compiled where the twins are (debug or `shadow`).
+        #[cfg(any(debug_assertions, feature = "shadow"))]
+        {
+            let mut got: Vec<Box<[u8]>> = Vec::new();
+            ts.each_planned(action, plan, state, |params| got.push(params.into()));
+            assert_eq!(got, want, "{name}: {} in {state:?}", action.name);
+        }
         let mut masked: Vec<Box<[u8]>> = Vec::new();
         ts.each_masked(action, plan, &mut masks, state, |params| {
             masked.push(params.into())
         });
         assert_eq!(masked, want, "{name}: {} masked in {state:?}", action.name);
-        enabled += got.len();
+        enabled += masked.len();
     }
     enabled
 }
