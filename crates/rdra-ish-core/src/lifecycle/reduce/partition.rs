@@ -476,7 +476,6 @@ impl Classes {
         ended: Ended,
         orbits: Option<&OrbitRun>,
     ) -> (Classified, Ended, Vec<u32>) {
-        let raw = &ext.system;
         let n = run.states.len();
         let Partition {
             silent,
@@ -498,9 +497,30 @@ impl Classes {
             false => blocks,
         };
         let blocks = one(blocks);
-        let blocks = match reference::stable(n, &silent, &rise_edges, &initial, &blocks) {
-            true => blocks,
+        let draft_of = |blocks: &[u32]| {
+            draft(
+                ext,
+                sub,
+                run,
+                &silent,
+                &rise_edges,
+                &initial,
+                blocks,
+                orbits,
+            )
+        };
+        // The certificate reads the partition alone, and the draft only reads it: the two run
+        // side by side when a helper is free (#720), and a draft of a partition that fails
+        // the certificate is dropped unused. The draft runs on this thread, which holds a
+        // test's planted faults.
+        let (drafted, certified) = crate::parallel::join(
+            || draft_of(&blocks),
+            || reference::stable(n, &silent, &rise_edges, &initial, &blocks),
+        );
+        let drafted = match certified {
+            true => drafted,
             false => {
+                drop(drafted);
                 eprintln!(
                     "warning: the quotient of a sub-lifecycle ({n} states) failed its stability check; using the partition of repeated sweeps (a tool bug)"
                 );
@@ -522,41 +542,22 @@ impl Classes {
                     );
                     return (Classified::Untrusted, ended, Vec::new());
                 }
-                sweeps
+                draft_of(&sweeps)
             }
         };
-        // The identity on an S no inner reduction shrank reduces nothing (#101). Up to `H` a
-        // class is a union of orbits: it is the identity only when every orbit is one state.
-        let trivial = orbits.is_none_or(|o| o.estimate() == n as u128);
-        if trivial
-            && !sub.reduction().is_some_and(|r| r.shrinks())
-            && blocks.iter().collect::<BTreeSet<_>>().len() == n
-        {
+        drop((blocks, initial));
+        let Drafted::Classes {
+            class,
+            rep_at: _rep_at,
+            reps,
+            class_of,
+            rest,
+        } = drafted
+        else {
             #[cfg(test)]
             dump::left_out("identity");
             return (Classified::Nothing, ended, Vec::new());
-        }
-        // Each block's class, numbered as the blocks first show in discovery order, so a
-        // class's representative is its block's first state.
-        let mut class_of_block: Vec<u32> =
-            vec![u32::MAX; blocks.iter().max().map_or(0, |b| *b as usize + 1)];
-        let mut reps: Vec<Box<[u8]>> = Vec::new();
-        let mut class_of: FastMap<Box<[u8]>, u32> = FastMap::default();
-        let mut class: Vec<u32> = Vec::with_capacity(n);
-        // Each class's representative, by its index in the run: a state is unpacked only when
-        // it is one.
-        let mut rep_at: Vec<u32> = Vec::new();
-        for (i, b) in blocks.iter().enumerate() {
-            let c = &mut class_of_block[*b as usize];
-            if *c == u32::MAX {
-                *c = id32(reps.len());
-                let st = run.states.at(i);
-                reps.push(st.0.into());
-                class_of.insert(st.0.into(), *c);
-                rep_at.push(id32(i));
-            }
-            class.push(*c);
-        }
+        };
         #[cfg(test)]
         dump::record(
             ext,
@@ -566,93 +567,27 @@ impl Classes {
             &silent,
             &rise_edges,
             &class,
-            &rep_at,
+            &_rep_at,
         );
-        // Every cone this quotient would reduce prints a cell per class and observed var at
-        // the least, so past the budget no cone takes it: its moves and divergence marks are
-        // not worth building.
-        if reps.len().saturating_mul(ext.obs_local.len()) > TLA_CELL_BUDGET {
+        let Rest::Built {
+            init,
+            moves,
+            rises,
+            rise_function,
+            rise_faults,
+            loops,
+        } = rest
+        else {
             return (Classified::TooLarge, ended, Vec::new());
-        }
-        // Initial S states, as the cone's initial states project them, to their classes. The
-        // extended sub-lifecycle canonicalizes them for its own reduction first, as the run
-        // did.
-        let mut init: HashMap<Box<[u8]>, u32> = HashMap::new();
-        for st in raw.initial_states() {
-            let canonical = match (sub.reduction(), orbits) {
-                (Some(inner), _) => inner
-                    .canonical_initial(sub, &st)
-                    .expect("an initial S state canonicalizes"),
-                (None, Some(orbits)) => orbits.canonical(&st),
-                (None, None) => st.clone(),
-            };
-            let at = run
-                .states
-                .iter()
-                .position(|x| *x == canonical)
-                .expect("an initial S state is reached");
-            init.insert(st.0.clone(), class[at]);
-        }
-        let mut moves: Vec<Vec<ClassMove>> = vec![Vec::new(); reps.len()];
-        let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
-        let keyed_by_source = dropped("rise_table_by_source");
-        let mut seen: BTreeSet<(u32, ActId, &[u8], u32)> = BTreeSet::new();
-        for e in run.edges() {
-            let (x, y) = (e.from as usize, e.to as usize);
-            let (act, params) = run.step(e);
-            if ext.rise[act.index()] {
-                // Every state of a block rises into the same blocks; the representative's
-                // edges are enough.
-                // The run's states are distinct: the representative is state `x` when its
-                // index is.
-                let is_rep = rep_at[class[x] as usize] == id32(x);
-                #[cfg(feature = "shadow")]
-                reference::check_rep(run, &reps[class[x] as usize], x, is_rep);
-                if is_rep {
-                    // A test may plant a fault: the rise keyed by the inputs it leaves.
-                    let at = if keyed_by_source { x } else { y };
-                    let inputs = sub.project(&run.states.at(at), &ext.inputs_local).0;
-                    let was = rises.insert((class[x], inputs), class[y]);
-                    assert!(
-                        keyed_by_source || was.is_none_or(|c| c == class[y]),
-                        "a rise is a function"
-                    );
-                }
-                continue;
-            }
-            if class[x] == class[y] {
-                continue;
-            }
-            if seen.insert((class[x], act, params, class[y])) {
-                moves[class[x] as usize].push((act, params.into(), class[y]));
-            }
-        }
-        // `RiseTable` and `Lemma6Staged`: the table holds the rises of the run, each one stage.
-        // A test may plant a fault: the raw inputs listed as a stage whether they move or not.
-        let raw_always = dropped("stages_raw_always");
-        let stage = |raw: usize, before: &[u8], after: &[u8]| {
-            let mut out = hypotheses::stages(raw, before, after);
-            if raw_always && before[..raw] == after[..raw] {
-                out.insert(0, before.to_vec());
-            }
-            out
         };
-        // `succ_covers` on every rise edge: a raw input byte moves along an edge of its write
-        // graph in the cone.
-        let faults = hypotheses::rise_faults(
-            hypotheses::raw_width(ext),
-            hypotheses::input_bytes(ext, sub, run),
-            &rise_edges,
-            &class,
-            &rises,
-            stage,
-            &hypotheses::cell_graphs(ext),
-        );
+        assert!(rise_function, "a rise is a function");
         #[cfg(test)]
         hypotheses::tests::count(|c| c.rises += rise_edges.len());
-        if let Some(fault) = faults.first() {
+        if let Some(fault) = rise_faults.first() {
             crate::shadow_assert!(
-                keyed_by_source || raw_always || monotone_planted(),
+                dropped("rise_table_by_source")
+                    || dropped("stages_raw_always")
+                    || monotone_planted(),
                 "shadow: Classes::of_graph: {fault}"
             );
             eprintln!(
@@ -662,48 +597,15 @@ impl Classes {
             hypotheses::tests::count(|c| c.faults[fault.hypothesis as usize] += 1);
             return (Classified::Untrusted, ended, Vec::new());
         }
-        drop(faults);
-        // A silent orbit self-edge stands for a concrete cycle inside its class: a move into
-        // another state of its own orbit, repeated, comes back.
-        let orbit_loops: Vec<u32> = match orbits {
-            Some(orbits) => (orbits.labelled_edges())
-                .filter(|e| e.orbit_self && !ext.rise[e.act.index()])
-                .map(|e| e.from)
-                .collect(),
-            None => Vec::new(),
+        let Some((loops, divergence, loop_faults)) = loops else {
+            unreachable!("a draft without rise faults marks its loops")
         };
-        let (loops, divergence) = match s_cycles(ext) {
-            true => divergence(
-                run,
-                sub,
-                &silent,
-                &rise_edges,
-                &initial,
-                &class,
-                &orbit_loops,
-            ),
-            false => {
-                let classes = reps.len();
-                // Nothing loops, so a partition that tells divergence apart is this one.
-                let d = Divergence {
-                    classes,
-                    sensitive: crate::perf::stats("RDRA_ISH_DIVERGENCE_STATS").then_some(classes),
-                    ..Divergence::default()
-                };
-                (vec![false; classes], d)
-            }
-        };
-        // `hloop`: every class whose silent edges between different states hold a cycle is
-        // marked, whether `divergence` marked it or `s_cycles` said nothing can loop. What the
-        // check keeps takes the place of the state arrays read before.
-        drop((blocks, initial, rise_edges, class_of_block));
-        let faults = hypotheses::loop_faults(n, &silent, &class, &loops);
         #[cfg(test)]
         hypotheses::tests::count(|c| {
             c.loop_runs += 1;
             c.looping += usize::from(loops.iter().any(|l| *l));
         });
-        if let Some(fault) = faults.first() {
+        if let Some(fault) = loop_faults.first() {
             crate::shadow_assert!(
                 dropped("divergence_back_edges") || dropped("s_cycles") || monotone_planted(),
                 "shadow: Classes::of_graph: {fault}"
@@ -715,7 +617,6 @@ impl Classes {
             hypotheses::tests::count(|c| c.faults[fault.hypothesis as usize] += 1);
             return (Classified::Untrusted, ended, Vec::new());
         }
-        drop(faults);
         let classes = Classes {
             reps,
             class_of,
@@ -730,6 +631,247 @@ impl Classes {
         };
         (Classified::Classes(Arc::new(classes)), ended, class)
     }
+}
+
+/// What `Classes::of_graph` reads off a partition before the partition is certified: what it
+/// computes, with every check's faults kept to be reported once the partition is the one
+/// used. Each part is what the code did in this order before #720, up to the first part that
+/// ends the computation.
+// One per call of `of_graph`, moved once.
+#[allow(clippy::large_enum_variant)]
+enum Drafted {
+    /// The identity on an S no inner reduction shrank, which reduces nothing (#101).
+    Identity,
+    Classes {
+        /// Each state's class.
+        class: Vec<u32>,
+        /// Each class's representative, by its index in the run.
+        rep_at: Vec<u32>,
+        reps: Vec<Box<[u8]>>,
+        class_of: FastMap<Box<[u8]>, u32>,
+        rest: Rest,
+    },
+}
+
+/// The part of a `Drafted` past the classes.
+#[allow(clippy::large_enum_variant)]
+enum Rest {
+    /// More classes than the TLA+ tables of a cone may print.
+    TooLarge,
+    Built {
+        init: HashMap<Box<[u8]>, u32>,
+        moves: Vec<Vec<ClassMove>>,
+        rises: BTreeMap<(u32, Box<[u8]>), u32>,
+        /// Whether every rise of a representative from one class and inputs enters one
+        /// class, as the table needs.
+        rise_function: bool,
+        rise_faults: Vec<hypotheses::Fault>,
+        /// The loop marks, the divergence and the faults of `hloop`; `None` after a rise
+        /// fault, which ends the computation first.
+        loops: Option<(Vec<bool>, Divergence, Vec<hypotheses::Fault>)>,
+    },
+}
+
+/// The draft of `Classes::of_graph` for `blocks`, a partition of `run`'s states.
+#[allow(clippy::too_many_arguments)]
+fn draft(
+    ext: &Extended,
+    sub: &TransitionSystem,
+    run: &ComponentRun,
+    silent: &[(u32, u32)],
+    rise_edges: &[(u32, u32)],
+    initial: &[u32],
+    blocks: &[u32],
+    orbits: Option<&OrbitRun>,
+) -> Drafted {
+    let raw = &ext.system;
+    let n = run.states.len();
+    // The identity on an S no inner reduction shrank reduces nothing (#101). Up to `H` a
+    // class is a union of orbits: it is the identity only when every orbit is one state.
+    let trivial = orbits.is_none_or(|o| o.estimate() == n as u128);
+    if trivial
+        && !sub.reduction().is_some_and(|r| r.shrinks())
+        && blocks.iter().collect::<BTreeSet<_>>().len() == n
+    {
+        return Drafted::Identity;
+    }
+    // Each block's class, numbered as the blocks first show in discovery order, so a
+    // class's representative is its block's first state.
+    let mut class_of_block: Vec<u32> =
+        vec![u32::MAX; blocks.iter().max().map_or(0, |b| *b as usize + 1)];
+    let mut reps: Vec<Box<[u8]>> = Vec::new();
+    let mut class_of: FastMap<Box<[u8]>, u32> = FastMap::default();
+    let mut class: Vec<u32> = Vec::with_capacity(n);
+    // Each class's representative, by its index in the run: a state is unpacked only when
+    // it is one.
+    let mut rep_at: Vec<u32> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let c = &mut class_of_block[*b as usize];
+        if *c == u32::MAX {
+            *c = id32(reps.len());
+            let st = run.states.at(i);
+            reps.push(st.0.into());
+            class_of.insert(st.0.into(), *c);
+            rep_at.push(id32(i));
+        }
+        class.push(*c);
+    }
+    drop(class_of_block);
+    // Every cone this quotient would reduce prints a cell per class and observed var at
+    // the least, so past the budget no cone takes it: its moves and divergence marks are
+    // not worth building.
+    if reps.len().saturating_mul(ext.obs_local.len()) > TLA_CELL_BUDGET {
+        return Drafted::Classes {
+            class,
+            rep_at,
+            reps,
+            class_of,
+            rest: Rest::TooLarge,
+        };
+    }
+    // Initial S states, as the cone's initial states project them, to their classes. The
+    // extended sub-lifecycle canonicalizes them for its own reduction first, as the run
+    // did.
+    let mut init: HashMap<Box<[u8]>, u32> = HashMap::new();
+    for st in raw.initial_states() {
+        let canonical = match (sub.reduction(), orbits) {
+            (Some(inner), _) => inner
+                .canonical_initial(sub, &st)
+                .expect("an initial S state canonicalizes"),
+            (None, Some(orbits)) => orbits.canonical(&st),
+            (None, None) => st.clone(),
+        };
+        let at = run
+            .states
+            .iter()
+            .position(|x| *x == canonical)
+            .expect("an initial S state is reached");
+        init.insert(st.0.clone(), class[at]);
+    }
+    let mut moves: Vec<Vec<ClassMove>> = vec![Vec::new(); reps.len()];
+    let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
+    let keyed_by_source = dropped("rise_table_by_source");
+    let mut rise_function = true;
+    let mut seen: BTreeSet<(u32, ActId, &[u8], u32)> = BTreeSet::new();
+    for e in run.edges() {
+        let (x, y) = (e.from as usize, e.to as usize);
+        let (act, params) = run.step(e);
+        if ext.rise[act.index()] {
+            // Every state of a block rises into the same blocks; the representative's
+            // edges are enough.
+            // The run's states are distinct: the representative is state `x` when its
+            // index is.
+            let is_rep = rep_at[class[x] as usize] == id32(x);
+            #[cfg(feature = "shadow")]
+            reference::check_rep(run, &reps[class[x] as usize], x, is_rep);
+            if is_rep {
+                // A test may plant a fault: the rise keyed by the inputs it leaves.
+                let at = if keyed_by_source { x } else { y };
+                let inputs = sub.project(&run.states.at(at), &ext.inputs_local).0;
+                let was = rises.insert((class[x], inputs), class[y]);
+                rise_function &= keyed_by_source || was.is_none_or(|c| c == class[y]);
+            }
+            continue;
+        }
+        if class[x] == class[y] {
+            continue;
+        }
+        if seen.insert((class[x], act, params, class[y])) {
+            moves[class[x] as usize].push((act, params.into(), class[y]));
+        }
+    }
+    drop(seen);
+    // `RiseTable` and `Lemma6Staged`: the table holds the rises of the run, each one stage.
+    // A test may plant a fault: the raw inputs listed as a stage whether they move or not.
+    let raw_always = dropped("stages_raw_always");
+    let stage = |raw: usize, before: &[u8], after: &[u8]| {
+        let mut out = hypotheses::stages(raw, before, after);
+        if raw_always && before[..raw] == after[..raw] {
+            out.insert(0, before.to_vec());
+        }
+        out
+    };
+    // `succ_covers` on every rise edge: a raw input byte moves along an edge of its write
+    // graph in the cone.
+    let rise_faults = hypotheses::rise_faults(
+        hypotheses::raw_width(ext),
+        hypotheses::input_bytes(ext, sub, run),
+        rise_edges,
+        &class,
+        &rises,
+        stage,
+        &hypotheses::cell_graphs(ext),
+    );
+    let loops = match rise_faults.is_empty() {
+        true => Some(loops(
+            ext,
+            sub,
+            run,
+            silent,
+            rise_edges,
+            initial,
+            &class,
+            reps.len(),
+            orbits,
+        )),
+        false => None,
+    };
+    Drafted::Classes {
+        class,
+        rep_at,
+        reps,
+        class_of,
+        rest: Rest::Built {
+            init,
+            moves,
+            rises,
+            rise_function,
+            rise_faults,
+            loops,
+        },
+    }
+}
+
+/// The loop marks of the `classes` classes `class` gives each state, their divergence, and
+/// the faults of `hloop`.
+#[allow(clippy::too_many_arguments)]
+fn loops(
+    ext: &Extended,
+    sub: &TransitionSystem,
+    run: &ComponentRun,
+    silent: &[(u32, u32)],
+    rise_edges: &[(u32, u32)],
+    initial: &[u32],
+    class: &[u32],
+    classes: usize,
+    orbits: Option<&OrbitRun>,
+) -> (Vec<bool>, Divergence, Vec<hypotheses::Fault>) {
+    let n = run.states.len();
+    // A silent orbit self-edge stands for a concrete cycle inside its class: a move into
+    // another state of its own orbit, repeated, comes back.
+    let orbit_loops: Vec<u32> = match orbits {
+        Some(orbits) => (orbits.labelled_edges())
+            .filter(|e| e.orbit_self && !ext.rise[e.act.index()])
+            .map(|e| e.from)
+            .collect(),
+        None => Vec::new(),
+    };
+    let (loops, divergence) = match s_cycles(ext) {
+        true => divergence(run, sub, silent, rise_edges, initial, class, &orbit_loops),
+        false => {
+            // Nothing loops, so a partition that tells divergence apart is this one.
+            let d = Divergence {
+                classes,
+                sensitive: crate::perf::stats("RDRA_ISH_DIVERGENCE_STATS").then_some(classes),
+                ..Divergence::default()
+            };
+            (vec![false; classes], d)
+        }
+    };
+    // `hloop`: every class whose silent edges between different states hold a cycle is
+    // marked, whether `divergence` marked it or `s_cycles` said nothing can loop.
+    let faults = hypotheses::loop_faults(n, silent, class, &loops);
+    (loops, divergence, faults)
 }
 
 /// Whether S runs up to `H` at once: a test-only switch (`Caps::force_s_up_to_h`, or
@@ -1059,16 +1201,18 @@ impl Stutter {
         Stutter::of_pairs(n, &inter, rises)
     }
 
-    /// The graph of `silent`, none a self-loop, and `rises`.
+    /// The graph of `silent`, none a self-loop, and `rises`. The predecessors are built on a
+    /// helper when one is free, beside the successors and the rises.
     fn of_pairs(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
-        let back = |edges: &[(u32, u32)]| -> Vec<(u32, u32)> {
-            edges.iter().map(|&(a, b)| (b, a)).collect()
-        };
+        let ((succ, rise_pred), pred) = crate::parallel::join(
+            || (Adj::new(n, silent), Adj::reversed(n, rises)),
+            || Adj::reversed(n, silent),
+        );
         Stutter {
             n,
-            pred: Adj::new(n, &back(silent)),
-            succ: Adj::new(n, silent),
-            rise_pred: Adj::new(n, &back(rises)),
+            pred,
+            succ,
+            rise_pred,
         }
     }
 }
@@ -1468,10 +1612,14 @@ pub(super) fn partition(
     run: &ComponentRun,
 ) -> Partition {
     let key_vars: VarSet = ext.obs_local.union(&ext.inputs_local).copied().collect();
-    let initial = initial_labels(system, run, &key_vars);
+    // The labels read the states and the split reads the edges: side by side when a helper
+    // is free.
+    let (initial, (silent, rises)) = crate::parallel::join(
+        || initial_labels(system, run, &key_vars),
+        || split_edges(run, &ext.rise),
+    );
     #[cfg(any(test, feature = "shadow"))]
     reference::check_labels(system, run, &key_vars, &initial);
-    let (silent, rises) = split_edges(run, &ext.rise);
     let blocks = quotient_blocks(run.states.len(), &silent, &rises, &initial);
     Partition {
         silent,
@@ -1531,17 +1679,33 @@ pub(super) struct Adj {
 }
 
 impl Adj {
+    /// The `b` of each `(a, b)` of `pairs` by `a`, in the order of `pairs`.
     pub(super) fn new(n: usize, pairs: &[(u32, u32)]) -> Self {
+        Adj::by_source(n, pairs.len(), || pairs.iter().copied())
+    }
+
+    /// The `a` of each `(a, b)` of `pairs` by `b`, in the order of `pairs`: `new` of the
+    /// pairs reversed, without a reversed copy of them.
+    pub(super) fn reversed(n: usize, pairs: &[(u32, u32)]) -> Self {
+        Adj::by_source(n, pairs.len(), || pairs.iter().map(|&(a, b)| (b, a)))
+    }
+
+    /// The `len` pairs `pairs()` yields, by source.
+    fn by_source<I: Iterator<Item = (u32, u32)>>(
+        n: usize,
+        len: usize,
+        pairs: impl Fn() -> I,
+    ) -> Self {
         let mut start = vec![0u32; n + 1];
-        for &(a, _) in pairs {
+        for (a, _) in pairs() {
             start[a as usize + 1] += 1;
         }
         for i in 0..n {
             start[i + 1] += start[i];
         }
         let mut fill = start.clone();
-        let mut list = vec![0u32; pairs.len()];
-        for &(a, b) in pairs {
+        let mut list = vec![0u32; len];
+        for (a, b) in pairs() {
             list[fill[a as usize] as usize] = b;
             fill[a as usize] += 1;
         }
