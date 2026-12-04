@@ -90,7 +90,8 @@ fn store_bytes_in<const S: u32>(
     let (per_state, per_edge, edge_buffers) = coefficients(shape);
     let list = |x: u128| if lists { list::<S>(x) } else { 0 };
     // Each term fits in u128; the product with a width near `usize::MAX` and the sums need not.
-    let (open, words, blocks) = packed(e, shape);
+    let (open, blocks) = packed(e, shape);
+    let words = (blocks * u128::from(shape.block_bits)).div_ceil(64);
     let total = (width as u128 + per_state + 4)
         .saturating_mul(room::<S>(n))
         .saturating_add(3 * list(n))
@@ -113,18 +114,13 @@ fn coefficients(shape: Shape) -> (u128, u128, u128) {
     }
 }
 
-/// The slots of the block being filled that are charged, the words of packed targets and
-/// the full blocks of them that `e` edges take in a run of `shape`: none without an edge list.
-fn packed(e: u128, shape: Shape) -> (u128, u128, u128) {
-    let (open, blocks) = match shape.graph {
+/// The slots of the block being filled that are charged and the full blocks of targets that
+/// `e` edges take in a run of `shape`: none without an edge list.
+fn packed(e: u128, shape: Shape) -> (u128, u128) {
+    match shape.graph {
         true => (e.min(64), e / 64),
         false => (0, 0),
-    };
-    (
-        open,
-        (blocks * u128::from(shape.block_bits)).div_ceil(64),
-        blocks,
-    )
+    }
 }
 
 /// The rows a buffer of segments of `2^S` holds room for once it holds `x`: the least power
@@ -317,11 +313,14 @@ mod proofs {
 
     /// Each term of `store_bytes` only grows: more rows never take less room, a longer list or
     /// more buckets, at the build's segments and at Kani's, and a wider binding id or an edge
-    /// list never takes fewer bytes per state, per edge or buffers of edges, nor more edges or
-    /// wider targets fewer words or blocks of them. `store_bytes` adds and multiplies these
-    /// terms, all at least 0, saturating, so a store of more states, wider states, more edges,
-    /// wider binding ids or targets, or with an edge list where the other has none counts at
-    /// least as many bytes, and past `u64` the count stays at `u64::MAX`.
+    /// list never takes fewer bytes per state, per edge or buffers of edges, nor more edges
+    /// fewer charged slots of the open block or full blocks of targets. The words of packed
+    /// targets, `ceil(k * t / 64)`, are left out: a product of the full blocks and the bits
+    /// per block, both at least 0 and growing, it only grows too, and two symbolic 128-bit
+    /// factors took this harness from 9 seconds past 40 minutes (#719). `store_bytes` adds and
+    /// multiplies these terms, all at least 0, saturating, so a store of more states, wider
+    /// states, more edges, wider binding ids or targets, or with an edge list where the other
+    /// has none counts at least as many bytes, and past `u64` the count stays at `u64::MAX`.
     /// (A harness of `store_bytes` itself took past 30 minutes on segments.)
     #[kani::proof]
     fn store_bytes_only_grows() {
@@ -333,11 +332,10 @@ mod proofs {
         assert!(buckets(x) <= buckets(y));
         let (s, t) = (any_shape(), any_shape());
         kani::assume(s.binding <= t.binding && (!s.graph || t.graph));
-        kani::assume(s.block_bits <= t.block_bits);
         let ((a, b, c), (d, e, f)) = (coefficients(s), coefficients(t));
         assert!(a <= d && b <= e && c <= f);
-        let ((o, w, k), (p, v, j)) = (packed(x, s), packed(y, t));
-        assert!(o <= p && w <= v && k <= j);
+        let ((o, k), (p, j)) = (packed(x, s), packed(y, t));
+        assert!(o <= p && k <= j);
     }
 
     /// Without the lists of segments, the model of #296 never counts more than the one before
