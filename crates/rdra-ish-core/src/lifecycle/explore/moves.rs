@@ -1,6 +1,7 @@
 //! Initial states, bindings, successors, and the moves from a state.
 
 use crate::lifecycle::narrow::id8;
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use crate::lifecycle::expr::{Env, State, StateSlice};
@@ -10,6 +11,7 @@ use crate::lifecycle::types::{
 use crate::lifecycle::TransitionSystem;
 
 use super::plan::{Masks, Plan, MASK_PARAMS};
+use super::step_cache::{self, Look, StepCache};
 use super::successor::{Fork, Successor, Values};
 use super::{Move, Moves};
 
@@ -418,50 +420,131 @@ impl TransitionSystem {
     pub(crate) fn moves_into(&self, s: &StateSlice, scratch: &mut State, out: &mut Moves) {
         #[cfg(feature = "perf")]
         super::perf::expanded();
-        self.moves_of_into(s, true, scratch, out);
+        self.moves_of_into(s, true, scratch, None, out);
+    }
+
+    /// `moves_into`, each action's moves taken from `cache` where it holds them and recorded
+    /// in it where it does not (`step_cache.rs`): the same moves, in the same order.
+    pub(super) fn moves_cached_into(
+        &self,
+        s: &StateSlice,
+        scratch: &mut State,
+        cache: &mut StepCache,
+        out: &mut Moves,
+    ) {
+        #[cfg(feature = "perf")]
+        super::perf::expanded();
+        self.moves_of_into(s, true, scratch, Some(cache), out);
     }
 
     /// Calls `found` with each move from `s` of an action `skip` does not name, without the
-    /// reduction: its action, its params, and its successor, which `found` may change.
+    /// reduction: its action, its params, and its successor, which `found` may change. With
+    /// `cache`, an action's moves are taken from it when it holds them, and recorded in it
+    /// when it does not (`step_cache.rs`); either way `found` gets the moves `each_step`
+    /// hands on, in its order. A debug or `shadow` build holds each hit to `each_step`
+    /// (`step_cache/reference.rs`).
     pub(crate) fn each_raw_move(
         &self,
         s: &StateSlice,
         skip: impl Fn(ActId) -> bool,
         scratch: &mut State,
+        mut cache: Option<&mut StepCache>,
         mut found: impl FnMut(ActId, &[u8], &mut State),
     ) {
-        let plans = self.plans();
+        let (actions, plans) = (&self.actions, self.plans());
         let mut masks = Masks::new(self.planned());
-        for (ai, (action, plan)) in self.actions.iter().zip(plans).enumerate() {
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.start(self);
+        }
+        // Over the actions and their plans together, as before the cache: a system whose
+        // actions changed after its plans were made walks only the actions it has.
+        for (ai, (action, plan)) in actions.iter().zip(plans).enumerate() {
             let act = ActId::at(ai);
             if skip(act) {
                 continue;
             }
-            self.each_enabled(action, plan, &mut masks, s, |params| {
-                let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
-                    let holds = {
-                        let mut env = Env {
-                            next: Some(next),
-                            ..Env::new(params)
-                        };
-                        plan.post.iter().all(|&g| {
-                            #[cfg(feature = "perf")]
-                            return super::perf::evaluated(super::perf::Kind::Post, || {
-                                self.eval(&action.guards[g].pred, s, &mut env)
-                            });
-                            #[cfg(not(feature = "perf"))]
-                            self.eval(&action.guards[g].pred, s, &mut env)
-                        })
-                    };
-                    if holds {
-                        #[cfg(any(debug_assertions, feature = "shadow"))]
-                        self.check_writes(act, s, next);
-                        found(act, params, next);
-                    }
-                });
-                self.each_successor(action, params, s, next);
+            let Some(cache) = cache.as_deref_mut() else {
+                self.each_step(act, &mut masks, s, scratch, None, &mut found);
+                continue;
+            };
+            let look = cache.look(ai, plan, s);
+            #[cfg(feature = "perf")]
+            super::perf::stepped(match look {
+                Look::Hit(_) => 0,
+                Look::Miss => 1,
+                Look::Off => 2,
             });
+            match look {
+                Look::Hit(moves) => {
+                    #[cfg(any(debug_assertions, feature = "shadow"))]
+                    step_cache::reference::check_hit(self, act, &mut masks, s, scratch, moves);
+                    let params = action.params.len();
+                    step_cache::each_cached(moves, params, s, scratch, |params, next| {
+                        found(act, params, next)
+                    });
+                }
+                Look::Miss => {
+                    let (log, moves) = cache.recorder();
+                    self.each_step(
+                        act,
+                        &mut masks,
+                        s,
+                        scratch,
+                        Some(log),
+                        |act, params, next| {
+                            step_cache::record(log, moves, params, next);
+                            found(act, params, next)
+                        },
+                    );
+                    cache.store();
+                }
+                Look::Off => self.each_step(act, &mut masks, s, scratch, None, &mut found),
+            }
         }
+    }
+
+    /// Calls `found` with each move of `act` from `s`: each binding `each_enabled` finds, in
+    /// its order, and each successor `each_successor` hands on whose post-state guards hold.
+    /// With `log`, each binding's writes are logged there (`Successor::logged`), the log
+    /// emptied before each binding.
+    pub(super) fn each_step(
+        &self,
+        act: ActId,
+        masks: &mut Masks,
+        s: &StateSlice,
+        scratch: &mut State,
+        log: Option<&RefCell<Vec<u32>>>,
+        mut found: impl FnMut(ActId, &[u8], &mut State),
+    ) {
+        let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
+        self.each_enabled(action, plan, masks, s, |params| {
+            if let Some(log) = log {
+                log.borrow_mut().clear();
+            }
+            let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
+                let holds = {
+                    let mut env = Env {
+                        next: Some(next),
+                        ..Env::new(params)
+                    };
+                    plan.post.iter().all(|&g| {
+                        #[cfg(feature = "perf")]
+                        return super::perf::evaluated(super::perf::Kind::Post, || {
+                            self.eval(&action.guards[g].pred, s, &mut env)
+                        });
+                        #[cfg(not(feature = "perf"))]
+                        self.eval(&action.guards[g].pred, s, &mut env)
+                    })
+                };
+                if holds {
+                    #[cfg(any(debug_assertions, feature = "shadow"))]
+                    self.check_writes(act, s, next);
+                    found(act, params, next);
+                }
+            })
+            .logged(log);
+            self.each_successor(action, params, s, next);
+        });
     }
 }
 

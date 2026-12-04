@@ -24,6 +24,7 @@ mod properties;
 mod reach;
 mod scan;
 mod segments;
+mod step_cache;
 mod store;
 mod successor;
 pub(crate) mod symmetry;
@@ -44,6 +45,7 @@ pub use orbit::{LabelledEdge, OrbitRun};
 pub(crate) use plan::Plans;
 pub use properties::PropertyVerdict;
 pub use reach::{Estimate, Layers};
+pub(crate) use step_cache::StepCache;
 pub use store::{store_bytes, Held, Shape};
 pub use symmetry::{LeftOut, Rule as SymmetryRule, Symmetry};
 

@@ -429,7 +429,8 @@ jobs:
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
     # The job took 33 to 36 minutes on the runner before #713; the enable-mask twin
-    # (each_masked against each_planned, on every call) adds about 11.
+    # (each_masked against each_planned, on every call) adds about 11. #717 took about 29; the
+    # step-cache twin (#709, every hit recomputed uncached) adds about 5% to a shadow verify.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -510,7 +511,7 @@ jobs:
           release = runs[3]
           idle = [t for t in ("each_enabled", "enable_mask", "seen", "seen_growth", "same_as",
                               "dense_binding", "packed", "edges", "reduction_runs", "recycled", "fork",
-                              "first_stuck", "closure_moves", "backward_adjacency", "rule_skip",
+                              "first_stuck", "closure_moves", "backward_adjacency", "rule_skip", "step_cache",
                               "quotient_blocks", "initial_labels", "rep_index")
                 if release[t][0] == 0]
           assert not idle, f"twins of a release build's path that compared nothing there: {idle}"

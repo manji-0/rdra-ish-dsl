@@ -223,6 +223,7 @@ pub(in crate::lifecycle::prove) fn step_faults(
             &s,
             |_| false,
             &mut scratch,
+            None,
             |act, params, t| {
                 let a = act.index();
                 if !steps[a].paired || fault.is_some() {

@@ -1218,7 +1218,7 @@ impl TransitionSystem {
     /// The moves of `s` without the reduction: the real step relation on a reduced state.
     pub(crate) fn plain_moves(&self, s: &StateSlice) -> Vec<Step> {
         let mut out = super::explore::Moves::default();
-        self.moves_of_into(s, false, &mut s.to_owned(), &mut out);
+        self.moves_of_into(s, false, &mut s.to_owned(), None, &mut out);
         out.into_moves()
             .into_iter()
             .map(|m| (m.act, m.params, m.next))
@@ -1229,11 +1229,13 @@ impl TransitionSystem {
     /// S actions are left out, the class moves come last, and a T step that sets an input of
     /// S moves the representative to the class the inputs put it in. The class of `s` is
     /// looked up once, when a step or the class moves first need it, in buffers `out` keeps.
+    /// The raw moves are taken from `cache` where it holds them (`each_raw_move`).
     pub(crate) fn moves_of_into(
         &self,
         s: &StateSlice,
         reduced: bool,
         scratch: &mut State,
+        cache: Option<&mut super::explore::StepCache>,
         out: &mut super::explore::Moves,
     ) {
         let r = self.reduction().filter(|_| reduced);
@@ -1252,6 +1254,7 @@ impl TransitionSystem {
             s,
             |act| r.is_some_and(|r| r.skips(act)),
             scratch,
+            cache,
             |act, params, next| {
                 // A steady action's step leaves the inputs as they were, so the class too.
                 crate::shadow_assert!(rises

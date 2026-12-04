@@ -1031,7 +1031,13 @@ number, `0`, and a fraction are refused.
   under a tight limit a later cone can stay unreduced. `RDRA_ISH_NO_QUOTIENT_CACHE=1` turns
   sharing off.
 - **Not counted:** the transition system, the per-entity views, the states a worker holds
-  while it expands them, and reading a cone's findings. On `insurance-claim-ops` at two
+  while it expands them, each expanding thread's step cache (#709), and reading a cone's
+  findings. The step cache holds, per thread and per cone run, 24 KiB for each action looked
+  up (512 entries of 48 bytes) and at most 16 MiB of cached moves in all, and is freed when
+  the run ends; a run with `RDRA_JOBS=n` holds up to `n` of them at once. It is left out
+  because what each thread caches depends on which states it expanded, and a count that
+  included it would make a cone stop at a different state on another machine or thread
+  count. On `insurance-claim-ops` at two
   instances the process peaked at 1.2 to 1.4 times the limit at `RDRA_JOBS=1` and up to twice it
   with eight. A cone can take 1.35 to 1.6 times what it is counted while it grows.
 - **TLC** (`verify --with-tlc`). The TLC cone runs get half the limit (at least `64MiB`) and

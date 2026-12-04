@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use crate::lifecycle::expr::{Env, StateSlice};
-use crate::lifecycle::types::{Action, At, ParamRole, Pred, Term, VarId};
+use crate::lifecycle::types::{Action, At, ParamRole, Pred, Term, VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
 
 /// Per action of a system, in action order.
@@ -35,6 +35,9 @@ pub(crate) struct Plan {
     /// debug or `shadow` build also holds every whole step to it
     /// (`TransitionSystem::check_writes`).
     pub writes: Box<[bool]>,
+    /// The state cells a step of the action reads (`step_reads`), as runs of adjacent cells,
+    /// `(offset, length)`, in state order: the key of the step cache (`step_cache.rs`).
+    pub reads: Box<[(usize, usize)]>,
 }
 
 /// A conjunct that reads one var of one param's row: it holds on a slot exactly when the
@@ -312,7 +315,35 @@ impl TransitionSystem {
             pre: pre.into(),
             post: post.into(),
             writes: self.written_cells(action),
+            reads: self.read_cells(action),
         }
+    }
+
+    /// The cells of the vars of `step_reads(action)`, every slot of each, as runs of adjacent
+    /// cells. A test or a `shadow` build that drops the rule `step_reads`
+    /// (`symmetry::dropped`) leaves out the last var of each action's set that is not an
+    /// entity's existence: the planted bug that shows the step cache's twin catches a key
+    /// that misses a cell its step reads.
+    fn read_cells(&self, action: &Action) -> Box<[(usize, usize)]> {
+        let mut vars = self.step_reads(action);
+        if super::symmetry::dropped("step_reads") {
+            let column = |v: &VarId| !matches!(self.var(*v).kind, VarKind::Exists(_));
+            if let Some(&v) = vars.iter().rev().find(|v| column(v)) {
+                vars.remove(&v);
+            }
+        }
+        let mut cells: Vec<(usize, usize)> = (vars.iter())
+            .map(|v| (self.offset(*v), self.slots_of(&self.var(*v).kind)))
+            .collect();
+        cells.sort_unstable();
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (at, n) in cells {
+            match runs.last_mut() {
+                Some((start, len)) if *start + *len == at => *len += n,
+                _ => runs.push((at, n)),
+            }
+        }
+        runs.into()
     }
 
     /// The state bytes the vars of `action_writes(action)` hold. A test that plants a writer
