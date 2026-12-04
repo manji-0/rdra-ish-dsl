@@ -456,7 +456,9 @@ impl TransitionSystem {
         if let Some(cache) = cache.as_deref_mut() {
             cache.start(self);
         }
-        for (ai, plan) in plans.iter().enumerate() {
+        // Over the actions and their plans together, as before the cache: a system whose
+        // actions changed after its plans were made walks only the actions it has.
+        for (ai, (action, plan)) in actions.iter().zip(plans).enumerate() {
             let act = ActId::at(ai);
             if skip(act) {
                 continue;
@@ -476,7 +478,7 @@ impl TransitionSystem {
                 Look::Hit(moves) => {
                     #[cfg(any(debug_assertions, feature = "shadow"))]
                     step_cache::reference::check_hit(self, act, &mut masks, s, scratch, moves);
-                    let params = actions[ai].params.len();
+                    let params = action.params.len();
                     step_cache::each_cached(moves, params, s, scratch, |params, next| {
                         found(act, params, next)
                     });
