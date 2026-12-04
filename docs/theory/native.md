@@ -79,7 +79,16 @@ the first compares the enumeration whose param masks every action of a state sha
 (`each_masked`, #713) with the one that computes each action's masks alone (`each_planned`),
 the second that one with a filter over all bindings, and the twin `Twin::Fork`
 (`explore/successor/reference.rs`), which compares the forks made in place with every
-combination built apart. Two further premises are not part of
+combination built apart. The BFS takes an action's moves from a state from its step cache
+(`explore/step_cache.rs`, #709) when the cache holds them for the bytes of the cells the
+action reads (`step_reads`, `Plan::reads`), compared in full: the moves of an action are a
+function of those bytes, since every guard reads only the vars `pred_reads` returns (the
+read-locality harnesses of `cone.rs`), an effect only its transition's var or the clock, and
+the bindings only the existence of the params' entities; the cache holds each move as its
+params and the cells its successor writes, with their values, logged as `Successor` writes
+them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
+uncached and compares the moves in order. The closure check's moves are never taken from a
+cache. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is a checked conversion, through
 `explore/edges.rs::edge_number` except an orbit self-edge's index, [The state store and its

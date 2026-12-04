@@ -7,7 +7,8 @@
 //!
 //! - `feature = "shadow"` alone, for most twins.
 //! - `any(debug_assertions, feature = "shadow")`: a debug build checks every call too.
-//!   `explore/moves/reference.rs` and `reduce/fold/reference.rs`.
+//!   `explore/moves/reference.rs`, `explore/step_cache/reference.rs` and
+//!   `reduce/fold/reference.rs`.
 //! - `any(test, feature = "shadow")`: a test build checks or calls the twin as well.
 //!   `reduce/partition/reference.rs`, `reduce/partition/up_to_h.rs` and
 //!   `explore/symmetry/reference.rs`.
@@ -16,6 +17,7 @@
 //! |---|---|
 //! | `each_masked` (`explore/moves.rs`, #713), each param's candidate mask read from the masks of the state's `SlotTest`s, each computed once for every action (`Masks`, `explore/plan.rs`) | `explore/moves/reference.rs`: `each_planned`, each action's masks computed for it alone, as before #713, counted as `enable_mask` |
 //! | `each_planned` (`explore/moves/reference.rs`, #253), each param's candidates one mask (`ParamSlots`, #296) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
+//! | a step cache hit, an action's moves from a state taken from the moves recorded for the bytes of the cells it reads (`step_cache.rs`, `each_raw_move` in `explore/moves.rs`, #709) | `explore/step_cache/reference.rs`: the action's moves generated uncached (`each_step`), compared move by move, counted as `step_cache` |
 //! | `Successor::fork`, a step's open choices made in place in one state (`explore/successor.rs`, #296) | `explore/successor/reference.rs`: each combination built in a state of its own, counted as `fork` |
 //! | a chunk expanded into the buffers of one already read (`Scratch::spare`, `explore/bfs.rs`, #296) | `explore/bfs/reference.rs`: the chunk expanded into fresh buffers, every move, end and probe compared, counted as `recycled` |
 //! | `Seen` (`explore/arena.rs`, #240) | `explore/arena/reference.rs`: an ordered map of the state bytes |
