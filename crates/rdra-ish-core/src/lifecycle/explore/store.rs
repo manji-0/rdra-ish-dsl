@@ -49,8 +49,9 @@ pub struct Shape {
 /// The bytes the store of a run of `shape` takes once it holds `states` states of `width`
 /// bytes and `edges` edges, with `seen`. With `b` bytes in a binding id, a run that keeps its
 /// edge list takes `(w + 4 + 4 + 4) * room(n) + 3 * list(n) + 5 * buckets(n) + b * room(e) +
-/// list(e) + 8 * room(x) + list(x) + 8 * room(k) + list(k)`, `k = e / 64` the full blocks of
-/// targets and `x = ceil(k * t / 64)` their words, `t` the shape's `block_bits`, and one that
+/// list(e) + 4 * room(o) + 8 * room(x) + list(x) + 8 * room(k) + list(k)`, `k = e / 64` the
+/// full blocks of targets and `x = ceil(k * t / 64)` their words, `t` the shape's
+/// `block_bits`, and `o = min(e, 64)` the slots of the block being filled, and one that
 /// keeps none
 /// `(w + 4 + b + 4) * room(n) + 3 * list(n) + 5 * buckets(n)`. `room(x)` is what a buffer of
 /// segments holds room for, none for no row,
@@ -62,8 +63,9 @@ pub struct Shape {
 /// whole bytes (#296 item 2.3);
 /// with an edge list it has a 4-byte parent edge and the 4-byte index of its first edge, and
 /// an edge is a binding id and a target packed in a block of 64 (`edges/targets.rs`): a block
-/// is `t` bits in whole 8-byte words and 8 bytes for where it ends, while the block being
-/// filled is held in the run itself; without one its parent is a 4-byte source and a binding
+/// is `t` bits in whole 8-byte words and 8 bytes for where it ends, and the block being
+/// filled is charged as 4-byte targets, which keeps the charge of a run of fewer than 64
+/// edges what it was before #719; without one its parent is a 4-byte source and a binding
 /// id. `seen` holds a 4-byte index and a control byte per bucket, and the 4 bytes
 /// per state more stand for the bindings and the layers. It models
 /// `Bfs::bytes_with_one_more` at a run's end and is never under what that counts
@@ -88,13 +90,14 @@ fn store_bytes_in<const S: u32>(
     let (per_state, per_edge, edge_buffers) = coefficients(shape);
     let list = |x: u128| if lists { list::<S>(x) } else { 0 };
     // Each term fits in u128; the product with a width near `usize::MAX` and the sums need not.
-    let (words, blocks) = packed(e, shape);
+    let (open, words, blocks) = packed(e, shape);
     let total = (width as u128 + per_state + 4)
         .saturating_mul(room::<S>(n))
         .saturating_add(3 * list(n))
         .saturating_add(5 * buckets(n))
         .saturating_add(per_edge.saturating_mul(room::<S>(e)))
         .saturating_add(edge_buffers * list(e))
+        .saturating_add(4 * filled::<S>(open))
         .saturating_add(8 * filled::<S>(words) + list(words))
         .saturating_add(8 * filled::<S>(blocks) + list(blocks));
     u64::try_from(total).unwrap_or(u64::MAX)
@@ -110,14 +113,18 @@ fn coefficients(shape: Shape) -> (u128, u128, u128) {
     }
 }
 
-/// The words of packed targets and the full blocks of them that `e` edges take in a run of
-/// `shape`: none without an edge list.
-fn packed(e: u128, shape: Shape) -> (u128, u128) {
-    let blocks = match shape.graph {
-        true => e / 64,
-        false => 0,
+/// The slots of the block being filled that are charged, the words of packed targets and
+/// the full blocks of them that `e` edges take in a run of `shape`: none without an edge list.
+fn packed(e: u128, shape: Shape) -> (u128, u128, u128) {
+    let (open, blocks) = match shape.graph {
+        true => (e.min(64), e / 64),
+        false => (0, 0),
     };
-    ((blocks * u128::from(shape.block_bits)).div_ceil(64), blocks)
+    (
+        open,
+        (blocks * u128::from(shape.block_bits)).div_ceil(64),
+        blocks,
+    )
 }
 
 /// The rows a buffer of segments of `2^S` holds room for once it holds `x`: the least power
@@ -329,20 +336,27 @@ mod proofs {
         kani::assume(s.block_bits <= t.block_bits);
         let ((a, b, c), (d, e, f)) = (coefficients(s), coefficients(t));
         assert!(a <= d && b <= e && c <= f);
-        let ((w, k), (v, j)) = (packed(x, s), packed(y, t));
-        assert!(w <= v && k <= j);
+        let ((o, w, k), (p, v, j)) = (packed(x, s), packed(y, t));
+        assert!(o <= p && w <= v && k <= j);
     }
 
     /// Without the lists of segments, the model of #296 never counts more than the one before
     /// it, which charged an 8-byte parent per state and a 12-byte edge in doubling `Vec`s: the
     /// rows of a cone that the old model said fits still do. The lists, 24 bytes a slot past
     /// `2 * SEG` rows, can make it count more at a power of two (the owner accepted this). So
-    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has.
+    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has. Binding
+    /// ids are numbered as edges first meet them, so 2-byte ids take more than 256 edges and
+    /// 4-byte ids more than 65536 (`edges::Ids`).
     #[kani::proof]
     fn store_bytes_is_at_most_the_model_before() {
         let (n, w, e): (u64, usize, u64) = (kani::any(), kani::any(), kani::any());
         let shape = any_shape();
         kani::assume(shape.block_bits <= 64 * 32);
+        kani::assume(match shape.binding {
+            1 => true,
+            2 => e > 256,
+            _ => e > 65536,
+        });
         let before = |n: u64, w: usize, e: u64| {
             let p2 = |x: u128| x.max(4).next_power_of_two();
             let n = u128::from(n);

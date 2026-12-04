@@ -383,10 +383,11 @@ fn store_bytes_saturates_and_scales_the_edges_by_the_states_expanded() {
     assert_eq!(store_bytes(u64::MAX, 16, u64::MAX, graph), u64::MAX);
     // No edge: a binding id's room, and no packed target.
     assert_eq!(store_bytes(0, 0, 0, graph), 12 * 4 + 5 * 4 + 4);
-    // 640 edges: ten blocks of 20-bit targets, 200 words, and the ten blocks' ends.
+    // 640 edges: ten blocks of 20-bit targets, 200 words, the ten blocks' ends, and the
+    // block being filled as 64 4-byte targets.
     assert_eq!(
         store_bytes(0, 0, 640, graph),
-        12 * 4 + 5 * 4 + 1024 + 8 * 256 + 8 * 16
+        12 * 4 + 5 * 4 + 1024 + 4 * 64 + 8 * 256 + 8 * 16
     );
     // Without an edge list a state is a source and a 2-byte id more, and an edge nothing.
     assert_eq!(store_bytes(0, 0, 1 << 30, checks), 10 * 4 + 5 * 4);

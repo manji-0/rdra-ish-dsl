@@ -284,9 +284,16 @@ impl Targets {
     }
 
     /// The bytes the targets take: the packed bits and the blocks' entries, with the lists of
-    /// their segments when `list`.
+    /// their segments when `list`, and the block being filled as the 4-byte targets of a
+    /// `Buf<u32>` of up to `BLOCK` of them. That is what a run of fewer than `BLOCK` edges was
+    /// charged before #719, so a small run's charge, and the room a larger run is given from
+    /// it, stay as they were; it never falls as the first block fills.
     pub(super) fn bytes(&self, list: bool) -> u64 {
-        self.bytes[usize::from(!list)]
+        let open = match self.len().min(BLOCK) {
+            0 => 0,
+            k => 4 * k.max(4).next_power_of_two() as u64,
+        };
+        self.bytes[usize::from(!list)] + open
     }
 }
 
