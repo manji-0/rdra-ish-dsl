@@ -217,11 +217,11 @@ impl EdgeList {
         }
     }
 
+    /// The bytes of the list, but for `admitted`: the parents a run with an edge list is
+    /// charged for and does not keep (`parents_charged`) cover it, a 4-byte count per `BLOCK`
+    /// states against a 4-byte parent per state, so the charge is the one before #713.
     fn bytes(&self, list: bool) -> u64 {
-        self.first.bytes(0, list)
-            + self.to.bytes(0, list)
-            + self.binding.bytes(0, list)
-            + self.admitted.bytes(0, list)
+        self.first.bytes(0, list) + self.to.bytes(0, list) + self.binding.bytes(0, list)
     }
 
     /// The states admitted before any was read: the initial ones, all of `states` when none
