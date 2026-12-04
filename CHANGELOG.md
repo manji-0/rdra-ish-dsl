@@ -159,6 +159,19 @@
 
 ### Changed
 
+- `verify` evaluates fewer state rules during the search, with the same output (#710). When the
+  BFS admits a state reached by a move, it skips each rule that reads no cell the move changed
+  (the rule's binders' existence and every slot of each var it reads, so a rule that
+  quantifies or counts reads every slot of that entity), compared on the packed rows of the
+  state and its parent: the parent already satisfied the rule. The closure check still
+  evaluates every rule on every stored state. At `RDRA_JOBS=1` with `--no-prove`, callgrind
+  counts 7.5% fewer instructions on patent-ops (43.6 to 40.4 billion) and 0.1% fewer on
+  clinic-ops, whose cones read few rules; patent-ops takes about 7% less user CPU, at the same
+  peak RSS. Under the `shadow` feature every skipped rule is evaluated anyway and must hold,
+  and the rules found violated are held to an evaluation of every rule (`rule_skip`). The
+  incremental hashing #710 also proposed was not made: a packed state is 8 to 10 bytes, so the
+  whole hash costs about 0.15% of the instructions, less than a per-cell update would.
+
 - `verify` is faster with the same output: entity cones that differ but reduce to one system
   are explored once (#296). The entity pass plans each cone (its reduced system, its caps and
   the checks it evaluates) before it explores any, and a cone whose plan equals an earlier
