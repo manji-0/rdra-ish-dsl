@@ -377,8 +377,10 @@ fails, and its parent path.
 *Proof.* Iff: by N1, `S_G = Reach(T)`. Shortest: admission order is BFS order, so the first
 violating state admitted has least depth, and its parent path has that length (N1). The
 skip changes neither: a rule's truth in a state is a function of the cells it reads (`eval`
-reads no other), and a cell's value of its bits (N2), so a successor that agrees with its
-parent on the rule's bits agrees with it on the rule. The parent was admitted before it; by
+reads no other: the Kani harnesses of `cone.rs`, `an_atom_reads_only_its_read_set` and the
+two beside it), and a cell's value of its bits (N2), so a successor that agrees with its
+parent on the rule's bits agrees with it on the rule (Kani
+`a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed`, `packing.rs`). The parent was admitted before it; by
 induction on admission order, at the parent's admission the rule either held there
 (evaluated, or skipped under this same argument) or a violation of its name was already
 reported, which stays reported and stops its evaluation on every later state. So each
