@@ -401,8 +401,8 @@ mod tests {
             let (mut a, mut b) = (vec![0u8; p.bytes()], vec![0u8; p.bytes()]);
             p.pack(&from, &mut a);
             p.pack(&to, &mut b);
+            changed.resize(words, 0);
             super::super::admission::changed(&a, &b, &mut changed);
-            assert_eq!(changed.len(), words);
             for c in 0..p.width() {
                 let mut mask = vec![0u64; words];
                 p.mark_cell(c, &mut mask);
@@ -587,13 +587,13 @@ mod proofs {
         let (mut a, mut b) = ([0u8; 11], [0u8; 11]);
         p.pack(&from, &mut a[..bytes]);
         p.pack(&to, &mut b[..bytes]);
-        let mut changed = Vec::new();
-        super::super::admission::changed(&a[..bytes], &b[..bytes], &mut changed);
-        assert_eq!(changed.len(), bytes.div_ceil(8));
+        let words = bytes.div_ceil(8);
+        let mut changed = [0u64; 2];
+        super::super::admission::changed(&a[..bytes], &b[..bytes], &mut changed[..words]);
         let c: usize = kani::any();
         kani::assume(c < 11);
         let mut mask = [0u64; 2];
-        p.mark_cell(c, &mut mask[..changed.len()]);
+        p.mark_cell(c, &mut mask[..words]);
         let meets = mask.iter().zip(&changed).any(|(m, d)| m & d != 0);
         assert_eq!(meets, from[c] != to[c]);
     }
