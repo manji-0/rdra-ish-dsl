@@ -7,7 +7,10 @@
 //! run as a tool error naming the action and the var (a debug or `shadow` build panics with
 //! `shadow:`).
 
+use std::cell::RefCell;
+
 use crate::lifecycle::expr::{State, StateSlice};
+use crate::lifecycle::narrow::id32;
 use crate::lifecycle::types::{Action, Arm, Choice, Value, VarId};
 use crate::lifecycle::TransitionSystem;
 
@@ -96,6 +99,10 @@ pub(super) struct Successor<'a, F: FnMut(&mut State)> {
     action: &'a Action,
     writes: &'a [bool],
     found: F,
+    /// When the step is being recorded for the step cache (`step_cache.rs`): every cell a
+    /// write lands on, in order, a fork's cells included, so that `found` can read which
+    /// cells the step wrote.
+    log: Option<&'a RefCell<Vec<u32>>>,
 }
 
 impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
@@ -113,7 +120,13 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
             action,
             writes: &plan.writes,
             found,
+            log: None,
         }
+    }
+
+    /// The same successor, with every cell a write lands on appended to `log`.
+    pub fn logged(self, log: Option<&'a RefCell<Vec<u32>>>) -> Self {
+        Successor { log, ..self }
     }
 
     /// Writes `value` to slot `slot` of `var`, once that cell is checked to be one the action
@@ -122,6 +135,9 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
     pub fn set(&mut self, ts: &TransitionSystem, var: VarId, slot: usize, value: Value) {
         let cell = self.cell(ts, var, slot);
         self.next.0[cell] = value.0;
+        if let Some(log) = self.log {
+            log.borrow_mut().push(id32(cell));
+        }
     }
 
     /// Hands the successor to `found`.
@@ -151,6 +167,9 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
         let mut empty = false;
         for (fork, (cell, i)) in forks.iter().zip(at.iter_mut()) {
             *cell = self.cell(ts, fork.var, fork.slot);
+            if let Some(log) = self.log {
+                log.borrow_mut().push(id32(*cell));
+            }
             match fork.values.first() {
                 Some(first) => *i = first,
                 None => empty = true,

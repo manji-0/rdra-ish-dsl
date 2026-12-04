@@ -21,6 +21,7 @@ use crate::parallel::Helpers;
 use hashbrown::HashTable;
 
 use super::arena::{Seen, Segment};
+use super::step_cache::StepCache;
 use super::edges::{StepEnds, Steps};
 use super::probe::{Dedup, Numbering, Probe, Probes, Shared};
 use super::store::binding_bytes;
@@ -102,6 +103,8 @@ struct Scratch {
     /// would grow by doubling, copying them on each step. A `shadow` build holds a chunk
     /// expanded so to one expanded into fresh buffers (`bfs/reference.rs`).
     spare: Option<Expanded>,
+    /// The thread's step cache for the run's system (`step_cache.rs`).
+    steps: StepCache,
 }
 
 /// What expanding a chunk of a run reads besides the chunk: the same on every thread.
@@ -178,7 +181,7 @@ fn expand_into(
     for i in range {
         let from = moves.len();
         states.read_into(i, &mut at.0);
-        ts.moves_into(&at, &mut next, moves);
+        ts.moves_cached_into(&at, &mut next, &mut scratch.steps, moves);
         if let Some(group) = group {
             moves.canonicalize(ts, group, &mut scratch.canon, from);
         }
