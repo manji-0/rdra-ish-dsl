@@ -366,12 +366,25 @@ violating state.
 
 *Code.* State rules are evaluated at admission (`Bfs::check_invariants`, before the state
 is stored), on the unpacked successor; the first violation per rule name is kept, and its
-trace is the parent path (`ComponentRun::trace_of`). `always` is evaluated after the run by
+trace is the parent path (`ComponentRun::trace_of`). A successor reached by a move skips
+each rule whose read cells (`explore/admission.rs::RuleReads`: its binders' existence and
+every slot of each var its body reads, `pred_reads`, which includes the existence of each
+entity a quantifier or a count ranges over) hold the same bits in the successor's packed row
+as in its parent's (#710). `always` is evaluated after the run by
 `explore/properties.rs::ComponentRun::unsafe_state`: the first state in BFS order where some binding
 fails, and its parent path.
 
 *Proof.* Iff: by N1, `S_G = Reach(T)`. Shortest: admission order is BFS order, so the first
-violating state admitted has least depth, and its parent path has that length (N1). For
+violating state admitted has least depth, and its parent path has that length (N1). The
+skip changes neither: a rule's truth in a state is a function of the cells it reads (`eval`
+reads no other), and a cell's value of its bits (N2), so a successor that agrees with its
+parent on the rule's bits agrees with it on the rule. The parent was admitted before it; by
+induction on admission order, at the parent's admission the rule either held there
+(evaluated, or skipped under this same argument) or a violation of its name was already
+reported, which stays reported and stops its evaluation on every later state. So each
+skipped rule holds on the successor, or would be skipped anyway, and the first violating
+state per name is the one a check of every rule finds. A `shadow` build evaluates the
+skipped rules too and panics when one is violated (`rule_skip`). For
 `always`, `ComponentRun::decide_property` re-evaluates the path's states with
 `TransitionSystem::property_failure` and checks, in every build (a `PropertyVerdict::Fault`
 otherwise), that the failure is at the last state; that holds because every earlier

@@ -20,6 +20,7 @@
 //! feature every skipped rule is evaluated anyway and must hold (`Bfs::check_invariants`).
 
 use crate::lifecycle::cone::VarSet;
+use crate::lifecycle::types::{VarId, VarKind};
 use crate::lifecycle::TransitionSystem;
 
 use super::packing::Packing;
@@ -75,15 +76,19 @@ impl RuleReads {
 
 /// The vars invariant `i` of `ts` reads: its binders' existence and what its body reads.
 /// A test or a `shadow` build that drops the rule `rule_reads` (`symmetry::dropped`) leaves
-/// out the last var of each rule that reads more than one, the planted bug that shows the
-/// `shadow` twin of the skip catches a read set that misses a cell.
+/// out the last var of each rule that is not an entity's existence: the planted bug that
+/// shows the `shadow` twin of the skip, and the closure check, catch a read set that misses a
+/// cell.
 fn reads(ts: &TransitionSystem, i: usize) -> VarSet {
     let inv = &ts.invariants[i];
     let mut out = VarSet::new();
     ts.pred_reads(&inv.body, &mut out);
     out.extend(inv.binders.iter().map(|e| ts.entity(*e).exists));
-    if out.len() > 1 && super::symmetry::dropped("rule_reads") {
-        out.pop_last();
+    if super::symmetry::dropped("rule_reads") {
+        let column = |v: &VarId| !matches!(ts.var(*v).kind, VarKind::Exists(_));
+        if let Some(&v) = out.iter().rev().find(|v| column(v)) {
+            out.remove(&v);
+        }
     }
     out
 }
