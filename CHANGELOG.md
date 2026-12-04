@@ -159,6 +159,21 @@
 
 ### Changed
 
+- `verify` spends a little less per state and keeps fewer bytes per state, with the same
+  output (#713). Each param's candidate slots and the row tests they must pass are worked out
+  once per system as a test that every action's param with the same test shares, and a
+  state's mask for each such test is computed once, when the first action reads it, rather
+  than once per action. A run that keeps its edge list keeps no parent per state: BFS admits a
+  state at the move that first reaches it, so its parent is the first edge into it, found
+  among the edges of at most 64 states read (the list notes the count of states admitted every
+  64 states read), and `--memory` charges 4 bytes less per such state. At `RDRA_JOBS=1` with
+  `--no-prove`, callgrind counts 2.2% fewer instructions on patent-ops (43.9 to 43.0
+  billion), 2.4% fewer on clinic-ops (136.5 to 133.3) and 1.9% fewer on oidc-auth at
+  `--instance-count 1` (58.7 to 57.6); peak RSS falls from 135 to 128 MB on patent-ops, 619 to
+  593 MB on food-permit-ops and 550 to 541 MB on clinic-ops. Under the `shadow` feature the
+  shared masks are held to each action's own (`each_planned`, `enable_mask`) and each parent
+  read on a run with an edge list to the edge its admission recorded (`parents`).
+
 - `verify` is faster with the same output: entity cones that differ but reduce to one system
   are explored once (#296). The entity pass plans each cone (its reduced system, its caps and
   the checks it evaluates) before it explores any, and a cone whose plan equals an earlier
