@@ -9,7 +9,7 @@ use crate::lifecycle::types::{
 };
 use crate::lifecycle::TransitionSystem;
 
-use super::plan::{Plan, MASK_PARAMS};
+use super::plan::{Masks, Plan, MASK_PARAMS};
 use super::successor::{Fork, Successor, Values};
 use super::{Move, Moves};
 
@@ -165,26 +165,42 @@ impl TransitionSystem {
     }
 
     /// Calls `found` with each of the `bindings` of `action` in `state` whose pre-guards hold,
-    /// in `bindings` order. A build with debug assertions or the `shadow` feature checks the
-    /// result against the reference twin: `bindings` filtered by `pre_guards_hold`.
+    /// in `bindings` order, reading the param masks of `masks`, all of `state` and of this
+    /// system's tests. A build with
+    /// debug assertions or the `shadow` feature checks the result against two twins: the
+    /// masks of `action` alone (`each_planned`, `reference.rs`), and `bindings` filtered by
+    /// `pre_guards_hold`.
     fn each_enabled(
         &self,
         action: &Action,
         plan: &Plan,
+        masks: &mut Masks,
         state: &StateSlice,
         found: impl FnMut(&[u8]),
     ) {
         #[cfg(not(any(debug_assertions, feature = "shadow")))]
-        self.each_planned(action, plan, state, found);
+        self.each_masked(action, plan, masks, state, found);
         #[cfg(any(debug_assertions, feature = "shadow"))]
         {
             let mut found = found;
             let mut got: Vec<Box<[u8]>> = Vec::new();
-            self.each_planned(action, plan, state, |params| got.push(params.into()));
+            self.each_masked(action, plan, masks, state, |params| got.push(params.into()));
+            let mut planned: Vec<Box<[u8]>> = Vec::new();
+            reference::each_planned(self, action, plan, state, |params| {
+                planned.push(params.into())
+            });
+            assert!(
+                got == planned,
+                "shadow: each_masked({}) in state {:?}: masked {got:?}, each_planned {planned:?}",
+                action.name,
+                &state.0
+            );
+            #[cfg(feature = "shadow")]
+            crate::shadow::compared(crate::shadow::Twin::EnableMask);
             let want = reference::enabled_bindings(self, action, state);
             assert!(
-                got == want,
-                "shadow: each_enabled({}) in state {:?}: planned {got:?}, reference {want:?}",
+                planned == want,
+                "shadow: each_enabled({}) in state {:?}: planned {planned:?}, reference {want:?}",
                 action.name,
                 &state.0
             );
@@ -194,21 +210,22 @@ impl TransitionSystem {
         }
     }
 
-    /// `each_enabled` as `plan` reads the guards: a slot that fails its param's row tests is
-    /// no candidate, and a candidate is enabled when the rest of the pre-state guards hold.
-    /// The row tests are conjuncts of the guards that read that slot alone, so dropping the
-    /// slot drops only bindings the guards reject, and the rest keep their order. It walks the
-    /// choices in buffers on the stack, so a state where the action cannot run costs no
-    /// allocation. Each param's candidates are one mask (`ParamSlots`), so an action that
-    /// cannot run is turned down after a few byte compares, with nothing to clear first.
-    pub(super) fn each_planned(
+    /// The enabled bindings of `action` as `plan` reads the guards, each param's candidates
+    /// the mask of its `SlotTest` (#713): a slot that fails its param's row tests is no
+    /// candidate, and a candidate is enabled when the rest of the pre-state guards hold. The
+    /// masks are `masks`, shared by every action read in `state`, so a test two params have
+    /// in common is computed once per state, and an action with a param no slot passes is
+    /// turned down after reading one held mask. It walks the choices in buffers on the stack,
+    /// so a state where the action cannot run costs no allocation.
+    pub(super) fn each_masked(
         &self,
         action: &Action,
         plan: &Plan,
+        masks: &mut Masks,
         state: &StateSlice,
         mut found: impl FnMut(&[u8]),
     ) {
-        let Some(slots) = plan.params.as_deref() else {
+        let Some(tests) = plan.tests.as_deref() else {
             for params in self.bindings(action, state) {
                 if self.pre_guards_hold(action, state, &params) {
                     found(&params);
@@ -216,18 +233,22 @@ impl TransitionSystem {
             }
             return;
         };
-        let count = slots.len();
-        // Per param: its candidate slots, bit `s` for slot `s`.
-        let mut masks = [0u64; MASK_PARAMS];
-        for (i, (p, mask)) in slots.iter().zip(&mut masks).enumerate() {
-            *mask = plan.row_mask(i, state, p.candidates(state));
-            if *mask == 0 {
+        let count = tests.len();
+        // Every param has a candidate, or the action cannot run: read before anything is
+        // written, so an action that cannot run writes nothing.
+        for &t in tests {
+            if masks.of(t, state) == 0 {
                 return;
             }
         }
-        let masks = &masks[..count];
+        // Per param: its candidate slots, bit `s` for slot `s`, each now held.
+        let mut of = [0u64; MASK_PARAMS];
+        for (mask, &t) in of.iter_mut().zip(tests) {
+            *mask = masks.of(t, state);
+        }
+        let of = &of[..count];
         let mut params = [0u8; MASK_PARAMS];
-        for (param, mask) in params.iter_mut().zip(masks) {
+        for (param, mask) in params.iter_mut().zip(of) {
             *param = lowest(*mask);
         }
         loop {
@@ -241,18 +262,18 @@ impl TransitionSystem {
                     return;
                 }
                 i -= 1;
-                let above = masks[i] & (u64::MAX << params[i] << 1);
+                let above = of[i] & (u64::MAX << params[i] << 1);
                 if above != 0 {
                     params[i] = lowest(above);
                     break;
                 }
-                params[i] = lowest(masks[i]);
+                params[i] = lowest(of[i]);
             }
         }
     }
 
     /// Whether the pre-state guards `plan` leaves to `eval` hold.
-    fn rest_holds(&self, plan: &Plan, state: &StateSlice, params: &[u8]) -> bool {
+    pub(super) fn rest_holds(&self, plan: &Plan, state: &StateSlice, params: &[u8]) -> bool {
         let mut env = Env::new(params);
         #[cfg(feature = "perf")]
         return (plan.pre.iter().zip(&plan.pre_kinds)).all(|(pred, kind)| {
@@ -410,12 +431,13 @@ impl TransitionSystem {
         mut found: impl FnMut(ActId, &[u8], &mut State),
     ) {
         let plans = self.plans();
+        let mut masks = Masks::new(self.planned());
         for (ai, (action, plan)) in self.actions.iter().zip(plans).enumerate() {
             let act = ActId::at(ai);
             if skip(act) {
                 continue;
             }
-            self.each_enabled(action, plan, s, |params| {
+            self.each_enabled(action, plan, &mut masks, s, |params| {
                 let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
                     let holds = {
                         let mut env = Env {
@@ -446,7 +468,7 @@ impl TransitionSystem {
 /// The lowest slot of a mask that has one.
 #[inline]
 #[allow(clippy::cast_possible_truncation)]
-fn lowest(mask: u64) -> u8 {
+pub(super) fn lowest(mask: u64) -> u8 {
     // At most 63.
     mask.trailing_zeros() as u8
 }

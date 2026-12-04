@@ -101,7 +101,7 @@ covers, and the cones `Shared::decide_on` decides.
   `arena::Seen`, the workers' moves, the parent edges or the edge list. On an unreduced
   system the moves are D13's as stated: every binding `bindings` lists whose pre-state
   guards hold (`pre_guards_hold`), every successor `successors` gives it, and only those
-  whose post-state guards hold (`eval`). The guard plans (`each_planned`, `Plan`) are not
+  whose post-state guards hold (`eval`). The guard plans (`each_masked`, `Plan`) are not
   used. Together these show facts 1 and 2 for that run. The stored set holds `Reach(T)`, so
   no rule the run passed fails on a reachable state, whatever the table, the threads and
   the BFS order did. A fault is a tool error: `error[ClosureFault]: <module> [<checks>]:

@@ -74,8 +74,10 @@ D13 (every admissible binding of D7, every fork of D8); that is evidenced differ
 (TLC on the same cone, `cli/tests/engine_equivalence.rs::a_bfs_and_tlc_reach_the_same_states_and_verdicts`,
 which runs in the release jobs only and needs TLC; marks as in
 [claims.md](./claims.md#how-to-read-a-row))
-and by the twin `Twin::EachEnabled` (`explore/moves/reference.rs`), which compares the
-planned enumeration with a filter over all bindings, and the twin `Twin::Fork`
+and by the twins `Twin::EnableMask` and `Twin::EachEnabled` (`explore/moves/reference.rs`):
+the first compares the enumeration whose param masks every action of a state shares
+(`each_masked`, #713) with the one that computes each action's masks alone (`each_planned`),
+the second that one with a filter over all bindings, and the twin `Twin::Fork`
 (`explore/successor/reference.rs`), which compares the forks made in place with every
 combination built apart. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
