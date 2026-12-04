@@ -172,7 +172,8 @@
   cells need more windows (3.1% of food-permit-ops' look-ups, 8.5% of insurance-claim-ops',
   1.4% of oidc-auth's) or whose first 1,024 look-ups hit less than half the time is generated
   uncached. Per thread and run the tables take 512 entries per action and at most 16 MiB of
-  moves; they are not charged to `--memory`. The closure check never reads a cache. At
+  moves; they are not charged to `--memory`, whose stop must not depend on the thread count
+  (docs/cli-reference.md, "Memory limit"). The closure check never reads a cache. At
   `RDRA_JOBS=1` with `--no-prove`, callgrind counts 9.5% fewer instructions on patent-ops
   (39.6 to 35.8 billion), 13.8% on clinic-ops (125.5 to 108.2), 12.2% on food-permit-ops
   (199.1 to 174.7), 4.2% on insurance-claim-ops (411.9 to 394.4) and 13.0% on oidc-auth at

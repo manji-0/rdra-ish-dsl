@@ -19,7 +19,8 @@
 //! the run. Per action it is a set-associative table of `SETS` sets of `WAYS` entries,
 //! allocated at the action's first look-up, and the moves of all its entries together take
 //! at most `BUDGET` bytes: an entry that would pass it is not kept. It is not charged to the
-//! run's memory pool (`--memory`), which counts the state stores. An action whose
+//! run's memory pool (`--memory`), which counts the state stores alone so that a run stops at
+//! the same state on any thread count (N3 of docs/theory/native.md). An action whose
 //! cells take more than `WORDS` windows, or whose first `WARM` look-ups hit less than half the time,
 //! is generated uncached for the rest of the run: an action that reads much of the state
 //! gains little from a cache.
@@ -103,6 +104,11 @@ struct Entry {
     key: Key,
     moves: Option<Box<[u8]>>,
 }
+
+// The 24 KiB per action that docs/cli-reference.md ("Memory limit") and native.md (N3) give
+// the uncharged cache: `SETS * WAYS` entries of 48 bytes.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Entry>() * SETS * WAYS == 24 << 10);
 
 impl Table {
     /// The table of an action whose key is the cells of `reads` (`Plan::reads`), in states of

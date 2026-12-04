@@ -227,7 +227,11 @@ the unit
 test `store_bytes_models_the_store_a_run_counts` (main only) holds the model above what a run counts.
 The charge covers the state store only: the passes over a finished graph (liveness,
 `can_reach`, deadlocks, the partition) and the workers' scratch are outside it, as
-formal-verification.md says.
+formal-verification.md says. The step cache (`explore/step_cache.rs`, #709) is such scratch:
+one per expanding thread and run, at most 24 KiB per action (`SETS` × `WAYS` entries of 48
+bytes) and `BUDGET` = 16 MiB of moves, dropped with the run. It stays uncharged because its
+contents depend on which chunks a thread expanded, so charging it would make the stop a
+function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
 result is `not decided` unless a violation was found in the part explored, and a
