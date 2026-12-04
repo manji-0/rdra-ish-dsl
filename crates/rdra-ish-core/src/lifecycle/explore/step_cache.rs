@@ -31,7 +31,7 @@ use std::cell::RefCell;
 
 use crate::fasthash::fx_step;
 use crate::lifecycle::expr::{State, StateSlice};
-use crate::lifecycle::narrow::id32;
+use crate::lifecycle::narrow::{id32, id8};
 use crate::lifecycle::TransitionSystem;
 
 use super::plan::Plan;
@@ -69,13 +69,19 @@ pub(crate) struct StepCache {
     log: RefCell<Vec<u32>>,
     /// The moves a recorded step handed on, encoded as `each_cached` reads them.
     moves: Vec<u8>,
+    /// The look-ups that hit, missed, and found the action not cached, for the tests.
+    #[cfg(test)]
+    looked: [u64; 3],
 }
 
 /// Whether an action's moves are cached.
 #[derive(Clone, Copy)]
 enum Mode {
     /// Its first `WARM` look-ups, counting hits.
-    Warm { looks: u32, hits: u32 },
+    Warm {
+        looks: u32,
+        hits: u32,
+    },
     On,
     Off,
 }
@@ -100,7 +106,9 @@ struct Entry {
 
 impl Table {
     /// The table of an action whose key is the cells of `reads` (`Plan::reads`), in states of
-    /// `width` bytes: off when they do not fit in `WORDS` windows of 8 bytes.
+    /// `width` bytes: off when they do not fit in `WORDS` windows of 8 bytes. A window
+    /// starts at its first cell, or 8 bytes before the state's end when that is earlier, so
+    /// that it lies within the state when the state has 8 bytes.
     fn new(reads: &[(usize, usize)], width: usize) -> Table {
         let mut windows: Vec<(usize, u64)> = Vec::new();
         for &(at, n) in reads {
@@ -108,9 +116,7 @@ impl Table {
                 match windows.last_mut() {
                     Some((from, mask)) if cell < *from + 8 => *mask |= 0xff << ((cell - *from) * 8),
                     _ => {
-                        let Some(from) = width.checked_sub(8).map(|last| cell.min(last)) else {
-                            return Table::off();
-                        };
+                        let from = cell.min(width.saturating_sub(8));
                         windows.push((from, 0xff << ((cell - from) * 8)));
                     }
                 }
@@ -143,8 +149,12 @@ impl Table {
     fn key(&self, s: &StateSlice) -> Key {
         let mut key = [0u64; WORDS];
         for (k, &(from, mask)) in key.iter_mut().zip(self.windows.iter()) {
-            let word: [u8; 8] = s.0[from..from + 8].try_into().expect("8 bytes");
-            *k = u64::from_le_bytes(word) & mask;
+            let word = match s.0.get(from..from + 8) {
+                Some(word) => u64::from_le_bytes(word.try_into().expect("8 bytes")),
+                // A state of fewer than 8 bytes.
+                None => (s.0[from..].iter().rev()).fold(0, |w, &b| w << 8 | u64::from(b)),
+            };
+            *k = word & mask;
         }
         key
     }
@@ -175,22 +185,19 @@ impl StepCache {
     }
 
     /// Looks up the moves of action `a`, whose plan is `plan`, from `s`.
-    #[inline]
+    #[inline(always)]
     pub(super) fn look(&mut self, a: usize, plan: &Plan, s: &StateSlice) -> Look<'_> {
         let table = self.tables[a].get_or_insert_with(|| Table::new(&plan.reads, s.0.len()));
         if let Mode::Off = table.mode {
             return Look::Off;
         }
         let key = table.key(s);
-        let set = key
-            .iter()
-            .fold(0, |h, w| fx_step(h, *w))
-            .rotate_left(26) as usize
-            & (SETS - 1);
+        let hash = key.iter().fold(0, |h, w| fx_step(h, *w)).rotate_left(26);
+        // The low bits of the hash: the cast keeps them, and the mask keeps only them.
+        #[allow(clippy::cast_possible_truncation)]
+        let set = hash as usize & (SETS - 1);
         let ways = &table.entries[set * WAYS..(set + 1) * WAYS];
-        let found = ways
-            .iter()
-            .position(|e| e.key == key && e.moves.is_some());
+        let found = ways.iter().position(|e| e.key == key && e.moves.is_some());
         if let Mode::Warm { looks, hits } = &mut table.mode {
             *looks += 1;
             *hits += u32::from(found.is_some());
@@ -207,12 +214,21 @@ impl StepCache {
                 }
             }
         }
+        #[cfg(test)]
+        {
+            self.looked[usize::from(found.is_none())] += 1;
+        }
         match found {
-            Some(w) => Look::Hit(table.entries[set * WAYS + w].moves.as_deref().unwrap_or(&[])),
+            Some(w) => Look::Hit(
+                table.entries[set * WAYS + w]
+                    .moves
+                    .as_deref()
+                    .unwrap_or(&[]),
+            ),
             None => {
                 let turn = &mut table.turn[set];
                 self.pending = Some((a, set * WAYS + usize::from(*turn), key));
-                *turn = (*turn + 1) % WAYS as u8;
+                *turn = id8((usize::from(*turn) + 1) % WAYS);
                 self.log.borrow_mut().clear();
                 self.moves.clear();
                 Look::Miss
@@ -282,5 +298,85 @@ pub(super) fn each_cached(
         }
         found(p, scratch);
         rest = after;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lifecycle::types::ActId;
+    use crate::lifecycle::{Bounds, Caps, Scope};
+
+    fn system(rel: &str) -> TransitionSystem {
+        let root = crate::lifecycle::tests::repo_root();
+        let model = crate::load_project(&[root.join(rel)], None)
+            .unwrap_or_else(|e| panic!("{rel}: {e}"))
+            .model;
+        TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts
+    }
+
+    type Moves = Vec<(ActId, Vec<u8>, State)>;
+
+    /// The moves from `s`, through `cache` or uncached.
+    fn moves(ts: &TransitionSystem, s: &State, cache: Option<&mut StepCache>) -> Moves {
+        let mut out = Vec::new();
+        ts.each_raw_move(
+            s,
+            |_| false,
+            &mut s.clone(),
+            cache,
+            |act, params, next| out.push((act, params.to_vec(), next.clone())),
+        );
+        out
+    }
+
+    /// From every state a run of each system stores, up to 20,000, the moves through one cache, kept from
+    /// state to state, are the moves generated uncached: the same actions, params and
+    /// successors in the same order. Most look-ups hit, and some miss.
+    #[test]
+    fn the_cache_hands_on_the_moves_generated_uncached() {
+        for rel in ["samples/formal-verification/order.rdra", "samples/ec-site"] {
+            let ts = system(rel);
+            let run = ts.clone().run(Caps::new(usize::MAX, 20_000));
+            let mut cache = StepCache::default();
+            for i in 0..run.states.len() {
+                let s = run.states.get(i).expect("a stored state").into_state();
+                let want = moves(&ts, &s, None);
+                assert_eq!(moves(&ts, &s, Some(&mut cache)), want, "{rel}, state {i}");
+            }
+            let [hits, misses, _] = cache.looked;
+            assert!(
+                hits > 0 && misses > 0,
+                "{rel}: {hits} hits, {misses} misses"
+            );
+        }
+    }
+
+    /// A key that misses a cell its action reads (planted: each action's key leaves out the
+    /// last var of its `step_reads` that is not an existence) gives a hit the moves of
+    /// another state, and the twin that recomputes every hit stops the run.
+    #[cfg(any(debug_assertions, feature = "shadow"))]
+    #[test]
+    fn a_key_that_misses_a_read_cell_is_caught_by_the_twin() {
+        use super::super::symmetry::witnesses::dropping;
+        let ts = system("samples/ec-site");
+        let fault = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            dropping("step_reads", || {
+                let mut cache = StepCache::default();
+                let mut seen: std::collections::HashSet<State> =
+                    ts.initial_states().into_iter().collect();
+                let mut queue: Vec<State> = seen.iter().cloned().collect();
+                while let Some(s) = queue.pop() {
+                    for (_, _, next) in moves(&ts, &s, Some(&mut cache)) {
+                        if seen.insert(next.clone()) {
+                            queue.push(next);
+                        }
+                    }
+                }
+            })
+        }))
+        .expect_err("the twin panics");
+        let fault = fault.downcast_ref::<String>().expect("a formatted panic");
+        assert!(fault.starts_with("shadow: step_cache("), "{fault}");
     }
 }

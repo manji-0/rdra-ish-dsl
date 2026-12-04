@@ -22,9 +22,9 @@ use hashbrown::HashTable;
 
 use super::admission::RuleReads;
 use super::arena::{Seen, Segment};
-use super::step_cache::StepCache;
 use super::edges::{StepEnds, Steps};
 use super::probe::{Dedup, Numbering, Probe, Probes, Shared};
+use super::step_cache::StepCache;
 use super::store::binding_bytes;
 use super::symmetry::{Canon, Canonical, Group};
 use super::{

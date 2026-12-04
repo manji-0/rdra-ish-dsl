@@ -465,7 +465,14 @@ impl TransitionSystem {
                 self.each_step(act, &mut masks, s, scratch, None, &mut found);
                 continue;
             };
-            match cache.look(ai, plan, s) {
+            let look = cache.look(ai, plan, s);
+            #[cfg(feature = "perf")]
+            super::perf::stepped(match look {
+                Look::Hit(_) => 0,
+                Look::Miss => 1,
+                Look::Off => 2,
+            });
+            match look {
                 Look::Hit(moves) => {
                     #[cfg(any(debug_assertions, feature = "shadow"))]
                     step_cache::reference::check_hit(self, act, &mut masks, s, scratch, moves);
@@ -476,10 +483,17 @@ impl TransitionSystem {
                 }
                 Look::Miss => {
                     let (log, moves) = cache.recorder();
-                    self.each_step(act, &mut masks, s, scratch, Some(log), |act, params, next| {
-                        step_cache::record(log, moves, params, next);
-                        found(act, params, next)
-                    });
+                    self.each_step(
+                        act,
+                        &mut masks,
+                        s,
+                        scratch,
+                        Some(log),
+                        |act, params, next| {
+                            step_cache::record(log, moves, params, next);
+                            found(act, params, next)
+                        },
+                    );
                     cache.store();
                 }
                 Look::Off => self.each_step(act, &mut masks, s, scratch, None, &mut found),

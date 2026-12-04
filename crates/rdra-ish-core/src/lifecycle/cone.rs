@@ -144,7 +144,11 @@ impl TransitionSystem {
         for (_, reads) in self.copy_reads(action) {
             out.extend(reads);
         }
-        for p in action.params.iter().filter(|p| p.role.binds_exists().is_some()) {
+        for p in action
+            .params
+            .iter()
+            .filter(|p| p.role.binds_exists().is_some())
+        {
             out.insert(self.entity(p.entity).exists);
         }
         out
