@@ -1077,13 +1077,14 @@ impl<'t> Bfs<'t> {
             .collect();
         vars.sort_by(|a, b| b.reached.cmp(&a.reached).then(a.name.cmp(&b.name)));
         let mut counts: HashMap<&str, usize> = HashMap::new();
-        let parents = self.steps.parents(self.states.len());
-        for edge in parents.into_iter().flatten() {
-            let (act, _) = self.bindings.list[edge.binding as usize];
-            *counts
-                .entry(ts.actions[act.index()].name.as_str())
-                .or_default() += 1;
-        }
+        self.steps.each_parent(self.states.len(), |_, parent| {
+            if let Some(edge) = parent {
+                let (act, _) = self.bindings.list[edge.binding as usize];
+                *counts
+                    .entry(ts.actions[act.index()].name.as_str())
+                    .or_default() += 1;
+            }
+        });
         let mut usecases: Vec<(String, usize)> = counts
             .into_iter()
             .map(|(name, n)| (name.to_string(), n))

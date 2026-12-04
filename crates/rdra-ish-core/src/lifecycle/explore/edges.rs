@@ -247,20 +247,21 @@ impl EdgeList {
         Some(self.get(k))
     }
 
-    /// `first_into` of each of the first `states` states, in one pass: the edges in order,
-    /// each new state the target of the first edge whose target is the next one not reached.
-    fn parents(&self, states: usize) -> Vec<Option<Edge>> {
-        let mut out = vec![None; states];
-        let mut next = self.initial(states).min(states);
+    /// Calls `found` with `first_into` of each of the first `states` states, in order, in
+    /// one pass: the edges in order, each new state the target of the first edge whose target
+    /// is the next one not reached.
+    fn each_parent(&self, states: usize, mut found: impl FnMut(u32, Option<Edge>)) {
+        let initial = self.initial(states).min(states);
+        (0..id32(initial)).for_each(|at| found(at, None));
+        let mut next = initial;
         let mut k = 0;
         while next < states {
             if self.to.get(k) as usize == next {
-                out[next] = Some(self.get(k));
+                found(id32(next), Some(self.get(k)));
                 next += 1;
             }
             k += 1;
         }
-        out
     }
 }
 
@@ -400,15 +401,38 @@ impl Steps {
     /// `parent` of each of the first `states` states, in order, read in one pass over the
     /// edges on a run with an edge list.
     pub(crate) fn parents(&self, states: usize) -> Vec<Option<Edge>> {
-        let found = match &self.kept {
-            Kept::Graph { edges } => edges.parents(states),
-            Kept::Parents { .. } => (0..id32(states)).map(|at| self.parent(at)).collect(),
+        let mut out = Vec::with_capacity(states);
+        self.each_parent(states, |_, parent| out.push(parent));
+        out
+    }
+
+    /// Calls `found` with each of the first `states` states and its `parent`, in order, with
+    /// nothing allocated: on a run with an edge list, in one pass over the edges.
+    pub(crate) fn each_parent(&self, states: usize, mut found: impl FnMut(u32, Option<Edge>)) {
+        let mut found = |at: u32, parent: Option<Edge>| {
+            #[cfg(feature = "shadow")]
+            self.twin.parent(at, parent, self.has_edges());
+            found(at, parent);
         };
-        #[cfg(feature = "shadow")]
-        for (at, parent) in found.iter().enumerate() {
-            self.twin.parent(id32(at), *parent, self.has_edges());
+        match &self.kept {
+            Kept::Graph { edges } => edges.each_parent(states, found),
+            Kept::Parents { from, binding } => {
+                for at in 0..id32(states) {
+                    let i = at as usize;
+                    found(
+                        at,
+                        match from.get(i) {
+                            INITIAL => None,
+                            f => Some(Edge {
+                                from: f,
+                                to: at,
+                                binding: binding.get(i),
+                            }),
+                        },
+                    );
+                }
+            }
         }
-        found
     }
 
     /// The edge list; panics on a run that keeps none, since nothing that reads one may read
