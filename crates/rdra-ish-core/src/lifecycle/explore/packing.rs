@@ -376,7 +376,7 @@ mod tests {
             .map(|i| [256, 3, 1, 2, 7, 17, 100, 5][i % 8])
             .collect();
         let p = Packing::new(sizes.iter().copied());
-        assert!(p.bytes() % 8 != 0 && p.bytes() > 16, "{} bytes", p.bytes());
+        assert!(!p.bytes().is_multiple_of(8) && p.bytes() > 16, "{} bytes", p.bytes());
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         let mut state = || -> Vec<u8> {
             (sizes.iter())
