@@ -22,7 +22,7 @@
 //!
 //! On an unreduced system the moves are D13's as their definition states them (`bindings`,
 //! `pre_guards_hold`, `successors`, the post-state guards, each guard read by `eval`), not
-//! through the guard plans (`each_planned`). On a reduced system they are the reduced step
+//! through the guard plans (`each_masked`). On a reduced system they are the reduced step
 //! BFS takes (`TransitionSystem::moves`), so the check shows the reduced graph complete, not
 //! that the reduction keeps the cone's verdicts (Lemma 6, which other run-time checks hold
 //! the reduction to). Either way the check shares the built system with the run (its initial

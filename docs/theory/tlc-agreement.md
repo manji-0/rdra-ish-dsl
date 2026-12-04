@@ -883,7 +883,7 @@ decoder, the TLC readers, or the comparison.
 
 **Shadow twins (T14) [read].** A `shadow` build runs 26 reference twins beside fast paths
 (`crates/rdra-ish-core/src/shadow.rs::TWINS`). The ones on the path TLC is compared against are
-the move generation (`EachEnabled`), the edge store (`Edges`, `StepEnds`), and the reduced
+the move generation (`EnableMask`, `EachEnabled`), the edge store (`Edges`, `StepEnds`), and the reduced
 class moves (`ClassMoves`). They compare a fast native path with a slower native one; they say
 nothing about TLC or the printer. Their value for agreement is reach: the `shadow` job runs
 them on samples and corpus cases larger than the TLC comparison covers, below each twin's cap.
