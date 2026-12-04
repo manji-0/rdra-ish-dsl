@@ -33,7 +33,8 @@
 //! | `OrbitRun::decide_liveness`, liveness on pairs of a stored state and a binding (#212 phase 4) | `explore/orbit/reference.rs`: the plain run's `avoid` per binding, up to `SHADOW_CAP` states, counted as `orbit_liveness` |
 //! | `OrbitRun::state_model_findings`, an entity cone's findings up to symmetry (#370) | `explore/orbit/reference.rs`: `state_model_findings` on the plain run, up to `SHADOW_CAP` states, counted as `orbit_state_models` |
 //! | a fold's input bit without allocations (`Fold::holds`, `reduce/fold.rs`, #296) | `reduce/fold/reference.rs`: the bit with its `Vec`s |
-//! | edges without their source, binding ids in 1 to 4 bytes, parents (`explore/edges.rs`, #296 2.1); on a run with an edge list, each parent read as the first edge into its state, none kept (`EdgeList::first_into`, `EdgeList::parents`, #713) | `explore/edges/reference.rs`: the 12-byte `Edge` list and the parent edges each admission recorded, as a run kept them before |
+//! | edges without their source, binding ids in 1 to 4 bytes, parents (`explore/edges.rs`, #296 2.1) | `explore/edges/reference.rs`: the 12-byte `Edge` list and the parent edges, as a run kept them before |
+//! | a parent on a run with an edge list, which keeps none: the first edge into the state (`EdgeList::first_into`, `EdgeList::parents`, `explore/edges.rs`, #713) | `explore/edges/reference.rs`: the parent edge each admission recorded, counted as `parents` |
 //! | an after-assert step's ends recorded on a run without an edge list (`StepEnds`, #296 2.1) | `ComponentRun::step_ends`'s scan of that 12-byte list |
 //! | `Classes::of` on a run of S up to `H` (`reduce/partition.rs`, #212 phase 2) | `reduce/partition/up_to_h.rs`: the classes of the plain run of S, up to `SHADOW_CAP` states |
 //! | states packed into their cells' bits (`States`, `explore/arena.rs`, #296 2.3) | the states unpacked, beside the packed rows, compared on every read; `Seen`'s twin keys the unpacked bytes |
@@ -104,9 +105,10 @@ pub(crate) enum Twin {
     ReductionRuns,
     Recycled,
     Fork,
+    Parents,
 }
 
-const TWINS: [(Twin, &str); 35] = [
+const TWINS: [(Twin, &str); 36] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -142,6 +144,7 @@ const TWINS: [(Twin, &str); 35] = [
     (Twin::ReductionRuns, "reduction_runs"),
     (Twin::Recycled, "recycled"),
     (Twin::Fork, "fork"),
+    (Twin::Parents, "parents"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

@@ -393,7 +393,7 @@ impl Steps {
             },
         };
         #[cfg(feature = "shadow")]
-        self.twin.parent(at, found);
+        self.twin.parent(at, found, self.has_edges());
         found
     }
 
@@ -406,7 +406,7 @@ impl Steps {
         };
         #[cfg(feature = "shadow")]
         for (at, parent) in found.iter().enumerate() {
-            self.twin.parent(id32(at), *parent);
+            self.twin.parent(id32(at), *parent, self.has_edges());
         }
         found
     }
