@@ -197,6 +197,19 @@
   (`first_stuck`), the closure check's moves to the moves it read before (`closure_moves`),
   and the predecessors built alone to the whole adjacency (`backward_adjacency`).
 
+- `verify` computes the quotient of a sub-lifecycle in less time, with the same output (#296).
+  The partition refinement splits blocks by the rises in the same worklist passes as by the
+  silent edges, rather than alternating a whole stuttering refinement with a signature pass
+  per round; where a block holds a silent cycle, the cycles inside blocks are contracted to
+  one node first. Each state's label is read off the packed rows cell by cell into one word
+  rather than projected into a state of its own and hashed, and a rise's source is told to
+  be its class's representative by its index rather than by unpacking it. At `RDRA_JOBS=1`
+  with `--no-prove`, callgrind counts 8.5% fewer instructions on food-permit-ops (218.9 to
+  200.2 billion) and 12.3% fewer on oidc-auth at `--instance-count 1` (58.1 to 51.0); the
+  partition itself retires 48% and 51% fewer. Under the `shadow` feature the partition is
+  held to the sweeps as before (`quotient_blocks`), the labels to the projections they
+  replace (`initial_labels`), and the representative's index to its bytes (`rep_index`).
+
 - An `after(UC).assert(...)` atom on an entity no step of the run binds reads the row a guard
   of the use case joins to the run's rows (#687): a `holds(...).along(...)` applied to `UC`
   whose path reaches the entity from an entity the last step binds. The assertion holds when
