@@ -14,6 +14,8 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(any(test, feature = "shadow"))]
 use super::distinct;
 use super::Adj;
+#[cfg(any(test, feature = "shadow"))]
+use crate::lifecycle::{cone::VarSet, explore::ComponentRun, expr::State, TransitionSystem};
 
 /// The most states of a quotient a `shadow` build runs the sweeps on; larger ones pass
 /// unchecked, and the certificate of #275's stage 2 is to check them. A test build checks
@@ -300,6 +302,50 @@ pub(super) fn stuttering_blocks(n: usize, edges: &[(u32, u32)], initial: &[u32])
             return block;
         }
     }
+}
+
+/// The twin of `initial_labels` (#296): each state's bytes of `key_vars` projected into a
+/// state of their own and numbered in a map of those states, as `partition` computed them
+/// before. Panics naming the call when `labels`, what `initial_labels` returned, differ.
+#[cfg(any(test, feature = "shadow"))]
+pub(super) fn check_labels(
+    system: &TransitionSystem,
+    run: &ComponentRun,
+    key_vars: &VarSet,
+    labels: &[u32],
+) {
+    let mut index: HashMap<State, u32> = HashMap::new();
+    let want: Vec<u32> = run
+        .states
+        .iter()
+        .map(|st| {
+            let key = system.project(&st, key_vars);
+            let len = id32(index.len());
+            *index.entry(key).or_insert(len)
+        })
+        .collect();
+    assert!(
+        labels == want,
+        "shadow: initial_labels({} states, {} labels): the labels are not the projections' ({})",
+        run.states.len(),
+        labels.iter().max().map_or(0, |l| l + 1),
+        index.len()
+    );
+    #[cfg(feature = "shadow")]
+    crate::shadow::compared(crate::shadow::Twin::Labels);
+}
+
+/// The twin of telling a rise's source `x` to be its class's representative by its index
+/// (`Classes::of_graph`): its bytes against the representative's, as `of_graph` compared
+/// them before. Panics naming the call when the two answers differ.
+#[cfg(feature = "shadow")]
+pub(super) fn check_rep(run: &ComponentRun, rep: &[u8], x: usize, by_index: bool) {
+    let by_bytes = *rep == run.states.at(x).0;
+    assert!(
+        by_bytes == by_index,
+        "shadow: Classes::of_graph: state {x} is its class's representative by its bytes: {by_bytes}, by its index: {by_index}"
+    );
+    crate::shadow::compared(crate::shadow::Twin::RepIndex);
 }
 
 /// Two partitions are the same up to the numbering of their blocks.

@@ -1419,8 +1419,12 @@ D: `core/tests/reduce.rs::reduced_cones_decide_what_the_cones_decide`,
 `scripts/reduction-diff.py`; `cli/tests/engine_equivalence.rs` on reduced cones.
 
 **On (B1)–(B3).** `quotient_blocks` starts from the blocks of `obs` and
-inputs (B1), refines with `Stutter::blocks`, then splits by the set of blocks each state reaches
-by one rise and refines again, until a pass splits nothing. The reference
+inputs (B1) and refines them with a worklist of splitters (`Refiner`), each splitter's pass
+splitting blocks by the silent edges into it and then by the rises into it. When a block holds
+a silent cycle, the cycles inside blocks are contracted to one node each first (`Inert`), the
+silent edges refine the contracted graph, and the rises then split blocks by the set of blocks
+each state reaches by one, the refinement going on from the parts, until a split leaves every
+block as it was; a rise split that cuts a contracted cycle starts over from its blocks. The reference
 (`reduce/partition/reference.rs`) computes the same definition by sweeps: every block a splitter in
 each sweep, the loop ending only when a sweep splits nothing, so its output satisfies (B2) and (B3)
 when it returns. A `shadow` build compares the worklist's partition with the sweeps' up to
