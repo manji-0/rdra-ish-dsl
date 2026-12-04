@@ -62,15 +62,7 @@ in the order that function lists them. `Bfs::explore` then reads the states in a
 order; for each it computes the moves (`TransitionSystem::moves_into`, D6 to D8) and, in
 move order, resolves each successor against the store (`Bfs::resolve`): a known state gets
 its number, an unknown one is admitted with the current state and the move's binding as its
-parent (`Bfs::admit_packed`). Every move becomes an edge (`Bfs::push`). A run that keeps its
-edge list records no parent (#713): the move that admitted a state is pushed right after the
-admission, and no earlier edge can reach a state not yet admitted, so the parent is the first
-edge into the state, which `ComponentRun::parent` finds among the edges of the at most
-`BLOCK` states read around the admission (`explore/edges.rs`, which notes the count of states
-admitted every `BLOCK` states read). Under the `shadow` feature every parent read is held to
-the edge the admission recorded (`explore/edges/reference.rs`). The memory charge (N3) still
-counts the parent edges such a run kept before (`explore/edges.rs::parents_charged`), so the
-memory limit stops a run where it stopped before.
+parent (`Bfs::admit_packed`). Every move becomes an edge (`Bfs::push`).
 
 *Proof sketch.* Admission order is the queue order of textbook BFS, so the depth of the
 admitted states is non-decreasing in `idx`, and the first edge that reaches a state comes

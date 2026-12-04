@@ -16,19 +16,14 @@ pub(super) struct Steps {
 }
 
 impl Steps {
-    /// Holds the parent `Steps` read for `states[at]` to the edge this twin kept. On a run
-    /// with an edge list (`derived`) `Steps` kept no parent and read the first edge into the
-    /// state (#713), counted as `parents`; on one without, it read the parent it kept.
-    pub(super) fn parent(&self, at: u32, found: Option<Edge>, derived: bool) {
+    /// Holds the parent `Steps` read for `states[at]` to the edge this twin kept.
+    pub(super) fn parent(&self, at: u32, found: Option<Edge>) {
         let want = self.parents[at as usize].map(|k| self.edges[k as usize]);
         assert!(
             found == want,
             "shadow: Steps::parent({at}): {found:?}, reference {want:?}"
         );
-        crate::shadow::compared(match derived {
-            true => crate::shadow::Twin::Parents,
-            false => crate::shadow::Twin::Edges,
-        });
+        crate::shadow::compared(crate::shadow::Twin::Edges);
     }
 
     /// The bytes the parents and the edges took before #296 once `more` states are admitted:

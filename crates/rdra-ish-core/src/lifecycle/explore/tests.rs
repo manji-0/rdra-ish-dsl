@@ -9,11 +9,9 @@ use super::{Checks, ComponentRun, Edge, Threads};
 
 /// Each state's parent: the move that first reached it, `None` for an initial state.
 fn parents(run: &ComponentRun) -> Vec<Option<Edge>> {
-    let each: Vec<Option<Edge>> = (0..run.states.len() as u32)
+    (0..run.states.len() as u32)
         .map(|at| run.parent(at))
-        .collect();
-    assert_eq!(run.parents(), each, "parents reads what parent reads");
-    each
+        .collect()
 }
 
 pub(super) const SHOP: &str = r#"

@@ -510,7 +510,7 @@ jobs:
           idle = [t for t in ("each_enabled", "enable_mask", "seen", "seen_growth", "same_as",
                               "dense_binding", "packed", "edges", "reduction_runs", "recycled", "fork",
                               "first_stuck", "closure_moves", "backward_adjacency",
-                              "quotient_blocks", "initial_labels", "rep_index", "parents")
+                              "quotient_blocks", "initial_labels", "rep_index")
                 if release[t][0] == 0]
           assert not idle, f"twins of a release build's path that compared nothing there: {idle}"
           probed = [(i + 1, t) for i, run in enumerate(runs[:9]) for t in ("hit", "recent")

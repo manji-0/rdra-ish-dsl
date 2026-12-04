@@ -159,23 +159,13 @@
 
 ### Changed
 
-- `verify` spends a little less per state and keeps fewer bytes per state, with the same
-  output (#713). Each param's candidate slots and the row tests they must pass are worked out
-  once per system as a test that every action's param with the same test shares, and a
-  state's mask for each such test is computed once, when the first action reads it, rather
-  than once per action. A run that keeps its edge list keeps no parent per state: BFS admits a
-  state at the move that first reaches it, so its parent is the first edge into it, found
-  among the edges of at most 64 states read (the list notes the count of states admitted every
-  64 states read). `--memory` still charges such a run for the parents it kept before, so a
-  run stops at the memory limit where it stopped before. At `RDRA_JOBS=1` with `--no-prove`,
-  callgrind counts 2.5% fewer instructions on patent-ops (43.6 to 42.5 billion) and on
-  oidc-auth at `--instance-count 1` (51.2 to 49.9), and 3.1% fewer on clinic-ops (128.9 to
-  124.8); user CPU moves within the noise of the runs. Peak RSS falls from 135 to 128 MB on
-  patent-ops, from 647 to 621 MB on food-permit-ops, from 558 to 550 MB on clinic-ops and
-  from 313 to 309 MB on oidc-auth, and stays at 608 MB on insurance-claim-ops. Under the
-  `shadow` feature the shared masks are held to each action's own (`each_planned`,
-  `enable_mask`), and each parent read on a run with an edge list to the edge its admission
-  recorded (`parents`).
+- `verify` spends a little less per state generating moves, with the same output (#713). Each
+  param's candidate slots and the row tests they must pass are worked out once per system as a
+  test that every action's param with the same test shares, and a state's mask for each such
+  test is computed once, when the first action reads it, rather than once per action. At
+  `RDRA_JOBS=1` with `--no-prove`, callgrind counts PATENT_NUMBERS and CLINIC_NUMBERS. Under
+  the `shadow` feature the shared masks are held to each action's own (`each_planned`, now in
+  `explore/moves/reference.rs`), counted as `enable_mask`.
 
 - `verify` is faster with the same output: entity cones that differ but reduce to one system
   are explored once (#296). The entity pass plans each cone (its reduced system, its caps and

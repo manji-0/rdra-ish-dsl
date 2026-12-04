@@ -775,7 +775,7 @@ impl<'t> Bfs<'t> {
     ) -> bool {
         let (moves, probes) = (&chunk.moves, &chunk.probes);
         self.layers.read(at);
-        self.steps.read(at, self.states.len());
+        self.steps.read(at);
         let from = id32(at);
         let views = self.caps.views;
         if views {
@@ -1077,14 +1077,13 @@ impl<'t> Bfs<'t> {
             .collect();
         vars.sort_by(|a, b| b.reached.cmp(&a.reached).then(a.name.cmp(&b.name)));
         let mut counts: HashMap<&str, usize> = HashMap::new();
-        self.steps.each_parent(self.states.len(), |_, parent| {
-            if let Some(edge) = parent {
-                let (act, _) = self.bindings.list[edge.binding as usize];
-                *counts
-                    .entry(ts.actions[act.index()].name.as_str())
-                    .or_default() += 1;
-            }
-        });
+        let parents = (0..id32(self.states.len())).filter_map(|at| self.steps.parent(at));
+        for edge in parents {
+            let (act, _) = self.bindings.list[edge.binding as usize];
+            *counts
+                .entry(ts.actions[act.index()].name.as_str())
+                .or_default() += 1;
+        }
         let mut usecases: Vec<(String, usize)> = counts
             .into_iter()
             .map(|(name, n)| (name.to_string(), n))

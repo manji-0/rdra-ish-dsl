@@ -1,16 +1,9 @@
-//! What a run keeps of its moves (#255, #296 item 2.1): on a run whose graph is read every
-//! move, as a target and a binding id grouped by the state they leave, and on any other run
-//! per state the move that first reached it. An edge does not store its source: BFS reads the states in order, so
+//! What a run keeps of its moves (#255, #296 item 2.1): per state the move that first reached
+//! it, and on a run whose graph is read every move, as a target and a binding id grouped by
+//! the state they leave. An edge does not store its source: BFS reads the states in order, so
 //! the moves of each state are one run of the list, found from the index of its first edge.
 //! A binding id takes one byte while the run has at most 256 bindings, two up to 65,536, and
 //! four beyond, so an edge is 5, 6 or 8 bytes.
-//!
-//! A run with an edge list keeps no parents (#713): BFS admits a state at the move that first
-//! reaches it, so the parent of a state is the first edge of the list into it. Every
-//! `BLOCK`-th state read, the list notes how many states were admitted before it, so
-//! `parent` reads the edges of at most `BLOCK` states; `parents` reads every state's in one
-//! pass, since each new state is the target of the first edge whose target is not yet
-//! reached.
 //!
 //! A run that stops once every check fails (`Caps::stop_when_all_violated`) decides its
 //! checks and nothing else, so it keeps no edge list: each state's parent holds the source
@@ -24,7 +17,7 @@ use crate::lifecycle::narrow::id32;
 use crate::lifecycle::types::{ActId, EntId, Pred};
 use crate::lifecycle::TransitionSystem;
 
-use super::segments::{parts_after_pushes, Rows};
+use super::segments::Rows;
 use super::Edge;
 
 #[cfg(feature = "shadow")]
@@ -167,13 +160,7 @@ pub(crate) struct EdgeList {
     first: Buf<u32>,
     to: Buf<u32>,
     binding: Ids,
-    /// Per `BLOCK` states read, the states admitted before the first of them was read: the
-    /// first entry counts the initial states.
-    admitted: Buf<u32>,
 }
-
-/// The states read between two counts of `EdgeList::admitted`.
-const BLOCK: usize = 64;
 
 impl EdgeList {
     fn len(&self) -> usize {
@@ -217,70 +204,19 @@ impl EdgeList {
         }
     }
 
-    /// The bytes of the list, but for `admitted`: the parents a run with an edge list is
-    /// charged for and does not keep (`parents_charged`) cover it, a 4-byte count per `BLOCK`
-    /// states against a 4-byte parent per state, so the charge is the one before #713.
     fn bytes(&self, list: bool) -> u64 {
         self.first.bytes(0, list) + self.to.bytes(0, list) + self.binding.bytes(0, list)
     }
-
-    /// The states admitted before any was read: the initial ones, all of `states` when none
-    /// was read.
-    fn initial(&self, states: usize) -> usize {
-        match self.admitted.len() {
-            0 => states,
-            _ => self.admitted.get(0) as usize,
-        }
-    }
-
-    /// The first edge into `states[at]`, `None` for an initial state: BFS admitted it at that
-    /// edge. The last block whose first state was read before `at` was admitted holds it.
-    fn first_into(&self, at: u32) -> Option<Edge> {
-        if (at as usize) < self.initial(usize::MAX) {
-            return None;
-        }
-        let block = self.admitted.partition_point(|n| n <= at) - 1;
-        let from = self.first.get(block * BLOCK) as usize;
-        let k = (from..self.len())
-            .find(|&k| self.to.get(k) == at)
-            .expect("a state past the initial ones has an edge into it");
-        Some(self.get(k))
-    }
-
-    /// Calls `found` with `first_into` of each of the first `states` states, in order, in
-    /// one pass: the edges in order, each new state the target of the first edge whose target
-    /// is the next one not reached.
-    fn each_parent(&self, states: usize, mut found: impl FnMut(u32, Option<Edge>)) {
-        let initial = self.initial(states).min(states);
-        (0..id32(initial)).for_each(|at| found(at, None));
-        let mut next = initial;
-        let mut k = 0;
-        while next < states {
-            if self.to.get(k) as usize == next {
-                found(id32(next), Some(self.get(k)));
-                next += 1;
-            }
-            k += 1;
-        }
-    }
 }
 
-/// What a run with an edge list is charged for the parents it does not keep (#713): what the
-/// 4-byte parent edge per state it kept before took, so that the memory limit stops a run at
-/// the state it stopped at before, and the charge stays the one `store_bytes` models.
-fn parents_charged(states: usize, more: usize, list: bool) -> u64 {
-    let (items, segments) = parts_after_pushes::<u32>(1, states, more);
-    items + if list { segments } else { 0 }
-}
-
-/// The moves a run keeps, from which the parent of each state is read: the move that first
-/// reached it.
+/// The moves a run keeps, and the parent of each state: the move that first reached it.
 // One per run: the doubling segments' headers sit inline in each buffer (`segments::Rows`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 enum Kept {
-    /// A run that keeps its edge list: a state's parent is the first edge into it.
-    Graph { edges: EdgeList },
+    /// A run that keeps its edge list, and per state the index of the edge that first
+    /// reached it, `INITIAL` for an initial state.
+    Graph { edges: EdgeList, parents: Buf<u32> },
     /// A run that keeps none: per state the state the move that first reached it left,
     /// `INITIAL` for an initial state, and its binding.
     Parents { from: Buf<u32>, binding: Ids },
@@ -307,8 +243,6 @@ pub(crate) struct Steps {
     kept: Kept,
     /// Moves read, self-loops and repeats included: the edges a run with a list holds.
     moves: u64,
-    /// States admitted.
-    states: usize,
     #[cfg(feature = "shadow")]
     twin: reference::Steps,
 }
@@ -320,6 +254,7 @@ impl Steps {
             kept: match graph {
                 true => Kept::Graph {
                     edges: EdgeList::default(),
+                    parents: Buf::default(),
                 },
                 false => Kept::Parents {
                     from: Buf::default(),
@@ -327,7 +262,6 @@ impl Steps {
                 },
             },
             moves: 0,
-            states: 0,
             #[cfg(feature = "shadow")]
             twin: reference::Steps::default(),
         }
@@ -343,15 +277,11 @@ impl Steps {
         self.moves
     }
 
-    /// Notes that the moves of `states[at]`, the next state in order, are read next, with
-    /// `admitted` states admitted so far.
-    pub(crate) fn read(&mut self, at: usize, admitted: usize) {
+    /// Notes that the moves of `states[at]`, the next state in order, are read next.
+    pub(crate) fn read(&mut self, at: usize) {
         if let Kept::Graph { edges, .. } = &mut self.kept {
             debug_assert_eq!(edges.first.len(), at, "states are read in order");
             edges.first.push(edge_number(self.moves));
-            if at.is_multiple_of(BLOCK) {
-                edges.admitted.push(id32(admitted));
-            }
         }
     }
 
@@ -371,13 +301,11 @@ impl Steps {
     }
 
     /// Notes the parent of the next state admitted: `None` for an initial state, else the
-    /// source and binding of the move about to be pushed, which reaches it. A run with an
-    /// edge list keeps nothing: that move is the first edge into the state.
+    /// source and binding of the move about to be pushed, which reaches it.
     pub(crate) fn admit(&mut self, parent: Option<(u32, u32)>) {
         let edge = edge_number(self.moves);
-        self.states += 1;
         match &mut self.kept {
-            Kept::Graph { .. } => {}
+            Kept::Graph { parents, .. } => parents.push(parent.map_or(INITIAL, |_| edge)),
             Kept::Parents { from, binding } => {
                 let (f, b) = parent.unwrap_or((INITIAL, 0));
                 from.push(f);
@@ -386,16 +314,16 @@ impl Steps {
         }
         #[cfg(feature = "shadow")]
         self.twin.parents.push(parent.map(|_| edge));
-        #[cfg(not(feature = "shadow"))]
-        let _ = edge;
     }
 
-    /// The move that first reached `states[at]`; `None` for an initial state. On a run with
-    /// an edge list, the first edge into it, among the edges of at most `BLOCK` states.
+    /// The move that first reached `states[at]`; `None` for an initial state.
     pub(crate) fn parent(&self, at: u32) -> Option<Edge> {
         let i = at as usize;
         let found = match &self.kept {
-            Kept::Graph { edges } => edges.first_into(at),
+            Kept::Graph { edges, parents } => match parents.get(i) {
+                INITIAL => None,
+                k => Some(edges.get(k as usize)),
+            },
             Kept::Parents { from, binding } => match from.get(i) {
                 INITIAL => None,
                 f => Some(Edge {
@@ -406,45 +334,8 @@ impl Steps {
             },
         };
         #[cfg(feature = "shadow")]
-        self.twin.parent(at, found, self.has_edges());
+        self.twin.parent(at, found);
         found
-    }
-
-    /// `parent` of each of the first `states` states, in order, read in one pass over the
-    /// edges on a run with an edge list.
-    pub(crate) fn parents(&self, states: usize) -> Vec<Option<Edge>> {
-        let mut out = Vec::with_capacity(states);
-        self.each_parent(states, |_, parent| out.push(parent));
-        out
-    }
-
-    /// Calls `found` with each of the first `states` states and its `parent`, in order, with
-    /// nothing allocated: on a run with an edge list, in one pass over the edges.
-    pub(crate) fn each_parent(&self, states: usize, mut found: impl FnMut(u32, Option<Edge>)) {
-        let mut found = |at: u32, parent: Option<Edge>| {
-            #[cfg(feature = "shadow")]
-            self.twin.parent(at, parent, self.has_edges());
-            found(at, parent);
-        };
-        match &self.kept {
-            Kept::Graph { edges } => edges.each_parent(states, found),
-            Kept::Parents { from, binding } => {
-                for at in 0..id32(states) {
-                    let i = at as usize;
-                    found(
-                        at,
-                        match from.get(i) {
-                            INITIAL => None,
-                            f => Some(Edge {
-                                from: f,
-                                to: at,
-                                binding: binding.get(i),
-                            }),
-                        },
-                    );
-                }
-            }
-        }
     }
 
     /// The edge list; panics on a run that keeps none, since nothing that reads one may read
@@ -484,7 +375,7 @@ impl Steps {
     /// `bytes_with`, with the lists of segments when `list`.
     fn bytes(&self, more: usize, list: bool) -> u64 {
         match &self.kept {
-            Kept::Graph { edges } => edges.bytes(list) + parents_charged(self.states, more, list),
+            Kept::Graph { edges, parents } => parents.bytes(more, list) + edges.bytes(list),
             Kept::Parents { from, binding } => from.bytes(more, list) + binding.bytes(more, list),
         }
     }
@@ -794,26 +685,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// A run with an edge list is charged for its parents what a buffer of them took: at
-    /// every length past the doubling segments and every byte of the list.
-    #[test]
-    fn the_parents_charged_are_what_a_buffer_of_them_takes() {
-        let n = 3 * super::super::segments::SEG + 7;
-        let mut b = Buf::<u32>::default();
-        for len in 0..=n {
-            for more in [0, 1, 2] {
-                for list in [false, true] {
-                    assert_eq!(
-                        parents_charged(len, more, list),
-                        b.bytes(more, list),
-                        "{len} parents, {more} more, list {list}"
-                    );
-                }
-            }
-            b.push(u32::try_from(len).expect("a small length"));
-        }
-    }
 
     /// The binary search over a segmented buffer finds what `slice::partition_point` finds,
     /// for an ascending run with repeats past the doubling segments, at every bound.

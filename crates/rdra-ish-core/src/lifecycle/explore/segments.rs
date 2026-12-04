@@ -54,32 +54,6 @@ fn rows_in(k: usize) -> usize {
 /// Rows of `width` items of `T`. The doubling segments live in the buffer itself, the rest in
 /// a list that doubles from four slots; only that list's slots, 24 bytes each, are heap
 /// bytes a doubling `Vec` would not take.
-/// What `Rows::<T>::parts_with(more)` says of a buffer of rows of `width` items that `len`
-/// pushes filled, without the buffer: its segments by `rows_in`, and its list of whole
-/// segments a slot each in a `Vec` that `Rows` grows from none to 4 slots and then doubles.
-/// A run with an edge list is charged with it for the parents it no longer keeps (#713).
-pub(crate) fn parts_after_pushes<T>(width: usize, len: usize, more: usize) -> (u64, u64) {
-    let segments = |n: usize| match n {
-        0 => 0,
-        n => locate(n - 1).0 + 1,
-    };
-    let capacity = match segments(len).saturating_sub(HEAD) {
-        0 => 0,
-        listed => listed.next_power_of_two().max(4),
-    };
-    let n = len + more;
-    let listed = segments(n).saturating_sub(HEAD);
-    let slots = match listed <= capacity {
-        true => capacity,
-        false => (capacity * 2).max(listed).max(4),
-    };
-    let row = (width * size_of::<T>()) as u64;
-    (
-        rows_in(segments(n)) as u64 * row,
-        (slots * size_of::<Vec<T>>()) as u64,
-    )
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct Rows<T> {
     width: usize,
