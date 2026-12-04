@@ -4,7 +4,7 @@ use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem, Value};
 use crate::model::SemanticModel;
 
-use super::plan::{conjuncts, one_row};
+use super::plan::{conjuncts, one_row, Masks};
 
 /// Every model the repository ships: the roots `samples.txt` lists and the engine corpus.
 fn shipped_models() -> Vec<(String, SemanticModel)> {
@@ -59,9 +59,13 @@ fn random_state(ts: &TransitionSystem, mix: &mut Mix) -> State {
 
 /// The planned move generator against its definition on one state: each row test agrees
 /// with `eval` on the conjunct it stands for under every binding, and the enabled bindings
-/// are the `bindings` whose pre-guards hold, in order. Returns how many bindings are enabled.
+/// are the `bindings` whose pre-guards hold, in order, both through each action's own masks
+/// (`each_planned`) and through the masks every action shares (`each_masked`). Returns how
+/// many bindings are enabled.
 fn assert_planned_agrees(name: &str, ts: &TransitionSystem, state: &StateSlice) -> usize {
     let mut enabled = 0;
+    // One state's masks, shared by every action as the move generator shares them.
+    let mut masks = Masks::new(ts.planned());
     for (action, plan) in ts.actions().iter().zip(ts.plans()) {
         let all = ts.bindings(action, state);
         for guard in action.guards.iter().filter(|g| !g.reads_successor()) {
@@ -89,6 +93,11 @@ fn assert_planned_agrees(name: &str, ts: &TransitionSystem, state: &StateSlice) 
         let mut got: Vec<Box<[u8]>> = Vec::new();
         ts.each_planned(action, plan, state, |params| got.push(params.into()));
         assert_eq!(got, want, "{name}: {} in {state:?}", action.name);
+        let mut masked: Vec<Box<[u8]>> = Vec::new();
+        ts.each_masked(action, plan, &mut masks, state, |params| {
+            masked.push(params.into())
+        });
+        assert_eq!(masked, want, "{name}: {} masked in {state:?}", action.name);
         enabled += got.len();
     }
     enabled

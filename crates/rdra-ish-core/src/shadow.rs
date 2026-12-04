@@ -14,7 +14,8 @@
 //!
 //! | Fast path | Twin |
 //! |---|---|
-//! | `each_planned` (`explore/moves.rs`, #253), each param's candidates one mask (`ParamSlots`, #296) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
+//! | `each_masked` (`explore/moves.rs`, #713), each param's candidate mask read from the masks of the state's `SlotTest`s, each computed once for every action (`Masks`, `explore/plan.rs`) | `explore/moves/reference.rs`: `each_planned`, each action's masks computed for it alone, as before #713, counted as `enable_mask` |
+//! | `each_planned` (`explore/moves/reference.rs`, #253), each param's candidates one mask (`ParamSlots`, #296) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
 //! | `Successor::fork`, a step's open choices made in place in one state (`explore/successor.rs`, #296) | `explore/successor/reference.rs`: each combination built in a state of its own, counted as `fork` |
 //! | a chunk expanded into the buffers of one already read (`Scratch::spare`, `explore/bfs.rs`, #296) | `explore/bfs/reference.rs`: the chunk expanded into fresh buffers, every move, end and probe compared, counted as `recycled` |
 //! | `Seen` (`explore/arena.rs`, #240) | `explore/arena/reference.rs`: an ordered map of the state bytes |
@@ -69,6 +70,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) enum Twin {
     EachEnabled,
+    EnableMask,
     Seen,
     Source,
     UnchangedRow,
@@ -104,8 +106,9 @@ pub(crate) enum Twin {
     Fork,
 }
 
-const TWINS: [(Twin, &str); 34] = [
+const TWINS: [(Twin, &str); 35] = [
     (Twin::EachEnabled, "each_enabled"),
+    (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
     (Twin::UnchangedRow, "unchanged_row"),

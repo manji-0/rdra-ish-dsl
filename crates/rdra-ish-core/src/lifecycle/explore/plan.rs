@@ -17,6 +17,10 @@ pub(crate) struct Plan {
     /// when the action has more than `MASK_PARAMS` params or a param's entity more than
     /// `MASK_SLOTS` slots, and `each_planned` walks `bindings` instead.
     pub params: Option<Box<[ParamSlots]>>,
+    /// Per param, when `params` is `Some`, the index of its `SlotTest` in `Planned::tests`:
+    /// its `ParamSlots` and its row tests, shared with every param of any action that has
+    /// the same, so a state computes each such mask once (#713).
+    pub tests: Option<Box<[usize]>>,
     /// What is left of the pre-state guards once the row tests hold, in guard order: whole
     /// guards, or the conjuncts of a guard that the row tests do not decide.
     pub pre: Box<[Pred]>,
@@ -84,11 +88,84 @@ impl RowTest {
     }
 }
 
+/// What a param's candidate mask is a function of: where its candidates are read
+/// (`ParamSlots`) and the row tests a candidate must pass, sorted by offset. Two params, of
+/// one action or of two, with equal tests have equal masks in every state (#713).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SlotTest {
+    slots: ParamSlots,
+    rows: Box<[RowTest]>,
+}
+
+impl SlotTest {
+    /// `Plan::row_mask` of `ParamSlots::candidates`: the param's candidates that pass its
+    /// row tests. The tests are a conjunction, so their order does not change the mask.
+    #[inline]
+    fn mask(&self, state: &StateSlice) -> u64 {
+        let mut mask = self.slots.candidates(state);
+        for t in &self.rows {
+            let mut left = mask;
+            while left != 0 {
+                let s = left.trailing_zeros() as usize;
+                left &= left - 1;
+                if !t.admits(state.0[t.offset + s]) {
+                    mask &= !(1 << s);
+                }
+            }
+        }
+        mask
+    }
+}
+
+/// The masks of a system's `SlotTest`s in one state, each computed when an action first
+/// reads it: the enable mask that `each_masked` reads across actions (#713). The first
+/// `HELD` tests are held; a test past them is computed at each read.
+pub(crate) struct Masks<'a> {
+    tests: &'a [SlotTest],
+    /// Bit `i` is set once `masks[i]` holds test `i`'s mask.
+    held: u64,
+    masks: [u64; HELD],
+}
+
+/// The most tests whose masks `Masks` holds.
+const HELD: usize = 64;
+
+impl<'a> Masks<'a> {
+    /// No mask of `planned`'s tests computed yet: for a state about to be expanded.
+    #[inline]
+    pub fn new(planned: &'a Planned) -> Self {
+        Masks {
+            tests: &planned.tests,
+            held: 0,
+            masks: [0; HELD],
+        }
+    }
+
+    /// The mask of test `i` in `state`, the state every read of these masks is of.
+    #[inline]
+    pub fn of(&mut self, i: usize, state: &StateSlice) -> u64 {
+        if i >= HELD {
+            return self.tests[i].mask(state);
+        }
+        if self.held >> i & 1 == 0 {
+            self.masks[i] = self.tests[i].mask(state);
+            self.held |= 1 << i;
+        }
+        self.masks[i]
+    }
+}
+
 /// A system's plans, built the first time the system generates moves. A clone starts empty,
 /// so a system cloned and then edited (a mutant without a guard, an extended sub-lifecycle)
 /// builds its own; `TransitionSystem::layout` empties it as well.
 #[derive(Default)]
-pub(crate) struct Plans(OnceLock<Box<[Plan]>>);
+pub(crate) struct Plans(OnceLock<Planned>);
+
+/// The plan of every action, and the `SlotTest`s their params share.
+pub(crate) struct Planned {
+    pub plans: Box<[Plan]>,
+    tests: Box<[SlotTest]>,
+}
 
 impl Clone for Plans {
     fn clone(&self) -> Self {
@@ -114,6 +191,7 @@ impl std::fmt::Debug for Plans {
 
 impl Plan {
     /// `mask`, slots of param `param`, less those that fail its row tests.
+    #[cfg(any(debug_assertions, feature = "shadow"))]
     #[inline]
     pub fn row_mask(&self, param: usize, state: &StateSlice, mut mask: u64) -> u64 {
         for t in &self.rows[param] {
@@ -133,9 +211,44 @@ impl Plan {
 impl TransitionSystem {
     /// The plan of every action, in action order.
     pub(crate) fn plans(&self) -> &[Plan] {
-        self.plans
-            .0
-            .get_or_init(|| self.actions.iter().map(|a| self.plan_of(a)).collect())
+        &self.planned().plans
+    }
+
+    /// The plans, and the `SlotTest`s of their params: each distinct one once, in the order
+    /// the actions' params first name them.
+    pub(crate) fn planned(&self) -> &Planned {
+        self.plans.0.get_or_init(|| {
+            fn index<T: PartialEq>(all: &mut Vec<T>, item: T) -> usize {
+                all.iter().position(|t| *t == item).unwrap_or_else(|| {
+                    all.push(item);
+                    all.len() - 1
+                })
+            }
+            let mut tests = Vec::new();
+            let plans = (self.actions.iter())
+                .map(|a| {
+                    let mut plan = self.plan_of(a);
+                    plan.tests = plan.params.as_deref().map(|params| {
+                        (params.iter().zip(&plan.rows))
+                            .map(|(p, rows)| {
+                                let mut rows = rows.to_vec();
+                                rows.sort_by_key(|t| t.offset);
+                                let test = SlotTest {
+                                    slots: p.clone(),
+                                    rows: rows.into(),
+                                };
+                                index(&mut tests, test)
+                            })
+                            .collect()
+                    });
+                    plan
+                })
+                .collect();
+            Planned {
+                plans,
+                tests: tests.into(),
+            }
+        })
     }
 
     fn plan_of(&self, action: &Action) -> Plan {
@@ -193,6 +306,7 @@ impl TransitionSystem {
         Plan {
             rows: rows.into_iter().map(Vec::into_boxed_slice).collect(),
             params,
+            tests: None,
             #[cfg(feature = "perf")]
             pre_kinds: pre.iter().map(super::perf::Kind::of).collect(),
             pre: pre.into(),
