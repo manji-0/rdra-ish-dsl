@@ -186,7 +186,7 @@ impl ComponentRun {
             let mut via: Vec<Option<Option<u32>>> = vec![None; self.states.len()];
             let mut queue: VecDeque<u32> = VecDeque::new();
             for k in 0..self.states.len() {
-                if self.parent(id32(k)).is_none() && open[k] {
+                if k < self.initial_count() && open[k] {
                     via[k] = Some(None);
                     queue.push_back(id32(k));
                 }

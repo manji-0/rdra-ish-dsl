@@ -9,9 +9,11 @@ use super::{Checks, ComponentRun, Edge, Threads};
 
 /// Each state's parent: the move that first reached it, `None` for an initial state.
 fn parents(run: &ComponentRun) -> Vec<Option<Edge>> {
-    (0..run.states.len() as u32)
+    let each: Vec<Option<Edge>> = (0..run.states.len() as u32)
         .map(|at| run.parent(at))
-        .collect()
+        .collect();
+    assert_eq!(run.parents(), each, "parents reads what parent reads");
+    each
 }
 
 pub(super) const SHOP: &str = r#"
@@ -377,7 +379,8 @@ fn store_bytes_saturates_and_scales_the_edges_by_the_states_expanded() {
         graph: false,
     };
     assert_eq!(store_bytes(u64::MAX, 16, u64::MAX, graph), u64::MAX);
-    assert_eq!(store_bytes(0, 0, 0, graph), 12 * 4 + 5 * 4 + 5 * 4);
+    // With an edge list a state is a first-edge index and the binding id's bytes more.
+    assert_eq!(store_bytes(0, 0, 0, graph), 9 * 4 + 5 * 4 + 5 * 4);
     // Without an edge list a state is a source and a 2-byte id more, and an edge nothing.
     assert_eq!(store_bytes(0, 0, 1 << 30, checks), 10 * 4 + 5 * 4);
     // 10 states reached, 5 of them expanded: 4 edges per expanded state.

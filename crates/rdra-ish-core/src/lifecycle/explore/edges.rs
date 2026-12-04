@@ -1,9 +1,16 @@
-//! What a run keeps of its moves (#255, #296 item 2.1): per state the move that first reached
-//! it, and on a run whose graph is read every move, as a target and a binding id grouped by
-//! the state they leave. An edge does not store its source: BFS reads the states in order, so
+//! What a run keeps of its moves (#255, #296 item 2.1): on a run whose graph is read every
+//! move, as a target and a binding id grouped by the state they leave, and on any other run
+//! per state the move that first reached it. An edge does not store its source: BFS reads the states in order, so
 //! the moves of each state are one run of the list, found from the index of its first edge.
 //! A binding id takes one byte while the run has at most 256 bindings, two up to 65,536, and
 //! four beyond, so an edge is 5, 6 or 8 bytes.
+//!
+//! A run with an edge list keeps no parents (#713): BFS admits a state at the move that first
+//! reaches it, so the parent of a state is the first edge of the list into it. Every
+//! `BLOCK`-th state read, the list notes how many states were admitted before it, so
+//! `parent` reads the edges of at most `BLOCK` states; `parents` reads every state's in one
+//! pass, since each new state is the target of the first edge whose target is not yet
+//! reached.
 //!
 //! A run that stops once every check fails (`Caps::stop_when_all_violated`) decides its
 //! checks and nothing else, so it keeps no edge list: each state's parent holds the source
@@ -160,7 +167,13 @@ pub(crate) struct EdgeList {
     first: Buf<u32>,
     to: Buf<u32>,
     binding: Ids,
+    /// Per `BLOCK` states read, the states admitted before the first of them was read: the
+    /// first entry counts the initial states.
+    admitted: Buf<u32>,
 }
+
+/// The states read between two counts of `EdgeList::admitted`.
+const BLOCK: usize = 64;
 
 impl EdgeList {
     fn len(&self) -> usize {
@@ -205,18 +218,60 @@ impl EdgeList {
     }
 
     fn bytes(&self, list: bool) -> u64 {
-        self.first.bytes(0, list) + self.to.bytes(0, list) + self.binding.bytes(0, list)
+        self.first.bytes(0, list)
+            + self.to.bytes(0, list)
+            + self.binding.bytes(0, list)
+            + self.admitted.bytes(0, list)
+    }
+
+    /// The states admitted before any was read: the initial ones, all of `states` when none
+    /// was read.
+    fn initial(&self, states: usize) -> usize {
+        match self.admitted.len() {
+            0 => states,
+            _ => self.admitted.get(0) as usize,
+        }
+    }
+
+    /// The first edge into `states[at]`, `None` for an initial state: BFS admitted it at that
+    /// edge. The last block whose first state was read before `at` was admitted holds it.
+    fn first_into(&self, at: u32) -> Option<Edge> {
+        if (at as usize) < self.initial(usize::MAX) {
+            return None;
+        }
+        let block = self.admitted.partition_point(|n| n <= at) - 1;
+        let from = self.first.get(block * BLOCK) as usize;
+        let k = (from..self.len())
+            .find(|&k| self.to.get(k) == at)
+            .expect("a state past the initial ones has an edge into it");
+        Some(self.get(k))
+    }
+
+    /// `first_into` of each of the first `states` states, in one pass: the edges in order,
+    /// each new state the target of the first edge whose target is the next one not reached.
+    fn parents(&self, states: usize) -> Vec<Option<Edge>> {
+        let mut out = vec![None; states];
+        let mut next = self.initial(states).min(states);
+        let mut k = 0;
+        while next < states {
+            if self.to.get(k) as usize == next {
+                out[next] = Some(self.get(k));
+                next += 1;
+            }
+            k += 1;
+        }
+        out
     }
 }
 
-/// The moves a run keeps, and the parent of each state: the move that first reached it.
+/// The moves a run keeps, from which the parent of each state is read: the move that first
+/// reached it.
 // One per run: the doubling segments' headers sit inline in each buffer (`segments::Rows`).
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 enum Kept {
-    /// A run that keeps its edge list, and per state the index of the edge that first
-    /// reached it, `INITIAL` for an initial state.
-    Graph { edges: EdgeList, parents: Buf<u32> },
+    /// A run that keeps its edge list: a state's parent is the first edge into it.
+    Graph { edges: EdgeList },
     /// A run that keeps none: per state the state the move that first reached it left,
     /// `INITIAL` for an initial state, and its binding.
     Parents { from: Buf<u32>, binding: Ids },
@@ -254,7 +309,6 @@ impl Steps {
             kept: match graph {
                 true => Kept::Graph {
                     edges: EdgeList::default(),
-                    parents: Buf::default(),
                 },
                 false => Kept::Parents {
                     from: Buf::default(),
@@ -277,11 +331,15 @@ impl Steps {
         self.moves
     }
 
-    /// Notes that the moves of `states[at]`, the next state in order, are read next.
-    pub(crate) fn read(&mut self, at: usize) {
+    /// Notes that the moves of `states[at]`, the next state in order, are read next, with
+    /// `admitted` states admitted so far.
+    pub(crate) fn read(&mut self, at: usize, admitted: usize) {
         if let Kept::Graph { edges, .. } = &mut self.kept {
             debug_assert_eq!(edges.first.len(), at, "states are read in order");
             edges.first.push(edge_number(self.moves));
+            if at.is_multiple_of(BLOCK) {
+                edges.admitted.push(id32(admitted));
+            }
         }
     }
 
@@ -301,11 +359,12 @@ impl Steps {
     }
 
     /// Notes the parent of the next state admitted: `None` for an initial state, else the
-    /// source and binding of the move about to be pushed, which reaches it.
+    /// source and binding of the move about to be pushed, which reaches it. A run with an
+    /// edge list keeps nothing: that move is the first edge into the state.
     pub(crate) fn admit(&mut self, parent: Option<(u32, u32)>) {
         let edge = edge_number(self.moves);
         match &mut self.kept {
-            Kept::Graph { parents, .. } => parents.push(parent.map_or(INITIAL, |_| edge)),
+            Kept::Graph { .. } => {}
             Kept::Parents { from, binding } => {
                 let (f, b) = parent.unwrap_or((INITIAL, 0));
                 from.push(f);
@@ -314,16 +373,16 @@ impl Steps {
         }
         #[cfg(feature = "shadow")]
         self.twin.parents.push(parent.map(|_| edge));
+        #[cfg(not(feature = "shadow"))]
+        let _ = edge;
     }
 
-    /// The move that first reached `states[at]`; `None` for an initial state.
+    /// The move that first reached `states[at]`; `None` for an initial state. On a run with
+    /// an edge list, the first edge into it, among the edges of at most `BLOCK` states.
     pub(crate) fn parent(&self, at: u32) -> Option<Edge> {
         let i = at as usize;
         let found = match &self.kept {
-            Kept::Graph { edges, parents } => match parents.get(i) {
-                INITIAL => None,
-                k => Some(edges.get(k as usize)),
-            },
+            Kept::Graph { edges } => edges.first_into(at),
             Kept::Parents { from, binding } => match from.get(i) {
                 INITIAL => None,
                 f => Some(Edge {
@@ -335,6 +394,20 @@ impl Steps {
         };
         #[cfg(feature = "shadow")]
         self.twin.parent(at, found);
+        found
+    }
+
+    /// `parent` of each of the first `states` states, in order, read in one pass over the
+    /// edges on a run with an edge list.
+    pub(crate) fn parents(&self, states: usize) -> Vec<Option<Edge>> {
+        let found = match &self.kept {
+            Kept::Graph { edges } => edges.parents(states),
+            Kept::Parents { .. } => (0..id32(states)).map(|at| self.parent(at)).collect(),
+        };
+        #[cfg(feature = "shadow")]
+        for (at, parent) in found.iter().enumerate() {
+            self.twin.parent(id32(at), *parent);
+        }
         found
     }
 
@@ -375,7 +448,10 @@ impl Steps {
     /// `bytes_with`, with the lists of segments when `list`.
     fn bytes(&self, more: usize, list: bool) -> u64 {
         match &self.kept {
-            Kept::Graph { edges, parents } => parents.bytes(more, list) + edges.bytes(list),
+            Kept::Graph { edges } => {
+                let _ = more;
+                edges.bytes(list)
+            }
             Kept::Parents { from, binding } => from.bytes(more, list) + binding.bytes(more, list),
         }
     }

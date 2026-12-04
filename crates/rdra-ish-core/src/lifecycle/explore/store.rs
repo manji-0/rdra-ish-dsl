@@ -44,7 +44,7 @@ pub struct Shape {
 
 /// The bytes the store of a run of `shape` takes once it holds `states` states of `width`
 /// bytes and `edges` edges, with `seen`. With `b` bytes in a binding id, a run that keeps its
-/// edge list takes `(w + 4 + 4 + 4) * room(n) + 3 * list(n) + 5 * buckets(n) + (4 + b) *
+/// edge list takes `(w + 4 + b + 4) * room(n) + 3 * list(n) + 5 * buckets(n) + (4 + b) *
 /// room(e) + 2 * list(e)`, and one that keeps none `(w + 4 + b + 4) * room(n) + 3 * list(n)
 /// + 5 * buckets(n)`. `room(x)` is what a buffer of segments holds room for
 /// (`segments::Rows`): the least power of two of at least `x` (4 at the least) up to
@@ -53,9 +53,10 @@ pub struct Shape {
 /// is the least power of two of at least `n * 8 / 7`. Each state is `w` bytes in `states`,
 /// packed: each cell in the bits its domain needs, `ceil(log2(size))`, the sum rounded up to
 /// whole bytes (#296 item 2.3);
-/// with an edge list it has a 4-byte parent edge and the 4-byte index of its first edge, and
-/// an edge is a 4-byte target and a binding id; without one its parent is a 4-byte source and
-/// a binding id. `seen` holds a 4-byte index and a control byte per bucket, and the 4 bytes
+/// with an edge list it has the 4-byte index of its first edge and no parent, which is the
+/// first edge into it (#713), but is charged `b` bytes more, so that a run with an edge list
+/// never counts less per state than one without; an edge is a 4-byte target and a binding id;
+/// without an edge list a state's parent is a 4-byte source and a binding id. `seen` holds a 4-byte index and a control byte per bucket, and the 4 bytes
 /// per state more stand for the bindings and the layers. It models
 /// `Bfs::bytes_with_one_more` at a run's end and is never under what that counts
 /// (`store_bytes_models_the_store_a_run_counts`). It is computed from the counts alone, so it
@@ -93,7 +94,7 @@ fn store_bytes_in<const S: u32>(
 fn coefficients(shape: Shape) -> (u128, u128, u128) {
     let b = shape.binding as u128;
     match shape.graph {
-        true => (4 + 4, 4 + b, 2),
+        true => (4 + b, 4 + b, 2),
         false => (4 + b, 0, 0),
     }
 }

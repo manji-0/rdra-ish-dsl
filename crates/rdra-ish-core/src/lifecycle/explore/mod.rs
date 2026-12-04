@@ -409,13 +409,8 @@ impl ComponentRun {
     /// bindings and findings in the same order, and the same end. The system is not compared.
     #[cfg(any(test, feature = "shadow"))]
     pub(crate) fn same_graph(&self, other: &ComponentRun) -> bool {
-        let parents = |run: &ComponentRun| -> Vec<Option<Edge>> {
-            (0..crate::lifecycle::narrow::id32(run.states.len()))
-                .map(|k| run.parent(k))
-                .collect()
-        };
         self.states == other.states
-            && parents(self) == parents(other)
+            && self.parents() == other.parents()
             && self.has_edges() == other.has_edges()
             && self.moves() == other.moves()
             && (!self.has_edges() || self.edges() == other.edges())

@@ -667,7 +667,7 @@ pub fn traces(
     let mut queue = VecDeque::new();
     let states = u32::try_from(n).expect("a run numbers its states with a `u32`");
     for at in 0..states {
-        if run.parent(at).is_none() {
+        if (at as usize) < run.initial_count() {
             root[at as usize] = Some(at);
             queue.push_back(at);
         }

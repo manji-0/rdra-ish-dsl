@@ -403,9 +403,24 @@ impl ComponentRun {
         (*act, params)
     }
 
-    /// The edge that first reached `states[at]`; `None` for an initial state.
+    /// The edge that first reached `states[at]`; `None` for an initial state. A run with an
+    /// edge list keeps no parents and finds it in the list (#713): to read every state's,
+    /// `parents` reads the list once.
     pub fn parent(&self, at: u32) -> Option<Edge> {
         self.steps.parent(at)
+    }
+
+    /// `parent` of every state, in order.
+    pub fn parents(&self) -> Vec<Option<Edge>> {
+        self.steps.parents(self.states.len())
+    }
+
+    /// The initial states: the first this many.
+    pub fn initial_count(&self) -> usize {
+        self.layers
+            .new
+            .first()
+            .map_or(0, |&n| usize::try_from(n).expect("states fit in usize"))
     }
 
     /// The BFS path from an initial state to `states[at]`, first edge first.

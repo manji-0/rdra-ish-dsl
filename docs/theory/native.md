@@ -62,7 +62,13 @@ in the order that function lists them. `Bfs::explore` then reads the states in a
 order; for each it computes the moves (`TransitionSystem::moves_into`, D6 to D8) and, in
 move order, resolves each successor against the store (`Bfs::resolve`): a known state gets
 its number, an unknown one is admitted with the current state and the move's binding as its
-parent (`Bfs::admit_packed`). Every move becomes an edge (`Bfs::push`).
+parent (`Bfs::admit_packed`). Every move becomes an edge (`Bfs::push`). A run that keeps its
+edge list records no parent (#713): the move that admitted a state is pushed right after the
+admission, and no earlier edge can reach a state not yet admitted, so the parent is the first
+edge into the state, which `ComponentRun::parent` finds among the edges of the at most
+`BLOCK` states read around the admission (`explore/edges.rs`, which notes the count of states
+admitted every `BLOCK` states read). Under the `shadow` feature every parent read is held to
+the edge the admission recorded (`explore/edges/reference.rs`).
 
 *Proof sketch.* Admission order is the queue order of textbook BFS, so the depth of the
 admitted states is non-decreasing in `idx`, and the first edge that reaches a state comes
@@ -74,8 +80,10 @@ D13 (every admissible binding of D7, every fork of D8); that is evidenced differ
 (TLC on the same cone, `cli/tests/engine_equivalence.rs::a_bfs_and_tlc_reach_the_same_states_and_verdicts`,
 which runs in the release jobs only and needs TLC; marks as in
 [claims.md](./claims.md#how-to-read-a-row))
-and by the twin `Twin::EachEnabled` (`explore/moves/reference.rs`), which compares the
-planned enumeration with a filter over all bindings, and the twin `Twin::Fork`
+and by the twins `Twin::EnableMask` and `Twin::EachEnabled` (`explore/moves/reference.rs`):
+the first compares the enumeration whose param masks every action of a state shares
+(`each_masked`, #713) with the one that computes each action's masks alone (`each_planned`),
+the second that one with a filter over all bindings, and the twin `Twin::Fork`
 (`explore/successor/reference.rs`), which compares the forks made in place with every
 combination built apart. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads

@@ -184,7 +184,7 @@ pub(crate) fn check(
                 &c.0, x.0
             ));
         }
-        if run.parent(u32::try_from(i).expect("an index")).is_none() && !x_initial.contains(&x) {
+        if i < run.initial_count() && !x_initial.contains(&x) {
             return Err(format!(
                 "the initial state {:?} of C maps to {:?}, no initial state of X",
                 &c.0, x.0
@@ -358,7 +358,7 @@ fn class_level(
         }
         let states: BTreeSet<Label> = at.iter().cloned().collect();
         let initial = (0..at.len())
-            .filter(|i| r.parent(u32::try_from(*i).expect("an index")).is_none())
+            .filter(|i| *i < r.initial_count())
             .map(|i| at[i].clone())
             .collect();
         let mut edges = BTreeSet::new();
