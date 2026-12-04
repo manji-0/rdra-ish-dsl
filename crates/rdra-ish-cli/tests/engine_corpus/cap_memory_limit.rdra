@@ -1,9 +1,9 @@
 // trap: the memory limit stops a run partway, which must leave a check not decided, never ok.
-// At 2KiB the whole-model run of PaidShipsUnfair stops after a few states: no
+// At 1KiB the whole-model run of PaidShipsUnfair stops after a few states: no
 // counterexample yet, so the property is not decided. TLC cannot run under 64MiB, so this
 // case is native only, and every state-model finding of the capped Ticket cone is left
 // undecided as well (not an error). The `always` cone is small enough to finish.
-// flags: --memory 2KiB
+// flags: --memory 1KiB
 // tlc: skip, verify refuses --with-tlc under 64MiB
 // expect PaidShipsUnfair: native=not_decided tlc=none
 // expect NoShip: native=counterexample tlc=none

@@ -215,7 +215,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 
 | Case | Trap | Flags | Expected |
 |---|---|---|---|
-| `cap_memory_limit` | The memory limit stops a run partway, which must leave a check not decided, never ok | `--memory 2KiB` | `PaidShipsUnfair` nd, TLC none; `NoShip` cex, TLC none |
+| `cap_memory_limit` | The memory limit stops a run partway, which must leave a check not decided, never ok | `--memory 1KiB` | `PaidShipsUnfair` nd, TLC none; `NoShip` cex, TLC none |
 | `cap_temporal_budget_zero` | `--temporal-budget 0` stops the whole-model run before it decides | `--temporal-budget 0` | `PaidShipsUnfair` nd; `PaidShips` ok |
 | `cone_always_frees_slots` | `always` on a cone that frees slots |  | `NeverD` ok |
 | `cone_copy_from_parent` | A fair use case copies its parent's column into the cone |  | `IssueEventually`, `IssueEventuallyPlain` ok |
