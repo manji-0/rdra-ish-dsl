@@ -166,7 +166,8 @@
   than once per action. A run that keeps its edge list keeps no parent per state: BFS admits a
   state at the move that first reaches it, so its parent is the first edge into it, found
   among the edges of at most 64 states read (the list notes the count of states admitted every
-  64 states read), and `--memory` charges 4 bytes less per such state. At `RDRA_JOBS=1` with
+  64 states read). `--memory` still charges such a run for the parents it kept before, so a
+  run stops at the memory limit where it stopped before. At `RDRA_JOBS=1` with
   `--no-prove`, callgrind counts 2.2% fewer instructions on patent-ops (43.9 to 43.0
   billion), 2.4% fewer on clinic-ops (136.5 to 133.3) and 1.9% fewer on oidc-auth at
   `--instance-count 1` (58.7 to 57.6); peak RSS falls from 135 to 128 MB on patent-ops, 619 to

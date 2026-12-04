@@ -68,7 +68,9 @@ admission, and no earlier edge can reach a state not yet admitted, so the parent
 edge into the state, which `ComponentRun::parent` finds among the edges of the at most
 `BLOCK` states read around the admission (`explore/edges.rs`, which notes the count of states
 admitted every `BLOCK` states read). Under the `shadow` feature every parent read is held to
-the edge the admission recorded (`explore/edges/reference.rs`).
+the edge the admission recorded (`explore/edges/reference.rs`). The memory charge (N3) still
+counts the parent edges such a run kept before (`explore/edges.rs::parents_charged`), so the
+memory limit stops a run where it stopped before.
 
 *Proof sketch.* Admission order is the queue order of textbook BFS, so the depth of the
 admitted states is non-decreasing in `idx`, and the first edge that reaches a state comes

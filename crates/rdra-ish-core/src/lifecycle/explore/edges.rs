@@ -24,7 +24,7 @@ use crate::lifecycle::narrow::id32;
 use crate::lifecycle::types::{ActId, EntId, Pred};
 use crate::lifecycle::TransitionSystem;
 
-use super::segments::Rows;
+use super::segments::{parts_after_pushes, Rows};
 use super::Edge;
 
 #[cfg(feature = "shadow")]
@@ -265,6 +265,14 @@ impl EdgeList {
     }
 }
 
+/// What a run with an edge list is charged for the parents it does not keep (#713): what the
+/// 4-byte parent edge per state it kept before took, so that the memory limit stops a run at
+/// the state it stopped at before, and the charge stays the one `store_bytes` models.
+fn parents_charged(states: usize, more: usize, list: bool) -> u64 {
+    let (items, segments) = parts_after_pushes::<u32>(1, states, more);
+    items + if list { segments } else { 0 }
+}
+
 /// The moves a run keeps, from which the parent of each state is read: the move that first
 /// reached it.
 // One per run: the doubling segments' headers sit inline in each buffer (`segments::Rows`).
@@ -299,6 +307,8 @@ pub(crate) struct Steps {
     kept: Kept,
     /// Moves read, self-loops and repeats included: the edges a run with a list holds.
     moves: u64,
+    /// States admitted.
+    states: usize,
     #[cfg(feature = "shadow")]
     twin: reference::Steps,
 }
@@ -317,6 +327,7 @@ impl Steps {
                 },
             },
             moves: 0,
+            states: 0,
             #[cfg(feature = "shadow")]
             twin: reference::Steps::default(),
         }
@@ -364,6 +375,7 @@ impl Steps {
     /// edge list keeps nothing: that move is the first edge into the state.
     pub(crate) fn admit(&mut self, parent: Option<(u32, u32)>) {
         let edge = edge_number(self.moves);
+        self.states += 1;
         match &mut self.kept {
             Kept::Graph { .. } => {}
             Kept::Parents { from, binding } => {
@@ -472,10 +484,7 @@ impl Steps {
     /// `bytes_with`, with the lists of segments when `list`.
     fn bytes(&self, more: usize, list: bool) -> u64 {
         match &self.kept {
-            Kept::Graph { edges } => {
-                let _ = more;
-                edges.bytes(list)
-            }
+            Kept::Graph { edges } => edges.bytes(list) + parents_charged(self.states, more, list),
             Kept::Parents { from, binding } => from.bytes(more, list) + binding.bytes(more, list),
         }
     }
@@ -785,6 +794,26 @@ mod tests {
     }
 
     use super::*;
+
+    /// A run with an edge list is charged for its parents what a buffer of them took: at
+    /// every length past the doubling segments and every byte of the list.
+    #[test]
+    fn the_parents_charged_are_what_a_buffer_of_them_takes() {
+        let n = 3 * super::super::segments::SEG + 7;
+        let mut b = Buf::<u32>::default();
+        for len in 0..=n {
+            for more in [0, 1, 2] {
+                for list in [false, true] {
+                    assert_eq!(
+                        parents_charged(len, more, list),
+                        b.bytes(more, list),
+                        "{len} parents, {more} more, list {list}"
+                    );
+                }
+            }
+            b.push(u32::try_from(len).expect("a small length"));
+        }
+    }
 
     /// The binary search over a segmented buffer finds what `slice::partition_point` finds,
     /// for an ascending run with repeats past the doubling segments, at every bound.
