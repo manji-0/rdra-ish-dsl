@@ -106,9 +106,10 @@ pub(crate) enum Twin {
     ReductionRuns,
     Recycled,
     Fork,
+    RuleSkip,
 }
 
-const TWINS: [(Twin, &str); 36] = [
+const TWINS: [(Twin, &str); 37] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
@@ -145,6 +146,7 @@ const TWINS: [(Twin, &str); 36] = [
     (Twin::ReductionRuns, "reduction_runs"),
     (Twin::Recycled, "recycled"),
     (Twin::Fork, "fork"),
+    (Twin::RuleSkip, "rule_skip"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

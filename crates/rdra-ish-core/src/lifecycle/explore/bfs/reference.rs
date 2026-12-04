@@ -61,3 +61,16 @@ pub(super) fn check_recycled(got: &super::Expanded, fresh: &super::Expanded) {
     );
     crate::shadow::compared(crate::shadow::Twin::Recycled);
 }
+
+/// The open rules of `rules` that `s` violates, each evaluated: what the admission check
+/// found before it skipped a rule whose read cells the step left as they were (#710).
+pub(super) fn violated_rules(
+    ts: &TransitionSystem,
+    rules: &[usize],
+    violated: &super::Violated,
+    s: &StateSlice,
+) -> Vec<usize> {
+    (rules.iter().copied())
+        .filter(|&i| !violated.has(i) && ts.invariant_violation(i, s).is_some())
+        .collect()
+}

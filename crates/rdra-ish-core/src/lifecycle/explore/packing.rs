@@ -180,6 +180,15 @@ impl Packing {
         }
     }
 
+    /// Sets in `mask`, a packed state read as little-endian 64-bit words, the bits cell `c`
+    /// is kept in: none for a cell of one value.
+    pub(crate) fn mark_cell(&self, c: usize, mask: &mut [u64]) {
+        let o = self.offs[c] as usize;
+        for bit in o..o + usize::from(self.bits[c]) {
+            mask[bit / 64] |= 1 << (bit % 64);
+        }
+    }
+
     /// Cell `c` of the state `packed` holds.
     /// The mask keeps the cell's `bits[c]` bits, at most 8, so the `as u8` drops only zeros.
     #[inline]
