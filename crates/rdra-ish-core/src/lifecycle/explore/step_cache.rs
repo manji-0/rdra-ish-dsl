@@ -298,9 +298,9 @@ pub(super) fn each_cached(
         let (count, after) = after.split_first_chunk::<4>().expect("a write count");
         let (writes, after) = after.split_at(u32::from_le_bytes(*count) as usize * 5);
         scratch.0.copy_from_slice(&s.0);
-        for write in writes.chunks_exact(5) {
-            let cell = u32::from_le_bytes(write[..4].try_into().expect("a cell"));
-            scratch.0[cell as usize] = write[4];
+        let (writes, _) = writes.as_chunks::<5>();
+        for &[a, b, c, d, value] in writes {
+            scratch.0[u32::from_le_bytes([a, b, c, d]) as usize] = value;
         }
         found(p, scratch);
         rest = after;
