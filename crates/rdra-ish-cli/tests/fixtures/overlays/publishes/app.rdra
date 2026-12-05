@@ -1,0 +1,21 @@
+// The app model of publishes/: publishing a post also creates a tag row, an internal entity.
+// low.rdra is an overlay that publishes the tag to another system.
+entity Post "Post" {
+  id: Int @pk
+  status: Enum(draft, published) @default(draft)
+}
+
+entity Tag "Tag" {
+  id: Int @pk
+  label: String
+}
+
+usecase Publish "Publish"
+
+buc BucApp "App"
+contains(BucApp, Publish)
+
+updates(Publish, Post)
+creates(Publish, Tag)
+
+transitions(Publish, Post.status, draft -> published)

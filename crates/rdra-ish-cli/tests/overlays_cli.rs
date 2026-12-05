@@ -416,6 +416,22 @@ fn a_bare_app_name_in_a_file_with_an_import_is_read_as_the_apps() {
     );
 }
 
+/// An overlay that publishes an entity of the app model takes it out of the lifecycle `refines`
+/// compares. The advice to add a `.maps(...)` is for a `refines(...)` block, which an overlay
+/// does not write: the error names the overlay.
+#[test]
+fn an_overlay_that_publishes_an_app_entity_is_told_so() {
+    let (code, stdout, stderr) = refines(&fixture("publishes/low"), &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("error[RefinesUnsupported]: this overlay publishes `Tag` to other models"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(".maps("), "{stderr}");
+    assert!(!stderr.contains("RefinesUnmapped"), "{stderr}");
+    assert!(stdout.contains("FAIL:"), "{stdout}");
+}
+
 /// `check` and `verify` of an overlay load the elaborated model: the column the overlay adds to
 /// Post is in it, with the app's, and so are the overlay's steps and the app's other use cases.
 #[test]

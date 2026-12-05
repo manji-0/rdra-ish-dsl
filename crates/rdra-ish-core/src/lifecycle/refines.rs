@@ -719,6 +719,8 @@ impl Pair {
         // The entities: each of `H`'s from exactly one of `L`'s.
         let l_ent = |k: EntityKey| l.entity_ids().find(|e| l.entity(*e).key == k);
         let mut entity_of: Vec<Option<EntId>> = vec![None; h.entities().len()];
+        // The entities of `L` the loop leaves unmapped because they are published to other models.
+        let mut outside: HashSet<String> = HashSet::new();
         for m in &decl.maps {
             let (RefinesLow::Entity(lk), Some(hn)) = (&m.low, &m.high) else {
                 continue;
@@ -737,14 +739,17 @@ impl Pair {
                 continue;
             };
             let Some(le) = l_ent(*lk) else {
-                problems.push(at(
-                    "RefinesUnsupported",
-                    format!(
-                        "`{}` of this model is outside its lifecycle (published to other models)",
-                        low.entities[*lk].id
+                let id = &low.entities[*lk].id;
+                outside.insert(id.clone());
+                let message = match decl.layer {
+                    Some(_) => format!(
+                        "this overlay publishes `{id}` to other models, and `{id}` is an entity of the app model, whose lifecycle `refines` compares: an overlay publishes the entities it adds, not the app model's"
                     ),
-                    &m.site,
-                ));
+                    None => format!(
+                        "`{id}` of this model is outside its lifecycle (published to other models)"
+                    ),
+                };
+                problems.push(at("RefinesUnsupported", message, &m.site));
                 continue;
             };
             if entity_of[he.index()].replace(le).is_some() {
@@ -756,17 +761,22 @@ impl Pair {
             }
         }
         for he in h.entity_ids() {
-            if entity_of[he.index()].is_none() {
-                problems.push(at(
-                    "RefinesUnmapped",
-                    format!(
-                        "entity `{}` of the refined model is not mapped: add `.maps(<entity of this model>, {})`",
-                        h.entity(he).id,
-                        h.entity(he).id
-                    ),
-                    block,
-                ));
+            if entity_of[he.index()].is_some() {
+                continue;
             }
+            let id = &h.entity(he).id;
+            // An overlay maps each entity of the app model to the one of its own name, so it
+            // writes no `.maps(...)`; the loop above has said why one of them is not mapped.
+            let message = match decl.layer {
+                Some(_) if outside.contains(id) => continue,
+                Some(_) => format!(
+                    "entity `{id}` of the app model has no entity of its name in the lifecycle of this overlay"
+                ),
+                None => format!(
+                    "entity `{id}` of the refined model is not mapped: add `.maps(<entity of this model>, {id})`"
+                ),
+            };
+            problems.push(at("RefinesUnmapped", message, block));
         }
 
         // The columns: `(H entity id, H column) -> (L entity, L column, site)`.
