@@ -927,9 +927,7 @@ fn prove_round<S: Solver + Send>(
             s
         })
         .collect();
-    for solver in solvers.iter_mut() {
-        solver.run(houdini.text())?;
-    }
+    run_each(solvers, houdini.text())?;
 
     let initial = enc.initial();
     let digest = digest(
@@ -946,9 +944,7 @@ fn prove_round<S: Solver + Send>(
             // A certificate that keeps a lemma that waits needs its literal.
             for (t, script) in (1..=last).zip(&joining) {
                 if offer.kept.iter().any(|k| wait.get(*k) == Some(&t)) {
-                    for solver in solvers.iter_mut() {
-                        solver.run(script.text())?;
-                    }
+                    run_each(solvers, script.text())?;
                 }
             }
             reusable(solvers, &enc, &cands, offer, init, &steps, &breaks)?
@@ -958,9 +954,7 @@ fn prove_round<S: Solver + Send>(
     let reused = offered.is_some();
     if offer.is_some() && !reused {
         // The proof runs as without a certificate, on solvers as they were.
-        for solver in solvers.iter_mut() {
-            solver.run(houdini.text())?;
-        }
+        run_each(solvers, houdini.text())?;
     }
     let mut set = Set {
         fell: offered.unwrap_or_else(|| vec![None; cands.len()]),
@@ -1045,9 +1039,7 @@ fn prove_round<S: Solver + Send>(
                 if these.is_empty() {
                     continue;
                 }
-                for solver in solvers.iter_mut() {
-                    solver.run(joining[usize::from(set.joined) - 1].text())?;
-                }
+                run_each(solvers, joining[usize::from(set.joined) - 1].text())?;
                 initiation(solvers, &enc, &cands, &these, &initial, &mut set.fell)?;
                 joins = these.iter().any(|k| set.fell[*k].is_none());
             }
@@ -1406,6 +1398,29 @@ fn violated_each<S: Solver + Send>(
         }
     }
     Ok(sat)
+}
+
+/// Runs `commands` on every solver, side by side: each gets the one batch it would get were
+/// they sent one solver after the other, so each session's transcript is the same. A round's
+/// preamble is some 300 KB that z3 parses before it answers, so sending it to one solver after
+/// another costs that parse once per solver. On a failure the error is the first solver's
+/// in order, as a serial send reports it; the solvers after it got the batch too.
+fn run_each<S: Solver + Send>(solvers: &mut [S], commands: &str) -> Result<(), SolverError> {
+    if let [solver] = solvers {
+        return solver.run(commands);
+    }
+    std::thread::scope(|threads| {
+        let running: Vec<_> = solvers
+            .iter_mut()
+            .map(|solver| crate::stack::spawn_scoped(threads, move || solver.run(commands)))
+            .collect();
+        running
+            .into_iter()
+            .try_for_each(|thread| match thread.join() {
+                Ok(done) => done,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+    })
 }
 
 /// Whether some state of the open scope violates `c` in `frame`.

@@ -448,7 +448,7 @@ jobs:
         # `cargo build` resolves other features and compiled every crate a second time.
         run: cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus --no-run
       - name: Every twin compares calls
-        # How many calls each twin compared and skipped on ten runs. `verify` of patent-ops
+        # How many calls each twin compared and skipped on eleven runs. `verify` of patent-ops
         # reaches every twin but `Fold::holds`, which quantifier_guard reaches, a shared run
         # of S, which `verify` of clinic-ops reaches, the two that read entity views, which no
         # run of `verify` gathers (#251): `check` does, and the ends of an after-assert step on
@@ -463,15 +463,16 @@ jobs:
         # properties that fail: an orbit self-edge loop, the `FirstAbsent` asymmetry, and a
         # key that moves. The variables change nothing without `--symmetry`. The step fails
         # when a line is missing (a build without the feature) or a twin compared none in all
-        # ten. The tenth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
+        # eleven. The tenth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
         # Each line counts `compared/skipped/stopped` per twin: a call skipped over the twin's
         # cap, or stopped at a limit of the run, passed unchecked (claim T14 of
         # docs/theory/claims.md), so the step fails on such a call in a run and twin
         # `expected_skips` does not name. The fourth run is the path a release build takes
         # (workers that do not probe): the twins of that path must compare calls there, and
-        # the probe twins (`hit`, `recent`) none but in the tenth (claim N4). Each `verify`
-        # passes `--no-prove`, so the counts are those of BFS's runs alone; the sample step
-        # below runs the proof, as a default `verify` does.
+        # the probe twins (`hit`, `recent`) none but in the tenth (claim N4). The first ten
+        # `verify` runs pass `--no-prove`, so their counts are those of BFS's runs alone; the
+        # eleventh proves quantifier_guard, for the miner's merge (`mined_seen`), which only a
+        # proof reaches. The sample step below runs the proof, as a default `verify` does.
         run: |
           for run in "verify --no-prove samples/patent-ops --symmetry always" \
                      "verify --no-prove samples/clinic-ops --symmetry always" \
@@ -492,8 +493,10 @@ jobs:
           # release build does not run.
           RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_FORCE_PROBES=1 target/release/rdra-ish verify --no-prove samples/clinic-ops 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify samples/formal-verification/quantifier_guard.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 10
+          test "$(wc -l < shadow-stats.txt)" -eq 11
           python3 - <<'EOF'
           import collections, re
           runs = []
