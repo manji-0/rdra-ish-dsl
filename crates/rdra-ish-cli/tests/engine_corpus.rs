@@ -1798,3 +1798,30 @@ fn a_twin_that_skips_a_call_says_so() {
         "no skip of the canonical form's twin named: {stderr}"
     );
 }
+
+/// In a `shadow` build with `RDRA_ISH_SYMBOLIC` set, the engine's set and count of each plain
+/// cone it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared
+/// calls: counting_rules has two plain cones.
+#[cfg(feature = "shadow")]
+#[test]
+fn the_symbolic_engine_is_held_to_explicit_bfs() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../samples/formal-verification/counting_rules.rdra");
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .env_remove("RDRA_TLC_JAR")
+        .env("RDRA_ISH_SYMBOLIC", "1")
+        .env("RDRA_ISH_SHADOW_STATS", "1")
+        .args(["verify", "--no-prove"])
+        .arg(&model)
+        .output()
+        .expect("rdra-ish runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let compared: u64 = stderr
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("symbolic_set="))
+        .and_then(|counts| counts.split('/').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no symbolic_set count: {stderr}"));
+    assert!(compared >= 2, "{stderr}");
+}
