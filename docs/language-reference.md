@@ -2359,6 +2359,103 @@ transfer](./theory/refinement.md#the-implementation)). Its other temporal proper
 `can_reach` goals are not carried over. The other model's propositions
 (`drives`), split use cases, events, and `now` are not mapped yet (`RefinesUnsupported`).
 
+### A protocol layer written as a delta: `overlays`
+
+<!-- derived-from ./design/layered-lifecycles.md#milestone-1-the-overlay -->
+<!-- constrained-by #refinement-between-two-models-refines -->
+
+A protocol layer (HTTP, an OIDC redirect) changes how an app model's use cases run, not what
+the app is. `overlays(...)` writes the layer as a delta over the app model (#724,
+[the design note](./design/layered-lifecycles.md)): the file holds only what the layer adds, and
+the tool reads the app model beside it, builds the whole lower model `L = H ⊕ delta` from the
+two, and checks `L` against `H` as [`refines`](#refinement-between-two-models-refines) does.
+
+```rdra
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Client sends POST /publish with the bearer token"
+usecase HandlePublish "Server checks the token and publishes"
+usecase RejectPublish "Server answers 401"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+contains(BucApp, RejectPublish)
+
+updates(SendPublish, Post)
+updates(RejectPublish, Post)
+
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+transitions(RejectPublish, Post.req, sent -> idle)
+
+applies_to(AuthorIn, SendPublish)
+applies_to(AuthorIn, HandlePublish)
+applies_to(AuthorOut, RejectPublish)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish, RejectPublish).commit(HandlePublish)
+```
+
+`app.rdra` declares `Post`, `Publish` and the conditions `AuthorIn` and `AuthorOut`; the overlay
+names them without declaring them again.
+
+- The argument is the app model: a `.rdra` file or a directory, relative to the directory of the
+  file that holds the block, as for `refines`. A model has at most one of `refines` and
+  `overlays` (`RefinesTwice`). The app model is a whole model: it is not itself an overlay in
+  this version.
+- An entity with the name of an entity of the app model adds columns to it (`Post.req` above);
+  it declares only the new ones, and a column the app model has is `OverlayRedeclared`. An entity
+  with a new name is a new entity of the layer.
+- Use cases, conditions, guards and effects are written as in any model, and may name anything
+  the app model declares. A layer's effects are on what the layer adds: `transitions`, `chooses`,
+  `sets`, `drives`, `creates`, `deletes`, `links`, `relinks` and `unlinks` of a column or an
+  entity of the app model are the app model's own (`OverlayEffect`); `updates` and `reads` of
+  one are allowed.
+- `.implements(U).by(S, ...).commit(C)`, any number of times, says that the app model's use case
+  `U` runs here as the steps `S, ...` of the layer, and that `C`, one of them, is the one that
+  commits it. `U` is a use case of the app model (`OverlayUnknownUpper`) and each step one of
+  this file's (`OverlayStep`); `C` is among the steps, no step belongs to two `.implements`, and
+  `U` is implemented once (`OverlayForm`).
+- `.variant(...)`, `.invariant(...)` and `.when(...)` are as in `refines`.
+
+The lower model has every declaration of the app model, with its own source, so a diagnostic
+about one points at the app model's file, and the layer's, which point at the layer's. `U` is
+replaced by its commit step: `usecase U` and the `applies_to` guards of `U` and `after(U)` go
+(`C` inherits none of `U`'s guards, so the layer says its own, as `AuthorIn` on `HandlePublish`
+above); every other use of `U` in the app model, its effects and `contains` among them, now names
+`C`, so that `C` does what `U` did. The layer cannot name `U`: it names `C` (`OverlayHidden`), and
+`invokes`, `triggers` and `raises` of an implemented `U` are not in this version
+(`OverlayUnsupported`). The app model's own `refines(...)` block is not part of the lower model.
+
+The mapping is derived: each entity of the app model and each column that has a state variable
+there maps to the one of the same name, `C` maps to `U`, every other step of the layer is a
+stutter, and every use case of the app model the layer does not implement maps to itself, or to
+a stutter if the app model never takes a step of it. [`rdra-ish refines
+--print-elaborated`](./cli-reference.md#refines) writes the lower model and the whole mapping out
+as plain `.rdra`, which gives the same verdict as the layer when run beside the app model.
+
+`rdra-ish refines` holds a layer to two more things, since a refinement of a model that never
+moves holds of nothing: a commit step that no step of the search takes is `RefinesNeverRuns`, and
+a reached state that no step leaves, whose image the app model can still move, is `RefinesStuck`
+(the deadlock condition of the [liveness transfer](./theory/refinement.md#the-implementation)).
+`check` and `verify` load the lower model as any model, and `verify` leaves to the refinement
+the checks it transfers.
+
+| Diagnostic | Meaning |
+|---|---|
+| `OverlayForm` | A malformed `.implements`, `.by` or `.commit`: one missing, one that follows nothing, a commit that is not a step, a step listed twice or in two `.implements`, a use case implemented twice, or a name that is not a use case. |
+| `OverlayUpper` | The app model the block names is not a readable `.rdra` file or directory. |
+| `OverlayUnknownUpper` | `.implements(U)` names no use case of the app model. |
+| `OverlayStep` | A step is a use case of the app model. |
+| `OverlayHidden` | The layer names a use case it implements. |
+| `OverlayRedeclared` | The layer declares a column of an app entity again. |
+| `OverlayEffect` | A step writes a column or the rows of an entity of the app model. |
+| `OverlayUnsupported` | An implemented use case that the app model invokes, raises or is triggered by, or marks with `in_run`; an app model that is itself an overlay; a key column added to an app entity. |
+| `RefinesNeverRuns` | `rdra-ish refines`: a commit step that never runs at these bounds. |
+| `RefinesStuck` | `rdra-ish refines`: a reached state no step leaves, where the app model can move. |
+
 ### Comparison expressions in constraints
 
 `forbidden`, `required`, `exclusive`, multi-entity rules, `invariant`'s `.when` / `.then` /

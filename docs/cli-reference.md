@@ -1160,7 +1160,8 @@ form, so `fmt --write` migrates it; a removed form is a parse error. The layout:
   items the source's grouping stands: a blank line is kept (several become one), none is
   added. Ids are not aligned.
 - Annotations use compact spacing; a predicate call keeps its chain on one line, except
-  `refines(...)`, whose chain methods each get their own line, indented two spaces.
+  `refines(...)` and `overlays(...)`, whose chain methods each get their own line, indented
+  two spaces.
 - A trailing comment stays at the end of its line; an own-line comment stays above the line
   after it. A comment from a line `fmt` joins moves above its item.
 
@@ -1970,11 +1971,13 @@ invariant cone stopped at the memory limit is `ok` when z3 proves every rule in 
 ## `refines`
 
 Check that the model refines the one its [`refines(...)` block](./language-reference.md#refinement-between-two-models-refines)
-names (#683; [refinement.md](./theory/refinement.md#the-implementation)).
+names (#683; [refinement.md](./theory/refinement.md#the-implementation)). A model with an
+[`overlays(...)` block](./language-reference.md#a-protocol-layer-written-as-a-delta-overlays) is
+read as the whole lower model it stands for, and checked against the model it names the same way.
 
 ```
 rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>] [--no-transfer]
-                 [--z3 <PATH>] [--bounded]
+                 [--z3 <PATH>] [--bounded] [--print-elaborated]
                  [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
 ```
 
@@ -1988,6 +1991,7 @@ rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>] [--no-transfer
 | `--no-transfer` | off | Stop after the check: do not decide the refined model's rules or report them for this model. |
 | `--z3 <PATH>` | `RDRA_Z3`, else `z3` on PATH | The z3 that proves the block's `.invariant(...)` for any number of rows. |
 | `--bounded` | off | Check the block's `.invariant(...)` at the bounds only, on its states enumerated without a search, even where z3 is found. |
+| `--print-elaborated` | off | For an `overlays(...)` block: print the lower model it stands for as plain `.rdra`, then the `refines(...)` block with the whole mapping written out, and exit `0` without checking. |
 
 Both models are built at the same bounds, and the refined model's state is read off this
 one's through the block's map. The command checks that every initial state maps to an
@@ -2084,11 +2088,16 @@ A failure is `error[<name>]:`, at most one per use case:
 | `RefinesLocalStutter` | From a state of the invariant, a stutter changes the image (Definition P (b)). |
 | `RefinesLocalInit` | z3 could not show that the initial states map to initial states. |
 | `RefinesUnknownName`, `RefinesUnmapped`, `RefinesDomainMismatch`, `RefinesUnsupported`, `RefinesModel` | The map cannot be checked as written ([the block](./language-reference.md#refinement-between-two-models-refines)); nothing is explored. |
+| `RefinesNeverRuns` | An `overlays(...)` block only: a commit step that no step of the search takes, so the refinement holds of it because there is nothing to hold. Nothing transfers. |
+| `RefinesStuck` | An `overlays(...)` block only: a reached state no step leaves, whose image the refined model can still move (the deadlock condition of the liveness transfer). The trace of the model to it follows. Nothing transfers. |
 
 **Exit codes.** `0` when the model refines the other one at these bounds and its variant and
 invariant, if it has them, hold, `1` on any error, a model that does not load, or a search that
 stopped with no invariant that establishes the refinement. A `fault:` line (a check of the
-invariant's own output failed, a tool bug) is an error. A model without the block is an error.
+invariant's own output failed, a tool bug) is an error. A model with neither block is an error.
+`--print-elaborated` exits `0` with the model on stdout, or `1` for a model with a `refines(...)`
+block (it is the whole lower model already) or with modules or imports (one flat model cannot
+say them); comments are not kept.
 The verdict is about these bounds only, as `check`'s are. A check the refined model breaks
 does not change the exit code: it is that model's finding, for `verify` on it.
 

@@ -62,7 +62,9 @@ pub(crate) fn run(
         std::process::exit(1);
     }
     let Some(decl) = &model.refines else {
-        bail!("the model has no `refines(...)` block, so it names no model to refine");
+        bail!(
+            "the model has no `refines(...)` or `overlays(...)` block, so it names no model to refine"
+        );
     };
     let high_path = high_path(&program, decl.site.as_ref(), &decl.path);
     let at = decl

@@ -3,8 +3,10 @@
 <!-- derived-from ../theory/refinement.md -->
 <!-- constrained-by ../language-reference.md#refinement-between-two-models-refines -->
 
-Status (2026-12-05): design. Nothing here is built yet. It extends `refines` (#683) and the
-parties of #686.
+Status (2026-12-05): design, with milestone 1 built (#724, see [Milestone 1](#milestone-1-the-overlay)):
+the overlay, `rdra-ish refines --print-elaborated`, and the non-vacuity checks of D5. Chains
+(D10), requests as delta entities, protocols attached by contract and the OIDC peer are not
+built. It extends `refines` (#683) and the parties of #686.
 
 A model states a use case as one atomic step. The protocols under it take several steps: an
 HTTP request is sent, handled and answered, and an OpenID Connect sign-in redirects, issues a
@@ -69,7 +71,12 @@ A system is a stack of lifecycles related in two ways:
   declared once and attached to many use cases. The contract of an `api` (`auth bearer`,
   `idempotency`, `mode async`) chooses its variant.
 - **Chains.** An overlay of an overlay transfers the top model's results to the bottom
-  through the composed map (Theorem R5).
+  through the composed map (Theorem R5). A chain is written with no new syntax: the file an
+  `overlays("...")` names may itself hold an `overlays("...")` block, so `http.rdra` holds
+  `overlays("app.rdra")` and `tcp.rdra` holds `overlays("http.rdra")`. Each file is elaborated
+  over the whole model of the one it names, and its verdict is that one link; the top model's
+  results reach the bottom by composing the links' maps. Milestone 1 reads one link and refuses
+  the others (`OverlayUnsupported`).
 - **Conformance.** A lower model drives conformance tests of the protocol code (#590), with
   the upper model as the oracle.
 
@@ -93,8 +100,17 @@ A system is a stack of lifecycles related in two ways:
 **Scope.**
 
 - An overlay file names `H` and holds only delta columns, delta entities, delta use cases,
-  and `implements(U).by(S, ...).commit(C)`, which names the steps that implement `H`'s use
-  case `U` and the step `C` that commits it.
+  and `.implements(U).by(S, ...).commit(C)`, which names the steps that implement `H`'s use
+  case `U` and the step `C` that commits it:
+
+  ```rdra
+  overlays("app.rdra")
+    .implements(Publish).by(SendPublish, HandlePublish, RejectPublish).commit(HandlePublish)
+  ```
+
+  An entity with the name of an entity of `H` adds columns to it. A layer that implements no
+  use case, and only guards `H`'s and adds state of its own, writes `overlays("app.rdra")`
+  alone.
 - The tool elaborates `L = H ⊕ delta` and the `refines` block: the identity map on everything
   `H` declares, `C` to `U`, the other steps of `by(...)` as stutters, and a delta `.variant`
   or `.invariant` passed on as written.
@@ -114,7 +130,37 @@ other steps write only the delta; every `C` runs, and no in-flight value is a de
 - The Publish probe of [Evidence](#evidence), as an overlay, gives `OK` with the check on the
   handling step, and without it the same `RefinesStep` trace: `SignIn`, `SendPublish`,
   `SignOut`, `HandlePublish`.
-- An overlay whose commit step can never run fails with `NeverRuns`.
+- An overlay whose commit step can never run fails with `RefinesNeverRuns`.
+- An overlay with a reached state no step leaves, where `H` can move, fails with
+  `RefinesStuck`.
+
+**As built.** The language reference has the [syntax, rules and
+diagnostics](../language-reference.md#a-protocol-layer-written-as-a-delta-overlays) and the CLI
+reference the [`--print-elaborated` flag](../cli-reference.md#refines).
+
+- `overlays(...)` is read by the code that reads `refines(...)`; the block carries a layer, and
+  `Pair::build` derives the identity map of each entity and column with a state variable of `H`,
+  maps each use case the block does not name by name when `H` has steps of it, and makes it a
+  stutter otherwise. The checker is the one of `refines`.
+- The loader reads `H` with the overlay (`layer::load`) and builds `L` from their items
+  (`layer::elaborate`) before the model is built. `H`'s `refines(...)` block, `usecase U`, the
+  guards of `U` and `after(U)` are not in `L`; every other use of `U` names `C`. `H`'s items keep
+  their own source, so a diagnostic about `H` points at its file and the overlay's at the
+  overlay's.
+- D4 is read off the overlay's text: a `transitions`, `chooses`, `sets`, `drives`, `creates`,
+  `deletes`, `links`, `relinks` or `unlinks` that writes a column or an entity `H` declares is
+  `OverlayEffect`.
+- D5 is checked by `rdra-ish refines`, on a complete search: `RefinesNeverRuns` for a commit step
+  no step of the search takes, and `RefinesStuck`, R15's deadlock condition, for a reached state
+  no step leaves whose image `H` can move. They are errors of the overlay, and nothing
+  transfers from one that has them; the printed `refines(...)` block, run as a plain model, does
+  not ask for them.
+- `--print-elaborated` prints `L` as one flat list of declarations (comments are not kept) and the
+  `refines(...)` block with the whole mapping written out. A model with modules or imports is
+  refused.
+- Not in the first milestone: an implemented `U` that `H` invokes, raises or is triggered by, or
+  marks with `in_run`; a key column added to an entity of `H`; an overlay whose `H` is itself an
+  overlay (`OverlayUnsupported`).
 
 ## Later milestones
 

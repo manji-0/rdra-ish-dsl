@@ -134,3 +134,25 @@ and no cone or TLC run explores it. Report it as "holds by refinement". A check 
 the same column names but mapped to other columns is another check, and `verify` explores it.
 The plan's `refines:` line says what the block decided, or why it decided nothing.
 `--no-refines-skip` explores every check here.
+
+## A protocol written as an overlay
+
+When the low-level model is a protocol layer (HTTP, an OIDC redirect) over an app model, do not
+write the app model's entities, conditions and rules again. An `overlays(...)` block takes their
+place: the file holds the columns, use cases and guards the layer adds, and says which use cases
+of the app model its steps implement, `.implements(Place).by(SendPlace, RecvPlaceAck).commit(RecvPlaceAck)`.
+The tool reads the app model beside it, builds the whole low-level model, derives the mapping, and
+`rdra-ish refines` decides the pair as above. `samples/refines_order_overlay.rdra` is
+`samples/refines_order_protocol.rdra` written this way, and `refines` gives the same verdict
+on it.
+
+- The commit step inherits what the use case it implements does (its transitions and sets) and none of
+  its guards: state each check where it happens in the layer. A check made only on the client
+  fails as `RefinesStep`, with the trace.
+- A layer may guard the app model's own use cases and add columns to its entities, and writes only
+  columns and entities it adds (`OverlayEffect` otherwise).
+- `refines` also fails an overlay whose commit step never runs (`RefinesNeverRuns`) or that reaches a
+  state no step leaves where the app model can move (`RefinesStuck`): such an overlay refines the
+  app model by doing nothing.
+- `rdra-ish refines --print-elaborated` prints the low-level model and the whole mapping as
+  plain `.rdra`, to read what the tool built.
