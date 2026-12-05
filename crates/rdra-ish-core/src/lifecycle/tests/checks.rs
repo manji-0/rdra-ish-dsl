@@ -101,6 +101,10 @@ const CHECK_READERS: &[(&str, &str)] = &[
     // Reads the violations of a havoc system's own checks, on a run that evaluates every
     // check (`run`).
     ("rdra-ish-cli/src/verify/bfs.rs", "havoc_first"),
+    // Reads whether an escalation run found a violation of any check its system holds, to
+    // keep a clean run for the next rule on the same system (#722); the run of a check
+    // target's cone evaluates every check that system holds (`ConePlan`).
+    ("rdra-ish-cli/src/verify/escalate.rs", "run_alone"),
     (
         "rdra-ish-core/src/lifecycle/explore/bfs.rs",
         "stop_if_all_failed",
