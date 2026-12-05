@@ -222,7 +222,7 @@ a saturating sum of products of those terms, all at least 0, does too (the harne
 `store_bytes_only_grows` does not call `store_bytes` itself); and that without the lists of
 segments it never counts more than a simpler model that charges an 8-byte parent per state
 and a 12-byte edge in doubling `Vec`s (the lists, 24 bytes a slot past `2 * SEG` rows, can make
-it count more at a power of two, as `store_bytes_is_at_most_the_model_before`'s comment says);
+it count more at a power of two, as `state_bytes_are_at_most_the_model_before`'s comment says, and so can targets of 33 bits, which only a run of more than 2^31 states has);
 the unit
 test `store_bytes_models_the_store_a_run_counts` (main only) holds the model above what a run counts.
 The charge covers the state store only: the passes over a finished graph (liveness,

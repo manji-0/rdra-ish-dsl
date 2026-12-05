@@ -2,8 +2,9 @@
 //! it, and on a run whose graph is read every move, as a target and a binding id grouped by
 //! the state they leave. An edge does not store its source: BFS reads the states in order, so
 //! the moves of each state are one run of the list, found from the index of its first edge.
+//! A target is packed by its distance from the source (`targets`, #719), about 2 to 3 bytes.
 //! A binding id takes one byte while the run has at most 256 bindings, two up to 65,536, and
-//! four beyond, so an edge is 5, 6 or 8 bytes.
+//! four beyond.
 //!
 //! A run that stops once every check fails (`Caps::stop_when_all_violated`) decides its
 //! checks and nothing else, so it keeps no edge list: each state's parent holds the source
@@ -22,6 +23,9 @@ use super::Edge;
 
 #[cfg(feature = "shadow")]
 mod reference;
+mod targets;
+
+use targets::Targets;
 
 /// Items in segments (`segments::Rows`, #296 2.2) of 4, 4, 8, ... items up to a fixed size:
 /// growing allocates a segment whole and copies no item, and `bytes` says before a push what
@@ -158,7 +162,7 @@ impl Ids {
 pub(crate) struct EdgeList {
     /// Per state read, in order: the index of its first edge.
     first: Buf<u32>,
-    to: Buf<u32>,
+    to: Targets,
     binding: Ids,
 }
 
@@ -182,9 +186,10 @@ impl EdgeList {
     }
 
     fn get(&self, k: usize) -> Edge {
+        let from = self.source_of(k);
         Edge {
-            from: self.source_of(k),
-            to: self.to.get(k),
+            from,
+            to: self.to.get(k, from),
             binding: self.binding.get(k),
         }
     }
@@ -205,7 +210,7 @@ impl EdgeList {
     }
 
     fn bytes(&self, list: bool) -> u64 {
-        self.first.bytes(0, list) + self.to.bytes(0, list) + self.binding.bytes(0, list)
+        self.first.bytes(0, list) + self.to.bytes(list) + self.binding.bytes(0, list)
     }
 }
 
@@ -290,14 +295,12 @@ impl Steps {
         if let Kept::Graph { edges, .. } = &mut self.kept {
             debug_assert_eq!(edges.source_of(edges.len()), from, "the state being read");
             edge_number(self.moves);
-            edges.to.push(to);
+            edges.to.push(from, to);
             edges.binding.push(binding);
         }
         self.moves += 1;
         #[cfg(feature = "shadow")]
         self.twin.edges.push(Edge { from, to, binding });
-        #[cfg(not(feature = "shadow"))]
-        let _ = from;
     }
 
     /// Notes the parent of the next state admitted: `None` for an initial state, else the
@@ -350,6 +353,15 @@ impl Steps {
             list,
             #[cfg(feature = "shadow")]
             twin: &self.twin.edges,
+        }
+    }
+
+    /// Bits a full block of packed targets takes (`store::Shape::block_bits`); 0 on a run
+    /// without an edge list.
+    pub(crate) fn block_bits(&self) -> u32 {
+        match &self.kept {
+            Kept::Graph { edges, .. } => edges.to.block_bits(),
+            Kept::Parents { .. } => 0,
         }
     }
 
@@ -447,6 +459,7 @@ impl<'a> Edges<'a> {
             at,
             from,
             next: self.list.first_after(from),
+            block: None,
         }
     }
 
@@ -518,6 +531,8 @@ pub struct EdgeIter<'a> {
     from: u32,
     /// The first edge of the state after `from`: where the source changes.
     next: usize,
+    /// The block of targets the last edge read was in (`Targets::get_near`).
+    block: Option<(usize, targets::Block)>,
 }
 
 impl Iterator for EdgeIter<'_> {
@@ -532,7 +547,7 @@ impl Iterator for EdgeIter<'_> {
         }
         let e = Edge {
             from: self.from,
-            to: self.edges.list.to.get(k),
+            to: (self.edges.list.to).get_near(k, self.from, &mut self.block),
             binding: self.edges.list.binding.get(k),
         };
         self.edges.check(k, e);
@@ -543,7 +558,8 @@ impl Iterator for EdgeIter<'_> {
         self.at.size_hint()
     }
 
-    /// The edges a state at a time, each state's targets and binding ids read as slices:
+    /// The edges a piece at a time, each piece in one block of the targets and one segment of
+    /// the ids, and each piece a state at a time, its targets and binding ids read as slices:
     /// what `map`, `filter`, `for_each` and the folds over a whole graph call.
     fn fold<B, F: FnMut(B, Edge) -> B>(self, init: B, mut f: F) -> B {
         let EdgeIter {
@@ -551,47 +567,59 @@ impl Iterator for EdgeIter<'_> {
             at,
             mut from,
             mut next,
+            block: _,
         } = self;
         let mut acc = init;
+        let mut reader = edges.list.to.reader();
         let mut k = at.start;
         while k < at.end {
-            while k >= next {
-                from += 1;
-                next = edges.list.first_after(from);
+            let end = (at.end)
+                .min(Buf::<u32>::segment_end(k))
+                .min(Targets::block_end(k));
+            let numbers = reader.numbers(k..end);
+            let mut j = k;
+            while j < end {
+                while j >= next {
+                    from += 1;
+                    next = edges.list.first_after(from);
+                }
+                // A state's edges in the piece.
+                let run = j..next.min(end);
+                let z = &numbers[run.start - k..run.end - k];
+                acc = match &edges.list.binding {
+                    Ids::One(b) => {
+                        fold_state(edges, z, b.run(run.clone()), from, run.clone(), acc, &mut f)
+                    }
+                    Ids::Two(b) => {
+                        fold_state(edges, z, b.run(run.clone()), from, run.clone(), acc, &mut f)
+                    }
+                    Ids::Four(b) => {
+                        fold_state(edges, z, b.run(run.clone()), from, run.clone(), acc, &mut f)
+                    }
+                };
+                j = run.end;
             }
-            // A state's edges, cut where a segment of the buffers ends.
-            let run = k..next.min(at.end).min(Buf::<u32>::segment_end(k));
-            acc = match &edges.list.binding {
-                Ids::One(b) => {
-                    fold_state(edges, b.run(run.clone()), from, run.clone(), acc, &mut f)
-                }
-                Ids::Two(b) => {
-                    fold_state(edges, b.run(run.clone()), from, run.clone(), acc, &mut f)
-                }
-                Ids::Four(b) => {
-                    fold_state(edges, b.run(run.clone()), from, run.clone(), acc, &mut f)
-                }
-            };
-            k = run.end;
+            k = end;
         }
         acc
     }
 }
 
-/// `f` over the edges `at`, all of which leave `states[from]`.
+/// `f` over the edges `at`, all of which leave `states[from]`, with their targets' numbers
+/// `z` and their binding ids `ids`.
 fn fold_state<T: Copy + Into<u32>, B>(
     edges: Edges<'_>,
+    z: &[u64],
     ids: &[T],
     from: u32,
     at: std::ops::Range<usize>,
     mut acc: B,
     f: &mut impl FnMut(B, Edge) -> B,
 ) -> B {
-    let to = edges.list.to.run(at.clone());
-    for ((k, &to), &b) in at.zip(to).zip(ids) {
+    for ((k, &z), &b) in at.zip(z).zip(ids) {
         let e = Edge {
             from,
-            to,
+            to: targets::target(from, z),
             binding: b.into(),
         };
         edges.check(k, e);

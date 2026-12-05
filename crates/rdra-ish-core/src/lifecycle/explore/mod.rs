@@ -547,6 +547,7 @@ impl Moves {
     }
 
     /// Move `i`: its action, its params, and its successor's bytes.
+    #[inline]
     pub fn get(&self, i: usize) -> (ActId, &[u8], &[u8]) {
         let from = i.checked_sub(1).map_or(0, |i| self.param_ends[i]);
         (

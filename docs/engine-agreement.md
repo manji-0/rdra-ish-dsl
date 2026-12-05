@@ -486,7 +486,8 @@ share its fixture, in a `proofs` module that tests also compile.
 | `segments_hold_every_row_and_no_more_than_a_doubling_vec` | `explore/segments.rs` | the segments that hold `n` rows hold room for all of them and never more than a doubling `Vec` | every `n` up to 2^40, segments of 4 |
 | `store_bytes_never_overflows` | `explore/store.rs` | `store_bytes` neither overflows nor panics | every input, every shape |
 | `store_bytes_only_grows` | `explore/store.rs` | each term of the memory model only grows with more or wider states and edges, saturating at `u64::MAX`; the harness does not call `store_bytes`, whose growth follows because it adds and multiplies these terms, all at least 0 | every count up to `u64::MAX`, segments of 4 and of 2^14 |
-| `store_bytes_is_at_most_the_model_before` | `explore/store.rs` | at segments of 2^14 rows and without the lists of segments, the model never counts more than the model it replaced, which charged an 8-byte parent per state and a 12-byte edge in doubling `Vec`s (the lists, 24 bytes a slot past `2 * SEG` rows, can make `store_bytes` count more at a power of two) | every input, every shape |
+| `state_bytes_are_at_most_the_model_before` | `explore/store.rs` | at segments of 2^14 rows and without the lists of segments, each factor of the states' part of the model is at most its counterpart in the model it replaced, which charged an 8-byte parent per state (the lists, 24 bytes a slot past `2 * SEG` rows, can make `store_bytes` count more at a power of two); the harness does not multiply the factors, whose saturating product and sum follow | every state count, every shape |
+| `edge_bytes_are_at_most_the_model_before` | `explore/store.rs` | the edges' part of the model never counts more than a 12-byte edge in a doubling `Vec` of the model it replaced; the two parts add up to `store_bytes` without the lists, saturating | every edge count, every binding width its ids imply, targets of up to 32 bits |
 | `a_push_takes_the_bytes_bytes_with_said_and_reads_back` | `explore/arena.rs` | a pushed state reads back at the address it was pushed to, and `bytes_with` predicts the push | states of one byte, up to 9 pushes |
 | `pack_then_unpack_is_the_state` | `explore/packing.rs` | packing by 64-bit words and one cell at a time give the same bytes, and a state that fits reads back whole, so two states pack alike only when equal | 4 cells, every width from 0 to 8 bits, every value |
 | `a_cell_across_a_word_reads_back` | `explore/packing.rs` | the same, with a cell starting, ending, or straddling bit 64 | seven 8-bit cells and four of every width up to 8 bits |
@@ -547,7 +548,6 @@ cargo kani -p rdra-ish-core                                        # every harne
 cargo kani -p rdra-ish-core --harness compare_negates_and_mirrors  # one harness
 ```
 
-`store_bytes_is_at_most_the_model_before`,
 `apply_of_a_composition_is_the_composition_of_applies` and `a_quantifier_reads_only_its_read_set`
 (4 to 5 minutes) take several minutes each; `an_atom_reads_only_its_read_set` and
 `a_connective_reads_only_its_read_set` about a minute each; the two fold harnesses under two

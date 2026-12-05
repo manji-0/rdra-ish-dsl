@@ -546,8 +546,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.kani == 'true'
     runs-on: ubuntu-latest
-    # The harnesses take about 45 minutes on the runner: store_bytes_is_at_most_the_model
-    # alone 15 to 18, the four fold harnesses about 7 together.
+    # The harnesses take about 30 minutes on the runner, the four fold harnesses about 7 of them.
     timeout-minutes: 75
     env:
       KANI_VERSION: 0.68.0
