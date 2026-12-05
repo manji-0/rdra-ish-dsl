@@ -1,0 +1,19 @@
+// ok.rdra that says `updates(HandlePublish, Post)`, which the commit step inherits from
+// Publish: the same fact twice, which is no fault.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+updates(SendPublish, Post)
+updates(HandlePublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

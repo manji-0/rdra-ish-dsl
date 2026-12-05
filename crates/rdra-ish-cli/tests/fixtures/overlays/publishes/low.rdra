@@ -1,0 +1,22 @@
+// An overlay that publishes `Tag` of the app model to another system. `Tag` is the app's, in its
+// lifecycle, and publishing it takes it out of the lifecycle `refines` compares, so there is no
+// refinement to check: an overlay publishes the entities it adds.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+system Store "Store"
+exposes(Store, Tag).append()
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

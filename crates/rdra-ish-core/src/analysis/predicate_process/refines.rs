@@ -1,6 +1,11 @@
 //! `refines("path").maps(low, high).stutter(UseCase, ...)` (#683): the low-level side of each
 //! pair is resolved here, in this model; the high-level side is kept as written, for
 //! `refines::check`, which loads the other model.
+//!
+//! `overlays("path").implements(U).by(S, ...).commit(C)` (#724) is read by the same code: the
+//! model is already the whole lower model (`layer::elaborate`), each `.implements` gives the pairs
+//! `.maps(C, U)` and `.stutter(S, ...)` it stands for, and the `Layer` says the rest is mapped by
+//! name.
 
 use crate::analysis_diag::*;
 use crate::diagnostics::*;
@@ -35,6 +40,7 @@ pub(super) fn process_refines_predicate(
         push_error(ctx, diags, pred.span.clone(), RdraError::RefinesTwice);
         return;
     }
+    let overlay = pred.name == crate::layer::BLOCK;
     let mut maps: Vec<RefinesMap> = Vec::new();
     let mut variant: Vec<VariantTerm> = Vec::new();
     let mut invariant: Vec<VariantTerm> = Vec::new();
@@ -98,7 +104,8 @@ pub(super) fn process_refines_predicate(
                     },
                 ),
             },
-            "maps" => {
+            "implements" | "by" | "commit" if overlay => {}
+            "maps" if !overlay => {
                 let [PredicateArg::Ref(low), PredicateArg::Ref(high)] = cc.args.as_slice() else {
                     push_error(
                         ctx,
@@ -147,7 +154,7 @@ pub(super) fn process_refines_predicate(
                     site: Some(ctx.locate(cc.span.clone())),
                 });
             }
-            "stutter" => {
+            "stutter" if !overlay => {
                 if cc.args.is_empty() {
                     push_error(
                         ctx,
@@ -203,6 +210,7 @@ pub(super) fn process_refines_predicate(
             invariant.push(term);
         }
     }
+    let layer = overlay.then(|| read_layer(model, pred, &mut maps, ctx, diags));
     // Each low-level name is mapped at most once.
     for (i, m) in maps.iter().enumerate() {
         if maps[..i].iter().any(|n| n.low == m.low) {
@@ -225,7 +233,73 @@ pub(super) fn process_refines_predicate(
         maps,
         variant,
         invariant,
+        layer,
     });
+}
+
+/// The `.implements(U).by(S, ...).commit(C)` of an `overlays(...)` block: the pairs `.maps(C, U)`
+/// and `.stutter(S)` each stands for, pushed to `maps`, and the layer.
+fn read_layer(
+    model: &SemanticModel,
+    pred: &PredicateCall,
+    maps: &mut Vec<RefinesMap>,
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) -> Layer {
+    let block = crate::layer::read_block(pred);
+    for (span, detail) in &block.errors {
+        let detail = detail.clone();
+        push_error(ctx, diags, span.clone(), RdraError::OverlayForm { detail });
+    }
+    let mut implements = Vec::new();
+    for imp in &block.implementations {
+        let mut steps: Vec<(UseCaseKey, &QRef)> = Vec::new();
+        for q in &imp.steps {
+            match low_name(model, q, ctx, diags) {
+                Some(RefinesLow::UseCase(uc)) => steps.push((uc, q)),
+                Some(_) => push_error(
+                    ctx,
+                    diags,
+                    q.span.clone(),
+                    RdraError::OverlayForm {
+                        detail: format!(
+                            "`.by(...)` takes use cases, and `{}` is not one",
+                            q.parts[0]
+                        ),
+                    },
+                ),
+                None => {}
+            }
+        }
+        if steps.len() != imp.steps.len() {
+            continue;
+        }
+        let commit = (steps.iter())
+            .find(|(_, q)| q.parts == imp.commit.parts)
+            .map(|(uc, _)| *uc)
+            .expect("read_block checks that the commit step is one of the steps");
+        maps.push(RefinesMap {
+            low: RefinesLow::UseCase(commit),
+            high: Some(RefinesHigh {
+                parts: imp.upper.parts.clone(),
+            }),
+            site: Some(ctx.locate(imp.commit.span.clone())),
+        });
+        for (uc, q) in steps.iter().filter(|(uc, _)| *uc != commit) {
+            maps.push(RefinesMap {
+                low: RefinesLow::UseCase(*uc),
+                high: None,
+                site: Some(ctx.locate(q.span.clone())),
+            });
+        }
+        implements.push(Implements {
+            upper: imp.upper.parts[0].clone(),
+            steps: steps.iter().map(|(uc, _)| *uc).collect(),
+            commit,
+            site: Some(ctx.locate(imp.span.clone())),
+        });
+    }
+    Layer { implements }
 }
 
 /// One `.invariant(r, ...)` and its `.when(g, ...)`: every present row of the entity they read

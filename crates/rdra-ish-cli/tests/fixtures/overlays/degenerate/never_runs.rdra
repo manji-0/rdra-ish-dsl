@@ -1,0 +1,28 @@
+// Publish as a send and a handle, where the handle needs a post that is already published:
+// the app's Publish moves a draft, so HandlePublish is never enabled. Every step that is taken
+// maps, so the refinement holds, and holds of nothing: the overlay never publishes.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+usecase RejectPublish "Reject"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+contains(BucApp, RejectPublish)
+
+updates(SendPublish, Post)
+updates(RejectPublish, Post)
+
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+transitions(RejectPublish, Post.req, sent -> idle)
+
+condition Gone "The post is published"
+holds(Gone, Post.status == published)
+applies_to(Gone, HandlePublish)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish, RejectPublish).commit(HandlePublish)

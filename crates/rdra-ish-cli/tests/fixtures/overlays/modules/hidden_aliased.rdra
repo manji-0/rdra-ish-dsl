@@ -1,0 +1,23 @@
+// good.rdra with the guard of Publish written on the app's use case through the alias `ps`:
+// an alias names what it stands for, so this is `OverlayHidden` as a bare `Publish` is. The
+// bare names in the file (`BucApp`, `IsDraft`, `Post`) are the app's, seen through the overlay.
+import posts as ps
+
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+applies_to(IsDraft, ps.Publish)
+
+overlays("app")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

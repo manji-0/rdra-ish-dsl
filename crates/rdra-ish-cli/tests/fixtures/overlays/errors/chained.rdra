@@ -1,0 +1,11 @@
+// An overlay of ok.rdra, which is itself an overlay of app.rdra: a chain, which the first
+// milestone does not read.
+entity Post "Post" {
+  tcp: Enum(down, up) @default(down)
+}
+
+usecase Connect "Connect"
+updates(Connect, Post)
+transitions(Connect, Post.tcp, down -> up)
+
+overlays("ok.rdra")

@@ -1,0 +1,16 @@
+// ok.rdra whose HandlePublish is a step of two use cases.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+usecase SendNotify "Send notify"
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)
+  .implements(Notify).by(SendNotify, HandlePublish).commit(HandlePublish)

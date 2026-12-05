@@ -1,0 +1,4 @@
+// The app model of modules/: three files, two modules. people.rdra is imported by the others.
+module people
+
+actor Author "Author"

@@ -1,0 +1,37 @@
+// The app model of the Publish probe (docs/design/layered-lifecycles.md, "Evidence"): a member
+// signs in and out, and a signed-in author publishes a post. good.rdra and bad.rdra are its
+// HTTP layer, written as a delta over this file.
+entity Member "Member" {
+  id: Int @pk
+  session: Enum(out, signed_in) @default(out)
+}
+
+entity Post "Post" {
+  id: Int @pk
+  status: Enum(draft, published) @default(draft)
+}
+
+relate(Post, Member, N:1)
+
+usecase SignIn "Sign in"
+usecase SignOut "Sign out"
+usecase Publish "Publish"
+
+buc BucApp "App"
+contains(BucApp, SignIn)
+contains(BucApp, SignOut)
+contains(BucApp, Publish)
+
+updates(SignIn, Member)
+updates(SignOut, Member)
+updates(Publish, Post)
+
+transitions(SignIn, Member.session, out -> signed_in)
+transitions(SignOut, Member.session, signed_in -> out)
+transitions(Publish, Post.status, draft -> published)
+
+condition AuthorIn "The author is signed in"
+holds(AuthorIn, Member.session == signed_in)
+applies_to(AuthorIn, Publish)
+
+after(Publish).assert(Post.status == published)

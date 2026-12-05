@@ -43,6 +43,16 @@ pub fn build_model_items_with_scopes(
     items: &[(SourceId, Item)],
     import_scopes: crate::import_scope::ImportScopes,
 ) -> (SemanticModel, Vec<Diagnostic>) {
+    build_model_layered(items, &[], import_scopes)
+}
+
+/// Builds the model of `items` with the columns an overlay adds to entities of its upper model
+/// (`layer::Elaborated::extensions`), each read in the source of the overlay.
+pub fn build_model_layered(
+    items: &[(SourceId, Item)],
+    extensions: &[(SourceId, InstanceDecl)],
+    import_scopes: crate::import_scope::ImportScopes,
+) -> (SemanticModel, Vec<Diagnostic>) {
     let mut model = SemanticModel {
         import_scopes,
         ..SemanticModel::default()
@@ -60,6 +70,10 @@ pub fn build_model_items_with_scopes(
                 }
             }
         }
+    }
+
+    for (source_id, ext) in extensions {
+        instance::register_extension(&mut model, ext, DiagCtxt::new(*source_id), &mut diags);
     }
 
     for (source_id, item) in items {

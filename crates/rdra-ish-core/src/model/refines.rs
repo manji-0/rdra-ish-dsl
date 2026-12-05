@@ -2,6 +2,11 @@
 //! docs/theory/refinement.md). The low-level side of each map is resolved when the model is
 //! read; the high-level side names a declaration of the other model, which only
 //! `refines::check` loads, so it is kept as written.
+//!
+//! `overlays("path").implements(..)` (#724, docs/design/layered-lifecycles.md) is the same block
+//! for a model written as a delta over another one: `layer::elaborate` has already made this
+//! model the whole lower model, so the block holds the map of its commit steps and stutters,
+//! and the `Layer` that tells `Pair::build` to derive the identity on everything else.
 
 use super::{EntityKey, TemporalExpr, UseCaseKey};
 use crate::location::LocatedSpan;
@@ -24,6 +29,28 @@ pub struct RefinesDecl {
     /// refinement on action by action instead of on a search (docs/theory/refinement.md,
     /// Theorem R6). Empty without one.
     pub invariant: Vec<VariantTerm>,
+    /// `Some` for an `overlays(...)` block, whose `maps` are the commit steps (`.maps(C, U)`)
+    /// and the stutters it lists, and whose other names `Pair::build` maps to the same name of
+    /// the upper model. `None` for a `refines(...)` block.
+    pub layer: Option<Layer>,
+}
+
+/// What an `overlays(...)` block says beyond its maps: each upper use case it implements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layer {
+    pub implements: Vec<Implements>,
+}
+
+/// One `.implements(U).by(S, ...).commit(C)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Implements {
+    /// The upper model's use case, as written.
+    pub upper: String,
+    /// The steps that implement it, in source order: `commit` among them.
+    pub steps: Vec<UseCaseKey>,
+    /// The step that commits it: it inherits the effects of `upper`.
+    pub commit: UseCaseKey,
+    pub site: Option<LocatedSpan>,
 }
 
 /// One condition of `.variant(...)` or `.invariant(...)`: a predicate on the rows of one entity of

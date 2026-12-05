@@ -1,0 +1,18 @@
+// An overlay file that has an `import` and names the app's declarations by their bare ids,
+// which it neither declares nor imports: `Publish`, which the overlay implements, and `Post`,
+// whose rows the send creates. The app's names are seen through the overlay all the same, so
+// each is read as in a file with no `import`: `OverlayHidden` and `OverlayEffect`.
+import people
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+updates(SendPublish, Post)
+creates(SendPublish, Post)
+applies_to(IsDraft, Publish)
+
+overlays("app")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

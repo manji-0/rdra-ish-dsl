@@ -1,0 +1,25 @@
+// A session retrofitted onto app.rdra, which knows nothing of one: Member gains a `session`
+// column, and signing in and out are use cases of this layer. The app's Publish is not
+// implemented here, only guarded: the author must be signed in. Its `after` assertion and
+// `PublishedStays` transfer as they are.
+entity Member "Member" {
+  session: Enum(out, signed_in) @default(out)
+}
+
+usecase SignIn "Sign in through the OP"
+usecase SignOut "Sign out"
+
+contains(BucApp, SignIn)
+contains(BucApp, SignOut)
+
+updates(SignIn, Member)
+updates(SignOut, Member)
+
+transitions(SignIn, Member.session, out -> signed_in)
+transitions(SignOut, Member.session, signed_in -> out)
+
+condition AuthorIn "The author is signed in"
+holds(AuthorIn, Member.session == signed_in)
+applies_to(AuthorIn, Publish)
+
+overlays("app.rdra")
