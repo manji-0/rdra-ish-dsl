@@ -3,8 +3,9 @@
 <!-- constrained-by ../engine-agreement.md -->
 <!-- constrained-by ./cone-soundness.md -->
 
-Status (2026-12-06): design. Nothing is built. The prototypes and their logs are recorded in
-#256 and in [Evidence](#evidence).
+Status (2026-12-06): stage 1.1 is built behind `RDRA_ISH_SYMBOLIC` (#734,
+`crates/rdra-ish-core/src/lifecycle/symbolic/`); the later stages are design. The prototypes
+and their logs are recorded in #256 and in [Evidence](#evidence).
 
 Today `verify` runs explicit BFS on each cone: it enumerates every reachable state, keeps the
 whole graph, and then reads its checks from that graph. The sample cones are products of small

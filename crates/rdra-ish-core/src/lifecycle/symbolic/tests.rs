@@ -1,0 +1,207 @@
+use std::collections::{BTreeSet, VecDeque};
+
+use super::learn::{reach, GaveUp};
+use super::mdd::{Mdd, EMPTY, ONE};
+use super::saturate::{Rels, Sat};
+use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
+
+/// A pseudo-random number below `n`, from `seed`, which it moves on.
+fn below(seed: &mut u64, n: usize) -> usize {
+    *seed = seed
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    ((*seed >> 33) % n as u64) as usize
+}
+
+/// Every row of `doms` (one value per level, from the top down).
+fn every_row(doms: &[usize]) -> Vec<Vec<u8>> {
+    doms.iter().fold(vec![vec![]], |rows, &d| {
+        rows.into_iter()
+            .flat_map(|r| {
+                (0..d).map(move |v| {
+                    let mut r = r.clone();
+                    r.push(v as u8);
+                    r
+                })
+            })
+            .collect()
+    })
+}
+
+/// A relation over a support of levels: from each row of tuples, the read values to the
+/// written ones. `None` reads any value.
+type Rel = (Vec<usize>, Vec<Vec<(Option<u8>, u8)>>);
+
+/// Each row `rel` steps `row` to, rows given from the top down over `k` levels.
+fn steps(rel: &Rel, row: &[u8], k: usize) -> Vec<Vec<u8>> {
+    let (levels, tuples) = rel;
+    (tuples.iter())
+        .filter(|t| {
+            (levels.iter().zip(t.iter())).all(|(&l, &(x, _))| x.is_none_or(|x| row[k - 1 - l] == x))
+        })
+        .map(|t| {
+            let mut next = row.to_vec();
+            for (&l, &(_, y)) in levels.iter().zip(t.iter()) {
+                next[k - 1 - l] = y;
+            }
+            next
+        })
+        .collect()
+}
+
+/// The rows the explicit closure of `inits` under `rels` reaches.
+fn closure(inits: &[Vec<u8>], rels: &[Rel], k: usize) -> BTreeSet<Vec<u8>> {
+    let mut seen: BTreeSet<Vec<u8>> = inits.iter().cloned().collect();
+    let mut queue: VecDeque<Vec<u8>> = inits.iter().cloned().collect();
+    while let Some(row) = queue.pop_front() {
+        for rel in rels {
+            for next in steps(rel, &row, k) {
+                if seen.insert(next.clone()) {
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// Saturation reaches what an explicit closure reaches, on random relations over random
+/// domains: the same count, and the same rows.
+#[test]
+fn saturation_reaches_the_explicit_closure() {
+    let mut seed = 7u64;
+    for case in 0..300 {
+        let k = 1 + below(&mut seed, 5);
+        let doms: Vec<usize> = (0..k).map(|_| 1 + below(&mut seed, 3)).collect();
+        let mut rels: Vec<Rel> = Vec::new();
+        for _ in 0..1 + below(&mut seed, 4) {
+            let mut levels: Vec<usize> = (0..k).filter(|_| below(&mut seed, 2) == 0).collect();
+            if levels.is_empty() {
+                levels.push(below(&mut seed, k));
+            }
+            levels.reverse();
+            let mut tuples: Vec<Vec<(Option<u8>, u8)>> = (0..1 + below(&mut seed, 4))
+                .map(|_| {
+                    (levels.iter())
+                        .map(|&l| {
+                            let d = doms[l];
+                            let x = (below(&mut seed, 4) > 0).then(|| below(&mut seed, d) as u8);
+                            (x, below(&mut seed, d) as u8)
+                        })
+                        .collect()
+                })
+                .collect();
+            tuples.sort_unstable();
+            tuples.dedup();
+            rels.push((levels, tuples));
+        }
+        // Rows hold the top level first; `doms` is per level, level 0 the bottom.
+        let top_down: Vec<usize> = doms.iter().rev().copied().collect();
+        let all = every_row(&top_down);
+        let inits: Vec<Vec<u8>> = (0..1 + below(&mut seed, 2))
+            .map(|_| all[below(&mut seed, all.len())].clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let want = closure(&inits, &rels, k);
+
+        let mut m = Mdd::new(doms.clone());
+        let start = m.of_rows(&inits.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let mut r = Rels::new();
+        let roots: Vec<u32> = rels.iter().map(|(levels, t)| r.build(t, levels)).collect();
+        let got = Sat::new(&r, &roots, k).saturate(&mut m, start);
+        assert_eq!(
+            m.count(got),
+            Some(want.len() as u128),
+            "case {case}: {rels:?} from {inits:?}"
+        );
+        let rows: BTreeSet<Vec<u8>> = m.rows(got).into_iter().collect();
+        assert_eq!(rows, want, "case {case}");
+        for row in &all {
+            assert_eq!(
+                m.contains(got, row),
+                want.contains(row),
+                "case {case}: {row:?}"
+            );
+        }
+    }
+}
+
+/// The diagram's set operations on the rows they are given: union, projection, count.
+#[test]
+fn a_diagram_holds_the_rows_it_is_given() {
+    let mut m = Mdd::new(vec![3, 2, 4]);
+    let a = m.of_rows(&[&[0, 1, 2], &[3, 0, 1]]);
+    let b = m.of_rows(&[&[0, 1, 2], &[1, 1, 0]]);
+    let u = m.union(a, b);
+    assert_eq!(m.count(u), Some(3));
+    assert_eq!(m.rows(u), vec![vec![0, 1, 2], vec![1, 1, 0], vec![3, 0, 1]]);
+    assert_eq!(m.count(EMPTY), Some(0));
+    assert_eq!(m.union(a, EMPTY), a);
+    // Onto the top level and the bottom one, the middle projected away.
+    let mut p = Mdd::new(vec![3, 4]);
+    let r = m.project(u, &mut p, &[Some(0), None, Some(1)]);
+    assert_eq!(p.rows(r), vec![vec![0, 2], vec![1, 0], vec![3, 1]]);
+    let mut none = Mdd::new(vec![]);
+    assert_eq!(m.project(u, &mut none, &[None, None, None]), ONE);
+}
+
+/// A diagram past its cap of nodes says so, rather than holding a wrong set unnoticed.
+#[test]
+fn a_diagram_past_its_cap_is_full() {
+    let mut m = Mdd::with_cap(vec![4, 4], 3);
+    let rows: Vec<Vec<u8>> = every_row(&[4, 4]);
+    m.of_rows(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    assert!(m.full);
+}
+
+fn system(rel: &str) -> TransitionSystem {
+    let root = crate::lifecycle::tests::repo_root();
+    let model = crate::load_project(&[root.join(rel)], None)
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
+        .model;
+    TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts
+}
+
+/// The engine's set is explicit BFS's on whole systems of the samples: the same count, and
+/// every state BFS stores.
+#[test]
+fn the_engine_reaches_what_explicit_bfs_reaches() {
+    let mut finished = 0;
+    for rel in [
+        "samples/formal-verification/order.rdra",
+        "samples/formal-verification/quantifier_guard.rdra",
+        "samples/formal-verification/int_stock.rdra",
+        "samples/formal-verification/now_coupon.rdra",
+        "samples/formal-verification/deadlock.rdra",
+        "samples/formal-verification/one_to_one_shared.rdra",
+        "samples/formal-verification/counting_rules.rdra",
+    ] {
+        let ts = system(rel);
+        let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
+        assert!(run.complete, "{rel}");
+        let reached = match reach(&ts, super::CALL_BUDGET) {
+            Ok(r) => r,
+            Err(why) => panic!("{rel}: the engine gave up: {why:?}"),
+        };
+        assert_eq!(reached.count, run.states.len() as u128, "{rel}");
+        for i in 0..run.states.len() {
+            let s = run.states.get(i).expect("a stored state");
+            assert!(reached.contains(&s.0), "{rel}: state {i}");
+        }
+        finished += 1;
+    }
+    assert_eq!(finished, 7);
+}
+
+/// Past its budget of projections the engine gives up on a system; within it, it finishes.
+#[test]
+fn the_engine_gives_up_past_its_budget() {
+    let ts = system("samples/formal-verification/order.rdra");
+    let calls = reach(&ts, super::CALL_BUDGET)
+        .expect("within the budget")
+        .calls;
+    assert!(calls > 1);
+    assert_eq!(reach(&ts, calls - 1).err(), Some(GaveUp::Budget));
+    assert_eq!(reach(&ts, calls).expect("at the budget").calls, calls);
+}

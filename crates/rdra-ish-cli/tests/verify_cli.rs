@@ -2529,3 +2529,77 @@ fn a_syntax_error_refuses_the_run_and_prints_no_verdict() {
         "a verdict was printed:\n{stdout}"
     );
 }
+
+/// Runs `verify --no-prove` on `model` with the symbolic engine on or off
+/// (`RDRA_ISH_SYMBOLIC`) and none of its or the twins' counts asked for.
+fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+    cmd.current_dir(dir)
+        .env("TMPDIR", dir)
+        .env("PATH", dir.join("no-tools"))
+        .env_remove("RDRA_TLC_JAR")
+        .env_remove("RDRA_ISH_SYMBOLIC")
+        .env_remove("RDRA_ISH_SYMBOLIC_STATS")
+        .env_remove("RDRA_ISH_SHADOW_STATS")
+        .args(["verify", "--no-prove"])
+        .arg(model);
+    if on {
+        cmd.env("RDRA_ISH_SYMBOLIC", "1");
+    }
+    cmd.output().expect("rdra-ish runs")
+}
+
+/// The symbolic engine (docs/design/symbolic-engine.md, stage 1.1) changes nothing `verify`
+/// prints: with `RDRA_ISH_SYMBOLIC` set, a model that passes and one with a finding print what
+/// they print without it, to the byte, and exit alike. Explicit BFS decides every cone.
+#[test]
+fn the_symbolic_engine_changes_nothing_verify_prints() {
+    let dir = scratch("symbolic_engine_changes_nothing");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    for name in ["counting_rules.rdra", "deadlock.rdra"] {
+        let model = repo().join("samples/formal-verification").join(name);
+        let off = verify_symbolic(&dir, &model, false);
+        let on = verify_symbolic(&dir, &model, true);
+        assert_eq!(on.status.code(), off.status.code(), "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&on.stdout),
+            String::from_utf8_lossy(&off.stdout),
+            "{name}: stdout"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&on.stderr),
+            String::from_utf8_lossy(&off.stderr),
+            "{name}: stderr"
+        );
+    }
+}
+
+/// In a `shadow` build with `RDRA_ISH_SYMBOLIC` set, the engine's set and count of each plain
+/// cone it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared
+/// calls: counting_rules has two plain cones.
+#[cfg(feature = "shadow")]
+#[test]
+fn the_symbolic_engine_is_held_to_explicit_bfs() {
+    let dir = scratch("symbolic_engine_held_to_bfs");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let model = repo().join("samples/formal-verification/counting_rules.rdra");
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(&dir)
+        .env("PATH", dir.join("no-tools"))
+        .env_remove("RDRA_TLC_JAR")
+        .env("RDRA_ISH_SYMBOLIC", "1")
+        .env("RDRA_ISH_SHADOW_STATS", "1")
+        .args(["verify", "--no-prove"])
+        .arg(&model)
+        .output()
+        .expect("rdra-ish runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let compared: u64 = stderr
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("symbolic_set="))
+        .and_then(|counts| counts.split('/').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no symbolic_set count: {stderr}"));
+    assert!(compared >= 2, "{stderr}");
+}

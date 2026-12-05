@@ -31,6 +31,7 @@ mod restrict;
 mod select;
 mod starts;
 mod states;
+mod symbolic;
 mod targets;
 mod trace;
 #[cfg(test)]

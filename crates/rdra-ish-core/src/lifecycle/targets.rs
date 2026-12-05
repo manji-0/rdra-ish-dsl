@@ -40,7 +40,19 @@ struct ConePlan {
 }
 
 impl ConePlan {
+    /// The cone's explicit run, with the symbolic engine beside it under `RDRA_ISH_SYMBOLIC`
+    /// (`symbolic::beside`), which changes nothing the run gives.
     fn run(self) -> ComponentRun {
+        if !super::symbolic::enabled() {
+            return self.explicit();
+        }
+        let started = std::time::Instant::now();
+        let run = self.explicit();
+        super::symbolic::beside(&run, started.elapsed());
+        run
+    }
+
+    fn explicit(self) -> ComponentRun {
         self.system.run_checking(self.caps, self.checks)
     }
 }
@@ -64,7 +76,7 @@ fn shadow_shared_cone(plan: &ConePlan, shared: &ComponentRun) {
         },
         ..plan.clone()
     }
-    .run();
+    .explicit();
     assert!(
         fresh.complete && fresh.same_graph(shared) && fresh.checks() == shared.checks(),
         "shadow: run_cones: the run of an earlier cone with an equal plan ({} states, {} moves) is not a fresh run of this cone's system over {:?} ({} states, {} moves, complete {})",
