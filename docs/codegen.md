@@ -324,7 +324,7 @@ The commands `check --code=build` and `--code=run` start per language are in
 
 The state types and functions rest on the rules `check` verified. That `check` explores at
 one instance per entity, `Int 0..5`, with no state cap and the memory limit of `[check]`
-(`memory`, default `4GiB`; `codegen` takes no `--memory`). The candidate rules in the header
+(`memory`, default `6GiB`; `codegen` takes no `--memory`). The candidate rules in the header
 come from a second exploration at the same limits. The header prints these bounds. A rule `check` cannot see at those bounds
 can still fail at larger ones: run [`verify`](./formal-verification.md) for those.
 

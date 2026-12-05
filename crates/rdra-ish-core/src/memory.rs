@@ -19,9 +19,9 @@ pub struct MemorySize(NonZeroU64);
 
 impl MemorySize {
     /// What `check` and `states` may use unless told otherwise.
-    pub const CHECK: MemorySize = MemorySize::gib(4);
+    pub const CHECK: MemorySize = MemorySize::gib(6);
     /// What `verify` may use unless told otherwise.
-    pub const VERIFY: MemorySize = MemorySize::gib(16);
+    pub const VERIFY: MemorySize = MemorySize::gib(20);
 
     const fn gib(n: u64) -> MemorySize {
         match NonZeroU64::new(n * GIB) {
