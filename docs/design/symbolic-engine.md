@@ -1,0 +1,169 @@
+# A symbolic set engine for `verify`
+
+<!-- constrained-by ../engine-agreement.md -->
+<!-- constrained-by ./cone-soundness.md -->
+
+Status (2026-12-06): design. Nothing is built. The prototypes and their logs are recorded in
+#256 and in [Evidence](#evidence).
+
+Today `verify` runs explicit BFS on each cone: it enumerates every reachable state, keeps the
+whole graph, and then reads its checks from that graph. The sample cones are products of small
+row lifecycles with local guards. Held as a multi-valued decision diagram (MDD), the reachable
+set of such a cone takes hundreds to a few thousand nodes, and saturation computes it in
+milliseconds. This note defines a symbolic engine that computes each cone's reachable set
+that way and decides the cone's checks from the set. It also gives the order in which to
+build the engine.
+
+## Contents
+
+- [Why](#why)
+- [Owner decisions](#owner-decisions)
+- [The engine](#the-engine)
+- [When the engine decides and when it falls back](#when-the-engine-decides-and-when-it-falls-back)
+- [Soundness](#soundness)
+- [Stages](#stages)
+- [Evidence](#evidence)
+- [Open questions](#open-questions)
+
+## Why
+
+- **The current samples gain moderately.** The gate prototype, which used a cap trick, saw
+  −20% to −35% wall on patent-ops, food-permit-ops and clinic-ops. It saw no change on
+  oidc-auth and insurance-claim-ops. Peak RSS fell by 20% to 57%. These numbers must be
+  measured again once the engine is integrated.
+- **Larger models gain far more.**
+  - With the reduction off, all of food-permit-ops (1.77×10^10 states) took 288 ms at 37 MB.
+    Explicit BFS took 5,810 ms and 1,011 MB.
+  - At 3 instances, patent-ops (4.5×10^14 states) took 13 s and food-permit-ops
+    (4.8×10^16 states) took 48 s.
+  - Explicit BFS grows with the state count. This engine grows with the diagram, which stays
+    small on these models. Raising the default bounds depends on this engine.
+- **The rest of the run sets the floor.** On the current samples, the proof (0.8 to 2.6 s),
+  the partition's S runs and the cones with a finding stay explicit.
+
+## Owner decisions
+
+Decided 2026-12-06 (#256):
+
+1. **Counts (A1).** `verify` prints the same counts as today, including the reduced counts
+   of reduced cones.
+2. **A cone explicit BFS would stop on.** Decided once the engine is built and its
+   reliability is measured. Until then, the engine does not decide such a cone. See
+   [the fallback rules](#when-the-engine-decides-and-when-it-falls-back).
+3. **Exact mining.** Mining from the engine's sets may change the proof's lines.
+4. **Traces.** Any valid counterexample may be printed; it need not be a shortest one. The
+   change of trace is a separate PR.
+5. **Bounds.** Larger default bounds are decided by measuring large models with the engine.
+
+## The engine
+
+- **Representation.** A cone's reachable set is held as an MDD over the cone's cells, in a
+  variable order computed by FORCE from the actions' read and write sets. The order is
+  deterministic: fixed f64 operations, a stable sort, and an unseeded hash.
+- **Relations are learned, not compiled.** For each action, the engine asks the existing move
+  generator for the successors of each distinct projection of the set onto the cells the
+  action reads (`Plan::reads`, the step cache's key). The move generator is the only
+  semantics; the engine adds no second interpreter.
+- **Saturation.** The engine computes the fixpoint by saturation (Ciardo et al., TACAS 2001),
+  and learns relations on the fly as new projections appear (Blom, van de Pol and Weber,
+  CAV 2010).
+- **Reduced cones.** A reduced cone is learned through the reduced move function:
+  - a steady T action reads `Plan::reads`;
+  - a non-steady T action reads `Plan::reads` plus the class key, and applies `recanon`;
+  - the class moves form one group that reads the key.
+
+  On insurance-claim-ops this keying made 2.87 M of 3.68 M interpreter calls. Splitting each
+  recanon group would need 283 to 1,187 keys per cone instead of about 500 k. The split needs
+  a conjunction of relations that is not built; until it is, the call budget below bounds the
+  cost.
+- **Readers.** Each reader runs its own code on the distinct projections of the set onto the
+  cells it reads. A reader that reads edges uses the learned relations. The deadlock check
+  (N14) is a backward closure on the learned relations, constrained to the reached set.
+
+## When the engine decides and when it falls back
+
+The engine decides a cone only when its output is byte-identical to explicit BFS's. In every
+other case it hands the cone to explicit BFS, which then runs as today.
+
+| Case | What happens |
+|---|---|
+| The engine spends more than its interpreter-call budget (about 50 k calls) | Explicit BFS. Winners took 7.5 k to 17 k calls; losers took 570 k to 605 k. |
+| A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
+| The count exceeds `--max-states` | Explicit BFS, which stops and prints `not decided`. |
+| Explicit BFS might reach the memory limit | Explicit BFS. The engine needs a predictor of the explicit store's size that never under-estimates. |
+| A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
+| The partition's S runs, orbit runs, mining | Explicit, as today. |
+| The proof's kept set must be held to explored states (`prove/explored.rs`) | The engine supplies the reached set, or the run stays explicit. |
+
+The call budget counts interpreter calls, which do not depend on the machine. A node budget
+does not separate the cones that gain from those that lose: food-permit-ops' winning cone
+built 133 k nodes, and insurance-claim-ops' losing cones built 133 k to 218 k.
+
+## Soundness
+
+- **Twin.** Explicit BFS is the engine's twin under the `shadow` feature: the engine's set and
+  count must equal explicit BFS's, and each reader's verdict must equal the explicit one.
+  CLAUDE.md treats a reference that costs a second whole BFS as no twin. Here the explicit
+  path is the twin itself, and it already runs in the `shadow` job.
+- **Run-time certificate.** In a release build, before the engine decides a cone, it checks:
+  1. the initial states are in R;
+  2. for every action, image(R) ⊆ R;
+  3. every projection of R onto an action's reads was asked of the move generator.
+- **Lean proof.** A Lean theorem states that a set meeting the certificate contains every
+  reachable state. With A1's equality of counts, it is then the reachable set. The proof does
+  not depend on #730's closure proof.
+- **Flag off is unchanged.** A test checks that `verify` without the flag prints what it
+  printed before.
+
+## Stages
+
+Each stage is one or more PRs, and each PR ends in a state that can be checked.
+
+1. **The engine behind a flag.**
+   1. **Sets only.** The MDD library, the learner on `Plan::reads`, the reachable set and
+      count of plain (unreduced) cones, and the call budget, behind a flag that is off by
+      default. No reader decides anything from the set. Under `shadow`, the set and count are
+      compared with explicit BFS, with a counter for `RDRA_ISH_SHADOW_STATS=1` and a planted
+      bug that the twin catches.
+   2. **Readers.** In the order the gate measured them: reached values, `NeverRuns`,
+      invariants, `after` assertions, arms, and N14 deadlocks. With the flag on, a cone that
+      the engine decides with no finding skips explicit BFS.
+   3. **Reduced cones.** The reduced keying above, then the split of recanon groups.
+   4. **Certificate and Lean proof.**
+2. **Large models.** Write models larger than the samples, measure the engine and explicit
+   BFS at higher bounds, and choose the default bounds and whether the flag defaults on.
+3. **Any valid trace.** A separate PR that prints a counterexample found by the engine. This
+   moves insurance-claim-ops' deadlock cone (48% of its BFS CPU) to the engine.
+
+## Evidence
+
+All measured on the 18-core development machine, shared, at load 5 to 18.
+
+| Cone | States | Explicit | Saturation | Interpreter calls |
+|---|---:|---:|---:|---:|
+| patent-ops, largest (reduced) | 1,341,707 | 903 ms | 0.43 ms | 18,996 |
+| food-permit-ops, largest (reduced) | 4,846,569 | 4,131 ms | 3.4 ms | 3,889 |
+| clinic-ops, largest | 2,238,170 | 1,448 ms | 6.4 ms | 9,776 |
+| insurance-claim-ops, largest (reduced) | 4,580,087 | 5,078 ms | 24.8 ms | 117,569 |
+| oidc-auth, S run | 1,028,160 | 850 ms | 0.12 ms | 2,322 |
+| PaxosCommit | 1,321,761 | ~1,700 ms | 3.8 ms | 2,776 |
+
+These were computed offline from dumped graphs. Learned on the fly inside `rdra-ish`, the gate
+prototype matched explicit BFS on every run of the five samples (135 runs, 0 unequal sets or
+counts). Against the explicit findings it agreed with 949 witnesses, 1,697 `NeverRuns`
+diagnostics, 552 N14 deadlocks, 103 arms, 144 invariants and 11 `after` assertions, with 0
+misses. It also found the invariant violation of the failing sample.
+
+Variable order matters: under the layout order, insurance-claim-ops' largest cone took
+2,490 ms instead of 24.8 ms.
+
+## Open questions
+
+- **Memory predictor.** Can the explicit store's size be bounded from the count and the
+  encoding, so that the engine may decide a cone explicit BFS would not stop on? Until it can,
+  a cone near the limit falls back.
+- **Decision 2.** Once the engine is reliable, should it decide a cone explicit BFS would
+  stop on? That would change `not decided` into a verdict.
+- **The recanon split.** Its cost is not measured.
+- **Liveness on sets.** Liveness stays explicit unless a later measurement shows it worth
+  moving.
