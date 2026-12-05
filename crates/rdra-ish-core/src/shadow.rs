@@ -50,8 +50,9 @@
 //! | a graph's predecessors built alone, its successors only once a reader walks forward (`Graph::backward`, `Graph::forward`, `explore/graph.rs`) | `Adjacency::new`: its predecessors, and the whole once the successors are added, counted as `backward_adjacency` |
 //! | the states that can leave each column and slot, side by side (`leave_columns`, `findings/reference.rs`, #296 3.1) | `can_leave` on each column and slot in turn |
 //! | the first stuck instance of each open state, each column and slot's two cells read once into a byte per state (`first_stuck`, `findings.rs`) | `findings/reference.rs`: the cells read from the packed rows per edge and per state, the states that can leave held for every column and slot (`leave_columns`) |
-//! | the admission check's skip of a rule whose read cells the step left as they were (`Bfs::check_invariants`, `explore/admission.rs`, #710) | each skipped rule evaluated, a violated one a panic, and the rules found violated held to `explore/bfs/reference.rs`: `violated_rules`, every open rule evaluated, counted as `rule_skip`. The skip does less work rather than the same work faster: a release run's skip rests on the proof under N5 in docs/theory/native.md and, within its cap, on the closure check, which evaluates every rule on every stored state |
+//! | the admission check's skip of a rule whose read cells the step left as they were (`Bfs::check_invariants`, `explore/admission.rs`, #710) | each skipped rule evaluated, a violated one a panic, and the rules found violated held to `explore/bfs/reference.rs`: `violated_rules`, every open rule evaluated, counted as `rule_skip`. The skip does less work rather than the same work faster: a release run's skip rests on the proof under N5 in docs/theory/native.md; a `shadow` build also runs the closure check, which evaluates every rule on every stored state |
 //! | the closure check's moves from a stored state written into buffers it keeps from one state to the next (`moves_from`, `explore/closure.rs`) | `explore/closure/reference.rs`: the same moves each in a `Move` of its own, compared in order, counted as `closure_moves` |
+//! | a complete plain run of a safety cone read as N1 and N5 state it, which `proofs/lean/RdraIsh/BfsClosure.lean` proves of an abstract BFS loop: every reachable state stored once, every rule and `after` assertion the run passed holding on every stored state and move (`Bfs::go`, `Bfs::explore`, `explore/bfs.rs`) | `explore/closure.rs::ComponentRun::closure`, run by `ComponentRun::shadow_closure` on every such run whose violations all lifted, up to 2^20 states and 2^24 moves: the stored states in a hash set of their own, every successor recomputed as D13 states it, every rule and assertion evaluated again; counted as `closure` |
 //! | every step of an action changes only the vars `action_writes` names, which the cones read as `Wr(a)` (claims A1 and B6 of docs/theory/claims.md) | the bytes the step changed, against `Plan::writes`; not a fast path but the over-approximation Lemma 2 of docs/theory/cones.md rests on, also checked by a debug build |
 //!
 //! A `shadow` build also runs the checks `shadow_assert!` makes, as a debug build does: each
@@ -113,9 +114,10 @@ pub(crate) enum Twin {
     Fork,
     RuleSkip,
     StepCache,
+    Closure,
 }
 
-const TWINS: [(Twin, &str); 39] = [
+const TWINS: [(Twin, &str); 40] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -155,6 +157,7 @@ const TWINS: [(Twin, &str); 39] = [
     (Twin::Fork, "fork"),
     (Twin::RuleSkip, "rule_skip"),
     (Twin::StepCache, "step_cache"),
+    (Twin::Closure, "closure"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

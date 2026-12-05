@@ -650,3 +650,10 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.per_init
 #print axioms RdraIsh.Deep.per_rows
 #print axioms RdraIsh.Deep.per_one_child
+#print axioms RdraIsh.Bfs.bfs_inv
+#print axioms RdraIsh.Bfs.bfs_nodup
+#print axioms RdraIsh.Bfs.bfs_reach
+#print axioms RdraIsh.Bfs.complete_stores_iff_reach
+#print axioms RdraIsh.Bfs.complete_edge_iff
+#print axioms RdraIsh.Bfs.complete_rule_iff
+#print axioms RdraIsh.Bfs.complete_after_iff

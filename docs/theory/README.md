@@ -253,16 +253,6 @@ Every run, in every build:
   through the run's permutation tables, which it checks too, and each component whose fair
   flag is off checked to be strongly connected
   (`explore/orbit/liveness/certify.rs::Product::search_faults`, A23);
-- holds every complete run of a safety cone, plain or reduced and not up to symmetry, of at
-  most 2^20 states and 2^24 moves, to a closure check on its stored states alone: every
-  initial state is stored, every successor of every stored state, computed again (on an
-  unreduced system from the bindings and guards as D13 states them, not the guard plans), is
-  stored, no state is stored twice, and no stored state or move from one breaks a rule or
-  `after` assertion the run passed, with membership read in a hash set of the unpacked states
-  and not in the run's table; a fault is `error[ClosureFault]` and ends the run
-  `tool_error`, and a run past the cap says `closure not checked` on its cone line
-  (`explore/closure.rs::ComponentRun::closure`, N1, N5, stage 1 of
-  [positive-verdicts.md](../design/positive-verdicts.md));
 - checks, up to symmetry, that a liveness property's trigger reads the same on every initial
   state and its canonical form, with the binding moved, and the cause and the goal where the
   trigger holds; and on every state of a lifted lasso from its start against the stored
@@ -353,7 +343,8 @@ documents arrive at them from their own side.
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
-   before it prints (N16); a `proved` and a safety `ok` only in part. A `proved` is held to
+   before it prints (N16); a `proved` only in part, and a safety `ok` of a release build not
+   at all. A `proved` is held to
    the states in hand: every formula of the kept set K (the proved rules and the kept lemmas)
    must hold on the states the miner's runs stored, natively, and, as encoded, by `eval_in`
    on every state the one-instance step check reaches; and only a proof whose K was read in
@@ -364,15 +355,19 @@ documents arrive at them from their own side.
    cap. Past one instance it does not show K inductive: a `proved` that is wrong only at more
    rows than one instance, or at one instance where the enumeration did not finish, still rests on z3's
    `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
-   of a complete run, plain or reduced and not up to symmetry, of at most 2^20 states and
-   2^24 moves, is: every run holds its stored states to a closure check that reads neither
-   the run's state table nor its workers' moves (every initial state and every recomputed
-   successor stored, no state stored twice, every rule and `after` assertion the run passed
-   evaluated again; `explore/closure.rs`, N1, N5). That check shares the built system, `eval`
-   and, on a reduced cone, the reduced step with the run, so a fault in those still passes
-   it, and it says nothing of the reduction's soundness, of a run up to symmetry or past its
-   cap (whose cone line says `closure not checked`), of a covered cone, or of a cone decided
-   by proof ([positive-verdicts.md](../design/positive-verdicts.md)). A liveness `ok` of a plain
+   of a complete run is not checked at run time in a release build. The BFS loop it reads is
+   proved over an abstract step function and an abstract exact set
+   (`proofs/lean/RdraIsh/BfsClosure.lean`, N1, N5), with the correspondence to `Bfs` read
+   from the code and the exact set's premise held by bounded Kani harnesses. A `shadow` build
+   holds each complete run, plain or reduced and not up to symmetry, of at most 2^20 states
+   and 2^24 moves, to a closure check that reads neither the run's state table nor its
+   workers' moves (every initial state and every recomputed successor stored, no state
+   stored twice, every rule and `after` assertion the run passed evaluated again;
+   `explore/closure.rs`), on the samples and the corpus in CI. That check shares the built
+   system, `eval` and, on a reduced cone, the reduced step with the run, so a fault in those
+   still passes it, and it says nothing of the reduction's soundness, of a run up to symmetry
+   or past its cap, of a covered cone, or of a cone decided by proof
+   ([positive-verdicts.md](../design/positive-verdicts.md)). A liveness `ok` of a plain
    run is: every run holds the search's witness to N9's criterion on the recorded graph. That
    check shares the run's states and edges, the goal, trigger and cause predicates, and the
    fair instances with the search, so a fault in those still passes it. Up to instance
@@ -551,6 +546,10 @@ not a bound on what exists.
 
 **The native verifier**
 
+- **N1.** The Lean proof of the BFS loop (`BfsClosure.lean`) reads `Bfs` from the code, and
+  so does the table's contract that a look-up returns only a row its byte comparison
+  accepted. It models neither the loop's end nor the parent edges. A release `verify` does
+  not run the closure check; a `shadow` build runs it up to 2^20 states and 2^24 moves.
 - **N2.** The table harnesses cover the shared table only, up to 4 indices (9 in one table
   of two groups); hashbrown's table, which release builds keep, has no harness. A release
   build does not check a look-up (`check_rows` cost 0.6% to 0.9% of a default `verify`): a
@@ -600,10 +599,10 @@ not a bound on what exists.
   roots shares its variables with an invariant's cone, and so meets TLC there, is open.
 - **T6.** TLC's deadlock check is one-sided.
 - **T7.** Each corpus header checks only the model it names.
-- **T8.** A wrong safety `ok` is not checked at run time when its run is up to symmetry or past
-  the closure check's 2^20 states or 2^24 moves, when its cone is covered by another, or when
-  a proof decided it; where the closure check runs, it shares the built system, `eval` and,
-  on a reduced cone, the reduced step with the run (residual risk 2). A `proved` is checked
+- **T8.** A wrong safety `ok` is not checked at run time in a release build. A `shadow`
+  build's closure check does not reach a run up to symmetry or past 2^20 states or 2^24
+  moves, a covered cone, or a cone a proof decided; where it runs, it shares the built
+  system, `eval` and, on a reduced cone, the reduced step with the run (residual risk 2). A `proved` is checked
   at run time only against the states the explorer reached (B16).
 - **T9.** The random-model comparison is no required check (Process, below).
 - **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and

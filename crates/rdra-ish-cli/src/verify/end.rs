@@ -85,7 +85,7 @@ impl End {
     }
 
     /// Each count that fails the run, in the order the failure message lists them.
-    fn failures(&self) -> [Failure; 11] {
+    fn failures(&self) -> [Failure; 10] {
         let failure = |count, tool, what| Failure { count, tool, what };
         [
             failure(
@@ -120,11 +120,6 @@ impl End {
                     + self.bfs.trace_faults,
                 true,
                 "counterexample(s) or trace(s) that fail their own check (a tool bug)",
-            ),
-            failure(
-                self.safety.closure_faults,
-                true,
-                "safety cone(s) whose stored graph fails its closure check (a tool bug)",
             ),
             failure(
                 self.print_faults,

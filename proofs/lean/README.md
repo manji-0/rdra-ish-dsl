@@ -6,6 +6,7 @@
 <!-- derived-from ../../docs/theory/semantics.md#temporal-properties -->
 <!-- derived-from ../../docs/theory/semantics.md#verdicts -->
 <!-- derived-from ../../docs/theory/native.md#the-check -->
+<!-- derived-from ../../docs/theory/native.md#explicit-state-exploration -->
 
 This directory holds a Lean 4 project. It proves parts of Theorems A8, A15, A18, A20, A21 and A23 of
 [cones.md](../../docs/theory/cones.md) from their hypotheses, Lemma 5 from Definition 3,
@@ -22,7 +23,8 @@ hypotheses but Lemma 5 (a)(b), the split's inputs and step (a)
 ([Lemma 6's hypotheses from the syntax](#lemma-6s-hypotheses-from-the-syntax)). N9 of
 [native.md](../../docs/theory/native.md#the-check), the liveness search by fair components,
 and the same search on the pairs of a run up to symmetry are stated over abstract
-transition systems too ([The liveness searches](#the-liveness-searches)). None of them reads
+transition systems too ([The liveness searches](#the-liveness-searches)), and so is the BFS
+loop of N1 and N5 ([The BFS loop](#the-bfs-loop)). None of them reads
 the Rust code. Three executables check what the code computes
 ([Checking the code's sets with Lean](#checking-the-codes-sets-with-lean)): `lemma5-check`
 checks the sets of each split against Lemma 5, `partition-check` checks each partition
@@ -525,6 +527,45 @@ Not modelled:
 - `imap`'s case for an action the reduction skips, which keeps the instance: the orbit
   search on a reduced cone is outside the model, and its counterexample is decided again on
   the plain runs (`cli/src/verify/native.rs::liveness_up_to_symmetry`).
+
+## The BFS loop
+
+<!-- derived-from ../../docs/theory/native.md#explicit-state-exploration -->
+
+`BfsClosure.lean` states the loop of `Bfs::go` and `Bfs::explore` over an abstract step
+function and an abstract set of states whose look-up holds only of stored states
+(`SoundSet`), and proves what a complete run of it stores. It is the
+converse of `Deep/Explore.lean`'s `explore_sound` for this loop: there the search returns
+only reachable states, here a complete run returns every one. N1 of
+[native.md](../../docs/theory/native.md#explicit-state-exploration) reads the model against
+the code and names the evidence of its premises; a `shadow` build checks the same facts of
+each run with the closure check (`explore/closure.rs::ComponentRun::closure`).
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `Bfs.bfs_inv`, `Bfs.bfs_reach` | `BfsClosure.lean` | N1 | After any number of reads, the set holds only stored states, each stored state is reachable, every initial state is stored, every move of a read state reaches a stored state and is a recorded edge, and the two flags say whether the rule holds on every stored state and the `after` assertion on every recorded edge that does not stutter. |
+| `Bfs.bfs_nodup` | `BfsClosure.lean` | N1 | On a set that misses nothing (`ExactSet`), no state is stored twice. |
+| `Bfs.complete_stores_iff_reach`, `Bfs.complete_edge_iff` | `BfsClosure.lean` | N1 | On a run that left no stored state unread, the stored states are exactly the reachable states of `Sys.lts`, and the recorded edges exactly its steps from them. |
+| `Bfs.complete_rule_iff`, `Bfs.complete_after_iff` | `BfsClosure.lean` | N5 | On such a run the rule's flag is set iff the rule holds on every reachable state (`LTS.Holds`), and the `after` flag iff the assertion holds on every step `s → t` with `s ≠ t` from a reachable state. |
+
+`Bfs.listSet` is an exact set (a list of the inserted states), so the hypothesis is
+satisfiable.
+
+Not modelled:
+
+- The packed rows, the hash table and the store. `SoundSet` is their contract: the look-up
+  returns a row only when its packed bytes equal the key's, which `Seen::find_hashed`'s byte
+  comparison gives whatever the table does, with the Kani harnesses of `packing.rs`,
+  `arena.rs` and `segments.rs`. `ExactSet`, which only `bfs_nodup` takes, is proved of the
+  shared table for a bounded number of rows (`table.rs`); hashbrown's table, which a release
+  run keeps, has no harness.
+- The moves resolved without a look-up (`Probe::SameAs`, `Probe::Loop`) and the workers:
+  the model is the run with no worker, which N4 shows equal to a run with any number.
+- The admission check's skip of a rule (#710): the model evaluates the rule at every
+  insert, and N5's proof shows the skip changes no verdict.
+- The loop's end and the caps: the model takes fuel, and its theorems are about a run that
+  left no stored state unread, whatever the fuel.
+- The parent edges and the shortest trace.
 
 ## Definition 3 and Lemma 5 over actions
 
