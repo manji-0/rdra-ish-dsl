@@ -460,6 +460,9 @@ pub enum RdraError {
     #[error("this overlay declares column `{column}` of `{entity}` again, and the upper model already has it\n  hint: an entity with the name of an upper entity adds columns to it; write only the new ones")]
     OverlayRedeclared { entity: String, column: String },
 
+    #[error("`entity {entity}` of this overlay extends the entity of the upper model, and carries {clauses}, which an extension drops\n  hint: an entity with the name of an upper entity adds columns to it and nothing else; its description, table and other clauses are the upper model's")]
+    OverlayExtension { entity: String, clauses: String },
+
     #[error("`{usecase}` writes {what}, which the upper model declares\n  hint: an overlay writes only the columns and entities it adds (a `transitions`, `sets`, `creates` or `deletes` of the upper model's state is the upper model's own); `updates` and `reads` of an upper entity are allowed")]
     OverlayEffect { usecase: String, what: String },
 

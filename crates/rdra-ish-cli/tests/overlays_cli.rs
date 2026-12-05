@@ -297,6 +297,11 @@ fn each_fault_of_an_overlay_is_a_load_error_in_its_file() {
             "16:1",
             "a model refines at most one other model, and this one already has a `refines(...)`",
         ),
+        (
+            "extension_clause",
+            "3:1",
+            "`entity Post` of this overlay extends the entity of the upper model, and carries `table`, which an extension drops",
+        ),
     ];
     for (name, at, message) in faults {
         load_error(&format!("errors/{name}"), at, message);

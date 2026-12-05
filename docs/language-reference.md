@@ -2406,8 +2406,10 @@ names them without declaring them again.
   `overlays` (`RefinesTwice`). The app model is a whole model: it is not itself an overlay in
   this version.
 - An entity with the name of an entity of the app model adds columns to it (`Post.req` above);
-  it declares only the new ones, and a column the app model has is `OverlayRedeclared`. An entity
-  with a new name is a new entity of the layer.
+  it declares only the new ones, and a column the app model has is `OverlayRedeclared`. Its other
+  clauses (a description, `table`, `rows`, `@per(...)`, the metadata groups) are the app model's:
+  the extension would drop them, so one is `OverlayExtension`. An entity with a new name is a new
+  entity of the layer.
 - Use cases, conditions, guards and effects are written as in any model, and may name anything
   the app model declares, by its id or through an alias of the app model's own modules
   (`ps.Publish`, or `P` for `import posts.{Post as P}`), which is read for what it stands for.
@@ -2459,6 +2461,7 @@ the checks it transfers.
 | `OverlayStep` | A step is a use case of the app model. |
 | `OverlayHidden` | The layer names a use case it implements. |
 | `OverlayRedeclared` | The layer declares a column of an app entity again. |
+| `OverlayExtension` | An entity of the layer with the name of an app entity carries a clause other than its columns. |
 | `OverlayEffect` | A step writes a column or the rows of an entity of the app model. |
 | `OverlayUnsupported` | An implemented use case that the app model invokes, raises or is triggered by, or marks with `in_run`; one that several files of the app model declare; an app model that is itself an overlay; a key column added to an app entity. |
 | `RefinesNeverRuns` | `rdra-ish refines`: a commit step that never runs at these bounds |

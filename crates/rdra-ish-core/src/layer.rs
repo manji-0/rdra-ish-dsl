@@ -426,6 +426,34 @@ impl Names<'_> {
     }
 }
 
+/// The clauses of an entity of the overlay that extends an entity of the upper model, other than
+/// its columns: they are the upper model's to write, and the extension would drop them.
+fn extension_clauses(i: &InstanceDecl) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    if i.description.is_some() {
+        found.push("a description");
+    }
+    if i.table.is_some() {
+        found.push("`table`");
+    }
+    if i.rows.is_some() {
+        found.push("`rows`");
+    }
+    if i.per.is_some() {
+        found.push("`@per(...)`");
+    }
+    if i.requirement != RequirementMetadata::default()
+        || i.adr != AdrMetadata::default()
+        || i.api != ApiMetadata::default()
+        || i.nfr != NfrMetadata::default()
+        || i.field != FieldMetadata::default()
+        || i.usecase != UseCaseMetadata::default()
+    {
+        found.push("a clause of the requirement, adr, api, nfr, field or usecase group");
+    }
+    found
+}
+
 /// `items`, the items of every source of the program in load order, as the lower model's:
 /// `upper` names the sources of the upper model, the others are the overlay's, and `scopes` are
 /// the import scopes of them all, which say what a name written in a file stands for. Errors
@@ -626,6 +654,17 @@ pub fn elaborate(
                             },
                         );
                     }
+                }
+                let clauses = extension_clauses(&i);
+                if !clauses.is_empty() {
+                    err(
+                        s,
+                        i.span.clone(),
+                        RdraError::OverlayExtension {
+                            entity: i.id.clone(),
+                            clauses: clauses.join(", "),
+                        },
+                    );
                 }
                 extensions.push((s, i));
             }
