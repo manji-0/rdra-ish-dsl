@@ -134,8 +134,11 @@ evaluates is an instance. The premises the proof takes, and their evidence:
   twice, which costs work and a wrong state count (N2's open gap in
   [the theory index](./README.md)), not a wrong verdict.
 - *Each move is resolved as the look-up would resolve it.* A move the expanding thread
-  marked `Probe::SameAs` or `Probe::Loop` is not looked up. N4's step 3 shows that it names
-  the state the look-up returns, and a `shadow` build compares `SameAs` with `Seen`'s twin
+  marked `Probe::SameAs` or `Probe::Loop` is not looked up. `Probes::read` marks a move
+  `Loop` when its successor's bytes equal its source's, and `SameAs(k)` when its packed bytes
+  equal those of the chunk's earlier move `k`, found in the chunk's own table by the same
+  byte comparison. So each names a state with the key's bytes, which N4's step 3 shows is the
+  one the look-up returns, and a `shadow` build compares `SameAs` with `Seen`'s twin
   (`Twin::SameAs`).
 - *One reader.* The model is sequential. The workers only compute moves, a function of the
   state, and the reader does every look-up, insert and record in the model's order (N4).

@@ -343,7 +343,8 @@ documents arrive at them from their own side.
    hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
    and only on the models they name (T7).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
-   before it prints (N16); a `proved` and a safety `ok` only in part. A `proved` is held to
+   before it prints (N16); a `proved` only in part, and a safety `ok` of a release build not
+   at all. A `proved` is held to
    the states in hand: every formula of the kept set K (the proved rules and the kept lemmas)
    must hold on the states the miner's runs stored, natively, and, as encoded, by `eval_in`
    on every state the one-instance step check reaches; and only a proof whose K was read in
