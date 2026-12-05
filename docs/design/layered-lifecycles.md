@@ -161,7 +161,6 @@ the overlay needs no edit of `H`, and `H`'s own `check` and `verify` are unchang
 - An overlay whose commit step can never run fails with `RefinesNeverRuns`.
 - An overlay with a reached state no step leaves, where `H` can move, fails with
   `RefinesStuck`.
-
 - The retrofit probe of [Evidence](#evidence), as an overlay over an app model with no
   session: `OK`, with `H`'s `after(Publish)` and `stable` property transferred, and `H`'s
   files unchanged.
