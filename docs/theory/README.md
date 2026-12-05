@@ -585,6 +585,9 @@ not a bound on what exists.
   model for the refining one yet, nor any variant. The Lean comparison covers pairs in the
   semantic reference's subset of at most 400 states, and the projection on built states is
   held to the one on deep states through the decoding `deep-check` compares, not by a proof.
+- **N20.** The overlay theorem is over abstract action systems and reads no Rust code. That an
+  elaborated model meets its role conditions, and that a checker establishes the commit's guard
+  implication, are not shown by it.
 
 **Agreement with TLC**
 

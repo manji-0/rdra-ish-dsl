@@ -21,11 +21,14 @@ The theorems are stated for any two labelled transition systems, so that the imp
 can cite them whatever the shape of its states.
 
 Every result is proved in Lean 4, in `proofs/lean/RdraIsh/Refinement.lean` (the general
-theory), `proofs/lean/RdraIsh/RefinementProj.lean` (the projection instance) and
-`proofs/lean/RdraIsh/RefinementExample.lean` (the issue's example and a counter-example), and
-each is listed in `proofs/lean/CheckAxioms.lean`. Code is cited as File.lean::name,
+theory), `proofs/lean/RdraIsh/RefinementProj.lean` (the projection instance),
+`proofs/lean/RdraIsh/RefinementOverlay.lean` (the overlay instance),
+`proofs/lean/RdraIsh/RefinementExample.lean` (the issue's example and a counter-example) and
+`proofs/lean/RdraIsh/RefinementOverlayExample.lean` (an overlay that checks at the wrong
+step), and each is listed in `proofs/lean/CheckAxioms.lean`. Code is cited as File.lean::name,
 relative to `proofs/lean/RdraIsh/`; a name cited without a file is in the namespace
-`Refinement`, or `Refinement.Proj` for the projection instance. Each result has a statement, its hypotheses, a proof (P-full: every
+`Refinement`, `Refinement.Proj` for the projection instance, or `Refinement.Overlay` for the
+overlay instance. Each result has a statement, its hypotheses, a proof (P-full: every
 step is given), and its evidence.
 
 ## Contents
@@ -38,12 +41,13 @@ step is given), and its evidence.
 6. [The local check](#the-local-check)
 7. [Liveness under a variant](#liveness-under-a-variant)
 8. [The projection instance](#the-projection-instance)
-9. [What transfers and what does not](#what-transfers-and-what-does-not)
-10. [What an implementation must check](#what-an-implementation-must-check)
-11. [The implementation](#the-implementation)
-12. [The example](#the-example)
-13. [Not proved, and future work](#not-proved-and-future-work)
-14. [Open questions](#open-questions)
+9. [The overlay instance](#the-overlay-instance)
+10. [What transfers and what does not](#what-transfers-and-what-does-not)
+11. [What an implementation must check](#what-an-implementation-must-check)
+12. [The implementation](#the-implementation)
+13. [The example](#the-example)
+14. [Not proved, and future work](#not-proved-and-future-work)
+15. [Open questions](#open-questions)
 
 ## The objects
 
@@ -460,6 +464,111 @@ with `guard(a)(s)`, then `v` is a variant of `L` for `g`.
 
 *Proof.* `Reach(L) ⊆ I` by induction, and a step `s →a t` is `t = eff(a)(s)` under
 `guard(a)(s)`. ∎
+
+## The overlay instance
+
+An overlay is a lower model `L` elaborated from an upper model `H` and a delta: `L` has `H`'s
+variables and the delta's, and each of its actions is inherited from `H`, commits a use case of
+`H`, or writes only the delta (D2 to D4 and D11 of the
+[layered-lifecycles design](../design/layered-lifecycles.md#decisions)). This section proves that such an
+`L` refines `H` under the projection onto `H`'s variables when one condition holds: on the
+reachable states, a commit step is enabled only where the use case it commits is. Everything
+else follows from how `L` is built. The theorems are about action systems in the shape of the
+previous section. They say nothing of how a tool elaborates `L` from a delta.
+
+**The construction.** `H` is an action system over `V_H`. `L` is an action system over
+`V_H ⊔ D`, where `D` holds the delta variables, with `ι = inl` and `π(s) = s ∘ inl`, which
+drops `D` (`proj Sum.inl`). Each action `a` of `L` has a role (`RefinementOverlay.lean::Role`),
+and the label map is `g(a) = target(role(a))` (`RefinementOverlay.lean::Role.target`):
+
+- `inherited(b)`: `a` stands for the action `b` of `H`, and `g(a) = some b`;
+- `commit(u)`: `a` commits the use case `u` of `H`, and `g(a) = some u`;
+- `stutter`: `g(a) = none`.
+
+**Definition O (the role conditions; `RefinementOverlay.lean::RoleOk`).** For an action `a`
+of `L`, with a write set `wr` that bounds `L`'s effects (`Frame`, P2):
+
+- (i) `role(a) = inherited(b)`: for every state `s`, `guard_L(a)(s)` implies
+  `guard_H(b)(π(s))` (the upper guard is kept, and `a` may add conjuncts), and
+  `π(eff_L(a)(s)) = eff_H(b)(π(s))` (the effect on `H`'s variables is `b`'s; extra writes
+  touch `D` only);
+- (ii) `role(a) = commit(u)`: for every state `s`, `π(eff_L(a)(s)) = eff_H(u)(π(s))`. Nothing
+  is asked of its guard;
+- (iii) `role(a) = stutter`: `wr(a)` holds no `inl(x)`.
+
+**Lemma O1 (the per-action condition without an invariant;
+`RefinementOverlay.lean::actOk_inherited`, `RefinementOverlay.lean::actOk_stutter`,
+`RefinementOverlay.lean::actOk_commit_iff`).** Let `I` be any set of states.
+
+- An action with (i) meets (a) of Definition P on `I`, and an action with (iii) meets (b),
+  whatever `I` is, even when it is every state.
+- For an action with (ii), (a) holds on `I` if and only if
+  `∀ s ∈ I. guard_L(a)(s) ⇒ guard_H(u)(π(s))`.
+
+*Proof.* (i): (a) asks `guard_H(b)(π(s))`, which (i) gives from `guard_L(a)(s)`, and the effect
+equation, which (i) states. (iii): P2, with `Frame`. (ii): (a) is the conjunction of the guard
+implication and the effect equation, and (ii) gives the second on every state. ∎
+
+The guard of a commit is the one thing Definition O leaves free: an inherited action keeps
+the upper guard by (i), and a stutter has no image to compare.
+
+**Theorem O2 (soundness of an overlay; `RefinementOverlay.lean::refinesReach_overlay`,
+`RefinementOverlay.lean::refines_overlay`).** Suppose every action of `L` meets Definition O,
+`π(I_L) ⊆ I_H`, `I_L ⊆ I`, `I` is closed under every action of `L`, and
+
+> (C) for every commit `C` with `role(C) = commit(U)`, every `s ∈ I` with `guard_L(C)(s)`
+> has `guard_H(U)(π(s))`.
+
+Then `L ⊑ʳ_{π,g} H`. If (C) holds on every state, `L ⊑_{π,g} H`.
+
+*Proof.* By O1, (a) and (b) hold on `I` for every action: for an inherited action and a
+stutter by (i) and (iii) alone, for a commit by (C). P1 gives the refinement, and with `I`
+every state, `Refines`. ∎
+
+`I` has two uses. It is the set on which (C) is asked, and it must be closed under every
+action of `L`, the inherited ones with their extra guards and the delta steps included. A
+delta variable a commit reads, such as a request flag, enters (C) only through `I`.
+
+**Corollary O3 (transfer; `RefinementOverlay.lean::holds_overlay`).** Under the hypotheses of
+O2, a state predicate `P` of `H` that holds on `Reach(H)` holds, read through `π`, on
+`Reach(L)`.
+
+*Proof.* O2 and R2. ∎
+
+**Lemma O4 (the guard condition is necessary;
+`RefinementOverlay.lean::commit_guard_of_refinesReach`).** If `L ⊑ʳ_{π,g} H`,
+`role(C) = commit(U)`, `s ∈ Reach(L)` and `guard_L(C)(s)`, then `guard_H(U)(π(s))`.
+
+*Proof.* The step `s →C eff_L(C)(s)` is a step of `L` from a reachable state, so by (R-step)
+`π(s) →U π(eff_L(C)(s))` is a step of `H`, and it has `guard_H(U)(π(s))`. ∎
+
+**Theorem O5 (the one obligation; `RefinementOverlay.lean::refinesReach_overlay_iff`).** If
+every action of `L` meets Definition O, then `L ⊑ʳ_{π,g} H` if and only if `π(I_L) ⊆ I_H` and
+(C) holds with `I = Reach(L)`.
+
+*Proof.* O4 gives (C) for `Reach(L)`. Conversely `Reach(L)` is closed under every action and
+holds `I_L`, so O2 applies with it. ∎
+
+So (C) on an inductive `I` is sufficient, and on `Reach(L)` it is exact: for an overlay, the
+refinement holds exactly when the commits' guards imply the guards of the use cases they
+commit, on the reachable states. A checker needs one implication of guards per commit, on the
+states of an invariant it can establish.
+
+**What the condition rules out** (`RefinementOverlayExample.lean`). Let `H` have a session
+(out, signed in) and a post (draft, published), with `publish` enabled only while signed in.
+Let `L` add a request flag and the actions `send` (a stutter, enabled while signed in, that
+sets the flag) and `handle` (a commit of `publish`, enabled while the flag is set, that
+publishes). Every action meets Definition O, and the effect of `handle` is `publish`'s. The
+session can end between the two steps (`signIn`, `send`, `signOut`, `handle`), so `handle` is
+enabled where `publish` is not, and `toctou_not_refines` shows `L` does not refine `H`: a check
+made at the send and not at the commit does not carry. With the session read again in
+`handle`, (C) holds on every state and `good_refines` gives `L ⊑ H`.
+
+**Hiding.** In `L` the only actions that stand for `u` are its commits: `L` does not keep the
+atomic use case `u` that the commit implements (D2). This is a property of how `L` is built,
+and no hypothesis of O2 to O5. It decides what the refinement says: were `u` kept as an
+inherited action beside its commit, O2 would still hold, but `L` would keep the atomic path and
+the refinement would say nothing about the protocol.
 
 ## What transfers and what does not
 
