@@ -1,0 +1,33 @@
+// good.rdra with the session checked on the send only. The server publishes what it was sent
+// whether or not the author is still signed in, so the author can sign out between the two
+// steps and the post is published: HandlePublish is not a step of Publish there.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Client sends POST /publish with the bearer token"
+usecase HandlePublish "Server publishes what it was sent"
+usecase RejectPublish "Server answers 401"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+contains(BucApp, RejectPublish)
+
+updates(SendPublish, Post)
+updates(RejectPublish, Post)
+
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+transitions(RejectPublish, Post.req, sent -> idle)
+
+condition Draft "The post is a draft"
+holds(Draft, Post.status == draft)
+condition AuthorOut "The author is signed out"
+holds(AuthorOut, Member.session == out)
+
+applies_to(AuthorIn, SendPublish)
+applies_to(Draft, SendPublish)
+applies_to(AuthorOut, RejectPublish)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish, RejectPublish).commit(HandlePublish)

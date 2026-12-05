@@ -1,0 +1,17 @@
+// The app model of the two overlays beside it, which hold the refinement and give an empty
+// answer: tests/overlays_cli.rs, `a_commit_step_that_never_runs_is_an_error` and
+// `a_state_no_step_leaves_is_an_error`.
+entity Post "Post" {
+  id: Int @pk
+  status: Enum(draft, published) @default(draft)
+}
+
+usecase Publish "Publish"
+
+buc BucApp "App"
+contains(BucApp, Publish)
+
+updates(Publish, Post)
+transitions(Publish, Post.status, draft -> published)
+
+after(Publish).assert(Post.status == published)

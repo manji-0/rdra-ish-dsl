@@ -1,0 +1,14 @@
+// ok.rdra whose step creates a Post, an entity of app.rdra: the app's own effect.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+creates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

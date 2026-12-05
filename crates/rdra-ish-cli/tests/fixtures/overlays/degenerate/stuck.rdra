@@ -1,0 +1,34 @@
+// Publish as a send and a handle, where the handle waits for an arming step that only runs
+// while no request is out. Arm, then send, then handle publishes. Send first leaves a request
+// out that nothing answers: Arm needs no request out and HandlePublish needs the arming. The
+// app's Publish can still move that post, so the refinement holds and the overlay is stuck.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+  flag: Enum(off, on) @default(off) @end(on)
+}
+
+usecase Arm "Arm"
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, Arm)
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+updates(Arm, Post)
+updates(SendPublish, Post)
+
+transitions(Arm, Post.flag, off -> on)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+condition Idle "No request is out"
+holds(Idle, Post.req == idle)
+applies_to(Idle, Arm)
+
+condition Armed "The handler is armed"
+holds(Armed, Post.flag == on)
+applies_to(Armed, HandlePublish)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

@@ -1,0 +1,15 @@
+// ok.rdra whose step moves Post.status, a column of app.rdra: the app's own effect.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(SendPublish, Post.status, draft -> published)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

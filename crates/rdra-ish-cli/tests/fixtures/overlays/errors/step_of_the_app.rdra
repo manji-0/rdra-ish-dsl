@@ -1,0 +1,12 @@
+// ok.rdra with a step that is a use case of app.rdra, not of this overlay.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, Archive).commit(Archive)
