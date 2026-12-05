@@ -485,8 +485,9 @@ impl Bindings {
 /// The id `Reading::ids` holds for a binding number not yet seen.
 const UNSEEN: u32 = u32::MAX;
 
-/// The most states a run numbers: each is a `u32` below `u32::MAX`.
-const MOST_STATES: usize = u32::MAX as usize;
+/// The most states a run numbers: each is a `u32` below `u32::MAX`. A run stops here as at a
+/// state cap, and `--max-states` cannot raise it, so a `StateCapReached` at this cap says so.
+pub const MOST_STATES: usize = u32::MAX as usize;
 
 /// What the reader keeps while it reads a run's chunks.
 struct Reading {
