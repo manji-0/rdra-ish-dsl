@@ -10,6 +10,7 @@ pub mod event_flow;
 mod fasthash;
 pub mod fingerprint;
 pub mod import_scope;
+pub mod layer;
 pub mod lifecycle;
 pub mod lint;
 pub mod location;

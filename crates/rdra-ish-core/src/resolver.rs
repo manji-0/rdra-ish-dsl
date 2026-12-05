@@ -17,6 +17,9 @@ pub struct ResolvedProgram {
     pub import_graph: DiGraph<SourceId, ()>,
     /// SourceId → petgraph NodeIndex (parallel to `sources`).
     pub node_indices: Vec<NodeIndex>,
+    /// The sources of the upper model of an `overlays(...)` block, and the files they import
+    /// (`layer::load`); empty for a model without one. The other sources are the overlay's.
+    pub upper: std::collections::BTreeSet<SourceId>,
 }
 
 /// Load all files reachable from `entry_paths` through `import` declarations,
@@ -155,6 +158,7 @@ pub fn resolve_overlaid(
             sources,
             import_graph: graph,
             node_indices,
+            upper: Default::default(),
         },
         diags,
     )
@@ -408,40 +412,52 @@ pub fn build_merged_model(
         }
     }
 
+    // The items of every source, except the module and import lines. An overlay's program is
+    // elaborated to the whole lower model first, so that an entity of the overlay with the name
+    // of an upper entity is read as its extension and not as a duplicate.
+    let mut all_items: Vec<(SourceId, Item)> = Vec::new();
     for (source_id, (_path, _src, ast)) in program.sources.iter().enumerate() {
-        let module = import_scopes
-            .module_for_source(source_id)
-            .map(str::to_string);
         for item in &ast.items {
-            match item {
-                Item::Instance(inst) => {
-                    let key = (
-                        inst.kind.name().to_string(),
-                        inst.id.clone(),
-                        module.clone(),
-                    );
-                    if seen_ids.contains(&key) {
-                        all_diags.push(Diagnostic::error_at(
-                            RdraError::DuplicateDefinition {
-                                id: inst.id.clone(),
-                            },
-                            LocatedSpan::new(source_id, inst.span.clone()),
-                        ));
-                    } else {
-                        seen_ids.insert(key);
-                        located_items.push((source_id, item.clone()));
-                    }
-                }
-                Item::Predicate(_) | Item::Property(_) => {
-                    located_items.push((source_id, item.clone()));
-                }
-                Item::Module(_, _) | Item::Import(_) => {}
+            if !matches!(item, Item::Module(_, _) | Item::Import(_)) {
+                all_items.push((source_id, item.clone()));
             }
+        }
+    }
+    let mut extensions: Vec<(SourceId, InstanceDecl)> = Vec::new();
+    if !program.upper.is_empty() {
+        let elaborated = crate::layer::elaborate(all_items, &program.upper, &mut all_diags);
+        all_items = elaborated.items;
+        extensions = elaborated.extensions;
+    }
+
+    for (source_id, item) in all_items {
+        match &item {
+            Item::Instance(inst) => {
+                let module = import_scopes
+                    .module_for_source(source_id)
+                    .map(str::to_string);
+                let key = (inst.kind.name().to_string(), inst.id.clone(), module);
+                if seen_ids.contains(&key) {
+                    all_diags.push(Diagnostic::error_at(
+                        RdraError::DuplicateDefinition {
+                            id: inst.id.clone(),
+                        },
+                        LocatedSpan::new(source_id, inst.span.clone()),
+                    ));
+                } else {
+                    seen_ids.insert(key);
+                    located_items.push((source_id, item));
+                }
+            }
+            Item::Predicate(_) | Item::Property(_) => {
+                located_items.push((source_id, item));
+            }
+            Item::Module(_, _) | Item::Import(_) => {}
         }
     }
 
     let (model, mut model_diags) =
-        crate::analysis::build_model_items_with_scopes(&located_items, import_scopes);
+        crate::analysis::build_model_layered(&located_items, &extensions, import_scopes);
     name_missing_imports(&model, &mut model_diags);
     all_diags.extend(model_diags);
 

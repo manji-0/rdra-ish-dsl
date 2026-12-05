@@ -442,6 +442,30 @@ pub enum RdraError {
     #[error("'{name}' is mapped twice in `refines(...)`\n  hint: each entity, column and use case of this model is mapped at most once")]
     RefinesMappedTwice { name: String },
 
+    #[error("{detail}\n  hint: write `overlays(\"app.rdra\").implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)`: `.by(...)` lists every step that implements the upper use case and `.commit(...)` names the one of them that commits it")]
+    OverlayForm { detail: String },
+
+    #[error("the upper model `{path}` of this overlay cannot be read: {detail}\n  hint: `overlays(...)` takes a `.rdra` file or a directory, relative to the file that holds the block")]
+    OverlayUpper { path: String, detail: String },
+
+    #[error("`.implements({name})` names no use case of the upper model `{upper}`\n  hint: an overlay implements a use case the upper model declares")]
+    OverlayUnknownUpper { name: String, upper: String },
+
+    #[error("`{name}` is a use case of the upper model, so it cannot be a step of `.implements({upper})`\n  hint: a step is a use case this overlay declares; the upper model's use cases are inherited as they are")]
+    OverlayStep { name: String, upper: String },
+
+    #[error("`{name}` is hidden in this overlay: `.implements({name})` replaces it with `{commit}`\n  hint: name `{commit}` instead; the upper model's use case is not part of the elaborated model")]
+    OverlayHidden { name: String, commit: String },
+
+    #[error("this overlay declares column `{column}` of `{entity}` again, and the upper model already has it\n  hint: an entity with the name of an upper entity adds columns to it; write only the new ones")]
+    OverlayRedeclared { entity: String, column: String },
+
+    #[error("`{usecase}` writes {what}, which the upper model declares\n  hint: an overlay writes only the columns and entities it adds (a `transitions`, `sets`, `creates` or `deletes` of the upper model's state is the upper model's own); `updates` and `reads` of an upper entity are allowed")]
+    OverlayEffect { usecase: String, what: String },
+
+    #[error("{detail}\n  hint: this is outside the first milestone of overlays (docs/design/layered-lifecycles.md)")]
+    OverlayUnsupported { detail: String },
+
     #[error("chooses second argument must be `Entity.column`, got '{got}'\n  hint: write `chooses(DraftResponse, OfficeAction.amendment)` or `chooses(DraftResponse, OfficeAction.amendment, limited)`")]
     InvalidChoosesColumnRef { got: String },
 

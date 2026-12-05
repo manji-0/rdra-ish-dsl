@@ -689,8 +689,8 @@ pub(crate) fn format_predicate(predicate: &PredicateCall) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     let mut out = format!("{}({})", predicate.name, args);
-    // A `refines(...)` block maps one name per method: each on its own line.
-    let sep = if predicate.name == "refines" {
+    // A `refines(...)` or `overlays(...)` block says one thing per method: each on its own line.
+    let sep = if matches!(predicate.name.as_str(), "refines" | "overlays") {
         "\n  "
     } else {
         ""

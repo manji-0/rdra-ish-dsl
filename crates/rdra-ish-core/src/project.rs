@@ -347,7 +347,10 @@ pub(crate) fn build_project(
     overlays: Option<&HashMap<PathBuf, String>>,
     manifest: Option<Manifest>,
 ) -> Project {
-    let (program, mut diags) = resolve_overlaid(&entry_files, &include_paths, overlays);
+    let first = resolve_overlaid(&entry_files, &include_paths, overlays);
+    // A model with an `overlays(...)` block is read together with the model it is a delta over.
+    let (program, mut diags, include_paths) =
+        crate::layer::load(first, &entry_files, include_paths, overlays);
     let (model, model_diags) = build_merged_model(&program, &include_paths);
     diags.extend(model_diags);
     Project {

@@ -396,6 +396,50 @@ pub(crate) fn register_instance(
     );
 }
 
+/// The columns an overlay adds to the entity `ext` names (`layer::Elaborated::extensions`),
+/// read in the overlay's source. Each is a column of its own: it reads no column of the
+/// entity it extends.
+pub(crate) fn register_extension(
+    model: &mut SemanticModel,
+    ext: &InstanceDecl,
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let Some(key) = (model.entities.iter())
+        .find(|(_, e)| e.id == ext.id)
+        .map(|(k, _)| k)
+    else {
+        push_error(
+            ctx,
+            diags,
+            ext.span.clone(),
+            RdraError::UndefinedSymbol {
+                id: ext.id.clone(),
+                import: None,
+            },
+        );
+        return;
+    };
+    report_duplicate_columns(ext, "entity", ctx, diags);
+    if !collect_primary_key(&ext.columns).is_empty() {
+        push_error(
+            ctx,
+            diags,
+            ext.span.clone(),
+            RdraError::OverlayUnsupported {
+                detail: format!("a column an overlay adds to `{}` cannot be a key", ext.id),
+            },
+        );
+    }
+    let columns = model_columns(model, ext, ctx, diags);
+    let unique = collect_unique_constraints(&ext.columns);
+    let indexes = collect_indexes(&ext.columns);
+    let entity = &mut model.entities[key];
+    entity.columns.extend(columns);
+    entity.unique_constraints.extend(unique);
+    entity.indexes.extend(indexes);
+}
+
 fn model_columns(
     model: &SemanticModel,
     inst: &InstanceDecl,
