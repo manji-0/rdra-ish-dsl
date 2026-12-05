@@ -106,6 +106,7 @@ predicates! {
     Required = "required",
     Exclusive = "exclusive",
     Refines = "refines",
+    Overlays = "overlays",
 }
 
 /// What one argument of a predicate may be.
@@ -240,7 +241,7 @@ impl Predicate {
             }
             Forbidden | Invariant | Required | Exclusive => vec![nodes(&["entity"])],
             // The path of the high-level model, a string its processor reads.
-            Refines => vec![vec![Value]],
+            Refines | Overlays => vec![vec![Value]],
         }
     }
 
@@ -290,6 +291,7 @@ impl Predicate {
             Triggers => &["counted"],
             Reads => &["by", "order", "page", "count", "sum"],
             Refines => &["maps", "stutter", "variant", "invariant", "when"],
+            Overlays => &["implements", "by", "commit", "variant", "invariant", "when"],
             _ => &[],
         }
     }

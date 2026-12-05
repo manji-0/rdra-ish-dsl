@@ -5,10 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
+use rdra_ish_core::layer::print_elaborated as print_plain;
 use rdra_ish_core::lifecycle::prove::{self, Obligation, ProveOptions, Target, Verdict, Z3};
 use rdra_ish_core::lifecycle::refines::{
-    Bounded, Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept, LocalKind, Outcome, Pair,
-    Problem, Transfer,
+    written_mapping, Bounded, Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept,
+    LocalKind, Outcome, Pair, Problem, Transfer,
 };
 use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally, LtlKind};
 use rdra_ish_core::memory::MemorySize;
@@ -47,6 +48,7 @@ pub(crate) fn run(
     bounds: &BoundsArgs,
     transfer: bool,
     local: Local,
+    print_elaborated: bool,
 ) -> Result<()> {
     let Project {
         program,
@@ -60,7 +62,9 @@ pub(crate) fn run(
         std::process::exit(1);
     }
     let Some(decl) = &model.refines else {
-        bail!("the model has no `refines(...)` block, so it names no model to refine");
+        bail!(
+            "the model has no `refines(...)` or `overlays(...)` block, so it names no model to refine"
+        );
     };
     let high_path = high_path(&program, decl.site.as_ref(), &decl.path);
     let at = decl
@@ -91,6 +95,18 @@ pub(crate) fn run(
         std::process::exit(1);
     }
     let bounds = bounds.bounds(&model, manifest.as_ref())?;
+    if print_elaborated {
+        let Some(written) = written_mapping(&model, decl, &high.model, &bounds) else {
+            bail!(
+                "the model has a `refines(...)` block, not an `overlays(...)` block: it is the whole lower model already, and there is nothing to elaborate"
+            );
+        };
+        match print_plain(&program, &written) {
+            Ok(text) => print!("{text}"),
+            Err(why) => bail!("cannot print the elaborated model: {why}"),
+        }
+        return Ok(());
+    }
     let int_top = bounds.int_max;
     let default = Caps::for_instances(bounds.most().get().into());
     let caps = charged(
@@ -189,6 +205,33 @@ pub(crate) fn run(
         println!("{}", line.fail(tally.errors, tally.warnings));
         std::process::exit(1);
     }
+    // An overlay is not vacuous (D5): each commit step runs, and no reached state of `L` stops
+    // where its image can move. A refinement of a model that never moves is empty.
+    let vacuous = decl.layer.is_some() && (!out.never_runs.is_empty() || out.stuck.is_some());
+    if decl.layer.is_some() {
+        for name in &out.never_runs {
+            tally.errors += 1;
+            eprintln!(
+                "error[RefinesNeverRuns]: no step of {name} is reachable in this model at these bounds, so `refines` holds of it vacuously and its use case of the refined model is never taken; a guard of the overlay may be too strong, or the steps before it cannot run"
+            );
+        }
+        if let Some(stuck) = &out.stuck {
+            tally.errors += 1;
+            let mut text = format!(
+                "error[RefinesStuck]: this model reaches a state no step leaves, where the refined model can move ({}): the overlay leaves the use case it implements unable to run\n  image: {}",
+                stuck.high.join(", "),
+                stuck.image
+            );
+            text.push_str(&trace_block(
+                &program,
+                &model,
+                ("trace of this model to the state", "trace"),
+                &stuck.trace,
+                "",
+            ));
+            eprintln!("{text}");
+        }
+    }
     // The variant and the side conditions of the liveness transfer. A variant that does not
     // fall is an error of the block; the side conditions only limit the transfer.
     if let Some(side) = &out.live {
@@ -200,7 +243,7 @@ pub(crate) fn run(
         if let Some(f) = &side.still {
             eprintln!("{}", failure_text(&program, &model, f));
         }
-        if let Some(stuck) = &side.stuck {
+        if let (None, Some(stuck)) = (&decl.layer, &out.stuck) {
             let mut text = format!(
                 "note: this model can stop where the refined model can move ({}), so a liveness property transfers only to the behaviours of this model that never stop (R14′, not R15′)\n  image: {}",
                 stuck.high.join(", "),
@@ -216,7 +259,9 @@ pub(crate) fn run(
             eprintln!("{text}");
         }
     }
-    if transfer {
+    if transfer && vacuous {
+        eprintln!("transfer: none, since the refinement holds of an overlay that does not run (see above)");
+    } else if transfer {
         let t = pair.transfer(&out, refines, caps);
         // For any number of rows: the refined model's rules z3 proves, with the refinement by
         // the invariant for any number of rows (R2 at every slot count).

@@ -412,6 +412,21 @@ performs(Staff, Book)
                 ENTITY_TGT,
                 "refines(\"h.rdra\").invariant(Tgt.status == x).when(Tgt.status == y)",
             ),
+            ("overlays", "implements") => (USECASE_TGT, "overlays(\"h.rdra\").implements(Tgt)"),
+            ("overlays", "by") => (USECASE_TGT, "overlays(\"h.rdra\").by(Tgt)"),
+            ("overlays", "commit") => (USECASE_TGT, "overlays(\"h.rdra\").commit(Tgt)"),
+            ("overlays", "variant") => (
+                ENTITY_TGT,
+                "overlays(\"h.rdra\").variant(Tgt.status == x)",
+            ),
+            ("overlays", "invariant") => (
+                ENTITY_TGT,
+                "overlays(\"h.rdra\").invariant(Tgt.status == x)",
+            ),
+            ("overlays", "when") => (
+                ENTITY_TGT,
+                "overlays(\"h.rdra\").invariant(Tgt.status == x).when(Tgt.status == y)",
+            ),
             _ => panic!(
                 "`{pred}(...).{method}(...)` has no rename sample: add one, or `None` if it takes no symbol"
             ),

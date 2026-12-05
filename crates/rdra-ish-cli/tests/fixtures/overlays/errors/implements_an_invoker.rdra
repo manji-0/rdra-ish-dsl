@@ -1,0 +1,14 @@
+// ok.rdra implementing Notify, which invokes an API in app.rdra: not in the first milestone.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendNotify "Send"
+usecase HandleNotify "Handle"
+
+updates(SendNotify, Post)
+transitions(SendNotify, Post.req, idle -> sent)
+transitions(HandleNotify, Post.req, sent -> idle)
+
+overlays("app.rdra")
+  .implements(Notify).by(SendNotify, HandleNotify).commit(HandleNotify)
