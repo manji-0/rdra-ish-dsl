@@ -1,7 +1,9 @@
 // The use-case level of the order (#683): placing, paying and confirming are one step each.
 // refines_order_protocol.rdra refines it with a request/ack protocol, and `rdra-ish refines`
 // transfers this model's rules to it: a draft order is never paid, and after Confirm the
-// order is confirmed.
+// order is confirmed; and its safety properties: a paid order stays paid, and no order is
+// confirmed before it is paid. Under the protocol's variant it transfers this model's
+// liveness too: a placed order is confirmed in the end, and so is every order.
 entity Order "Order" {
   id: Int @pk
   status: Enum(draft, placed, confirmed) @default(draft)
@@ -39,3 +41,15 @@ transitions(Confirm, Order.status, placed -> confirmed)
 
 forbidden(Order, Order.status == draft, Order.paid == true)
 after(Confirm).assert(Order.status == confirmed)
+
+property PaidStaysPaid
+  stable(Order.paid == true)
+
+property PaidBeforeConfirmed
+  precedes(Order.paid == true, Order.status == confirmed)
+
+property PlacedConfirmed
+  leads_to(Order.status == placed, Order.status == confirmed)
+
+property OrderConfirmed
+  eventually(Order.status == confirmed)

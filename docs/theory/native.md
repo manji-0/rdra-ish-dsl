@@ -74,8 +74,21 @@ D13 (every admissible binding of D7, every fork of D8); that is evidenced differ
 (TLC on the same cone, `cli/tests/engine_equivalence.rs::a_bfs_and_tlc_reach_the_same_states_and_verdicts`,
 which runs in the release jobs only and needs TLC; marks as in
 [claims.md](./claims.md#how-to-read-a-row))
-and by the twin `Twin::EachEnabled` (`explore/moves/reference.rs`), which compares the
-planned enumeration with a filter over all bindings. Two further premises are not part of
+and by the twins `Twin::EnableMask` and `Twin::EachEnabled` (`explore/moves/reference.rs`):
+the first compares the enumeration whose param masks every action of a state shares
+(`each_masked`, #713) with the one that computes each action's masks alone (`each_planned`),
+the second that one with a filter over all bindings, and the twin `Twin::Fork`
+(`explore/successor/reference.rs`), which compares the forks made in place with every
+combination built apart. The BFS takes an action's moves from a state from its step cache
+(`explore/step_cache.rs`, #709) when the cache holds them for the bytes of the cells the
+action reads (`step_reads`, `Plan::reads`), compared in full: the moves of an action are a
+function of those bytes, since every guard reads only the vars `pred_reads` returns (the
+read-locality harnesses of `cone.rs`), an effect only its transition's var or the clock, and
+the bindings only the existence of the params' entities; the cache holds each move as its
+params and the cells its successor writes, with their values, logged as `Successor` writes
+them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
+uncached and compares the moves in order. The closure check's moves are never taken from a
+cache. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is a checked conversion, through
 `explore/edges.rs::edge_number` except an orbit self-edge's index, [The state store and its
@@ -121,7 +134,7 @@ The offsets matter because `pack_into` and `unpack_into` count offsets as they g
 `Packing::patch` and `Packing::cell` read the stored offsets. On a plain run every successor
 takes the patch path (`explore/probe.rs::Probes::read`); on a run up to symmetry the successor is the
 canonical form packed whole (`States::pack_into`), and `Packing::cell` serves the deadlock
-readers (`findings.rs::can_leave`, `explore/orbit/findings.rs`). An offset that did not hold its cell
+readers (`States::column`, which `findings.rs::first_stuck` reads, and `explore/orbit/findings.rs`). An offset that did not hold its cell
 would merge distinct successors and unpack stored rows to states `T` does not have, which
 would reach every verdict and warning that reads the store.
 
@@ -214,7 +227,11 @@ the unit
 test `store_bytes_models_the_store_a_run_counts` (main only) holds the model above what a run counts.
 The charge covers the state store only: the passes over a finished graph (liveness,
 `can_reach`, deadlocks, the partition) and the workers' scratch are outside it, as
-formal-verification.md says.
+formal-verification.md says. The step cache (`explore/step_cache.rs`, #709) is such scratch:
+one per expanding thread and run, at most 24 KiB per action (`SETS` × `WAYS` entries of 48
+bytes) and `BUDGET` = 16 MiB of moves, dropped with the run. It stays uncharged because its
+contents depend on which chunks a thread expanded, so charging it would make the stop a
+function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
 result is `not decided` unless a violation was found in the part explored, and a
@@ -339,6 +356,7 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
 | `Twin::Seen` | `Seen` lookups | yes | every `shadow` run |
 | `Twin::Hit` | `Probe::Hit` | no (`Probing::Off`) | `shadow` runs under `RDRA_ISH_FORCE_PROBES` (one CI run, clinic-ops) |
 | `Twin::Recent` | the reader's `Recent` lookup | no | `shadow` runs under `RDRA_ISH_FORCE_PROBES` |
+| `Twin::Recycled` | a chunk expanded into the buffers of a chunk already read (`Scratch::spare`) | yes | every `shadow` run, when no probe ran |
 | `Twin::SeenGrowth` | the growth of `Seen`'s index, after every insert: the shared table's (`table::Writer`) under probing, the plain one's otherwise | yes | every `shadow` run |
 
 The unit test `explore/tests.rs::a_run_is_the_same_on_any_number_of_threads` (main only) compares 1, 2,
@@ -363,12 +381,27 @@ violating state.
 
 *Code.* State rules are evaluated at admission (`Bfs::check_invariants`, before the state
 is stored), on the unpacked successor; the first violation per rule name is kept, and its
-trace is the parent path (`ComponentRun::trace_of`). `always` is evaluated after the run by
+trace is the parent path (`ComponentRun::trace_of`). A successor reached by a move skips
+each rule whose read cells (`explore/admission.rs::RuleReads`: its binders' existence and
+every slot of each var its body reads, `pred_reads`, which includes the existence of each
+entity a quantifier or a count ranges over) hold the same bits in the successor's packed row
+as in its parent's (#710). `always` is evaluated after the run by
 `explore/properties.rs::ComponentRun::unsafe_state`: the first state in BFS order where some binding
 fails, and its parent path.
 
 *Proof.* Iff: by N1, `S_G = Reach(T)`. Shortest: admission order is BFS order, so the first
-violating state admitted has least depth, and its parent path has that length (N1). For
+violating state admitted has least depth, and its parent path has that length (N1). The
+skip changes neither: a rule's truth in a state is a function of the cells it reads (`eval`
+reads no other: the Kani harnesses of `cone.rs`, `an_atom_reads_only_its_read_set` and the
+two beside it), and a cell's value of its bits (N2), so a successor that agrees with its
+parent on the rule's bits agrees with it on the rule (Kani
+`a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed`, `packing.rs`). The parent was admitted before it; by
+induction on admission order, at the parent's admission the rule either held there
+(evaluated, or skipped under this same argument) or a violation of its name was already
+reported, which stays reported and stops its evaluation on every later state. So each
+skipped rule holds on the successor, or would be skipped anyway, and the first violating
+state per name is the one a check of every rule finds. A `shadow` build evaluates the
+skipped rules too and panics when one is violated (`rule_skip`). For
 `always`, `ComponentRun::decide_property` re-evaluates the path's states with
 `TransitionSystem::property_failure` and checks, in every build (a `PropertyVerdict::Fault`
 otherwise), that the failure is at the last state; that holds because every earlier
@@ -457,13 +490,16 @@ have `E[k]` present, `c[k] = v`, and no path from `s` through states where `E[k]
 reaches an edge that changes `c[k]` or makes `E[k]` non-present. The state reported is the
 least such `s` in BFS order (over all slots).
 
-*Proof.* `findings.rs::TransitionSystem::can_leave` marks the sources of leaving edges
+*Proof.* `findings.rs::leave_cells` marks the sources of leaving edges
 (source present, and target not present or with another value) and closes backwards
 through present predecessors; this is `E[present U leave]` per slot, as in N8. A state not
 marked has no such path, which is the definition. The reported state is the minimum over
-`(idx, k)`. ∎ On a stopped graph every candidate value is `Progress::NotDecided`. Both
-`can_leave` and the trace read packed cells through `Packing::cell`, so they rest on N2's
-preconditions.
+`(idx, k)` (`findings.rs::TransitionSystem::first_stuck`). ∎ On a stopped graph every
+candidate value is `Progress::NotDecided`. `leave_cells` reads the column's and the slot's
+cells of every state, which `States::column` reads into a byte per state, and the trace reads
+packed cells too, both through `Packing::cell`, so they rest on N2's preconditions. A
+`shadow` build holds `first_stuck` to `findings/reference.rs`, which reads every cell from the
+packed rows per edge (`can_leave`) and per state (`Twin::FirstStuck`).
 The evidence is in [row N14](./claims.md#c-the-native-verifier). The naive oracle there picks
 the open values with the checker's own filter (`exits`, `has_way_on`), so a fault in which
 values count as open passes it.

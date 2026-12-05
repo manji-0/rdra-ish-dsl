@@ -3,6 +3,7 @@
 //! edges as they are found. The run keeps every edge and, per state, the edge that first
 //! reached it.
 
+mod admission;
 mod arena;
 mod bfs;
 mod closure;
@@ -23,6 +24,7 @@ mod properties;
 mod reach;
 mod scan;
 mod segments;
+mod step_cache;
 mod store;
 mod successor;
 pub(crate) mod symmetry;
@@ -44,6 +46,7 @@ pub use orbit::{LabelledEdge, OrbitRun};
 pub(crate) use plan::Plans;
 pub use properties::PropertyVerdict;
 pub use reach::{Estimate, Layers};
+pub(crate) use step_cache::StepCache;
 pub use store::{store_bytes, Held, Shape};
 pub use symmetry::{LeftOut, Rule as SymmetryRule, Symmetry};
 
@@ -502,6 +505,31 @@ impl Moves {
         self.acts.len()
     }
 
+    /// No moves, as `Moves::default`, keeping the buffers' allocations for the next chunk.
+    pub(crate) fn clear(&mut self) {
+        let Moves {
+            acts,
+            params,
+            param_ends,
+            next,
+            width,
+            canon,
+            found,
+            perm,
+            perm_width,
+            reduced: _,
+        } = self;
+        acts.clear();
+        params.clear();
+        param_ends.clear();
+        next.clear();
+        *width = 0;
+        canon.clear();
+        found.clear();
+        perm.clear();
+        *perm_width = 0;
+    }
+
     pub fn push(&mut self, act: ActId, params: &[u8], next: &StateSlice) {
         debug_assert!(self.acts.is_empty() || self.width == next.0.len());
         self.width = next.0.len();
@@ -509,6 +537,13 @@ impl Moves {
         self.params.extend_from_slice(params);
         self.param_ends.push(self.params.len());
         self.next.extend_from_slice(&next.0);
+    }
+
+    /// `push`, and the successor's bytes as `self` holds them, to change in place.
+    pub fn push_mut(&mut self, act: ActId, params: &[u8], next: &StateSlice) -> &mut StateSlice {
+        self.push(act, params, next);
+        let at = self.next.len() - self.width;
+        StateSlice::new_mut(&mut self.next[at..])
     }
 
     /// Move `i`: its action, its params, and its successor's bytes.
@@ -666,6 +701,11 @@ struct Bfs<'t> {
     caps: Caps,
     /// The invariants the run evaluates, by index, in order.
     invariants: Vec<usize>,
+    /// Per entry of `invariants`: the bits of a packed state it reads, so that a successor
+    /// whose step changed none of them skips it at admission (#710).
+    rule_reads: admission::RuleReads,
+    /// Scratch for the bits in which a successor's packing differs from its parent's.
+    changed: Vec<u64>,
     /// The after-asserts the run evaluates, by index, in order.
     after: Vec<usize>,
     states: States,

@@ -98,6 +98,9 @@
 
 mod deep;
 
+#[cfg(test)]
+pub(crate) use deep::deep_cond;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::model::{

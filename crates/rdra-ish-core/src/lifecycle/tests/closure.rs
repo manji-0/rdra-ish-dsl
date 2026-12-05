@@ -148,6 +148,44 @@ fn a_run_that_passed_a_broken_rule_fails_its_closure() {
     assert_eq!(failed(&run), [ClosureClause::AfterAssert]);
 }
 
+/// The admission check skips a rule on a successor whose step changed no cell the rule reads
+/// (#710); the closure check evaluates every rule on every stored state regardless. With the
+/// planted read set that leaves out a rule's column (`rule_reads`), the step to `void` changes
+/// only that column, so the run skips `Forbidden_Order_1` where it breaks and reports nothing,
+/// and the closure check finds the broken rule. A `shadow` build panics at the skip first.
+#[test]
+fn a_rule_read_set_that_misses_a_cell_fails_the_closure() {
+    use crate::lifecycle::explore::symmetry::witnesses::dropping;
+    let reported = |run: &ComponentRun| {
+        (run.diags.iter()).any(|d| matches!(&d.diag, StateDiag::ConstraintViolated { name, .. } if name == "Forbidden_Order_1"))
+    };
+    // At one instance: at two, a later Place re-reads the rule on a state that holds a void
+    // order, and the run reports it there.
+    let one = Bounds::uniform(std::num::NonZeroU8::MIN, 2);
+    let run_one = || {
+        let run = system_from(&orders(), one.clone()).run(Caps::new(usize::MAX, 100_000));
+        assert!(run.complete, "the run reaches every state");
+        run
+    };
+    assert!(reported(&run_one()));
+    let planted = || dropping("rule_reads", run_one);
+    if crate::SHADOW {
+        let fault = std::panic::catch_unwind(|| drop(planted())).expect_err("the twin panics");
+        let fault = (fault.downcast_ref::<String>()).expect("a formatted panic");
+        assert!(
+            fault.starts_with("shadow: Bfs::check_invariants(") && fault.contains("skipped rule"),
+            "{fault}"
+        );
+        return;
+    }
+    let run = planted();
+    assert!(
+        !reported(&run),
+        "the planted read set skips the rule where it breaks"
+    );
+    assert_eq!(failed(&run), [ClosureClause::Rule]);
+}
+
 /// A run a cap stopped is not checked, nor one past the check's own cap.
 #[test]
 fn a_stopped_or_large_run_is_not_checked() {

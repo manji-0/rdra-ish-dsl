@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::sync::Arc;
 
 use super::cone::{Cone, Target, VarSet};
 use super::diag::{Diag, StateDiag, UnmetPremise};
@@ -15,14 +16,66 @@ use super::types::{
 };
 use super::view::{entity_view, AbstractValue, EntityStateResult};
 use super::{QuotientCache, TransitionSystem};
-use crate::memory::{watch, MemoryPool, MemorySize};
+use crate::memory::{watch, MemoryPool, MemorySize, Watched};
 use crate::model::{EntityKey, SemanticModel};
 use crate::parallel::{in_parallel, jobs};
 
 pub struct ConeRun {
     pub cone: Cone,
-    /// `restrict_to(cone)` explored as one system.
-    pub run: ComponentRun,
+    /// `restrict_to(cone)` explored as one system, reduced as the caller asked. Cones with
+    /// one plan (`ConePlan`) share it.
+    pub run: Arc<ComponentRun>,
+}
+
+/// What a cone runs: its system, reduced as the caller asked, the caps, and the checks. The
+/// run is a function of these alone (`ComponentRun`'s order does not depend on the threads),
+/// so two cones with equal plans run the same graph and find the same violations; `==`
+/// compares each field, the system's vars, actions, bounds and reduction included, and no
+/// hash stands for it.
+#[derive(Clone, Debug, PartialEq)]
+struct ConePlan {
+    system: TransitionSystem,
+    caps: Caps,
+    checks: Checks,
+}
+
+impl ConePlan {
+    fn run(self) -> ComponentRun {
+        self.system.run_checking(self.caps, self.checks)
+    }
+}
+
+/// What the runs side by side gave a cone: its own run and what it met on the way, or the
+/// index of the earlier cone with its plan, and the plan.
+enum Ran {
+    Own(Arc<ComponentRun>, Watched),
+    Twin(usize, Box<ConePlan>),
+}
+
+/// The twin of a run a cone took from an earlier cone with its plan (`run_cones`): the
+/// cone's own plan, explored afresh without a pool, is the same graph with the same
+/// findings, evaluated on the same checks.
+#[cfg(feature = "shadow")]
+fn shadow_shared_cone(plan: &ConePlan, shared: &ComponentRun) {
+    let fresh = ConePlan {
+        caps: Caps {
+            memory: None,
+            ..plan.caps
+        },
+        ..plan.clone()
+    }
+    .run();
+    assert!(
+        fresh.complete && fresh.same_graph(shared) && fresh.checks() == shared.checks(),
+        "shadow: run_cones: the run of an earlier cone with an equal plan ({} states, {} moves) is not a fresh run of this cone's system over {:?} ({} states, {} moves, complete {})",
+        shared.states.len(),
+        shared.moves(),
+        plan.system.entities.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        fresh.states.len(),
+        fresh.moves(),
+        fresh.complete,
+    );
+    crate::shadow::compared(crate::shadow::Twin::SharedCone);
 }
 
 pub struct TargetExploration {
@@ -267,10 +320,10 @@ impl TransitionSystem {
         release: bool,
     ) -> TargetExploration {
         let (groups, answered) = self.group_by_cone(targets);
-        let explore = |cone: &Cone, shared: &[Target], caps: Caps| {
-            self.explore_cone(cone, shared, caps, reduce, every_check)
+        let plan = |cone: &Cone, shared: &[Target], caps: Caps| {
+            self.plan_cone(cone, shared, caps, reduce, every_check)
         };
-        let (cones, reads) = self.run_cones(groups, caps, release, &explore);
+        let (cones, reads) = self.run_cones(groups, caps, release, &plan);
         let mut out = TargetExploration {
             cones: Vec::new(),
             targets: Vec::new(),
@@ -303,15 +356,16 @@ impl TransitionSystem {
         (groups, answered)
     }
 
-    /// The run of one cone and the targets it answers (`shared`), on a system of its own.
-    fn explore_cone(
+    /// What one cone and the targets it answers (`shared`) run: a system of its own, the caps
+    /// and the checks.
+    fn plan_cone(
         &self,
         cone: &Cone,
         shared: &[Target],
         caps: Caps,
         reduce: Option<&QuotientCache>,
         every_check: &[&TransitionSystem],
-    ) -> ComponentRun {
+    ) -> ConePlan {
         // Only an entity target's view reads the patterns (`entity_views`), so a cone of
         // other targets gathers none and the pattern cap does not stop it (#251).
         let caps = match shared.iter().any(|t| matches!(t, Target::Entity(_))) {
@@ -334,28 +388,53 @@ impl TransitionSystem {
         let checks = shared
             .iter()
             .all(|t| matches!(t, Target::Invariant(_) | Target::AfterAssert(_)));
-        match (checks, every_check.contains(&&system)) {
-            (true, _) => system.run_checking(caps.until_all_violated(), Checks::All),
-            (false, true) => system.run_checking(caps, Checks::All),
-            (false, false) => system.run_checking(caps, self.checks_of(shared)),
+        let (caps, checks) = match (checks, every_check.contains(&&system)) {
+            (true, _) => (caps.until_all_violated(), Checks::All),
+            (false, true) => (caps, Checks::All),
+            (false, false) => (caps, self.checks_of(shared)),
+        };
+        ConePlan {
+            system,
+            caps,
+            checks,
         }
     }
 
     /// Each cone's run, in cone order, and by cone the findings of a cone released under
-    /// `release`, read before its release.
+    /// `release`, read before its release. A cone whose plan equals an earlier cone's
+    /// (`ConePlan`) takes that cone's run when it is one its own run would be.
     fn run_cones(
         &self,
         groups: Groups,
         caps: Caps,
         release: bool,
-        explore: &(impl Fn(&Cone, &[Target], Caps) -> ComponentRun + Sync),
+        plan: &(impl Fn(&Cone, &[Target], Caps) -> ConePlan + Sync),
     ) -> (Vec<ConeRun>, Reads) {
-        // Each cone is explored on its own system, so the cones run side by side; the runs
-        // come back in cone order, and each is what it is alone.
-        let ran = in_parallel(groups, jobs(), |(cone, shared)| {
-            let (run, seen) = watch(|| explore(&cone, &shared, caps));
-            (cone, shared, run, seen)
+        // Each cone is planned on its own system, so the cones are planned side by side.
+        let planned = in_parallel(groups, jobs(), |(cone, shared)| {
+            let (plan, seen) = watch(|| plan(&cone, &shared, caps));
+            (cone, shared, plan, seen)
         });
+        // Distinct cones can reduce to one system (#296): such a cone is explored once.
+        let twins: Vec<Option<usize>> = (0..planned.len())
+            .map(|i| (0..i).find(|&j| planned[j].2 == planned[i].2))
+            .collect();
+        // The cones with a plan of their own run side by side; the runs come back in cone
+        // order, and each is what it is alone.
+        let ran = in_parallel(
+            planned.into_iter().zip(twins).collect(),
+            jobs(),
+            |((cone, shared, plan, planning), twin)| {
+                let ran = match twin {
+                    Some(first) => Ran::Twin(first, Box::new(plan)),
+                    None => {
+                        let (run, seen) = watch(|| Arc::new(plan.run()));
+                        Ran::Own(run, seen)
+                    }
+                };
+                (cone, shared, ran, planning)
+            },
+        );
         // Under a memory limit the result is the one of the cones run one at a time in cone
         // order, each with the room the results before it leave. A cone whose run side by
         // side met a fuller pool, or reached past that room, runs again alone with it.
@@ -363,29 +442,54 @@ impl TransitionSystem {
         // stays near the limit. A stopped cone of entity targets alone leaves no result
         // under `release`: its findings are read at once, and its run is released
         // (`ComponentRun::release`), so the cones after it have the room it held.
-        let ran: Vec<_> = ran
-            .into_iter()
-            .map(|(cone, shared, run, seen)| {
-                let run = (!seen.crowded).then_some(run);
-                (cone, shared, run, seen.peak)
-            })
-            .collect();
         let mut held = 0u64;
-        let mut cones = Vec::with_capacity(ran.len());
+        let mut cones: Vec<ConeRun> = Vec::with_capacity(ran.len());
+        // By cone: the peak of the run side by side it took, `None` when it ran again.
+        let mut took: Vec<Option<u64>> = Vec::with_capacity(ran.len());
         // By cone: the findings of a released cone, read before its release.
         let mut reads: Reads = HashMap::new();
-        for (cone, shared, run, peak) in ran {
-            let run = match (caps.memory, run) {
-                (None, Some(run)) => run,
+        for (cone, shared, ran, planning) in ran {
+            // The run side by side, and the most bytes planning and running it took.
+            let (run, peak, own) = match ran {
+                Ran::Own(run, seen) => {
+                    let run = (!planning.crowded && !seen.crowded).then_some(run);
+                    (run, planning.peak.max(seen.peak), Some(seen.peak))
+                }
+                // The first cone's run is the run of this cone's system, caps and checks,
+                // when it is the one side by side and complete: a run that stopped may have
+                // been released, and is not one to share.
+                Ran::Twin(first, _plan) => {
+                    let run = (took[first].filter(|_| !planning.crowded))
+                        .filter(|_| cones[first].run.complete)
+                        .map(|peak| (Arc::clone(&cones[first].run), peak));
+                    #[cfg(feature = "shadow")]
+                    if let Some((run, _)) = &run {
+                        shadow_shared_cone(&_plan, run);
+                    }
+                    let peak = run
+                        .as_ref()
+                        .map_or(planning.peak, |r| planning.peak.max(r.1));
+                    (run.map(|r| r.0), peak, None)
+                }
+            };
+            // Whether the cone took the run side by side.
+            let (run, side) = match (caps.memory, run) {
+                (None, Some(run)) => (run, true),
                 (Some(pool), run) => {
                     let room = pool.room().saturating_sub(held);
                     match run.filter(|_| peak <= room) {
-                        Some(run) => run,
-                        None => explore(&cone, &shared, caps.charged_to(pool.with_room(room))),
+                        Some(run) => (run, true),
+                        None => {
+                            let caps = caps.charged_to(pool.with_room(room));
+                            (Arc::new(plan(&cone, &shared, caps).run()), false)
+                        }
                     }
                 }
-                (None, None) => unreachable!("only a run charged to a pool is crowded"),
+                // Only a run charged to a pool is crowded: the first cone of this one's plan
+                // stopped, and this one runs on its own.
+                (None, None) => (Arc::new(plan(&cone, &shared, caps).run()), false),
             };
+            took.push(own.filter(|_| side));
             let mut cone = ConeRun { cone, run };
             let entities: Option<Vec<EntId>> = (shared.iter())
                 .map(|t| match t {
@@ -393,6 +497,8 @@ impl TransitionSystem {
                     _ => None,
                 })
                 .collect();
+            // A run a cone shares with an earlier one counts in `held` again, as the run of
+            // its own would: the room each cone after it runs in is the one it had before.
             match (entities, caps.memory) {
                 (Some(entities), Some(pool)) if release && !cone.run.complete => {
                     let read = self.read_and_release(&mut cone, &entities, caps, pool, held);
@@ -432,7 +538,9 @@ impl TransitionSystem {
             .map(|&e| (e, self.read_entity(e, cone)))
             .collect();
         let plain = cone.run.states.len();
-        cone.run.release();
+        Arc::get_mut(&mut cone.run)
+            .expect("a stopped cone's run is its own")
+            .release();
         // Under `--symmetry always` the cone runs again up to symmetry in the
         // room its plain run held, and a run that completes decides its findings.
         // A cone whose plain run left nothing open keeps that run's findings.
@@ -757,7 +865,7 @@ impl TransitionSystem {
     /// graph, so a stopped cone of the entity pass is released once this is read
     /// (`ComponentRun::release`).
     fn read_entity(&self, e: EntId, cone: &ConeRun) -> EntityRead {
-        let run = &cone.run;
+        let run: &ComponentRun = &cone.run;
         debug_assert!(!run.checks_failed, "an entity cone runs to the end");
         let local = run.system.local_entity(self.entity(e).key);
         let mut findings = run.system.state_model_findings(local, &run.graph());
@@ -958,7 +1066,7 @@ impl TransitionSystem {
     /// cap that left the verdict of an invariant or an assert incomplete. A `can_reach` cone
     /// that stopped is undecided instead (`explore_targets_with`).
     fn verdict(&self, target: Target, cone: &ConeRun, caps: Caps) -> Vec<Diag> {
-        let run = &cone.run;
+        let run: &ComponentRun = &cone.run;
         debug_assert!(
             !matches!(target, Target::Entity(_)),
             "an entity target has no verdict"

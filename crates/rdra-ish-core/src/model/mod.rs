@@ -234,7 +234,7 @@ pub struct Share {
 
 /// The published surface of a model, in declaration order. Each element is exposed at most
 /// once and each entity shared at most once; `DuplicateExposure` rejects a second line.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Publication {
     pub exposures: Vec<Exposure>,
     pub shares: Vec<Share>,
@@ -284,7 +284,7 @@ pub struct CombinesDecl {
 }
 
 /// セマンティックモデル
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SemanticModel {
     pub actors: SlotMap<ActorKey, Actor>,
     pub ext_systems: SlotMap<ExtSystemKey, ExtSystem>,
@@ -389,6 +389,17 @@ pub struct SemanticModel {
 pub struct ResolvedRefs(
     std::sync::Mutex<std::collections::HashMap<(SourceId, usize, usize), &'static str>>,
 );
+
+/// A copy holds the references resolved so far, and records its own from then on.
+impl Clone for ResolvedRefs {
+    fn clone(&self) -> Self {
+        let map = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ResolvedRefs(std::sync::Mutex::new(map.clone()))
+    }
+}
 
 impl ResolvedRefs {
     pub(crate) fn record(

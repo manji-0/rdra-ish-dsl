@@ -227,6 +227,9 @@ pub struct Pool {
     lost: AtomicUsize,
     timed_out: AtomicUsize,
     longest_ms: AtomicU64,
+    /// Each lost job: why, after how long, its arguments, and the end of what it wrote to
+    /// stderr, so a run that loses one says which and why.
+    losses: Mutex<Vec<String>>,
 }
 
 #[derive(Default)]
@@ -255,6 +258,7 @@ impl Pool {
             lost: AtomicUsize::new(0),
             timed_out: AtomicUsize::new(0),
             longest_ms: AtomicU64::new(0),
+            losses: Mutex::new(Vec::new()),
         }
     }
 
@@ -281,6 +285,10 @@ impl Pool {
             }
             Err(lost) => {
                 self.lost.fetch_add(1, Ordering::SeqCst);
+                self.losses
+                    .lock()
+                    .unwrap()
+                    .push(loss(&lost, sent.elapsed(), job));
                 if matches!(lost, Lost::TimedOut) {
                     self.timed_out.fetch_add(1, Ordering::SeqCst);
                 }
@@ -357,6 +365,11 @@ impl Pool {
         counts.lost == counts.timed_out && (jvms.off.is_none() || jvms.off_by_time)
     }
 
+    /// Each job the pool lost, as `loss` writes it.
+    pub fn losses(&self) -> Vec<String> {
+        self.losses.lock().unwrap().clone()
+    }
+
     pub fn counts(&self) -> Counts {
         Counts {
             jvms: self.started.load(Ordering::SeqCst),
@@ -366,6 +379,22 @@ impl Pool {
             longest_ms: self.longest_ms.load(Ordering::SeqCst),
         }
     }
+}
+
+/// A lost job, for a report: why, after how long, the job's arguments, and the last lines
+/// of the stderr it wrote, where a JVM that ran out of memory or called `System.exit` says so.
+fn loss(lost: &Lost, waited: Duration, job: &Job) -> String {
+    let args: Vec<String> = (job.args.iter())
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let stderr = std::fs::read_to_string(job.stderr).unwrap_or_default();
+    let lines: Vec<&str> = stderr.lines().collect();
+    let tail = lines[lines.len().saturating_sub(10)..].join("\n");
+    format!(
+        "{lost:?} after {} ms: {}\n  stderr tail:\n{tail}",
+        waited.as_millis(),
+        args.join(" ")
+    )
 }
 
 /// The driver's launcher on PATH, unless `RDRA_TLC_BATCH=0`.

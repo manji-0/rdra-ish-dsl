@@ -1168,10 +1168,10 @@ Entity lines that name each rule or reason:
     Loan[4] moves
     Member[2] moves
 == samples/formal-verification/refines_order.rdra
-  [entity Order, Forbidden_Order_0, AfterAssert_Confirm_0] unreduced
+  [entity Order, Forbidden_Order_0, AfterAssert_Confirm_0, property PlacedConfirmed, property OrderConfirmed] unreduced
     Order[2] moves
 == samples/formal-verification/refines_order_protocol.rdra
-  [entity Order] unreduced
+  [entity Order, Forbidden_Order_0, property PlacedConfirmed] unreduced
     Order[2] moves
 == samples/formal-verification-fail/order.rdra
   [entity Order, Inv_Order_0] unreduced

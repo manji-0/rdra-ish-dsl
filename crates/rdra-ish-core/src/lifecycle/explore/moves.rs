@@ -1,6 +1,7 @@
 //! Initial states, bindings, successors, and the moves from a state.
 
 use crate::lifecycle::narrow::id8;
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 use crate::lifecycle::expr::{Env, State, StateSlice};
@@ -9,8 +10,9 @@ use crate::lifecycle::types::{
 };
 use crate::lifecycle::TransitionSystem;
 
-use super::plan::Plan;
-use super::successor::Successor;
+use super::plan::{Masks, Plan, MASK_PARAMS};
+use super::step_cache::{self, Look, StepCache};
+use super::successor::{Fork, Successor, Values};
 use super::{Move, Moves};
 
 #[cfg(any(debug_assertions, feature = "shadow"))]
@@ -93,7 +95,7 @@ impl TransitionSystem {
     /// The slots param `p` may bind in `state` before any guard reads it, lowest first: those
     /// whose `exists` var holds what the param's role binds (`ParamRole::binds_exists`), and
     /// of those only the lowest for a `New` param.
-    fn candidate_slots<'a>(
+    pub(super) fn candidate_slots<'a>(
         &'a self,
         p: &Param,
         state: &'a StateSlice,
@@ -113,7 +115,7 @@ impl TransitionSystem {
 
     /// The bindings of `action` in `state` before any guard reads them: each param on one of
     /// its `candidate_slots`, the last param varying fastest. `each_planned` falls back to it
-    /// past 16 slots or params, and the guard scan reads it.
+    /// past `MASK_SLOTS` slots or `MASK_PARAMS` params, and the guard scan reads it.
     pub(super) fn bindings(&self, action: &Action, state: &StateSlice) -> Vec<Vec<u8>> {
         self.bindings_for(action, state, false)
     }
@@ -165,26 +167,42 @@ impl TransitionSystem {
     }
 
     /// Calls `found` with each of the `bindings` of `action` in `state` whose pre-guards hold,
-    /// in `bindings` order. A build with debug assertions or the `shadow` feature checks the
-    /// result against the reference twin: `bindings` filtered by `pre_guards_hold`.
+    /// in `bindings` order, reading the param masks of `masks`, all of `state` and of this
+    /// system's tests. A build with
+    /// debug assertions or the `shadow` feature checks the result against two twins: the
+    /// masks of `action` alone (`each_planned`, `reference.rs`), and `bindings` filtered by
+    /// `pre_guards_hold`.
     fn each_enabled(
         &self,
         action: &Action,
         plan: &Plan,
+        masks: &mut Masks,
         state: &StateSlice,
         found: impl FnMut(&[u8]),
     ) {
         #[cfg(not(any(debug_assertions, feature = "shadow")))]
-        self.each_planned(action, plan, state, found);
+        self.each_masked(action, plan, masks, state, found);
         #[cfg(any(debug_assertions, feature = "shadow"))]
         {
             let mut found = found;
             let mut got: Vec<Box<[u8]>> = Vec::new();
-            self.each_planned(action, plan, state, |params| got.push(params.into()));
+            self.each_masked(action, plan, masks, state, |params| got.push(params.into()));
+            let mut planned: Vec<Box<[u8]>> = Vec::new();
+            reference::each_planned(self, action, plan, state, |params| {
+                planned.push(params.into())
+            });
+            assert!(
+                got == planned,
+                "shadow: each_masked({}) in state {:?}: masked {got:?}, each_planned {planned:?}",
+                action.name,
+                &state.0
+            );
+            #[cfg(feature = "shadow")]
+            crate::shadow::compared(crate::shadow::Twin::EnableMask);
             let want = reference::enabled_bindings(self, action, state);
             assert!(
-                got == want,
-                "shadow: each_enabled({}) in state {:?}: planned {got:?}, reference {want:?}",
+                planned == want,
+                "shadow: each_enabled({}) in state {:?}: planned {planned:?}, reference {want:?}",
                 action.name,
                 &state.0
             );
@@ -194,47 +212,46 @@ impl TransitionSystem {
         }
     }
 
-    /// `each_enabled` as `plan` reads the guards: a slot that fails its param's row tests is
-    /// no candidate, and a candidate is enabled when the rest of the pre-state guards hold.
-    /// The row tests are conjuncts of the guards that read that slot alone, so dropping the
-    /// slot drops only bindings the guards reject, and the rest keep their order. It walks the
-    /// choices in buffers on the stack, so a state where the action cannot run costs no
-    /// allocation.
-    pub(super) fn each_planned(
+    /// The enabled bindings of `action` as `plan` reads the guards, each param's candidates
+    /// the mask of its `SlotTest` (#713): a slot that fails its param's row tests is no
+    /// candidate, and a candidate is enabled when the rest of the pre-state guards hold. The
+    /// masks are `masks`, shared by every action read in `state`, so a test two params have
+    /// in common is computed once per state, and an action with a param no slot passes is
+    /// turned down after reading one held mask. It walks the choices in buffers on the stack,
+    /// so a state where the action cannot run costs no allocation.
+    pub(super) fn each_masked(
         &self,
         action: &Action,
         plan: &Plan,
+        masks: &mut Masks,
         state: &StateSlice,
         mut found: impl FnMut(&[u8]),
     ) {
-        const MAX: usize = 16;
-        let count = action.params.len();
-        if self.most_slots() > MAX || count > MAX {
+        let Some(tests) = plan.tests.as_deref() else {
             for params in self.bindings(action, state) {
                 if self.pre_guards_hold(action, state, &params) {
                     found(&params);
                 }
             }
             return;
-        }
-        // Per param: how many candidate slots it has, and the slots, lowest first.
-        let mut choices = [(0usize, [0u8; MAX]); MAX];
-        for (i, (p, (n, list))) in action.params.iter().zip(&mut choices).enumerate() {
-            for s in self.candidate_slots(p, state) {
-                if plan.row_holds(i, state, usize::from(s)) {
-                    list[*n] = s;
-                    *n += 1;
-                }
-            }
-            if *n == 0 {
+        };
+        let count = tests.len();
+        // Every param has a candidate, or the action cannot run: read before anything is
+        // written, so an action that cannot run writes nothing.
+        for &t in tests {
+            if masks.of(t, state) == 0 {
                 return;
             }
         }
-        let choices = &choices[..count];
-        let mut at = [0usize; MAX];
-        let mut params = [0u8; MAX];
-        for (param, (_, list)) in params.iter_mut().zip(choices) {
-            *param = list[0];
+        // Per param: its candidate slots, bit `s` for slot `s`, each now held.
+        let mut of = [0u64; MASK_PARAMS];
+        for (mask, &t) in of.iter_mut().zip(tests) {
+            *mask = masks.of(t, state);
+        }
+        let of = &of[..count];
+        let mut params = [0u8; MASK_PARAMS];
+        for (param, mask) in params.iter_mut().zip(of) {
+            *param = lowest(*mask);
         }
         loop {
             if self.rest_holds(plan, state, &params[..count]) {
@@ -247,19 +264,18 @@ impl TransitionSystem {
                     return;
                 }
                 i -= 1;
-                at[i] += 1;
-                if at[i] < choices[i].0 {
-                    params[i] = choices[i].1[at[i]];
+                let above = of[i] & (u64::MAX << params[i] << 1);
+                if above != 0 {
+                    params[i] = lowest(above);
                     break;
                 }
-                at[i] = 0;
-                params[i] = choices[i].1[0];
+                params[i] = lowest(of[i]);
             }
         }
     }
 
     /// Whether the pre-state guards `plan` leaves to `eval` hold.
-    fn rest_holds(&self, plan: &Plan, state: &StateSlice, params: &[u8]) -> bool {
+    pub(super) fn rest_holds(&self, plan: &Plan, state: &StateSlice, params: &[u8]) -> bool {
         let mut env = Env::new(params);
         #[cfg(feature = "perf")]
         return (plan.pre.iter().zip(&plan.pre_kinds)).all(|(pred, kind)| {
@@ -284,23 +300,43 @@ impl TransitionSystem {
     /// hands it on before the post-guards: one, or one per value of each choice the effects
     /// leave open. `next` is the only handle this function has that can write a state, and
     /// it holds every write to the cells of `action_writes` (`Successor`).
-    fn each_successor<F: FnMut(&mut State)>(
+    fn each_successor<'a, F: FnMut(&mut State)>(
         &self,
-        action: &Action,
+        action: &'a Action,
         params: &[u8],
         s: &StateSlice,
         mut next: Successor<'_, F>,
     ) {
         let slot = |p: u8| usize::from(params[usize::from(p)]);
-        let mut deleted: Vec<u8> = Vec::new();
-        let mut choices: Vec<(VarId, u8, Vec<Value>)> = Vec::new();
+        let deletes = || {
+            (action.effects.iter()).filter_map(|eff| match eff {
+                Effect::Delete { param } => Some(*param),
+                _ => None,
+            })
+        };
+        // The choices the effects leave open, in effect order: on the stack up to `FEW`.
+        const FEW: usize = 8;
+        let mut few = [Fork::NONE; FEW];
+        let mut many: Vec<Fork<'_>> = Vec::new();
+        let mut count = 0;
+        let mut choose = |fork: Fork<'a>| {
+            if count < FEW {
+                few[count] = fork;
+            } else {
+                if many.is_empty() {
+                    many.extend_from_slice(&few);
+                }
+                many.push(fork);
+            }
+            count += 1;
+        };
         for eff in &action.effects {
             match eff {
                 Effect::Create { param } => {
                     let e = action.params[usize::from(*param)].entity;
                     next.set(self, self.entity(e).exists, slot(*param), Value::PRESENT);
                 }
-                Effect::Delete { param } => deleted.push(*param),
+                Effect::Delete { .. } => {}
                 Effect::Assign {
                     var, param, rhs, ..
                 } => {
@@ -319,15 +355,22 @@ impl TransitionSystem {
                         (None, _) => {}
                         (Some(to), None) => next.set(self, *var, slot(*param), to),
                         // A choice forks after every other effect, so each arm carries them.
-                        (Some(first), Some(second)) => {
-                            let tos = [first, second].into_iter().chain(tos).collect();
-                            choices.push((*var, *param, tos));
-                        }
+                        (Some(_), Some(_)) => choose(Fork {
+                            var: *var,
+                            param: *param,
+                            slot: slot(*param),
+                            values: Values::Arms { arms, from },
+                        }),
                     }
                 }
                 Effect::Choose {
                     var, param, values, ..
-                } => choices.push((*var, *param, values.iter().map(|c| c.value).collect())),
+                } => choose(Fork {
+                    var: *var,
+                    param: *param,
+                    slot: slot(*param),
+                    values: Values::Listed(values),
+                }),
                 Effect::Tick => {
                     let now = self.now.expect("tick without a clock");
                     let v = s.get(self, now, 0);
@@ -335,7 +378,7 @@ impl TransitionSystem {
                 }
             }
         }
-        for &p in &deleted {
+        for p in deletes() {
             let e = action.params[usize::from(p)].entity;
             let decl = self.entity(e);
             // A deleted row keeps its keys: it names the rows it named, so a later step that
@@ -346,14 +389,22 @@ impl TransitionSystem {
             }
             next.set(self, decl.exists, slot(p), Value::DELETED);
         }
-        choices.retain(|(_, p, _)| !deleted.contains(p));
-        if choices.is_empty() {
+        let forks = match count {
+            0..=FEW => &mut few[..count],
+            _ => &mut many[..],
+        };
+        // A deleted row's choices are not made.
+        let mut kept = 0;
+        for i in 0..forks.len() {
+            if !deletes().any(|p| p == forks[i].param) {
+                forks[kept] = forks[i];
+                kept += 1;
+            }
+        }
+        if kept == 0 {
             return next.finish();
         }
-        let choices = (choices.into_iter())
-            .map(|(var, p, values)| (var, slot(p), values))
-            .collect();
-        next.fork(self, choices);
+        next.fork(self, &forks[..kept]);
     }
 
     /// Every move from `s`, in BFS order: actions by index, then `bindings`, then the
@@ -369,48 +420,138 @@ impl TransitionSystem {
     pub(crate) fn moves_into(&self, s: &StateSlice, scratch: &mut State, out: &mut Moves) {
         #[cfg(feature = "perf")]
         super::perf::expanded();
-        self.moves_of_into(s, true, scratch, out);
+        self.moves_of_into(s, true, scratch, None, out);
+    }
+
+    /// `moves_into`, each action's moves taken from `cache` where it holds them and recorded
+    /// in it where it does not (`step_cache.rs`): the same moves, in the same order.
+    pub(super) fn moves_cached_into(
+        &self,
+        s: &StateSlice,
+        scratch: &mut State,
+        cache: &mut StepCache,
+        out: &mut Moves,
+    ) {
+        #[cfg(feature = "perf")]
+        super::perf::expanded();
+        self.moves_of_into(s, true, scratch, Some(cache), out);
     }
 
     /// Calls `found` with each move from `s` of an action `skip` does not name, without the
-    /// reduction: its action, its params, and its successor, which `found` may change.
+    /// reduction: its action, its params, and its successor, which `found` may change. With
+    /// `cache`, an action's moves are taken from it when it holds them, and recorded in it
+    /// when it does not (`step_cache.rs`); either way `found` gets the moves `each_step`
+    /// hands on, in its order. A debug or `shadow` build holds each hit to `each_step`
+    /// (`step_cache/reference.rs`).
     pub(crate) fn each_raw_move(
         &self,
         s: &StateSlice,
         skip: impl Fn(ActId) -> bool,
         scratch: &mut State,
+        mut cache: Option<&mut StepCache>,
         mut found: impl FnMut(ActId, &[u8], &mut State),
     ) {
-        let plans = self.plans();
-        for (ai, (action, plan)) in self.actions.iter().zip(plans).enumerate() {
+        let (actions, plans) = (&self.actions, self.plans());
+        let mut masks = Masks::new(self.planned());
+        if let Some(cache) = cache.as_deref_mut() {
+            cache.start(self);
+        }
+        // Over the actions and their plans together, as before the cache: a system whose
+        // actions changed after its plans were made walks only the actions it has.
+        for (ai, (action, plan)) in actions.iter().zip(plans).enumerate() {
             let act = ActId::at(ai);
             if skip(act) {
                 continue;
             }
-            self.each_enabled(action, plan, s, |params| {
-                let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
-                    let holds = {
-                        let mut env = Env {
-                            next: Some(next),
-                            ..Env::new(params)
-                        };
-                        plan.post.iter().all(|&g| {
-                            #[cfg(feature = "perf")]
-                            return super::perf::evaluated(super::perf::Kind::Post, || {
-                                self.eval(&action.guards[g].pred, s, &mut env)
-                            });
-                            #[cfg(not(feature = "perf"))]
-                            self.eval(&action.guards[g].pred, s, &mut env)
-                        })
-                    };
-                    if holds {
-                        #[cfg(any(debug_assertions, feature = "shadow"))]
-                        self.check_writes(act, s, next);
-                        found(act, params, next);
-                    }
-                });
-                self.each_successor(action, params, s, next);
+            let Some(cache) = cache.as_deref_mut() else {
+                self.each_step(act, &mut masks, s, scratch, None, &mut found);
+                continue;
+            };
+            let look = cache.look(ai, plan, s);
+            #[cfg(feature = "perf")]
+            super::perf::stepped(match look {
+                Look::Hit(_) => 0,
+                Look::Miss => 1,
+                Look::Off => 2,
             });
+            match look {
+                Look::Hit(moves) => {
+                    #[cfg(any(debug_assertions, feature = "shadow"))]
+                    step_cache::reference::check_hit(self, act, &mut masks, s, scratch, moves);
+                    let params = action.params.len();
+                    step_cache::each_cached(moves, params, s, scratch, |params, next| {
+                        found(act, params, next)
+                    });
+                }
+                Look::Miss => {
+                    let (log, moves) = cache.recorder();
+                    self.each_step(
+                        act,
+                        &mut masks,
+                        s,
+                        scratch,
+                        Some(log),
+                        |act, params, next| {
+                            step_cache::record(log, moves, params, next);
+                            found(act, params, next)
+                        },
+                    );
+                    cache.store();
+                }
+                Look::Off => self.each_step(act, &mut masks, s, scratch, None, &mut found),
+            }
         }
     }
+
+    /// Calls `found` with each move of `act` from `s`: each binding `each_enabled` finds, in
+    /// its order, and each successor `each_successor` hands on whose post-state guards hold.
+    /// With `log`, each binding's writes are logged there (`Successor::logged`), the log
+    /// emptied before each binding.
+    pub(super) fn each_step(
+        &self,
+        act: ActId,
+        masks: &mut Masks,
+        s: &StateSlice,
+        scratch: &mut State,
+        log: Option<&RefCell<Vec<u32>>>,
+        mut found: impl FnMut(ActId, &[u8], &mut State),
+    ) {
+        let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
+        self.each_enabled(action, plan, masks, s, |params| {
+            if let Some(log) = log {
+                log.borrow_mut().clear();
+            }
+            let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
+                let holds = {
+                    let mut env = Env {
+                        next: Some(next),
+                        ..Env::new(params)
+                    };
+                    plan.post.iter().all(|&g| {
+                        #[cfg(feature = "perf")]
+                        return super::perf::evaluated(super::perf::Kind::Post, || {
+                            self.eval(&action.guards[g].pred, s, &mut env)
+                        });
+                        #[cfg(not(feature = "perf"))]
+                        self.eval(&action.guards[g].pred, s, &mut env)
+                    })
+                };
+                if holds {
+                    #[cfg(any(debug_assertions, feature = "shadow"))]
+                    self.check_writes(act, s, next);
+                    found(act, params, next);
+                }
+            })
+            .logged(log);
+            self.each_successor(action, params, s, next);
+        });
+    }
+}
+
+/// The lowest slot of a mask that has one.
+#[inline]
+#[allow(clippy::cast_possible_truncation)]
+pub(super) fn lowest(mask: u64) -> u8 {
+    // At most 63.
+    mask.trailing_zeros() as u8
 }

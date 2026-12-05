@@ -1,12 +1,25 @@
-// expect refines: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0
-// expect refines --instance-count 2: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0
+// expect verify: ok; transferred: Forbidden_Order_0 PlacedConfirmed
+// expect verify --no-refines-skip: ok
+// expect refines: ok refinement=invariant-any-rows; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed; for any rows: Forbidden_Order_0
+// expect refines --instance-count 2: ok refinement=invariant-any-rows; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed; for any rows: Forbidden_Order_0
+// expect refines --bounded: ok refinement=invariant-bounded; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
 // The protocol level of refines_order.rdra (#683): placing and confirming each send a
 // request and wait for the answer. Sending is a stutter of the use-case level, and receiving
-// the answer is its step. `rdra-ish refines` checks the refinement: every reachable step of
-// this model is a step of refines_order.rdra on `status` and `paid`, or leaves them unchanged.
+// the answer is its step. `rdra-ish refines` checks the refinement: every step of this model
+// is a step of refines_order.rdra on `status` and `paid`, or leaves them unchanged. The
+// invariant, that an order waits for a confirmation only once it is paid, lets it check this
+// action by action, with z3, for any number of rows: RecvConfirmOk does not read `paid`, and
+// Confirm needs it, so the step maps only on the states the invariant keeps.
 // It then transfers that model's rules here, read on `status` and `paid`: no draft order of
-// this model is paid, and every step of RecvConfirmOk that confirms the order leaves it
-// confirmed, though this model states neither.
+// this model is paid, for any number of rows, since z3 proves that rule of that model too;
+// and every step of RecvConfirmOk that confirms the order leaves it confirmed, though this
+// model states neither. The variant, the orders with no request out, falls on each send, so
+// the sends cannot run forever, and that model's liveness transfers too: under WF_vars(Next)
+// every placed order of this model is confirmed in the end.
+// This model also states two of that model's checks itself: the rule that no draft order is
+// paid, and that a placed order is confirmed in the end. Each is, read through the mapping,
+// that model's check, so `verify` leaves both to the refinement and prints each
+// `transferred: ...: ok (by refinement: ...)`; `verify --no-refines-skip` explores them here.
 entity Order "Order" {
   id: Int @pk
   status: Enum(draft, placed, confirmed) @default(draft)
@@ -58,6 +71,11 @@ transitions(SendConfirm, Order.request, idle -> waiting)
 transitions(RecvConfirmOk, Order.request, waiting -> idle)
 transitions(RecvConfirmOk, Order.status, placed -> confirmed)
 
+forbidden(Order, Order.status == draft, Order.paid == true)
+
+property PlacedConfirmed
+  leads_to(Order.status == placed, Order.status == confirmed)
+
 refines("refines_order.rdra")
   .maps(Order, Order)
   .maps(Order.status, Order.status)
@@ -67,3 +85,6 @@ refines("refines_order.rdra")
   .maps(Pay, Pay)
   .maps(RecvConfirmOk, Confirm)
   .stutter(SendPlace, SendConfirm)
+  .variant(Order.request == idle)
+  .invariant(Order.paid == true)
+  .when(Order.request == waiting, Order.status == placed)

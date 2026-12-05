@@ -12,6 +12,9 @@ use super::TransitionSystem;
 use crate::lifecycle::narrow::{id32, id8};
 use crate::model::ConditionKey;
 
+#[cfg(feature = "shadow")]
+mod reference;
+
 /// A guarded arm `(from, to, site, conditions)`; a chosen value has no `from`.
 type GuardedArm<'a> = (
     Option<Value>,
@@ -344,26 +347,16 @@ impl TransitionSystem {
         if open.is_empty() {
             return Vec::new();
         }
-        let n = g.states.len();
-        let adjacency = g.adjacency();
-        // Each cell read from the packed states alone.
-        let exists = self.offset(self.entity(e).exists);
-        let present = |at: usize, k: usize| g.states.cell(at, exists + k) == Value::PRESENT.0;
+        let mut adjacency = g.backward();
+        let firsts = self.first_stuck(e, &open, g, &adjacency);
+        #[cfg(feature = "shadow")]
+        reference::check_first_stuck(self, e, &open, g, &adjacency, &firsts);
         let mut out = Vec::new();
-        let columns = self.leave_columns(e, &open, g, &adjacency);
-        for (var, value, exits) in open {
-            let (_, leave) = columns.iter().find(|(v, _)| *v == var).expect("a column");
-            let stuck = |at: usize, k: usize| {
-                present(at, k)
-                    && g.states.cell(at, self.offset(var) + k) == value.0
-                    && !leave[k][at]
-            };
-            let first = (0..self.slots(e))
-                .filter_map(|k| (0..n).find(|&at| stuck(at, k)).map(|at| (at, k)))
-                .min();
+        for ((var, value, exits), first) in open.into_iter().zip(firsts) {
             let progress = match first {
                 None => Progress::Leaves,
                 Some((at, k)) => {
+                    g.forward(&mut adjacency);
                     let held = adjacency.forward_from(id32(at), |_| true);
                     let held: Vec<(Unpacked, u8)> = (held.iter())
                         .map(|&i| (g.states.at(i as usize), id8(k)))
@@ -383,82 +376,60 @@ impl TransitionSystem {
         out
     }
 
-    /// Per column of `open`, in the order they first appear, and per slot `k` of `e`: which
-    /// states can leave the column's value at `k` (`can_leave`). The columns and slots are
-    /// independent, so they run side by side on the helpers the process has to spare
-    /// (`parallel::Helpers`): on the largest cone of food-permit-ops this runs after the BFS
-    /// on its own, on the run's critical path (#296 item 3.1 part 3). A `shadow` build holds
-    /// the result to the one computed a column and slot after another.
-    fn leave_columns(
+    /// Per entry `(var, value, _)` of `open`, the least `(at, k)`, by state and then slot,
+    /// where slot `k` of `e` is present at `value` in `states[at]` and no path changes `var` at
+    /// `k` or deletes `k` (`can_leave`); `None` where every such instance leaves. Each column
+    /// and slot runs on its own, side by side on the helpers the process has to spare
+    /// (`parallel::Helpers`): on the largest cone of food-permit-ops this runs after the BFS on
+    /// its own, on the run's critical path (#296 item 3.1 part 3). It reads the two cells of a
+    /// column and slot of every state once, into a byte per state (`States::column`), not a
+    /// cell of a packed row per edge read. A `shadow` build holds the result to
+    /// `reference::first_stuck`, the cells read per edge and per state from the packed rows.
+    fn first_stuck(
         &self,
         e: EntId,
         open: &[(VarId, Value, Vec<ExitArm>)],
         g: &Graph,
         adjacency: &Adjacency,
-    ) -> Vec<(VarId, Vec<Vec<bool>>)> {
+    ) -> Vec<Option<(usize, usize)>> {
         let mut vars: Vec<VarId> = Vec::new();
         for &(var, _, _) in open {
             if !vars.contains(&var) {
                 vars.push(var);
             }
         }
-        let slots = self.slots(e);
         let pairs: Vec<(VarId, usize)> = (vars.iter())
-            .flat_map(|&var| (0..slots).map(move |k| (var, k)))
+            .flat_map(|&var| (0..self.slots(e)).map(move |k| (var, k)))
             .collect();
+        let exists = self.offset(self.entity(e).exists);
         let helpers = crate::parallel::Helpers::take();
         let threads = helpers.count() + 1;
-        let mut leave = crate::parallel::in_parallel(pairs, threads, |(var, k)| {
-            self.can_leave(e, var, k, g, adjacency)
-        })
-        .into_iter();
+        let found = crate::parallel::in_parallel(pairs.clone(), threads, |(var, k)| {
+            let present = g.states.column(exists + k);
+            let cells = g.states.column(self.offset(var) + k);
+            let leave = leave_cells(g, adjacency, &present, &cells);
+            let stuck = |at: usize, value: Value| {
+                present[at] == Value::PRESENT.0 && cells[at] == value.0 && !leave[at]
+            };
+            (open.iter())
+                .map(|&(v, value, _)| match v == var {
+                    true => (0..present.len()).find(|&at| stuck(at, value)),
+                    false => None,
+                })
+                .collect::<Vec<Option<usize>>>()
+        });
         drop(helpers);
-        let columns: Vec<(VarId, Vec<Vec<bool>>)> = (vars.into_iter())
-            .map(|var| (var, leave.by_ref().take(slots).collect()))
-            .collect();
-        #[cfg(feature = "shadow")]
-        {
-            for (var, column) in &columns {
-                for (k, states) in column.iter().enumerate() {
-                    assert!(
-                        *states == self.can_leave(e, *var, k, g, adjacency),
-                        "shadow: leave_columns({e:?}): column {var:?} at slot {k} differs"
-                    );
+        let mut firsts: Vec<Option<(usize, usize)>> = vec![None; open.len()];
+        for (&(_, k), per) in pairs.iter().zip(found) {
+            for (first, at) in firsts.iter_mut().zip(per) {
+                if let Some(at) = at {
+                    if first.is_none_or(|f| (at, k) < f) {
+                        *first = Some((at, k));
+                    }
                 }
             }
-            crate::shadow::compared(crate::shadow::Twin::LeaveColumns);
         }
-        columns
-    }
-
-    /// Which states have a path that changes `var` at slot `k` of `e` or deletes `k`: the
-    /// sources of such edges, and, backwards, every state with `k` present that steps into one.
-    pub(crate) fn can_leave(
-        &self,
-        e: EntId,
-        var: VarId,
-        k: usize,
-        g: &Graph,
-        adjacency: &Adjacency,
-    ) -> Vec<bool> {
-        let mut leave = vec![false; g.states.len()];
-        let mut stack = Vec::new();
-        // The two cells read, each from the packed states alone.
-        let (exists, cell) = (self.offset(self.entity(e).exists) + k, self.offset(var) + k);
-        let present = |at: u32| g.states.cell(at as usize, exists) == Value::PRESENT.0;
-        // `for_each` folds a run's edges a state at a time (`EdgeIter::fold`).
-        g.edges().for_each(|(from, to, _)| {
-            if leave[from as usize] || !present(from) {
-                return;
-            }
-            let value = |at: u32| g.states.cell(at as usize, cell);
-            if !present(to) || value(to) != value(from) {
-                leave[from as usize] = true;
-                stack.push(from);
-            }
-        });
-        adjacency.mark_backward(&mut leave, stack, present);
-        leave
+        firsts
     }
 
     /// The `Deadlock` of slot `k` at `value`, each exit with what blocks it over `held`, the
@@ -785,4 +756,25 @@ impl TransitionSystem {
             into,
         }
     }
+}
+
+/// `can_leave` on the cells of one column and slot read into a byte per state: `present[at]`
+/// is the slot's `exists` cell in `states[at]` and `cells[at]` the column's. Which states have
+/// a path that changes the column at the slot or deletes it.
+fn leave_cells(g: &Graph, adjacency: &Adjacency, present: &[u8], cells: &[u8]) -> Vec<bool> {
+    let mut leave = vec![false; present.len()];
+    let mut stack = Vec::new();
+    let held = |at: u32| present[at as usize] == Value::PRESENT.0;
+    // `for_each` folds a run's edges a state at a time (`EdgeIter::fold`).
+    g.pairs().for_each(|(from, to)| {
+        if leave[from as usize] || !held(from) {
+            return;
+        }
+        if !held(to) || cells[to as usize] != cells[from as usize] {
+            leave[from as usize] = true;
+            stack.push(from);
+        }
+    });
+    adjacency.mark_backward(&mut leave, stack, held);
+    leave
 }

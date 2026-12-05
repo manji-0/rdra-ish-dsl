@@ -9,4 +9,6 @@
 
 mod interp;
 
+#[cfg(test)]
+pub(crate) use interp::deep_cond;
 pub use interp::{Col, Ent, Ex, Explored, RState, RefModel, Row, Ty, Val};

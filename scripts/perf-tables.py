@@ -107,6 +107,13 @@ def report(title, lines, totals):
             n = max(int(d.pop("expanded")), 1)
             per = ", ".join(f"{k} {int(v) / n:.2f}" for k, v in d.items())
             print(f"  eval calls per expanded state ({n:,} expanded): {per}")
+        elif l.startswith("perf-steps "):
+            d = {k: int(v) for k, v in fields(l).items()}
+            looks = max(sum(d.values()), 1)
+            print(
+                f"  step cache look-ups: {looks:,}, hit {d['hit'] / looks:.1%}, "
+                f"miss {d['miss'] / looks:.1%}, not cached {d['off'] / looks:.1%}"
+            )
     print("  passes:")
     for p in passes:
         print(

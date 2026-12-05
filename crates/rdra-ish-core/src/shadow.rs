@@ -7,21 +7,30 @@
 //!
 //! - `feature = "shadow"` alone, for most twins.
 //! - `any(debug_assertions, feature = "shadow")`: a debug build checks every call too.
-//!   `explore/moves/reference.rs` and `reduce/fold/reference.rs`.
+//!   `explore/moves/reference.rs`, `explore/step_cache/reference.rs` and
+//!   `reduce/fold/reference.rs`.
 //! - `any(test, feature = "shadow")`: a test build checks or calls the twin as well.
 //!   `reduce/partition/reference.rs`, `reduce/partition/up_to_h.rs` and
 //!   `explore/symmetry/reference.rs`.
 //!
 //! | Fast path | Twin |
 //! |---|---|
-//! | `each_planned` (`explore/moves.rs`, #253) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
+//! | `each_masked` (`explore/moves.rs`, #713), each param's candidate mask read from the masks of the state's `SlotTest`s, each computed once for every action (`Masks`, `explore/plan.rs`) | `explore/moves/reference.rs`: `each_planned`, each action's masks computed for it alone, as before #713, counted as `enable_mask` |
+//! | `each_planned` (`explore/moves/reference.rs`, #253), each param's candidates one mask (`ParamSlots`, #296) | `explore/moves/reference.rs`: `bindings` filtered by `pre_guards_hold`, both in `explore/moves.rs` |
+//! | a step cache hit, an action's moves from a state taken from the moves recorded for the bytes of the cells it reads (`step_cache.rs`, `each_raw_move` in `explore/moves.rs`, #709) | `explore/step_cache/reference.rs`: the action's moves generated uncached (`each_step`), compared move by move, counted as `step_cache` |
+//! | `Successor::fork`, a step's open choices made in place in one state (`explore/successor.rs`, #296) | `explore/successor/reference.rs`: each combination built in a state of its own, counted as `fork` |
+//! | a chunk expanded into the buffers of one already read (`Scratch::spare`, `explore/bfs.rs`, #296) | `explore/bfs/reference.rs`: the chunk expanded into fresh buffers, every move, end and probe compared, counted as `recycled` |
 //! | `Seen` (`explore/arena.rs`, #240) | `explore/arena/reference.rs`: an ordered map of the state bytes |
 //! | `observe`'s source pattern, looked up once per state (`explore/bfs.rs`, #251) | `explore/bfs/reference.rs`: the lookup on every edge |
 //! | `observe`'s skip of a row whose columns are unchanged (#251) | `explore/bfs/reference.rs`: what the edge would intern |
-//! | `quotient_blocks` (`reduce/partition.rs`, #252) | `reduce/partition/reference.rs`: the sweeps, on quotients of up to `SHADOW_CAP` states |
+//! | `quotient_blocks` (`reduce/partition.rs`, #252), silent cycles inside a block contracted and the rises split in the silent edges' passes | `reduce/partition/reference.rs`: the sweeps, on quotients of up to `SHADOW_CAP` states |
+//! | each state's `obs` and input label read into one buffer and looked up by reference (`initial_labels`, `reduce/partition.rs`) | `reduce/partition/reference.rs`: each state projected into a state of its own, in a map of states, counted as `initial_labels` |
+//! | a rise's source told to be its class's representative by its index in the run (`Classes::of_graph`, `reduce/partition.rs`) | `reduce/partition/reference.rs`: the source unpacked and its bytes compared with the representative's, counted as `rep_index` |
 //! | a `QuotientCache` hit (`reduce/cache.rs`, #252), a declined entry's included (#289) | `Classes::of` itself, through a cache that holds nothing |
 //! | a run of S another quotient key ran (`QuotientCache::run_of_s`, #296) | a fresh run of the sub-lifecycle |
+//! | a cone's run taken from an earlier cone with an equal plan (`run_cones` in `targets.rs`, #296) | a fresh run of the cone's own plan, without a pool, counted as `shared_cone` |
 //! | the reduced step's class moves (`moves_of_into`, #252) | `reduce/reference.rs`: `moves_from` |
+//! | a reduced state's key, input bytes and S part copied a run of adjacent vars at a time (`Runs`, `reduce/mod.rs`, #296) | `reduce/reference.rs`: the copies one var's span at a time, counted as `reduction_runs` |
 //! | `Canon::canonical`, the canonical form under instance symmetry (`explore/symmetry/canon.rs`, #212) | `explore/symmetry/reference.rs`: the least layout over every element of `G_s`, when it has at most 6^4 |
 //! | `OrbitRun`, a run up to instance symmetry (`explore/orbit.rs`, #212) | `explore/orbit/reference.rs`: the plain run of the same cone, up to `SHADOW_CAP` states |
 //! | `OrbitRun` on a #74-reduced cone, up to `G_T` (#212 phase 3) | the same twin, counted as `reduced_orbit_run` |
@@ -38,7 +47,11 @@
 //! | the shared table's growth (`table::Writer`, `explore/table.rs`, #296 3.1) | a hashbrown table filed alike: the two capacities are equal after every insert |
 //! | the reader's look-up of a `Miss` among the states admitted since its chunk was handed out (`Recent`, `explore/bfs.rs`, #296 3.1) | `Seen::find_hashed` on the run's whole table |
 //! | a graph's adjacency, its two directions built side by side (`Graph::adjacency`, `explore/graph.rs`, #296 3.1) | `Adjacency::new`: one direction after the other |
-//! | the states that can leave each column and slot, side by side (`leave_columns`, `findings.rs`, #296 3.1) | `can_leave` on each column and slot in turn |
+//! | a graph's predecessors built alone, its successors only once a reader walks forward (`Graph::backward`, `Graph::forward`, `explore/graph.rs`) | `Adjacency::new`: its predecessors, and the whole once the successors are added, counted as `backward_adjacency` |
+//! | the states that can leave each column and slot, side by side (`leave_columns`, `findings/reference.rs`, #296 3.1) | `can_leave` on each column and slot in turn |
+//! | the first stuck instance of each open state, each column and slot's two cells read once into a byte per state (`first_stuck`, `findings.rs`) | `findings/reference.rs`: the cells read from the packed rows per edge and per state, the states that can leave held for every column and slot (`leave_columns`) |
+//! | the admission check's skip of a rule whose read cells the step left as they were (`Bfs::check_invariants`, `explore/admission.rs`, #710) | each skipped rule evaluated, a violated one a panic, and the rules found violated held to `explore/bfs/reference.rs`: `violated_rules`, every open rule evaluated, counted as `rule_skip`. The skip does less work rather than the same work faster: a release run's skip rests on the proof under N5 in docs/theory/native.md and, within its cap, on the closure check, which evaluates every rule on every stored state |
+//! | the closure check's moves from a stored state written into buffers it keeps from one state to the next (`moves_from`, `explore/closure.rs`) | `explore/closure/reference.rs`: the same moves each in a `Move` of its own, compared in order, counted as `closure_moves` |
 //! | every step of an action changes only the vars `action_writes` names, which the cones read as `Wr(a)` (claims A1 and B6 of docs/theory/claims.md) | the bytes the step changed, against `Plan::writes`; not a fast path but the over-approximation Lemma 2 of docs/theory/cones.md rests on, also checked by a debug build |
 //!
 //! A `shadow` build also runs the checks `shadow_assert!` makes, as a debug build does: each
@@ -62,10 +75,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) enum Twin {
     EachEnabled,
+    EnableMask,
     Seen,
     Source,
     UnchangedRow,
     Partition,
+    Labels,
+    RepIndex,
     CacheHit,
     ClassMoves,
     Canonical,
@@ -86,16 +102,28 @@ pub(crate) enum Twin {
     Recent,
     SideBySideAdjacency,
     LeaveColumns,
+    FirstStuck,
+    ClosureMoves,
+    BackwardAdjacency,
     Writes,
     GroupSpec,
+    SharedCone,
+    ReductionRuns,
+    Recycled,
+    Fork,
+    RuleSkip,
+    StepCache,
 }
 
-const TWINS: [(Twin, &str); 27] = [
+const TWINS: [(Twin, &str); 39] = [
     (Twin::EachEnabled, "each_enabled"),
+    (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
     (Twin::Source, "source"),
     (Twin::UnchangedRow, "unchanged_row"),
     (Twin::Partition, "quotient_blocks"),
+    (Twin::Labels, "initial_labels"),
+    (Twin::RepIndex, "rep_index"),
     (Twin::CacheHit, "cache_hit"),
     (Twin::ClassMoves, "class_moves"),
     (Twin::Canonical, "canonical"),
@@ -116,8 +144,17 @@ const TWINS: [(Twin, &str); 27] = [
     (Twin::Recent, "recent"),
     (Twin::SideBySideAdjacency, "side_by_side_adjacency"),
     (Twin::LeaveColumns, "leave_columns"),
+    (Twin::FirstStuck, "first_stuck"),
+    (Twin::ClosureMoves, "closure_moves"),
+    (Twin::BackwardAdjacency, "backward_adjacency"),
     (Twin::Writes, "writes"),
     (Twin::GroupSpec, "group_spec"),
+    (Twin::SharedCone, "shared_cone"),
+    (Twin::ReductionRuns, "reduction_runs"),
+    (Twin::Recycled, "recycled"),
+    (Twin::Fork, "fork"),
+    (Twin::RuleSkip, "rule_skip"),
+    (Twin::StepCache, "step_cache"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

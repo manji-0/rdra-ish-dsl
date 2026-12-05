@@ -299,6 +299,29 @@ fn formula_entities(formula: &TemporalFormula, out: &mut Vec<EntityKey>) {
     }
 }
 
+/// A condition on rows read as a property's operand, for `refines(..).variant(..)` and
+/// `refines(..).invariant(..)` (`method`): the lowered condition and the entities it reads, or
+/// the error to report. An unresolved column is `Err(Ok(column))`, any other error
+/// `Err(Err(error))`.
+pub(crate) fn lower_condition(
+    model: &SemanticModel,
+    expr: &Expr,
+    method: &str,
+) -> Result<(TemporalExpr, Vec<EntityKey>), Result<String, RdraError>> {
+    match lower_expr(model, expr) {
+        Ok(x) => {
+            let mut entities = Vec::new();
+            formula_entities(&TemporalFormula::Always(x.clone()), &mut entities);
+            Ok((x, entities))
+        }
+        Err(LowerError::Unresolved(column)) => Err(Ok(column)),
+        Err(LowerError::Comparison(err)) => Err(Err(err)),
+        Err(LowerError::Message(message)) => Err(Err(RdraError::RefinesMapForm {
+            detail: format!("`.{method}(...)`: {message}"),
+        })),
+    }
+}
+
 fn lower_expr(model: &SemanticModel, expr: &Expr) -> Result<TemporalExpr, LowerError> {
     let go = |e: &Expr| lower_expr(model, e).map(Box::new);
     match expr {

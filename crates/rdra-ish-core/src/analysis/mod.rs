@@ -15,7 +15,7 @@ mod instance;
 mod metadata;
 pub(crate) mod per;
 mod predicate_process;
-mod property;
+pub(crate) mod property;
 mod qref_util;
 mod query;
 

@@ -1,0 +1,14 @@
+// The use-case level of inv_init.rdra: a gate that exists from the start and closes.
+entity Gate "Gate" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+
+usecase Close "Close the gate"
+
+buc BucGate "Gate"
+contains(BucGate, Close)
+
+updates(Close, Gate)
+
+transitions(Close, Gate.status, open -> closed)

@@ -1,0 +1,37 @@
+// The refined model of swap.rdra: an order is paid only once it is placed, and shipped at any
+// time.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed) @default(draft)
+  paid: Bool @default(false)
+  shipped: Bool @default(false)
+}
+
+usecase Open "Open an order"
+usecase Place "Place the order"
+usecase Pay "Pay for the order"
+usecase Ship "Ship the order"
+
+buc BucOrder "Order"
+contains(BucOrder, Open)
+contains(BucOrder, Place)
+contains(BucOrder, Pay)
+contains(BucOrder, Ship)
+
+creates(Open, Order)
+updates(Place, Order)
+updates(Pay, Order)
+updates(Ship, Order)
+
+condition Placed "The order is placed"
+holds(Placed, Order.status == placed)
+applies_to(Placed, Pay)
+
+transitions(Place, Order.status, draft -> placed)
+sets(Pay, Order.paid == true)
+sets(Ship, Order.shipped == true)
+
+forbidden(Order, Order.status == draft, Order.paid == true)
+
+property PaidStays "a paid order stays paid"
+  stable(Order.paid == true)

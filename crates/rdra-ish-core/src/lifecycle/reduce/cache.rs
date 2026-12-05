@@ -53,6 +53,7 @@
 //! beside it does not change; and the cache is dropped when that pass, the last to reduce,
 //! ends, before the runs that follow.
 
+use crate::fasthash::FastMap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -579,7 +580,7 @@ fn map_bytes(n: usize, entry: usize) -> u64 {
 #[allow(clippy::too_many_arguments)]
 fn tables_bytes(
     reps: &[Box<[u8]>],
-    class_of: &HashMap<Box<[u8]>, u32>,
+    class_of: &FastMap<Box<[u8]>, u32>,
     init: &HashMap<Box<[u8]>, u32>,
     moves: &[Vec<ClassMove>],
     rises: &BTreeMap<(u32, Box<[u8]>), u32>,

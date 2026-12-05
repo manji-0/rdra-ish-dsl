@@ -436,7 +436,7 @@ pub enum RdraError {
     #[error("a model refines at most one other model, and this one already has a `refines(...)`\n  hint: merge the blocks into one")]
     RefinesTwice,
 
-    #[error("{detail}\n  hint: write `.maps(LowEntity, HighEntity)`, `.maps(LowEntity.column, HighEntity.column)`, `.maps(LowUseCase, HighUseCase)`, or `.stutter(LowUseCase, ...)`")]
+    #[error("{detail}\n  hint: write `.maps(LowEntity, HighEntity)`, `.maps(LowEntity.column, HighEntity.column)`, `.maps(LowUseCase, HighUseCase)`, `.stutter(LowUseCase, ...)`, or `.variant(LowEntity.column == value, ...)`")]
     RefinesMapForm { detail: String },
 
     #[error("'{name}' is mapped twice in `refines(...)`\n  hint: each entity, column and use case of this model is mapped at most once")]

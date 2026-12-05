@@ -86,6 +86,16 @@ theorem refinesReach_proj {I : (VL → Val) → Prop}
   · rintro s a t hs ⟨hg, rfl⟩
     exact stepOpt_of_actOk (hok a) hs hg
 
+/-- **R2 through the projection instance.** With the conditions of `refinesReach_proj`, a state
+predicate of `H` that holds on its reachable states holds, read through the projection, on
+those of `L`. -/
+theorem holds_proj {I : (VL → Val) → Prop}
+    (hinit : ∀ s, L.init s → H.init (proj ι s))
+    (hI0 : ∀ s, L.init s → I s) (hI : ∀ s a, I s → L.guard a s → I (L.eff a s))
+    (hok : ∀ a, ActOk L H ι g I a) {P : (VH → Val) → Prop} (hP : H.lts.Holds P) :
+    L.lts.Holds (fun s => P (proj ι s)) :=
+  holds_map (refinesReach_proj hinit hI0 hI hok) hP
+
 /-- With `I` everywhere true, (a) and (b) give `Refines` on every state. -/
 theorem refines_proj (hinit : ∀ s, L.init s → H.init (proj ι s))
     (hok : ∀ a, ActOk L H ι g (fun _ => True) a) : Refines L.lts H.lts (proj ι) g := by
@@ -120,5 +130,23 @@ theorem variant_of_actions {I : (VL → Val) → Prop} {v : (VL → Val) → Nat
   exact hdec a hn s (hreach s hs) hg
 
 end Proj
+
+/-- **Every bound, by projection.** Families of action systems indexed by a bound `b`, whose
+variables (one per row and column) depend on `b`: when the conditions of
+`refinesReach_proj` hold at every bound for an invariant `I b`, which is what `rdra-ish refines`
+proves for any number of rows with z3 (the encoding's states hold any number of rows), and a
+state predicate of `H` holds at every bound, which is what `verify`'s proof gives a rule of
+`H`, the predicate holds, read through the projection, on the reachable states of `L` at every
+bound. -/
+theorem holds_proj_family {B : Type} {VL : B → Type u} {VH : B → Type w} {AL : Type u}
+    {AH : Type v} {L : ∀ b, ActSys (VL b) Val AL} {H : ∀ b, ActSys (VH b) Val AH}
+    {ι : ∀ b, VH b → VL b} {g : AL → Option AH} {I : ∀ b, (VL b → Val) → Prop}
+    (hinit : ∀ b s, (L b).init s → (H b).init (proj (ι b) s))
+    (hI0 : ∀ b s, (L b).init s → I b s)
+    (hI : ∀ b s a, I b s → (L b).guard a s → I b ((L b).eff a s))
+    (hok : ∀ b a, ActOk (L b) (H b) (ι b) g (I b) a)
+    {P : ∀ b, (VH b → Val) → Prop} (hP : ∀ b, (H b).lts.Holds (P b)) :
+    ∀ b, (L b).lts.Holds (fun s => P b (proj (ι b) s)) :=
+  fun b => holds_proj (hinit b) (hI0 b) (hI b) (hok b) (hP b)
 
 end RdraIsh.Refinement.Proj

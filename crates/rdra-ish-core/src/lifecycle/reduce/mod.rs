@@ -23,6 +23,7 @@
 //! be longer than the reduced one and name another use case on an S step. S is explored with
 //! the same reduction applied to it, so a reduction nests.
 
+use crate::fasthash::FastMap;
 use crate::lifecycle::narrow::id8;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -103,6 +104,52 @@ fn raw_width(spans: &[(usize, usize, bool)]) -> usize {
         .sum()
 }
 
+/// A reduction's `spans` merged where they lie end to end, so that a state's key, its input
+/// bytes and a representative's S part are copied a run of cells at a time rather than a var
+/// at a time: in a cone whose S vars are adjacent, one copy each. `reduce/reference.rs` holds
+/// the copies span by span, the twin a `shadow` build holds these to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Runs {
+    /// Every span, as `(offset, width)` in the state: the head of `Reduction::key`.
+    key: Box<[(usize, usize)]>,
+    /// The spans outside S: the raw inputs, the head of `Reduction::input_bytes`.
+    inputs: Box<[(usize, usize)]>,
+    /// The spans in S, as `(offset in the state, offset in the extended state, width)`: what
+    /// `Reduction::write` copies.
+    s: Box<[(usize, usize, usize)]>,
+}
+
+impl Runs {
+    fn of(spans: &[(usize, usize, bool)]) -> Self {
+        fn push(runs: &mut Vec<(usize, usize)>, at: usize, w: usize) {
+            match runs.last_mut() {
+                Some((a, n)) if *a + *n == at => *n += w,
+                _ => runs.push((at, w)),
+            }
+        }
+        let (mut key, mut inputs, mut s) =
+            (Vec::new(), Vec::new(), Vec::<(usize, usize, usize)>::new());
+        let mut i = 0;
+        for &(at, w, in_s) in spans {
+            push(&mut key, at, w);
+            if in_s {
+                match s.last_mut() {
+                    Some((a, b, n)) if *a + *n == at && *b + *n == i => *n += w,
+                    _ => s.push((at, i, w)),
+                }
+            } else {
+                push(&mut inputs, at, w);
+            }
+            i += w;
+        }
+        Runs {
+            key: key.into(),
+            inputs: inputs.into(),
+            s: s.into(),
+        }
+    }
+}
+
 /// A step of a path: the action, its params, and the state it enters.
 pub type Step = (ActId, Box<[u8]>, State);
 /// A class move: the last action of a path that leaves the class, its params, and the class
@@ -129,6 +176,8 @@ pub struct Reduction {
     all: Vec<VarId>,
     /// `(offset, width, in S)` of each var of `all` in the state.
     spans: Vec<(usize, usize, bool)>,
+    /// `spans` merged where they lie end to end (`Runs`).
+    runs: Runs,
     /// Per class and the input bytes a T step leaves, the class the representative is in
     /// under those inputs.
     rises: BTreeMap<(u32, Box<[u8]>), u32>,
@@ -152,7 +201,7 @@ pub struct Reduction {
     obs: VarSet,
     /// The representative of each class: its bytes as the extended sub-lifecycle's state.
     reps: Vec<Box<[u8]>>,
-    class_of: HashMap<Box<[u8]>, u32>,
+    class_of: FastMap<Box<[u8]>, u32>,
     /// Each initial S state's class.
     init: HashMap<Box<[u8]>, u32>,
     /// Per class, the class moves: the last action, its params, and the class entered.
@@ -360,11 +409,13 @@ impl Reduction {
     /// `key` written into `out`, which keeps its allocation.
     fn key_into(&self, ts: &TransitionSystem, s: &StateSlice, out: &mut Vec<u8>) {
         out.clear();
-        for &(at, w, _) in &self.spans {
+        for &(at, w) in &self.runs.key {
             out.extend_from_slice(&s.0[at..at + w]);
         }
         out.extend_from_slice(&self.tail);
         self.push_bits(ts, s, out);
+        #[cfg(feature = "shadow")]
+        reference::check_key(self, ts, s, out);
     }
 
     /// The input bytes of a state, in the extended sub-lifecycle's order: the raw inputs,
@@ -383,12 +434,12 @@ impl Reduction {
         out: &mut Vec<u8>,
     ) {
         out.clear();
-        for &(at, w, in_s) in &self.spans {
-            if !in_s {
-                out.extend_from_slice(&s.0[at..at + w]);
-            }
+        for &(at, w) in &self.runs.inputs {
+            out.extend_from_slice(&s.0[at..at + w]);
         }
         self.push_bits(ts, s, out);
+        #[cfg(feature = "shadow")]
+        reference::check_input_bytes(self, ts, s, out);
     }
 
     /// Appends the input bits of a state to `out`: per bit group and slot of its key, whether
@@ -402,14 +453,14 @@ impl Reduction {
     }
 
     /// Writes the S part of `bytes`, an extended sub-lifecycle state, into `s`.
-    pub(crate) fn write(&self, s: &mut State, bytes: &[u8]) {
-        let mut i = 0;
-        for &(at, w, in_s) in &self.spans {
-            if in_s {
-                s.0[at..at + w].copy_from_slice(&bytes[i..i + w]);
-            }
-            i += w;
+    pub(crate) fn write(&self, s: &mut StateSlice, bytes: &[u8]) {
+        #[cfg(feature = "shadow")]
+        let want = reference::written(self, s, bytes);
+        for &(at, i, w) in &self.runs.s {
+            s.0[at..at + w].copy_from_slice(&bytes[i..i + w]);
         }
+        #[cfg(feature = "shadow")]
+        reference::check_written(s, &want);
     }
 
     /// The class of a state whose S part is a representative.
@@ -966,6 +1017,7 @@ impl TransitionSystem {
             vars: split.s.iter().copied().collect(),
             inputs: split.inputs.iter().copied().collect(),
             all,
+            runs: Runs::of(&spans),
             spans,
             rises,
             bits: ext.bits,
@@ -1166,7 +1218,7 @@ impl TransitionSystem {
     /// The moves of `s` without the reduction: the real step relation on a reduced state.
     pub(crate) fn plain_moves(&self, s: &StateSlice) -> Vec<Step> {
         let mut out = super::explore::Moves::default();
-        self.moves_of_into(s, false, &mut s.to_owned(), &mut out);
+        self.moves_of_into(s, false, &mut s.to_owned(), None, &mut out);
         out.into_moves()
             .into_iter()
             .map(|m| (m.act, m.params, m.next))
@@ -1177,11 +1229,13 @@ impl TransitionSystem {
     /// S actions are left out, the class moves come last, and a T step that sets an input of
     /// S moves the representative to the class the inputs put it in. The class of `s` is
     /// looked up once, when a step or the class moves first need it, in buffers `out` keeps.
+    /// The raw moves are taken from `cache` where it holds them (`each_raw_move`).
     pub(crate) fn moves_of_into(
         &self,
         s: &StateSlice,
         reduced: bool,
         scratch: &mut State,
+        cache: Option<&mut super::explore::StepCache>,
         out: &mut super::explore::Moves,
     ) {
         let r = self.reduction().filter(|_| reduced);
@@ -1200,6 +1254,7 @@ impl TransitionSystem {
             s,
             |act| r.is_some_and(|r| r.skips(act)),
             scratch,
+            cache,
             |act, params, next| {
                 // A steady action's step leaves the inputs as they were, so the class too.
                 crate::shadow_assert!(rises
@@ -1225,10 +1280,10 @@ impl TransitionSystem {
             #[cfg(feature = "shadow")]
             let from = out.len();
             let class = class.unwrap_or_else(|| class_of(r, key));
+            // Each class move's successor is `s` with the S part of the class it enters,
+            // written where `out` holds it.
             for (act, params, to) in &r.moves[class as usize] {
-                scratch.0.copy_from_slice(&s.0);
-                r.write(scratch, &r.reps[*to as usize]);
-                out.push(*act, params, scratch);
+                r.write(out.push_mut(*act, params, s), &r.reps[*to as usize]);
             }
             #[cfg(feature = "shadow")]
             reference::check_class_moves(r, self, s, out, from);

@@ -221,6 +221,66 @@ pub(super) fn let_in(binds: Vec<(Expr, Expr)>, body: Expr) -> Expr {
     Expr::new(sort, Node::Let(binds, body))
 }
 
+impl Expr {
+    /// The term with every sort mapped by `sort`, and every application of a symbol that no
+    /// enclosing quantifier or `let` binds replaced by what `sym` gives for it and its arguments
+    /// (already rewritten), when it gives something; a bound symbol keeps its name, with its
+    /// sort mapped. `refine.rs` reads one system's encoding over another's symbols with it.
+    pub(super) fn rewrite(
+        &self,
+        sort: &dyn Fn(Sort) -> Sort,
+        sym: &dyn Fn(&str, &[Expr]) -> Option<Expr>,
+    ) -> Expr {
+        fn go(
+            e: &Expr,
+            sort: &dyn Fn(Sort) -> Sort,
+            sym: &dyn Fn(&str, &[Expr]) -> Option<Expr>,
+            bound: &mut Vec<String>,
+        ) -> Expr {
+            match &*e.node {
+                Node::Num(_) => e.clone(),
+                Node::App(head, args) => {
+                    let args: Vec<Expr> = args.iter().map(|a| go(a, sort, sym, bound)).collect();
+                    if !bound.iter().any(|b| b == head.as_ref()) {
+                        if let Some(r) = sym(head, &args) {
+                            return r;
+                        }
+                    }
+                    Expr::new(sort(e.sort), Node::App(head.clone(), args))
+                }
+                Node::Quant(q, vars, body) => {
+                    let vars: Vec<Expr> = vars.iter().map(|v| v.resorted(sort)).collect();
+                    let n = bound.len();
+                    bound.extend(vars.iter().map(|v| v.to_string()));
+                    let body = go(body, sort, sym, bound);
+                    bound.truncate(n);
+                    Expr::new(e.sort, Node::Quant(q, vars, body))
+                }
+                Node::Let(binds, body) => {
+                    let binds: Vec<(Expr, Expr)> = binds
+                        .iter()
+                        .map(|(v, t)| (v.resorted(sort), go(t, sort, sym, bound)))
+                        .collect();
+                    let n = bound.len();
+                    bound.extend(binds.iter().map(|(v, _)| v.to_string()));
+                    let body = go(body, sort, sym, bound);
+                    bound.truncate(n);
+                    Expr::new(sort(e.sort), Node::Let(binds, body))
+                }
+            }
+        }
+        go(self, sort, sym, &mut Vec::new())
+    }
+
+    /// A symbol with its sort mapped.
+    fn resorted(&self, sort: &dyn Fn(Sort) -> Sort) -> Expr {
+        match &*self.node {
+            Node::App(head, args) if args.is_empty() => Expr::sym(head.clone(), sort(self.sort)),
+            _ => unreachable!("only a symbol is bound"),
+        }
+    }
+}
+
 /// The meaning of the terms `encode.rs::Enc::one_of` writes, for its Kani harness: `false`, an
 /// atom, or an `or` of atoms, where an atom is `=` or `<=` of numerals and one Int symbol. Any
 /// other term panics, so the harness also proves `one_of` writes nothing else. The evaluator
@@ -508,6 +568,42 @@ mod tests {
         assert_eq!(
             Script::from([Command::Pop, Command::Pop]).line(),
             "(pop)\n(pop)"
+        );
+    }
+
+    #[test]
+    fn rewrite_maps_free_symbols_and_sorts_only() {
+        let e1 = Sort::Ent(EntId::at(1));
+        let x = Expr::sym("x", e0());
+        let f = Fun {
+            name: "v0".to_string(),
+            args: vec![e0()],
+            ret: Sort::Int,
+        };
+        let p = Expr::sym("p0", e0());
+        let t = and(vec![
+            forall(vec![x.clone()], eq(f.apply(vec![x.clone()]), Expr::int(1))),
+            eq(f.apply(vec![p]), Expr::int(2)),
+        ]);
+        let sort = |s: Sort| match s {
+            Sort::Ent(_) => e1,
+            s => s,
+        };
+        let sym = |head: &str, args: &[Expr]| match head {
+            "v0" => Some(
+                Fun {
+                    name: "v7".to_string(),
+                    args: vec![e1],
+                    ret: Sort::Int,
+                }
+                .apply(args.to_vec()),
+            ),
+            "p0" | "x" => Some(Expr::sym("q", e1)),
+            _ => None,
+        };
+        assert_eq!(
+            t.rewrite(&sort, &sym).to_string(),
+            "(and (forall ((x E1)) (= (v7 x) 1)) (= (v7 q) 2))"
         );
     }
 
