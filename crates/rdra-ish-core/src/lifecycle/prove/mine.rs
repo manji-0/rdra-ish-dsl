@@ -37,6 +37,9 @@ type Pairs = BTreeSet<(Pattern, Pattern)>;
 /// A key, the child's row vars, and the parent's row vars.
 type KeyAxes = (VarId, Vec<VarId>, Vec<VarId>);
 
+#[cfg(feature = "shadow")]
+mod reference;
+
 /// What the reached states showed, in the whole system's ids.
 #[derive(Default)]
 struct Seen {
@@ -55,6 +58,34 @@ struct Seen {
     /// the values `b` of those vars that some present row took in every state where a row
     /// held `a`, in each of those cones (`record`).
     exists: BTreeMap<Atom, (BTreeSet<VarId>, BTreeSet<Atom>)>,
+}
+
+impl Seen {
+    /// Adds `part`, what one later run recorded into sets of its own, as `record` would have
+    /// added that run to `self`. The pattern sets are unions, empty entries included (an
+    /// empty sibling set says no two children ever name one parent). The ∀∃ facts depend on
+    /// the order: `part` holds, per atom, the row vars its cone held and the values that cone
+    /// kept, so the fold `record` applies to each run is applied here, run after run.
+    fn merge(&mut self, part: Seen) {
+        for (k, v) in part.rows {
+            self.rows.entry(k).or_default().extend(v);
+        }
+        for (k, v) in part.keys {
+            self.keys.entry(k).or_default().extend(v);
+        }
+        for (k, v) in part.siblings {
+            self.siblings.entry(k).or_default().extend(v);
+        }
+        for (k, v) in part.families {
+            self.families.entry(k).or_default().extend(v);
+        }
+        for (a, (held, w)) in part.exists {
+            let (vars, kept) = self.exists.entry(a).or_default();
+            kept.retain(|b| !held.contains(&b.0) || w.contains(b));
+            kept.extend(w.into_iter().filter(|b| !vars.contains(&b.0)));
+            vars.extend(held);
+        }
+    }
 }
 
 /// One row var at one value.
@@ -97,20 +128,28 @@ pub(super) fn mine(
         }
         cones.extend(of_sys.into_iter().map(|(cone, target)| (k, target, cone)));
     }
-    // The cones are explored side by side; what they reach is gathered in cone order into
-    // sets, so the candidates do not depend on the threads.
+    let counted: BTreeSet<VarId> = quotas(ts).into_iter().map(|q| q.key).collect();
+    // The cones are explored side by side, and what each run reaches is recorded on its own
+    // thread into sets of its own (`record`). Those are merged in cone order (`Seen::merge`),
+    // so the candidates do not depend on the threads.
     let runs = in_parallel(cones, jobs(), |(k, target, cone)| {
         let (sub, map) = systems[k].restrict_to_mapped(&cone.vars, &cone.keep, true);
         let run = sub.run(Caps::new(usize::MAX, STATE_CAP));
-        (k, target, cone, map, run)
-    });
-    let counted: BTreeSet<VarId> = quotas(ts).into_iter().map(|q| q.key).collect();
-    let mut seen: Vec<Seen> = systems.iter().map(|_| Seen::default()).collect();
-    for (k, _, _, map, run) in &runs {
         // At one row per entity, every row value goes with the one row of each other entity,
         // so the twin's ∀∃ guesses would be many and mostly false: they come from the run's.
-        record(systems[*k], map, run, &counted, *k == 0, &mut seen[*k]);
-    }
+        let part = record(systems[k], &map, &run, &counted, k == 0);
+        (k, target, cone, map, run, part)
+    });
+    let mut seen: Vec<Seen> = systems.iter().map(|_| Seen::default()).collect();
+    let runs: Vec<_> = runs
+        .into_iter()
+        .map(|(k, target, cone, map, run, part)| {
+            seen[k].merge(part);
+            (k, target, cone, map, run)
+        })
+        .collect();
+    #[cfg(feature = "shadow")]
+    reference::check(&systems, &runs, &counted, &seen);
     let reached = runs
         .into_iter()
         .filter(|(k, _, cone, _, _)| !systems[*k].cone_leaves_marks(cone))
@@ -156,16 +195,18 @@ pub(super) struct Reached {
     pub states: States,
 }
 
-/// What one cone's run reached, added to `seen` in `ts`'s ids. Families are kept only for the
-/// keys in `counted`, the ones a guard counts children by, and ∀∃ facts only `with_exists`.
+/// What one cone's run reached, in `ts`'s ids, as sets of its own for `Seen::merge`. Families
+/// are kept only for the keys in `counted`, the ones a guard counts children by, and ∀∃ facts
+/// only `with_exists`. A run's states repeat most patterns, so each is written into a buffer
+/// and stored only when it is new: the runs record side by side, and an allocation per state
+/// and row made the threads wait on the allocator.
 fn record(
     ts: &TransitionSystem,
     map: &Remap,
     run: &ComponentRun,
     counted: &BTreeSet<VarId>,
     with_exists: bool,
-    seen: &mut Seen,
-) {
+) -> Seen {
     let back: BTreeMap<VarId, VarId> = ts
         .var_ids()
         .filter_map(|v| map.var_of(v).map(|s| (s, v)))
@@ -184,8 +225,28 @@ fn record(
             Some((se, whole, sub_vars, whole_vars))
         })
         .collect();
-    let pattern = |s: &crate::lifecycle::StateSlice, vars: &[VarId], slot: usize| -> Pattern {
-        vars.iter().map(|v| s.get(sys, *v, slot).0).collect()
+    // Per key whose child and parent the cone holds: the key, and the child's and the
+    // parent's index in `entities`.
+    let owners: Vec<(VarId, usize, usize)> = sys
+        .var_ids()
+        .filter_map(|o| {
+            let VarKind::Owner { child, parent, .. } = sys.var(o).kind else {
+                return None;
+            };
+            let c = entities.iter().position(|x| x.0 == child)?;
+            let p = entities.iter().position(|x| x.0 == parent)?;
+            Some((o, c, p))
+        })
+        .collect();
+    let write =
+        |buf: &mut Pattern, s: &crate::lifecycle::StateSlice, vars: &[VarId], slot: usize| {
+            buf.extend(vars.iter().map(|v| s.get(sys, *v, slot).0));
+        };
+    // `buf` added to `set` unless it is there already.
+    let add = |set: &mut BTreeSet<Pattern>, buf: &Pattern| {
+        if !set.contains(buf) {
+            set.insert(buf.clone());
+        }
     };
     // Per row value some present row took (an atom, by index): the atoms of other entities
     // present in every state that showed it, in this cone, as bits.
@@ -211,9 +272,18 @@ fn record(
         own[*i][a / 64] |= 1 << (a % 64);
     }
     let mut along: Vec<Option<Vec<u64>>> = vec![None; universe.len()];
+    // Per entity, its rows' patterns; per key, the child's pattern followed by the other
+    // child's (siblings) or the parent's (keys), split when the sets are handed over.
+    let mut rows: Vec<BTreeSet<Pattern>> = vec![BTreeSet::new(); entities.len()];
+    let mut siblings: Vec<BTreeSet<Pattern>> = vec![BTreeSet::new(); owners.len()];
+    let mut keys: Vec<BTreeSet<Pattern>> = vec![BTreeSet::new(); owners.len()];
+    let mut families: Vec<BTreeSet<(Pattern, Vec<Pattern>)>> = vec![BTreeSet::new(); owners.len()];
+    let mut bits = vec![0u64; words];
+    let mut buf: Pattern = Vec::new();
+    let mut linked: Vec<(usize, u8)> = Vec::new();
     for s in &run.states {
         if with_exists {
-            let mut bits = vec![0u64; words];
+            bits.fill(0);
             for (i, (se, _, sub_vars, _)) in entities.iter().enumerate() {
                 for slot in (0..sys.slots(*se)).filter(|&k| s.is_present(sys, *se, k)) {
                     for (j, v) in sub_vars.iter().enumerate() {
@@ -237,70 +307,102 @@ fn record(
                 }
             }
         }
-        for (se, whole, sub_vars, whole_vars) in &entities {
+        for ((se, _, sub_vars, _), set) in entities.iter().zip(&mut rows) {
             for slot in (0..sys.slots(*se)).filter(|&k| s.is_present(sys, *se, k)) {
-                seen.rows
-                    .entry((*whole, whole_vars.clone()))
-                    .or_default()
-                    .insert(pattern(&s, sub_vars, slot));
+                buf.clear();
+                write(&mut buf, &s, sub_vars, slot);
+                add(set, &buf);
             }
         }
-        for o in sys.var_ids() {
-            let VarKind::Owner { child, parent, .. } = sys.var(o).kind else {
-                continue;
-            };
-            let (Some(c), Some(p)) = (
-                entities.iter().find(|x| x.0 == child),
-                entities.iter().find(|x| x.0 == parent),
-            ) else {
-                continue;
-            };
-            let pairs = seen.siblings.entry((back[&o], c.3.clone())).or_default();
-            let linked: Vec<(usize, u8)> = (0..sys.slots(child))
-                .filter(|&k| s.is_present(sys, child, k))
-                .filter_map(|k| Some((k, sys.var(o).domain.slot(s.get(sys, o, k))?)))
-                .collect();
+        for (j, &(o, ci, pi)) in owners.iter().enumerate() {
+            let (c, p) = (&entities[ci], &entities[pi]);
+            let (child, parent) = (c.0, p.0);
+            linked.clear();
+            linked.extend(
+                (0..sys.slots(child))
+                    .filter(|&k| s.is_present(sys, child, k))
+                    .filter_map(|k| Some((k, sys.var(o).domain.slot(s.get(sys, o, k))?))),
+            );
             for (i, (k1, p1)) in linked.iter().enumerate() {
                 for (k2, p2) in &linked[i + 1..] {
                     if p1 == p2 {
-                        let (a, b) = (pattern(&s, &c.2, *k1), pattern(&s, &c.2, *k2));
-                        pairs.insert((a.clone(), b.clone()));
-                        pairs.insert((b, a));
+                        for (a, b) in [(*k1, *k2), (*k2, *k1)] {
+                            buf.clear();
+                            write(&mut buf, &s, &c.2, a);
+                            write(&mut buf, &s, &c.2, b);
+                            add(&mut siblings[j], &buf);
+                        }
                     }
                 }
             }
             if counted.contains(&back[&o]) {
-                let families = seen
-                    .families
-                    .entry((back[&o], c.3.clone(), p.3.clone()))
-                    .or_default();
                 for ps in (0..sys.slots(parent)).filter(|&k| s.is_present(sys, parent, k)) {
                     let mut kids: Vec<Pattern> = linked
                         .iter()
                         .filter(|(_, p)| usize::from(*p) == ps)
-                        .map(|(k, _)| pattern(&s, &c.2, *k))
+                        .map(|(k, _)| {
+                            let mut kid = Vec::new();
+                            write(&mut kid, &s, &c.2, *k);
+                            kid
+                        })
                         .collect();
                     kids.sort();
-                    families.insert((pattern(&s, &p.2, ps), kids));
+                    buf.clear();
+                    write(&mut buf, &s, &p.2, ps);
+                    families[j].insert((buf.clone(), kids));
                 }
             }
-            for slot in (0..sys.slots(child)).filter(|&k| s.is_present(sys, child, k)) {
-                let Some(ps) = sys.var(o).domain.slot(s.get(sys, o, slot)) else {
-                    continue;
-                };
+            for &(slot, ps) in &linked {
                 let ps = usize::from(ps);
                 if !s.is_present(sys, parent, ps) {
                     continue;
                 }
-                seen.keys
-                    .entry((back[&o], c.3.clone(), p.3.clone()))
-                    .or_default()
-                    .insert((pattern(&s, &c.2, slot), pattern(&s, &p.2, ps)));
+                buf.clear();
+                write(&mut buf, &s, &c.2, slot);
+                write(&mut buf, &s, &p.2, ps);
+                add(&mut keys[j], &buf);
             }
         }
     }
+    let mut seen = Seen::default();
+    for ((_, whole, _, whole_vars), set) in entities.iter().zip(rows) {
+        if !set.is_empty() {
+            seen.rows.insert((*whole, whole_vars.clone()), set);
+        }
+    }
+    let split = |set: BTreeSet<Pattern>, at: usize| -> Pairs {
+        set.into_iter()
+            .map(|mut a| {
+                let b = a.split_off(at);
+                (a, b)
+            })
+            .collect()
+    };
+    let states = !run.states.is_empty();
+    for (((o, ci, pi), sibling), (key, family)) in owners
+        .iter()
+        .zip(siblings)
+        .zip(keys.into_iter().zip(families))
+    {
+        let (c, p) = (&entities[*ci], &entities[*pi]);
+        let at = c.2.len();
+        // Each state opens the key's sibling entry, and its family entry when it is counted,
+        // an empty one included; a key's pairs are opened by the first.
+        if states {
+            seen.siblings
+                .insert((back[o], c.3.clone()), split(sibling, at));
+            if counted.contains(&back[o]) {
+                seen.families
+                    .insert((back[o], c.3.clone(), p.3.clone()), family);
+            }
+        }
+        if !key.is_empty() {
+            seen.keys
+                .insert((back[o], c.3.clone(), p.3.clone()), split(key, at));
+        }
+    }
     if !with_exists {
-        return;
+        return seen;
     }
     let held: BTreeSet<VarId> = entities.iter().flat_map(|x| x.3.iter().copied()).collect();
     for (a, w) in along.iter().enumerate() {
@@ -309,13 +411,10 @@ fn record(
             .filter(|b| w[b / 64] >> (b % 64) & 1 == 1)
             .map(|b| universe[b])
             .collect();
-        let (vars, kept) = seen.exists.entry(universe[a]).or_default();
-        // A value another cone kept stays only if this cone, when it holds its var, kept it
-        // too; one this cone keeps joins only if no cone before held its var.
-        kept.retain(|b| !held.contains(&b.0) || w.contains(b));
-        kept.extend(w.into_iter().filter(|b| !vars.contains(&b.0)));
-        vars.extend(held.iter().copied());
+        // As `Seen::merge` reads it: the row vars this cone held, and the values it kept.
+        seen.exists.insert(universe[a], (held.clone(), w));
     }
+    seen
 }
 
 /// A column, proposition, run mark, or raised mark: a row value a lemma can pin.
