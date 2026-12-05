@@ -18,9 +18,9 @@
   model that does not run holds of nothing. `rdra-ish refines --print-elaborated` prints the
   lower model and the whole mapping as plain `.rdra`. Each fault is an error at the overlay's
   file (`OverlayForm`, `OverlayUpper`, `OverlayUnknownUpper`, `OverlayStep`, `OverlayHidden`,
-  `OverlayRedeclared`, `OverlayEffect`, `OverlayUnsupported`). `samples/formal-verification/
-  refines_order_overlay.rdra` is the order protocol written this way, with the verdict of
-  `refines_order_protocol.rdra`.
+  `OverlayRedeclared`, `OverlayEffect`, `OverlayUnsupported`).
+  `samples/formal-verification/refines_order_overlay.rdra` is the order protocol written this
+  way, with the verdict of `refines_order_protocol.rdra`.
 
 - `verify` on a model with a `refines(...)` block leaves to the refinement its checks that are
   the refined model's read through the mapping (#683): a `forbidden`, `invariant`, `required`

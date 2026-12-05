@@ -696,7 +696,11 @@ pub(crate) fn format_predicate(predicate: &PredicateCall) -> String {
         ""
     };
     for chain in &predicate.chain {
-        out.push_str(sep);
+        // The steps and the commit of an `.implements(U)` stay on its line.
+        let glued = predicate.name == "overlays" && matches!(chain.name.as_str(), "by" | "commit");
+        if !glued {
+            out.push_str(sep);
+        }
         out.push_str(&format_chain_call(chain));
     }
     out

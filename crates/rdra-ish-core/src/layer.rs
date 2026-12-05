@@ -388,6 +388,23 @@ pub fn elaborate(
         diags.push(Diagnostic::error_at(error, LocatedSpan::new(source, span)));
     };
 
+    // An overlay of an overlay: the middle file is a delta, so there is no whole model to
+    // elaborate from, and what is read of it would only say it lacks the app model's names.
+    if (items.iter())
+        .any(|(s, item)| is_upper(s) && matches!(item, Item::Predicate(p) if p.name == BLOCK))
+    {
+        err(
+            block_source,
+            block.span.clone(),
+            RdraError::OverlayUnsupported {
+                detail: format!(
+                    "the upper model `{upper_name}` is itself an overlay; an overlay's upper model is a whole model in this version"
+                ),
+            },
+        );
+        return Elaborated::default();
+    }
+
     // What each side declares.
     let mut up_kinds: HashMap<String, Vec<Kind>> = HashMap::new();
     let mut up_entities: HashMap<String, HashSet<String>> = HashMap::new();
@@ -472,18 +489,6 @@ pub fn elaborate(
             let kept = match item {
                 Item::Instance(i) if i.kind == Kind::UseCase && hidden.contains_key(&i.id) => None,
                 Item::Predicate(p) if p.name == "refines" => None,
-                Item::Predicate(p) if p.name == BLOCK => {
-                    err(
-                        s,
-                        p.span.clone(),
-                        RdraError::OverlayUnsupported {
-                            detail: format!(
-                                "the upper model `{upper_name}` is itself an overlay; an overlay's upper model is a whole model in this version"
-                            ),
-                        },
-                    );
-                    None
-                }
                 Item::Predicate(p) => rename_predicate(p, &hidden, &mut |name, detail| {
                     err(
                         block_source,

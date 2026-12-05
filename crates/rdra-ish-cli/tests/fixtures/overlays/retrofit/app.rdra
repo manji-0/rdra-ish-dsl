@@ -1,10 +1,12 @@
 entity Member "Member" {
   id: Int @pk
 }
+
 entity Post "Post" {
   id: Int @pk
   status: Enum(draft, published) @default(draft)
 }
+
 relate(Post, Member, N:1)
 usecase Publish "Publish"
 buc BucApp "App"
@@ -12,5 +14,6 @@ contains(BucApp, Publish)
 updates(Publish, Post)
 transitions(Publish, Post.status, draft -> published)
 after(Publish).assert(Post.status == published)
+
 property PublishedStays
   stable(Post.status == published)

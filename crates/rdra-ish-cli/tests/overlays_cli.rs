@@ -269,6 +269,11 @@ fn each_fault_of_an_overlay_is_a_load_error_in_its_file() {
             "`HandlePublish` is a step of `.implements(Publish)` already",
         ),
         (
+            "chained",
+            "11:1",
+            "the upper model `ok.rdra` is itself an overlay",
+        ),
+        (
             "refines_and_overlays",
             "16:1",
             "a model refines at most one other model, and this one already has a `refines(...)`",
@@ -292,14 +297,18 @@ fn each_fault_of_an_overlay_is_a_load_error_in_its_file() {
     }
 }
 
-/// The well-formed overlay the faults are made from loads and checks.
+/// The well-formed overlay the faults are made from loads and checks, and so does one that says
+/// `updates(HandlePublish, Post)`, which its commit step inherits from `Publish` anyway.
 #[test]
 fn the_well_formed_overlay_of_the_faults_loads() {
-    let (code, stdout, stderr) = run("check", &fixture("errors/ok"), &[]);
-    assert_eq!(code, Some(0), "{stderr}{stdout}");
-    assert!(errors(&stderr).is_empty(), "{stderr}");
-    let (code, stdout, stderr) = refines(&fixture("errors/ok"), &[]);
-    assert_eq!(code, Some(0), "{stderr}{stdout}");
+    for name in ["ok", "updates_the_commit_step"] {
+        let file = fixture(&format!("errors/{name}"));
+        let (code, stdout, stderr) = run("check", &file, &[]);
+        assert_eq!(code, Some(0), "{name}: {stderr}{stdout}");
+        assert!(errors(&stderr).is_empty(), "{name}: {stderr}");
+        let (code, stdout, stderr) = refines(&file, &[]);
+        assert_eq!(code, Some(0), "{name}: {stderr}{stdout}");
+    }
 }
 
 /// `check` and `verify` of an overlay load the elaborated model: the column the overlay adds to
@@ -312,12 +321,21 @@ fn check_and_verify_load_the_elaborated_model() {
         stdout.contains("OK: no errors within 1 instance per entity"),
         "{stdout}"
     );
-    let (code, stdout, stderr) = run("verify", &fixture("publish/good"), &[]);
+    // `--no-prove`: what is asserted does not depend on a solver.
+    let (code, stdout, stderr) = run("verify", &fixture("publish/good"), &["--no-prove"]);
     assert_eq!(code, Some(0), "{stderr}{stdout}");
     assert!(stdout.contains("result: ok"), "{stdout}");
-    // Post's columns are the app's `status` and the overlay's `req`.
     assert!(
-        stdout.contains("a present Post row's (status, req) is one of"),
+        stdout.contains(
+            "3 state models, 6 states witnessed, 0 deadlocks, 0 use cases that never run"
+        ),
+        "{stdout}"
+    );
+    // Post's columns are the app's `status` and the overlay's `req`.
+    let (code, stdout, stderr) = run("states", &fixture("publish/good"), &[]);
+    assert_eq!(code, Some(0), "{stderr}{stdout}");
+    assert!(
+        stdout.contains("axes: status[draft|published], req[idle|sent]"),
         "{stdout}"
     );
     // The elaborated model is the one the overlay's own diagnostics read: a deadlock in it names
@@ -368,6 +386,30 @@ fn the_elaborated_model_run_as_a_plain_one_gives_the_same_verdict() {
         assert_eq!(code_o, code_p, "{overlay}\n{stderr_o}\n{stderr_p}");
         assert_eq!(stdout_o, stdout_p, "{overlay}");
         assert_eq!(errors(&stderr_o), errors(&stderr_p), "{overlay}");
+    }
+}
+
+/// The limit of the test above: the printed `refines(...)` block is a plain block, which asks
+/// that the model refines and nothing of whether the overlay runs. An overlay that never runs, or
+/// is stuck, fails `refines`; what it prints, run as a plain model, passes.
+#[test]
+fn the_elaborated_model_of_a_vacuous_overlay_passes_as_a_plain_one() {
+    for (n, name) in ["degenerate/never_runs", "degenerate/stuck"]
+        .iter()
+        .enumerate()
+    {
+        let overlay = fixture(name);
+        let (code, _, stderr) = refines(&overlay, &[]);
+        assert_eq!(code, Some(1), "{name}: {stderr}");
+        let (code, printed, stderr) = refines(&overlay, &["--print-elaborated"]);
+        assert_eq!(code, Some(0), "{name}: {stderr}");
+        let dir = scratch(&format!("vacuous_{n}"));
+        let upper = repo().join(FIXTURES).join("degenerate/app.rdra");
+        std::fs::copy(upper, dir.join("app.rdra")).expect("the upper model");
+        let plain = dir.join("plain.rdra");
+        std::fs::write(&plain, printed).unwrap();
+        let (code, _, stderr) = refines(plain.to_str().unwrap(), &[]);
+        assert_eq!(code, Some(0), "{name}: {stderr}");
     }
 }
 
