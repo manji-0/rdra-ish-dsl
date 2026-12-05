@@ -342,14 +342,19 @@ mod proofs {
     /// it, which charged an 8-byte parent per state and a 12-byte edge in doubling `Vec`s: the
     /// rows of a cone that the old model said fits still do. The lists, 24 bytes a slot past
     /// `2 * SEG` rows, can make it count more at a power of two (the owner accepted this). So
-    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has. Binding
-    /// ids are numbered as edges first meet them, so 2-byte ids take more than 256 edges and
-    /// 4-byte ids more than 65536 (`edges::Ids`).
+    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has. The
+    /// harness takes the widest block the bound covers, 32-bit targets: the words of packed
+    /// targets only grow with the bits per block, so a narrower block counts no more, and a
+    /// constant factor keeps the product of the blocks and their bits from taking the harness
+    /// from 18 to past 40 minutes. Binding ids are numbered as edges first meet them, so
+    /// 2-byte ids take more than 256 edges and 4-byte ids more than 65536 (`edges::Ids`).
     #[kani::proof]
     fn store_bytes_is_at_most_the_model_before() {
         let (n, w, e): (u64, usize, u64) = (kani::any(), kani::any(), kani::any());
-        let shape = any_shape();
-        kani::assume(shape.block_bits <= 64 * 32);
+        let shape = Shape {
+            block_bits: 64 * 32,
+            ..any_shape()
+        };
         kani::assume(match shape.binding {
             1 => true,
             2 => e > 256,
