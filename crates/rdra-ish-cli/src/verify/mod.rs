@@ -51,7 +51,7 @@ use self::end::{End, TlcEnd};
 use self::jobs::{cone_jobs, explored_jobs, property_jobs, Job, JobKind};
 use self::native::{native_properties, native_wholes, Native, Natives};
 use self::report::{print_plan, report_properties, PrintFaults, Temporal};
-use self::schedule::{Machine, Pool};
+use self::schedule::{Cores, Machine, Pool};
 use self::shared::Shared;
 use self::specs::{out_names, spec_dir, write_specs_and_index, write_whole_specs};
 use self::state_models::{run_state_models, state_model_disagreements, state_model_jobs};
@@ -73,6 +73,7 @@ use rdra_ish_emit::tla::{self, PrintMode, TlaNames};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Distinct states a whole-model temporal run under TLC may reach before it is stopped,
@@ -344,20 +345,25 @@ pub fn run(
         (Some(dir), Some(Ok(_)), Some(Ok(tlc)), None | Some(Ok(_))) => Some((tlc, dir)),
         _ => None,
     };
+    // The cores taken for the proof started beside BFS once its gate is released (below).
+    let early_cores: Mutex<Option<Cores>> = Mutex::new(None);
     let (bfs, mut natives, explored, proof, cones_ran) = std::thread::scope(|threads| {
         let cones = start.map(|(tlc, dir)| {
             spawn_scoped(threads, || run_cones(tlc, dir, &modules, &jobs, &pool))
         });
         // The proof, its z3 processes on cores the TLC runs leave (#421), skipping the rules
-        // in `refuted`. Its lines print where they always have.
-        let (ts_, selection_, pool_) = (&ts, &proof_selection, &pool);
+        // in `refuted`. Its lines print where they always have. A proof under a held gate
+        // holds no cores while it waits: they are taken in `early_cores` when the gate is
+        // released, and let go when the proof ends.
+        let (ts_, selection_, pool_, early_cores_) = (&ts, &proof_selection, &pool, &early_cores);
         let start_proof = move |z3: Result<PathBuf>,
                                 refuted: BTreeMap<usize, Instances>,
                                 deny: bool,
-                                gate: Gate| {
+                                gate: Gate,
+                                held: bool| {
             spawn_scoped(threads, move || {
                 let (ts, selection, pool) = (ts_, selection_, pool_);
-                let _cores = pool.hold_cores(rdra_ish_core::jobs());
+                let _cores = (!held).then(|| pool.hold_cores(rdra_ish_core::jobs()));
                 let z3 = z3.map(|z3| {
                     let version = Z3::version(&z3).unwrap_or_default();
                     (z3, version)
@@ -385,6 +391,10 @@ pub fn run(
                         &gate,
                     )
                 });
+                if held {
+                    let mut cores = early_cores_.lock().unwrap_or_else(PoisonError::into_inner);
+                    drop(cores.take());
+                }
                 (note, ran)
             })
         };
@@ -399,7 +409,7 @@ pub fn run(
         let early = match &proving {
             Some((deny, Ok(z3))) => {
                 let gate = HeldGate(Some(Gate::held()));
-                let handle = start_proof(Ok(z3.clone()), BTreeMap::new(), *deny, gate.gate());
+                let handle = start_proof(Ok(z3.clone()), BTreeMap::new(), *deny, gate.gate(), true);
                 Some((handle, gate))
             }
             _ => None,
@@ -440,6 +450,8 @@ pub fn run(
             let refuted = refuted::refuted(&ts, &jobs, &safety);
             match early {
                 Some((handle, gate)) if refuted.is_empty() => {
+                    let cores = pool.hold_cores(rdra_ish_core::jobs());
+                    *early_cores.lock().unwrap_or_else(PoisonError::into_inner) = Some(cores);
                     gate.release();
                     handle
                 }
@@ -448,7 +460,7 @@ pub fn run(
                         drop(gate);
                         let _ = handle.join();
                     }
-                    start_proof(z3, refuted, deny, Gate::default())
+                    start_proof(z3, refuted, deny, Gate::default(), false)
                 }
             }
         });
@@ -496,6 +508,14 @@ pub fn run(
             Some(Err(panic)) => std::panic::resume_unwind(panic),
             None => Ok(None),
         };
+        // An early proof that ended before its gate was released left the cores taken for
+        // it here; the cone runs below must not wait on them.
+        drop(
+            early_cores
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
         let cones_ran = cones.map(|cones| match cones.join() {
             Ok(ran) => ran,
             Err(panic) => std::panic::resume_unwind(panic),

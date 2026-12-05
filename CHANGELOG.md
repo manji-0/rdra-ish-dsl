@@ -159,7 +159,7 @@
 
 ### Changed
 
-- `verify` starts the z3 proof with BFS instead of after the safety pass, with the same output.
+- `verify` starts the z3 proof with BFS instead of after the safety pass, with the same output (#732).
   The proof leaves out the rules the safety pass refutes, so it starts as if BFS refutes none:
   its premise check and its miner run beside the entity and safety passes, and its rounds wait
   on a held `prove::Gate` until the safety pass has decided. When BFS refuted no rule the rounds
