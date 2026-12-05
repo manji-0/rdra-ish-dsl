@@ -77,19 +77,29 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         );
     }
     #[cfg(feature = "shadow")]
-    if let Ok(reached) = &reached {
-        twin(run, reached);
-    }
+    twin(run, &reached);
 }
 
 /// The `shadow` twin of the engine: explicit BFS's run of the same system. The set holds every
-/// state the run stored and as many states as it stored, so it is the run's set.
+/// state the run stored and as many states as it stored, so it is the run's set. The engine may
+/// give up past a limit; any other reason to give up on a cone explicit BFS completed means
+/// the moves it learned disagree with explicit BFS's.
 #[cfg(feature = "shadow")]
-fn twin(run: &ComponentRun, reached: &learn::Reached) {
+fn twin(run: &ComponentRun, reached: &Result<learn::Reached, learn::GaveUp>) {
+    use learn::GaveUp;
     let names = || {
         (run.system.entities.iter())
             .map(|e| e.id.as_str())
             .collect::<Vec<_>>()
+    };
+    let reached = match reached {
+        Ok(reached) => reached,
+        Err(GaveUp::Budget | GaveUp::Nodes | GaveUp::Count) => return,
+        Err(why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class)) => panic!(
+            "shadow: symbolic::reach: the engine gave up on the cone over {:?}, which explicit BFS completed with {} states: {why:?}",
+            names(),
+            run.states.len(),
+        ),
     };
     let n = run.states.len();
     assert!(

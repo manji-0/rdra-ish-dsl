@@ -3,8 +3,9 @@
 <!-- constrained-by ../engine-agreement.md -->
 <!-- constrained-by ./cone-soundness.md -->
 
-Status (2026-12-06): stage 1.1 is built behind `RDRA_ISH_SYMBOLIC` (#734,
-`crates/rdra-ish-core/src/lifecycle/symbolic/`); the later stages are design. The prototypes
+Status (2026-12-06): stages 1.1 (#734) and 1.3 without the recanon split (#736) are built
+behind `RDRA_ISH_SYMBOLIC` (`crates/rdra-ish-core/src/lifecycle/symbolic/`); the later stages
+are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
 Today `verify` runs explicit BFS on each cone: it enumerates every reachable state, keeps the
@@ -73,10 +74,14 @@ Decided 2026-12-06 (#256):
   - a non-steady T action reads `Plan::reads` plus the class key, and applies `recanon`;
   - the class moves form one group that reads the key.
 
-  On insurance-claim-ops this keying made 2.87 M of 3.68 M interpreter calls. Splitting each
-  recanon group would need 283 to 1,187 keys per cone instead of about 500 k. The split needs
-  a conjunction of relations that is not built; until it is, the call budget below bounds the
-  cost.
+  This keying is built (stage 1.3). On insurance-claim-ops' three largest reduced cones it
+  asks 569 k to 605 k projections, 449 k to 503 k of them of the recanon groups, and the call
+  budget makes the engine give up on them in 54 to 156 ms. Splitting each recanon group into
+  the action's own reads (283 to 1,187 projections per cone) and a class part would remove
+  those. The class part is not free: the projections of the set onto the class key alone
+  number 26.7 k to 31.2 k on those cones, and the class-move group already asks each of them.
+  The split also needs the relational product of a raw step and its recanon inside one event,
+  which `saturate.rs` does not build.
 - **Readers.** Each reader runs its own code on the distinct projections of the set onto the
   cells it reads. A reader that reads edges uses the learned relations. The deadlock check
   (N14) is a backward closure on the learned relations, constrained to the reached set.
@@ -165,6 +170,14 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
   a cone near the limit falls back.
 - **Decision 2.** Once the engine is reliable, should it decide a cone explicit BFS would
   stop on? That would change `not decided` into a verdict.
-- **The recanon split.** Its cost is not measured.
+- **The recanon split.** Measured on insurance-claim-ops with the budget lifted: the own reads
+  need 283 to 1,187 projections per cone, the class key 26.7 k to 31.2 k, against 449 k to
+  503 k for the recanon groups as built. So a split cone would ask about 28 k to 32 k
+  projections in all, under the budget but not far under it. Its cost in time is not measured:
+  the relational product it needs is not built.
+- **Time per projection on reduced cones.** The budget assumes about 5.3 µs a projection. On
+  clinic-ops' reduced cones of 8,723 states the engine took about 75 µs a projection (240 ms
+  against 8 ms explicit), its time spent on a diagram of 43 k to 49 k nodes rather than on
+  the move generator. A budget in projections does not bound such a cone's time.
 - **Liveness on sets.** Liveness stays explicit unless a later measurement shows it worth
   moving.
