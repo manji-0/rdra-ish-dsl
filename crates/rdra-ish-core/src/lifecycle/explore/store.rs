@@ -86,22 +86,35 @@ fn store_bytes_in<const S: u32>(
     edges: u64,
     shape: Shape,
 ) -> u64 {
-    let (n, e) = (u128::from(states), u128::from(edges));
-    let (per_state, per_edge, edge_buffers) = coefficients(shape);
+    let total = state_bytes::<S>(lists, u128::from(states), width, shape)
+        .saturating_add(edge_bytes::<S>(lists, u128::from(edges), shape));
+    u64::try_from(total).unwrap_or(u64::MAX)
+}
+
+/// The terms of `store_bytes_in` that grow with the `n` states: the states, what each keeps
+/// besides, and `seen`. The product with a width near `usize::MAX` need not fit in u128.
+fn state_bytes<const S: u32>(lists: bool, n: u128, width: usize, shape: Shape) -> u128 {
+    let (per_state, _, _) = coefficients(shape);
+    let list = if lists { 3 * list::<S>(n) } else { 0 };
+    (width as u128 + per_state + 4)
+        .saturating_mul(room::<S>(n))
+        .saturating_add(list)
+        .saturating_add(5 * buckets(n))
+}
+
+/// The terms of `store_bytes_in` that grow with the `e` edges: binding ids, the buffers of
+/// edges, and the targets, the open block's and the packed ones. Each fits in u128.
+fn edge_bytes<const S: u32>(lists: bool, e: u128, shape: Shape) -> u128 {
+    let (_, per_edge, edge_buffers) = coefficients(shape);
     let list = |x: u128| if lists { list::<S>(x) } else { 0 };
-    // Each term fits in u128; the product with a width near `usize::MAX` and the sums need not.
     let (open, blocks) = packed(e, shape);
     let words = (blocks * u128::from(shape.block_bits)).div_ceil(64);
-    let total = (width as u128 + per_state + 4)
-        .saturating_mul(room::<S>(n))
-        .saturating_add(3 * list(n))
-        .saturating_add(5 * buckets(n))
-        .saturating_add(per_edge.saturating_mul(room::<S>(e)))
+    per_edge
+        .saturating_mul(room::<S>(e))
         .saturating_add(edge_buffers * list(e))
         .saturating_add(4 * filled::<S>(open))
         .saturating_add(8 * filled::<S>(words) + list(words))
-        .saturating_add(8 * filled::<S>(blocks) + list(blocks));
-    u64::try_from(total).unwrap_or(u64::MAX)
+        .saturating_add(8 * filled::<S>(blocks) + list(blocks))
 }
 
 /// The bytes per state besides the state, per edge besides its target, and the buffers of
@@ -342,15 +355,33 @@ mod proofs {
     /// it, which charged an 8-byte parent per state and a 12-byte edge in doubling `Vec`s: the
     /// rows of a cone that the old model said fits still do. The lists, 24 bytes a slot past
     /// `2 * SEG` rows, can make it count more at a power of two (the owner accepted this). So
-    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has. The
-    /// harness takes the widest block the bound covers, 32-bit targets: the words of packed
-    /// targets only grow with the bits per block, so a narrower block counts no more, and a
-    /// constant factor keeps the product of the blocks and their bits from taking the harness
-    /// from 18 to past 40 minutes. Binding ids are numbered as edges first meet them, so
-    /// 2-byte ids take more than 256 edges and 4-byte ids more than 65536 (`edges::Ids`).
+    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has.
+    ///
+    /// The bound is proved a part at a time: `store_bytes_in` is the saturating sum of
+    /// `state_bytes` and `edge_bytes`, the model before is that of
+    /// `(w + 12) * p2(n) + 5 * p2(ceil(8n / 7))` and `12 * p2(e)`, and a saturating sum of
+    /// parts each at most its counterpart is at most theirs. This harness takes the states'
+    /// part, `edge_bytes_are_at_most_the_model_before` the edges'; the whole sum in one
+    /// harness took 18 to past 40 minutes (#719).
     #[kani::proof]
-    fn store_bytes_is_at_most_the_model_before() {
-        let (n, w, e): (u64, usize, u64) = (kani::any(), kani::any(), kani::any());
+    fn state_bytes_are_at_most_the_model_before() {
+        let (n, w): (u64, usize) = (kani::any(), kani::any());
+        let n = u128::from(n);
+        let p2 = |x: u128| x.max(4).next_power_of_two();
+        let before = (w as u128 + 8 + 4)
+            .saturating_mul(p2(n))
+            .saturating_add(5 * p2((n * 8).div_ceil(7)));
+        assert!(state_bytes::<14>(false, n, w, any_shape()) <= before);
+    }
+
+    /// The edges' part of `state_bytes_are_at_most_the_model_before`: `edge_bytes` never counts
+    /// more than a 12-byte edge in a doubling `Vec`. It takes the widest block the bound
+    /// covers, 32-bit targets: the words of packed targets only grow with the bits per block,
+    /// so a narrower block counts no more. Binding ids are numbered as edges first meet them,
+    /// so 2-byte ids take more than 256 edges and 4-byte ids more than 65536 (`edges::Ids`).
+    #[kani::proof]
+    fn edge_bytes_are_at_most_the_model_before() {
+        let e: u64 = kani::any();
         let shape = Shape {
             block_bits: 64 * 32,
             ..any_shape()
@@ -360,16 +391,8 @@ mod proofs {
             2 => e > 256,
             _ => e > 65536,
         });
-        let before = |n: u64, w: usize, e: u64| {
-            let p2 = |x: u128| x.max(4).next_power_of_two();
-            let n = u128::from(n);
-            let total = (w as u128 + 8 + 4)
-                .saturating_mul(p2(n))
-                .saturating_add(5 * p2((n * 8).div_ceil(7)))
-                .saturating_add(12 * p2(u128::from(e)));
-            u64::try_from(total).unwrap_or(u64::MAX)
-        };
-        assert!(store_bytes_in::<14>(false, n, w, e, shape) <= before(n, w, e));
+        let e = u128::from(e);
+        assert!(edge_bytes::<14>(false, e, shape) <= 12 * e.max(4).next_power_of_two());
     }
 
     /// A heap block holds what was asked, in whole 16-byte units, and wastes under 16 bytes.
