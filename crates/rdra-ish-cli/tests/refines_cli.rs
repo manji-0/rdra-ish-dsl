@@ -81,7 +81,7 @@ OK: no errors within 1 instance per entity, Int 0..5
         stderr,
         "\
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
-bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
+bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 6GiB
 invariant (--bounded): Order.paid == true when Order.request == waiting, Order.status == placed; checked on its states at these bounds only, enumerated without a search (R6 at these bounds); with z3 it is proved for any number of rows
 invariant: 13 of the 14 states at these bounds meet it, moves from them read: 10; SendPlace, SendConfirm discharged by the write set (Lemma P2)
 checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)

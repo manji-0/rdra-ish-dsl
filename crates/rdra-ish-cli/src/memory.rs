@@ -292,12 +292,12 @@ mod tests {
             (Some("512MiB"), Some(&both), Budgeted::Verify, "512MiB"),
             (None, Some(&both), Budgeted::Check, "1GiB"),
             (None, Some(&both), Budgeted::Verify, "2GiB"),
-            (None, Some(&neither), Budgeted::Check, "4GiB"),
-            (None, Some(&neither), Budgeted::Verify, "16GiB"),
-            (None, None, Budgeted::Check, "4GiB"),
-            (None, None, Budgeted::Verify, "16GiB"),
+            (None, Some(&neither), Budgeted::Check, "6GiB"),
+            (None, Some(&neither), Budgeted::Verify, "20GiB"),
+            (None, None, Budgeted::Check, "6GiB"),
+            (None, None, Budgeted::Verify, "20GiB"),
             (None, Some(&both), Budgeted::Generators, "1GiB"),
-            (None, None, Budgeted::Generators, "4GiB"),
+            (None, None, Budgeted::Generators, "6GiB"),
         ] {
             let got = memory_limit(flag.map(size), m, command);
             assert_eq!(got.to_string(), want, "{flag:?} {command:?}");
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn the_heap_follows_the_module_in_whole_gib_above_the_kind_default() {
         let split = VerifySplit::of(MemorySize::VERIFY, true).unwrap();
-        assert_eq!(split.bfs.to_string(), "8GiB");
+        assert_eq!(split.bfs.to_string(), "10GiB");
         let cone = |bytes: u64| TlcHeap::of(bytes, Heap::Cone, split.cones, None);
         assert_eq!(cone(0), TlcHeap::Sized(GIB));
         assert_eq!(cone(94 * 1024), TlcHeap::Sized(GIB));
@@ -333,8 +333,8 @@ mod tests {
     fn a_module_past_the_share_gets_no_run_and_a_small_share_shrinks_the_default() {
         let split = VerifySplit::of(MemorySize::VERIFY, true).unwrap();
         assert_eq!(
-            TlcHeap::of(16 * MB + 1, Heap::Cone, split.cones, None),
-            TlcHeap::OverShare { need: 9 * GIB }
+            TlcHeap::of(20 * MB + 1, Heap::Cone, split.cones, None),
+            TlcHeap::OverShare { need: 11 * GIB }
         );
         let split = VerifySplit::of(size("1GiB"), true).unwrap();
         assert_eq!(

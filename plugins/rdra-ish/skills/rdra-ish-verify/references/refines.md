@@ -59,7 +59,7 @@ declares that a placed order waits for confirmation only once paid. With z3 on P
 ```text
 $ rdra-ish refines samples/refines_order_protocol.rdra
 refines: samples/refines_order.rdra
-bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
+bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 6GiB
 ...
 invariant: inductive: Order.paid == true when Order.request == waiting, Order.status == placed
 invariant: lemma: an absent Order row holds base values

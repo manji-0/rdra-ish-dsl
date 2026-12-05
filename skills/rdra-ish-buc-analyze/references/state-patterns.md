@@ -34,7 +34,7 @@ rdra-ish diagram src/ --kind state --format mermaid --buc <BucId>
 
 ```text
 $ rdra-ish states ../rdra-ish-verify/samples/order.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 Entity: Order (注文)
   axes: status[pending|paid|shipped|delivered|cancelled], delivered_at[null|present]
 
@@ -60,7 +60,7 @@ Each finding prints its name after the severity, then the sites involved:
 
 ```text
 $ rdra-ish check ../rdra-ish-verify/samples/unwitnessed_state.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 error[Witness_Order_status_refunded]: state Order.status = refunded has no reachability witness: no sequence of use cases from the start reaches it
   state model: Order.status, entered by Refund (shipped -> refunded)   ../rdra-ish-verify/samples/unwitnessed_state.rdra:31:1
 error[Deadlock_Order_status_shipped]: deadlock: Order#1 stays at status = shipped forever, and shipped is not an end state
@@ -98,7 +98,7 @@ one line per use case step with the rows it binds, and the values it changed.
 | `MinCardNeedsCreate` (info), `MinCardOfPreExistingParent` | A `1..*` parent is created, or starts, without a child | Create the child in the same transaction, or relax the card |
 | `PreExistingChildOfCreatedParent` | A pre-existing child under a parent a use case creates | Add `creates` for the child, or `.optional()` |
 | `lint` `multi-rule-unscoped`, `end-redundant` | A multi-entity rule with neither `.along` nor `.global()`; an `@end` value no arm leaves | Add the scope; drop the `@end` value |
-| `PatternCapReached`, `MemoryCapReached`, or `StateCapReached` | The run stopped at a cap; no verdict on that cone is sound | Narrow with `--entity` or `--buc`, or raise `--max-patterns` or `--memory` (`memory` under `[check]` in `rdra.toml`, default `4GiB`). The message names the growing columns and use cases |
+| `PatternCapReached`, `MemoryCapReached`, or `StateCapReached` | The run stopped at a cap; no verdict on that cone is sound | Narrow with `--entity` or `--buc`, or raise `--max-patterns` or `--memory` (`memory` under `[check]` in `rdra.toml`, default `6GiB`). The message names the growing columns and use cases |
 | `not checked:` | A scope or cap left findings undecided | Report them as not checked |
 
 `check` evaluates no `property` and holds every rule at one instance: for both, use skill

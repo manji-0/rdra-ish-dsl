@@ -363,7 +363,7 @@ The bounds are inputs of the system, and every result states them.
 `check` print their bounds on stderr first:
 
 ```
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 ```
 
 With one slot, an entity is created once, and deleting it does not free the slot. An entity a
@@ -423,7 +423,7 @@ Two caps and the memory limit stop a cone:
   2^(10 + 8 * (n - 1)) for `n` = `--instance-count`: 1,024 at one instance, 2^18 at two. Only a
   run that builds an entity view gathers patterns, so it stops no `verify` run.
 - `--max-states` caps the joint states of one cone. Default: none.
-- `--memory` (default `4GiB` for `check` and `states`) stops a cone whose stored states pass the
+- `--memory` (default `6GiB` for `check` and `states`) stops a cone whose stored states pass the
   limit, which the cones of one run share ([Memory limit](./cli-reference.md#memory-limit)).
 
 The generators (`codegen`, `next`, and the lifecycle gate of `diagram`, `export`, `list`, and
@@ -483,7 +483,7 @@ Every other declared Enum variant that no pattern holds draws the warning
 
 ```
 $ rdra-ish check samples/formal-verification/unwitnessed_state.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 error[Witness_Order_status_refunded]: state Order.status = refunded has no reachability witness: no sequence of use cases from the start reaches it
   state model: Order.status, entered by Refund (shipped -> refunded)   skills/rdra-ish-verify/samples/unwitnessed_state.rdra:31:1
 ...
@@ -542,7 +542,7 @@ path. `check` prints each way out with what blocks it, then the path:
 
 ```
 $ rdra-ish check samples/formal-verification/deadlock.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 error[Deadlock_Order_status_paid]: deadlock: Order#1 stays at status = paid forever, and paid is not an end state
   leaves paid: Ship (paid -> shipped)   skills/rdra-ish-verify/samples/deadlock.rdra:29:1
     guard: condition Packed             skills/rdra-ish-verify/samples/deadlock.rdra:33:1
@@ -574,7 +574,7 @@ check each deadlock as an invariant instead
 
 ```
 $ rdra-ish states samples/formal-verification/order.rdra
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 Entity: Order (注文)
   axes: status[pending|paid|shipped|delivered|cancelled], delivered_at[null|present]
 
