@@ -25,7 +25,7 @@ fn check_prints_one_verdict_with_its_counterexample() {
     let file = "skills/rdra-ish-verify/samples/cross_order_payment_split.rdra";
     let expected = format!(
         "\
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 error[MultiForbidden_Order_0]: invariant MultiForbidden_Order_0 is violated: multi-entity forbidden state is reachable across [Order, Payment]: Order.status=cancelled AND Payment.status=captured witnessed by Order(status=cancelled); Payment(status=captured)
   rule: {file}:44:1
   counterexample (3 steps):
@@ -43,7 +43,7 @@ error[MultiForbidden_Order_0]: invariant MultiForbidden_Order_0 is violated: mul
     assert_eq!(verdicts, 1, "a multi-entity rule prints once: {stderr}");
 }
 
-const BOUNDS: &str = "bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded";
+const BOUNDS: &str = "bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded";
 
 /// Runs `args`; a `verify` runs with `--no-prove`, since no test here is about the proof.
 fn run(args: &[&str]) -> std::process::Output {
@@ -684,7 +684,7 @@ fn max_states_sets_the_cap_and_the_cap_names_what_grows() {
             stderr.lines().find(|l| l.starts_with("bounds:")),
             Some(
                 BOUNDS
-                    .replace("no state cap per cone, memory 4GiB", "3 states per cone")
+                    .replace("no state cap per cone, memory 6GiB", "3 states per cone")
                     .as_str()
             ),
             "{cmd}"
@@ -1304,7 +1304,7 @@ fn check_defaults_to_a_pattern_cap_that_follows_the_instance_count_and_no_state_
     assert_eq!(code, Some(0), "{stderr}");
     assert!(
         stderr.starts_with(
-            "bounds: 2 instances per entity, Int 0..5; no state cap per cone, memory 4GiB;"
+            "bounds: 2 instances per entity, Int 0..5; no state cap per cone, memory 6GiB;"
         ),
         "{stderr}"
     );

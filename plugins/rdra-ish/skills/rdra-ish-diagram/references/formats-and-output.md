@@ -43,7 +43,7 @@ For typed domain code, use `rdra-ish codegen`, which is no `export` kind.
   deadlock.
 - `export --kind tla` writes anyway and prints a note with the error count.
 - `diagram --kind state`, `export --kind tla`, `codegen`, and `next` explore at `check`'s
-  default bounds, within `memory` under `[check]` in `rdra.toml` (4GiB unless set). They
+  default bounds, within `memory` under `[check]` in `rdra.toml` (6GiB unless set). They
   take no `--memory` flag. A cone past the limit is `MemoryCapReached`: `diagram --kind
   state` and `codegen` refuse; the `tla` export writes and counts it in its note. Raise
   `memory` under `[check]`, or narrow the model.

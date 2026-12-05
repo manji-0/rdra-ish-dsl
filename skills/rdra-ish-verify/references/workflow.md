@@ -112,7 +112,7 @@ the output and, under `--with-tlc`, the specs directory the run names.
 
 ```text
 $ rdra-ish check samples/partial_scope.rdra --entity Order
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 scope: --entity Order
 not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-asserts; 1 build error deferred; 1 finding not decided
   deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
@@ -123,7 +123,7 @@ OK: no errors in the selected scope, within 1 instance per entity, Int 0..5
 ## Memory, symmetry, and threads
 
 - `verify` runs within `--memory`, else `memory` under `[verify]` in `rdra.toml`, else
-  `16GiB`. `check` and `states` use `[check]`, else `4GiB`. There is no state cap unless
+  `20GiB`. `check` and `states` use `[check]`, else `6GiB`. There is no state cap unless
   `--max-states <N>` sets one.
 - A cone that reaches the limit leaves its findings `not decided: the <E> cone stopped at
   the memory limit`. Narrow the run (`--entity`, `--buc`) or raise `--memory`. The limit

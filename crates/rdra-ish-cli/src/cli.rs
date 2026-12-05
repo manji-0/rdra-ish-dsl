@@ -369,7 +369,7 @@ pub(crate) enum Commands {
         #[arg(long)]
         max_states: Option<usize>,
         /// What the search may hold in memory, such as 4GiB or 512MiB. Default: `memory`
-        /// under [check] in rdra.toml, else 4GiB
+        /// under [check] in rdra.toml, else 6GiB
         #[arg(long, value_name = "SIZE")]
         memory: Option<MemorySize>,
         /// Both models are built at these bounds; each entity of the refined model gets the
@@ -512,7 +512,7 @@ pub(crate) enum Commands {
         plan: Option<PathBuf>,
         /// What the run may hold in memory, such as 16GiB (G and GB also mean GiB); under
         /// --with-tlc BFS takes half, and the TLC runs at once take no more `-Xmx` than the
-        /// rest. Default: `memory` under [verify] in rdra.toml, else 16GiB
+        /// rest. Default: `memory` under [verify] in rdra.toml, else 20GiB
         #[arg(long, value_name = "SIZE")]
         memory: Option<MemorySize>,
         /// Explore an invariant or after-assert cone, an `always` property's cone that the
@@ -618,7 +618,7 @@ pub(crate) struct CapArgs {
     pub(crate) max_states: Option<usize>,
     /// What the run may hold in memory, such as 4GiB or 512MiB (G and GB also mean GiB);
     /// a cone whose states pass it stops, and the message estimates what finishing it
-    /// needs. Default: `memory` under [check] in rdra.toml, else 4GiB
+    /// needs. Default: `memory` under [check] in rdra.toml, else 6GiB
     #[arg(long, value_name = "SIZE")]
     pub(crate) memory: Option<MemorySize>,
 }

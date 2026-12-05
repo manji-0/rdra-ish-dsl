@@ -246,7 +246,7 @@ by BFS, side by side:
 
 ```
 $ rdra-ish verify samples/formal-verification/order.rdra
-bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 16GiB; entities a check does not read are unbounded
+bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
 cones: 1 for 2 invariant(s) and 1 after-assert(s)
 temporal properties: 2, each checked on its cone, and on the whole model only when the cone does not decide it (budget 300 s)
 state models (BFS on 1 entity cone): 1 state model, 5 states witnessed, 0 deadlocks, 0 use cases that never run
@@ -402,7 +402,7 @@ checked:` and counts toward `--deny-undecided`.
 
 ```
 $ rdra-ish verify samples/formal-verification/can_reach_unmet.rdra
-bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 16GiB; entities a check does not read are unbounded
+bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
 cones: 0 for 0 invariant(s) and 0 after-assert(s)
 temporal properties: none
 can_reach properties: 1, decided natively by BFS on each one's cone (TLC cannot check AG EF)
@@ -513,8 +513,8 @@ names. Which cones run, what breaks the symmetry, and `RDRA_ISH_SYMMETRY_STATS` 
 
 <!-- constrained-by ./cli-reference.md#memory-limit -->
 - **Memory.** `verify` runs within `--memory`, else `memory` under `[verify]` in
-  `rdra.toml`, else `16GiB`. BFS takes all of it, or half under `--with-tlc`. `check` and
-  `states` default to `4GiB`. A cone past the limit stops: in `verify` its findings are
+  `rdra.toml`, else `20GiB`. BFS takes all of it, or half under `--with-tlc`. `check` and
+  `states` default to `6GiB`. A cone past the limit stops: in `verify` its findings are
   `not decided`, in `check` it is the error `MemoryCapReached_<E>`.
 - **What the limit counts.** It counts the BFS state stores and, under `--with-tlc`, the TLC
   heaps, not the whole process (#237). The passes over a finished cone (liveness, `can_reach`,
@@ -544,7 +544,7 @@ no selected cone reads is deferred:
 
 ```
 $ rdra-ish verify samples/formal-verification/partial_scope.rdra --entity Order
-bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 16GiB; entities a check does not read are unbounded
+bounds: 2 instances per entity, Int 0..5 (TLA+ InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; entities a check does not read are unbounded
 scope: --entity Order
 cones: 1 for 1 invariant(s) and 0 after-assert(s)
 temporal properties: none

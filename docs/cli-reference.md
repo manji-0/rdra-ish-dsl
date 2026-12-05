@@ -154,14 +154,14 @@ The consistency checks cover:
 | `--deny-incomplete` | off | With `--code=run` only (else exit 1; without `--code`, exit 2): fail when a table's traces are not complete: their BFS stopped at `conformance_states`, they leave refusals of the model untried, or they never run a use case of the port; and when calls reached the unimplemented port or the run did not say (`CodeUnimplemented`). See [What a run covers](#what-a-run-covers). |
 | `--max-patterns <N>` | 2^(10 + 8·(n − 1)) for n = `--instance-count` (`1024`, `262144`, ...) | Cap on each entity's distinct patterns in its view's cone. Past it: the `PatternCapReached` error. A cone of a rule gathers no pattern, so the cap does not stop it. |
 | `--max-states <N>` | none | Cap on the joint states of one cone. Past it: the `StateCapReached` error, which names what the states vary in. |
-| `--memory <SIZE>` | `memory` under `[check]`, else `4GiB` | What the run may hold. A cone past it stops with the `MemoryCapReached` error. See [Memory limit](#memory-limit). |
+| `--memory <SIZE>` | `memory` under `[check]`, else `6GiB` | What the run may hold. A cone past it stops with the `MemoryCapReached` error. See [Memory limit](#memory-limit). |
 | `--instance-count <N>` | `1` | Slots per entity, `1..=255`. A violation that needs two rows of an entity shows only from `2`. A larger value raises the default `--max-patterns`. |
 | `--instances <ENTITY=N>` | `instances` under `[check]` | One entity's slots, `1..=255`; repeatable. See [Per-entity instance counts](#per-entity-instance-counts). |
 | `--int-range-max <N>` | `5` | The Int domain is `0..=N`, `1..=255`; at most `254` when the model has a nullable Int column (`DomainTooLarge`). |
 | `--buc`, `--entity`, `--without-usecase`, `--without-buc`, `--actor` `<ID>` | whole model | Check part of the model; each repeatable. See [Partial runs](#partial-runs). |
 
 **Output.** stderr opens with a `bounds:` line (the slots per entity, the Int range, the state
-cap or `no state cap per cone, memory 4GiB`, and that entities a check does not read are
+cap or `no state cap per cone, memory 6GiB`, and that entities a check does not read are
 unbounded). The last stdout line is the verdict:
 
 | Line | When |
@@ -554,7 +554,7 @@ always fails the run. Without `--entity`, every build error fails the run.
 
 ```
 $ rdra-ish check samples/formal-verification/partial_scope.rdra --entity Order
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 scope: --entity Order
 not checked: 1 entity view (Audit), 1 invariant (Forbidden_Audit_1), 0 after-asserts; 1 build error deferred; 1 finding not decided
   deferred error[DerivedColumnRead_Audit_score]: Audit: Audit.score is derived by arithmetic, which the lifecycle cannot evaluate; compare the columns it reads instead
@@ -584,7 +584,7 @@ deleting one `.when(...)` from the source.
 
 ```
 $ rdra-ish check crates/rdra-ish-cli/tests/fixtures/guards/unprotected.rdra --guards
-bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 4GiB; entities a check does not read are unbounded
+bounds: 1 instance per entity, Int 0..5; no state cap per cone, memory 6GiB; entities a check does not read are unbounded
 guards: 2 guards: 1 protect a rule, 1 no rule depends on; 2 cones explored again
 guard: condition PaidOnly on Ship   unprotected.rdra:28:1
   protects: 「A shipped order was paid」
@@ -788,11 +788,11 @@ name = "shop"                       # required
 auth = { path = "../auth-model" }
 
 [check]                             # check, states; memory also for the generators
-memory = "4GiB"
+memory = "6GiB"
 instances = { Loan = 4 }
 
 [verify]                            # verify and export --kind tla
-memory = "16GiB"
+memory = "20GiB"
 instances = { Loan = 4 }
 symmetry = "always"
 ```
@@ -1004,15 +1004,15 @@ Cone_Inv_Encounter_2 [Inv_Encounter_2]: ok (about 820M states)
 > **Known issue: the limit does not yet bound the whole process** (#237, #242, #243). It
 > bounds what the state stores are counted to hold. On macOS the process has been measured
 > past it: `verify samples/oidc-auth --instance-count 2` peaked at 1.85 times a `2GiB` limit,
-> and passed 19.5 GB at the default `16GiB`. Until the fixes land, set `--memory` (or
+> and passed 19.5 GB at a `16GiB` limit. Until the fixes land, set `--memory` (or
 > `memory`) to about half the memory you can spare when cones stop at the limit. Runs whose
 > cones finish below it, as every sample does at the default limits, are not affected.
 
 | Command | Limit |
 |---|---|
-| `check`, `states` | `--memory`, else `memory` under `[check]`, else `4GiB` |
-| `verify` | `--memory`, else `memory` under `[verify]`, else `16GiB` |
-| `codegen`, `next`, `diagram --kind state`, `export --kind tla` | `memory` under `[check]`, else `4GiB`; no flag |
+| `check`, `states` | `--memory`, else `memory` under `[check]`, else `6GiB` |
+| `verify` | `--memory`, else `memory` under `[verify]`, else `20GiB` |
+| `codegen`, `next`, `diagram --kind state`, `export --kind tla` | `memory` under `[check]`, else `6GiB`; no flag |
 
 The other outputs do not explore. A **size** is a whole number and a binary unit: `4GiB`,
 `512MiB`, `64KiB`, `1TiB`. `G` and `GB` mean `GiB`, and likewise `K`, `M`, `T`. A bare
@@ -1699,7 +1699,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 | `--int-range-max <N>` | `5` | `IntRange == 0..N`, `1..=255`; at most `254` with a nullable Int column. |
 | `--max-states <N>` | none | State cap of every BFS run (entity, safety, and property cones, `_Full` and `_WF` included, and the whole-model run). A run past it is `not decided`. Under `--with-tlc` TLC's whole-model run keeps 2,097,152 states without it; its cone runs have no cap. |
 | `--max-patterns <N>` | `256` | Accepted for scripts; no `verify` run builds an entity view, so it stops nothing. |
-| `--memory <SIZE>` | `memory` under `[verify]`, else `16GiB` | BFS takes all of it; under `--with-tlc`, half, and the TLC runs the rest (at least `64MiB`). See [Memory limit](#memory-limit). |
+| `--memory <SIZE>` | `memory` under `[verify]`, else `20GiB` | BFS takes all of it; under `--with-tlc`, half, and the TLC runs the rest (at least `64MiB`). See [Memory limit](#memory-limit). |
 | `--symmetry` | `symmetry` under `[verify]`, else `never` | Experimental. `always` explores cones up to instance symmetry; see [Instance symmetry](#instance-symmetry). |
 | `--temporal-budget <SECS>` | `300` | Seconds a property's whole-model run gets when its cone does not decide it. Past them (or `--max-states`, or `--memory`) the property is `not decided` unless a counterexample was found. Under `--with-tlc`, TLC's whole-model run gets the same. |
 | `--deny-undecided` | off | Exit 1 when a finding is left undecided: a property past the budget, or a check, state, deadlock, or use case a cone left at a cap. What `--buc` or `--entity` leaves open does not count. |
@@ -1777,7 +1777,7 @@ checks every check here. The theory, and the Lean proof that a check so renamed 
 model, are in [refinement.md](./theory/refinement.md#the-implementation).
 
 **Output.** stdout names the bounds (`bounds: 2 instances per entity, Int 0..5 (TLA+
-InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 16GiB; ...`), the cone
+InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 20GiB; ...`), the cone
 count, and each run's result. A violation prints once in model terms, through `check`'s
 renderer, with BFS's shortest trace, from the first cone that breaks it:
 
@@ -1981,7 +1981,7 @@ rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>] [--no-transfer
 | Flag | Default | Meaning |
 |---|---|---|
 | `--max-states <N>` | none | Cap on the states of the search of the model. Past it, `RefinesUndecided`. |
-| `--memory <SIZE>` | `memory` under `[check]`, else `4GiB` | As `check`. |
+| `--memory <SIZE>` | `memory` under `[check]`, else `6GiB` | As `check`. |
 | `--instance-count <N>` | `1` | Both models are built at it. |
 | `--instances <ENTITY=N>` | `instances` under `[check]` | An entity of this model; the refined model's entity it maps to gets the same slots. |
 | `--int-range-max <N>` | `5` | Both models are built at it. |
@@ -2048,7 +2048,7 @@ this model, read through the mapping, for any number of rows at Int 0..<m> (R2 w
 ```text
 $ rdra-ish refines samples/formal-verification/refines_order_protocol.rdra
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
-bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
+bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 6GiB
 invariant (Z3 version 4.8.12 - 64 bit): Order.paid == true when Order.request == waiting, Order.status == placed; checked for any number of rows at Int 0..5
 invariant: inductive: Order.paid == true when Order.request == waiting, Order.status == placed
 invariant: lemma: an absent Order row holds base values
@@ -2196,7 +2196,7 @@ rdra-ish states <INPUTS...> [--format table|csv|json]
 | `--format` | `table` | `table`, `csv`, or `json` ([Output formats](./state-derivation.md#output-formats)). `typescript` / `type-script` were removed: exit 2, naming [`codegen --lang ts`](#codegen). |
 | `--max-patterns <N>` | as `check` | As [`check`](#check). Past it, the result is `truncated` and `PatternCapReached` is an error. Only entities the target reads are bounded. |
 | `--max-states <N>` | none | As `check`. Past it, `truncated` and `StateCapReached`, which names what the states vary in ([example](./state-derivation.md#exploration-by-cone-of-influence)). |
-| `--memory <SIZE>` | `memory` under `[check]`, else `4GiB` | As `check`. |
+| `--memory <SIZE>` | `memory` under `[check]`, else `6GiB` | As `check`. |
 | `--instance-count <N>` | `1` | As `check`. |
 | `--instances <ENTITY=N>` | `instances` under `[check]` | As `check`. |
 | `--int-range-max <N>` | `5` | As `check`. |

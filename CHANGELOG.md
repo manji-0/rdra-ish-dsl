@@ -159,6 +159,10 @@
 
 ### Changed
 
+- The default memory limits rise: `check`, `states` and the generators run within `6GiB`
+  (was `4GiB`), and `verify` within `20GiB` (was `16GiB`; BFS takes `10GiB` of it under
+  `--with-tlc`). `memory` under `[check]` or `[verify]` in `rdra.toml`, and `--memory`, still
+  set the limit.
 - `verify` generates fewer moves from scratch, with the same output (#709). Each thread that
   expands states keeps, per action, a cache of the action's moves keyed by the bytes of the
   cells a step of it reads (`step_reads`: what its guards read by `pred_reads`, its
