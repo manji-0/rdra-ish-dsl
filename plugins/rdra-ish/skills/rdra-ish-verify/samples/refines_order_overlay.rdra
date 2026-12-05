@@ -1,0 +1,53 @@
+// expect verify: ok; transferred: Forbidden_Order_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
+// expect verify --no-refines-skip: ok
+// expect refines: ok refinement=invariant-any-rows; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed; for any rows: Forbidden_Order_0
+// expect refines --instance-count 2: ok refinement=invariant-any-rows; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed; for any rows: Forbidden_Order_0
+// expect refines --bounded: ok refinement=invariant-bounded; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
+// The protocol level of refines_order.rdra written as an overlay (#724), not as a model of its
+// own: this file holds only what the protocol adds, a column `request` on Order and the sends
+// and receives, and says which use cases of refines_order.rdra they implement. The tool reads
+// refines_order.rdra beside it and elaborates the whole protocol model from the two, so
+// the entity, Open, Pay, the conditions, the rule and the properties are not written again.
+// refines_order_protocol.rdra is the same protocol written out in full, with the `refines(...)`
+// block by hand; this file gives the same verdict, and `rdra-ish refines --print-elaborated`
+// prints the model the tool built.
+// Place is implemented by SendPlace and RecvPlaceAck, and Confirm by SendConfirm and
+// RecvConfirmOk. The step that commits it inherits what the use case does (RecvPlaceAck moves
+// the order from draft to placed, RecvConfirmOk from placed to confirmed), but not its guards:
+// RecvConfirmOk does not need `paid`, which the invariant, that an order waits for a
+// confirmation only once it is paid, discharges as in refines_order_protocol.rdra. The sends
+// carry the guards instead, so `applies_to(Paid, SendConfirm)` says what Confirm needed.
+entity Order "Order" {
+  request: Enum(idle, waiting) @default(idle) @end(idle)
+}
+
+usecase SendPlace "Send the place request"
+usecase RecvPlaceAck "Receive the place acknowledgement"
+usecase SendConfirm "Send the confirm request"
+usecase RecvConfirmOk "Receive the confirmation"
+
+contains(BucOrder, SendPlace)
+contains(BucOrder, RecvPlaceAck)
+contains(BucOrder, SendConfirm)
+contains(BucOrder, RecvConfirmOk)
+
+updates(SendPlace, Order)
+updates(SendConfirm, Order)
+
+transitions(SendPlace, Order.request, idle -> waiting)
+transitions(RecvPlaceAck, Order.request, waiting -> idle)
+transitions(SendConfirm, Order.request, idle -> waiting)
+transitions(RecvConfirmOk, Order.request, waiting -> idle)
+
+condition Drafted "The order is a draft"
+holds(Drafted, Order.status == draft)
+applies_to(Drafted, SendPlace)
+applies_to(Placed, SendConfirm)
+applies_to(Paid, SendConfirm)
+
+overlays("refines_order.rdra")
+  .implements(Place).by(SendPlace, RecvPlaceAck).commit(RecvPlaceAck)
+  .implements(Confirm).by(SendConfirm, RecvConfirmOk).commit(RecvConfirmOk)
+  .variant(Order.request == idle)
+  .invariant(Order.paid == true)
+  .when(Order.request == waiting, Order.status == placed)

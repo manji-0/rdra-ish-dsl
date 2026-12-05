@@ -1,0 +1,23 @@
+// good.rdra with the send writing the app's column and rows through an alias, `P` for `Post`
+// and `ps.Post`: an alias names what it stands for, so each is `OverlayEffect` as the bare
+// `Post.status` is.
+import posts as ps
+import posts.{Post as P}
+
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+updates(SendPublish, P)
+transitions(SendPublish, P.status, draft -> published)
+creates(SendPublish, ps.Post)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+overlays("app")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

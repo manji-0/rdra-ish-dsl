@@ -89,6 +89,40 @@ impl ImportScopes {
         Some(module)
     }
 
+    /// Makes each of `names`, `(declaring source, id, kind)`, visible in the files `to` whose
+    /// scope is closed (a file with an `import`), as the flat binding an `import` of the
+    /// declaring module would give. A file that binds the id for that kind already keeps its
+    /// own binding, and an open file already sees every name. Nothing else about a file's
+    /// scope changes: its own files' names stay private to the files that import them.
+    pub fn expose(&mut self, names: &[(SourceId, String, String)], to: &[SourceId]) {
+        let bindings: Vec<(&str, FlatBinding)> = names
+            .iter()
+            .map(|(from, id, kind)| {
+                let binding = FlatBinding {
+                    canonical_id: id.clone(),
+                    module: self.source_modules.get(from).cloned(),
+                    kind: Some(kind.clone()),
+                };
+                (id.as_str(), binding)
+            })
+            .collect();
+        for file in to {
+            let Some(scope) = self
+                .by_source
+                .get_mut(file)
+                .filter(|scope| !scope.unrestricted)
+            else {
+                continue;
+            };
+            for (id, binding) in &bindings {
+                let entries = scope.flat.entry((*id).to_string()).or_default();
+                if !entries.iter().any(|e| e.kind == binding.kind) {
+                    entries.push(binding.clone());
+                }
+            }
+        }
+    }
+
     /// Resolve all flat bindings for a local name under the file scope.
     pub fn resolve_flat_bindings(&self, source_id: SourceId, name: &str) -> Vec<FlatBinding> {
         let Some(scope) = self.restricted(source_id) else {
@@ -437,4 +471,65 @@ pub fn build_import_scopes(
     }
 
     (scopes, diags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rdra_ish_syntax::parse_with_deprecations;
+
+    fn scopes(files: &[&str]) -> ImportScopes {
+        let sources: Vec<_> = files
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                let ast = parse_with_deprecations(text).ast;
+                (PathBuf::from(format!("{i}.rdra")), text.to_string(), ast)
+            })
+            .collect();
+        let (scopes, diags) = build_import_scopes(&sources);
+        assert!(diags.is_empty(), "{diags:?}");
+        scopes
+    }
+
+    fn sees(scopes: &ImportScopes, file: SourceId, name: &str) -> Vec<Option<String>> {
+        let found = scopes.resolve_flat_bindings(file, name);
+        found.into_iter().map(|b| b.module).collect()
+    }
+
+    /// `expose` adds the names to the closed files it is given, and to nothing else: a closed
+    /// file keeps its own binding of a name, an open file is not made closed, and the names a
+    /// closed file already could not see stay out of reach of the others.
+    #[test]
+    fn exposing_names_changes_only_the_files_it_names() {
+        let mut scopes = scopes(&[
+            // 0: a module with a private name
+            "module shared\nactor Staff \"Staff\"\n",
+            // 1: closed; its own `Task`
+            "import shared\nusecase Task \"Task\"\n",
+            // 2: closed; imports nothing it declares
+            "import shared\nusecase Other \"Other\"\n",
+            // 3: open
+            "usecase Free \"Free\"\n",
+            // 4: the layer's file, with the names to expose
+            "module layer\nusecase Task \"Task\"\nusecase Step \"Step\"\n",
+        ]);
+        let names = |ids: &[&str]| -> Vec<(SourceId, String, String)> {
+            ids.iter()
+                .map(|id| (4, id.to_string(), "usecase".to_string()))
+                .collect()
+        };
+        scopes.expose(&names(&["Step", "Task"]), &[1, 2, 3]);
+        // The closed file that did not have `Step` has it now, of the layer's module.
+        assert_eq!(sees(&scopes, 2, "Step"), [Some("layer".to_string())]);
+        // A closed file keeps its own `Task` of the same kind.
+        assert_eq!(sees(&scopes, 1, "Task"), [None]);
+        assert_eq!(sees(&scopes, 2, "Task"), [Some("layer".to_string())]);
+        // The open file is still open: every name is visible, by its id alone.
+        assert!(scopes.is_unrestricted(3));
+        assert_eq!(sees(&scopes, 3, "Anything"), [None]);
+        // The closed files still do not see each other's names, nor the open file's.
+        assert!(sees(&scopes, 1, "Other").is_empty());
+        assert!(sees(&scopes, 2, "Free").is_empty());
+    }
 }

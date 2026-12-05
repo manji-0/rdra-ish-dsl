@@ -459,3 +459,14 @@ fn keeps_a_counted_trigger() {
         "triggers(EvPaid, Post).counted(2)\n",
     );
 }
+
+/// An `overlays(...)` block puts each `.implements(U)` on its own line with its steps and its
+/// commit after it, and each other method on a line of its own, as `refines(...)` does.
+#[test]
+fn formats_an_overlays_block_one_implementation_per_line() {
+    assert_formats_to(
+        "overlays(\"app.rdra\").implements(A).by(S1, S2).commit(S2).implements(B).by(T).commit(T).variant(E.x == y).invariant(E.z == w).when(E.x == v)\n",
+        "overlays(\"app.rdra\")\n  .implements(A).by(S1, S2).commit(S2)\n  .implements(B).by(T).commit(T)\n  .variant(E.x == y)\n  .invariant(E.z == w)\n  .when(E.x == v)\n",
+    );
+    assert_formats_to("overlays(\"app.rdra\")\n", "overlays(\"app.rdra\")\n");
+}

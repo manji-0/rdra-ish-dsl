@@ -461,7 +461,10 @@ fn names_of_this_model_are_resolved_when_it_is_read() {
 fn a_model_without_the_block_is_refused() {
     let (code, _, stderr) = refines(&fixture("order"), &[]);
     assert_eq!(code, Some(1), "{stderr}");
-    assert!(stderr.contains("no `refines(...)` block"), "{stderr}");
+    assert!(
+        stderr.contains("no `refines(...)` or `overlays(...)` block"),
+        "{stderr}"
+    );
 }
 
 /// A search past `--max-states` decides nothing.

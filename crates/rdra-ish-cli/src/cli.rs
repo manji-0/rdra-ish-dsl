@@ -390,6 +390,12 @@ pub(crate) enum Commands {
         /// without a search, even where z3 is available
         #[arg(long)]
         bounded: bool,
+        /// For a model with an `overlays(...)` block: print the lower model it stands for as
+        /// plain `.rdra` (the app model's items and the overlay's, one model) followed by the
+        /// `refines(...)` block with the whole mapping written out, and exit 0 without
+        /// checking. Saved beside the overlay, the output gives the overlay's verdict
+        #[arg(long)]
+        print_elaborated: bool,
     },
     /// Derive reachable state patterns per entity (aggregated across BUCs)
     States {

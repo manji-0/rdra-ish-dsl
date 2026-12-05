@@ -102,7 +102,7 @@ pub(crate) fn process_predicate(
     }
 
     // The high-level names of `refines(...)` belong to another model: no resolution here.
-    if p == Predicate::Refines {
+    if matches!(p, Predicate::Refines | Predicate::Overlays) {
         refines::process_refines_predicate(model, pred, ctx, diags);
         return;
     }

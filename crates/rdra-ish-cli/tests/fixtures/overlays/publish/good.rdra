@@ -1,0 +1,36 @@
+// The HTTP layer of app.rdra, as a delta over it: Publish is a request the client sends and
+// the server handles, or rejects. Nothing of the app model is written again; the overlay
+// names the app model's use case it implements and the step that commits it.
+// The session is checked where the server handles the request: it can end between the send
+// and the handling, and the handling then must not publish.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Client sends POST /publish with the bearer token"
+usecase HandlePublish "Server checks the token and publishes"
+usecase RejectPublish "Server answers 401"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+contains(BucApp, RejectPublish)
+
+updates(SendPublish, Post)
+updates(RejectPublish, Post)
+
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+transitions(RejectPublish, Post.req, sent -> idle)
+
+condition Draft "The post is a draft"
+holds(Draft, Post.status == draft)
+condition AuthorOut "The author is signed out"
+holds(AuthorOut, Member.session == out)
+
+applies_to(AuthorIn, SendPublish)
+applies_to(Draft, SendPublish)
+applies_to(AuthorIn, HandlePublish)
+applies_to(AuthorOut, RejectPublish)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish, RejectPublish).commit(HandlePublish)

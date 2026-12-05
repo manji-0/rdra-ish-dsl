@@ -4,6 +4,27 @@
 
 ### Added
 
+- Overlays (#724, first milestone of [layered lifecycles](docs/design/layered-lifecycles.md)):
+  `overlays("app.rdra").implements(U).by(S, ...).commit(C)` writes a protocol layer as a delta
+  over an app model, without restating it and without editing it. The file holds delta columns
+  (an `entity` with the name of an app entity adds columns to it), delta use cases, guards
+  and effects on what it adds, and which use cases of the app model its steps implement; the
+  tool reads the app model beside it, builds the whole lower model (`U` is replaced by its
+  commit step `C`, which inherits `U`'s effects and none of its guards), derives the refinement
+  mapping, and `rdra-ish refines` decides it as it decides any pair, transferring the app
+  model's `after` assertions, rules and properties. `check` and `verify` load the lower model.
+  `refines` also reports a commit step that never runs (`RefinesNeverRuns`) and a reached state
+  that no step leaves where the app model can move (`RefinesStuck`), since a refinement of a
+  model that does not run holds of nothing. `rdra-ish refines --print-elaborated` prints the
+  lower model and the whole mapping as plain `.rdra`. Each fault is an error at the overlay's
+  file (`OverlayForm`, `OverlayUpper`, `OverlayUnknownUpper`, `OverlayStep`, `OverlayHidden`,
+  `OverlayRedeclared`, `OverlayExtension`, `OverlayEffect`, `OverlayUnsupported`). The app
+  model may have modules and imports: the layer's files and the app model's see each other's
+  declarations whatever they import, and an alias is read for what it stands for. The refinement
+  reports a stuck state or a commit step that never runs only on a complete search.
+  `samples/formal-verification/refines_order_overlay.rdra` is the order protocol written this
+  way, with the verdict of `refines_order_protocol.rdra`.
+
 - `verify` on a model with a `refines(...)` block leaves to the refinement its checks that are
   the refined model's read through the mapping (#683): a `forbidden`, `invariant`, `required`
   or `exclusive` rule of one entity, or a temporal property without `.fair(...)`, equal as built
