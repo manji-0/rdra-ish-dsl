@@ -4,14 +4,15 @@ import RdraIsh.LTS
 # The BFS loop and what a complete run stores (native.md, N1 and N5)
 
 `Bfs::go` and `Bfs::explore` (`explore/bfs.rs`), read as one sequential loop over an abstract
-step function and an abstract exact set:
+step function and an abstract set of states:
 
 - `Sys` is the system as the loop reads it: the initial states in the order
   `TransitionSystem::initial_states` lists them, the moves of a state in the order
   `TransitionSystem::moves_into` gives them, one state rule (`rule`, each rule the run
   evaluates is one instance) and one `after` assertion on a move (`after`).
-- `ExactSet` is the store's look-up: membership after a run of inserts is exactly the inserted
-  states. It stands for `arena::Seen` over the packed rows.
+- `SoundSet` is the store's look-up: membership after a run of inserts holds only of inserted
+  states, and may miss one. It stands for `arena::Seen` over the packed rows. `ExactSet`
+  misses none.
 - `store` is a state's admission (`Bfs::admit_packed`): a state the set holds is left as it
   is; any other is inserted, appended to the states to read, and its rule evaluated
   (`Bfs::check_invariants`).
@@ -21,12 +22,14 @@ step function and an abstract exact set:
 - `read` reads the first state not yet read, in admission order, and takes each of its moves
   in move order; `bfs` stores the initial states and then reads `fuel` times.
 
-A run is complete (`Run.Complete`) when no stored state is left to read. On a complete run,
-whatever the fuel: the stored states are exactly the reachable states of `Sys.lts`
-(`complete_stores_iff_reach`), none twice (`bfs_nodup`); every step from a stored state is a
-recorded edge and every edge such a step (`complete_edge_iff`); the rule's flag is set iff the
-rule holds on every reachable state (`complete_rule_iff`), and the `after` flag iff the
-assertion holds on every step with `s ≠ t` from a reachable state (`complete_after_iff`).
+A run is complete (`Run.Complete`) when no stored state is left to read. On a complete run on
+a sound set, whatever the fuel: the stored states are exactly the reachable states of
+`Sys.lts` (`complete_stores_iff_reach`); every step from a stored state is a recorded edge and
+every edge such a step (`complete_edge_iff`); the rule's flag is set iff the rule holds on
+every reachable state (`complete_rule_iff`), and the `after` flag iff the assertion holds on
+every step with `s ≠ t` from a reachable state (`complete_after_iff`). On an exact set no
+state is stored twice (`bfs_nodup`). A look-up that misses a stored state stores it again; it
+cannot make the run skip a state.
 -/
 
 namespace RdraIsh
@@ -35,14 +38,21 @@ namespace Bfs
 
 universe u v w
 
-/-- A set of states with exact membership: `mem` after a run of inserts holds of exactly the
-inserted states. The code's set is `arena::Seen`, keyed by the packed rows. -/
-structure ExactSet (σ : Type u) (τ : Type v) where
+/-- A set of states whose membership is sound: `mem` after a run of inserts holds only of
+inserted states. It may miss one. The code's set is `arena::Seen`, keyed by the packed rows,
+whose look-up returns a row only when its bytes equal the key's. -/
+structure SoundSet (σ : Type u) (τ : Type v) where
   empty : τ
   insert : τ → σ → τ
   mem : τ → σ → Bool
   mem_empty : ∀ x, mem empty x = false
-  mem_insert : ∀ t x y, mem (insert t x) y = true ↔ (y = x ∨ mem t y = true)
+  mem_insert : ∀ t x y, mem (insert t x) y = true → y = x ∨ mem t y = true
+
+/-- A sound set that misses nothing: `mem` after a run of inserts holds of exactly the inserted
+states. -/
+structure ExactSet (σ : Type u) (τ : Type v) extends SoundSet σ τ where
+  mem_insert_self : ∀ t x, mem (insert t x) x = true
+  mem_insert_keep : ∀ t x y, mem t y = true → mem (insert t x) y = true
 
 /-- The system as the loop reads it: initial states, the moves of each state in order, one
 state rule and one `after` assertion. -/
@@ -76,7 +86,7 @@ def Run.stored (r : Run σ α τ) : List σ := r.done ++ r.todo
 /-- No stored state is left to read. -/
 def Run.Complete (r : Run σ α τ) : Prop := r.todo = []
 
-variable [DecidableEq σ] (S : ExactSet σ τ) (M : Sys σ α)
+variable [DecidableEq σ] (S : SoundSet σ τ) (M : Sys σ α)
 
 /-- A state's admission: a state the set holds is left; any other is inserted, appended to the
 states to read, and the rule evaluated on it. -/
@@ -110,12 +120,11 @@ def bfs (fuel : Nat) : Run σ α τ := loop S M fuel (start S M)
 
 /-! ## The invariant -/
 
-/-- What every step of the loop keeps: the set holds exactly the stored states, none twice,
-each reachable; the flags say whether the rule holds on every stored state and the
-assertion on every recorded edge that does not stutter; every edge is a move of a read state. -/
+/-- What every step of the loop keeps: the set holds only stored states, each reachable; the
+flags say whether the rule holds on every stored state and the assertion on every recorded
+edge that does not stutter; every edge is a move of a read state. -/
 structure Core (r : Run σ α τ) : Prop where
-  seen : ∀ y, S.mem r.seen y = true ↔ y ∈ r.stored
-  nodup : r.stored.Nodup
+  seen : ∀ y, S.mem r.seen y = true → y ∈ r.stored
   reach : ∀ y ∈ r.stored, M.lts.Reach y
   rule : r.ruleOk = true ↔ ∀ y ∈ r.stored, M.rule y = true
   after : r.afterOk = true ↔ ∀ e ∈ r.edges, e.1 ≠ e.2.2 → M.after e.1 e.2.1 e.2.2 = true
@@ -149,26 +158,17 @@ theorem store_core {r : Run σ α τ} {x : σ} (hc : Core S M r) (hx : M.lts.Rea
   unfold store
   split
   · next hm =>
-    exact ⟨hc, (hc.seen x).1 hm, Grows.refl r⟩
-  · next hm =>
-    have hnot : x ∉ r.stored := fun h => hm ((hc.seen x).2 h)
+    exact ⟨hc, hc.seen x hm, Grows.refl r⟩
+  · next =>
     let r' : Run σ α τ :=
       { r with seen := S.insert r.seen x, todo := r.todo ++ [x], ruleOk := r.ruleOk && M.rule x }
     have hst : r'.stored = r.stored ++ [x] := by
       simp [r', Run.stored, List.append_assoc]
     show Core S M r' ∧ x ∈ r'.stored ∧ Grows r r'
-    refine ⟨⟨?_, ?_, ?_, ?_, hc.after, hc.edges⟩, ?_, ⟨rfl, ?_, fun _ h => h⟩⟩
-    · intro y
-      show S.mem (S.insert r.seen x) y = true ↔ _
-      rw [hst, S.mem_insert, hc.seen y, List.mem_append, List.mem_singleton]
-      exact ⟨fun h => h.elim .inr .inl, fun h => h.elim .inr .inl⟩
-    · rw [hst, List.nodup_append]
-      refine ⟨hc.nodup, List.nodup_cons.2 ⟨by simp, List.nodup_nil⟩, ?_⟩
-      intro a ha b hb hab
-      rw [List.mem_singleton] at hb
-      subst hb
-      subst hab
-      exact hnot ha
+    refine ⟨⟨?_, ?_, ?_, hc.after, hc.edges⟩, ?_, ⟨rfl, ?_, fun _ h => h⟩⟩
+    · intro y hy
+      rw [hst, List.mem_append, List.mem_singleton]
+      exact (S.mem_insert _ _ _ hy).elim .inr (fun h => .inl (hc.seen y h))
     · rw [hst]
       intro y hy
       rcases List.mem_append.1 hy with h | h
@@ -207,7 +207,7 @@ theorem take_core {r : Run σ α τ} {x : σ} {m : α × σ} (hc : Core S M r) (
   show Core S M { r₁ with
       afterOk := r₁.afterOk && (decide (x = m.2) || M.after x m.1 m.2),
       edges := r₁.edges ++ [(x, m.1, m.2)] } ∧ _
-  refine ⟨⟨hc₁.seen, hc₁.nodup, hc₁.reach, hc₁.rule, ?_, ?_⟩, hst ▸ hin,
+  refine ⟨⟨hc₁.seen, hc₁.reach, hc₁.rule, ?_, ?_⟩, hst ▸ hin,
     List.mem_append.2 (.inr (List.mem_singleton.2 rfl)),
     ⟨hg.done, fun y h => hst ▸ hg.stored y h, fun e h => List.mem_append.2 (.inl (hg.edges e h))⟩⟩
   · show (r₁.afterOk && (decide (x = m.2) || M.after x m.1 m.2)) = true ↔ _
@@ -269,9 +269,8 @@ theorem read_inv {r : Run σ α τ} (hc : Core S M r) (hcl : Closed M r) :
     have hst : r₀.stored = r.stored := by
       simp [r₀, Run.stored, ht, List.append_assoc]
     have hc₀ : Core S M r₀ := by
-      refine ⟨?_, ?_, ?_, ?_, hc.after, ?_⟩
-      · intro y; rw [hst]; exact hc.seen y
-      · rw [hst]; exact hc.nodup
+      refine ⟨?_, ?_, ?_, hc.after, ?_⟩
+      · intro y h; rw [hst]; exact hc.seen y h
       · rw [hst]; exact hc.reach
       · rw [hst]; exact hc.rule
       · intro e he
@@ -335,10 +334,10 @@ theorem foldl_store : ∀ (l : List σ) (r : Run σ α τ), Core S M r → r.don
 omit [DecidableEq σ] in
 /-- The empty run. -/
 theorem empty_core : Core S M (⟨S.empty, [], [], [], true, true⟩ : Run σ α τ) := by
-  refine ⟨?_, List.nodup_nil, (fun _ h => nomatch h), ?_, ?_, (fun _ h => nomatch h)⟩
-  · intro y
-    rw [S.mem_empty]
-    exact ⟨(fun h => nomatch h), (fun h => nomatch h)⟩
+  refine ⟨?_, (fun _ h => nomatch h), ?_, ?_, (fun _ h => nomatch h)⟩
+  · intro y h
+    rw [S.mem_empty] at h
+    exact nomatch h
   · exact ⟨(fun _ _ h => nomatch h), fun _ => rfl⟩
   · exact ⟨(fun _ _ h => nomatch h), fun _ => rfl⟩
 
@@ -356,9 +355,6 @@ theorem bfs_inv (n : Nat) :
     exact nomatch hx
   obtain ⟨hc', hcl', hg⟩ := loop_inv n (start S M) hc hcl
   exact ⟨hc', hcl', fun x h => hg x (hall x h)⟩
-
-/-- No state is stored twice. -/
-theorem bfs_nodup (n : Nat) : (bfs S M n).stored.Nodup := (bfs_inv n).1.nodup
 
 /-- Every stored state is reachable, on any run, complete or not. -/
 theorem bfs_reach (n : Nat) : ∀ y ∈ (bfs S M n).stored, M.lts.Reach y := (bfs_inv n).1.reach
@@ -418,6 +414,79 @@ theorem complete_after_iff {n : Nat} (hdone : (bfs S M n).Complete) :
     obtain ⟨hx, hm⟩ := (complete_edge_iff hdone e.1 e.2.1 e.2.2).1 he
     exact h _ _ _ hx hm hne
 
+/-! ## No state twice, on an exact set -/
+
+/-- The set holds every stored state, and none is stored twice. -/
+def Tight (E : ExactSet σ τ) (r : Run σ α τ) : Prop :=
+  (∀ y ∈ r.stored, E.mem r.seen y = true) ∧ r.stored.Nodup
+
+omit [DecidableEq σ] in
+/-- Storing a state on an exact set keeps every stored state in the set, none twice. -/
+theorem store_tight {E : ExactSet σ τ} {r : Run σ α τ} {x : σ} (h : Tight E r) :
+    Tight E (store E.toSoundSet M r x) := by
+  unfold store
+  split
+  · exact h
+  · next hm =>
+    have hnot : x ∉ r.stored := fun hx => hm (h.1 x hx)
+    let r' : Run σ α τ :=
+      { r with seen := E.insert r.seen x, todo := r.todo ++ [x], ruleOk := r.ruleOk && M.rule x }
+    have hst : r'.stored = r.stored ++ [x] := by
+      simp [r', Run.stored, List.append_assoc]
+    show Tight E r'
+    refine ⟨?_, ?_⟩
+    · rw [hst]
+      intro y hy
+      rcases List.mem_append.1 hy with hy | hy
+      · exact E.mem_insert_keep _ _ _ (h.1 y hy)
+      · rw [List.mem_singleton] at hy
+        subst hy
+        exact E.mem_insert_self _ _
+    · rw [hst, List.nodup_append]
+      refine ⟨h.2, List.nodup_cons.2 ⟨by simp, List.nodup_nil⟩, ?_⟩
+      intro a ha b hb hab
+      rw [List.mem_singleton] at hb
+      subst hb
+      subst hab
+      exact hnot ha
+
+theorem foldl_take_tight {E : ExactSet σ τ} {x : σ} :
+    ∀ (l : List (α × σ)) (r : Run σ α τ), Tight E r →
+      Tight E (l.foldl (take E.toSoundSet M x) r) := by
+  intro l
+  induction l with
+  | nil => intro r h; exact h
+  | cons m l ih => intro r h; exact ih _ (store_tight (x := m.2) h)
+
+theorem read_tight {E : ExactSet σ τ} {r : Run σ α τ} (h : Tight E r) :
+    Tight E (read E.toSoundSet M r) := by
+  unfold read
+  split
+  · exact h
+  · next x rest ht =>
+    apply foldl_take_tight
+    have hst : Run.stored { r with done := r.done ++ [x], todo := rest } = r.stored := by
+      simp [Run.stored, ht, List.append_assoc]
+    exact ⟨fun y hy => h.1 y (hst ▸ hy), hst ▸ h.2⟩
+
+theorem loop_tight {E : ExactSet σ τ} :
+    ∀ (n : Nat) (r : Run σ α τ), Tight E r → Tight E (loop E.toSoundSet M n r)
+  | 0, _, h => h
+  | n + 1, _, h => loop_tight n _ (read_tight h)
+
+/-- On an exact set, no state is stored twice. A sound set that misses a state it holds
+stores that state again: the closure theorems above still hold, and this one does not. -/
+theorem bfs_nodup (E : ExactSet σ τ) (n : Nat) : (bfs E.toSoundSet M n).stored.Nodup := by
+  have hs : ∀ (l : List σ) (r : Run σ α τ), Tight E r →
+      Tight E (l.foldl (store E.toSoundSet M) r) := by
+    intro l
+    induction l with
+    | nil => intro r h; exact h
+    | cons x l ih => intro r h; exact ih _ (store_tight h)
+  have h0 : Tight E (⟨E.empty, [], [], [], true, true⟩ : Run σ α τ) :=
+    ⟨(fun _ h => nomatch h), List.nodup_nil⟩
+  exact (loop_tight n _ (hs M.init _ h0)).2
+
 /-- An exact set exists for any state type with decidable equality: a list of the inserted
 states. So the hypothesis `ExactSet` is satisfiable. -/
 def listSet : ExactSet σ (List σ) where
@@ -425,7 +494,9 @@ def listSet : ExactSet σ (List σ) where
   insert t x := x :: t
   mem t y := decide (y ∈ t)
   mem_empty _ := by simp
-  mem_insert _ _ _ := by simp
+  mem_insert _ _ _ h := by simp at h; simpa using h
+  mem_insert_self _ _ := by simp
+  mem_insert_keep _ _ _ h := by simp at h; simp [h]
 
 end Bfs
 

@@ -186,8 +186,9 @@
   are gone, and the verdicts are unchanged. What the check showed of each run is proved of
   the BFS loop in Lean instead (`proofs/lean/RdraIsh/BfsClosure.lean`: a complete run stores
   exactly the reachable states, none twice, records every step from them, and evaluates every
-  rule and `after` assertion on them), over an abstract step function and an exact set whose
-  Rust side the Kani harnesses of `table.rs`, `segments.rs` and `packing.rs` cover. A `shadow`
+  rule and `after` assertion on them), over an abstract step function and a set whose look-up
+  returns only stored states, which the byte comparison of `Seen::find_hashed` gives with the
+  Kani harnesses of `packing.rs`, `arena.rs` and `segments.rs`. A `shadow`
   build still runs the check on every complete plain run of a safety cone up to 2^20 states
   and 2^24 moves, panicking on a fault, and counts it as the `closure` twin.
 

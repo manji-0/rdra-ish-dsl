@@ -93,36 +93,46 @@ back the edges it recorded (every edge number is held in as many bits as it need
 `explore/edges.rs::EdgeNums`, [The state store and its encoding](#the-state-store-and-its-encoding)).
 
 *The loop, proved.* `proofs/lean/RdraIsh/BfsClosure.lean` proves the part of this sketch
-that is about the loop, over an abstract step function and an abstract exact set. The set
-(`ExactSet`) is any structure whose membership, after a run of inserts, holds of exactly the
-inserted states. The loop stores the initial states in order (`start`), reads the stored
+that is about the loop, over an abstract step function and an abstract set of states. The
+set (`SoundSet`) is any structure whose membership, after a run of inserts, holds only of
+inserted states; it may miss one. The loop stores the initial states in order (`start`), reads the stored
 states in admission order (`read`), stores each successor the set does not hold and
 evaluates the state rule on it (`store`), and records every move as an edge, evaluating the
 `after` assertion on it unless it stutters (`take`). Of a run that left no stored state
 unread, whatever its fuel, it proves: the stored states are exactly the reachable ones
-(`BfsClosure.lean::complete_stores_iff_reach`), none stored twice (`::bfs_nodup`); the edges
-are exactly the steps from reachable states (`::complete_edge_iff`); the rule's flag is set
+(`BfsClosure.lean::complete_stores_iff_reach`); the edges are exactly the steps from reachable states (`::complete_edge_iff`); the rule's flag is set
 iff the rule holds on every reachable state (`::complete_rule_iff`), and the assertion's iff
 it holds on every step `s → s'` with `s' ≠ s` from one (`::complete_after_iff`). Every stored
-state is reachable on any run, complete or not (`::bfs_reach`).
+state is reachable on any run, complete or not (`::bfs_reach`). On a set that misses nothing
+(`ExactSet`) no state is stored twice (`::bfs_nodup`); a look-up that misses a stored state
+stores it again, and cannot make the run skip one.
 
 The model reads the code as follows. `Sys.init` is `TransitionSystem::initial_states` in the
 order `Bfs::go` stores them. `Sys.moves` is `TransitionSystem::moves_into`, which the sketch
-above takes to be D13's steps. `ExactSet.mem` and `ExactSet.insert` are the look-up and the
+above takes to be D13's steps. `SoundSet.mem` and `SoundSet.insert` are the look-up and the
 insert of `arena::Seen` on packed rows (`Bfs::resolve`, `Bfs::admit_packed`). The list
 `done ++ todo` is `Bfs::states`, `read` is `Bfs::take` on the states in order of `Bfs::explore`,
 and the edges are `Bfs::push`. `Sys.rule` is one rule of `Bfs::check_invariants`, and
 `Sys.after` one assertion of `Bfs::check_after`; each rule and each assertion the run
 evaluates is an instance. The premises the proof takes, and their evidence:
 
-- *The set is exact.* A look-up compares packed rows, and packing is injective (N2; Kani
-  `packing.rs::pack_then_unpack_is_the_state`, `::a_patch_is_the_pack`). The table finds every
-  row filed under its hash, through growth (Kani `table.rs::every_filed_index_is_found_through_growth`
-  for up to 4 rows, `table.rs::a_probe_finds_an_index_past_a_full_group` for up to 9 in one
-  group). The store reads a row back as it was pushed (Kani
+- *The set is sound.* `Seen::find_hashed` hands the table a test that compares a row's
+  packed bytes with the key's, and the table returns a row only when that test holds. Read
+  from the code: hashbrown's `HashTable::find`, which a release run keeps, and
+  `table::Table::find`, which a probing run keeps, both return only an index the test
+  accepted. Packing is injective (N2; Kani `packing.rs::pack_then_unpack_is_the_state`,
+  `::a_patch_is_the_pack`), and the store reads a row back as it was pushed (Kani
   `arena.rs::a_push_takes_the_bytes_bytes_with_said_and_reads_back`,
-  `segments.rs::rows_take_what_bytes_with_said_and_never_move`). The harnesses are bounded. A
-  `shadow` build compares every look-up with an ordered map of the state bytes (`Twin::Seen`).
+  `segments.rs::rows_take_what_bytes_with_said_and_never_move`, bounded). So a row the
+  look-up returns is the key's state, whatever the table's own bookkeeping does.
+- *The set is exact*, for `bfs_nodup` alone. The shared table finds every row filed under
+  its hash, through growth (Kani `table.rs::every_filed_index_is_found_through_growth` for up
+  to 4 rows, `table.rs::a_probe_finds_an_index_past_a_full_group` for up to 9 in one group).
+  hashbrown's table has no harness. A debug or `shadow` build looks every row up at the end
+  of a run (`Seen::check_rows`), and a `shadow` build compares every look-up with an ordered
+  map of the state bytes (`Twin::Seen`). A release look-up that misses stores the state
+  twice, which costs work and a wrong state count (N2's open gap in
+  [the theory index](./README.md)), not a wrong verdict.
 - *Each move is resolved as the look-up would resolve it.* A move the expanding thread
   marked `Probe::SameAs` or `Probe::Loop` is not looked up. N4's step 3 shows that it names
   the state the look-up returns, and a `shadow` build compares `SameAs` with `Seen`'s twin

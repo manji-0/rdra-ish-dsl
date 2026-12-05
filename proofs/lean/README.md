@@ -533,7 +533,8 @@ Not modelled:
 <!-- derived-from ../../docs/theory/native.md#explicit-state-exploration -->
 
 `BfsClosure.lean` states the loop of `Bfs::go` and `Bfs::explore` over an abstract step
-function and an abstract exact set, and proves what a complete run of it stores. It is the
+function and an abstract set of states whose look-up holds only of stored states
+(`SoundSet`), and proves what a complete run of it stores. It is the
 converse of `Deep/Explore.lean`'s `explore_sound` for this loop: there the search returns
 only reachable states, here a complete run returns every one. N1 of
 [native.md](../../docs/theory/native.md#explicit-state-exploration) reads the model against
@@ -542,8 +543,8 @@ each run with the closure check (`explore/closure.rs::ComponentRun::closure`).
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
-| `Bfs.bfs_inv`, `Bfs.bfs_reach` | `BfsClosure.lean` | N1 | After any number of reads, the set holds exactly the stored states, each stored state is reachable, every initial state is stored, every move of a read state reaches a stored state and is a recorded edge, and the two flags say whether the rule holds on every stored state and the `after` assertion on every recorded edge that does not stutter. |
-| `Bfs.bfs_nodup` | `BfsClosure.lean` | N1 | No state is stored twice. |
+| `Bfs.bfs_inv`, `Bfs.bfs_reach` | `BfsClosure.lean` | N1 | After any number of reads, the set holds only stored states, each stored state is reachable, every initial state is stored, every move of a read state reaches a stored state and is a recorded edge, and the two flags say whether the rule holds on every stored state and the `after` assertion on every recorded edge that does not stutter. |
+| `Bfs.bfs_nodup` | `BfsClosure.lean` | N1 | On a set that misses nothing (`ExactSet`), no state is stored twice. |
 | `Bfs.complete_stores_iff_reach`, `Bfs.complete_edge_iff` | `BfsClosure.lean` | N1 | On a run that left no stored state unread, the stored states are exactly the reachable states of `Sys.lts`, and the recorded edges exactly its steps from them. |
 | `Bfs.complete_rule_iff`, `Bfs.complete_after_iff` | `BfsClosure.lean` | N5 | On such a run the rule's flag is set iff the rule holds on every reachable state (`LTS.Holds`), and the `after` flag iff the assertion holds on every step `s → t` with `s ≠ t` from a reachable state. |
 
@@ -552,9 +553,12 @@ satisfiable.
 
 Not modelled:
 
-- The packed rows, the hash table and the store. `ExactSet` is their contract; the Kani
-  harnesses of `table.rs`, `arena.rs`, `segments.rs` and `packing.rs` prove it of the code for a bounded
-  number of rows.
+- The packed rows, the hash table and the store. `SoundSet` is their contract: the look-up
+  returns a row only when its packed bytes equal the key's, which `Seen::find_hashed`'s byte
+  comparison gives whatever the table does, with the Kani harnesses of `packing.rs`,
+  `arena.rs` and `segments.rs`. `ExactSet`, which only `bfs_nodup` takes, is proved of the
+  shared table for a bounded number of rows (`table.rs`); hashbrown's table, which a release
+  run keeps, has no harness.
 - The moves resolved without a look-up (`Probe::SameAs`, `Probe::Loop`) and the workers:
   the model is the run with no worker, which N4 shows equal to a run with any number.
 - The admission check's skip of a rule (#710): the model evaluates the rule at every

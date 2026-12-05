@@ -545,6 +545,10 @@ not a bound on what exists.
 
 **The native verifier**
 
+- **N1.** The Lean proof of the BFS loop (`BfsClosure.lean`) reads `Bfs` from the code, and
+  so does the table's contract that a look-up returns only a row its byte comparison
+  accepted. It models neither the loop's end nor the parent edges. A release `verify` does
+  not run the closure check; a `shadow` build runs it up to 2^20 states and 2^24 moves.
 - **N2.** The table harnesses cover the shared table only, up to 4 indices (9 in one table
   of two groups); hashbrown's table, which release builds keep, has no harness. A release
   build does not check a look-up (`check_rows` cost 0.6% to 0.9% of a default `verify`): a

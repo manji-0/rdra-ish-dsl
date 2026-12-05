@@ -29,15 +29,17 @@ does for facts 1 and 2 in a `shadow` build.
 1. **N1, the stored graph is closed.** A complete run stores every reachable state:
    `core/explore/bfs.rs::Bfs::go`, `::explore`, `::admit_packed`, with membership in the
    packed table `core/explore/arena.rs::Seen` (`table.rs`, `segments.rs`). The loop is
-   proved over an abstract step function and an abstract exact set
-   (`proofs/lean/RdraIsh/BfsClosure.lean`). The table's part, the exact set, is checked in
-   part. Every growth of the table is held to the indices it refiles
+   proved over an abstract step function and an abstract set whose look-up returns only
+   stored states (`proofs/lean/RdraIsh/BfsClosure.lean`), which the byte comparison of
+   `Seen::find_hashed` gives. That the table misses no row only bears on the state count, and
+   is checked in part. Every growth of the table is held to the indices it refiles
    (`table.rs::check_grown`, every build). Every row is looked up at its own index
    (`Seen::check_rows`, debug and `shadow` builds only). Kani covers the shared table's
    insert and look-up (C30). The move enumeration is held to its reference twin
-   (`explore/moves/reference.rs::enabled_bindings`, debug and `shadow` only). A release
-   look-up that misses past Kani's bounds, or a worker that drops a move, stores less than
-   `Reach(T)` and gives a wrong `ok`; stage 1 catches either in a `shadow` build.
+   (`explore/moves/reference.rs::enabled_bindings`, debug and `shadow` only). A worker that
+   drops a move stores less than `Reach(T)` and gives a wrong `ok`; a release look-up that
+   misses stores a state twice, which the Lean proof shows loses none. Stage 1 catches either
+   in a `shadow` build.
 2. **N5, the rules hold on every stored state.** `Bfs::check_invariants` evaluates every
    rule the run reads (`Checks::reads`) on each admitted state, and `Bfs::check_after`
    evaluates each `after` assertion on each move with `s' != s` (`Bfs::take`). A rule that
