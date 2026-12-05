@@ -189,6 +189,32 @@ pub(crate) fn run(
         println!("{}", line.fail(tally.errors, tally.warnings));
         std::process::exit(1);
     }
+    // An overlay is not vacuous (D5): each commit step runs, and no reached state of `L` stops
+    // where its image can move. A refinement of a model that never moves is empty.
+    if decl.layer.is_some() {
+        for name in &out.never_runs {
+            tally.errors += 1;
+            eprintln!(
+                "error[RefinesNeverRuns]: no step of {name} is reachable in this model at these bounds, so `refines` holds of it vacuously and its use case of the refined model is never taken; a guard of the overlay may be too strong, or the steps before it cannot run"
+            );
+        }
+        if let Some(stuck) = &out.stuck {
+            tally.errors += 1;
+            let mut text = format!(
+                "error[RefinesStuck]: this model reaches a state no step leaves, where the refined model can move ({}): the overlay leaves the use case it implements unable to run\n  image: {}",
+                stuck.high.join(", "),
+                stuck.image
+            );
+            text.push_str(&trace_block(
+                &program,
+                &model,
+                ("trace of this model to the state", "trace"),
+                &stuck.trace,
+                "",
+            ));
+            eprintln!("{text}");
+        }
+    }
     // The variant and the side conditions of the liveness transfer. A variant that does not
     // fall is an error of the block; the side conditions only limit the transfer.
     if let Some(side) = &out.live {
@@ -200,7 +226,7 @@ pub(crate) fn run(
         if let Some(f) = &side.still {
             eprintln!("{}", failure_text(&program, &model, f));
         }
-        if let Some(stuck) = &side.stuck {
+        if let (None, Some(stuck)) = (&decl.layer, &out.stuck) {
             let mut text = format!(
                 "note: this model can stop where the refined model can move ({}), so a liveness property transfers only to the behaviours of this model that never stop (R14′, not R15′)\n  image: {}",
                 stuck.high.join(", "),

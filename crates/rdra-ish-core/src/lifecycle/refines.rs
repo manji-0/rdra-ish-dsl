@@ -34,6 +34,8 @@
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU8;
 
+use crate::model::{RefinesHigh, RefinesMap};
+
 use super::diag::has_errors;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
@@ -99,6 +101,9 @@ pub struct Pair {
     /// system already has one instance.
     low_twin: Option<TransitionSystem>,
     high_twin: Option<TransitionSystem>,
+    /// For an overlay (`overlays(...)`), each commit step: its use case and its actions in
+    /// `L`. `check` reports one that no step takes. `None` for a `refines(...)` block.
+    commits: Option<Vec<(String, Vec<ActId>)>>,
 }
 
 /// Why the check failed at a state or a step.
@@ -162,6 +167,12 @@ pub struct Outcome {
     pub failures: Vec<Failure>,
     /// With a `.variant(...)`, its check and the side conditions of the liveness transfer.
     pub live: Option<LiveSide>,
+    /// With a `.variant(...)` or for an overlay, the first reached state of `L` that no step
+    /// leaves while its image can move in `H`.
+    pub stuck: Option<Stuck>,
+    /// For an overlay, the use cases of its commit steps that no step of the search takes: the
+    /// refinement holds of them trivially (D5), so `L` is not what the overlay meant.
+    pub never_runs: Vec<String>,
 }
 
 /// What the search of `L` found of the variant and the side conditions of the liveness
@@ -179,8 +190,6 @@ pub struct LiveSide {
     /// The first step of a mapped use case that changes the state and not the image
     /// (`FailureKind::Still`).
     pub still: Option<Failure>,
-    /// The first reached state of `L` that no step leaves while its image can move in `H`.
-    pub stuck: Option<Stuck>,
 }
 
 impl LiveSide {
@@ -473,6 +482,45 @@ impl Transfer {
     }
 }
 
+/// The mapping an overlay (`overlays(...)`) stands for: the pairs its `.implements(...)`
+/// clauses wrote, and an identity map of each entity of `H`'s lifecycle and each of its columns
+/// to the one of `L` with the same name. `L` is `H` with the delta added, so each is there. The
+/// use cases `.implements(...)` does not name are mapped where `Pair::build` labels the actions.
+fn layered(low: &SemanticModel, high: &SemanticModel, decl: &RefinesDecl) -> RefinesDecl {
+    let mut maps = decl.maps.clone();
+    let site = decl.site.clone();
+    for (hk, he) in &high.entities {
+        if high.publication.is_published(hk) {
+            continue;
+        }
+        let Some((lk, le)) = low.entities.iter().find(|(_, e)| e.id == he.id) else {
+            continue;
+        };
+        maps.push(RefinesMap {
+            low: RefinesLow::Entity(lk),
+            high: Some(RefinesHigh {
+                parts: vec![he.id.clone()],
+            }),
+            site: site.clone(),
+        });
+        for c in &he.columns {
+            if le.columns.iter().any(|lc| lc.name == c.name) {
+                maps.push(RefinesMap {
+                    low: RefinesLow::Column(lk, c.name.clone()),
+                    high: Some(RefinesHigh {
+                        parts: vec![he.id.clone(), c.name.clone()],
+                    }),
+                    site: site.clone(),
+                });
+            }
+        }
+    }
+    RefinesDecl {
+        maps,
+        ..decl.clone()
+    }
+}
+
 /// The bounds `H` is built at: `low`'s, with each entity of `H` at the slots of the entity of
 /// `L` it maps from.
 fn high_bounds(low: &SemanticModel, decl: &RefinesDecl, bounds: &Bounds) -> Bounds {
@@ -504,6 +552,15 @@ impl Pair {
             name,
             message,
             site: site.clone(),
+        };
+        // An overlay's block names the pairs of its steps only: the rest is the identity.
+        let derived;
+        let decl = match decl.layer {
+            Some(_) => {
+                derived = layered(low, high, decl);
+                &derived
+            }
+            None => decl,
         };
         let block = &decl.site;
         let hb = high_bounds(low, decl, &bounds);
@@ -817,6 +874,23 @@ impl Pair {
                 map_of.insert(*u, (m.high.as_ref().map(|h| h.text()), m.site.clone()));
             }
         }
+        // An overlay maps each use case it does not name by name, when `H` has steps of it, and
+        // as a stutter otherwise: a use case of the delta, or one `H` never takes a step of.
+        if decl.layer.is_some() {
+            for (uk, u) in &low.use_cases {
+                if map_of.contains_key(&uk) {
+                    continue;
+                }
+                let steps_in_h = high.use_cases.iter().any(|(hk, hu)| {
+                    hu.id == u.id
+                        && h.action_ids().any(|a| {
+                            matches!(&h.actions()[a.index()].origin,
+                                ActionOrigin::UseCase { uc, .. } if *uc == hk)
+                        })
+                });
+                map_of.insert(uk, (steps_in_h.then(|| u.id.clone()), decl.site.clone()));
+            }
+        }
         // The vars `π` reads, for Lemma P2.
         let read: HashSet<VarId> = source.iter().flatten().copied().collect();
         let mut labels = Vec::new();
@@ -905,7 +979,21 @@ impl Pair {
         if !problems.is_empty() {
             return Err(problems);
         }
+        let commits = decl.layer.as_ref().map(|layer| {
+            (layer.implements.iter())
+                .map(|imp| {
+                    let acts = (l.action_ids())
+                        .filter(|a| {
+                            matches!(&l.actions()[a.index()].origin,
+                                ActionOrigin::UseCase { uc, .. } if *uc == imp.commit)
+                        })
+                        .collect();
+                    (low.use_cases[imp.commit].id.clone(), acts)
+                })
+                .collect()
+        });
         Ok(Pair {
+            commits,
             source: source
                 .into_iter()
                 .map(|v| v.expect("every var is mapped"))
@@ -1227,9 +1315,13 @@ impl Pair {
                 .map(|d| d.diag.name(&[]));
         }
         let live = !self.variant.is_empty();
+        // An overlay is held to R15's deadlock condition too (D5), on a complete search.
+        let layered = self.commits.is_some();
+        let track = live || (layered && run.complete);
         let mut side = LiveSide::default();
         // Per reached state: some step leaves it for another state; and its variant.
-        let mut leaves = vec![false; if live { run.states.len() } else { 0 }];
+        let mut leaves = vec![false; if track { run.states.len() } else { 0 }];
+        let mut taken: HashSet<ActId> = HashSet::new();
         let values: Vec<u64> = match live {
             true => (0..run.states.len())
                 .map(|i| self.variant_value(&run.states.at(i)).unwrap_or(0))
@@ -1245,8 +1337,13 @@ impl Pair {
         for (from, to, act, params) in run.graph().bound_edges() {
             out.steps += 1;
             let label = &self.labels[act.index()];
-            if live && from != to {
+            if layered {
+                taken.insert(act);
+            }
+            if track && from != to {
                 leaves[from as usize] = true;
+            }
+            if live && from != to {
                 match label {
                     Label::Stutter { .. } => {
                         side.stutter_steps += 1;
@@ -1316,7 +1413,15 @@ impl Pair {
             out.failures
                 .push(self.failure(&run, (from, to, act, params), kind, offered_here));
         }
-        if live {
+        if let Some(commits) = &self.commits {
+            if run.complete {
+                out.never_runs = (commits.iter())
+                    .filter(|(_, acts)| !acts.iter().any(|a| taken.contains(a)))
+                    .map(|(name, _)| name.clone())
+                    .collect();
+            }
+        }
+        if track {
             // R15's deadlock condition: a reached state no step leaves, whose image has a
             // step of `H` to another state.
             for (i, _) in leaves.iter().enumerate().filter(|(_, leaves)| !**leaves) {
@@ -1339,13 +1444,15 @@ impl Pair {
                     })
                     .collect();
                 let start: State = run.states.at(first as usize).into();
-                side.stuck = Some(Stuck {
+                out.stuck = Some(Stuck {
                     trace: l.trace_from(&start, &steps),
                     image: self.show_high(&ps),
                     high,
                 });
                 break;
             }
+        }
+        if live {
             out.live = Some(side);
         }
         out
@@ -1500,7 +1607,7 @@ impl Pair {
                 (_, HighVerdict::Broken(_)) if fair[i] => Err(LiveKept::NeedsFair),
                 (_, HighVerdict::Broken(_)) => Err(LiveKept::Broken),
                 (_, HighVerdict::Undecided) => Err(LiveKept::Undecided),
-                (Some(s), HighVerdict::Holds) if s.stuck.is_some() => Ok(LiveForm::Changing),
+                (Some(_), HighVerdict::Holds) if out.stuck.is_some() => Ok(LiveForm::Changing),
                 (Some(_), HighVerdict::Holds) => Ok(LiveForm::WfNext),
             };
             live.push(LiveCheck {
