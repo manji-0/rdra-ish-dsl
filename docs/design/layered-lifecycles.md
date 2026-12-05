@@ -1,0 +1,162 @@
+# Layered lifecycles: protocols written over the app
+
+<!-- derived-from ../theory/refinement.md -->
+<!-- constrained-by ../language-reference.md#refinement-between-two-models-refines -->
+
+Status (2026-12-05): design. Nothing here is built yet. It extends `refines` (#683) and the
+parties of #686.
+
+A model states a use case as one atomic step. The protocols under it take several steps: an
+HTTP request is sent, handled and answered, and an OpenID Connect sign-in redirects, issues a
+code and exchanges it. This note defines the end state for writing those lower layers over the
+app layer, and the order in which to build it.
+
+## Contents
+
+- [Where things stand](#where-things-stand)
+- [The end state](#the-end-state)
+- [Decisions](#decisions)
+- [Milestone 1: the overlay](#milestone-1-the-overlay)
+- [Later milestones](#later-milestones)
+- [Evidence](#evidence)
+- [Open questions](#open-questions)
+
+## Where things stand
+
+- **`refines` checks one model against another.** It checks every reachable step of a
+  protocol model `L` as a step of the app model `H` or a stutter, then transfers `H`'s rules,
+  `after` assertions and temporal properties to `L`
+  ([language reference](../language-reference.md#refinement-between-two-models-refines)).
+- **`L` restates all of `H`.** Every entity, column and use case of `H` is written again in
+  `L` and mapped by hand, including the identity maps (`RefinesUnmapped` otherwise).
+- **The map is a projection.** A mapped column must have the same values and default on both
+  sides (`RefinesDomainMismatch`).
+- **One `refines` per model, one hop of transfer.** A model that refines a model that refines
+  `H` gets only the middle model's own rules. `H`'s rules are not carried two hops.
+- **Not mapped yet:** `now`, and `H`'s split use cases, events and propositions
+  (`RefinesUnsupported`).
+- **OIDC is a peer layer.** `samples/microblog-oidc` puts the OIDC layer and the app layer in
+  one model, and the app's guards read the session and the token. The two sides are parties
+  (#686). Checking them apart is #682.
+- **API contracts are metadata.** `auth`, `idempotency` and `mode` on an `api` do not change
+  the lifecycle.
+
+## The end state
+
+A system is a stack of lifecycles related in two ways:
+
+```
+            app model H                       Member.session   Post.status
+   ┌───────────────────────────────┐
+   │ SignIn   SignOut   Publish    │
+   └──────▲─────────────────▲──────┘
+          │ overlay          │ overlay (vertical: one step, several steps)
+   ┌──────┴───────┐  ┌───────┴──────────────────────────────┐
+   │ OIDC sign-in │  │ HTTP: Send ─▶ Handle* ─▶ (Reject)     │   * commit step ↦ Publish
+   │ (party OP/RP)│◀─┤ Handle reads the token (horizontal)   │
+   └──────────────┘  └──────────────────────────────────────┘
+```
+
+- **Vertical: an overlay.** A lower layer is written as a delta over the upper model: it adds
+  columns, entities and use cases, and says which upper use case its steps implement. The
+  tool elaborates the full lower model and its refinement map, and the existing `refines`
+  checker decides it. The upper model's rules are written once, decided on the small upper
+  model, and transferred down.
+- **Horizontal: peers.** Lifecycles that run beside each other, such as the OIDC session and
+  the app, stay one transition system with parties. Guards read across parties. #682 checks
+  the two sides apart.
+- **Reusable protocols.** A protocol, such as an HTTP exchange with retry and timeout, is
+  declared once and attached to many use cases. The contract of an `api` (`auth bearer`,
+  `idempotency`, `mode async`) chooses its variant.
+- **Chains.** An overlay of an overlay transfers the top model's results to the bottom
+  through the composed map (Theorem R5).
+- **Conformance.** A lower model drives conformance tests of the protocol code (#590), with
+  the upper model as the oracle.
+
+## Decisions
+
+| # | Decision | Chosen | Not chosen, and why |
+|---|---|---|---|
+| D1 | The foundation | An overlay: a delta over `H`, elaborated to a plain `L` and a `refines` block. | Split use cases (D10) as the refinement. A split use case reads its guards on the first step only, so it cannot say where a check really happens (the bug class of the [probe](#evidence)); a failed guard waits and cannot be refused; its earlier steps write columns `H` sees, so its map is not a projection. A product operator is the horizontal relation and does not give one step as several. |
+| D2 | The upper use case in `L` | An implemented use case is hidden. Its implementation replaces it. A use case with no `implements` is inherited and maps to itself. | Keeping it. The atomic path would stay in `L`, and the refinement would say nothing about the protocol. |
+| D3 | Guards and effects of the commit step | The commit step inherits the effects of the use case it implements (transitions, `sets`, creates and deletes). It inherits none of its guards: the overlay states where each check happens. | Inheriting guards. The refinement would then hold by construction and miss a check that is made only on the client. |
+| D4 | The other steps | They write delta columns and delta entities only. This is checked when the overlay is read. The map stays a projection, and these steps are stutters that need no comparison (Lemma P2). | Allowing them to write `H`'s columns. The map would no longer be a projection, which loses the per-action check and the proof for any number of rows. |
+| D5 | Non-vacuity | The overlay is checked on `L` itself: every commit step runs (`NeverRuns`), and no request stays in flight for ever (`Deadlock`, `@end`). | Relying on transfer. `can_reach` and the absence of deadlocks do not transfer, so an `L` whose commit never runs refines `H` trivially. |
+| D6 | Liveness | The user writes `.variant`, or liveness is decided on `L` directly. A variant is derived only for a protocol without refusal or retry. | Always deriving one. A send lowers the count of idle requests and a refusal raises it, and both are stutters, so no count falls on both (P3). Bounded retries, a delta counter, can make one fall. |
+| D7 | In-flight state | Milestone 1 keeps one in-flight column per row. The end state makes a request a delta entity keyed to the row, so a row can have several requests, two clients and duplicates. | A column only. It cannot model two requests on one row, a duplicate after a retry, or a request before the row is created. |
+| D8 | Timeouts and expiry | A free step with no `now` (`Timeout`: sent to idle). This is sound for safety. Liveness needs D6's retry bound. | Mapping `now`. `refines` rejects `now` on both sides today, and the free step needs no clock. |
+| D9 | OIDC | It stays a peer layer, a party. Its sign-in exchange is a small overlay of `SignIn`. `L` keeps `H`'s `Member.session`, the OIDC commit steps write it (`ExchangeCode` implements `SignIn`; expiry and revocation implement `SignOut`), and a rule on `L` ties it to the protocol: a session `signed_in` has an `authenticated` session and a `valid` access token. The HTTP handling step reads the token. | A computed map from the session and the token to `signed_in`. Expiry, revocation and refresh are steps of their own, so `H` would need a step for each anyway. A computed map also loses the per-action check (refinement.md, open question 1). It stays an option to remove the extra column later. |
+| D10 | Several layers | A chain of overlays, with transfer through the composed map. | Several `refines` in one model. One model would then refine two models, which the theory does not cover. |
+
+## Milestone 1: the overlay
+
+**Scope.**
+
+- An overlay file names `H` and holds only delta columns, delta entities, delta use cases,
+  and `implements(U).by(S, ...).commit(C)`, which names the steps that implement `H`'s use
+  case `U` and the step `C` that commits it.
+- The tool elaborates `L = H ⊕ delta` and the `refines` block: the identity map on everything
+  `H` declares, `C` to `U`, the other steps of `by(...)` as stutters, and a delta `.variant`
+  or `.invariant` passed on as written.
+- `rdra-ish refines --print-elaborated` prints the plain `L`. The existing checker and its
+  documentation remain the semantics.
+
+**Rules.** D2 to D5: `U` is hidden; `C` inherits `U`'s effects and none of its guards; the
+other steps write only the delta; every `C` runs, and no in-flight value is a dead end.
+
+**Excluded.** Split use cases of `H`, events, `now`, request entities (D7), derived variants
+(D6), computed maps (D9), and transfer over several hops (D10).
+
+**Acceptance.**
+
+- `samples/formal-verification/refines_order_protocol.rdra`, rewritten as an overlay of
+  `refines_order.rdra`, gives its `// expect refines` lines unchanged.
+- The Publish probe of [Evidence](#evidence), as an overlay, gives `OK` with the check on the
+  handling step, and without it the same `RefinesStep` trace: `SignIn`, `SendPublish`,
+  `SignOut`, `HandlePublish`.
+- An overlay whose commit step can never run fails with `NeverRuns`.
+
+## Later milestones
+
+In this order. Each one lifts one exclusion of milestone 1.
+
+1. **Requests as delta entities, with bounded retry** (D7, D6). Several requests per row,
+   duplicates after a retry, and a derived variant for bounded retries.
+2. **Transfer over several hops** (D10). Compose the maps along the chain, so the top model's
+   rules reach the bottom. The check of each link already works.
+3. **Protocols attached by contract.** A `protocol` declaration, attached with
+   `over(Api, Protocol)`, generates the `implements` of each use case that invokes the API.
+   `auth bearer` adds the token check to the handling step, and `idempotency` and `mode`
+   choose retry and asynchronous answers. This needs `H`'s split use cases to map, which
+   `refines` rejects today.
+4. **OIDC as a peer with its sign-in overlay** (D9). `samples/microblog-oidc` rewritten as an
+   app model, an OIDC party, and the HTTP overlay. The rule that ties the session to the
+   token is checked by search at the bounds; across two entities `.invariant` is not proved
+   for any number of rows yet.
+5. **Computed maps,** only if the column D9 keeps proves costly.
+
+## Evidence
+
+Probes run with `rdra-ish refines` on main at `4891a602`, 2026-12-05.
+
+- **An HTTP layer under `Publish`.** `H`: `Member.session` (out, signed_in), `Post.status`
+  (draft, published), `Publish` guarded by the author being signed in. `L`: the same, plus
+  `Post.req` (idle, sent), `SendPublish` and `RejectPublish` (stutters) and `HandlePublish`
+  (maps to `Publish`).
+  - With the session checked on `HandlePublish`: `OK`, and `H`'s `after(Publish)` transfers.
+  - With the check on `SendPublish` only: `RefinesStep` with the trace `SignIn`,
+    `SendPublish`, `SignOut`, `HandlePublish`. The session ended between sending and
+    handling.
+- **A wider session column.** Adding `authorizing` to `L`'s `Member.session`:
+  `RefinesDomainMismatch`.
+- **Two hops.** A model refining the protocol model of the first probe, or one refining
+  `refines_order_protocol.rdra`: the refinement holds, and only the middle model's own rules
+  transfer.
+
+## Open questions
+
+- **One step of `H` as several commits.** A batch that commits two upper steps at once needs
+  a step of `L` mapped to a path of `H` (refinement.md, "Many-to-many steps").
+- **Split use cases as overlays.** Whether API transaction groups should themselves be
+  elaborated as an `implements`, so the two share one checker.
+- **Code generation.** How the elaborated `L` and its map drive the conformance tests of #590.
