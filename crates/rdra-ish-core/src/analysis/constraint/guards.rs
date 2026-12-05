@@ -50,7 +50,7 @@ pub(crate) fn when_condition_ref(
     let [PredicateArg::Ref(qref)] = cc.args.as_slice() else {
         return Ok(None);
     };
-    match resolve_arg(model, &cc.args[0], ctx, diags) {
+    match resolve_arg(model, &cc.args[0], &["condition"], ctx, diags) {
         Some(NodeRef::Condition(ck)) => Ok(Some(ck)),
         Some(other) => {
             let got = qref_display(qref);

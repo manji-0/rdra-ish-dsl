@@ -20,9 +20,11 @@ use crate::parallel::Helpers;
 
 use hashbrown::HashTable;
 
+use super::admission::RuleReads;
 use super::arena::{Seen, Segment};
 use super::edges::{StepEnds, Steps};
 use super::probe::{Dedup, Numbering, Probe, Probes, Shared};
+use super::step_cache::StepCache;
 use super::store::binding_bytes;
 use super::symmetry::{Canon, Canonical, Group};
 use super::{
@@ -86,6 +88,7 @@ impl Probing {
 
 /// The moves from a run of states, in state order, where each state's moves end, and what
 /// the expanding thread read off each move (`Probes`).
+#[derive(Default)]
 struct Expanded {
     moves: Moves,
     ends: Vec<usize>,
@@ -97,6 +100,13 @@ struct Expanded {
 struct Scratch {
     canon: Canon,
     dedup: Dedup,
+    /// A chunk read and done with, whose buffers the next chunk this thread expands is
+    /// written into: a chunk's moves take a few hundred kilobytes, which a fresh `Expanded`
+    /// would grow by doubling, copying them on each step. A `shadow` build holds a chunk
+    /// expanded so to one expanded into fresh buffers (`bfs/reference.rs`).
+    spare: Option<Expanded>,
+    /// The thread's step cache for the run's system (`step_cache.rs`).
+    steps: StepCache,
 }
 
 /// What expanding a chunk of a run reads besides the chunk: the same on every thread.
@@ -112,6 +122,38 @@ struct Expander<'a> {
 /// and each move's `Probe` and binding number: the expanding thread canonicalizes, packs,
 /// hashes and numbers, so the reader only looks these up.
 fn expand(
+    expander: Expander,
+    states: &States,
+    range: Range<usize>,
+    scratch: &mut Scratch,
+    shared: Option<Shared>,
+) -> Expanded {
+    // The buffers of a chunk the reader has read, when this thread has one (`Scratch::spare`).
+    let spare = scratch.spare.take();
+    #[cfg(feature = "shadow")]
+    let fresh = (spare.is_some() && shared.is_none()).then(|| {
+        let mut fresh = Expanded::default();
+        expand_into(
+            expander,
+            states,
+            range.clone(),
+            &mut Scratch::default(),
+            None,
+            &mut fresh,
+        );
+        fresh
+    });
+    let mut out = spare.unwrap_or_default();
+    expand_into(expander, states, range, scratch, shared, &mut out);
+    #[cfg(feature = "shadow")]
+    if let Some(fresh) = fresh {
+        reference::check_recycled(&out, &fresh);
+    }
+    out
+}
+
+/// `expand` into `out`, whose buffers are emptied first and keep their allocations.
+fn expand_into(
     Expander {
         ts,
         group,
@@ -121,35 +163,33 @@ fn expand(
     range: Range<usize>,
     scratch: &mut Scratch,
     shared: Option<Shared>,
-) -> Expanded {
-    let mut moves = Moves::default();
-    let mut probes = Probes::new(states.packed_width(), group.is_some());
+    out: &mut Expanded,
+) {
+    let Expanded {
+        moves,
+        ends,
+        probes,
+    } = out;
+    moves.clear();
+    ends.clear();
+    probes.reuse(states.packed_width(), group.is_some());
     let Some(mut next) = states.get(range.start).map(Unpacked::into_state) else {
-        return Expanded {
-            moves,
-            ends: Vec::new(),
-            probes,
-        };
+        return;
     };
     scratch.dedup.start(shared);
     // The state being expanded, unpacked from the store.
     let mut at = next.clone();
-    let mut ends = Vec::with_capacity(range.len());
+    ends.reserve(range.len());
     for i in range {
         let from = moves.len();
         states.read_into(i, &mut at.0);
-        ts.moves_into(&at, &mut next, &mut moves);
+        ts.moves_cached_into(&at, &mut next, &mut scratch.steps, moves);
         if let Some(group) = group {
             moves.canonicalize(ts, group, &mut scratch.canon, from);
         }
-        probes.read(states, i, &at, &moves, from, &mut scratch.dedup);
-        probes.number_bindings(numbering, &moves, from);
+        probes.read(states, i, &at, moves, from, &mut scratch.dedup);
+        probes.number_bindings(numbering, moves, from);
         ends.push(moves.len());
-    }
-    Expanded {
-        moves,
-        ends,
-        probes,
     }
 }
 
@@ -186,9 +226,16 @@ type Chunk = (usize, States, Option<Shared>);
 struct Queue {
     chunks: Mutex<(VecDeque<Chunk>, bool)>,
     ready: Condvar,
+    /// Chunks the reader has read, for a worker to expand its next chunk into
+    /// (`Scratch::spare`).
+    spare: Mutex<Vec<Expanded>>,
 }
 
 impl Queue {
+    /// A chunk read and done with, if there is one.
+    fn spare(&self) -> Option<Expanded> {
+        self.spare.lock().ok()?.pop()
+    }
     /// The oldest chunk no thread has claimed, waiting for one when `wait`; `None` once the
     /// run has ended, or when none is there and not `wait`.
     fn claim(&self, wait: bool) -> Option<Chunk> {
@@ -301,6 +348,9 @@ impl<'scope, 'env> Workers<'scope, 'env> {
                 crate::stack::spawn_scoped(self.scope, move || {
                     let mut scratch = Scratch::default();
                     while let Some((number, states, shared)) = queue.claim(true) {
+                        if scratch.spare.is_none() {
+                            scratch.spare = queue.spare();
+                        }
                         let expanded = catch_unwind(AssertUnwindSafe(|| {
                             let all = 0..states.len();
                             expand(expander, &states, all, &mut scratch, shared)
@@ -338,6 +388,16 @@ impl<'scope, 'env> Workers<'scope, 'env> {
         match self.waiting.pop_front().flatten().expect("a result") {
             Ok(expanded) => expanded,
             Err(panic) => resume_unwind(panic),
+        }
+    }
+
+    /// Keeps `chunk`, which the reader has read, for the next chunk a thread expands: the
+    /// caller's own (`scratch`) first, then a worker's.
+    fn recycle(&self, chunk: Expanded, scratch: &mut Scratch) {
+        if scratch.spare.is_none() {
+            scratch.spare = Some(chunk);
+        } else if let Some(Ok(mut spare)) = self.queue.as_ref().map(|q| q.spare.lock()) {
+            spare.push(chunk);
         }
     }
 }
@@ -514,9 +574,11 @@ impl<'t> Bfs<'t> {
         group: Option<&'t Group>,
     ) -> Self {
         let probing = Probing::of_build();
-        let invariants = (0..ts.invariants.len())
+        let invariants: Vec<usize> = (0..ts.invariants.len())
             .filter(|&i| checks.reads(&ts.invariants[i].name))
             .collect();
+        let packing = super::packing::Packing::of(ts);
+        let rule_reads = RuleReads::of(ts, &packing, &invariants);
         let after = (0..ts.after.len())
             .filter(|&i| checks.reads(&ts.after[i].name))
             .collect();
@@ -524,8 +586,10 @@ impl<'t> Bfs<'t> {
             ts,
             caps,
             invariants,
+            rule_reads,
+            changed: Vec::new(),
             after,
-            states: States::packed(std::sync::Arc::new(super::packing::Packing::of(ts))),
+            states: States::packed(std::sync::Arc::new(packing)),
             seen: Seen::new(probing != Probing::Off),
             probing,
             packed: Vec::new(),
@@ -701,6 +765,7 @@ impl<'t> Bfs<'t> {
                 from = end;
                 next += 1;
             }
+            workers.recycle(expanded, &mut scratch);
         }
     }
 
@@ -973,7 +1038,7 @@ impl<'t> Bfs<'t> {
                 return false;
             }
         }
-        self.check_invariants(s, id32(self.states.len()));
+        self.check_invariants(s, packed, parent.map(|(p, _)| p), id32(self.states.len()));
         self.orbits.admit(found);
         self.states.push_packed(packed, s);
         self.seen
@@ -1180,16 +1245,57 @@ impl<'t> Bfs<'t> {
         }
     }
 
-    fn check_invariants(&mut self, s: &StateSlice, at: u32) {
+    /// Evaluates each open invariant on `s`, the state being admitted as number `at`, packed
+    /// as `packed`. With `parent`, the state whose move reached `s`, a rule that reads no bit
+    /// in which the two packings differ is skipped: the parent was admitted first, so the rule
+    /// held there or was already reported (`admission.rs`). The closure check evaluates every
+    /// rule on every state regardless (claim N5). A `shadow` build evaluates the skipped rules
+    /// as well, and holds the rules found violated to its twin's, which evaluates them all.
+    fn check_invariants(&mut self, s: &StateSlice, packed: &[u8], parent: Option<u32>, at: u32) {
         let ts = self.ts;
+        let changed = parent.map(|p| {
+            let mut changed = std::mem::take(&mut self.changed);
+            let row = self.states.packed_row(p as usize);
+            self.rule_reads.changed(row, packed, &mut changed);
+            changed
+        });
+        #[cfg(feature = "shadow")]
+        let want = reference::violated_rules(ts, &self.invariants, &self.violated, s);
+        #[cfg(feature = "shadow")]
+        let mut found = Vec::new();
         for k in 0..self.invariants.len() {
             let i = self.invariants[k];
             if self.violated.has(i) {
                 continue;
             }
+            if changed
+                .as_ref()
+                .is_some_and(|c| !self.rule_reads.reads_any(k, c))
+            {
+                #[cfg(feature = "shadow")]
+                if ts.invariant_violation(i, s).is_some() {
+                    skipped_violated(ts, i, at, parent);
+                }
+                continue;
+            }
             if let Some(d) = ts.invariant_violation(i, s) {
+                #[cfg(feature = "shadow")]
+                found.push(i);
                 self.violation(i, d, Reach::State { at, inv: i });
             }
+        }
+        #[cfg(feature = "shadow")]
+        {
+            assert!(
+                found == want,
+                "shadow: Bfs::check_invariants(state {at}): violated {found:?}, reference {want:?}"
+            );
+            if changed.is_some() {
+                crate::shadow::compared(crate::shadow::Twin::RuleSkip);
+            }
+        }
+        if let Some(changed) = changed {
+            self.changed = changed;
         }
     }
 
@@ -1213,6 +1319,19 @@ impl<'t> Bfs<'t> {
             }
         }
     }
+}
+
+/// The fault a `shadow` build found in the admission check: it skipped rule `i` on state
+/// `at`, whose step changed no bit the rule reads, yet the rule is violated there.
+#[cfg(feature = "shadow")]
+#[cold]
+#[inline(never)]
+fn skipped_violated(ts: &TransitionSystem, i: usize, at: u32, parent: Option<u32>) -> ! {
+    panic!(
+        "shadow: Bfs::check_invariants(state {at}, parent {parent:?}) skipped rule {:?}, which \
+         the state violates: its read set misses a cell the step changed",
+        ts.invariants[i].name
+    );
 }
 
 #[cfg(test)]

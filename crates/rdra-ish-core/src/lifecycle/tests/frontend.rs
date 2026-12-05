@@ -22,7 +22,7 @@ use crate::lifecycle::types::VarId;
 use crate::lifecycle::StateDiag;
 use crate::location::SourceId;
 use crate::model::SemanticModel;
-use rdra_ish_syntax::ast::{Ast, Item};
+use rdra_ish_syntax::ast::{Ast, Item, Kind};
 use rdra_ish_syntax::parser::lex;
 use rdra_ish_syntax::token::Token;
 use rdra_ish_syntax::{format_source, parse};
@@ -299,6 +299,61 @@ fn layouts(src: &str, rng: &mut Rng) -> Vec<Layout> {
         "the renamed source has errors: {errors:?}"
     );
     out.push(("renamed", one_file(&renamed_ast), PREFIX));
+
+    let (clashing_ast, errors) = parse(&clashing(src, &ast));
+    assert!(
+        errors.is_empty(),
+        "the clashing source has errors: {errors:?}"
+    );
+    out.push(("actors named as entities", one_file(&clashing_ast), ""));
+    out
+}
+
+/// `src` with an actor of every entity's name (#689): each actor declared once is renamed to
+/// the name of an entity declared once, everywhere it is written, and an actor is declared
+/// for each entity left. A name resolves by the kind of the slot it is written in, so every
+/// entity slot still reads the entity and every actor slot the actor, and the system is the
+/// same: no actor is a variable, an action, or a rule.
+fn clashing(src: &str, ast: &Ast) -> String {
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in &ast.items {
+        if let Item::Instance(i) = item {
+            *count.entry(i.id.as_str()).or_default() += 1;
+        }
+    }
+    let once = |kind: Kind| -> Vec<&str> {
+        (ast.items.iter())
+            .filter_map(|item| match item {
+                Item::Instance(i) if i.kind == kind && count[i.id.as_str()] == 1 => {
+                    Some(i.id.as_str())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let (entities, actors) = (once(Kind::Entity), once(Kind::Actor));
+    let to: HashMap<&str, &str> = actors
+        .iter()
+        .copied()
+        .zip(entities.iter().copied())
+        .collect();
+    let mut out = String::new();
+    let mut at = 0;
+    for (token, span) in lex(src).tokens {
+        let Token::Ident(w) = &token else {
+            continue;
+        };
+        let Some(new) = to.get(w.as_str()) else {
+            continue;
+        };
+        out.push_str(&src[at..span.start]);
+        out.push_str(new);
+        at = span.end;
+    }
+    out.push_str(&src[at..]);
+    for entity in entities.iter().skip(to.len()) {
+        out.push_str(&format!("\nactor {entity} \"{entity}\"\n"));
+    }
     out
 }
 

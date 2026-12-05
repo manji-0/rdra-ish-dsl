@@ -146,6 +146,9 @@ pub enum Token {
     AtOnUpdate,
     #[token("@version")]
     AtVersion,
+    /// `@per(Parent)` on an entity: one row per parent row, joined 1:1, from the start.
+    #[token("@per")]
+    AtPer,
 
     // ── Comparison / temporal ────────────────────────────────────────
     /// Built-in temporal reference for comparison expressions (e.g. `expired_at < now`)

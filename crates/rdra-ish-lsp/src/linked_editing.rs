@@ -1,6 +1,6 @@
 //! Linked editing ranges for synchronized symbol renames while typing.
 
-use rdra_ish_core::SemanticModel;
+use rdra_ish_core::{SemanticModel, SourceId};
 use rdra_ish_syntax::ast::{Ast, Item};
 use tower_lsp::lsp_types::{LinkedEditingRanges, Range};
 
@@ -12,12 +12,13 @@ use crate::refs::{
 
 pub fn linked_editing_ranges(
     model: &SemanticModel,
+    source: SourceId,
     ast: &Ast,
     text: &str,
     offset: usize,
 ) -> Option<LinkedEditingRanges> {
     let reference = reference_at_offset(ast, offset)?;
-    let target = symbol_target(model, reference)?;
+    let target = symbol_target(model, source, reference)?;
 
     let active = active_id_range(ast, text, &target, offset)?;
     let mut ranges = vec![active];
@@ -30,7 +31,7 @@ pub fn linked_editing_ranges(
             }
         }
     }
-    for qref in references_to(ast, &target) {
+    for qref in references_to(model, source, ast, &target) {
         if let Some(span) = id_span_in_qref(qref, text, &target) {
             push_unique_range(&mut ranges, span_to_range(text, span));
         }
@@ -59,7 +60,7 @@ fn active_id_range(ast: &Ast, text: &str, target: &SymbolTarget, offset: usize) 
             }
             None
         }
-        crate::refs::ReferenceAt::Symbol(qref) => {
+        crate::refs::ReferenceAt::Symbol(qref, _) => {
             id_span_in_qref(qref, text, target).map(|span| span_to_range(text, span))
         }
     }
@@ -88,7 +89,7 @@ performs(Staff, Book)
         assert!(errs.is_empty());
         let (model, _) = build_model(&ast);
         let offset = src.find("Book").unwrap();
-        let linked = linked_editing_ranges(&model, &ast, src, offset).expect("linked ranges");
+        let linked = linked_editing_ranges(&model, 0, &ast, src, offset).expect("linked ranges");
         assert!(linked.ranges.len() >= 2);
     }
 }

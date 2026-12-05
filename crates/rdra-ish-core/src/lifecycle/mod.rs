@@ -25,6 +25,7 @@ pub mod prove;
 mod reach;
 mod reduce;
 mod refcheck;
+pub mod refined;
 pub mod refines;
 mod restrict;
 mod select;
@@ -220,6 +221,12 @@ impl TransitionSystem {
 
     pub fn properties(&self) -> &[Property] {
         &self.properties
+    }
+
+    /// Drops the temporal properties `drop` names: `verify` leaves them to a refinement
+    /// (`refined.rs`), so neither engine checks them.
+    pub fn drop_properties(&mut self, drop: impl Fn(&Property) -> bool) {
+        self.properties.retain(|p| !drop(p));
     }
 
     /// The `can_reach` properties, which BFS decides and TLC does not check.

@@ -147,7 +147,7 @@ fn fair_use_cases(
         let first = !decl.chain[..index].iter().any(|c| c.name == "fair");
         let mut well_formed = first && !cc.args.is_empty();
         for arg in &cc.args {
-            match resolve_arg(model, arg, ctx, diags) {
+            match resolve_arg(model, arg, &["usecase"], ctx, diags) {
                 Some(NodeRef::UseCase(uk)) if !fair.contains(&uk) => fair.push(uk),
                 // resolve_arg already reported an undefined or ambiguous reference.
                 None if matches!(arg, PredicateArg::Ref(_)) => ok = false,
@@ -296,6 +296,29 @@ fn formula_entities(formula: &TemporalFormula, out: &mut Vec<EntityKey>) {
     }
     for e in formula.exprs() {
         walk(e, out);
+    }
+}
+
+/// A condition on rows read as a property's operand, for `refines(..).variant(..)` and
+/// `refines(..).invariant(..)` (`method`): the lowered condition and the entities it reads, or
+/// the error to report. An unresolved column is `Err(Ok(column))`, any other error
+/// `Err(Err(error))`.
+pub(crate) fn lower_condition(
+    model: &SemanticModel,
+    expr: &Expr,
+    method: &str,
+) -> Result<(TemporalExpr, Vec<EntityKey>), Result<String, RdraError>> {
+    match lower_expr(model, expr) {
+        Ok(x) => {
+            let mut entities = Vec::new();
+            formula_entities(&TemporalFormula::Always(x.clone()), &mut entities);
+            Ok((x, entities))
+        }
+        Err(LowerError::Unresolved(column)) => Err(Ok(column)),
+        Err(LowerError::Comparison(err)) => Err(Err(err)),
+        Err(LowerError::Message(message)) => Err(Err(RdraError::RefinesMapForm {
+            detail: format!("`.{method}(...)`: {message}"),
+        })),
     }
 }
 

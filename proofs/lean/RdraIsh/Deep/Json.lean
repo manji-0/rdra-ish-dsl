@@ -15,7 +15,8 @@ open Lean
 
 deriving instance ToJson, FromJson for Val, Ty, Col, Key, Ent, Op, Rhs, Atom, Expr, Count,
   Linked, Quant, At, Read, Kind, Src, Choice, Write, Link, Other, Hop, Bound, PathRow, PathNode,
-  Act, Body, Rule, Split, AfterRead, Anchor, After, GuardPath, Model,
+  Act, Body, Rule, Split, AfterRead, Anchor, After, GuardPath, PExpr, PLink, PKind, Property,
+  Model,
   Ex, Row
 
 end RdraIsh.Deep

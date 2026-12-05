@@ -435,8 +435,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    # The job takes 22 to 29 minutes on the runner since verify runs the proof by default.
-    timeout-minutes: 45
+    # The job took 33 to 36 minutes on the runner before #713; the enable-mask twin
+    # (each_masked against each_planned, on every call) adds about 11. #717 took about 29; the
+    # step-cache twin (#709, every hit recomputed uncached) adds about 5% to a shadow verify.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
@@ -514,8 +516,11 @@ jobs:
                         if s + t and twin not in expected_skips.get(i, set())]
           assert not unexpected, f"calls a twin let through (run, twin, skipped, stopped): {unexpected}"
           release = runs[3]
-          idle = [t for t in ("each_enabled", "seen", "seen_growth", "same_as", "dense_binding",
-                              "packed", "edges") if release[t][0] == 0]
+          idle = [t for t in ("each_enabled", "enable_mask", "seen", "seen_growth", "same_as",
+                              "dense_binding", "packed", "edges", "reduction_runs", "recycled", "fork",
+                              "first_stuck", "closure_moves", "backward_adjacency", "rule_skip", "step_cache",
+                              "quotient_blocks", "initial_labels", "rep_index")
+                if release[t][0] == 0]
           assert not idle, f"twins of a release build's path that compared nothing there: {idle}"
           probed = [(i + 1, t) for i, run in enumerate(runs[:9]) for t in ("hit", "recent")
                     if run[t][0]]
@@ -548,8 +553,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.kani == 'true'
     runs-on: ubuntu-latest
-    # The harnesses take about 45 minutes on the runner: store_bytes_is_at_most_the_model
-    # alone 15 to 18, the four fold harnesses about 7 together.
+    # The harnesses take about 30 minutes on the runner, the four fold harnesses about 7 of them.
     timeout-minutes: 75
     env:
       KANI_VERSION: 0.68.0

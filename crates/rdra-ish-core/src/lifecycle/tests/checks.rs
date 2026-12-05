@@ -116,6 +116,9 @@ const CHECK_READERS: &[(&str, &str)] = &[
     ("rdra-ish-core/src/lifecycle/refcheck.rs", "compare_run"),
     // The same, for the Lean deep embedding's comparison (`dump_deep_models`).
     ("rdra-ish-core/src/lifecycle/refcheck.rs", "decoded_run"),
+    // The refined model's verdicts for `refines`' transfer: a whole-system run of
+    // `Checks::All`, read as holding only when the run is complete.
+    ("rdra-ish-core/src/lifecycle/refines.rs", "transfer"),
     // Reads the verdicts of each check target, which its own cone evaluated.
     (
         "rdra-ish-core/src/lifecycle/states.rs",

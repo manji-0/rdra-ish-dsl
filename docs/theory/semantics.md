@@ -202,6 +202,37 @@ an initial state breaks is violated with a trace of zero steps.
 *Implemented by* `TransitionSystem::initial_states` (`explore/moves.rs`), `Birth`, and
 `Start::{Any, Identity, Base}`.
 
+<a id="per"></a>**Entities per parent (`@per`).** `entity X "…" @per(P) { … }` is sugar. It
+has no meaning of its own: `M` means the model `M'` it expands to, before D2 reads it.
+
+1. `X`'s column `status` gets the value `none "Not issued"` in front of its declared values,
+   and `@default(none)`. An `X` that declares no `status` gets
+   `status: Enum(none "Not issued", issued "Issued") @default(none)`, after its other columns.
+2. `relate(X, P, 1:1)` is added right after the declaration, in its file.
+
+`M` is an error, and so has no `M'`, when it writes `creates`, `deletes`, `links`,
+`relinks` or `unlinks` of `X` on that key, `updates(UC, X)` beside `creates(UC, Q)` with `Q`
+a parent of `X` (D8 would move the row to the created `Q`), another `relate` between `X` and
+`P`, a `status` that is no Enum, lists `none`, or has `@default` or `@null`, or a `@per` of
+`X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
+of `X` present, at `none`, under parent slot `i` (Identity). Nothing moves a row of `X` out
+of that: it is never created, deleted or relinked, and an update keeps its existence and
+owners (D8). In every reachable state, then, each parent slot `p < n_X` has exactly one
+present `X` row that names it, the row of slot `p`; with `n_X = n_P`, as a per-entity
+`--instance-count` should keep them, that is every parent slot. A use case leaves `none` by
+a `transitions` arm, which is the `creates` of a row that exists per parent.
+
+*Choice.* The value is `none "Not issued"`, the name and label the samples gave such a
+status before the sugar existed (`samples/microblog-oidc`), so the sugar builds the system
+they built. The issue proposing it (#689) spelled it `unissued`.
+
+*Implemented by* `analysis::per` (the expansion and its errors). *Evidence:* the explicit
+expansion, written out by hand, builds the same `ts_dump` on random models and on
+`samples/microblog-oidc` (`lifecycle/tests/reference/per.rs`); the reference interpreter
+checks the start on its own reading of the model (`semref::interp::per_start`); and
+`Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves the invariant above from
+the expansion over `Model.lts`.
+
 ## Predicates
 
 <!-- derived-from ../language-reference.md#null -->
@@ -679,7 +710,7 @@ this table says only as far as the build returns `T_β(M, σ)` (claim
 <a id="d25"></a>**D25 (Deadlock finding).** For an entity `E`, a lifecycle column `v` of `E`,
 and a slot `k`, a reachable state `s` of the explored system with row `k` present is
 *stuck at `v`* when no path from `s` takes an edge that changes `v` at `k` or deletes row
-`k` (`findings.rs::TransitionSystem::can_leave`). A value `x` of `v` is *open* when `@end`
+`k` (`findings.rs::leave_cells`). A value `x` of `v` is *open* when `@end`
 does not name it and some `transitions` arm of `v` leads from `x` to a value other than `x`
 (`findings.rs::deadlocks`, which keeps a value only when `has_way_on` holds of its `exits`).
 Every other value is an end state: one `@end` names, one no arm leaves, one whose only arms
@@ -687,7 +718,7 @@ lead back to itself, and one whose only way out is a use case that deletes the r
 value gets no deadlock finding, even where a state holds it with no path out.
 `Deadlock_<E>_<v>_<x>` reports the first reachable state, in BFS order, that is stuck at `v`
 with row `k` holding an open value `x`. A deletion counts as leaving `x` only once `x` is
-open: it is one of the edges `can_leave` reads, never what makes `x` open. The definition reads
+open: it is one of the edges `leave_cells` reads, never what makes `x` open. The definition reads
 paths, not single steps: a state whose only paths run forever through steps that leave `v`
 and row `k` alone, a silent cycle, is stuck exactly as a state with no step left is. This is
 on purpose. It is the reading the cone reduction keeps, since a divergence-blind stuttering

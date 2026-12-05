@@ -1031,7 +1031,13 @@ number, `0`, and a fraction are refused.
   under a tight limit a later cone can stay unreduced. `RDRA_ISH_NO_QUOTIENT_CACHE=1` turns
   sharing off.
 - **Not counted:** the transition system, the per-entity views, the states a worker holds
-  while it expands them, and reading a cone's findings. On `insurance-claim-ops` at two
+  while it expands them, each expanding thread's step cache (#709), and reading a cone's
+  findings. The step cache holds, per thread and per cone run, 24 KiB for each action looked
+  up (512 entries of 48 bytes) and at most 16 MiB of cached moves in all, and is freed when
+  the run ends; a run with `RDRA_JOBS=n` holds up to `n` of them at once. It is left out
+  because what each thread caches depends on which states it expanded, and a count that
+  included it would make a cone stop at a different state on another machine or thread
+  count. On `insurance-claim-ops` at two
   instances the process peaked at 1.2 to 1.4 times the limit at `RDRA_JOBS=1` and up to twice it
   with eight. A cone can take 1.35 to 1.6 times what it is counted while it grows.
 - **TLC** (`verify --with-tlc`). The TLC cone runs get half the limit (at least `64MiB`) and
@@ -1082,18 +1088,20 @@ cone's BFS layers say:
   and when finishing at that many takes at most `1TiB` the message names it as a lower bound
   on what finishing needs. Most of the product is never reached.
 
-A size is `(w + 12)·p2(n) + 5·buckets(n) + (4 + b)·p2(e)` bytes for `n` states of `w` bytes and
-`e` edges, `b` the 1, 2, or 4 bytes of a binding id, `p2` rounding up to a power of two, and
+A size is about `(w + 12)·p2(n) + 5·buckets(n) + b·p2(e) + (t/8 + 8)·e/64` bytes for `n` states
+of `w` bytes and `e` edges, `b` the 1, 2, or 4 bytes of a binding id, `t` the bits a block of 64
+edge targets takes on the mean (each target is packed as its distance from its source, so mostly
+a byte or two), `p2` rounding up to a power of two, and
 `buckets` to a power of two of at least `n·8/7`. A state is packed: each variable takes
 `ceil(log2(domain size))` bits, and `w` is their sum in whole bytes. A cone that stops once
 every check fails keeps no edges: `(w + 8 + b)·p2(n) + 5·buckets(n)`. `e` is extrapolated
 from the edges so far, so that part runs low. Every figure is for one cone; allow more.
 
 ```text
-error[MemoryCapReached_Task]: state derivation for entity 'Task': memory limit 17KiB reached at 256 states; results are incomplete: the cone has 9 variables, 9 of them vary (...); new states first reached by: Flip7 127, Flip6 64, ...; held at 71 B per state; the frontier peaked at depth 5 and has shrunk for 3 layers since, so the cone probably holds about 258 states (its falling side taken to mirror its rising side: an estimate, not a bound); with a quarter to spare, this cone alone probably needs about 1MiB: try 1MiB or more with --memory or `memory` under [check] in rdra.toml, or narrow with --entity or --buc
+error[MemoryCapReached_Task]: state derivation for entity 'Task': memory limit 12KiB reached at 256 states; results are incomplete: the cone has 9 variables, 9 of them vary (...); new states first reached by: Flip7 127, Flip6 64, ...; held at 49 B per state; the frontier peaked at depth 5 and has shrunk for 3 layers since, so the cone probably holds about 258 states (its falling side taken to mirror its rising side: an estimate, not a bound); with a quarter to spare, this cone alone probably needs about 1MiB: try 1MiB or more with --memory or `memory` under [check] in rdra.toml, or narrow with --entity or --buc
 ```
 
-(`check crates/rdra-ish-cli/tests/fixtures/memory/flags.rdra --memory 17KiB`; the cone holds
+(`check crates/rdra-ish-cli/tests/fixtures/memory/flags.rdra --memory 12KiB`; the cone holds
 257 states.) `verify samples/patent-ops --memory 64MiB` prints, trimmed:
 
 ```text
@@ -1677,7 +1685,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
                 [--max-states <N>] [--max-patterns <N>] [--memory <SIZE>] [--symmetry never|always]
                 [--temporal-budget <SECS>] [--deny-undecided] [--certify] [--havoc-split]
-                [--no-prove | [--prove] [--deny-unproved] [--z3 <PATH>]]
+                [--no-refines-skip] [--no-prove | [--prove] [--deny-unproved] [--z3 <PATH>]]
                 [--buc <ID>]... [--entity <ID>]... [--without-usecase <ID>]...
                 [--without-buc <ID>]... [--actor <ID>]...
 ```
@@ -1697,6 +1705,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 | `--deny-undecided` | off | Exit 1 when a finding is left undecided: a property past the budget, or a check, state, deadlock, or use case a cone left at a cap. What `--buc` or `--entity` leaves open does not count. |
 | `--certify` | off | Compare the built system, and the exact cone of each check and entity, with the semantic reference: an interpreter of a subset of the language that reads the model without the builder. Each of them of at most 20,000 states is explored by both again, so the run costs about twice as much on those. Prints `certify: <k> of <n> systems (the whole system and its cones) equal the semantic reference (<s> states, <e> edges)`, with `; not compared: <count> <why>` for the rest, or `certify: not compared with the semantic reference: <why>` for a model outside the subset, a scope, or a clock. A difference prints `error[ReferenceFault]: <system>: <difference>`, and the run ends `tool_error` before any check runs. Without the flag every run on the subset of at most 1,024 initial states still probes the first two steps and checks every printed trace against the reference ([What verify checks](./formal-verification.md#what-verify-checks)). |
 | `--havoc-split` | off | Experimental. Decide each invariant and after-assert of a safety cone first on its havoc split: a smaller system that keeps whole the side the check reads (grown from one party's entities, or from one variable the check reads, by every use case that writes it) and keeps of the rest of the cone only its writes to what that side reads, under the guards that read no more ([The havoc split](./theory/cones.md#the-havoc-split)). When every check of the cone passes there, the cone is `ok` and its line says `decided on its havoc split: <n> systems of the cone's <v> vars: ...`, with the states of those systems. A violation there refines the split up to four times per cone; past that the cone runs as without the flag, and its line says `the havoc split did not decide it`. No counterexample comes from the split, so the verdicts are those of a run without it. A `VacuousRule` warning of a check the split decides is read off the split, so one can be missing. Temporal properties, `can_reach` and the entity cones never use it. `RDRA_ISH_HAVOC_STATS=1` prints a `havoc-stats:` line per cone. |
+| `--no-refines-skip` | off | Check here every check of a model with a `refines(...)` block, as of a model without one; the output is then that of a run without the block. See [Checks left to a refinement](#checks-left-to-a-refinement). |
 | `--no-prove` | off: the proof runs | Run no proof. Without it `verify` also tries to prove each selected state rule (`forbidden`, `invariant`, `required`, `@check`, quantifiers, `Unique_*`, `MinCard_*`) for any number of rows and every Int range the model builds at, with z3; see [Proofs](#proofs). Without z3 ([Getting z3](#getting-z3)) the run prints a `note:`, skips the proof, and prints and exits as under `--no-prove`. With `--prove`, `--deny-unproved`, or `--z3`: a usage error (exit 2). |
 | `--prove` | off | Accepted for scripts; the proof runs anyway. With it a missing z3 is an error (exit 1), not a note. |
 | `--deny-unproved` | off | Exit 1 when a rule is unproved. A rule out of scope, or one BFS refuted (already an error), does not count. A missing z3 is an error (exit 1), as under `--prove`. |
@@ -1736,6 +1745,36 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 
 A condition's `holds` body applied to a use case is a guard of the step relation and of the
 TLC spec; `verify` prints no notice for conditions.
+
+<a id="checks-left-to-a-refinement"></a>**Checks left to a refinement.** In a model with a
+[`refines(...)` block](./language-reference.md#refinement-between-two-models-refines), a
+whole run (no `--entity` or `--buc`) does not explore a check that is, as built, one of the
+refined model's checks read through the block's mapping: a state rule over one entity
+(`forbidden`, `invariant`, `required`, `exclusive`) with the refined model's rule as its body,
+each column replaced by the column `.maps` reads it from, or a temporal property without
+`.fair(...)` on either side, likewise. It does so only when the refinement holds at `verify`'s
+bounds (by the search of `rdra-ish refines`, run here under `--max-states` and `--memory`, or by
+the block's `.invariant(...)`, with the proof's z3) and the refined model's own search at those
+bounds finds the check holding; an `eventually` or `leads_to` also needs the variant and the
+side conditions of the liveness transfer under `WF_vars(Next)` (R15′). The plan says what the
+block decided, and each check it decides prints before `result:`:
+
+```text
+$ rdra-ish verify samples/formal-verification/refines_order_protocol.rdra
+...
+refines: refines_order.rdra: the refinement is established by the search (R6a) at these bounds; 2 of the 2 checks of this model that are its checks read through the mapping hold there, so they are decided there, not here (--no-refines-skip checks them here)
+...
+transferred: Forbidden_Order_0: ok (by refinement: Forbidden_Order_0 on refines_order.rdra, R2)
+transferred: PlacedConfirmed: ok (by refinement: PlacedConfirmed on refines_order.rdra, R15′)
+result: ok
+```
+
+No cone, property run, TLA+ module or TLC run reads such a check, so `--with-tlc` compares
+nothing of it; the proof still tries a state rule for any number of rows, and no `Vacuous_`
+warning is read for it. A block that decides nothing says why:
+`refines: <model>: <why>, so each check of this model is checked here`. `--no-refines-skip`
+checks every check here. The theory, and the Lean proof that a check so renamed holds of this
+model, are in [refinement.md](./theory/refinement.md#the-implementation).
 
 **Output.** stdout names the bounds (`bounds: 2 instances per entity, Int 0..5 (TLA+
 InstanceCount=2, IntRange=0..5); no state cap per BFS cone, memory 16GiB; ...`), the cone
@@ -1934,7 +1973,8 @@ Check that the model refines the one its [`refines(...)` block](./language-refer
 names (#683; [refinement.md](./theory/refinement.md#the-implementation)).
 
 ```
-rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>]
+rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>] [--no-transfer]
+                 [--z3 <PATH>] [--bounded]
                  [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
 ```
 
@@ -1945,6 +1985,9 @@ rdra-ish refines <INPUTS...> [--max-states <N>] [--memory <SIZE>]
 | `--instance-count <N>` | `1` | Both models are built at it. |
 | `--instances <ENTITY=N>` | `instances` under `[check]` | An entity of this model; the refined model's entity it maps to gets the same slots. |
 | `--int-range-max <N>` | `5` | Both models are built at it. |
+| `--no-transfer` | off | Stop after the check: do not decide the refined model's rules or report them for this model. |
+| `--z3 <PATH>` | `RDRA_Z3`, else `z3` on PATH | The z3 that proves the block's `.invariant(...)` for any number of rows. |
+| `--bounded` | off | Check the block's `.invariant(...)` at the bounds only, on its states enumerated without a search, even where z3 is found. |
 
 Both models are built at the same bounds, and the refined model's state is read off this
 one's through the block's map. The command checks that every initial state maps to an
@@ -1954,11 +1997,75 @@ between the two states' images, computed by the refined model's own step relatio
 stutter must leave the image unchanged. A stutter whose writes touch no mapped column is not
 compared: it cannot change the image.
 
+With a [`.variant(...)`](./language-reference.md#refinement-between-two-models-refines), the
+same search also checks, on every step that changes this model's state, that a stutter's step
+lowers the variant (`RefinesVariant` otherwise), and that a mapped use case's step changes the
+image (a `note:` otherwise), and looks for a state this model cannot leave while the refined
+model can leave its image (a `note:` with the trace to it). A `variant:` line on stderr says
+what the check read.
+
+After a passing check, `refines` decides the refined model's state rules, `after`
+assertions, and temporal properties by a search of that model at the same bounds, `eventually`
+and `leads_to` under `WF_vars(Next)` alone (each property's `.fair` dropped), and prints one
+stdout line per check ([The transfer](./theory/refinement.md#the-implementation)):
+
+- `transferred: <name>: ...` when the refined model's search finds it holding. A state rule
+  then holds on every reachable state of this model, read through the map (R2); an `after`
+  assertion holds after every step of the use cases mapped to its use case that changes the
+  image (R3a). An `always` holds on every reachable state of this model, read through the map
+  (R2); a `stable` or `unchanged` of every step of this model, a stutter included (R3); a
+  `precedes` of every finite trace of this model (R4a). The claim is for the `bounds:` line's
+  bounds.
+- `transferred: <name>: holds of this model under WF_vars(Next), ... (R15′)` for an `eventually`
+  or `leads_to` the refined model holds, when the variant falls on every stutter step, every
+  mapped step that changes this model's state changes the image, and this model stops only
+  where the refined one does: the property, read through the map, holds of every behaviour of
+  this model under its `WF_vars(Next)`. When this model can stop where the refined one moves,
+  the line says `on every behaviour of this model that never stops ... (R14′)` instead.
+- `not transferred: <name>: ...` when the refined model breaks it (its counterexample follows
+  on stderr), when that model's search stopped at a cap, for a liveness property without a
+  variant, with a variant that fails or a mapped step that leaves the image, or that the
+  refined model holds only under its `.fair(...)`, and for each `can_reach` goal of the
+  refined model, with the reason. Decide these with `verify` on this model.
+
+A failed check transfers nothing.
+
+With an [`.invariant(...)`](./language-reference.md#refinement-between-two-models-refines), the
+refinement is checked by the invariant first, action by action and not on the search
+([The invariant](./theory/refinement.md#the-implementation)): with z3, the invariant is proved
+inductive and each use case's step shown to map on every state of it, for any number of rows;
+without z3, or with `--bounded`, the same on every state of it at the bounds. `invariant:` lines
+on stderr say what was proved: each condition `inductive`, the lemmas kept with it, Definition
+P per use case, and the native moves the lifted conditions were held to. A stdout line names how
+the refinement was established, `refinement: established by the invariant (R6), with z3, for
+any number of rows at Int 0..<m>`, `... on its states at these bounds, without a search and
+without z3`, or `... by the search (R6a) at these bounds`. Where the invariant fails and the
+search passes, the transfer is at the bounds and the run exits 1 for the invariant's error.
+Where it establishes the refinement with z3, a state rule of the refined model that z3 proves
+there transfers for any number of rows: `transferred: <name>: holds on every reachable state of
+this model, read through the mapping, for any number of rows at Int 0..<m> (R2 with ...)`.
+
 ```text
 $ rdra-ish refines samples/formal-verification/refines_order_protocol.rdra
 refines: skills/rdra-ish-verify/samples/refines_order.rdra
 bounds: 1 instance per entity, Int 0..5, for both models; no state cap, memory 4GiB
-checked: 1 initial state, 6 states and 5 steps of this model; 3 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
+invariant (Z3 version 4.8.12 - 64 bit): Order.paid == true when Order.request == waiting, Order.status == placed; checked for any number of rows at Int 0..5
+invariant: inductive: Order.paid == true when Order.request == waiting, Order.status == placed
+invariant: lemma: an absent Order row holds base values
+invariant: lemma: no Order row is ever deleted
+invariant: Definition P under the invariant: initial states: map to initial states; RecvPlaceAck -> Place: holds; RecvConfirmOk -> Confirm: holds; Open -> Open: holds; Pay -> Pay: holds; SendPlace, SendConfirm: stutters discharged by their write sets (Lemma P2)
+invariant: the lifted conditions held to 18 native moves of this model at these bounds, from the 7 states its search reaches and the 12 states where the invariant and its lemmas hold, reached or not
+checked: 1 initial state, 7 states and 8 steps of this model; 6 mapped steps checked against the steps of the refined model, 0 stutter steps compared with the image; the 2 stutter steps of SendPlace, SendConfirm not compared: they write no mapped variable (Lemma P2)
+variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
+refinement: established by the invariant (R6), with z3, for any number of rows at Int 0..5
+variant: the number of rows that meet Order.request == idle (0 to 1 on the reached states) falls on each of the 2 stutter steps that change the state (P3)
+transfer: the refined model's state rules, `after` assertions and temporal properties, decided by its own search (5 states) at the bounds above, the liveness properties under WF_vars(Next) alone, read on this model through the mapping; what holds there holds here at these bounds (R2, R3, R3a, R4a, R14′ and R15′ of docs/theory/refinement.md)
+transferred: Forbidden_Order_0: holds on every reachable state of this model, read through the mapping, for any number of rows at Int 0..5 (R2 with the refinement by the invariant and the refined model's proof of it)
+transferred: AfterAssert_Confirm_0: after Confirm: holds, read through the mapping, after every step of RecvConfirmOk that changes the image (R3a)
+transferred: PaidStaysPaid: holds of every step of this model, a stutter included, read through the mapping (R3)
+transferred: PaidBeforeConfirmed: holds of every finite trace of this model, read through the mapping (R4a)
+transferred: PlacedConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
+transferred: OrderConfirmed: holds of this model under WF_vars(Next), read through the mapping (R15′)
 OK: no errors within 1 instance per entity, Int 0..5
 ```
 
@@ -1969,13 +2076,21 @@ A failure is `error[<name>]:`, at most one per use case:
 | `RefinesInit` | An initial state maps to a state that is not initial in the refined model. |
 | `RefinesStep` | A step maps to a use case that has no step between the images. The trace of this model to it, the image of that trace in the refined model, what the step does to the image, and what the use case does there follow. |
 | `RefinesStutter` | A stutter changes the image. |
-| `RefinesUndecided` | The search stopped at `--max-states` or `--memory`. |
+| `RefinesVariant` | A stutter's step that changes the state does not lower the variant. Its trace, and the variant before and after it. The rules still transfer; no liveness property does. |
+| `RefinesUndecided` | The search stopped at `--max-states` or `--memory`, with no invariant that establishes the refinement; or the invariant's states at the bounds are too many for `--bounded`. |
+| `RefinesInvariant` | A condition of the invariant is not inductive: a step breaks it from a state of the invariant (with z3, the step and its rows from the solver's model; at the bounds, the two states). |
+| `RefinesInvariantInit` | An initial state breaks a condition of the invariant. |
+| `RefinesLocalStep` | From a state of the invariant, a step of a mapped use case has no step of its use case between the images: its guard does not imply that use case's on the image, or its effect on the mapped columns is not that use case's (Definition P (a)). The state and the step follow. |
+| `RefinesLocalStutter` | From a state of the invariant, a stutter changes the image (Definition P (b)). |
+| `RefinesLocalInit` | z3 could not show that the initial states map to initial states. |
 | `RefinesUnknownName`, `RefinesUnmapped`, `RefinesDomainMismatch`, `RefinesUnsupported`, `RefinesModel` | The map cannot be checked as written ([the block](./language-reference.md#refinement-between-two-models-refines)); nothing is explored. |
 
-**Exit codes.** `0` when the model refines the other one at these bounds, `1` on any error, a
-model that does not load, or a search that stopped. A model without the block is an error.
-The verdict is about these bounds only, as `check`'s are. The refined model's rules are not
-reported for this model yet.
+**Exit codes.** `0` when the model refines the other one at these bounds and its variant and
+invariant, if it has them, hold, `1` on any error, a model that does not load, or a search that
+stopped with no invariant that establishes the refinement. A `fault:` line (a check of the
+invariant's own output failed, a tool bug) is an error. A model without the block is an error.
+The verdict is about these bounds only, as `check`'s are. A check the refined model breaks
+does not change the exit code: it is that model's finding, for `verify` on it.
 
 ## `list`
 

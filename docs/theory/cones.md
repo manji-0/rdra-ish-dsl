@@ -1419,8 +1419,12 @@ D: `core/tests/reduce.rs::reduced_cones_decide_what_the_cones_decide`,
 `scripts/reduction-diff.py`; `cli/tests/engine_equivalence.rs` on reduced cones.
 
 **On (B1)–(B3).** `quotient_blocks` starts from the blocks of `obs` and
-inputs (B1), refines with `Stutter::blocks`, then splits by the set of blocks each state reaches
-by one rise and refines again, until a pass splits nothing. The reference
+inputs (B1) and refines them with a worklist of splitters (`Refiner`), each splitter's pass
+splitting blocks by the silent edges into it and then by the rises into it. When a block holds
+a silent cycle, the cycles inside blocks are contracted to one node each first (`Inert`), the
+silent edges refine the contracted graph, and the rises then split blocks by the set of blocks
+each state reaches by one, the refinement going on from the parts, until a split leaves every
+block as it was; a rise split that cuts a contracted cycle starts over from its blocks. The reference
 (`reduce/partition/reference.rs`) computes the same definition by sweeps: every block a splitter in
 each sweep, the loop ending only when a sweep splits nothing, so its output satisfies (B2) and (B3)
 when it returns. A `shadow` build compares the worklist's partition with the sweeps' up to
@@ -2542,13 +2546,15 @@ entities
 (`cli/tests/prove_cli.rs::escalation_names_each_entitys_instances_under_per_entity_bounds`).
 
 **Memory.** Each escalated run is charged to `pool.with_room(min(pool.left(), GROWTH × peak))`
-(`core-root/memory.rs::MemoryPool::with_room`), with `GROWTH = 10` and `peak` the store the rule's cone held at `β`;
+(`core-root/memory.rs::MemoryPool::with_room`), with `GROWTH = 20` and `peak` the store the rule's cone held at `β`;
 `verify` always gives BFS a pool (`cli/src/verify/mod.rs` charges its caps to `MemoryPool::share_of`), so the
 `None => caps` arm does not occur under `verify`. The bound is on the run's BFS state stores, a child pool of
 BFS's share: the reduction's run of `S` draws on the same child pool
 (`reduce/partition.rs` runs it under the caps it is given, with `without_views`, and checks it
-for `MemoryCapReached`); the partition and the lift are outside it. The factor 10 is measured: on the engine corpus's escalated cases one
-instance more multiplied the store by 1.1 to 6.4 and two more by 1.4 to 10.1 (`cli/src/verify/escalate.rs::GROWTH`'s doc).
+for `MemoryCapReached`); the partition and the lift are outside it. The factor 20 is measured: on the engine corpus's escalated cases one
+instance more multiplied the store by 0.4 to 17.9 and two more by 3.5 to 248, since the packed edge targets of #719 shrink
+the store at `β`, which keeps its edges, more than the runs past it, which mostly keep none; 20 lets the runs finish that 10
+let finish before #719 (`cli/src/verify/escalate.rs::GROWTH`'s doc).
 The runs go one at a time after every other BFS and TLC run, so their stops do not depend on the
 schedule. P: none (the statement is a description of the code); D: one unit test of `grown`,
 and `cli/tests/prove_cli.rs::escalation_reports_no_counterexample_past_the_bound_it_prints` and

@@ -81,7 +81,7 @@ pub(super) fn process_navigates_predicate(
             push_error(ctx, diags, span, RdraError::NavigatesViaRequiresUseCase);
             continue;
         }
-        match resolve_arg(model, &cc.args[0], ctx, diags) {
+        match resolve_arg(model, &cc.args[0], &["usecase"], ctx, diags) {
             Some(NodeRef::UseCase(usecase)) => via = Some(usecase),
             Some(_) => push_error(ctx, diags, span, RdraError::NavigatesViaRequiresUseCase),
             // resolve_arg already reported an undefined or ambiguous reference.
@@ -123,7 +123,7 @@ fn resolve_relate_via(
             push_error(ctx, diags, span, RdraError::ViaRequiresEntity);
             continue;
         }
-        match resolve_arg(model, &cc.args[0], ctx, diags) {
+        match resolve_arg(model, &cc.args[0], &["entity"], ctx, diags) {
             Some(node @ NodeRef::Entity(_)) => {
                 via = Some(node);
             }

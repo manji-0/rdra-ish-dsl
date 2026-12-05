@@ -174,6 +174,46 @@ pub enum RdraError {
     #[error(".label(...) is written twice on one {pred}(...)\n  hint: keep one `.label(\"...\")`; it names the rule")]
     DuplicateRuleLabel { pred: String },
 
+    #[error("entity '{entity}' is declared @per({parent}): {reason}\n  hint: {hint}")]
+    PerStatusColumn {
+        entity: String,
+        parent: String,
+        reason: String,
+        hint: String,
+    },
+
+    #[error("entity '{entity}' is declared @per of itself\n  hint: name another entity, whose rows each have one '{entity}' row")]
+    PerOfItself { entity: String },
+
+    #[error(
+        "the @per declarations form a cycle: {entities}
+  hint: a @per chain must end at an entity that is no @per of another"
+    )]
+    PerCycle { entities: String },
+
+    #[error("relate({child}, {parent}, ..) repeats the key `@per({other})` on entity '{entity}' implies\n  hint: remove the relate; `@per` joins each '{entity}' row 1:1 to its '{other}' row")]
+    PerRelateRepeated {
+        entity: String,
+        other: String,
+        child: String,
+        parent: String,
+    },
+
+    #[error("{verb}({writer}, {entity}): entity '{entity}' is declared @per({parent}), so its rows exist from the start, one per '{parent}' row\n  hint: a @per row is neither created nor deleted; it starts at `status == none`, which `transitions({writer}, {entity}.status, none -> ...)` leaves")]
+    PerEntityWritten {
+        verb: String,
+        writer: String,
+        entity: String,
+        parent: String,
+    },
+
+    #[error("updates({writer}, {entity}) beside creates({writer}, {created}) moves the @per row of '{entity}' to the created '{created}' row\n  hint: a @per row stays with its parent; write the two in separate use cases")]
+    PerEntityMoved {
+        writer: String,
+        entity: String,
+        created: String,
+    },
+
     #[error("missing @pk: entity '{entity}' used as FK target has no @pk column\n  hint: add `id: Int @pk` (or another @pk column) to entity '{entity}'")]
     MissingPk { entity: String },
 
@@ -396,7 +436,7 @@ pub enum RdraError {
     #[error("a model refines at most one other model, and this one already has a `refines(...)`\n  hint: merge the blocks into one")]
     RefinesTwice,
 
-    #[error("{detail}\n  hint: write `.maps(LowEntity, HighEntity)`, `.maps(LowEntity.column, HighEntity.column)`, `.maps(LowUseCase, HighUseCase)`, or `.stutter(LowUseCase, ...)`")]
+    #[error("{detail}\n  hint: write `.maps(LowEntity, HighEntity)`, `.maps(LowEntity.column, HighEntity.column)`, `.maps(LowUseCase, HighUseCase)`, `.stutter(LowUseCase, ...)`, or `.variant(LowEntity.column == value, ...)`")]
     RefinesMapForm { detail: String },
 
     #[error("'{name}' is mapped twice in `refines(...)`\n  hint: each entity, column and use case of this model is mapped at most once")]

@@ -33,9 +33,9 @@ impl Hasher for FastHasher {
             self.add(u64::from_le_bytes(*word));
         }
         if !rest.is_empty() {
-            let mut word = [0u8; 8];
-            word[..rest.len()].copy_from_slice(rest);
-            self.add(u64::from_le_bytes(word));
+            // The rest zero-padded to a little-endian word, built a byte at a time rather than
+            // copied, a call to `memcpy` of a length known only at run time.
+            self.add(rest.iter().rev().fold(0, |w, &b| w << 8 | u64::from(b)));
         }
     }
 

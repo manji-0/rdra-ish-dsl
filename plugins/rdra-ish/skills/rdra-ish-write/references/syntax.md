@@ -106,6 +106,10 @@ child. Chain `.optional()`, `.on_delete(..)`, `.on_update(..)`, `.role(x)`, `.ke
 ## Common mistakes
 
 - Swapping arguments: CRUD takes `(UseCase|Api, Entity)`.
+- Renaming an entity apart from an actor of the same name: a bare name resolves by the kind
+  its slot takes (`performs(Member, ..)` the actor, `reads(.., Member)` the entity). Qualify
+  (`usecase::Cancel`) only where the slot takes both kinds, as `contains(Buc, ..)` takes a use
+  case and an API.
 - Naming an event in `transitions` or `sets`: both take the use case (`TypeMismatch`).
 - Quoting values: write `flag == true`, `@check(qty >= 1)`, `Enum(a, b)`, not `"true"`.
 - A `@default` that is not a value of the column (`InvalidEnumVariant`, `InvalidBoolValue`).

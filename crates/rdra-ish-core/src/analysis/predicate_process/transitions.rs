@@ -373,7 +373,7 @@ pub(super) fn when_condition(
             guard = Err(());
             continue;
         }
-        match resolve_arg(model, &cc.args[0], ctx, diags) {
+        match resolve_arg(model, &cc.args[0], &["condition"], ctx, diags) {
             Some(NodeRef::Condition(ck)) => guard = Ok(Some(ck)),
             Some(_) => {
                 push_error(ctx, diags, cc.span.clone(), err());

@@ -22,7 +22,7 @@ impl StateSlice {
         unsafe { &*(bytes as *const [u8] as *const StateSlice) }
     }
 
-    fn new_mut(bytes: &mut [u8]) -> &mut StateSlice {
+    pub(crate) fn new_mut(bytes: &mut [u8]) -> &mut StateSlice {
         // SAFETY: as in `new`.
         unsafe { &mut *(bytes as *mut [u8] as *mut StateSlice) }
     }
@@ -105,6 +105,39 @@ impl<'a> Env<'a> {
     }
 }
 
+#[cfg(not(kani))]
+thread_local! {
+    /// A buffer for the binders' slots of an `Env` that has none (`with_binders`), kept from
+    /// one call to the next.
+    static BOUND: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// `f` on `env`, whose `bound` it may push binders onto and pops them off again. When `bound`
+/// holds no allocation, as an `Env::new` does not, it borrows this thread's buffer for the
+/// call: a guard with a quantifier or a count is read on many bindings of every state BFS
+/// expands, and each rule on every state it admits, each through a fresh `Env`, so a
+/// binder's `push` would otherwise allocate and free a `Vec` on each of those calls.
+///
+/// Under Kani the thread's buffer is not used: the compiler does not take a `thread_local!`
+/// whose value needs dropping, and a fresh `Vec` is the same buffer to the harnesses.
+#[cfg(not(kani))]
+fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
+    if env.bound.capacity() != 0 {
+        return f(env);
+    }
+    env.bound = BOUND.take();
+    let out = f(env);
+    let mut buffer = std::mem::take(&mut env.bound);
+    buffer.clear();
+    BOUND.set(buffer);
+    out
+}
+
+#[cfg(kani)]
+fn with_binders<R>(env: &mut Env, f: impl FnOnce(&mut Env) -> R) -> R {
+    f(env)
+}
+
 pub(crate) enum Operand<'d> {
     Value(Value, Option<&'d Domain>),
     Number(i64),
@@ -145,19 +178,27 @@ impl TransitionSystem {
         }
     }
 
+    /// The present slots of `entity` for which `body` holds, read with the slot as its one
+    /// binder: the value of a `refines` variant's condition (`refines.rs::Pair::variant_value`).
+    pub(crate) fn count_rows(&self, entity: EntId, body: &Pred, state: &StateSlice) -> usize {
+        self.count(entity, body, state, &mut Env::new(&[]))
+    }
+
     /// The present slots of `entity` for which `body` holds, with the slot as the next
     /// binder.
     fn count(&self, entity: EntId, body: &Pred, state: &StateSlice, env: &mut Env) -> usize {
-        let mut count = 0;
-        for slot in 0..self.slots(entity) {
-            if !state.is_present(self, entity, slot) {
-                continue;
+        with_binders(env, |env| {
+            let mut count = 0;
+            for slot in 0..self.slots(entity) {
+                if !state.is_present(self, entity, slot) {
+                    continue;
+                }
+                env.bound.push(id8(slot));
+                count += usize::from(self.eval(body, state, env));
+                env.bound.pop();
             }
-            env.bound.push(id8(slot));
-            count += usize::from(self.eval(body, state, env));
-            env.bound.pop();
-        }
-        count
+            count
+        })
     }
 
     fn quantify(
@@ -168,18 +209,20 @@ impl TransitionSystem {
         env: &mut Env,
         all: bool,
     ) -> bool {
-        for slot in 0..self.slots(entity) {
-            if !state.is_present(self, entity, slot) {
-                continue;
+        with_binders(env, |env| {
+            for slot in 0..self.slots(entity) {
+                if !state.is_present(self, entity, slot) {
+                    continue;
+                }
+                env.bound.push(id8(slot));
+                let holds = self.eval(body, state, env);
+                env.bound.pop();
+                if holds != all {
+                    return !all;
+                }
             }
-            env.bound.push(id8(slot));
-            let holds = self.eval(body, state, env);
-            env.bound.pop();
-            if holds != all {
-                return !all;
-            }
-        }
-        all
+            all
+        })
     }
 
     /// Which of a rule's binders a premise asks rows of: those `pred` reads, or every one
@@ -239,8 +282,9 @@ impl TransitionSystem {
         state: &StateSlice,
         params: &[u8],
     ) -> Option<Vec<u8>> {
-        let mut env = Env::new(params);
-        self.search(binders, body, state, &mut env)
+        with_binders(&mut Env::new(params), |env| {
+            self.search(binders, body, state, env)
+        })
     }
 
     fn search(

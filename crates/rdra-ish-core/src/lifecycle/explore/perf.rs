@@ -166,6 +166,9 @@ const KINDS: [(Kind, &str); 7] = [
 ];
 
 static EXPANDED: AtomicU64 = AtomicU64::new(0);
+/// The step cache's look-ups (`step_cache.rs`) that hit, missed, and found the action not
+/// cached.
+static STEPS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static EVALS: [AtomicU64; KINDS.len()] = [const { AtomicU64::new(0) }; KINDS.len()];
 
 impl Kind {
@@ -230,8 +233,14 @@ pub(crate) fn expanded() {
     EXPANDED.fetch_add(1, Relaxed);
 }
 
+/// Counts one look-up of the step cache: 0 a hit, 1 a miss, 2 an action not cached.
+pub(crate) fn stepped(look: usize) {
+    STEPS[look].fetch_add(1, Relaxed);
+}
+
 /// Prints the `perf-evals` line: the states whose moves were generated, and the guards the
-/// move generator left to `eval`, evaluated by kind.
+/// move generator left to `eval`, evaluated by kind; and the `perf-steps` line, the step
+/// cache's look-ups that hit, missed, and found the action not cached.
 pub fn evals_line() {
     if level() == 0 {
         return;
@@ -244,6 +253,8 @@ pub fn evals_line() {
         EXPANDED.load(Relaxed),
         counts.join(" ")
     );
+    let [hit, miss, off] = STEPS.each_ref().map(|n| n.load(Relaxed));
+    eprintln!("perf-steps hit={hit} miss={miss} off={off}");
 }
 
 impl TransitionSystem {

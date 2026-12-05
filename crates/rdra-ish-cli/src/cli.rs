@@ -358,7 +358,9 @@ pub(crate) enum Commands {
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial
     /// state maps to an initial state of that model, and every reachable step to a step of the
-    /// use case it maps to, or, for a stutter, to no change (docs/theory/refinement.md)
+    /// use case it maps to, or, for a stutter, to no change; then report the refined model's
+    /// state rules and `after` assertions that hold there as holding of this model read
+    /// through the mapping (docs/theory/refinement.md)
     Refines {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
@@ -374,6 +376,20 @@ pub(crate) enum Commands {
         /// slots of the entity it is mapped from
         #[command(flatten)]
         bounds: BoundsArgs,
+        /// Skip the transfer: after a passing check, `refines` decides the refined model's
+        /// state rules and `after` assertions by its own search and reports those that hold
+        /// of this model read through the mapping (R2, R3a)
+        #[arg(long)]
+        no_transfer: bool,
+        /// The z3 binary that proves the block's `.invariant(...)` for any number of rows;
+        /// `RDRA_Z3` sets it when the flag is absent, else `z3` on PATH. Without z3 the
+        /// invariant is checked at these bounds only
+        #[arg(long, value_name = "PATH")]
+        z3: Option<PathBuf>,
+        /// Check the block's `.invariant(...)` at these bounds only, on its states enumerated
+        /// without a search, even where z3 is available
+        #[arg(long)]
+        bounded: bool,
     },
     /// Derive reachable state patterns per entity (aggregated across BUCs)
     States {
@@ -449,6 +465,14 @@ pub(crate) enum Commands {
         /// decided on the cone. Temporal properties never use it
         #[arg(long)]
         havoc_split: bool,
+        /// Check here every check of a model with a `refines(...)` block. Without it, a state
+        /// rule or a temporal property without `.fair(...)` that is, read through the block's
+        /// mapping, one of the refined model's checks is decided by the refinement when it
+        /// holds at these bounds and the refined model's own search finds the check holding:
+        /// it is printed `transferred: <name>: ok (by refinement: ...)` and not explored here
+        /// (docs/theory/refinement.md, "Checks verify leaves to the refinement")
+        #[arg(long)]
+        no_refines_skip: bool,
         /// Run no proof: without this flag verify also tries to prove each state rule with z3
         /// (SMT inductive invariants) for any number of rows and every --int-range-max from L
         /// to M, the range the model builds at, and prints proved with that claim, unproved

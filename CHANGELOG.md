@@ -4,6 +4,105 @@
 
 ### Added
 
+- `verify` on a model with a `refines(...)` block leaves to the refinement its checks that are
+  the refined model's read through the mapping (#683): a `forbidden`, `invariant`, `required`
+  or `exclusive` rule of one entity, or a temporal property without `.fair(...)`, equal as built
+  to the refined model's with each column, key and entity replaced by the one the mapping reads
+  it from. When the refinement holds at `verify`'s bounds (by the search, or by the block's
+  invariant) and the refined model's own search finds the check holding there (an `eventually`
+  or `leads_to` under the variant's R15′), the check is not explored: the plan's `refines:`
+  line says what the block decided, and the check prints `transferred: <name>: ok (by
+  refinement: <check> on <model>, R2)` (`R3`, `R4a`, `R15′`). No cone, TLA+ module or TLC
+  run reads it; the proof still tries a rule for any number of rows. `--no-refines-skip` checks
+  every check here, as for a model without the block, whose output is unchanged. Lean:
+  `Deep/RefinesSkip.lean` proves the renamed check reads at a state what the original reads at
+  its image (`ruleHolds_ren` and the property lemmas) and composes it with the transfer
+  (`skip_rule`, `skip_prop`); `scripts/check-lean-refines.sh` recomputes the equivalence on
+  every dumped pair and decides each check left to the refinement on the low-level model, and a
+  core test holds every such check to the low-level model's own search. The protocol sample
+  states the use-case level's rule and `leads_to` itself, and `// expect verify` lines may name
+  `; transferred:`, which `scripts/verify-samples.sh` reads.
+
+- A refinement by an inductive invariant (#683, Theorem R6): `refines(..).invariant(r,
+  ...).when(g, ...)` declares, as the rule `invariant(E).when(g...).then(r...)` reads, an
+  invariant of the refining model. `rdra-ish refines` proves it inductive with z3 and checks
+  the refinement action by action on its states, for any number of rows (Definition P per use
+  case, the refined model's step lifted onto the refining model's encoding), instead of on a
+  search; without z3, or with `--bounded`, on its states at the bounds. Failures name the use
+  case and the condition with a state from the solver's model (`RefinesInvariant`,
+  `RefinesInvariantInit`, `RefinesLocalStep`, `RefinesLocalStutter`). The lifted conditions
+  are held to the native moves from every state of the invariant at the bounds, and the search
+  still runs and must agree. A `refinement:` line names how the refinement was established;
+  with the invariant and z3, a rule of the refined model z3 proves transfers for any number of
+  rows. Lean: `Deep.Refines.checkInv` and its soundness, `checkInv_reach` and `checkInv_rule`,
+  and `Refinement.holds_map_family` and `Refinement.Proj.holds_proj_family` for the composition
+  at every bound; `scripts/check-lean-refines.sh` holds Rust's bounded check by the invariant to
+  Lean's on every dumped pair with one, and z3's verdict to Lean's search. The protocol sample
+  declares that a placed order waits for confirmation only once paid, and its `// expect
+  refines` lines name `refinement=` and `; for any rows:`, which `scripts/verify-samples.sh`
+  now reads.
+
+- Temporal properties in the Lean deep embedding, and their transfer by `rdra-ish refines`
+  (#683, fourth step). `Model.props` holds a model's `always`, `eventually`, `leads_to`,
+  `stable`, `unchanged`, `precedes` and `can_reach` properties, with their `.along` links and
+  `.present()`; `Deep/Temporal.lean` gives each its meaning per binding (D18 to D22, the
+  liveness forms under `WF_vars(Next)`) and a decision on an explored graph
+  (`proofs/lean/RdraIsh/GraphCheck.lean`), proved sound (`Property.decide_sound`).
+  `scripts/check-lean-deep.sh` holds the engine's verdicts on every dumped model's properties
+  to Lean's (450 properties, among them those of a new generator of property models), and
+  plants a flipped verdict and three misread bindings. `refines` now transfers the refined
+  model's `always` (R2), `stable` and `unchanged` (R3, on every step, the stutters included)
+  and `precedes` (R4a, on every trace) properties that hold there, with the refinement alone;
+  `Deep.Refines.check_always`, `::check_stepProp` and `::check_precedes` prove it. Lean decides
+  the refined model's liveness verdicts itself: `Deep.Refines.check_prop_leadsTo` no longer
+  takes them as a hypothesis, and `scripts/check-lean-refines.sh` compares them with Rust's.
+  The order sample's refined model gains a `stable` and a `precedes`, which transfer.
+
+- `entity X "…" @per(Parent) { … }` (#689): each `Parent` row has exactly one `X` row from the
+  start, joined 1:1, at the status `none "Not issued"`, which use cases leave by a
+  `transitions` arm instead of `creates`. It is sugar for the explicit encoding (`none` first
+  and `@default(none)` on `status`, or `status: Enum(none, issued)` when none is declared, and
+  `relate(X, Parent, 1:1)`), so the transition system is unchanged: random models and
+  `samples/microblog-oidc`, whose code and tokens are now `@per(Grant)`, build the system of
+  their explicit form (`ts_dump`). `check` rejects a `creates`, `deletes`, `links`, `relinks`
+  or `unlinks` of `X`, an `updates` of `X` beside a `creates` of its parent, a repeated
+  `relate`, a `status` that cannot start at `none`, and a `@per` of itself or in a cycle.
+  `Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves that in every reachable
+  state each parent slot has exactly one present `X` row naming it. Claim F5 of
+  docs/theory/frontend.md.
+- A bare name that declarations of several kinds share resolves by the kind of the slot it is
+  written in (#689): an actor and an entity may both be `Member`, since `performs` takes the
+  actor and `reads`, `relate`, `Member.status` and `.along` the entity. It is an ambiguity
+  error only where the slot takes more than one of the kinds; `kind::Name` still picks one.
+  The language server's go to definition, references, rename, hover, inlay hints and code
+  lenses read each name as the analysis resolved it. Claim F6.
+- `refines(..).variant(cond, ...)` and the transfer of liveness (#683, third step): the
+  variant is the number of present rows that meet each condition, summed, and `rdra-ish
+  refines` checks on its search that every stutter step that changes the state lowers it
+  (`RefinesVariant`, with the trace, otherwise), that every mapped step that changes the state
+  changes the image, and where the model stops while its image can move. It then decides the
+  refined model's `eventually` and `leads_to` properties under `WF_vars(Next)` alone and prints
+  `transferred: <name>` for each that holds there: it holds of the refining model read through
+  the map under its `WF_vars(Next)` (R15′), or, when the model can stop where the refined one
+  moves, on its behaviours that never stop (R14′). A property the refined model holds only
+  under its `.fair(...)` does not transfer (R13). R14′ and R15′
+  (`Refinement.lean::leadsTo_map_ch`, `::leadsTo_map_wfNext_ch`) ask the variant and the change
+  of the image only of the steps that change the state; `Deep/Refines.lean` proves Lean's
+  checks of them sound (`Refines.check_leadsTo`), and `scripts/check-lean-refines.sh` holds
+  `refines` to them on every dumped pair. The order sample's two liveness properties transfer
+  to its protocol model.
+- `rdra-ish refines` transfers the refined model's verdicts (#683, second step): after a
+  passing check it decides the refined model's state rules and `after` assertions by that
+  model's own search at the same bounds and prints `transferred: <name>` for each that holds
+  there, which then holds of the refining model read through the map (R2 for a state rule;
+  R3a for an `after`, on the steps mapped to its use case that change the image), at those
+  bounds. A check the refined model breaks, and its temporal properties and `can_reach` goals,
+  print `not transferred: <name>` with the reason; `--no-transfer` skips the step.
+  `Deep.Refines.check_rule` and `Deep.Refines.check_after` prove the two transfers for the
+  Lean checker, and `scripts/check-lean-refines.sh` holds the report to Lean's own on every
+  dumped pair. `samples/formal-verification/refines_order.rdra` gains `paid`, `Pay` and a
+  rule that transfers, and a `// expect refines` line may name the checks
+  (`ok; transferred: A B; not transferred: C`). Claim N19 of docs/theory/claims.md.
 - `refines(...)` and `rdra-ish refines` (#683, first step): a model can state that it
   refines another one, mapping each entity and state column of the other model to one of its
   own and each of its use cases to a use case of the other model or to a stutter
@@ -59,6 +158,103 @@
   access token and refresh token on one grant.
 
 ### Changed
+
+- `verify` generates fewer moves from scratch, with the same output (#709). Each thread that
+  expands states keeps, per action, a cache of the action's moves keyed by the bytes of the
+  cells a step of it reads (`step_reads`: what its guards read by `pred_reads`, its
+  transitions' vars, the clock, and the existence of the entities its params bind), as LTSmin's
+  `--cache` does on its read matrix. A hit compares the whole key, never only a hash, and hands
+  on the state with the writes the moves recorded, in the order the generator would. A probe
+  run first found that 99.6% to 100% of an action's look-ups on the five default samples read
+  values it had read before, with keys of 1 to 22 bytes; the cache as built hits 89.6%
+  (insurance-claim-ops) to 99.9% (clinic-ops) of them. A key is up to four
+  8-byte windows of the state, the bytes outside the action's cells zeroed; an action whose
+  cells need more windows (3.1% of food-permit-ops' look-ups, 8.5% of insurance-claim-ops',
+  1.4% of oidc-auth's) or whose first 1,024 look-ups hit less than half the time is generated
+  uncached. Per thread and run the tables take 512 entries per action and at most 16 MiB of
+  moves; they are not charged to `--memory`, whose stop must not depend on the thread count
+  (docs/cli-reference.md, "Memory limit"). The closure check never reads a cache. At
+  `RDRA_JOBS=1` with `--no-prove`, callgrind counts 9.5% fewer instructions on patent-ops
+  (39.6 to 35.8 billion), 13.8% on clinic-ops (125.5 to 108.2), 12.2% on food-permit-ops
+  (199.1 to 174.7), 4.2% on insurance-claim-ops (411.9 to 394.4) and 13.0% on oidc-auth at
+  one instance (49.8 to 43.3), at the same peak RSS. User CPU moves less than the instructions, within
+  this machine's run-to-run noise: over five runs each, the median is 3.8% lower on
+  patent-ops, 4.1% on food-permit-ops and 6.1% on oidc-auth, 0.6% on insurance-claim-ops, and
+  5.8% higher on clinic-ops (1.1% at the minimum). A debug or `shadow` build recomputes every hit
+  uncached and compares the moves (`step_cache`); about 5% more time on a `shadow` verify of
+  clinic-ops. A `perf` build prints the look-ups as a `perf-steps` line, which
+  `scripts/perf-tables.py` reads.
+- `verify` evaluates fewer state rules during the search, with the same output (#710). When the
+  BFS admits a state reached by a move, it skips each rule that reads no cell the move changed
+  (the rule's binders' existence and every slot of each var it reads, so a rule that
+  quantifies or counts reads every slot of that entity), compared on the packed rows of the
+  state and its parent: the parent already satisfied the rule. The closure check still
+  evaluates every rule on every stored state. At `RDRA_JOBS=1` with `--no-prove`, callgrind
+  counts 7.5% fewer instructions on patent-ops (43.6 to 40.4 billion) and 0.1% fewer on
+  clinic-ops, whose cones read few rules; patent-ops takes about 7% less user CPU, at the same
+  peak RSS. Under the `shadow` feature every skipped rule is evaluated anyway and must hold,
+  and the rules found violated are held to an evaluation of every rule (`rule_skip`). The
+  incremental hashing #710 also proposed was not made: a packed state is 8 to 10 bytes, so the
+  whole hash costs about 0.15% of the instructions, less than a per-cell update would.
+- `verify` spends a little less per state generating moves, with the same output (#713). Each
+  param's candidate slots and the row tests they must pass are worked out once per system as a
+  test that every action's param with the same test shares, and a state's mask for each such
+  test is computed once, when the first action reads it, rather than once per action. At
+  `RDRA_JOBS=1` with `--no-prove`, callgrind counts 2.3% fewer instructions on patent-ops
+  (43.6 to 42.6 billion) and 2.9% fewer on clinic-ops (128.9 to 125.1); user CPU moves within
+  noise. Under the `shadow` feature the shared masks are held to each action's own
+  (`each_planned`, now in `explore/moves/reference.rs`), counted as `enable_mask`.
+
+- `verify` is faster with the same output: entity cones that differ but reduce to one system
+  are explored once (#296). The entity pass plans each cone (its reduced system, its caps and
+  the checks it evaluates) before it explores any, and a cone whose plan equals an earlier
+  cone's takes that cone's run, compared with `==` on the whole plan; a run that stopped is not
+  shared. insurance-claim-ops explored one 4.58-million-state system twice, and oidc-auth at
+  `--instance-count 1` two systems three times each. Under the `shadow` feature each shared
+  run is held to a fresh run of the cone's own plan (`shared_cone`).
+
+- `verify` generates successors with less copying and allocation, with the same output (#296).
+  Each param's candidate slots are one bit mask, so an action that cannot run costs a few
+  byte compares and no cleared array; a reduced step copies a state's key, input bytes and
+  class representative a run of adjacent vars at a time and writes a class move's successor
+  where the move list holds it; a step's open choices are made in place in one state rather
+  than cloned per combination; a chunk of 128 states is expanded into the buffers of the
+  chunk read before it; a quantifier's binders, a short packed word and a hash's tail no
+  longer allocate or call `memcpy`. At `RDRA_JOBS=1` patent-ops retires 18% fewer
+  instructions (62.3 to 51.2 billion, callgrind), the five runs of `scripts/perf-tables.py`
+  take 17% to 26% less user CPU (91 s to 74 s together), and food-permit-ops's entity pass
+  allocates 2.6 GB where it allocated 20.4 GB. Under the `shadow` feature the masks are held
+  to the `each_enabled` twin as before, and each new fast path to a twin of its own:
+  `reduction_runs`, `fork` and `recycled`.
+
+- `verify` spends less after each search, with the same output (#296). The deadlock pass reads
+  a column's and a slot's cells of every stored state once, into a byte per state, rather than
+  two packed cells per edge and per state, and keeps no per-column vector past the slot it
+  decides; it and `can_reach` build a graph's predecessors alone, and its successors only to
+  walk from a finding they report. The closure check of a run writes each stored state's moves
+  into buffers it keeps from one state to the next, and on an unreduced system walks the
+  bindings in their order rather than listing them. At `RDRA_JOBS=1` with `--no-prove`,
+  callgrind counts 15% fewer instructions on patent-ops (51.2 to 43.6 billion) and
+  insurance-claim-ops (513.2 to 432.9), 12% fewer on clinic-ops and on oidc-auth at
+  `--instance-count 1`, and 9% fewer on food-permit-ops; the five runs of
+  `scripts/perf-tables.py` take 3% to 20% less user CPU (75 s to 66 s together), and peak RSS
+  falls from 164 to 136 MB on patent-ops and from 756 to 619 MB on food-permit-ops.
+  Under the `shadow` feature the deadlock scan is held to the scan it replaces
+  (`first_stuck`), the closure check's moves to the moves it read before (`closure_moves`),
+  and the predecessors built alone to the whole adjacency (`backward_adjacency`).
+
+- `verify` computes the quotient of a sub-lifecycle in less time, with the same output (#296).
+  The partition refinement splits blocks by the rises in the same worklist passes as by the
+  silent edges, rather than alternating a whole stuttering refinement with a signature pass
+  per round; where a block holds a silent cycle, the cycles inside blocks are contracted to
+  one node first. Each state's label is read off the packed rows cell by cell into one word
+  rather than projected into a state of its own and hashed, and a rise's source is told to
+  be its class's representative by its index rather than by unpacking it. At `RDRA_JOBS=1`
+  with `--no-prove`, callgrind counts 8.5% fewer instructions on food-permit-ops (218.9 to
+  200.2 billion) and 12.3% fewer on oidc-auth at `--instance-count 1` (58.1 to 51.0); the
+  partition itself retires 48% and 51% fewer. Under the `shadow` feature the partition is
+  held to the sweeps as before (`quotient_blocks`), the labels to the projections they
+  replace (`initial_labels`), and the representative's index to its bytes (`rep_index`).
 
 - An `after(UC).assert(...)` atom on an entity no step of the run binds reads the row a guard
   of the use case joins to the run's rows (#687): a `holds(...).along(...)` applied to `UC`

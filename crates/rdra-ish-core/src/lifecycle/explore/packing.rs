@@ -180,6 +180,15 @@ impl Packing {
         }
     }
 
+    /// Sets in `mask`, a packed state read as little-endian 64-bit words, the bits cell `c`
+    /// is kept in: none for a cell of one value.
+    pub(crate) fn mark_cell(&self, c: usize, mask: &mut [u64]) {
+        let o = self.offs[c] as usize;
+        for bit in o..o + usize::from(self.bits[c]) {
+            mask[bit / 64] |= 1 << (bit % 64);
+        }
+    }
+
     /// Cell `c` of the state `packed` holds.
     /// The mask keeps the cell's `bits[c]` bits, at most 8, so the `as u8` drops only zeros.
     #[inline]
@@ -195,9 +204,12 @@ impl Packing {
 /// Up to 8 bytes as a little-endian word, the missing high bytes 0.
 #[inline]
 fn word(bytes: &[u8]) -> u64 {
-    let mut b = [0u8; 8];
-    b[..bytes.len()].copy_from_slice(bytes);
-    u64::from_le_bytes(b)
+    // A whole word is one load; a short one is built a byte at a time, not through a copy of
+    // a length known only at run time, which is a call to `memcpy` per word.
+    match <[u8; 8]>::try_from(bytes) {
+        Ok(b) => u64::from_le_bytes(b),
+        Err(_) => (bytes.iter().rev()).fold(0, |w, &b| w << 8 | u64::from(b)),
+    }
 }
 
 /// `cells` packed into `out`, each in its `bits`, low bits first, through 64-bit
@@ -242,11 +254,11 @@ pub(crate) fn unpack_words(bits: &[u8], packed: &[u8], out: &mut [u8]) {
     debug_assert!(out.len() <= FAST_CELLS && bits.len() == out.len());
     let mut words = [0u64; WORDS];
     for (w, chunk) in words.iter_mut().zip(packed.chunks(8)) {
-        let mut b = [0u8; 8];
-        b[..chunk.len()].copy_from_slice(chunk);
-        *w = u64::from_le_bytes(b);
+        *w = word(chunk);
     }
-    // The word being read stays in a register, `held` of its bits not yet read.
+    // The word being read stays in a register, `held` of its bits not yet read. Reading each
+    // cell from its own bit offset instead, apart from the cells before it, took 40% longer
+    // on a state of 46 cells.
     let (mut acc, mut held, mut w) = (words[0], 64u32, 1usize);
     for (&b, cell) in bits.iter().zip(out.iter_mut()) {
         let b = u32::from(b);
@@ -351,6 +363,56 @@ mod tests {
             assert_eq!(got, packed, "size {size}");
             let bits: usize = sizes.iter().map(|&s| usize::from(bits_for(s))).sum();
             assert_eq!(p.bytes(), bits.div_ceil(8));
+        }
+    }
+
+    /// A cell's mask (`mark_cell`) meets the bits in which two packings differ
+    /// (`admission::changed`) exactly when the two states differ in that cell (#710), for
+    /// cells of every width from 0 to 8 bits, packed past several words and ending in a
+    /// partial one.
+    #[test]
+    fn a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed() {
+        let sizes: Vec<usize> = (0..45)
+            .map(|i| [256, 3, 1, 2, 7, 17, 100, 5][i % 8])
+            .collect();
+        let p = Packing::new(sizes.iter().copied());
+        assert!(
+            !p.bytes().is_multiple_of(8) && p.bytes() > 16,
+            "{} bytes",
+            p.bytes()
+        );
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut state = || -> Vec<u8> {
+            (sizes.iter())
+                .map(|&s| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    // Half the cells keep their low value, so that many stay unchanged.
+                    if seed & 1 == 0 {
+                        0
+                    } else {
+                        (seed >> 8) as usize % s
+                    }
+                })
+                .map(|v| v as u8)
+                .collect()
+        };
+        let words = p.bytes().div_ceil(8);
+        let mut changed = Vec::new();
+        for _ in 0..500 {
+            let (from, to) = (state(), state());
+            let (mut a, mut b) = (vec![0u8; p.bytes()], vec![0u8; p.bytes()]);
+            p.pack(&from, &mut a);
+            p.pack(&to, &mut b);
+            changed.resize(words, 0);
+            super::super::admission::changed(&a, &b, &mut changed);
+            for c in 0..p.width() {
+                let mut mask = vec![0u64; words];
+                p.mark_cell(c, &mut mask);
+                let meets = mask.iter().zip(&changed).any(|(m, d)| m & d != 0);
+                assert_eq!(meets, from[c] != to[c], "cell {c}: {from:?} to {to:?}");
+            }
         }
     }
 
@@ -502,6 +564,42 @@ mod proofs {
         p.pack(&to, &mut b[..bytes]);
         p.patch(&from, &a[..bytes], &to, &mut got[..bytes]);
         assert_eq!(got, b);
+    }
+
+    /// For two states of seven 8-bit cells and four of any widths from 0 to 8 bits, both
+    /// fitting, and any cell: the bits in which their packings differ (`admission::changed`)
+    /// meet the cell's mask (`mark_cell`) exactly when the two states differ in that cell,
+    /// across bit 64 too. So the admission check, which skips a rule whose mask meets no
+    /// changed bit (#710), skips it only where every cell the rule reads is unchanged.
+    #[kani::proof]
+    #[kani::unwind(15)]
+    fn a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed() {
+        let mut bits = [8u8; 11];
+        for b in &mut bits[7..] {
+            *b = kani::any();
+        }
+        kani::assume(bits.iter().all(|&b| b <= 8));
+        let (from, to): ([u8; 11], [u8; 11]) = (kani::any(), kani::any());
+        let fits = |s: &[u8; 11]| bits.iter().zip(s).all(|(&b, &v)| u32::from(v) >> b == 0);
+        kani::assume(fits(&from) && fits(&to));
+        let bytes = (bits.iter().map(|&b| usize::from(b)).sum::<usize>() + 7) >> 3;
+        let p = Packing {
+            offs: offsets(&bits),
+            bits: Box::new(bits),
+            bytes,
+        };
+        let (mut a, mut b) = ([0u8; 11], [0u8; 11]);
+        p.pack(&from, &mut a[..bytes]);
+        p.pack(&to, &mut b[..bytes]);
+        let words = bytes.div_ceil(8);
+        let mut changed = [0u64; 2];
+        super::super::admission::changed(&a[..bytes], &b[..bytes], &mut changed[..words]);
+        let c: usize = kani::any();
+        kani::assume(c < 11);
+        let mut mask = [0u64; 2];
+        p.mark_cell(c, &mut mask[..words]);
+        let meets = mask.iter().zip(&changed).any(|(m, d)| m & d != 0);
+        assert_eq!(meets, from[c] != to[c]);
     }
 
     /// Past the first 64-bit word: seven 8-bit cells and four of any widths from 0 to 8 bits,

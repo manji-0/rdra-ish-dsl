@@ -302,8 +302,10 @@ fn default_caps_saturate_where_the_shift_leaves_usize() {
 }
 
 /// `store_bytes` is the store `Bfs::bytes_with_one_more` counts, modelled: on complete runs
-/// of a thousand states and more it is never under `peak` and at most 10% over, and at the
-/// state a run stops at it is the same within the same bounds.
+/// of a thousand states and more it is never under `peak` and at most 12% over, and at the
+/// state a run stops at it is the same within the same bounds. Most of the margin is the 4
+/// bytes per state the model counts for the bindings and the layers, which these runs hold
+/// far less of; since targets are packed (#719) that is 10.2% and 10.4% of the store here.
 #[test]
 fn store_bytes_models_the_store_a_run_counts() {
     use super::store::store_bytes;
@@ -312,7 +314,7 @@ fn store_bytes_models_the_store_a_run_counts() {
 
     let within = |model: u64, counted: u64, what: &str| {
         assert!(
-            model >= counted && model * 10 <= counted * 11,
+            model >= counted && model * 100 <= counted * 112,
             "{what}: model {model} B against {counted} B counted"
         );
     };
@@ -374,15 +376,18 @@ fn store_bytes_saturates_and_scales_the_edges_by_the_states_expanded() {
     let graph = Shape {
         binding: 1,
         graph: true,
+        block_bits: 64 * 20,
     };
     let checks = Shape {
         binding: 2,
         graph: false,
+        block_bits: 0,
     };
     assert_eq!(store_bytes(u64::MAX, 16, u64::MAX, graph), u64::MAX);
     // A state's parent and first edge are 4 bytes each, 8 with `u64` edge numbers.
     let state = if cfg!(feature = "wide-edges") { 20 } else { 12 };
-    assert_eq!(store_bytes(0, 0, 0, graph), state * 4 + 5 * 4 + 5 * 4);
+    // No edge: a binding id's room, and no packed target.
+    assert_eq!(store_bytes(0, 0, 0, graph), state * 4 + 5 * 4 + 4);
     // Past `u32::MAX` edges they are 8 bytes each.
     assert_eq!(
         store_bytes(0, 0, 1 << 32, graph) - store_bytes(0, 0, (1 << 32) - 1, graph),
@@ -390,6 +395,12 @@ fn store_bytes_saturates_and_scales_the_edges_by_the_states_expanded() {
             true => 0,
             false => 8 * 4,
         }
+    );
+    // 640 edges: ten blocks of 20-bit targets, 200 words, the ten blocks' ends, and the
+    // block being filled as 64 4-byte targets.
+    assert_eq!(
+        store_bytes(0, 0, 640, graph),
+        state * 4 + 5 * 4 + 1024 + 4 * 64 + 8 * 256 + 8 * 16
     );
     // Without an edge list a state is a source and a 2-byte id more, and an edge nothing.
     assert_eq!(store_bytes(0, 0, 1 << 30, checks), 10 * 4 + 5 * 4);
@@ -416,6 +427,7 @@ fn store_bytes_saturates_at_the_widest_states() {
     let shape = Shape {
         binding: 4,
         graph: true,
+        block_bits: 64 * 33,
     };
     // (2^64 + 11) * 2^64 passes u128.
     assert_eq!(store_bytes(u64::MAX, usize::MAX, 0, shape), u64::MAX);

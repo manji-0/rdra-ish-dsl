@@ -23,6 +23,8 @@ pub use symbol::*;
 use slotmap::SlotMap;
 use std::collections::HashSet;
 
+use crate::location::SourceId;
+
 impl SemanticModel {
     /// The declared id of `node`, or `None` when its key no longer resolves.
     pub fn node_id(&self, node: &NodeRef) -> Option<&str> {
@@ -232,7 +234,7 @@ pub struct Share {
 
 /// The published surface of a model, in declaration order. Each element is exposed at most
 /// once and each entity shared at most once; `DuplicateExposure` rejects a second line.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Publication {
     pub exposures: Vec<Exposure>,
     pub shares: Vec<Share>,
@@ -282,7 +284,7 @@ pub struct CombinesDecl {
 }
 
 /// セマンティックモデル
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SemanticModel {
     pub actors: SlotMap<ActorKey, Actor>,
     pub ext_systems: SlotMap<ExtSystemKey, ExtSystem>,
@@ -374,4 +376,60 @@ pub struct SemanticModel {
     pub import_scopes: crate::import_scope::ImportScopes,
     /// Declaration sites for `kind:id` lookups (LSP go-to-definition).
     pub decl_sites: crate::location::DeclIndex,
+    /// The keys `entity X @per(Parent)` implies, in declaration order (`analysis::per`).
+    pub per_keys: Vec<PerKey>,
+    /// The kind each reference the analysis resolved names, by where it is written, so that
+    /// the language server reads a name as the analysis did (a bare name several kinds share
+    /// resolves by its slot, #689).
+    pub resolved_refs: ResolvedRefs,
+}
+
+/// The kind (`NodeRef::kind_tag`) each resolved reference names, by file and span.
+#[derive(Debug, Default)]
+pub struct ResolvedRefs(
+    std::sync::Mutex<std::collections::HashMap<(SourceId, usize, usize), &'static str>>,
+);
+
+/// A copy holds the references resolved so far, and records its own from then on.
+impl Clone for ResolvedRefs {
+    fn clone(&self) -> Self {
+        let map = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        ResolvedRefs(std::sync::Mutex::new(map.clone()))
+    }
+}
+
+impl ResolvedRefs {
+    pub(crate) fn record(
+        &self,
+        source: SourceId,
+        span: &std::ops::Range<usize>,
+        kind: &'static str,
+    ) {
+        let mut map = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.insert((source, span.start, span.end), kind);
+    }
+
+    /// The kind the reference written at `span` of file `source` resolved to, if the
+    /// analysis resolved one there.
+    pub fn kind(&self, source: SourceId, span: &std::ops::Range<usize>) -> Option<&'static str> {
+        let map = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        map.get(&(source, span.start, span.end)).copied()
+    }
+}
+
+/// The key `entity X @per(Parent)` implies: the `relate(X, Parent, 1:1)` it expands to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PerKey {
+    pub entity: EntityKey,
+    pub parent: EntityKey,
+    pub fk: FkId,
 }

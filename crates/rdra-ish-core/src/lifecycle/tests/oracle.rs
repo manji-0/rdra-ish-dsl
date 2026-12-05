@@ -3,7 +3,7 @@
 //! has a naive reference here. The reference explores the whole system on its own, from
 //! `initial_states` through `moves` into a map of its own, and decides each check by a
 //! forward search from every state, where the checker runs one backward pass per binding
-//! (`reach.rs::reach_failure`) or per column and slot (`findings.rs::can_leave`) over the
+//! (`reach.rs::reach_failure`) or per column and slot (`findings.rs::leave_cells`) over the
 //! graph its BFS stored. What the two share is the step relation and the evaluator of
 //! predicates, which TLC holds to its own reading of the TLA+ module on every other check.
 //!

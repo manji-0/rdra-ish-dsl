@@ -512,7 +512,7 @@ impl LanguageServer for Backend {
         let Some(reference) = reference_at_offset(found.doc.ast, offset) else {
             return Ok(None);
         };
-        let Some(decl) = resolve_decl_site(&analysis.model, reference) else {
+        let Some(decl) = resolve_decl_site(&analysis.model, found.doc.source_id, reference) else {
             return Ok(None);
         };
         let (target_path, target_text, _) = &analysis.program.sources[decl.source_id];
@@ -536,13 +536,13 @@ impl LanguageServer for Backend {
         let Some(reference) = reference_at_offset(found.doc.ast, offset) else {
             return Ok(None);
         };
-        let Some(target) = symbol_target(&analysis.model, reference) else {
+        let Some(target) = symbol_target(&analysis.model, found.doc.source_id, reference) else {
             return Ok(None);
         };
 
         let mut locations = Vec::new();
-        for (ref_path, ref_text, ref_ast) in &analysis.program.sources {
-            let spans = find_symbol_references(ref_ast, &target);
+        for (source, (ref_path, ref_text, ref_ast)) in analysis.program.sources.iter().enumerate() {
+            let spans = find_symbol_references(&analysis.model, source, ref_ast, &target);
             if spans.is_empty() {
                 continue;
             }
@@ -631,7 +631,12 @@ impl LanguageServer for Backend {
         let Some((found, offset)) = state.cursor(&at.text_document.uri, at.position) else {
             return Ok(None);
         };
-        Ok(hover_content(&found.analysis.model, found.doc.ast, offset))
+        Ok(hover_content(
+            &found.analysis.model,
+            found.doc.source_id,
+            found.doc.ast,
+            offset,
+        ))
     }
 
     async fn signature_help(&self, params: SignatureHelpParams) -> Result<Option<SignatureHelp>> {
@@ -747,6 +752,7 @@ impl LanguageServer for Backend {
         };
         Ok(Some(inlay_hints(
             &found.analysis.model,
+            found.doc.source_id,
             found.doc.ast,
             found.doc.text,
             Some(params.range),
@@ -764,6 +770,7 @@ impl LanguageServer for Backend {
         };
         Ok(linked_editing_ranges(
             &found.analysis.model,
+            found.doc.source_id,
             found.doc.ast,
             found.doc.text,
             offset,

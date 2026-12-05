@@ -68,6 +68,7 @@ Ast {
                 bare_values: [],
                 columns: [],
                 variation_values: [],
+                per: None,
                 span: 0..65,
             },
         ),

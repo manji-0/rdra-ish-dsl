@@ -36,7 +36,7 @@ theorems that then become possible.
 | `After` | `after(UC).assert`: on a row the use case's last step binds, on the row a guard's `.along` path joins to one (existentially, in the state after the step), or on every present row | D6 `.along`, D17 | `proofs/lean/RdraIsh/Deep/`; `guard_protects_after` |
 | Path guards | guards along `.along` paths of any length, plain or ending in a brace `.along(A, B, {C, D})`: `Model.paths`, each a list of nodes (a row the step binds, the other row's parent among them, or a witness, its atoms, and the earlier node it hangs off with the hop's key), read by `State.nodesHold`; `Model.succ` keeps a step of `Model.succBase` and `Model.succBound` when its action's paths hold (`Model.pathsOk`). A write's `.when` along a path is a read `At.along i` of a path marked `onWrite`. The local-check fragments `Core₀` to `Coreₛ` require `Model.pathFree`, so their theorems read `succBase` (`Model.succ_pathFree`) | D6 `.along`, D8 | `proofs/lean/RdraIsh/Deep/`; `nodesHold_brace`, `sibling_chain`, `nodesHold_key`, `Model.readHolds_along`, `Model.pathBound_otherParent`, `Model.mem_succ_otherBinds` |
 | `Core₆` | events and counted triggers, `drives`, the clock, split steps over two entities | D11, D12 | next |
-| Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, fairness, verdicts | D19 to D23 | over `Behaviour.lean` and `Fairness.lean` |
+| Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, `.present()`, `.along` links: `Model.props`, their meaning per binding over any transition system of deep states (`Property.HoldsAt`, the liveness forms under `WF_vars(Next)`), and their decision on an explored graph (`Property.decide`, `GraphCheck.lean`) | D18 to D22 | `proofs/lean/RdraIsh/Deep/Temporal.lean`; `Property.decide_sound`, `Model.prop_sound`. `.fair` (`Fair_P`, D20) is not modelled |
 
 Each fragment keeps the shapes of `semref/interp.rs::RefModel` where it has them, so that a
 model can be carried from Rust to Lean without a second reading of the `SemanticModel`.
@@ -57,7 +57,8 @@ and the `after` assertions some step of their use case's last action breaks
 (`Model.afterBroken`, `Model.afterHolds`), and requires each to equal the builder's.
 `scripts/check-lean-deep.sh` runs both, then plants four faults in copies of the dump's
 lines (an initial state dropped, a reached state's value changed, an edge relabelled, a
-violated rule left out) and requires each to be reported, and later plants in the built
+violated rule left out, a property the engine finds holding reported broken) and requires
+each to be reported, and later plants in the built
 systems for the local checks; then it negates the atoms of the row a guard's path joins in
 `after` assertions the builder never breaks, and requires every such line to be reported as
 violated, and breaks the paths' readings (below). It reads the dump once and writes, per
@@ -73,12 +74,39 @@ use case split into two steps, D10), 300 seeds of after models (`gen::after_mode
 ending in a brace of two or three siblings, at times comparing an entity off the path, some
 with an `after` read along it; at times a use case that creates `D` and creates or updates its
 parent `A` beside it, on a path through `A`'s parent; at times a write whose `.when` reads
-along a walk, at times with no guard of the use case): 1,475 models, 393,221 states and
-2,429,031 edges on 2026-12-02, 263 of them with an `after` read along a guard's path and 21 of
+along a walk, at times with no guard of the use case), and 100 seeds of property models
+(`gen::prop_model`, below): 1,678 models, 397,502 states and 2,445,517 edges on 2026-12-03,
+263 of them with an `after` read along a guard's path and 21 of
 those broken, 213 with a guard path of two hops or more and 83 with a branching one, 55 with a
 path through the other row's parent (29 of them on an `.optional()` key of a created other
 row) and 82 with a write's `.when` along a path, about twenty-five seconds in Lean.
 `dump_deep_models` asserts floors of 100, 40, 30, 15 and 50 for the last five.
+
+**Temporal properties.** Each line's model carries its temporal properties (`Model.props`,
+written by `RefModel::to_deep_json` from each property as the model states it, apart from the
+build: its binders the entities of its scope, of its `.along` path and of its operands, one per
+entity; its link an owner equality per hop of the path; each atom on its entity's binder; a
+property with a comparison of two entities' columns is left out), and the engine's verdicts on
+them (`propHolds`, `propBroken`): `always`, `stable`, `unchanged` and `precedes` as `verify`
+decides them on their cones (`TransitionSystem::decide_property`), `eventually` and `leads_to`
+by `decide_liveness` under `WF_vars(Next)` alone with every `.fair` dropped, and `can_reach` by
+`reach_failure`. `deep-check` builds the graph of `Model.lts` (`Model.graph`), checks it is the
+system's (`Graph.ok`: its initial states `Model.inits` and each state's successors
+`Model.succ`, in order), decides each property on it (`Property.decide`), and requires the two
+lists to be the engine's. By `Model.prop_sound` each property Lean finds holding holds of the
+model's transition system at every binding, so an agreement is a check of the engine's verdict
+and of its reading of the property's bindings (D18, D21) against a proved one. Besides the
+corpus's properties, 100 seeds of `gen::prop_model` (a keyed model with one to four properties
+of random forms over one entity, or over the parent and the child, linked by `.along(B, A)` or
+not, with `.present()` at times) give properties of every form; `dump_deep_models` asserts at
+least 100 holding, 100 broken and 20 of each form. On 2026-12-03: 1,678 models, 450 properties
+in 211 of them, 269 holding and 181 broken (66 `always`, 69 `eventually`, 124 `leads_to`, 53
+`stable`, 43 `unchanged`, 54 `precedes`, 41 `can_reach`; 39 with an `.along` link), no line
+differs, and the properties add under a second to the twenty-five. Four plants hold it: a
+holding property reported broken (the one-line plant above), and, on every line where each
+applies, a property's link dropped (6 of 31 lines differ), an atom read on another binder's row
+(10 of 35) and `.present()` flipped on a goal (7 of 134), the engine's verdicts kept; the script
+requires at least three lines of each to differ.
 `RDRA_LEAN_DEEP_SEEDS=<n>` draws more by hand. Outside the
 comparison: a copy into or from the other row of a two-entity step, a split step that writes
 two entities (Lean has no form for either), `invokes`, and what the reference refuses.

@@ -1549,7 +1549,7 @@ fn a_stopped_entity_cone_leaves_its_room_to_the_cones_after_it() {
         kept.undecided().len()
     );
     let stopped: Vec<&ComponentRun> = (released.cones.iter())
-        .map(|c| &c.run)
+        .map(|c| &*c.run)
         .filter(|run| !run.complete)
         .collect();
     assert!(!stopped.is_empty(), "some entity cone stops at 1MiB");
@@ -3125,4 +3125,38 @@ fn the_mutual_split_names_what_a_sub_lifecycle_reads_back() {
         sys.mutual_split(&local).is_none(),
         "the gate already reduces"
     );
+}
+
+/// Two entity cones that differ can reduce to one system (#296): verify's entity pass explores
+/// it once, and each cone takes the run it would explore alone, with the same findings.
+#[test]
+fn entity_cones_with_one_reduced_system_share_one_run() {
+    let model = load("samples/formal-verification/quantifier_guard.rdra");
+    let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+    let targets = [
+        entity_target(&ts, "ClientCertificate"),
+        entity_target(&ts, "TerminalCertAssignment"),
+    ];
+    let both = ts.explore_targets_reduced(&targets, Caps::VERIFY);
+    let (a, b) = (both.cone_of(targets[0]), both.cone_of(targets[1]));
+    assert_ne!(a.cone, b.cone, "two cones");
+    assert!(std::sync::Arc::ptr_eq(&a.run, &b.run), "explored once");
+    assert_eq!(both.tally().entity_cones, 2, "still counted as two cones");
+    for target in targets {
+        let Target::Entity(e) = target else {
+            unreachable!()
+        };
+        let key = ts.entity(e).key;
+        let alone = ts.explore_targets_reduced(&[target], Caps::VERIFY);
+        let (run, shared) = (&alone.cone_of(target).run, &both.cone_of(target).run);
+        assert_eq!(run.system, shared.system, "{target:?}");
+        assert!(run.same_graph(shared), "{target:?}");
+        let found = |run: &TargetExploration| -> Vec<StateDiag> {
+            (run.verdicts().iter())
+                .filter(|d| d.entities.contains(&key))
+                .map(|d| d.diag.clone())
+                .collect()
+        };
+        assert_eq!(found(&alone), found(&both), "{target:?}");
+    }
 }

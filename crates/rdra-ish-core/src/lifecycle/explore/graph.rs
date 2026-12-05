@@ -53,6 +53,11 @@ impl Graph<'_> {
             .map(|e| (e.from, e.to, self.bindings[e.binding as usize].0))
     }
 
+    /// Every move as `(from, to)`, self-loops and repeats included.
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.edges.iter().map(|e| (e.from, e.to))
+    }
+
     /// Every move as `(from, to, action, params)`, each param's slot from 0, self-loops and
     /// repeats included. A graph of another engine's moves names no params.
     pub fn bound_edges(&self) -> impl Iterator<Item = (u32, u32, ActId, &[u8])> + '_ {
@@ -85,13 +90,55 @@ impl Graph<'_> {
         }
         adjacency
     }
+
+    /// The predecessors of every state alone, as `adjacency` builds them: all that
+    /// `mark_backward` reads. `forward` adds the successors once a reader needs them, so a
+    /// pass that walks forward only from a finding it reports builds them only then. A
+    /// `shadow` build holds the result to `Adjacency::new`'s predecessors.
+    pub(crate) fn backward(&self) -> Adjacency {
+        let n = self.states.len();
+        let adjacency = Adjacency {
+            succs: None,
+            preds: Csr::new(n, || {
+                (self.pairs().filter(|(from, to)| from != to)).map(|(from, to)| (to, from))
+            }),
+        };
+        #[cfg(feature = "shadow")]
+        {
+            assert!(
+                adjacency.preds == Adjacency::new(n, || self.pairs()).preds,
+                "shadow: Graph::backward of {n} states: the predecessors differ"
+            );
+            crate::shadow::compared(crate::shadow::Twin::BackwardAdjacency);
+        }
+        adjacency
+    }
+
+    /// Adds the successors to `adjacency`, one `backward` built of this graph, when it has
+    /// none. A `shadow` build holds the whole to `Adjacency::new`.
+    pub(crate) fn forward(&self, adjacency: &mut Adjacency) {
+        if adjacency.succs.is_some() {
+            return;
+        }
+        let n = self.states.len();
+        adjacency.succs = Some(Csr::new(n, || self.pairs().filter(|(from, to)| from != to)));
+        #[cfg(feature = "shadow")]
+        {
+            assert!(
+                *adjacency == Adjacency::new(n, || self.pairs()),
+                "shadow: Graph::forward of {n} states: the adjacency differs"
+            );
+            crate::shadow::compared(crate::shadow::Twin::BackwardAdjacency);
+        }
+    }
 }
 
 /// A graph's moves by state, in both directions, self-loops and repeats left out. Compressed:
 /// 4 bytes per move for each direction.
 #[cfg_attr(feature = "shadow", derive(PartialEq))]
 pub struct Adjacency {
-    succs: Csr,
+    /// `None` on one built backward alone (`Graph::backward`) until `Graph::forward` adds it.
+    succs: Option<Csr>,
     preds: Csr,
 }
 
@@ -100,7 +147,7 @@ impl Adjacency {
     pub(crate) fn new<I: Iterator<Item = (u32, u32)>>(n: usize, moves: impl Fn() -> I) -> Self {
         let moves = || moves().filter(|(from, to)| from != to);
         Adjacency {
-            succs: Csr::new(n, moves),
+            succs: Some(Csr::new(n, moves)),
             preds: Csr::new(n, || moves().map(|(from, to)| (to, from))),
         }
     }
@@ -122,7 +169,7 @@ impl Adjacency {
             });
             let succs = Csr::new(n, moves);
             Adjacency {
-                succs,
+                succs: Some(succs),
                 preds: preds
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
@@ -132,7 +179,13 @@ impl Adjacency {
 
     /// The states one move from `at` reaches, in ascending order.
     pub fn succs(&self, at: u32) -> &[u32] {
-        self.succs.of(at)
+        self.forward().of(at)
+    }
+
+    /// The successors; panics on one built backward alone that `Graph::forward` has not
+    /// completed.
+    fn forward(&self) -> &Csr {
+        (self.succs.as_ref()).expect("an adjacency built backward alone reads no successor")
     }
 
     /// The states one move from which `at` is reached, in ascending order.
@@ -143,7 +196,7 @@ impl Adjacency {
     /// `at` and every state a path from it through states `within` holds reaches, in the
     /// order a breadth-first search finds them, `at` first.
     pub(crate) fn forward_from(&self, at: u32, within: impl Fn(u32) -> bool) -> Vec<u32> {
-        let mut seen = vec![false; self.succs.start.rows()];
+        let mut seen = vec![false; self.preds.start.rows()];
         let mut order = vec![at];
         seen[at as usize] = true;
         let mut next = 0;
@@ -182,7 +235,7 @@ impl Adjacency {
     /// before every component that reaches it), and the number of components.
     pub fn components(&self) -> (Vec<u32>, usize) {
         const UNSEEN: u32 = u32::MAX;
-        let n = self.succs.start.rows();
+        let n = self.preds.start.rows();
         let mut index = vec![UNSEEN; n];
         let mut low = vec![0u32; n];
         let mut comp = vec![UNSEEN; n];
@@ -202,7 +255,7 @@ impl Adjacency {
                     counter += 1;
                     stack.push(at);
                 }
-                if let Some(&to) = self.succs.of(at).get(next) {
+                if let Some(&to) = self.forward().of(at).get(next) {
                     call.last_mut().expect("just read").1 += 1;
                     let t = to as usize;
                     if index[t] == UNSEEN {

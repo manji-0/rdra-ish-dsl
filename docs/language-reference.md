@@ -79,12 +79,37 @@ a module's file is named otherwise. `rdra.toml` does not change resolution (see
 ## Kind-qualified references
 
 A bare id references an instance when it is unambiguous. When one id names several kinds
-after all imports are merged, prefix the kind; a bare reference is an ambiguity error:
+after all imports are merged, a bare reference resolves by the kind of the slot it is written
+in: the one declaration of that id whose kind the slot takes. An actor and an entity may share a
+name, because no slot takes both kinds:
+
+```rdra
+actor Member "Microblog member"
+entity Member "Member account" {
+  id: Int @pk
+}
+performs(Member, SignIn)   // the actor: `performs` takes an actor first
+reads(SignIn, Member)      // the entity: `reads` takes an entity second
+relate(Post, Member, N:1)  // the entity
+```
+
+A bare reference is an ambiguity error (`ambiguous reference`) only where the slot takes more
+than one of the kinds that share the id, as `contains(BucOrder, Cancel)` with a `usecase
+Cancel` and an `api Cancel`, since `contains` takes both. Prefix the kind to pick one; the
+prefix is allowed anywhere:
 
 ```rdra
 contains(BucOrder, usecase::Cancel)
 raises(usecase::Cancel, event::Cancel)
 ```
+
+A slot that takes none of the kinds keeps the error of a bare name it cannot read. The slot of
+each argument is the predicate's signature (see
+[Relationship predicates](#relationship-predicates)); a chain method's argument takes what the
+method reads (`.when(..)` a condition, `.fair(..)` a use case, `.via(..)` a use case or an
+entity); `Entity.column`, `.along(..)` and `@per(..)` take an entity. The language server's go
+to definition, references, rename, hover and code lenses read each name as the analysis
+resolved it.
 
 ---
 
@@ -917,6 +942,46 @@ entity Order "Order"
   [Query shapes](#query-shapes)). Bare (`rows 5000`) or quoted, where `_`, `,`, and an exponent
   are allowed (`rows "1_000_000"`, `rows "5e7"`). A value that is not a whole number is
   `InvalidRowEstimate`.
+
+#### One row per parent: `@per`
+
+`@per(Parent)` before the body says that each `Parent` row has exactly one row of the entity
+from the start, joined 1:1, which has not been issued yet. Use cases leave that state by a
+`transitions` arm, not by `creates`: a token that is issued, refreshed and revoked again and
+again keeps one row per grant.
+
+```rdra
+entity AccessToken "Access token" @per(Grant) {
+  id: Int @pk
+  status: Enum(valid "Valid", expired "Expired", revoked "Revoked") @index
+}
+transitions(RedeemCode, AccessToken.status, (none, valid, expired, revoked) -> valid)
+```
+
+It is sugar for the explicit encoding, which builds the same system
+([semantics.md, "Entities per parent"](./theory/semantics.md#per)):
+
+```rdra
+entity AccessToken "Access token" {
+  id: Int @pk
+  status: Enum(none "Not issued", valid "Valid", expired "Expired", revoked "Revoked") @default(none) @index
+}
+relate(AccessToken, Grant, 1:1)
+```
+
+- `status` gets the value `none "Not issued"` first and `@default(none)`. An entity that
+  declares no `status` gets `status: Enum(none "Not issued", issued "Issued") @default(none)`.
+- The entity is pre-existing, so every slot starts present, at `none`, under the parent slot of
+  its own index (D4, Identity). Give it as many slots as its parent when an
+  `--instance-count` override changes one of them.
+- `@per` nests (`entity RefreshFamily @per(AccessToken)`) and siblings share a parent.
+- Errors: `creates`, `deletes`, `links`, `relinks` or `unlinks` of the entity
+  (`PerEntityWritten`); `updates` of it beside `creates` of one of its parents in one use case,
+  which would move the row to the created parent (`PerEntityMoved`); another `relate` between
+  the entity and the parent (`PerRelateRepeated`); a `status` that is no Enum, lists `none`, or
+  has `@default` or `@null` (`PerStatusColumn`); `@per` of the entity itself (`PerOfItself`) or
+  a chain of `@per` that closes (`PerCycle`); `@per` on another kind (a parse error). A parent
+  that names no entity is `undefined symbol`.
 
 #### Column types
 
@@ -2240,6 +2305,7 @@ refines("order.rdra")
   .maps(Open, Open)
   .maps(RecvPlaceAck, Place)
   .stutter(SendPlace)
+  .variant(Order.request == idle)
 ```
 
 - The argument is the refined model: a `.rdra` file or a directory, as a command's input, relative
@@ -2251,6 +2317,23 @@ refines("order.rdra")
   first is a step of the second.
 - `.stutter(UseCase, ...)` lists use cases whose steps leave the refined model's state as it
   was.
+- `.variant(cond, ...)`, at most once, declares a variant: a measure the stutters must lower,
+  so that they cannot run forever. Each condition is a comparison of a column of one entity of
+  this model, as a predicate's argument (`Order.request == idle`, `Order.request in (idle)`);
+  the variant is the number of present rows that meet it, summed over the conditions. Above,
+  `SendPlace` takes an order's one request out, so the orders with no request out fall by
+  one. A name, a mark, a comparison of two entities' columns, or a second `.variant` is
+  `RefinesMapForm`.
+- `.invariant(r, ...)`, optionally followed by `.when(g, ...)`, declares a condition of an
+  invariant of this model, read as the rule `invariant(E).when(g...).then(r...)` is: every
+  present row of the entity they read that meets every `g` meets every `r`. Each argument is a
+  comparison of a column of that one entity. A block may give several; the invariant is all of
+  them. With it, `refines` proves the invariant inductive and checks the refinement action by
+  action on its states, with z3 for any number of rows, instead of on a search
+  ([refinement.md](./theory/refinement.md#the-implementation)). For the model above,
+  `.invariant(Order.status == draft).when(Order.request == waiting)`: an order waits only to
+  be placed. A name, a mark, two entities, or a `.when` that does not follow an `.invariant`
+  is `RefinesMapForm`.
 - This model's names are resolved when it is read: an unknown one is `UndefinedSymbol` or
   `UnknownColumn`, and a name mapped twice `RefinesMappedTwice`. The other model's names are
   resolved by [`rdra-ish refines`](./cli-reference.md#refines), which reports a missing one
@@ -2260,11 +2343,20 @@ refines("order.rdra")
   the entities its two ends map from. Columns this model adds, and its entities nothing maps,
   are not part of the refined model's state.
 
-`check` and `verify` decide this model's own rules; the block does not change them.
+`check` decides this model's own rules; the block does not change them. `verify` decides them
+too, but leaves to the refinement a rule or property of this model that is one of the refined
+model's written with the mapped names, when the refinement holds at its bounds and the refined
+model's check holds there ([Checks left to a refinement](./cli-reference.md#checks-left-to-a-refinement)).
 `rdra-ish refines` checks the refinement itself: that every initial state maps to an initial
 state of the refined model, and every reachable step to a step of the use case it maps to, or,
 for a stutter, to no change ([refinement.md](./theory/refinement.md#the-implementation)). It
-does not yet carry the refined model's rules over to this one. The other model's propositions
+then reports the refined model's state rules and `after` assertions that hold there as
+holding of this model read through the map, at the same bounds. With a `.variant(...)`, it
+also checks that every stutter step lowers the variant, and reports the refined model's
+`eventually` and `leads_to` properties that hold there under `WF_vars(Next)` as holding of this
+model read through the map ([the liveness
+transfer](./theory/refinement.md#the-implementation)). Its other temporal properties and its
+`can_reach` goals are not carried over. The other model's propositions
 (`drives`), split use cases, events, and `now` are not mapped yet (`RefinesUnsupported`).
 
 ### Comparison expressions in constraints

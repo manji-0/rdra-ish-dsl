@@ -143,7 +143,15 @@ def plant_violated(l):
         return "violated"
 
 
-for n, plant in enumerate([plant_initial, plant_state, plant_edge, plant_violated]):
+def plant_prop_verdict(l):
+    """A property the engine finds holding reported broken."""
+    if l["propHolds"]:
+        l["propBroken"].append(l["propHolds"].pop())
+        return "props"
+
+
+for n, plant in enumerate([plant_initial, plant_state, plant_edge, plant_violated,
+                             plant_prop_verdict]):
     l, part = first(plant)
     if l is None:
         sys.exit(f"check-lean-deep: no line to plant {plant.__name__} in")
@@ -662,6 +670,59 @@ for name, plant, least in [
     if len(planted) < least:
         sys.exit(f"check-lean-deep: {len(planted)} lines to plant {name} in")
     write(f"planted-{name}", planted, len(planted))
+
+
+# Faults planted in the reading of a property's bindings (D18, D21), each on every property it
+# applies to: the link of an `.along(..)` dropped, as a reader that bound every pair of rows; an
+# atom read on another binder's row; `.present()` flipped on a goal. Each line keeps the
+# engine's verdicts, so `deep-check` must report the lines where the misread changes Lean's.
+def plant_unlinked(l):
+    hit = False
+    for p in l["model"]["props"]:
+        if p["links"]:
+            p["links"] = []
+            hit = True
+    return hit
+
+
+def other_binder(e, n):
+    """`e` with its first atom moved to another of `n` binders."""
+    if not isinstance(e, dict):
+        return False
+    (k, v), = e.items()
+    if k == "atom":
+        v["binder"] = (v["binder"] + 1) % n
+        return True
+    return any(other_binder(x, n) for x in v.values())
+
+
+def plant_binder(l):
+    hit = False
+    for p in l["model"]["props"]:
+        n = len(p["binders"])
+        if n >= 2 and any(other_binder(x, n) for x in p["kind"][list(p["kind"])[0]].values()
+                          if isinstance(x, dict)):
+            # The column the moved atom reads must exist on its new binder's entity; a reading
+            # past it is `null` and still a misread.
+            hit = True
+    return hit
+
+
+def plant_present(l):
+    hit = False
+    for p in l["model"]["props"]:
+        if list(p["kind"])[0] in ("eventually", "leadsTo"):
+            p["present"] = not p["present"]
+            hit = True
+    return hit
+
+
+for name, plant in [("unlinked", plant_unlinked), ("binder", plant_binder),
+                    ("present", plant_present)]:
+    planted = every(plant)
+    if len(planted) < 10:
+        sys.exit(f"check-lean-deep: {len(planted)} lines to plant a misread binding ({name}) in")
+    write(f"planted-prop-{name}", planted, len(planted))
 PY
 for planted in "$work"/diff-*.jsonl; do
   IFS=$'\t' read -r name part <"${planted%.jsonl}.info"
@@ -784,5 +845,23 @@ for name in other-parent other-binds write-path; do
     exit 1
   fi
   echo "planted (a broken reading, $name, $planted lines): $(grep -m1 '^differs: ' <<<"$out" | cut -c1-160)"
+done
+# The misread bindings of properties: on every line with a property it applies to, the link
+# dropped, an atom moved to another binder, `.present()` flipped. A misread that leaves a
+# verdict as it was is no fault Lean can see, so at least a few lines, not all, must differ in
+# their property verdicts.
+for name in unlinked binder present; do
+  planted=$(wc -l <"$work/planted-prop-$name.jsonl" | tr -d ' ')
+  if out=$("$check" "$work/planted-prop-$name.jsonl" 2>&1); then
+    echo "check-lean-deep: a misread binding ($name) was accepted on all $planted lines" >&2
+    exit 1
+  fi
+  reported=$(grep '^differs: ' <<<"$out" | grep -c '\[props: ' || true)
+  if (( reported < 3 )); then
+    echo "check-lean-deep: $reported of $planted lines with a misread binding ($name) reported:" >&2
+    echo "$out" >&2
+    exit 1
+  fi
+  echo "planted (a misread binding, $name): $reported of $planted lines differ: $(grep -m1 '\[props: ' <<<"$out" | cut -c1-140)"
 done
 echo "check-lean-deep: every model agrees, every planted fault reported"

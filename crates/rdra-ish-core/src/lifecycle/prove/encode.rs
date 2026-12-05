@@ -30,7 +30,7 @@ pub(super) use compare_tv::{compare_faults, Encoded};
 #[cfg(not(kani))]
 mod step_tv;
 #[cfg(not(kani))]
-pub(super) use step_tv::{step_faults, DEEP_MOVE_CAP, MOVE_CAP};
+pub(super) use step_tv::{step_faults, Model, DEEP_MOVE_CAP, MOVE_CAP};
 #[cfg(not(kani))]
 mod inductive_tv;
 #[cfg(not(kani))]
@@ -118,7 +118,7 @@ pub(super) fn nil(e: EntId) -> Expr {
     Expr::sym(format!("nil{}", e.index()), Sort::Ent(e))
 }
 
-fn zero(e: EntId) -> Expr {
+pub(super) fn zero(e: EntId) -> Expr {
     Expr::sym(format!("zero{}", e.index()), Sort::Ent(e))
 }
 

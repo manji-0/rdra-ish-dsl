@@ -687,6 +687,7 @@ impl Run<'_> {
                     s,
                     |a| a.index() != act,
                     &mut scratch,
+                    None,
                     |_, _, t| {
                         out.moves += 1;
                         candidate |= kept.failing(twin, t, &slice.checks).is_some();
@@ -756,6 +757,7 @@ impl Run<'_> {
             whole,
             |a| a.index() != act,
             scratch,
+            None,
             |_, params, t| {
                 let Some(k) = kept.failing(twin, t, &all) else {
                     return;

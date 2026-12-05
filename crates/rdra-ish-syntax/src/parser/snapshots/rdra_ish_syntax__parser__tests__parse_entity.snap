@@ -223,6 +223,7 @@ Ast {
                     },
                 ],
                 variation_values: [],
+                per: None,
                 span: 1..434,
             },
         ),

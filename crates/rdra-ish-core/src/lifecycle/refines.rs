@@ -19,6 +19,17 @@
 //!
 //! A failed step comes with the trace of `L` to its source and the step itself, and, per
 //! Theorem R4, the image of that trace in `H` with the step it should have been.
+//!
+//! With a `.variant(...)`, the same search checks the side conditions of the liveness transfer
+//! ("Liveness under a variant", R14′ and R15′): every step of a stutter that changes the state
+//! lowers the variant (`VariantCh`, Lemma P3 with `I = Reach(L)`), every step of a mapped use
+//! case that changes the state changes the image (`ImageMoves`), and every reached state whose
+//! image can move in `H` can move (R15's deadlock condition).
+//!
+//! With an `.invariant(...)`, the refinement is also checked by Theorem R6 with that invariant,
+//! action by action and not on a search: by z3 for any number of rows
+//! (`prove::prove_refinement`, through `Pair::prove_local`), or, without z3, on the states of
+//! the invariant at these bounds, enumerated without a search (`Pair::check_bounded`).
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU8;
@@ -26,12 +37,19 @@ use std::num::NonZeroU8;
 use super::diag::has_errors;
 use super::explore::Caps;
 use super::expr::{State, StateSlice};
+use super::narrow::id32;
 use super::select::Scope;
 use super::trace::{Change, Trace};
-use super::types::{ActId, ActionOrigin, Bounds, Domain, EntId, VarId, VarKind};
-use super::{Checks, TransitionSystem};
+use super::types::{
+    ActId, ActionOrigin, Bounds, Domain, EntId, InvText, Invariant, Ltl, LtlKind, Pred, Premise,
+    Value, VarId, VarKind,
+};
+use super::{prove, Checks, ComponentRun, Fairness, PropertyVerdict, TransitionSystem};
 use crate::location::LocatedSpan;
-use crate::model::{EntityKey, RefinesDecl, RefinesLow, SemanticModel, UseCaseKey};
+use crate::model::{
+    CrossConstraintScope, EntityKey, RefinesDecl, RefinesLow, SemanticModel, TemporalFormula,
+    TemporalProperty, UseCaseKey,
+};
 
 /// A pair that cannot be checked as written: a name the high-level model does not have, a
 /// var of it nothing maps, two mapped columns of different domains, a use case of the
@@ -70,6 +88,17 @@ pub struct Pair {
     pub entity_of: Vec<EntId>,
     /// Per key of `H` by its owner var, the owner var of `L` (also in `source`).
     pub owner_of: Vec<(VarId, VarId)>,
+    /// `.variant(...)`: per condition, the entity of `L` it counts the rows of and the
+    /// condition, read on the row as the next `Bound`. Empty without a variant.
+    variant: Vec<(EntId, Pred)>,
+    /// `.invariant(...)`: per condition, its index in `low.invariants()`, where the build put
+    /// it as a rule of `L` (every present row of its entity meets it). Empty without one.
+    invariant: Vec<usize>,
+    /// `L` and `H` at one instance per entity, with the invariant's rules, for the proof of
+    /// `prove_local` and the checks of its output; `None` without an invariant, or when the
+    /// system already has one instance.
+    low_twin: Option<TransitionSystem>,
+    high_twin: Option<TransitionSystem>,
 }
 
 /// Why the check failed at a state or a step.
@@ -81,6 +110,12 @@ pub enum FailureKind {
     Step { high: String },
     /// A stutter of `L` that changes the image.
     Stutter,
+    /// A step of a stutter of `L` that changes the state and does not lower the variant: its
+    /// value before and after.
+    Variant { before: u64, after: u64 },
+    /// A step of `L` mapped to use case `high` that changes the state of `L` and not the image
+    /// (not `ImageMoves`); not an error, a reason the liveness transfer stops.
+    Still { high: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,12 +160,316 @@ pub struct Outcome {
     pub stopped: Option<String>,
     /// At most one per action of `L` (and one for the initial states), the first found.
     pub failures: Vec<Failure>,
+    /// With a `.variant(...)`, its check and the side conditions of the liveness transfer.
+    pub live: Option<LiveSide>,
+}
+
+/// What the search of `L` found of the variant and the side conditions of the liveness
+/// transfer (docs/theory/refinement.md, "Liveness under a variant").
+#[derive(Clone, Debug, Default)]
+pub struct LiveSide {
+    /// The steps of a stutter that change the state, each held to the variant.
+    pub stutter_steps: u64,
+    /// The least and the greatest value of the variant on the reached states.
+    pub range: (u64, u64),
+    /// At most one per action of `L`: a step of a stutter that changes the state and does not
+    /// lower the variant (`FailureKind::Variant`). The variant counts rows, so it never goes
+    /// below zero.
+    pub variant_failures: Vec<Failure>,
+    /// The first step of a mapped use case that changes the state and not the image
+    /// (`FailureKind::Still`).
+    pub still: Option<Failure>,
+    /// The first reached state of `L` that no step leaves while its image can move in `H`.
+    pub stuck: Option<Stuck>,
+}
+
+impl LiveSide {
+    /// `VariantCh`: every changing stutter step lowers the variant.
+    pub fn variant_ok(&self) -> bool {
+        self.variant_failures.is_empty()
+    }
+}
+
+/// A reached state of `L` with no step to another state, whose image has one in `H`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stuck {
+    /// The trace of `L` to it.
+    pub trace: Trace,
+    pub image: String,
+    /// The use cases of `H` with a step from the image to another state.
+    pub high: Vec<String>,
 }
 
 impl Outcome {
     /// `L` refines `H` under the mapping, at these bounds.
     pub fn refines(&self) -> bool {
         self.complete && self.failures.is_empty()
+    }
+}
+
+/// What `H`'s own search decided of one of its checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HighVerdict {
+    /// It holds on every reachable state (every reachable step, for an `after`) of `H`.
+    Holds,
+    /// `H` breaks it: the violation, with its trace in `H`.
+    Broken(Box<super::StateDiag>),
+    /// The search of `H` stopped at a cap before it found a violation.
+    Undecided,
+}
+
+/// The steps of `L` an `after` assertion of `H` lands on (Corollary R3a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AfterOn {
+    /// The use case of `H` it is on.
+    pub use_case: String,
+    /// The actions of `L` mapped to that use case.
+    pub low: Vec<String>,
+}
+
+/// A state rule (`after: None`) or an `after` assertion of `H`, and `H`'s verdict on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HighCheck {
+    pub name: String,
+    pub after: Option<AfterOn>,
+    pub verdict: HighVerdict,
+}
+
+/// Why a property of `H` is not transferred.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept {
+    /// `can_reach`: never transfers (`RefinementExample.lean::lost_canReach`).
+    CanReach,
+}
+
+/// An `always`, `stable`, `unchanged` or `precedes` of `H`, and `H`'s verdict on it. One that
+/// holds transfers with the refinement alone: `always` read through `π` on every reachable
+/// state of `L` (R2), `stable` and `unchanged` on every step of `L`, a stutter included (R3,
+/// both hold of a step that leaves the image as it was), `precedes` on every finite trace of
+/// `L` (R4a).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropCheck {
+    pub name: String,
+    pub kind: LtlKind,
+    pub verdict: HighVerdict,
+}
+
+/// What `H`'s verdicts say of `L` (`Pair::transfer`).
+#[derive(Clone, Debug)]
+pub struct Transfer {
+    /// `L ⊑ʳ_{π,g} H` at these bounds: the outcome of `check` passed.
+    pub refines: bool,
+    /// The states of `H` its search reached.
+    pub states: usize,
+    /// The search of `H` reached every reachable state.
+    pub complete: bool,
+    /// `H`'s state rules, then its `after` assertions, by name.
+    pub checks: Vec<HighCheck>,
+    /// `H`'s `always`, `stable`, `unchanged` and `precedes` properties.
+    pub props: Vec<PropCheck>,
+    /// `H`'s `eventually` and `leads_to` properties, and what each says of `L`.
+    pub live: Vec<LiveCheck>,
+    /// `H`'s `can_reach` goals, which are decided on `L` itself.
+    pub kept: Vec<(String, Kept)>,
+}
+
+/// An `eventually` or `leads_to` of `H`, its verdict, and whether it transfers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveCheck {
+    pub name: String,
+    /// It has a `.fair(...)`; `verdict` is decided without it.
+    pub fair: bool,
+    /// `H`'s verdict under `WF_vars(Next)` alone, its `.fair` dropped.
+    pub verdict: HighVerdict,
+    pub transfer: Result<LiveForm, LiveKept>,
+}
+
+/// What a transferred liveness property says of `L`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveForm {
+    /// It holds of `L` under `L`'s `WF_vars(Next)` (R15′, `leadsTo_map_wfNext_ch`).
+    WfNext,
+    /// It holds of every behaviour of `L` that changes state infinitely often (R14′,
+    /// `leadsTo_map_ch`): `L` can stop where `H` can move, so not under `WF_vars(Next)`.
+    Changing,
+}
+
+/// Why an `eventually` or `leads_to` of `H` does not transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveKept {
+    /// The block declares no `.variant(...)`.
+    NoVariant,
+    /// A changing stutter step does not lower the variant.
+    VariantFails,
+    /// A changing step of a mapped use case leaves the image unchanged.
+    Still,
+    /// `H` breaks it under `WF_vars(Next)`, and it has no `.fair`.
+    Broken,
+    /// `H` breaks it without its `.fair(...)`; a verdict under `Fair_P` needs a correspondence
+    /// between the instances of the two models (R13), which `refines` does not have.
+    NeedsFair,
+    /// `H`'s search stopped at a cap, or did not decide it.
+    Undecided,
+    /// The search of `L` stopped at a cap, so the variant and the side conditions were read on
+    /// part of it (the refinement itself holds by the invariant).
+    SearchStopped,
+}
+
+/// The name of the property the `i`-th condition of `.variant(...)` (`.invariant(...)`) is built
+/// as; no property id has a space.
+fn condition_name(what: &str, i: usize) -> String {
+    format!("refines {what} {i}")
+}
+
+/// `low` with each condition of its `.variant(...)` and `.invariant(...)` as the operand of a
+/// property `always(cond)` over the condition's entity, so the build reads the condition as it
+/// reads a property's operand on a row (D21). `conditioned` takes the properties out again.
+fn with_conditions(low: &SemanticModel, decl: &RefinesDecl) -> SemanticModel {
+    let mut model = low.clone();
+    let terms = (decl.variant.iter().enumerate()).map(|(i, t)| (condition_name("variant", i), t));
+    let terms = terms.chain(
+        (decl.invariant.iter().enumerate()).map(|(i, t)| (condition_name("invariant", i), t)),
+    );
+    for (id, term) in terms {
+        model.temporal_properties.push(TemporalProperty {
+            id,
+            label: term.text.clone(),
+            formula: TemporalFormula::Always(term.cond.clone()),
+            scope: vec![term.entity],
+            scope_semantics: CrossConstraintScope::GlobalProduct,
+            global: false,
+            fair: Vec::new(),
+            present_goal: false,
+            site: term.site.clone(),
+        });
+    }
+    model
+}
+
+/// Takes the conditions of the block out of the properties `with_conditions` built them as: the
+/// variant's, as (entity, condition); the invariant's, pushed as rules of `ts`, by index; and the
+/// conditions that read no entity of the lifecycle, with what they are of.
+#[allow(clippy::type_complexity)]
+fn conditioned<'d>(
+    ts: &mut TransitionSystem,
+    decl: &'d RefinesDecl,
+) -> (
+    Vec<(EntId, Pred)>,
+    Vec<usize>,
+    Vec<(&'static str, &'d crate::model::VariantTerm)>,
+) {
+    let (mut variant, mut invariant, mut unread) = (Vec::new(), Vec::new(), Vec::new());
+    let terms = (decl.variant.iter().enumerate()).map(|(i, t)| ("variant", i, t));
+    let terms = terms.chain((decl.invariant.iter().enumerate()).map(|(i, t)| ("invariant", i, t)));
+    for (what, i, term) in terms {
+        let name = condition_name(what, i);
+        let built =
+            (ts.properties.iter().position(|p| p.name == name)).map(|k| ts.properties.remove(k));
+        let Some(p) = built.filter(|p| p.binders.len() == 1) else {
+            unread.push((what, term));
+            continue;
+        };
+        let Ltl::Always(pred) = p.formula else {
+            unreachable!("built as `always`")
+        };
+        match what {
+            "variant" => variant.push((p.binders[0], pred)),
+            _ => {
+                invariant.push(ts.invariants.len());
+                ts.invariants.push(Invariant {
+                    name: term.text.clone(),
+                    binders: p.binders,
+                    body: pred,
+                    premises: vec![Premise::rows()],
+                    text: InvText::Check(term.text.clone()),
+                    label: None,
+                    site: p.site,
+                });
+            }
+        }
+    }
+    (variant, invariant, unread)
+}
+
+/// Why the bounded check by the invariant failed (`Pair::check_bounded`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalKind {
+    /// An initial state of `L` outside the invariant.
+    InitOutside,
+    /// A step from a state of the invariant to a state outside it.
+    Leaves,
+    /// A step of `L` mapped to use case `high` from a state of the invariant that no step of
+    /// `H` by it matches: (a) of Definition P.
+    Step { high: String },
+    /// A stutter from a state of the invariant that changes the image: (b).
+    Stutter,
+}
+
+/// A failure of the bounded check: the state of `L` and, for a step, the action and the state
+/// it reaches, each as rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalFailure {
+    pub kind: LocalKind,
+    /// The action of `L`; empty for `InitOutside`.
+    pub action: String,
+    pub state: String,
+    pub next: String,
+}
+
+/// What the check by the invariant on its states at these bounds found
+/// (`Pair::check_bounded`): Theorem R6 with `I` the states that meet the invariant, at these
+/// bounds, read on every one of them, reached or not.
+#[derive(Clone, Debug, Default)]
+pub struct Bounded {
+    /// The states the check ranges over (`Pair::universe`), and those that meet the invariant.
+    pub universe: usize,
+    pub states: usize,
+    /// The moves read from the states of the invariant.
+    pub moves: u64,
+    /// The universe was within the cap, so every state of it was read.
+    pub complete: bool,
+    /// (R-init) held on every initial state.
+    pub init: bool,
+    /// At most one per action of `L` and kind (and one for the initial states), the first found.
+    pub failures: Vec<LocalFailure>,
+}
+
+impl Bounded {
+    /// `L ⊑ʳ_{π,g} H` at these bounds by Theorem R6.
+    pub fn refines(&self) -> bool {
+        self.complete && self.init && self.failures.is_empty()
+    }
+}
+
+/// The most states of the universe of `check_bounded` the translation validation of
+/// `prove_local` reads.
+const UNIVERSE_TV: usize = 200_000;
+
+/// A bounded check that skips its closure (`Leaves`), for the consistency check's plant only.
+fn planted_open() -> bool {
+    super::explore::symmetry::dropped("refines_inv_open")
+}
+
+impl Transfer {
+    /// The checks of `H` that hold of `L` read through `π`: those `H` holds, when `L` refines
+    /// `H`; none otherwise.
+    pub fn transferred(&self) -> impl Iterator<Item = &HighCheck> {
+        (self.checks.iter()).filter(move |c| self.refines && c.verdict == HighVerdict::Holds)
+    }
+
+    /// The `always`, `stable`, `unchanged` and `precedes` properties of `H` that hold of `L`
+    /// read through `π`: those `H` holds, when `L` refines `H`; none otherwise.
+    pub fn props_transferred(&self) -> impl Iterator<Item = &PropCheck> {
+        (self.props.iter()).filter(move |c| self.refines && c.verdict == HighVerdict::Holds)
+    }
+
+    /// The `eventually` and `leads_to` properties of `H` that hold of `L` read through `π`, and
+    /// in which form; none when `L` does not refine `H`.
+    pub fn live_transferred(&self) -> impl Iterator<Item = (&LiveCheck, LiveForm)> {
+        (self.live.iter()).filter_map(move |c| match (self.refines, c.transfer) {
+            (true, Ok(form)) => Some((c, form)),
+            _ => None,
+        })
     }
 }
 
@@ -168,7 +507,16 @@ impl Pair {
         };
         let block = &decl.site;
         let hb = high_bounds(low, decl, &bounds);
-        let built_low = TransitionSystem::build(low, bounds, &Scope::ALL);
+        let plain = decl.variant.is_empty() && decl.invariant.is_empty();
+        let low_model = match plain {
+            true => None,
+            false => Some(with_conditions(low, decl)),
+        };
+        let built_low = TransitionSystem::build(
+            low_model.as_ref().unwrap_or(low),
+            bounds.clone(),
+            &Scope::ALL,
+        );
         let built_high = TransitionSystem::build(high, hb, &Scope::ALL);
         let mut problems = Vec::new();
         for (built, which) in [
@@ -193,7 +541,33 @@ impl Pair {
         if has_errors(&built_low.diags) || has_errors(&built_high.diags) {
             return Err(problems);
         }
-        let (l, h) = (built_low.ts, built_high.ts);
+        let (mut l, h) = (built_low.ts, built_high.ts);
+        let (variant, invariant, unread) = conditioned(&mut l, decl);
+        for (what, term) in unread {
+            problems.push(at(
+                "RefinesUnsupported",
+                format!(
+                    "the {what}'s condition `{}` reads no entity of this model's lifecycle",
+                    term.text
+                ),
+                &term.site,
+            ));
+        }
+        // The twins at one instance, for the proof by the invariant.
+        let one = bounds.at(NonZeroU8::MIN);
+        let (low_twin, high_twin) = match (&low_model, decl.invariant.is_empty()) {
+            (Some(m), false) => {
+                let lt = (l.most_slots() > 1).then(|| {
+                    let mut t = TransitionSystem::build(m, one.clone(), &Scope::ALL).ts;
+                    conditioned(&mut t, decl);
+                    t
+                });
+                let ht = (h.most_slots() > 1)
+                    .then(|| TransitionSystem::build(high, one.clone(), &Scope::ALL).ts);
+                (lt, ht)
+            }
+            _ => (None, None),
+        };
         for (ts, which) in [(&l, "this model"), (&h, "the refined model")] {
             if ts.now().is_some() {
                 problems.push(at(
@@ -543,14 +917,262 @@ impl Pair {
                 .map(|e| e.expect("every entity is mapped"))
                 .collect(),
             owner_of,
+            variant,
+            invariant,
+            low_twin,
+            high_twin,
             low: l,
             high: h,
         })
     }
 
+    /// The variant at `s`: the present rows of each condition's entity that meet it, summed.
+    /// `None` without a `.variant(...)`.
+    pub fn variant_value(&self, s: &StateSlice) -> Option<u64> {
+        (!self.variant.is_empty()).then(|| {
+            (self.variant.iter())
+                .map(|(e, cond)| self.low.count_rows(*e, cond, s) as u64)
+                .sum()
+        })
+    }
+
+    /// The var of `L` the var `hv` of `H` reads: `ι(hv)` of Definition P.
+    pub fn source_of(&self, hv: VarId) -> VarId {
+        self.source[hv.index()]
+    }
+
     /// The label of each action of `L`.
     pub fn labels(&self) -> &[Label] {
         &self.labels
+    }
+
+    /// The block declares an `.invariant(...)`.
+    pub fn has_invariant(&self) -> bool {
+        !self.invariant.is_empty()
+    }
+
+    /// `s` meets the invariant: every present row of each condition's entity meets it.
+    pub fn invariant_holds(&self, s: &StateSlice) -> bool {
+        (self.invariant.iter()).all(|&i| {
+            let inv = &self.low.invariants()[i];
+            let e = inv.binders[0];
+            self.low.count_rows(e, &inv.body, s) == self.low.count_rows(e, &Pred::True, s)
+        })
+    }
+
+    /// `H` at one instance per entity, when the block has an invariant and `H` more slots.
+    pub fn high_twin(&self) -> Option<&TransitionSystem> {
+        self.high_twin.as_ref()
+    }
+
+    /// What each action of `L` maps to, for `prove::prove_refinement`.
+    #[cfg(not(kani))]
+    pub fn targets(&self) -> Vec<prove::Target> {
+        (self.labels.iter())
+            .map(|l| match l {
+                Label::Step { high, .. } => prove::Target::Step(self.high_acts[high].clone()),
+                Label::Stutter { discharged: true } => prove::Target::Discharged,
+                Label::Stutter { discharged: false } => prove::Target::Stutter,
+            })
+            .collect()
+    }
+
+    /// Theorem R6 with the invariant, by z3, for any number of rows
+    /// (`prove::prove_refinement`): the invariant proved inductive, then (R-init) and
+    /// Definition P per action under it.
+    #[cfg(not(kani))]
+    pub fn prove_local<S: prove::Solver + Send>(
+        &self,
+        solvers: &mut [S],
+        options: prove::ProveOptions,
+    ) -> Result<prove::Refinement, prove::SolverError> {
+        let targets = self.targets();
+        let project = |s: &StateSlice| self.project(s);
+        let universe = |f: &mut dyn FnMut(&StateSlice)| match self.universe() <= UNIVERSE_TV {
+            true => {
+                self.each_state(f);
+                true
+            }
+            false => false,
+        };
+        let spec = prove::Spec {
+            universe: &universe,
+            low: &self.low,
+            high: &self.high,
+            low_twin: self.low_twin.as_ref(),
+            high_twin: self.high_twin.as_ref(),
+            source: &self.source,
+            entity_of: &self.entity_of,
+            targets: &targets,
+            invariant: &self.invariant,
+            project: &project,
+        };
+        prove::prove_refinement(&spec, solvers, options)
+    }
+
+    /// Per entity of `L`, the rows a slot of it may hold in the states the bounded check ranges
+    /// over: absent with every var at its base, present with any value of each var, or deleted
+    /// with its columns at base and its other vars (keys, marks) at any value. Each row is the
+    /// value of each of the entity's vars, in `var_ids` order.
+    fn row_options(&self) -> Vec<(Vec<VarId>, Vec<Vec<Value>>)> {
+        let l = &self.low;
+        (l.entity_ids())
+            .map(|e| {
+                let decl = l.entity(e);
+                let vars: Vec<VarId> = (l.var_ids())
+                    .filter(|v| l.var_entity(*v) == Some(e))
+                    .collect();
+                let mut rows = Vec::new();
+                for ex in [Value::ABSENT, Value::PRESENT, Value::DELETED] {
+                    let mut partial: Vec<Vec<Value>> = vec![Vec::new()];
+                    for &v in &vars {
+                        let d = &l.var(v).domain;
+                        let any = match ex {
+                            _ if v == decl.exists => vec![ex],
+                            Value::ABSENT => vec![l.var(v).base],
+                            Value::DELETED if decl.columns.contains(&v) => vec![l.var(v).base],
+                            _ => (0..d.size(l)).map(Value::at).collect(),
+                        };
+                        partial = (partial.into_iter())
+                            .flat_map(|p| {
+                                any.iter().map(move |x| {
+                                    let mut p = p.clone();
+                                    p.push(*x);
+                                    p
+                                })
+                            })
+                            .collect();
+                    }
+                    rows.extend(partial);
+                }
+                (vars, rows)
+            })
+            .collect()
+    }
+
+    /// The number of states the bounded check ranges over, saturating.
+    pub fn universe(&self) -> usize {
+        let opts = self.row_options();
+        (self.low.entity_ids().zip(&opts)).fold(1usize, |n, (e, (_, rows))| {
+            (0..self.low.slots(e)).fold(n, |n, _| n.saturating_mul(rows.len()))
+        })
+    }
+
+    /// Theorem R6 with the invariant at these bounds, with no search: every initial state of `L`
+    /// meets it, and from every state of the universe (`row_options`) that meets it, every move
+    /// reaches a state that meets it and meets Definition P. Undecided when the universe holds
+    /// more than `cap` states. Used where z3 is not available.
+    pub fn check_bounded(&self, cap: usize) -> Bounded {
+        let (l, h) = (&self.low, &self.high);
+        let mut out = Bounded {
+            universe: self.universe(),
+            init: true,
+            ..Bounded::default()
+        };
+        let high_init: HashSet<State> = h.initial_states().into_iter().collect();
+        for s in l.initial_states() {
+            if !high_init.contains(&self.project(&s)) {
+                out.init = false;
+            }
+            if !self.invariant_holds(&s)
+                && !out
+                    .failures
+                    .iter()
+                    .any(|f| f.kind == LocalKind::InitOutside)
+            {
+                out.failures.push(LocalFailure {
+                    kind: LocalKind::InitOutside,
+                    action: String::new(),
+                    state: show(l, &s),
+                    next: String::new(),
+                });
+            }
+        }
+        if out.universe > cap {
+            return out;
+        }
+        out.complete = true;
+        let mut failed: HashSet<(ActId, u8)> = HashSet::new();
+        let mut offered: HashMap<State, Vec<(ActId, State)>> = HashMap::new();
+        self.each_state(&mut |s: &StateSlice| {
+            if !self.invariant_holds(s) {
+                return;
+            }
+            out.states += 1;
+            let ps = self.project(s);
+            for m in l.moves(s) {
+                out.moves += 1;
+                let mut fail = |kind: LocalKind, tag: u8, out: &mut Bounded| {
+                    if failed.insert((m.act, tag)) {
+                        out.failures.push(LocalFailure {
+                            kind,
+                            action: l.actions()[m.act.index()].name.clone(),
+                            state: show(l, s),
+                            next: show(l, &m.next),
+                        });
+                    }
+                };
+                if !planted_open() && !self.invariant_holds(&m.next) {
+                    fail(LocalKind::Leaves, 0, &mut out);
+                }
+                let pt = self.project(&m.next);
+                match &self.labels[m.act.index()] {
+                    Label::Stutter { discharged: true } => {}
+                    Label::Stutter { discharged: false } => {
+                        if pt != ps {
+                            fail(LocalKind::Stutter, 1, &mut out);
+                        }
+                    }
+                    Label::Step { high, name } => {
+                        let acts = &self.high_acts[high];
+                        let moves = offered
+                            .entry(ps.clone())
+                            .or_insert_with(|| h.moves(&ps).map(|m| (m.act, m.next)).collect());
+                        if !moves.iter().any(|(a, n)| acts.contains(a) && *n == pt) {
+                            fail(LocalKind::Step { high: name.clone() }, 1, &mut out);
+                        }
+                    }
+                }
+            }
+        });
+        out
+    }
+
+    /// Calls `f` with every state of the universe of `check_bounded` (`row_options`), in turn.
+    fn each_state(&self, f: &mut dyn FnMut(&StateSlice)) {
+        let l = &self.low;
+        let opts = self.row_options();
+        // The cells: per entity, per slot, an index into its rows.
+        let cells: Vec<(usize, usize)> = (l.entity_ids().enumerate())
+            .flat_map(|(k, e)| (0..l.slots(e)).map(move |slot| (k, slot)))
+            .collect();
+        let mut pick = vec![0usize; cells.len()];
+        loop {
+            let state = l.state_from(|v, slot| {
+                let e = l.var_entity(v)?;
+                let k = e.index();
+                let c = cells.iter().position(|c| *c == (k, slot))?;
+                let (vars, rows) = &opts[k];
+                let at = vars.iter().position(|x| *x == v)?;
+                Some(rows[pick[c]][at])
+            });
+            if let Some(s) = state {
+                f(&s);
+            }
+            // The next pick, as an odometer over the cells.
+            let mut i = 0;
+            loop {
+                if i == cells.len() {
+                    return;
+                }
+                pick[i] += 1;
+                if pick[i] < opts[cells[i].0].1.len() {
+                    break;
+                }
+                pick[i] = 0;
+                i += 1;
+            }
+        }
     }
 
     /// `π(s)`: the state of `H` whose every var holds, slot for slot, the var of `L` it reads.
@@ -568,7 +1190,8 @@ impl Pair {
             .collect()
     }
 
-    /// Checks (R-init) and, on a search of `L` under `caps`, (R-step).
+    /// Checks (R-init) and, on a search of `L` under `caps`, (R-step); with a `.variant(...)`,
+    /// on the same search, the variant and the side conditions of the liveness transfer.
     pub fn check(&self, caps: Caps) -> Outcome {
         let (l, h) = (&self.low, &self.high);
         let mut out = Outcome {
@@ -603,11 +1226,53 @@ impl Pair {
                 .find(|d| d.diag.severity() == super::Severity::Error)
                 .map(|d| d.diag.name(&[]));
         }
+        let live = !self.variant.is_empty();
+        let mut side = LiveSide::default();
+        // Per reached state: some step leaves it for another state; and its variant.
+        let mut leaves = vec![false; if live { run.states.len() } else { 0 }];
+        let values: Vec<u64> = match live {
+            true => (0..run.states.len())
+                .map(|i| self.variant_value(&run.states.at(i)).unwrap_or(0))
+                .collect(),
+            false => Vec::new(),
+        };
+        if let (Some(lo), Some(hi)) = (values.iter().min(), values.iter().max()) {
+            side.range = (*lo, *hi);
+        }
+        let mut variant_failed: HashSet<ActId> = HashSet::new();
         let mut offered: HashMap<State, Vec<(ActId, State)>> = HashMap::new();
         let mut failed: HashSet<ActId> = HashSet::new();
         for (from, to, act, params) in run.graph().bound_edges() {
             out.steps += 1;
             let label = &self.labels[act.index()];
+            if live && from != to {
+                leaves[from as usize] = true;
+                match label {
+                    Label::Stutter { .. } => {
+                        side.stutter_steps += 1;
+                        let (before, after) = (values[from as usize], values[to as usize]);
+                        if after >= before && variant_failed.insert(act) {
+                            let kind = FailureKind::Variant { before, after };
+                            side.variant_failures.push(self.failure(
+                                &run,
+                                (from, to, act, params),
+                                kind,
+                                Vec::new(),
+                            ));
+                        }
+                    }
+                    Label::Step { name, .. } if side.still.is_none() => {
+                        let s = run.states.at(from as usize);
+                        let t = run.states.at(to as usize);
+                        if self.project(&s) == self.project(&t) {
+                            let kind = FailureKind::Still { high: name.clone() };
+                            side.still =
+                                Some(self.failure(&run, (from, to, act, params), kind, Vec::new()));
+                        }
+                    }
+                    Label::Step { .. } => {}
+                }
+            }
             if matches!(label, Label::Stutter { discharged: true }) {
                 out.discharged_steps += 1;
                 continue;
@@ -638,47 +1303,225 @@ impl Pair {
             if !failed.insert(act) {
                 continue;
             }
-            // The trace of `L` to `s`, then the step.
-            let path = run.path_to(from);
-            let first = path.first().map_or(from, |e| e.from);
-            let mut steps: Vec<super::reduce::Step> = (path.iter())
-                .map(|e| {
-                    let (a, p) = run.step(e);
-                    (a, p.into(), run.states.at(e.to as usize).into())
-                })
-                .collect();
-            let image_trace = (steps.iter())
-                .filter_map(|(a, ..)| match &self.labels[a.index()] {
-                    Label::Step { name, .. } => Some(name.clone()),
-                    Label::Stutter { .. } => None,
-                })
-                .collect();
-            steps.push((act, params.into(), t.into()));
-            let start: State = run.states.at(first as usize).into();
-            let offered_here = match &kind {
-                FailureKind::Step { .. } => {
-                    let acts = match label {
-                        Label::Step { high, .. } => &self.high_acts[high],
-                        Label::Stutter { .. } => unreachable!("a step failure has a mapped label"),
-                    };
+            let offered_here = match label {
+                Label::Step { high, .. } => {
+                    let acts = &self.high_acts[high];
                     (offered[&ps].iter())
                         .filter(|(a, _)| acts.contains(a))
                         .map(|(_, n)| h.changes(&ps, n, |_, _| None))
                         .collect()
                 }
-                _ => Vec::new(),
+                Label::Stutter { .. } => Vec::new(),
             };
-            out.failures.push(Failure {
-                kind,
-                action: l.actions()[act.index()].name.clone(),
-                trace: l.trace_from(&start, &steps),
-                image_trace,
-                image: self.show_high(&ps),
-                image_change: h.changes(&ps, &pt, |_, _| None),
-                offered: offered_here,
-            });
+            out.failures
+                .push(self.failure(&run, (from, to, act, params), kind, offered_here));
+        }
+        if live {
+            // R15's deadlock condition: a reached state no step leaves, whose image has a
+            // step of `H` to another state.
+            for (i, _) in leaves.iter().enumerate().filter(|(_, leaves)| !**leaves) {
+                let ps = self.project(&run.states.at(i));
+                let mut high: Vec<String> = (h.moves(&ps))
+                    .filter(|m| m.next != ps)
+                    .map(|m| h.actions()[m.act.index()].name.clone())
+                    .collect();
+                if high.is_empty() {
+                    continue;
+                }
+                high.sort();
+                high.dedup();
+                let path = run.path_to(id32(i));
+                let first = path.first().map_or(id32(i), |e| e.from);
+                let steps: Vec<super::reduce::Step> = (path.iter())
+                    .map(|e| {
+                        let (a, p) = run.step(e);
+                        (a, p.into(), run.states.at(e.to as usize).into())
+                    })
+                    .collect();
+                let start: State = run.states.at(first as usize).into();
+                side.stuck = Some(Stuck {
+                    trace: l.trace_from(&start, &steps),
+                    image: self.show_high(&ps),
+                    high,
+                });
+                break;
+            }
+            out.live = Some(side);
         }
         out
+    }
+
+    /// The failure `kind` of the step `from → to` by `act` bound to `params`: the trace of `L`
+    /// to `from` and the step, the image of the trace before it in `H` (R4), and what the step
+    /// does to the image.
+    fn failure(
+        &self,
+        run: &ComponentRun,
+        (from, to, act, params): (u32, u32, ActId, &[u8]),
+        kind: FailureKind,
+        offered: Vec<Vec<super::Change>>,
+    ) -> Failure {
+        let (l, h) = (&self.low, &self.high);
+        let ps = self.project(&run.states.at(from as usize));
+        let t: State = run.states.at(to as usize).into();
+        let pt = self.project(&t);
+        let path = run.path_to(from);
+        let first = path.first().map_or(from, |e| e.from);
+        let mut steps: Vec<super::reduce::Step> = (path.iter())
+            .map(|e| {
+                let (a, p) = run.step(e);
+                (a, p.into(), run.states.at(e.to as usize).into())
+            })
+            .collect();
+        let image_trace = (steps.iter())
+            .filter_map(|(a, ..)| match &self.labels[a.index()] {
+                Label::Step { name, .. } => Some(name.clone()),
+                Label::Stutter { .. } => None,
+            })
+            .collect();
+        steps.push((act, params.into(), t));
+        let start: State = run.states.at(first as usize).into();
+        Failure {
+            kind,
+            action: l.actions()[act.index()].name.clone(),
+            trace: l.trace_from(&start, &steps),
+            image_trace,
+            image: self.show_high(&ps),
+            image_change: h.changes(&ps, &pt, |_, _| None),
+            offered,
+        }
+    }
+
+    /// Decides `H`'s state rules and `after` assertions by its own search under `caps`, at
+    /// the bounds the pair was built at, and says which of them hold of `L` read through `π`
+    /// given `out`, the outcome of `check` (docs/theory/refinement.md, "What transfers and
+    /// what does not"): with `L ⊑ʳ_{π,g} H`, a state rule `P` of `H` that holds on `Reach(H)`
+    /// holds as `P ∘ π` on `Reach(L)` (Theorem R2), and an `after(b).assert(ψ)` that holds on
+    /// `H` holds after every step of `L` mapped to `b` that changes the image (Corollary R3a).
+    ///
+    /// `H`'s `eventually` and `leads_to` properties are decided on the same search under
+    /// `WF_vars(Next)` alone, each with its `.fair(...)` dropped, and one that holds there holds
+    /// of `L` read through `π` when the variant and the side conditions held on `L`'s search
+    /// (`LiveSide`): under `L`'s `WF_vars(Next)` with R15's deadlock condition (R15′), and
+    /// otherwise on every behaviour of `L` that never stops (R14′). Its `always`, `stable`,
+    /// `unchanged` and `precedes` properties are decided on the same search, as `verify`
+    /// decides them on a graph, and one that holds there holds of `L` read through `π` with the
+    /// refinement alone (R2, R3, R4a). Its `can_reach` goals are listed as not transferred.
+    ///
+    /// `refines` is the refinement's verdict: `out.refines()`, the search's, or that of the
+    /// invariant (`prove_local`), which holds without a complete search.
+    pub fn transfer(&self, out: &Outcome, refines: bool, caps: Caps) -> Transfer {
+        let h = &self.high;
+        // `WF_vars(Next)` alone: per-instance fairness is not carried (R13).
+        let mut plain = h.clone();
+        let fair: Vec<bool> = (plain.properties.iter_mut())
+            .map(|p| !std::mem::take(&mut p.fair).is_empty())
+            .collect();
+        let run = plain.run_checking(caps.without_views(), Checks::All);
+        let broken: HashMap<&str, &super::StateDiag> = (run.diags.iter())
+            .filter_map(|d| match &d.diag {
+                super::StateDiag::ConstraintViolated { name, .. }
+                | super::StateDiag::AfterAssertViolated { name, .. } => {
+                    Some((name.as_str(), &d.diag))
+                }
+                _ => None,
+            })
+            .collect();
+        let verdict = |name: &str| match broken.get(name) {
+            Some(d) => HighVerdict::Broken(Box::new((*d).clone())),
+            None if run.complete => HighVerdict::Holds,
+            None => HighVerdict::Undecided,
+        };
+        let mut checks: Vec<HighCheck> = Vec::new();
+        for inv in h.invariants() {
+            if checks.iter().any(|c| c.name == inv.name) {
+                continue;
+            }
+            checks.push(HighCheck {
+                name: inv.name.clone(),
+                after: None,
+                verdict: verdict(&inv.name),
+            });
+        }
+        for a in h.after_asserts() {
+            if checks.iter().any(|c| c.name == a.name) {
+                continue;
+            }
+            // The actions of `L` whose steps the assertion lands on: those mapped to its use
+            // case.
+            let mut low: Vec<String> = Vec::new();
+            for (act, label) in self.low.actions().iter().zip(&self.labels) {
+                if matches!(label, Label::Step { name, .. } if *name == a.anchor)
+                    && !low.contains(&act.name)
+                {
+                    low.push(act.name.clone());
+                }
+            }
+            checks.push(HighCheck {
+                name: a.name.clone(),
+                after: Some(AfterOn {
+                    use_case: a.anchor.clone(),
+                    low,
+                }),
+                verdict: verdict(&a.name),
+            });
+        }
+        let side = out.live.as_ref();
+        let mut live = Vec::new();
+        let mut props = Vec::new();
+        for (i, p) in h.properties().iter().enumerate() {
+            if !p.formula.kind().is_liveness() {
+                // The search of `H` decides it on its graph, as `verify` does on a cone's.
+                let verdict = match run.decide_property(i) {
+                    Some(PropertyVerdict::Holds) => HighVerdict::Holds,
+                    Some(PropertyVerdict::Violated(d)) => HighVerdict::Broken(d),
+                    _ => HighVerdict::Undecided,
+                };
+                props.push(PropCheck {
+                    name: p.name.clone(),
+                    kind: p.formula.kind(),
+                    verdict,
+                });
+                continue;
+            }
+            let verdict = match run.decide_liveness(i, Fairness::WfNext) {
+                Ok(PropertyVerdict::Holds) => HighVerdict::Holds,
+                Ok(PropertyVerdict::Violated(d)) => HighVerdict::Broken(d),
+                Ok(PropertyVerdict::Undecided | PropertyVerdict::Fault(_)) | Err(_) => {
+                    HighVerdict::Undecided
+                }
+            };
+            let transfer = match (side, &verdict) {
+                (None, _) => Err(LiveKept::NoVariant),
+                // The side conditions were read on part of `L` only.
+                (Some(_), _) if !out.complete => Err(LiveKept::SearchStopped),
+                (Some(s), _) if !s.variant_ok() => Err(LiveKept::VariantFails),
+                (Some(s), _) if s.still.is_some() => Err(LiveKept::Still),
+                (_, HighVerdict::Broken(_)) if fair[i] => Err(LiveKept::NeedsFair),
+                (_, HighVerdict::Broken(_)) => Err(LiveKept::Broken),
+                (_, HighVerdict::Undecided) => Err(LiveKept::Undecided),
+                (Some(s), HighVerdict::Holds) if s.stuck.is_some() => Ok(LiveForm::Changing),
+                (Some(_), HighVerdict::Holds) => Ok(LiveForm::WfNext),
+            };
+            live.push(LiveCheck {
+                name: p.name.clone(),
+                fair: fair[i],
+                verdict,
+                transfer,
+            });
+        }
+        let kept = (h.reach_properties().iter())
+            .map(|r| (r.name.clone(), Kept::CanReach))
+            .collect();
+        Transfer {
+            refines,
+            states: run.states.len(),
+            complete: run.complete,
+            checks,
+            props,
+            live,
+            kept,
+        }
     }
 
     /// The present rows of a state of `H`, each with its columns and owners.

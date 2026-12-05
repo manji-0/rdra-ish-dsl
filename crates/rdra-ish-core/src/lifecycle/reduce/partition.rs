@@ -10,7 +10,6 @@ use super::*;
 use crate::fasthash::FastMap;
 use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::explore::{Adjacency, Caps, Checks, ComponentRun, OrbitRun};
-use crate::lifecycle::expr::State;
 use crate::lifecycle::types::{ActId, Domain, EntId, VarId};
 use crate::lifecycle::{StateDiag, TransitionSystem};
 use crate::memory::Watched;
@@ -95,7 +94,7 @@ pub(super) struct Quotient {
 #[derive(PartialEq)]
 pub(super) struct Classes {
     pub(super) reps: Vec<Box<[u8]>>,
-    pub(super) class_of: HashMap<Box<[u8]>, u32>,
+    pub(super) class_of: FastMap<Box<[u8]>, u32>,
     pub(super) init: HashMap<Box<[u8]>, u32>,
     /// Per class, its moves in the extended sub-lifecycle's ids, each `(class, action,
     /// params, class)` once, in the order the run's edges first show it.
@@ -135,47 +134,97 @@ pub(super) fn quotient_blocks(
     rises: &[(u32, u32)],
     initial: &[u32],
 ) -> Vec<u32> {
-    let stutter = Stutter::new(n, silent);
-    let mut block = stutter.blocks(initial);
-    if rises.is_empty() {
-        return block;
-    }
-    let by_source = Adj::new(n, rises);
-    // Each state's signature: the blocks its rises enter, ascending, end to end.
-    let mut signatures: Vec<u32> = Vec::with_capacity(rises.len());
-    let mut ends: Vec<usize> = Vec::with_capacity(n);
+    let graph = Stutter::new(n, silent, rises);
+    let mut labels: Vec<u32> = initial.to_vec();
     loop {
-        signatures.clear();
-        ends.clear();
-        for x in 0..id32(n) {
-            let start = signatures.len();
-            signatures.extend(by_source.of(x).iter().map(|y| block[*y as usize]));
-            signatures[start..].sort_unstable();
-            let mut kept = start;
-            for k in start..signatures.len() {
-                if k == start || signatures[k] != signatures[kept - 1] {
-                    signatures[kept] = signatures[k];
-                    kept += 1;
+        // With no silent cycle inside a block, the rises split blocks in the same passes as
+        // the silent edges.
+        let Some(inert) = Inert::of(&graph, &labels) else {
+            #[cfg(test)]
+            took(0);
+            let mut refiner = Refiner::new(&graph, labels);
+            refiner.run();
+            return refiner.block;
+        };
+        // The contracted graph's rises are not each node's states': the silent edges refine
+        // first, and the rises then split blocks of the stable partition, by the set of
+        // blocks each state enters by one, until they split none.
+        let by_source = Adj::new(n, rises);
+        let mut refiner = Refiner::new(&inert.graph, inert.labels(&labels));
+        refiner.run();
+        loop {
+            let block = inert.expand(&refiner.block);
+            let Some(refined) = split_by_rises(n, &by_source, &block) else {
+                return block;
+            };
+            // Unless a split cuts a contracted cycle, whose states then are no longer one
+            // node, the refinement goes on from the stable partition, the parts splitters.
+            match inert.node_labels(&refined) {
+                Some(finer) => {
+                    #[cfg(test)]
+                    took(1);
+                    refiner.split_by(&finer)
+                }
+                None => {
+                    #[cfg(test)]
+                    took(2);
+                    labels = refined;
+                    break;
                 }
             }
-            signatures.truncate(kept);
-            ends.push(kept);
+            refiner.run();
         }
-        let mut index: FastMap<(u32, &[u32]), u32> = FastMap::default();
-        let refined: Vec<u32> = (0..n)
-            .map(|i| {
-                let from = i.checked_sub(1).map_or(0, |i| ends[i]);
-                let len = id32(index.len());
-                *index
-                    .entry((block[i], &signatures[from..ends[i]]))
-                    .or_insert(len)
-            })
-            .collect();
-        if index.len() == distinct(&block) {
-            return block;
-        }
-        block = stutter.blocks(&refined);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often `quotient_blocks` took each of its routes on this thread, for the tests: no
+    /// silent cycle inside a block, a rise split that left every contracted cycle whole, and
+    /// one that cut one.
+    static ROUTES: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
+}
+
+#[cfg(test)]
+fn took(route: usize) {
+    ROUTES.with(|r| {
+        let mut routes = r.get();
+        routes[route] += 1;
+        r.set(routes);
+    });
+}
+
+/// `block` split by the set of blocks each state enters by one of `rises` (by source), or
+/// `None` when that splits no block. Each state's new block is numbered as it first shows.
+fn split_by_rises(n: usize, rises: &Adj, block: &[u32]) -> Option<Vec<u32>> {
+    // Each state's signature: the blocks its rises enter, ascending, end to end.
+    let mut signatures: Vec<u32> = Vec::with_capacity(rises.list.len());
+    let mut ends: Vec<usize> = Vec::with_capacity(n);
+    for x in 0..id32(n) {
+        let start = signatures.len();
+        signatures.extend(rises.of(x).iter().map(|y| block[*y as usize]));
+        signatures[start..].sort_unstable();
+        let mut kept = start;
+        for k in start..signatures.len() {
+            if k == start || signatures[k] != signatures[kept - 1] {
+                signatures[kept] = signatures[k];
+                kept += 1;
+            }
+        }
+        signatures.truncate(kept);
+        ends.push(kept);
+    }
+    let mut index: FastMap<(u32, &[u32]), u32> = FastMap::default();
+    let refined: Vec<u32> = (0..n)
+        .map(|i| {
+            let from = i.checked_sub(1).map_or(0, |i| ends[i]);
+            let len = id32(index.len());
+            *index
+                .entry((block[i], &signatures[from..ends[i]]))
+                .or_insert(len)
+        })
+        .collect();
+    (index.len() != distinct(block)).then_some(refined)
 }
 
 /// How many distinct values `block` holds.
@@ -250,7 +299,7 @@ impl Classes {
         let initial = ext.system.initial_states();
         let rep = initial.first().expect("an initial state").0.clone();
         Classes {
-            class_of: HashMap::from([(rep.clone(), 0)]),
+            class_of: FastMap::from_iter([(rep.clone(), 0)]),
             reps: vec![rep],
             init: initial.iter().map(|st| (st.0.clone(), 0)).collect(),
             moves: vec![Vec::new()],
@@ -428,7 +477,6 @@ impl Classes {
         ended: Ended,
         orbits: Option<&OrbitRun>,
     ) -> (Classified, Ended, Vec<u32>) {
-        let raw = &ext.system;
         let n = run.states.len();
         let Partition {
             silent,
@@ -450,9 +498,30 @@ impl Classes {
             false => blocks,
         };
         let blocks = one(blocks);
-        let blocks = match reference::stable(n, &silent, &rise_edges, &initial, &blocks) {
-            true => blocks,
+        let draft_of = |blocks: &[u32]| {
+            draft(
+                ext,
+                sub,
+                run,
+                &silent,
+                &rise_edges,
+                &initial,
+                blocks,
+                orbits,
+            )
+        };
+        // The certificate reads the partition alone, and the draft only reads it: the two run
+        // side by side when a helper is free (#720), and a draft of a partition that fails
+        // the certificate is dropped unused. The draft runs on this thread, which holds a
+        // test's planted faults.
+        let (drafted, certified) = crate::parallel::join(
+            || draft_of(&blocks),
+            || reference::stable(n, &silent, &rise_edges, &initial, &blocks),
+        );
+        let drafted = match certified {
+            true => drafted,
             false => {
+                drop(drafted);
                 eprintln!(
                     "warning: the quotient of a sub-lifecycle ({n} states) failed its stability check; using the partition of repeated sweeps (a tool bug)"
                 );
@@ -474,40 +543,22 @@ impl Classes {
                     );
                     return (Classified::Untrusted, ended, Vec::new());
                 }
-                sweeps
+                draft_of(&sweeps)
             }
         };
-        // The identity on an S no inner reduction shrank reduces nothing (#101). Up to `H` a
-        // class is a union of orbits: it is the identity only when every orbit is one state.
-        let trivial = orbits.is_none_or(|o| o.estimate() == n as u128);
-        if trivial
-            && !sub.reduction().is_some_and(|r| r.shrinks())
-            && blocks.iter().collect::<BTreeSet<_>>().len() == n
-        {
+        drop((blocks, initial));
+        let Drafted::Classes {
+            class,
+            rep_at: _rep_at,
+            reps,
+            class_of,
+            rest,
+        } = drafted
+        else {
             #[cfg(test)]
             dump::left_out("identity");
             return (Classified::Nothing, ended, Vec::new());
-        }
-        // Each block's class, numbered as the blocks first show in discovery order, so a
-        // class's representative is its block's first state.
-        let mut class_of_block: Vec<u32> =
-            vec![u32::MAX; blocks.iter().max().map_or(0, |b| *b as usize + 1)];
-        let mut reps: Vec<Box<[u8]>> = Vec::new();
-        let mut class_of: HashMap<Box<[u8]>, u32> = HashMap::new();
-        let mut class: Vec<u32> = Vec::with_capacity(n);
-        #[cfg(test)]
-        let mut rep_at: Vec<u32> = Vec::new();
-        for (i, st) in run.states.iter().enumerate() {
-            let c = &mut class_of_block[blocks[i] as usize];
-            if *c == u32::MAX {
-                *c = id32(reps.len());
-                reps.push(st.0.into());
-                class_of.insert(st.0.into(), *c);
-                #[cfg(test)]
-                rep_at.push(id32(i));
-            }
-            class.push(*c);
-        }
+        };
         #[cfg(test)]
         dump::record(
             ext,
@@ -517,88 +568,27 @@ impl Classes {
             &silent,
             &rise_edges,
             &class,
-            &rep_at,
+            &_rep_at,
         );
-        // Every cone this quotient would reduce prints a cell per class and observed var at
-        // the least, so past the budget no cone takes it: its moves and divergence marks are
-        // not worth building.
-        if reps.len().saturating_mul(ext.obs_local.len()) > TLA_CELL_BUDGET {
+        let Rest::Built {
+            init,
+            moves,
+            rises,
+            rise_function,
+            rise_faults,
+            loops,
+        } = rest
+        else {
             return (Classified::TooLarge, ended, Vec::new());
-        }
-        // Initial S states, as the cone's initial states project them, to their classes. The
-        // extended sub-lifecycle canonicalizes them for its own reduction first, as the run
-        // did.
-        let mut init: HashMap<Box<[u8]>, u32> = HashMap::new();
-        for st in raw.initial_states() {
-            let canonical = match (sub.reduction(), orbits) {
-                (Some(inner), _) => inner
-                    .canonical_initial(sub, &st)
-                    .expect("an initial S state canonicalizes"),
-                (None, Some(orbits)) => orbits.canonical(&st),
-                (None, None) => st.clone(),
-            };
-            let at = run
-                .states
-                .iter()
-                .position(|x| *x == canonical)
-                .expect("an initial S state is reached");
-            init.insert(st.0.clone(), class[at]);
-        }
-        let mut moves: Vec<Vec<ClassMove>> = vec![Vec::new(); reps.len()];
-        let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
-        let keyed_by_source = dropped("rise_table_by_source");
-        let mut seen: BTreeSet<(u32, ActId, &[u8], u32)> = BTreeSet::new();
-        for e in run.edges() {
-            let (x, y) = (e.from as usize, e.to as usize);
-            let (act, params) = run.step(e);
-            if ext.rise[act.index()] {
-                // Every state of a block rises into the same blocks; the representative's
-                // edges are enough.
-                if *reps[class[x] as usize] == run.states.at(x).0 {
-                    // A test may plant a fault: the rise keyed by the inputs it leaves.
-                    let at = if keyed_by_source { x } else { y };
-                    let inputs = sub.project(&run.states.at(at), &ext.inputs_local).0;
-                    let was = rises.insert((class[x], inputs), class[y]);
-                    assert!(
-                        keyed_by_source || was.is_none_or(|c| c == class[y]),
-                        "a rise is a function"
-                    );
-                }
-                continue;
-            }
-            if class[x] == class[y] {
-                continue;
-            }
-            if seen.insert((class[x], act, params, class[y])) {
-                moves[class[x] as usize].push((act, params.into(), class[y]));
-            }
-        }
-        // `RiseTable` and `Lemma6Staged`: the table holds the rises of the run, each one stage.
-        // A test may plant a fault: the raw inputs listed as a stage whether they move or not.
-        let raw_always = dropped("stages_raw_always");
-        let stage = |raw: usize, before: &[u8], after: &[u8]| {
-            let mut out = hypotheses::stages(raw, before, after);
-            if raw_always && before[..raw] == after[..raw] {
-                out.insert(0, before.to_vec());
-            }
-            out
         };
-        // `succ_covers` on every rise edge: a raw input byte moves along an edge of its write
-        // graph in the cone.
-        let faults = hypotheses::rise_faults(
-            hypotheses::raw_width(ext),
-            hypotheses::input_bytes(ext, sub, run),
-            &rise_edges,
-            &class,
-            &rises,
-            stage,
-            &hypotheses::cell_graphs(ext),
-        );
+        assert!(rise_function, "a rise is a function");
         #[cfg(test)]
         hypotheses::tests::count(|c| c.rises += rise_edges.len());
-        if let Some(fault) = faults.first() {
+        if let Some(fault) = rise_faults.first() {
             crate::shadow_assert!(
-                keyed_by_source || raw_always || monotone_planted(),
+                dropped("rise_table_by_source")
+                    || dropped("stages_raw_always")
+                    || monotone_planted(),
                 "shadow: Classes::of_graph: {fault}"
             );
             eprintln!(
@@ -608,48 +598,15 @@ impl Classes {
             hypotheses::tests::count(|c| c.faults[fault.hypothesis as usize] += 1);
             return (Classified::Untrusted, ended, Vec::new());
         }
-        drop(faults);
-        // A silent orbit self-edge stands for a concrete cycle inside its class: a move into
-        // another state of its own orbit, repeated, comes back.
-        let orbit_loops: Vec<u32> = match orbits {
-            Some(orbits) => (orbits.labelled_edges())
-                .filter(|e| e.orbit_self && !ext.rise[e.act.index()])
-                .map(|e| e.from)
-                .collect(),
-            None => Vec::new(),
+        let Some((loops, divergence, loop_faults)) = loops else {
+            unreachable!("a draft without rise faults marks its loops")
         };
-        let (loops, divergence) = match s_cycles(ext) {
-            true => divergence(
-                run,
-                sub,
-                &silent,
-                &rise_edges,
-                &initial,
-                &class,
-                &orbit_loops,
-            ),
-            false => {
-                let classes = reps.len();
-                // Nothing loops, so a partition that tells divergence apart is this one.
-                let d = Divergence {
-                    classes,
-                    sensitive: crate::perf::stats("RDRA_ISH_DIVERGENCE_STATS").then_some(classes),
-                    ..Divergence::default()
-                };
-                (vec![false; classes], d)
-            }
-        };
-        // `hloop`: every class whose silent edges between different states hold a cycle is
-        // marked, whether `divergence` marked it or `s_cycles` said nothing can loop. What the
-        // check keeps takes the place of the state arrays read before.
-        drop((blocks, initial, rise_edges, class_of_block));
-        let faults = hypotheses::loop_faults(n, &silent, &class, &loops);
         #[cfg(test)]
         hypotheses::tests::count(|c| {
             c.loop_runs += 1;
             c.looping += usize::from(loops.iter().any(|l| *l));
         });
-        if let Some(fault) = faults.first() {
+        if let Some(fault) = loop_faults.first() {
             crate::shadow_assert!(
                 dropped("divergence_back_edges") || dropped("s_cycles") || monotone_planted(),
                 "shadow: Classes::of_graph: {fault}"
@@ -661,7 +618,6 @@ impl Classes {
             hypotheses::tests::count(|c| c.faults[fault.hypothesis as usize] += 1);
             return (Classified::Untrusted, ended, Vec::new());
         }
-        drop(faults);
         let classes = Classes {
             reps,
             class_of,
@@ -676,6 +632,247 @@ impl Classes {
         };
         (Classified::Classes(Arc::new(classes)), ended, class)
     }
+}
+
+/// What `Classes::of_graph` reads off a partition before the partition is certified: what it
+/// computes, with every check's faults kept to be reported once the partition is the one
+/// used. Each part is what the code did in this order before #720, up to the first part that
+/// ends the computation.
+// One per call of `of_graph`, moved once.
+#[allow(clippy::large_enum_variant)]
+enum Drafted {
+    /// The identity on an S no inner reduction shrank, which reduces nothing (#101).
+    Identity,
+    Classes {
+        /// Each state's class.
+        class: Vec<u32>,
+        /// Each class's representative, by its index in the run.
+        rep_at: Vec<u32>,
+        reps: Vec<Box<[u8]>>,
+        class_of: FastMap<Box<[u8]>, u32>,
+        rest: Rest,
+    },
+}
+
+/// The part of a `Drafted` past the classes.
+#[allow(clippy::large_enum_variant)]
+enum Rest {
+    /// More classes than the TLA+ tables of a cone may print.
+    TooLarge,
+    Built {
+        init: HashMap<Box<[u8]>, u32>,
+        moves: Vec<Vec<ClassMove>>,
+        rises: BTreeMap<(u32, Box<[u8]>), u32>,
+        /// Whether every rise of a representative from one class and inputs enters one
+        /// class, as the table needs.
+        rise_function: bool,
+        rise_faults: Vec<hypotheses::Fault>,
+        /// The loop marks, the divergence and the faults of `hloop`; `None` after a rise
+        /// fault, which ends the computation first.
+        loops: Option<(Vec<bool>, Divergence, Vec<hypotheses::Fault>)>,
+    },
+}
+
+/// The draft of `Classes::of_graph` for `blocks`, a partition of `run`'s states.
+#[allow(clippy::too_many_arguments)]
+fn draft(
+    ext: &Extended,
+    sub: &TransitionSystem,
+    run: &ComponentRun,
+    silent: &[(u32, u32)],
+    rise_edges: &[(u32, u32)],
+    initial: &[u32],
+    blocks: &[u32],
+    orbits: Option<&OrbitRun>,
+) -> Drafted {
+    let raw = &ext.system;
+    let n = run.states.len();
+    // The identity on an S no inner reduction shrank reduces nothing (#101). Up to `H` a
+    // class is a union of orbits: it is the identity only when every orbit is one state.
+    let trivial = orbits.is_none_or(|o| o.estimate() == n as u128);
+    if trivial
+        && !sub.reduction().is_some_and(|r| r.shrinks())
+        && blocks.iter().collect::<BTreeSet<_>>().len() == n
+    {
+        return Drafted::Identity;
+    }
+    // Each block's class, numbered as the blocks first show in discovery order, so a
+    // class's representative is its block's first state.
+    let mut class_of_block: Vec<u32> =
+        vec![u32::MAX; blocks.iter().max().map_or(0, |b| *b as usize + 1)];
+    let mut reps: Vec<Box<[u8]>> = Vec::new();
+    let mut class_of: FastMap<Box<[u8]>, u32> = FastMap::default();
+    let mut class: Vec<u32> = Vec::with_capacity(n);
+    // Each class's representative, by its index in the run: a state is unpacked only when
+    // it is one.
+    let mut rep_at: Vec<u32> = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        let c = &mut class_of_block[*b as usize];
+        if *c == u32::MAX {
+            *c = id32(reps.len());
+            let st = run.states.at(i);
+            reps.push(st.0.into());
+            class_of.insert(st.0.into(), *c);
+            rep_at.push(id32(i));
+        }
+        class.push(*c);
+    }
+    drop(class_of_block);
+    // Every cone this quotient would reduce prints a cell per class and observed var at
+    // the least, so past the budget no cone takes it: its moves and divergence marks are
+    // not worth building.
+    if reps.len().saturating_mul(ext.obs_local.len()) > TLA_CELL_BUDGET {
+        return Drafted::Classes {
+            class,
+            rep_at,
+            reps,
+            class_of,
+            rest: Rest::TooLarge,
+        };
+    }
+    // Initial S states, as the cone's initial states project them, to their classes. The
+    // extended sub-lifecycle canonicalizes them for its own reduction first, as the run
+    // did.
+    let mut init: HashMap<Box<[u8]>, u32> = HashMap::new();
+    for st in raw.initial_states() {
+        let canonical = match (sub.reduction(), orbits) {
+            (Some(inner), _) => inner
+                .canonical_initial(sub, &st)
+                .expect("an initial S state canonicalizes"),
+            (None, Some(orbits)) => orbits.canonical(&st),
+            (None, None) => st.clone(),
+        };
+        let at = run
+            .states
+            .iter()
+            .position(|x| *x == canonical)
+            .expect("an initial S state is reached");
+        init.insert(st.0.clone(), class[at]);
+    }
+    let mut moves: Vec<Vec<ClassMove>> = vec![Vec::new(); reps.len()];
+    let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
+    let keyed_by_source = dropped("rise_table_by_source");
+    let mut rise_function = true;
+    let mut seen: BTreeSet<(u32, ActId, &[u8], u32)> = BTreeSet::new();
+    for e in run.edges() {
+        let (x, y) = (e.from as usize, e.to as usize);
+        let (act, params) = run.step(e);
+        if ext.rise[act.index()] {
+            // Every state of a block rises into the same blocks; the representative's
+            // edges are enough.
+            // The run's states are distinct: the representative is state `x` when its
+            // index is.
+            let is_rep = rep_at[class[x] as usize] == id32(x);
+            #[cfg(feature = "shadow")]
+            reference::check_rep(run, &reps[class[x] as usize], x, is_rep);
+            if is_rep {
+                // A test may plant a fault: the rise keyed by the inputs it leaves.
+                let at = if keyed_by_source { x } else { y };
+                let inputs = sub.project(&run.states.at(at), &ext.inputs_local).0;
+                let was = rises.insert((class[x], inputs), class[y]);
+                rise_function &= keyed_by_source || was.is_none_or(|c| c == class[y]);
+            }
+            continue;
+        }
+        if class[x] == class[y] {
+            continue;
+        }
+        if seen.insert((class[x], act, params, class[y])) {
+            moves[class[x] as usize].push((act, params.into(), class[y]));
+        }
+    }
+    drop(seen);
+    // `RiseTable` and `Lemma6Staged`: the table holds the rises of the run, each one stage.
+    // A test may plant a fault: the raw inputs listed as a stage whether they move or not.
+    let raw_always = dropped("stages_raw_always");
+    let stage = |raw: usize, before: &[u8], after: &[u8]| {
+        let mut out = hypotheses::stages(raw, before, after);
+        if raw_always && before[..raw] == after[..raw] {
+            out.insert(0, before.to_vec());
+        }
+        out
+    };
+    // `succ_covers` on every rise edge: a raw input byte moves along an edge of its write
+    // graph in the cone.
+    let rise_faults = hypotheses::rise_faults(
+        hypotheses::raw_width(ext),
+        hypotheses::input_bytes(ext, sub, run),
+        rise_edges,
+        &class,
+        &rises,
+        stage,
+        &hypotheses::cell_graphs(ext),
+    );
+    let loops = match rise_faults.is_empty() {
+        true => Some(loops(
+            ext,
+            sub,
+            run,
+            silent,
+            rise_edges,
+            initial,
+            &class,
+            reps.len(),
+            orbits,
+        )),
+        false => None,
+    };
+    Drafted::Classes {
+        class,
+        rep_at,
+        reps,
+        class_of,
+        rest: Rest::Built {
+            init,
+            moves,
+            rises,
+            rise_function,
+            rise_faults,
+            loops,
+        },
+    }
+}
+
+/// The loop marks of the `classes` classes `class` gives each state, their divergence, and
+/// the faults of `hloop`.
+#[allow(clippy::too_many_arguments)]
+fn loops(
+    ext: &Extended,
+    sub: &TransitionSystem,
+    run: &ComponentRun,
+    silent: &[(u32, u32)],
+    rise_edges: &[(u32, u32)],
+    initial: &[u32],
+    class: &[u32],
+    classes: usize,
+    orbits: Option<&OrbitRun>,
+) -> (Vec<bool>, Divergence, Vec<hypotheses::Fault>) {
+    let n = run.states.len();
+    // A silent orbit self-edge stands for a concrete cycle inside its class: a move into
+    // another state of its own orbit, repeated, comes back.
+    let orbit_loops: Vec<u32> = match orbits {
+        Some(orbits) => (orbits.labelled_edges())
+            .filter(|e| e.orbit_self && !ext.rise[e.act.index()])
+            .map(|e| e.from)
+            .collect(),
+        None => Vec::new(),
+    };
+    let (loops, divergence) = match s_cycles(ext) {
+        true => divergence(run, sub, silent, rise_edges, initial, class, &orbit_loops),
+        false => {
+            // Nothing loops, so a partition that tells divergence apart is this one.
+            let d = Divergence {
+                classes,
+                sensitive: crate::perf::stats("RDRA_ISH_DIVERGENCE_STATS").then_some(classes),
+                ..Divergence::default()
+            };
+            (vec![false; classes], d)
+        }
+    };
+    // `hloop`: every class whose silent edges between different states hold a cycle is
+    // marked, whether `divergence` marked it or `s_cycles` said nothing can loop.
+    let faults = hypotheses::loop_faults(n, silent, class, &loops);
+    (loops, divergence, faults)
 }
 
 /// Whether S runs up to `H` at once: a test-only switch (`Caps::force_s_up_to_h`, or
@@ -975,55 +1172,354 @@ impl<'a> Succ<'a> {
     }
 }
 
-/// The silent edges between distinct states, by target and by source: what
-/// `Stutter::blocks` refines a partition by.
+/// The graph `Refiner` refines a partition by: the silent edges between distinct states, by
+/// target and by source, and the rises by target.
 struct Stutter {
     n: usize,
     pred: Adj,
     succ: Adj,
+    rise_pred: Adj,
 }
 
 impl Stutter {
-    fn new(n: usize, edges: &[(u32, u32)]) -> Self {
-        let inter: Vec<(u32, u32)> = edges.iter().copied().filter(|(a, b)| a != b).collect();
-        let pred_pairs: Vec<(u32, u32)> = inter.iter().map(|&(a, b)| (b, a)).collect();
-        Stutter {
-            n,
-            pred: Adj::new(n, &pred_pairs),
-            succ: Adj::new(n, &inter),
-        }
+    fn new(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
+        let inter: Vec<(u32, u32)> = (silent.iter().copied()).filter(|(a, b)| a != b).collect();
+        Stutter::of_pairs(n, &inter, rises)
     }
 
-    /// Divergence-blind stuttering equivalence refining `initial`, the block of each state:
-    /// the coarsest partition in which, for any two blocks B and B', either every state of B
-    /// reaches B' through B or none does. Returns each state's block.
-    ///
-    /// A worklist of splitters. A block C is stable under a splitter S when all or none of
-    /// its states reach S through C; that reads only C, S and the edges, so it changes only
-    /// when C or S splits. Every block is stable under every splitter not on the list: a
-    /// splitter's pass splits each block into the states that reach it and the rest, both
-    /// stable under it; the parts of a split block go on the list, as splitters of the
-    /// others, and so does every block an edge from them enters, the only splitters a part
-    /// can have become unstable under (a state reaches S only by an edge into S). An empty
-    /// list leaves a stable partition, and a pass splits only states that are not equivalent,
-    /// so it is the coarsest one, whatever order the splitters come in.
-    fn blocks(&self, initial: &[u32]) -> Vec<u32> {
-        let mut block: Vec<u32> = initial.to_vec();
+    /// The graph of `silent`, none a self-loop, and `rises`. The predecessors are built on a
+    /// helper when one is free, beside the successors and the rises.
+    fn of_pairs(n: usize, silent: &[(u32, u32)], rises: &[(u32, u32)]) -> Self {
+        let ((succ, rise_pred), pred) = crate::parallel::join(
+            || (Adj::new(n, silent), Adj::reversed(n, rises)),
+            || Adj::reversed(n, silent),
+        );
+        Stutter {
+            n,
+            pred,
+            succ,
+            rise_pred,
+        }
+    }
+}
+
+/// The states of `n` whose `same` neighbours by `succ` reach one another: each state's
+/// strongly connected component of the edges `x -> y` with `same(x, y)`, and how many there
+/// are (Tarjan's algorithm, iterative).
+fn components(n: usize, succ: &Adj, same: impl Fn(u32, u32) -> bool) -> (Vec<u32>, usize) {
+    const NONE: u32 = u32::MAX;
+    let mut index = vec![NONE; n];
+    let mut low = vec![0u32; n];
+    let mut comp = vec![NONE; n];
+    let mut stack: Vec<u32> = Vec::new();
+    let mut calls: Vec<(u32, usize)> = Vec::new();
+    let (mut next, mut count) = (0u32, 0u32);
+    for root in 0..id32(n) {
+        if index[root as usize] != NONE {
+            continue;
+        }
+        index[root as usize] = next;
+        low[root as usize] = next;
+        next += 1;
+        stack.push(root);
+        calls.push((root, succ.start.get(root as usize)));
+        while let Some(&mut (v, ref mut k)) = calls.last_mut() {
+            let vi = v as usize;
+            if *k < succ.start.get(vi + 1) {
+                let w = succ.list[*k];
+                *k += 1;
+                let wi = w as usize;
+                if !same(v, w) {
+                    continue;
+                }
+                if index[wi] == NONE {
+                    index[wi] = next;
+                    low[wi] = next;
+                    next += 1;
+                    stack.push(w);
+                    calls.push((w, succ.start.get(wi)));
+                } else if comp[wi] == NONE {
+                    // On the stack: in no finished component yet.
+                    low[vi] = low[vi].min(index[wi]);
+                }
+                continue;
+            }
+            calls.pop();
+            if let Some(&(u, _)) = calls.last() {
+                low[u as usize] = low[u as usize].min(low[vi]);
+            }
+            if low[vi] == index[vi] {
+                loop {
+                    let w = stack.pop().expect("v is on the stack");
+                    comp[w as usize] = count;
+                    if w == v {
+                        break;
+                    }
+                }
+                count += 1;
+            }
+        }
+    }
+    (comp, count as usize)
+}
+
+/// The silent cycles inside the blocks of a partition, each contracted to one node. The
+/// states of one reach one another through their block, so every divergence-blind stuttering
+/// partition that refines the blocks holds them in one block (Groote and Vaandrager 1990):
+/// the stuttering partition of the contracted graph, read back through `node`, is the one of
+/// the states. The rises are not contracted: the states of a node can enter different blocks
+/// by one.
+struct Inert {
+    /// Each state's node.
+    node: Vec<u32>,
+    /// Each node's first state.
+    first: Vec<u32>,
+    /// The silent edges between distinct nodes, each once, and no rise.
+    graph: Stutter,
+}
+
+impl Inert {
+    /// The contraction of the silent cycles of `graph` inside the blocks of `labels`, or
+    /// `None` when each is one state.
+    fn of(graph: &Stutter, labels: &[u32]) -> Option<Inert> {
+        let n = graph.n;
+        let same = |x: u32, y: u32| labels[x as usize] == labels[y as usize];
+        let (node, nodes) = components(n, &graph.succ, same);
+        if nodes == n {
+            return None;
+        }
+        // Each node's states, then its edges to other nodes, each once.
+        let mut first = vec![u32::MAX; nodes];
+        let mut start = vec![0u32; nodes + 1];
+        for (i, &c) in node.iter().enumerate() {
+            start[c as usize + 1] += 1;
+            if first[c as usize] == u32::MAX {
+                first[c as usize] = id32(i);
+            }
+        }
+        for c in 0..nodes {
+            start[c + 1] += start[c];
+        }
+        let mut fill = start.clone();
+        let mut states = vec![0u32; n];
+        for (i, &c) in node.iter().enumerate() {
+            states[fill[c as usize] as usize] = id32(i);
+            fill[c as usize] += 1;
+        }
+        let mut seen = vec![u32::MAX; nodes];
+        let mut silent: Vec<(u32, u32)> = Vec::new();
+        for c in 0..id32(nodes) {
+            seen[c as usize] = c;
+            for &x in &states[start[c as usize] as usize..start[c as usize + 1] as usize] {
+                for &y in graph.succ.of(x) {
+                    let d = node[y as usize];
+                    if seen[d as usize] != c {
+                        seen[d as usize] = c;
+                        silent.push((c, d));
+                    }
+                }
+            }
+        }
+        Some(Inert {
+            graph: Stutter::of_pairs(nodes, &silent, &[]),
+            node,
+            first,
+        })
+    }
+
+    /// Each node's label: the label of its states, which share one.
+    fn labels(&self, labels: &[u32]) -> Vec<u32> {
+        self.first.iter().map(|&i| labels[i as usize]).collect()
+    }
+
+    /// Each node's label in `labels`, or `None` when two states of a node differ in it.
+    fn node_labels(&self, labels: &[u32]) -> Option<Vec<u32>> {
+        let out = self.labels(labels);
+        (self.node.iter().zip(labels))
+            .all(|(c, l)| out[*c as usize] == *l)
+            .then_some(out)
+    }
+
+    /// Each state's block, given each node's.
+    fn expand(&self, block: &[u32]) -> Vec<u32> {
+        self.node.iter().map(|c| block[*c as usize]).collect()
+    }
+}
+
+/// Partition refinement under the edges of `graph` by a worklist of splitters (`run`).
+///
+/// A block C is stable under a splitter S when all or none of its states reach S through C,
+/// and all or none of them enter S by a rise; that reads only C, S and the edges, so it
+/// changes only when C or S splits. Every block is stable under every splitter not on the
+/// list: a splitter's pass splits each block into the states that reach it and the rest,
+/// then each block into the states that rise into it and the rest, every part stable under
+/// it; the parts of a split block go on the list, as splitters of the others, and so does
+/// every block a silent edge from them enters, the only splitters a part can have become
+/// unstable under (a state reaches S only by an edge into S; the states of a part rise into
+/// S all or none, as those of the block did). An empty list leaves a stable partition, and a
+/// pass splits only states that are not equivalent, so it is the coarsest one, whatever
+/// order the splitters come in.
+struct Refiner<'a> {
+    graph: &'a Stutter,
+    block: Vec<u32>,
+    members: Vec<Vec<u32>>,
+    queued: Vec<bool>,
+    work: VecDeque<u32>,
+    marked: Vec<bool>,
+    stack: Vec<u32>,
+    touched: Vec<u32>,
+    /// Per block, how many touched states it holds, during a pass.
+    count: Vec<u32>,
+    /// Per block, the block its touched states move to, during a pass.
+    part: Vec<u32>,
+    hit: Vec<u32>,
+}
+
+impl<'a> Refiner<'a> {
+    /// `block`, each node's block, with every block on the list.
+    fn new(graph: &'a Stutter, block: Vec<u32>) -> Self {
         let nblocks = block.iter().max().map_or(0, |b| *b as usize + 1);
         let mut members: Vec<Vec<u32>> = vec![Vec::new(); nblocks];
         for (i, &b) in block.iter().enumerate() {
             members[b as usize].push(id32(i));
         }
-        let mut queued = vec![true; nblocks];
-        let mut work: VecDeque<u32> = (0..id32(nblocks)).collect();
-        let mut marked = vec![false; self.n];
-        let mut stack: Vec<u32> = Vec::new();
-        let mut touched: Vec<u32> = Vec::new();
-        while let Some(splitter) = work.pop_front() {
-            queued[splitter as usize] = false;
+        Refiner {
+            graph,
+            block,
+            members,
+            queued: vec![true; nblocks],
+            work: (0..id32(nblocks)).collect(),
+            marked: vec![false; graph.n],
+            stack: Vec::new(),
+            touched: Vec::new(),
+            count: vec![0; nblocks],
+            part: vec![u32::MAX; nblocks],
+            hit: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, c: u32) {
+        if !self.queued[c as usize] {
+            self.queued[c as usize] = true;
+            self.work.push_back(c);
+        }
+    }
+
+    /// Puts `b`, a block that changed, on the list, and every block a silent edge from it
+    /// enters.
+    fn changed(&mut self, b: u32) {
+        let graph = self.graph;
+        self.push(b);
+        for k in 0..self.members[b as usize].len() {
+            let x = self.members[b as usize][k];
+            for &y in graph.succ.of(x) {
+                self.push(self.block[y as usize]);
+            }
+        }
+    }
+
+    /// Splits every block by `finer`, a partition of the nodes that refines it: the nodes of
+    /// a block whose label is the first one seen in it keep the block, and each further label
+    /// takes a new one. The parts go on the list as a pass's do.
+    fn split_by(&mut self, finer: &[u32]) {
+        let labels = finer.iter().max().map_or(0, |l| *l as usize + 1);
+        let mut to = vec![u32::MAX; labels];
+        // Per block: 1 once a label kept it, 2 once another label left it too.
+        let mut seen = vec![0u8; self.members.len()];
+        let mut changed: Vec<u32> = Vec::new();
+        for (x, &l) in finer.iter().enumerate() {
+            let b = self.block[x];
+            if to[l as usize] == u32::MAX {
+                to[l as usize] = match seen[b as usize] {
+                    0 => {
+                        seen[b as usize] = 1;
+                        b
+                    }
+                    s => {
+                        if s == 1 {
+                            seen[b as usize] = 2;
+                            changed.push(b);
+                        }
+                        let nb = self.fresh();
+                        changed.push(nb);
+                        nb
+                    }
+                };
+            }
+            let nb = to[l as usize];
+            if nb != b {
+                self.block[x] = nb;
+                self.members[nb as usize].push(id32(x));
+            }
+        }
+        for &b in &changed {
+            let block = &self.block;
+            self.members[b as usize].retain(|m| block[*m as usize] == b);
+        }
+        for b in changed {
+            self.changed(b);
+        }
+    }
+
+    /// A new, empty block, off the list.
+    fn fresh(&mut self) -> u32 {
+        self.members.push(Vec::new());
+        self.queued.push(false);
+        self.count.push(0);
+        self.part.push(u32::MAX);
+        id32(self.members.len() - 1)
+    }
+
+    /// Splits each block some but not all of whose states `touched` holds, each once and
+    /// unmarked: the touched ones move to a new block.
+    fn split_touched(&mut self) {
+        self.hit.clear();
+        for &x in &self.touched {
+            let b = self.block[x as usize] as usize;
+            if self.count[b] == 0 {
+                self.hit.push(id32(b));
+            }
+            self.count[b] += 1;
+        }
+        for k in 0..self.hit.len() {
+            let b = self.hit[k] as usize;
+            if (self.count[b] as usize) < self.members[b].len() {
+                self.part[b] = self.fresh();
+            }
+            self.count[b] = 0;
+        }
+        for &x in &self.touched {
+            let nb = self.part[self.block[x as usize] as usize];
+            if nb != u32::MAX {
+                self.block[x as usize] = nb;
+                self.members[nb as usize].push(x);
+            }
+        }
+        for k in 0..self.hit.len() {
+            let b = self.hit[k];
+            let nb = self.part[b as usize];
+            if nb == u32::MAX {
+                continue;
+            }
+            self.part[b as usize] = u32::MAX;
+            let block = &self.block;
+            self.members[b as usize].retain(|m| block[*m as usize] == b);
+            self.changed(b);
+            self.changed(nb);
+        }
+    }
+
+    /// Refines until the list is empty.
+    fn run(&mut self) {
+        let graph = self.graph;
+        while let Some(splitter) = self.work.pop_front() {
+            self.queued[splitter as usize] = false;
+            // The states outside the splitter that reach it through their block.
+            let (block, marked) = (&self.block, &mut self.marked);
+            let (stack, touched) = (&mut self.stack, &mut self.touched);
             touched.clear();
-            for &t in &members[splitter as usize] {
-                for &p in self.pred.of(t) {
+            for &t in &self.members[splitter as usize] {
+                for &p in graph.pred.of(t) {
                     if block[p as usize] != splitter && !marked[p as usize] {
                         marked[p as usize] = true;
                         stack.push(p);
@@ -1032,7 +1528,7 @@ impl Stutter {
                 }
             }
             while let Some(x) = stack.pop() {
-                for &p in self.pred.of(x) {
+                for &p in graph.pred.of(x) {
                     if block[p as usize] == block[x as usize] && !marked[p as usize] {
                         marked[p as usize] = true;
                         stack.push(p);
@@ -1040,43 +1536,26 @@ impl Stutter {
                     }
                 }
             }
-            for &x in &touched {
+            for &x in touched.iter() {
                 marked[x as usize] = false;
             }
-            touched.sort_unstable_by_key(|&x| (block[x as usize], x));
-            let mut k = 0;
-            while k < touched.len() {
-                let b = block[touched[k] as usize];
-                let end = k + touched[k..]
-                    .iter()
-                    .take_while(|x| block[**x as usize] == b)
-                    .count();
-                if end - k < members[b as usize].len() {
-                    let nb = id32(members.len());
-                    for &x in &touched[k..end] {
-                        block[x as usize] = nb;
-                    }
-                    members.push(touched[k..end].to_vec());
-                    members[b as usize].retain(|m| block[*m as usize] == b);
-                    queued.push(false);
-                    let mut push = |c: u32| {
-                        if !queued[c as usize] {
-                            queued[c as usize] = true;
-                            work.push_back(c);
-                        }
-                    };
-                    push(b);
-                    push(nb);
-                    for &x in members[b as usize].iter().chain(&members[nb as usize]) {
-                        for &y in self.succ.of(x) {
-                            push(block[y as usize]);
-                        }
+            self.split_touched();
+            // The states that rise into the splitter, which a silent pass never splits.
+            let (marked, touched) = (&mut self.marked, &mut self.touched);
+            touched.clear();
+            for &t in &self.members[splitter as usize] {
+                for &p in graph.rise_pred.of(t) {
+                    if !marked[p as usize] {
+                        marked[p as usize] = true;
+                        touched.push(p);
                     }
                 }
-                k = end;
             }
+            for &x in touched.iter() {
+                marked[x as usize] = false;
+            }
+            self.split_touched();
         }
-        block
     }
 }
 
@@ -1119,17 +1598,14 @@ pub(super) fn partition(
     run: &ComponentRun,
 ) -> Partition {
     let key_vars: VarSet = ext.obs_local.union(&ext.inputs_local).copied().collect();
-    let mut index: HashMap<State, u32> = HashMap::new();
-    let initial: Vec<u32> = run
-        .states
-        .iter()
-        .map(|st| {
-            let key = system.project(&st, &key_vars);
-            let len = id32(index.len());
-            *index.entry(key).or_insert(len)
-        })
-        .collect();
-    let (silent, rises) = split_edges(run, &ext.rise);
+    // The labels read the states and the split reads the edges: side by side when a helper
+    // is free.
+    let (initial, (silent, rises)) = crate::parallel::join(
+        || initial_labels(system, run, &key_vars),
+        || split_edges(run, &ext.rise),
+    );
+    #[cfg(any(test, feature = "shadow"))]
+    reference::check_labels(system, run, &key_vars, &initial);
     let blocks = quotient_blocks(run.states.len(), &silent, &rises, &initial);
     Partition {
         silent,
@@ -1139,6 +1615,49 @@ pub(super) fn partition(
     }
 }
 
+/// Each state's block before refinement: its bytes of `key_vars`, numbered as they first show
+/// in discovery order. A key of at most 16 bytes is read cell by cell off the packed rows into
+/// one word, which the map holds; a longer one is read off each state unpacked into one buffer
+/// and looked up by reference, so a state allocates nothing unless its key is new.
+fn initial_labels(system: &TransitionSystem, run: &ComponentRun, key_vars: &VarSet) -> Vec<u32> {
+    let cells: Vec<usize> = (key_vars.iter())
+        .flat_map(|v| {
+            let at = system.offset(*v);
+            at..at + system.slots_of(&system.var(*v).kind)
+        })
+        .collect();
+    let states = &run.states;
+    if cells.len() <= 16 {
+        let mut index: FastMap<u128, u32> = FastMap::default();
+        return (0..states.len())
+            .map(|i| {
+                let key =
+                    (cells.iter()).fold(0u128, |k, c| k << 8 | u128::from(states.cell(i, *c)));
+                let len = id32(index.len());
+                *index.entry(key).or_insert(len)
+            })
+            .collect();
+    }
+    let mut state = vec![0u8; states.width()];
+    let mut key: Vec<u8> = Vec::with_capacity(cells.len());
+    let mut index: FastMap<Box<[u8]>, u32> = FastMap::default();
+    (0..states.len())
+        .map(|i| {
+            states.read_into(i, &mut state);
+            key.clear();
+            key.extend(cells.iter().map(|c| state[*c]));
+            match index.get(key.as_slice()) {
+                Some(l) => *l,
+                None => {
+                    let l = id32(index.len());
+                    index.insert(key.as_slice().into(), l);
+                    l
+                }
+            }
+        })
+        .collect()
+}
+
 /// Compressed adjacency.
 pub(super) struct Adj {
     pub(super) start: Offsets,
@@ -1146,15 +1665,31 @@ pub(super) struct Adj {
 }
 
 impl Adj {
+    /// The `b` of each `(a, b)` of `pairs` by `a`, in the order of `pairs`.
     pub(super) fn new(n: usize, pairs: &[(u32, u32)]) -> Self {
+        Adj::by_source(n, pairs.len(), || pairs.iter().copied())
+    }
+
+    /// The `a` of each `(a, b)` of `pairs` by `b`, in the order of `pairs`: `new` of the
+    /// pairs reversed, without a reversed copy of them.
+    pub(super) fn reversed(n: usize, pairs: &[(u32, u32)]) -> Self {
+        Adj::by_source(n, pairs.len(), || pairs.iter().map(|&(a, b)| (b, a)))
+    }
+
+    /// The `len` pairs `pairs()` yields, by source.
+    fn by_source<I: Iterator<Item = (u32, u32)>>(
+        n: usize,
+        len: usize,
+        pairs: impl Fn() -> I,
+    ) -> Self {
         let mut counts = vec![0u32; n + 1];
-        for &(a, _) in pairs {
+        for (a, _) in pairs() {
             counts[a as usize + 1] += 1;
         }
         let start = Offsets::from_counts(counts);
         let mut fill = start.clone();
-        let mut list = vec![0u32; pairs.len()];
-        for &(a, b) in pairs {
+        let mut list = vec![0u32; len];
+        for (a, b) in pairs() {
             list[fill.bump(a as usize)] = b;
         }
         Adj { start, list }
@@ -1291,6 +1826,11 @@ property JobStarts eventually(Job.status == running).fair(Start)
                 "seed {seed0}: the worklist's partition is certified"
             );
         }
+        let routes = ROUTES.with(std::cell::Cell::get);
+        assert!(
+            routes.iter().all(|r| *r > 0),
+            "every route of quotient_blocks is taken: {routes:?}"
+        );
     }
 
     /// Claims A8, A9: the certificate the reduction checks every partition against rejects one that

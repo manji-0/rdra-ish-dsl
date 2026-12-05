@@ -395,7 +395,17 @@ where
             max_states,
             memory,
             bounds,
-        } => refines_cmd::run(&inputs, max_states, memory, &bounds)?,
+            no_transfer,
+            z3,
+            bounded,
+        } => refines_cmd::run(
+            &inputs,
+            max_states,
+            memory,
+            &bounds,
+            !no_transfer,
+            refines_cmd::Local { z3, bounded },
+        )?,
 
         Commands::States {
             inputs,
@@ -420,6 +430,7 @@ where
             deny_undecided,
             certify,
             havoc_split,
+            no_refines_skip,
             no_prove,
             prove,
             deny_unproved,
@@ -489,6 +500,7 @@ where
                     symmetry,
                     certify,
                     havoc_split,
+                    refines_skip: !no_refines_skip,
                 },
                 with_tlc.then_some(verify::WithTlc {
                     jar: tlc_jar,

@@ -130,6 +130,30 @@ impl TransitionSystem {
         out
     }
 
+    /// Everything one step of `action` reads, in any state and whatever cone it runs in:
+    /// `action_reads`, every mark's reads with it, what each copy guard reads (`copy_reads`),
+    /// and the existence of each param's entity whose role picks slots by it
+    /// (`ParamRole::binds_exists`, a `New` param's lowest free slot included, which the cone
+    /// does not count as a read). Two states that agree on these vars have the same enabled
+    /// bindings, and each binding writes the same cells with the same values: every guard
+    /// reads only what `pred_reads` returns (the read-locality harnesses below), and an
+    /// effect reads only its transition's var or the clock. The key of the step cache
+    /// (`explore/step_cache.rs`).
+    pub(crate) fn step_reads(&self, action: &Action) -> VarSet {
+        let mut out = self.action_reads(action);
+        for (_, reads) in self.copy_reads(action) {
+            out.extend(reads);
+        }
+        for p in action
+            .params
+            .iter()
+            .filter(|p| p.role.binds_exists().is_some())
+        {
+            out.insert(self.entity(p.entity).exists);
+        }
+        out
+    }
+
     /// The `Triggered` params of an action, each with the mark its guard reads.
     pub(crate) fn triggered_params(&self, action: &Action) -> Vec<(u8, VarId)> {
         action

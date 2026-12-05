@@ -1,24 +1,55 @@
-// The use-case level of the order (#683): placing and confirming are one step each.
-// refines_order_protocol.rdra refines it with a request/ack protocol.
+// The use-case level of the order (#683): placing, paying and confirming are one step each.
+// refines_order_protocol.rdra refines it with a request/ack protocol, and `rdra-ish refines`
+// transfers this model's rules to it: a draft order is never paid, and after Confirm the
+// order is confirmed; and its safety properties: a paid order stays paid, and no order is
+// confirmed before it is paid. Under the protocol's variant it transfers this model's
+// liveness too: a placed order is confirmed in the end, and so is every order.
 entity Order "Order" {
   id: Int @pk
   status: Enum(draft, placed, confirmed) @default(draft)
+  paid: Bool @default(false)
 }
 
 usecase Open "Open an order"
 usecase Place "Place the order"
+usecase Pay "Pay for the order"
 usecase Confirm "Confirm the order"
 
 buc BucOrder "Order"
 contains(BucOrder, Open)
 contains(BucOrder, Place)
+contains(BucOrder, Pay)
 contains(BucOrder, Confirm)
 
 creates(Open, Order)
 updates(Place, Order)
+updates(Pay, Order)
 updates(Confirm, Order)
+
+condition Placed "The order is placed"
+holds(Placed, Order.status == placed)
+applies_to(Placed, Pay)
+
+condition Paid "The order is paid"
+holds(Paid, Order.paid == true)
+applies_to(Paid, Confirm)
+
+sets(Pay, Order.paid == true)
 
 transitions(Place, Order.status, draft -> placed)
 transitions(Confirm, Order.status, placed -> confirmed)
 
+forbidden(Order, Order.status == draft, Order.paid == true)
 after(Confirm).assert(Order.status == confirmed)
+
+property PaidStaysPaid
+  stable(Order.paid == true)
+
+property PaidBeforeConfirmed
+  precedes(Order.paid == true, Order.status == confirmed)
+
+property PlacedConfirmed
+  leads_to(Order.status == placed, Order.status == confirmed)
+
+property OrderConfirmed
+  eventually(Order.status == confirmed)

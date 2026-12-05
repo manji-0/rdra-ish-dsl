@@ -223,6 +223,7 @@ pub(in crate::lifecycle::prove) fn step_faults(
             &s,
             |_| false,
             &mut scratch,
+            None,
             |act, params, t| {
                 let a = act.index();
                 if !steps[a].paired || fault.is_some() {
@@ -485,7 +486,7 @@ fn domain_values(ts: &TransitionSystem, var: VarId) -> Vec<Val> {
 }
 
 /// The structure of a state, or of a step (z3.md, Definition 1).
-pub(super) struct Model<'a> {
+pub(in crate::lifecycle::prove) struct Model<'a> {
     twin: &'a TransitionSystem,
     s: &'a StateSlice,
     t: Option<&'a StateSlice>,
@@ -494,12 +495,32 @@ pub(super) struct Model<'a> {
 }
 
 impl<'a> Model<'a> {
-    pub(super) fn of(twin: &'a TransitionSystem, s: &'a StateSlice) -> Model<'a> {
+    pub(in crate::lifecycle::prove) fn of(
+        twin: &'a TransitionSystem,
+        s: &'a StateSlice,
+    ) -> Model<'a> {
         Model {
             twin,
             s,
             t: None,
             params: &[],
+            fresh: Vec::new(),
+        }
+    }
+
+    /// The structure of the move `s →params t`, with no fresh constants: for terms that read
+    /// the pre-state, the successor and the params only (`refine.rs`).
+    pub(in crate::lifecycle::prove) fn step(
+        twin: &'a TransitionSystem,
+        s: &'a StateSlice,
+        params: &'a [u8],
+        t: &'a StateSlice,
+    ) -> Model<'a> {
+        Model {
+            twin,
+            s,
+            t: Some(t),
+            params,
             fresh: Vec::new(),
         }
     }

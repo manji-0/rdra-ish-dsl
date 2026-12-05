@@ -26,6 +26,7 @@ use std::fmt::Write as _;
 use std::num::NonZeroU8;
 
 use super::Bounds;
+use crate::model::ColumnType;
 
 /// A xorshift generator: the same seed gives the same model on every platform.
 struct Rng(u64);
@@ -1167,4 +1168,273 @@ pub(super) fn path_model(seed: u64) -> (String, Bounds) {
     }
     let n = NonZeroU8::new(1 + u8::from(two)).expect("n > 0");
     (g.vars + &g.src, Bounds::uniform(n, int_max as u8))
+}
+
+/// One `@per` entity of `per_pair`: its name, its parent, the values its `status` declares
+/// (`None`: no `status`, so `@per` adds `none` and `issued`), and whether it has a Bool `f`.
+struct PerEnt {
+    name: &'static str,
+    parent: &'static str,
+    declared: Option<Vec<String>>,
+    flag: bool,
+}
+
+impl PerEnt {
+    /// Every value of its `status` after the expansion, `none` first.
+    fn values(&self) -> Vec<String> {
+        let mut out = vec!["none".to_string()];
+        match &self.declared {
+            Some(vs) => out.extend(vs.iter().cloned()),
+            None => out.push("issued".to_string()),
+        }
+        out
+    }
+
+    /// The declaration as written with `@per`.
+    fn sugar(&self) -> String {
+        let mut s = format!(
+            "entity {0} \"{0}\" @per({1}) {{\n  id: Int @pk\n",
+            self.name, self.parent
+        );
+        if let Some(vs) = &self.declared {
+            let _ = writeln!(s, "  status: Enum({})", vs.join(", "));
+        }
+        if self.flag {
+            s.push_str("  f: Bool\n");
+        }
+        s.push_str("}\n");
+        s
+    }
+
+    /// The declaration as the explicit encoding, written by hand: `none "Not issued"` first
+    /// and `@default(none)` on the status (added after the other columns when none is
+    /// declared), and the 1:1 key right after the declaration.
+    fn explicit(&self) -> String {
+        let status = match &self.declared {
+            Some(vs) => format!("Enum(none \"Not issued\", {})", vs.join(", ")),
+            None => "Enum(none \"Not issued\", issued \"Issued\")".to_string(),
+        };
+        let mut s = format!("entity {0} \"{0}\" {{\n  id: Int @pk\n", self.name);
+        if self.declared.is_some() {
+            let _ = writeln!(s, "  status: {status} @default(none)");
+        }
+        if self.flag {
+            s.push_str("  f: Bool\n");
+        }
+        if self.declared.is_none() {
+            let _ = writeln!(s, "  status: {status} @default(none)");
+        }
+        let _ = writeln!(s, "}}\nrelate({}, {}, 1:1)", self.name, self.parent);
+        s
+    }
+}
+
+/// A random model with `@per` (#689), in two spellings: with the sugar, and as the explicit
+/// encoding docs/theory/semantics.md ("Entities per parent") expands it to, written out here
+/// by hand rather than by `analysis::per`. `A` is an entity of `model`'s columns, created,
+/// updated and deleted at random; `B @per(A)`, and at times `C @per(B)` (nested) or
+/// `C @per(A)` (a sibling of `B`). Use cases move a `@per` entity's status by `transitions`
+/// arms (with `.when` on the row, and guards on the parent), set its flag, and at times write
+/// `B` and `A` in one step; rules compare the status and the flag. Bounds: one or two
+/// instances, Int range 0..=1 or 0..=2.
+pub(super) fn per_pair(seed: u64) -> (String, String, Bounds) {
+    let mut rng = Rng::new(seed ^ 0x5045_5221);
+    let int_max = 1 + rng.below(2);
+    let mut g = Gen {
+        rng,
+        int_max,
+        src: String::new(),
+        conds: 0,
+        variants: false,
+        vars: String::new(),
+    };
+    let a_cols = g.entity("A");
+    let a_decl = std::mem::take(&mut g.src);
+    let mut pers = vec![("B", "A")];
+    match g.rng.below(3) {
+        0 => pers.push(("C", "B")),
+        1 => pers.push(("C", "A")),
+        _ => {}
+    }
+    let pers: Vec<PerEnt> = (pers.into_iter())
+        .map(|(name, parent)| PerEnt {
+            name,
+            parent,
+            declared: g.rng.chance(75).then(|| {
+                let k = 1 + g.rng.below(2);
+                (1..=k).map(|i| format!("v{i}")).collect()
+            }),
+            flag: g.rng.chance(30),
+        })
+        .collect();
+
+    if g.rng.chance(40) {
+        let _ = writeln!(g.src, "usecase MakeA \"make\"\ncreates(MakeA, A)");
+    }
+    let _ = writeln!(g.src, "usecase UpA \"up\"\nupdates(UpA, A)");
+    g.sets("UpA", "A", &a_cols, &a_cols);
+    if g.rng.chance(20) {
+        let _ = writeln!(g.src, "usecase DelA \"del\"\ndeletes(DelA, A)");
+    }
+    let status_cond = |g: &mut Gen, e: &PerEnt| -> String {
+        g.conds += 1;
+        let name = format!("C{}", g.conds);
+        let v = g.rng.pick(&e.values()).clone();
+        let _ = writeln!(g.src, "condition {name} \"c\"");
+        let _ = writeln!(g.src, "holds({name}, {}.status == {v})", e.name);
+        name
+    };
+    let arms = |g: &mut Gen, uc: &str, e: &PerEnt| {
+        let values = e.values();
+        for _ in 0..1 + g.rng.below(2) {
+            let (a, b) = (g.rng.pick(&values).clone(), g.rng.pick(&values).clone());
+            let when = match g.rng.chance(30) {
+                true => format!(".when({})", status_cond(g, e)),
+                false => String::new(),
+            };
+            let _ = writeln!(
+                g.src,
+                "transitions({uc}, {}.status, {a} -> {b}){when}",
+                e.name
+            );
+        }
+    };
+    for e in &pers {
+        for u in 0..1 + g.rng.below(2) {
+            let uc = format!("Up{}{u}", e.name);
+            let _ = writeln!(g.src, "usecase {uc} \"up\"\nupdates({uc}, {})", e.name);
+            if !e.flag || g.rng.chance(70) {
+                arms(&mut g, &uc, e);
+            } else {
+                let v = g.rng.chance(50);
+                let _ = writeln!(g.src, "sets({uc}, {}.f == {v})", e.name);
+            }
+            if g.rng.chance(40) {
+                // A guard on the parent row, through the key.
+                let c = match pers.iter().find(|p| p.name == e.parent) {
+                    Some(parent) => status_cond(&mut g, parent),
+                    None => g.condition("A", &a_cols),
+                };
+                let _ = writeln!(g.src, "applies_to({c}, {uc})");
+            }
+        }
+        let values = e.values();
+        for _ in 0..1 + g.rng.below(2) {
+            let i = g.rng.below(values.len());
+            let (v, w) = (&values[i], &values[(i + 1) % values.len()]);
+            let line = match g.rng.below(3) {
+                0 => format!("forbidden({}, status == {v})", e.name),
+                1 if e.flag => format!("invariant({}).when(status == {v}).then(f == true)", e.name),
+                _ => format!("required({}, status in ({v}, {w}))", e.name),
+            };
+            let _ = writeln!(g.src, "{line}");
+        }
+    }
+    if g.rng.chance(30) {
+        let _ = writeln!(
+            g.src,
+            "usecase Pair \"pair\"\nupdates(Pair, B)\nupdates(Pair, A)"
+        );
+        arms(&mut g, "Pair", &pers[0]);
+        g.sets("Pair", "A", &a_cols, &a_cols);
+    }
+    g.rule("A", &a_cols);
+    let n = NonZeroU8::new(1 + g.rng.below(2) as u8).expect("n > 0");
+    let bounds = Bounds::uniform(n, int_max as u8);
+    let sugar: String = pers.iter().map(PerEnt::sugar).collect();
+    let explicit: String = pers.iter().map(PerEnt::explicit).collect();
+    (
+        format!("{a_decl}{sugar}{}", g.src),
+        format!("{a_decl}{explicit}{}", g.src),
+        bounds,
+    )
+}
+
+/// `per_pair`'s model with `@per`.
+pub(super) fn per_model(seed: u64) -> (String, Bounds) {
+    let (sugar, _, bounds) = per_pair(seed);
+    (sugar, bounds)
+}
+
+/// A random model as `keyed_model` draws it, with one to four temporal properties of random
+/// forms appended: `always`, `eventually` and `leads_to` (with `.present()` at times),
+/// `stable`, `unchanged(..).when(..)`, `precedes` and `can_reach`, each over the Enum and Bool
+/// columns of one entity, or of the parent `A` and the child `B`, joined by `.along(B, A)` or
+/// over every pair of rows. `deep-check` holds the engine's verdicts on them to Lean's
+/// (`Deep/Temporal.lean`).
+pub(super) fn prop_model(seed: u64) -> (String, Bounds) {
+    let (mut src, b) = keyed_model(seed);
+    let mut rng = Rng::new(seed ^ 0x5052_4F50);
+    let Some(model) = super::try_model(&src) else {
+        return (src, b);
+    };
+    // Per entity: its name, its atoms `E.c == v` over Enum and Bool columns, and those columns.
+    let mut atoms: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    for (_, e) in model.entities.iter() {
+        let mut xs = Vec::new();
+        let mut cols = Vec::new();
+        for c in (e.columns.iter()).filter(|c| !c.is_pk) {
+            match &c.col_type {
+                ColumnType::Enum(vs) => {
+                    cols.push(c.name.clone());
+                    xs.extend(vs.iter().map(|v| format!("{}.{} == {v}", e.id, c.name)));
+                }
+                ColumnType::Bool => {
+                    cols.push(c.name.clone());
+                    xs.push(format!("{}.{} == true", e.id, c.name));
+                    xs.push(format!("{}.{} == false", e.id, c.name));
+                }
+                _ => {}
+            }
+        }
+        if !xs.is_empty() {
+            atoms.push((e.id.clone(), xs, cols));
+        }
+    }
+    if atoms.is_empty() {
+        return (src, b);
+    }
+    let pair: Option<Vec<usize>> = ["A", "B"]
+        .iter()
+        .map(|n| atoms.iter().position(|a| a.0 == *n))
+        .collect();
+    for i in 0..1 + rng.below(4) {
+        let ents = match &pair {
+            Some(p) if rng.chance(35) => p.clone(),
+            _ => vec![rng.below(atoms.len())],
+        };
+        let op = |rng: &mut Rng| -> String {
+            let atom = |rng: &mut Rng| {
+                let e = ents[rng.below(ents.len())];
+                rng.pick(&atoms[e].1).clone()
+            };
+            let x = atom(rng);
+            match rng.below(5) {
+                0 => format!("{x} and {}", atom(rng)),
+                1 => format!("{x} or {}", atom(rng)),
+                _ => x,
+            }
+        };
+        let present = if rng.chance(30) { ".present()" } else { "" };
+        let form = match rng.below(7) {
+            0 => format!("always({})", op(&mut rng)),
+            1 => format!("eventually({}){present}", op(&mut rng)),
+            2 => format!("leads_to({}, {}){present}", op(&mut rng), op(&mut rng)),
+            3 => format!("stable({})", op(&mut rng)),
+            4 => {
+                let e = &atoms[ents[rng.below(ents.len())]];
+                let c = rng.pick(&e.2).clone();
+                format!("unchanged({}.{c}).when({})", e.0, op(&mut rng))
+            }
+            5 => format!("precedes({}, {})", op(&mut rng), op(&mut rng)),
+            _ => format!("can_reach({})", op(&mut rng)),
+        };
+        let along = if ents.len() == 2 && rng.chance(70) {
+            ".along(B, A)"
+        } else {
+            ""
+        };
+        let _ = writeln!(src, "property GenP{i} {form}{along}");
+    }
+    (src, b)
 }

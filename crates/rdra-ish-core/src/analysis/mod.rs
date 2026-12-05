@@ -13,8 +13,9 @@ mod fk;
 mod index_advice;
 mod instance;
 mod metadata;
+pub(crate) mod per;
 mod predicate_process;
-mod property;
+pub(crate) mod property;
 mod qref_util;
 mod query;
 
@@ -47,6 +48,8 @@ pub fn build_model_items_with_scopes(
         ..SemanticModel::default()
     };
     let mut diags: Vec<Diagnostic> = vec![];
+    let (expanded, per_sites) = per::expand(items, &mut diags);
+    let items: &[(SourceId, Item)] = &expanded;
 
     // Variations first: entity columns resolve their type name against them.
     for variations_pass in [true, false] {
@@ -85,6 +88,7 @@ pub fn build_model_items_with_scopes(
     constraint::check_quantifier_paths(&mut model, &mut diags);
     resolve_along_links(&mut model, &mut diags);
     check_join_selectors(&model, &mut diags);
+    per::check(&mut model, &per_sites, &mut diags);
     diags.extend(crate::event_flow::api_route_diagnostics(&model));
     diags.extend(crate::publication::publication_diagnostics(&model));
 

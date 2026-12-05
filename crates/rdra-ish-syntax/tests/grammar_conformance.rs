@@ -743,8 +743,13 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
         if case % 4 == 0 {
             // An entity of columns, whose annotations a random item rarely reaches without an
             // error elsewhere.
-            gen.out
-                .extend(["entity", "E", "\"e\"", "{"].map(String::from));
+            // `@per(..)`, which only an entity takes, half the time.
+            gen.out.extend(["entity", "E", "\"e\""].map(String::from));
+            if gen.rng.below(2) == 0 {
+                let per = g.rules["per"].clone();
+                gen.emit(&per, 1);
+            }
+            gen.out.push("{".to_string());
             for _ in 0..1 + gen.rng.below(3) {
                 let column = g.rules["column"].clone();
                 gen.emit(&column, 1);

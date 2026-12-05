@@ -56,7 +56,7 @@ earlier definition on a tie (logos):
 | Comment | `//[^\n]*`, and `/*` up to and including the first `*/` (`token.rs::block_comment`) |
 | Keywords | `module`, `import`, `as`, the 25 kind words (`actor` … `condition`), `property`, `and`, `or`, `not`, `now` |
 | Type words | `Int`, `String`, `Money`, `DateTime`, `Date`, `Bool`, `Decimal`, `Enum` |
-| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@derived`, `@end`, `@generated`, `@on_update`, `@version` |
+| Annotations | `@pk`, `@unique`, `@index`, `@check`, `@null`, `@default`, `@label`, `@soft_delete`, `@history`, `@tenant`, `@derived`, `@end`, `@generated`, `@on_update`, `@version`, `@per` |
 | Punctuation | `{` `}` `(` `)` `,` `::` `:` `..` `.` `*` `+` `-` `->` `<=` `>=` `==` `!=` `<` `>` `\/` `/\` `~` |
 | Identifier | `[A-Za-z_][A-Za-z0-9_]*`, unless it is a keyword or a type word |
 | String | `"[^"]*"`: no escapes, may span lines, the quotes are not part of its value |
@@ -89,7 +89,8 @@ import       ← "import" dotted ( "." "{" sep(select, ",") "}"    import_decl
                                / "as" IDENT )?
 select       ← IDENT ("as" IDENT)?                               select_item
 
-instance     ← KIND IDENT STRING description? clause* body?      instance_decl
+instance     ← KIND IDENT STRING description? clause* per? body?   instance_decl
+per          ← "@per" "(" qref ")"                           instance_decl
 description  ← 'description' metavalue
 clause       ← CLAUSEWORD metavalue / 'required' ('true' / 'false')
                / 'acceptance' 'criteria'? metavalue              metadata.rs::metadata_clause
@@ -183,7 +184,7 @@ when more of the file follows; a `try_map` that failed the parse let a later tok
 | `@end(...)` | an empty list | `parser.rs::annotation` |
 | `@check(...)`, `@derived(...)` | a quoted expression (the form of earlier versions) | `parser.rs::expr_annotation` |
 | `Enum(...)` | no value | `parser.rs::col_type` |
-| `instance` | a `variation` without values, with columns, or with a value twice; values on any other kind | `parser.rs::instance_decl`, `check_variation_values` |
+| `instance` | a `variation` without values, with columns, or with a value twice; values on any other kind; `@per(...)` on any kind but `entity` | `parser.rs::instance_decl`, `check_variation_values` |
 | `instance` | `baseline` on a kind other than `goal`; `slo`, `availability`, `resilience`, `audit`, `logging`, `retention`, `privacy` on a `goal` | `parser.rs::check_goal_metadata` |
 | `clause` | `acceptance` and `acceptance criteria` (removed spellings) | `metadata.rs::metadata_clause` |
 | `chain` | `actor` / `system` as a bare word outside `.caller(...)`; a bare integer outside `.counted`, `.at_most`, `.at_least`, `.exactly`; a `branch` outside `.along(...)`, or before its last argument | `parser.rs::chain_call` |

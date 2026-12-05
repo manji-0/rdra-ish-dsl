@@ -7,11 +7,90 @@
 //! run as a tool error naming the action and the var (a debug or `shadow` build panics with
 //! `shadow:`).
 
+use std::cell::RefCell;
+
 use crate::lifecycle::expr::{State, StateSlice};
-use crate::lifecycle::types::{Action, Value, VarId};
+use crate::lifecycle::narrow::id32;
+use crate::lifecycle::types::{Action, Arm, Choice, Value, VarId};
 use crate::lifecycle::TransitionSystem;
 
 use super::plan::Plan;
+
+#[cfg(feature = "shadow")]
+mod reference;
+
+thread_local! {
+    /// The state a fork puts back after each combination (`Successor::fork`), kept from one
+    /// fork to the next.
+    static BASE: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// A choice an action's effects leave open: a slot of a var, the param that binds it, and
+/// the values it may take.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fork<'a> {
+    pub var: VarId,
+    pub param: u8,
+    pub slot: usize,
+    pub values: Values<'a>,
+}
+
+impl Fork<'_> {
+    /// A placeholder, for an array of forks not yet made.
+    pub const NONE: Fork<'static> = Fork {
+        var: VarId(0),
+        param: 0,
+        slot: 0,
+        values: Values::Listed(&[]),
+    };
+}
+
+/// The values of a `Fork`, read where the action holds them: the `to` of each arm of a
+/// transition whose `from` is the slot's value, or the values of a choice, in order.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Values<'a> {
+    Arms {
+        arms: &'a [Arm],
+        from: Value,
+    },
+    Listed(&'a [Choice]),
+    #[cfg(test)]
+    Raw(&'a [Value]),
+}
+
+impl<'a> Values<'a> {
+    /// The index of the first value, `None` when there is none.
+    fn first(self) -> Option<usize> {
+        self.from(0)
+    }
+
+    /// The index of the value after the one at `i`.
+    fn after(self, i: usize) -> Option<usize> {
+        self.from(i + 1)
+    }
+
+    /// The index of the first value at `i` or past it.
+    fn from(self, i: usize) -> Option<usize> {
+        match self {
+            Values::Arms { arms, from } => (arms.get(i..)?.iter())
+                .position(|arm| arm.from == from)
+                .map(|k| i + k),
+            Values::Listed(values) => (i < values.len()).then_some(i),
+            #[cfg(test)]
+            Values::Raw(values) => (i < values.len()).then_some(i),
+        }
+    }
+
+    /// The value at index `i`.
+    fn at(self, i: usize) -> Value {
+        match self {
+            Values::Arms { arms, .. } => arms[i].to,
+            Values::Listed(values) => values[i].value,
+            #[cfg(test)]
+            Values::Raw(values) => values[i],
+        }
+    }
+}
 
 /// A successor of `s` under one action, started as a copy of `s`, and where it goes once its
 /// effects are applied (`found`).
@@ -20,6 +99,10 @@ pub(super) struct Successor<'a, F: FnMut(&mut State)> {
     action: &'a Action,
     writes: &'a [bool],
     found: F,
+    /// When the step is being recorded for the step cache (`step_cache.rs`): every cell a
+    /// write lands on, in order, a fork's cells included, so that `found` can read which
+    /// cells the step wrote.
+    log: Option<&'a RefCell<Vec<u32>>>,
 }
 
 impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
@@ -37,7 +120,13 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
             action,
             writes: &plan.writes,
             found,
+            log: None,
         }
+    }
+
+    /// The same successor, with every cell a write lands on appended to `log`.
+    pub fn logged(self, log: Option<&'a RefCell<Vec<u32>>>) -> Self {
+        Successor { log, ..self }
     }
 
     /// Writes `value` to slot `slot` of `var`, once that cell is checked to be one the action
@@ -46,6 +135,9 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
     pub fn set(&mut self, ts: &TransitionSystem, var: VarId, slot: usize, value: Value) {
         let cell = self.cell(ts, var, slot);
         self.next.0[cell] = value.0;
+        if let Some(log) = self.log {
+            log.borrow_mut().push(id32(cell));
+        }
     }
 
     /// Hands the successor to `found`.
@@ -53,24 +145,66 @@ impl<'a, F: FnMut(&mut State)> Successor<'a, F> {
         (self.found)(self.next)
     }
 
-    /// Hands `found` one successor per combination of the `choices`' values, each written as
-    /// `set` writes: per choice, a var, a slot of it and the values it may take.
-    pub fn fork(mut self, ts: &TransitionSystem, choices: Vec<(VarId, usize, Vec<Value>)>) {
-        let mut out = vec![self.next.clone()];
-        for (var, slot, values) in choices {
-            let cell = self.cell(ts, var, slot);
-            out = out
-                .into_iter()
-                .flat_map(|st| {
-                    values.iter().map(move |v| {
-                        let mut st = st.clone();
-                        st.0[cell] = v.0;
-                        st
-                    })
-                })
-                .collect();
+    /// Hands `found` one successor per combination of the `forks`' values, the first fork's
+    /// varying slowest, each written as `set` writes. The combinations are made in place, in
+    /// the one state under `self`: per combination the forks' cells are written, the state is
+    /// handed on, and the state as it was before the forks, which `found` may have changed, is
+    /// put back. Every fork's cell is checked before any successor is handed on, and a fork
+    /// with no values leaves none. A `shadow` build holds the successors to
+    /// `successor/reference.rs`, which builds each in a state of its own.
+    pub fn fork(mut self, ts: &TransitionSystem, forks: &[Fork<'_>]) {
+        // Per fork: its cell, and the index of the value it holds now.
+        const FEW: usize = 8;
+        let mut few = [(0usize, 0usize); FEW];
+        let mut many = Vec::new();
+        let at = match forks.len() {
+            n @ 0..=FEW => &mut few[..n],
+            n => {
+                many.resize(n, (0, 0));
+                &mut many[..]
+            }
+        };
+        let mut empty = false;
+        for (fork, (cell, i)) in forks.iter().zip(at.iter_mut()) {
+            *cell = self.cell(ts, fork.var, fork.slot);
+            if let Some(log) = self.log {
+                log.borrow_mut().push(id32(*cell));
+            }
+            match fork.values.first() {
+                Some(first) => *i = first,
+                None => empty = true,
+            }
         }
-        out.iter_mut().for_each(&mut self.found);
+        #[cfg(feature = "shadow")]
+        let (want, mut got) = (reference::forked(ts, self.next, forks), Vec::new());
+        if !empty {
+            let mut base = BASE.take();
+            base.clear();
+            base.extend_from_slice(&self.next.0);
+            'combinations: loop {
+                for (fork, &(cell, i)) in forks.iter().zip(at.iter()) {
+                    self.next.0[cell] = fork.values.at(i).0;
+                }
+                #[cfg(feature = "shadow")]
+                got.push(self.next.clone());
+                (self.found)(self.next);
+                self.next.0.copy_from_slice(&base);
+                // The last fork varies fastest.
+                for (fork, (_, i)) in forks.iter().zip(at.iter_mut()).rev() {
+                    match fork.values.after(*i) {
+                        Some(next) => {
+                            *i = next;
+                            continue 'combinations;
+                        }
+                        None => *i = fork.values.first().expect("a fork with values"),
+                    }
+                }
+                break;
+            }
+            BASE.set(base);
+        }
+        #[cfg(feature = "shadow")]
+        reference::check_forked(self.action, &got, &want);
     }
 
     /// The state byte slot `slot` of `var` is held in, checked to be one `action_writes`
@@ -227,11 +361,60 @@ mod tests {
         };
         let fork = |v: VarId| {
             step(&ts, 0, &s, |next| {
-                next.fork(&ts, vec![(v, 0, vec![Value(1), Value(2)])])
+                next.fork(&ts, &[raw(v, &[Value(1), Value(2)])])
             })
         };
         assert_eq!(fork(var(true)).map(|got| got.len()), Ok(2));
         let e = fork(var(false)).expect_err("a choice on a cell the action does not write");
         assert!(e.contains("which action_writes leaves out"), "{e}");
+    }
+
+    /// A fork on slot 0 of `var`, of `values`.
+    fn raw(var: VarId, values: &[Value]) -> Fork<'_> {
+        Fork {
+            var,
+            param: 0,
+            slot: 0,
+            values: Values::Raw(values),
+        }
+    }
+
+    /// `Successor::fork` hands on every combination of its forks' values, the first fork's
+    /// varying slowest, each from the state as it was before the forks whatever the one
+    /// before it was changed to, and none when a fork has no values.
+    #[test]
+    fn a_fork_hands_on_each_combination_from_the_state_before_it() {
+        let (ts, s) = systems().remove(1);
+        let (a, plan) = (ts.plans().iter().enumerate())
+            .find(|(_, p)| p.writes.iter().filter(|w| **w).count() >= 3)
+            .expect("an action that writes three cells");
+        let written: Vec<VarId> = (ts.var_ids())
+            .filter(|v| plan.writes[ts.offset(*v)])
+            .collect();
+        let (x, y) = (written[0], written[1]);
+        let other = (0..ts.width)
+            .find(|&c| plan.writes[c] && c != ts.offset(x) && c != ts.offset(y))
+            .expect("a third written cell");
+        let run = |forks: &[Fork<'_>]| {
+            let mut got = Vec::new();
+            let mut scratch = s.clone();
+            let found = |next: &mut State| {
+                got.push((next.0[ts.offset(x)], next.0[ts.offset(y)], next.0[other]));
+                // A change `found` makes is gone by the next combination.
+                next.0[other] ^= 0x55;
+            };
+            Successor::start(&s, &mut scratch, &ts.actions[a], plan, found).fork(&ts, forks);
+            got
+        };
+        let b = s.0[other];
+        let got = run(&[
+            raw(x, &[Value(1), Value(2)]),
+            raw(y, &[Value(3), Value(4), Value(5)]),
+        ]);
+        assert_eq!(
+            got,
+            [(1, 3), (1, 4), (1, 5), (2, 3), (2, 4), (2, 5)].map(|(p, q)| (p, q, b))
+        );
+        assert!(run(&[raw(x, &[Value(1)]), raw(y, &[])]).is_empty());
     }
 }

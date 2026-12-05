@@ -8,6 +8,7 @@ use crate::analysis_diag::push_error;
 use crate::diagnostics::*;
 use crate::location::DiagCtxt;
 use crate::model::*;
+use crate::predicate::Predicate;
 use crate::SourceId;
 use rdra_ish_syntax::ast::*;
 
@@ -33,7 +34,11 @@ pub(super) fn resolve_queries(
         let resolved: Vec<Option<NodeRef>> = pred
             .args
             .iter()
-            .map(|a| resolve_arg(model, a, ctx, &mut quiet))
+            .zip(Predicate::Reads.signature())
+            .map(|(a, kinds)| {
+                let kinds: Vec<&str> = kinds.iter().filter_map(|k| k.node()).collect();
+                resolve_arg(model, a, &kinds, ctx, &mut quiet)
+            })
             .collect();
         let (Some(Some(source)), Some(Some(NodeRef::Entity(entity)))) =
             (resolved.first(), resolved.get(1))
