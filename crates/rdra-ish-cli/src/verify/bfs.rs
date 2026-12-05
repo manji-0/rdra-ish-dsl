@@ -6,10 +6,9 @@ use super::WholeRun;
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut, NotChecked, OrbitRun,
-    PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope, Selection, Severity, StateDiag,
-    StoredRun, Target, TargetExploration, TransitionSystem, Undecided, CLOSURE_MOVES,
-    CLOSURE_STATES,
+    Caps, Checks, ComponentRun, Diag, EntId, HavocCut, NotChecked, OrbitRun, PropertyVerdict,
+    QuotientCache, Recheck, RunEnd, Scope, Selection, Severity, StateDiag, StoredRun, Target,
+    TargetExploration, TransitionSystem, Undecided,
 };
 use rdra_ish_core::{in_parallel, ResolvedProgram, SemanticModel};
 use std::collections::BTreeSet;
@@ -354,9 +353,6 @@ pub(super) enum BfsCone {
         /// The largest store a plain run asked `Caps::memory` to cover
         /// (`ComponentRun::peak`); 0 for a run up to symmetry.
         peak: u64,
-        /// The closure check of a complete plain run (`ComponentRun::closure`): a fault makes
-        /// the verdict a tool error, and a run past its cap says so on the cone's line.
-        closure: Closure,
         /// Why the proof, which proved every check of this cone stopped at the memory limit,
         /// does not decide it: no explored state was read for part of the proof's kept set
         /// (`prove::Held`). `None` when the proof was not asked to decide the cone.
@@ -446,20 +442,15 @@ impl BfsCone {
     /// The verdict of `run`, a run of `cone`'s system.
     pub(super) fn of(ts: &TransitionSystem, cone: &ConeSystem, run: &ComponentRun) -> BfsCone {
         let mut out = Self::of_parts(ts, cone, run.checks(), &run.diags, run.end());
-        if let BfsCone::Ran {
-            states,
-            peak,
-            closure,
-            faults,
-            ..
-        } = &mut out
-        {
+        if let BfsCone::Ran { states, peak, .. } = &mut out {
             *states = run.states.len();
             *peak = run.peak;
-            // A run whose violation did not lift is a tool error already.
-            if faults.is_empty() {
-                *closure = closure_of(run);
-            }
+        }
+        // A `shadow` build holds a complete run to its closure check (N1, N5); a run whose
+        // violation did not lift is a tool error already.
+        #[cfg(feature = "shadow")]
+        if matches!(&out, BfsCone::Ran { faults, .. } if faults.is_empty()) {
+            run.shadow_closure(&format!("{:?}", cone.targets));
         }
         out
     }
@@ -505,7 +496,6 @@ impl BfsCone {
             memory: met_memory_limit(diags),
             orbits: None,
             peak: 0,
-            closure: Closure::Skipped(ClosureSkip::Incomplete),
             unchecked_proof: None,
             havoc: None,
         }
@@ -582,11 +572,7 @@ impl BfsCone {
     /// system's; `verdict` is what the run reports.
     pub(super) fn module_verdict(&self) -> Option<Outcome> {
         match self {
-            BfsCone::Ran {
-                faults, closure, ..
-            } if !faults.is_empty() || matches!(closure, Closure::Faults(_)) => {
-                Some(Outcome::ToolError)
-            }
+            BfsCone::Ran { faults, .. } if !faults.is_empty() => Some(Outcome::ToolError),
             BfsCone::Ran { found, end, .. } => match (found.is_empty(), end) {
                 (false, _) => Some(Outcome::Counterexample),
                 (true, RunEnd::Complete) => Some(Outcome::Ok),
@@ -604,12 +590,8 @@ impl BfsCone {
     /// stopped first or a violation is neither vouched for nor rechecked to hold.
     pub(super) fn verdict(&self) -> Option<Outcome> {
         // A violation that did not lift to the cone (claim N16) is a tool error first.
-        // So is a run whose stored graph fails its closure check.
-        if let BfsCone::Ran {
-            faults, closure, ..
-        } = self
-        {
-            if !faults.is_empty() || matches!(closure, Closure::Faults(_)) {
+        if let BfsCone::Ran { faults, .. } = self {
+            if !faults.is_empty() {
                 return Some(Outcome::ToolError);
             }
         }
@@ -667,7 +649,6 @@ impl BfsCone {
                 end,
                 orbits,
                 rechecks,
-                closure,
                 unchecked_proof,
                 havoc,
                 ..
@@ -685,11 +666,6 @@ impl BfsCone {
                     notes.push(
                         "stopped at the state cap (--max-states) or the memory limit".to_string(),
                     );
-                }
-                if let Closure::Skipped(ClosureSkip::Cap { .. }) = closure {
-                    notes.push(format!(
-                        "closure not checked: over {CLOSURE_STATES} states or {CLOSURE_MOVES} moves"
-                    ));
                 }
                 if let Some(why) = unchecked_proof {
                     notes.push(format!("not decided by proof: {why}"));
@@ -834,23 +810,6 @@ pub(super) fn recheck_cones(
             rechecks.push((name, recheck));
         }
     }
-}
-
-/// The closure check of `run`, a complete plain run of a safety cone, under its cap
-/// (`CLOSURE_STATES`, `CLOSURE_MOVES`). Under `RDRA_ISH_CLOSURE_STATS`, one line on stderr
-/// per run says what it read and how long it took.
-fn closure_of(run: &ComponentRun) -> Closure {
-    let start = std::time::Instant::now();
-    let closure = run.closure(CLOSURE_STATES, CLOSURE_MOVES);
-    if std::env::var_os("RDRA_ISH_CLOSURE_STATS").is_some() {
-        eprintln!(
-            "closure: {} states, {} moves read: {closure:?} in {} ms",
-            run.states.len(),
-            run.moves(),
-            start.elapsed().as_millis()
-        );
-    }
-    closure
 }
 
 /// The run met the memory limit, maybe only because the runs beside it held the rest.
@@ -1213,9 +1172,6 @@ pub(super) struct Safety {
     pub(super) capped: usize,
     /// Violations of reduced cones that do not lift to their cone (claim N16): tool errors.
     pub(super) faults: usize,
-    /// Cones whose stored graph fails its closure check (`ComponentRun::closure`): tool
-    /// errors.
-    pub(super) closure_faults: usize,
 }
 
 /// Prints each safety cone's run line and renders each violation with its BFS trace.
@@ -1244,20 +1200,6 @@ pub(super) fn report_bfs_cones(
                 );
             }
             out.faults += faults.len();
-        }
-        if let BfsCone::Ran {
-            closure: Closure::Faults(faults),
-            ..
-        } = cone
-        {
-            for f in faults {
-                eprintln!(
-                    "error[ClosureFault]: {} [{}]: {f}",
-                    job.module,
-                    job.checks.join(", ")
-                );
-            }
-            out.closure_faults += 1;
         }
         // A check several cones hold is reported once, from the first cone that breaks it, so
         // the count does not depend on how the cones overlap.
@@ -1290,9 +1232,7 @@ mod tests {
     fn a_violation_that_does_not_lift_makes_the_cone_a_tool_error() {
         use super::BfsCone;
         use crate::tlc_output::Outcome;
-        use rdra_ish_core::lifecycle::{
-            Closure, ClosureSkip, Diag, LassoFault, ModelRef, RunEnd, Site, StateDiag,
-        };
+        use rdra_ish_core::lifecycle::{Diag, LassoFault, ModelRef, RunEnd, Site, StateDiag};
 
         let fault = Diag {
             entities: Vec::new(),
@@ -1303,7 +1243,6 @@ mod tests {
             },
         };
         let cone = |faults: Vec<Diag>| BfsCone::Ran {
-            closure: Closure::Skipped(ClosureSkip::Incomplete),
             unchecked_proof: None,
             states: 7,
             found: Vec::new(),
@@ -1321,16 +1260,17 @@ mod tests {
         assert!(!faulty.passed());
     }
 
-    /// A complete run whose stored graph fails its closure check (`ComponentRun::closure`)
-    /// makes the cone a tool error, never `ok`, though it found no violation; a run past the
-    /// check's cap says so on its line and keeps its verdict.
+    /// A `shadow` build holds every complete plain run of a safety cone to its closure check
+    /// (`ComponentRun::shadow_closure`): a run that passed a rule one of its stored states
+    /// breaks panics with `shadow:`.
+    #[cfg(feature = "shadow")]
     #[test]
-    fn a_run_that_fails_its_closure_makes_the_cone_a_tool_error() {
+    #[should_panic(expected = "shadow: closure of")]
+    fn a_shadow_build_panics_on_a_run_that_fails_its_closure() {
+        use super::super::jobs::ConeSystem;
         use super::BfsCone;
-        use crate::tlc_output::Outcome;
-        use rdra_ish_core::lifecycle::{
-            Closure, ClosureClause, ClosureSkip, RunEnd, CLOSURE_MOVES, CLOSURE_STATES,
-        };
+        use rdra_ish_emit::tla::{self, PrintMode};
+        use std::collections::BTreeMap;
 
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let model = load_project(
@@ -1340,40 +1280,19 @@ mod tests {
         .expect("load check_unmet")
         .model;
         let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
-        let mut run = ts.run(Caps::VERIFY);
+        let cone = ConeSystem {
+            cone: ts.target_cone(Target::Invariant(0)),
+            targets: vec![Target::Invariant(0)],
+            names: tla::print(&ts, PrintMode::Safety, "Cone_Test").names,
+            system: ts.clone(),
+            steps: BTreeMap::new(),
+            havoc: None,
+        };
+        let mut run = ts.clone().run(Caps::VERIFY);
         assert!(run.complete);
         // The run's report of the rule it breaks, lost: a stored state breaks a rule it passed.
         run.diags.clear();
-        let closure = run.closure(CLOSURE_STATES, CLOSURE_MOVES);
-        let Closure::Faults(faults) = &closure else {
-            panic!("the closure check passed: {closure:?}");
-        };
-        assert_eq!(faults[0].clause, ClosureClause::Rule);
-        let cone = |closure: Closure| BfsCone::Ran {
-            closure,
-            states: run.states.len(),
-            found: Vec::new(),
-            faults: Vec::new(),
-            rechecks: Vec::new(),
-            end: RunEnd::Complete,
-            memory: false,
-            orbits: None,
-            peak: 0,
-            unchecked_proof: None,
-            havoc: None,
-        };
-        let faulty = cone(closure.clone());
-        assert_eq!(faulty.verdict(), Some(Outcome::ToolError));
-        assert_eq!(faulty.module_verdict(), Some(Outcome::ToolError));
-        assert!(!faulty.passed());
-        let capped = cone(Closure::Skipped(ClosureSkip::Cap {
-            states: run.states.len(),
-            moves: run.moves(),
-        }));
-        assert_eq!(capped.verdict(), Some(Outcome::Ok));
-        assert!(capped
-            .line("Cone_X", &["X".into()], &[])
-            .contains("closure not checked: over"));
+        BfsCone::of(&ts, &cone, &run);
     }
 
     /// Under a memory limit the entity pass releases each entity cone that stops, and the TLC
@@ -1409,7 +1328,7 @@ mod tests {
         use super::super::jobs::ConeSystem;
         use super::BfsCone;
         use crate::tlc_output::Outcome;
-        use rdra_ish_core::lifecycle::{Closure, ClosureSkip, RunEnd};
+        use rdra_ish_core::lifecycle::RunEnd;
         use rdra_ish_emit::tla::{self, PrintMode};
         use std::collections::{BTreeMap, BTreeSet};
 
@@ -1431,7 +1350,6 @@ mod tests {
             havoc: None,
         };
         let capped = || BfsCone::Ran {
-            closure: Closure::Skipped(ClosureSkip::Incomplete),
             unchecked_proof: None,
             havoc: None,
             states: 5,

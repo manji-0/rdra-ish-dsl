@@ -1,6 +1,7 @@
 # Checking positive verdicts at run time
 
-Status (2026-11-29): stage 1 is built (`core/explore/closure.rs`). Stage 4 is built but for
+Status (2026-12-06): stage 1 is built (`core/explore/closure.rs`) and runs in `shadow`
+builds, not in a release `verify`. Stage 4 is built but for
 reading the states of complete safety runs, and stage 5 on it (`core/prove/explored.rs`,
 `core/prove/encode/step_tv.rs`, `core/prove/encode/inductive_tv.rs`,
 `cli/verify/bfs.rs::decided_by_proof`): what is built is marked so below. Stages 2 and 3 are
@@ -10,8 +11,8 @@ A counterexample is checked before it prints: it replays through the step relati
 its check, and (C20) holds to the semantic reference (N16, T8). A liveness `ok` of a plain
 run is checked too: the search's witness is held to N9's criterion
 (`core/explore/liveness/certify.rs::ComponentRun::search_faults`), and up to symmetry to
-A23's (`core/explore/orbit/liveness/certify.rs::Product::search_faults`). Before stage 1, a
-safety `ok` and a `proved` had no such check: [residual risk 2](../theory/README.md#residual-risks),
+A23's (`core/explore/orbit/liveness/certify.rs::Product::search_faults`). A release build
+gives a safety `ok` and a `proved` no such check: [residual risk 2](../theory/README.md#residual-risks),
 claims T8 and B16, and C24 of [certificate-plan.md](./certificate-plan.md). This note lists
 what those verdicts rest on, and the stages that close the gap.
 
@@ -22,22 +23,26 @@ A path with neither prefix is under `core/`.
 ## What an `ok` and a `proved` rest on
 
 A safety cone's `ok` is `BfsCone::verdict` (`cli/verify/bfs.rs`) returning `Outcome::Ok`.
-It rests on these facts. Before stage 1, none had a run-time check of the verdict itself.
+It rests on these facts. A release build checks none of them on the verdict itself; stage 1
+does for facts 1 and 2 in a `shadow` build.
 
 1. **N1, the stored graph is closed.** A complete run stores every reachable state:
    `core/explore/bfs.rs::Bfs::go`, `::explore`, `::admit_packed`, with membership in the
-   packed table `core/explore/arena.rs::Seen` (`table.rs`, `segments.rs`). The checks that
-   existed are partial. Every growth of the table is held to the indices it refiles
+   packed table `core/explore/arena.rs::Seen` (`table.rs`, `segments.rs`). The loop is
+   proved over an abstract step function and an abstract exact set
+   (`proofs/lean/RdraIsh/BfsClosure.lean`). The table's part, the exact set, is checked in
+   part. Every growth of the table is held to the indices it refiles
    (`table.rs::check_grown`, every build). Every row is looked up at its own index
    (`Seen::check_rows`, debug and `shadow` builds only). Kani covers the shared table's
    insert and look-up (C30). The move enumeration is held to its reference twin
    (`explore/moves/reference.rs::enabled_bindings`, debug and `shadow` only). A release
-   look-up that misses, or a worker that drops a move, stores less than `Reach(T)` and gives
-   a wrong `ok`.
+   look-up that misses past Kani's bounds, or a worker that drops a move, stores less than
+   `Reach(T)` and gives a wrong `ok`; stage 1 catches either in a `shadow` build.
 2. **N5, the rules hold on every stored state.** `Bfs::check_invariants` evaluates every
    rule the run reads (`Checks::reads`) on each admitted state, and `Bfs::check_after`
    evaluates each `after` assertion on each move with `s' != s` (`Bfs::take`). A rule that
-   one state is not evaluated on gives a wrong `ok`.
+   one state is not evaluated on gives a wrong `ok`. The loop's part is proved in Lean
+   (`BfsClosure.lean`), and the admission check's skip of a rule by N5's proof.
 3. **Verdict assembly.** `BfsCone::of_parts` keeps the run's violations, `module_verdict`
    and `verdict` read `found`, `rechecks` and the run's end, `recheck_cones` decides a
    violation the cone does not vouch for, and `Shared::decide_on` (`cli/verify/shared.rs`)
@@ -85,12 +90,17 @@ can remove a fact from this list. It cannot remove the builder, which every engi
 
 Each stage says what it establishes, what it does not, and its cost.
 
-### Stage 1: the closure of a complete run (built)
+### Stage 1: the closure of a complete run (built, run under `shadow`)
 
-`core/explore/closure.rs::ComponentRun::closure`, called from `cli/verify/bfs.rs::BfsCone::of`
-(through `closure_of`) on every complete run of a safety cone whose violations all lifted.
-The cone is plain or reduced, but not a run up to symmetry. This covers the cones a cone
-covers, and the cones `Shared::decide_on` decides.
+`core/explore/closure.rs::ComponentRun::closure`, called in a `shadow` build from
+`cli/verify/bfs.rs::BfsCone::of` (through `ComponentRun::shadow_closure`) on every complete run
+of a safety cone whose violations all lifted. The cone is plain or reduced, but not a run up
+to symmetry. This covers the cones a cone covers, and the cones `Shared::decide_on` decides.
+A release `verify` does not run it. The loop it checks is proved over an abstract step
+function and an abstract exact set (`proofs/lean/RdraIsh/BfsClosure.lean`, N1 and N5 of
+[native.md](../theory/native.md#explicit-state-exploration)), and the check holds each run of
+a `shadow` build to the facts that proof reads off the code. CI's shadow job runs that build
+over the samples and the corpus.
 
 - **Establishes.** Five clauses hold. `Initial`: every initial state is stored. `Successor`:
   every successor of every stored state is stored. `Duplicate`: no state is stored twice.
@@ -101,37 +111,26 @@ covers, and the cones `Shared::decide_on` decides.
   `arena::Seen`, the workers' moves, the parent edges or the edge list. On an unreduced
   system the moves are D13's as stated: every binding `bindings` lists whose pre-state
   guards hold (`pre_guards_hold`), every successor `successors` gives it, and only those
-  whose post-state guards hold (`eval`). The guard plans (`each_masked`, `Plan`) are not
-  used. Together these show facts 1 and 2 for that run. The stored set holds `Reach(T)`, so
-  no rule the run passed fails on a reachable state, whatever the table, the threads and
-  the BFS order did. A fault is a tool error: `error[ClosureFault]: <module> [<checks>]:
-  <clause>: ...`. The cone's verdict is `tool_error`, the cone covers no other cone, and the
-  run ends `tool_error`.
+  whose post-state guards hold (`eval`). The guard plans (`each_masked`, `Plan`) and the step
+  cache are not used. Together these show facts 1 and 2 for that run. The stored set holds
+  `Reach(T)`, so no rule the run passed fails on a reachable state, whatever the table, the
+  threads and the BFS order did. A fault panics with `shadow: closure of <targets>:
+  <clause>: ...`.
 - **Does not establish.** The check shares with the run the initial states
   (`initial_states`), the effects (`each_successor` through `successors`), and the
   evaluator (`eval`, `find_violation`). A builder or evaluator fault passes it. On a reduced
   system the moves are the reduced step BFS takes (`TransitionSystem::moves`), so the check
   shows that the reduced graph is complete. It does not show that the reduction keeps the
   cone's verdicts (fact 4). The check does not cover runs up to symmetry (fact 5), covered
-  inclusion (fact 6), anything about a proof (facts 7 to 9), a run a cap stopped, or a run
-  past its own cap.
-- **Cost and cap.** One more expansion of every stored state, run on the helpers the
-  process-wide BFS budget has left (`parallel::Helpers`). It also needs a second, unpacked
-  copy of the states in a hash set, about `width + 20` bytes a state, which the memory limit
-  does not count. Each recomputed move count so far equals the run's own (`moves`). The
-  check is skipped past `CLOSURE_STATES` (2^20) stored states or `CLOSURE_MOVES` (2^24)
-  moves read, and the cone's line then says `closure not checked: over 1048576 states or
-  16777216 moves`. Measured on 4 cores, release build, two runs each:
-  - patent-ops, `verify --no-prove` (z3 absent here; the header is `verify`): 7 of 8 safety
-    cones checked, the largest of 202,569 states in about 130 ms. One cone of 1,341,707
-    states is past the cap. Wall 2.0 to 2.2 s before, 2.4 s after; user CPU 4.5 to 4.7 s
-    before, 5.2 to 5.4 s after; max RSS unchanged. With a cap of 2^21 states that cone was
-    checked too, in about 1.0 s, and user CPU rose by 70%, which is why the cap is 2^20.
-  - oidc-auth at its header flags `--instance-count 1 --deny-undecided` (with `--no-prove`
-    for the same reason): 9 of 9 checked, wall 3.1 s before and 3.3 to 3.6 s after, user
-    CPU 5.1 s before and 5.8 to 6.2 s after.
-  `RDRA_ISH_CLOSURE_STATS=1` prints one stderr line per run with what the check read and
-  how long it took.
+  inclusion (fact 6), anything about a proof (facts 7 to 9), a run a cap stopped, a run past
+  its own cap, or any run of a release build.
+- **Cost and cap.** One more expansion of every stored state, on the helpers the
+  process-wide BFS budget has left (`parallel::Helpers`), and a second, unpacked copy of the
+  states in a hash set, about `width + 20` bytes a state, which the memory limit does not
+  count. The check is skipped past `CLOSURE_STATES` (2^20) stored states or `CLOSURE_MOVES`
+  (2^24) moves read, and the skip is counted as the `closure` twin's. In a release `verify
+  --no-prove` at `RDRA_JOBS=1` it cost 10% of the instructions on patent-ops and 15% on
+  insurance-claim-ops, which is why a release build leaves it out.
 
 ### Stage 2: runs up to symmetry, and a larger cap
 
@@ -208,7 +207,7 @@ covers, and the cones `Shared::decide_on` decides.
   candidates. A candidate is open when its whole state's move stays in K, which would mean the
   slicing missed a read. `Inductive::closed` says every slice finished with no escape and none
   open; `RDRA_ISH_KEPT_STATS=1` prints it. Reading the stored states of complete safety runs,
-  which stage 1 checked, instead of the miner's is not built: `BfsCone::of` drops a run's
+  which stage 1 checks in a `shadow` build, instead of the miner's is not built: `BfsCone::of` drops a run's
   states once its verdict is read, and the proof runs beside BFS.
 - **Establishes.** (a) No formula of K fails on a state the miner's runs reached, at the run's
   bound and at one instance. For a proved rule BFS already shows as much on its own states; for

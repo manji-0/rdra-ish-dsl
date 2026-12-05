@@ -84,6 +84,7 @@ import RdraIsh.Deep.LocalSReach
 import RdraIsh.Deep.After
 import RdraIsh.Deep.Paths
 import RdraIsh.GraphCheck
+import RdraIsh.BfsClosure
 import RdraIsh.Deep.Temporal
 import RdraIsh.Deep.Refines
 import RdraIsh.Deep.RefinesSkip

@@ -87,11 +87,71 @@ read-locality harnesses of `cone.rs`), an effect only its transition's var or th
 the bindings only the existence of the params' entities; the cache holds each move as its
 params and the cells its successor writes, with their values, logged as `Successor` writes
 them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
-uncached and compares the moves in order. The closure check's moves are never taken from a
-cache. Two further premises are not part of
+uncached and compares the moves in order. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is held in as many bits as it needs,
 `explore/edges.rs::EdgeNums`, [The state store and its encoding](#the-state-store-and-its-encoding)).
+
+*The loop, proved.* `proofs/lean/RdraIsh/BfsClosure.lean` proves the part of this sketch
+that is about the loop, over an abstract step function and an abstract exact set. The set
+(`ExactSet`) is any structure whose membership, after a run of inserts, holds of exactly the
+inserted states. The loop stores the initial states in order (`start`), reads the stored
+states in admission order (`read`), stores each successor the set does not hold and
+evaluates the state rule on it (`store`), and records every move as an edge, evaluating the
+`after` assertion on it unless it stutters (`take`). Of a run that left no stored state
+unread, whatever its fuel, it proves: the stored states are exactly the reachable ones
+(`BfsClosure.lean::complete_stores_iff_reach`), none stored twice (`::bfs_nodup`); the edges
+are exactly the steps from reachable states (`::complete_edge_iff`); the rule's flag is set
+iff the rule holds on every reachable state (`::complete_rule_iff`), and the assertion's iff
+it holds on every step `s → s'` with `s' ≠ s` from one (`::complete_after_iff`). Every stored
+state is reachable on any run, complete or not (`::bfs_reach`).
+
+The model reads the code as follows. `Sys.init` is `TransitionSystem::initial_states` in the
+order `Bfs::go` stores them. `Sys.moves` is `TransitionSystem::moves_into`, which the sketch
+above takes to be D13's steps. `ExactSet.mem` and `ExactSet.insert` are the look-up and the
+insert of `arena::Seen` on packed rows (`Bfs::resolve`, `Bfs::admit_packed`). The list
+`done ++ todo` is `Bfs::states`, `read` is `Bfs::take` on the states in order of `Bfs::explore`,
+and the edges are `Bfs::push`. `Sys.rule` is one rule of `Bfs::check_invariants`, and
+`Sys.after` one assertion of `Bfs::check_after`; each rule and each assertion the run
+evaluates is an instance. The premises the proof takes, and their evidence:
+
+- *The set is exact.* A look-up compares packed rows, and packing is injective (N2; Kani
+  `packing.rs::pack_then_unpack_is_the_state`, `::a_patch_is_the_pack`). The table finds every
+  row filed under its hash, through growth (Kani `table.rs::every_filed_index_is_found_through_growth`
+  for up to 4 rows, `table.rs::a_probe_finds_an_index_past_a_full_group` for up to 9 in one
+  group). The store reads a row back as it was pushed (Kani
+  `arena.rs::a_push_takes_the_bytes_bytes_with_said_and_reads_back`,
+  `segments.rs::rows_take_what_bytes_with_said_and_never_move`). The harnesses are bounded. A
+  `shadow` build compares every look-up with an ordered map of the state bytes (`Twin::Seen`).
+- *Each move is resolved as the look-up would resolve it.* A move the expanding thread
+  marked `Probe::SameAs` or `Probe::Loop` is not looked up. N4's step 3 shows that it names
+  the state the look-up returns, and a `shadow` build compares `SameAs` with `Seen`'s twin
+  (`Twin::SameAs`).
+- *One reader.* The model is sequential. The workers only compute moves, a function of the
+  state, and the reader does every look-up, insert and record in the model's order (N4).
+- *Every rule on every stored state.* The model evaluates the rule at every insert, and the
+  code skips a rule whose read cells the move left as they were (#710). N5's proof shows
+  that the skip changes no verdict. A rule the run has found violated is not evaluated
+  again, and in the model its flag stays unset once unset.
+- *The loop ends.* The model takes fuel. The code reads until no stored state is unread, or a
+  cap stops it and clears `complete`, and a run that stopped decides no `ok`.
+
+The parent edge on a shortest trace is argued in the sketch only.
+
+*What the closure check adds.* `explore/closure.rs::ComponentRun::closure` (stage 1 of
+[positive-verdicts.md](../design/positive-verdicts.md)) recomputes N1 and N5 of one run from
+its stored states alone: every initial state stored, every successor of every stored state
+stored, none twice, and every rule and assertion the run passed holding on every stored
+state and move. It reads membership in a hash set of the unpacked states, not in `Seen`, and
+on an unreduced system computes the moves from the bindings and guards as D13 states them,
+not through `each_masked` or the step cache. A lost row, a missed look-up, a wrong `SameAs`,
+a skipped state or a skipped rule therefore fails it, and so does a fault of `each_masked`
+or the step cache. A release `verify` does not run it: the loop is the Lean proof above,
+the look-up its premises, and the moves the twins and TLC named in the sketch. A `shadow`
+build runs it on every complete plain run of a safety cone whose violations all lifted, up
+to 2^20 states and 2^24 moves (`ComponentRun::shadow_closure`, `Twin::Closure`), and CI's
+shadow job runs that build over the samples and the corpus. The tests run it on BFS runs
+and on runs with a planted fault (`core/tests/closure.rs`).
 
 ## The state store and its encoding
 
@@ -396,7 +456,9 @@ as in its parent's (#710). `always` is evaluated after the run by
 `explore/properties.rs::ComponentRun::unsafe_state`: the first state in BFS order where some binding
 fails, and its parent path.
 
-*Proof.* Iff: by N1, `S_G = Reach(T)`. Shortest: admission order is BFS order, so the first
+*Proof.* Iff: by N1, `S_G = Reach(T)`. Over N1's abstract loop, which evaluates the rule at
+every admission and the `after` assertion on every move,
+`BfsClosure.lean::complete_rule_iff` and `::complete_after_iff` prove the same. Shortest: admission order is BFS order, so the first
 violating state admitted has least depth, and its parent path has that length (N1). The
 skip changes neither: a rule's truth in a state is a function of the cells it reads (`eval`
 reads no other: the Kani harnesses of `cone.rs`, `an_atom_reads_only_its_read_set` and the

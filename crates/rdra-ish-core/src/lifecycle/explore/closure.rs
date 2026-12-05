@@ -28,8 +28,14 @@
 //! the reduction to). Either way the check shares the built system with the run (its initial
 //! states, its effects through `each_successor`, and `eval`), so a fault of the builder or of
 //! the evaluator still passes it (residual risk 1 of docs/theory/README.md). It reads no run
-//! up to symmetry (`OrbitRun`), and `verify` skips a run past `CLOSURE_STATES` states or
-//! `CLOSURE_MOVES` moves.
+//! up to symmetry (`OrbitRun`).
+//!
+//! A release `verify` does not run it: that the BFS loop stores exactly the reachable states
+//! and evaluates every rule and assertion on them is proved over an abstract loop
+//! (`proofs/lean/RdraIsh/BfsClosure.lean`, N1 of docs/theory/native.md). A `shadow` build runs
+//! it on every complete plain run of a safety cone (`ComponentRun::shadow_closure`), as a
+//! twin of that proof's reading of the code, and the tests run it on BFS runs and on runs
+//! with a planted fault (`lifecycle/tests/closure.rs`).
 
 use std::collections::HashSet;
 use std::fmt;
@@ -47,14 +53,13 @@ use crate::parallel::{in_parallel, Helpers};
 #[cfg(feature = "shadow")]
 mod reference;
 
-/// The most stored states a run may have for `verify` to check its closure. The check holds a
-/// second, unpacked copy of them in a hash set, about `width + 20` bytes a state, which the
-/// memory limit does not count, and costs about what the run's own expansion did: at this cap
-/// on patent-ops it would add about half the run's CPU.
+/// The most stored states a run may have for a `shadow` build to check its closure. The check
+/// holds a second, unpacked copy of them in a hash set, about `width + 20` bytes a state,
+/// which the memory limit does not count, and costs about what the run's own expansion did.
 pub const CLOSURE_STATES: usize = 1 << 20;
 
-/// The most moves a run may have read for `verify` to check its closure: the check computes
-/// each again, on the helpers the run's budget has left.
+/// The most moves a run may have read for a `shadow` build to check its closure: the check
+/// computes each again, on the helpers the run's budget has left.
 pub const CLOSURE_MOVES: u64 = 1 << 24;
 
 /// The clause of the closure check a run fails.
@@ -112,6 +117,26 @@ pub enum Closure {
 }
 
 impl ComponentRun {
+    /// A `shadow` build's closure check of this run, a plain run of a safety cone whose
+    /// violations all lifted, under `CLOSURE_STATES` and `CLOSURE_MOVES`: a fault panics,
+    /// naming the cone and the clause, a pass is counted as the `closure` twin, and a run past
+    /// the cap is counted as skipped. A run that stopped has no closure to check.
+    #[cfg(feature = "shadow")]
+    pub fn shadow_closure(&self, cone: &str) {
+        use crate::shadow::{self, Skip, Twin};
+        match self.closure(CLOSURE_STATES, CLOSURE_MOVES) {
+            Closure::Checked { .. } => shadow::compared(Twin::Closure),
+            Closure::Skipped(ClosureSkip::Cap { .. }) => {
+                shadow::skipped(Twin::Closure, Skip::OverCap)
+            }
+            Closure::Skipped(ClosureSkip::Incomplete) => {}
+            Closure::Faults(faults) => {
+                let faults: Vec<String> = faults.iter().map(ToString::to_string).collect();
+                panic!("shadow: closure of {cone}: {}", faults.join("; "));
+            }
+        }
+    }
+
     /// The closure check of this run (module docs), skipped past `most_states` stored states
     /// or `most_moves` moves read (`moves`).
     pub fn closure(&self, most_states: usize, most_moves: u64) -> Closure {

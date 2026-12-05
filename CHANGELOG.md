@@ -180,6 +180,17 @@
 
 ### Changed
 
+- A release `verify` no longer runs the closure check of a complete safety run, which cost 10%
+  of `verify --no-prove`'s instructions on patent-ops and 15% on insurance-claim-ops. A cone
+  line no longer says `closure not checked`, `error[ClosureFault]` and `RDRA_ISH_CLOSURE_STATS`
+  are gone, and the verdicts are unchanged. What the check showed of each run is proved of
+  the BFS loop in Lean instead (`proofs/lean/RdraIsh/BfsClosure.lean`: a complete run stores
+  exactly the reachable states, none twice, records every step from them, and evaluates every
+  rule and `after` assertion on them), over an abstract step function and an exact set whose
+  Rust side the Kani harnesses of `table.rs`, `segments.rs` and `packing.rs` cover. A `shadow`
+  build still runs the check on every complete plain run of a safety cone up to 2^20 states
+  and 2^24 moves, panicking on a fault, and counts it as the `closure` twin.
+
 - `verify` generates fewer moves from scratch, with the same output (#709). Each thread that
   expands states keeps, per action, a cache of the action's moves keyed by the bytes of the
   cells a step of it reads (`step_reads`: what its guards read by `pred_reads`, its

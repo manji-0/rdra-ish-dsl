@@ -305,17 +305,15 @@ a rule or an assertion, `error[LassoFault]` for a property, and `error[TraceFaul
 for a deadlock, a `can_reach` failure, or a witness. A reduced lasso whose lift fails counts
 as spurious, and the property is decided on the unreduced cone.
 
-A safety `ok` is checked too, where the run allows it. A safety cone's complete run of at
-most 2^20 states and 2^24 moves, plain or reduced and not up to `--symmetry`, is held to a
-closure check on its stored states alone. Every initial state must be stored. Every
-successor of every stored state, computed again, must be stored. No state may be stored
-twice. No stored state, and no move from one, may break a rule or `after` assertion the run
-passed. A fault is `error[ClosureFault]` and makes the cone a tool error. A larger run is
-not checked, and its cone line says `closure not checked`. The check shows that the run
-stored every state the step reaches, whatever its state table and threads did. It shares
-the built system and the rule evaluator with the run, and on a reduced cone the reduced
-step, so it does not check those
-([positive-verdicts.md](./design/positive-verdicts.md)).
+A safety `ok` is not checked at run time. That a complete run stores every state the step
+reaches, none twice, and evaluates every rule and `after` assertion on them is proved in
+Lean over an abstract loop (`proofs/lean/RdraIsh/BfsClosure.lean`, N1 and N5 of
+[native.md](./theory/native.md#explicit-state-exploration)). A build with the `shadow`
+feature, which CI runs over the samples and the corpus, also holds each complete safety run
+of at most 2^20 states and 2^24 moves, plain or reduced and not up to `--symmetry`, to a
+closure check on its stored states alone, and panics on a fault. The check shares the built
+system and the rule evaluator with the run, and on a reduced cone the reduced step, so it
+does not check those ([positive-verdicts.md](./design/positive-verdicts.md)).
 
 Two checks before any engine runs are tool errors too. A built action outside the slot
 syntax the proofs take stops the run with `tool error: the built step of …`, and no engine
