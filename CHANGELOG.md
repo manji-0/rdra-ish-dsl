@@ -180,6 +180,17 @@
 
 ### Changed
 
+- `verify` starts the z3 proof with BFS instead of after the safety pass, with the same output (#732).
+  The proof leaves out the rules the safety pass refutes, so it starts as if BFS refutes none:
+  its premise check and its miner run beside the entity and safety passes, and its rounds wait
+  on a held `prove::Gate` until the safety pass has decided. When BFS refuted no rule the rounds
+  go on; when it refuted one, that proof is cancelled before any round, its certificate is not
+  written, and the proof starts again on the refuted set as before. Wall time with an empty
+  proof cache, median of 5: clinic-ops −27%, patent-ops −23%, food-permit-ops −8%,
+  insurance-claim-ops −8%, oidc-auth (`--instance-count 1`) −3%. The miner's work beside BFS
+  leaves more freed memory resident on macOS: peak RSS of `rdra-ish` and its z3 processes
+  +1% to +13% on those samples, and +20% to +24% on insurance-claim-ops in 6 of 21 runs.
+
 - `verify` generates fewer moves from scratch, with the same output (#709). Each thread that
   expands states keeps, per action, a cache of the action's moves keyed by the bytes of the
   cells a step of it reads (`step_reads`: what its guards read by `pred_reads`, its

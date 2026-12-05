@@ -764,8 +764,12 @@ the next run encodes the same rounds (the same z3 and rdra-ish versions, rules, 
 the certificate first and checks it again in one round: every candidate in it holds initially and no step
 breaks one from a state where all of them hold. A certificate that passes and holds every rule is the proof;
 any other costs that round, and the proof runs from the start. A cached verdict is never trusted, and the
-output is the same either way. The proof starts once BFS has decided the safety cones and runs beside the property
-and whole-model passes; its lines print where they would after them. Each z3 process takes
+output is the same either way. The proof starts with BFS, before the entity pass, as if BFS refutes no rule:
+its premise check and its miner run beside the entity and safety passes, and its z3 rounds wait until the
+safety pass has decided its cones. When the safety pass refutes no rule, the rounds go on; when it refutes one,
+that proof is cancelled before any round and its certificate dropped, and the proof starts again without the
+refuted rules. Its lines
+print where they would after the property and whole-model passes, so the output is the same either way. Each z3 process takes
 memory that `--memory` does not count, 29 to 63 MB on the samples at `RDRA_JOBS=1`
 ([Memory, state caps, and threads](#memory-state-caps-and-threads)). On the 43 runs of
 `scripts/verify-samples.sh` the proof takes the total from about 40 s to 85 s with an empty

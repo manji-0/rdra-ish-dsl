@@ -120,6 +120,37 @@ fn a_cached_certificate_changes_nothing_a_run_prints() {
     }
 }
 
+/// The proof starts before BFS has refuted anything; when the safety pass refutes a rule it
+/// starts again without it. The run prints what a proof on the refuted set prints, with a
+/// cache or without, and the certificate it leaves is the restarted proof's: the next run,
+/// on that proof's rounds, keeps it as it is.
+#[test]
+fn a_proof_started_before_bfs_refutes_a_rule_starts_again_without_it() {
+    if !tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prove_cli_restart");
+    let _ = std::fs::remove_dir_all(&dir);
+    let model = corpus("z3_inductive");
+    let args = ["--prove", model.as_str()];
+    let expected = printed(verify(&args));
+    let stdout = String::from_utf8_lossy(&expected.1);
+    assert!(
+        stdout.contains("\nrefuted: Forbidden_Order_1 (BFS counterexample at 2 instances)\n"),
+        "{stdout}"
+    );
+    assert_eq!(printed(verify_cached(&args, &dir)), expected, "fresh cache");
+    let proofs = dir.join("rdra-ish").join("proofs");
+    let written: Vec<_> = std::fs::read_dir(&proofs)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(written.len(), 1, "{written:?}");
+    let text = std::fs::read_to_string(&written[0]).unwrap();
+    assert_eq!(printed(verify_cached(&args, &dir)), expected, "reused");
+    assert_eq!(std::fs::read_to_string(&written[0]).unwrap(), text);
+}
+
 fn sample(name: &str) -> String {
     format!("samples/formal-verification/{name}.rdra")
 }

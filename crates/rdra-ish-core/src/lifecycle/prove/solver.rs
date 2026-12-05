@@ -18,6 +18,7 @@ use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use super::smt::{Command as Smt, Opt, Script};
 
@@ -59,6 +60,12 @@ pub trait Solver {
     /// the one line that batch prints (`answer`).
     fn check_sat(&mut self, rlimit: u32) -> Result<Sat, SolverError> {
         answer(&self.exec(check(rlimit).line())?)
+    }
+
+    /// Waits until the session may run the proof's rounds, which the miner's work precedes
+    /// (`Gate`); an error when it never may.
+    fn go(&mut self) -> Result<(), SolverError> {
+        Ok(())
     }
 }
 
@@ -106,9 +113,69 @@ pub(crate) fn answer(out: &[String]) -> Result<Sat, SolverError> {
     }
 }
 
+/// When the z3 sessions started under it (`Z3::start_under`) may run a proof's rounds: an
+/// open gate lets them, a held one makes `Solver::go` wait until `release` opens it or
+/// `cancel` closes it for good. A closed gate fails `go` and refuses new sessions, so a proof
+/// run under it ends in a `SolverError`, not a verdict. `verify` holds the proof it starts
+/// beside BFS, so that the proof's z3 processes grow only once BFS has decided whether that
+/// proof stands.
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<Turn>, Condvar)>);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Turn {
+    #[default]
+    Open,
+    Held,
+    Closed,
+}
+
+impl Gate {
+    /// A gate that holds its sessions' rounds until `release` or `cancel`.
+    pub fn held() -> Gate {
+        let gate = Gate::default();
+        gate.set(Turn::Held);
+        gate
+    }
+
+    /// Lets the held rounds run.
+    pub fn release(&self) {
+        self.set(Turn::Open);
+    }
+
+    /// Fails the held rounds and every session started later.
+    pub fn cancel(&self) {
+        self.set(Turn::Closed);
+    }
+
+    fn set(&self, turn: Turn) {
+        let (lock, changed) = &*self.0;
+        *lock.lock().expect("lock") = turn;
+        changed.notify_all();
+    }
+
+    fn turn(&self) -> Turn {
+        *self.0 .0.lock().expect("lock")
+    }
+
+    /// Waits while the gate is held; an error once it is closed.
+    fn wait(&self) -> Result<(), SolverError> {
+        let (lock, changed) = &*self.0;
+        let turn = changed
+            .wait_while(lock.lock().expect("lock"), |t| *t == Turn::Held)
+            .expect("lock");
+        match *turn {
+            Turn::Closed => Err(SolverError("the proof was cancelled".to_string())),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// `z3 -in` as a child process.
 pub struct Z3 {
     child: Child,
+    /// When the session may run the proof's rounds (`Solver::go`).
+    gate: Gate,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     /// The session's transcript, under `RDRA_ISH_SMT_DUMP`.
@@ -154,6 +221,16 @@ fn tape() -> Result<Option<BufWriter<File>>, SolverError> {
 
 impl Z3 {
     pub fn start(binary: &Path) -> Result<Z3, SolverError> {
+        Z3::start_under(binary, &Gate::default())
+    }
+
+    /// `start`, as a session whose rounds wait on `gate`; none starts once `gate` is closed.
+    pub fn start_under(binary: &Path, gate: &Gate) -> Result<Z3, SolverError> {
+        if gate.turn() == Turn::Closed {
+            return Err(SolverError(
+                "z3 not started: the proof was cancelled".to_string(),
+            ));
+        }
         let mut child = Command::new(binary)
             .args(["-in", "-smt2"])
             .stdin(Stdio::piped())
@@ -165,6 +242,7 @@ impl Z3 {
         let stdout = BufReader::new(child.stdout.take().expect("piped stdout"));
         Ok(Z3 {
             child,
+            gate: gate.clone(),
             stdin,
             stdout,
             tape: tape()?,
@@ -213,6 +291,11 @@ impl Solver for Z3 {
 
     fn check_sat(&mut self, rlimit: u32) -> Result<Sat, SolverError> {
         let out = self.exec(check(rlimit).line()).and_then(|out| answer(&out));
+        self.fail_on(out)
+    }
+
+    fn go(&mut self) -> Result<(), SolverError> {
+        let out = self.gate.wait();
         self.fail_on(out)
     }
 }
@@ -493,5 +576,44 @@ mod tests {
         };
         assert_eq!(last[1].int(), Some(-3));
         assert_eq!(Sexp::parse("(a"), None);
+    }
+
+    /// A held `Gate` keeps its sessions' rounds waiting: `release` lets them go, `cancel`
+    /// fails them and refuses a session started after it, and a session under another gate is
+    /// untouched. The solver is a stand-in that reads nothing and prints nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_held_gate_waits_for_release_or_cancel() {
+        use super::{Gate, Z3};
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!("rdra-ish-gate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let silent = dir.join("silent-z3");
+        std::fs::write(&silent, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        for released in [true, false] {
+            let gate = Gate::held();
+            let mut z3 = Z3::start_under(&silent, &gate).unwrap();
+            let (sent, got) = mpsc::channel();
+            std::thread::scope(|s| {
+                s.spawn(|| sent.send(z3.go()).unwrap());
+                let early = got.recv_timeout(Duration::from_millis(200));
+                assert!(early.is_err(), "a held gate let the rounds go: {early:?}");
+                match released {
+                    true => gate.release(),
+                    false => gate.cancel(),
+                }
+                let went = got.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert_eq!(went.is_ok(), released, "{went:?}");
+            });
+            let late = Z3::start_under(&silent, &gate);
+            assert_eq!(late.is_ok(), released);
+        }
+        assert!(Z3::start(&silent).unwrap().go().is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
