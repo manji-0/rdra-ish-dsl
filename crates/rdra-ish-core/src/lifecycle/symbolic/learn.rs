@@ -202,10 +202,17 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
     };
     let (mut calls, mut rounds) = (0usize, 0usize);
     loop {
+        // A diagram past its cap holds a wrong set (`Mdd::full`).
+        if m.full {
+            return Err(GaveUp::Nodes);
+        }
         rounds += 1;
         let mut fresh = 0usize;
         for (gi, g) in groups.iter_mut().enumerate() {
             let (p, root) = projection(&m, cur, &g.reads, &layout);
+            if p.full {
+                return Err(GaveUp::Nodes);
+            }
             // The set only grows, so every projection asked before is one of these.
             let new = p.count(root).ok_or(GaveUp::Count)? - g.asked.len() as u128;
             if (calls + fresh) as u128 + new > budget as u128 {
@@ -230,9 +237,6 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
             .collect();
         m.forget();
         cur = Sat::new(&rels, &roots, w).saturate(&mut m, cur);
-        if m.full {
-            return Err(GaveUp::Nodes);
-        }
     }
     Ok(Reached {
         count: m.count(cur).ok_or(GaveUp::Count)?,
