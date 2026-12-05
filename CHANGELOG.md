@@ -277,6 +277,10 @@
   hold their row starts the same way. A run below 2^32 moves keeps the bytes it took before.
   One past it takes 8 more bytes per state, which `--memory` counts. The state count stays
   capped at `u32::MAX`, as before.
+- A cone that stops at 4294967295 states (`u32::MAX`), the most one run numbers, now says so:
+  `StateCapReached` and the undecided lines name that limit, and the advice is `--instances`,
+  `--entity` or `--buc` (or `.fair(...)` for a whole-model property) instead of
+  `--max-states`, which cannot raise it (#699).
 
 ## v4.0.0 - 2026-11-30
 

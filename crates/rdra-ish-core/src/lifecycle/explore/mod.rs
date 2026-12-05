@@ -33,6 +33,7 @@ mod views;
 mod violations;
 
 pub use arena::{States, Unpacked};
+pub use bfs::MOST_STATES;
 pub use closure::{
     Closure, ClosureClause, ClosureFault, ClosureSkip, CLOSURE_MOVES, CLOSURE_STATES,
 };

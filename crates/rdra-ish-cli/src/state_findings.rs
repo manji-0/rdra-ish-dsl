@@ -6,7 +6,7 @@ use std::fmt;
 use rdra_ish_core::lifecycle::{
     derive_states_built, label_prefix, ActionOrigin, Birth, Blocked, Bounds, BoundsLine, Caps,
     Change, Estimate, GuardWhy, Held, InvText, Loop, ModelRef, ParamRole, Scope, Severity, Site,
-    StateDiag, StatesReport, Trace, TraceStep, TransitionSystem,
+    StateDiag, StatesReport, Trace, TraceStep, TransitionSystem, MOST_STATES,
 };
 use rdra_ish_core::memory::MemorySize;
 use rdra_ish_core::model::{LinkKind, SetValue};
@@ -944,6 +944,9 @@ pub(crate) fn state_diag_message(diag: &StateDiag) -> String {
             "pattern cap reached at {} while the theoretical state-space bound is {} (constraints on truncated set are not sound; raise --max-patterns or narrow --buc)",
             cap, bound
         ),
+        StateDiag::StateCapReached { cap, .. } if *cap >= MOST_STATES => format!(
+            "{diag}; --max-states cannot raise it: narrow with --instances, --entity or --buc"
+        ),
         StateDiag::StateCapReached { .. } => format!(
             "{diag}; raise --max-states, or narrow with --entity or --buc"
         ),
@@ -1016,5 +1019,31 @@ violation_message(text, pattern_desc)
         | StateDiag::DefaultOnVariationIgnored { .. }
         | StateDiag::GoalMetByDelete { .. }
         | StateDiag::GoalUnreachable { .. } => diag.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::state_diag_message;
+    use rdra_ish_core::lifecycle::{CapGrowth, StateDiag, MOST_STATES};
+
+    fn message(cap: usize) -> String {
+        state_diag_message(&StateDiag::StateCapReached {
+            cap,
+            growth: CapGrowth::default(),
+        })
+    }
+
+    /// A run stopped at the most states it numbers says so and does not offer `--max-states`,
+    /// which cannot raise it (#699); a run stopped at a cap below that still offers it.
+    #[test]
+    fn a_state_cap_at_the_numbering_limit_offers_no_raise() {
+        let at = message(MOST_STATES);
+        assert!(at.contains("the most states one run numbers"), "{at}");
+        assert!(at.contains("--max-states cannot raise it"), "{at}");
+        assert!(at.contains("--instances"), "{at}");
+        let below = message(10);
+        assert!(below.contains("raise --max-states"), "{below}");
+        assert!(!below.contains("the most states"), "{below}");
     }
 }

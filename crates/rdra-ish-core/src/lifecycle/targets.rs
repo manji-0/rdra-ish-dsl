@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::cone::{Cone, Target, VarSet};
 use super::diag::{Diag, StateDiag, UnmetPremise};
-use super::explore::{Caps, Checks, ComponentRun, Ends, OrbitRun, StoredRun};
+use super::explore::{Caps, Checks, ComponentRun, Ends, OrbitRun, StoredRun, MOST_STATES};
 use super::findings::{Progress, Runs, StateModelFindings, Taken, Witness};
 use super::trace::Trace;
 use super::types::{
@@ -201,6 +201,10 @@ impl fmt::Display for Undecided {
         }
         let cone = self.cone.as_deref().unwrap_or("its");
         match self.why {
+            UndecidedWhy::StateCap(cap) if cap >= MOST_STATES => write!(
+                f,
+                "the {cone} cone stopped at {cap} states, the most one run numbers"
+            ),
             UndecidedWhy::StateCap(cap) => {
                 write!(f, "the {cone} cone stopped at the state cap ({cap} states)")
             }

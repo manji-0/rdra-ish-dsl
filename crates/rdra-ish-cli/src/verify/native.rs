@@ -9,7 +9,7 @@ use crate::tlc_output::Outcome;
 use rdra_ish_core::in_parallel;
 use rdra_ish_core::lifecycle::{
     Caps, ComponentRun, Diag, Fairness, LassoFault, OrbitRun, PropertyVerdict, ReducedVerdict,
-    RunEnd, StateDiag, TransitionSystem,
+    RunEnd, StateDiag, TransitionSystem, MOST_STATES,
 };
 use rdra_ish_emit::tla::TlaNames;
 
@@ -566,6 +566,10 @@ pub(super) fn native_wholes(
     let run = ts.clone().run(budget.caps(caps));
     let states = run.states.len() as u64;
     let stop = run.diags.iter().find_map(|d| match &d.diag {
+        StateDiag::StateCapReached { cap, .. } if *cap >= MOST_STATES => Some((
+            Stop::StateNumbers,
+            format!("stopped at {cap} states, the most one run numbers"),
+        )),
         StateDiag::StateCapReached { cap, .. } => Some((
             Stop::StateCap,
             format!("stopped at the state cap of {cap} states"),
