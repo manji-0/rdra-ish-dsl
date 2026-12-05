@@ -91,13 +91,7 @@ fn wide_edges(edges: u64) -> bool {
 /// The terms of `store_bytes_in` that grow with the `n` states: the states, what each keeps
 /// besides, and `seen`, its edge numbers `u64` when `wide`. The product with a width near
 /// `usize::MAX` need not fit in u128.
-fn state_bytes<const S: u32>(
-    lists: bool,
-    n: u128,
-    width: usize,
-    shape: Shape,
-    wide: bool,
-) -> u128 {
+fn state_bytes<const S: u32>(lists: bool, n: u128, width: usize, shape: Shape, wide: bool) -> u128 {
     let (per_state, _, _) = coefficients(shape, wide);
     let list = if lists { 3 * list::<S>(n) } else { 0 };
     (width as u128 + per_state + 4)
