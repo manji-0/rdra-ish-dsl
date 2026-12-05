@@ -30,13 +30,17 @@ const STEPS: u8 = 2;
 
 /// How many times the store its cone held at the run's bounds a rule's run at more instances
 /// may hold. On the engine corpus's escalated cases one instance more multiplied the store by
-/// 1.1 to 6.4 and two more by 1.4 to 10.1, so 10 lets all but one run finish
-/// (`safety_count_guard_order` at 4 instances, 10.1, which z3 now proves, #428; the cases
-/// added since, `z3_needs_run_mark` and `z3_needs_exists_global` before its ∀∃ lemma, also
-/// stop at 4).
-/// insurance-claim-ops with its lemma dropped holds 34 MB at 2 instances; at 3 its run stops
-/// at 340 MB after about 40 s, where the memory limit alone let it run past 8 GB.
-const GROWTH: u64 = 10;
+/// 0.4 to 17.9 and two more by 3.5 to 248 (#719, whose packed edge targets shrank the store
+/// at the run's bounds, which keeps its edges, more than the runs at more instances, which
+/// mostly keep none). 20 lets the runs finish that 10 let finish before #719: those of
+/// `z3_int_listing_guard` and its kin at 4 instances (15.1) and `safety_exactly_along` at 3
+/// (17.9), while `z3_needs_run_mark` (27.0) and `z3_guarded_null_beside_present` (248) still
+/// stop at 4. Before #719, 10 let all but one run finish (`safety_count_guard_order` at 4
+/// instances, 10.1, which z3 now proves, #428).
+/// Before #719, insurance-claim-ops with its lemma dropped held 34 MB at 2 instances, and at 3
+/// its run stopped at 340 MB after about 40 s, where the memory limit alone let it run past
+/// 8 GB.
+const GROWTH: u64 = 20;
 
 /// Escalates each rule of `unproved` that its safety cone of `jobs` passed (`cones`), prints
 /// one `escalated:` line per rule, and an error per counterexample. Returns how many rules a

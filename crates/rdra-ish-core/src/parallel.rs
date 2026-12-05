@@ -67,11 +67,16 @@ static HELPING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 impl Helpers {
     /// Every helper the budget has left, which may be none.
     pub(crate) fn take() -> Helpers {
+        Helpers::up_to(usize::MAX)
+    }
+
+    /// Up to `most` helpers of those the budget has left, which may be none.
+    pub(crate) fn up_to(most: usize) -> Helpers {
         use std::sync::atomic::Ordering;
         let budget = bfs_threads().saturating_sub(1);
         let mut held = HELPING.load(Ordering::Relaxed);
         loop {
-            let free = budget.saturating_sub(held);
+            let free = budget.saturating_sub(held).min(most);
             if free == 0 {
                 return Helpers(0);
             }
@@ -92,6 +97,29 @@ impl Drop for Helpers {
     fn drop(&mut self) {
         HELPING.fetch_sub(self.0, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// `(here(), there())`: `there` on a helper thread while `here` runs on the caller's, when the
+/// budget has a helper to spare (`Helpers`), else `here` and then `there` on the caller's. The
+/// two must not depend on the order they run in, and `there` must read no thread-local state,
+/// such as a test's planted fault. A panic in either is the caller's.
+pub(crate) fn join<A, B: Send>(
+    here: impl FnOnce() -> A,
+    there: impl FnOnce() -> B + Send,
+) -> (A, B) {
+    let helper = Helpers::up_to(1);
+    if helper.count() == 0 {
+        let a = here();
+        return (a, there());
+    }
+    std::thread::scope(|s| {
+        let b = spawn_scoped(s, there);
+        let a = here();
+        let b = b
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (a, b)
+    })
 }
 
 /// `f` of each item, in item order, on up to `threads` threads. One thread, or one item,

@@ -1088,18 +1088,20 @@ cone's BFS layers say:
   and when finishing at that many takes at most `1TiB` the message names it as a lower bound
   on what finishing needs. Most of the product is never reached.
 
-A size is `(w + 12)·p2(n) + 5·buckets(n) + (4 + b)·p2(e)` bytes for `n` states of `w` bytes and
-`e` edges, `b` the 1, 2, or 4 bytes of a binding id, `p2` rounding up to a power of two, and
+A size is about `(w + 12)·p2(n) + 5·buckets(n) + b·p2(e) + (t/8 + 8)·e/64` bytes for `n` states
+of `w` bytes and `e` edges, `b` the 1, 2, or 4 bytes of a binding id, `t` the bits a block of 64
+edge targets takes on the mean (each target is packed as its distance from its source, so mostly
+a byte or two), `p2` rounding up to a power of two, and
 `buckets` to a power of two of at least `n·8/7`. A state is packed: each variable takes
 `ceil(log2(domain size))` bits, and `w` is their sum in whole bytes. A cone that stops once
 every check fails keeps no edges: `(w + 8 + b)·p2(n) + 5·buckets(n)`. `e` is extrapolated
 from the edges so far, so that part runs low. Every figure is for one cone; allow more.
 
 ```text
-error[MemoryCapReached_Task]: state derivation for entity 'Task': memory limit 17KiB reached at 256 states; results are incomplete: the cone has 9 variables, 9 of them vary (...); new states first reached by: Flip7 127, Flip6 64, ...; held at 71 B per state; the frontier peaked at depth 5 and has shrunk for 3 layers since, so the cone probably holds about 258 states (its falling side taken to mirror its rising side: an estimate, not a bound); with a quarter to spare, this cone alone probably needs about 1MiB: try 1MiB or more with --memory or `memory` under [check] in rdra.toml, or narrow with --entity or --buc
+error[MemoryCapReached_Task]: state derivation for entity 'Task': memory limit 12KiB reached at 256 states; results are incomplete: the cone has 9 variables, 9 of them vary (...); new states first reached by: Flip7 127, Flip6 64, ...; held at 49 B per state; the frontier peaked at depth 5 and has shrunk for 3 layers since, so the cone probably holds about 258 states (its falling side taken to mirror its rising side: an estimate, not a bound); with a quarter to spare, this cone alone probably needs about 1MiB: try 1MiB or more with --memory or `memory` under [check] in rdra.toml, or narrow with --entity or --buc
 ```
 
-(`check crates/rdra-ish-cli/tests/fixtures/memory/flags.rdra --memory 17KiB`; the cone holds
+(`check crates/rdra-ish-cli/tests/fixtures/memory/flags.rdra --memory 12KiB`; the cone holds
 257 states.) `verify samples/patent-ops --memory 64MiB` prints, trimmed:
 
 ```text
