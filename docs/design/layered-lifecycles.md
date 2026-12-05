@@ -112,7 +112,7 @@ it, often much later, and possibly by someone else. So a layer is a retrofit:
 | D2 | The upper use case in `L` | An implemented use case is hidden. Its implementation replaces it. A use case with no `implements` is inherited and maps to itself. | Keeping it. The atomic path would stay in `L`, and the refinement would say nothing about the protocol. |
 | D3 | Guards and effects of the commit step | The commit step inherits the effects of the use case it implements (transitions, `sets`, creates and deletes). It inherits none of its guards: the overlay states where each check happens. | Inheriting guards. The refinement would then hold by construction and miss a check that is made only on the client. |
 | D4 | The other steps | They write delta columns and delta entities only. This is checked when the overlay is read. The map stays a projection, and these steps are stutters that need no comparison (Lemma P2). | Allowing them to write `H`'s columns. The map would no longer be a projection, which loses the per-action check and the proof for any number of rows. |
-| D5 | Non-vacuity | The overlay is checked on `L` itself: every commit step runs (`NeverRuns`), and no request stays in flight for ever (`Deadlock`, `@end`). | Relying on transfer. `can_reach` and the absence of deadlocks do not transfer, so an `L` whose commit never runs refines `H` trivially. |
+| D5 | Non-vacuity | The overlay is checked on `L` itself, on a complete search: every commit step runs (`NeverRuns`), and no request stays in flight for ever (`Deadlock`, `@end`). A search that stops at a cap reports neither: it may not have reached a commit step, and a state it did not expand has no step. | Relying on transfer. `can_reach` and the absence of deadlocks do not transfer, so an `L` whose commit never runs refines `H` trivially. |
 | D6 | Liveness | The user writes `.variant`, or liveness is decided on `L` directly. A variant is derived only for a protocol without refusal or retry. | Always deriving one. A send lowers the count of idle requests and a refusal raises it, and both are stutters, so no count falls on both (P3). Bounded retries, a delta counter, can make one fall. |
 | D7 | In-flight state | Milestone 1 keeps one in-flight column per row. The end state makes a request a delta entity keyed to the row, so a row can have several requests, two clients and duplicates. | A column only. It cannot model two requests on one row, a duplicate after a retry, or a request before the row is created. |
 | D8 | Timeouts and expiry | A free step with no `now` (`Timeout`: sent to idle). This is sound for safety. Liveness needs D6's retry bound. | Mapping `now`. `refines` rejects `now` on both sides today, and the free step needs no clock. |
@@ -185,7 +185,9 @@ reference the [`--print-elaborated` flag](../cli-reference.md#refines).
   no step of the search takes, and `RefinesStuck`, R15's deadlock condition, for a reached state
   no step leaves whose image `H` can move. They are errors of the overlay, and nothing
   transfers from one that has them; the printed `refines(...)` block, run as a plain model, does
-  not ask for them.
+  not ask for them. A search that stops at a cap (`--max-states`, `--memory`) reports neither,
+  since it may not have reached a commit step and a state it did not expand has no step; the
+  run says the search stopped.
 - `--print-elaborated` prints `L` as one flat list of declarations (comments are not kept) and the
   `refines(...)` block with the whole mapping written out. A model with modules or imports is
   refused.

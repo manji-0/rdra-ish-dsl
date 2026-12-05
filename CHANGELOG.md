@@ -18,7 +18,10 @@
   model that does not run holds of nothing. `rdra-ish refines --print-elaborated` prints the
   lower model and the whole mapping as plain `.rdra`. Each fault is an error at the overlay's
   file (`OverlayForm`, `OverlayUpper`, `OverlayUnknownUpper`, `OverlayStep`, `OverlayHidden`,
-  `OverlayRedeclared`, `OverlayEffect`, `OverlayUnsupported`).
+  `OverlayRedeclared`, `OverlayExtension`, `OverlayEffect`, `OverlayUnsupported`). The app
+  model may have modules and imports: the layer's files and the app model's see each other's
+  declarations whatever they import, and an alias is read for what it stands for. The refinement
+  reports a stuck state or a commit step that never runs only on a complete search.
   `samples/formal-verification/refines_order_overlay.rdra` is the order protocol written this
   way, with the verdict of `refines_order_protocol.rdra`.
 

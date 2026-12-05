@@ -470,11 +470,18 @@ with `guard(a)(s)`, then `v` is a variant of `L` for `g`.
 An overlay is a lower model `L` elaborated from an upper model `H` and a delta: `L` has `H`'s
 variables and the delta's, and each of its actions is inherited from `H`, commits a use case of
 `H`, or writes only the delta (D2 to D4 and D11 of the
-[layered-lifecycles design](../design/layered-lifecycles.md#decisions)). This section proves that such an
-`L` refines `H` under the projection onto `H`'s variables when one condition holds: on the
-reachable states, a commit step is enabled only where the use case it commits is. Everything
-else follows from how `L` is built. The theorems are about action systems in the shape of the
-previous section. They say nothing of how a tool elaborates `L` from a delta.
+[layered-lifecycles design](../design/layered-lifecycles.md#decisions)). This section proves that an
+`L` whose actions have those roles refines `H` under the projection onto `H`'s variables when
+one condition holds: on the reachable states, a commit step is enabled only where the use case
+it commits is. The roles (Definition O) are hypotheses of the theorems, and the Rust code does
+not guarantee them. D4 is a syntactic check over the nine predicates that write a column or a
+row, and a use case of `H` that `H` has no action for is a stutter of `L`, whatever it writes
+there. The soundness of the tool's verdict does not rest on the roles: `rdra-ish refines`
+compares every step of `L`, inherited ones included, with the steps of `H` (R-step), as it
+compares any pair, and a stutter is compared too unless its write set misses `H`'s variables
+(P2). The roles explain why only commit steps can fail, and the tool checks every step
+regardless. The theorems are about action systems in the shape of the previous section. They
+say nothing of how a tool elaborates `L` from a delta.
 
 **The construction.** `H` is an action system over `V_H`. `L` is an action system over
 `V_H ⊔ D`, where `D` holds the delta variables, with `ι = inl` and `π(s) = s ∘ inl`, which

@@ -2088,8 +2088,8 @@ A failure is `error[<name>]:`, at most one per use case:
 | `RefinesLocalStutter` | From a state of the invariant, a stutter changes the image (Definition P (b)). |
 | `RefinesLocalInit` | z3 could not show that the initial states map to initial states. |
 | `RefinesUnknownName`, `RefinesUnmapped`, `RefinesDomainMismatch`, `RefinesUnsupported`, `RefinesModel` | The map cannot be checked as written ([the block](./language-reference.md#refinement-between-two-models-refines)); nothing is explored. |
-| `RefinesNeverRuns` | An `overlays(...)` block only: a commit step that no step of the search takes, so the refinement holds of it because there is nothing to hold. Nothing transfers. |
-| `RefinesStuck` | An `overlays(...)` block only: a reached state no step leaves, whose image the refined model can still move (the deadlock condition of the liveness transfer). The trace of the model to it follows. Nothing transfers. |
+| `RefinesNeverRuns` | An `overlays(...)` block only: a commit step that no step of the search takes, so the refinement holds of it because there is nothing to hold. Nothing transfers. Read on a complete search only. |
+| `RefinesStuck` | An `overlays(...)` block only: a reached state no step leaves, whose image the refined model can still move (the deadlock condition of the liveness transfer). The trace of the model to it follows. Nothing transfers. Read on a complete search only: a state a capped search did not expand has no step. |
 
 **Exit codes.** `0` when the model refines the other one at these bounds and its variant and
 invariant, if it has them, hold, `1` on any error, a model that does not load, or a search that

@@ -2450,8 +2450,11 @@ as plain `.rdra`, which gives the same verdict as the layer when run beside the 
 moves holds of nothing: a commit step that no step of the search takes is `RefinesNeverRuns`, and
 a reached state that no step leaves, whose image the app model can still move, is `RefinesStuck`
 (the deadlock condition of the [liveness transfer](./theory/refinement.md#the-implementation)).
-`check` and `verify` load the lower model as any model, and `verify` leaves to the refinement
-the checks it transfers.
+Both are read on a complete search only: a search that stops at a cap (`--max-states`,
+`--memory`) may not have reached a commit step, and a state it did not expand has no step
+leaving it, so neither is reported then, and the run says the search stopped. `check` and
+`verify` load the lower model as any model, and `verify` leaves to the refinement the checks it
+transfers.
 
 | Diagnostic | Meaning |
 |---|---|
@@ -2464,8 +2467,8 @@ the checks it transfers.
 | `OverlayExtension` | An entity of the layer with the name of an app entity carries a clause other than its columns. |
 | `OverlayEffect` | A step writes a column or the rows of an entity of the app model. |
 | `OverlayUnsupported` | An implemented use case that the app model invokes, raises or is triggered by, or marks with `in_run`; one that several files of the app model declare; an app model that is itself an overlay; a key column added to an app entity. |
-| `RefinesNeverRuns` | `rdra-ish refines`: a commit step that never runs at these bounds |
-| `RefinesStuck` | `rdra-ish refines`: a reached state no step leaves, where the app model can move |
+| `RefinesNeverRuns` | `rdra-ish refines`: a commit step that never runs at these bounds (on a complete search) |
+| `RefinesStuck` | `rdra-ish refines`: a reached state no step leaves, where the app model can move (on a complete search) |
 
 ### Comparison expressions in constraints
 
