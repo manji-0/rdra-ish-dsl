@@ -690,7 +690,12 @@ fn a_certificate_is_reused_only_when_it_rechecks_and_changes_no_proof() {
         });
         let mut past_end = fresh.certificate.clone();
         past_end.kept.push(usize::MAX);
-        for damaged in [Some(stale), no_rule, Some(past_end), other.take()]
+        // Another sample's certificate, unless that sample has the same encoding (an
+        // overlay elaborates to the model it overlays): there it is this one's.
+        let previous = other
+            .take()
+            .filter(|o| o.digest != fresh.certificate.digest);
+        for damaged in [Some(stale), no_rule, Some(past_end), previous]
             .into_iter()
             .flatten()
         {
