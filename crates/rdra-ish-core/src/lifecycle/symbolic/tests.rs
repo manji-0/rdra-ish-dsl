@@ -205,3 +205,43 @@ fn the_engine_gives_up_past_its_budget() {
     assert_eq!(reach(&ts, calls - 1).err(), Some(GaveUp::Budget));
     assert_eq!(reach(&ts, calls).expect("at the budget").calls, calls);
 }
+
+/// The engine's set of a reduced cone is explicit BFS's reduced run: the same count, and
+/// every state the run stores. The cases' reductions move the class on a T step (`recanon`)
+/// and by class moves, and the engine learns both.
+#[test]
+fn the_engine_reaches_what_a_reduced_run_reaches() {
+    let (mut cones, mut recanon, mut class) = (0, 0, 0);
+    for case in [
+        "cone_fold_key_dropped",
+        "cone_reduced_class_loops",
+        "cone_rise_names_a_dropped_new_row",
+        "cone_rise_param_on_a_stub",
+        "cone_triggered_param_on_a_stub",
+    ] {
+        let ts = system(&format!(
+            "crates/rdra-ish-cli/tests/engine_corpus/{case}.rdra"
+        ));
+        let targets = ts.targets();
+        let explored = ts.explore_targets_reduced(&targets, Caps::new(usize::MAX, 200_000));
+        for t in &targets {
+            let run = &explored.cone_of(*t).run;
+            // A run that stopped once its checks failed holds part of the set.
+            if run.system.reduction().is_none() || !run.complete {
+                continue;
+            }
+            let reached = reach(&run.system, super::CALL_BUDGET)
+                .unwrap_or_else(|why| panic!("{case}: the engine gave up: {why:?}"));
+            assert_eq!(reached.count, run.states.len() as u128, "{case}");
+            for i in 0..run.states.len() {
+                let s = run.states.get(i).expect("a stored state");
+                assert!(reached.contains(&s.0), "{case}: state {i}");
+            }
+            cones += 1;
+            recanon += reached.recanon_calls;
+            class += reached.class_calls;
+        }
+    }
+    assert!(cones >= 5, "{cones} reduced cones");
+    assert!(recanon > 0 && class > 0, "recanon {recanon}, class {class}");
+}
