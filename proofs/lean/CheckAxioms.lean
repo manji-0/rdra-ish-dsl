@@ -570,6 +570,17 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Refinement.Example.variant
 #print axioms RdraIsh.Refinement.Example.placed_after_ack
 #print axioms RdraIsh.Refinement.Example.lost_canReach
+#print axioms RdraIsh.Refinement.Overlay.actOk_inherited
+#print axioms RdraIsh.Refinement.Overlay.actOk_stutter
+#print axioms RdraIsh.Refinement.Overlay.actOk_commit_iff
+#print axioms RdraIsh.Refinement.Overlay.refinesReach_overlay
+#print axioms RdraIsh.Refinement.Overlay.refines_overlay
+#print axioms RdraIsh.Refinement.Overlay.holds_overlay
+#print axioms RdraIsh.Refinement.Overlay.commit_guard_of_refinesReach
+#print axioms RdraIsh.Refinement.Overlay.refinesReach_overlay_iff
+#print axioms RdraIsh.Refinement.OverlayExample.good_refines
+#print axioms RdraIsh.Refinement.OverlayExample.toctou_not_refines
+#print axioms RdraIsh.Refinement.OverlayExample.roleOk_bad
 #print axioms RdraIsh.Refinement.leadsTo_map_wfNext
 #print axioms RdraIsh.Deep.Refines.check_sound
 #print axioms RdraIsh.Deep.Refines.check_holds
