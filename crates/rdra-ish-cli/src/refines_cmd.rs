@@ -5,10 +5,11 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Result};
+use rdra_ish_core::layer::print_elaborated as print_plain;
 use rdra_ish_core::lifecycle::prove::{self, Obligation, ProveOptions, Target, Verdict, Z3};
 use rdra_ish_core::lifecycle::refines::{
-    Bounded, Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept, LocalKind, Outcome, Pair,
-    Problem, Transfer,
+    written_mapping, Bounded, Failure, FailureKind, HighVerdict, Kept, LiveForm, LiveKept,
+    LocalKind, Outcome, Pair, Problem, Transfer,
 };
 use rdra_ish_core::lifecycle::{BoundsLine, Caps, Change, FindingTally, LtlKind};
 use rdra_ish_core::memory::MemorySize;
@@ -47,6 +48,7 @@ pub(crate) fn run(
     bounds: &BoundsArgs,
     transfer: bool,
     local: Local,
+    print_elaborated: bool,
 ) -> Result<()> {
     let Project {
         program,
@@ -91,6 +93,18 @@ pub(crate) fn run(
         std::process::exit(1);
     }
     let bounds = bounds.bounds(&model, manifest.as_ref())?;
+    if print_elaborated {
+        let Some(written) = written_mapping(&model, decl, &high.model, &bounds) else {
+            bail!(
+                "the model has a `refines(...)` block, not an `overlays(...)` block: it is the whole lower model already, and there is nothing to elaborate"
+            );
+        };
+        match print_plain(&program, &written) {
+            Ok(text) => print!("{text}"),
+            Err(why) => bail!("cannot print the elaborated model: {why}"),
+        }
+        return Ok(());
+    }
     let int_top = bounds.int_max;
     let default = Caps::for_instances(bounds.most().get().into());
     let caps = charged(
@@ -191,6 +205,7 @@ pub(crate) fn run(
     }
     // An overlay is not vacuous (D5): each commit step runs, and no reached state of `L` stops
     // where its image can move. A refinement of a model that never moves is empty.
+    let vacuous = decl.layer.is_some() && (!out.never_runs.is_empty() || out.stuck.is_some());
     if decl.layer.is_some() {
         for name in &out.never_runs {
             tally.errors += 1;
@@ -242,7 +257,9 @@ pub(crate) fn run(
             eprintln!("{text}");
         }
     }
-    if transfer {
+    if transfer && vacuous {
+        eprintln!("transfer: none, since the refinement holds of an overlay that does not run (see above)");
+    } else if transfer {
         let t = pair.transfer(&out, refines, caps);
         // For any number of rows: the refined model's rules z3 proves, with the refinement by
         // the invariant for any number of rows (R2 at every slot count).

@@ -521,6 +521,87 @@ fn layered(low: &SemanticModel, high: &SemanticModel, decl: &RefinesDecl) -> Ref
     }
 }
 
+/// What each use case of `L` maps to: its target in `H`, or `None` for a stutter, and where the
+/// pair was written. An overlay maps each use case it does not name by name, when `H` has steps of
+/// it, and as a stutter otherwise: a use case of the delta, or one `H` never takes a step of.
+fn use_case_map(
+    low: &SemanticModel,
+    decl: &RefinesDecl,
+    high: &SemanticModel,
+    h: &TransitionSystem,
+) -> HashMap<UseCaseKey, (Option<String>, Option<LocatedSpan>)> {
+    let mut map_of = HashMap::new();
+    for m in &decl.maps {
+        if let RefinesLow::UseCase(u) = &m.low {
+            map_of.insert(*u, (m.high.as_ref().map(|h| h.text()), m.site.clone()));
+        }
+    }
+    if decl.layer.is_some() {
+        for (uk, u) in &low.use_cases {
+            if map_of.contains_key(&uk) {
+                continue;
+            }
+            let steps_in_h = high.use_cases.iter().any(|(hk, hu)| {
+                hu.id == u.id
+                    && h.action_ids().any(|a| {
+                        matches!(&h.actions()[a.index()].origin,
+                            ActionOrigin::UseCase { uc, .. } if *uc == hk)
+                    })
+            });
+            map_of.insert(uk, (steps_in_h.then(|| u.id.clone()), decl.site.clone()));
+        }
+    }
+    map_of
+}
+
+/// The mapping of an overlay written out, as the `.maps(...)` and `.stutter(...)` calls of the
+/// `refines(...)` block that gives the same verdict on the elaborated model: every entity and
+/// column mapped to the one of the same name, and every use case. Each is `(low, high)`, with
+/// `None` for a stutter. Names are in model order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Written {
+    pub entities: Vec<String>,
+    pub columns: Vec<(String, String)>,
+    pub use_cases: Vec<(String, Option<String>)>,
+}
+
+/// `decl`'s mapping written out (`Written`), or `None` for a `refines(...)` block, which writes
+/// its own.
+pub fn written_mapping(
+    low: &SemanticModel,
+    decl: &RefinesDecl,
+    high: &SemanticModel,
+    bounds: &Bounds,
+) -> Option<Written> {
+    decl.layer.as_ref()?;
+    let decl = layered(low, high, decl);
+    let h = TransitionSystem::build(high, high_bounds(low, &decl, bounds), &Scope::ALL).ts;
+    let mut written = Written::default();
+    for m in &decl.maps {
+        let Some(hn) = &m.high else {
+            continue;
+        };
+        match &m.low {
+            RefinesLow::Entity(_) => written.entities.push(hn.text()),
+            RefinesLow::Column(..) | RefinesLow::UseCase(_) => {}
+        }
+    }
+    // Each column of `H` that has a state variable there: the others map nothing.
+    for hv in h.var_ids() {
+        if let VarKind::Column { entity, column, .. } = &h.var(hv).kind {
+            let name = format!("{}.{column}", h.entity(*entity).id);
+            written.columns.push((name.clone(), name));
+        }
+    }
+    let map_of = use_case_map(low, &decl, high, &h);
+    for (uk, u) in &low.use_cases {
+        if let Some((target, _)) = map_of.get(&uk) {
+            written.use_cases.push((u.id.clone(), target.clone()));
+        }
+    }
+    Some(written)
+}
+
 /// The bounds `H` is built at: `low`'s, with each entity of `H` at the slots of the entity of
 /// `L` it maps from.
 fn high_bounds(low: &SemanticModel, decl: &RefinesDecl, bounds: &Bounds) -> Bounds {
@@ -868,29 +949,7 @@ impl Pair {
         }
 
         // The use cases: each action of `L` maps to a use case of `H` or is a stutter.
-        let mut map_of: HashMap<UseCaseKey, (Option<String>, Option<LocatedSpan>)> = HashMap::new();
-        for m in &decl.maps {
-            if let RefinesLow::UseCase(u) = &m.low {
-                map_of.insert(*u, (m.high.as_ref().map(|h| h.text()), m.site.clone()));
-            }
-        }
-        // An overlay maps each use case it does not name by name, when `H` has steps of it, and
-        // as a stutter otherwise: a use case of the delta, or one `H` never takes a step of.
-        if decl.layer.is_some() {
-            for (uk, u) in &low.use_cases {
-                if map_of.contains_key(&uk) {
-                    continue;
-                }
-                let steps_in_h = high.use_cases.iter().any(|(hk, hu)| {
-                    hu.id == u.id
-                        && h.action_ids().any(|a| {
-                            matches!(&h.actions()[a.index()].origin,
-                                ActionOrigin::UseCase { uc, .. } if *uc == hk)
-                        })
-                });
-                map_of.insert(uk, (steps_in_h.then(|| u.id.clone()), decl.site.clone()));
-            }
-        }
+        let map_of = use_case_map(low, decl, high, &h);
         // The vars `π` reads, for Lemma P2.
         let read: HashSet<VarId> = source.iter().flatten().copied().collect();
         let mut labels = Vec::new();

@@ -415,6 +415,9 @@ pub fn elaborate(
 
     // The upper use cases it implements, each hidden behind its commit step.
     let mut hidden: Hidden = HashMap::new();
+    // Where each is implemented: the overlay's `.implements(U)`, which a use of U the overlay
+    // cannot carry is reported at.
+    let mut sites: HashMap<String, Span> = HashMap::new();
     let implementations = read_block(&block).implementations;
     for imp in &implementations {
         let u = imp.upper.parts[0].as_str();
@@ -459,6 +462,7 @@ pub fn elaborate(
             continue;
         }
         hidden.insert(u.to_string(), imp.commit.parts[0].clone());
+        sites.insert(u.to_string(), imp.upper.span.clone());
     }
 
     let mut out: Vec<(SourceId, Item)> = Vec::new();
@@ -480,8 +484,12 @@ pub fn elaborate(
                     );
                     None
                 }
-                Item::Predicate(p) => rename_predicate(p, &hidden, &mut |span, detail| {
-                    err(s, span, RdraError::OverlayUnsupported { detail })
+                Item::Predicate(p) => rename_predicate(p, &hidden, &mut |name, detail| {
+                    err(
+                        block_source,
+                        sites[name].clone(),
+                        RdraError::OverlayUnsupported { detail },
+                    )
                 })
                 .map(Item::Predicate),
                 Item::Property(mut prop) => {
@@ -576,11 +584,12 @@ fn names_hidden(q: &QRef, hidden: &Hidden) -> bool {
 
 /// A predicate of the upper model with each hidden use case renamed to its commit step; `None`
 /// when it goes: a guard of a hidden use case (D3) or its `after` assertion. `unsupported`
-/// takes a use of a hidden use case the first milestone leaves out, and the predicate goes too.
+/// takes the name of a hidden use case and what is wrong with a use of it the first milestone
+/// leaves out, and the predicate goes too.
 fn rename_predicate(
     mut p: PredicateCall,
     hidden: &Hidden,
-    unsupported: &mut dyn FnMut(Span, String),
+    unsupported: &mut dyn FnMut(&str, String),
 ) -> Option<PredicateCall> {
     let first_hidden = |args: &[PredicateArg], at: usize| matches!(args.get(at), Some(PredicateArg::Ref(q)) if names_hidden(q, hidden));
     match p.name.as_str() {
@@ -592,9 +601,9 @@ fn rename_predicate(
                 _ => None,
             }) {
                 unsupported(
-                    p.span.clone(),
+                    &q.parts[0],
                     format!(
-                        "`{}` is implemented by an overlay and `{}(...)` names it: an overlay does not implement a use case that invokes an API, raises or is triggered by an event",
+                        "`{}` is implemented by an overlay and `{}(...)` of the upper model names it: an overlay does not implement a use case that invokes an API, raises or is triggered by an event",
                         q.parts[0], p.name
                     ),
                 );
@@ -605,16 +614,16 @@ fn rename_predicate(
     }
     let mut dropped = false;
     for arg in &mut p.args {
-        rename_arg(arg, hidden, &mut |span, detail| {
+        rename_arg(arg, hidden, &mut |name, detail| {
             dropped = true;
-            unsupported(span, detail);
+            unsupported(name, detail);
         });
     }
     for cc in &mut p.chain {
         for arg in &mut cc.args {
-            rename_arg(arg, hidden, &mut |span, detail| {
+            rename_arg(arg, hidden, &mut |name, detail| {
                 dropped = true;
-                unsupported(span, detail);
+                unsupported(name, detail);
             });
         }
     }
@@ -622,7 +631,7 @@ fn rename_predicate(
 }
 
 /// Renames the hidden use cases `arg` names; a mark of one (`E.in_run(U)`) is reported.
-fn rename_arg(arg: &mut PredicateArg, hidden: &Hidden, unsupported: &mut dyn FnMut(Span, String)) {
+fn rename_arg(arg: &mut PredicateArg, hidden: &Hidden, unsupported: &mut dyn FnMut(&str, String)) {
     match arg {
         PredicateArg::Ref(q) if names_hidden(q, hidden) => {
             q.parts[0] = hidden[&q.parts[0]].clone();
@@ -632,15 +641,15 @@ fn rename_arg(arg: &mut PredicateArg, hidden: &Hidden, unsupported: &mut dyn FnM
     }
 }
 
-fn marks_of_hidden(e: &Expr, hidden: &Hidden, unsupported: &mut dyn FnMut(Span, String)) {
+fn marks_of_hidden(e: &Expr, hidden: &Hidden, unsupported: &mut dyn FnMut(&str, String)) {
     match e {
         Expr::Mark(m) => {
             if let MarkKind::InRun { usecase, .. } = &m.mark {
                 if names_hidden(usecase, hidden) {
                     unsupported(
-                        m.span.clone(),
+                        &usecase.parts[0],
                         format!(
-                            "`{}` is implemented by an overlay and `in_run({})` names it: a split use case is not implemented by an overlay",
+                            "`{}` is implemented by an overlay and `in_run({})` of the upper model names it: a split use case is not implemented by an overlay",
                             usecase.parts[0], usecase.parts[0]
                         ),
                     );
@@ -770,5 +779,147 @@ fn written_columns(e: &Expr) -> Vec<(String, String, Span)> {
             v
         }
         Expr::Mark(_) => Vec::new(),
+    }
+}
+
+// ── Printing ────────────────────────────────────────────────────────────────
+
+/// The elaborated lower model of `program` as plain `.rdra` source, followed by the
+/// `refines(...)` block that stands for the overlay's: `written`, the mapping of `Written`, and the
+/// block's own `.variant(...)`, `.invariant(...)` and `.when(...)`. Run as a model beside the
+/// app model, it gives the overlay's verdict. Comments are not kept. `Err` says why a program
+/// cannot be printed as one flat model.
+pub fn print_elaborated(
+    program: &ResolvedProgram,
+    written: &crate::lifecycle::refines::Written,
+) -> Result<String, String> {
+    let mut items: Vec<(SourceId, Item)> = Vec::new();
+    for (id, (path, _, ast)) in program.sources.iter().enumerate() {
+        for item in &ast.items {
+            if matches!(item, Item::Module(..) | Item::Import(_)) {
+                return Err(format!(
+                    "{} declares a module or an import, which one flat model cannot say",
+                    path.display()
+                ));
+            }
+            items.push((id, item.clone()));
+        }
+    }
+    let elaborated = elaborate(items, &program.upper, &mut Vec::new());
+    let mut plain = elaborated.plain();
+    let at = plain
+        .iter()
+        .position(|(s, item)| {
+            !program.upper.contains(s) && matches!(item, Item::Predicate(p) if p.name == BLOCK)
+        })
+        .ok_or("the model has no `overlays(...)` block")?;
+    let Item::Predicate(block) = plain.remove(at).1 else {
+        unreachable!("position found a predicate")
+    };
+    // The app's items first, then the overlay's.
+    plain.sort_by_key(|(s, _)| !program.upper.contains(s));
+
+    let mut out = String::from(
+        "// The elaborated lower model of an overlay: the app model's items and the overlay's, one\n\
+         // model, followed by the `refines(...)` block the overlay stands for. Printed by\n\
+         // `rdra-ish refines --print-elaborated`; run in the overlay's directory it gives the verdict\n\
+         // of the overlay. Comments are not kept.\n",
+    );
+    let mut last: Option<(String, usize)> = None;
+    let mut seen: HashSet<String> = HashSet::new();
+    for (_, item) in &plain {
+        let text = format_item(item);
+        // The app's and the overlay's items can say one thing twice: the overlay's `contains`
+        // of a step, and the app's of the use case the step replaces.
+        if matches!(item, Item::Predicate(_)) && !seen.insert(text.clone()) {
+            continue;
+        }
+        let group = group_of(item);
+        let lines = text.lines().count();
+        match &last {
+            Some((before, before_lines)) => {
+                if *before != group || *before_lines > 1 || lines > 1 {
+                    out.push('\n');
+                }
+            }
+            None => out.push('\n'),
+        }
+        out.push_str(&text);
+        last = Some((group, lines));
+    }
+    out.push('\n');
+    out.push_str(&format_item(&Item::Predicate(written_block(
+        &block, written,
+    ))));
+    Ok(out)
+}
+
+fn format_item(item: &Item) -> String {
+    rdra_ish_syntax::format::format_ast(&Ast {
+        items: vec![item.clone()],
+        comments: Vec::new(),
+        source: String::new(),
+    })
+}
+
+/// What kind of item, so that a blank line separates two runs of different kinds.
+fn group_of(item: &Item) -> String {
+    match item {
+        Item::Instance(i) => i.kind.name().to_string(),
+        Item::Predicate(p) => p.name.clone(),
+        Item::Property(_) => "property".to_string(),
+        Item::Module(..) | Item::Import(_) => String::new(),
+    }
+}
+
+/// The `refines(...)` block `overlays` stands for: `written`'s pairs, then its variant,
+/// invariant and when, as written.
+fn written_block(
+    overlays: &PredicateCall,
+    written: &crate::lifecycle::refines::Written,
+) -> PredicateCall {
+    let name = |parts: &[&str]| {
+        PredicateArg::Ref(QRef {
+            kind_qualifier: None,
+            parts: parts.iter().map(|p| p.to_string()).collect(),
+            span: 0..0,
+        })
+    };
+    let call = |method: &str, args: Vec<PredicateArg>| ChainCall {
+        name: method.to_string(),
+        args,
+        span: 0..0,
+    };
+    let dotted = |text: &str| {
+        let parts: Vec<&str> = text.split('.').collect();
+        name(&parts)
+    };
+    let mut chain = Vec::new();
+    for e in &written.entities {
+        chain.push(call("maps", vec![name(&[e]), name(&[e])]));
+    }
+    for (low, high) in &written.columns {
+        chain.push(call("maps", vec![dotted(low), dotted(high)]));
+    }
+    let mut stutters = Vec::new();
+    for (low, high) in &written.use_cases {
+        match high {
+            Some(high) => chain.push(call("maps", vec![name(&[low]), name(&[high])])),
+            None => stutters.push(name(&[low])),
+        }
+    }
+    if !stutters.is_empty() {
+        chain.push(call("stutter", stutters));
+    }
+    chain.extend(
+        (overlays.chain.iter())
+            .filter(|c| matches!(c.name.as_str(), "variant" | "invariant" | "when"))
+            .cloned(),
+    );
+    PredicateCall {
+        name: "refines".to_string(),
+        args: overlays.args.clone(),
+        chain,
+        span: 0..0,
     }
 }
