@@ -448,7 +448,7 @@ jobs:
         # `cargo build` resolves other features and compiled every crate a second time.
         run: cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus --no-run
       - name: Every twin compares calls
-        # How many calls each twin compared and skipped on eleven runs. `verify` of patent-ops
+        # How many calls each twin compared and skipped on twelve runs. `verify` of patent-ops
         # reaches every twin but `Fold::holds`, which quantifier_guard reaches, a shared run
         # of S, which `verify` of clinic-ops reaches, the two that read entity views, which no
         # run of `verify` gathers (#251): `check` does, and the ends of an after-assert step on
@@ -463,7 +463,7 @@ jobs:
         # properties that fail: an orbit self-edge loop, the `FirstAbsent` asymmetry, and a
         # key that moves. The variables change nothing without `--symmetry`. The step fails
         # when a line is missing (a build without the feature) or a twin compared none in all
-        # eleven. The tenth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
+        # twelve. The tenth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
         # Each line counts `compared/skipped/stopped` per twin: a call skipped over the twin's
         # cap, or stopped at a limit of the run, passed unchecked (claim T14 of
         # docs/theory/claims.md), so the step fails on such a call in a run and twin
@@ -495,8 +495,13 @@ jobs:
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify samples/formal-verification/quantifier_guard.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # The symbolic engine runs only under `RDRA_ISH_SYMBOLIC` (docs/design/symbolic-engine.md
+          # stage 1.1): this run holds its set of each plain cone to explicit BFS's
+          # (`symbolic_set`). The sample step below runs every sample with it too.
+          RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_SYMBOLIC=1 target/release/rdra-ish verify --no-prove samples/formal-verification/counting_rules.rdra 2>&1 >/dev/null \
+            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 11
+          test "$(wc -l < shadow-stats.txt)" -eq 12
           python3 - <<'EOF'
           import collections, re
           runs = []
@@ -531,7 +536,9 @@ jobs:
           assert runs[9]["hit"][0] and runs[9]["recent"][0], "the probing run probed nothing"
           EOF
       - name: Every sample against its expect header, each fast path held to its twin
-        run: scripts/verify-samples.sh target/release/rdra-ish
+        # With the symbolic engine on, beside explicit BFS: each plain cone it finishes is
+        # held to the explicit run (`symbolic_set`), and nothing printed changes.
+        run: RDRA_ISH_SYMBOLIC=1 scripts/verify-samples.sh target/release/rdra-ish
         timeout-minutes: 20
       - name: Random models with params on a stub, S up to H, each fast path held to its twin
         # The first 30 quick `--stubs` seeds of formal-verify, reduced against unreduced under

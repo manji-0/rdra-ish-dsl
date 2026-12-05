@@ -2532,6 +2532,8 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 | `RDRA_ISH_NO_REDUCE` | Do not reduce cones to their quotient. |
 | `RDRA_ISH_NO_WF_REDUCED` | Do not run `WF_vars(Next)` on a reduced cone first. |
 | `RDRA_ISH_FORCE_ORBITS` | Test only: under `--symmetry always`, run every eligible job up to symmetry, sharing nothing. |
+| `RDRA_ISH_SYMBOLIC` | Experimental: beside each plain cone's complete BFS run, compute its reachable set and count by MDD saturation ([the symbolic engine](./design/symbolic-engine.md), stage 1.1). Nothing reads the set yet, so the output does not change. |
+| `RDRA_ISH_SYMBOLIC_STATS` | Under `RDRA_ISH_SYMBOLIC`, a `symbolic:` stderr line per cone run: whether the engine finished (its count, projections asked, rounds, nodes) or gave up and why, or skipped a reduced or stopped cone, with its time and the explicit run's. |
 
 A `shadow` build also reads `RDRA_ISH_SHADOW_STATS`, `RDRA_ISH_DROP_RULE`,
 `RDRA_ISH_FORCE_S_UP_TO_H`, and `RDRA_ISH_FORCE_PROBES`, and prints a

@@ -1,0 +1,187 @@
+//! Relations over an MDD's levels and the fixpoint of a set under them by saturation (Ciardo,
+//! Marmorstein and Siminiceanu, TACAS 2001).
+//!
+//! A relation is a diagram over its support, the levels it reads or writes, from the top down;
+//! every other level it leaves as it is. A node at a support level holds entries `(x, y,
+//! child)`: from value `x` (any value when `x` is `None`, for a level the relation writes but
+//! does not read) to value `y`, then `child` on the next support level, or `IDENTITY` below
+//! the last.
+
+use std::collections::HashMap;
+
+use crate::fasthash::FastMap;
+use crate::lifecycle::narrow::id32;
+
+use super::mdd::{Mdd, EMPTY, ONE};
+
+/// The relation node below a relation's last support level: every level below as it is.
+pub(super) const IDENTITY: u32 = 0;
+
+/// One step at a support level: from `x` (any value when `None`) to `y`, then `child`.
+pub(super) type Entry = (Option<u8>, u8, u32);
+
+/// The relation nodes of a round, shared between its relations.
+pub(super) struct Rels {
+    lvl: Vec<usize>,
+    ents: Vec<Vec<Entry>>,
+    unique: FastMap<(usize, Vec<Entry>), u32>,
+}
+
+impl Rels {
+    pub(super) fn new() -> Rels {
+        Rels {
+            lvl: vec![usize::MAX],
+            ents: vec![Vec::new()],
+            unique: HashMap::default(),
+        }
+    }
+
+    /// The relation of `tuples`, each one `(x, y)` per level of `levels` (from the top down),
+    /// sorted and without repeats.
+    pub(super) fn build(&mut self, tuples: &[Vec<(Option<u8>, u8)>], levels: &[usize]) -> u32 {
+        self.build_at(tuples, levels, 0)
+    }
+
+    fn build_at(
+        &mut self,
+        tuples: &[Vec<(Option<u8>, u8)>],
+        levels: &[usize],
+        depth: usize,
+    ) -> u32 {
+        if depth == levels.len() {
+            return IDENTITY;
+        }
+        let mut ents = Vec::new();
+        let mut lo = 0;
+        while lo < tuples.len() {
+            let v = tuples[lo][depth];
+            let hi = lo + tuples[lo..].iter().take_while(|t| t[depth] == v).count();
+            let child = self.build_at(&tuples[lo..hi], levels, depth + 1);
+            ents.push((v.0, v.1, child));
+            lo = hi;
+        }
+        let key = (levels[depth], ents);
+        if let Some(r) = self.unique.get(&key) {
+            return *r;
+        }
+        let id = id32(self.lvl.len());
+        self.lvl.push(key.0);
+        self.ents.push(key.1.clone());
+        self.unique.insert(key, id);
+        id
+    }
+
+    /// The top support level of relation node `r`, which is not `IDENTITY`.
+    fn level(&self, r: u32) -> usize {
+        self.lvl[r as usize]
+    }
+}
+
+/// The values an entry steps from at a level of `d` values.
+fn sources(x: Option<u8>, d: usize) -> std::ops::Range<usize> {
+    match x {
+        None => 0..d,
+        Some(x) => usize::from(x)..usize::from(x) + 1,
+    }
+}
+
+/// Saturation of sets under the relations of one round.
+pub(super) struct Sat<'a> {
+    rels: &'a Rels,
+    /// Per level, the relations whose top support level it is, in the order given.
+    by_top: Vec<Vec<u32>>,
+    sat_memo: FastMap<u32, u32>,
+    image_memo: FastMap<(u32, u32), u32>,
+}
+
+impl<'a> Sat<'a> {
+    pub(super) fn new(rels: &'a Rels, roots: &[u32], levels: usize) -> Sat<'a> {
+        let mut by_top = vec![Vec::new(); levels];
+        for &r in roots.iter().filter(|&&r| r != IDENTITY) {
+            by_top[rels.level(r)].push(r);
+        }
+        Sat {
+            rels,
+            by_top,
+            sat_memo: HashMap::default(),
+            image_memo: HashMap::default(),
+        }
+    }
+
+    /// The least set that holds `p` and is closed under every relation of the round.
+    pub(super) fn saturate(&mut self, m: &mut Mdd, p: u32) -> u32 {
+        if p <= ONE {
+            return p;
+        }
+        if let Some(r) = self.sat_memo.get(&p) {
+            return *r;
+        }
+        let l = m.level(p);
+        let mut ch: Vec<u32> = m.kids(p).to_vec();
+        for c in &mut ch {
+            *c = self.saturate(m, *c);
+        }
+        // The relations whose top is this level, fired until none adds a row. A union of sets
+        // closed under the relations below this level is closed under them too.
+        let roots = self.by_top[l].clone();
+        let rels = self.rels;
+        let mut changed = !roots.is_empty();
+        while changed && !m.full {
+            changed = false;
+            for &r in &roots {
+                for &(x, y, below) in &rels.ents[r as usize] {
+                    for from in sources(x, ch.len()) {
+                        if ch[from] == EMPTY {
+                            continue;
+                        }
+                        let image = self.image(m, ch[from], below);
+                        let to = usize::from(y);
+                        let u = m.union(ch[to], image);
+                        if u != ch[to] {
+                            ch[to] = u;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        let r = m.mk(l, &ch);
+        self.sat_memo.insert(p, r);
+        self.sat_memo.insert(r, r);
+        r
+    }
+
+    /// The image of `s`, a saturated set, under relation node `r`, saturated.
+    fn image(&mut self, m: &mut Mdd, s: u32, r: u32) -> u32 {
+        if s == EMPTY {
+            return EMPTY;
+        }
+        if r == IDENTITY {
+            return s;
+        }
+        if let Some(x) = self.image_memo.get(&(s, r)) {
+            return *x;
+        }
+        let l = m.level(s);
+        let d = m.dom(l);
+        let mut ch = vec![EMPTY; d];
+        if l > self.rels.level(r) {
+            for (i, c) in ch.iter_mut().enumerate() {
+                *c = self.image(m, m.kid(s, i), r);
+            }
+        } else {
+            let rels = self.rels;
+            for &(x, y, below) in &rels.ents[r as usize] {
+                for from in sources(x, d) {
+                    let f = self.image(m, m.kid(s, from), below);
+                    let to = usize::from(y);
+                    ch[to] = m.union(ch[to], f);
+                }
+            }
+        }
+        let t = m.mk(l, &ch);
+        let t = self.saturate(m, t);
+        self.image_memo.insert((s, r), t);
+        t
+    }
+}
