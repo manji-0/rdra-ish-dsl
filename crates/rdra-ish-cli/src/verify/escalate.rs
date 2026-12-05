@@ -12,6 +12,9 @@
 //! The runs go one at a time, after every other BFS run and the TLC cone runs, so what stops
 //! one does not depend on the schedule. Their verdicts stay out of the safety cones', which
 //! TLC is compared with at the run's bounds.
+//!
+//! A rule whose run at a bound would be one an earlier rule's already was, and found no
+//! violation, takes that run's end instead of running it again (#722, `Clean`).
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU8;
@@ -20,8 +23,8 @@ use super::bfs::BfsCone;
 use super::jobs::{Job, JobKind};
 use crate::state_findings::{render_violation, Finding, Instances, TraceSource};
 use rdra_ish_core::lifecycle::{
-    has_errors, label_prefix, Bounds, Caps, Cone, Diag, Recheck, RunEnd, Scope, StateDiag, Target,
-    TransitionSystem,
+    has_errors, label_prefix, Bounds, Caps, Cone, Diag, Invariant, Recheck, RunEnd, Scope,
+    StateDiag, Target, TransitionSystem,
 };
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 
@@ -64,39 +67,20 @@ pub(super) fn escalate(
     let systems: Vec<Option<TransitionSystem>> = (1..=STEPS)
         .map(|k| grown(bounds, k).and_then(|b| same_system(model, b, scope, ts)))
         .collect();
+    // By bound, the runs so far that found no violation (#722).
+    let mut clean: Vec<Vec<Clean>> = systems.iter().map(|_| Vec::new()).collect();
     let (mut broken, mut faults) = (0, 0);
     for (i, (at, peak)) in passed {
         let inv = &ts.invariants()[i];
+        let target = Target::Invariant(i);
         let mut said = Vec::new();
-        for system in systems.iter().map_while(Option::as_ref) {
-            let caps = match caps.memory {
-                Some(pool) => caps.charged_to(pool.with_room(pool.left().min(GROWTH * peak))),
-                None => caps,
+        for (system, clean) in systems.iter().map_while(Option::as_ref).zip(&mut clean) {
+            let room = caps.memory.map(|pool| pool.left().min(GROWTH * peak));
+            let caps = match (caps.memory, room) {
+                (Some(pool), Some(room)) => caps.charged_to(pool.with_room(room)),
+                _ => caps,
             };
-            // The cone of one rule stops once the rule fails (`explore_cone`); the caps stay
-            // plain, since the sub-lifecycle a reduction runs keeps its whole graph.
-            let run = system.explore_targets_reduced(&[Target::Invariant(i)], caps);
-            let cone = &run.cone_of(Target::Invariant(i)).cone;
-            let mut n = cone_instances(system, cone);
-            let found = run.verdicts().iter().find(|d| {
-                matches!(&d.diag, StateDiag::ConstraintViolated { name, site, .. }
-                    if *name == inv.name && *site == inv.site)
-            });
-            let complete = run.cone_of(Target::Invariant(i)).run.complete;
-            // A counterexample the cone cannot vouch for, one that runs a use case without
-            // its event or creates more instances than the cone counts, is decided again on
-            // the rule's exact cone, which counts every slot: its counterexample is a run of
-            // the system at these bounds, and `n` the instances that system has.
-            let decided = match found {
-                Some(d) if !d.diag.trace().is_none_or(|t| t.vouched(true)) => {
-                    let (verdict, refined) = system.recheck_on(Target::Invariant(i), true, caps);
-                    n = cone_instances(system, &refined);
-                    verdict
-                }
-                Some(d) => Recheck::Violated(Box::new(d.clone())),
-                None if complete => Recheck::Holds,
-                None => Recheck::Undecided(Vec::new()),
-            };
+            let (decided, n) = decide(clean, system, (inv, target), room, caps);
             match decided {
                 Recheck::Violated(d) => {
                     said.push(format!("counterexample at {n} instances"));
@@ -132,6 +116,125 @@ pub(super) fn escalate(
         );
     }
     (broken, faults)
+}
+
+/// Rule `target`'s verdict on its cone of `system` in `room` under `caps`, with the
+/// instances it names: the end of a run among `clean` that is the rule's own, or else the
+/// rule's run, kept in `clean` when it found no violation.
+fn decide(
+    clean: &mut Vec<Clean>,
+    system: &TransitionSystem,
+    (inv, target): (&Invariant, Target),
+    room: Option<u64>,
+    caps: Caps,
+) -> (Recheck, Instances) {
+    if let Some(taken) = Clean::taken(clean, system, target, room, caps) {
+        let decided = match taken.complete {
+            true => Recheck::Holds,
+            false => Recheck::Undecided(Vec::new()),
+        };
+        return (decided, cone_instances(system, &system.target_cone(target)));
+    }
+    let (decided, ended) = run_alone(system, inv, target, caps);
+    clean.extend(Clean::of(ended, room, caps));
+    decided
+}
+
+/// Rule `target`'s run on its cone of `system` under `caps`, and what it decides with the
+/// instances its counterexample needs; the run's own end, for `Clean::of`.
+fn run_alone(
+    system: &TransitionSystem,
+    inv: &Invariant,
+    target: Target,
+    caps: Caps,
+) -> ((Recheck, Instances), Option<(TransitionSystem, bool)>) {
+    // The cone of one rule stops once the rule fails (`explore_cone`); the caps stay
+    // plain, since the sub-lifecycle a reduction runs keeps its whole graph.
+    let run = system.explore_targets_reduced(&[target], caps);
+    let cone_run = run.cone_of(target);
+    let mut n = cone_instances(system, &cone_run.cone);
+    let found = run.verdicts().iter().find(|d| {
+        matches!(&d.diag, StateDiag::ConstraintViolated { name, site, .. }
+            if *name == inv.name && *site == inv.site)
+    });
+    let complete = cone_run.run.complete;
+    debug_assert!(
+        planned_system(system, target, caps) == cone_run.run.system,
+        "Clean::taken plans the system explore_targets_reduced explores"
+    );
+    // The run's system and end, when it found no violation of any check it held: its
+    // diagnostics are the caps that stopped it, if any.
+    let ended = (cone_run.run.diags.iter())
+        .all(|d| d.diag.stopped_why().is_some())
+        .then(|| (cone_run.run.system.clone(), complete));
+    // A counterexample the cone cannot vouch for, one that runs a use case without
+    // its event or creates more instances than the cone counts, is decided again on
+    // the rule's exact cone, which counts every slot: its counterexample is a run of
+    // the system at these bounds, and `n` the instances that system has.
+    let decided = match found {
+        Some(d) if !d.diag.trace().is_none_or(|t| t.vouched(true)) => {
+            let (verdict, refined) = system.recheck_on(target, true, caps);
+            n = cone_instances(system, &refined);
+            verdict
+        }
+        Some(d) => Recheck::Violated(Box::new(d.clone())),
+        None if complete => Recheck::Holds,
+        None => Recheck::Undecided(Vec::new()),
+    };
+    ((decided, n), ended)
+}
+
+/// A rule's run at one bound that found no violation of any check its system held: its
+/// system, explored as `explore_targets_reduced` planned it, the room it had (`None` with no
+/// memory limit), and whether it reached the end (#722).
+///
+/// Another rule whose run at that bound would explore the same system in the same room ends
+/// the same way: `explore_targets_reduced` runs a check's cone with every check its system
+/// holds, until each has failed (`ConePlan`), so the run is a function of the system, the
+/// caps, and the room alone, not of which rule asked. It found no violation of the other
+/// rule either, so that rule holds when the run reached the end and is not decided when it
+/// stopped: what its own run would say. A run under a deadline is not a function of these,
+/// and is never taken.
+struct Clean {
+    room: Option<u64>,
+    system: TransitionSystem,
+    complete: bool,
+}
+
+impl Clean {
+    /// The entry for a run that found no violation, unless `caps` has a deadline.
+    fn of(ended: Option<(TransitionSystem, bool)>, room: Option<u64>, caps: Caps) -> Option<Clean> {
+        let (system, complete) = ended.filter(|_| caps.deadline.is_none())?;
+        Some(Clean {
+            room,
+            system,
+            complete,
+        })
+    }
+
+    /// The run among `clean` that rule `target`'s run of `system` in `room` would be. The
+    /// system is the one `explore_targets_reduced` plans for a check target alone: its cone,
+    /// reduced by its seed under caps without views (`plan_cone`). Planning is cheap next to
+    /// the run (under a millisecond on #722's model), and is only done when some run may match.
+    fn taken<'a>(
+        clean: &'a [Clean],
+        system: &TransitionSystem,
+        target: Target,
+        room: Option<u64>,
+        caps: Caps,
+    ) -> Option<&'a Clean> {
+        if caps.deadline.is_some() || !clean.iter().any(|c| c.room == room) {
+            return None;
+        }
+        let planned = planned_system(system, target, caps);
+        clean.iter().find(|c| c.room == room && c.system == planned)
+    }
+}
+
+/// The system `explore_targets_reduced(&[target], caps)` explores for check `target`.
+fn planned_system(system: &TransitionSystem, target: Target, caps: Caps) -> TransitionSystem {
+    let cone = system.target_cone(target);
+    system.reduced_cone(&cone, [system.target_seed(target)], caps.without_views())
 }
 
 /// The instances of each entity of `cone` of `ts`.
@@ -227,8 +330,9 @@ fn same_system(
 
 #[cfg(test)]
 mod tests {
-    use super::grown;
-    use rdra_ish_core::lifecycle::Bounds;
+    use super::{decide, grown, Clean};
+    use rdra_ish_core::build_model;
+    use rdra_ish_core::lifecycle::{Bounds, Caps, Recheck, Scope, Target, TransitionSystem};
     use std::num::NonZeroU8;
 
     fn n(k: u8) -> NonZeroU8 {
@@ -246,5 +350,94 @@ mod tests {
         bounds.per_entity.insert("Room".to_string(), n(254));
         assert!(grown(&bounds, 1).is_some());
         assert!(grown(&bounds, 2).is_none());
+    }
+
+    /// Orders that climb a to d, two rules on their status that hold, and one on a lamp.
+    const SHARED: &str = r#"
+entity Order "o" { id: Int @pk  status: Enum(a, b, c, d, e, f) @default(a) }
+entity Lamp "l" { id: Int @pk  state: Enum(on, off, broken) @default(off) }
+usecase Place "p"
+usecase Up "u"
+usecase Mid "m"
+usecase Top "t"
+usecase Install "i"
+usecase Switch "s"
+creates(Place, Order)
+creates(Install, Lamp)
+transitions(Up, Order.status, a -> b)
+transitions(Mid, Order.status, b -> c)
+transitions(Top, Order.status, c -> d)
+transitions(Switch, Lamp.state, off -> on)
+forbidden(Order, status == e)
+forbidden(Order, status == f)
+forbidden(Lamp, state == broken)
+"#;
+
+    fn system(src: &str) -> TransitionSystem {
+        let (ast, errors) = rdra_ish_syntax::parse(src);
+        assert!(errors.is_empty(), "{errors:?}");
+        let (model, diags) = build_model(&ast);
+        assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+        TransitionSystem::build(&model, Bounds::uniform(n(2), 5), &Scope::ALL).ts
+    }
+
+    /// What `escalate` prints of rule `i`'s verdict at one bound with no memory limit, and
+    /// how many runs `clean` keeps after it.
+    fn outcome(ts: &TransitionSystem, i: usize, caps: Caps, clean: &mut Vec<Clean>) -> String {
+        let rule = (&ts.invariants()[i], Target::Invariant(i));
+        let (decided, n) = decide(clean, ts, rule, None, caps);
+        let decided = match decided {
+            Recheck::Holds => "ok",
+            Recheck::Undecided(_) => "not decided",
+            Recheck::Violated(_) => "counterexample",
+            Recheck::Fault(_) => "tool error",
+        };
+        format!("{decided} at {n} instances; kept {}", clean.len())
+    }
+
+    /// Two rules on one cone share its run: the second takes the first's end, ran to the end
+    /// or stopped at the state cap, and says what its own run says. The lamp's rule, on a
+    /// cone of its own, runs.
+    #[test]
+    fn a_rule_takes_the_clean_run_of_an_earlier_rule_on_its_cone() {
+        let ts = system(SHARED);
+        for (caps, decided) in [
+            (Caps::new(usize::MAX, usize::MAX), "ok"),
+            (Caps::new(usize::MAX, 4), "not decided"),
+        ] {
+            let caps = caps.without_views();
+            let mut clean = Vec::new();
+            let first = outcome(&ts, 0, caps, &mut clean);
+            assert_eq!(first, format!("{decided} at 2 instances; kept 1"));
+            // Taken, not run: `clean` does not grow.
+            let second = outcome(&ts, 1, caps, &mut clean);
+            assert_eq!(second, first);
+            let own = outcome(&ts, 1, caps, &mut Vec::new());
+            assert_eq!(own, first);
+            // The lamp's cone is another system: it runs and is kept beside the orders'.
+            let lamp = outcome(&ts, 2, caps, &mut clean);
+            assert_eq!(lamp, format!("{decided} at 2 instances; kept 2"));
+        }
+    }
+
+    /// A run that found a violation of any check its system holds is not kept: the rule after
+    /// it on the same cone runs on its own.
+    #[test]
+    fn a_run_that_found_a_violation_is_not_taken() {
+        let ts = system(&format!("{SHARED}forbidden(Order, status == d)\n"));
+        let caps = Caps::new(usize::MAX, usize::MAX).without_views();
+        let mut clean = Vec::new();
+        assert_eq!(
+            outcome(&ts, 0, caps, &mut clean),
+            "ok at 2 instances; kept 0"
+        );
+        assert_eq!(
+            outcome(&ts, 1, caps, &mut clean),
+            "ok at 2 instances; kept 0"
+        );
+        assert_eq!(
+            outcome(&ts, 3, caps, &mut clean),
+            "counterexample at 2 instances; kept 0"
+        );
     }
 }
