@@ -31,7 +31,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use refine::{prove_refinement, Obligation, Refinement, Spec, Target, Validated};
 #[cfg(test)]
 pub(crate) use solver::Plant;
-pub use solver::{Sat, Solver, SolverError, SMT_DUMP_ENV, Z3};
+pub use solver::{Gate, Sat, Solver, SolverError, SMT_DUMP_ENV, Z3};
 #[cfg(not(kani))]
 pub use uniform::same_up_to_bound;
 
@@ -468,6 +468,9 @@ fn prove_kept<S: Solver + Send>(
         return Ok((unfounded(ts, rules, refuted, why), Vec::new()));
     }
     let (mined, reached) = mine::mine(ts, twin, rules);
+    for solver in solvers.iter_mut() {
+        solver.go()?;
+    }
     #[cfg(kani)]
     let _ = reached;
     let mined: Vec<(Origin, Formula, u8)> = mined

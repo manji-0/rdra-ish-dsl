@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use rdra_ish_core::lifecycle::prove::{self, ProveOptions, RuleProof, Unproved, Verdict, Z3};
+use rdra_ish_core::lifecycle::prove::{
+    self, Certificate, Gate, ProveOptions, RuleProof, Unproved, Verdict, Z3,
+};
 use rdra_ish_core::lifecycle::{
     has_errors, label_prefix, Bounds, Scope, Selection, StateDiag, Target, TransitionSystem,
 };
@@ -282,8 +284,11 @@ pub(crate) struct Z3Tool<'a> {
 /// Proves the selected state rules of `ts` and writes one line per rule. Lemmas are mined
 /// from `twin` too (`prove::mining_twin`). A rule in `refuted`, which BFS violated at the
 /// instances it maps to, is not tried: it reads `refuted:`, and is an error of BFS's, not an
-/// unproved rule. Returns what `ProofRun` holds; the caller prints its lines where the proof's
-/// place in the report is, whenever the proof ran.
+/// unproved rule. Its z3 sessions run the rounds when `gate` lets them, and the proof fails
+/// when it is cancelled. Returns
+/// what `ProofRun` holds; the caller prints its lines where the proof's place in the report
+/// is, whenever the proof ran, and saves its certificate (`ProofRun::save_certificate`) only
+/// for a run it reports.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_proof(
     ts: &TransitionSystem,
@@ -294,6 +299,7 @@ pub(crate) fn run_proof(
     z3: Z3Tool<'_>,
     deny_unproved: bool,
     claim: Claim,
+    gate: &Gate,
 ) -> Result<ProofRun> {
     let within = claim.suffix();
     let scoped = claim.0.contains("in the selected scope");
@@ -310,7 +316,7 @@ pub(crate) fn run_proof(
         .collect();
     // One z3 per thread `RDRA_JOBS` allows; the proof is the same on any number.
     let mut solvers = (0..rdra_ish_core::jobs())
-        .map(|_| Z3::start(binary))
+        .map(|_| Z3::start_under(binary, gate))
         .collect::<Result<Vec<_>, _>>()?;
     let skip: BTreeSet<usize> = refuted.keys().copied().collect();
     let cache = certificate::file(ts, &rules);
@@ -333,9 +339,10 @@ pub(crate) fn run_proof(
     }
     // A proof whose output failed a check leaves no certificate for the next run.
     let wanted = proof.faults.is_empty() && offer.as_ref() != Some(&certified.certificate);
-    if let (Some(file), true) = (&cache, wanted) {
-        certificate::write(file, &version, &certified.certificate);
-    }
+    let certificate = match (cache, wanted) {
+        (Some(file), true) => Some((file, version.clone(), certified.certificate)),
+        _ => None,
+    };
     let (yours, rules): (Vec<&RuleProof>, Vec<&RuleProof>) =
         proof.rules.iter().partition(|r| lemmas.contains(&r.inv));
     let count =
@@ -440,6 +447,7 @@ pub(crate) fn run_proof(
         unproved: unproved_rules,
         unchecked,
         text,
+        certificate,
     })
 }
 
@@ -470,6 +478,19 @@ pub(crate) struct ProofRun {
     pub unchecked: Option<String>,
     /// The lines to print.
     pub text: String,
+    /// The certificate for the next run, with its file and the z3 version line, when this
+    /// run should leave one.
+    certificate: Option<(PathBuf, String, Certificate)>,
+}
+
+impl ProofRun {
+    /// Writes the certificate this run leaves for the next one, if any. Only the run whose
+    /// lines the report prints calls it: one the caller drops leaves the cache as it was.
+    pub(crate) fn save_certificate(&self) {
+        if let Some((file, z3, cert)) = &self.certificate {
+            certificate::write(file, z3, cert);
+        }
+    }
 }
 
 /// One rule's line, and the CTI under an unproved one, onto `text`. A lemma the model marks reads

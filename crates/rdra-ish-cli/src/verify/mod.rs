@@ -61,15 +61,16 @@ use self::tlc_tool::Tlc;
 use crate::export::{checked_system, Modules};
 use crate::memory::{Budgeted, VerifySplit};
 use crate::prove::{find_z3, run_proof, Claim, Marks, Z3Tool};
-use crate::state_findings::{render_violation, Finding, TraceSource};
+use crate::state_findings::{render_violation, Finding, Instances, TraceSource};
 use crate::tlc_output::Outcome;
 use anyhow::Result;
-use rdra_ish_core::lifecycle::prove::{unverified_z3_note, Z3};
+use rdra_ish_core::lifecycle::prove::{unverified_z3_note, Gate, Z3};
 use rdra_ish_core::lifecycle::{Caps, QuotientCache, Scope, Symmetry, Target};
 use rdra_ish_core::memory::MemoryPool;
 use rdra_ish_core::stack::spawn_scoped;
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use rdra_ish_emit::tla::{self, PrintMode, TlaNames};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -347,6 +348,62 @@ pub fn run(
         let cones = start.map(|(tlc, dir)| {
             spawn_scoped(threads, || run_cones(tlc, dir, &modules, &jobs, &pool))
         });
+        // The proof, its z3 processes on cores the TLC runs leave (#421), skipping the rules
+        // in `refuted`. Its lines print where they always have.
+        let (ts_, selection_, pool_) = (&ts, &proof_selection, &pool);
+        let start_proof = move |z3: Result<PathBuf>,
+                                refuted: BTreeMap<usize, Instances>,
+                                deny: bool,
+                                gate: Gate| {
+            spawn_scoped(threads, move || {
+                let (ts, selection, pool) = (ts_, selection_, pool_);
+                let _cores = pool.hold_cores(rdra_ish_core::jobs());
+                let z3 = z3.map(|z3| {
+                    let version = Z3::version(&z3).unwrap_or_default();
+                    (z3, version)
+                });
+                // A z3 the limits were not measured on: the note prints even when the
+                // proof then fails.
+                let note = z3.as_ref().ok().and_then(|(_, v)| unverified_z3_note(v));
+                let ran = z3.and_then(|(z3, version)| {
+                    let marks = Marks::of(model, ts);
+                    let twin = rdra_ish_core::lifecycle::prove::mining_twin(model, scope, ts);
+                    let tool = Z3Tool {
+                        binary: &z3,
+                        version: &version,
+                    };
+                    let claim = Claim::of(model, scope, ts);
+                    run_proof(
+                        ts,
+                        twin.as_ref(),
+                        selection,
+                        &marks,
+                        &refuted,
+                        tool,
+                        deny,
+                        claim,
+                        &gate,
+                    )
+                });
+                (note, ran)
+            })
+        };
+        let proving = match (&prove, z3) {
+            (Some(Prove { deny_unproved, .. }), Some(z3)) => Some((*deny_unproved, z3)),
+            _ => None,
+        };
+        // The proof skips the rules the safety pass refutes, which BFS has yet to find. It
+        // starts now as if BFS refutes none, as BFS finds on a model that passes, and does
+        // its own work up to its z3 rounds, which wait on a held gate: its z3 processes grow
+        // only once the safety pass has decided below whether this run stands.
+        let early = match &proving {
+            Some((deny, Ok(z3))) => {
+                let gate = HeldGate(Some(Gate::held()));
+                let handle = start_proof(Ok(z3.clone()), BTreeMap::new(), *deny, gate.gate());
+                Some((handle, gate))
+            }
+            _ => None,
+        };
         // A cone the entity, safety and property passes share runs once (#209): the pass that
         // runs it first decides the later passes' jobs on its run.
         let covers = covering(&jobs);
@@ -376,46 +433,25 @@ pub fn run(
         recheck_cones(&ts, &jobs, &mut safety, caps);
         let safety_ran: Vec<Option<&BfsCone>> = safety.iter().map(Option::as_ref).collect();
         pool.learn(counted(&safety_ran, &shared, &[]));
-        // The proof needs only the rules the safety pass refuted, so it starts here, beside
-        // the property and whole-model passes, its z3 processes on cores the TLC runs leave
-        // (#421). Its lines print where they always have.
-        let proof = match (&prove, z3) {
-            (Some(Prove { deny_unproved, .. }), Some(z3)) => {
-                let refuted = refuted::refuted(&ts, &jobs, &safety);
-                let (ts, selection, pool, deny) = (&ts, &proof_selection, &pool, *deny_unproved);
-                Some(spawn_scoped(threads, move || {
-                    let _cores = pool.hold_cores(rdra_ish_core::jobs());
-                    let z3 = z3.map(|z3| {
-                        let version = Z3::version(&z3).unwrap_or_default();
-                        (z3, version)
-                    });
-                    // A z3 the limits were not measured on: the note prints even when the
-                    // proof then fails.
-                    let note = z3.as_ref().ok().and_then(|(_, v)| unverified_z3_note(v));
-                    let ran = z3.and_then(|(z3, version)| {
-                        let marks = Marks::of(model, ts);
-                        let twin = rdra_ish_core::lifecycle::prove::mining_twin(model, scope, ts);
-                        let tool = Z3Tool {
-                            binary: &z3,
-                            version: &version,
-                        };
-                        let claim = Claim::of(model, scope, ts);
-                        run_proof(
-                            ts,
-                            twin.as_ref(),
-                            selection,
-                            &marks,
-                            &refuted,
-                            tool,
-                            deny,
-                            claim,
-                        )
-                    });
-                    (note, ran)
-                }))
+        // The early proof stands when BFS refuted no rule: it is the run that would start
+        // here, and it goes on from where it waits. Otherwise it is cancelled, its result and
+        // certificate dropped, and the proof starts again, skipping what BFS refuted.
+        let proof = proving.map(|(deny, z3)| {
+            let refuted = refuted::refuted(&ts, &jobs, &safety);
+            match early {
+                Some((handle, gate)) if refuted.is_empty() => {
+                    gate.release();
+                    handle
+                }
+                early => {
+                    if let Some((handle, gate)) = early {
+                        drop(gate);
+                        let _ = handle.join();
+                    }
+                    start_proof(z3, refuted, deny, Gate::default())
+                }
             }
-            _ => None,
-        };
+        });
         rdra_ish_core::perf::pass("property_pass");
         let (properties, property_vacuous) = native_properties(&ts, &jobs, caps, &mut shared);
         pool.learn(counted(&[], &shared, &properties));
@@ -452,6 +488,7 @@ pub fn run(
                     eprintln!("{note}");
                 }
                 ran.map(|run| {
+                    run.save_certificate();
                     print!("{}", run.text);
                     Some(run)
                 })
@@ -705,4 +742,29 @@ fn worst(outcomes: impl IntoIterator<Item = Outcome>) -> Outcome {
         (Outcome::ToolError, _) | (_, Outcome::ToolError) => Outcome::ToolError,
         _ => Outcome::Ok,
     })
+}
+
+/// The held gate of the proof started beside BFS: `release` lets its rounds run, and a drop
+/// without it cancels them, so a proof the run will not report, or one the thread that started
+/// it leaves as it unwinds, never runs a round.
+struct HeldGate(Option<Gate>);
+
+impl HeldGate {
+    fn gate(&self) -> Gate {
+        self.0.clone().expect("held until released")
+    }
+
+    fn release(mut self) {
+        if let Some(gate) = self.0.take() {
+            gate.release();
+        }
+    }
+}
+
+impl Drop for HeldGate {
+    fn drop(&mut self) {
+        if let Some(gate) = &self.0 {
+            gate.cancel();
+        }
+    }
 }
