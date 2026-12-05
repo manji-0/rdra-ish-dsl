@@ -1,0 +1,17 @@
+// ok.rdra implementing Publish twice.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+usecase SendAgain "Send again"
+usecase HandleAgain "Handle again"
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)
+  .implements(Publish).by(SendAgain, HandleAgain).commit(HandleAgain)

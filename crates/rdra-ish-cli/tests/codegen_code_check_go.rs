@@ -284,10 +284,16 @@ fn each_fault_fails_the_conformance_run() {
     }
 }
 
-/// The `.rdra` files of `from` (a file, or a directory searched in full) under `to`.
+/// The `.rdra` files of `from` (a file, or a directory searched in full) under `to`. A file
+/// that overlays another (`overlays("upper.rdra")`) brings that file with it.
 fn copy_model(from: &Path, to: &Path) {
     if from.is_file() {
         std::fs::copy(from, to.join(from.file_name().unwrap())).unwrap();
+        let text = std::fs::read_to_string(from).unwrap();
+        if let Some(rest) = text.split("overlays(\"").nth(1) {
+            let upper = rest.split('"').next().unwrap();
+            copy_model(&from.parent().unwrap().join(upper), to);
+        }
         return;
     }
     for entry in std::fs::read_dir(from).unwrap() {

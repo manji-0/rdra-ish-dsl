@@ -1,0 +1,14 @@
+// ok.rdra implementing a use case app.rdra does not declare.
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+overlays("app.rdra")
+  .implements(Missing).by(SendPublish, HandlePublish).commit(HandlePublish)

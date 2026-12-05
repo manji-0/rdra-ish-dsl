@@ -349,7 +349,7 @@ fn line(
             "transferred": transferred,
             "variantOk": side.map(|s| s.variant_ok()),
             "imageMoves": side.map(|s| s.still.is_none()),
-            "deadlockFree": side.map(|s| s.stuck.is_none()),
+            "deadlockFree": side.map(|_| out.stuck.is_none()),
             "liveHolds": live_holds,
             "liveBroken": live_broken,
             "propHolds": prop_holds,
