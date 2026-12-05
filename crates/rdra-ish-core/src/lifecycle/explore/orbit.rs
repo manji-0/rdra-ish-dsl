@@ -17,7 +17,8 @@
 
 use super::symmetry::{Canon, Group, LeftOut, Orbits};
 use super::{
-    Caps, Checks, ComponentRun, Edge, Ends, PropertyVerdict, Reach, RunEnd, States, Threads,
+    Caps, Checks, ComponentRun, Edge, EdgeNums, Ends, PropertyVerdict, Reach, RunEnd, States,
+    Threads,
 };
 use crate::lifecycle::diag::{Diag, StateDiag};
 use crate::lifecycle::expr::{State, StateSlice};
@@ -118,7 +119,7 @@ pub struct OrbitRun {
     /// The index in the run's edges of each orbit self-edge: a move into the class of its
     /// own source, stored as a loop. Phase 2's divergence pass reads it: a silent one makes
     /// its class loop.
-    orbit_self: Vec<u32>,
+    orbit_self: EdgeNums,
     orbits: Orbits,
     /// Each edge's permutation, on a run made for a reader that follows a binding along the
     /// edges (`run_annotated_orbits`); `None` otherwise.
@@ -489,24 +490,20 @@ impl OrbitRun {
         self.run.kept_bytes()
     }
 
-    /// The indices among `labelled_edges` of the orbit self-edges.
-    pub fn orbit_self_edges(&self) -> &[u32] {
-        &self.orbit_self
-    }
-
     /// Every edge, in discovery order, as its labels: sound for a reader of which actions
     /// label an edge and of state predicates of its ends.
     /// What the edges `act` labels reach, orbit self-edges included: those of the stored
     /// graph (`ComponentRun::step_ends`).
     pub fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
-        self.run.step_ends_with(act, binders, &self.orbit_self)
+        self.run
+            .step_ends_with(act, binders, Some(&self.orbit_self))
     }
 
     pub fn labelled_edges(&self) -> impl Iterator<Item = LabelledEdge<'_>> {
         let mut orbit_self = self.orbit_self.iter().peekable();
         self.run.edges().iter().enumerate().map(move |(k, e)| {
             let (act, params) = self.run.step(&e);
-            let is_orbit = orbit_self.next_if(|&&o| o as usize == k).is_some();
+            let is_orbit = orbit_self.next_if(|&o| o == k as u64).is_some();
             LabelledEdge {
                 from: e.from,
                 to: e.to,

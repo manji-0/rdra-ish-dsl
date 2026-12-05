@@ -270,6 +270,13 @@
 
 ### Fixed
 
+- `verify` no longer panics with "edges fit in u32" when one BFS run passes 2^32 moves
+  (#699). A run keeps each state's first edge, its parent edge and its orbit self-edges as
+  `u32` until an edge number passes `u32::MAX`, then widens them to `u64`, a buffer segment at
+  a time; the adjacency lists the temporal, reduction and orbit passes build over the edges
+  hold their row starts the same way. A run below 2^32 moves keeps the bytes it took before.
+  One past it takes 8 more bytes per state, which `--memory` counts. The state count stays
+  capped at `u32::MAX`, as before.
 - A cone that stops at 4294967295 states (`u32::MAX`), the most one run numbers, now says so:
   `StateCapReached` and the undecided lines name that limit, and the advice is `--instances`,
   `--entity` or `--buc` (or `.fair(...)` for a whole-model property) instead of

@@ -2,12 +2,13 @@
 
 use crate::lifecycle::expr::State;
 use crate::lifecycle::narrow::id32;
+use crate::lifecycle::offsets::Offsets;
 use crate::lifecycle::reduce::Step;
 use crate::lifecycle::trace::{ReplayError, Trace};
 use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
 
-use super::{AnEdge, ComponentRun, Edge, Edges, Ends, Graph, GraphEdges, Reach, States};
+use super::{AnEdge, ComponentRun, Edge, EdgeNums, Edges, Ends, Graph, GraphEdges, Reach, States};
 use crate::lifecycle::types::{EntId, Pred};
 
 impl<'a> GraphEdges<'a> {
@@ -195,7 +196,7 @@ impl Adjacency {
     /// `at` and every state a path from it through states `within` holds reaches, in the
     /// order a breadth-first search finds them, `at` first.
     pub(crate) fn forward_from(&self, at: u32, within: impl Fn(u32) -> bool) -> Vec<u32> {
-        let mut seen = vec![false; self.preds.start.len() - 1];
+        let mut seen = vec![false; self.preds.start.rows()];
         let mut order = vec![at];
         seen[at as usize] = true;
         let mut next = 0;
@@ -234,7 +235,7 @@ impl Adjacency {
     /// before every component that reaches it), and the number of components.
     pub fn components(&self) -> (Vec<u32>, usize) {
         const UNSEEN: u32 = u32::MAX;
-        let n = self.preds.start.len() - 1;
+        let n = self.preds.start.rows();
         let mut index = vec![UNSEEN; n];
         let mut low = vec![0u32; n];
         let mut comp = vec![UNSEEN; n];
@@ -286,33 +287,28 @@ impl Adjacency {
 /// One direction of the moves: `next[start[at]..start[at + 1]]` are the targets of `at`.
 #[cfg_attr(feature = "shadow", derive(PartialEq))]
 struct Csr {
-    start: Vec<u32>,
+    start: Offsets,
     next: Vec<u32>,
 }
 
 impl Csr {
     /// From `n` states and the `(from, to)` pairs `pairs` yields, each time it is called.
     fn new<I: Iterator<Item = (u32, u32)>>(n: usize, pairs: impl Fn() -> I) -> Self {
-        let mut start = vec![0u32; n + 1];
+        let mut counts = vec![0u32; n + 1];
         // `for_each`, not `for`: a run's edges fold a state at a time (`EdgeIter::fold`).
-        pairs().for_each(|(from, _)| start[from as usize + 1] += 1);
-        for i in 0..n {
-            start[i + 1] += start[i];
-        }
+        pairs().for_each(|(from, _)| counts[from as usize + 1] += 1);
+        let mut start = Offsets::from_counts(counts);
         let mut fill = start.clone();
-        let mut next = vec![0u32; start[n] as usize];
-        pairs().for_each(|(from, to)| {
-            next[fill[from as usize] as usize] = to;
-            fill[from as usize] += 1;
-        });
+        let mut next = vec![0u32; start.get(n)];
+        pairs().for_each(|(from, to)| next[fill.bump(from as usize)] = to);
         // Sort each row and drop repeats, closing the gaps in place.
         let mut kept = 0usize;
         let mut from = 0usize;
         for at in 0..n {
-            let row = from..start[at + 1] as usize;
+            let row = from..start.get(at + 1);
             from = row.end;
             next[row.clone()].sort_unstable();
-            start[at] = id32(kept);
+            start.set(at, kept);
             let mut last = None;
             for i in row {
                 if last != Some(next[i]) {
@@ -322,13 +318,13 @@ impl Csr {
                 }
             }
         }
-        start[n] = id32(kept);
+        start.set(n, kept);
         next.truncate(kept);
         Csr { start, next }
     }
 
     fn of(&self, at: u32) -> &[u32] {
-        &self.next[self.start[at as usize] as usize..self.start[at as usize + 1] as usize]
+        &self.next[self.start.row(at as usize)]
     }
 }
 
@@ -426,12 +422,17 @@ impl ComponentRun {
     /// stuttering step, which D17 does not check. A run with an edge list scans it; a run without one recorded it
     /// as it went, for every after-assert step of its system.
     pub fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
-        self.step_ends_with(act, binders, &[])
+        self.step_ends_with(act, binders, None)
     }
 
     /// `step_ends` on a run that stores `orbit_self`, the indices of its orbit self-edges
     /// (ascending): a loop among them is a real step, any other loop a stuttering one.
-    pub(crate) fn step_ends_with(&self, act: ActId, binders: &[EntId], orbit_self: &[u32]) -> Ends {
+    pub(crate) fn step_ends_with(
+        &self,
+        act: ActId,
+        binders: &[EntId],
+        orbit_self: Option<&EdgeNums>,
+    ) -> Ends {
         let scan = |edges: &mut dyn Iterator<Item = Edge>| {
             let mut ends = Ends::default();
             for (k, e) in edges.enumerate() {
@@ -439,7 +440,7 @@ impl ComponentRun {
                     continue;
                 }
                 ends.ran = true;
-                let moved = e.from != e.to || orbit_self.binary_search(&id32(k)).is_ok();
+                let moved = e.from != e.to || orbit_self.is_some_and(|o| o.contains(k as u64));
                 if !moved {
                     continue;
                 }

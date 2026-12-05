@@ -28,7 +28,8 @@ use super::step_cache::StepCache;
 use super::store::binding_bytes;
 use super::symmetry::{Canon, Canonical, Group};
 use super::{
-    Bfs, Bindings, Caps, Checks, EntityView, Moves, Reach, States, Threads, Unpacked, Violated,
+    Bfs, Bindings, Caps, Checks, EdgeNums, EntityView, Moves, Reach, States, Threads, Unpacked,
+    Violated,
 };
 
 #[cfg(feature = "shadow")]
@@ -611,7 +612,7 @@ impl<'t> Bfs<'t> {
             layers: Default::default(),
             group,
             canon: Canon::default(),
-            orbit_self: Vec::new(),
+            orbit_self: EdgeNums::default(),
             orbits: Default::default(),
             perms: None,
         }
@@ -827,8 +828,7 @@ impl<'t> Bfs<'t> {
             };
             let key = StateSlice::new(key);
             if probe == Probe::OrbitSelf {
-                let edge = u32::try_from(self.steps.moves()).expect("edges fit in u32");
-                self.orbit_self.push(edge);
+                self.orbit_self.push(self.steps.moves());
                 // The key is the source: the stored target of the loop. The step's
                 // after-asserts were read on its concrete successor above.
                 if !self.step(from, from, act, binding, key) {

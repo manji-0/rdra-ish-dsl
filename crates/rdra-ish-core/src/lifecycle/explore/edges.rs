@@ -4,7 +4,8 @@
 //! the moves of each state are one run of the list, found from the index of its first edge.
 //! A target is packed by its distance from the source (`targets`, #719), about 2 to 3 bytes.
 //! A binding id takes one byte while the run has at most 256 bindings, two up to 65,536, and
-//! four beyond.
+//! four beyond. The index of each state's first edge and of its parent edge are four bytes
+//! each until the run passes 2^32 edges and eight from then on (`EdgeNums`, #699).
 //!
 //! A run that stops once every check fails (`Caps::stop_when_all_violated`) decides its
 //! checks and nothing else, so it keeps no edge list: each state's parent holds the source
@@ -157,11 +158,97 @@ impl Ids {
     }
 }
 
+/// Edge numbers, or counts of edges, pushed in ascending order: each a `u32` until one passes
+/// `u32::MAX`, then every one a `u64` (#699). A run below 2^32 edges keeps the four bytes it
+/// always had; one past it widens once, a segment at a time, as `Ids` widens. Under the
+/// `wide-edges` feature they are `u64` from the first, so a small run reads the wide path.
+#[derive(Clone, Debug)]
+pub(crate) enum EdgeNums {
+    Four(Buf<u32>),
+    Eight(Buf<u64>),
+}
+
+impl Default for EdgeNums {
+    fn default() -> Self {
+        match cfg!(feature = "wide-edges") {
+            false => EdgeNums::Four(Buf::default()),
+            true => EdgeNums::Eight(Buf::default()),
+        }
+    }
+}
+
+impl EdgeNums {
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            EdgeNums::Four(b) => b.len(),
+            EdgeNums::Eight(b) => b.len(),
+        }
+    }
+
+    pub(crate) fn push(&mut self, n: u64) {
+        if let EdgeNums::Four(b) = self {
+            match u32::try_from(n) {
+                Ok(n) => return b.push(n),
+                Err(_) => *self = EdgeNums::Eight(std::mem::take(b).widen()),
+            }
+        }
+        if let EdgeNums::Eight(b) = self {
+            b.push(n);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn get(&self, i: usize) -> u64 {
+        match self {
+            EdgeNums::Four(b) => b.get(i).into(),
+            EdgeNums::Eight(b) => b.get(i),
+        }
+    }
+
+    /// The first index whose number `pred` rejects, the numbers being those it accepts first.
+    pub(crate) fn partition_point(&self, pred: impl Fn(u64) -> bool) -> usize {
+        match self {
+            EdgeNums::Four(b) => b.partition_point(|n| pred(n.into())),
+            EdgeNums::Eight(b) => b.partition_point(pred),
+        }
+    }
+
+    /// Whether `n` is one of the numbers.
+    pub(crate) fn contains(&self, n: u64) -> bool {
+        let at = self.partition_point(|m| m < n);
+        at < self.len() && self.get(at) == n
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = u64> + '_ {
+        (0..self.len()).map(|i| self.get(i))
+    }
+
+    /// The bytes the numbers take once `more` are pushed; at eight bytes a number when the
+    /// next push, of `next`, widens them, so the memory limit sees the widening before it
+    /// happens.
+    pub(crate) fn bytes(&self, more: usize, list: bool, next: u64) -> u64 {
+        match self {
+            EdgeNums::Four(b) if next > u64::from(u32::MAX) => {
+                let (items, segments) = b.0.parts_with(more);
+                2 * items + if list { segments } else { 0 }
+            }
+            EdgeNums::Four(b) => b.bytes(more, list),
+            EdgeNums::Eight(b) => b.bytes(more, list),
+        }
+    }
+
+    /// Whether the numbers are held as `u64`.
+    #[cfg(test)]
+    pub(crate) fn is_wide(&self) -> bool {
+        matches!(self, EdgeNums::Eight(_))
+    }
+}
+
 /// Every move of a run, grouped by the state it leaves, in the order BFS found them.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct EdgeList {
     /// Per state read, in order: the index of its first edge.
-    first: Buf<u32>,
+    first: EdgeNums,
     to: Targets,
     binding: Ids,
 }
@@ -175,14 +262,14 @@ impl EdgeList {
     fn first_after(&self, at: u32) -> usize {
         let next = at as usize + 1;
         match next < self.first.len() {
-            true => self.first.get(next) as usize,
+            true => edge_index(self.first.get(next)),
             false => usize::MAX,
         }
     }
 
     /// The state edge `k` leaves: the last state read whose first edge is at or before it.
     fn source_of(&self, k: usize) -> u32 {
-        id32(self.first.partition_point(|f| f as usize <= k) - 1)
+        id32(self.first.partition_point(|f| f <= k as u64) - 1)
     }
 
     fn get(&self, k: usize) -> Edge {
@@ -201,16 +288,17 @@ impl EdgeList {
             false => 0..0,
             true => {
                 let end = match at + 1 < self.first.len() {
-                    true => self.first.get(at + 1) as usize,
+                    true => edge_index(self.first.get(at + 1)),
                     false => self.len(),
                 };
-                self.first.get(at) as usize..end
+                edge_index(self.first.get(at))..end
             }
         }
     }
 
-    fn bytes(&self, list: bool) -> u64 {
-        self.first.bytes(0, list) + self.to.bytes(list) + self.binding.bytes(0, list)
+    /// The bytes the list takes, the first edge of the next state read numbered `next`.
+    fn bytes(&self, list: bool, next: u64) -> u64 {
+        self.first.bytes(0, list, next) + self.to.bytes(list) + self.binding.bytes(0, list)
     }
 }
 
@@ -219,26 +307,23 @@ impl EdgeList {
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 enum Kept {
-    /// A run that keeps its edge list, and per state the index of the edge that first
-    /// reached it, `INITIAL` for an initial state.
-    Graph { edges: EdgeList, parents: Buf<u32> },
+    /// A run that keeps its edge list, and per state one more than the index of the edge
+    /// that first reached it, 0 for an initial state.
+    Graph { edges: EdgeList, parents: EdgeNums },
     /// A run that keeps none: per state the state the move that first reached it left,
     /// `INITIAL` for an initial state, and its binding.
     Parents { from: Buf<u32>, binding: Ids },
 }
 
-/// The parent of an initial state.
+/// The parent of an initial state on a run that keeps no edge list: a state number, which is
+/// below `u32::MAX` (`MOST_STATES`).
 const INITIAL: u32 = u32::MAX;
 
-/// The number of the edge at `at` in reading order, or the count of the edges before a state
-/// (`EdgeList::first`): a `u32` below `INITIAL`. Panics, in a release build too, past it,
-/// rather than wrapping and making every reader of the graph read the wrong rows (claim N1 of
-/// docs/theory/claims.md).
-fn edge_number(at: u64) -> u32 {
-    u32::try_from(at)
-        .ok()
-        .filter(|&n| n != INITIAL)
-        .expect("edges fit in u32")
+/// An edge number as an index. Every edge a run holds sits in memory, so its number fits a
+/// `usize`.
+#[inline]
+fn edge_index(n: u64) -> usize {
+    usize::try_from(n).expect("an edge number below usize::MAX")
 }
 
 /// What a run keeps of its moves. Under the `shadow` feature it keeps the 12-byte edge list
@@ -259,7 +344,7 @@ impl Steps {
             kept: match graph {
                 true => Kept::Graph {
                     edges: EdgeList::default(),
-                    parents: Buf::default(),
+                    parents: EdgeNums::default(),
                 },
                 false => Kept::Parents {
                     from: Buf::default(),
@@ -286,7 +371,7 @@ impl Steps {
     pub(crate) fn read(&mut self, at: usize) {
         if let Kept::Graph { edges, .. } = &mut self.kept {
             debug_assert_eq!(edges.first.len(), at, "states are read in order");
-            edges.first.push(edge_number(self.moves));
+            edges.first.push(self.moves);
         }
     }
 
@@ -294,7 +379,6 @@ impl Steps {
     pub(crate) fn push(&mut self, from: u32, to: u32, binding: u32) {
         if let Kept::Graph { edges, .. } = &mut self.kept {
             debug_assert_eq!(edges.source_of(edges.len()), from, "the state being read");
-            edge_number(self.moves);
             edges.to.push(from, to);
             edges.binding.push(binding);
         }
@@ -306,9 +390,8 @@ impl Steps {
     /// Notes the parent of the next state admitted: `None` for an initial state, else the
     /// source and binding of the move about to be pushed, which reaches it.
     pub(crate) fn admit(&mut self, parent: Option<(u32, u32)>) {
-        let edge = edge_number(self.moves);
         match &mut self.kept {
-            Kept::Graph { parents, .. } => parents.push(parent.map_or(INITIAL, |_| edge)),
+            Kept::Graph { parents, .. } => parents.push(parent.map_or(0, |_| self.moves + 1)),
             Kept::Parents { from, binding } => {
                 let (f, b) = parent.unwrap_or((INITIAL, 0));
                 from.push(f);
@@ -316,7 +399,9 @@ impl Steps {
             }
         }
         #[cfg(feature = "shadow")]
-        self.twin.parents.push(parent.map(|_| edge));
+        self.twin
+            .parents
+            .push(parent.map(|_| id32(edge_index(self.moves))));
     }
 
     /// The move that first reached `states[at]`; `None` for an initial state.
@@ -324,8 +409,8 @@ impl Steps {
         let i = at as usize;
         let found = match &self.kept {
             Kept::Graph { edges, parents } => match parents.get(i) {
-                INITIAL => None,
-                k => Some(edges.get(k as usize)),
+                0 => None,
+                k => Some(edges.get(edge_index(k - 1))),
             },
             Kept::Parents { from, binding } => match from.get(i) {
                 INITIAL => None,
@@ -387,7 +472,9 @@ impl Steps {
     /// `bytes_with`, with the lists of segments when `list`.
     fn bytes(&self, more: usize, list: bool) -> u64 {
         match &self.kept {
-            Kept::Graph { edges, parents } => parents.bytes(more, list) + edges.bytes(list),
+            Kept::Graph { edges, parents } => {
+                parents.bytes(more, list, self.moves + 1) + edges.bytes(list, self.moves)
+            }
             Kept::Parents { from, binding } => from.bytes(more, list) + binding.bytes(more, list),
         }
     }
@@ -699,20 +786,92 @@ impl StepEnds {
 
 #[cfg(test)]
 mod tests {
-    /// An edge's number is its place in reading order up to the last `u32` below `INITIAL`,
-    /// and past it the run panics rather than wrapping (claim N1).
+    use super::*;
+
+    /// A run that keeps no edge list numbers no edge: past `u32::MAX` moves it still admits
+    /// states and reads their parents back (#699). Not under `shadow`, whose twin numbers
+    /// every edge as a `u32`.
+    #[cfg(not(feature = "shadow"))]
     #[test]
-    fn an_edge_number_past_u32_panics() {
-        use super::{edge_number, INITIAL};
-        assert_eq!(edge_number(0), 0);
-        assert_eq!(edge_number(u64::from(INITIAL) - 1), INITIAL - 1);
-        for past in [u64::from(INITIAL), u64::from(u32::MAX) + 1, 1 << 40] {
-            let caught = std::panic::catch_unwind(|| edge_number(past));
-            assert!(caught.is_err(), "{past} edges");
-        }
+    fn a_run_without_an_edge_list_goes_past_u32_moves() {
+        let mut steps = Steps::new(false);
+        steps.admit(None);
+        steps.moves = u64::from(u32::MAX) + 5;
+        steps.admit(Some((0, 7)));
+        steps.push(0, 1, 7);
+        assert_eq!(steps.moves(), u64::from(u32::MAX) + 6);
+        assert_eq!(steps.parent(0), None);
+        assert_eq!(
+            steps.parent(1),
+            Some(Edge {
+                from: 0,
+                to: 1,
+                binding: 7
+            })
+        );
     }
 
-    use super::*;
+    /// The bytes a run is charged before it admits a state cover what it holds after, the
+    /// admission that widens its parent edges to `u64` included (#699).
+    #[test]
+    fn the_charge_covers_the_widening_of_the_parents() {
+        let mut steps = Steps::new(true);
+        for at in 0..40 {
+            steps.admit(None);
+            steps.read(at);
+        }
+        steps.moves = u64::from(u32::MAX);
+        let charged = steps.bytes_with(1);
+        steps.admit(Some((39, 0)));
+        let Kept::Graph { parents, .. } = &steps.kept else {
+            unreachable!("a run with an edge list")
+        };
+        assert!(parents.is_wide());
+        assert!(
+            steps.bytes_with(0) <= charged,
+            "{} > {charged}",
+            steps.bytes_with(0)
+        );
+    }
+
+    /// Edge numbers past `u32::MAX` read back as pushed, those before them too, and the
+    /// searches over them find what a slice's find (#699).
+    #[test]
+    fn edge_numbers_past_u32_widen_and_read_back() {
+        let n = 2 * super::super::segments::SEG + 3;
+        let mut want: Vec<u64> = (0..n as u64).map(|i| 3 * i).collect();
+        want.extend([
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
+            1 << 40,
+            u64::MAX - 1,
+        ]);
+        let mut nums = EdgeNums::default();
+        for (i, &x) in want.iter().enumerate() {
+            nums.push(x);
+            assert_eq!(
+                nums.is_wide(),
+                cfg!(feature = "wide-edges") || x > u64::from(u32::MAX)
+            );
+            assert_eq!(nums.iter().collect::<Vec<_>>(), want[..=i], "after {x}");
+        }
+        for probe in [
+            0,
+            1,
+            3,
+            4,
+            u64::from(u32::MAX),
+            u64::from(u32::MAX) + 1,
+            1 << 40,
+            u64::MAX,
+        ] {
+            assert_eq!(nums.contains(probe), want.contains(&probe), "{probe}");
+            assert_eq!(
+                nums.partition_point(|x| x < probe),
+                want.partition_point(|&x| x < probe)
+            );
+        }
+    }
 
     /// The binary search over a segmented buffer finds what `slice::partition_point` finds,
     /// for an ascending run with repeats past the doubling segments, at every bound.

@@ -90,9 +90,8 @@ them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes 
 uncached and compares the moves in order. The closure check's moves are never taken from a
 cache. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
-back the edges it recorded (every edge number is a checked conversion, through
-`explore/edges.rs::edge_number` except an orbit self-edge's index, [The state store and its
-encoding](#the-state-store-and-its-encoding)).
+back the edges it recorded (every edge number is held in as many bits as it needs,
+`explore/edges.rs::EdgeNums`, [The state store and its encoding](#the-state-store-and-its-encoding)).
 
 ## The state store and its encoding
 
@@ -138,13 +137,16 @@ readers (`States::column`, which `findings.rs::first_stuck` reads, and `explore/
 would merge distinct successors and unpack stored rows to states `T` does not have, which
 would reach every verdict and warning that reads the store.
 
-The edge index is checked the same way: every edge number (`first`, the edge being pushed, a
-parent edge) goes through `explore/edges.rs::edge_number`, which panics past the last `u32`
-below the `INITIAL` marker instead of wrapping. The one exception is the index of an orbit
-self-edge: `explore/bfs.rs::Bfs::take` converts it with a `u32::try_from(…).expect` of its own,
-which panics past `u32::MAX` but, unlike `edge_number`, does not exclude the `INITIAL` marker. A
+An edge number is not narrowed at all. The edge numbers a run keeps (`EdgeList::first`, the
+parent edges, the orbit self-edges) are `explore/edges.rs::EdgeNums`: each a `u32` until one
+passes `u32::MAX`, then every one a `u64`, so a run below 2^32 edges keeps four bytes per
+number and one past it goes on. The readers that build an adjacency list over the edges, or
+over the pairs of a state and a binding they move between, hold its starts in
+`offsets.rs::Offsets`, which widens the same way, and read an edge by its `usize` index. A
 wrapped index in `EdgeList::first` would attribute edges to the wrong sources, and liveness,
-`can_reach` and deadlocks would read a graph that is not `G`. A run also stops, as at the state
+`can_reach` and deadlocks would read a graph that is not `G`; a count of edges or of pair
+moves that is still a `u32`, such as a state's degree, panics rather than wraps, since every
+build has overflow checks. A run also stops, as at the state
 cap, before it numbers a state `u32::MAX`, the marker of an unresolved move and of an
 unnumbered component (`Bfs::admit_packed`, `MOST_STATES`).
 
@@ -201,7 +203,9 @@ The bounds are pinned by tests, not by Kani:
   reference interpreter's `core/tests/reference/mod.rs::a_value_past_a_byte_is_not_wrapped`,
   which decodes each native state through `Domain`'s documented encoding rather than the
   builder's tables.
-- Edge numbers. `explore/edges.rs::tests::an_edge_number_past_u32_panics`.
+- Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back`,
+  `offsets.rs::tests::starts_past_u32_widen`, and the core tests under the `wide-edges`
+  feature, which hold every edge number and start as a `u64` from the first.
 
 ## Memory accounting and the stop rule
 
@@ -220,9 +224,12 @@ for a fixed sequence it is the same on every machine and thread count. Kani prov
 `store_bytes` never overflows; that each of its terms only grows, from which `store_bytes`,
 a saturating sum of products of those terms, all at least 0, does too (the harness
 `store_bytes_only_grows` does not call `store_bytes` itself); and that without the lists of
-segments it never counts more than a simpler model that charges an 8-byte parent per state
-and a 12-byte edge in doubling `Vec`s (the lists, 24 bytes a slot past `2 * SEG` rows, can make
-it count more at a power of two, as `state_bytes_are_at_most_the_model_before`'s comment says, and so can targets of 33 bits, which only a run of more than 2^31 states has);
+segments, on a run of at most `u32::MAX` edges, it never counts more than a simpler model
+that charges an 8-byte parent per state and a 12-byte edge in doubling `Vec`s (past that the
+first-edge index and the parent edge are 8 bytes each, `edges::EdgeNums`; the lists, 24 bytes
+a slot past `2 * SEG` rows, can make it count more at a power of two, as
+`state_bytes_are_at_most_the_model_before`'s comment says, and so can targets of 33 bits,
+which only a run of more than 2^31 states has);
 the unit
 test `store_bytes_models_the_store_a_run_counts` (main only) holds the model above what a run counts.
 The charge covers the state store only: the passes over a finished graph (liveness,

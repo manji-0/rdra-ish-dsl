@@ -237,6 +237,13 @@ jobs:
           name: junit
           path: target/nextest/*/junit.xml
           if-no-files-found: ignore
+      - name: core tests with u64 edge numbers
+        # On main, rdra-ish-core's tests under `wide-edges`, which holds every edge number and
+        # every start of an adjacency list over edges as a `u64` from the first: the path a
+        # run past 2^32 moves takes (#699), which no other test reaches. After the steps that
+        # read the `pr` profile's times; its own profile keeps it off them.
+        if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && github.event_name != 'pull_request' }}
+        run: cargo nextest run -p rdra-ish-core --profile wide-edges --features wide-edges
 
   formal-verify:
     needs: changes

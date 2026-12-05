@@ -24,6 +24,7 @@
 //! certifies itself as a plain one does: it replays, fails the property, and is fair.
 
 use crate::lifecycle::narrow::id32;
+use crate::lifecycle::offsets::Offsets;
 use std::collections::VecDeque;
 
 use crate::fasthash::FastMap;
@@ -71,7 +72,7 @@ pub(super) struct Product<'r> {
     imap: Vec<u32>,
     /// Per stored state, `en[en_start[r]..en_start[r + 1]]`: the fair instances with a move
     /// to another concrete state, ascending.
-    en_start: Vec<u32>,
+    en_start: Offsets,
     en: Vec<u32>,
     /// Per stored state: some move goes to another concrete state.
     moves_on: Vec<bool>,
@@ -159,10 +160,9 @@ impl<'r> Product<'r> {
             .collect();
         let n = run.run.states.len();
         let edges = run.run.edges();
-        let mut en_start = Vec::with_capacity(n + 1);
+        let mut en_start = Offsets::with_rows(n);
         let mut en = Vec::new();
         let mut moves_on = vec![false; n];
-        en_start.push(0);
         for r in 0..id32(n) {
             let from = en.len();
             for (k, e) in edges.range_of(r).zip(edges.from_state(r)) {
@@ -184,7 +184,7 @@ impl<'r> Product<'r> {
                 }
             }
             en.truncate(kept);
-            en_start.push(u32::try_from(en.len()).expect("instances fit in u32"));
+            en_start.push(en.len());
         }
         Product {
             run,
@@ -227,7 +227,7 @@ impl<'r> Product<'r> {
 
     /// The fair instances enabled at stored state `r`.
     fn enabled(&self, r: u32) -> &[u32] {
-        &self.en[self.en_start[r as usize] as usize..self.en_start[r as usize + 1] as usize]
+        &self.en[self.en_start.row(r as usize)]
     }
 
     fn is_enabled(&self, r: u32, x: u32) -> bool {
@@ -773,7 +773,7 @@ impl OrbitRun {
     /// Whether edge `k`, `e`, is a real move: to another stored state, or an orbit self-edge.
     /// A concrete self-loop is a stutter.
     pub(super) fn is_real(&self, k: usize, e: &super::super::Edge) -> bool {
-        e.from != e.to || self.orbit_self.binary_search(&id32(k)).is_ok()
+        e.from != e.to || self.orbit_self.contains(k as u64)
     }
 
     /// `properties()[i]`, an `eventually` or a `leads_to`, decided on this run's stored graph

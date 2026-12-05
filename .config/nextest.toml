@@ -134,3 +134,9 @@ inherits = "pr"
 
 [profile.slow.junit]
 path = "junit.xml"
+
+[profile.wide-edges]
+# The `pr` run of rdra-ish-core under its `wide-edges` feature, on main (#699): a profile of
+# its own so that its times do not replace target/nextest/pr/junit.xml, which
+# scripts/check-test-times.py reads.
+inherits = "pr"

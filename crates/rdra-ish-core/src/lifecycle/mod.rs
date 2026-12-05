@@ -20,6 +20,7 @@ mod guards;
 mod havoc;
 mod lasso;
 mod narrow;
+mod offsets;
 pub mod prove;
 mod reach;
 mod reduce;

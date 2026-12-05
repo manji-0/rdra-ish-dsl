@@ -15,16 +15,6 @@ fn block(n: usize) -> u64 {
     n.div_ceil(16) as u64 * 16
 }
 
-/// A `Vec`'s buffer once `more` items are pushed: it doubles when full.
-fn vec_bytes<T>(v: &Vec<T>, more: usize) -> u64 {
-    let cap = if v.len() + more <= v.capacity() {
-        v.capacity()
-    } else {
-        (v.capacity() * 2).max(v.len() + more).max(4)
-    };
-    (cap * size_of::<T>()) as u64
-}
-
 /// One binding: its entry in `Bindings::list` and its key in `Bindings::index`.
 pub(super) fn binding_bytes(params: &[u8]) -> u64 {
     2 * block(params.len())
@@ -61,12 +51,13 @@ pub struct Shape {
 /// is the least power of two of at least `n * 8 / 7`. Each state is `w` bytes in `states`,
 /// packed: each cell in the bits its domain needs, `ceil(log2(size))`, the sum rounded up to
 /// whole bytes (#296 item 2.3);
-/// with an edge list it has a 4-byte parent edge and the 4-byte index of its first edge, and
-/// an edge is a binding id and a target packed in a block of 64 (`edges/targets.rs`): a block
-/// is `t` bits in whole 8-byte words and 8 bytes for where it ends, and the block being
-/// filled is charged as 4-byte targets, which keeps the charge of a run of fewer than 64
-/// edges what it was before #719; without one its parent is a 4-byte source and a binding
-/// id. `seen` holds a 4-byte index and a control byte per bucket, and the 4 bytes
+/// with an edge list it has a 4-byte parent edge and the 4-byte index of its first edge, 8
+/// bytes each past `u32::MAX` edges (`edges::EdgeNums`), and an edge is a binding id and a
+/// target packed in a block of 64 (`edges/targets.rs`): a block is `t` bits in whole 8-byte
+/// words and 8 bytes for where it ends, and the block being filled is charged as 4-byte
+/// targets, which keeps the charge of a run of fewer than 64 edges what it was before #719;
+/// without one its parent is a 4-byte source and a binding id. `seen` holds a 4-byte index
+/// and a control byte per bucket, and the 4 bytes
 /// per state more stand for the bindings and the layers. It models
 /// `Bfs::bytes_with_one_more` at a run's end and is never under what that counts
 /// (`store_bytes_models_the_store_a_run_counts`). It is computed from the counts alone, so it
@@ -86,15 +77,22 @@ fn store_bytes_in<const S: u32>(
     edges: u64,
     shape: Shape,
 ) -> u64 {
-    let total = state_bytes::<S>(lists, u128::from(states), width, shape)
-        .saturating_add(edge_bytes::<S>(lists, u128::from(edges), shape));
+    let wide = wide_edges(edges);
+    let total = state_bytes::<S>(lists, u128::from(states), width, shape, wide)
+        .saturating_add(edge_bytes::<S>(lists, u128::from(edges), shape, wide));
     u64::try_from(total).unwrap_or(u64::MAX)
 }
 
+/// Whether a run of `edges` edges holds its edge numbers as `u64` (`edges::EdgeNums`).
+fn wide_edges(edges: u64) -> bool {
+    cfg!(feature = "wide-edges") || edges > u64::from(u32::MAX)
+}
+
 /// The terms of `store_bytes_in` that grow with the `n` states: the states, what each keeps
-/// besides, and `seen`. The product with a width near `usize::MAX` need not fit in u128.
-fn state_bytes<const S: u32>(lists: bool, n: u128, width: usize, shape: Shape) -> u128 {
-    let (per_state, _, _) = coefficients(shape);
+/// besides, and `seen`, its edge numbers `u64` when `wide`. The product with a width near
+/// `usize::MAX` need not fit in u128.
+fn state_bytes<const S: u32>(lists: bool, n: u128, width: usize, shape: Shape, wide: bool) -> u128 {
+    let (per_state, _, _) = coefficients(shape, wide);
     let list = if lists { 3 * list::<S>(n) } else { 0 };
     (width as u128 + per_state + 4)
         .saturating_mul(room::<S>(n))
@@ -104,8 +102,8 @@ fn state_bytes<const S: u32>(lists: bool, n: u128, width: usize, shape: Shape) -
 
 /// The terms of `store_bytes_in` that grow with the `e` edges: binding ids, the buffers of
 /// edges, and the targets, the open block's and the packed ones. Each fits in u128.
-fn edge_bytes<const S: u32>(lists: bool, e: u128, shape: Shape) -> u128 {
-    let (_, per_edge, edge_buffers) = coefficients(shape);
+fn edge_bytes<const S: u32>(lists: bool, e: u128, shape: Shape, wide: bool) -> u128 {
+    let (_, per_edge, edge_buffers) = coefficients(shape, wide);
     let list = |x: u128| if lists { list::<S>(x) } else { 0 };
     let (open, blocks) = packed(e, shape);
     let words = (blocks * u128::from(shape.block_bits)).div_ceil(64);
@@ -118,11 +116,13 @@ fn edge_bytes<const S: u32>(lists: bool, e: u128, shape: Shape) -> u128 {
 }
 
 /// The bytes per state besides the state, per edge besides its target, and the buffers of
-/// edges besides those of the targets, that a run of `shape` keeps.
-fn coefficients(shape: Shape) -> (u128, u128, u128) {
+/// edges besides those of the targets, that a run of `shape` keeps, its edge numbers `u64`
+/// when `wide`.
+fn coefficients(shape: Shape, wide: bool) -> (u128, u128, u128) {
     let b = shape.binding as u128;
+    let number = if wide { 8 } else { 4 };
     match shape.graph {
-        true => (4 + 4, b, 1),
+        true => (number + number, b, 1),
         false => (4 + b, 0, 0),
     }
 }
@@ -249,7 +249,7 @@ impl Bfs<'_> {
     fn kept_with(&self, more: usize) -> u64 {
         self.states.bytes_with(more)
             + self.steps.bytes_with(more)
-            + vec_bytes::<u32>(&self.orbit_self, 0)
+            + self.orbit_self.bytes(0, true, self.steps.moves())
             + self.perms.as_ref().map_or(0, |p| p.bytes())
             + self.bindings.bytes
             + self.layers.bytes()
@@ -263,7 +263,7 @@ impl Bfs<'_> {
         let states = (self.states.len() + 1).max(4).next_power_of_two() * self.states.width();
         states as u64
             + self.steps.bytes_before_with(1)
-            + vec_bytes::<u32>(&self.orbit_self, 0)
+            + self.orbit_self.bytes(0, true, self.steps.moves())
             + self.perms.as_ref().map_or(0, |p| p.bytes())
             + self.bindings.bytes
             + self.layers.bytes()
@@ -345,7 +345,9 @@ mod proofs {
         assert!(buckets(x) <= buckets(y));
         let (s, t) = (any_shape(), any_shape());
         kani::assume(s.binding <= t.binding && (!s.graph || t.graph));
-        let ((a, b, c), (d, e, f)) = (coefficients(s), coefficients(t));
+        let (u, v): (bool, bool) = (kani::any(), kani::any());
+        kani::assume(!u || v);
+        let ((a, b, c), (d, e, f)) = (coefficients(s, u), coefficients(t, v));
         assert!(a <= d && b <= e && c <= f);
         let ((o, k), (p, j)) = (packed(x, s), packed(y, t));
         assert!(o <= p && k <= j);
@@ -355,7 +357,8 @@ mod proofs {
     /// it, which charged an 8-byte parent per state and a 12-byte edge in doubling `Vec`s: the
     /// rows of a cone that the old model said fits still do. The lists, 24 bytes a slot past
     /// `2 * SEG` rows, can make it count more at a power of two (the owner accepted this). So
-    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has.
+    /// can targets of 33 bits (#719), which only a run of more than 2^31 states has. Past
+    /// `u32::MAX` edges the model before had no run to count: its edge numbers stopped there.
     ///
     /// The bound is proved a part at a time: `store_bytes_in` is the saturating sum of
     /// `state_bytes` and `edge_bytes`, the model before is that of
@@ -372,7 +375,7 @@ mod proofs {
     fn state_bytes_are_at_most_the_model_before() {
         let n = u128::from(kani::any::<u64>());
         let p2 = |x: u128| x.max(4).next_power_of_two();
-        assert!(coefficients(any_shape()).0 + 4 <= 8 + 4);
+        assert!(coefficients(any_shape(), false).0 + 4 <= 8 + 4);
         assert!(room::<14>(n) <= p2(n));
         assert!(buckets(n) <= p2((n * 8).div_ceil(7)));
     }
@@ -394,8 +397,9 @@ mod proofs {
             2 => e > 256,
             _ => e > 65536,
         });
+        kani::assume(e <= u64::from(u32::MAX));
         let e = u128::from(e);
-        assert!(edge_bytes::<14>(false, e, shape) <= 12 * e.max(4).next_power_of_two());
+        assert!(edge_bytes::<14>(false, e, shape, false) <= 12 * e.max(4).next_power_of_two());
     }
 
     /// A heap block holds what was asked, in whole 16-byte units, and wastes under 16 bytes.

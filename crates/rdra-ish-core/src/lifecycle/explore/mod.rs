@@ -37,6 +37,7 @@ pub use bfs::MOST_STATES;
 pub use closure::{
     Closure, ClosureClause, ClosureFault, ClosureSkip, CLOSURE_MOVES, CLOSURE_STATES,
 };
+pub(crate) use edges::EdgeNums;
 pub use edges::{AnEdge, EdgeIter, Edges, Ends, Listed};
 pub use graph::{Adjacency, LabelledEdges};
 pub use liveness::{
@@ -747,7 +748,7 @@ struct Bfs<'t> {
     canon: symmetry::Canon,
     /// Under symmetry: the index in `edges` of each orbit self-edge, a move into the class
     /// of its own source, which is stored as a loop but is a real step.
-    orbit_self: Vec<u32>,
+    orbit_self: EdgeNums,
     orbits: symmetry::Orbits,
     /// Under symmetry, for a run whose readers follow a binding along its edges (#212 phase
     /// 4): each edge's permutation, from its concrete successor to the stored target.
@@ -756,7 +757,7 @@ struct Bfs<'t> {
 
 /// What a run up to symmetry found beside its plain run's result.
 pub(crate) struct OrbitParts {
-    pub(crate) orbit_self: Vec<u32>,
+    pub(crate) orbit_self: EdgeNums,
     pub(crate) orbits: symmetry::Orbits,
     pub(crate) perms: Option<orbit::EdgePerms>,
 }

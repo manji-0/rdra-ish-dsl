@@ -10,6 +10,7 @@
 //! pair, and the deadlock names the slot the concrete instance holds at its end.
 
 use crate::lifecycle::narrow::{id32, id8};
+use crate::lifecycle::offsets::Offsets;
 use crate::lifecycle::{LassoFault, ReplayError, StateDiag};
 use std::collections::HashSet;
 
@@ -187,7 +188,7 @@ struct Pairs<'a> {
     from: Vec<Vec<u8>>,
     /// Per stored state, the edges into it, as (source, permutation id), from `preds_at`.
     preds: Vec<(u32, u32)>,
-    preds_at: Vec<u32>,
+    preds_at: Offsets,
 }
 
 impl<'a> Pairs<'a> {
@@ -202,19 +203,15 @@ impl<'a> Pairs<'a> {
             .map(|id| map(&g.inverse(perms.get(id))))
             .collect();
         let n = run.states.len();
-        let mut preds_at = vec![0u32; n + 1];
+        let mut counts = vec![0u32; n + 1];
         for edge in run.edges().iter() {
-            preds_at[edge.to as usize + 1] += 1;
+            counts[edge.to as usize + 1] += 1;
         }
-        for i in 0..n {
-            preds_at[i + 1] += preds_at[i];
-        }
+        let preds_at = Offsets::from_counts(counts);
         let mut fill = preds_at.clone();
-        let mut preds = vec![(0u32, 0u32); preds_at[n] as usize];
+        let mut preds = vec![(0u32, 0u32); preds_at.get(n)];
         for (k, edge) in run.edges().iter().enumerate() {
-            let at = &mut fill[edge.to as usize];
-            preds[*at as usize] = (edge.from, perms.id(k));
-            *at += 1;
+            preds[fill.bump(edge.to as usize)] = (edge.from, perms.id(k));
         }
         Pairs {
             orbits,
@@ -258,7 +255,7 @@ impl<'a> Pairs<'a> {
         }
         while let Some(at) = stack.pop() {
             let (r, i) = (at / slots, at % slots);
-            let edges = self.preds_at[r] as usize..self.preds_at[r + 1] as usize;
+            let edges = self.preds_at.row(r);
             for &(p, id) in &self.preds[edges] {
                 let j = usize::from(self.from[id as usize][i]);
                 let before = p as usize * slots + j;

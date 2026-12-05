@@ -1,5 +1,6 @@
 //! The quotient of the extended sub-lifecycle: stuttering partition refinement.
 use crate::lifecycle::narrow::id32;
+use crate::lifecycle::offsets::Offsets;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -975,7 +976,7 @@ fn divergence(
     let inside = |x: u32, y: u32| x != y && class[x as usize] == class[y as usize];
     // White 0, on the stack 1, done 2: an edge to a state on the stack closes a cycle.
     let mut colour = vec![0u8; n];
-    let mut stack: Vec<(u32, u32)> = Vec::new();
+    let mut stack: Vec<(u32, usize)> = Vec::new();
     // A test may plant a fault: a back edge marks nothing (`dropped`).
     let back_edges = !dropped("divergence_back_edges");
     for root in 0..id32(n) {
@@ -983,23 +984,23 @@ fn divergence(
             continue;
         }
         colour[root as usize] = 1;
-        stack.push((root, succ.start[root as usize]));
+        stack.push((root, succ.start.get(root as usize)));
         while let Some(top) = stack.last_mut() {
             let (u, k) = *top;
-            if k == succ.start[u as usize + 1] {
+            if k == succ.start.get(u as usize + 1) {
                 colour[u as usize] = 2;
                 stack.pop();
                 continue;
             }
             top.1 += 1;
-            let v = succ.list[k as usize];
+            let v = succ.list[k];
             if !inside(u, v) {
                 continue;
             }
             match colour[v as usize] {
                 0 => {
                     colour[v as usize] = 1;
-                    stack.push((v, succ.start[v as usize]));
+                    stack.push((v, succ.start.get(v as usize)));
                 }
                 1 if back_edges => loops[class[v as usize] as usize] = true,
                 _ => {}
@@ -1092,11 +1093,10 @@ fn sensitive_classes(
 }
 
 /// The moves of a run by source state, for shortest paths over the silent edges, with the
-/// rise edges kept apart.
+/// rise edges kept apart. A run's edge list holds the moves of each state together, in the
+/// order BFS found them.
 pub(super) struct Succ<'a> {
     pub(super) run: &'a crate::lifecycle::explore::ComponentRun,
-    pub(super) start: Vec<u32>,
-    pub(super) order: Vec<u32>,
     pub(super) is_rise: &'a [bool],
 }
 
@@ -1105,28 +1105,14 @@ impl<'a> Succ<'a> {
         run: &'a crate::lifecycle::explore::ComponentRun,
         is_rise: &'a [bool],
     ) -> Self {
-        let by_source: Vec<(u32, u32)> = run
-            .edges()
-            .iter()
-            .enumerate()
-            .map(|(k, e)| (e.from, id32(k)))
-            .collect();
-        let Adj { start, list: order } = Adj::new(run.states.len(), &by_source);
-        Succ {
-            run,
-            start,
-            order,
-            is_rise,
-        }
+        Succ { run, is_rise }
     }
 
     pub(super) fn all_from(
         &self,
         at: u32,
     ) -> impl Iterator<Item = crate::lifecycle::explore::Edge> + '_ {
-        self.order[self.start[at as usize] as usize..self.start[at as usize + 1] as usize]
-            .iter()
-            .map(|k| self.run.edges().get(*k as usize))
+        self.run.edges().from_state(at)
     }
 
     pub(super) fn is_rise(&self, e: &crate::lifecycle::explore::Edge) -> bool {
@@ -1226,7 +1212,7 @@ fn components(n: usize, succ: &Adj, same: impl Fn(u32, u32) -> bool) -> (Vec<u32
     let mut low = vec![0u32; n];
     let mut comp = vec![NONE; n];
     let mut stack: Vec<u32> = Vec::new();
-    let mut calls: Vec<(u32, u32)> = Vec::new();
+    let mut calls: Vec<(u32, usize)> = Vec::new();
     let (mut next, mut count) = (0u32, 0u32);
     for root in 0..id32(n) {
         if index[root as usize] != NONE {
@@ -1236,11 +1222,11 @@ fn components(n: usize, succ: &Adj, same: impl Fn(u32, u32) -> bool) -> (Vec<u32
         low[root as usize] = next;
         next += 1;
         stack.push(root);
-        calls.push((root, succ.start[root as usize]));
+        calls.push((root, succ.start.get(root as usize)));
         while let Some(&mut (v, ref mut k)) = calls.last_mut() {
             let vi = v as usize;
-            if *k < succ.start[vi + 1] {
-                let w = succ.list[*k as usize];
+            if *k < succ.start.get(vi + 1) {
+                let w = succ.list[*k];
                 *k += 1;
                 let wi = w as usize;
                 if !same(v, w) {
@@ -1251,7 +1237,7 @@ fn components(n: usize, succ: &Adj, same: impl Fn(u32, u32) -> bool) -> (Vec<u32
                     low[wi] = next;
                     next += 1;
                     stack.push(w);
-                    calls.push((w, succ.start[wi]));
+                    calls.push((w, succ.start.get(wi)));
                 } else if comp[wi] == NONE {
                     // On the stack: in no finished component yet.
                     low[vi] = low[vi].min(index[wi]);
@@ -1674,7 +1660,7 @@ fn initial_labels(system: &TransitionSystem, run: &ComponentRun, key_vars: &VarS
 
 /// Compressed adjacency.
 pub(super) struct Adj {
-    pub(super) start: Vec<u32>,
+    pub(super) start: Offsets,
     pub(super) list: Vec<u32>,
 }
 
@@ -1696,24 +1682,21 @@ impl Adj {
         len: usize,
         pairs: impl Fn() -> I,
     ) -> Self {
-        let mut start = vec![0u32; n + 1];
+        let mut counts = vec![0u32; n + 1];
         for (a, _) in pairs() {
-            start[a as usize + 1] += 1;
+            counts[a as usize + 1] += 1;
         }
-        for i in 0..n {
-            start[i + 1] += start[i];
-        }
+        let start = Offsets::from_counts(counts);
         let mut fill = start.clone();
         let mut list = vec![0u32; len];
         for (a, b) in pairs() {
-            list[fill[a as usize] as usize] = b;
-            fill[a as usize] += 1;
+            list[fill.bump(a as usize)] = b;
         }
         Adj { start, list }
     }
 
     pub(super) fn of(&self, at: u32) -> &[u32] {
-        &self.list[self.start[at as usize] as usize..self.start[at as usize + 1] as usize]
+        &self.list[self.start.row(at as usize)]
     }
 }
 
