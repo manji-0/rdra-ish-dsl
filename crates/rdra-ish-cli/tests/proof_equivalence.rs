@@ -690,8 +690,9 @@ fn a_certificate_is_reused_only_when_it_rechecks_and_changes_no_proof() {
         });
         let mut past_end = fresh.certificate.clone();
         past_end.kept.push(usize::MAX);
-        // Another sample's certificate, unless that sample has the same encoding (an
-        // overlay elaborates to the model it overlays): there it is this one's.
+        // The previous sample's certificate, unless it has this one's encoding:
+        // refines_order_overlay.rdra elaborates to the model refines_order_protocol.rdra
+        // writes out by hand, and the two share a digest by design (#724).
         let previous = other
             .take()
             .filter(|o| o.digest != fresh.certificate.digest);
