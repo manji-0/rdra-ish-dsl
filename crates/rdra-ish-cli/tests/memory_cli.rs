@@ -43,25 +43,25 @@ fn project(test: &str, manifest: &str) -> PathBuf {
 #[test]
 fn a_cone_past_the_memory_limit_stops_as_at_the_state_cap() {
     for cmd in ["check", "states"] {
-        let out = run(&repo(), &[cmd, "--memory", "4KiB", FLAGS]);
+        let out = run(&repo(), &[cmd, "--memory", "3KiB", FLAGS]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{cmd}\n{stderr}");
         assert!(
             stderr.contains(
                 "  whether some Task can get stuck at status = open is not decided: the Task cone \
-                 stopped at the memory limit (4KiB; raise it with --memory or `memory` under \
+                 stopped at the memory limit (3KiB; raise it with --memory or `memory` under \
                  [check] in rdra.toml)"
             ),
             "{cmd}\n{stderr}"
         );
     }
     // `check` names the stop as an error; `states` on the view it cut, on stdout.
-    let out = run(&repo(), &["check", "--memory", "4KiB", FLAGS]);
+    let out = run(&repo(), &["check", "--memory", "3KiB", FLAGS]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains(
             "error[MemoryCapReached_Task]: state derivation for entity 'Task': memory limit \
-             4KiB reached at 64 states; results are incomplete: the cone has 9 variables"
+             3KiB reached at 64 states; results are incomplete: the cone has 9 variables"
         ),
         "{stderr}"
     );
@@ -72,9 +72,9 @@ fn a_cone_past_the_memory_limit_stops_as_at_the_state_cap() {
         ),
         "{stderr}"
     );
-    let out = run(&repo(), &["states", "--memory", "4KiB", FLAGS]);
+    let out = run(&repo(), &["states", "--memory", "3KiB", FLAGS]);
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("memory limit 4KiB reached at 64 states"),
+        String::from_utf8_lossy(&out.stdout).contains("memory limit 3KiB reached at 64 states"),
         "{}",
         String::from_utf8_lossy(&out.stdout)
     );
@@ -125,7 +125,7 @@ fn a_run_at_the_memory_limit_estimates_what_finishing_needs() {
     // cone.
     let out = run(
         &repo(),
-        &["check", "--memory", "1MiB", "samples/insurance-claim-ops"],
+        &["check", "--memory", "768KiB", "samples/insurance-claim-ops"],
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
@@ -166,10 +166,10 @@ fn a_run_at_the_memory_limit_estimates_what_finishing_needs() {
 /// the `--memory` it names finishes the run.
 #[test]
 fn a_run_past_its_frontiers_peak_estimates_the_states_its_cone_reaches() {
-    let out = run(&repo(), &["check", "--memory", "17KiB", FLAGS]);
+    let out = run(&repo(), &["check", "--memory", "12KiB", FLAGS]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("memory limit 17KiB reached at 256 states; results are incomplete"),
+        stderr.contains("memory limit 12KiB reached at 256 states; results are incomplete"),
         "{stderr}"
     );
     assert!(
@@ -206,7 +206,7 @@ fn cones_side_by_side_stop_where_they_stop_one_at_a_time() {
         let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
             .current_dir(repo())
             .env("RDRA_JOBS", jobs)
-            .args(["check", "--memory", "1MiB", "samples/insurance-claim-ops"])
+            .args(["check", "--memory", "768KiB", "samples/insurance-claim-ops"])
             .output()
             .expect("rdra-ish runs");
         String::from_utf8_lossy(&out.stderr).into_owned()
@@ -484,21 +484,21 @@ fn verify_leaves_a_cone_past_its_bfs_share_undecided() {
         .contains("--memory 64MiB is too small for verify: a TLC run takes 64MiB"),);
 }
 
-/// `two_queues.rdra` at 4KiB: the entity cones fit and the `can_reach` cone, their product,
+/// `two_queues.rdra` at 2KiB: the entity cones fit and the `can_reach` cone, their product,
 /// does not. That `can_reach` is not decided, as at the state cap: listed under `not checked:`
 /// with the limit, `not decided` on the `result:` line, and an error under `--deny-undecided`
 /// (#246).
 #[test]
 fn a_can_reach_whose_cone_stops_at_the_memory_limit_is_not_decided() {
     const TWO_QUEUES: &str = "crates/rdra-ish-cli/tests/fixtures/reach/two_queues.rdra";
-    let small = run(&repo(), &["verify", "--memory", "4KiB", TWO_QUEUES]);
+    let small = run(&repo(), &["verify", "--memory", "2KiB", TWO_QUEUES]);
     let stdout = String::from_utf8_lossy(&small.stdout);
     let stderr = String::from_utf8_lossy(&small.stderr);
     assert!(small.status.success(), "{stdout}\n{stderr}");
     assert!(
         stdout.contains(
             "\nnot checked: 1 finding not decided\n  can_reach BothCanFinish is not decided: the \
-             BothCanFinish cone stopped at the memory limit (4KiB; raise it with --memory or \
+             BothCanFinish cone stopped at the memory limit (2KiB; raise it with --memory or \
              `memory` under [verify] in rdra.toml)\n"
         ),
         "{stdout}"
@@ -516,7 +516,7 @@ fn a_can_reach_whose_cone_stops_at_the_memory_limit_is_not_decided() {
 
     let denied = run(
         &repo(),
-        &["verify", "--memory", "4KiB", "--deny-undecided", TWO_QUEUES],
+        &["verify", "--memory", "2KiB", "--deny-undecided", TWO_QUEUES],
     );
     let stdout = String::from_utf8_lossy(&denied.stdout);
     let stderr = String::from_utf8_lossy(&denied.stderr);
