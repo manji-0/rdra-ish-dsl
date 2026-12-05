@@ -2,6 +2,7 @@
 
 <!-- derived-from ../theory/refinement.md -->
 <!-- constrained-by ../language-reference.md#refinement-between-two-models-refines -->
+<!-- constrained-by ../incremental-modeling.md#principle -->
 
 Status (2026-12-05): design. Nothing here is built yet. It extends `refines` (#683) and the
 parties of #686.
@@ -15,6 +16,7 @@ app layer, and the order in which to build it.
 
 - [Where things stand](#where-things-stand)
 - [The end state](#the-end-state)
+- [A layer is added later](#a-layer-is-added-later)
 - [Decisions](#decisions)
 - [Milestone 1: the overlay](#milestone-1-the-overlay)
 - [Later milestones](#later-milestones)
@@ -73,6 +75,28 @@ A system is a stack of lifecycles related in two ways:
 - **Conformance.** A lower model drives conformance tests of the protocol code (#590), with
   the upper model as the oracle.
 
+## A layer is added later
+
+Incremental modeling adds detail only when it answers the current question
+([incremental modeling](../incremental-modeling.md#principle)). A lower layer is such detail:
+the app model is written, reviewed and verified first, and the HTTP or OIDC layer comes after
+it, often much later, and possibly by someone else. So a layer is a retrofit:
+
+- **The upper model does not change.** It does not name its overlays, and nothing in it is
+  written for a layer that may come. Adding an overlay, or deleting one, leaves the upper
+  model's files and verdicts as they were.
+- **The upper model need not anticipate the layer.** An app model with no notion of signing
+  in takes an OIDC overlay: the overlay adds the session as a delta entity, its sign-in and
+  sign-out as delta use cases, and the check as a guard on the use cases that need it
+  ([D11](#decisions), [Evidence](#evidence)).
+- **The upper model keeps evolving.** The overlay names only what it adds and what it
+  implements. A use case, column or rule added to the upper model later reaches the overlay
+  through the derived map without an edit to it. An overlay breaks only when a name it
+  implements or reads goes away, and then it says which.
+- **It is a stage of the flow.** The stage map gains a stage after the rules, "protocol
+  layers", with `next` asking which use cases run over which protocol once a BUC's
+  lifecycle and rules are stable.
+
 ## Decisions
 
 | # | Decision | Chosen | Not chosen, and why |
@@ -85,7 +109,9 @@ A system is a stack of lifecycles related in two ways:
 | D6 | Liveness | The user writes `.variant`, or liveness is decided on `L` directly. A variant is derived only for a protocol without refusal or retry. | Always deriving one. A send lowers the count of idle requests and a refusal raises it, and both are stutters, so no count falls on both (P3). Bounded retries, a delta counter, can make one fall. |
 | D7 | In-flight state | Milestone 1 keeps one in-flight column per row. The end state makes a request a delta entity keyed to the row, so a row can have several requests, two clients and duplicates. | A column only. It cannot model two requests on one row, a duplicate after a retry, or a request before the row is created. |
 | D8 | Timeouts and expiry | A free step with no `now` (`Timeout`: sent to idle). This is sound for safety. Liveness needs D6's retry bound. | Mapping `now`. `refines` rejects `now` on both sides today, and the free step needs no clock. |
-| D9 | OIDC | It stays a peer layer, a party. Its sign-in exchange is a small overlay of `SignIn`. `L` keeps `H`'s `Member.session`, the OIDC commit steps write it (`ExchangeCode` implements `SignIn`; expiry and revocation implement `SignOut`), and a rule on `L` ties it to the protocol: a session `signed_in` has an `authenticated` session and a `valid` access token. The HTTP handling step reads the token. | A computed map from the session and the token to `signed_in`. Expiry, revocation and refresh are steps of their own, so `H` would need a step for each anyway. A computed map also loses the per-action check (refinement.md, open question 1). It stays an option to remove the extra column later. |
+| D9 | OIDC | An overlay whose rows are all delta: the session, the grant, the code and the tokens are delta entities with the OP and the RP as parties, every OIDC use case is a delta use case that writes only them (a stutter of `H`), and the use cases that need a signed-in member gain the token check by D11. Within the overlay it is a peer of the app, as in `samples/microblog-oidc`. If `H` already says "signed in" (a `Member.session` column), the overlay implements `H`'s `SignIn` and `SignOut` with its exchange and expiry, and a rule on `L` ties that column to the session and the token. | A computed map from the session and the token to `signed_in`. It needs `H` to have said "signed in" first, which a retrofit cannot ask of it. Expiry, revocation and refresh are steps of their own, and a computed map loses the per-action check (refinement.md, open question 1). It stays an option for an `H` that has the column. |
+| D11 | What an overlay may add to an inherited use case | Guards (`applies_to`) and effects on delta columns. A guard only removes steps, so the step is still one of `H`'s, and a delta effect is invisible to the map. This is how a layer adds a check `H` never stated. D5 then catches a guard that leaves the use case unable to run. | Effects on `H`'s columns, which would change what the use case does in `H`'s terms: that is `implements` with a commit step, where D3 applies. |
+
 | D10 | Several layers | A chain of overlays, with transfer through the composed map. | Several `refines` in one model. One model would then refine two models, which the theory does not cover. |
 
 ## Milestone 1: the overlay
@@ -101,8 +127,10 @@ A system is a stack of lifecycles related in two ways:
 - `rdra-ish refines --print-elaborated` prints the plain `L`. The existing checker and its
   documentation remain the semantics.
 
-**Rules.** D2 to D5: `U` is hidden; `C` inherits `U`'s effects and none of its guards; the
-other steps write only the delta; every `C` runs, and no in-flight value is a dead end.
+**Rules.** D2 to D5 and D11: `U` is hidden; `C` inherits `U`'s effects and none of its
+guards; the other steps write only the delta; an inherited use case gains only guards and
+delta effects; every `C` runs, and no in-flight value is a dead end. `H` is read as it is:
+the overlay needs no edit of `H`, and `H`'s own `check` and `verify` are unchanged by it.
 
 **Excluded.** Split use cases of `H`, events, `now`, request entities (D7), derived variants
 (D6), computed maps (D9), and transfer over several hops (D10).
@@ -115,6 +143,9 @@ other steps write only the delta; every `C` runs, and no in-flight value is a de
   handling step, and without it the same `RefinesStep` trace: `SignIn`, `SendPublish`,
   `SignOut`, `HandlePublish`.
 - An overlay whose commit step can never run fails with `NeverRuns`.
+- The retrofit probe of [Evidence](#evidence), as an overlay over an app model with no
+  session: `OK`, with `H`'s `after(Publish)` and `stable` property transferred, and `H`'s
+  files unchanged.
 
 ## Later milestones
 
@@ -129,8 +160,9 @@ In this order. Each one lifts one exclusion of milestone 1.
    `auth bearer` adds the token check to the handling step, and `idempotency` and `mode`
    choose retry and asynchronous answers. This needs `H`'s split use cases to map, which
    `refines` rejects today.
-4. **OIDC as a peer with its sign-in overlay** (D9). `samples/microblog-oidc` rewritten as an
-   app model, an OIDC party, and the HTTP overlay. The rule that ties the session to the
+4. **OIDC as a retrofit** (D9). `samples/microblog-oidc` split into an app model with no
+   sign-in and an OIDC overlay over it, with the HTTP overlay below that; and the stage
+   "protocol layers" in the incremental-modeling flow and `next`. The rule that ties the session to the
    token is checked by search at the bounds; across two entities `.invariant` is not proved
    for any number of rows yet.
 5. **Computed maps,** only if the column D9 keeps proves costly.
@@ -147,6 +179,10 @@ Probes run with `rdra-ish refines` on main at `4891a602`, 2026-12-05.
   - With the check on `SendPublish` only: `RefinesStep` with the trace `SignIn`,
     `SendPublish`, `SignOut`, `HandlePublish`. The session ended between sending and
     handling.
+- **Auth added to an app that has none.** `H`: `Post.status` and `Publish`, no session, an
+  `after(Publish)` assertion and a `stable` property. `L`: `H` plus `Member.session`,
+  `SignIn` and `SignOut` as stutters, and the session as a guard on `Publish`: `OK`, and
+  both of `H`'s checks transfer.
 - **A wider session column.** Adding `authorizing` to `L`'s `Member.session`:
   `RefinesDomainMismatch`.
 - **Two hops.** A model refining the protocol model of the first probe, or one refining
