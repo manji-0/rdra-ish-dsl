@@ -2409,7 +2409,9 @@ names them without declaring them again.
   it declares only the new ones, and a column the app model has is `OverlayRedeclared`. An entity
   with a new name is a new entity of the layer.
 - Use cases, conditions, guards and effects are written as in any model, and may name anything
-  the app model declares. A layer's effects are on what the layer adds: `transitions`, `chooses`,
+  the app model declares, by its id or through an alias of the app model's own modules
+  (`ps.Publish`, or `P` for `import posts.{Post as P}`), which is read for what it stands for.
+  A layer's effects are on what the layer adds: `transitions`, `chooses`,
   `sets`, `drives`, `creates`, `deletes`, `links`, `relinks` and `unlinks` of a column or an
   entity of the app model are the app model's own (`OverlayEffect`); `updates` and `reads` of
   one are allowed.
@@ -2419,6 +2421,12 @@ names them without declaring them again.
   this file's (`OverlayStep`); `C` is among the steps, no step belongs to two `.implements`, and
   `U` is implemented once (`OverlayForm`).
 - `.variant(...)`, `.invariant(...)` and `.when(...)` are as in `refines`.
+- The app model may have modules and imports, and so may the layer's files. A file with an
+  `import` sees the names it imports and its own, as in any model; between the two halves it sees
+  the other half's: the layer's files see every declaration of the app model, and the app model's
+  files see every declaration of the layer, which is how the commit step that replaces `U`
+  reaches the app model's files. The app model's files do not see each other's names any more
+  than before.
 
 The lower model has every declaration of the app model, with its own source, so a diagnostic
 about one points at the app model's file, and the layer's, which point at the layer's. `U` is
@@ -2452,9 +2460,9 @@ the checks it transfers.
 | `OverlayHidden` | The layer names a use case it implements. |
 | `OverlayRedeclared` | The layer declares a column of an app entity again. |
 | `OverlayEffect` | A step writes a column or the rows of an entity of the app model. |
-| `OverlayUnsupported` | An implemented use case that the app model invokes, raises or is triggered by, or marks with `in_run`; an app model that is itself an overlay; a key column added to an app entity. |
-| `RefinesNeverRuns` | `rdra-ish refines`: a commit step that never runs at these bounds. |
-| `RefinesStuck` | `rdra-ish refines`: a reached state no step leaves, where the app model can move. |
+| `OverlayUnsupported` | An implemented use case that the app model invokes, raises or is triggered by, or marks with `in_run`; one that several files of the app model declare; an app model that is itself an overlay; a key column added to an app entity. |
+| `RefinesNeverRuns` | `rdra-ish refines`: a commit step that never runs at these bounds |
+| `RefinesStuck` | `rdra-ish refines`: a reached state no step leaves, where the app model can move |
 
 ### Comparison expressions in constraints
 

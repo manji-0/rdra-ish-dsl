@@ -1,0 +1,30 @@
+// An overlay of the modules/app directory whose own file has an `import`: it is a closed scope
+// that sees `Author` through its import and the app's `Post`, `Archive`, `BucApp` and the
+// rest through the overlay. `Publish` is sent and then handled, `Post` gains the column `req`,
+// and Archive, which this overlay does not implement, is guarded by it. The send carries the
+// guard of Publish, `IsDraft` of the app, so that a handled request always publishes.
+import people
+
+entity Post "Post" {
+  req: Enum(idle, sent) @default(idle) @end(idle)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+updates(SendPublish, Post)
+transitions(SendPublish, Post.req, idle -> sent)
+transitions(HandlePublish, Post.req, sent -> idle)
+
+performs(Author, SendPublish)
+
+condition NoRequest "No request is in flight"
+holds(NoRequest, Post.req == idle)
+applies_to(NoRequest, Archive)
+applies_to(IsDraft, SendPublish)
+
+overlays("app")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish)

@@ -299,20 +299,26 @@ fn each_fault_of_an_overlay_is_a_load_error_in_its_file() {
         ),
     ];
     for (name, at, message) in faults {
-        for command in ["check", "refines"] {
-            let (code, stdout, stderr) = run(command, &fixture(&format!("errors/{name}")), &[]);
-            let file = format!("{FIXTURES}/errors/{name}.rdra");
-            let site = format!("error: {file}:{at}: {message}");
-            assert_eq!(code, Some(1), "{name} {command}: {stderr}{stdout}");
-            assert!(
-                stderr.contains(&site),
-                "{name} {command}: want `{site}` in\n{stderr}"
-            );
-            assert!(
-                stdout.contains("the model did not load, so nothing was"),
-                "{name} {command}: {stdout}"
-            );
-        }
+        load_error(&format!("errors/{name}"), at, message);
+    }
+}
+
+/// `check` and `refines` of the fixture `name` fail to load it, with `message` at `at` of its
+/// file.
+fn load_error(name: &str, at: &str, message: &str) {
+    for command in ["check", "refines"] {
+        let (code, stdout, stderr) = run(command, &fixture(name), &[]);
+        let file = format!("{FIXTURES}/{name}.rdra");
+        let site = format!("error: {file}:{at}: {message}");
+        assert_eq!(code, Some(1), "{name} {command}: {stderr}{stdout}");
+        assert!(
+            stderr.contains(&site),
+            "{name} {command}: want `{site}` in\n{stderr}"
+        );
+        assert!(
+            stdout.contains("the model did not load, so nothing was"),
+            "{name} {command}: {stdout}"
+        );
     }
 }
 
@@ -328,6 +334,81 @@ fn the_well_formed_overlay_of_the_faults_loads() {
         let (code, stdout, stderr) = refines(&file, &[]);
         assert_eq!(code, Some(0), "{name}: {stderr}{stdout}");
     }
+}
+
+/// An app model of three files and two modules, one of them a closed scope (it has an `import`),
+/// overlaid by a file that has an `import` too and by one that has none. The elaboration puts
+/// the commit step into the app's files, which could not name it, and the overlay names the
+/// app's `Post`, `Archive`, `BucApp` and `IsDraft` through neither a module nor an import. The
+/// overlay implements `Publish`, adds the column `req` to `Post`, and guards `Archive`, which it
+/// inherits; `audit.rdra` names `Publish` as `ps.Publish`, so it is renamed through the alias.
+#[test]
+fn an_app_with_modules_and_imports_can_be_overlaid() {
+    for name in ["modules/good", "modules/plain"] {
+        let file = fixture(name);
+        let (code, stdout, stderr) = run("check", &file, &[]);
+        assert_eq!(code, Some(0), "{name}: {stderr}{stdout}");
+        assert!(errors(&stderr).is_empty(), "{name}: {stderr}");
+        let (code, stdout, stderr) = refines(&file, &[]);
+        assert_eq!(code, Some(0), "{name}: {stderr}{stdout}");
+        assert_eq!(
+            transferred(&stdout),
+            ["AfterAssert_Publish_0"],
+            "{name}: {stdout}"
+        );
+        // HandlePublish takes Publish's steps, and Archive keeps its own, guarded by `req`.
+        assert!(
+            stderr.contains("2 mapped steps checked"),
+            "{name}: {stderr}"
+        );
+        let (code, stdout, stderr) = run("states", &file, &[]);
+        assert_eq!(code, Some(0), "{name}: {stderr}{stdout}");
+        assert!(
+            stdout.contains("axes: status[draft|published], req[idle|sent]"),
+            "{name}: {stdout}"
+        );
+    }
+}
+
+/// An alias names what it stands for: `ps.Publish`, with `ps` an alias of the module posts, is
+/// the use case the overlay implements, and `P.status` and `ps.Post`, with `P` a local name for
+/// `Post`, are the app's column and rows.
+#[test]
+fn an_aliased_name_is_read_for_what_it_stands_for() {
+    load_error(
+        "modules/hidden_aliased",
+        "20:21",
+        "`Publish` is hidden in this overlay: `.implements(Publish)` replaces it with `HandlePublish`",
+    );
+    load_error(
+        "modules/writes_aliased",
+        "18:26",
+        "`SendPublish` writes column `Post.status`, which the upper model declares",
+    );
+    load_error(
+        "modules/writes_aliased",
+        "19:22",
+        "`SendPublish` writes rows of `Post` (`creates`), which the upper model declares",
+    );
+}
+
+/// A file of the layer with an `import` sees the app's declarations by their bare ids, as the
+/// layer's files without one do, and reads them the same way: a bare `Publish`, which the layer
+/// implements, is `OverlayHidden`, and a bare `Post`, whose rows the send creates, is
+/// `OverlayEffect`. Were the app's names bound only after the layer is read, the first would be
+/// an undefined symbol and the second would load.
+#[test]
+fn a_bare_app_name_in_a_file_with_an_import_is_read_as_the_apps() {
+    load_error(
+        "modules/bare_names",
+        "14:22",
+        "`SendPublish` writes rows of `Post` (`creates`), which the upper model declares",
+    );
+    load_error(
+        "modules/bare_names",
+        "15:21",
+        "`Publish` is hidden in this overlay: `.implements(Publish)` replaces it with `HandlePublish`",
+    );
 }
 
 /// `check` and `verify` of an overlay load the elaborated model: the column the overlay adds to

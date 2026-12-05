@@ -371,7 +371,8 @@ pub fn build_merged_model(
     // (kind, id, module_path) — same id is allowed across different modules.
     let mut seen_ids: HashSet<(String, String, Option<String>)> = HashSet::new();
 
-    let (import_scopes, scope_diags) = crate::import_scope::build_import_scopes(&program.sources);
+    let (mut import_scopes, scope_diags) =
+        crate::import_scope::build_import_scopes(&program.sources);
     for d in scope_diags {
         match d.kind {
             crate::import_scope::ImportScopeDiagKind::UnknownSelect { name, module } => {
@@ -425,7 +426,9 @@ pub fn build_merged_model(
     }
     let mut extensions: Vec<(SourceId, InstanceDecl)> = Vec::new();
     if !program.upper.is_empty() {
-        let elaborated = crate::layer::elaborate(all_items, &program.upper, &mut all_diags);
+        crate::layer::share_scopes(&mut import_scopes, &all_items, &program.upper);
+        let elaborated =
+            crate::layer::elaborate(all_items, &program.upper, &import_scopes, &mut all_diags);
         all_items = elaborated.items;
         extensions = elaborated.extensions;
     }

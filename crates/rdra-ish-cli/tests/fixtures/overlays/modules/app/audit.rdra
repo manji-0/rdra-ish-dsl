@@ -1,0 +1,5 @@
+// Another file of the app model: it names `Publish` as `ps.Publish`, and imports people whole.
+import posts as ps
+import people
+
+performs(Author, ps.Publish)

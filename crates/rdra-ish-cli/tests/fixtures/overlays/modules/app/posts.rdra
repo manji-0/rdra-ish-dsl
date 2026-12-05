@@ -1,0 +1,31 @@
+// The posts module of the app model. It imports people, so it is a closed scope: it sees the
+// names of people and its own, and nothing the overlay declares unless the elaboration says so
+// (`Handle` replaces `Publish` in this file). audit.rdra reaches `Publish` through the alias
+// `ps`.
+module posts
+
+import people
+
+entity Post "Post" {
+  id: Int @pk
+  status: Enum(draft, published) @default(draft)
+}
+
+usecase Publish "Publish"
+usecase Archive "Archive"
+
+buc BucApp "App"
+contains(BucApp, Publish)
+contains(BucApp, Archive)
+
+updates(Publish, Post)
+updates(Archive, Post)
+
+transitions(Publish, Post.status, draft -> published)
+transitions(Archive, Post.status, published -> draft)
+
+condition IsDraft "The post is a draft"
+holds(IsDraft, Post.status == draft)
+applies_to(IsDraft, Publish)
+
+after(Publish).assert(Post.status == published)

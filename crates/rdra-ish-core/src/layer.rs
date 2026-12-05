@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use rdra_ish_syntax::ast::*;
 
 use crate::diagnostics::{Diagnostic, RdraError};
+use crate::import_scope::{FlatBinding, ImportScopes};
 use crate::location::{LocatedSpan, SourceId};
 use crate::project::{collect_rdra_files, root_include_paths};
 use crate::resolver::{resolve_overlaid, ResolvedProgram};
@@ -361,15 +362,78 @@ impl Elaborated {
     }
 }
 
-/// What a use case of the upper model is renamed to: `U` to its commit step `C`.
-type Hidden = HashMap<String, String>;
+/// A use case of the upper model the overlay implements.
+struct Hidden {
+    /// The module of the file that declares it.
+    module: Option<String>,
+    /// The commit step it is renamed to.
+    commit: String,
+}
+
+/// Reads a name written in a file through the file's import scope: an alias (`m.U`, or `Pub` of
+/// `import app.{Publish as Pub}`) names what it stands for, and a name that is not bound there
+/// names nothing. A file with no `import` binds every name by its id.
+struct Names<'a> {
+    scopes: &'a ImportScopes,
+    /// The use cases the overlay implements, by the id the upper model declares them with.
+    hidden: HashMap<String, Hidden>,
+}
+
+impl Names<'_> {
+    /// What the reference `parts`, written in `source`, can name.
+    fn bindings(&self, source: SourceId, parts: &[String]) -> Vec<FlatBinding> {
+        match parts {
+            [name] => self.scopes.resolve_flat_bindings(source, name),
+            [alias, name] => {
+                (self.scopes.resolve_namespaced(source, alias, name)).unwrap_or_default()
+            }
+            // As `resolve_qref` reads it: an open file takes the last part, a closed one has no
+            // such name.
+            [.., name] if self.scopes.is_unrestricted(source) => vec![FlatBinding {
+                canonical_id: name.clone(),
+                module: None,
+                kind: None,
+            }],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The id of the hidden use case `q`, written in `source`, names.
+    fn hidden(&self, source: SourceId, q: &QRef) -> Option<&str> {
+        if !matches!(q.kind_qualifier, None | Some(Kind::UseCase)) {
+            return None;
+        }
+        self.bindings(source, &q.parts).iter().find_map(|b| {
+            let (id, hidden) = self.hidden.get_key_value(&b.canonical_id)?;
+            let of_kind = b.kind.as_deref().is_none_or(|k| k == Kind::UseCase.name());
+            let in_module = b.module.is_none() || b.module == hidden.module;
+            (of_kind && in_module).then_some(id.as_str())
+        })
+    }
+
+    /// The commit step of the hidden use case `u`.
+    fn commit(&self, u: &str) -> &str {
+        &self.hidden[u].commit
+    }
+
+    /// The id of the entity `parts` name when written in `source`: the entity part of
+    /// `Entity.column`, or the whole of `creates(U, Entity)`.
+    fn entity(&self, source: SourceId, parts: &[String]) -> Option<String> {
+        self.bindings(source, parts).into_iter().find_map(|b| {
+            let of_kind = b.kind.as_deref().is_none_or(|k| k == Kind::Entity.name());
+            of_kind.then_some(b.canonical_id)
+        })
+    }
+}
 
 /// `items`, the items of every source of the program in load order, as the lower model's:
-/// `upper` names the sources of the upper model, the others are the overlay's. Errors are
-/// reported at the overlay or, for what the upper model's own items do, at theirs.
+/// `upper` names the sources of the upper model, the others are the overlay's, and `scopes` are
+/// the import scopes of them all, which say what a name written in a file stands for. Errors
+/// are reported at the overlay or, for what the upper model's own items do, at theirs.
 pub fn elaborate(
     items: Vec<(SourceId, Item)>,
     upper: &BTreeSet<SourceId>,
+    scopes: &ImportScopes,
     diags: &mut Vec<Diagnostic>,
 ) -> Elaborated {
     let is_upper = |s: &SourceId| upper.contains(s);
@@ -406,13 +470,13 @@ pub fn elaborate(
     }
 
     // What each side declares.
-    let mut up_kinds: HashMap<String, Vec<Kind>> = HashMap::new();
+    let mut up_kinds: HashMap<String, Vec<(Kind, SourceId)>> = HashMap::new();
     let mut up_entities: HashMap<String, HashSet<String>> = HashMap::new();
     let mut delta_entities: HashSet<String> = HashSet::new();
     for (s, item) in &items {
         if let Item::Instance(i) = item {
             if is_upper(s) {
-                up_kinds.entry(i.id.clone()).or_default().push(i.kind);
+                up_kinds.entry(i.id.clone()).or_default().push((i.kind, *s));
                 if i.kind == Kind::Entity {
                     up_entities
                         .entry(i.id.clone())
@@ -429,9 +493,15 @@ pub fn elaborate(
             }
         }
     }
+    let is_use_case = |name: &str| {
+        (up_kinds.get(name)).is_some_and(|ks| ks.iter().any(|(k, _)| *k == Kind::UseCase))
+    };
 
     // The upper use cases it implements, each hidden behind its commit step.
-    let mut hidden: Hidden = HashMap::new();
+    let mut names = Names {
+        scopes,
+        hidden: HashMap::new(),
+    };
     // Where each is implemented: the overlay's `.implements(U)`, which a use of U the overlay
     // cannot carry is reported at.
     let mut sites: HashMap<String, Span> = HashMap::new();
@@ -439,7 +509,7 @@ pub fn elaborate(
     for imp in &implementations {
         let u = imp.upper.parts[0].as_str();
         let kinds = up_kinds.get(u).map(Vec::as_slice).unwrap_or(&[]);
-        if !kinds.contains(&Kind::UseCase) {
+        if !is_use_case(u) {
             err(
                 block_source,
                 imp.upper.span.clone(),
@@ -450,7 +520,7 @@ pub fn elaborate(
             );
             continue;
         }
-        if kinds.iter().any(|k| *k != Kind::UseCase) {
+        if kinds.iter().any(|(k, _)| *k != Kind::UseCase) {
             err(
                 block_source,
                 imp.upper.span.clone(),
@@ -462,11 +532,19 @@ pub fn elaborate(
             );
             continue;
         }
-        let step_of_upper = imp.steps.iter().find(|q| {
-            up_kinds
-                .get(&q.parts[0])
-                .is_some_and(|ks| ks.contains(&Kind::UseCase))
-        });
+        if kinds.len() > 1 {
+            err(
+                block_source,
+                imp.upper.span.clone(),
+                RdraError::OverlayUnsupported {
+                    detail: format!(
+                        "`{u}` is declared by more than one file of the upper model, so its uses cannot be told apart"
+                    ),
+                },
+            );
+            continue;
+        }
+        let step_of_upper = imp.steps.iter().find(|q| is_use_case(&q.parts[0]));
         if let Some(q) = step_of_upper {
             err(
                 block_source,
@@ -478,7 +556,13 @@ pub fn elaborate(
             );
             continue;
         }
-        hidden.insert(u.to_string(), imp.commit.parts[0].clone());
+        names.hidden.insert(
+            u.to_string(),
+            Hidden {
+                module: scopes.module_for_source(kinds[0].1).map(str::to_string),
+                commit: imp.commit.parts[0].clone(),
+            },
+        );
         sites.insert(u.to_string(), imp.upper.span.clone());
     }
 
@@ -487,9 +571,13 @@ pub fn elaborate(
     for (s, item) in items {
         if is_upper(&s) {
             let kept = match item {
-                Item::Instance(i) if i.kind == Kind::UseCase && hidden.contains_key(&i.id) => None,
+                Item::Instance(i)
+                    if i.kind == Kind::UseCase && names.hidden.contains_key(&i.id) =>
+                {
+                    None
+                }
                 Item::Predicate(p) if p.name == "refines" => None,
-                Item::Predicate(p) => rename_predicate(p, &hidden, &mut |name, detail| {
+                Item::Predicate(p) => rename_predicate(p, s, &names, &mut |name, detail| {
                     err(
                         block_source,
                         sites[name].clone(),
@@ -498,12 +586,24 @@ pub fn elaborate(
                 })
                 .map(Item::Predicate),
                 Item::Property(mut prop) => {
+                    let mut dropped = false;
+                    let mut unsupported = |name: &str, detail: String| {
+                        dropped = true;
+                        err(
+                            block_source,
+                            sites[name].clone(),
+                            RdraError::OverlayUnsupported { detail },
+                        )
+                    };
+                    for e in prop.formula.exprs() {
+                        marks_of_hidden(e, s, &names, &mut unsupported);
+                    }
                     for cc in &mut prop.chain {
                         for arg in &mut cc.args {
-                            rename_arg(arg, &hidden, &mut |_, _| {});
+                            rename_arg(arg, s, &names, &mut unsupported);
                         }
                     }
-                    Some(Item::Property(prop))
+                    (!dropped).then_some(Item::Property(prop))
                 }
                 other => Some(other),
             };
@@ -532,18 +632,20 @@ pub fn elaborate(
             Item::Predicate(p) if p.name == BLOCK => out.push((s, Item::Predicate(p))),
             Item::Predicate(p) => {
                 let mut ok = true;
-                for (name, span) in hidden_names(&p, &hidden) {
+                for (name, span) in hidden_names(&p, s, &names) {
                     ok = false;
                     err(
                         s,
                         span,
                         RdraError::OverlayHidden {
-                            commit: hidden[&name].clone(),
+                            commit: names.commit(&name).to_string(),
                             name,
                         },
                     );
                 }
-                for (span, usecase, what) in effects_on_upper(&p, &up_entities, &delta_entities) {
+                for (span, usecase, what) in
+                    effects_on_upper(&p, s, &names, &up_entities, &delta_entities)
+                {
                     ok = false;
                     err(s, span, RdraError::OverlayEffect { usecase, what });
                 }
@@ -552,23 +654,25 @@ pub fn elaborate(
                 }
             }
             Item::Property(prop) => {
-                let mut ok = true;
+                let mut found: Vec<(String, Span)> = Vec::new();
                 for cc in &prop.chain {
                     for arg in &cc.args {
-                        if let PredicateArg::Ref(q) = arg {
-                            if names_hidden(q, &hidden) {
-                                ok = false;
-                                err(
-                                    s,
-                                    q.span.clone(),
-                                    RdraError::OverlayHidden {
-                                        commit: hidden[&q.parts[0]].clone(),
-                                        name: q.parts[0].clone(),
-                                    },
-                                );
-                            }
-                        }
+                        visit_hidden(arg, s, &names, &mut found);
                     }
+                }
+                for e in prop.formula.exprs() {
+                    mark_names(e, s, &names, &mut found);
+                }
+                let ok = found.is_empty();
+                for (name, span) in found {
+                    err(
+                        s,
+                        span,
+                        RdraError::OverlayHidden {
+                            commit: names.commit(&name).to_string(),
+                            name,
+                        },
+                    );
                 }
                 if ok {
                     out.push((s, Item::Property(prop)));
@@ -583,33 +687,71 @@ pub fn elaborate(
     }
 }
 
-fn names_hidden(q: &QRef, hidden: &Hidden) -> bool {
-    is_use_case_name(q) && hidden.contains_key(&q.parts[0])
+/// Makes what each half of the program declares visible in the files of the other half that
+/// import something (`ImportScopes::expose`), before `elaborate` reads names through the scopes:
+/// the overlay names the app model's use cases, entities and conditions without declaring them,
+/// and the elaboration puts a commit step into the app model's files, which cannot name it. A
+/// file without an `import` sees every name already, and the app model's files do not see each
+/// other's names any more than before. An entity of the overlay with the name of an app entity
+/// extends it and declares nothing, so it is not exposed.
+pub(crate) fn share_scopes(
+    scopes: &mut ImportScopes,
+    items: &[(SourceId, Item)],
+    upper: &BTreeSet<SourceId>,
+) {
+    let app_entities: HashSet<&str> = (items.iter())
+        .filter_map(|(s, item)| match item {
+            Item::Instance(i) if upper.contains(s) && i.kind == Kind::Entity => Some(i.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let (mut app, mut layer) = (Vec::new(), Vec::new());
+    for (s, item) in items {
+        if let Item::Instance(i) = item {
+            let name = (*s, i.id.clone(), i.kind.name().to_string());
+            if upper.contains(s) {
+                app.push(name);
+            } else if i.kind != Kind::Entity || !app_entities.contains(i.id.as_str()) {
+                layer.push(name);
+            }
+        }
+    }
+    let files = |of_upper: bool| -> Vec<SourceId> {
+        (items.iter())
+            .map(|(s, _)| *s)
+            .filter(|s| upper.contains(s) == of_upper)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    };
+    scopes.expose(&layer, &files(true));
+    scopes.expose(&app, &files(false));
 }
 
-/// A predicate of the upper model with each hidden use case renamed to its commit step; `None`
-/// when it goes: a guard of a hidden use case (D3) or its `after` assertion. `unsupported`
-/// takes the name of a hidden use case and what is wrong with a use of it the first milestone
-/// leaves out, and the predicate goes too.
+/// A predicate of the upper model, written in `source`, with each hidden use case renamed to
+/// its commit step; `None` when it goes: a guard of a hidden use case (D3) or its `after`
+/// assertion. `unsupported` takes the id of a hidden use case and what is wrong with a use of
+/// it the first milestone leaves out, and the predicate goes too.
 fn rename_predicate(
     mut p: PredicateCall,
-    hidden: &Hidden,
+    source: SourceId,
+    names: &Names,
     unsupported: &mut dyn FnMut(&str, String),
 ) -> Option<PredicateCall> {
-    let first_hidden = |args: &[PredicateArg], at: usize| matches!(args.get(at), Some(PredicateArg::Ref(q)) if names_hidden(q, hidden));
+    let first_hidden = |args: &[PredicateArg], at: usize| matches!(args.get(at), Some(PredicateArg::Ref(q)) if names.hidden(source, q).is_some());
     match p.name.as_str() {
         "applies_to" if first_hidden(&p.args, 1) => return None,
         "after" if first_hidden(&p.args, 0) => return None,
         "invokes" | "triggers" | "raises" => {
-            if let Some(q) = p.args.iter().find_map(|a| match a {
-                PredicateArg::Ref(q) if names_hidden(q, hidden) => Some(q),
+            if let Some(u) = p.args.iter().find_map(|a| match a {
+                PredicateArg::Ref(q) => names.hidden(source, q),
                 _ => None,
             }) {
                 unsupported(
-                    &q.parts[0],
+                    u,
                     format!(
-                        "`{}` is implemented by an overlay and `{}(...)` of the upper model names it: an overlay does not implement a use case that invokes an API, raises or is triggered by an event",
-                        q.parts[0], p.name
+                        "`{u}` is implemented by an overlay and `{}(...)` of the upper model names it: an overlay does not implement a use case that invokes an API, raises or is triggered by an event",
+                        p.name
                     ),
                 );
                 return None;
@@ -618,103 +760,125 @@ fn rename_predicate(
         _ => {}
     }
     let mut dropped = false;
+    let mut unsupported = |name: &str, detail: String| {
+        dropped = true;
+        unsupported(name, detail);
+    };
     for arg in &mut p.args {
-        rename_arg(arg, hidden, &mut |name, detail| {
-            dropped = true;
-            unsupported(name, detail);
-        });
+        rename_arg(arg, source, names, &mut unsupported);
     }
     for cc in &mut p.chain {
         for arg in &mut cc.args {
-            rename_arg(arg, hidden, &mut |name, detail| {
-                dropped = true;
-                unsupported(name, detail);
-            });
+            rename_arg(arg, source, names, &mut unsupported);
         }
     }
     (!dropped).then_some(p)
 }
 
-/// Renames the hidden use cases `arg` names; a mark of one (`E.in_run(U)`) is reported.
-fn rename_arg(arg: &mut PredicateArg, hidden: &Hidden, unsupported: &mut dyn FnMut(&str, String)) {
+/// Renames the hidden use case `arg` names to its commit step, whichever way it is written
+/// (`U`, `usecase::U`, `m.U`); a mark of one (`E.in_run(U)`) is reported.
+fn rename_arg(
+    arg: &mut PredicateArg,
+    source: SourceId,
+    names: &Names,
+    unsupported: &mut dyn FnMut(&str, String),
+) {
     match arg {
-        PredicateArg::Ref(q) if names_hidden(q, hidden) => {
-            q.parts[0] = hidden[&q.parts[0]].clone();
+        PredicateArg::Ref(q) => {
+            if let Some(u) = names.hidden(source, q) {
+                q.parts = vec![names.commit(u).to_string()];
+            }
         }
-        PredicateArg::Expr(e) => marks_of_hidden(e, hidden, unsupported),
+        PredicateArg::Expr(e) => marks_of_hidden(e, source, names, unsupported),
         _ => {}
     }
 }
 
-fn marks_of_hidden(e: &Expr, hidden: &Hidden, unsupported: &mut dyn FnMut(&str, String)) {
+fn marks_of_hidden(
+    e: &Expr,
+    source: SourceId,
+    names: &Names,
+    unsupported: &mut dyn FnMut(&str, String),
+) {
     match e {
         Expr::Mark(m) => {
             if let MarkKind::InRun { usecase, .. } = &m.mark {
-                if names_hidden(usecase, hidden) {
+                if let Some(u) = names.hidden(source, usecase) {
                     unsupported(
-                        &usecase.parts[0],
+                        u,
                         format!(
-                            "`{}` is implemented by an overlay and `in_run({})` of the upper model names it: a split use case is not implemented by an overlay",
-                            usecase.parts[0], usecase.parts[0]
+                            "`{u}` is implemented by an overlay and `in_run({u})` of the upper model names it: a split use case is not implemented by an overlay"
                         ),
                     );
                 }
             }
         }
         Expr::Cmp(_) => {}
-        Expr::Not(a) => marks_of_hidden(a, hidden, unsupported),
+        Expr::Not(a) => marks_of_hidden(a, source, names, unsupported),
         Expr::And(a, b) | Expr::Or(a, b) => {
-            marks_of_hidden(a, hidden, unsupported);
-            marks_of_hidden(b, hidden, unsupported);
+            marks_of_hidden(a, source, names, unsupported);
+            marks_of_hidden(b, source, names, unsupported);
         }
     }
 }
 
 /// Each name of a hidden use case the predicate of the overlay writes, with its span, except
 /// in the `overlays(...)` block itself.
-fn hidden_names(p: &PredicateCall, hidden: &Hidden) -> Vec<(String, Span)> {
+fn hidden_names(p: &PredicateCall, source: SourceId, names: &Names) -> Vec<(String, Span)> {
     let mut found = Vec::new();
-    let mut visit = |arg: &PredicateArg| match arg {
-        PredicateArg::Ref(q) if names_hidden(q, hidden) => {
-            found.push((q.parts[0].clone(), q.span.clone()))
-        }
-        PredicateArg::Expr(e) => mark_names(e, hidden, &mut found),
-        _ => {}
-    };
     for arg in &p.args {
-        visit(arg);
+        visit_hidden(arg, source, names, &mut found);
     }
     for cc in &p.chain {
         for arg in &cc.args {
-            visit(arg);
+            visit_hidden(arg, source, names, &mut found);
         }
     }
     found
 }
 
-fn mark_names(e: &Expr, hidden: &Hidden, found: &mut Vec<(String, Span)>) {
+fn visit_hidden(
+    arg: &PredicateArg,
+    source: SourceId,
+    names: &Names,
+    found: &mut Vec<(String, Span)>,
+) {
+    match arg {
+        PredicateArg::Ref(q) => {
+            if let Some(u) = names.hidden(source, q) {
+                found.push((u.to_string(), q.span.clone()));
+            }
+        }
+        PredicateArg::Expr(e) => mark_names(e, source, names, found),
+        _ => {}
+    }
+}
+
+fn mark_names(e: &Expr, source: SourceId, names: &Names, found: &mut Vec<(String, Span)>) {
     match e {
         Expr::Mark(m) => {
             if let MarkKind::InRun { usecase, .. } = &m.mark {
-                if names_hidden(usecase, hidden) {
-                    found.push((usecase.parts[0].clone(), usecase.span.clone()));
+                if let Some(u) = names.hidden(source, usecase) {
+                    found.push((u.to_string(), usecase.span.clone()));
                 }
             }
         }
         Expr::Cmp(_) => {}
-        Expr::Not(a) => mark_names(a, hidden, found),
+        Expr::Not(a) => mark_names(a, source, names, found),
         Expr::And(a, b) | Expr::Or(a, b) => {
-            mark_names(a, hidden, found);
-            mark_names(b, hidden, found);
+            mark_names(a, source, names, found);
+            mark_names(b, source, names, found);
         }
     }
 }
 
-/// The effects `p`, a predicate of the overlay, writes on state the upper model declares: a
-/// column of an upper entity, or a row of one. Each is `(span, use case, what)`. An effect on
-/// a name that is no column or entity is left to the model build.
+/// The effects `p`, a predicate of the overlay written in `source`, writes on state the upper
+/// model declares: a column of an upper entity, or a row of one. Each is `(span, use case,
+/// what)`. An effect on a name that is no column or entity is left to the model build.
 fn effects_on_upper(
     p: &PredicateCall,
+    source: SourceId,
+    names: &Names,
     up_entities: &HashMap<String, HashSet<String>>,
     delta_entities: &HashSet<String>,
 ) -> Vec<(Span, String, String)> {
@@ -722,20 +886,24 @@ fn effects_on_upper(
         Some(PredicateArg::Ref(q)) => q.parts.join("."),
         _ => return Vec::new(),
     };
-    let upper_column = |entity: &str, column: &str| {
-        up_entities
-            .get(entity)
-            .is_some_and(|cols| cols.contains(column))
+    // The column of `entity` the upper model declares, by the ids it declares them with.
+    let upper_column = |entity: &[String], column: &str| {
+        names
+            .entity(source, entity)
+            .filter(|e| up_entities.get(e).is_some_and(|cols| cols.contains(column)))
     };
-    let upper_entity =
-        |entity: &str| up_entities.contains_key(entity) && !delta_entities.contains(entity);
+    let upper_entity = |parts: &[String]| {
+        (names.entity(source, parts))
+            .filter(|e| up_entities.contains_key(e) && !delta_entities.contains(e))
+    };
     let mut found = Vec::new();
     match p.name.as_str() {
         "transitions" | "chooses" => {
             if let Some(PredicateArg::Ref(q)) = p.args.get(1) {
-                if let [e, c] = q.parts.as_slice() {
-                    if upper_column(e, c) {
-                        found.push((q.span.clone(), usecase, format!("column `{e}.{c}`")));
+                // `Entity.column`: every part but the last names the entity.
+                if let Some((column, entity)) = q.parts.split_last() {
+                    if let Some(e) = upper_column(entity, column) {
+                        found.push((q.span.clone(), usecase, format!("column `{e}.{column}`")));
                     }
                 }
             }
@@ -743,22 +911,20 @@ fn effects_on_upper(
         "sets" | "drives" => {
             if let Some(PredicateArg::Expr(e)) = p.args.get(1) {
                 for (entity, column, span) in written_columns(e) {
-                    if upper_column(&entity, &column) {
-                        found.push((span, usecase.clone(), format!("column `{entity}.{column}`")));
+                    if let Some(e) = upper_column(&entity, &column) {
+                        found.push((span, usecase.clone(), format!("column `{e}.{column}`")));
                     }
                 }
             }
         }
         "creates" | "deletes" | "links" | "relinks" | "unlinks" => {
             if let Some(PredicateArg::Ref(q)) = p.args.get(1) {
-                if let [e] = q.parts.as_slice() {
-                    if upper_entity(e) {
-                        found.push((
-                            q.span.clone(),
-                            usecase,
-                            format!("rows of `{e}` (`{}`)", p.name),
-                        ));
-                    }
+                if let Some(e) = upper_entity(&q.parts) {
+                    found.push((
+                        q.span.clone(),
+                        usecase,
+                        format!("rows of `{e}` (`{}`)", p.name),
+                    ));
                 }
             }
         }
@@ -767,14 +933,14 @@ fn effects_on_upper(
     found
 }
 
-/// The columns an expression of `sets` or `drives` writes: the left side of each comparison.
-fn written_columns(e: &Expr) -> Vec<(String, String, Span)> {
+/// The columns an expression of `sets` or `drives` writes: the left side of each comparison,
+/// as the parts of its entity as written, its column and its span.
+fn written_columns(e: &Expr) -> Vec<(Vec<String>, String, Span)> {
     match e {
         Expr::Cmp(c) => match &c.lhs {
-            Operand::QualifiedColumn(q) => match q.entity.parts.as_slice() {
-                [entity] => vec![(entity.clone(), q.column.clone(), q.span.clone())],
-                _ => Vec::new(),
-            },
+            Operand::QualifiedColumn(q) => {
+                vec![(q.entity.parts.clone(), q.column.clone(), q.span.clone())]
+            }
             _ => Vec::new(),
         },
         Expr::Not(a) => written_columns(a),
@@ -810,7 +976,12 @@ pub fn print_elaborated(
             items.push((id, item.clone()));
         }
     }
-    let elaborated = elaborate(items, &program.upper, &mut Vec::new());
+    let elaborated = elaborate(
+        items,
+        &program.upper,
+        &ImportScopes::default(),
+        &mut Vec::new(),
+    );
     let mut plain = elaborated.plain();
     let at = plain
         .iter()
@@ -928,3 +1099,6 @@ fn written_block(
         span: 0..0,
     }
 }
+
+#[cfg(test)]
+mod tests;
