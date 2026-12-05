@@ -203,6 +203,25 @@ fn a_state_no_step_leaves_is_an_error() {
     assert!(stdout.contains("FAIL: 1 error"), "{stdout}");
 }
 
+/// A search that stops at a cap has states it did not expand, and no step leaves those. An
+/// overlay's stuck state is read on a complete search only, so a cap is a note and not a
+/// `RefinesStuck` (the sample has a variant, so its search is read for the liveness transfer too).
+#[test]
+fn a_search_that_stops_at_a_cap_finds_no_stuck_state() {
+    let overlay = "samples/formal-verification/refines_order_overlay.rdra";
+    // `--bounded`: the verdict does not depend on a solver.
+    let (code, stdout, stderr) = refines(overlay, &["--bounded", "--max-states", "4"]);
+    assert_eq!(code, Some(0), "{stderr}{stdout}");
+    assert!(stderr.contains("(StateCapReached)"), "{stderr}");
+    assert!(errors(&stderr).is_empty(), "{stderr}");
+    assert!(!stderr.contains("RefinesStuck"), "{stderr}");
+    assert!(
+        transferred(&stdout).is_empty() && transferred(&stderr).is_empty(),
+        "a cap transfers nothing: {stderr}{stdout}"
+    );
+    assert!(stdout.contains("OK: no errors"), "{stdout}");
+}
+
 /// Each fault of an overlay is an error that points at the overlay's file, at the place that is
 /// wrong, and the model does not load, so nothing is checked.
 #[test]

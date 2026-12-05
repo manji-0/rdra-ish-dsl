@@ -167,8 +167,8 @@ pub struct Outcome {
     pub failures: Vec<Failure>,
     /// With a `.variant(...)`, its check and the side conditions of the liveness transfer.
     pub live: Option<LiveSide>,
-    /// With a `.variant(...)` or for an overlay, the first reached state of `L` that no step
-    /// leaves while its image can move in `H`.
+    /// With a `.variant(...)`, or for an overlay on a complete search, the first reached state of
+    /// `L` that no step leaves while its image can move in `H`.
     pub stuck: Option<Stuck>,
     /// For an overlay, the use cases of its commit steps that no step of the search takes: the
     /// refinement holds of them trivially (D5), so `L` is not what the overlay meant.
@@ -1374,9 +1374,15 @@ impl Pair {
                 .map(|d| d.diag.name(&[]));
         }
         let live = !self.variant.is_empty();
-        // An overlay is held to R15's deadlock condition too (D5), on a complete search.
+        // An overlay is held to R15's deadlock condition too (D5), and a stuck state is an error
+        // of it: on a search that stopped early, a state with no step may be one the search did
+        // not expand, so an overlay's is read on a complete search only. A `refines(...)` block
+        // with a variant reads it on any search, as a note.
         let layered = self.commits.is_some();
-        let track = live || (layered && run.complete);
+        let track = match layered {
+            true => run.complete,
+            false => live,
+        };
         let mut side = LiveSide::default();
         // Per reached state: some step leaves it for another state; and its variant.
         let mut leaves = vec![false; if track { run.states.len() } else { 0 }];
