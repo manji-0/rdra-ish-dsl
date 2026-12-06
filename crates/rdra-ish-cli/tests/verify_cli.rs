@@ -2549,15 +2549,21 @@ fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
     cmd.output().expect("rdra-ish runs")
 }
 
-/// The symbolic engine (docs/design/symbolic-engine.md, stage 1.1) changes nothing `verify`
+/// The symbolic engine (docs/design/symbolic-engine.md, stages 1.1 and 1.3) changes nothing `verify`
 /// prints: with `RDRA_ISH_SYMBOLIC` set, a model that passes and one with a finding print what
 /// they print without it, to the byte, and exit alike. Explicit BFS decides every cone.
 #[test]
 fn the_symbolic_engine_changes_nothing_verify_prints() {
     let dir = scratch("symbolic_engine_changes_nothing");
     std::fs::create_dir_all(dir.join("no-tools")).unwrap();
-    for name in ["counting_rules.rdra", "deadlock.rdra"] {
-        let model = repo().join("samples/formal-verification").join(name);
+    // The last two have reduced cones, whose class a T step and the class moves move.
+    for name in [
+        "samples/formal-verification/counting_rules.rdra",
+        "samples/formal-verification/deadlock.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra",
+    ] {
+        let model = repo().join(name);
         let off = verify_symbolic(&dir, &model, false);
         let on = verify_symbolic(&dir, &model, true);
         assert_eq!(on.status.code(), off.status.code(), "{name}");

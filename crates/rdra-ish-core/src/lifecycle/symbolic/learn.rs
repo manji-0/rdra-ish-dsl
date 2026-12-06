@@ -1,8 +1,14 @@
-//! The reachable set of a plain system, its relations learned on the fly from the move
-//! generator (Blom, van de Pol and Weber, CAV 2010), as LTSmin's symbolic back-end learns them
-//! through PINS.
+//! The reachable set of a system, its relations learned on the fly from the move generator
+//! (Blom, van de Pol and Weber, CAV 2010), as LTSmin's symbolic back-end learns them through
+//! PINS.
 //!
-//! Each action is a group that reads the cells of `Plan::reads`, the step cache's key. In each
+//! Each action of a plain system is a group that reads the cells of `Plan::reads`, the step
+//! cache's key. A reduced system is learned through its reduced move function
+//! (`moves_of_into`), in groups of three kinds (`Kind`): a T action whose steps leave the
+//! class where it is reads `Plan::reads`; one whose steps may move the class also reads the
+//! class key (`Reduction::key_cells`) and moves the successor's S part to the representative
+//! of the class it enters (`recanon`); and the class moves form one group that reads the key.
+//! The S actions are no group: the class moves stand for them. In each
 //! round the engine projects the set onto each group's cells, asks the move generator
 //! (`each_raw_move`) for the moves of each projection it has not asked before, and saturates
 //! the set under every move learned so far. A round that finds no new projection ends the
@@ -41,6 +47,8 @@ pub(super) enum GaveUp {
     Nodes,
     /// The count passed `u128::MAX`.
     Count,
+    /// A reduced state's class, or a rise of it, is not in the reduction's tables.
+    Class,
 }
 
 /// The reachable set of a system, as an MDD.
@@ -56,6 +64,9 @@ pub(super) struct Reached {
     pub(super) count: u128,
     /// The projections asked of the move generator, each asked twice.
     pub(super) calls: usize,
+    /// Of `calls`, those of groups that apply `recanon`, and those of the class moves.
+    pub(super) recanon_calls: usize,
+    pub(super) class_calls: usize,
     pub(super) rounds: usize,
     /// The nodes the diagram made.
     pub(super) nodes: usize,
@@ -78,11 +89,65 @@ type Move = (Bytes, Bytes);
 /// An event's key: its group, its binding, and the cells it writes.
 type EventKey = (usize, Bytes, Vec<usize>);
 
-/// One action's group: the cells it reads, by descending level, and the projections asked.
+/// What a group asks of the move generator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// One action's steps as they are: an action of a plain system, or a T action of a
+    /// reduced one whose steps leave the class where it is.
+    Step(ActId),
+    /// A T action's steps, each successor that changes the inputs of S moved to the
+    /// representative of the class it enters (`Reduction::recanon`).
+    Recanon(ActId),
+    /// The class moves of a reduced system.
+    Class,
+}
+
+/// A group: what it asks, the cells it reads, by descending level, and the projections asked.
 struct Group {
-    act: ActId,
+    kind: Kind,
     reads: Vec<usize>,
     asked: FastSet<Box<[u8]>>,
+}
+
+impl Group {
+    /// The groups of `ts`, each with its support: the cells it reads or writes, ascending.
+    fn of(ts: &TransitionSystem) -> Vec<(Group, Vec<usize>)> {
+        let group = |kind, mut reads: Vec<usize>, mut support: Vec<usize>| {
+            reads.sort_unstable();
+            reads.dedup();
+            support.extend(&reads);
+            support.sort_unstable();
+            support.dedup();
+            let asked = HashSet::default();
+            (Group { kind, reads, asked }, support)
+        };
+        let r = ts.reduction();
+        let key = r.map(|r| r.key_cells(ts)).unwrap_or_default();
+        let mut groups: Vec<(Group, Vec<usize>)> = (ts.action_ids())
+            .zip(ts.plans())
+            .filter(|(act, _)| r.is_none_or(|r| !r.skips(*act)))
+            .map(|(act, plan)| {
+                let mut reads: Vec<usize> = (plan.reads.iter())
+                    .flat_map(|&(at, len)| at..at + len)
+                    .collect();
+                let mut writes: Vec<usize> = (plan.writes.iter().enumerate())
+                    .filter(|(_, w)| **w)
+                    .map(|(c, _)| c)
+                    .collect();
+                if r.is_some_and(|r| r.rises() && !r.is_steady(act)) {
+                    reads.extend(&key);
+                    writes.extend(&key);
+                    group(Kind::Recanon(act), reads, writes)
+                } else {
+                    group(Kind::Step(act), reads, writes)
+                }
+            })
+            .collect();
+        if r.is_some() {
+            groups.push(group(Kind::Class, key.clone(), key));
+        }
+        groups
+    }
 }
 
 /// The moves of one group, binding and written cells, learned so far: per projection, the
@@ -105,7 +170,8 @@ struct Layout {
 }
 
 impl Layout {
-    fn of(ts: &TransitionSystem, groups: &[Group]) -> Layout {
+    /// The layout of `ts`, its order computed by FORCE from the groups' `supports`.
+    fn of(ts: &TransitionSystem, supports: &[Vec<usize>]) -> Layout {
         let w = ts.width;
         let mut dom = vec![1usize; w];
         for v in ts.var_ids() {
@@ -114,18 +180,7 @@ impl Layout {
             let at = ts.offset(v);
             dom[at..at + ts.slots_of(&decl.kind)].fill(size);
         }
-        let plans = ts.plans();
-        let supports: Vec<Vec<usize>> = (groups.iter())
-            .map(|g| {
-                let writes = plans[g.act.index()].writes.iter().enumerate();
-                let mut s = g.reads.clone();
-                s.extend(writes.filter(|(_, w)| **w).map(|(c, _)| c));
-                s.sort_unstable();
-                s.dedup();
-                s
-            })
-            .collect();
-        let top_first = force(w, &supports);
+        let top_first = force(w, supports);
         let mut level_of = vec![0; w];
         for (i, &c) in top_first.iter().enumerate() {
             level_of[c] = w - 1 - i;
@@ -151,24 +206,13 @@ impl Layout {
     }
 }
 
-/// The reachable set of `ts`, a plain system, or why the engine gave up: past `budget`
-/// projections asked of the move generator, among others.
+/// The reachable set of `ts`, or why the engine gave up: past `budget` projections asked of
+/// the move generator, among others. The set of a reduced system is that of its reduced run,
+/// whose states explicit BFS counts.
 pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, GaveUp> {
-    debug_assert!(ts.reduction().is_none(), "the engine learns plain systems");
     let w = ts.width;
-    let mut groups: Vec<Group> = (ts.action_ids())
-        .zip(ts.plans())
-        .map(|(act, plan)| Group {
-            act,
-            reads: plan
-                .reads
-                .iter()
-                .flat_map(|&(at, len)| at..at + len)
-                .collect(),
-            asked: HashSet::default(),
-        })
-        .collect();
-    let layout = Layout::of(ts, &groups);
+    let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
+    let layout = Layout::of(ts, &supports);
     for g in &mut groups {
         layout.top_down(&mut g.reads);
     }
@@ -201,6 +245,7 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         event_of: HashMap::default(),
     };
     let (mut calls, mut rounds) = (0usize, 0usize);
+    let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
     loop {
         // A diagram past its cap holds a wrong set (`Mdd::full`).
         if m.full {
@@ -223,6 +268,11 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
                     continue;
                 }
                 fresh += 1;
+                match g.kind {
+                    Kind::Step(_) => {}
+                    Kind::Recanon(_) => recanon_calls += 1,
+                    Kind::Class => class_calls += 1,
+                }
                 learner.learn(gi, g, &key)?;
                 g.asked.insert(key.into_boxed_slice());
             }
@@ -245,6 +295,8 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         root: cur,
         top_first: layout.top_first,
         calls,
+        recanon_calls,
+        class_calls,
         rounds,
     })
 }
@@ -309,14 +361,8 @@ impl Learner<'_> {
             for (&c, &v) in g.reads.iter().zip(key) {
                 bytes[c] = v;
             }
-            let act = g.act;
-            (self.ts).each_raw_move(
-                StateSlice::new(&bytes),
-                |a| a != act,
-                &mut self.scratch,
-                None,
-                |_, params, next| out.push((params.into(), next.0.clone())),
-            );
+            let s = StateSlice::new(&bytes);
+            moves(self.ts, g.kind, s, &mut self.scratch, out)?;
         }
         let [a, b] = &outs;
         if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0) {
@@ -364,4 +410,66 @@ impl Learner<'_> {
         }
         Ok(())
     }
+}
+
+/// The moves of a group of kind `kind` from `s`, as the reduced move function makes them
+/// (`moves_of_into`), into `out`: each with its binding (for a class move, its action's index
+/// and then its params) and its successor.
+fn moves(
+    ts: &TransitionSystem,
+    kind: Kind,
+    s: &StateSlice,
+    scratch: &mut State,
+    out: &mut Vec<Move>,
+) -> Result<(), GaveUp> {
+    let reduction = || ts.reduction().expect("a reduced system's group");
+    match kind {
+        Kind::Step(act) => ts.each_raw_move(
+            s,
+            |a| a != act,
+            scratch,
+            None,
+            |_, params, next| out.push((params.into(), next.0.clone())),
+        ),
+        Kind::Recanon(act) => {
+            let r = reduction();
+            let before = r.input_bytes(ts, s);
+            let class = r.class(ts, s);
+            let mut lost = false;
+            ts.each_raw_move(
+                s,
+                |a| a != act,
+                scratch,
+                None,
+                |_, params, next| {
+                    let after = r.input_bytes(ts, next);
+                    if after != before {
+                        match class.and_then(|c| r.recanon(c, &before, &after)) {
+                            Some(to) => r.write(next, r.rep(to)),
+                            None => lost = true,
+                        }
+                    }
+                    out.push((params.into(), next.0.clone()));
+                },
+            );
+            if lost {
+                return Err(GaveUp::Class);
+            }
+        }
+        Kind::Class => {
+            let r = reduction();
+            let class = r.class(ts, s).ok_or(GaveUp::Class)?;
+            for (act, params, to) in &r.class_moves()[class as usize] {
+                let mut next = s.to_owned();
+                r.write(&mut next, r.rep(*to));
+                let mut tag = u32::try_from(act.index())
+                    .expect("an action index fits u32")
+                    .to_le_bytes()
+                    .to_vec();
+                tag.extend_from_slice(params);
+                out.push((tag.into(), next.0));
+            }
+        }
+    }
+    Ok(())
 }

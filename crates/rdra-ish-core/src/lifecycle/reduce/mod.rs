@@ -263,6 +263,29 @@ impl Reduction {
         self.steady[act.index()]
     }
 
+    /// Whether a T step can move the class: S has raw inputs or input bits. Without either,
+    /// every T step leaves the class where it is.
+    pub(crate) fn rises(&self) -> bool {
+        !self.inputs.is_empty() || !self.bits.is_empty()
+    }
+
+    /// The cells of a state its class depends on (`key`): those of S and the raw inputs, and
+    /// every cell a bit's folds read. Ascending.
+    pub(crate) fn key_cells(&self, ts: &TransitionSystem) -> Vec<usize> {
+        let mut cells: Vec<usize> = (self.spans.iter())
+            .flat_map(|&(at, w, _)| at..at + w)
+            .collect();
+        for fold in self.bits.iter().flatten() {
+            for &v in fold.reads(ts).iter() {
+                let at = ts.offset(v);
+                cells.extend(at..at + ts.slots_of(&ts.var(v).kind));
+            }
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        cells
+    }
+
     /// The input bits: per group, the folds of the S actions that read it.
     pub fn bits(&self) -> &[Vec<Fold>] {
         &self.bits
@@ -1241,7 +1264,7 @@ impl TransitionSystem {
         let r = self.reduction().filter(|_| reduced);
         let mut buffers = std::mem::take(&mut out.reduced);
         let StepBuffers { key, before, after } = &mut buffers;
-        let rises = r.filter(|r| !r.inputs.is_empty() || !r.bits.is_empty());
+        let rises = r.filter(|r| r.rises());
         if let Some(r) = rises {
             r.input_bytes_into(self, s, before);
         }
