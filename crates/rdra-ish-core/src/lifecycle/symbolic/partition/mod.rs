@@ -32,7 +32,7 @@ pub(crate) struct SymPartition {
     root: u32,
     silent: Vec<usize>,
     /// Per silent event: its index, action, params and trie.
-    event_tries: Vec<(usize, ActId, Box<[u8]>, usize)>,
+    event_tries: Vec<EventTrie>,
     is_rise: Vec<bool>,
     /// Per rise group: per projection, its moves (event, tuple), or a self-loop (`usize::MAX`).
     rise_index: Option<RiseIndex>,
@@ -184,7 +184,7 @@ impl SymPartition {
         let helpers = crate::parallel::Helpers::up_to(MOVES_THREADS - 1);
         let threads = helpers.count() + 1;
         let events = self.event_tries.clone();
-        let chunks: Vec<Vec<(usize, (usize, ActId, Box<[u8]>, usize))>> = (0..threads)
+        let chunks: Vec<Vec<(usize, EventTrie)>> = (0..threads)
             .map(|k| {
                 (events.iter().cloned().enumerate())
                     .filter(|(i, _)| i % threads == k)
@@ -384,7 +384,7 @@ pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymP
     let rise: Vec<usize> = (0..tries.len()).filter(|&i| rise_of[i]).collect();
     let mut tries = tries;
     // One trie per silent event, for the class moves.
-    let mut event_tries: Vec<(usize, ActId, Box<[u8]>, usize)> = Vec::new();
+    let mut event_tries: Vec<EventTrie> = Vec::new();
     for (ei, e) in r.events.iter().enumerate() {
         let (act, reads) = &r.groups[e.group];
         let (act, params): (ActId, Box<[u8]>) = match act {
@@ -599,6 +599,9 @@ pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymP
         rise_index: None,
     })
 }
+
+/// A silent event's trie: its group, action, params and trie.
+type EventTrie = (usize, ActId, Box<[u8]>, usize);
 
 /// The most threads `SymPartition::moves` reads the events on.
 const MOVES_THREADS: usize = 8;

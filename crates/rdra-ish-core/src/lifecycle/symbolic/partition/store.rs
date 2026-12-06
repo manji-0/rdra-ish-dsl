@@ -221,8 +221,6 @@ impl Maps {
     }
 }
 
-/// The signature refinement's state.
-
 /// The map `n` of `from` at `lvl`, made again in `to`.
 pub(super) fn copy(
     from: &Maps,

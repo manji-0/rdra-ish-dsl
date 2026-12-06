@@ -182,7 +182,7 @@ pub(crate) enum NoPartition {
     Small(u128),
     /// The engine gave up for a reason that, on a system explicit BFS completed, is a bug: the
     /// `shadow` twin panics on it, the route runs S explicitly.
-    #[cfg_attr(not(feature = "shadow"), allow(dead_code))]
+    #[cfg_attr(any(test, not(feature = "shadow")), allow(dead_code))]
     Bug(String),
 }
 

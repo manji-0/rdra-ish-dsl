@@ -7,6 +7,7 @@ use crate::lifecycle::narrow::id32;
 
 use super::store::*;
 
+/// The signature refinement's state.
 #[derive(Clone)]
 pub(super) struct Refine {
     /// W's later steps read the inert successors alone.
