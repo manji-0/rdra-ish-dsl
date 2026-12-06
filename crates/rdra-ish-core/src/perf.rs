@@ -11,6 +11,10 @@
 //!   edges: the bits the reached values need, the bytes a state changes from its parent, the
 //!   distinct `(from, to)` pairs, and hashes of the states, edges and bindings, which tell
 //!   two runs of one graph apart from two runs of equal size.
+//! - a `perf-symbolic` line for each cone the symbolic engine is asked to decide
+//!   (`RDRA_ISH_SYMBOLIC`, `lifecycle::symbolic::decide`): whether it decided it, with its count,
+//!   or why the cone runs explicitly, and the engine's time. A decided cone has no `perf-run`
+//!   line, since no BFS runs.
 //!
 //! The counting allocator (`Counting`) is the CLI's global allocator in such a build.
 //! `scripts/perf-tables.py` runs the samples and prints the tables of #296 from the lines.

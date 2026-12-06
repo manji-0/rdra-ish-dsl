@@ -2531,7 +2531,8 @@ fn a_syntax_error_refuses_the_run_and_prints_no_verdict() {
 }
 
 /// Runs `verify --no-prove` on `model` with the symbolic engine on or off
-/// (`RDRA_ISH_SYMBOLIC`) and none of its or the twins' counts asked for.
+/// (`RDRA_ISH_SYMBOLIC`), with its lines (`RDRA_ISH_SYMBOLIC_STATS`) when on, and none of the
+/// twins' counts asked for.
 fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
     cmd.current_dir(dir)
@@ -2544,19 +2545,26 @@ fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
         .args(["verify", "--no-prove"])
         .arg(model);
     if on {
-        cmd.env("RDRA_ISH_SYMBOLIC", "1");
+        cmd.env("RDRA_ISH_SYMBOLIC", "1")
+            .env("RDRA_ISH_SYMBOLIC_STATS", "1");
     }
     cmd.output().expect("rdra-ish runs")
 }
 
-/// The symbolic engine (docs/design/symbolic-engine.md, stage 1.1) changes nothing `verify`
-/// prints: with `RDRA_ISH_SYMBOLIC` set, a model that passes and one with a finding print what
-/// they print without it, to the byte, and exit alike. Explicit BFS decides every cone.
+/// The symbolic engine (docs/design/symbolic-engine.md, stages 1.1 and 1.2) changes nothing
+/// `verify` prints: with `RDRA_ISH_SYMBOLIC` set, a model that passes and models with findings
+/// print what they print without it, to the byte, and exit alike. The engine decides
+/// min_card_unmet's two entity cones from its set, with no BFS; a later pass reads
+/// counting_rules' cones and deadlock's cone has findings, so those run explicitly.
 #[test]
 fn the_symbolic_engine_changes_nothing_verify_prints() {
     let dir = scratch("symbolic_engine_changes_nothing");
     std::fs::create_dir_all(dir.join("no-tools")).unwrap();
-    for name in ["counting_rules.rdra", "deadlock.rdra"] {
+    for (name, decided) in [
+        ("counting_rules.rdra", 0),
+        ("deadlock.rdra", 0),
+        ("min_card_unmet.rdra", 2),
+    ] {
         let model = repo().join("samples/formal-verification").join(name);
         let off = verify_symbolic(&dir, &model, false);
         let on = verify_symbolic(&dir, &model, true);
@@ -2566,10 +2574,18 @@ fn the_symbolic_engine_changes_nothing_verify_prints() {
             String::from_utf8_lossy(&off.stdout),
             "{name}: stdout"
         );
+        let on_stderr = String::from_utf8_lossy(&on.stderr);
+        let (engine, rest): (Vec<&str>, Vec<&str>) =
+            on_stderr.lines().partition(|l| l.starts_with("symbolic: "));
+        let off_stderr = String::from_utf8_lossy(&off.stderr);
         assert_eq!(
-            String::from_utf8_lossy(&on.stderr),
-            String::from_utf8_lossy(&off.stderr),
+            rest,
+            off_stderr.lines().collect::<Vec<_>>(),
             "{name}: stderr"
         );
+        let got = (engine.iter())
+            .filter(|l| l.starts_with("symbolic: decided"))
+            .count();
+        assert_eq!(got, decided, "{name}: {engine:?}");
     }
 }

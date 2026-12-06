@@ -1,0 +1,433 @@
+//! Stage 1.2 of docs/design/symbolic-engine.md: a plain cone decided from the engine's set.
+//!
+//! `decide` decides a cone's run when the engine finishes its set, every check the run needs
+//! is one a reader reads (`read.rs`, `deadlock.rs`), and no reader finds a finding. The caller
+//! then skips explicit BFS: the cone's run is `ComponentRun::from_set`, and each entity
+//! target's findings are the readers'. In every other case (`Fallback`) the cone runs
+//! explicitly and prints what it printed before.
+//!
+//! A `shadow` build runs explicit BFS beside every cone the engine finishes, holds the set and
+//! the count to it (`super::twin`), and each reader's verdict to the explicit run's, both ways:
+//! a finding one sees the other sees.
+
+use std::time::Instant;
+
+use crate::lifecycle::cone::Target;
+use crate::lifecycle::explore::{store_bytes, Caps, Checks, Shape, MOST_STATES};
+use crate::lifecycle::findings::{ActionRuns, ArmTaken, StateModelFindings, ValueWitness};
+use crate::lifecycle::types::EntId;
+use crate::lifecycle::TransitionSystem;
+
+use super::deadlock::deadlocks;
+use super::learn::{reach, GaveUp, Reached};
+use super::read::{afters, arms, invariants, runs, set_run, witnesses, Reader, Stop, View};
+use super::CALL_BUDGET;
+
+/// Why a cone runs explicitly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fallback {
+    /// The cone is reduced (stage 1.3).
+    Reduced,
+    /// The run gathers entity views, which no reader reads (`check`, `states`).
+    Views,
+    /// The run has a deadline: explicit BFS may stop at it.
+    Deadline,
+    /// A `can_reach` target, which no reader reads.
+    Reach,
+    /// The run evaluates every check for a later pass (`every_check`), which reads its graph
+    /// (`verify`'s `Shared::decide_on`).
+    Shared,
+    /// The engine gave up.
+    GaveUp(GaveUp),
+    /// Explicit BFS stops at the state cap.
+    StateCap,
+    /// A reader's projection was too wide.
+    Wide,
+    /// A reader found a finding, which explicit BFS reports with its trace.
+    Found(Reader),
+}
+
+impl Fallback {
+    /// Whether the engine left the cone alone, so that stage 1.1's run beside it still runs.
+    pub(crate) fn before_engine(self) -> bool {
+        matches!(
+            self,
+            Fallback::Reduced
+                | Fallback::Views
+                | Fallback::Deadline
+                | Fallback::Reach
+                | Fallback::Shared
+        )
+    }
+
+    fn name(self) -> String {
+        match self {
+            Fallback::Reduced => "reduced".into(),
+            Fallback::Views => "views".into(),
+            Fallback::Deadline => "deadline".into(),
+            Fallback::Reach => "can_reach".into(),
+            Fallback::Shared => "shared".into(),
+            Fallback::GaveUp(why) => format!("gave_up_{why:?}").to_lowercase(),
+            Fallback::StateCap => "state_cap".into(),
+            Fallback::Wide => "wide".into(),
+            Fallback::Found(r) => format!("found_{}", r.name()),
+        }
+    }
+}
+
+/// A cone the engine decided: its count, each entity target's findings, and a bound on the
+/// store explicit BFS would have held, which its caller holds to the memory limit.
+pub(crate) struct Decided {
+    pub(crate) count: usize,
+    /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
+    pub(crate) entities: Vec<(EntId, StateModelFindings)>,
+    /// `store_bytes` at the count, the most moves a state has, and the widest shape: never
+    /// under what explicit BFS's store counts at its end.
+    pub(crate) bound: u64,
+}
+
+/// Under `RDRA_ISH_SYMBOLIC_STATS`, the line of a cone the engine decided that its caller runs
+/// explicitly after all, for `why`.
+pub(crate) fn fell_back(why: &str) {
+    if super::stats() {
+        eprintln!("symbolic: fallback={why} after decided");
+    }
+    #[cfg(feature = "perf")]
+    if crate::perf::level() > 0 {
+        eprintln!(
+            "perf-symbolic pass={} label={} fallback={why} after decided",
+            crate::perf::pass_name(),
+            crate::perf::label_name(),
+        );
+    }
+}
+
+/// What the readers read of one entity, as far as they got.
+#[derive(Default)]
+struct EntityReads {
+    witnesses: Option<Vec<ValueWitness>>,
+    runs: Option<Vec<ActionRuns>>,
+    arms: Option<Vec<ArmTaken>>,
+    deadlocks: Option<Vec<crate::lifecycle::findings::ValueProgress>>,
+}
+
+/// Each reader's verdict on a cone, in the order read: the reader, what it read (an entity
+/// target's index in `entities`, a target's index, or nothing for the invariants and the
+/// after-asserts, read together), and whether it found a finding.
+struct Verdicts {
+    found: Vec<(Reader, Option<usize>, bool)>,
+    entities: Vec<(EntId, EntId, EntityReads)>,
+    wide: bool,
+}
+
+impl Verdicts {
+    fn first(&self) -> Option<Reader> {
+        self.found.iter().find(|(.., f)| *f).map(|(r, ..)| *r)
+    }
+
+    /// Notes the verdict of `reader` on `subject`.
+    fn note<T>(
+        &mut self,
+        reader: Reader,
+        subject: Option<usize>,
+        got: Result<T, Stop>,
+    ) -> Option<T> {
+        match got {
+            Ok(t) => {
+                self.found.push((reader, subject, false));
+                Some(t)
+            }
+            Err(Stop::Found(r)) => {
+                self.found.push((r, subject, true));
+                None
+            }
+            Err(Stop::Wide) => {
+                self.wide = true;
+                None
+            }
+        }
+    }
+
+    fn done(&self, all: bool) -> bool {
+        self.wide || (!all && self.first().is_some())
+    }
+}
+
+/// The cone's run of `sys`, its plan's system, under `caps`, evaluating `checks`, for
+/// `targets`, ids of `whole`: decided from the engine's set, or why it runs explicitly.
+pub(crate) fn decide(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    caps: Caps,
+    checks: &Checks,
+    targets: &[Target],
+) -> Result<Decided, Fallback> {
+    let started = Instant::now();
+    let got = decide_in(whole, sys, caps, checks, targets);
+    let what = || match &got {
+        Ok(d) => format!("decided count={}", d.count),
+        Err(why) => format!("fallback={}", why.name()),
+    };
+    let ms = started.elapsed().as_secs_f64() * 1e3;
+    if super::stats() {
+        eprintln!("symbolic: {} engine_ms={ms:.2}", what());
+    }
+    #[cfg(feature = "perf")]
+    if crate::perf::level() > 0 {
+        eprintln!(
+            "perf-symbolic pass={} label={} {} engine_ms={ms:.1}",
+            crate::perf::pass_name(),
+            crate::perf::label_name(),
+            what()
+        );
+    }
+    got
+}
+
+fn decide_in(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    caps: Caps,
+    checks: &Checks,
+    targets: &[Target],
+) -> Result<Decided, Fallback> {
+    if sys.reduction().is_some() {
+        return Err(Fallback::Reduced);
+    }
+    if caps.views {
+        return Err(Fallback::Views);
+    }
+    if caps.deadline.is_some() {
+        return Err(Fallback::Deadline);
+    }
+    if targets.iter().any(|t| matches!(t, Target::Reach(_))) {
+        return Err(Fallback::Reach);
+    }
+    if *checks == Checks::All && !caps.stop_when_all_violated {
+        return Err(Fallback::Shared);
+    }
+    let mut reached = reach(sys, CALL_BUDGET).map_err(Fallback::GaveUp)?;
+    let count = usize::try_from(reached.count).unwrap_or(usize::MAX);
+    if count > caps.states.min(MOST_STATES) {
+        return Err(Fallback::StateCap);
+    }
+    // A `shadow` build reads every reader, to hold each verdict to explicit BFS's.
+    let all = cfg!(feature = "shadow");
+    let (verdicts, most) = read(whole, sys, &mut reached, checks, targets, all);
+    #[cfg(feature = "shadow")]
+    twin(whole, sys, caps, checks, targets, &reached, &verdicts);
+    if verdicts.wide {
+        return Err(Fallback::Wide);
+    }
+    if let Some(r) = verdicts.first() {
+        return Err(Fallback::Found(r));
+    }
+    let edges = (count as u64).saturating_mul(most);
+    let shape = Shape {
+        binding: 4,
+        graph: true,
+        block_bits: 64 * 33,
+    };
+    let entities = (verdicts.entities.into_iter())
+        .map(|(e, _, r)| {
+            let findings = StateModelFindings {
+                witnesses: r.witnesses.expect("read"),
+                runs: r.runs.expect("read"),
+                deadlocks: r.deadlocks.expect("read"),
+                arms: r.arms.expect("read"),
+            };
+            (e, findings)
+        })
+        .collect();
+    Ok(Decided {
+        count,
+        entities,
+        bound: store_bytes(count as u64, sys.width, edges, shape),
+    })
+}
+
+/// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`;
+/// and the most moves a state of the set has.
+fn read(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    reached: &mut Reached,
+    checks: &Checks,
+    targets: &[Target],
+    all: bool,
+) -> (Verdicts, u64) {
+    let mut out = Verdicts {
+        found: Vec::new(),
+        entities: (targets.iter())
+            .filter_map(|t| match t {
+                Target::Entity(e) => Some((*e, sys.local_entity(whole.entity(*e).key))),
+                _ => None,
+            })
+            .map(|(e, local)| (e, local, EntityReads::default()))
+            .collect(),
+        wide: false,
+    };
+    let most;
+    {
+        let v = View::new(sys, reached);
+        most = v.most_moves();
+        let locals: Vec<EntId> = out.entities.iter().map(|(_, l, _)| *l).collect();
+        for (i, &e) in locals.iter().enumerate() {
+            if out.done(all) {
+                break;
+            }
+            out.entities[i].2.witnesses = out.note(Reader::Witness, Some(i), witnesses(&v, e));
+        }
+        for (i, &e) in locals.iter().enumerate() {
+            if out.done(all) {
+                break;
+            }
+            out.entities[i].2.runs = out.note(Reader::Runs, Some(i), runs(&v, e));
+        }
+        if !out.done(all) {
+            out.note(Reader::Invariant, None, invariants(&v, checks));
+        }
+        if !out.done(all) {
+            out.note(Reader::After, None, afters(&v, checks));
+        }
+        for (i, &e) in locals.iter().enumerate() {
+            if out.done(all) {
+                break;
+            }
+            out.entities[i].2.arms = out.note(Reader::Arm, Some(i), arms(&v, e));
+        }
+        // The vacuity of each rule and assert target, read on its own cells.
+        for (k, t) in targets.iter().enumerate() {
+            if out.done(all) {
+                break;
+            }
+            let Some(name) = whole.check_name(*t) else {
+                continue;
+            };
+            let vacuous = set_run(&v, checks, name)
+                .map(|run| run.is_some_and(|run| whole.vacuity(*t, &run).is_some()));
+            let vacuous = match vacuous {
+                Ok(true) => Err(Stop::Found(Reader::Vacuity)),
+                Ok(false) => Ok(()),
+                Err(why) => Err(why),
+            };
+            out.note(Reader::Vacuity, Some(k), vacuous);
+        }
+    }
+    let locals: Vec<EntId> = out.entities.iter().map(|(_, l, _)| *l).collect();
+    for (i, &e) in locals.iter().enumerate() {
+        if out.done(all) {
+            break;
+        }
+        out.entities[i].2.deadlocks =
+            out.note(Reader::Deadlock, Some(i), deadlocks(sys, reached, e));
+    }
+    (out, most)
+}
+
+/// The `shadow` twin of the readers: explicit BFS on the same plan, its set and count held to
+/// the engine's, and each reader's verdict to the explicit run's, both ways.
+#[cfg(feature = "shadow")]
+fn twin(
+    whole: &TransitionSystem,
+    sys: &TransitionSystem,
+    caps: Caps,
+    checks: &Checks,
+    targets: &[Target],
+    reached: &Reached,
+    verdicts: &Verdicts,
+) {
+    use crate::lifecycle::diag::StateDiag;
+    use crate::lifecycle::findings::{Progress, Runs, Taken, Witness};
+
+    let run = sys.clone().run_checking(
+        Caps {
+            memory: None,
+            deadline: None,
+            ..caps
+        },
+        checks.clone(),
+    );
+    let names = || {
+        (sys.entities.iter())
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    if run.complete {
+        super::twin(&run, reached);
+    }
+    let violated = |pred: &dyn Fn(&StateDiag) -> bool| run.diags.iter().any(|d| pred(&d.diag));
+    let checks_hold = !violated(&|d| {
+        matches!(
+            d,
+            StateDiag::ConstraintViolated { .. }
+                | StateDiag::AfterAssertViolated { .. }
+                | StateDiag::LiftFault { .. }
+        )
+    });
+    // A cone of entity targets keeps its edge list, which the findings read.
+    let explicit: Vec<_> = (verdicts.entities.iter())
+        .map(|(_, local, _)| sys.state_model_findings(*local, &run.graph()))
+        .collect();
+    let findings = |i: usize| &explicit[i];
+    for &(reader, subject, found) in &verdicts.found {
+        let explicit = match (reader, subject) {
+            (Reader::Invariant, _) => {
+                violated(&|d| matches!(d, StateDiag::ConstraintViolated { .. }))
+            }
+            (Reader::After, _) => violated(&|d| matches!(d, StateDiag::AfterAssertViolated { .. })),
+            // A rule that is violated has no vacuity, explicitly; the reader reads it apart.
+            (Reader::Vacuity, _) if !checks_hold => continue,
+            (Reader::Vacuity, Some(k)) => whole.vacuity(targets[k], &run).is_some(),
+            (Reader::Witness, Some(i)) => {
+                (findings(i).witnesses.iter()).any(|w| matches!(w.witness, Witness::Missing(_)))
+            }
+            (Reader::Runs, Some(i)) => findings(i)
+                .runs
+                .iter()
+                .any(|a| matches!(a.runs, Runs::Never(_))),
+            (Reader::Arm, Some(i)) => findings(i)
+                .arms
+                .iter()
+                .any(|a| matches!(a.taken, Taken::Never(_))),
+            (Reader::Deadlock, Some(i)) => {
+                (findings(i).deadlocks.iter()).any(|d| matches!(d.progress, Progress::Stuck { .. }))
+            }
+            (_, None) => unreachable!("an entity's or a target's reader names it"),
+        };
+        assert!(
+            found == explicit,
+            "shadow: symbolic::decide: the {} reader on the cone over {:?} ({subject:?}) found {}, explicit BFS {}",
+            reader.name(),
+            names(),
+            if found { "a finding" } else { "none" },
+            if explicit { "one" } else { "none" },
+        );
+    }
+    // A cone the readers decide: each entity's findings are explicit BFS's, but for the index
+    // of each witness, which nothing reads.
+    if verdicts.first().is_none() && !verdicts.wide {
+        type Seen = (
+            crate::lifecycle::types::VarId,
+            crate::lifecycle::types::Value,
+            bool,
+        );
+        let at = |w: &[ValueWitness]| -> Vec<Seen> {
+            (w.iter())
+                .map(|x| (x.var, x.value, matches!(x.witness, Witness::At(_))))
+                .collect()
+        };
+        for (i, (_, local, r)) in verdicts.entities.iter().enumerate() {
+            let f = findings(i);
+            assert!(
+                r.witnesses.as_deref().map(at) == Some(at(&f.witnesses))
+                    && r.runs.as_ref() == Some(&f.runs)
+                    && r.arms.as_ref() == Some(&f.arms)
+                    && r.deadlocks.as_ref() == Some(&f.deadlocks),
+                "shadow: symbolic::decide: the findings of the cone over {:?} on its entity {local:?} are not explicit BFS's",
+                names(),
+            );
+        }
+    }
+    crate::shadow::compared(crate::shadow::Twin::SymbolicReaders);
+}

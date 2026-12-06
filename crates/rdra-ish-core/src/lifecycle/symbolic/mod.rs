@@ -1,17 +1,21 @@
-//! The symbolic set engine of docs/design/symbolic-engine.md, stage 1.1: the reachable set and
-//! count of a plain cone as an MDD, computed by saturation with relations learned on the fly
-//! from the move generator (`learn.rs`).
+//! The symbolic set engine of docs/design/symbolic-engine.md, stages 1.1 and 1.2: the reachable
+//! set and count of a plain cone as an MDD, computed by saturation with relations learned on
+//! the fly from the move generator (`learn.rs`), and the readers that decide the cone's checks
+//! from that set (`decide.rs`, `read.rs`, `deadlock.rs`).
 //!
-//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`), beside explicit BFS, on each
-//! cone run that is plain (no reduction) and complete. Nothing reads its set yet: explicit BFS
-//! still decides every cone and prints what it printed before. A `shadow` build holds the set
-//! and the count to the explicit run's states (`beside`); the twin is explicit BFS itself.
-//! Under `RDRA_ISH_SYMBOLIC_STATS` each run prints one line to stderr: what the engine did, its
-//! time, and the explicit run's.
+//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A plain cone whose checks the
+//! readers all read, with no finding, is decided from the set and runs no BFS (`decide`); every
+//! other cone runs explicitly, with the engine beside it when the engine did not try it
+//! (`beside`). A `shadow` build holds the set, the count and each reader's verdict to the
+//! explicit run's; the twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each cone
+//! prints one line to stderr: whether the engine decided it or why not, and its time.
 
+mod deadlock;
+mod decide;
 mod learn;
 mod mdd;
 mod order;
+mod read;
 mod saturate;
 #[cfg(test)]
 mod tests;
@@ -22,6 +26,8 @@ use std::time::{Duration, Instant};
 use super::explore::ComponentRun;
 
 use learn::reach;
+
+pub(crate) use decide::{decide, fell_back};
 
 /// The most projections the engine asks of the move generator on one system before it gives
 /// up on it: each is two calls of `each_raw_move` on one action. On the samples (#256) the

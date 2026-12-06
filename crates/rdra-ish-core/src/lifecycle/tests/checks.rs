@@ -128,6 +128,9 @@ const CHECK_READERS: &[(&str, &str)] = &[
         "rdra-ish-core/src/lifecycle/states.rs",
         "derive_states_checked",
     ),
+    // Under `shadow`, holds the symbolic readers' invariant and `after` verdicts to the
+    // violations of explicit BFS's run of the same cone and checks.
+    ("rdra-ish-core/src/lifecycle/symbolic/decide.rs", "twin"),
     // Reads the violation of the check it decides again, on a run of the check's exact cone
     // that evaluates every check (`run`).
     ("rdra-ish-core/src/lifecycle/targets.rs", "recheck_on"),
