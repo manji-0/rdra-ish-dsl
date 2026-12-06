@@ -865,17 +865,17 @@ reached state that changes the state:
 `.retries(n)` on an `.implements(u)` gets the variant the elaboration derives
 (`layer.rs::Retry`), written as conditions of the form above, so it is checked as a written one
 is, on every changing stutter step of the search. Its value is
-`v(s) = w · Σ_{e} left(e) + Σ_{r} weight(r)`, where `e` ranges over the present rows of the
-entity `E` the request entity `R` is keyed to, `left(e)` is the tries the counter of `e` has
-left, `r` ranges over the present rows of `R`, `weight(r)` is the sum over `R`'s columns of
-`rank(r.c)`, `rank(x)` is the length of the longest path from the value `x` along the arms that
-the stutters of the `.implements` write on that column, and `w` is one more than the weight of
-a new row. Each count of `left(e) ≥ k` and of `rank(r.c) ≥ j` is one condition, and `w` copies
+`v(s) = Σ_{retries} w · Σ_{e} left(e) + Σ_{r} weight(r)`, where `e` ranges over the present rows
+of the entity `E` a request entity `R` is keyed to, `left(e)` is the tries the counter of `e` has
+left, `r` ranges over the present rows of every entity, `weight(r)` is the sum over the `Enum`
+columns the layer adds of `rank(r.c)`, `rank(x)` is the length of the longest path from the value
+`x` along the arms that the stutters of the block's `.implements` write on that column, and `w`
+is one more than the weight of a new row of `R`. Each count of `left(e) ≥ k` and of `rank(r.c) ≥ j` is one condition, and `w` copies
 of a condition count it `w` times, so `v` is a sum of counts and a natural number.
 
 Why the check then passes, when it does: a send creates a row of `R`, which adds `w - 1`, and
 moves the counter of its row up one, which takes `w` off, so `v` falls by one; any other stutter
-that moves one row of `R` along an arm `x → y` of a graph with no cycle has
+that moves one row along an arm `x → y` of a graph with no cycle has
 `rank(y) < rank(x)`, since a longest path from `x` can start with that arm. This is an argument
 about when the derived `v` is a variant, not a premise of the transfer: R14′ and R15′ need a
 variant, and the search decides that this one is. A stutter that writes neither the request nor

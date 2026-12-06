@@ -666,3 +666,41 @@ fn requests_that_are_all_lost_leave_the_overlay_stuck() {
     assert_eq!(code, Some(1), "{stderr}{stdout}");
     assert_eq!(errors(&stderr), ["RefinesStuck"], "{stderr}");
 }
+
+/// A variant written in the block replaces the one `.retries` derives: the counter is still added,
+/// and the written variant, which counts the requests sent and so rises on a send, is the one
+/// checked.
+#[test]
+fn a_written_variant_replaces_the_derived_one() {
+    let (code, stdout, stderr) = refines(&fixture("retry/written_variant"), THREE_REQUESTS);
+    assert_eq!(code, Some(1), "{stderr}{stdout}");
+    assert!(
+        errors(&stderr).iter().all(|e| e == "RefinesVariant"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("a step of SendPay is a stutter"),
+        "{stderr}"
+    );
+    let all = format!("{stdout}{stderr}");
+    let written = "variant: the number of rows that meet PayRequest.state == sent does not fall";
+    assert!(all.contains(written), "{all}");
+    assert!(!all.contains("pay_tries in"), "{all}");
+}
+
+/// An `.implements` without `.retries` beside one with it: the derived variant ranks the arms of
+/// every stutter of the block, so the send of Place, `idle -> waiting`, lowers it too, and the
+/// liveness of the app transfers.
+#[test]
+fn the_derived_variant_covers_an_implementation_without_retries() {
+    let file = fixture("retry/mixed");
+    let (code, stdout, stderr) = refines(&file, THREE_REQUESTS);
+    assert_eq!(code, Some(0), "{stderr}{stdout}");
+    let all = format!("{stdout}{stderr}");
+    for name in ["PlacedConfirmed", "OrderConfirmed"] {
+        assert!(transferred(&all).iter().any(|n| n == name), "{name}: {all}");
+    }
+    let (code, printed, stderr) = refines(&file, &["--print-elaborated"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(printed.contains("Order.request in (idle)"), "{printed}");
+}

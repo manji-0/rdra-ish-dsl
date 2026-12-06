@@ -754,7 +754,7 @@ pub fn elaborate(
     }
 
     // `.retries(n)`: the attempt counter, its writes and the derived variant.
-    let mut derived: Vec<PredicateArg> = Vec::new();
+    let mut retries: Vec<Retry> = Vec::new();
     for imp in &implementations {
         let Some((n, span)) = &imp.retries else {
             continue;
@@ -763,18 +763,24 @@ pub fn elaborate(
             continue;
         }
         match Retry::derive(imp, *n, span, &out, &extensions, &names, &up_entities) {
-            Ok(retry) => {
-                extensions.push((block_source, retry.counter_extension()));
-                let items = retry.items().into_iter();
-                out.extend(items.map(|p| (block_source, Item::Predicate(p))));
-                derived.extend(retry.variant());
-            }
+            Ok(retry) => retries.push(retry),
             Err(detail) => err(
                 block_source,
                 span.clone(),
                 RdraError::OverlayRetry { detail },
             ),
         }
+    }
+    let mut derived: Vec<PredicateArg> = Vec::new();
+    if !retries.is_empty() {
+        let ranks = Ranks::of(&implementations, &out, &extensions, &names, &up_entities);
+        for retry in &retries {
+            extensions.push((block_source, retry.counter_extension()));
+            let items = retry.items().into_iter();
+            out.extend(items.map(|p| (block_source, Item::Predicate(p))));
+            derived.extend(retry.variant(ranks.weight_of_new(&retry.request) + 1));
+        }
+        derived.extend(ranks.variant(&retries[0].span));
     }
     if !derived.is_empty() {
         let block = out.iter_mut().find_map(|(s, item)| match item {
@@ -804,13 +810,8 @@ pub fn elaborate(
 ///
 /// - `E.<u>_tries: Enum(t0, ..., t{n+1}) @default(t0)`: each step that creates `R` moves it up
 ///   one, so at most `n + 1` requests are sent per row, and the commit sets it back to `t0`.
-/// - The rank of a value of a column of `R` is the length of the longest path from it along the
-///   arms the stutters of the implementation write on that column. A back edge of a cycle is
-///   not followed, and the search of `rdra-ish refines` then finds the step that does not lower
-///   the variant. A row of `R` weighs the sum of its columns' ranks, and a try left on a row of
-///   `E` one more than a new request.
-/// - The variant is that sum, as conditions that each count the rows meeting them: a sending
-///   step spends a try and adds a request, and each other stutter moves a request down.
+/// - A try left on a row of `E` weighs one more than a new request does by `Ranks`, so a
+///   sending step, which spends a try and adds a request, lowers the variant by one.
 ///
 /// Nothing here is trusted: the counter and its writes are ordinary items, and the variant is
 /// checked by `rdra-ish refines` on every stutter step it reaches (Definition V′).
@@ -824,12 +825,153 @@ struct Retry {
     /// The steps that create `R`, each with whether it updates `E` already.
     senders: Vec<(String, bool)>,
     commit: String,
-    /// `R`, and per column of `R` the values at each rank: `levels[j]` holds those of rank
-    /// above `j`.
+    /// `R`.
     request: String,
-    ranks: Vec<(String, Vec<Vec<String>>)>,
-    /// What a try left weighs: one more than a new request.
-    weight: usize,
+}
+
+/// The rest of the derived variant: how far each value of a column the layer adds is from the
+/// end of the arms the stutters of every `.implements` write on it. The rank of a value is the
+/// length of the longest path from it along those arms; the edge that closes a cycle is ranked
+/// as if it were not there, and the search of `rdra-ish refines` then finds the step that does
+/// not lower the variant. A row weighs the sum of its columns' ranks, so each stutter that moves
+/// a row along an arm lowers it.
+struct Ranks {
+    columns: Vec<Ranked>,
+}
+
+/// One column the stutters write, with the rank of each of its values.
+struct Ranked {
+    entity: String,
+    column: String,
+    rank: HashMap<String, usize>,
+    /// Its values, in declaration order.
+    values: Vec<String>,
+    /// The value a new row starts at.
+    base: String,
+}
+
+impl Ranks {
+    fn of(
+        implementations: &[Implementation],
+        out: &[(SourceId, Item)],
+        extensions: &[(SourceId, InstanceDecl)],
+        names: &Names,
+        up_entities: &HashMap<String, HashSet<String>>,
+    ) -> Ranks {
+        let stutters: HashSet<&str> = (implementations.iter())
+            .flat_map(|imp| {
+                let commit = imp.commit.parts[0].as_str();
+                (imp.steps.iter())
+                    .map(|q| q.parts[0].as_str())
+                    .filter(move |s| *s != commit)
+            })
+            .collect();
+        // The columns the layer adds: those of its own entities, and those it adds to the app's.
+        let delta = out.iter().filter_map(|(_, item)| match item {
+            Item::Instance(i) if i.kind == Kind::Entity && !up_entities.contains_key(&i.id) => {
+                Some(i)
+            }
+            _ => None,
+        });
+        let added = delta.chain(extensions.iter().map(|(_, x)| x));
+        let mut columns = Vec::new();
+        for entity in added {
+            for col in &entity.columns {
+                let ColType::Enum(values) = &col.col_type else {
+                    continue;
+                };
+                let values: Vec<String> = values.iter().map(|v| v.value.clone()).collect();
+                let mut arms: HashMap<String, Vec<String>> = HashMap::new();
+                for (s, item) in out {
+                    let Item::Predicate(p) = item else {
+                        continue;
+                    };
+                    let [PredicateArg::Ref(step), PredicateArg::Ref(target), rest @ ..] =
+                        p.args.as_slice()
+                    else {
+                        continue;
+                    };
+                    let Some((c, on)) = target.parts.split_last() else {
+                        continue;
+                    };
+                    let step = step.parts.last().map(String::as_str).unwrap_or("");
+                    if p.name != "transitions"
+                        || *c != col.name
+                        || !stutters.contains(step)
+                        || names.entity(*s, on).as_deref() != Some(entity.id.as_str())
+                    {
+                        continue;
+                    }
+                    for arm in rest {
+                        if let PredicateArg::Transition { from, to } = arm {
+                            for f in from {
+                                arms.entry(f.clone()).or_default().push(to.clone());
+                            }
+                        }
+                    }
+                }
+                if arms.is_empty() {
+                    continue;
+                }
+                let base = (col.annotations.iter())
+                    .find_map(|a| match a {
+                        Annotation::Default { value, .. } => Some(value.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| values[0].clone());
+                columns.push(Ranked {
+                    entity: entity.id.clone(),
+                    column: col.name.clone(),
+                    rank: longest_paths(&values, &arms),
+                    values,
+                    base,
+                });
+            }
+        }
+        Ranks { columns }
+    }
+
+    /// What a new row of `entity` weighs: the ranks of its columns' base values.
+    fn weight_of_new(&self, entity: &str) -> usize {
+        (self.columns.iter())
+            .filter(|c| c.entity == entity)
+            .map(|c| c.rank.get(&c.base).copied().unwrap_or(0))
+            .sum()
+    }
+
+    /// Per column and per rank `j` from 1 up, the rows whose value has rank `j` or more.
+    fn variant(&self, span: &Span) -> Vec<PredicateArg> {
+        let mut terms = Vec::new();
+        for c in &self.columns {
+            let top = c.rank.values().copied().max().unwrap_or(0);
+            for j in 1..=top {
+                let level: Vec<String> = (c.values.iter())
+                    .filter(|v| c.rank.get(*v).copied().unwrap_or(0) >= j)
+                    .cloned()
+                    .collect();
+                terms.push(value_set(&c.entity, &c.column, &level, span));
+            }
+        }
+        terms
+    }
+}
+
+/// `entity.column in (values)`, as a condition of `.variant(...)`.
+fn value_set(entity: &str, column: &str, values: &[String], span: &Span) -> PredicateArg {
+    PredicateArg::Expr(Expr::Cmp(Comparison {
+        lhs: Operand::QualifiedColumn(QualifiedColumnRef {
+            entity: QRef {
+                kind_qualifier: None,
+                parts: vec![entity.to_string()],
+                span: span.clone(),
+            },
+            column: column.into(),
+            span: span.clone(),
+        }),
+        op: CmpOp::In,
+        rhs: Operand::Values(values.to_vec()),
+        span: span.clone(),
+    }))
 }
 
 impl Retry {
@@ -965,55 +1107,6 @@ impl Retry {
             ));
         }
 
-        // The rank of each value of each column of the request, along the stutters' arms.
-        let decl = delta[request.as_str()];
-        let mut ranks = Vec::new();
-        let mut weight = 1;
-        for col in &decl.columns {
-            let ColType::Enum(values) = &col.col_type else {
-                continue;
-            };
-            let values: Vec<String> = values.iter().map(|v| v.value.clone()).collect();
-            let mut arms: HashMap<String, Vec<String>> = HashMap::new();
-            for (s, p) in preds("transitions") {
-                let [PredicateArg::Ref(step), PredicateArg::Ref(target), rest @ ..] =
-                    p.args.as_slice()
-                else {
-                    continue;
-                };
-                let Some((c, entity)) = target.parts.split_last() else {
-                    continue;
-                };
-                let on_request = names.entity(s, entity).as_deref() == Some(request.as_str());
-                if !(on_request && *c == col.name && stutters.contains(&last(step).as_str())) {
-                    continue;
-                }
-                for arm in rest {
-                    if let PredicateArg::Transition { from, to } = arm {
-                        for f in from {
-                            arms.entry(f.clone()).or_default().push(to.clone());
-                        }
-                    }
-                }
-            }
-            if arms.is_empty() {
-                continue;
-            }
-            let rank = longest_paths(&values, &arms);
-            let base = (col.annotations.iter())
-                .find_map(|a| match a {
-                    Annotation::Default { value, .. } => Some(value.clone()),
-                    _ => None,
-                })
-                .unwrap_or_else(|| values[0].clone());
-            weight += rank.get(&base).copied().unwrap_or(0);
-            let top = rank.values().copied().max().unwrap_or(0);
-            let levels = (1..=top)
-                .map(|j| (values.iter()).filter(|v| rank[*v] >= j).cloned().collect())
-                .collect();
-            ranks.push((col.name.clone(), levels));
-        }
-
         let mut senders: Vec<(String, bool)> = Vec::new();
         for (step, _) in &created {
             if !senders.iter().any(|(s, _)| s == step) {
@@ -1028,8 +1121,6 @@ impl Retry {
             senders,
             commit,
             request,
-            ranks,
-            weight,
         })
     }
 
@@ -1129,34 +1220,16 @@ impl Retry {
         items
     }
 
-    /// The conditions of the variant: per try left on a row, `weight` times the rows with at
-    /// least that many left; per rank of a column of the request, the rows at or above it.
-    fn variant(&self) -> Vec<PredicateArg> {
-        let cond = |entity: &str, column: &str, values: &[String]| {
-            PredicateArg::Expr(Expr::Cmp(Comparison {
-                lhs: Operand::QualifiedColumn(QualifiedColumnRef {
-                    entity: self.qref(&[entity]),
-                    column: column.into(),
-                    span: self.span.clone(),
-                }),
-                op: CmpOp::In,
-                rhs: Operand::Values(values.to_vec()),
-                span: self.span.clone(),
-            }))
-        };
+    /// Per try left on a row, `weight` times the rows with at least that many left.
+    fn variant(&self, weight: usize) -> Vec<PredicateArg> {
         let mut terms = Vec::new();
         // At `t_i` a row has `n + 1 - i` tries left: those with at least `k` left are at `t0`
         // to `t{n+1-k}`.
         let attempts = self.values.len() - 1;
         for k in 1..=attempts {
             let at_least = &self.values[..=attempts - k];
-            for _ in 0..self.weight {
-                terms.push(cond(&self.row, &self.column, at_least));
-            }
-        }
-        for (column, levels) in &self.ranks {
-            for level in levels {
-                terms.push(cond(&self.request, column, level));
+            for _ in 0..weight {
+                terms.push(value_set(&self.row, &self.column, at_least, &self.span));
             }
         }
         terms

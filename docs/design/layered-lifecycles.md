@@ -122,7 +122,7 @@ it, often much later, and possibly by someone else. So a layer is a retrofit:
 
 | D10 | Several layers | A chain of overlays, with transfer through the composed map. | Several `refines` in one model. One model would then refine two models, which the theory does not cover. |
 
-| D12 (proposed: awaiting the owner's confirmation) | Bounded retry | `.retries(n)` after an `.commit(C)` bounds the requests of that `.implements(U)` to `n + 1` per row of `E`, the entity of `U` that the request entity `R` has a mandatory N:1 key to. The elaboration adds `E.<u>_tries: Enum(t0, ..., t{n+1})`, moves it up on each step that creates `R`, sets it back to `t0` on `C` with no guard, and derives the `.variant` from it and from the order of `R`'s states along the stutters' arms. The bound caps the requests sent, not those lost. A written `.variant` replaces the derived one. | A bound on losses or timeouts (`.lossy(n)`): the tool would have to tell a step that loses a request from one that answers it. A counter the user writes: the user would also have to write the variant, which is what D6 leaves to the tool. A counter on `R`: a retry is a new row, so no row of `R` sees two attempts. A guarded reset on `C`: the source guard of the reset arm would stop `C` from handling a duplicate after the reset, which hides the duplicate a test must see. |
+| D12 (proposed: awaiting the owner's confirmation) | Bounded retry | `.retries(n)` after the `.commit(C)` bounds the requests of that `.implements(U)` to `n + 1` per row of `E`, the entity of `U` that the request entity `R` has a mandatory N:1 key to. The elaboration adds `E.<u>_tries: Enum(t0, ..., t{n+1})`, moves it up on each step that creates `R`, sets it back to `t0` on `C` with no guard, and derives the `.variant` from it and from the order of the values of the layer's `Enum` columns along the stutters' arms. The bound caps the requests sent, not those lost. A written `.variant` replaces the derived one. | A bound on losses or timeouts (`.lossy(n)`): the tool would have to tell a step that loses a request from one that answers it. A counter the user writes: the user would also have to write the variant, which is what D6 leaves to the tool. A counter on `R`: a retry is a new row, so no row of `R` sees two attempts. A guarded reset on `C`: the source guard of the reset arm would stop `C` from handling a duplicate after the reset, which hides the duplicate a test must see. |
 
 ## Milestone 1: the overlay
 
@@ -223,13 +223,15 @@ retries are bounded (D12).
 - The elaboration adds the counter `E.<u>_tries` and its writes as ordinary items, and, when the
   block writes no `.variant`, the variant D12 derives. `--print-elaborated` prints all three.
 
-**The derived variant.** Let `rank(x)` be the length of the longest path from the value `x` of a
-column of `R` along the arms the stutters of the `.implements` write on that column, and let a
-row of `R` weigh the sum of its columns' ranks. Let `w` be one more than the weight of a new row
-of `R`. The variant is `w` times the tries left on the rows of `E`, plus the weights of the rows
-of `R`. A send spends a try (`-w`) and adds a row (`w - 1`); every other stutter moves a row of
-`R` along an arm, to a lower rank. So every stutter lowers it when the arms have no cycle and
-each stutter writes the request. The tool does not rely on that: `rdra-ish refines` checks the
+**The derived variant.** Let `rank(x)` be the length of the longest path from the value `x` of an
+`Enum` column the layer adds along the arms that the stutters of every `.implements` of the block
+write on that column, and let a row weigh the sum of its columns' ranks. For each `.retries`, let
+`w` be one more than the weight of a new row of its `R`. The variant is, summed, `w` times the
+tries left on each row of `E`, plus the weights of all rows. A send spends a try (`-w`) and adds a
+row (`w - 1`); every other stutter moves a row along an arm, to a lower rank. So every stutter
+lowers it when the arms have no cycle and each stutter moves a row along them. An `.implements`
+with no `.retries` in the same block takes part through its arms: a send and an acknowledgement
+on a column (`idle -> waiting`) is ranked like a request, so it needs no variant of its own. The tool does not rely on that: `rdra-ish refines` checks the
 variant on every stutter step of its search, as it checks a written one (R14′), and a stutter
 that does not lower it is `RefinesVariant` with its trace.
 

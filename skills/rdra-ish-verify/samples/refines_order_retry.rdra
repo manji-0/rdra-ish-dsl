@@ -1,5 +1,6 @@
 // expect check --instances PayRequest=3: ok
 // expect verify --instances PayRequest=6: ok; transferred: Forbidden_Order_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
+// expect verify --no-refines-skip --instances PayRequest=6: ok
 // expect refines --instances PayRequest=3: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
 // expect refines --instance-count 2 --instances PayRequest=6: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
 // Paying for an order of refines_order.rdra over a network that can be slow, written as an
@@ -17,9 +18,9 @@
 // need three rows of PayRequest, so every run here gives it three per order: with fewer, an
 // order whose requests used up the rows could send none, which is the bounds and not the model.
 // HandlePay is guarded by the order being unpaid: a duplicate handled as a payment would be a
-// step of Pay that changes nothing, and that model's liveness would not transfer. Without the
-// guard on the order being placed, a duplicate that arrives after Confirm would pay a confirmed
-// order, which Pay cannot do, and the refinement would fail.
+// step of Pay that changes nothing, and that model's liveness would not transfer. A server that
+// checks neither the payment nor the order's state would pay a duplicate that arrives after
+// Confirm, which Pay cannot do, and the refinement would fail.
 entity PayRequest "Pay request" {
   id: Int @pk
   state: Enum(sent, timed_out, answered) @default(sent) @end(answered)

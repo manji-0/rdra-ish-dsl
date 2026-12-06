@@ -2433,8 +2433,9 @@ names them without declaring them again.
   to. The lower model gains a column of that entity, `<u>_tries: Enum(t0, ..., t{n+1})
   @default(t0)` (`pay_tries` for `Pay`), which each step that creates the request moves up one,
   so a row at `t{n+1}` sends no more, and which `C` sets back to `t0`. Unless the block writes
-  a `.variant(...)`, it also gains a variant: the tries left on each row, weighted, plus the
-  requests by how far each is from the end of its column's arms. `rdra-ish refines` checks it on
+  a `.variant(...)`, it also gains a variant: the tries left on each row, weighted, plus each
+  row by how far the values of the layer's `Enum` columns are from the end of the arms the block's
+  stutters write, the stutters of an `.implements` without `.retries` included. `rdra-ish refines` checks it on
   every stutter step as it checks a written one, and with it transfers the app model's
   `eventually` and `leads_to` properties. The bound caps the requests sent, not those lost. A row
   needs `n + 1` rows of the request to send all its tries: give the request that many slots per
