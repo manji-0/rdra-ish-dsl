@@ -189,7 +189,6 @@ impl Mdd {
     }
 
     /// Whether the set `n` holds `row`, one value per level from the top down.
-    #[cfg(any(test, feature = "shadow"))]
     pub(super) fn contains(&self, mut n: u32, row: &[u8]) -> bool {
         for &v in row {
             if n <= ONE {

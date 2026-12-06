@@ -79,7 +79,7 @@ impl Rels {
 }
 
 /// The values an entry steps from at a level of `d` values.
-fn sources(x: Option<u8>, d: usize) -> std::ops::Range<usize> {
+pub(super) fn sources(x: Option<u8>, d: usize) -> std::ops::Range<usize> {
     match x {
         None => 0..d,
         Some(x) => usize::from(x)..usize::from(x) + 1,

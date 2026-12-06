@@ -3,8 +3,8 @@
 <!-- constrained-by ../engine-agreement.md -->
 <!-- constrained-by ./cone-soundness.md -->
 
-Status (2026-12-06): stages 1.1 (#734), 1.2 on plain cones (#737) and 1.3 without the recanon
-split (#736) are built behind `RDRA_ISH_SYMBOLIC`
+Status (2026-12-06): stages 1.1 (#734), 1.2 on plain cones (#737), 1.3 without the recanon
+split (#736) and 1.4 (#741) are built behind `RDRA_ISH_SYMBOLIC`
 (`crates/rdra-ish-core/src/lifecycle/symbolic/`); the later stages are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
@@ -141,12 +141,35 @@ built 133 k nodes, and insurance-claim-ops' losing cones built 133 k to 218 k.
   count must equal explicit BFS's, and each reader's verdict must equal the explicit one.
   CLAUDE.md treats a reference that costs a second whole BFS as no twin. Here the explicit
   path is the twin itself, and it already runs in the `shadow` job.
-- **Run-time certificate.** In a release build, before the engine decides a cone, it checks:
+- **Run-time certificate.** In every build, before the engine decides a cone and before its
+  readers read the set, it checks (`symbolic/certify.rs`):
   1. the initial states are in R;
-  2. for every action, image(R) ⊆ R;
-  3. every projection of R onto an action's reads was asked of the move generator.
-- **Lean proof.** A Lean theorem states that a set meeting the certificate contains every
-  reachable state. With A1's equality of counts, it is then the reachable set. The proof does
+  2. for every learned move, image(R) ⊆ R, through relations built again from the moves the
+     learner recorded. A move that writes nothing maps a state to itself and needs no check;
+  3. every projection of R onto a group's reads (`Plan::reads`, with the class key for a
+     recanon group or the class moves) was asked of the move generator, and its two calls
+     passed the two-fill check.
+
+  It enumerates no state: 1 walks one path per initial state, 2 walks R against itself
+  through each relation without building the image, and 3 projects R once per group, as one
+  round of the learner does. A failed certificate is a bug of the engine: the cone runs
+  explicitly (`fallback=uncertified_*`), and a `shadow` build panics with
+  `shadow: symbolic::certificate:`. `RDRA_ISH_SHADOW_STATS` counts the checks
+  (`symbolic_certificate`).
+- **What the certificate rests on.** Condition 3 makes the learned moves the move
+  generator's on R only if a step's moves depend on no cell outside its group's reads. That is
+  the assumption the step cache already makes of `Plan::reads`. The two-fill check catches a
+  step that reads a cell outside them only where the two fills tell the values apart, so the
+  certificate does not prove it. The `shadow` twin does hold the set to explicit BFS's.
+- **Lean proof.** `proofs/lean/RdraIsh/SymbolicCert.lean`. A set meeting conditions 1 and 2,
+  on which the steps are the learned moves, holds every reachable state (`SymCert.covers`).
+  Condition 3 makes the steps on R the learned moves when a step depends only on its reads
+  (`SymCert.step_iff_learned`). The certificate shows R ⊇ Reach only. A count equal to explicit
+  BFS's would close the gap (`SymCert.eq_reach_of_length`), but a release build that skips
+  BFS has no count to compare with. Equality instead rests on saturation building R as the
+  least set that holds the initial states and is closed under the learned moves
+  (`SymCert.eq_reach_of_least`). The random test of `saturate.rs` checks that property
+  against an explicit closure, and the `shadow` twin checks it on every cone. The proof does
   not depend on #730's closure proof.
 - **Flag off is unchanged.** A test checks that `verify` without the flag prints what it
   printed before.
@@ -169,7 +192,8 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
       `scripts/symbolic-diff.sh` compares the output with the flag on and off on every sample
       and corpus case.
    3. **Reduced cones.** The reduced keying above, then the split of recanon groups.
-   4. **Certificate and Lean proof.**
+   4. **Certificate and Lean proof.** Built (#741): `symbolic/certify.rs` and
+      `proofs/lean/RdraIsh/SymbolicCert.lean`.
 2. **Large models.** Write models larger than the samples, measure the engine and explicit
    BFS at higher bounds, and choose the default bounds and whether the flag defaults on.
 3. **Any valid trace.** A separate PR that prints a counterexample found by the engine. This

@@ -10,7 +10,7 @@
 //! the count to it (`super::twin`), and each reader's verdict to the explicit run's, both ways:
 //! a finding one sees the other sees.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::lifecycle::cone::Target;
 use crate::lifecycle::explore::{store_bytes, Caps, Checks, Shape, MOST_STATES};
@@ -18,6 +18,7 @@ use crate::lifecycle::findings::{ActionRuns, ArmTaken, StateModelFindings, Value
 use crate::lifecycle::types::EntId;
 use crate::lifecycle::TransitionSystem;
 
+use super::certify::Failed;
 use super::deadlock::deadlocks;
 use super::learn::{reach, GaveUp, Reached};
 use super::read::{afters, arms, invariants, runs, set_run, witnesses, Reader, Stop, View};
@@ -45,6 +46,8 @@ pub(crate) enum Fallback {
     Wide,
     /// A reader found a finding, which explicit BFS reports with its trace.
     Found(Reader),
+    /// The set failed its certificate (`certify.rs`): a bug of the engine.
+    Uncertified(Failed),
 }
 
 impl Fallback {
@@ -71,6 +74,9 @@ impl Fallback {
             Fallback::StateCap => "state_cap".into(),
             Fallback::Wide => "wide".into(),
             Fallback::Found(r) => format!("found_{}", r.name()),
+            Fallback::Uncertified(Failed::Initial) => "uncertified_initial".into(),
+            Fallback::Uncertified(Failed::Image(_)) => "uncertified_image".into(),
+            Fallback::Uncertified(Failed::Asked(_)) => "uncertified_asked".into(),
         }
     }
 }
@@ -84,6 +90,8 @@ pub(crate) struct Decided {
     /// `store_bytes` at the count, the most moves a state has, and the widest shape: never
     /// under what explicit BFS's store counts at its end.
     pub(crate) bound: u64,
+    /// The time the certificate took.
+    pub(crate) certified: Duration,
 }
 
 /// Under `RDRA_ISH_SYMBOLIC_STATS`, the line of a cone the engine decided that its caller runs
@@ -165,7 +173,11 @@ pub(crate) fn decide(
     let started = Instant::now();
     let got = decide_in(whole, sys, caps, checks, targets);
     let what = || match &got {
-        Ok(d) => format!("decided count={}", d.count),
+        Ok(d) => format!(
+            "decided count={} cert_ms={:.2}",
+            d.count,
+            d.certified.as_secs_f64() * 1e3
+        ),
         Err(why) => format!("fallback={}", why.name()),
     };
     let ms = started.elapsed().as_secs_f64() * 1e3;
@@ -211,6 +223,11 @@ fn decide_in(
     if count > caps.states.min(MOST_STATES) {
         return Err(Fallback::StateCap);
     }
+    // The readers read a set that holds every reachable state, and nothing more once its count
+    // is explicit BFS's.
+    let cert = Instant::now();
+    super::certified(sys, &reached).map_err(Fallback::Uncertified)?;
+    let certified = cert.elapsed();
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's.
     let all = cfg!(feature = "shadow");
     let (verdicts, most) = read(whole, sys, &mut reached, checks, targets, all);
@@ -243,6 +260,7 @@ fn decide_in(
         count,
         entities,
         bound: store_bytes(count as u64, sys.width, edges, shape),
+        certified,
     })
 }
 
