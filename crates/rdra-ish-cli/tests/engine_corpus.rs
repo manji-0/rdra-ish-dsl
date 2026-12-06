@@ -1799,7 +1799,7 @@ fn a_twin_that_skips_a_call_says_so() {
     );
 }
 
-/// In a `shadow` build with `RDRA_ISH_SYMBOLIC` set, each reader of the engine's set
+/// In a `shadow` build, with the symbolic engine on as by default, each reader of the engine's set
 /// (`symbolic::decide`) is held to explicit BFS's run of the same cone, both ways, and the twin
 /// compared calls: min_card_unmet has two entity cones the engine decides.
 #[cfg(feature = "shadow")]
@@ -1809,7 +1809,7 @@ fn the_symbolic_readers_are_held_to_explicit_bfs() {
         .join("../../samples/formal-verification/min_card_unmet.rdra");
     let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
         .env_remove("RDRA_TLC_JAR")
-        .env("RDRA_ISH_SYMBOLIC", "1")
+        .env_remove("RDRA_ISH_SYMBOLIC")
         .env("RDRA_ISH_SHADOW_STATS", "1")
         .args(["verify", "--no-prove"])
         .arg(&model)
@@ -1825,9 +1825,9 @@ fn the_symbolic_readers_are_held_to_explicit_bfs() {
     assert!(compared >= 2, "{stderr}");
 }
 
-/// In a `shadow` build with `RDRA_ISH_SYMBOLIC` set, the readers of a reduced cone the engine
-/// decides are held to explicit BFS's reduced run (`symbolic_reduced_readers`), whose moves
-/// include the class moves and the T steps that move the class: the engine decides one of
+/// In a `shadow` build, with the symbolic engine on as by default, the readers of a reduced cone
+/// the engine decides are held to explicit BFS's reduced run (`symbolic_reduced_readers`), whose
+/// moves include the class moves and the T steps that move the class: the engine decides one of
 /// cone_fold_key_dropped's reduced cones.
 #[cfg(feature = "shadow")]
 #[test]
@@ -1836,7 +1836,7 @@ fn the_symbolic_readers_of_a_reduced_cone_are_held_to_explicit_bfs() {
         .join("tests/engine_corpus/cone_fold_key_dropped.rdra");
     let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
         .env_remove("RDRA_TLC_JAR")
-        .env("RDRA_ISH_SYMBOLIC", "1")
+        .env_remove("RDRA_ISH_SYMBOLIC")
         .env("RDRA_ISH_SHADOW_STATS", "1")
         .args(["verify", "--no-prove"])
         .arg(&model)
@@ -1854,9 +1854,9 @@ fn the_symbolic_readers_of_a_reduced_cone_are_held_to_explicit_bfs() {
     assert!(compared >= 1, "{stderr}");
 }
 
-/// In a `shadow` build with `RDRA_ISH_SYMBOLIC` set, the engine's set and count of each cone
-/// it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared calls:
-/// counting_rules has two plain cones.
+/// In a `shadow` build, with the symbolic engine on as by default, the engine's set and count of
+/// each cone it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared
+/// calls: counting_rules has two plain cones.
 #[cfg(feature = "shadow")]
 #[test]
 fn the_symbolic_engine_is_held_to_explicit_bfs() {
@@ -1864,7 +1864,7 @@ fn the_symbolic_engine_is_held_to_explicit_bfs() {
         .join("../../samples/formal-verification/counting_rules.rdra");
     let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
         .env_remove("RDRA_TLC_JAR")
-        .env("RDRA_ISH_SYMBOLIC", "1")
+        .env_remove("RDRA_ISH_SYMBOLIC")
         .env("RDRA_ISH_SHADOW_STATS", "1")
         .args(["verify", "--no-prove"])
         .arg(&model)

@@ -180,6 +180,15 @@
 
 ### Changed
 
+- `verify` runs [the symbolic engine](docs/design/symbolic-engine.md) by default: a cone, plain
+  or reduced, whose reachable set it computes within its call budget and cost guard, and whose
+  checks it reads with no finding, is decided from that set without explicit BFS. The output
+  does not change; on the samples `verify` takes as long or less (food-permit-ops 42% less,
+  clinic-ops 23%) and up to 21% less peak memory. `RDRA_ISH_SYMBOLIC=0` turns the engine off
+  and leaves every cone to explicit BFS. A decided cone holds no store, so the cones after it
+  have more room: a model whose cone stops at `--memory` with the engine off may finish with
+  it on.
+
 - The default memory limits rise: `check`, `states` and the generators run within `6GiB`
   (was `4GiB`), and `verify` within `20GiB` (was `16GiB`; BFS takes `10GiB` of it under
   `--with-tlc`). `memory` under `[check]` or `[verify]` in `rdra.toml`, and `--memory`, still

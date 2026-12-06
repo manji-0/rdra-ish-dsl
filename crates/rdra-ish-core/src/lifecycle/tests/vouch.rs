@@ -233,8 +233,18 @@ fn walk<'a>(models: impl Iterator<Item = &'a (String, SemanticModel)>) -> Walked
                 w.rechecked += 1;
             }
             if c.run.system.reduction().is_some() {
-                for at in 0..c.run.states.len().min(4) as u32 {
-                    assert!(c.run.trace_to(at).is_ok(), "{name}: state {at} lifts");
+                // A cone the symbolic engine decided keeps no state to lift: its explicit run
+                // does.
+                let rerun;
+                let run = match c.run.decided_from_set() {
+                    true => {
+                        rerun = c.run.system.clone().run(caps);
+                        &rerun
+                    }
+                    false => &c.run,
+                };
+                for at in 0..run.states.len().min(4) as u32 {
+                    assert!(run.trace_to(at).is_ok(), "{name}: state {at} lifts");
                     w.lifted += 1;
                 }
             }
