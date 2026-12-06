@@ -5,9 +5,10 @@
 
 Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon split (#736,
 #743) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
-engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard.
-`RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3's partition
-is built as a `shadow` twin only. The later stages
+engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard,
+past the 4294967295 states explicit BFS numbers too.
+`RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3 reads
+the reduction's classes of an S past 4 M states off the engine's set. The later stages
 are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
@@ -53,8 +54,10 @@ Decided 2026-12-06 (#256):
 
 1. **Counts (A1).** `verify` prints the same counts as today, including the reduced counts
    of reduced cones.
-2. **A cone explicit BFS would stop on.** Decided once the engine is built and its
-   reliability is measured. Until then, the engine does not decide such a cone. See
+2. **A cone explicit BFS would stop on.** A cone whose set passes `MOST_STATES`
+   (4294967295, `u32::MAX`), the most states one explicit BFS run numbers, is decided from
+   the set, and its count prints past `u32` (answered 2026-12-06). A cone under that count
+   that explicit BFS might stop on at the memory limit still runs explicitly. See
    [the fallback rules](#when-the-engine-decides-and-when-it-falls-back).
 3. **Exact mining.** Mining from the engine's sets may change the proof's lines.
 4. **Traces.** Any valid counterexample may be printed; it need not be a shortest one. The
@@ -109,7 +112,8 @@ Decided 2026-12-06 (#256):
 
 ## When the engine decides and when it falls back
 
-The engine decides a cone only when its output is byte-identical to explicit BFS's. In every
+The engine decides a cone only when its output is byte-identical to explicit BFS's, or when
+its count passes `MOST_STATES` (decision 2), where explicit BFS cannot finish. In every
 other case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
@@ -117,8 +121,9 @@ other case it hands the cone to explicit BFS, which then runs as today.
 | The engine spends more than its interpreter-call budget (about 50 k calls) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS. See [the cost guard](#the-cost-guard). |
 | A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
-| The count exceeds `--max-states` | Explicit BFS, which stops and prints `not decided`. |
-| Explicit BFS might reach the memory limit | Explicit BFS. See [the memory rule](#memory). |
+| The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
+| The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it, whatever the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
+| Explicit BFS might reach the memory limit, within `MOST_STATES` | Explicit BFS. See [the memory rule](#memory). |
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
@@ -142,6 +147,11 @@ targets. `store_bytes` never under-estimates the store at a run's end.
 - The engine keeps a decision only while that bound, with the bounds of the cones it decided
   before in the same pass, stays within a quarter of the room left (`run_cones`). Explicit BFS
   could then not have stopped at the limit on the cone.
+- A cone past `MOST_STATES` states has no bound (`Decided::bound` is `None`) and adds
+  nothing to the others: explicit BFS stops on it at any memory limit, so no limit tells
+  whether it could have finished. Stopped, a cone of entity targets alone is released
+  (`ComponentRun::release`), so the cones after it have the room they have after the
+  decision.
 - The cones after a decided cone have more room than they would have had with the engine off
   (`RDRA_ISH_SYMBOLIC=0`), by at most those bounds. Output differs only where such a later
   cone stops at the memory limit with the engine off: with it on it may finish. The samples
@@ -199,7 +209,12 @@ the set so far:
   cone the cost guard stops has no set to compare. Otherwise the engine's set and
   count must equal explicit BFS's, and each reader's verdict must equal the explicit one.
   CLAUDE.md treats a reference that costs a second whole BFS as no twin. Here the explicit
-  path is the twin itself, and it already runs in the `shadow` job.
+  path is the twin itself, and it already runs in the `shadow` job. A cone past `MOST_STATES`
+  states has no twin, since explicit BFS cannot run it to its end: `symbolic_readers` counts
+  it as skipped. Its set holds every reachable state by the run-time certificate below, and
+  its count is exact because saturation builds the least such set (`SymCert.eq_reach_of_least`);
+  `verify_cli.rs::the_symbolic_engine_decides_a_cone_past_the_states_bfs_numbers` holds one
+  such count to its closed form. No sample or corpus case has one at its flags.
 - **Run-time certificate.** In every build, before the engine decides a cone and before its
   readers read the set, it checks (`symbolic/certify.rs`):
   1. the initial states are in R;
@@ -369,7 +384,22 @@ and the symbolic route runs when the engine finishes S under its call budget and
 refinement finishes. Otherwise S runs again explicitly without the cap:
 
 - the engine gives up (budget, nodes, `Inexact`, `Class`);
-- the refinement passes its node cap.
+- the refinement's store passes 8 M nodes. The largest refinement that finished in the
+  measurements below used 5,241,968 nodes, 28,928 blocks, in 2.8 s.
+
+Two outcomes need no explicit run, and give what the explicit route would give:
+
+- The count passes the run's state cap (`Caps::states`): S reduces nothing, as its explicit
+  run would stop at the cap.
+- A round has more than `TLA_CELL_BUDGET / |obs|` blocks: the quotient is `TooLarge`.
+  Rounds only split blocks, so the refinement stops there.
+
+Without these two, oidc-auth at two instances under `Caps::VERIFY` (engine_equivalence)
+refined an S of 6.8 × 10^10 states for 49 s up to the old 40 M-node cap, then ran it
+explicitly. It also refined one of 1.7 × 10^10 states in 97 s into a partition too large
+for the tables, where the explicit route stopped both at the state cap in about 15 s. With 8
+cones at a time, the test reached 30 GB. With them, both S stop in 1.0 to 1.4 s, and the
+test takes 113 s and 1.4 GB, against 108 s and 1.7 GB on main.
 
 At the samples' default bounds the largest S has 2,153,635 states (clinic-ops), so
 `S_SYMBOLIC_STATES = 4,000,000` leaves every sample on the explicit route: its output is
