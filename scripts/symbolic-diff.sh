@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Run every `// expect` line of every sample root in samples.txt (as scripts/verify-samples.sh
 # reads them, a root with no line for `check` or `verify` running it once without flags) twice,
-# without and with RDRA_ISH_SYMBOLIC, and compare the two runs' stdout, stderr and exit status
-# byte for byte. The symbolic engine decides a cone only when its output is explicit BFS's
+# with the symbolic engine off (RDRA_ISH_SYMBOLIC=0) and on (the default), and compare the two
+# runs' stdout, stderr and exit status byte for byte. The symbolic engine decides a cone only when its output is explicit BFS's
 # (docs/design/symbolic-engine.md), so every pair must match.
 # Usage: scripts/symbolic-diff.sh [--corpus] <rdra-ish binary> [root ...]
 # --corpus runs each case of crates/rdra-ish-cli/tests/engine_corpus instead, at its `// flags:`
 # line, as `verify --prove` and, unless the flags name --instance-count, at 1 and 3 instances,
 # as engine_corpus runs them.
-# Lines that ask for --with-tlc are skipped: TLC's output varies between runs. The flag-on run
-# also sets RDRA_ISH_SYMBOLIC_STATS; its `symbolic:` lines go to <work>/<n>.stats, out of the
-# comparison, and the script prints how many cones the engine decided and why the others fell
-# back.
+# Lines that ask for --with-tlc are skipped: TLC's output varies between runs. Both runs set
+# RDRA_ISH_SYMBOLIC_STATS. The engine-on run's `symbolic:` lines go to <work>/<n>.stats, out of
+# the comparison, and the script prints how many cones the engine decided and why the others
+# fell back. An engine-off run that prints such a line counts as a difference: the opt-out
+# did not leave every cone to explicit BFS.
 set -uo pipefail
 
 corpus=false
@@ -80,16 +81,16 @@ for root in "${roots[@]}"; do
     runs=$((runs + 1))
     n="$runs"
     # shellcheck disable=SC2086 # the flags are words
-    PATH="$run_path" env -u RDRA_ISH_SYMBOLIC -u RDRA_ISH_SYMBOLIC_STATS \
+    PATH="$run_path" RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SYMBOLIC_STATS=1 \
       "$bin" "$cmd" $flags "$root" >"$work/$n.off.out" 2>"$work/$n.off.err"
     off=$?
     # shellcheck disable=SC2086
-    PATH="$run_path" RDRA_ISH_SYMBOLIC=1 RDRA_ISH_SYMBOLIC_STATS=1 \
+    PATH="$run_path" RDRA_ISH_SYMBOLIC_STATS=1 env -u RDRA_ISH_SYMBOLIC \
       "$bin" "$cmd" $flags "$root" >"$work/$n.on.out" 2>"$work/$n.on.raw"
     on=$?
     grep '^symbolic: ' "$work/$n.on.raw" >"$work/$n.stats"
     grep -v '^symbolic: ' "$work/$n.on.raw" >"$work/$n.on.err"
-    if [[ $off -eq $on ]] && cmp -s "$work/$n.off.out" "$work/$n.on.out" &&
+    if [[ $off -eq $on ]] && ! grep -q '^symbolic: ' "$work/$n.off.err" && cmp -s "$work/$n.off.out" "$work/$n.on.out" &&
       cmp -s "$work/$n.off.err" "$work/$n.on.err"; then
       verdict=same
     else

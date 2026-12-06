@@ -115,8 +115,19 @@ pub(super) fn assert_cones_exact(
             .collect();
         // A cone of checks alone stops once they have all failed (#213): its run is a
         // prefix of the cone's run to the end, and that run reaches what the cone reaches.
+        // A cone the symbolic engine decided keeps no state: its explicit run, which reaches
+        // as many states as the engine counted, is the one to compare.
         let rerun;
         let run = match cr.run.checks_failed {
+            _ if cr.run.decided_from_set() => {
+                rerun = cr.run.system.clone().run(caps);
+                assert_eq!(
+                    rerun.states.len(),
+                    cr.run.state_count(),
+                    "{sample} {target:?}: the engine's count is explicit BFS's"
+                );
+                &rerun
+            }
             true => {
                 rerun = cr.run.system.clone().run(caps);
                 // The last violation may come on an edge to a state already reached, so a

@@ -2530,9 +2530,9 @@ fn a_syntax_error_refuses_the_run_and_prints_no_verdict() {
     );
 }
 
-/// Runs `verify --no-prove` on `model` with the symbolic engine on or off
-/// (`RDRA_ISH_SYMBOLIC`), with its lines (`RDRA_ISH_SYMBOLIC_STATS`) when on, and none of the
-/// twins' counts asked for.
+/// Runs `verify --no-prove` on `model` with the symbolic engine on, as by default, or off
+/// (`RDRA_ISH_SYMBOLIC=0`), with its lines asked for (`RDRA_ISH_SYMBOLIC_STATS`) either way,
+/// and none of the twins' counts.
 fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
     cmd.current_dir(dir)
@@ -2540,21 +2540,21 @@ fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
         .env("PATH", dir.join("no-tools"))
         .env_remove("RDRA_TLC_JAR")
         .env_remove("RDRA_ISH_SYMBOLIC")
-        .env_remove("RDRA_ISH_SYMBOLIC_STATS")
+        .env("RDRA_ISH_SYMBOLIC_STATS", "1")
         .env_remove("RDRA_ISH_SHADOW_STATS")
         .args(["verify", "--no-prove"])
         .arg(model);
-    if on {
-        cmd.env("RDRA_ISH_SYMBOLIC", "1")
-            .env("RDRA_ISH_SYMBOLIC_STATS", "1");
+    if !on {
+        cmd.env("RDRA_ISH_SYMBOLIC", "0");
     }
     cmd.output().expect("rdra-ish runs")
 }
 
 /// The symbolic engine (docs/design/symbolic-engine.md, stages 1.1 to 1.3) changes nothing
-/// `verify` prints: with `RDRA_ISH_SYMBOLIC` set, a model that passes and models with findings
-/// print what they print without it, to the byte, and exit alike. The engine decides
-/// min_card_unmet's two entity cones from its set, with no BFS; a later pass reads
+/// `verify` prints: with the engine on, as by default, a model that passes and models with
+/// findings print what they print with it off (`RDRA_ISH_SYMBOLIC=0`), to the byte, and exit
+/// alike; off, the engine prints no line, so the opt-out leaves every cone to explicit BFS. The
+/// engine decides min_card_unmet's two entity cones from its set, with no BFS; a later pass reads
 /// counting_rules' cones and deadlock's cone has findings, so those run explicitly. The last two
 /// models have two plain cones and two reduced cones, whose class a T step and the class moves
 /// move: the engine decides the plain cones and one reduced cone; a later pass reads the other,
@@ -2589,6 +2589,10 @@ fn the_symbolic_engine_changes_nothing_verify_prints() {
         let (engine, rest): (Vec<&str>, Vec<&str>) =
             on_stderr.lines().partition(|l| l.starts_with("symbolic: "));
         let off_stderr = String::from_utf8_lossy(&off.stderr);
+        assert!(
+            !off_stderr.lines().any(|l| l.starts_with("symbolic: ")),
+            "{name}: the engine ran under RDRA_ISH_SYMBOLIC=0: {off_stderr}"
+        );
         assert_eq!(
             rest,
             off_stderr.lines().collect::<Vec<_>>(),

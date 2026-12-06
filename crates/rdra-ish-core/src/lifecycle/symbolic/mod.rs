@@ -5,14 +5,14 @@
 //! set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is that of its reduced
 //! run, learned through the reduced move function.
 //!
-//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A cone, plain or reduced, that
-//! the engine finishes within its budget and cost guard (`learn::Budget`), whose checks the
-//! readers all read, whose set passes its certificate, with no finding, is decided from the set
-//! and runs no BFS (`decide`); every other cone runs explicitly. Under `RDRA_ISH_SYMBOLIC_STATS`
-//! or in a `shadow` build the engine also runs beside a cone it did not try (`beside`). A
-//! `shadow` build holds the set, the count and each reader's verdict to the explicit run's; the
-//! twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each cone prints one line to
-//! stderr: whether the engine decided it or why not, and its time.
+//! The engine runs unless `RDRA_ISH_SYMBOLIC=0` turns it off (`enabled`). A cone, plain or
+//! reduced, that the engine finishes within its budget and cost guard (`learn::Budget`), whose
+//! checks the readers all read, whose set passes its certificate, with no finding, is decided
+//! from the set and runs no BFS (`decide`); every other cone runs explicitly. Under
+//! `RDRA_ISH_SYMBOLIC_STATS` or in a `shadow` build the engine also runs beside a cone it did
+//! not try (`beside`). A `shadow` build holds the set, the count and each reader's verdict to
+//! the explicit run's; the twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each
+//! cone prints one line to stderr: whether the engine decided it or why not, and its time.
 
 mod certify;
 mod deadlock;
@@ -44,10 +44,11 @@ pub(crate) use decide::{decide, fell_back};
 /// (`learn::over_cost`) stops most losing cones well before the budget.
 pub(crate) const CALL_BUDGET: usize = 50_000;
 
-/// Whether the engine runs: `RDRA_ISH_SYMBOLIC` is set. Off by default.
+/// Whether the engine runs: on unless `RDRA_ISH_SYMBOLIC` is `0`, which leaves every cone to
+/// explicit BFS, for comparing the two and for debugging.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RDRA_ISH_SYMBOLIC").is_some())
+    *ON.get_or_init(|| std::env::var_os("RDRA_ISH_SYMBOLIC").is_none_or(|v| v != "0"))
 }
 
 fn stats() -> bool {
