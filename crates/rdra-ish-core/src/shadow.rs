@@ -55,6 +55,7 @@
 //! | the miner's sets, each run recorded on its own thread and the parts merged in cone order (`Seen::merge`, `prove/mine.rs`) | `prove/mine/reference.rs`: every run recorded into one set per system, run after run, counted as `mined_seen` |
 //! | the reachable set and count of a cone, plain or reduced, computed by MDD saturation, its relations learned from the move generator on `Plan::reads`, and for a reduced cone from the reduced move function on the class key too (`lifecycle/symbolic/`, unless `RDRA_ISH_SYMBOLIC=0`, docs/design/symbolic-engine.md stages 1.1 and 1.3) | the cone's explicit BFS run itself: the count equals its states and the set holds each, counted as `symbolic_set`; a give-up other than at a limit (budget, nodes, count) on a cone the run completed fails too. Not a second run: the engine runs beside the explicit run, which decides the cone |
 //! | the engine's set learned with an action split into one group per binding, each reading its binding's `step_cells` (`symbolic/learn.rs`, `Refine::Asked`, docs/design/symbolic-engine.md#groups-per-binding) | `symbolic/learn/reference.rs`: the set learned on one group per action (`Refine::Never`), the count equal and the diagram the same, held to the set the engine learned when it split a group, counted as `symbolic_groups`; a give-up of the split side other than at a limit, where the reference finished, fails too. `RDRA_ISH_FORCE_SPLIT` splits every action from the start (`Refine::Always`), so the readers and the certificate of every cone read groups per binding beside their twins |
+//! | the engine's diagram collected between rounds of saturation: the nodes no kept set reaches dropped, the rest numbered anew (`Mdd::collect`, `lifecycle/symbolic/mdd.rs`) | the diagram before the call: each kept set's nodes match the old ones child for child, and the unique table finds every node, counted as `symbolic_collect` |
 //! | every step of an action changes only the vars `action_writes` names, which the cones read as `Wr(a)` (claims A1 and B6 of docs/theory/claims.md) | the bytes the step changed, against `Plan::writes`; not a fast path but the over-approximation Lemma 2 of docs/theory/cones.md rests on, also checked by a debug build |
 //!
 //! A `shadow` build also runs the checks `shadow_assert!` makes, as a debug build does: each
@@ -123,9 +124,10 @@ pub(crate) enum Twin {
     SymbolicReducedReaders,
     SymbolicPartition,
     SymbolicGroups,
+    SymbolicCollect,
 }
 
-const TWINS: [(Twin, &str); 46] = [
+const TWINS: [(Twin, &str); 47] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -172,6 +174,7 @@ const TWINS: [(Twin, &str); 46] = [
     (Twin::SymbolicReducedReaders, "symbolic_reduced_readers"),
     (Twin::SymbolicPartition, "symbolic_partition"),
     (Twin::SymbolicGroups, "symbolic_groups"),
+    (Twin::SymbolicCollect, "symbolic_collect"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];
