@@ -1,8 +1,8 @@
 //! The engine's groups as they were before groups per binding: one per action, reading the
 //! cells of `Plan::reads`, with the class key on a reduced system (`Kind`). `learn.rs` splits
 //! some of them into one group per binding (`Refine`) and orders the cells by these groups'
-//! supports. A `shadow` build learns every cone on these groups too and holds the sets to each
-//! other (`twin`).
+//! supports or their bindings' (`Order`). A `shadow` build learns every cone on these groups
+//! too and holds the sets to each other (`twin`).
 
 use std::collections::HashSet;
 
@@ -54,8 +54,8 @@ impl Group {
 /// The `shadow` twin of the groups per binding: `reach` of `ts` on `Group::of`'s groups alone
 /// (`Refine::Never`), held to `got`, the set `reach` learned, when it split a group or gave up
 /// other than at a limit. Both are the least set closed under one relation, so when both
-/// finish they are one set with one count; their cells are in one order, so their diagrams are
-/// one diagram. A split set that gave up for a reason other than a limit where the reference
+/// finish they are one set with one count; the reference lays its cells out in `order`, the
+/// order `got` was learned in, so their diagrams are one diagram. A split set that gave up for a reason other than a limit where the reference
 /// finished means a binding's group read a cell outside its reads. A set where no group split
 /// is the reference's own, and limits leave nothing to compare, so neither runs the reference.
 /// `RDRA_ISH_FORCE_SPLIT` splits every action (`learn::forced_split`).
@@ -63,6 +63,7 @@ impl Group {
 pub(super) fn twin(
     ts: &TransitionSystem,
     budget: super::Budget,
+    order: super::Order,
     got: &Result<super::Reached, super::GaveUp>,
 ) {
     use super::GaveUp;
@@ -76,7 +77,7 @@ pub(super) fn twin(
     held(
         ts,
         got,
-        &super::reach_with(ts, budget, super::Refine::Never),
+        &super::reach_with(ts, budget, super::Refine::Never, order),
     );
 }
 

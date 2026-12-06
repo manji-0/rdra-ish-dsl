@@ -69,8 +69,9 @@ Decided 2026-12-06 (#256):
 ## The engine
 
 - **Representation.** A cone's reachable set is held as an MDD over the cone's cells, in a
-  variable order computed by FORCE from the actions' read and write sets. The order is
-  deterministic: fixed f64 operations, a stable sort, and an unseeded hash.
+  variable order computed by FORCE from the actions' read and write sets, or from their
+  bindings' ([Variable order](#variable-order)). The order is deterministic: fixed f64
+  operations, a stable sort, and an unseeded hash.
 - **Relations are learned, not compiled.** For each action, the engine asks the existing move
   generator for the successors of each distinct projection of the set onto the cells the
   action reads (`Plan::reads`, the step cache's key). The move generator is the only
@@ -143,7 +144,7 @@ have far fewer distinct projections onto one binding's cells than onto the actio
   (`learn::split`). The
   moves learned for the group are dropped and learned again by binding. An action with more than 729 bindings
   (`MOST_BINDINGS`) keeps its group, as does a recanon group or the class moves of a reduced
-  cone. The cells' order is FORCE's on the actions' whole reads either way.
+  cone. The cells' order does not depend on the split ([Variable order](#variable-order)).
 - **Why on demand.** Split from the start (by an estimate of each group's projections from
   its cells' domains), the samples' cones at their `// expect` flags gained nothing:
   clinic-ops' 29 cones took 1.80 s of engine time against 1.46 s on one group per action,
@@ -227,6 +228,61 @@ group per way its guards can hold (`symbolic/lift.rs`, `Kind::Lifted`):
   per action. A debug or `shadow` build also holds each way's moves to be among its
   binding's (`each_lifted_move`). Lifting a `Forall` makes the twin panic on
   `quantifier_guard.rdra`.
+
+### Variable order
+
+<!-- constrained-by #soundness -->
+
+The order of the diagram's levels decides how many nodes a set and its rounds take, and with
+them whether a cone ends within `NODE_CAP` and the memory pool. It changes no set and no
+count: each round asks the same projections in any order, so `calls`, `rounds` and the count
+after each round are the same, and only the diagram's nodes differ.
+
+- **Two orders.** FORCE (`order.rs`) moves each cell to the mean of the centres of the
+  supports that hold it. It is a local search, and which local minimum it finds depends on
+  the supports it moves the cells by:
+  - `Order::Actions`: each action's whole support, every slot of each variable its params and
+    guards read (`Group::of`). This groups a variable's slots together.
+  - `Order::Bindings`: one support per binding of each `Step` action with at most
+    `MOST_BINDINGS` bindings (`TransitionSystem::step_cells`), and the whole support of any
+    other group (`binding_supports`). This pulls the cells of one row together.
+- **The choice.** `Order::of` computes both and keeps the one under which the actions' whole
+  supports span the fewest levels in all, the sum over the supports of the levels between
+  their top and bottom cell: the cost FORCE lowers. A tie keeps `Actions`. The choice is a
+  function of the system alone, so the `shadow` twin of the groups per binding, which learns
+  the same system on one group per action, lays it out in the same order.
+- **The fallback.** Whatever stops at `NODE_CAP` or the pool in the `Bindings` order runs
+  again in the `Actions` order: the set (`reach_seen`), a cone whose set, certificate or
+  readers stopped there (`fallback=wide` or `gave_up_nodes`, `gave_up_memory`; `decide`), and
+  a partition of S (`partition::refine`, in `s_partition`). A cone the `Actions` order
+  decides is therefore still decided, in the same count, and the order costs such a cone at
+  most the run that stopped. `Order::of` builds the bindings' supports before the engine's
+  meter exists; a set learned in that order charges its copy of them to the pool's scratch
+  part. `RDRA_ISH_SYMBOLIC_ORDER=actions` lays every system out in the `Actions` order.
+- **No twin.** The order is a choice between two layouts of the same set, not a faster path
+  to the same result, so it has no `reference.rs` twin. Each order is held to explicit BFS by
+  the engine's tests (`the_engine_reaches_what_explicit_bfs_reaches` runs both), and the
+  `shadow` twin of the groups per binding learns its reference in the order the set was
+  learned in.
+- **Why this score.** At three instances (`RDRA_JOBS=1`, node cap raised to 40 M to see past
+  the default), the order with the smaller span held fewer nodes on every system measured
+  but one, where the two were within 3 %:
+
+  | System | Span, `Actions` / `Bindings` | `Actions` | `Bindings` |
+  |---|---:|---|---|
+  | food-permit-ops' reduced cone of 1.19 × 10^11 states (99 cells) | 1,000 / 799 | peak 13.3 M nodes, 66.7 M made, 87 s | peak 1.87 M, 8.1 M made, 10.2 s |
+  | its S of 1.0 × 10^9 states (48 cells) | 181 / 338 | peak 45.8 k, partition 20 s | peak 190 k, partition 19 s |
+  | its S of 2.0 × 10^8 states (84 cells) | 404 / 436 | peak 211 k, partition 43 s | peak 206 k, partition 50 s |
+  | its S of 2.6 × 10^9 states (63 cells) | 370 / 574 | peak 12.3 k, partition 12 s | peak 95 k, partition 13 s |
+  | oidc-auth's `Interaction` cone (81 cells) | 906 / 1,175 | 18.7 M held after round 5 | past 40 M in round 5 |
+
+  The span of the bindings' own supports picks `Bindings` on all but the 63-cell S, the
+  wrong order on the 48-cell S and on oidc-auth. Two
+  row-major orders (the rows, an entity's slot, ordered by FORCE, each row's cells together)
+  were measured too: they spanned more than the better of the two orders and stopped the
+  partition of the 2.6 × 10^9 S at its node cap, though on the 99-cell cone they held fewer
+  nodes still (peak 198 k). A restart in the order of the bindings that had fired by round 5
+  held more nodes than `Actions` on oidc-auth.
 
 ## When the engine decides and when it falls back
 

@@ -27,7 +27,7 @@ use crate::lifecycle::TransitionSystem;
 
 use super::certify::Failed;
 use super::deadlock::deadlocks;
-use super::learn::{reach, Budget, GaveUp, Reached};
+use super::learn::{reach_in, refinement, Budget, GaveUp, Order, Reached};
 use super::read::{afters, arms, invariants, runs, set_run, witnesses, Reader, Stop, View};
 
 /// Why a cone runs explicitly.
@@ -182,7 +182,19 @@ pub(crate) fn decide(
 ) -> Result<Decided, Fallback> {
     let started = Instant::now();
     super::meter::last_held();
-    let got = decide_in(whole, sys, caps, checks, targets);
+    let order = Order::of(sys);
+    let mut got = decide_in(whole, sys, caps, checks, targets, order);
+    // A set, or a reader's diagram, past its node cap or its pool in the bindings' order is
+    // decided again in the actions' (`learn::Order`).
+    let stopped = |got: &Result<Decided, Fallback>| {
+        matches!(
+            got,
+            Err(Fallback::Wide | Fallback::GaveUp(GaveUp::Nodes | GaveUp::Memory))
+        )
+    };
+    if order == Order::Bindings && stopped(&got) {
+        got = decide_in(whole, sys, caps, checks, targets, Order::Actions);
+    }
     let what = || match &got {
         Ok(d) => format!(
             "decided count={} cert_ms={:.2}",
@@ -218,6 +230,7 @@ fn decide_in(
     caps: Caps,
     checks: &Checks,
     targets: &[Target],
+    order: Order,
 ) -> Result<Decided, Fallback> {
     if caps.views {
         return Err(Fallback::Views);
@@ -231,8 +244,9 @@ fn decide_in(
     if reads_s_action(whole, sys, targets) {
         return Err(Fallback::SAction);
     }
-    let mut reached =
-        reach(sys, Budget::run(caps.states), caps.memory).map_err(Fallback::GaveUp)?;
+    let budget = Budget::run(caps.states);
+    let mut reached = reach_in(sys, budget, refinement(), order, caps.memory, &mut 0)
+        .map_err(Fallback::GaveUp)?;
     // Compared before it narrows: a count past `usize` is past every cap.
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);

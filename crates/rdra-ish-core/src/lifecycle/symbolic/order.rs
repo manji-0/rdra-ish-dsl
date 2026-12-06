@@ -5,6 +5,10 @@
 //! The order is a function of the supports alone: a fixed count of iterations, `f64` sums
 //! taken in one order, and a stable sort whose ties keep the earlier order. Under the layout
 //! order insurance-claim-ops' largest cone took 2,490 ms instead of 24.8 ms (#256).
+//!
+//! FORCE finds a local minimum of the supports' spans, and which one depends on the supports
+//! it moves the cells by. `least` runs it twice, on the actions' supports and on their
+//! bindings' supports, and keeps the order whose actions' supports span the fewest levels.
 
 /// How many times the cells move.
 const ROUNDS: usize = 50;
@@ -43,9 +47,31 @@ pub(super) fn force(width: usize, supports: &[Vec<usize>]) -> Vec<usize> {
     order
 }
 
+/// Whether FORCE's order over `fine`, the supports of the actions' bindings, makes `whole`,
+/// the actions' supports, span fewer levels (`span`) than its order over `whole` does.
+pub(super) fn least(width: usize, whole: &[Vec<usize>], fine: &[Vec<usize>]) -> bool {
+    span(&force(width, fine), whole) < span(&force(width, whole), whole)
+}
+
+/// Over `supports`, the levels between each support's top and bottom cell under `order`,
+/// summed: the cost FORCE lowers.
+fn span(order: &[usize], supports: &[Vec<usize>]) -> usize {
+    let mut at = vec![0; order.len()];
+    for (i, &c) in order.iter().enumerate() {
+        at[c] = i;
+    }
+    (supports.iter())
+        .filter_map(|s| {
+            let lo = s.iter().map(|&c| at[c]).min()?;
+            let hi = s.iter().map(|&c| at[c]).max()?;
+            Some(hi - lo)
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::force;
+    use super::{force, least, span};
 
     /// Cells that act together end side by side, whatever the layout put between them; the
     /// order is the same on every call.
@@ -61,5 +87,23 @@ mod tests {
         let mut sorted = order.clone();
         sorted.sort_unstable();
         assert_eq!(sorted, (0..6).collect::<Vec<_>>());
+    }
+
+    /// The order over the bindings' supports is kept only when it spans fewer levels of the
+    /// actions' supports, and the order over the actions' supports on a tie.
+    #[test]
+    fn least_keeps_the_order_that_spans_fewer_levels() {
+        let whole = vec![vec![0, 1, 2, 3], vec![0, 1, 2, 3]];
+        assert!(!least(4, &whole, &whole), "a tie keeps the actions' order");
+        // Over these supports every cell moves to 1.5 and FORCE keeps the layout, where each
+        // support spans its whole width: 3 + 3 + 1 levels.
+        let whole = vec![vec![0, 3], vec![0, 3], vec![1, 2]];
+        assert_eq!(span(&force(4, &whole), &whole), 7);
+        // Over one binding's support, 0 and 3 meet in the middle: 1 + 1 + 3 levels.
+        let fine = vec![vec![0, 3]];
+        assert_eq!(force(4, &fine), [1, 0, 3, 2]);
+        assert!(least(4, &whole, &fine));
+        // The other way round the bindings' order spans more, and the actions' is kept.
+        assert!(!least(4, &fine, &whole));
     }
 }

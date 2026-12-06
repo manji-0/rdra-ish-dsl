@@ -41,7 +41,7 @@ use crate::memory::MemoryPool;
 use super::lift::{ways, Way};
 use super::mdd::Mdd;
 use super::meter::{boxed, table, vec, Meter, Part, Slot};
-use super::order::force;
+use super::order::{force, least};
 use super::saturate::{Rels, Sat};
 
 mod reference;
@@ -141,6 +141,8 @@ pub(super) struct Reached {
     pub(super) refined: usize,
     /// Of those, the bindings split into their ways (`lift.rs`).
     pub(super) lifted: usize,
+    /// The supports the cells were ordered by.
+    pub(super) order: Order,
 }
 
 impl Reached {
@@ -344,8 +346,70 @@ struct Layout {
     level_of: Vec<usize>,
 }
 
+/// The supports FORCE moves a system's cells by (`order.rs`; docs/design/symbolic-engine.md,
+/// "Variable order").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// The actions' supports, `Group::of`'s.
+    Actions,
+    /// Their bindings' supports (`binding_supports`).
+    Bindings,
+}
+
+impl Order {
+    /// The order the engine lays `ts` out in: of FORCE's orders over the actions' supports and
+    /// over their bindings' supports, the one under which the actions' supports span the
+    /// fewest levels, `Actions` on a tie (`order::least`); `Actions` under
+    /// `RDRA_ISH_SYMBOLIC_ORDER=actions`.
+    pub(crate) fn of(ts: &TransitionSystem) -> Order {
+        static ACTIONS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let actions = *ACTIONS.get_or_init(|| {
+            std::env::var_os("RDRA_ISH_SYMBOLIC_ORDER").is_some_and(|v| v == "actions")
+        });
+        if actions {
+            return Order::Actions;
+        }
+        let (groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
+        let fine = binding_supports(ts, &groups, &supports);
+        match least(ts.width, &supports, &fine) {
+            true => Order::Bindings,
+            false => Order::Actions,
+        }
+    }
+}
+
+/// Per group, the supports FORCE moves the cells by under `Order::Bindings`: a `Step` action
+/// with at most `MOST_BINDINGS` bindings has one per binding, the cells a step at that binding
+/// reads or writes (`TransitionSystem::step_cells`); any other group its own, from `supports`.
+fn binding_supports(
+    ts: &TransitionSystem,
+    groups: &[Group],
+    supports: &[Vec<usize>],
+) -> Vec<Vec<usize>> {
+    let mut out = Vec::new();
+    for (g, support) in groups.iter().zip(supports) {
+        let Kind::Step(act) = g.kind else {
+            out.push(support.clone());
+            continue;
+        };
+        let action = &ts.actions[act.index()];
+        let sizes: Vec<usize> = (action.params.iter()).map(|p| ts.slots(p.entity)).collect();
+        if sizes.iter().product::<usize>() > MOST_BINDINGS {
+            out.push(support.clone());
+            continue;
+        }
+        out.extend(
+            every_binding(&sizes)
+                .iter()
+                .map(|b| ts.step_cells(action, b)),
+        );
+    }
+    out
+}
+
 impl Layout {
-    /// The layout of `ts`, its order computed by FORCE from the groups' `supports`.
+    /// The layout of `ts`, its cells ordered by FORCE over `supports`, the groups' or their
+    /// bindings' (`Order`).
     fn of(ts: &TransitionSystem, supports: &[Vec<usize>]) -> Layout {
         let w = ts.width;
         let mut dom = vec![1usize; w];
@@ -473,14 +537,38 @@ pub(super) fn reach_seen(
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
-    let refine = if forced_split() {
+    let refine = refinement();
+    let order = Order::of(ts);
+    let got = reach_in(ts, budget, refine, order, memory, seen);
+    match got {
+        Err(GaveUp::Nodes | GaveUp::Memory) if order == Order::Bindings => {
+            reach_in(ts, budget, refine, Order::Actions, memory, seen)
+        }
+        got => got,
+    }
+}
+
+/// The refinement `reach_seen` learns groups by.
+pub(super) fn refinement() -> Refine {
+    if forced_split() {
         Refine::Always
     } else {
         Refine::Asked(SPLIT_AT)
-    };
-    let got = reach_refined(ts, budget, refine, memory, seen);
+    }
+}
+
+/// `reach_seen` in `order` alone, held to its `shadow` twin.
+pub(super) fn reach_in(
+    ts: &TransitionSystem,
+    budget: Budget,
+    refine: Refine,
+    order: Order,
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Reached, GaveUp> {
+    let got = reach_refined(ts, budget, refine, order, memory, seen);
     #[cfg(feature = "shadow")]
-    reference::twin(ts, budget, &got);
+    reference::twin(ts, budget, order, &got);
     got
 }
 
@@ -491,15 +579,16 @@ fn forced_split() -> bool {
     cfg!(feature = "shadow") && std::env::var_os("RDRA_ISH_FORCE_SPLIT").is_some()
 }
 
-/// `reach`, with `Group::of`'s groups split into groups per binding as `refine` says, and no
-/// pool. The cells' order is FORCE's on `Group::of`'s supports either way.
+/// `reach`, with `Group::of`'s groups split into groups per binding as `refine` says, the
+/// cells in `order`, and no pool. The cells' order does not depend on `refine`.
 #[cfg(any(test, feature = "shadow"))]
 pub(super) fn reach_with(
     ts: &TransitionSystem,
     budget: Budget,
     refine: Refine,
+    order: Order,
 ) -> Result<Reached, GaveUp> {
-    reach_refined(ts, budget, refine, None, &mut 0)
+    reach_refined(ts, budget, refine, order, None, &mut 0)
 }
 
 /// `reach_with`, charged to `memory`, with `seen` as `reach_seen` sets it.
@@ -507,6 +596,7 @@ pub(super) fn reach_refined(
     ts: &TransitionSystem,
     budget: Budget,
     refine: Refine,
+    order: Order,
     memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
@@ -521,7 +611,15 @@ pub(super) fn reach_refined(
     let mut scratch = meter.slot(Part::Scratch);
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
-    let layout = Layout::of(ts, &supports);
+    let layout = match order {
+        Order::Actions => Layout::of(ts, &supports),
+        Order::Bindings => {
+            let fine = binding_supports(ts, &groups, &supports);
+            let bytes = (fine.iter()).map(|s| vec::<usize>(s.capacity()) + vec::<Vec<usize>>(1));
+            refused(scratch.set(bytes.sum()))?;
+            Layout::of(ts, &fine)
+        }
+    };
     for g in &mut groups {
         layout.top_down(&mut g.reads);
     }
@@ -731,6 +829,7 @@ pub(super) fn reach_refined(
         held: [asked_slot, learned_slot],
         refined,
         lifted,
+        order,
     })
 }
 
