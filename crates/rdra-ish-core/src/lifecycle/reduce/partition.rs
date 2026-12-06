@@ -325,7 +325,7 @@ impl Classes {
             true => (VarSet::new(), BTreeSet::new()),
             false => (ext.obs_local.clone(), ext.rise_actions()),
         };
-        let (mut sub, mut clean) = raw.reduced_in(&[seed.clone()], caps, cache);
+        let (mut sub, mut clean) = raw.reduced_in(std::slice::from_ref(&seed), caps, cache);
         // A nested reduction kept past `TLA_CELL_BUDGET` (`Caps::cell_budget` off) keeps the
         // inputs of its own S, and may hold one of `ext`'s in its S outside its `obs`
         // (microblog-oidc). Under the budget it is the reduction without those inputs, which
