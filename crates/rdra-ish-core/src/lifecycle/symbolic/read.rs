@@ -105,7 +105,7 @@ impl<'a> View<'a> {
             w.dedup();
         }
         debug_assert!(
-            (r.groups.iter().enumerate()).all(|(g, (act, _))| act.index() == g),
+            (r.groups.iter().enumerate()).all(|(g, (act, _))| act.is_some_and(|a| a.index() == g)),
             "the engine learns one group per action, in action order"
         );
         View {

@@ -1825,9 +1825,9 @@ fn the_symbolic_readers_are_held_to_explicit_bfs() {
     assert!(compared >= 2, "{stderr}");
 }
 
-/// In a `shadow` build with `RDRA_ISH_SYMBOLIC` set, the engine's set and count of each plain
-/// cone it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared
-/// calls: counting_rules has two plain cones.
+/// In a `shadow` build with `RDRA_ISH_SYMBOLIC` set, the engine's set and count of each cone
+/// it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared calls:
+/// counting_rules has two plain cones.
 #[cfg(feature = "shadow")]
 #[test]
 fn the_symbolic_engine_is_held_to_explicit_bfs() {

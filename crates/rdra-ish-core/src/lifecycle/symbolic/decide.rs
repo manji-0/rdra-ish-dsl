@@ -354,7 +354,7 @@ fn twin(
             .collect::<Vec<_>>()
     };
     if run.complete {
-        super::twin(&run, reached);
+        super::set_twin(&run, reached);
     }
     let violated = |pred: &dyn Fn(&StateDiag) -> bool| run.diags.iter().any(|d| pred(&d.diag));
     let checks_hold = !violated(&|d| {
