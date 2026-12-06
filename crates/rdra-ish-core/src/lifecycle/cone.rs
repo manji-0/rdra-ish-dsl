@@ -162,27 +162,39 @@ impl TransitionSystem {
     /// predicate one value under `binding` (the cell harnesses below). The symbolic engine
     /// reads one step of an action at one binding off them (`step_cells`).
     pub(crate) fn pred_cells_at(&self, pred: &Pred, binding: &[u8], out: &mut impl Extend<usize>) {
+        self.pred_cells_bound(pred, binding, &[], out);
+    }
+
+    /// `pred_cells_at` with the first binders fixed at the slots `bound`, as a guard's
+    /// quantifier is when the symbolic engine learns its step at one witness
+    /// (`symbolic/lift.rs`): a slot term at one of them reads that one cell. A binder of a
+    /// quantifier inside `pred` comes after them, and its terms read every slot.
+    pub(crate) fn pred_cells_bound(
+        &self,
+        pred: &Pred,
+        binding: &[u8],
+        bound: &[u8],
+        out: &mut impl Extend<usize>,
+    ) {
         match pred {
             Pred::Forall { entity, body }
             | Pred::Exists { entity, body }
             | Pred::Count { entity, body, .. } => {
                 let at = self.offset(self.entity(*entity).exists);
                 out.extend(at..at + self.slots(*entity));
-                self.pred_cells_at(body, binding, out);
+                self.pred_cells_bound(body, binding, bound, out);
             }
-            Pred::Not(body) => self.pred_cells_at(body, binding, out),
+            Pred::Not(body) => self.pred_cells_bound(body, binding, bound, out),
             Pred::And(parts) | Pred::Or(parts) => {
-                parts
-                    .iter()
-                    .for_each(|p| self.pred_cells_at(p, binding, out));
+                (parts.iter()).for_each(|p| self.pred_cells_bound(p, binding, bound, out));
             }
             Pred::True | Pred::False | Pred::Cmp(..) | Pred::In(..) => {
-                pred.each_term(&mut |t| self.term_cells_at(t, binding, out));
+                pred.each_term(&mut |t| self.term_cells_at(t, binding, bound, out));
             }
         }
     }
 
-    fn term_cells_at(&self, t: &Term, binding: &[u8], out: &mut impl Extend<usize>) {
+    fn term_cells_at(&self, t: &Term, binding: &[u8], bound: &[u8], out: &mut impl Extend<usize>) {
         match t {
             Term::Slot {
                 var,
@@ -190,11 +202,14 @@ impl TransitionSystem {
             } => out.extend([self.offset(*var) + usize::from(binding[usize::from(*p)])]),
             Term::Slot {
                 var,
-                at: At::Bound(_),
-            } => {
-                let at = self.offset(*var);
-                out.extend(at..at + self.slots_of(&self.var(*var).kind));
-            }
+                at: At::Bound(b),
+            } => match bound.get(usize::from(*b)) {
+                Some(&slot) => out.extend([self.offset(*var) + usize::from(slot)]),
+                None => {
+                    let at = self.offset(*var);
+                    out.extend(at..at + self.slots_of(&self.var(*var).kind));
+                }
+            },
             Term::Now => out.extend(self.now.map(|n| self.offset(n))),
             Term::Lit(_) | Term::Int(_) | Term::Index(_) => {}
         }
@@ -210,6 +225,17 @@ impl TransitionSystem {
     /// clock. Two states that agree on these cells have the same moves at `binding`, each
     /// writing the same cells with the same values.
     pub(crate) fn step_cells(&self, action: &Action, binding: &[u8]) -> Vec<usize> {
+        self.step_cells_but(action, binding, |_| false)
+    }
+
+    /// `step_cells` without the cells of the guards `skip` names: the symbolic
+    /// engine adds those of the way it reads them (`symbolic/lift.rs`).
+    pub(crate) fn step_cells_but(
+        &self,
+        action: &Action,
+        binding: &[u8],
+        skip: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
         let mut out = Vec::new();
         for (param, &slot) in action.params.iter().zip(binding) {
             let exists = self.offset(self.entity(param.entity).exists);
@@ -222,8 +248,10 @@ impl TransitionSystem {
                 }
             }
         }
-        for g in &action.guards {
-            self.pred_cells_at(&g.pred, binding, &mut out);
+        for (i, g) in action.guards.iter().enumerate() {
+            if !skip(i) {
+                self.pred_cells_at(&g.pred, binding, &mut out);
+            }
         }
         for eff in &action.effects {
             match eff {

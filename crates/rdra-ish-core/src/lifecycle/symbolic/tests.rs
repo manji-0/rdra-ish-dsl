@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, VecDeque};
 use super::certify::{certify, Failed};
 use super::learn::{reach, reach_with, Budget, GaveUp, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
+use super::read::View;
 use super::saturate::{Rels, Sat};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
 
@@ -204,7 +205,7 @@ fn system(rel: &str) -> TransitionSystem {
 /// every state BFS stores.
 #[test]
 fn the_engine_reaches_what_explicit_bfs_reaches() {
-    let (mut finished, mut split, mut refined) = (0, 0, 0);
+    let (mut finished, mut split, mut refined, mut lifted) = (0, 0, 0, 0);
     for rel in [
         "samples/formal-verification/order.rdra",
         "samples/formal-verification/quantifier_guard.rdra",
@@ -213,13 +214,23 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         "samples/formal-verification/deadlock.rdra",
         "samples/formal-verification/one_to_one_shared.rdra",
         "samples/formal-verification/counting_rules.rdra",
+        // Guards with an `Exists` the engine lifts (`lift.rs`).
+        "crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra",
     ] {
         let ts = system(rel);
         let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
         assert!(run.complete, "{rel}");
-        // `reach`'s own groups; groups split on the way, after some of their moves were
-        // learned; and every action split into groups per binding from the start.
-        for refine in [Refine::Asked(SPLIT_AT), Refine::Asked(2), Refine::Always] {
+        // One group per action; `reach`'s own groups; groups split on the way, after some of
+        // their moves were learned; and every action split into groups per binding and ways
+        // from the start. Each reads the same most moves of a state (`most_moves`).
+        let mut most = Vec::new();
+        for refine in [
+            Refine::Never,
+            Refine::Asked(SPLIT_AT),
+            Refine::Asked(2),
+            Refine::Always,
+        ] {
             let budget = Budget::calls(super::CALL_BUDGET);
             let reached = match reach_with(&ts, budget, refine) {
                 Ok(r) => r,
@@ -231,16 +242,27 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
                 assert!(reached.contains(&s.0), "{rel} {refine:?}: state {i}");
             }
             assert_eq!(certify(&ts, &reached), Ok(()), "{rel} {refine:?}");
+            most.push(View::new(&ts, &reached).most_moves());
             match refine {
                 Refine::Asked(2) => split += reached.refined,
-                Refine::Always => refined += reached.refined,
+                Refine::Always => {
+                    refined += reached.refined;
+                    lifted += reached.lifted;
+                }
                 _ => {}
             }
         }
+        assert!(
+            most.iter().all(|&m| m == most[0]),
+            "{rel}: most moves {most:?}"
+        );
         finished += 1;
     }
-    assert_eq!(finished, 7);
-    assert!(split > 0 && refined > 0);
+    assert_eq!(finished, 9);
+    assert!(
+        split > 0 && refined > 0 && lifted > 0,
+        "{split} {refined} {lifted}"
+    );
 }
 
 /// Past its budget of projections the engine gives up on a system; within it, it finishes.

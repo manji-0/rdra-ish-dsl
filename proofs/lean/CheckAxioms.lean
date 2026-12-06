@@ -676,3 +676,11 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.SymAct.Sys.Bound.local
 #print axioms RdraIsh.SymAct.Refine.next_eq
 #print axioms RdraIsh.SymAct.Refine.reach_eq
+#print axioms RdraIsh.SymAct.Sys.Pred.unbind_eval
+#print axioms RdraIsh.SymAct.Sys.Split.eval_iff
+#print axioms RdraIsh.SymAct.Sys.Split.and_iff
+#print axioms RdraIsh.SymAct.Lift.step_iff
+#print axioms RdraIsh.SymAct.Lift.Split.step_iff
+#print axioms RdraIsh.SymAct.Lift.reader_label
+#print axioms RdraIsh.SymAct.Lift.next_eq
+#print axioms RdraIsh.SymAct.Lift.reach_eq

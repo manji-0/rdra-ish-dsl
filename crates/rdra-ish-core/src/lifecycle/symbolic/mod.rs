@@ -18,6 +18,7 @@ mod certify;
 mod deadlock;
 mod decide;
 mod learn;
+mod lift;
 mod mdd;
 mod order;
 pub(crate) mod partition;
@@ -94,8 +95,8 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
     if stats() {
         let what = match &reached {
             Ok(r) => format!(
-                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} peak_nodes={} relwork={} refined={}",
-                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.peak, r.relwork, r.refined
+                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} peak_nodes={} relwork={} refined={} lifted={}",
+                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.peak, r.relwork, r.refined, r.lifted
             ),
             Err(why) => format!("gave_up={why:?}"),
         };
