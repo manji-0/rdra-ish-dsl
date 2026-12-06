@@ -168,7 +168,8 @@ the set so far:
   lost by more than twice and no cone it won. Halving or doubling any weight, the slack or the
   rate of explicit BFS changes the verdict on no cone where either side won by more than twice.
   It stops cones that would pass the call budget too, sooner: insurance-claim-ops' reduced
-  cones of 0.8 to 4.6 M states after 3 to 18 ms rather than 54 to 156 ms.
+  cones of 0.8 to 4.6 M states after 5 to 10 ms rather than 58 to 162 ms. On the samples the
+  stopped cones cost 4 to 40 ms each before they fall back.
 
 ## Soundness
 
@@ -260,6 +261,22 @@ misses. It also found the invariant violation of the failing sample.
 
 Variable order matters: under the layout order, insurance-claim-ops' largest cone took
 2,490 ms instead of 24.8 ms.
+
+`verify` with the flag off and on, plain and reduced cones decided under the cost guard
+(#743): release build, the `// expect` flags, runs interleaved, median of 3, load 6 to 8.
+
+| Sample | Off | On | Reduced cones decided | Fell back on cost |
+|---|---:|---:|---:|---:|
+| patent-ops | 1.14 s | 1.10 s | 3 | 0 |
+| food-permit-ops | 3.92 s | 2.25 s | 2 | 4 |
+| clinic-ops | 3.32 s | 2.60 s | 6 | 4 |
+| insurance-claim-ops | 7.13 s | 6.81 s | 1 | 3 |
+| oidc-auth, `--instance-count 1 --prove` | 1.82 s | 1.84 s | 0 | 0 |
+| oidc-auth, `--entity ...` | 0.97 s | 0.97 s | 0 | 0 |
+| microblog-oidc | 1.77 s | 1.81 s | 0 | 1 |
+
+Patent-ops' two largest reduced cones (0.2 M and 1.3 M states) are read again by a later
+pass (`shared`) and still run explicitly.
 
 ## Open questions
 

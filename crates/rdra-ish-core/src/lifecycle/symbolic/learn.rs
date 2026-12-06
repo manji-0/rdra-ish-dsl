@@ -64,7 +64,7 @@ pub(crate) enum GaveUp {
 /// cones), and explicit BFS about 1 a state (0.3 to 2.3). The slack lets every cone spend
 /// about 5 ms before the guard compares. On the six large samples it stops every cone where
 /// the engine lost by more than twice (clinic-ops' reduced cones of 8,723 and 38,533 states
-/// among them) within 3 to 48 ms, and no cone where it won; halving or doubling any weight
+/// among them) within 4 to 40 ms, and no cone where it won; halving or doubling any weight
 /// changes the verdict on no cone where either side won by twice. The diagram's nodes are no
 /// term: food-permit-ops' winning cone of 4.8 M states makes 129 k of them, more than its
 /// count in its early rounds.
