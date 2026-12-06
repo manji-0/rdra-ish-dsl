@@ -518,33 +518,103 @@ impl TransitionSystem {
     ) {
         let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
         self.each_enabled(action, plan, masks, s, |params| {
-            if let Some(log) = log {
-                log.borrow_mut().clear();
-            }
-            let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
-                let holds = {
-                    let mut env = Env {
-                        next: Some(next),
-                        ..Env::new(params)
-                    };
-                    plan.post.iter().all(|&g| {
-                        #[cfg(feature = "perf")]
-                        return super::perf::evaluated(super::perf::Kind::Post, || {
-                            self.eval(&action.guards[g].pred, s, &mut env)
-                        });
-                        #[cfg(not(feature = "perf"))]
-                        self.eval(&action.guards[g].pred, s, &mut env)
-                    })
-                };
-                if holds {
-                    #[cfg(any(debug_assertions, feature = "shadow"))]
-                    self.check_writes(act, s, next);
-                    found(act, params, next);
-                }
-            })
-            .logged(log);
-            self.each_successor(action, params, s, next);
+            self.step_at(act, params, s, scratch, log, &mut found);
         });
+    }
+
+    /// Calls `found` with each successor of `act` at the enabled binding `params` from `s`
+    /// whose post-state guards hold, in `each_successor`'s order. With `log`, the binding's
+    /// writes are logged there, the log emptied first.
+    fn step_at(
+        &self,
+        act: ActId,
+        params: &[u8],
+        s: &StateSlice,
+        scratch: &mut State,
+        log: Option<&RefCell<Vec<u32>>>,
+        found: &mut impl FnMut(ActId, &[u8], &mut State),
+    ) {
+        let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
+        if let Some(log) = log {
+            log.borrow_mut().clear();
+        }
+        let next = Successor::start(s, scratch, action, plan, |next: &mut State| {
+            let holds = {
+                let mut env = Env {
+                    next: Some(next),
+                    ..Env::new(params)
+                };
+                plan.post.iter().all(|&g| {
+                    #[cfg(feature = "perf")]
+                    return super::perf::evaluated(super::perf::Kind::Post, || {
+                        self.eval(&action.guards[g].pred, s, &mut env)
+                    });
+                    #[cfg(not(feature = "perf"))]
+                    self.eval(&action.guards[g].pred, s, &mut env)
+                })
+            };
+            if holds {
+                #[cfg(any(debug_assertions, feature = "shadow"))]
+                self.check_writes(act, s, next);
+                found(act, params, next);
+            }
+        })
+        .logged(log);
+        self.each_successor(action, params, s, next);
+    }
+
+    /// Calls `found` with each move of `act` at the one binding `params` from `s`: the moves
+    /// of `each_step` whose binding is `params`, in its order, without walking the others.
+    /// The binding is enabled when each param's slot is one of its `candidate_slots` and the
+    /// pre-state guards hold (`pre_guards_hold`), as `bindings` and `each_enabled` read them.
+    /// The symbolic engine asks one binding of an action at a time (`symbolic/learn.rs`). A
+    /// debug or `shadow` build holds the moves to `each_step`'s at that binding.
+    pub(crate) fn each_bound_move(
+        &self,
+        act: ActId,
+        params: &[u8],
+        s: &StateSlice,
+        scratch: &mut State,
+        mut found: impl FnMut(&[u8], &mut State),
+    ) {
+        let action = &self.actions[act.index()];
+        let candidate = |p: &Param, slot: u8| {
+            let exists = self.entity(p.entity).exists;
+            let at = usize::from(slot);
+            let wanted = p.role.binds_exists();
+            at < self.slots(p.entity)
+                && wanted.is_none_or(|w| s.get(self, exists, at) == w)
+                && (p.role != ParamRole::New
+                    || (0..at).all(|j| s.get(self, exists, j) != Value::ABSENT))
+        };
+        let enabled = params.len() == action.params.len()
+            && (action.params.iter().zip(params)).all(|(p, &slot)| candidate(p, slot))
+            && self.pre_guards_hold(action, s, params);
+        #[cfg(any(debug_assertions, feature = "shadow"))]
+        let mut got: Vec<Box<[u8]>> = Vec::new();
+        if enabled {
+            self.step_at(act, params, s, scratch, None, &mut |_, params, next| {
+                #[cfg(any(debug_assertions, feature = "shadow"))]
+                got.push(next.0.clone());
+                found(params, next)
+            });
+        }
+        #[cfg(any(debug_assertions, feature = "shadow"))]
+        {
+            let mut want: Vec<Box<[u8]>> = Vec::new();
+            let mut masks = Masks::new(self.planned());
+            self.each_step(act, &mut masks, s, scratch, None, |_, at, next| {
+                if at == params {
+                    want.push(next.0.clone());
+                }
+            });
+            assert!(
+                got == want,
+                "shadow: each_bound_move({}, {params:?}) in state {:?}: {got:?}, each_step {want:?}",
+                action.name,
+                &s.0
+            );
+        }
     }
 }
 
