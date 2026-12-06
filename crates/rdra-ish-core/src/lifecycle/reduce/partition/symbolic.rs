@@ -36,7 +36,11 @@ impl Classes {
             Err(why) => {
                 if stats {
                     let states = match why {
-                        NoPartition::Small(n) | NoPartition::OverCap(n) => format!(" states={n}"),
+                        NoPartition::Small(n)
+                        | NoPartition::OverCap(n)
+                        | NoPartition::PastBfs(n) => {
+                            format!(" states={n}")
+                        }
                         _ => String::new(),
                     };
                     eprintln!(
@@ -47,6 +51,11 @@ impl Classes {
                 }
                 return match why {
                     NoPartition::OverCap(_) => Some((Classified::Nothing, true)),
+                    // The explicit run of S stops at `MOST_STATES`, and the cone runs unreduced
+                    // (`Classes::of`), but up to `H` under `--symmetry always`, whose run of S
+                    // may end.
+                    NoPartition::PastBfs(_) if !caps.s_up_to_h => Some((Classified::Nothing, true)),
+                    NoPartition::PastBfs(_) => None,
                     NoPartition::TooLarge => Some((Classified::TooLarge, false)),
                     NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => None,
                 };
@@ -229,6 +238,10 @@ impl Classes {
             }
             Err(NoPartition::Bug(why)) => panic!(
                 "shadow: symbolic::partition: the engine gave up on S, which explicit BFS completed ({}): {why}",
+                at()
+            ),
+            Err(NoPartition::PastBfs(seen)) => panic!(
+                "shadow: symbolic::partition: the engine saw {seen} S states, past what explicit BFS numbers, which completed ({})",
                 at()
             ),
         };

@@ -260,23 +260,51 @@ impl Layout {
 /// What the engine may spend on a system before it gives up.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Budget {
-    /// The most projections it asks of the move generator.
+    /// The most projections it asks of the move generator, whatever the count.
     pub(super) calls: usize,
-    /// Whether the cost guard applies (`over_cost`).
+    /// The count up to which the projections it may ask grow with the count of the set
+    /// (`calls_at`); 0 for none.
+    pub(super) grows_to: u128,
+    /// Whether the cost guard applies (`over_cost`) while the set holds at most `MOST_STATES`.
     pub(super) cost: bool,
 }
 
 impl Budget {
-    /// A cone's run: the call budget and the cost guard.
-    pub(super) const RUN: Budget = Budget {
-        calls: super::CALL_BUDGET,
-        cost: true,
-    };
+    /// A cone's run under a state cap of `states`: the call budget, grown with the count up
+    /// to that cap, past which the cone falls back whatever the engine finds, and the cost
+    /// guard.
+    pub(super) fn run(states: usize) -> Budget {
+        Budget {
+            calls: super::CALL_BUDGET,
+            grows_to: states as u128,
+            cost: true,
+        }
+    }
 
     /// `calls` projections, without the cost guard: what the tests of the set give it.
     #[cfg(test)]
     pub(super) fn calls(calls: usize) -> Budget {
-        Budget { calls, cost: false }
+        Budget {
+            calls,
+            grows_to: 0,
+            cost: false,
+        }
+    }
+
+    /// The most projections the engine may have asked once its set holds `count` states:
+    /// `calls`, or one per `STATES_PER_CALL` of them, counted up to `grows_to`, up to
+    /// `MOST_CALLS`, when that is more. The set only grows and holds reachable states alone,
+    /// so the budget only grows, and a cone the budget lets past `calls` has at least
+    /// `STATES_PER_CALL` states per projection asked.
+    pub(super) fn calls_at(&self, count: u128) -> u128 {
+        let grown = count.min(self.grows_to) / super::STATES_PER_CALL;
+        (self.calls as u128).max(grown.min(super::MOST_CALLS as u128))
+    }
+
+    /// Whether the cost guard applies at `count` states. Past `MOST_STATES` explicit BFS cannot
+    /// end, so no run of it is faster than the engine's.
+    fn guards(&self, count: u128) -> bool {
+        self.cost && count <= crate::lifecycle::explore::MOST_STATES as u128
     }
 }
 
@@ -284,6 +312,17 @@ impl Budget {
 /// the move generator, or past its cost guard (`over_cost`), among others. The set of a reduced
 /// system is that of its reduced run, whose states explicit BFS counts.
 pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, GaveUp> {
+    reach_seen(ts, budget, &mut 0)
+}
+
+/// `reach`, with `seen` set to the count of each set the engine saturated before the next round.
+/// Every state of such a set is reachable, so when the engine gives up `seen` is a lower bound of
+/// the reachable count.
+pub(super) fn reach_seen(
+    ts: &TransitionSystem,
+    budget: Budget,
+    seen: &mut u128,
+) -> Result<Reached, GaveUp> {
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
     let layout = Layout::of(ts, &supports);
@@ -330,6 +369,7 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         }
         rounds += 1;
         let count = m.count(cur).ok_or(GaveUp::Count)?;
+        *seen = count;
         let mut fresh = 0usize;
         for (gi, g) in groups.iter_mut().enumerate() {
             let (p, root) = projection(&m, cur, &g.reads, &layout.level_of);
@@ -339,10 +379,10 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
             // The set only grows, so every projection asked before is one of these.
             let new = p.count(root).ok_or(GaveUp::Count)? - g.asked.len() as u128;
             let asking = (calls + fresh) as u128 + new;
-            if asking > budget.calls as u128 {
+            if asking > budget.calls_at(count) {
                 return Err(GaveUp::Budget);
             }
-            if budget.cost && over_cost(asking, relwork, count) {
+            if budget.guards(count) && over_cost(asking, relwork, count) {
                 return Err(GaveUp::Cost);
             }
             for key in p.rows(root) {
@@ -366,7 +406,7 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         relwork += (learner.events.iter())
             .map(|e| (e.tuples.len() * (groups[e.group].reads.len() + e.written.len())) as u128)
             .sum::<u128>();
-        if budget.cost && over_cost(calls as u128, relwork, count) {
+        if budget.guards(count) && over_cost(calls as u128, relwork, count) {
             return Err(GaveUp::Cost);
         }
         rels = Rels::new();

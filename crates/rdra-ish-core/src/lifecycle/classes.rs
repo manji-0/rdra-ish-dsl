@@ -357,7 +357,8 @@ impl TransitionSystem {
         use super::explore::RunEnd;
         use crate::shadow::{compared, skipped, Skip, Twin};
 
-        if run.end() == RunEnd::Capped {
+        // A run decided from the symbolic set stores no states to hold the twin's to.
+        if run.end() == RunEnd::Capped || run.decided_from_set() {
             return;
         }
         // A run the entity pass shares runs to the end with every check, under no caps the

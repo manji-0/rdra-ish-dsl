@@ -203,6 +203,17 @@
   `--max-states` above `u32::MAX` now bounds the cones the engine decides, and one under a
   cone's count leaves that cone to explicit BFS, which stops there as before.
 
+- More cones past 4294967295 states get a verdict from `verify`'s symbolic engine. A safety
+  cone whose system an entity cone shares, which explicit BFS ran in the entity pass for both,
+  is decided from the engine's set: oidc-auth's `Cone_Forbidden_Interaction_1` at
+  `--entity Interaction --instance-count 2` now prints `ok (17054689965 states)` in about
+  13 s, where it printed nothing in 150 s. The engine's call budget grows with the states it
+  has counted, from 50,000 calls to one per 5,000 states, up to 10 M, so that a cone too large
+  for explicit BFS can finish; the cost guard still sends a smaller cone to explicit BFS when
+  that is faster. A reduction whose sub-lifecycle the engine counts past that limit without
+  classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
+  explicitly until it stops there. A cone up to that count prints what it printed before.
+
 - The default memory limits rise: `check`, `states` and the generators run within `6GiB`
   (was `4GiB`), and `verify` within `20GiB` (was `16GiB`; BFS takes `10GiB` of it under
   `--with-tlc`). `memory` under `[check]` or `[verify]` in `rdra.toml`, and `--memory`, still

@@ -483,3 +483,41 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
     }
     assert!(decided > 0, "no reduced cone decided");
 }
+
+/// A cone's call budget grows with the count of its set, one projection per `STATES_PER_CALL`
+/// states up to `MOST_CALLS`, but no further than the run's state cap, past which the cone
+/// falls back whatever the engine finds.
+#[test]
+fn the_call_budget_grows_with_the_count_up_to_the_state_cap() {
+    let (flat, per, most) = (
+        super::CALL_BUDGET as u128,
+        super::STATES_PER_CALL,
+        super::MOST_CALLS as u128,
+    );
+    let open = Budget::run(usize::MAX);
+    assert_eq!(open.calls_at(0), flat);
+    assert_eq!(open.calls_at(per * flat), flat);
+    assert_eq!(open.calls_at(per * 1_000_000), 1_000_000);
+    assert_eq!(open.calls_at(u128::MAX), most);
+    assert_eq!(Budget::run(100).calls_at(u128::MAX), flat);
+    assert_eq!(Budget::calls(7).calls_at(u128::MAX), 7);
+}
+
+/// When the engine gives up, the count it last saw is that of a set of reachable states, at
+/// most the whole count, and the whole count once it finishes.
+#[test]
+fn the_engine_sees_a_lower_bound_of_the_count_when_it_gives_up() {
+    let ts = system("samples/formal-verification/order.rdra");
+    let whole = reach(&ts, Budget::calls(super::CALL_BUDGET)).expect("within the budget");
+    let initial = ts.initial_states().len() as u128;
+    for (calls, most) in [(1, initial), (whole.calls - 1, whole.count)] {
+        let mut seen = 0;
+        let got = super::learn::reach_seen(&ts, Budget::calls(calls), &mut seen);
+        assert_eq!(got.err(), Some(GaveUp::Budget), "{calls} calls");
+        assert!(0 < seen && seen <= most, "{calls} calls: {seen} of {most}");
+    }
+    let mut seen = 0;
+    super::learn::reach_seen(&ts, Budget::calls(whole.calls), &mut seen).expect("at the budget");
+    assert_eq!(seen, whole.count);
+    assert!(initial < whole.count);
+}
