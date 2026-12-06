@@ -1854,6 +1854,33 @@ fn the_symbolic_readers_of_a_reduced_cone_are_held_to_explicit_bfs() {
     assert!(compared >= 1, "{stderr}");
 }
 
+/// In a `shadow` build, the partition of each S run that `Classes::of` computes from the
+/// engine's set is held to the explicit partition (`symbolic_partition`): its blocks, `init`,
+/// class moves, rises and loop marks. cone_fold_key_dropped's reduced cones have S runs.
+#[cfg(feature = "shadow")]
+#[test]
+fn the_symbolic_partition_of_s_is_held_to_the_explicit_one() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/engine_corpus/cone_fold_key_dropped.rdra");
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .env_remove("RDRA_TLC_JAR")
+        .env("RDRA_ISH_SHADOW_STATS", "1")
+        .args(["verify", "--no-prove"])
+        .arg(&model)
+        .output()
+        .expect("rdra-ish runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // The model has findings; a twin that disagrees panics.
+    assert_ne!(out.status.code(), Some(101), "{stderr}");
+    let compared: u64 = stderr
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("symbolic_partition="))
+        .and_then(|counts| counts.split('/').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no symbolic_partition count: {stderr}"));
+    assert!(compared >= 1, "{stderr}");
+}
+
 /// In a `shadow` build, with the symbolic engine on as by default, the engine's set and count of
 /// each cone it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared
 /// calls: counting_rules has two plain cones.

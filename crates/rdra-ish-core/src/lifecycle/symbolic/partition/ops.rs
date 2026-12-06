@@ -1,0 +1,326 @@
+//! The operations of one refinement round on the map diagrams: pointwise combination, union,
+//! the preimage of a block map under a relation, the semi-naive step of `W`, and the cycle
+//! check of the loop marks.
+
+use crate::fasthash::FastMap;
+use crate::lifecycle::narrow::id32;
+
+use super::store::*;
+
+#[derive(Clone)]
+pub(super) struct Refine {
+    /// W's later steps read the inert successors alone.
+    pub(super) inert_only: bool,
+    pub(super) m: Maps,
+    pub(super) sets: Sets,
+    pub(super) tuples: Tuples,
+    pub(super) tries: Vec<Trie>,
+    pub(super) top: usize,
+}
+
+impl Refine {
+    /// Applies `f` to the leaves of `a` and `b` (maps at `lvl`), memoized in `memo`.
+    pub(super) fn apply2(
+        &mut self,
+        a: u32,
+        b: u32,
+        lvl: usize,
+        f: &mut dyn FnMut(&mut Sets, &mut Tuples, u32, u32) -> u32,
+        memo: &mut FastMap<(u32, u32), u32>,
+    ) -> u32 {
+        if a == ZERO {
+            // Leaf 0 of the partition: no state.
+            return ZERO;
+        }
+        if let Some(r) = memo.get(&(a, b)) {
+            return *r;
+        }
+        let d = self.m.dom[lvl];
+        let mut ch = Vec::with_capacity(d);
+        for v in 0..d {
+            let (x, y) = (self.m.kid(a, v), self.m.kid(b, v));
+            let r = match lvl {
+                0 => match x {
+                    0 => 0,
+                    _ => f(&mut self.sets, &mut self.tuples, x, y),
+                },
+                _ => self.apply2(x, y, lvl - 1, f, memo),
+            };
+            ch.push(r);
+        }
+        let r = self.m.mk(lvl, &ch);
+        memo.insert((a, b), r);
+        r
+    }
+
+    /// The union of two set maps at `lvl`.
+    pub(super) fn union(
+        &mut self,
+        a: u32,
+        b: u32,
+        lvl: usize,
+        memo: &mut FastMap<(u32, u32), u32>,
+    ) -> u32 {
+        if a == b || b == ZERO {
+            return a;
+        }
+        if a == ZERO {
+            return b;
+        }
+        let key = (a.min(b), a.max(b));
+        if let Some(r) = memo.get(&key) {
+            return *r;
+        }
+        let d = self.m.dom[lvl];
+        let mut ch = Vec::with_capacity(d);
+        for v in 0..d {
+            let (x, y) = (self.m.kid(a, v), self.m.kid(b, v));
+            ch.push(match lvl {
+                0 => self.sets.union(x, y),
+                _ => self.union(x, y, lvl - 1, memo),
+            });
+        }
+        let r = self.m.mk(lvl, &ch);
+        memo.insert(key, r);
+        r
+    }
+
+    /// The map at `lvl` that gives each row the set of `lift`ed leaves `z` gives its
+    /// successors by trie node `tn`.
+    pub(super) fn pre(&mut self, t: usize, tn: u32, z: u32, lvl: usize, memo: &mut Memo) -> u32 {
+        if z == ZERO {
+            return ZERO;
+        }
+        if tn == END {
+            if let Some(r) = memo.lift.get(&z) {
+                return *r;
+            }
+            let d = self.m.dom[lvl];
+            let mut ch = Vec::with_capacity(d);
+            for v in 0..d {
+                let k = self.m.kid(z, v);
+                ch.push(match lvl {
+                    0 => match k {
+                        0 => 0,
+                        _ => self.sets.one(k),
+                    },
+                    _ => self.pre(t, END, k, lvl - 1, memo),
+                });
+            }
+            let r = self.m.mk(lvl, &ch);
+            memo.lift.insert(z, r);
+            return r;
+        }
+        if let Some(r) = memo.pre.get(&(id32(t), tn, z)) {
+            return *r;
+        }
+        let d = self.m.dom[lvl];
+        let (tl, _) = &self.tries[t].nodes[tn as usize];
+        let r = if *tl < lvl {
+            let mut ch = Vec::with_capacity(d);
+            for v in 0..d {
+                let k = self.m.kid(z, v);
+                ch.push(self.pre(t, tn, k, lvl - 1, memo));
+            }
+            self.m.mk(lvl, &ch)
+        } else {
+            debug_assert_eq!(*tl, lvl);
+            let entries = self.tries[t].nodes[tn as usize].1.clone();
+            let mut ch = vec![0u32; d];
+            for (src, tgt, next) in entries {
+                let vs = match src {
+                    Some(v) => usize::from(v)..usize::from(v) + 1,
+                    None => 0..d,
+                };
+                for v in vs {
+                    let target = tgt.map_or(v, usize::from);
+                    let k = self.m.kid(z, target);
+                    let sub = match lvl {
+                        0 => {
+                            debug_assert_eq!(next, END);
+                            match k {
+                                0 => 0,
+                                _ => self.sets.one(k),
+                            }
+                        }
+                        _ => self.pre(t, next, k, lvl - 1, memo),
+                    };
+                    ch[v] = match lvl {
+                        0 => self.sets.union(ch[v], sub),
+                        _ => self.union(ch[v], sub, lvl - 1, &mut memo.union),
+                    };
+                }
+            }
+            self.m.mk(lvl, &ch)
+        };
+        memo.pre.insert((id32(t), tn, z), r);
+        r
+    }
+
+    /// The leaf of W's step for a source in block `p` and a successor whose (block, W) is
+    /// `pair`: the successor's W inside the block, its block outside it.
+    pub(super) fn g(&mut self, p: u32, pair: u32) -> u32 {
+        if p == 0 || pair == 0 {
+            return 0;
+        }
+        let [q, wq, _] = self.tuples.of[pair as usize];
+        match (q == p, self.inert_only) {
+            (true, _) => wq,
+            (false, false) => self.sets.one(q),
+            (false, true) => 0,
+        }
+    }
+
+    /// The map at `lvl` of the blocks each row with block map `ps` adds to its W by trie
+    /// `t`'s node `tn`, its successors' (block, W) given by `z`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn wstep(
+        &mut self,
+        t: usize,
+        tn: u32,
+        ps: u32,
+        z: u32,
+        lvl: usize,
+        memo: &mut FastMap<(u32, u32, u32, u32), u32>,
+        umemo: &mut FastMap<(u32, u32), u32>,
+    ) -> u32 {
+        if ps == ZERO || z == ZERO {
+            return ZERO;
+        }
+        if let Some(r) = memo.get(&(id32(t), tn, ps, z)) {
+            return *r;
+        }
+        let d = self.m.dom[lvl];
+        let identity = tn == END || self.tries[t].nodes[tn as usize].0 < lvl;
+        let r = if identity {
+            let mut ch = Vec::with_capacity(d);
+            for v in 0..d {
+                let (a, b) = (self.m.kid(ps, v), self.m.kid(z, v));
+                ch.push(match lvl {
+                    0 => self.g(a, b),
+                    _ => self.wstep(t, tn, a, b, lvl - 1, memo, umemo),
+                });
+            }
+            self.m.mk(lvl, &ch)
+        } else {
+            let entries = self.tries[t].nodes[tn as usize].1.clone();
+            let mut ch = vec![0u32; d];
+            for (src, tgt, next) in entries {
+                let vs = match src {
+                    Some(v) => usize::from(v)..usize::from(v) + 1,
+                    None => 0..d,
+                };
+                for v in vs {
+                    let target = tgt.map_or(v, usize::from);
+                    let (a, b) = (self.m.kid(ps, v), self.m.kid(z, target));
+                    if a == 0 || b == 0 {
+                        continue;
+                    }
+                    let sub = match lvl {
+                        0 => self.g(a, b),
+                        _ => self.wstep(t, next, a, b, lvl - 1, memo, umemo),
+                    };
+                    ch[v] = match lvl {
+                        0 => self.sets.union(ch[v], sub),
+                        _ => self.union(ch[v], sub, lvl - 1, umemo),
+                    };
+                }
+            }
+            self.m.mk(lvl, &ch)
+        };
+        memo.insert((id32(t), tn, ps, z), r);
+        r
+    }
+
+    /// The union over `which` tries of `pre` of `z`.
+    pub(super) fn pre_all(&mut self, which: &[usize], z: u32) -> u32 {
+        let mut memo = Memo::default();
+        let mut acc = ZERO;
+        for &t in which {
+            let root = self.tries[t].root;
+            if root == END {
+                continue;
+            }
+            let r = self.pre(t, root, z, self.top, &mut memo);
+            acc = self.union(acc, r, self.top, &mut memo.union);
+        }
+        acc
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Memo {
+    pub(super) pre: FastMap<(u32, u32, u32), u32>,
+    pub(super) lift: FastMap<u32, u32>,
+    pub(super) union: FastMap<(u32, u32), u32>,
+}
+
+impl Refine {
+    /// The map at `lvl` that holds set `{1}` where a row of `ps` (its block, 0 outside) has a
+    /// successor by trie `t`'s node `tn` that differs from it and is in the same block by `z`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn cyc(
+        &mut self,
+        t: usize,
+        tn: u32,
+        ps: u32,
+        z: u32,
+        lvl: usize,
+        differs: bool,
+        memo: &mut FastMap<(u32, u32, u32, u32, bool), u32>,
+        umemo: &mut FastMap<(u32, u32), u32>,
+    ) -> u32 {
+        if ps == ZERO || z == ZERO {
+            return ZERO;
+        }
+        if let Some(r) = memo.get(&(id32(t), tn, ps, z, differs)) {
+            return *r;
+        }
+        let d = self.m.dom[lvl];
+        let identity = tn == END || self.tries[t].nodes[tn as usize].0 < lvl;
+        let leaf =
+            |sets: &mut Sets, a: u32, b: u32, differs: bool| match a != 0 && a == b && differs {
+                true => sets.one(1),
+                false => 0,
+            };
+        let r = if identity {
+            let mut ch = Vec::with_capacity(d);
+            for v in 0..d {
+                let (a, b) = (self.m.kid(ps, v), self.m.kid(z, v));
+                ch.push(match lvl {
+                    0 => leaf(&mut self.sets, a, b, differs),
+                    _ => self.cyc(t, tn, a, b, lvl - 1, differs, memo, umemo),
+                });
+            }
+            self.m.mk(lvl, &ch)
+        } else {
+            let entries = self.tries[t].nodes[tn as usize].1.clone();
+            let mut ch = vec![0u32; d];
+            for (src, tgt, next) in entries {
+                let vs = match src {
+                    Some(v) => usize::from(v)..usize::from(v) + 1,
+                    None => 0..d,
+                };
+                for v in vs {
+                    let target = tgt.map_or(v, usize::from);
+                    let (a, b) = (self.m.kid(ps, v), self.m.kid(z, target));
+                    if a == 0 || b == 0 {
+                        continue;
+                    }
+                    let now = differs || target != v;
+                    let sub = match lvl {
+                        0 => leaf(&mut self.sets, a, b, now),
+                        _ => self.cyc(t, next, a, b, lvl - 1, now, memo, umemo),
+                    };
+                    ch[v] = match lvl {
+                        0 => self.sets.union(ch[v], sub),
+                        _ => self.union(ch[v], sub, lvl - 1, umemo),
+                    };
+                }
+            }
+            self.m.mk(lvl, &ch)
+        };
+        memo.insert((id32(t), tn, ps, z, differs), r);
+        r
+    }
+}

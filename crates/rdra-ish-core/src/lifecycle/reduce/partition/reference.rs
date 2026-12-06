@@ -28,7 +28,7 @@ use crate::lifecycle::{cone::VarSet, explore::ComponentRun, expr::State, Transit
 /// worklist. Their time follows the number of sweeps, which the state count does not
 /// bound, so nothing past the measured sizes is known to be cheap.
 #[cfg(all(feature = "shadow", not(test)))]
-const SHADOW_CAP: usize = 2_500_000;
+pub(super) const SHADOW_CAP: usize = 2_500_000;
 
 /// Whether `blocks` is a partition the reduction may use (claim A8): it refines `initial`, it is
 /// divergence-blind stuttering stable under the silent edges (a sweep of

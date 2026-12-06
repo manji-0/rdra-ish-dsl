@@ -6,7 +6,8 @@
 Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon split (#736,
 #743) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
 engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard.
-`RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. The later stages
+`RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3's partition
+is built as a `shadow` twin only. The later stages
 are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
@@ -26,6 +27,7 @@ build the engine.
 - [When the engine decides and when it falls back](#when-the-engine-decides-and-when-it-falls-back)
 - [Soundness](#soundness)
 - [Stages](#stages)
+- [Stage 3: the partition](#stage-3-the-partition)
 - [Evidence](#evidence)
 - [Open questions](#open-questions)
 
@@ -262,8 +264,260 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
    and insurance-claim-ops.
    `RDRA_ISH_SYMBOLIC=0` keeps explicit BFS reachable for comparing and debugging; CI's shadow
    job runs its per-twin counts with the engine off and the samples with it on.
-3. **Any valid trace.** A separate PR that prints a counterexample found by the engine. This
+3. **The partition.** The S runs of the reduction and the quotient read off them, from the
+   engine's set. See [Stage 3: the partition](#stage-3-the-partition).
+4. **Any valid trace.** A separate PR that prints a counterexample found by the engine. This
    moves insurance-claim-ops' deadlock cone (48% of its BFS CPU) to the engine.
+
+## Stage 3: the partition
+
+<!-- constrained-by #owner-decisions -->
+
+Stage 2 measured the samples at `--instance-count 3`. Four of the five domain samples never
+finish, and the cones are not the first cause. The reduction's S runs are: `Classes::of`
+explores the extended sub-lifecycle explicitly (`QuotientCache::run_of_s`), and on
+food-permit-ops those runs reached 234.9 M states and 28 GB before the run was killed (#237).
+The engine holds the same systems in a fraction of a second: food-permit-ops' S at three
+instances reach 6.2 × 10^12 states, and `reach` finishes that one in 0.6 to 0.8 s. Stage 3
+computes the partition from that set, so that no S run is explicit.
+
+Status: the refinement (`symbolic/partition/`), its `shadow` twin in `Classes::of`, and the
+route past `S_SYMBOLIC_STATES` are built. No sample's S takes the route at its `// expect`
+flags. [What it unlocks](#what-it-unlocks) says what still stops the samples at three
+instances.
+
+### What `Classes::of` computes, and what the cone reads
+
+`Classes::of` runs S (the extended sub-lifecycle under its own nested reduction) and reads
+these off the run (`partition.rs`, `draft`):
+
+| Part | Explicit today | Read by |
+|---|---|---|
+| The blocks | `quotient_blocks` on the run's silent edges and rises, from the `obs` and input labels | everything below |
+| Class numbers and representatives | each block's first state in BFS discovery order | the reduced cone's states (S cells hold the representative), TLA+ tables, `lift` |
+| `init` | each initial S state's class | the reduced cone's initial states |
+| Class moves | each `(class, action, params, class)` once, in the order the run's edges show it | the reduced move function |
+| Rises | the representative's rise edges, keyed by the inputs they leave | `recanon` |
+| Loop marks | a silent cycle inside a class, or an inner class that can loop | `can_loop`, fairness on reduced cones |
+| Fault checks | `stable`, `rise_faults`, `loop_faults` over every edge | `Untrusted` |
+
+The reduced cone's count depends on the blocks as sets, `init`, the class moves and the
+rises, and not on which state represents a class or on the order of the moves. A1 therefore
+holds when the symbolic partition has the explicit one's blocks.
+
+### The partition, symbolically
+
+The blocks are the coarsest partition that refines the labels, is divergence-blind stuttering
+stable under the silent moves, and is strongly stable under the rises
+(`reference::stable`). That partition is unique, so a different algorithm that computes it
+has the same blocks.
+
+Stage 3 computes it by signature refinement (Blom and Orzan's branching signature) over map
+diagrams: an MDD on the engine's levels whose terminals are values instead of `0` and `1`.
+
+- **Relations.** Each group's learned events (`learn::Event`) become one trie over the cells
+  the group reads and writes: per projection the values it writes. A trie is the silent side
+  or the rise side by `Extended::rise` of the event's action (a class move's action is in its
+  binding).
+- **Labels.** The map from each reachable row to its projection onto `obs` and the inputs,
+  numbered.
+- **One round.** With `P` the map from each row to its block:
+  - `W(s)`, the blocks other than `P(s)` that `s` enters by a silent move after a silent path
+    inside its block, is a least fixpoint. The first step adds each state's exits; each later
+    step adds what grew in the inert successors in the step before (semi-naive).
+  - `R(s)` is the set of blocks `s` enters by one rise.
+  - The next `P` numbers each distinct `(P(s), W(s), R(s))`.
+- The rounds stop when one splits no block. That last round is the stability check of
+  `reference::stable`, read symbolically.
+
+### Classes and representatives
+
+The blocks are the explicit ones, but explicit BFS's numbering is not available without its
+run. The symbolic route numbers the classes in the order of each block's least row in the
+engine's level order, and that row is the representative. Class moves are listed per learned
+event, in the order the engine learned the events. This is what the up-to-`H` route already
+does after a memory stop (`Classes::up_to_h`): the same classes, other numbers and
+representatives.
+
+So the counts stay, but these parts of the output may differ from a run that took the explicit
+route:
+
+- the TLA+ class tables: numbering, the representatives' values, the order of the moves;
+- a lifted counterexample, whose S path starts at another representative.
+
+Owner decision 4 allows the second. The first is why the route runs only where the explicit
+one is not taken: see [When the symbolic route runs](#when-the-symbolic-route-runs).
+
+The rest comes from the set:
+
+- `init`: each initial S state, canonicalized for the inner reduction as today, looked up in
+  `P`.
+- Class moves: per silent event, the pairs `(P(s), P(t))` with `P(s) ≠ P(t)`.
+- Rises: the engine's rise events applied to each representative, self-loops included, as
+  explicit BFS keeps a representative's self-loop rise.
+- Loop marks: the greatest fixpoint of the states with a silent successor in the same block
+  that differs from them; a block that keeps a state can loop. So can a block with a row
+  whose inner class can loop: the blocks of the rows whose inner key (the inner S cells and
+  the inner inputs the bits read) names such a class.
+
+### When the symbolic route runs
+
+The rule must not depend on the machine, so not on a memory stop. With the engine on,
+`Classes::of` runs S explicitly under a state cap of `S_SYMBOLIC_STATES`. An S within the cap
+completes that run and is read as before. An S that reaches the cap is handed to the engine,
+and the symbolic route runs when the engine finishes S under its call budget and the
+refinement finishes. Otherwise S runs again explicitly without the cap:
+
+- the engine gives up (budget, nodes, `Inexact`, `Class`);
+- the refinement passes its node cap.
+
+At the samples' default bounds the largest S has 2,153,635 states (clinic-ops), so
+`S_SYMBOLIC_STATES = 4,000,000` leaves every sample on the explicit route: its output is
+unchanged, and so are its wall time and RSS, since the engine never runs on an S within the
+cap. An earlier version ran the engine on every S first, which cost insurance-claim-ops 8 s
+(two S of 633,787 states at 4.3 s each). An S past the cap pays for 4 M explicit states
+before the engine starts. A model whose S passes 4 M states at default bounds takes the new
+route and may print other TLA+ tables than today.
+
+The owner accepted that case (2026-12-06): the counts stay, and class numbers,
+representatives, TLA+ tables and lifted traces may differ above the threshold.
+`RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=<states>` moves the threshold; `0` forces the route onto
+every S the engine finishes, which is how A1 is checked on the samples.
+
+### Fault checks and the certificate
+
+The explicit route checks the partition and the tables against every edge of the run
+(`reference::stable`, `marking_splits_nothing`, `hypotheses::rise_faults`, `loop_faults`).
+The symbolic route has no edge list. Its checks:
+
+- **Stability.** The last round of the refinement splits nothing, and recomputes `W` and `R`
+  from the relations. This is the same code that refined, so it is not independent. The
+  independent check is the twin below.
+- **Rises.** `rise_function`: each rise of a representative keyed by its inputs enters one
+  class; otherwise the classes are `Untrusted` and the cone is decided unreduced. Not built:
+  the stage check of `rise_faults` on each representative's rises, and `succ_covers` per
+  learned rise tuple.
+- **Loops.** `loop_faults` reads the same fixpoint the marks come from, so it adds nothing; it
+  is dropped on this route.
+
+### The `shadow` twin
+
+The explicit partition is the twin. In a `shadow` build, for every S run that explicit BFS
+completes under `reference::SHADOW_CAP` (2.5 M states), the symbolic route runs beside it and
+`Classes::of` panics with `shadow: symbolic::partition:` unless:
+
+- the blocks are the same partition: every explicit state is in the set, and its explicit
+  class and its symbolic class map one to one;
+- the class moves, rises, `init` and loop marks are equal once each symbolic class is mapped
+  to the explicit class with the same block.
+
+`RDRA_ISH_SHADOW_STATS=1` counts the comparisons (`symbolic_partition`). The planted bug drops
+the rise signature from a round; the twin catches it on food-permit-ops at default bounds,
+whose S have rises.
+
+### Lift
+
+`lift` runs S again explicitly to find a class move's S path (`lift.rs`), and it still does on
+a cone reduced by the symbolic route. It needs no change for that route: it maps each class
+to an explicit block through the class's representative (`rep_blocks`), and a symbolic
+representative is a reachable state of S, so it is in the run. The cost is the explicit S
+run the route skipped, paid only when a reduced cone has a trace to print, where the explicit
+route pays it for every reduction. At default bounds no sample takes the route, so no lift
+changes. Above the threshold a lift of an S of 10^9 states or more will not finish.
+
+A lift that does not run S: search S from the concrete state by BFS restricted to the moves
+of the class it is in, until it reaches a state with the move, reading blocks from `P`. That
+search is bounded by one class's states, not by S. Not built.
+
+### Measurements
+
+Release build, the 18-core development machine at load 5 to 14, `RDRA_JOBS` default. The
+end-to-end runs used a probe build that routed every S symbolically; the probe is not on the
+branch.
+
+- **The twin at default bounds.** Every `verify` line of `samples.txt` (49) in a `shadow`
+  build: 118 S runs compared (`symbolic_partition=118/0/0`), none skipped or stopped. Two
+  planted bugs are caught: a round without the rise signature (food-permit-ops) and no inner
+  loop marks (microblog-oidc). The corpus (`engine_corpus`) was not run.
+- **A1 at default bounds.** On the prototype before the semi-naive step, with every S of
+  every sample routed symbolically (49 `verify` lines of `samples.txt`): stdout and exit
+  status are byte-identical to the explicit route, insurance-claim-ops' lifted deadlock trace
+  included.
+- **Food-permit-ops at three instances**, per S, in two regimes. With `TLA_CELL_BUDGET` as
+  it is, the reductions with inputs over 28,944 and 51,200 classes are rejected and retried
+  without inputs, with 40 classes, and the outer S nest over that weaker inner reduction.
+  With the budget lifted (probe only) they nest over the 51,200-class one. "Classes read" is
+  the time to read the class moves, rises and marks off the partition, which the prototype
+  does per representative; the 1.0 × 10^9 S is refined by three cones at once.
+
+  | Regime | S states | Classes | Engine set | Refinement | Classes read | Explicit S run |
+  |---|---:|---:|---:|---:|---:|---|
+  | both | 40,236,992 | 28,928 | 80 ms | 0.9 s | 1.0 s | finishes, same blocks |
+  | both | 1,005,924,920 | 28,944 | 0.25 s | 27 s | 19 s | did not finish |
+  | both | 2,595,279,360 | 51,200 | 0.12 s | 13 s | 9 s | did not finish |
+  | budget as is | 277,991,202,600 | | 0.25 s | `NODE_CAP` at 170 s | | not run |
+  | budget as is | 6,216,048,171,830 | 3,536 | 0.6 s | 170 s | 70 s | not run |
+  | budget lifted | 8,544,400 | 43,952 | 0.47 s | 35 s | 16 s | not run |
+  | budget lifted | 199,716,485 | 3,536 | 1.3 s | 45 s | 23 s | not run |
+
+- **Clinic-ops at three instances**, with the cell budget as it is (not run lifted). The
+  engine finishes every S (up to 1.9 × 10^11 states,
+  10 s). The refinement finishes all but two (52,717 classes on 193,377,764,480 states in
+  38 s); the two S of 185,877,418,464 states, whose labels alone number 57,580, pass
+  `NODE_CAP` at 165 s. Reading the classes per representative took 375 and 385 s on the
+  38,136- and 52,717-class partitions, and both pass the cell budget (953,400 and 1,423,359
+  cells). The run was killed at the 16 GB cap at 775 s, with two stores at `NODE_CAP` among
+  what it held; 5 cones were decided from the set and 14 fell back to explicit BFS.
+
+### What it unlocks
+
+Nothing at three instances, on its own. Food-permit-ops shows the two limits behind the
+partition:
+
+1. **The TLA+ cell budget.** The inner reductions with inputs have 28,944 and 51,200
+   classes, 665,712 and 1,792,000 cells against `TLA_CELL_BUDGET`'s 530,000. Each is retried
+   without inputs, with 40 classes, and an outer S nested over that weaker reduction grows
+   from 8,544,400 states to 277,991,202,600, whose refinement passes `NODE_CAP`. The run was
+   killed at the 16 GB cap at 461 s, holding two stores at `NODE_CAP`; of its cones 5 were
+   decided from the set, and 6 fell back to explicit BFS (4 reduced, 2 plain).
+2. **The reduced cones.** With the budget lifted (probe only), every partition is accepted (at
+   most 51,200 classes and 1,792,000 cells), and every S refines. The engine stops at its
+   default guards on the six reduced cones (three on the cost guard, three on the call
+   budget, each within 200 ms), and the run was killed at the 16 GB cap at 187 s, about a
+   minute after the cones started, in explicit BFS. How many states those cones have was not
+   measured.
+
+Both limits were then measured with the owner's decisions of 2026-12-06 (the cell budget no
+longer binds a `verify` that writes no module, #747) and with the engine's guards on cones
+lifted (probe only: 200 M calls, no cost guard, 30 M nodes), killed at a 32 GB cap:
+
+- **Food-permit-ops.** Every S partition is accepted. Of the six reduced cones, the engine
+  decides four: 140,348 states in 1.9 s (4,197 calls), 52,648 in 5.2 s, and 6,191,139 and
+  166,571,283 in 18 s each (1,336,968 calls, most of them recanon). The fifth has
+  119,235,450,105 states, which the engine counts in 124 s with 21 M nodes, but `decide`
+  falls back past `MOST_STATES` (2^32 - 1, the most explicit BFS can number), and explicit
+  BFS of it cannot finish. The sixth had not finished when the run was killed at 357 s.
+- **Clinic-ops.** The engine decides 26 cones, plain ones of up to 3,942,323,040 states in
+  8.5 s and a reduced one of 45,345,701 in 55 s. Three plain cones, of 390,044,388,552 and
+  743,509,524,816 states (twice), pass `MOST_STATES` and fall back; the run was killed at
+  659 s. Two S of 7,114,340 states with 57,580 labels pass the refinement's `NODE_CAP` and
+  would run explicitly, which they can.
+
+So neither sample finishes at three instances with the route, the cell budget lifted and the
+engine's guards raised: each has cones past `MOST_STATES`. Deciding those from the set would
+give a verdict where explicit BFS can only stop, which is for the owner to decide. The guards
+the engine needs on the cones it decides are about 1.4 M calls with no cost guard; the cost
+guard stops every one of them in its early rounds.
+
+### Build order
+
+1. Built: the refinement and its twin (`symbolic/partition/`, `Classes::symbolic_twin`).
+2. Built: the route past `S_SYMBOLIC_STATES` (4 M) with the engine on, with the
+   `rise_function` check; the class moves read on up to 8 threads.
+3. Not built: the lift by a search inside one class; reading the class moves and rises as
+   sets rather than per representative (up to 372 s per S on clinic-ops at three instances,
+   measured before the moves ran on threads); deciding cones past `MOST_STATES` from the set
+   (owner-approved, a separate PR).
 
 ## Evidence
 

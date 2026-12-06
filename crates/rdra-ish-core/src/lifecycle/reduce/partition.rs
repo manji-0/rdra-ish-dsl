@@ -17,6 +17,7 @@ use crate::memory::Watched;
 #[cfg(test)]
 pub(crate) mod dump;
 pub(super) mod reference;
+mod symbolic;
 #[cfg(any(test, feature = "shadow"))]
 mod up_to_h;
 
@@ -369,11 +370,45 @@ impl Classes {
         }
         // The quotient reads the graph alone, so the run evaluates no check. Another key over
         // the same sub-lifecycle may have run it already (`QuotientCache::run_of_s`).
-        let (run, seen) = cache.run_of_s(&sub, caps, || {
-            let _label = crate::perf::label("S");
-            sub.clone()
-                .run_checking(caps.without_views(), Checks::none())
-        });
+        let run_of = |caps: Caps| {
+            cache.run_of_s(&sub, caps, || {
+                let _label = crate::perf::label("S");
+                sub.clone()
+                    .run_checking(caps.without_views(), Checks::none())
+            })
+        };
+        // With the engine on, the explicit run stops past `s_symbolic_states()` states, and
+        // the partition of a larger S comes from the engine's set; when the engine gives up,
+        // S runs again without that cap (docs/design/symbolic-engine.md, "Stage 3: the
+        // partition"). An S within the cap runs as before.
+        let above = crate::lifecycle::symbolic::s_symbolic_states();
+        let probe = crate::lifecycle::symbolic::enabled() && (caps.states as u128) > above;
+        let (run, seen) = match probe {
+            false => run_of(caps),
+            true => {
+                let capped = Caps {
+                    states: usize::try_from(above).unwrap_or(usize::MAX),
+                    ..caps
+                };
+                let (run, seen) = run_of(capped);
+                let past_cap = !run.complete
+                    && (run.diags.iter())
+                        .any(|d| matches!(d.diag, StateDiag::StateCapReached { .. }));
+                if !past_cap {
+                    (run, seen)
+                } else {
+                    drop(run);
+                    if let Some(classified) = Self::symbolic(ext, &sub, above) {
+                        let ended = match clean {
+                            true => Ended::Clean,
+                            false => Ended::Stopped,
+                        };
+                        return (classified, ended);
+                    }
+                    run_of(caps)
+                }
+            }
+        };
         if !run.complete {
             #[cfg(test)]
             dump::left_out("stopped");
@@ -395,7 +430,11 @@ impl Classes {
             true => Ended::Clean,
             false => Ended::Stopped,
         };
-        let (classified, ended, _) = Self::of_graph(ext, &sub, &run, ended, None);
+        let (classified, ended, _class) = Self::of_graph(ext, &sub, &run, ended, None);
+        #[cfg(all(feature = "shadow", not(test)))]
+        if let Classified::Classes(c) = &classified {
+            Self::symbolic_twin(ext, &sub, &run, c, &_class);
+        }
         (classified, ended)
     }
 
