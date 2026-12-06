@@ -49,8 +49,9 @@ struct Explored {
 struct FromSet {
     /// Each entity target's findings.
     reads: Vec<(EntId, EntityRead)>,
-    /// A bound on the store explicit BFS would have held (`symbolic::Decided::bound`).
-    bound: u64,
+    /// A bound on the store explicit BFS would have held, `None` past the states it numbers
+    /// (`symbolic::Decided::bound`).
+    bound: Option<u64>,
 }
 
 impl ConePlan {
@@ -559,16 +560,21 @@ impl TransitionSystem {
             // explicit BFS could not have stopped at the limit on this cone, and the cones
             // after it have at most that much more room than they would have had. Past that
             // the cone runs explicitly. No peak was watched on that run, so a later cone of the
-            // same plan does not share it.
+            // same plan does not share it. A cone past the states explicit BFS numbers
+            // (`MOST_STATES`) has no bound and is kept: explicit BFS stops on it at any memory
+            // limit. Stopped, a cone of entity targets alone is released under `release`, so the
+            // cones after it have the room they have after the decision; after any other cone,
+            // they have more.
             let (run, set, side) = match (set, caps.memory) {
                 (Some(set), Some(pool)) => {
                     let room = pool.room().saturating_sub(held);
-                    match unheld.saturating_add(set.bound) <= room / 4 {
-                        true => {
-                            unheld += set.bound;
+                    match set.bound.map(|b| unheld.saturating_add(b)) {
+                        None => (run, Some(set), side),
+                        Some(sum) if sum <= room / 4 => {
+                            unheld = sum;
                             (run, Some(set), side)
                         }
-                        false => {
+                        Some(_) => {
                             super::symbolic::fell_back("memory");
                             let caps = caps.charged_to(pool.with_room(room));
                             (Arc::new(plan(&cone, &shared, caps).explicit()), None, false)

@@ -2604,3 +2604,127 @@ fn the_symbolic_engine_changes_nothing_verify_prints() {
         assert_eq!(got, decided, "{name}: {engine:?}");
     }
 }
+
+/// A Panel with a status and `k` Bool columns, each set and cleared by its own use case, and
+/// set only once the one before it is: every column is in the Panel's cone, and each step reads
+/// at most two cells of its row. A Panel row reaches `2^(k+1)` values, and Place creates the
+/// rows in slot order, so the cone at two instances has `1 + 2^(k+1) + 2^(2(k+1))` states.
+fn toggle_panel(k: usize) -> String {
+    let mut out = String::from("entity Panel \"パネル\" {\n  id: Int @pk\n");
+    out += "  status: Enum(open, done) @default(open)\n";
+    for i in 0..k {
+        out += &format!("  b{i}: Bool @default(false)\n");
+    }
+    out += "}\n\nusecase Place \"設置\"\nusecase Finish \"完了\"\nusecase Reopen \"再開\"\n";
+    out += "buc BucPanel \"Panel\"\ncreates(Place, Panel)\n";
+    for uc in ["Place", "Finish", "Reopen"] {
+        out += &format!("contains(BucPanel, {uc})\n");
+    }
+    out += "updates(Finish, Panel)\nupdates(Reopen, Panel)\n";
+    out += "transitions(Finish, Panel.status, open -> done)\n";
+    out += "transitions(Reopen, Panel.status, done -> open)\n";
+    for i in 0..k {
+        out += &format!(
+            "usecase On{i} \"入{i}\"\nusecase Off{i} \"切{i}\"\n\
+             contains(BucPanel, On{i})\ncontains(BucPanel, Off{i})\n\
+             updates(On{i}, Panel)\nupdates(Off{i}, Panel)\n\
+             sets(On{i}, Panel.b{i} == true)\nsets(Off{i}, Panel.b{i} == false)\n"
+        );
+        let next = match i + 1 < k {
+            true => format!("On{}", i + 1),
+            false => "Finish".to_string(),
+        };
+        out += &format!(
+            "condition Ready{i} \"準備{i}\"\nholds(Ready{i}, Panel.b{i} == true)\n\
+             applies_to(Ready{i}, {next})\n"
+        );
+    }
+    out
+}
+
+/// `toggle_panel(k)`'s cone at two instances: no row, the first, or both.
+fn toggle_panel_states(k: u32) -> u64 {
+    let row = 1u64 << (k + 1);
+    1 + row + row * row
+}
+
+/// `verify --no-prove` of `model` with `args`, the engine's lines asked for, and the engine on
+/// unless `off` (`RDRA_ISH_SYMBOLIC=0`).
+fn verify_engine(dir: &Path, model: &Path, args: &[&str], off: bool) -> (String, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+    cmd.current_dir(dir)
+        .env("TMPDIR", dir)
+        .env("PATH", dir.join("no-tools"))
+        .env_remove("RDRA_TLC_JAR")
+        .env_remove("RDRA_ISH_SYMBOLIC")
+        .env("RDRA_ISH_SYMBOLIC_STATS", "1")
+        .env_remove("RDRA_ISH_SHADOW_STATS")
+        .args(["verify", "--no-prove"])
+        .args(args)
+        .arg(model);
+    if off {
+        cmd.env("RDRA_ISH_SYMBOLIC", "0");
+    }
+    let out = cmd.output().expect("rdra-ish runs");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// The symbolic engine decides a cone past the 4,294,967,295 states explicit BFS numbers
+/// (`MOST_STATES`) and prints its whole count. The count's closed form is held to explicit BFS
+/// at three columns, where a state cap one under it stops the run and one at it does not; at
+/// fifteen columns the cone has 4,295,032,833 states, which the engine decides under a memory
+/// limit far under explicit BFS's store for them, with or without a `--max-states` of that
+/// count. A `--max-states` under the count leaves the cone to explicit BFS, which stops there.
+/// The limit also stops explicit BFS within seconds should the engine fall back.
+#[test]
+fn the_symbolic_engine_decides_a_cone_past_the_states_bfs_numbers() {
+    let dir = scratch("symbolic_engine_past_u32");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let small = dir.join("panel3.rdra");
+    std::fs::write(&small, toggle_panel(3)).unwrap();
+    let n = toggle_panel_states(3);
+    assert_eq!(n, 273);
+    let under = (n - 1).to_string();
+    let (stdout, _) = verify_engine(&dir, &small, &["--max-states", &under], true);
+    assert!(
+        stdout.contains(&format!("stopped at the state cap ({under} states)")),
+        "{stdout}"
+    );
+    let (stdout, _) = verify_engine(&dir, &small, &["--max-states", &n.to_string()], true);
+    assert!(stdout.contains("result: ok"), "{stdout}");
+    let (_, stderr) = verify_engine(&dir, &small, &[], false);
+    assert!(
+        stderr.contains(&format!("symbolic: decided count={n} ")),
+        "{stderr}"
+    );
+
+    let large = dir.join("panel15.rdra");
+    std::fs::write(&large, toggle_panel(15)).unwrap();
+    let n = toggle_panel_states(15);
+    assert_eq!(n, 4_295_032_833);
+    assert!(n > u64::from(u32::MAX));
+    let memory = ["--memory", "256MiB"];
+    let capped = ["--memory", "256MiB", "--max-states", &n.to_string()];
+    for args in [&memory[..], &capped[..]] {
+        let (stdout, stderr) = verify_engine(&dir, &large, args, false);
+        let engine: Vec<&str> = (stderr.lines())
+            .filter(|l| l.starts_with("symbolic: "))
+            .collect();
+        assert_eq!(engine.len(), 1, "{args:?}: {stderr}");
+        assert!(
+            engine[0].starts_with(&format!("symbolic: decided count={n} ")),
+            "{args:?}: {stderr}"
+        );
+        assert!(stdout.contains("result: ok"), "{args:?}: {stdout}");
+    }
+    let under = ["--memory", "256MiB", "--max-states", "100"];
+    let (stdout, stderr) = verify_engine(&dir, &large, &under, false);
+    assert!(stderr.contains("symbolic: fallback=state_cap "), "{stderr}");
+    assert!(
+        stdout.contains("stopped at the state cap (100 states)"),
+        "{stdout}"
+    );
+}
