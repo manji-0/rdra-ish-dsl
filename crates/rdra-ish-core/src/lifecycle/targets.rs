@@ -104,6 +104,38 @@ impl ConePlan {
     }
 }
 
+impl TransitionSystem {
+    /// The run of this system, a safety cone of `whole` with `targets`, ids of `whole`, decided
+    /// from the symbolic engine's set, or `None` and the cone runs explicitly. The engine
+    /// decides it as it decides a cone a later pass reads (`symbolic::decide`): only past the
+    /// `MOST_STATES` states explicit BFS numbers, under `caps`' state cap, when every check
+    /// holds and none the system holds is vacuous. The run is complete, evaluates every check,
+    /// and stores no graph (`ComponentRun::from_set`).
+    pub fn decide_past_bfs(
+        &self,
+        whole: &TransitionSystem,
+        caps: Caps,
+        targets: &[Target],
+    ) -> Option<ComponentRun> {
+        if !super::symbolic::enabled() {
+            return None;
+        }
+        // Every check to the end, as a later pass reads it: the shape the engine decides only
+        // past `MOST_STATES`, reading the vacuity of every check.
+        let caps = Caps {
+            stop_when_all_violated: false,
+            ..caps
+        };
+        let decided = super::symbolic::decide(whole, self, caps, &Checks::All, targets).ok()?;
+        debug_assert!(decided.count > MOST_STATES);
+        Some(ComponentRun::from_set(
+            self.clone(),
+            Checks::All,
+            decided.count,
+        ))
+    }
+}
+
 /// What the runs side by side gave a cone: its own run and what it met on the way, or the
 /// index of the earlier cone with its plan, and the plan.
 enum Ran {
