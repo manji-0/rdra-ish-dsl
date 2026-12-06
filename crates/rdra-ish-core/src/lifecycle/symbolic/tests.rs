@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use super::certify::{certify, Failed};
-use super::learn::{reach, GaveUp};
+use super::learn::{reach, Budget, GaveUp};
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::saturate::{Rels, Sat};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
@@ -181,7 +181,7 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         let ts = system(rel);
         let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
         assert!(run.complete, "{rel}");
-        let reached = match reach(&ts, super::CALL_BUDGET) {
+        let reached = match reach(&ts, Budget::calls(super::CALL_BUDGET)) {
             Ok(r) => r,
             Err(why) => panic!("{rel}: the engine gave up: {why:?}"),
         };
@@ -200,12 +200,20 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
 #[test]
 fn the_engine_gives_up_past_its_budget() {
     let ts = system("samples/formal-verification/order.rdra");
-    let calls = reach(&ts, super::CALL_BUDGET)
+    let calls = reach(&ts, Budget::calls(super::CALL_BUDGET))
         .expect("within the budget")
         .calls;
     assert!(calls > 1);
-    assert_eq!(reach(&ts, calls - 1).err(), Some(GaveUp::Budget));
-    assert_eq!(reach(&ts, calls).expect("at the budget").calls, calls);
+    assert_eq!(
+        reach(&ts, Budget::calls(calls - 1)).err(),
+        Some(GaveUp::Budget)
+    );
+    assert_eq!(
+        reach(&ts, Budget::calls(calls))
+            .expect("at the budget")
+            .calls,
+        calls
+    );
 }
 
 /// What `each_reduced_run` saw: the distinct reduced runs held to the engine, and the
@@ -232,7 +240,7 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
             continue;
         }
         done.push(at);
-        let reached = reach(&run.system, super::CALL_BUDGET)
+        let reached = reach(&run.system, Budget::calls(super::CALL_BUDGET))
             .unwrap_or_else(|why| panic!("{what}: the engine gave up: {why:?}"));
         assert_eq!(reached.count, run.states.len() as u128, "{what}");
         for i in 0..run.states.len() {
@@ -296,7 +304,7 @@ fn the_engine_moves_the_s_part_a_rise_changes() {
 #[test]
 fn the_certificate_fails_a_set_missing_a_learned_move() {
     let ts = system("samples/formal-verification/order.rdra");
-    let mut reached = reach(&ts, super::CALL_BUDGET).expect("within the budget");
+    let mut reached = reach(&ts, Budget::calls(super::CALL_BUDGET)).expect("within the budget");
     assert_eq!(certify(&ts, &reached), Ok(()));
     let mut rows: Vec<Vec<u8>> = (ts.initial_states().iter())
         .map(|s| reached.top_first.iter().map(|&c| s.0[c]).collect())
@@ -332,7 +340,7 @@ fn the_certificate_fails_a_set_missing_a_learned_move() {
 #[test]
 fn the_certificate_fails_a_set_without_an_initial_state_or_an_asked_projection() {
     let ts = system("samples/formal-verification/order.rdra");
-    let mut reached = reach(&ts, super::CALL_BUDGET).expect("within the budget");
+    let mut reached = reach(&ts, Budget::calls(super::CALL_BUDGET)).expect("within the budget");
     let init: Vec<u8> = {
         let s = &ts.initial_states()[0];
         reached.top_first.iter().map(|&c| s.0[c]).collect()
@@ -351,4 +359,67 @@ fn the_certificate_fails_a_set_without_an_initial_state_or_an_asked_projection()
     let key = reached.asked[g].iter().next().expect("a key").clone();
     reached.asked[g].remove(&key);
     assert_eq!(certify(&ts, &reached), Err(Failed::Asked(g)));
+}
+
+/// On reduced cones the readers read what explicit BFS's reduced run reads: each entity
+/// target's findings the engine decides are the run's (but for a witness's index), and a cone
+/// it does not decide for a finding has one in the run. The cases' reductions move the class
+/// by class moves, labelled with S actions, and on T steps (`recanon`).
+#[test]
+fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
+    use crate::lifecycle::cone::Target;
+    use crate::lifecycle::findings::Witness;
+
+    let mut decided = 0;
+    for case in [
+        "cone_fold_key_dropped",
+        "cone_reduced_class_loops",
+        "cone_rise_names_a_dropped_new_row",
+        "cone_rise_param_on_a_stub",
+        "cone_triggered_param_on_a_stub",
+    ] {
+        let ts = system(&format!(
+            "crates/rdra-ish-cli/tests/engine_corpus/{case}.rdra"
+        ));
+        let targets = ts.targets();
+        let caps = Caps::new(usize::MAX, 200_000);
+        let explored = ts.explore_targets_reduced(&targets, caps);
+        for t in &targets {
+            let Target::Entity(e) = t else { continue };
+            let run = &explored.cone_of(*t).run;
+            if run.system.reduction().is_none() || !run.complete {
+                continue;
+            }
+            let local = run.system.local_entity(ts.entity(*e).key);
+            let explicit = run.system.state_model_findings(local, &run.graph());
+            match super::decide(&ts, &run.system, caps.without_views(), run.checks(), &[*t]) {
+                Ok(d) => {
+                    let (_, f) = &d.entities[0];
+                    let at = |f: &crate::lifecycle::findings::StateModelFindings| {
+                        (f.witnesses.iter())
+                            .map(|w| (w.var, w.value, matches!(w.witness, Witness::At(_))))
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(at(f), at(&explicit), "{case}");
+                    assert_eq!(f.runs, explicit.runs, "{case}");
+                    assert_eq!(f.arms, explicit.arms, "{case}");
+                    assert_eq!(f.deadlocks, explicit.deadlocks, "{case}");
+                    assert_eq!(d.count, run.states.len(), "{case}");
+                    decided += 1;
+                }
+                Err(super::decide::Fallback::Found(_)) => {
+                    use crate::lifecycle::findings::{Progress, Runs, Taken};
+                    let found = (explicit.witnesses.iter())
+                        .any(|w| matches!(w.witness, Witness::Missing(_)))
+                        || (explicit.runs.iter()).any(|a| matches!(a.runs, Runs::Never(_)))
+                        || (explicit.arms.iter()).any(|a| matches!(a.taken, Taken::Never(_)))
+                        || (explicit.deadlocks.iter())
+                            .any(|d| matches!(d.progress, Progress::Stuck { .. }));
+                    assert!(found, "{case}: a finding the run does not have");
+                }
+                Err(why) => panic!("{case}: {why:?}"),
+            }
+        }
+    }
+    assert!(decided > 0, "no reduced cone decided");
 }

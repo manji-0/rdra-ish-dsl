@@ -1,15 +1,15 @@
 //! The symbolic set engine of docs/design/symbolic-engine.md, stages 1.1 to 1.4: the reachable
 //! set and count of a cone, plain or reduced, as an MDD, computed by saturation with relations
 //! learned on the fly from the move generator (`learn.rs`), the certificate that the set holds
-//! every reachable state (`certify.rs`), and the readers that decide a plain cone's checks from
-//! that set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is that of its reduced
+//! every reachable state (`certify.rs`), and the readers that decide a cone's checks from that
+//! set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is that of its reduced
 //! run, learned through the reduced move function.
 //!
-//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A plain cone whose checks the
+//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A cone, plain or reduced, that
+//! the engine finishes within its budget and cost guard (`learn::Budget`), whose checks the
 //! readers all read, whose set passes its certificate, with no finding, is decided from the set
-//! and runs no BFS (`decide`); every
-//! other cone, reduced cones included, runs explicitly, with the engine beside it when the engine
-//! did not try it (`beside`). A `shadow` build holds the set, the count and each reader's verdict
+//! and runs no BFS (`decide`); every other cone runs explicitly, with the engine beside it when
+//! the engine did not try it (`beside`). A `shadow` build holds the set, the count and each reader's verdict
 //! to the explicit run's; the twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each
 //! cone prints one line to stderr: whether the engine decided it or why not, and its time.
 
@@ -69,13 +69,13 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         return;
     }
     let started = Instant::now();
-    let reached = reach(ts, CALL_BUDGET);
+    let reached = reach(ts, learn::Budget::RUN);
     let took = started.elapsed();
     if stats() {
         let what = match &reached {
             Ok(r) => format!(
-                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={}",
-                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes
+                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} relwork={}",
+                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.relwork
             ),
             Err(why) => format!("gave_up={why:?}"),
         };
@@ -127,7 +127,7 @@ fn twin(run: &ComponentRun, reached: &Result<learn::Reached, learn::GaveUp>) {
     };
     let reached = match reached {
         Ok(reached) => reached,
-        Err(GaveUp::Budget | GaveUp::Nodes | GaveUp::Count) => return,
+        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count) => return,
         Err(why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class)) => panic!(
             "shadow: symbolic::reach: the engine gave up on the cone over {:?}, which explicit BFS completed with {} states: {why:?}",
             names(),

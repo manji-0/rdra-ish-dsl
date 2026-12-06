@@ -538,8 +538,9 @@ jobs:
           assert runs[9]["hit"][0] and runs[9]["recent"][0], "the probing run probed nothing"
           EOF
       - name: Every sample against its expect header, each fast path held to its twin
-        # With the symbolic engine on, beside explicit BFS: each cone it finishes, plain or
-        # reduced, is held to the explicit run (`symbolic_set`), and nothing printed changes.
+        # With the symbolic engine on: each cone it finishes, plain or reduced, is held to the
+        # explicit run (`symbolic_set`), each cone it decides has its readers held to the
+        # explicit run's (`symbolic_readers`), and nothing printed changes.
         run: RDRA_ISH_SYMBOLIC=1 scripts/verify-samples.sh target/release/rdra-ish
         timeout-minutes: 20
       - name: Random models with params on a stub, S up to H, each fast path held to its twin

@@ -2532,8 +2532,8 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 | `RDRA_ISH_NO_REDUCE` | Do not reduce cones to their quotient. |
 | `RDRA_ISH_NO_WF_REDUCED` | Do not run `WF_vars(Next)` on a reduced cone first. |
 | `RDRA_ISH_FORCE_ORBITS` | Test only: under `--symmetry always`, run every eligible job up to symmetry, sharing nothing. |
-| `RDRA_ISH_SYMBOLIC` | Experimental: beside each cone's complete BFS run, plain or reduced, compute its reachable set and count by MDD saturation ([the symbolic engine](./design/symbolic-engine.md), stages 1.1 and 1.3). Nothing reads the set yet, so the output does not change. |
-| `RDRA_ISH_SYMBOLIC_STATS` | Under `RDRA_ISH_SYMBOLIC`, a `symbolic:` stderr line per cone run: whether the engine finished (its count, projections asked, those of them that moved the class, rounds, nodes) or gave up and why, or skipped a stopped cone, whether the cone is reduced, with its time and the explicit run's. |
+| `RDRA_ISH_SYMBOLIC` | Experimental: compute each cone's reachable set, plain or reduced, by MDD saturation ([the symbolic engine](./design/symbolic-engine.md)), and decide from it a cone with no finding whose checks the engine reads, without BFS. A cone the engine gives up on, past its call budget or its cost guard, or with a finding, runs BFS as without the flag. The output does not change. |
+| `RDRA_ISH_SYMBOLIC_STATS` | Under `RDRA_ISH_SYMBOLIC`, a `symbolic:` stderr line per cone run: whether the engine decided the cone (its count) or why it ran BFS (`fallback=`, `gave_up_cost` for the cost guard), with the engine's time. A cone the engine ran beside BFS prints whether it finished (its count, projections asked, those of them that moved the class, rounds, nodes, relation cells built) or gave up and why, or skipped a stopped cone, whether the cone is reduced, with its time and the explicit run's. |
 
 A `shadow` build also reads `RDRA_ISH_SHADOW_STATS`, `RDRA_ISH_DROP_RULE`,
 `RDRA_ISH_FORCE_S_UP_TO_H`, and `RDRA_ISH_FORCE_PROBES`, and prints a

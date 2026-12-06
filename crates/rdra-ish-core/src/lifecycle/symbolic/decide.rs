@@ -1,6 +1,8 @@
-//! Stage 1.2 of docs/design/symbolic-engine.md: a plain cone decided from the engine's set.
+//! Stages 1.2 and 1.3 of docs/design/symbolic-engine.md: a cone, plain or reduced, decided
+//! from the engine's set.
 //!
-//! `decide` decides a cone's run when the engine finishes its set, every check the run needs
+//! `decide` decides a cone's run when the engine finishes its set within its budget and its
+//! cost guard (`learn::over_cost`), every check the run needs
 //! is one a reader reads (`read.rs`, `deadlock.rs`), and no reader finds a finding. The caller
 //! then skips explicit BFS: the cone's run is `ComponentRun::from_set`, and each entity
 //! target's findings are the readers'. In every other case (`Fallback`) the cone runs
@@ -20,15 +22,12 @@ use crate::lifecycle::TransitionSystem;
 
 use super::certify::Failed;
 use super::deadlock::deadlocks;
-use super::learn::{reach, GaveUp, Reached};
+use super::learn::{reach, Budget, GaveUp, Reached};
 use super::read::{afters, arms, invariants, runs, set_run, witnesses, Reader, Stop, View};
-use super::CALL_BUDGET;
 
 /// Why a cone runs explicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fallback {
-    /// The cone is reduced (stage 1.3).
-    Reduced,
     /// The run gathers entity views, which no reader reads (`check`, `states`).
     Views,
     /// The run has a deadline: explicit BFS may stop at it.
@@ -55,17 +54,12 @@ impl Fallback {
     pub(crate) fn before_engine(self) -> bool {
         matches!(
             self,
-            Fallback::Reduced
-                | Fallback::Views
-                | Fallback::Deadline
-                | Fallback::Reach
-                | Fallback::Shared
+            Fallback::Views | Fallback::Deadline | Fallback::Reach | Fallback::Shared
         )
     }
 
     fn name(self) -> String {
         match self {
-            Fallback::Reduced => "reduced".into(),
             Fallback::Views => "views".into(),
             Fallback::Deadline => "deadline".into(),
             Fallback::Reach => "can_reach".into(),
@@ -203,9 +197,6 @@ fn decide_in(
     checks: &Checks,
     targets: &[Target],
 ) -> Result<Decided, Fallback> {
-    if sys.reduction().is_some() {
-        return Err(Fallback::Reduced);
-    }
     if caps.views {
         return Err(Fallback::Views);
     }
@@ -218,7 +209,7 @@ fn decide_in(
     if *checks == Checks::All && !caps.stop_when_all_violated {
         return Err(Fallback::Shared);
     }
-    let mut reached = reach(sys, CALL_BUDGET).map_err(Fallback::GaveUp)?;
+    let mut reached = reach(sys, Budget::RUN).map_err(Fallback::GaveUp)?;
     let count = usize::try_from(reached.count).unwrap_or(usize::MAX);
     if count > caps.states.min(MOST_STATES) {
         return Err(Fallback::StateCap);
@@ -448,4 +439,7 @@ fn twin(
         }
     }
     crate::shadow::compared(crate::shadow::Twin::SymbolicReaders);
+    if sys.reduction().is_some() {
+        crate::shadow::compared(crate::shadow::Twin::SymbolicReducedReaders);
+    }
 }
