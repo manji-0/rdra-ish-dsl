@@ -127,8 +127,7 @@ pub(super) struct Reached {
     pub(super) nodes: usize,
     /// The cells of relations built, over every round (`over_cost`).
     pub(super) relwork: u128,
-    /// The groups split: an action's into its groups per binding, or a binding's into its
-    /// ways (`Refine`).
+    /// The actions split into groups per binding, or per binding and way (`Refine`).
     pub(super) refined: usize,
     /// Of those, the bindings split into their ways (`lift.rs`).
     pub(super) lifted: usize,

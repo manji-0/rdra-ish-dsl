@@ -190,7 +190,8 @@ group per way its guards can hold (`symbolic/lift.rs`, `Kind::Lifted`):
   `most_moves` count a move once per state.
 - **What it gains.** These are calls and engine time at `RDRA_JOBS=1` with the split on
   demand, against one group per action, and engine peak RSS. The number in brackets is the
-  same split taken from the start.
+  same split taken from the start. The runs pass `--max-states 1000`, which changes which
+  cones a sample builds, so the figures compare with each other only.
 
   | Cone | One group per action | Split on demand |
   |---|---|---|
