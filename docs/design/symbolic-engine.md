@@ -120,6 +120,112 @@ Decided 2026-12-06 (#256):
     every relation, the class moves' and the recanon groups' included, as `leave_cells` takes
     every edge.
 
+### Groups per binding
+
+<!-- constrained-by #soundness -->
+
+An action's group reads every cell of `Plan::reads`: all slots of each variable its params
+and guards read. A step at one binding of the params reads far fewer: the existence cell of
+each param's slot (and the slots below it for a `New` param, which takes the lowest absent
+slot), the cells its guards read at that binding (`pred_cells_at`: one slot of a param's
+variable, every slot of a quantified entity), the cell its transition writes, and the clock
+(`TransitionSystem::step_cells`). The link of a `Parent`, the run mark of an `Earlier` and
+the event mark of a `Triggered` param are guards, so `step_cells` covers them. The set can
+have far fewer distinct projections onto one binding's cells than onto the action's.
+
+- **When.** An action (a steady T action, in a reduced cone) keeps its one group until the
+  set's projections onto its reads pass 1,024 (`SPLIT_AT`), then each time they double. The
+  engine then counts the projections onto each part's cells, and splits the group into one
+  group per binding (`Kind::Bound`), or per binding and way
+  ([Witnesses and disjuncts](#witnesses-and-disjuncts)), when they add up to at most half
+  (`learn::split`). The
+  moves learned for the group are dropped and learned again by binding. An action with more than 729 bindings
+  (`MOST_BINDINGS`) keeps its group, as does a recanon group or the class moves of a reduced
+  cone. The cells' order is FORCE's on the actions' whole reads either way.
+- **Why on demand.** Split from the start (by an estimate of each group's projections from
+  its cells' domains), the samples' cones at their `// expect` flags gained nothing:
+  clinic-ops' 29 cones took 1.80 s of engine time against 1.46 s on one group per action,
+  since each group projects the set once a round and once more in the certificate. A split
+  on demand looks at the set it has, and pays only where the projections grow. At the
+  `// expect` flags it splits one action of one cone (patent-ops' reduced cone of 1.3 M
+  states); the samples' output, decisions and instructions retired (within 0.5%) are main's.
+- **What it gains.** oidc-auth's `--entity Interaction` cone at `--instance-count 2`
+  (1.7 × 10^10 states) took 1,230,118 calls and 1.14 s on one group per action, and
+  183,030 calls and 0.30 s with 13 actions split. Both are past the call budget, so the
+  default run still falls back there. At `--instance-count 3` both pass 40 M calls.
+  At `--instance-count 2`, insurance-claim-ops' four plain cones of 9.3 × 10^7 to
+  5.0 × 10^9 states take 80 k calls rather than 166 k, and 0.15 to 0.23 s rather than 0.25
+  to 0.32 s; its reduced cone of 4.6 M states, whose recanon groups ask most of its calls,
+  550 k rather than 569 k. Food-permit-ops' plain cones split two actions each for 8% fewer
+  calls at the same time. Clinic-ops splits none.
+- **The readers and the certificate.** A move is labelled with its action and binding
+  whichever group learned it, so the readers read the same moves. The memory rule's most
+  moves per state (`most_moves`) sums an action's groups per binding on each projection onto
+  the action's reads. Condition 3 of the certificate asks every projection onto each group's
+  own reads.
+- **Proof.** `proofs/lean/RdraIsh/SymRefine.lean`: a step at one binding depends only on its
+  `step_cells` (`SymAct.Sys.Bound.local`), which is `SymCert.Local` for that group, and the
+  groups per binding have the system's relation (`SymAct.Refine.next_eq`), so saturation
+  builds the same least set. The Kani harnesses `reads_only_its_cells` in `cone.rs` check
+  `pred_cells_at` against `eval`.
+- **Twin.** A `shadow` build learns a cone where it split a group again on one group per
+  action (`learn/reference.rs`), and holds the two sets and counts to each other, counted as
+  `symbolic_groups`. Under `RDRA_ISH_FORCE_SPLIT` a `shadow` build splits every action from
+  the start, so the twin, the readers and the certificate read groups per binding on every
+  cone (`symbolic_groups`, `symbolic_readers`, `symbolic_certificate`). CI's shadow job sets
+  it on its two runs with the engine on and on the sample step. Dropping the slots below a `New` param's from
+  `step_cells` makes the split engine give up (`Inexact`) on `min_card_unmet.rdra`, which the
+  reference finishes, and the twin panics.
+
+### Witnesses and disjuncts
+
+<!-- constrained-by #groups-per-binding -->
+
+A group per binding still reads every slot of an entity its guards quantify over, and both
+sides of an `Or`. When the engine splits an action, it also splits each binding into one
+group per way its guards can hold (`symbolic/lift.rs`, `Kind::Lifted`):
+
+- **L3, disjuncts.** A multi-part `Or` holds when one of its parts holds. Each part is a way.
+- **L2, witnesses.** An `Exists` whose body reads no successor holds when its body holds at
+  some present slot of its entity, the witness. Each slot is a way. The way reads that slot's
+  existence and the cells its body reads at that slot (`pred_cells_bound`), rather than
+  every slot.
+- **Where.** `lift::ways` descends from a guard's root through `And`, multi-part `Or` and
+  such an `Exists` only. It never descends through `Not`, `Forall` or `Count`, whose ways are
+  not a disjunction. A guard with more than 16 shapes is read whole, as is an action whose
+  ways pass 64, or whose bindings times ways pass 4,096 (`MOST_PARTS`). The ways do not
+  depend on the binding, so they are computed once per action.
+- **Labels.** A way's move is labelled with the action and the binding, as a group per
+  binding labels it. Two ways of one binding can make the same move, so `each_move` and
+  `most_moves` count a move once per state.
+- **What it gains.** These are calls and engine time at `RDRA_JOBS=1` with the split on
+  demand, against one group per action, and engine peak RSS. The number in brackets is the
+  same split taken from the start. The runs pass `--max-states 1000`, which changes which
+  cones a sample builds, so the figures compare with each other only.
+
+  | Cone | One group per action | Split on demand |
+  |---|---|---|
+  | oidc-auth `--entity Interaction`, ic 2 | 1,230,118 calls, 0.90 s, 257 MB | 171,284 calls, 0.32 s, 102 MB (116,483) |
+  | insurance-claim-ops, ic 2 | 995,871 calls, 1.27 s | 529,971 calls, 1.42 s (291,628) |
+  | food-permit-ops, ic 3 | 1,623,542 calls, 3.7 s | 167,315 calls, 6.9 s (96,734) |
+
+  The stage 1 split alone took 183,030 calls on oidc-auth at ic 2. With the split taken
+  from the start and a 150 M node cap, oidc-auth's ic 3 cone (4.9 × 10^16 states) finishes
+  in 2.2 M calls and 218 s at 25 GB. No policy finishes it within the default node cap.
+  Fewer calls do not always mean less time: each group projects the set once a round, and
+  clinic-ops at ic 3 gives up on five cones split on demand against three on one group per
+  action.
+- **Proof.** `proofs/lean/RdraIsh/SymLift.lean` proves the evaluation lemmas the rules rest
+  on (`Sys.Pred.unbind_eval`, `Sys.Split.eval_iff`, `Sys.Split.and_iff`). It also proves that
+  any family of ways whose disjunction is the guards has the system's labelled steps
+  (`Lift.step_iff`, `Lift.reader_label`), relation (`Lift.next_eq`) and reachable set
+  (`Lift.reach_eq`).
+- **Twin.** The same as for groups per binding: under `RDRA_ISH_FORCE_SPLIT` every action
+  splits into its bindings and ways from the start, and the twin holds the set to one group
+  per action. A debug or `shadow` build also holds each way's moves to be among its
+  binding's (`each_lifted_move`). Lifting a `Forall` makes the twin panic on
+  `quantifier_guard.rdra`.
+
 ## When the engine decides and when it falls back
 
 The engine decides a cone only when its output is byte-identical to explicit BFS's, or when
