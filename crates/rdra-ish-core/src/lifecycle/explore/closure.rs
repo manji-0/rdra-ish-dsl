@@ -95,6 +95,10 @@ pub enum ClosureSkip {
     Incomplete,
     /// The run stored more than the cap's states, or read more than its moves.
     Cap { states: usize, moves: u64 },
+    /// The symbolic engine decided the run from its set, which stores no graph
+    /// (`ComponentRun::from_set`). The set's certificate checks the initial and the successor
+    /// clauses on every state of it, and the readers the rule and assert clauses.
+    Set,
 }
 
 /// What the closure check found of a run.
@@ -117,6 +121,9 @@ impl ComponentRun {
     pub fn closure(&self, most_states: usize, most_moves: u64) -> Closure {
         if !self.complete {
             return Closure::Skipped(ClosureSkip::Incomplete);
+        }
+        if self.decided_from_set() {
+            return Closure::Skipped(ClosureSkip::Set);
         }
         let (n, moves) = (self.states.len(), self.moves());
         if n > most_states || moves > most_moves {

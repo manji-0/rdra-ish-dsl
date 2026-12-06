@@ -454,7 +454,7 @@ impl BfsCone {
             ..
         } = &mut out
         {
-            *states = run.states.len();
+            *states = run.state_count();
             *peak = run.peak;
             // A run whose violation did not lift is a tool error already.
             if faults.is_empty() {

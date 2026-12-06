@@ -45,6 +45,18 @@ pub(crate) use decide::{decide, fell_back};
 /// (`learn::over_cost`) stops most losing cones well before the budget.
 pub(crate) const CALL_BUDGET: usize = 50_000;
 
+/// The states of a set per projection the engine may ask past `CALL_BUDGET` (`Budget::calls_at`).
+/// A cone where explicit BFS is faster stops at its cost guard long before: with this many
+/// states a projection's 2 µs are 1/2,500 of the 5 ms explicit BFS spends on them. What it
+/// lets through are cones explicit BFS would take hours on, or could not end: oidc-auth's
+/// `Cone_Forbidden_Interaction_1` at two instances asks 53,014 projections with 428,605,209
+/// states in its set, so it passes at up to 8,085 states a projection.
+pub(crate) const STATES_PER_CALL: u128 = 5_000;
+
+/// The most projections the engine asks of a cone, however many states its set holds: it
+/// bounds the time and the memory of the projections asked and the moves learned.
+pub(crate) const MOST_CALLS: usize = 10_000_000;
+
 /// Whether the engine runs: on unless `RDRA_ISH_SYMBOLIC` is `0`, which leaves every cone to
 /// explicit BFS, for comparing the two and for debugging.
 pub(crate) fn enabled() -> bool {
@@ -77,7 +89,7 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         return;
     }
     let started = Instant::now();
-    let reached = reach(ts, learn::Budget::RUN);
+    let reached = reach(ts, learn::Budget::run(usize::MAX));
     let took = started.elapsed();
     if stats() {
         let what = match &reached {
@@ -175,8 +187,8 @@ fn set_twin(run: &ComponentRun, reached: &learn::Reached) {
 
 /// Why `s_partition` has no partition.
 pub(crate) enum NoPartition {
-    /// The engine or the refinement stopped at a limit: the call budget, its nodes, the count,
-    /// or the refinement's `NODE_CAP`.
+    /// The engine or the refinement stopped at a limit, the call budget, its nodes or the
+    /// refinement's `NODE_CAP`, within `MOST_STATES` states.
     Limit,
     /// The set holds at most the states asked for, this many: explicit BFS reads S.
     Small(u128),
@@ -185,6 +197,9 @@ pub(crate) enum NoPartition {
     OverCap(u128),
     /// The partition has more blocks than asked for.
     TooLarge,
+    /// The engine or the refinement stopped at a limit on a set of more than `MOST_STATES`
+    /// states, at least this many: an explicit run of S would stop at that limit.
+    PastBfs(u128),
     /// The engine gave up for a reason that, on a system explicit BFS completed, is a bug: the
     /// `shadow` twin panics on it, the route runs S explicitly.
     #[cfg_attr(any(test, not(feature = "shadow")), allow(dead_code))]
@@ -199,6 +214,7 @@ impl NoPartition {
             NoPartition::Small(_) => "small",
             NoPartition::OverCap(_) => "over_cap",
             NoPartition::TooLarge => "too_large",
+            NoPartition::PastBfs(_) => "past_bfs",
             NoPartition::Bug(_) => "bug",
         }
     }
@@ -218,15 +234,17 @@ pub(crate) fn s_partition(
     most_blocks: usize,
 ) -> Result<partition::SymPartition, NoPartition> {
     use learn::GaveUp;
-    let r = reach(
-        ts,
-        learn::Budget {
-            calls: S_CALL_BUDGET,
-            cost: false,
-        },
-    )
-    .map_err(|why| match why {
-        GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count => NoPartition::Limit,
+    let most = super::explore::MOST_STATES as u128;
+    let mut seen = 0;
+    let budget = learn::Budget {
+        calls: S_CALL_BUDGET,
+        grows_to: 0,
+        cost: false,
+    };
+    let r = learn::reach_seen(ts, budget, &mut seen).map_err(|why| match why {
+        GaveUp::Count => NoPartition::PastBfs(u128::MAX),
+        GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes if seen > most => NoPartition::PastBfs(seen),
+        GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes => NoPartition::Limit,
         GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class => {
             NoPartition::Bug(format!("{why:?}"))
         }
@@ -237,7 +255,9 @@ pub(crate) fn s_partition(
     if r.count > most_states {
         return Err(NoPartition::OverCap(r.count));
     }
+    let count = r.count;
     partition::refine(r, cells, is_rise, most_blocks).map_err(|stop| match stop {
+        partition::Stop::Nodes if count > most => NoPartition::PastBfs(count),
         partition::Stop::Nodes => NoPartition::Limit,
         partition::Stop::Blocks => NoPartition::TooLarge,
     })

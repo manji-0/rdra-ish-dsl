@@ -42,7 +42,8 @@ pub(crate) enum Fallback {
     /// A `can_reach` target, which no reader reads.
     Reach,
     /// The run evaluates every check for a later pass (`every_check`), which reads its graph
-    /// (`verify`'s `Shared::decide_on`).
+    /// (`verify`'s `Shared::decide_on`), and the engine counted at most `MOST_STATES` states:
+    /// explicit BFS can complete it.
     Shared,
     /// The engine gave up.
     GaveUp(GaveUp),
@@ -57,7 +58,8 @@ pub(crate) enum Fallback {
 }
 
 impl Fallback {
-    /// Whether the engine left the cone alone, so that stage 1.1's run beside it still runs.
+    /// Whether stage 1.1's run beside the cone's explicit run still runs: the engine left the
+    /// cone alone, or (`Shared`) kept no set past its count, which no reader read.
     pub(crate) fn before_engine(self) -> bool {
         matches!(
             self,
@@ -221,17 +223,32 @@ fn decide_in(
     if targets.iter().any(|t| matches!(t, Target::Reach(_))) {
         return Err(Fallback::Reach);
     }
-    if *checks == Checks::All && !caps.stop_when_all_violated {
-        return Err(Fallback::Shared);
-    }
     if reads_s_action(whole, sys, targets) {
         return Err(Fallback::SAction);
     }
-    let mut reached = reach(sys, Budget::RUN).map_err(Fallback::GaveUp)?;
+    let mut reached = reach(sys, Budget::run(caps.states)).map_err(Fallback::GaveUp)?;
     // Compared before it narrows: a count past `usize` is past every cap.
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);
     }
+    // A later pass reads a shared cone's complete run: up to `MOST_STATES` states explicit BFS
+    // completes it, and the pass reads its graph. Past them it reads the run decided from the
+    // set (`verify`'s `Shared::decide_on`): the verdict on every check, which the readers
+    // read, and each check's vacuity, read here for every check of the system.
+    let shared = *checks == Checks::All && !caps.stop_when_all_violated;
+    if shared && reached.count <= MOST_STATES as u128 {
+        return Err(Fallback::Shared);
+    }
+    let every: Vec<Target>;
+    let targets = match shared {
+        false => targets,
+        true => {
+            every = (targets.iter().copied())
+                .chain(check_targets(whole, sys))
+                .collect();
+            &every[..]
+        }
+    };
     let count = usize::try_from(reached.count).expect("a count within the state cap");
     let bfs_ends = count <= MOST_STATES;
     // The readers read a set that holds every reachable state, and nothing more once its count
@@ -313,6 +330,22 @@ fn reads_s_action(whole: &TransitionSystem, sys: &TransitionSystem, targets: &[T
             Target::Entity(e) => entity(*e),
             _ => false,
         })
+}
+
+/// The rule and assert targets of `whole` whose checks `sys` holds.
+fn check_targets<'a>(
+    whole: &'a TransitionSystem,
+    sys: &'a TransitionSystem,
+) -> impl Iterator<Item = Target> + 'a {
+    let holds = |name: &str| {
+        (sys.invariants().iter()).any(|i| i.name == name)
+            || (sys.after_asserts().iter()).any(|a| a.name == name)
+    };
+    let rules = (0..whole.invariants().len()).map(Target::Invariant);
+    let asserts = (0..whole.after_asserts().len()).map(Target::AfterAssert);
+    rules
+        .chain(asserts)
+        .filter(move |t| whole.check_name(*t).is_some_and(holds))
 }
 
 /// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`;
