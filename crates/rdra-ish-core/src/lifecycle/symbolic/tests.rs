@@ -206,12 +206,49 @@ fn the_engine_gives_up_past_its_budget() {
     assert_eq!(reach(&ts, calls).expect("at the budget").calls, calls);
 }
 
+/// What `each_reduced_run` saw: the distinct reduced runs held to the engine, and the
+/// projections the engine asked of the recanon groups and of the class moves.
+#[derive(Default)]
+struct ReducedSeen {
+    runs: usize,
+    recanon: usize,
+    class: usize,
+}
+
+/// Holds the engine to each distinct complete reduced run of `ts`'s targets: the same count,
+/// and every state the run stores. `what` names `ts` in a failure.
+fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
+    let targets = ts.targets();
+    let explored = ts.explore_targets_reduced(&targets, Caps::new(usize::MAX, 200_000));
+    let mut done: Vec<*const crate::lifecycle::ComponentRun> = Vec::new();
+    for t in &targets {
+        let run = &explored.cone_of(*t).run;
+        // Cones with one plan share a run; a run that stopped once its checks failed holds
+        // part of the set.
+        let at = std::sync::Arc::as_ptr(run);
+        if run.system.reduction().is_none() || !run.complete || done.contains(&at) {
+            continue;
+        }
+        done.push(at);
+        let reached = reach(&run.system, super::CALL_BUDGET)
+            .unwrap_or_else(|why| panic!("{what}: the engine gave up: {why:?}"));
+        assert_eq!(reached.count, run.states.len() as u128, "{what}");
+        for i in 0..run.states.len() {
+            let s = run.states.get(i).expect("a stored state");
+            assert!(reached.contains(&s.0), "{what}: state {i}");
+        }
+        seen.runs += 1;
+        seen.recanon += reached.recanon_calls;
+        seen.class += reached.class_calls;
+    }
+}
+
 /// The engine's set of a reduced cone is explicit BFS's reduced run: the same count, and
 /// every state the run stores. The cases' reductions move the class on a T step (`recanon`)
 /// and by class moves, and the engine learns both.
 #[test]
 fn the_engine_reaches_what_a_reduced_run_reaches() {
-    let (mut cones, mut recanon, mut class) = (0, 0, 0);
+    let mut seen = ReducedSeen::default();
     for case in [
         "cone_fold_key_dropped",
         "cone_reduced_class_loops",
@@ -222,26 +259,30 @@ fn the_engine_reaches_what_a_reduced_run_reaches() {
         let ts = system(&format!(
             "crates/rdra-ish-cli/tests/engine_corpus/{case}.rdra"
         ));
-        let targets = ts.targets();
-        let explored = ts.explore_targets_reduced(&targets, Caps::new(usize::MAX, 200_000));
-        for t in &targets {
-            let run = &explored.cone_of(*t).run;
-            // A run that stopped once its checks failed holds part of the set.
-            if run.system.reduction().is_none() || !run.complete {
-                continue;
-            }
-            let reached = reach(&run.system, super::CALL_BUDGET)
-                .unwrap_or_else(|why| panic!("{case}: the engine gave up: {why:?}"));
-            assert_eq!(reached.count, run.states.len() as u128, "{case}");
-            for i in 0..run.states.len() {
-                let s = run.states.get(i).expect("a stored state");
-                assert!(reached.contains(&s.0), "{case}: state {i}");
-            }
-            cones += 1;
-            recanon += reached.recanon_calls;
-            class += reached.class_calls;
-        }
+        each_reduced_run(&ts, case, &mut seen);
     }
-    assert!(cones >= 5, "{cones} reduced cones");
-    assert!(recanon > 0 && class > 0, "recanon {recanon}, class {class}");
+    assert!(seen.runs >= 5, "{} reduced runs", seen.runs);
+    assert!(seen.recanon > 0 && seen.class > 0);
+}
+
+/// On food-permit-ops' cones of Inspection a T step moves the class to one whose
+/// representative holds other S bytes, which the engine must write into the successor
+/// (`recanon`). In the corpus cases above the representatives the rises reach hold the same S
+/// bytes, so a recanon that wrote nothing passes there. Without the write the engine gives up
+/// on these cones (`GaveUp::Class`).
+#[test]
+fn the_engine_moves_the_s_part_a_rise_changes() {
+    let root = crate::lifecycle::tests::repo_root();
+    let model = crate::load_project(&[root.join("samples/food-permit-ops")], None)
+        .expect("food-permit-ops loads")
+        .model;
+    let scope = Scope::parse(&model, &[], &["Inspection".to_string()]).expect("a scope");
+    let ts = TransitionSystem::build(&model, Bounds::VERIFY, &scope).ts;
+    let mut seen = ReducedSeen::default();
+    each_reduced_run(&ts, "food-permit-ops, Inspection", &mut seen);
+    assert!(
+        seen.runs >= 1 && seen.recanon > 0,
+        "{} reduced runs",
+        seen.runs
+    );
 }

@@ -77,9 +77,9 @@ Decided 2026-12-06 (#256):
   This keying is built (stage 1.3). On insurance-claim-ops' three largest reduced cones it
   asks 569 k to 605 k projections, 449 k to 503 k of them of the recanon groups, and the call
   budget makes the engine give up on them in 54 to 156 ms. Splitting each recanon group into
-  the action's own reads (283 to 1,187 projections per cone) and a class part would remove
-  those. The class part is not free: the projections of the set onto the class key alone
-  number 26.7 k to 31.2 k on those cones, and the class-move group already asks each of them.
+  the action's own reads (283 to 1,187 projections per cone) and a class part removes most of
+  those, but not enough: the steady T actions ask 75.8 k to 88.6 k projections and the class
+  moves 26.7 k to 31.2 k, so a split cone still asks about 104 k to 120 k, twice the budget.
   The split also needs the relational product of a raw step and its recanon inside one event,
   which `saturate.rs` does not build.
 - **Readers.** Each reader runs its own code on the distinct projections of the set onto the
@@ -107,7 +107,9 @@ built 133 k nodes, and insurance-claim-ops' losing cones built 133 k to 218 k.
 
 ## Soundness
 
-- **Twin.** Explicit BFS is the engine's twin under the `shadow` feature: the engine's set and
+- **Twin.** Explicit BFS is the engine's twin under the `shadow` feature. A give-up past a limit
+  (budget, nodes, count) passes; any other give-up on a cone explicit BFS completed fails the
+  run, since it means the learned moves disagree with explicit BFS's. Otherwise the engine's set and
   count must equal explicit BFS's, and each reader's verdict must equal the explicit one.
   CLAUDE.md treats a reference that costs a second whole BFS as no twin. Here the explicit
   path is the twin itself, and it already runs in the `shadow` job.
@@ -170,14 +172,16 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
   a cone near the limit falls back.
 - **Decision 2.** Once the engine is reliable, should it decide a cone explicit BFS would
   stop on? That would change `not decided` into a verdict.
-- **The recanon split.** Measured on insurance-claim-ops with the budget lifted: the own reads
-  need 283 to 1,187 projections per cone, the class key 26.7 k to 31.2 k, against 449 k to
-  503 k for the recanon groups as built. So a split cone would ask about 28 k to 32 k
-  projections in all, under the budget but not far under it. Its cost in time is not measured:
-  the relational product it needs is not built.
+- **The recanon split.** Measured with the budget lifted. On insurance-claim-ops' three
+  largest reduced cones the recanon groups ask 449 k to 503 k projections; their own reads
+  would need 283 to 1,187. The other groups stay: 75.8 k to 88.6 k for the steady T actions
+  and 26.7 k to 31.2 k for the class moves. A split cone would ask about 104 k to 120 k, still
+  past the budget of 50 k, so the split alone does not move these cones to the engine. On
+  food-permit-ops' cone of 138,298 states it would bring 67.7 k projections down to about 4.5 k.
+  Its cost in time is not measured: the relational product it needs is not built.
 - **Time per projection on reduced cones.** The budget assumes about 5.3 µs a projection. On
   clinic-ops' reduced cones of 8,723 states the engine took about 75 µs a projection (240 ms
-  against 8 ms explicit), its time spent on a diagram of 43 k to 49 k nodes rather than on
-  the move generator. A budget in projections does not bound such a cone's time.
+  against 8 ms explicit), its time spent, inferred from the node count and not profiled, on a
+  diagram of 43 k to 49 k nodes rather than on the move generator. A budget in projections does not bound such a cone's time.
 - **Liveness on sets.** Liveness stays explicit unless a later measurement shows it worth
   moving.
