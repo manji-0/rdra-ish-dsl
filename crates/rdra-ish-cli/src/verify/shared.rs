@@ -73,6 +73,12 @@ impl Shared {
         }
     }
 
+    /// Whether `jobs[k]` may run up to instance symmetry (`--symmetry always`), whether or not
+    /// a plain run decides it.
+    pub(super) fn symmetric(&self, k: usize) -> bool {
+        self.symmetric[k]
+    }
+
     /// Whether `jobs[k]` runs up to symmetry whatever the other passes decide.
     fn forced(&self, k: usize) -> bool {
         self.forced && self.symmetric[k]

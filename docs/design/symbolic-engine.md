@@ -7,7 +7,8 @@ Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon spli
 #743) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
 engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard,
 past the 4294967295 states explicit BFS numbers too, where its call budget grows with the
-count and a cone a later pass reads (`shared`) is decided as well.
+count and a cone a later pass reads (`shared`) is decided as well, as is a safety cone
+the safety pass runs alone.
 `RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3 reads
 the reduction's classes of an S past 4 M states off the engine's set. The later stages
 are design. The prototypes
@@ -141,6 +142,7 @@ other case it hands the cone to explicit BFS, which then runs as today.
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
 | A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), within `MOST_STATES` (`fallback=shared`) | Explicit BFS, after the engine counted the cone. |
 | The same, past `MOST_STATES` | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: every check holds and none is vacuous, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry or has a havoc split: those run as when the entity cone's explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. |
+| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): within `MOST_STATES` it runs explicitly as before (`fallback=shared`), and past them the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC still runs the cone: the TLC runs start before BFS counts any cone and have no time limit, as with the engine off. On a cone of 9,663,774,721 states TLC had not finished after 240 s; the count only moves the cone to the head of TLC's queue (`BfsCone::counted`). |
 | A reader's projection passes 2^20 rows | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
 | The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
