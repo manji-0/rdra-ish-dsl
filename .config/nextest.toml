@@ -19,7 +19,8 @@ slow-timeout = "10s"
 # nextest each would load them again, and nine took over 10 s.
 #
 # A test that runs in shards (`_shard_<n>` in its name, one per n) stays off the list: each
-# shard took well under 8 s. Its floors over all its inputs, which a shard cannot hold without
+# shard took well under 8 s, except shard 0 of the random path models, whose seeds are the
+# heavy ones (11.7 to 18.1 s on the runner, 4.0 s here against 1.4 to 1.8 s for the others). Its floors over all its inputs, which a shard cannot hold without
 # breaking when a case is added, are checked on main by its `_on_the_whole_corpus` test, listed
 # here. Of reference::the_builder_agrees_with_the_reference_on_the_corpus, the two runs of one
 # case at two instances (`MAIN_ONLY`) took about 8 s each, so they run only in that test.
@@ -120,6 +121,8 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::stub_and_dropped_rows_bind_where_the_cone_binds_them))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::certify::a_planted_cone_fails_the_clause_it_breaks))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::certify::every_cone_and_build_passes_its_certificate_on_the_whole_corpus))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::the_builder_agrees_with_the_reference_on_random_path_models_shard_0))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::refines::checks_verify_leaves_to_the_refinement_hold_of_the_model))
 )
 """
 # Every failure, not only the first, and the slow tests again at the end of the log.
