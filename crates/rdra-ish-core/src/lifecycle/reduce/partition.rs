@@ -325,7 +325,17 @@ impl Classes {
             true => (VarSet::new(), BTreeSet::new()),
             false => (ext.obs_local.clone(), ext.rise_actions()),
         };
-        let (sub, clean) = raw.reduced_in(&[seed], caps, cache);
+        let (mut sub, mut clean) = raw.reduced_in(&[seed.clone()], caps, cache);
+        // A nested reduction kept past `TLA_CELL_BUDGET` (`Caps::cell_budget` off) keeps the
+        // inputs of its own S, and may hold one of `ext`'s in its S outside its `obs`
+        // (microblog-oidc). Under the budget it is the reduction without those inputs, which
+        // passes the check below: take that one.
+        if !caps.cell_budget
+            && (sub.reduction())
+                .is_some_and(|inner| !hypotheses::inner_faults(ext, inner).is_empty())
+        {
+            (sub, clean) = raw.reduced_in(&[seed], caps.with_cell_budget(true), cache);
+        }
         // The nested case: (B1) of the inner partition fixes the representative's `obs` and
         // input bytes, and the rises' guards and effects, on its inner class only when the
         // inner split keeps them on its T side or in its own `obs`.
