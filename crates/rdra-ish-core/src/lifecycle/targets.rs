@@ -39,17 +39,62 @@ struct ConePlan {
     checks: Checks,
 }
 
+/// A cone's run, and what the symbolic engine read of it when it decided it from its set.
+struct Explored {
+    run: ComponentRun,
+    set: Option<FromSet>,
+}
+
+/// What the symbolic engine read of a cone it decided (`symbolic::decide`).
+struct FromSet {
+    /// Each entity target's findings.
+    reads: Vec<(EntId, EntityRead)>,
+    /// A bound on the store explicit BFS would have held (`symbolic::Decided::bound`).
+    bound: u64,
+}
+
 impl ConePlan {
-    /// The cone's explicit run, with the symbolic engine beside it under `RDRA_ISH_SYMBOLIC`
-    /// (`symbolic::beside`), which changes nothing the run gives.
-    fn run(self) -> ComponentRun {
+    /// The cone's run for `targets`, ids of `whole`. Under `RDRA_ISH_SYMBOLIC` the symbolic
+    /// engine decides it from its set when it can (`symbolic::decide`), with each entity
+    /// target's findings; otherwise it runs explicitly, with the engine beside it when the
+    /// engine left the cone alone (`symbolic::beside`), which changes nothing the run gives.
+    fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
         if !super::symbolic::enabled() {
-            return self.explicit();
+            return Explored {
+                run: self.explicit(),
+                set: None,
+            };
         }
-        let started = std::time::Instant::now();
-        let run = self.explicit();
-        super::symbolic::beside(&run, started.elapsed());
-        run
+        match super::symbolic::decide(whole, &self.system, self.caps, &self.checks, targets) {
+            Ok(decided) => {
+                let reads = (decided.entities.into_iter())
+                    .map(|(e, findings)| {
+                        (
+                            e,
+                            EntityRead {
+                                findings,
+                                why: None,
+                            },
+                        )
+                    })
+                    .collect();
+                Explored {
+                    run: ComponentRun::from_set(self.system, self.checks, decided.count),
+                    set: Some(FromSet {
+                        reads,
+                        bound: decided.bound,
+                    }),
+                }
+            }
+            Err(why) => {
+                let started = std::time::Instant::now();
+                let run = self.explicit();
+                if why.before_engine() {
+                    super::symbolic::beside(&run, started.elapsed());
+                }
+                Explored { run, set: None }
+            }
+        }
     }
 
     fn explicit(self) -> ComponentRun {
@@ -60,7 +105,7 @@ impl ConePlan {
 /// What the runs side by side gave a cone: its own run and what it met on the way, or the
 /// index of the earlier cone with its plan, and the plan.
 enum Ran {
-    Own(Arc<ComponentRun>, Watched),
+    Own(Arc<ComponentRun>, Option<FromSet>, Watched),
     Twin(usize, Box<ConePlan>),
 }
 
@@ -440,8 +485,8 @@ impl TransitionSystem {
                 let ran = match twin {
                     Some(first) => Ran::Twin(first, Box::new(plan)),
                     None => {
-                        let (run, seen) = watch(|| Arc::new(plan.run()));
-                        Ran::Own(run, seen)
+                        let (explored, seen) = watch(|| plan.run(self, &shared));
+                        Ran::Own(Arc::new(explored.run), explored.set, seen)
                     }
                 };
                 (cone, shared, ran, planning)
@@ -460,19 +505,24 @@ impl TransitionSystem {
         let mut took: Vec<Option<u64>> = Vec::with_capacity(ran.len());
         // By cone: the findings of a released cone, read before its release.
         let mut reads: Reads = HashMap::new();
+        // What the stores of the cones decided from the symbolic engine's set would have held
+        // at most, had they run explicitly (`symbolic::Decided::bound`).
+        let mut unheld = 0u64;
         for (cone, shared, ran, planning) in ran {
             // The run side by side, and the most bytes planning and running it took.
             let (run, peak, own) = match ran {
-                Ran::Own(run, seen) => {
-                    let run = (!planning.crowded && !seen.crowded).then_some(run);
+                Ran::Own(run, set, seen) => {
+                    let run = (!planning.crowded && !seen.crowded).then_some((run, set));
                     (run, planning.peak.max(seen.peak), Some(seen.peak))
                 }
                 // The first cone's run is the run of this cone's system, caps and checks,
                 // when it is the one side by side and complete: a run that stopped may have
-                // been released, and is not one to share.
+                // been released, and is not one to share. A run decided from the symbolic
+                // engine's set read the first cone's targets alone, so it is not shared.
                 Ran::Twin(first, _plan) => {
                     let run = (took[first].filter(|_| !planning.crowded))
                         .filter(|_| cones[first].run.complete)
+                        .filter(|_| !cones[first].run.decided_from_set())
                         .map(|peak| (Arc::clone(&cones[first].run), peak));
                     #[cfg(feature = "shadow")]
                     if let Some((run, _)) = &run {
@@ -481,27 +531,55 @@ impl TransitionSystem {
                     let peak = run
                         .as_ref()
                         .map_or(planning.peak, |r| planning.peak.max(r.1));
-                    (run.map(|r| r.0), peak, None)
+                    (run.map(|r| (r.0, None)), peak, None)
                 }
             };
+            let explore = |caps: Caps| {
+                let explored = plan(&cone, &shared, caps).run(self, &shared);
+                (Arc::new(explored.run), explored.set)
+            };
             // Whether the cone took the run side by side.
-            let (run, side) = match (caps.memory, run) {
+            let ((run, set), side) = match (caps.memory, run) {
                 (None, Some(run)) => (run, true),
                 (Some(pool), run) => {
                     let room = pool.room().saturating_sub(held);
                     match run.filter(|_| peak <= room) {
                         Some(run) => (run, true),
-                        None => {
-                            let caps = caps.charged_to(pool.with_room(room));
-                            (Arc::new(plan(&cone, &shared, caps).run()), false)
-                        }
+                        None => (explore(caps.charged_to(pool.with_room(room))), false),
                     }
                 }
                 // Only a run charged to a pool is crowded: the first cone of this one's plan
                 // stopped, and this one runs on its own.
-                (None, None) => (Arc::new(plan(&cone, &shared, caps).run()), false),
+                (None, None) => (explore(caps), false),
+            };
+            // A cone decided from the set holds no store, where explicit BFS would have held
+            // up to its bound. The engine keeps the decision only while that bound, with the
+            // bounds of the cones it decided before, stays within a quarter of the room left:
+            // explicit BFS could not have stopped at the limit on this cone, and the cones
+            // after it have at most that much more room than they would have had. Past that
+            // the cone runs explicitly. No peak was watched on that run, so a later cone of the
+            // same plan does not share it.
+            let (run, set, side) = match (set, caps.memory) {
+                (Some(set), Some(pool)) => {
+                    let room = pool.room().saturating_sub(held);
+                    match unheld.saturating_add(set.bound) <= room / 4 {
+                        true => {
+                            unheld += set.bound;
+                            (run, Some(set), side)
+                        }
+                        false => {
+                            super::symbolic::fell_back("memory");
+                            let caps = caps.charged_to(pool.with_room(room));
+                            (Arc::new(plan(&cone, &shared, caps).explicit()), None, false)
+                        }
+                    }
+                }
+                (set, _) => (run, set, side),
             };
             took.push(own.filter(|_| side));
+            if let Some(set) = set {
+                reads.insert(cones.len(), set.reads);
+            }
             let mut cone = ConeRun { cone, run };
             let entities: Option<Vec<EntId>> = (shared.iter())
                 .map(|t| match t {
@@ -1155,7 +1233,9 @@ impl TransitionSystem {
     /// holds there, the run is complete, and no reached state meets one of its premises.
     /// `run` explores the target's cone, reduced or not, at this system's bounds.
     pub fn vacuity(&self, target: Target, run: &impl StoredRun) -> Option<Diag> {
-        if !run.whole() {
+        // The symbolic engine decides a cone only when no rule or assert target of it is
+        // vacuous (`symbolic::decide`).
+        if !run.whole() || run.decided_from_set() {
             return None;
         }
         let (name, label, site, unmet) = match target {

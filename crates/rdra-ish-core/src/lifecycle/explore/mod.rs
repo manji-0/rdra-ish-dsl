@@ -288,6 +288,8 @@ pub struct ComponentRun {
     /// The run kept only its system, diagnostics and end once its reader was done
     /// (`release`): a reader of its graph panics.
     released: bool,
+    /// The symbolic engine decided the run from its set (`from_set`): the count of states.
+    from_set: Option<usize>,
 }
 
 /// What a reader of state predicates and action labels reads of a run, plain or up to
@@ -306,6 +308,12 @@ pub trait StoredRun {
     /// What the edges `act` labels reach: whether there is one, and whether the stored target
     /// of one has a row of every entity in `binders` (`ComponentRun::step_ends`).
     fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends;
+    /// The symbolic engine decided the run from its set and stored no state
+    /// (`ComponentRun::from_set`): a reader of its stored states reads its verdict from the
+    /// engine instead.
+    fn decided_from_set(&self) -> bool {
+        false
+    }
 }
 
 impl StoredRun for ComponentRun {
@@ -326,6 +334,9 @@ impl StoredRun for ComponentRun {
     }
     fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
         ComponentRun::step_ends(self, act, binders)
+    }
+    fn decided_from_set(&self) -> bool {
+        ComponentRun::decided_from_set(self)
     }
 }
 
@@ -380,6 +391,44 @@ impl ComponentRun {
     /// set reads of a mining run (`prove/explored.rs`).
     pub(crate) fn into_states(self) -> (TransitionSystem, States) {
         (self.system, self.states)
+    }
+
+    /// A complete run of `system` evaluating `checks` that the symbolic engine decided from
+    /// its set of `count` states, with no finding (`symbolic::decide`). It keeps no state, no
+    /// edge and nothing charged to `Caps::memory`: a reader of its graph panics, as on a
+    /// released run, and `state_count` gives its count.
+    pub(crate) fn from_set(system: TransitionSystem, checks: Checks, count: usize) -> ComponentRun {
+        ComponentRun {
+            states: States::new(system.width),
+            system,
+            complete: true,
+            checks_failed: false,
+            diags: Vec::new(),
+            checks,
+            views: Vec::new(),
+            gathered_views: false,
+            steps: edges::Steps::new(false),
+            ends: None,
+            bindings: Vec::new(),
+            kept: 0,
+            peak_admitted: 0,
+            peak: 0,
+            layers: Layers::default(),
+            _charge: None,
+            released: true,
+            from_set: Some(count),
+        }
+    }
+
+    /// The states the run reached: those it stored, or the count of the set the symbolic
+    /// engine decided it from (`from_set`).
+    pub fn state_count(&self) -> usize {
+        self.from_set.unwrap_or(self.states.len())
+    }
+
+    /// Whether the symbolic engine decided the run from its set (`from_set`).
+    pub fn decided_from_set(&self) -> bool {
+        self.from_set.is_some()
     }
 
     /// Drops the states, the edges and the views of a stopped run once what it decides was
@@ -851,6 +900,7 @@ impl TransitionSystem {
             layers,
             _charge: charge,
             released: false,
+            from_set: None,
         };
         #[cfg(feature = "perf")]
         perf::line(&run, clock, caps.stop_when_all_violated);

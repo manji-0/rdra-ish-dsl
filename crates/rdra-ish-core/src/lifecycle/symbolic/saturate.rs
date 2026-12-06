@@ -22,8 +22,9 @@ pub(super) type Entry = (Option<u8>, u8, u32);
 
 /// The relation nodes of a round, shared between its relations.
 pub(super) struct Rels {
-    lvl: Vec<usize>,
-    ents: Vec<Vec<Entry>>,
+    /// Per relation node, its support level, and its entries.
+    pub(super) lvl: Vec<usize>,
+    pub(super) ents: Vec<Vec<Entry>>,
     unique: FastMap<(usize, Vec<Entry>), u32>,
 }
 

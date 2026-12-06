@@ -1,18 +1,22 @@
-//! The symbolic set engine of docs/design/symbolic-engine.md, stages 1.1 and 1.3: the
-//! reachable set and count of a cone, plain or reduced, as an MDD, computed by saturation with
-//! relations learned on the fly from the move generator (`learn.rs`). A reduced cone's set is
+//! The symbolic set engine of docs/design/symbolic-engine.md, stages 1.1 to 1.3: the reachable
+//! set and count of a cone, plain or reduced, as an MDD, computed by saturation with relations
+//! learned on the fly from the move generator (`learn.rs`), and the readers that decide a plain
+//! cone's checks from that set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is
 //! that of its reduced run, learned through the reduced move function.
 //!
-//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`), beside explicit BFS, on each
-//! cone run that is complete. Nothing reads its set yet: explicit BFS
-//! still decides every cone and prints what it printed before. A `shadow` build holds the set
-//! and the count to the explicit run's states (`beside`); the twin is explicit BFS itself.
-//! Under `RDRA_ISH_SYMBOLIC_STATS` each run prints one line to stderr: what the engine did, its
-//! time, and the explicit run's.
+//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A plain cone whose checks the
+//! readers all read, with no finding, is decided from the set and runs no BFS (`decide`); every
+//! other cone, reduced cones included, runs explicitly, with the engine beside it when the engine
+//! did not try it (`beside`). A `shadow` build holds the set, the count and each reader's verdict
+//! to the explicit run's; the twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each
+//! cone prints one line to stderr: whether the engine decided it or why not, and its time.
 
+mod deadlock;
+mod decide;
 mod learn;
 mod mdd;
 mod order;
+mod read;
 mod saturate;
 #[cfg(test)]
 mod tests;
@@ -23,6 +27,8 @@ use std::time::{Duration, Instant};
 use super::explore::ComponentRun;
 
 use learn::reach;
+
+pub(crate) use decide::{decide, fell_back};
 
 /// The most projections the engine asks of the move generator on one system before it gives
 /// up on it: each is two calls of `each_raw_move` on one action. On the samples (#256) the
@@ -100,6 +106,18 @@ fn twin(run: &ComponentRun, reached: &Result<learn::Reached, learn::GaveUp>) {
             names(),
             run.states.len(),
         ),
+    };
+    set_twin(run, reached);
+}
+
+/// The `shadow` twin of a set the engine finished: its count is the run's, and it holds every
+/// state the run stored.
+#[cfg(feature = "shadow")]
+fn set_twin(run: &ComponentRun, reached: &learn::Reached) {
+    let names = || {
+        (run.system.entities.iter())
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>()
     };
     let n = run.states.len();
     assert!(

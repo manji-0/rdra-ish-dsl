@@ -1,0 +1,429 @@
+//! The readers of stage 1.2 of docs/design/symbolic-engine.md: what a cone's checks read, read
+//! off the engine's reachable set R (`learn::Reached`) instead of the explicit graph.
+//!
+//! A reader of states projects R onto the cells it reads, fills each distinct row into a whole
+//! state (the cells it does not read from an initial state), and runs the existing reader code
+//! on those states, so its semantics are the explicit run's. A reader of moves projects R onto
+//! the cells the action reads and writes and the cells the reader reads, and steps each row by
+//! the moves learned for its projection onto the action's reads: every projection of R onto
+//! them was asked of the move generator (`learn.rs`), so these are the moves of every state of
+//! R, the moves that write nothing included. A cell outside the projection is one the move
+//! leaves as it is and the reader does not read, so a source and its successor agree on it.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use crate::fasthash::FastMap;
+use crate::lifecycle::diag::Diag;
+use crate::lifecycle::explore::{Checks, Ends, StoredRun};
+use crate::lifecycle::expr::{State, StateSlice};
+use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, Taken, ValueWitness, Witness};
+use crate::lifecycle::types::{ActId, EntId, Pred, Value, VarId};
+use crate::lifecycle::{States, TransitionSystem};
+
+use super::learn::Reached;
+use super::mdd::Mdd;
+
+/// The most distinct rows a reader reads of one projection: past it the cone runs explicitly.
+pub(super) const ROW_CAP: u128 = 1 << 20;
+
+/// Why a reader stopped short of a verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// A projection passed `ROW_CAP` rows, or a diagram the node cap.
+    Wide,
+    /// The reader found a finding, which explicit BFS reports with its trace.
+    Found(Reader),
+}
+
+/// The readers, in the order they read (#256's gate order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// A state of a state model no reachable state holds (`NoWitness`).
+    Witness,
+    /// An action that never runs (`NeverRuns`).
+    Runs,
+    /// A violated invariant.
+    Invariant,
+    /// A violated after-assert.
+    After,
+    /// A `.when` arm never taken (`ArmNeverTaken`, `ValueNeverChosen`).
+    Arm,
+    /// An instance that can get stuck (`Deadlock`, N14).
+    Deadlock,
+    /// A rule or an assert no reachable state or step meets (`VacuousRule`).
+    Vacuity,
+}
+
+impl Reader {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Reader::Witness => "witness",
+            Reader::Runs => "runs",
+            Reader::Invariant => "invariant",
+            Reader::After => "after",
+            Reader::Arm => "arm",
+            Reader::Deadlock => "deadlock",
+            Reader::Vacuity => "vacuity",
+        }
+    }
+}
+
+/// One learned move: its binding, the cells it writes, and the values it writes there.
+type Mv<'a> = (&'a [u8], &'a [usize], &'a [u8]);
+
+/// R and the moves learned from it, as the readers read them.
+pub(super) struct View<'a> {
+    pub(super) ts: &'a TransitionSystem,
+    r: &'a Reached,
+    /// Per action, per projection onto its reads, its moves.
+    by_key: Vec<FastMap<&'a [u8], Vec<Mv<'a>>>>,
+    /// Per action, the cells its moves write.
+    writes: Vec<Vec<usize>>,
+}
+
+impl<'a> View<'a> {
+    pub(super) fn new(ts: &'a TransitionSystem, r: &'a Reached) -> View<'a> {
+        let n = r.groups.len();
+        let mut by_key: Vec<FastMap<&[u8], Vec<Mv>>> = (0..n).map(|_| HashMap::default()).collect();
+        let mut writes = vec![Vec::new(); n];
+        for e in &r.events {
+            for (key, values) in &e.tuples {
+                let moves = by_key[e.group].entry(&key[..]).or_default();
+                moves.push((&e.params[..], &e.written[..], &values[..]));
+            }
+            writes[e.group].extend_from_slice(&e.written);
+        }
+        for (g, params, key) in &r.loops {
+            by_key[*g]
+                .entry(&key[..])
+                .or_default()
+                .push((&params[..], &[], &[]));
+        }
+        for w in &mut writes {
+            w.sort_unstable();
+            w.dedup();
+        }
+        debug_assert!(
+            (r.groups.iter().enumerate()).all(|(g, (act, _))| act.is_some_and(|a| a.index() == g)),
+            "the engine learns one group per action, in action order"
+        );
+        View {
+            ts,
+            r,
+            by_key,
+            writes,
+        }
+    }
+
+    /// The most moves one state of R has: per action, the most of any projection.
+    pub(super) fn most_moves(&self) -> u64 {
+        (self.by_key.iter())
+            .map(|keys| keys.values().map(Vec::len).max().unwrap_or(0) as u64)
+            .sum()
+    }
+
+    /// Whether some state of R has a move of `act`, one that writes nothing included.
+    pub(super) fn runs(&self, act: ActId) -> bool {
+        !self.by_key[act.index()].is_empty()
+    }
+
+    /// R on `cells`: its distinct rows, each filled into a whole state.
+    pub(super) fn states(&self, cells: &[usize]) -> Result<Vec<State>, Stop> {
+        let (cells, rows) = self.project(cells)?;
+        let fill = |row: &Vec<u8>| {
+            let mut s = self.r.fill.clone();
+            for (&c, &v) in cells.iter().zip(row) {
+                s[c] = v;
+            }
+            State(s.into_boxed_slice())
+        };
+        Ok(rows.iter().map(fill).collect())
+    }
+
+    /// `states`, stored.
+    pub(super) fn stored(&self, cells: &[usize]) -> Result<States, Stop> {
+        Ok(self.states(cells)?.into_iter().collect())
+    }
+
+    /// The distinct rows of R on `cells`, by descending level, and the cells in that order.
+    fn project(&self, cells: &[usize]) -> Result<(Vec<usize>, Vec<Vec<u8>>), Stop> {
+        let level_of = &self.r.level_of;
+        let mut cells = cells.to_vec();
+        cells.sort_by_key(|&c| Reverse(level_of[c]));
+        cells.dedup();
+        let k = cells.len();
+        let mut at = vec![None; self.r.mdd.levels()];
+        for (i, &c) in cells.iter().enumerate() {
+            at[level_of[c]] = Some(k - 1 - i);
+        }
+        let dom = (0..k)
+            .map(|l| self.r.mdd.dom(level_of[cells[k - 1 - l]]))
+            .collect();
+        let mut p = Mdd::new(dom);
+        let root = self.r.mdd.project(self.r.root, &mut p, &at);
+        if p.full || p.count(root).is_none_or(|n| n > ROW_CAP) {
+            return Err(Stop::Wide);
+        }
+        Ok((cells, p.rows(root)))
+    }
+
+    /// Each move of `act` from a state of R, read on the cells the action reads and writes and
+    /// on `extra`: `f(source, binding, successor)` until it returns true. Returns whether it
+    /// did.
+    pub(super) fn each_move(
+        &self,
+        act: ActId,
+        extra: &[usize],
+        mut f: impl FnMut(&StateSlice, &[u8], &StateSlice) -> bool,
+    ) -> Result<bool, Stop> {
+        let g = act.index();
+        if self.by_key[g].is_empty() {
+            return Ok(false);
+        }
+        let reads = &self.r.groups[g].1;
+        let mut cells = reads.clone();
+        cells.extend_from_slice(&self.writes[g]);
+        cells.extend_from_slice(extra);
+        let mut key = vec![0u8; reads.len()];
+        for s in self.states(&cells)? {
+            for (k, &c) in reads.iter().enumerate() {
+                key[k] = s.0[c];
+            }
+            let Some(moves) = self.by_key[g].get(&key[..]) else {
+                continue;
+            };
+            for &(params, written, values) in moves {
+                let mut t = s.clone();
+                for (&c, &v) in written.iter().zip(values) {
+                    t.0[c] = v;
+                }
+                if f(&s, params, &t) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
+
+/// The cells of every slot of `var`.
+fn cells_of(ts: &TransitionSystem, var: VarId, out: &mut Vec<usize>) {
+    let at = ts.offset(var);
+    out.extend(at..at + ts.slots_of(&ts.var(var).kind));
+}
+
+/// The cells of every slot of each var `pred` reads and of each binder's existence.
+fn pred_cells(ts: &TransitionSystem, binders: &[EntId], preds: &[&Pred]) -> Vec<usize> {
+    let mut vars = crate::lifecycle::cone::VarSet::new();
+    for pred in preds {
+        ts.pred_reads(pred, &mut vars);
+    }
+    vars.extend(binders.iter().map(|e| ts.entity(*e).exists));
+    let mut out = Vec::new();
+    for &v in vars.iter() {
+        cells_of(ts, v, &mut out);
+    }
+    out
+}
+
+/// The cells of `e`'s existence and of each of its columns.
+fn row_cells(ts: &TransitionSystem, e: EntId) -> Vec<usize> {
+    let mut out = Vec::new();
+    cells_of(ts, ts.entity(e).exists, &mut out);
+    for &v in &ts.entity(e).columns {
+        cells_of(ts, v, &mut out);
+    }
+    out
+}
+
+/// `state_model_findings`' witnesses of `e` on R: a `NoWitness` is a finding.
+pub(super) fn witnesses(v: &View, e: EntId) -> Result<Vec<ValueWitness>, Stop> {
+    let ts = v.ts;
+    let targets = ts.state_model_values(e);
+    let mut cells = Vec::new();
+    cells_of(ts, ts.entity(e).exists, &mut cells);
+    for &(var, _) in &targets {
+        cells_of(ts, var, &mut cells);
+    }
+    let found = ts.witnesses(e, &targets, &v.stored(&cells)?, true);
+    match found
+        .iter()
+        .any(|w| matches!(w.witness, Witness::Missing(_)))
+    {
+        true => Err(Stop::Found(Reader::Witness)),
+        false => Ok(found),
+    }
+}
+
+/// `state_model_findings`' runs of `e` on R: an action that never runs is a finding.
+pub(super) fn runs(v: &View, e: EntId) -> Result<Vec<ActionRuns>, Stop> {
+    let ts = v.ts;
+    let acts: Vec<ActId> = ts.kept_actions(e).collect();
+    match acts.iter().all(|&act| v.runs(act)) {
+        true => Ok(acts
+            .into_iter()
+            .map(|act| ActionRuns {
+                act,
+                runs: Runs::Fired,
+            })
+            .collect()),
+        false => Err(Stop::Found(Reader::Runs)),
+    }
+}
+
+/// Whether a state of R breaks an invariant `checks` reads.
+pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
+    let ts = v.ts;
+    for (i, inv) in ts.invariants.iter().enumerate() {
+        if !checks.reads(&inv.name) {
+            continue;
+        }
+        let cells = pred_cells(ts, &inv.binders, &[&inv.body]);
+        for s in v.states(&cells)? {
+            if ts.invariant_violation(i, &s).is_some() {
+                return Err(Stop::Found(Reader::Invariant));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether a step of R that changes the state breaks an after-assert `checks` reads.
+pub(super) fn afters(v: &View, checks: &Checks) -> Result<(), Stop> {
+    let ts = v.ts;
+    for (i, a) in ts.after.iter().enumerate() {
+        if !checks.reads(&a.name) {
+            continue;
+        }
+        let mut acts: Vec<ActId> = a.steps.iter().map(|s| s.act).collect();
+        acts.sort_unstable();
+        acts.dedup();
+        for act in acts {
+            // `after_violation` reads every step of `act`.
+            let mut cells = Vec::new();
+            for step in a.steps.iter().filter(|s| s.act == act) {
+                cells.extend(pred_cells(ts, &step.binders, &[&step.post]));
+            }
+            let broken = v.each_move(act, &cells, |s, params, t| {
+                s != t && ts.after_violation(i, act, params, t).is_some()
+            })?;
+            if broken {
+                return Err(Stop::Found(Reader::After));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `state_model_findings`' arms of `e` on R: an arm never taken is a finding.
+pub(super) fn arms(v: &View, e: EntId) -> Result<Vec<ArmTaken>, Stop> {
+    let ts = v.ts;
+    let cells = row_cells(ts, e);
+    let stop = std::cell::Cell::new(None);
+    let taken_by = |act: ActId, moves: &dyn Fn(&StateSlice, &StateSlice) -> bool| match v.each_move(
+        act,
+        &cells,
+        |s, _, t| moves(s, t),
+    ) {
+        Ok(taken) => (v.runs(act), taken),
+        Err(why) => {
+            stop.set(Some(why));
+            (true, true)
+        }
+    };
+    let any_state = |held: &dyn Fn(&StateSlice) -> bool| match v.states(&cells) {
+        Ok(states) => states.iter().any(|s| held(s)),
+        Err(why) => {
+            stop.set(Some(why));
+            true
+        }
+    };
+    let found = ts.guarded_arms_with(e, true, taken_by, any_state);
+    if let Some(why) = stop.get() {
+        return Err(why);
+    }
+    match found.iter().any(|a| matches!(a.taken, Taken::Never(_))) {
+        true => Err(Stop::Found(Reader::Arm)),
+        false => Ok(found),
+    }
+}
+
+/// What the vacuity of a rule or an assert reads of a run (`TransitionSystem::vacuity`), read
+/// off R: the states on the cells its premises read, and the ends of its steps.
+pub(super) struct SetRun<'a> {
+    system: &'a TransitionSystem,
+    checks: &'a Checks,
+    stored: States,
+    ends: Vec<(ActId, Vec<EntId>, Ends)>,
+}
+
+impl StoredRun for SetRun<'_> {
+    fn system(&self) -> &TransitionSystem {
+        self.system
+    }
+    fn stored(&self) -> &States {
+        &self.stored
+    }
+    fn whole(&self) -> bool {
+        true
+    }
+    fn diagnostics(&self) -> &[Diag] {
+        &[]
+    }
+    fn evaluated(&self) -> &Checks {
+        self.checks
+    }
+    fn step_ends(&self, act: ActId, binders: &[EntId]) -> Ends {
+        (self.ends.iter())
+            .find(|(a, b, _)| *a == act && b == binders)
+            .map(|(_, _, ends)| *ends)
+            .expect("the ends of each step of the assert were read")
+    }
+}
+
+/// The `SetRun` of the rule or assert of the cone named `name`, read off R; `None` when the
+/// cone holds neither.
+pub(super) fn set_run<'a>(
+    v: &View<'a>,
+    checks: &'a Checks,
+    name: &str,
+) -> Result<Option<SetRun<'a>>, Stop> {
+    let ts = v.ts;
+    let mut cells = Vec::new();
+    let mut ends = Vec::new();
+    if let Some(inv) = ts.invariants.iter().find(|x| x.name == name) {
+        let preds: Vec<&Pred> = inv.premises.iter().map(|p| &p.pred).collect();
+        cells = pred_cells(ts, &inv.binders, &preds);
+    } else if let Some(a) = ts.after.iter().find(|x| x.name == name) {
+        for step in &a.steps {
+            let rows = pred_cells(ts, &step.binders, &[]);
+            let mut moved = false;
+            let with_rows = v.each_move(step.act, &rows, |s, _, t| {
+                moved |= s != t;
+                s != t && ts.meets(&step.binders, &Pred::True, t)
+            })?;
+            let ran = v.runs(step.act);
+            ends.push((
+                step.act,
+                step.binders.clone(),
+                Ends {
+                    ran,
+                    moved,
+                    with_rows,
+                },
+            ));
+        }
+    } else {
+        return Ok(None);
+    }
+    Ok(Some(SetRun {
+        system: ts,
+        checks,
+        stored: v.stored(&cells)?,
+        ends,
+    }))
+}
+
+/// `Value::PRESENT` as a cell's byte.
+pub(super) const PRESENT: u8 = Value::PRESENT.0;

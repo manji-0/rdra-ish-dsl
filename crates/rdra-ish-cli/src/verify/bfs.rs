@@ -209,7 +209,7 @@ fn state_model_cones(ts: &TransitionSystem, run: &TargetExploration) -> StateMod
             continue;
         };
         let first = format!("StateModel_{}", ts.entity(*first).id);
-        let states = cone.states.len();
+        let states = cone.state_count();
         if states > STATE_MODEL_TLC_STATES {
             out.skipped.push((first, states));
             continue;

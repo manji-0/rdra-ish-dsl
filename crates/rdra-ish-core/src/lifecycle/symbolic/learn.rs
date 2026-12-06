@@ -36,7 +36,7 @@ use super::saturate::{Rels, Sat};
 
 /// Why the engine gave up on a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum GaveUp {
+pub(crate) enum GaveUp {
     /// The projections to ask passed the call budget.
     Budget,
     /// A step's moves depended on a cell outside its action's `Plan::reads`.
@@ -51,16 +51,38 @@ pub(super) enum GaveUp {
     Class,
 }
 
-/// The reachable set of a system, as an MDD.
+impl Kind {
+    /// The action whose steps the group asks; the class moves have none.
+    fn act(&self) -> Option<ActId> {
+        match self {
+            Kind::Step(a) | Kind::Recanon(a) => Some(*a),
+            Kind::Class => None,
+        }
+    }
+}
+
+/// The reachable set of a system, as an MDD, and what the engine learned of its moves, which
+/// the readers read (`read.rs`, `deadlock.rs`).
 pub(super) struct Reached {
-    // Read by the `shadow` twin alone until the readers of stage 1.2 read the set.
-    #[cfg_attr(not(any(test, feature = "shadow")), allow(dead_code))]
-    mdd: Mdd,
-    #[cfg_attr(not(any(test, feature = "shadow")), allow(dead_code))]
-    root: u32,
+    pub(super) mdd: Mdd,
+    pub(super) root: u32,
     /// The cells, top level first.
     #[cfg_attr(not(any(test, feature = "shadow")), allow(dead_code))]
-    top_first: Vec<usize>,
+    pub(super) top_first: Vec<usize>,
+    /// Per cell, its level.
+    pub(super) level_of: Vec<usize>,
+    /// Per group, its action (`None` for the class moves of a reduced system) and the cells
+    /// it reads, by descending level. A plain system has one group per action, in action order.
+    pub(super) groups: Vec<(Option<ActId>, Vec<usize>)>,
+    /// The events learned, in the order first learned, and the relation of each in `rels`.
+    pub(super) events: Vec<Event>,
+    pub(super) rels: Rels,
+    pub(super) roots: Vec<u32>,
+    /// The moves that write nothing, which no relation holds: per group, binding and
+    /// projection.
+    pub(super) loops: Vec<(usize, Bytes, Bytes)>,
+    /// An initial state: the cells outside a projection a reader fills in.
+    pub(super) fill: Vec<u8>,
     pub(super) count: u128,
     /// The projections asked of the move generator, each asked twice.
     pub(super) calls: usize,
@@ -83,7 +105,7 @@ impl Reached {
 
 type FastSet<T> = HashSet<T, BuildHasherDefault<FastHasher>>;
 
-type Bytes = Box<[u8]>;
+pub(super) type Bytes = Box<[u8]>;
 /// A move from a filled projection: its binding and its successor.
 type Move = (Bytes, Bytes);
 /// An event's key: its group, its binding, and the cells it writes.
@@ -152,11 +174,13 @@ impl Group {
 
 /// The moves of one group, binding and written cells, learned so far: per projection, the
 /// values written.
-struct Event {
-    group: usize,
-    written: Vec<usize>,
+pub(super) struct Event {
+    pub(super) group: usize,
+    /// The binding.
+    pub(super) params: Bytes,
+    pub(super) written: Vec<usize>,
     /// Per projection, the values written.
-    tuples: Vec<(Bytes, Bytes)>,
+    pub(super) tuples: Vec<(Bytes, Bytes)>,
 }
 
 /// The cells and levels of a system's diagram.
@@ -243,7 +267,9 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         dom: &layout.dom,
         events: Vec::new(),
         event_of: HashMap::default(),
+        loops: Vec::new(),
     };
+    let (mut rels, mut roots) = (Rels::new(), Vec::new());
     let (mut calls, mut rounds) = (0usize, 0usize);
     let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
     loop {
@@ -281,19 +307,30 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         if fresh == 0 {
             break;
         }
-        let mut rels = Rels::new();
-        let roots: Vec<u32> = (learner.events.iter())
+        rels = Rels::new();
+        roots = (learner.events.iter())
             .map(|e| relation(&mut rels, e, &groups[e.group].reads, &layout))
             .collect();
         m.forget();
         cur = Sat::new(&rels, &roots, w).saturate(&mut m, cur);
     }
+    let fill = learner.fills[0].clone();
     Ok(Reached {
         count: m.count(cur).ok_or(GaveUp::Count)?,
         nodes: m.made(),
         mdd: m,
         root: cur,
         top_first: layout.top_first,
+        level_of: layout.level_of,
+        groups: groups
+            .into_iter()
+            .map(|g| (g.kind.act(), g.reads))
+            .collect(),
+        events: learner.events,
+        rels,
+        roots,
+        loops: learner.loops,
+        fill,
         calls,
         recanon_calls,
         class_calls,
@@ -350,6 +387,8 @@ struct Learner<'a> {
     /// Per (group, binding, written cells), its index in `events`, which keeps the order the
     /// events were first learned in.
     event_of: FastMap<EventKey, usize>,
+    /// The moves that write nothing: per group, binding and projection.
+    loops: Vec<(usize, Bytes, Bytes)>,
 }
 
 impl Learner<'_> {
@@ -394,6 +433,7 @@ impl Learner<'_> {
                 }
             }
             if written.is_empty() {
+                self.loops.push((gi, params.clone(), key.into()));
                 continue;
             }
             let at = *(self.event_of)
@@ -401,6 +441,7 @@ impl Learner<'_> {
                 .or_insert_with(|| {
                     self.events.push(Event {
                         group: gi,
+                        params: params.clone(),
                         written,
                         tuples: Vec::new(),
                     });

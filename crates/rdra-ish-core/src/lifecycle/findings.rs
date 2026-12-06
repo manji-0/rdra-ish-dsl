@@ -323,17 +323,27 @@ impl TransitionSystem {
         out
     }
 
+    /// The states of `targets` a `Deadlock` may be at, each with its ways out: not `@end`, and
+    /// with a way on to another state.
+    pub(crate) fn open_states(
+        &self,
+        e: EntId,
+        targets: &[(VarId, Value)],
+    ) -> Vec<(VarId, Value, Vec<ExitArm>)> {
+        targets
+            .iter()
+            .filter(|&&(var, value)| !self.var(var).ends.contains(&value))
+            .map(|&(var, value)| (var, value, self.exits(e, var, value)))
+            .filter(|(_, _, exits)| Self::has_way_on(exits))
+            .collect()
+    }
+
     /// For each non-end state `v` of `targets`: whether some reachable state has a present
     /// slot `k` at `v` from which no path changes the column at `k` or deletes `k`. Per column
     /// and slot, the states that can leave are the backward closure of the sources of the
     /// edges that do; linear in the edges.
     fn deadlocks(&self, e: EntId, targets: &[(VarId, Value)], g: &Graph) -> Vec<ValueProgress> {
-        let open: Vec<(VarId, Value, Vec<ExitArm>)> = targets
-            .iter()
-            .filter(|&&(var, value)| !self.var(var).ends.contains(&value))
-            .map(|&(var, value)| (var, value, self.exits(e, var, value)))
-            .filter(|(_, _, exits)| Self::has_way_on(exits))
-            .collect();
+        let open = self.open_states(e, targets);
         if !g.complete {
             return open
                 .into_iter()
@@ -474,15 +484,7 @@ impl TransitionSystem {
     pub(crate) fn runs(&self, e: EntId, g: &Graph) -> Vec<ActionRuns> {
         let mut fired = vec![false; self.actions.len()];
         g.edges().for_each(|(_, _, act)| fired[act.index()] = true);
-        self.action_ids()
-            .filter(|act| {
-                let action = &self.actions[act.index()];
-                matches!(action.origin, ActionOrigin::UseCase { .. })
-                    && action
-                        .params
-                        .iter()
-                        .any(|p| p.entity == e && p.role.is_written())
-            })
+        self.kept_actions(e)
             .map(|act| ActionRuns {
                 act,
                 runs: if fired[act.index()] {
@@ -494,6 +496,19 @@ impl TransitionSystem {
                 },
             })
             .collect()
+    }
+
+    /// The use case actions with a param on `e` that they do not only point at as a parent:
+    /// the actions `runs` says whether they run, in action order.
+    pub(crate) fn kept_actions(&self, e: EntId) -> impl Iterator<Item = ActId> + '_ {
+        self.action_ids().filter(move |act| {
+            let action = &self.actions[act.index()];
+            matches!(action.origin, ActionOrigin::UseCase { .. })
+                && action
+                    .params
+                    .iter()
+                    .any(|p| p.entity == e && p.role.is_written())
+        })
     }
 
     /// Whether each `.when` arm on a column of `e` labels an edge of `g`: some edge of its
@@ -514,6 +529,34 @@ impl TransitionSystem {
         e: EntId,
         g: &Graph,
         successor: impl Fn(usize, u32) -> T,
+    ) -> Vec<ArmTaken> {
+        let taken_by = |act: ActId, moves: &dyn Fn(&StateSlice, &StateSlice) -> bool| {
+            let mut fired = false;
+            for (k, (a, b, by)) in g.edges().enumerate() {
+                if by != act {
+                    continue;
+                }
+                fired = true;
+                if moves(&g.states.at(a as usize), &successor(k, b)) {
+                    return (true, true);
+                }
+            }
+            (fired, false)
+        };
+        let any_state = |held: &dyn Fn(&StateSlice) -> bool| g.states.iter().any(|s| held(&s));
+        self.guarded_arms_with(e, g.complete, taken_by, any_state)
+    }
+
+    /// `guarded_arms` on any reader of the moves and the states: `taken_by(act, moves)` says
+    /// whether some move of `act` runs, and whether `moves(source, successor)` holds of one,
+    /// and `any_state(held)` whether `held` holds of some state. The readers of the symbolic
+    /// engine's set read both off the set (`symbolic::read`).
+    pub(crate) fn guarded_arms_with(
+        &self,
+        e: EntId,
+        complete: bool,
+        mut taken_by: impl FnMut(ActId, &dyn Fn(&StateSlice, &StateSlice) -> bool) -> (bool, bool),
+        mut any_state: impl FnMut(&dyn Fn(&StateSlice) -> bool) -> bool,
     ) -> Vec<ArmTaken> {
         let mut out = Vec::new();
         let row = &self.entity(e).columns;
@@ -567,21 +610,10 @@ impl TransitionSystem {
                             }
                         })
                     };
-                    let mut fired = false;
-                    let mut taken = false;
-                    for (k, (a, b, by)) in g.edges().enumerate() {
-                        if by != act {
-                            continue;
-                        }
-                        fired = true;
-                        if moves(&g.states.at(a as usize), &successor(k, b)) {
-                            taken = true;
-                            break;
-                        }
-                    }
-                    let at_from = || {
+                    let (fired, taken) = taken_by(act, &moves);
+                    let mut at_from = || {
                         let Some(from) = from else { return true };
-                        g.states.iter().any(|s| {
+                        any_state(&|s: &StateSlice| {
                             (0..self.slots(e))
                                 .any(|k| s.is_present(self, e, k) && s.get(self, var, k) == from)
                         })
@@ -594,7 +626,7 @@ impl TransitionSystem {
                     let conditions = conds.iter().map(|(_, id)| id.clone()).collect();
                     let taken = if taken {
                         Taken::Yes
-                    } else if !g.complete {
+                    } else if !complete {
                         Taken::NotDecided
                     } else if fired && at_from() {
                         Taken::Never(Box::new(match &from_text {

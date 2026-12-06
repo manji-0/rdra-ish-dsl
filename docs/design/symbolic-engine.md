@@ -3,9 +3,9 @@
 <!-- constrained-by ../engine-agreement.md -->
 <!-- constrained-by ./cone-soundness.md -->
 
-Status (2026-12-06): stages 1.1 (#734) and 1.3 without the recanon split (#736) are built
-behind `RDRA_ISH_SYMBOLIC` (`crates/rdra-ish-core/src/lifecycle/symbolic/`); the later stages
-are design. The prototypes
+Status (2026-12-06): stages 1.1 (#734), 1.2 on plain cones (#737) and 1.3 without the recanon
+split (#736) are built behind `RDRA_ISH_SYMBOLIC`
+(`crates/rdra-ish-core/src/lifecycle/symbolic/`); the later stages are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
 Today `verify` runs explicit BFS on each cone: it enumerates every reachable state, keeps the
@@ -85,6 +85,12 @@ Decided 2026-12-06 (#256):
 - **Readers.** Each reader runs its own code on the distinct projections of the set onto the
   cells it reads. A reader that reads edges uses the learned relations. The deadlock check
   (N14) is a backward closure on the learned relations, constrained to the reached set.
+  - The readers that count self-loops (whether an action runs, a `chooses` value's arm, the
+    `ran` of an `after` step) read the moves that write nothing, which the learner records
+    beside the relations.
+  - The vacuity of a rule or an `after` target (`VacuousRule`) is a reader too: it reads the
+    premises' cells and the ends of the assert's steps.
+  - No reader reads entity views, which `check`, `states` and the language server gather.
 
 ## When the engine decides and when it falls back
 
@@ -96,10 +102,32 @@ other case it hands the cone to explicit BFS, which then runs as today.
 | The engine spends more than its interpreter-call budget (about 50 k calls) | Explicit BFS. Winners took 7.5 k to 17 k calls; losers took 570 k to 605 k. |
 | A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
 | The count exceeds `--max-states` | Explicit BFS, which stops and prints `not decided`. |
-| Explicit BFS might reach the memory limit | Explicit BFS. The engine needs a predictor of the explicit store's size that never under-estimates. |
+| Explicit BFS might reach the memory limit | Explicit BFS. See [the memory rule](#memory). |
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
-| The partition's S runs, orbit runs, mining | Explicit, as today. |
-| The proof's kept set must be held to explored states (`prove/explored.rs`) | The engine supplies the reached set, or the run stays explicit. |
+| The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
+| The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
+| A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts) | Explicit BFS. |
+| A reader's projection passes 2^20 rows | Explicit BFS. |
+| A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
+| The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
+
+The proof's check of its kept set on explored states (`prove/explored.rs`) reads the states
+of the miner's own runs, not the cone runs of the entity pass, so the engine needs to supply
+nothing there.
+
+### Memory
+
+A cone the engine decides holds no store. Explicit BFS would have held at most
+`store_bytes` at the count, with every state's moves bounded by the most moves any projection
+learned (self-loops included), the unpacked width, 4-byte binding ids and the widest blocks of
+targets. `store_bytes` never under-estimates the store at a run's end.
+
+- The engine keeps a decision only while that bound, with the bounds of the cones it decided
+  before in the same pass, stays within a quarter of the room left (`run_cones`). Explicit BFS
+  could then not have stopped at the limit on the cone.
+- The cones after a decided cone have more room than they would have had with the flag off,
+  by at most those bounds. Output differs only where such a later cone stops at the memory
+  limit with the flag off: with the flag on it may finish. The samples never stop there.
 
 The call budget counts interpreter calls, which do not depend on the machine. A node budget
 does not separate the cones that gain from those that lose: food-permit-ops' winning cone
@@ -134,8 +162,12 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
       compared with explicit BFS, with a counter for `RDRA_ISH_SHADOW_STATS=1` and a planted
       bug that the twin catches.
    2. **Readers.** In the order the gate measured them: reached values, `NeverRuns`,
-      invariants, `after` assertions, arms, and N14 deadlocks. With the flag on, a cone that
-      the engine decides with no finding skips explicit BFS.
+      invariants, `after` assertions, arms, and N14 deadlocks, then vacuity. With the flag
+      on, a plain cone that the engine decides with no finding skips explicit BFS. Built
+      (#737): `symbolic/decide.rs`, `read.rs` and `deadlock.rs`. Under `shadow` each reader's
+      verdict is held to explicit BFS's (`symbolic_readers`), and
+      `scripts/symbolic-diff.sh` compares the output with the flag on and off on every sample
+      and corpus case.
    3. **Reduced cones.** The reduced keying above, then the split of recanon groups.
    4. **Certificate and Lean proof.**
 2. **Large models.** Write models larger than the samples, measure the engine and explicit

@@ -117,9 +117,10 @@ pub(crate) enum Twin {
     StepCache,
     MinedSeen,
     SymbolicSet,
+    SymbolicReaders,
 }
 
-const TWINS: [(Twin, &str); 41] = [
+const TWINS: [(Twin, &str); 42] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -161,6 +162,7 @@ const TWINS: [(Twin, &str); 41] = [
     (Twin::StepCache, "step_cache"),
     (Twin::MinedSeen, "mined_seen"),
     (Twin::SymbolicSet, "symbolic_set"),
+    (Twin::SymbolicReaders, "symbolic_readers"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];
