@@ -2556,8 +2556,9 @@ fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
 /// print what they print without it, to the byte, and exit alike. The engine decides
 /// min_card_unmet's two entity cones from its set, with no BFS; a later pass reads
 /// counting_rules' cones and deadlock's cone has findings, so those run explicitly. The last two
-/// models have two plain cones the engine decides and two reduced cones, whose class a T step and
-/// the class moves move; the reduced cones still run explicitly, with the engine beside them.
+/// models have two plain cones and two reduced cones, whose class a T step and the class moves
+/// move: the engine decides the plain cones and one reduced cone; a later pass reads the other,
+/// which runs explicitly with the engine beside it.
 #[test]
 fn the_symbolic_engine_changes_nothing_verify_prints() {
     let dir = scratch("symbolic_engine_changes_nothing");
@@ -2568,11 +2569,11 @@ fn the_symbolic_engine_changes_nothing_verify_prints() {
         ("samples/formal-verification/min_card_unmet.rdra", 2),
         (
             "crates/rdra-ish-cli/tests/engine_corpus/cone_rise_param_on_a_stub.rdra",
-            2,
+            3,
         ),
         (
             "crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra",
-            2,
+            3,
         ),
     ] {
         let model = repo().join(name);

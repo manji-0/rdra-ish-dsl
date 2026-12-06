@@ -9,6 +9,12 @@
 //! them was asked of the move generator (`learn.rs`), so these are the moves of every state of
 //! R, the moves that write nothing included. A cell outside the projection is one the move
 //! leaves as it is and the reader does not read, so a source and its successor agree on it.
+//!
+//! On a reduced system R is the reduced run's set, and an action's moves are those explicit BFS
+//! labels with it (`moves_of_into`): a T action's are its group's, the recanon included. The
+//! class moves, which explicit BFS labels with S actions, stand in no action's moves here:
+//! `decide` lets no reader read an S action (`Fallback::SAction`). They count in `most_moves`,
+//! and the deadlock reader reads them through the relations.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -72,60 +78,85 @@ impl Reader {
 /// One learned move: its binding, the cells it writes, and the values it writes there.
 type Mv<'a> = (&'a [u8], &'a [usize], &'a [u8]);
 
+/// The moves of one action, as explicit BFS labels them.
+#[derive(Default)]
+struct ActMoves<'a> {
+    /// The group they were learned in: by its reads each projection is keyed.
+    group: usize,
+    /// Per projection onto the group's reads, the moves.
+    by_key: FastMap<&'a [u8], Vec<Mv<'a>>>,
+    /// The cells the moves write.
+    writes: Vec<usize>,
+}
+
 /// R and the moves learned from it, as the readers read them.
 pub(super) struct View<'a> {
     pub(super) ts: &'a TransitionSystem,
     r: &'a Reached,
-    /// Per action, per projection onto its reads, its moves.
-    by_key: Vec<FastMap<&'a [u8], Vec<Mv<'a>>>>,
-    /// Per action, the cells its moves write.
-    writes: Vec<Vec<usize>>,
+    /// Per action, its moves: on a reduced system, a T action's.
+    acts: Vec<ActMoves<'a>>,
+    /// Per group, per projection onto its reads, how many moves it has.
+    per_key: Vec<FastMap<&'a [u8], u64>>,
 }
 
 impl<'a> View<'a> {
     pub(super) fn new(ts: &'a TransitionSystem, r: &'a Reached) -> View<'a> {
-        let n = r.groups.len();
-        let mut by_key: Vec<FastMap<&[u8], Vec<Mv>>> = (0..n).map(|_| HashMap::default()).collect();
-        let mut writes = vec![Vec::new(); n];
+        let mut acts: Vec<ActMoves> = (0..ts.actions.len()).map(|_| ActMoves::default()).collect();
+        let mut per_key: Vec<FastMap<&[u8], u64>> =
+            (0..r.groups.len()).map(|_| HashMap::default()).collect();
+        let mut add = |g: usize, params: &'a [u8], key: &'a [u8], written: &'a [usize], values| {
+            *per_key[g].entry(key).or_default() += 1;
+            // The class moves are no action's (`Fallback::SAction`).
+            let Some(act) = r.groups[g].0 else { return };
+            let a = &mut acts[act.index()];
+            a.group = g;
+            a.by_key
+                .entry(key)
+                .or_default()
+                .push((params, written, values));
+            a.writes.extend_from_slice(written);
+        };
         for e in &r.events {
             for (key, values) in &e.tuples {
-                let moves = by_key[e.group].entry(&key[..]).or_default();
-                moves.push((&e.params[..], &e.written[..], &values[..]));
+                add(e.group, &e.params, key, &e.written, values);
             }
-            writes[e.group].extend_from_slice(&e.written);
         }
         for (g, params, key) in &r.loops {
-            by_key[*g]
-                .entry(&key[..])
-                .or_default()
-                .push((&params[..], &[], &[]));
+            add(*g, params, key, &[], &[]);
         }
-        for w in &mut writes {
-            w.sort_unstable();
-            w.dedup();
+        for a in &mut acts {
+            a.writes.sort_unstable();
+            a.writes.dedup();
         }
-        debug_assert!(
-            (r.groups.iter().enumerate()).all(|(g, (act, _))| act.is_some_and(|a| a.index() == g)),
-            "the engine learns one group per action, in action order"
-        );
         View {
             ts,
             r,
-            by_key,
-            writes,
+            acts,
+            per_key,
         }
     }
 
-    /// The most moves one state of R has: per action, the most of any projection.
+    /// The most moves one state of R has: per group, the most of any projection.
     pub(super) fn most_moves(&self) -> u64 {
-        (self.by_key.iter())
-            .map(|keys| keys.values().map(Vec::len).max().unwrap_or(0) as u64)
+        (self.per_key.iter())
+            .map(|keys| keys.values().copied().max().unwrap_or(0))
             .sum()
     }
 
     /// Whether some state of R has a move of `act`, one that writes nothing included.
     pub(super) fn runs(&self, act: ActId) -> bool {
-        !self.by_key[act.index()].is_empty()
+        self.no_s_action(act);
+        !self.acts[act.index()].by_key.is_empty()
+    }
+
+    /// `decide` lets no reader read an S action of a reduced system, whose moves are the class
+    /// moves it labels (`Fallback::SAction`).
+    fn no_s_action(&self, act: ActId) {
+        debug_assert!(
+            !self.ts.reduction().is_some_and(|r| r.skips(act)),
+            "a reader read the S action {}",
+            self.ts.actions[act.index()].name
+        );
     }
 
     /// R on `cells`: its distinct rows, each filled into a whole state.
@@ -177,20 +208,21 @@ impl<'a> View<'a> {
         extra: &[usize],
         mut f: impl FnMut(&StateSlice, &[u8], &StateSlice) -> bool,
     ) -> Result<bool, Stop> {
-        let g = act.index();
-        if self.by_key[g].is_empty() {
+        self.no_s_action(act);
+        let a = &self.acts[act.index()];
+        if a.by_key.is_empty() {
             return Ok(false);
         }
-        let reads = &self.r.groups[g].1;
+        let reads = &self.r.groups[a.group].1;
         let mut cells = reads.clone();
-        cells.extend_from_slice(&self.writes[g]);
+        cells.extend_from_slice(&a.writes);
         cells.extend_from_slice(extra);
         let mut key = vec![0u8; reads.len()];
         for s in self.states(&cells)? {
             for (k, &c) in reads.iter().enumerate() {
                 key[k] = s.0[c];
             }
-            let Some(moves) = self.by_key[g].get(&key[..]) else {
+            let Some(moves) = a.by_key.get(&key[..]) else {
                 continue;
             };
             for &(params, written, values) in moves {

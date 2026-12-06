@@ -49,6 +49,29 @@ pub(crate) enum GaveUp {
     Count,
     /// A reduced state's class, or a rise of it, is not in the reduction's tables.
     Class,
+    /// The engine's work passed what explicit BFS would spend on the set (`over_cost`).
+    Cost,
+}
+
+/// The cost guard: whether the engine's work, `calls` projections asked of the move generator
+/// and `relwork` cells of relations built, passes what explicit BFS would spend on `count`
+/// states, the count of the set so far, which only grows. All three are counts, not times, so
+/// the guard stops a cone at the same point on every machine.
+///
+/// The weights are times measured on the samples (#743), in microseconds: a projection costs
+/// about 2 (two calls of the move generator; 0.4 to 4.7 across cones), a cell of a relation
+/// about 1/40 (`relation` builds every relation again each round; 26 ns, steady across
+/// cones), and explicit BFS about 1 a state (0.3 to 2.3). The slack lets every cone spend
+/// about 5 ms before the guard compares. On the six large samples it stops, within 4 to 40 ms,
+/// every cone where the engine took over 10 ms and lost (clinic-ops' reduced cones of 8,723
+/// and 38,533 states among them), and no cone where the engine won by more than a few percent.
+/// The slack lets small losers through, at up to about 7 ms each. The cones whose verdict a
+/// halved or doubled weight flips are listed in docs/design/symbolic-engine.md ("The cost
+/// guard"). The diagram's nodes are no term: food-permit-ops' winning cone of 4.8 M states
+/// makes 129 k of them, more than its count in its early rounds.
+fn over_cost(calls: u128, relwork: u128, count: u128) -> bool {
+    const SLACK: u128 = 5_000;
+    2 * calls + relwork / 40 > SLACK + count
 }
 
 impl Kind {
@@ -94,6 +117,8 @@ pub(super) struct Reached {
     pub(super) rounds: usize,
     /// The nodes the diagram made.
     pub(super) nodes: usize,
+    /// The cells of relations built, over every round (`over_cost`).
+    pub(super) relwork: u128,
 }
 
 impl Reached {
@@ -231,10 +256,33 @@ impl Layout {
     }
 }
 
-/// The reachable set of `ts`, or why the engine gave up: past `budget` projections asked of
-/// the move generator, among others. The set of a reduced system is that of its reduced run,
-/// whose states explicit BFS counts.
-pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, GaveUp> {
+/// What the engine may spend on a system before it gives up.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Budget {
+    /// The most projections it asks of the move generator.
+    pub(super) calls: usize,
+    /// Whether the cost guard applies (`over_cost`).
+    pub(super) cost: bool,
+}
+
+impl Budget {
+    /// A cone's run: the call budget and the cost guard.
+    pub(super) const RUN: Budget = Budget {
+        calls: super::CALL_BUDGET,
+        cost: true,
+    };
+
+    /// `calls` projections, without the cost guard: what the tests of the set give it.
+    #[cfg(test)]
+    pub(super) fn calls(calls: usize) -> Budget {
+        Budget { calls, cost: false }
+    }
+}
+
+/// The reachable set of `ts`, or why the engine gave up: past `budget`'s projections asked of
+/// the move generator, or past its cost guard (`over_cost`), among others. The set of a reduced
+/// system is that of its reduced run, whose states explicit BFS counts.
+pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, GaveUp> {
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
     let layout = Layout::of(ts, &supports);
@@ -273,12 +321,14 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
     let (mut rels, mut roots) = (Rels::new(), Vec::new());
     let (mut calls, mut rounds) = (0usize, 0usize);
     let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
+    let mut relwork = 0u128;
     loop {
         // A diagram past its cap holds a wrong set (`Mdd::full`).
         if m.full {
             return Err(GaveUp::Nodes);
         }
         rounds += 1;
+        let count = m.count(cur).ok_or(GaveUp::Count)?;
         let mut fresh = 0usize;
         for (gi, g) in groups.iter_mut().enumerate() {
             let (p, root) = projection(&m, cur, &g.reads, &layout.level_of);
@@ -287,8 +337,12 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
             }
             // The set only grows, so every projection asked before is one of these.
             let new = p.count(root).ok_or(GaveUp::Count)? - g.asked.len() as u128;
-            if (calls + fresh) as u128 + new > budget as u128 {
+            let asking = (calls + fresh) as u128 + new;
+            if asking > budget.calls as u128 {
                 return Err(GaveUp::Budget);
+            }
+            if budget.cost && over_cost(asking, relwork, count) {
+                return Err(GaveUp::Cost);
             }
             for key in p.rows(root) {
                 if g.asked.contains(&key[..]) {
@@ -307,6 +361,12 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         calls += fresh;
         if fresh == 0 {
             break;
+        }
+        relwork += (learner.events.iter())
+            .map(|e| (e.tuples.len() * (groups[e.group].reads.len() + e.written.len())) as u128)
+            .sum::<u128>();
+        if budget.cost && over_cost(calls as u128, relwork, count) {
+            return Err(GaveUp::Cost);
         }
         rels = Rels::new();
         roots = (learner.events.iter())
@@ -340,6 +400,7 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         recanon_calls,
         class_calls,
         rounds,
+        relwork,
     })
 }
 

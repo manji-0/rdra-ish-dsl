@@ -56,8 +56,9 @@ struct FromSet {
 impl ConePlan {
     /// The cone's run for `targets`, ids of `whole`. Under `RDRA_ISH_SYMBOLIC` the symbolic
     /// engine decides it from its set when it can (`symbolic::decide`), with each entity
-    /// target's findings; otherwise it runs explicitly, with the engine beside it when the
-    /// engine left the cone alone (`symbolic::beside`), which changes nothing the run gives.
+    /// target's findings; otherwise it runs explicitly, with the engine beside it, under its
+    /// stats or `shadow`, when the engine left the cone alone (`symbolic::beside`), which
+    /// changes nothing the run gives.
     fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
         if !super::symbolic::enabled() {
             return Explored {

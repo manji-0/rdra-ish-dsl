@@ -1,6 +1,8 @@
-//! Stage 1.2 of docs/design/symbolic-engine.md: a plain cone decided from the engine's set.
+//! Stages 1.2 and 1.3 of docs/design/symbolic-engine.md: a cone, plain or reduced, decided
+//! from the engine's set.
 //!
-//! `decide` decides a cone's run when the engine finishes its set, every check the run needs
+//! `decide` decides a cone's run when the engine finishes its set within its budget and its
+//! cost guard (`learn::over_cost`), every check the run needs
 //! is one a reader reads (`read.rs`, `deadlock.rs`), and no reader finds a finding. The caller
 //! then skips explicit BFS: the cone's run is `ComponentRun::from_set`, and each entity
 //! target's findings are the readers'. In every other case (`Fallback`) the cone runs
@@ -15,22 +17,21 @@ use std::time::{Duration, Instant};
 use crate::lifecycle::cone::Target;
 use crate::lifecycle::explore::{store_bytes, Caps, Checks, Shape, MOST_STATES};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, StateModelFindings, ValueWitness};
-use crate::lifecycle::types::EntId;
+use crate::lifecycle::types::{ActId, EntId};
 use crate::lifecycle::TransitionSystem;
 
 use super::certify::Failed;
 use super::deadlock::deadlocks;
-use super::learn::{reach, GaveUp, Reached};
+use super::learn::{reach, Budget, GaveUp, Reached};
 use super::read::{afters, arms, invariants, runs, set_run, witnesses, Reader, Stop, View};
-use super::CALL_BUDGET;
 
 /// Why a cone runs explicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fallback {
-    /// The cone is reduced (stage 1.3).
-    Reduced,
     /// The run gathers entity views, which no reader reads (`check`, `states`).
     Views,
+    /// A reader would read an S action of a reduced cone (`reads_s_action`).
+    SAction,
     /// The run has a deadline: explicit BFS may stop at it.
     Deadline,
     /// A `can_reach` target, which no reader reads.
@@ -55,8 +56,8 @@ impl Fallback {
     pub(crate) fn before_engine(self) -> bool {
         matches!(
             self,
-            Fallback::Reduced
-                | Fallback::Views
+            Fallback::Views
+                | Fallback::SAction
                 | Fallback::Deadline
                 | Fallback::Reach
                 | Fallback::Shared
@@ -65,8 +66,8 @@ impl Fallback {
 
     fn name(self) -> String {
         match self {
-            Fallback::Reduced => "reduced".into(),
             Fallback::Views => "views".into(),
+            Fallback::SAction => "s_action".into(),
             Fallback::Deadline => "deadline".into(),
             Fallback::Reach => "can_reach".into(),
             Fallback::Shared => "shared".into(),
@@ -181,13 +182,14 @@ pub(crate) fn decide(
         Err(why) => format!("fallback={}", why.name()),
     };
     let ms = started.elapsed().as_secs_f64() * 1e3;
+    let reduced = sys.reduction().is_some();
     if super::stats() {
-        eprintln!("symbolic: {} engine_ms={ms:.2}", what());
+        eprintln!("symbolic: {} engine_ms={ms:.2} reduced={reduced}", what());
     }
     #[cfg(feature = "perf")]
     if crate::perf::level() > 0 {
         eprintln!(
-            "perf-symbolic pass={} label={} {} engine_ms={ms:.1}",
+            "perf-symbolic pass={} label={} {} engine_ms={ms:.1} reduced={reduced}",
             crate::perf::pass_name(),
             crate::perf::label_name(),
             what()
@@ -203,9 +205,6 @@ fn decide_in(
     checks: &Checks,
     targets: &[Target],
 ) -> Result<Decided, Fallback> {
-    if sys.reduction().is_some() {
-        return Err(Fallback::Reduced);
-    }
     if caps.views {
         return Err(Fallback::Views);
     }
@@ -218,7 +217,10 @@ fn decide_in(
     if *checks == Checks::All && !caps.stop_when_all_violated {
         return Err(Fallback::Shared);
     }
-    let mut reached = reach(sys, CALL_BUDGET).map_err(Fallback::GaveUp)?;
+    if reads_s_action(whole, sys, targets) {
+        return Err(Fallback::SAction);
+    }
+    let mut reached = reach(sys, Budget::RUN).map_err(Fallback::GaveUp)?;
     let count = usize::try_from(reached.count).unwrap_or(usize::MAX);
     if count > caps.states.min(MOST_STATES) {
         return Err(Fallback::StateCap);
@@ -262,6 +264,40 @@ fn decide_in(
         bound: store_bytes(count as u64, sys.width, edges, shape),
         certified,
     })
+}
+
+/// Whether a reader of `targets`, ids of `whole`, would read the moves of an S action of `sys`,
+/// a reduced cone: explicit BFS labels a class move with the S action that ends its path, which
+/// the engine's class group does not tell apart. The checks a reduced cone keeps step on T
+/// actions only (`drop_unreadable_checks`), and an S action writes no T entity, so no sample or
+/// corpus case reads one; this keeps it so.
+fn reads_s_action(whole: &TransitionSystem, sys: &TransitionSystem, targets: &[Target]) -> bool {
+    use crate::lifecycle::types::Effect;
+    let Some(r) = sys.reduction() else {
+        return false;
+    };
+    let skipped = |act: &ActId| r.skips(*act);
+    let entity = |e: EntId| {
+        let e = sys.local_entity(whole.entity(e).key);
+        // `runs` reads the actions `kept_actions` keeps; `arms`, those with an arm on e.
+        sys.kept_actions(e).any(|a| skipped(&a))
+            || (sys.action_ids()).filter(skipped).any(|a| {
+                let action = &sys.actions[a.index()];
+                (action.effects.iter()).any(|effect| match effect {
+                    Effect::Transition { param, .. } | Effect::Choose { param, .. } => {
+                        action.params[usize::from(*param)].entity == e
+                    }
+                    _ => false,
+                })
+            })
+    };
+    // `afters` and the vacuity of an assert read the steps of each assert.
+    let steps = (sys.after.iter()).any(|a| a.steps.iter().any(|s| skipped(&s.act)));
+    steps
+        || targets.iter().any(|t| match t {
+            Target::Entity(e) => entity(*e),
+            _ => false,
+        })
 }
 
 /// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`;
@@ -448,4 +484,7 @@ fn twin(
         }
     }
     crate::shadow::compared(crate::shadow::Twin::SymbolicReaders);
+    if sys.reduction().is_some() {
+        crate::shadow::compared(crate::shadow::Twin::SymbolicReducedReaders);
+    }
 }

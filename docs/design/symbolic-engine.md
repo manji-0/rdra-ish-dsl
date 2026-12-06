@@ -3,9 +3,10 @@
 <!-- constrained-by ../engine-agreement.md -->
 <!-- constrained-by ./cone-soundness.md -->
 
-Status (2026-12-06): stages 1.1 (#734), 1.2 on plain cones (#737), 1.3 without the recanon
-split (#736) and 1.4 (#741) are built behind `RDRA_ISH_SYMBOLIC`
-(`crates/rdra-ish-core/src/lifecycle/symbolic/`); the later stages are design. The prototypes
+Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon split (#736,
+#743) and 1.4 (#741) are built behind `RDRA_ISH_SYMBOLIC`
+(`crates/rdra-ish-core/src/lifecycle/symbolic/`): the engine decides plain and reduced cones,
+under a cost guard. The later stages are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
 Today `verify` runs explicit BFS on each cone: it enumerates every reachable state, keeps the
@@ -74,7 +75,8 @@ Decided 2026-12-06 (#256):
   - a non-steady T action reads `Plan::reads` plus the class key, and applies `recanon`;
   - the class moves form one group that reads the key.
 
-  This keying is built (stage 1.3). On insurance-claim-ops' three largest reduced cones it
+  This keying is built (stage 1.3), and the engine decides reduced cones from it (#743). On
+  insurance-claim-ops' three largest reduced cones it
   asks 569 k to 605 k projections, 449 k to 503 k of them of the recanon groups, and the call
   budget makes the engine give up on them in 54 to 156 ms. Splitting each recanon group into
   the action's own reads (283 to 1,187 projections per cone) and a class part removes most of
@@ -91,6 +93,16 @@ Decided 2026-12-06 (#256):
   - The vacuity of a rule or an `after` target (`VacuousRule`) is a reader too: it reads the
     premises' cells and the ends of the assert's steps.
   - No reader reads entity views, which `check`, `states` and the language server gather.
+  - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
+    the reduced run's set, with the S cells at their class's representative, and a move is
+    labelled as explicit BFS labels its edge (`moves_of_into`). A T action's moves are its
+    group's, the recanon included. Explicit BFS labels a class move with the S action that
+    ends its path; the engine's class group does not tell these apart, so a cone where a reader
+    would read an S action runs explicitly (`fallback=s_action`). None does on the samples or
+    the corpus: the checks a reduced cone keeps step on T actions only
+    (`drop_unreadable_checks`), and an S action writes no T entity. The deadlock check takes
+    every relation, the class moves' and the recanon groups' included, as `leave_cells` takes
+    every edge.
 
 ## When the engine decides and when it falls back
 
@@ -99,10 +111,12 @@ other case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine spends more than its interpreter-call budget (about 50 k calls) | Explicit BFS. Winners took 7.5 k to 17 k calls; losers took 570 k to 605 k. |
+| The engine spends more than its interpreter-call budget (about 50 k calls) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
+| The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS. See [the cost guard](#the-cost-guard). |
 | A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
 | The count exceeds `--max-states` | Explicit BFS, which stops and prints `not decided`. |
 | Explicit BFS might reach the memory limit | Explicit BFS. See [the memory rule](#memory). |
+| A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
@@ -133,11 +147,52 @@ The call budget counts interpreter calls, which do not depend on the machine. A 
 does not separate the cones that gain from those that lose: food-permit-ops' winning cone
 built 133 k nodes, and insurance-claim-ops' losing cones built 133 k to 218 k.
 
+### The cost guard
+
+A cone within the call budget can still cost the engine more than explicit BFS. Clinic-ops'
+reduced cones of 8,723 states took 240 to 250 ms against 4 ms explicit. The guard
+(`learn::over_cost`) stops the engine once its work passes what explicit BFS would spend on
+the set so far:
+
+`2 × projections + relation cells / 40 > 5,000 + count`
+
+- **The terms.** All three are counts, so the guard stops a cone at the same point on every
+  machine. It is checked before each group asks its new projections and before the relations
+  are built again, so the engine never pays for the step that crosses it. The count is that of
+  the set so far, which only grows.
+- **The weights** are times measured on the six large samples, in microseconds. A projection
+  costs about 2 (0.4 to 4.7 across cones). A relation cell costs about 1/40: each round
+  builds every relation again from its tuples, at a steady 26 ns a cell. Explicit BFS costs
+  about 1 a state (0.3 to 2.3). The slack of 5,000 lets every cone spend about 5 ms first.
+- **No node term.** Saturation's nodes cost 0.9 to 2.3 µs each, but food-permit-ops'
+  winning cone of 4.8 M states makes more nodes than its count in its early rounds, so a node
+  term stops it.
+- **What it stops.** Replayed on every cone of the six samples, it stops every cone where
+  the engine took over 10 ms and lost. It stops no cone where the engine won by more than a few
+  percent: the two cones near the line are ties, microblog-oidc's reduced cone of 59,949 states
+  (stopped; 128 against 131 ms) and insurance-claim-ops' of 39,205 (decided; 35 against
+  36 ms). A stopped cone costs the engine 4 to 40 ms before it falls back.
+- **What it lets through.** The slack admits small losers, each at up to about 7 ms of engine
+  time: patent-ops' reduced cone of 549 states (7.6 against 0.4 ms explicit) and clinic-ops'
+  six small reduced cones (26 ms of engine time against 3 ms explicit, in all).
+- **Sensitivity.** Halving or doubling one weight, the slack or the rate of explicit BFS
+  flips the verdict on five cones, all near the line:
+  - food-permit-ops' reduced cone of 23,601 states (114 against 25 ms) passes at twice the
+    rate of explicit BFS;
+  - clinic-ops' plain cone of 78,752 states, which the engine decides in 28 ms, stops at twice
+    the weight of a projection, as does its plain cone of 315 states, also at half the slack;
+  - patent-ops' cone of 549 stops at half the weight of a cell or half the slack;
+  - insurance-claim-ops' tie of 39,205 stops at three of them.
+- **The call budget too.** The guard stops cones that would pass the call budget, sooner:
+  insurance-claim-ops' reduced cones of 0.8 to 4.6 M states after 5 to 10 ms rather than 58
+  to 162 ms.
+
 ## Soundness
 
 - **Twin.** Explicit BFS is the engine's twin under the `shadow` feature. A give-up past a limit
-  (budget, nodes, count) passes; any other give-up on a cone explicit BFS completed fails the
-  run, since it means the learned moves disagree with explicit BFS's. Otherwise the engine's set and
+  (budget, cost guard, nodes, count) passes; any other give-up on a cone explicit BFS
+  completed fails the run, since it means the learned moves disagree with explicit BFS's. A
+  cone the cost guard stops has no set to compare. Otherwise the engine's set and
   count must equal explicit BFS's, and each reader's verdict must equal the explicit one.
   CLAUDE.md treats a reference that costs a second whole BFS as no twin. Here the explicit
   path is the twin itself, and it already runs in the `shadow` job.
@@ -191,7 +246,10 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
       verdict is held to explicit BFS's (`symbolic_readers`), and
       `scripts/symbolic-diff.sh` compares the output with the flag on and off on every sample
       and corpus case.
-   3. **Reduced cones.** The reduced keying above, then the split of recanon groups.
+   3. **Reduced cones.** The reduced keying above, then the split of recanon groups. Built
+      without the split (#736, #743): with the flag on, a reduced cone the engine decides
+      with no finding skips explicit BFS, under [the cost guard](#the-cost-guard). Under
+      `shadow` the readers of a reduced cone are counted apart (`symbolic_reduced_readers`).
    4. **Certificate and Lean proof.** Built (#741): `symbolic/certify.rs` and
       `proofs/lean/RdraIsh/SymbolicCert.lean`.
 2. **Large models.** Write models larger than the samples, measure the engine and explicit
@@ -221,6 +279,22 @@ misses. It also found the invariant violation of the failing sample.
 Variable order matters: under the layout order, insurance-claim-ops' largest cone took
 2,490 ms instead of 24.8 ms.
 
+`verify` with the flag off and on, plain and reduced cones decided under the cost guard
+(#743): release build, the `// expect` flags, runs interleaved, median of 3, load 8 to 18.
+
+| Sample | Off | On | Reduced cones decided | Fell back on cost |
+|---|---:|---:|---:|---:|
+| patent-ops | 1.03 s | 1.00 s | 3 | 0 |
+| food-permit-ops | 3.46 s | 2.00 s | 2 | 4 |
+| clinic-ops | 3.05 s | 2.34 s | 6 | 4 |
+| insurance-claim-ops | 6.74 s | 6.57 s | 1 | 3 |
+| oidc-auth, `--instance-count 1 --prove` | 1.74 s | 1.78 s | 0 | 0 |
+| oidc-auth, `--entity ...` | 0.96 s | 0.94 s | 0 | 0 |
+| microblog-oidc | 1.74 s | 1.78 s | 0 | 1 |
+
+Patent-ops' two largest reduced cones (0.2 M and 1.3 M states) are read again by a later
+pass (`shared`) and still run explicitly.
+
 ## Open questions
 
 - **Memory predictor.** Can the explicit store's size be bounded from the count and the
@@ -235,9 +309,12 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
   past the budget of 50 k, so the split alone does not move these cones to the engine. On
   food-permit-ops' cone of 138,298 states it would bring 67.7 k projections down to about 4.5 k.
   Its cost in time is not measured: the relational product it needs is not built.
-- **Time per projection on reduced cones.** The budget assumes about 5.3 µs a projection. On
-  clinic-ops' reduced cones of 8,723 states the engine took about 75 µs a projection (240 ms
-  against 8 ms explicit), its time spent, inferred from the node count and not profiled, on a
-  diagram of 43 k to 49 k nodes rather than on the move generator. A budget in projections does not bound such a cone's time.
+- **Building the relations once.** Each round builds every relation again from all its
+  tuples (`learn::relation`). On clinic-ops' reduced cones of 8,723 states that takes about
+  204 of their 250 ms: 20 k tuples over wide class keys, 15 rounds. Saturation takes 35 to
+  45 ms there, and the move generator 15 ms. Building only the relations of events that
+  gained tuples would cut most of that time, but these cones would still lose to explicit BFS's
+  4 ms. The cost guard weighs the rebuild (`relation cells / 40`), so its weight must change
+  with it.
 - **Liveness on sets.** Liveness stays explicit unless a later measurement shows it worth
   moving.

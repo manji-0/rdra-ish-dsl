@@ -1,17 +1,18 @@
 //! The symbolic set engine of docs/design/symbolic-engine.md, stages 1.1 to 1.4: the reachable
 //! set and count of a cone, plain or reduced, as an MDD, computed by saturation with relations
 //! learned on the fly from the move generator (`learn.rs`), the certificate that the set holds
-//! every reachable state (`certify.rs`), and the readers that decide a plain cone's checks from
-//! that set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is that of its reduced
+//! every reachable state (`certify.rs`), and the readers that decide a cone's checks from that
+//! set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is that of its reduced
 //! run, learned through the reduced move function.
 //!
-//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A plain cone whose checks the
+//! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A cone, plain or reduced, that
+//! the engine finishes within its budget and cost guard (`learn::Budget`), whose checks the
 //! readers all read, whose set passes its certificate, with no finding, is decided from the set
-//! and runs no BFS (`decide`); every
-//! other cone, reduced cones included, runs explicitly, with the engine beside it when the engine
-//! did not try it (`beside`). A `shadow` build holds the set, the count and each reader's verdict
-//! to the explicit run's; the twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each
-//! cone prints one line to stderr: whether the engine decided it or why not, and its time.
+//! and runs no BFS (`decide`); every other cone runs explicitly. Under `RDRA_ISH_SYMBOLIC_STATS`
+//! or in a `shadow` build the engine also runs beside a cone it did not try (`beside`). A
+//! `shadow` build holds the set, the count and each reader's verdict to the explicit run's; the
+//! twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each cone prints one line to
+//! stderr: whether the engine decided it or why not, and its time.
 
 mod certify;
 mod deadlock;
@@ -36,10 +37,11 @@ pub(crate) use decide::{decide, fell_back};
 
 /// The most projections the engine asks of the move generator on one system before it gives
 /// up on it: each is two calls of `each_raw_move` on one action. On the samples (#256) the
-/// cones where the engine gains took 7.5 k to 17 k projections on 1 to 5 M states, and those
-/// where it loses, insurance-claim-ops' reduced cones, 570 k to 605 k. At about 5.3 µs a
-/// projection the engine gives up within about 0.27 s. A count of calls does not depend on the
-/// machine; a count of nodes does not tell the two kinds of cone apart.
+/// cones where the engine gains took 7.5 k to 17 k projections on 1 to 5 M states (and
+/// microblog-oidc's reduced cone of 59,949 states, a tie, 44 k), and those where it loses,
+/// insurance-claim-ops' reduced cones, 570 k to 605 k. A count of calls does not depend on the
+/// machine; a count of nodes does not tell the two kinds of cone apart. The cost guard
+/// (`learn::over_cost`) stops most losing cones well before the budget.
 pub(crate) const CALL_BUDGET: usize = 50_000;
 
 /// Whether the engine runs: `RDRA_ISH_SYMBOLIC` is set. Off by default.
@@ -54,8 +56,12 @@ fn stats() -> bool {
 }
 
 /// The engine run beside `run`, a cone's explicit run that took `explicit`, plain or reduced.
-/// It runs on a run that completed; a cone explicit BFS stopped on it leaves alone.
+/// It runs on a run that completed; a cone explicit BFS stopped on it leaves alone. Only the
+/// stats line and the `shadow` twin read what it finds, so without either it does not run.
 pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
+    if !stats() && !cfg!(feature = "shadow") {
+        return;
+    }
     let ts = &run.system;
     let reduced = ts.reduction().is_some();
     if !run.complete {
@@ -69,13 +75,13 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         return;
     }
     let started = Instant::now();
-    let reached = reach(ts, CALL_BUDGET);
+    let reached = reach(ts, learn::Budget::RUN);
     let took = started.elapsed();
     if stats() {
         let what = match &reached {
             Ok(r) => format!(
-                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={}",
-                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes
+                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} relwork={}",
+                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.relwork
             ),
             Err(why) => format!("gave_up={why:?}"),
         };
@@ -127,7 +133,7 @@ fn twin(run: &ComponentRun, reached: &Result<learn::Reached, learn::GaveUp>) {
     };
     let reached = match reached {
         Ok(reached) => reached,
-        Err(GaveUp::Budget | GaveUp::Nodes | GaveUp::Count) => return,
+        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count) => return,
         Err(why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class)) => panic!(
             "shadow: symbolic::reach: the engine gave up on the cone over {:?}, which explicit BFS completed with {} states: {why:?}",
             names(),
