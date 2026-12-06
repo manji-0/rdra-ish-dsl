@@ -7,17 +7,28 @@ use super::*;
 impl Classes {
     /// The classes of S read off the engine's set (`of_symbolic`), when the engine finishes S,
     /// counts more than `above` states, and the refinement finishes; `None` otherwise, and S
-    /// runs explicitly. The rule reads counts alone, so it takes the same route on every
-    /// machine.
+    /// runs explicitly. With the flag, whether a cap stopped it: past `caps.states` states S
+    /// reduces nothing, as its explicit run would stop there. A partition past the classes
+    /// `TLA_CELL_BUDGET` allows is `TooLarge` as soon as a round has that many blocks. The
+    /// rule reads counts alone, so it takes the same route on every machine.
     pub(super) fn symbolic(
         ext: &Extended,
         sub: &TransitionSystem,
         above: u128,
-    ) -> Option<Classified> {
-        use crate::lifecycle::symbolic;
+        caps: Caps,
+    ) -> Option<(Classified, bool)> {
+        use crate::lifecycle::symbolic::{self, NoPartition};
         let cells = key_cells(ext, sub);
         let started = std::time::Instant::now();
-        let got = symbolic::s_partition(sub, &cells, &ext.rise, above);
+        let most_blocks = TLA_CELL_BUDGET / ext.obs_local.len().max(1);
+        let got = symbolic::s_partition(
+            sub,
+            &cells,
+            &ext.rise,
+            above,
+            caps.states as u128,
+            most_blocks,
+        );
         let refined = started.elapsed();
         let stats = std::env::var_os("RDRA_ISH_SYMBOLIC_STATS").is_some();
         let mut sym = match got {
@@ -25,16 +36,20 @@ impl Classes {
             Err(why) => {
                 if stats {
                     let states = match why {
-                        symbolic::NoPartition::Small(n) => format!(" states={n}"),
+                        NoPartition::Small(n) | NoPartition::OverCap(n) => format!(" states={n}"),
                         _ => String::new(),
                     };
                     eprintln!(
-                        "symbolic-partition: explicit why={}{states} ms={:.1}",
+                        "symbolic-partition: no route why={}{states} ms={:.1}",
                         why.name(),
                         refined.as_secs_f64() * 1e3
                     );
                 }
-                return None;
+                return match why {
+                    NoPartition::OverCap(_) => Some((Classified::Nothing, true)),
+                    NoPartition::TooLarge => Some((Classified::TooLarge, false)),
+                    NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => None,
+                };
             }
         };
         let _label = crate::perf::label("S symbolic");
@@ -53,7 +68,7 @@ impl Classes {
                 (started.elapsed() - refined).as_secs_f64() * 1e3
             );
         }
-        Some(classified)
+        Some((classified, false))
     }
 
     /// The classes read off `sym`, the symbolic partition of `sub`'s states: numbered in the
@@ -194,9 +209,22 @@ impl Classes {
         let cells = key_cells(ext, sub);
         let at = || format!("{n} states, {} classes", explicit.reps.len());
         use crate::lifecycle::symbolic::NoPartition;
-        let mut sym = match crate::lifecycle::symbolic::s_partition(sub, &cells, &ext.rise, 0) {
+        let all = crate::lifecycle::symbolic::s_partition(
+            sub,
+            &cells,
+            &ext.rise,
+            0,
+            u128::MAX,
+            usize::MAX,
+        );
+        let mut sym = match all {
             Ok(sym) => sym,
-            Err(NoPartition::Limit | NoPartition::Small(_)) => {
+            Err(
+                NoPartition::Limit
+                | NoPartition::Small(_)
+                | NoPartition::OverCap(_)
+                | NoPartition::TooLarge,
+            ) => {
                 return skipped(Twin::SymbolicPartition, Skip::Stopped)
             }
             Err(NoPartition::Bug(why)) => panic!(

@@ -319,11 +319,25 @@ impl SymPartition {
     }
 }
 
+/// Why `refine` stopped.
+pub(crate) enum Stop {
+    /// The map store passed `NODE_CAP`.
+    Nodes,
+    /// A round had more blocks than asked for.
+    Blocks,
+}
+
 /// The partition of `r`, the engine's set of `ts`, refining the labels of `key` (cells), stable
 /// under the silent moves (divergence-blind stuttering) and the rises (strongly); `is_rise`
 /// per action.
-/// `None` when the map store passes `NODE_CAP`.
-pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymPartition> {
+/// Stops when the map store passes `NODE_CAP`, or once a round has more than `most_blocks`
+/// blocks: each round only splits blocks, so the partition would have more too.
+pub(super) fn refine(
+    r: Reached,
+    key: &[usize],
+    is_rise: &[bool],
+    most_blocks: usize,
+) -> Result<SymPartition, Stop> {
     let w = r.top_first.len();
     let dom: Vec<usize> = (0..w).map(|l| r.mdd.dom(l)).collect();
     // One trie per group and side: silent or rise. A class group's events are silent unless
@@ -485,6 +499,9 @@ pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymP
     );
     drop(memo);
     let mut blocks = labels.len();
+    if blocks > most_blocks {
+        return Err(Stop::Blocks);
+    }
     // Nodes in the store after the last compaction.
     let mut live = 0usize;
     loop {
@@ -533,7 +550,7 @@ pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymP
             wmap = rf.union(wmap, delta, w - 1, &mut FastMap::default());
             first = false;
             if rf.m.over {
-                return None;
+                return Err(Stop::Nodes);
             }
             // Compact when the store has grown well past what it held after the last one.
             if rf.m.nodes() > 4 * live.max(100_000) {
@@ -545,7 +562,7 @@ pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymP
                 live = rf.m.nodes();
             }
             if rf.m.over {
-                return None;
+                return Err(Stop::Nodes);
             }
             if delta == ZERO {
                 break;
@@ -576,7 +593,10 @@ pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymP
         let mut m2 = Maps::new(rf.m.dom.clone());
         p = copy(&rf.m, np, w - 1, &mut m2, &mut FastMap::default());
         if rf.m.over || m2.over {
-            return None;
+            return Err(Stop::Nodes);
+        }
+        if now > most_blocks {
+            return Err(Stop::Blocks);
         }
         rf.m = m2;
         live = rf.m.nodes();
@@ -587,7 +607,7 @@ pub(super) fn refine(r: Reached, key: &[usize], is_rise: &[bool]) -> Option<SymP
         }
         blocks = now;
     }
-    Some(SymPartition {
+    Ok(SymPartition {
         root: p,
         blocks,
         count: r.count,

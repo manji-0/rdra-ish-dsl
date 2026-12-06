@@ -180,6 +180,11 @@ pub(crate) enum NoPartition {
     Limit,
     /// The set holds at most the states asked for, this many: explicit BFS reads S.
     Small(u128),
+    /// The set holds more states than the run's state cap, this many: an explicit run of S
+    /// would stop at the cap.
+    OverCap(u128),
+    /// The partition has more blocks than asked for.
+    TooLarge,
     /// The engine gave up for a reason that, on a system explicit BFS completed, is a bug: the
     /// `shadow` twin panics on it, the route runs S explicitly.
     #[cfg_attr(any(test, not(feature = "shadow")), allow(dead_code))]
@@ -192,6 +197,8 @@ impl NoPartition {
         match self {
             NoPartition::Limit => "limit",
             NoPartition::Small(_) => "small",
+            NoPartition::OverCap(_) => "over_cap",
+            NoPartition::TooLarge => "too_large",
             NoPartition::Bug(_) => "bug",
         }
     }
@@ -200,13 +207,15 @@ impl NoPartition {
 /// The partition of S, an extended sub-lifecycle `ts`, read off the engine's set
 /// (`partition.rs`): the blocks of the explicit partition keyed by the projection onto `cells`
 /// (`obs` and the inputs), stable under the silent moves and the rises (`is_rise`), when the
-/// set holds more than `above` states (docs/design/symbolic-engine.md, "Stage 3: the
-/// partition").
+/// set holds more than `above` states and at most `most_states`, and the partition at most
+/// `most_blocks` blocks (docs/design/symbolic-engine.md, "Stage 3: the partition").
 pub(crate) fn s_partition(
     ts: &crate::lifecycle::TransitionSystem,
     cells: &[usize],
     is_rise: &[bool],
     above: u128,
+    most_states: u128,
+    most_blocks: usize,
 ) -> Result<partition::SymPartition, NoPartition> {
     use learn::GaveUp;
     let r = reach(
@@ -225,7 +234,13 @@ pub(crate) fn s_partition(
     if r.count <= above {
         return Err(NoPartition::Small(r.count));
     }
-    partition::refine(r, cells, is_rise).ok_or(NoPartition::Limit)
+    if r.count > most_states {
+        return Err(NoPartition::OverCap(r.count));
+    }
+    partition::refine(r, cells, is_rise, most_blocks).map_err(|stop| match stop {
+        partition::Stop::Nodes => NoPartition::Limit,
+        partition::Stop::Blocks => NoPartition::TooLarge,
+    })
 }
 
 /// The fewest states of S, counted by the engine, past which `Classes::of` reads the partition

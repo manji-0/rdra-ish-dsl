@@ -398,8 +398,8 @@ impl Classes {
                     (run, seen)
                 } else {
                     drop(run);
-                    if let Some(classified) = Self::symbolic(ext, &sub, above) {
-                        let ended = match clean {
+                    if let Some((classified, capped)) = Self::symbolic(ext, &sub, above, caps) {
+                        let ended = match clean && !capped {
                             true => Ended::Clean,
                             false => Ended::Stopped,
                         };

@@ -15,7 +15,7 @@ pub(super) const ZERO: u32 = 0;
 
 /// The most nodes the map store holds before the refinement gives up. One store at 34 M nodes
 /// held 7.8 GB on food-permit-ops at three instances.
-pub(super) const NODE_CAP: usize = 40_000_000;
+pub(super) const NODE_CAP: usize = 8_000_000;
 
 /// The end of a relation's trie: every level below is left as it is.
 pub(super) const END: u32 = u32::MAX;
