@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use super::certify::{certify, Failed};
-use super::learn::{reach, Budget, GaveUp};
+use super::learn::{reach, reach_with, Budget, GaveUp, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::saturate::{Rels, Sat};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
@@ -168,7 +168,7 @@ fn system(rel: &str) -> TransitionSystem {
 /// every state BFS stores.
 #[test]
 fn the_engine_reaches_what_explicit_bfs_reaches() {
-    let mut finished = 0;
+    let (mut finished, mut split, mut refined) = (0, 0, 0);
     for rel in [
         "samples/formal-verification/order.rdra",
         "samples/formal-verification/quantifier_guard.rdra",
@@ -181,19 +181,30 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         let ts = system(rel);
         let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
         assert!(run.complete, "{rel}");
-        let reached = match reach(&ts, Budget::calls(super::CALL_BUDGET)) {
-            Ok(r) => r,
-            Err(why) => panic!("{rel}: the engine gave up: {why:?}"),
-        };
-        assert_eq!(reached.count, run.states.len() as u128, "{rel}");
-        for i in 0..run.states.len() {
-            let s = run.states.get(i).expect("a stored state");
-            assert!(reached.contains(&s.0), "{rel}: state {i}");
+        // `reach`'s own groups; groups split on the way, after some of their moves were
+        // learned; and every action split into groups per binding from the start.
+        for refine in [Refine::Asked(SPLIT_AT), Refine::Asked(2), Refine::Always] {
+            let budget = Budget::calls(super::CALL_BUDGET);
+            let reached = match reach_with(&ts, budget, refine) {
+                Ok(r) => r,
+                Err(why) => panic!("{rel} {refine:?}: the engine gave up: {why:?}"),
+            };
+            assert_eq!(reached.count, run.states.len() as u128, "{rel} {refine:?}");
+            for i in 0..run.states.len() {
+                let s = run.states.get(i).expect("a stored state");
+                assert!(reached.contains(&s.0), "{rel} {refine:?}: state {i}");
+            }
+            assert_eq!(certify(&ts, &reached), Ok(()), "{rel} {refine:?}");
+            match refine {
+                Refine::Asked(2) => split += reached.refined,
+                Refine::Always => refined += reached.refined,
+                _ => {}
+            }
         }
-        assert_eq!(certify(&ts, &reached), Ok(()), "{rel}");
         finished += 1;
     }
     assert_eq!(finished, 7);
+    assert!(split > 0 && refined > 0);
 }
 
 /// Past its budget of projections the engine gives up on a system; within it, it finishes.

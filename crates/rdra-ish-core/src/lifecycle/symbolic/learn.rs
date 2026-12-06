@@ -3,7 +3,12 @@
 //! PINS.
 //!
 //! Each action of a plain system is a group that reads the cells of `Plan::reads`, the step
-//! cache's key. A reduced system is learned through its reduced move function
+//! cache's key. Once the set has many projections onto them, an action's group may be split
+//! into one group per binding of its params, each reading the cells a step at that binding
+//! reads (`TransitionSystem::step_cells`, `Kind::Bound`, `Refine`). An action's moves are the
+//! union of its bindings' moves, so the learned relation, the set and its count are the same
+//! either way; a binding's group reads fewer cells than its action's, so the set can have far
+//! fewer distinct projections onto it. A reduced system is learned through its reduced move function
 //! (`moves_of_into`), in groups of three kinds (`Kind`): a T action whose steps leave the
 //! class where it is reads `Plan::reads`; one whose steps may move the class also reads the
 //! class key (`Reduction::key_cells`) and moves the successor's S part to the representative
@@ -19,7 +24,7 @@
 //! A projection is asked twice, the cells outside it filled once from an initial state and
 //! once from that state with every value moved up by one. A cell the step leaves as it was
 //! differs between the two; a cell it writes does not. Moves that differ in any other way
-//! mean the step read a cell outside `Plan::reads`, and the engine gives up.
+//! mean the step read a cell outside its group's reads, and the engine gives up.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -33,6 +38,8 @@ use crate::lifecycle::TransitionSystem;
 use super::mdd::Mdd;
 use super::order::force;
 use super::saturate::{Rels, Sat};
+
+mod reference;
 
 /// Why the engine gave up on a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +85,7 @@ impl Kind {
     /// The action whose steps the group asks; the class moves have none.
     fn act(&self) -> Option<ActId> {
         match self {
-            Kind::Step(a) | Kind::Recanon(a) => Some(*a),
+            Kind::Step(a) | Kind::Bound(a, _) | Kind::Recanon(a) => Some(*a),
             Kind::Class => None,
         }
     }
@@ -119,6 +126,8 @@ pub(super) struct Reached {
     pub(super) nodes: usize,
     /// The cells of relations built, over every round (`over_cost`).
     pub(super) relwork: u128,
+    /// The actions whose steps were learned one binding at a time (`refine`).
+    pub(super) refined: usize,
 }
 
 impl Reached {
@@ -138,11 +147,13 @@ type Move = (Bytes, Bytes);
 type EventKey = (usize, Bytes, Vec<usize>);
 
 /// What a group asks of the move generator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
     /// One action's steps as they are: an action of a plain system, or a T action of a
     /// reduced one whose steps leave the class where it is.
     Step(ActId),
+    /// The steps of a `Step` action at one binding, its params' slots (`refine`).
+    Bound(ActId, Bytes),
     /// A T action's steps, each successor that changes the inputs of S moved to the
     /// representative of the class it enters (`Reduction::recanon`).
     Recanon(ActId),
@@ -157,45 +168,90 @@ struct Group {
     asked: FastSet<Box<[u8]>>,
 }
 
-impl Group {
-    /// The groups of `ts`, each with its support: the cells it reads or writes, ascending.
-    fn of(ts: &TransitionSystem) -> Vec<(Group, Vec<usize>)> {
-        let group = |kind, mut reads: Vec<usize>, mut support: Vec<usize>| {
-            reads.sort_unstable();
-            reads.dedup();
-            support.extend(&reads);
-            support.sort_unstable();
-            support.dedup();
-            let asked = HashSet::default();
-            (Group { kind, reads, asked }, support)
-        };
-        let r = ts.reduction();
-        let key = r.map(|r| r.key_cells(ts)).unwrap_or_default();
-        let mut groups: Vec<(Group, Vec<usize>)> = (ts.action_ids())
-            .zip(ts.plans())
-            .filter(|(act, _)| r.is_none_or(|r| !r.skips(*act)))
-            .map(|(act, plan)| {
-                let mut reads: Vec<usize> = (plan.reads.iter())
-                    .flat_map(|&(at, len)| at..at + len)
-                    .collect();
-                let mut writes: Vec<usize> = (plan.writes.iter().enumerate())
-                    .filter(|(_, w)| **w)
-                    .map(|(c, _)| c)
-                    .collect();
-                if r.is_some_and(|r| r.rises() && !r.is_steady(act)) {
-                    reads.extend(&key);
-                    writes.extend(&key);
-                    group(Kind::Recanon(act), reads, writes)
-                } else {
-                    group(Kind::Step(act), reads, writes)
-                }
+/// How the engine groups the steps of a `Step` action: in one group, as `Group::of` makes it,
+/// or in one group per binding of its params (`Kind::Bound`), each reading the cells a step at
+/// that binding reads (`TransitionSystem::step_cells`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refine {
+    /// One group per action: `Group::of`'s groups, the `shadow` twin's.
+    #[cfg_attr(not(feature = "shadow"), allow(dead_code))]
+    Never,
+    /// An action's group is split into its groups per binding once the set's projections onto
+    /// its reads pass the given count (`SPLIT_AT` in `reach`), or twice the count it was last
+    /// weighed at, and the groups per binding would ask at most half as many (`split`).
+    Asked(u128),
+    /// Every action with at most `MOST_BINDINGS` bindings is split from the start: what a
+    /// `shadow` build does under `RDRA_ISH_FORCE_SPLIT`, which holds the groups per binding,
+    /// and the readers on them, to their twins on every cone.
+    Always,
+}
+
+/// The most bindings an action has for the engine to give it a group per binding: every group
+/// projects the set once a round, and once more in the certificate.
+const MOST_BINDINGS: usize = 729;
+
+/// The projections of the set onto an action's reads past which the engine weighs splitting
+/// its group, and again each time they double. Below it the action keeps its one group: the
+/// cones of the samples at their `// expect` flags gain nothing from a split there, and each
+/// group costs a projection of the set every round.
+pub(super) const SPLIT_AT: u128 = 1024;
+
+/// The groups per binding of `Step` action `act`, each reading the cells of `step_cells` by
+/// descending level (`layout`), in `bindings` order; `None` past `MOST_BINDINGS` bindings.
+fn per_binding(ts: &TransitionSystem, act: ActId, layout: &Layout) -> Option<Vec<Group>> {
+    let action = &ts.actions[act.index()];
+    let sizes: Vec<usize> = (action.params.iter()).map(|p| ts.slots(p.entity)).collect();
+    if sizes.iter().product::<usize>() > MOST_BINDINGS {
+        return None;
+    }
+    let groups = (every_binding(&sizes).into_iter())
+        .map(|b| {
+            let mut reads = ts.step_cells(action, &b);
+            layout.top_down(&mut reads);
+            Group {
+                kind: Kind::Bound(act, b.into()),
+                reads,
+                asked: HashSet::default(),
+            }
+        })
+        .collect();
+    Some(groups)
+}
+
+/// Every binding of params with `sizes` slots each, the last param varying fastest, as
+/// `TransitionSystem::bindings` lists them.
+fn every_binding(sizes: &[usize]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = vec![Vec::new()];
+    for &n in sizes {
+        out = (out.into_iter())
+            .flat_map(|prefix| {
+                (0..n).map(move |s| {
+                    let mut b = prefix.clone();
+                    b.push(id8(s));
+                    b
+                })
             })
             .collect();
-        if r.is_some() {
-            groups.push(group(Kind::Class, key.clone(), key));
-        }
-        groups
     }
+    out
+}
+
+/// Whether to split a `Step` action's group of `whole` projections into `parts`, its groups
+/// per binding, on the set `cur` of `m`: when the parts' projections, which they would ask
+/// afresh, are at most half of `whole`. `None` when a projection passed the node cap.
+fn split(m: &Mdd, cur: u32, whole: u128, parts: &[Group], level_of: &[usize]) -> Option<bool> {
+    let mut sum = 0u128;
+    for g in parts {
+        let (p, root) = projection(m, cur, &g.reads, level_of);
+        if p.full {
+            return None;
+        }
+        sum += p.count(root)?;
+        if 2 * sum > whole {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// The moves of one group, binding and written cells, learned so far: per projection, the
@@ -281,14 +337,65 @@ impl Budget {
 
 /// The reachable set of `ts`, or why the engine gave up: past `budget`'s projections asked of
 /// the move generator, or past its cost guard (`over_cost`), among others. The set of a reduced
-/// system is that of its reduced run, whose states explicit BFS counts.
+/// system is that of its reduced run, whose states explicit BFS counts. A `shadow` build learns
+/// every system again on `Group::of`'s groups alone, and holds the sets to each other
+/// (`reference::twin`).
 pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, GaveUp> {
+    let refine = if forced_split() {
+        Refine::Always
+    } else {
+        Refine::Asked(SPLIT_AT)
+    };
+    let got = reach_with(ts, budget, refine);
+    #[cfg(feature = "shadow")]
+    reference::twin(ts, budget, &got);
+    got
+}
+
+/// Whether a `shadow` build splits every action into its groups per binding from the start,
+/// so that the readers and the certificate of the cones at small bounds read the groups per
+/// binding beside their twins: `RDRA_ISH_FORCE_SPLIT`. A release build never does.
+fn forced_split() -> bool {
+    cfg!(feature = "shadow") && std::env::var_os("RDRA_ISH_FORCE_SPLIT").is_some()
+}
+
+/// `reach`, with `Group::of`'s groups split into groups per binding as `refine` says. The
+/// cells' order is FORCE's on `Group::of`'s supports either way.
+pub(super) fn reach_with(
+    ts: &TransitionSystem,
+    budget: Budget,
+    refine: Refine,
+) -> Result<Reached, GaveUp> {
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
     let layout = Layout::of(ts, &supports);
     for g in &mut groups {
         layout.top_down(&mut g.reads);
     }
+    let mut refined = 0;
+    if refine == Refine::Always {
+        let mut out = Vec::with_capacity(groups.len());
+        for g in groups {
+            match g.kind {
+                Kind::Step(act) => match per_binding(ts, act, &layout) {
+                    Some(parts) => {
+                        refined += 1;
+                        out.extend(parts);
+                    }
+                    None => out.push(g),
+                },
+                _ => out.push(g),
+            }
+        }
+        groups = out;
+    }
+    // Per group, the projections past which `Refine::Asked` weighs splitting it.
+    let mut weigh_at: Vec<u128> = (groups.iter())
+        .map(|g| match (refine, &g.kind) {
+            (Refine::Asked(from), Kind::Step(_)) => from,
+            _ => u128::MAX,
+        })
+        .collect();
     let mut m = Mdd::new(layout.levels());
     let inits = ts.initial_states();
     let in_domain = |s: &[u8]| s.iter().zip(&layout.dom).all(|(&v, &d)| usize::from(v) < d);
@@ -330,13 +437,38 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         rounds += 1;
         let count = m.count(cur).ok_or(GaveUp::Count)?;
         let mut fresh = 0usize;
-        for (gi, g) in groups.iter_mut().enumerate() {
-            let (p, root) = projection(&m, cur, &g.reads, &layout.level_of);
+        let mut gi = 0;
+        while gi < groups.len() {
+            let (p, root) = projection(&m, cur, &groups[gi].reads, &layout.level_of);
             if p.full {
                 return Err(GaveUp::Nodes);
             }
+            let total = p.count(root).ok_or(GaveUp::Count)?;
+            if total >= weigh_at[gi] {
+                weigh_at[gi] = total.saturating_mul(2);
+                let Kind::Step(act) = groups[gi].kind else {
+                    unreachable!("only a Step group is weighed")
+                };
+                if let Some(parts) = per_binding(ts, act, &layout) {
+                    let level_of = &layout.level_of;
+                    if split(&m, cur, total, &parts, level_of).ok_or(GaveUp::Nodes)? {
+                        // The group's moves are learned again, one binding at a time.
+                        learner.forget(gi);
+                        let mut parts = parts.into_iter();
+                        groups[gi] = parts.next().expect("an action has a binding");
+                        weigh_at[gi] = u128::MAX;
+                        for part in parts {
+                            groups.push(part);
+                            weigh_at.push(u128::MAX);
+                        }
+                        refined += 1;
+                        continue;
+                    }
+                }
+            }
+            let g = &mut groups[gi];
             // The set only grows, so every projection asked before is one of these.
-            let new = p.count(root).ok_or(GaveUp::Count)? - g.asked.len() as u128;
+            let new = total - g.asked.len() as u128;
             let asking = (calls + fresh) as u128 + new;
             if asking > budget.calls as u128 {
                 return Err(GaveUp::Budget);
@@ -350,13 +482,14 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
                 }
                 fresh += 1;
                 match g.kind {
-                    Kind::Step(_) => {}
+                    Kind::Step(_) | Kind::Bound(..) => {}
                     Kind::Recanon(_) => recanon_calls += 1,
                     Kind::Class => class_calls += 1,
                 }
                 learner.learn(gi, g, &key)?;
                 g.asked.insert(key.into_boxed_slice());
             }
+            gi += 1;
         }
         calls += fresh;
         if fresh == 0 {
@@ -401,6 +534,7 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         class_calls,
         rounds,
         relwork,
+        refined,
     })
 }
 
@@ -460,6 +594,15 @@ struct Learner<'a> {
 }
 
 impl Learner<'_> {
+    /// Drops what was learned of group `gi`, whose group per binding takes its place.
+    fn forget(&mut self, gi: usize) {
+        self.events.retain(|e| e.group != gi);
+        self.loops.retain(|(g, ..)| *g != gi);
+        self.event_of = (self.events.iter().enumerate())
+            .map(|(i, e)| ((e.group, e.params.clone(), e.written.clone()), i))
+            .collect();
+    }
+
     /// Asks the move generator for the moves of group `g` (the `gi`th) from projection `key`.
     fn learn(&mut self, gi: usize, g: &Group, key: &[u8]) -> Result<(), GaveUp> {
         let mut outs: [Vec<Move>; 2] = [Vec::new(), Vec::new()];
@@ -469,7 +612,7 @@ impl Learner<'_> {
                 bytes[c] = v;
             }
             let s = StateSlice::new(&bytes);
-            moves(self.ts, g.kind, s, &mut self.scratch, out)?;
+            moves(self.ts, &g.kind, s, &mut self.scratch, out)?;
         }
         let [a, b] = &outs;
         if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0) {
@@ -523,10 +666,11 @@ impl Learner<'_> {
 
 /// The moves of a group of kind `kind` from `s`, as the reduced move function makes them
 /// (`moves_of_into`), into `out`: each with its binding (for a class move, its action's index
-/// and then its params) and its successor.
+/// and then its params) and its successor. A `Bound` group's are its action's at its binding
+/// alone (`each_bound_move`).
 fn moves(
     ts: &TransitionSystem,
-    kind: Kind,
+    kind: &Kind,
     s: &StateSlice,
     scratch: &mut State,
     out: &mut Vec<Move>,
@@ -535,11 +679,16 @@ fn moves(
     match kind {
         Kind::Step(act) => ts.each_raw_move(
             s,
-            |a| a != act,
+            |a| a != *act,
             scratch,
             None,
             |_, params, next| out.push((params.into(), next.0.clone())),
         ),
+        Kind::Bound(act, binding) => {
+            ts.each_bound_move(*act, binding, s, scratch, |params, next| {
+                out.push((params.into(), next.0.clone()))
+            })
+        }
         Kind::Recanon(act) => {
             let r = reduction();
             let before = r.input_bytes(ts, s);
@@ -547,7 +696,7 @@ fn moves(
             let mut lost = false;
             ts.each_raw_move(
                 s,
-                |a| a != act,
+                |a| a != *act,
                 scratch,
                 None,
                 |_, params, next| {
