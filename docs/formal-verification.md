@@ -456,8 +456,11 @@ What a modeler sees:
 - `--max-states` counts the states of the reduced cone.
 - A check that reads S outside `obs`, an `after` assertion on an S action, or a property
   whose `.fair` names an S action runs on a cone of its own.
-- A reduction whose TLA+ tables pass 530,000 cells is not used, so the native checker and
-  TLC check the same cones. Under `--with-tlc` a cone's heap follows its module size.
+- A run that writes TLA+ modules (`export`, `verify -o`, `verify --with-tlc`) does not use a
+  reduction whose tables pass 530,000 cells, so the native checker and TLC check the same
+  cones. A `verify` that writes no module does not count the tables; it still builds no
+  quotient whose classes times observed variables pass 530,000. Under `--with-tlc` a cone's heap
+  follows its module size.
 - No `can_reach` cone is reduced.
 
 ### WF_vars(Next) on a reduced cone

@@ -719,8 +719,10 @@ fn draft(
     }
     drop(class_of_block);
     // Every cone this quotient would reduce prints a cell per class and observed var at
-    // the least, so past the budget no cone takes it: its moves and divergence marks are
-    // not worth building.
+    // the least, so past the budget no cone TLC reads takes it: its moves and divergence
+    // marks are not worth building. A `verify` that writes no module keeps the guard too
+    // (`Caps::cell_budget` lifts only the tables' count): on oidc-auth at one instance the
+    // quotient it stops would take 5.1 GB and 7.5 s against 0.44 GB and 1.6 s.
     if reps.len().saturating_mul(ext.obs_local.len()) > TLA_CELL_BUDGET {
         return Drafted::Classes {
             class,
