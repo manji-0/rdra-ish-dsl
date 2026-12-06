@@ -467,12 +467,16 @@ jobs:
         # Each line counts `compared/skipped/stopped` per twin: a call skipped over the twin's
         # cap, or stopped at a limit of the run, passed unchecked (claim T14 of
         # docs/theory/claims.md), so the step fails on such a call in a run and twin
-        # `expected_skips` does not name. The fourth run is the path a release build takes
-        # (workers that do not probe): the twins of that path must compare calls there, and
-        # the probe twins (`hit`, `recent`) none but in the tenth (claim N4). The first ten
+        # `expected_skips` does not name. The fourth run is the explicit BFS path a release
+        # build takes (workers that do not probe): the twins of that path must compare calls
+        # there, and the probe twins (`hit`, `recent`) none but in the tenth (claim N4). The first ten
         # `verify` runs pass `--no-prove`, so their counts are those of BFS's runs alone; the
         # eleventh proves quantifier_guard, for the miner's merge (`mined_seen`), which only a
         # proof reaches. The sample step below runs the proof, as a default `verify` does.
+        # These eleven runs turn the symbolic engine off (`RDRA_ISH_SYMBOLIC=0`): they hold
+        # explicit BFS, the path the opt-out takes and every cone the engine does not decide,
+        # to its twins on every cone, with the counts and skips this step expects. The engine
+        # is held to explicit BFS by the two runs after them and by the sample step.
         run: |
           for run in "verify --no-prove samples/patent-ops --symmetry always" \
                      "verify --no-prove samples/clinic-ops --symmetry always" \
@@ -483,7 +487,7 @@ jobs:
                      "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/sym_relink_loop.rdra --instances Ticket=1 --symmetry always" \
                      "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/presence_first_absent_asymmetry.rdra --symmetry always" \
                      "verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/presence_along_key_moves.rdra --symmetry always"; do
-            RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_FORCE_ORBITS=1 RDRA_ISH_FORCE_S_UP_TO_H=1 \
+            RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_FORCE_ORBITS=1 RDRA_ISH_FORCE_S_UP_TO_H=1 \
               target/release/rdra-ish $run 2>&1 >/dev/null \
               | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           done
@@ -491,19 +495,19 @@ jobs:
           # the test-only `RDRA_ISH_FORCE_PROBES`, which a release build never sets: this run
           # holds the probes (`hit`, `recent`) to their twins. The code they check is code a
           # release build does not run.
-          RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_FORCE_PROBES=1 target/release/rdra-ish verify --no-prove samples/clinic-ops 2>&1 >/dev/null \
+          RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_FORCE_PROBES=1 target/release/rdra-ish verify --no-prove samples/clinic-ops 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
-          RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify samples/formal-verification/quantifier_guard.rdra 2>&1 >/dev/null \
+          RDRA_ISH_SYMBOLIC=0 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify samples/formal-verification/quantifier_guard.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
-          # The symbolic engine runs only under `RDRA_ISH_SYMBOLIC` (docs/design/symbolic-engine.md
-          # stages 1.1 to 1.4): these runs hold its set of each cone to explicit BFS's
+          # The symbolic engine runs by default (docs/design/symbolic-engine.md stages 1.1 to
+          # 1.4): these runs, with it on, hold its set of each cone to explicit BFS's
           # (`symbolic_set`), and the readers of the cones it decides to explicit BFS's run
           # (`symbolic_readers`): min_card_unmet's two plain cones, and a reduced cone of
           # cone_fold_key_dropped (`symbolic_reduced_readers`). The sample step below runs every
           # sample with it too, reduced cones included.
           for model in samples/formal-verification/min_card_unmet.rdra \
                        crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra; do
-            RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_SYMBOLIC=1 target/release/rdra-ish verify --no-prove "$model" 2>&1 >/dev/null \
+            RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove "$model" 2>&1 >/dev/null \
               | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           done
           cat shadow-stats.txt
@@ -542,10 +546,10 @@ jobs:
           assert runs[9]["hit"][0] and runs[9]["recent"][0], "the probing run probed nothing"
           EOF
       - name: Every sample against its expect header, each fast path held to its twin
-        # With the symbolic engine on: each cone it finishes, plain or reduced, is held to the
+        # With the symbolic engine on, as by default: each cone it finishes, plain or reduced, is held to the
         # explicit run (`symbolic_set`), each cone it decides has its readers held to the
         # explicit run's (`symbolic_readers`), and nothing printed changes.
-        run: RDRA_ISH_SYMBOLIC=1 scripts/verify-samples.sh target/release/rdra-ish
+        run: scripts/verify-samples.sh target/release/rdra-ish
         timeout-minutes: 20
       - name: Random models with params on a stub, S up to H, each fast path held to its twin
         # The first 30 quick `--stubs` seeds of formal-verify, reduced against unreduced under

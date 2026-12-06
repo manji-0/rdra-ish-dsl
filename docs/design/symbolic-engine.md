@@ -4,9 +4,10 @@
 <!-- constrained-by ./cone-soundness.md -->
 
 Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon split (#736,
-#743) and 1.4 (#741) are built behind `RDRA_ISH_SYMBOLIC`
-(`crates/rdra-ish-core/src/lifecycle/symbolic/`): the engine decides plain and reduced cones,
-under a cost guard. The later stages are design. The prototypes
+#743) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
+engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard.
+`RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. The later stages
+are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
 Today `verify` runs explicit BFS on each cone: it enumerates every reachable state, keeps the
@@ -139,9 +140,10 @@ targets. `store_bytes` never under-estimates the store at a run's end.
 - The engine keeps a decision only while that bound, with the bounds of the cones it decided
   before in the same pass, stays within a quarter of the room left (`run_cones`). Explicit BFS
   could then not have stopped at the limit on the cone.
-- The cones after a decided cone have more room than they would have had with the flag off,
-  by at most those bounds. Output differs only where such a later cone stops at the memory
-  limit with the flag off: with the flag on it may finish. The samples never stop there.
+- The cones after a decided cone have more room than they would have had with the engine off
+  (`RDRA_ISH_SYMBOLIC=0`), by at most those bounds. Output differs only where such a later
+  cone stops at the memory limit with the engine off: with it on it may finish. The samples
+  never stop there.
 
 The call budget counts interpreter calls, which do not depend on the machine. A node budget
 does not separate the cones that gain from those that lose: food-permit-ops' winning cone
@@ -226,8 +228,8 @@ the set so far:
   (`SymCert.eq_reach_of_least`). The random test of `saturate.rs` checks that property
   against an explicit closure, and the `shadow` twin checks it on every cone. The proof does
   not depend on #730's closure proof.
-- **Flag off is unchanged.** A test checks that `verify` without the flag prints what it
-  printed before.
+- **Engine off is unchanged.** A test checks that `verify` under `RDRA_ISH_SYMBOLIC=0` prints
+  what it prints with the engine on, and that the engine prints nothing then.
 
 ## Stages
 
@@ -244,7 +246,7 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
       on, a plain cone that the engine decides with no finding skips explicit BFS. Built
       (#737): `symbolic/decide.rs`, `read.rs` and `deadlock.rs`. Under `shadow` each reader's
       verdict is held to explicit BFS's (`symbolic_readers`), and
-      `scripts/symbolic-diff.sh` compares the output with the flag on and off on every sample
+      `scripts/symbolic-diff.sh` compares the output with the engine on and off on every sample
       and corpus case.
    3. **Reduced cones.** The reduced keying above, then the split of recanon groups. Built
       without the split (#736, #743): with the flag on, a reduced cone the engine decides
@@ -253,7 +255,13 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
    4. **Certificate and Lean proof.** Built (#741): `symbolic/certify.rs` and
       `proofs/lean/RdraIsh/SymbolicCert.lean`.
 2. **Large models.** Write models larger than the samples, measure the engine and explicit
-   BFS at higher bounds, and choose the default bounds and whether the flag defaults on.
+   BFS at higher bounds, and choose the default bounds. The engine is on by default: on
+   every sample (99 runs) and corpus case (265 runs) `scripts/symbolic-diff.sh` found the
+   output byte-identical with it on and off, with wall time unchanged or lower (food-permit-ops
+   42% lower, clinic-ops 23%) and peak RSS 11% to 21% lower on food-permit-ops, clinic-ops
+   and insurance-claim-ops.
+   `RDRA_ISH_SYMBOLIC=0` keeps explicit BFS reachable for comparing and debugging; CI's shadow
+   job runs its per-twin counts with the engine off and the samples with it on.
 3. **Any valid trace.** A separate PR that prints a counterexample found by the engine. This
    moves insurance-claim-ops' deadlock cone (48% of its BFS CPU) to the engine.
 

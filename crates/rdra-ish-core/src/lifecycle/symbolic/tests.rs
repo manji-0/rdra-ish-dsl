@@ -229,7 +229,8 @@ struct ReducedSeen {
 /// and every state the run stores. `what` names `ts` in a failure.
 fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
     let targets = ts.targets();
-    let explored = ts.explore_targets_reduced(&targets, Caps::new(usize::MAX, 200_000));
+    let caps = Caps::new(usize::MAX, 200_000);
+    let explored = ts.explore_targets_reduced(&targets, caps);
     let mut done: Vec<*const crate::lifecycle::ComponentRun> = Vec::new();
     for t in &targets {
         let run = &explored.cone_of(*t).run;
@@ -240,6 +241,16 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
             continue;
         }
         done.push(at);
+        // A cone the engine decided keeps no state: its explicit run is the one to hold the
+        // engine to.
+        let rerun;
+        let run = match run.decided_from_set() {
+            true => {
+                rerun = run.system.clone().run(caps);
+                &rerun
+            }
+            false => &**run,
+        };
         let reached = reach(&run.system, Budget::calls(super::CALL_BUDGET))
             .unwrap_or_else(|why| panic!("{what}: the engine gave up: {why:?}"));
         assert_eq!(reached.count, run.states.len() as u128, "{what}");
