@@ -133,7 +133,8 @@ other case it hands the cone to explicit BFS, which then runs as today.
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS. See [the cost guard](#the-cost-guard). |
 | A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
 | The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
-| The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it, whatever the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
+| The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it when its own structures fit the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
+| The engine's structures would pass what the cone's memory pool holds (`fallback=gave_up_memory`) | Explicit BFS. See [the engine's own memory](#the-engines-own-memory). |
 | Explicit BFS might reach the memory limit, within `MOST_STATES` | Explicit BFS. See [the memory rule](#memory). |
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
@@ -192,10 +193,60 @@ explicit BFS cannot end there, so it is never the faster.
   Interaction cone at three instances gives up on it after 8.9 s and falls back. The diagram's nodes
   stay under `NODE_CAP`. The projections asked and the moves learned grow with the calls: the
   two-instance cone's 1.23 M calls ran in 1.1 s within an 894 MB process, and the
-  three-instance cone's run to the ceiling, 9.9 s, within 2.5 GB (`--memory 256MiB`, so that
-  explicit BFS held little). The engine's memory is not charged to `--memory`.
+  three-instance cone's run to the ceiling took 9.9 s and 2.5 GB when the engine's memory was
+  outside the limit. Counted in `--memory`, under `--memory 256MiB` the engine gives up
+  on that cone after 0.46 s, holding 256 MiB, and under `1GiB` after 3.6 s (see
+  [the engine's own memory](#the-engines-own-memory)).
 - **A cone it gives up on past `MOST_STATES`.** It runs explicitly, which stops at that count or
   the memory limit, as before.
+
+### The engine's own memory
+
+The engine's structures are charged to the cone's memory pool (`--memory`), the pool explicit
+BFS charges its store to (`symbolic/meter.rs`). Each structure owns a slot of the engine's
+meter and sets it to the bytes it holds, recomputed from its lengths and capacities: a hash
+table's buckets, a vector's capacity, and each boxed key at the allocator's chunk size. A
+structure sets its slot before a table or a vector doubles, so the charge comes before the
+allocation, and dropping a structure gives its bytes back. The slots are:
+
+- the set's diagram: the nodes, the unique table and the memo of `union`;
+- saturation's memos;
+- the projection being asked, and its rows;
+- the projections asked and the moves learned, checked every 1,024 projections;
+- the round's relations, and the tuples one is built from;
+- the tables of a count, a projection and a collection;
+- the certificate's relations;
+- the partition's map, set and tuple stores (stage 3), checked at every 4,096 nodes or sets.
+
+When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
+and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
+`why=memory`). A refusal during the certificate or the readers makes the decision void the
+same way. The engine's slots are dropped before the cone runs explicitly, so explicit BFS
+starts with the whole room.
+
+**Cones side by side.** The engine charges the pool as explicit BFS does (`Charge::cover`), so
+it shares the pool with the cones beside it in the same way. A refusal within the pool's room
+means that other cones held the rest: the cone is crowded, and runs again alone in cone order
+(`run_cones`), where the engine meets the room the cones before it left. The most the engine
+held is the cone's peak, which the same rule reads. An S partition refused in a crowded pool
+is not cached (`Ended::Stopped`), so a later cone does not take classes that depend on what
+ran beside. Where the engine gives up therefore depends on the cone and the room alone, as
+where explicit BFS stops does. The engine gets no share of its own: it holds the pool while it
+runs, and gives it back before anything else of its cone runs. A run with a small room gets
+no more for the engine: `--prove`'s recheck at a larger bound runs within twenty times the
+peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone is less
+than the engine's first tables, so there the engine gives up for memory and the recheck
+runs explicitly.
+
+**Not counted.** The readers' own projection diagrams and memos, the certificate's memos, the
+refinement's memos (`apply2`, `pre`, `wstep`), its tries, and the tables `of_symbolic` builds.
+The per-thread copies of the map store that `SymPartition::moves` makes are counted, but
+cannot stop. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
+in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
+cones run again.
+
+Under `RDRA_ISH_SYMBOLIC_STATS` the engine's line ends with the most its structures held at
+once (`held_mib`) and the most each slot held.
 
 ### The cost guard
 

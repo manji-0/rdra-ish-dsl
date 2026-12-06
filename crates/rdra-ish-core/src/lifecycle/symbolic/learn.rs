@@ -23,14 +23,18 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
+use std::mem::size_of;
+use std::sync::Arc;
 
 use crate::fasthash::{FastHasher, FastMap};
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
+use crate::memory::MemoryPool;
 
 use super::mdd::Mdd;
+use super::meter::{boxed, table, vec, Meter, Part, Slot};
 use super::order::force;
 use super::saturate::{Rels, Sat};
 
@@ -51,6 +55,8 @@ pub(crate) enum GaveUp {
     Class,
     /// The engine's work passed what explicit BFS would spend on the set (`over_cost`).
     Cost,
+    /// The run's memory pool refused what the engine's structures would hold (`meter.rs`).
+    Memory,
 }
 
 /// The cost guard: whether the engine's work, `calls` projections asked of the move generator
@@ -120,9 +126,17 @@ pub(super) struct Reached {
     pub(super) peak: usize,
     /// The cells of relations built, over every round (`over_cost`).
     pub(super) relwork: u128,
+    /// What the projections asked and the moves learned hold of the meter, which the diagram
+    /// and the relations count too: the set's charge lasts while it is read.
+    pub(super) held: [Slot; 2],
 }
 
 impl Reached {
+    /// The meter the set's structures are counted in.
+    pub(super) fn meter(&self) -> &Arc<Meter> {
+        self.held[0].meter()
+    }
+
     /// Whether the set holds `state`.
     pub(super) fn contains(&self, state: &[u8]) -> bool {
         let row: Vec<u8> = self.top_first.iter().map(|&c| state[c]).collect();
@@ -308,28 +322,61 @@ impl Budget {
     }
 }
 
+/// How many projections the engine asks between two checks of what its learning holds.
+const CHECK_EVERY: usize = 1024;
+
+/// The bytes the projections asked of `groups` hold: each group's table and its boxed keys.
+fn asked_bytes(groups: &[Group]) -> u64 {
+    (groups.iter())
+        .map(|g| table::<Bytes>(g.asked.capacity()) + g.asked.len() as u64 * boxed(g.reads.len()))
+        .sum()
+}
+
+/// The bytes the rows of a projection of `n` rows of `len` values hold (`Mdd::rows`).
+fn rows_bytes(n: u128, len: usize) -> u64 {
+    let n = u64::try_from(n).unwrap_or(u64::MAX);
+    let slots = n
+        .checked_next_power_of_two()
+        .unwrap_or(u64::MAX)
+        .saturating_mul(size_of::<Vec<u8>>() as u64);
+    slots.saturating_add(n.saturating_mul(boxed(len)))
+}
+
 /// The reachable set of `ts`, or why the engine gave up: past `budget`'s projections asked of
-/// the move generator, or past its cost guard (`over_cost`), among others. The set of a reduced
-/// system is that of its reduced run, whose states explicit BFS counts.
-pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, GaveUp> {
-    reach_seen(ts, budget, &mut 0)
+/// the move generator, or past its cost guard (`over_cost`), or past what `memory`, the run's
+/// pool, lets its structures hold (`meter.rs`), among others. The set of a reduced system is
+/// that of its reduced run, whose states explicit BFS counts.
+pub(super) fn reach(
+    ts: &TransitionSystem,
+    budget: Budget,
+    memory: Option<&'static MemoryPool>,
+) -> Result<Reached, GaveUp> {
+    reach_seen(ts, budget, memory, &mut 0)
 }
 
 /// `reach`, with `seen` set to the count of each set the engine saturated before the next round.
-/// Every state of such a set is reachable, so when the engine gives up `seen` is a lower bound of
-/// the reachable count.
 pub(super) fn reach_seen(
     ts: &TransitionSystem,
     budget: Budget,
+    memory: Option<&'static MemoryPool>,
     seen: &mut u128,
 ) -> Result<Reached, GaveUp> {
+    let meter = Meter::new(memory);
+    let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
+    let stopped = || match meter.over() {
+        true => GaveUp::Memory,
+        false => GaveUp::Nodes,
+    };
+    let mut asked_slot = meter.slot(Part::Asked);
+    let mut learned_slot = meter.slot(Part::Learned);
+    let mut scratch = meter.slot(Part::Scratch);
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
     let layout = Layout::of(ts, &supports);
     for g in &mut groups {
         layout.top_down(&mut g.reads);
     }
-    let mut m = Mdd::new(layout.levels());
+    let mut m = Mdd::new(layout.levels()).metered(Some(&meter), Part::Diagram);
     let inits = ts.initial_states();
     let in_domain = |s: &[u8]| s.iter().zip(&layout.dom).all(|(&v, &d)| usize::from(v) < d);
     if !inits.iter().all(|s| in_domain(&s.0)) {
@@ -357,27 +404,36 @@ pub(super) fn reach_seen(
         events: Vec::new(),
         event_of: HashMap::default(),
         loops: Vec::new(),
+        heap: 0,
     };
     let (mut rels, mut roots) = (Rels::new(), Vec::new());
     let (mut calls, mut rounds) = (0usize, 0usize);
     let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
     let mut relwork = 0u128;
     loop {
-        // A diagram past its cap holds a wrong set (`Mdd::full`).
+        // A diagram past its cap, or refused memory, holds a wrong set (`Mdd::full`).
         if m.full {
-            return Err(GaveUp::Nodes);
+            return Err(stopped());
         }
         rounds += 1;
+        refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
         let count = m.count(cur).ok_or(GaveUp::Count)?;
         *seen = count;
         let mut fresh = 0usize;
+        // What the projections asked of every group hold, recomputed from each group's own
+        // table at its end; within a group, the others' part stands.
+        let mut asked_all = asked_bytes(&groups);
         for (gi, g) in groups.iter_mut().enumerate() {
+            let others = asked_all - asked_bytes(std::slice::from_ref(g));
+            refused(scratch.set(m.walk_bytes::<(u32, u32)>()))?;
             let (p, root) = projection(&m, cur, &g.reads, &layout.level_of);
             if p.full {
-                return Err(GaveUp::Nodes);
+                return Err(stopped());
             }
+            refused(scratch.set(p.walk_bytes::<(u32, Option<u128>)>()))?;
+            let rows = p.count(root).ok_or(GaveUp::Count)?;
             // The set only grows, so every projection asked before is one of these.
-            let new = p.count(root).ok_or(GaveUp::Count)? - g.asked.len() as u128;
+            let new = rows - g.asked.len() as u128;
             let asking = (calls + fresh) as u128 + new;
             if asking > budget.calls_at(count) {
                 return Err(GaveUp::Budget);
@@ -385,6 +441,7 @@ pub(super) fn reach_seen(
             if budget.guards(count) && over_cost(asking, relwork, count) {
                 return Err(GaveUp::Cost);
             }
+            refused(scratch.set(rows_bytes(rows, g.reads.len())))?;
             for key in p.rows(root) {
                 if g.asked.contains(&key[..]) {
                     continue;
@@ -397,7 +454,16 @@ pub(super) fn reach_seen(
                 }
                 learner.learn(gi, g, &key)?;
                 g.asked.insert(key.into_boxed_slice());
+                if fresh.is_multiple_of(CHECK_EVERY) {
+                    refused(learned_slot.set(learner.bytes()))?;
+                    refused(asked_slot.set(others + asked_bytes(std::slice::from_ref(g))))?;
+                }
             }
+            scratch.set(0);
+            drop(p);
+            asked_all = others + asked_bytes(std::slice::from_ref(g));
+            refused(learned_slot.set(learner.bytes()))?;
+            refused(asked_slot.set(asked_all))?;
         }
         calls += fresh;
         if fresh == 0 {
@@ -409,11 +475,19 @@ pub(super) fn reach_seen(
         if budget.guards(count) && over_cost(calls as u128, relwork, count) {
             return Err(GaveUp::Cost);
         }
-        rels = Rels::new();
-        roots = (learner.events.iter())
-            .map(|e| relation(&mut rels, e, &groups[e.group].reads, &layout.level_of))
-            .collect();
-        cur = Sat::new(&rels, &roots, w).saturate(&mut m, cur);
+        rels = Rels::metered(Some(&meter));
+        roots = Vec::with_capacity(learner.events.len());
+        for e in &learner.events {
+            let reads = &groups[e.group].reads;
+            // The tuples `relation` sorts, one pair per support cell.
+            let support = reads.len() + e.written.len();
+            let tuple = size_of::<Vec<(Option<u8>, u8)>>() as u64 + boxed(2 * support);
+            refused(scratch.set(e.tuples.len() as u64 * tuple))?;
+            roots.push(relation(&mut rels, e, reads, &layout.level_of));
+            refused(rels.report())?;
+        }
+        scratch.set(0);
+        cur = Sat::new(&rels, &roots, w, m.meter()).saturate(&mut m, cur);
         // The round's set is the only one kept: the sets saturation made on the way go, with
         // the memo of `union`, which names them.
         let mut kept = [cur];
@@ -421,8 +495,11 @@ pub(super) fn reach_seen(
         cur = kept[0];
     }
     let fill = learner.fills[0].clone();
+    refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
+    let count = m.count(cur).ok_or(GaveUp::Count)?;
+    drop(scratch);
     Ok(Reached {
-        count: m.count(cur).ok_or(GaveUp::Count)?,
+        count,
         nodes: m.made(),
         peak: m.peak(),
         mdd: m,
@@ -447,6 +524,7 @@ pub(super) fn reach_seen(
         class_calls,
         rounds,
         relwork,
+        held: [asked_slot, learned_slot],
     })
 }
 
@@ -460,7 +538,7 @@ pub(super) fn projection(m: &Mdd, root: u32, cells: &[usize], level_of: &[usize]
     let dom = (0..cells.len())
         .map(|l| m.dom(level_of[cells[cells.len() - 1 - l]]))
         .collect();
-    let mut p = Mdd::new(dom);
+    let mut p = Mdd::new(dom).metered(m.meter(), Part::Projection);
     let r = m.project(root, &mut p, &at);
     (p, r)
 }
@@ -503,9 +581,20 @@ struct Learner<'a> {
     event_of: FastMap<EventKey, usize>,
     /// The moves that write nothing: per group, binding and projection.
     loops: Vec<(usize, Bytes, Bytes)>,
+    /// The bytes held by what `events`, `event_of` and `loops` point to, added as each is
+    /// pushed: nothing learned is ever dropped or changed, so the sum stays exact.
+    heap: u64,
 }
 
 impl Learner<'_> {
+    /// The bytes what the engine learned holds.
+    fn bytes(&self) -> u64 {
+        self.heap
+            + vec::<Event>(self.events.capacity())
+            + table::<(EventKey, usize)>(self.event_of.capacity())
+            + vec::<(usize, Bytes, Bytes)>(self.loops.capacity())
+    }
+
     /// Asks the move generator for the moves of group `g` (the `gi`th) from projection `key`.
     fn learn(&mut self, gi: usize, g: &Group, key: &[u8]) -> Result<(), GaveUp> {
         let mut outs: [Vec<Move>; 2] = [Vec::new(), Vec::new()];
@@ -547,12 +636,16 @@ impl Learner<'_> {
                 }
             }
             if written.is_empty() {
+                self.heap += boxed(params.len()) + boxed(key.len());
                 self.loops.push((gi, params.clone(), key.into()));
                 continue;
             }
+            let heap = &mut self.heap;
             let at = *(self.event_of)
                 .entry((gi, params.clone(), written.clone()))
                 .or_insert_with(|| {
+                    // The binding and the cells written, in the event and in its key.
+                    *heap += 2 * (boxed(params.len()) + vec::<usize>(written.len()));
                     self.events.push(Event {
                         group: gi,
                         params: params.clone(),
@@ -561,7 +654,12 @@ impl Learner<'_> {
                     });
                     self.events.len() - 1
                 });
-            self.events[at].tuples.push((key.into(), values.into()));
+            let tuples = &mut self.events[at].tuples;
+            let cap = tuples.capacity();
+            tuples.push((key.into(), values.into()));
+            self.heap += vec::<(Bytes, Bytes)>(tuples.capacity() - cap)
+                + boxed(key.len())
+                + boxed(tuples[tuples.len() - 1].1.len());
         }
         Ok(())
     }

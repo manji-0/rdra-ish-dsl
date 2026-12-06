@@ -2672,6 +2672,30 @@ fn verify_engine(dir: &Path, model: &Path, args: &[&str], off: bool) -> (String,
     )
 }
 
+/// The symbolic engine's structures are charged to `--memory`, as explicit BFS's store is: the
+/// cone of 4,295,032,833 states it decides in about 1 MiB at `256MiB`, it gives up on for
+/// memory at `64KiB`, and the cone runs explicitly, which stops at the limit.
+#[test]
+fn the_symbolic_engine_gives_up_at_the_memory_limit() {
+    let dir = scratch("symbolic_engine_memory");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let large = dir.join("panel15.rdra");
+    std::fs::write(&large, toggle_panel(15)).unwrap();
+    let (stdout, stderr) = verify_engine(&dir, &large, &["--memory", "64KiB"], false);
+    assert!(
+        stderr.contains("symbolic: fallback=gave_up_memory "),
+        "{stderr}"
+    );
+    assert!(
+        stdout.contains("the Panel cone stopped at the memory limit (64KiB;"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.lines().any(|l| l == "result: not decided"),
+        "{stderr}"
+    );
+}
+
 /// The symbolic engine decides a cone past the 4,294,967,295 states explicit BFS numbers
 /// (`MOST_STATES`) and prints its whole count. The count's closed form is held to explicit BFS
 /// at three columns, where a state cap one under it stops the run and one at it does not; at

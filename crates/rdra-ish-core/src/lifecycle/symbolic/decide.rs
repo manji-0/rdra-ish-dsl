@@ -181,6 +181,7 @@ pub(crate) fn decide(
     targets: &[Target],
 ) -> Result<Decided, Fallback> {
     let started = Instant::now();
+    super::meter::last_held();
     let got = decide_in(whole, sys, caps, checks, targets);
     let what = || match &got {
         Ok(d) => format!(
@@ -193,7 +194,11 @@ pub(crate) fn decide(
     let ms = started.elapsed().as_secs_f64() * 1e3;
     let reduced = sys.reduction().is_some();
     if super::stats() {
-        eprintln!("symbolic: {} engine_ms={ms:.2} reduced={reduced}", what());
+        eprintln!(
+            "symbolic: {} engine_ms={ms:.2} reduced={reduced}{}",
+            what(),
+            super::meter::last_held()
+        );
     }
     #[cfg(feature = "perf")]
     if crate::perf::level() > 0 {
@@ -226,7 +231,8 @@ fn decide_in(
     if reads_s_action(whole, sys, targets) {
         return Err(Fallback::SAction);
     }
-    let mut reached = reach(sys, Budget::run(caps.states)).map_err(Fallback::GaveUp)?;
+    let mut reached =
+        reach(sys, Budget::run(caps.states), caps.memory).map_err(Fallback::GaveUp)?;
     // Compared before it narrows: a count past `usize` is past every cap.
     if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);
@@ -253,12 +259,21 @@ fn decide_in(
     let bfs_ends = count <= MOST_STATES;
     // The readers read a set that holds every reachable state, and nothing more once its count
     // is explicit BFS's.
+    // The set stays charged to the pool while the certificate and the readers grow it: a
+    // diagram the pool refused a node holds a wrong set, so whatever was read since is void.
+    let refused = |reached: &Reached| match reached.meter().over() {
+        true => Err(Fallback::GaveUp(GaveUp::Memory)),
+        false => Ok(()),
+    };
     let cert = Instant::now();
-    super::certified(sys, &reached).map_err(Fallback::Uncertified)?;
+    let cert_failed = super::certified(sys, &reached);
+    refused(&reached)?;
+    cert_failed.map_err(Fallback::Uncertified)?;
     let certified = cert.elapsed();
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's.
     let all = cfg!(feature = "shadow");
     let (verdicts, most) = read(whole, sys, &mut reached, checks, targets, all);
+    refused(&reached)?;
     #[cfg(feature = "shadow")]
     match bfs_ends {
         true => twin(whole, sys, caps, checks, targets, &reached, &verdicts),

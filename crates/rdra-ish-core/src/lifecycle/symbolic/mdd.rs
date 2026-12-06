@@ -10,11 +10,14 @@
 //! sets kept, not every set made on the way.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hashbrown::HashTable;
 
 use crate::fasthash::{fx_step, FastMap};
 use crate::lifecycle::narrow::{id32, id8};
+
+use super::meter::{table, table_with, vec, vec_with, Meter, Part, Slot};
 
 /// The empty set.
 pub(super) const EMPTY: u32 = 0;
@@ -45,9 +48,11 @@ pub(super) struct Mdd {
     dropped: usize,
     /// The most nodes held at once, as of the last `collect`.
     peak: usize,
-    /// A node past `cap` was asked for: `mk` gave `EMPTY` in its place, so every result since
-    /// is wrong and the caller gives up.
+    /// A node past `cap` was asked for, or the meter refused the memory one needed: `mk` gave
+    /// `EMPTY` in its place, so every result since is wrong and the caller gives up.
     pub(super) full: bool,
+    /// What the diagram holds of the engine's meter (`metered`), set before it grows.
+    slot: Option<Slot>,
 }
 
 impl Mdd {
@@ -67,7 +72,51 @@ impl Mdd {
             dropped: 0,
             peak: 0,
             full: false,
+            slot: None,
         }
+    }
+
+    /// This diagram, its memory counted in `meter` as `part`: a growth the meter refuses
+    /// makes it `full`.
+    pub(super) fn metered(mut self, meter: Option<&Arc<Meter>>, part: Part) -> Mdd {
+        self.slot = meter.map(|m| m.slot(part));
+        let bytes = self.bytes_with(0, 0, 0);
+        self.fits(bytes);
+        self
+    }
+
+    /// The meter the diagram is counted in.
+    pub(super) fn meter(&self) -> Option<&Arc<Meter>> {
+        self.slot.as_ref().map(Slot::meter)
+    }
+
+    /// The bytes the diagram holds once it holds `nodes` more nodes of `kids` children in
+    /// all and `memo` more entries in the memo of `union`.
+    fn bytes_with(&self, nodes: usize, kids: usize, memo: usize) -> u64 {
+        vec_with::<u32>(self.lvl.len(), self.lvl.capacity(), nodes)
+            + vec_with::<u32>(self.off.len(), self.off.capacity(), nodes)
+            + vec_with::<u32>(self.kids.len(), self.kids.capacity(), kids)
+            + table_with::<u32>(self.unique.len(), self.unique.capacity(), nodes)
+            + table_with::<((u32, u32), u32)>(
+                self.union_memo.len(),
+                self.union_memo.capacity(),
+                memo,
+            )
+            + vec::<usize>(self.dom.capacity())
+    }
+
+    /// Sets the diagram's slot to `bytes`; false, making the diagram `full`, when the meter
+    /// refuses it. A diagram with no meter always fits.
+    fn fits(&mut self, bytes: u64) -> bool {
+        let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
+        self.full |= !fits;
+        fits
+    }
+
+    /// The bytes a walk of every node held takes for a memo of entries `T`: what `count`,
+    /// `project` and the readers' walks hold beside the diagram.
+    pub(super) fn walk_bytes<T>(&self) -> u64 {
+        table::<T>(self.lvl.len())
     }
 
     /// How many levels the diagram has.
@@ -119,6 +168,13 @@ impl Mdd {
             self.full = true;
             return EMPTY;
         }
+        let grows = self.lvl.len() == self.lvl.capacity()
+            || self.off.len() == self.off.capacity()
+            || self.kids.len() + ch.len() > self.kids.capacity()
+            || self.unique.len() == self.unique.capacity();
+        if grows && !self.fits(self.bytes_with(1, ch.len(), 0)) {
+            return EMPTY;
+        }
         let id = id32(self.lvl.len());
         self.lvl.push(id32(level));
         self.off.push(id32(self.kids.len()));
@@ -147,6 +203,11 @@ impl Mdd {
         );
         let n = self.lvl.len();
         self.peak = self.peak.max(n);
+        // The marks and the new numbers, beside the diagram while it is renumbered.
+        let mut scratch = self.meter().map(|m| m.slot(Part::Scratch));
+        if let Some(s) = scratch.as_mut() {
+            self.full |= !s.set(5 * n as u64);
+        }
         // A node's children are numbered below it, so one sweep down marks every node a root
         // reaches, and one sweep up numbers them anew and moves each down to its place.
         let mut keep = vec![false; n];
@@ -200,6 +261,9 @@ impl Mdd {
         for r in roots.iter_mut() {
             *r = new[*r as usize];
         }
+        drop(scratch);
+        let bytes = self.bytes_with(0, 0, 0);
+        self.fits(bytes);
         #[cfg(feature = "shadow")]
         self.collect_twin(&before, roots);
     }
@@ -271,6 +335,10 @@ impl Mdd {
             })
             .collect();
         let r = self.mk(l, &ch);
+        let len = self.union_memo.len();
+        if len == self.union_memo.capacity() && !self.fits(self.bytes_with(0, 0, 1)) {
+            return r;
+        }
         self.union_memo.insert(key, r);
         r
     }

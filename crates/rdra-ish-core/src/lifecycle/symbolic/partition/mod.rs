@@ -43,6 +43,12 @@ pub(crate) struct SymPartition {
 }
 
 impl SymPartition {
+    /// The meter the set and the partition's stores are counted in.
+    #[cfg(test)]
+    pub(super) fn meter(&self) -> &std::sync::Arc<super::meter::Meter> {
+        self.r.meter()
+    }
+
     /// The block of `state`, 0 when the set does not hold it.
     pub(crate) fn block(&self, state: &[u8]) -> u32 {
         let mut n = self.root;
@@ -323,6 +329,8 @@ impl SymPartition {
 pub(crate) enum Stop {
     /// The map store passed `NODE_CAP`.
     Nodes,
+    /// The run's memory pool refused what the stores would hold (`meter.rs`).
+    Memory,
     /// A round had more blocks than asked for.
     Blocks,
 }
@@ -433,9 +441,9 @@ pub(super) fn refine(
     }
     let mut rf = Refine {
         inert_only: false,
-        m: Maps::new(dom),
-        sets: Sets::new(),
-        tuples: Tuples::new(),
+        m: Maps::new(dom, Some(r.meter())),
+        sets: Sets::new(Some(r.meter())),
+        tuples: Tuples::new(Some(r.meter())),
         tries,
         top: w - 1,
     };
@@ -549,20 +557,20 @@ pub(super) fn refine(
             );
             wmap = rf.union(wmap, delta, w - 1, &mut FastMap::default());
             first = false;
-            if rf.m.over {
-                return Err(Stop::Nodes);
+            if rf.m.over || r.meter().over() {
+                return Err(stop(&r));
             }
             // Compact when the store has grown well past what it held after the last one.
             if rf.m.nodes() > 4 * live.max(100_000) {
-                let mut fresh = Maps::new(rf.m.dom.clone());
+                let mut fresh = Maps::new(rf.m.dom.clone(), Some(r.meter()));
                 p = copy(&rf.m, p, w - 1, &mut fresh, &mut FastMap::default());
                 wmap = copy(&rf.m, wmap, w - 1, &mut fresh, &mut FastMap::default());
                 delta = copy(&rf.m, delta, w - 1, &mut fresh, &mut FastMap::default());
                 rf.m = fresh;
                 live = rf.m.nodes();
             }
-            if rf.m.over {
-                return Err(Stop::Nodes);
+            if rf.m.over || r.meter().over() {
+                return Err(stop(&r));
             }
             if delta == ZERO {
                 break;
@@ -590,10 +598,10 @@ pub(super) fn refine(
             &mut FastMap::default(),
         );
         let now = fresh.len();
-        let mut m2 = Maps::new(rf.m.dom.clone());
+        let mut m2 = Maps::new(rf.m.dom.clone(), Some(r.meter()));
         p = copy(&rf.m, np, w - 1, &mut m2, &mut FastMap::default());
-        if rf.m.over || m2.over {
-            return Err(Stop::Nodes);
+        if rf.m.over || m2.over || r.meter().over() {
+            return Err(stop(&r));
         }
         if now > most_blocks {
             return Err(Stop::Blocks);
@@ -618,6 +626,14 @@ pub(super) fn refine(
         is_rise: is_rise.to_vec(),
         rise_index: None,
     })
+}
+
+/// Why the stores stopped: the meter's refusal, or else `NODE_CAP`.
+fn stop(r: &Reached) -> Stop {
+    match r.meter().over() {
+        true => Stop::Memory,
+        false => Stop::Nodes,
+    }
 }
 
 /// A silent event's trie: its group, action, params and trie.
