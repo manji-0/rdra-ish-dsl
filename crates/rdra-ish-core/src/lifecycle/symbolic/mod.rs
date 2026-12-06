@@ -133,6 +133,15 @@ fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Resu
     got
 }
 
+/// The engine's count of `ts`, plain or reduced, within a cone's budget and cost guard; `None`
+/// when it gave up. The value-classes retry reads it (`classes.rs`): the count of the cone
+/// before the rewrite, and whether the rewritten cone fits where the cone's run stopped.
+pub(crate) fn count(ts: &crate::lifecycle::TransitionSystem) -> Option<u128> {
+    reach(ts, learn::Budget::run(usize::MAX))
+        .ok()
+        .map(|r| r.count)
+}
+
 /// The `shadow` twin of the engine: explicit BFS's run of the same system. The set holds every
 /// state the run stored and as many states as it stored, so it is the run's set. The engine may
 /// give up past a limit; any other reason to give up on a cone explicit BFS completed means

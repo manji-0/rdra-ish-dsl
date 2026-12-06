@@ -10,6 +10,7 @@
 #![cfg_attr(not(test), deny(clippy::cast_possible_truncation))]
 
 mod build;
+mod classes;
 mod cone;
 mod cone_check;
 mod diag;
@@ -43,6 +44,7 @@ mod vouch;
 #[cfg(test)]
 mod tests;
 
+pub use classes::{FromSet, Lumped, ValueClasses};
 pub use cone::{Cone, Seed, Target, VarSet};
 pub use diag::{
     created_via_apis, has_errors, label_prefix, Blocked, CapGrowth, Diag, Entry, Exit, Need,

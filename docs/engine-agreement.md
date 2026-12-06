@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 93 cases with 224 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 98 cases with 229 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -217,6 +217,11 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 |---|---|---|---|
 | `cap_memory_limit` | The memory limit stops a run partway, which must leave a check not decided, never ok | `--memory 2KiB` | `PaidShipsUnfair` nd, TLC none; `NoShip` cex, TLC none |
 | `cap_temporal_budget_zero` | `--temporal-budget 0` stops the whole-model run before it decides | `--temporal-budget 0` | `PaidShipsUnfair` nd; `PaidShips` ok |
+| `classes_choice_lumped` | Value classes decide a safety cone the state cap stopped, with the cone's verdict | `--max-states 50` | `Forbidden_Request_0` ok, z3 proved, BFS ok/ok/ok |
+| `classes_copied_column` | Value classes on a column a copy reads, which a rule on literals alone would lump | `--max-states 6 --instance-count 1` | `Forbidden_Reply_0` nd, TLC cex, z3 unproved |
+| `classes_guarded_choice` | Value classes on a column with a guarded choice, whose dropped value is the only one admitted | `--max-states 2 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
+| `classes_reduced_cone` | Value classes on a cone the reduction folds, rewritten and reduced again under the caps of a run that stops once every check fails | `--instances Gate=1` | `Forbidden_Job_0` ok, z3 proved, BFS ok/ok/ok |
+| `classes_two_columns_differ` | Value classes on a column a rule compares with another column | `--max-states 10 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
 | `cone_always_frees_slots` | `always` on a cone that frees slots |  | `NeverD` ok |
 | `cone_copy_from_parent` | A fair use case copies its parent's column into the cone |  | `IssueEventually`, `IssueEventuallyPlain` ok |
 | `cone_entity_mark_left_out` | An entity cone that leaves a raised mark out, and its state-model findings |  | `Deadlock_Order_status_placed`, `Deadlock_Payment_status_unpaid`, `Witness_Order_status_shipped`, `Witness_Payment_status_paid`, `Witness_Notice_status_received`, `Witness_Notice_status_read` cex |
@@ -278,7 +283,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `safety_state_model_no_deadlock_check` | a state model with no `Deadlock_` check, which TLC counts by its witnesses run alone |  | `Witness_Doc_status_lost` cex |
 | `safety_unique_sets` | A unique column set over column vars and owner vars, nulls apart |  | `Unique_Badge_color`, `Unique_Enrollment_course_id_student_id` cex, z3 refuted, BFS ok/cex/cex; `Unique_Booking_room_id_slot`, `Unique_Pass_seat`, `Forbidden_Pass_0` ok, z3 proved, BFS ok/ok/ok |
 | `safety_vacuity` | A property whose trigger never holds passes on every engine |  | `DoneOpenCloses` ok; `AlwaysDone` cex |
-| `sym_arm_reorders` | A guarded arm whose every move swaps the stored rows | `--instances Board=1` | `Forbidden_Job_0` ok, z3 proved, BFS ok/ok/ok |
+| `sym_arm_reorders` | A guarded arm whose every move swaps the stored rows | `--instances Board=1` | `Forbidden_Job_0` ok |
 | `sym_deleted_row_owner` | A deleted row keeps its key, and a later step reads it, so the key must move with its parent's row | `--instances Mall=1` | `Quantifier_Mall_0` cex, z3 refuted; `DanglingKey_Item_Shop` ok, z3 proved, BFS ok/ok/ok |
 | `sym_first_absent` | A created row takes the first absent slot, and the group fixes absent slots |  | `Forbidden_Ticket_0` ok, z3 proved, BFS ok/ok/ok |
 | `sym_identity_pair` | A pre-existing 1:1 child starts at its parent's slot, so the two permute together |  | `MultiForbidden_Account_0` cex, z3 refuted; `Unique_Balance_Account` ok, z3 proved, BFS ok/ok/ok |
