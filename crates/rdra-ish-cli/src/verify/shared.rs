@@ -120,7 +120,12 @@ impl Shared {
     /// Decides on `run` each job of `jobs` on `run`'s system that is not decided yet: a safety
     /// cone with the vacuous checks of the cones `covers` says it covers, and a property's
     /// plain run. A run that is not complete, or that did not evaluate every check, decides
-    /// nothing here.
+    /// nothing here. The symbolic engine decides a shared cone from its set only past the
+    /// states explicit BFS numbers (`symbolic::decide`), where no explicit run of it is
+    /// complete: such a run decides its safety cone, whose every check holds and none is vacuous
+    /// there, unless the cone may run up to symmetry, which it does as when the entity pass's
+    /// run stops; and no property, whose plain run reads the graph, which the set does not
+    /// store.
     pub(super) fn decide_on(
         &mut self,
         ts: &TransitionSystem,
@@ -136,11 +141,17 @@ impl Shared {
                 continue;
             }
             match &job.kind {
-                JobKind::Cone(cone) if self.safety[k].is_none() && cone.system == run.system => {
+                JobKind::Cone(cone)
+                    if self.safety[k].is_none()
+                        && cone.system == run.system
+                        && !(run.decided_from_set() && self.symmetric[k]) =>
+                {
                     self.safety[k] = Some(safety_on(ts, jobs, covers, k, run));
                 }
                 JobKind::PropertyCone(p)
-                    if self.plain[k].is_none() && p.cone.reduced == run.system =>
+                    if self.plain[k].is_none()
+                        && p.cone.reduced == run.system
+                        && !run.decided_from_set() =>
                 {
                     self.plain[k] = Some(Plain::of(ts, p, run));
                 }

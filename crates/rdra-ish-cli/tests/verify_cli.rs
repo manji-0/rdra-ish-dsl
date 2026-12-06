@@ -2728,3 +2728,120 @@ fn the_symbolic_engine_decides_a_cone_past_the_states_bfs_numbers() {
         "{stdout}"
     );
 }
+
+/// `toggle_panel(k)` with Off of the last column allowed on an open Panel alone, and a rule
+/// that a done Panel has that column set, which then holds: done is reached with it set only,
+/// so a row reaches `3 * 2^(k-1)` values. The entity cone of Panel is the rule's safety cone,
+/// so the entity pass runs it for the safety pass too (`Shared`). Under `vacuous` the status
+/// has a value nothing reaches, and a second rule on that value holds vacuously.
+fn guarded_panel(k: usize, vacuous: bool) -> String {
+    let mut out = toggle_panel(k);
+    out += &format!(
+        "condition Open \"開\"\nholds(Open, Panel.status == open)\napplies_to(Open, Off{})\n",
+        k - 1
+    );
+    out += &format!("forbidden(Panel, status == done, b{} == false)\n", k - 1);
+    if vacuous {
+        out = out.replace("Enum(open, done)", "Enum(open, done, void)");
+        out += "forbidden(Panel, status == void, b0 == true)\n";
+    }
+    out
+}
+
+/// `guarded_panel(k, _)`'s cone at two instances: no row, the first, or both.
+fn guarded_panel_states(k: u32) -> u64 {
+    let row = 3u64 << (k - 1);
+    1 + row + row * row
+}
+
+/// A cone the entity pass runs for a later pass (`Shared`) and the symbolic engine counts past
+/// the 4,294,967,295 states explicit BFS numbers is decided from the set, and so is the safety
+/// cone the later pass reads off it: every check holds and none is vacuous. Up to that count the
+/// cone runs explicitly, as the later pass reads its graph, with the verdict the engine-off run
+/// prints. A vacuous rule in such a cone, which the later pass would report, leaves it to
+/// explicit BFS, which stops at the memory limit: the engine reads every check's vacuity.
+#[test]
+fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
+    let dir = scratch("symbolic_engine_shared_past_u32");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let small = dir.join("guarded3.rdra");
+    std::fs::write(&small, guarded_panel(3, false)).unwrap();
+    let n = guarded_panel_states(3);
+    assert_eq!(n, 157);
+    let line = format!("Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: ok ({n} states)");
+    for off in [true, false] {
+        let (stdout, stderr) = verify_engine(&dir, &small, &[], off);
+        assert!(stdout.contains(&line), "off {off}: {stdout}");
+        assert!(
+            off || stderr.contains("symbolic: fallback=shared "),
+            "{stderr}"
+        );
+    }
+
+    let large = dir.join("guarded16.rdra");
+    std::fs::write(&large, guarded_panel(16, false)).unwrap();
+    let n = guarded_panel_states(16);
+    assert_eq!(n, 9_663_774_721);
+    let (stdout, stderr) = verify_engine(&dir, &large, &["--memory", "256MiB"], false);
+    assert!(
+        stderr.contains(&format!("symbolic: decided count={n} ")),
+        "{stderr}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: ok ({n} states)"
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains("result: ok"), "{stdout}");
+
+    let vacuous = dir.join("vacuous16.rdra");
+    std::fs::write(&vacuous, guarded_panel(16, true)).unwrap();
+    let (stdout, stderr) = verify_engine(&dir, &vacuous, &["--memory", "32MiB"], false);
+    assert!(
+        stderr.contains("symbolic: fallback=found_vacuity "),
+        "{stderr}"
+    );
+    assert!(
+        stdout.contains("[Forbidden_Panel_0, Forbidden_Panel_1]: not decided ("),
+        "{stdout}"
+    );
+}
+
+/// A reduction's S whose set the engine stops on past the 4,294,967,295 states explicit BFS
+/// numbers is not run explicitly: the cone runs unreduced, as it does once that explicit run
+/// stops. Oidc-auth's Interaction cone at three instances has two such S, of at least
+/// 1.7 × 10^15 and 2.1 × 10^14 states; the symbolic route is forced on them, and the state cap
+/// keeps the unreduced cone short. Its output is the engine-off run's.
+#[test]
+fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
+    let dir = scratch("symbolic_s_past_u32");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let sample = repo().join("samples/oidc-auth");
+    let run = |off: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+        cmd.current_dir(&dir)
+            .env("TMPDIR", &dir)
+            .env("PATH", dir.join("no-tools"))
+            .env_remove("RDRA_TLC_JAR")
+            .env("RDRA_ISH_SYMBOLIC", if off { "0" } else { "1" })
+            .env("RDRA_ISH_SYMBOLIC_STATS", "1")
+            .env("RDRA_ISH_SYMBOLIC_PARTITION_ABOVE", "0")
+            .args(["verify", "--no-prove", "--entity", "Interaction"])
+            .args(["--instance-count", "3", "--max-states", "100"])
+            .arg(&sample);
+        let out = cmd.output().expect("rdra-ish runs");
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (on, stderr) = run(false);
+    let past: Vec<&str> = (stderr.lines())
+        .filter(|l| l.starts_with("symbolic-partition: no route why=past_bfs states="))
+        .collect();
+    assert_eq!(past.len(), 2, "{stderr}");
+    assert!(on.contains("not decided (100 states"), "{on}");
+    let (off, _) = run(true);
+    assert_eq!(on, off);
+}
