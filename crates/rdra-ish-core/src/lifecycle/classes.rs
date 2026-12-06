@@ -296,19 +296,21 @@ impl TransitionSystem {
     /// plain or reduced, with every check of it (`symbolic::decide`, as `verify` decides an
     /// entity cone): decided when it finished within its budget, the set passed its
     /// certificate, and no reader found a violation or a vacuous check; else its count, when
-    /// it finished the set. Nothing when the engine is off (`RDRA_ISH_SYMBOLIC=0`).
+    /// it finished the set, which it counts with the engine off (`RDRA_ISH_SYMBOLIC=0`) too.
     pub fn from_set(
         &self,
         sys: &TransitionSystem,
         caps: Caps,
         targets: &[super::Target],
     ) -> FromSet {
-        if !super::symbolic::enabled() {
-            return FromSet::Unknown;
-        }
+        // The count does not depend on `RDRA_ISH_SYMBOLIC`, so the line a retry prints does
+        // not either: with the engine off the cone runs explicitly to the same count.
         let Some(count) = super::symbolic::count(sys) else {
             return FromSet::Unknown;
         };
+        if !super::symbolic::enabled() {
+            return FromSet::Counted(count);
+        }
         let checks = super::explore::Checks::All;
         match super::symbolic::decide(self, sys, caps.until_all_violated(), &checks, targets) {
             Ok(d) => FromSet::Decided(d.count),
@@ -317,11 +319,9 @@ impl TransitionSystem {
     }
 
     /// The engine's count of this system, plain or reduced, within a cone's budget; `None`
-    /// when it gave up or is off.
+    /// when it gave up. It counts with `RDRA_ISH_SYMBOLIC=0` too.
     pub fn count_from_set(&self) -> Option<u128> {
-        super::symbolic::enabled()
-            .then(|| super::symbolic::count(self))
-            .flatten()
+        super::symbolic::count(self)
     }
 }
 
@@ -330,10 +330,11 @@ impl TransitionSystem {
 pub enum FromSet {
     /// Every check holds, none is vacuous, on a set of this many states.
     Decided(usize),
-    /// The set holds this many states, and the engine did not decide the cone: a reader found
-    /// a violation or a vacuous check, or read too wide, or the count passed the state cap.
+    /// The set holds this many states, and the engine did not decide the cone: it is off, or
+    /// a reader found a violation or a vacuous check, or read too wide, or the count passed
+    /// the state cap.
     Counted(u128),
-    /// The engine gave up or is off.
+    /// The engine gave up counting.
     Unknown,
 }
 
