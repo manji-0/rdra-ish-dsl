@@ -77,16 +77,26 @@ impl Reader {
 
 /// One learned move: its binding, the cells it writes, and the values it writes there.
 type Mv<'a> = (&'a [u8], &'a [usize], &'a [u8]);
+/// Per projection onto a group's reads, its moves.
+type ByKey<'a> = FastMap<&'a [u8], Vec<Mv<'a>>>;
 
 /// The moves of one action, as explicit BFS labels them.
 #[derive(Default)]
 struct ActMoves<'a> {
-    /// The group they were learned in: by its reads each projection is keyed.
-    group: usize,
-    /// Per projection onto the group's reads, the moves.
-    by_key: FastMap<&'a [u8], Vec<Mv<'a>>>,
+    /// Per group they were learned in, the action's one or one per binding (`learn::refine`):
+    /// the group, and per projection onto its reads, the moves.
+    groups: Vec<(usize, ByKey<'a>)>,
+    /// The cells the groups read.
+    reads: Vec<usize>,
     /// The cells the moves write.
     writes: Vec<usize>,
+}
+
+impl ActMoves<'_> {
+    /// Whether the action has a move.
+    fn any(&self) -> bool {
+        self.groups.iter().any(|(_, by_key)| !by_key.is_empty())
+    }
 }
 
 /// R and the moves learned from it, as the readers read them.
@@ -109,8 +119,15 @@ impl<'a> View<'a> {
             // The class moves are no action's (`Fallback::SAction`).
             let Some(act) = r.groups[g].0 else { return };
             let a = &mut acts[act.index()];
-            a.group = g;
-            a.by_key
+            let at = match a.groups.iter().position(|(h, _)| *h == g) {
+                Some(at) => at,
+                None => {
+                    a.groups.push((g, FastMap::default()));
+                    a.reads.extend_from_slice(&r.groups[g].1);
+                    a.groups.len() - 1
+                }
+            };
+            (a.groups[at].1)
                 .entry(key)
                 .or_default()
                 .push((params, written, values));
@@ -125,6 +142,9 @@ impl<'a> View<'a> {
             add(*g, params, key, &[], &[]);
         }
         for a in &mut acts {
+            a.groups.sort_unstable_by_key(|(g, _)| *g);
+            a.reads.sort_unstable();
+            a.reads.dedup();
             a.writes.sort_unstable();
             a.writes.dedup();
         }
@@ -136,17 +156,55 @@ impl<'a> View<'a> {
         }
     }
 
-    /// The most moves one state of R has: per group, the most of any projection.
+    /// The most moves one state of R has: per group, the most of any projection, and per
+    /// action learned one binding at a time, the most of any state of R, read on the
+    /// projection onto its groups' reads. That is the most of the projection onto the cells
+    /// the action reads as a whole, which its one group would have read; past `ROW_CAP` rows
+    /// it is the sum of its groups' mosts, which is no less.
     pub(super) fn most_moves(&self) -> u64 {
-        (self.per_key.iter())
-            .map(|keys| keys.values().copied().max().unwrap_or(0))
-            .sum()
+        let one = |g: usize| (self.per_key[g].values().copied().max()).unwrap_or(0);
+        let mut most: u64 = (0..self.r.groups.len())
+            .filter(|&g| self.r.groups[g].0.is_none())
+            .map(one)
+            .sum();
+        for a in &self.acts {
+            most += match &a.groups[..] {
+                [] => 0,
+                [(g, _)] => one(*g),
+                groups => match self.project(&a.reads) {
+                    Ok((cells, rows)) => {
+                        let at: Vec<Vec<usize>> = (groups.iter())
+                            .map(|(g, _)| {
+                                (self.r.groups[*g].1.iter())
+                                    .map(|c| cells.iter().position(|x| x == c).expect("read"))
+                                    .collect()
+                            })
+                            .collect();
+                        let mut key = Vec::new();
+                        (rows.iter())
+                            .map(|row| {
+                                (groups.iter().zip(&at))
+                                    .map(|((_, by_key), at)| {
+                                        key.clear();
+                                        key.extend(at.iter().map(|&i| row[i]));
+                                        by_key.get(&key[..]).map_or(0, |m| m.len() as u64)
+                                    })
+                                    .sum::<u64>()
+                            })
+                            .max()
+                            .unwrap_or(0)
+                    }
+                    Err(_) => groups.iter().map(|(g, _)| one(*g)).sum(),
+                },
+            };
+        }
+        most
     }
 
     /// Whether some state of R has a move of `act`, one that writes nothing included.
     pub(super) fn runs(&self, act: ActId) -> bool {
         self.no_s_action(act);
-        !self.acts[act.index()].by_key.is_empty()
+        self.acts[act.index()].any()
     }
 
     /// `decide` lets no reader read an S action of a reduced system, whose moves are the class
@@ -199,9 +257,10 @@ impl<'a> View<'a> {
         Ok((cells, p.rows(root)))
     }
 
-    /// Each move of `act` from a state of R, read on the cells the action reads and writes and
-    /// on `extra`: `f(source, binding, successor)` until it returns true. Returns whether it
-    /// did.
+    /// Each move of `act` from a state of R, read on the cells the action's groups read, the
+    /// cells it writes and `extra`: `f(source, binding, successor)` until it returns true.
+    /// Returns whether it did. A state's moves are those of its projection onto each group's
+    /// reads, the groups in order.
     pub(super) fn each_move(
         &self,
         act: ActId,
@@ -210,28 +269,28 @@ impl<'a> View<'a> {
     ) -> Result<bool, Stop> {
         self.no_s_action(act);
         let a = &self.acts[act.index()];
-        if a.by_key.is_empty() {
+        if !a.any() {
             return Ok(false);
         }
-        let reads = &self.r.groups[a.group].1;
-        let mut cells = reads.clone();
+        let mut cells = a.reads.clone();
         cells.extend_from_slice(&a.writes);
         cells.extend_from_slice(extra);
-        let mut key = vec![0u8; reads.len()];
+        let mut key = Vec::new();
         for s in self.states(&cells)? {
-            for (k, &c) in reads.iter().enumerate() {
-                key[k] = s.0[c];
-            }
-            let Some(moves) = a.by_key.get(&key[..]) else {
-                continue;
-            };
-            for &(params, written, values) in moves {
-                let mut t = s.clone();
-                for (&c, &v) in written.iter().zip(values) {
-                    t.0[c] = v;
-                }
-                if f(&s, params, &t) {
-                    return Ok(true);
+            for (g, by_key) in &a.groups {
+                key.clear();
+                key.extend(self.r.groups[*g].1.iter().map(|&c| s.0[c]));
+                let Some(moves) = by_key.get(&key[..]) else {
+                    continue;
+                };
+                for &(params, written, values) in moves {
+                    let mut t = s.clone();
+                    for (&c, &v) in written.iter().zip(values) {
+                        t.0[c] = v;
+                    }
+                    if f(&s, params, &t) {
+                        return Ok(true);
+                    }
                 }
             }
         }
