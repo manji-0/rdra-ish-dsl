@@ -10,8 +10,8 @@ engine is on by default in `verify`: it decides plain and reduced cones, under a
 are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
-Today `verify` runs explicit BFS on each cone: it enumerates every reachable state, keeps the
-whole graph, and then reads its checks from that graph. The sample cones are products of small
+Explicit BFS, which `verify` runs on each cone the engine does not decide, enumerates every
+reachable state, keeps the whole graph, and then reads its checks from that graph. The sample cones are products of small
 row lifecycles with local guards. Held as a multi-valued decision diagram (MDD), the reachable
 set of such a cone takes hundreds to a few thousand nodes, and saturation computes it in
 milliseconds. This note defines a symbolic engine that computes each cone's reachable set
@@ -237,19 +237,19 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
 
 1. **The engine behind a flag.**
    1. **Sets only.** The MDD library, the learner on `Plan::reads`, the reachable set and
-      count of plain (unreduced) cones, and the call budget, behind a flag that is off by
-      default. No reader decides anything from the set. Under `shadow`, the set and count are
-      compared with explicit BFS, with a counter for `RDRA_ISH_SHADOW_STATS=1` and a planted
+      count of plain (unreduced) cones, and the call budget, built behind a flag that was off
+      by default and is now on (stage 2). No reader decides anything from the set. Under
+      `shadow`, the set and count are compared with explicit BFS, with a counter for `RDRA_ISH_SHADOW_STATS=1` and a planted
       bug that the twin catches.
    2. **Readers.** In the order the gate measured them: reached values, `NeverRuns`,
-      invariants, `after` assertions, arms, and N14 deadlocks, then vacuity. With the flag
+      invariants, `after` assertions, arms, and N14 deadlocks, then vacuity. With the engine
       on, a plain cone that the engine decides with no finding skips explicit BFS. Built
       (#737): `symbolic/decide.rs`, `read.rs` and `deadlock.rs`. Under `shadow` each reader's
       verdict is held to explicit BFS's (`symbolic_readers`), and
       `scripts/symbolic-diff.sh` compares the output with the engine on and off on every sample
       and corpus case.
    3. **Reduced cones.** The reduced keying above, then the split of recanon groups. Built
-      without the split (#736, #743): with the flag on, a reduced cone the engine decides
+      without the split (#736, #743): with the engine on, a reduced cone the engine decides
       with no finding skips explicit BFS, under [the cost guard](#the-cost-guard). Under
       `shadow` the readers of a reduced cone are counted apart (`symbolic_reduced_readers`).
    4. **Certificate and Lean proof.** Built (#741): `symbolic/certify.rs` and
@@ -287,7 +287,7 @@ misses. It also found the invariant violation of the failing sample.
 Variable order matters: under the layout order, insurance-claim-ops' largest cone took
 2,490 ms instead of 24.8 ms.
 
-`verify` with the flag off and on, plain and reduced cones decided under the cost guard
+`verify` with the engine off and on, plain and reduced cones decided under the cost guard
 (#743): release build, the `// expect` flags, runs interleaved, median of 3, load 8 to 18.
 
 | Sample | Off | On | Reduced cones decided | Fell back on cost |
