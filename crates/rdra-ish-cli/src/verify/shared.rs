@@ -153,6 +153,13 @@ impl Shared {
                         && !(run.decided_from_set()
                             && (self.symmetric[k] || cone.havoc.is_some())) =>
                 {
+                    #[cfg(feature = "shadow")]
+                    ts.value_classes_twin(
+                        &cone.cone,
+                        cone.targets.iter().map(|t| ts.target_seed(*t)),
+                        None,
+                        run,
+                    );
                     self.safety[k] = Some(safety_on(ts, jobs, covers, k, run));
                 }
                 JobKind::PropertyCone(p)

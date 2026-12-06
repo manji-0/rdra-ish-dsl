@@ -1,0 +1,29 @@
+// trap: value classes on a column a rule compares with another column.
+// A request picks a channel and a reply channel at creation, and the rule forbids a closed
+// request whose two differ. No literal atom reads either column, so a rewrite that counted
+// only literal atoms would put every channel in one class and keep web alone: both columns
+// web, the rule holds, and the capped cone would print ok. The rule compares slot with slot,
+// so value classes leave both columns whole: the cone stops at the cap of 10 states before
+// Close runs, and stays not decided, while TLC finds the violation on the whole cone.
+// flags: --max-states 10 --instance-count 1
+// expect Forbidden_Request_0: native=not_decided tlc=counterexample z3=unproved
+variation Channel "経路" {
+  web
+  mail
+  fax
+}
+
+entity Request "依頼" {
+  id: Int @pk
+  channel: Channel
+  reply: Channel
+  status: Enum(open, done) @default(open) @end(open, done)
+}
+
+usecase Submit "受付"
+usecase Close "完了"
+
+creates(Submit, Request)
+transitions(Close, Request.status, open -> done)
+
+forbidden(Request, status == done, Request.channel != Request.reply)

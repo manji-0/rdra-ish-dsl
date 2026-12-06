@@ -1,0 +1,37 @@
+// trap: value classes decide a safety cone the state cap stopped, with the same verdict.
+// A request is created with any of six channels. Only two atoms read the channel, `channel
+// != phone` (the guard of Close) and `channel == phone` (the rule), so web, mail, fax, desk
+// and post are one class: the cone with value classes creates web or phone only. At two
+// instances the cone holds 133 states, past the cap of 50, and its run stops; the cone with
+// value classes holds 13 and decides the rule, which holds, as TLC finds on the whole cone.
+// A rewrite that dropped a class (phone) would print ok for any rule on phone; one that kept
+// a value no atom can tell apart would only count more. At one instance the cone itself has
+// 12 states and decides alone; at three the value classes hold 40.
+// flags: --max-states 50
+// expect Forbidden_Request_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+variation Channel "経路" {
+  web
+  mail
+  phone
+  fax
+  desk
+  post
+}
+
+entity Request "依頼" {
+  id: Int @pk
+  channel: Channel
+  status: Enum(open, done) @default(open) @end(open)
+}
+
+usecase Submit "受付"
+usecase Close "完了"
+
+creates(Submit, Request)
+transitions(Close, Request.status, open -> done)
+
+condition NotPhone "電話以外"
+holds(NotPhone, Request.channel != phone)
+applies_to(NotPhone, Close)
+
+forbidden(Request, status == done, channel == phone)

@@ -658,6 +658,16 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.SymCert.decode_upd
 #print axioms RdraIsh.SymCert.step_iff_learned
 #print axioms RdraIsh.SymCert.certificate_covers
+#print axioms RdraIsh.Lump.atom_congr
+#print axioms RdraIsh.Lump.eval_congr
+#print axioms RdraIsh.Lump.cell_fwd
+#print axioms RdraIsh.Lump.cell_bwd
+#print axioms RdraIsh.Lump.step_congr
+#print axioms RdraIsh.Lump.sub
+#print axioms RdraIsh.Lump.bisim
+#print axioms RdraIsh.Lump.reach_sub
+#print axioms RdraIsh.Lump.reach_rel
+#print axioms RdraIsh.Lump.holds_iff
 #print axioms RdraIsh.SymAct.tval_agree
 #print axioms RdraIsh.SymAct.Pred.eval_agree
 #print axioms RdraIsh.SymAct.Sys.post_wmap

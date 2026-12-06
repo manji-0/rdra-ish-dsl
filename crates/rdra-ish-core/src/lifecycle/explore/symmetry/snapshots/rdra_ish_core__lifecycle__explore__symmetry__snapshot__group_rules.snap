@@ -11,18 +11,18 @@ Entity lines that name each rule or reason:
   JointTooLarge: 0: fires in no cone
   MixedIds: 0: fires in no cone
   Observed:input: 36
-  Observed:named by T: 38 (kept without a witness of its own)
+  Observed:named by T: 42 (kept without a witness of its own)
   Observed:named by an input: 3 (kept without a witness of its own)
   Observed:named by obs: 23 (kept without a witness of its own)
-  Observed:obs: 100
+  Observed:obs: 104
   Observed:stub: 10 (kept without a witness of its own)
   OrderedId: 0: fires in no cone
   OwnerChoice: 0: fires in no cone
   OwnerLiteral: 0: fires in no cone
   PinnedStart: 0: fires in no cone
-  Reduced:S: 340
-  Reduced:S action param: 342 (kept without a witness of its own)
-  Reduced:S var: 340 (kept without a witness of its own)
+  Reduced:S: 344
+  Reduced:S action param: 346 (kept without a witness of its own)
+  Reduced:S var: 344 (kept without a witness of its own)
   Reduced:bit key: 25 (kept without a witness of its own)
   Reduced:input: 16 (kept without a witness of its own)
   Reduced:named by S: 108 (kept without a witness of its own)
@@ -1189,6 +1189,42 @@ Entity lines that name each rule or reason:
     Order[2] moves
   [entity Ticket] unreduced
     Ticket[2] moves
+== engine_corpus/classes_choice_lumped.rdra --max-states 50
+  [entity Request, Forbidden_Request_0] unreduced
+    Request[2] moves
+== engine_corpus/classes_choice_lumped.rdra --instance-count 3 --max-states 50
+  [entity Request, Forbidden_Request_0] unreduced
+    Request[3] moves
+== engine_corpus/classes_copied_column.rdra --max-states 6 --instance-count 1
+  [entity Reply, Forbidden_Reply_0] unreduced
+    Reply[1] stays
+    Request[1] stays
+  [entity Request] unreduced
+    Request[1] stays
+== engine_corpus/classes_guarded_choice.rdra --max-states 2 --instance-count 1
+  [entity Request, Forbidden_Request_0] unreduced
+    Request[1] stays
+== engine_corpus/classes_reduced_cone.rdra --instances Gate=1
+  [entity Gate] unreduced
+    Gate[1] stays
+  [entity Job] reduced, H at depth 1
+    Gate[1] stays G_T=S,S var,S action param | H stays H=obs,named by T
+    Job[2] moves
+  [Forbidden_Job_0] reduced, H at depth 1
+    Gate[1] stays G_T=S,S var,S action param | H stays H=obs,named by T
+    Job[2] moves
+== engine_corpus/classes_reduced_cone.rdra --instance-count 3 --instances Gate=1
+  [entity Gate] unreduced
+    Gate[1] stays
+  [entity Job] reduced, H at depth 1
+    Gate[1] stays G_T=S,S var,S action param | H stays H=obs,named by T
+    Job[3] moves
+  [Forbidden_Job_0] reduced, H at depth 1
+    Gate[1] stays G_T=S,S var,S action param | H stays H=obs,named by T
+    Job[3] moves
+== engine_corpus/classes_two_columns_differ.rdra --max-states 10 --instance-count 1
+  [entity Request, Forbidden_Request_0] unreduced
+    Request[1] stays
 == engine_corpus/cone_always_frees_slots.rdra
   [entity Order, property NeverD] unreduced
     Order[2] moves
