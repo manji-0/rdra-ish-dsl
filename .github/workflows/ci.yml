@@ -438,7 +438,8 @@ jobs:
     # The job took 33 to 36 minutes on the runner before #713; the enable-mask twin
     # (each_masked against each_planned, on every call) adds about 11. #717 took about 29; the
     # step-cache twin (#709, every hit recomputed uncached) adds about 5% to a shadow verify.
-    timeout-minutes: 60
+    # The forced split of the symbolic engine's groups (#752) adds about 6 to the sample step.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
@@ -504,10 +505,13 @@ jobs:
           # (`symbolic_set`), and the readers of the cones it decides to explicit BFS's run
           # (`symbolic_readers`): min_card_unmet's two plain cones, and a reduced cone of
           # cone_fold_key_dropped (`symbolic_reduced_readers`). The sample step below runs every
-          # sample with it too, reduced cones included.
+          # sample with it too, reduced cones included. `RDRA_ISH_FORCE_SPLIT` has the engine
+          # learn every action one binding at a time, so these readers and the certificate
+          # read the groups per binding, which the samples' cones split only at higher bounds
+          # (`symbolic_groups`).
           for model in samples/formal-verification/min_card_unmet.rdra \
                        crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra; do
-            RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove "$model" 2>&1 >/dev/null \
+            RDRA_ISH_FORCE_SPLIT=1 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove "$model" 2>&1 >/dev/null \
               | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           done
           cat shadow-stats.txt
@@ -548,9 +552,12 @@ jobs:
       - name: Every sample against its expect header, each fast path held to its twin
         # With the symbolic engine on, as by default: each cone it finishes, plain or reduced, is held to the
         # explicit run (`symbolic_set`), each cone it decides has its readers held to the
-        # explicit run's (`symbolic_readers`), and nothing printed changes.
-        run: scripts/verify-samples.sh target/release/rdra-ish
-        timeout-minutes: 20
+        # explicit run's (`symbolic_readers`), and nothing printed changes. Every action is
+        # learned one binding at a time (`RDRA_ISH_FORCE_SPLIT`), so the readers and the
+        # certificate read the groups per binding, which the default splits only on large sets.
+        # It took 20:11 on the runner (14:42 on main without the forced split).
+        run: RDRA_ISH_FORCE_SPLIT=1 scripts/verify-samples.sh target/release/rdra-ish
+        timeout-minutes: 30
       - name: Random models with params on a stub, S up to H, each fast path held to its twin
         # The first 30 quick `--stubs` seeds of formal-verify, reduced against unreduced under
         # `--symmetry always` and the test-only `RDRA_ISH_FORCE_S_UP_TO_H`, so every reduction
@@ -574,7 +581,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.kani == 'true'
     runs-on: ubuntu-latest
-    # The harnesses take about 30 minutes on the runner, the four fold harnesses about 7 of them.
+    # The harnesses take about 30 minutes on the runner, the four fold harnesses about 7 of them;
+    # the three cell harnesses of `cone.rs` (`reads_only_its_cells`) take about 8 locally.
     timeout-minutes: 75
     env:
       KANI_VERSION: 0.68.0

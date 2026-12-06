@@ -120,6 +120,61 @@ Decided 2026-12-06 (#256):
     every relation, the class moves' and the recanon groups' included, as `leave_cells` takes
     every edge.
 
+### Groups per binding
+
+<!-- constrained-by #soundness -->
+
+An action's group reads every cell of `Plan::reads`: all slots of each variable its params
+and guards read. A step at one binding of the params reads far fewer: the existence cell of
+each param's slot (and the slots below it for a `New` param, which takes the lowest absent
+slot), the cells its guards read at that binding (`pred_cells_at`: one slot of a param's
+variable, every slot of a quantified entity), the cell its transition writes, and the clock
+(`TransitionSystem::step_cells`). The link of a `Parent`, the run mark of an `Earlier` and
+the event mark of a `Triggered` param are guards, so `step_cells` covers them. The set can
+have far fewer distinct projections onto one binding's cells than onto the action's.
+
+- **When.** An action (a steady T action, in a reduced cone) keeps its one group until the
+  set's projections onto its reads pass 1,024 (`SPLIT_AT`), then each time they double. The
+  engine then counts the projections onto each binding's cells, and splits the group into one
+  group per binding (`Kind::Bound`) when they add up to at most half (`learn::split`). The
+  moves learned for the group are dropped and learned again by binding. An action with more than 729 bindings
+  (`MOST_BINDINGS`) keeps its group, as does a recanon group or the class moves of a reduced
+  cone. The cells' order is FORCE's on the actions' whole reads either way.
+- **Why on demand.** Split from the start (by an estimate of each group's projections from
+  its cells' domains), the samples' cones at their `// expect` flags gained nothing:
+  clinic-ops' 29 cones took 1.80 s of engine time against 1.46 s on one group per action,
+  since each group projects the set once a round and once more in the certificate. A split
+  on demand looks at the set it has, and pays only where the projections grow. At the
+  `// expect` flags it splits one action of one cone (patent-ops' reduced cone of 1.3 M
+  states); the samples' output, decisions and instructions retired (within 0.5%) are main's.
+- **What it gains.** oidc-auth's `--entity Interaction` cone at `--instance-count 2`
+  (1.7 × 10^10 states) took 1,230,118 calls and 1.14 s on one group per action, and
+  183,030 calls and 0.30 s with 13 actions split. Both are past the call budget, so the
+  default run still falls back there. At `--instance-count 3` both pass 40 M calls.
+  At `--instance-count 2`, insurance-claim-ops' four plain cones of 9.3 × 10^7 to
+  5.0 × 10^9 states take 80 k calls rather than 166 k, and 0.15 to 0.23 s rather than 0.25
+  to 0.32 s; its reduced cone of 4.6 M states, whose recanon groups ask most of its calls,
+  550 k rather than 569 k. Food-permit-ops' plain cones split two actions each for 8% fewer
+  calls at the same time. Clinic-ops splits none.
+- **The readers and the certificate.** A move is labelled with its action and binding
+  whichever group learned it, so the readers read the same moves. The memory rule's most
+  moves per state (`most_moves`) sums an action's groups per binding on each projection onto
+  the action's reads. Condition 3 of the certificate asks every projection onto each group's
+  own reads.
+- **Proof.** `proofs/lean/RdraIsh/SymRefine.lean`: a step at one binding depends only on its
+  `step_cells` (`SymAct.Sys.Bound.local`), which is `SymCert.Local` for that group, and the
+  groups per binding have the system's relation (`SymAct.Refine.next_eq`), so saturation
+  builds the same least set. The Kani harnesses `reads_only_its_cells` in `cone.rs` check
+  `pred_cells_at` against `eval`.
+- **Twin.** A `shadow` build learns a cone where it split a group again on one group per
+  action (`learn/reference.rs`), and holds the two sets and counts to each other, counted as
+  `symbolic_groups`. Under `RDRA_ISH_FORCE_SPLIT` a `shadow` build splits every action from
+  the start, so the twin, the readers and the certificate read groups per binding on every
+  cone (`symbolic_groups`, `symbolic_readers`, `symbolic_certificate`). CI's shadow job sets
+  it on its two runs with the engine on and on the sample step. Dropping the slots below a `New` param's from
+  `step_cells` makes the split engine give up (`Inexact`) on `min_card_unmet.rdra`, which the
+  reference finishes, and the twin panics.
+
 ## When the engine decides and when it falls back
 
 The engine decides a cone only when its output is byte-identical to explicit BFS's, or when
