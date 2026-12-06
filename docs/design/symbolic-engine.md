@@ -623,7 +623,16 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
 | microblog-oidc | 1.74 s | 1.78 s | 0 | 1 |
 
 Patent-ops' two largest reduced cones (0.2 M and 1.3 M states) are read again by a later
-pass (`shared`) and still run explicitly.
+pass (`shared`) and still run explicitly. The engine counts them first, and every shared cone of
+the samples, before it falls back: 85 ms of engine time over all sample runs, 23.6 ms at most
+on one cone, within the noise of `verify`'s wall time.
+
+Past `MOST_STATES` (stage 0 of the reduction plan): oidc-auth `verify --entity Interaction
+--instance-count 2` decides the shared `Cone_Forbidden_Interaction_1`, 17,054,689,965 states,
+in 13 s (engine 1.1 s, 1,230,118 calls) with a peak of 894 MB, where it printed no verdict in
+150 s. At three instances, `--no-prove --memory 6GiB` stopped at 240 s, clinic-ops decides 12
+cones, a plain one of 390,044,388,552 states among them, where main reached no cone, since an
+S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly.
 
 ## Open questions
 
