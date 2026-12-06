@@ -5,6 +5,7 @@ cap_temporal_budget_zero
 classes_choice_lumped
 classes_copied_column
 classes_guarded_choice
+classes_reduced_cone
 classes_two_columns_differ
 cone_always_frees_slots
 cone_copy_from_parent

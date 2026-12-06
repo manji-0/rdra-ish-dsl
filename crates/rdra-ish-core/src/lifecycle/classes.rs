@@ -285,6 +285,13 @@ impl TransitionSystem {
         let (sys, local) = self.cone_system(cone, seeds);
         let mut classes = sys.value_classes()?;
         if std::env::var_os("RDRA_ISH_NO_REDUCE").is_none() {
+            // The reduction runs each sub-lifecycle without checks, so it takes the caller's
+            // caps but not a stop once every check fails, which only a run of every check may
+            // ask (`bfs_on`), as `reduced_cone_in` is given them.
+            let caps = Caps {
+                stop_when_all_violated: false,
+                ..caps
+            };
             classes.system = (classes.system)
                 .reduced_in(&local, caps, &QuotientCache::new())
                 .0;
@@ -475,5 +482,23 @@ mod tests {
                 "{case} lumps a column"
             );
         }
+    }
+
+    /// The cone of a safety run that stops once every check fails is rewritten and reduced
+    /// under that run's caps: the reduction's runs of the gate's sub-lifecycle check nothing,
+    /// so they must not take the stop (`bfs_on` asserts so in a debug or `shadow` build).
+    #[test]
+    fn a_cone_reduced_under_caps_that_stop_at_every_violation_reduces() {
+        let ts = corpus("classes_reduced_cone");
+        let target = (ts.targets().into_iter())
+            .find(|t| matches!(t, crate::lifecycle::Target::Invariant(_)))
+            .expect("the rule");
+        let cone = ts.target_cone(target);
+        let caps = Caps::new(usize::MAX, usize::MAX).until_all_violated();
+        let classes = (ts.value_classes_cone(&cone, [ts.target_seed(target)], caps))
+            .expect("the channel lumps");
+        assert!(classes.system.reduction().is_some(), "the gate is reduced");
+        let ran = classes.system.run(caps);
+        assert!(violated(&ran).is_empty());
     }
 }
