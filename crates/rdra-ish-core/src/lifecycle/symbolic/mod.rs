@@ -139,9 +139,13 @@ fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Resu
 
 /// The engine's count of `ts`, plain or reduced, within a cone's budget and cost guard; `None`
 /// when it gave up. The value-classes retry reads it (`classes.rs`): the count of the cone
-/// before the rewrite, and whether the rewritten cone fits where the cone's run stopped.
-pub(crate) fn count(ts: &crate::lifecycle::TransitionSystem) -> Option<u128> {
-    reach(ts, learn::Budget::run(usize::MAX))
+/// before the rewrite, and whether the rewritten cone fits where the cone's run stopped. Its
+/// structures are held to `memory`, the run's pool, as a decided cone's are.
+pub(crate) fn count(
+    ts: &crate::lifecycle::TransitionSystem,
+    memory: Option<&'static crate::memory::MemoryPool>,
+) -> Option<u128> {
+    reach(ts, learn::Budget::run(usize::MAX), memory)
         .ok()
         .map(|r| r.count)
 }

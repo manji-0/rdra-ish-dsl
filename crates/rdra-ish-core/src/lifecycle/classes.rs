@@ -312,7 +312,7 @@ impl TransitionSystem {
     ) -> FromSet {
         // The count does not depend on `RDRA_ISH_SYMBOLIC`, so the line a retry prints does
         // not either: with the engine off the cone runs explicitly to the same count.
-        let Some(count) = super::symbolic::count(sys) else {
+        let Some(count) = super::symbolic::count(sys, caps.memory) else {
             return FromSet::Unknown;
         };
         if !super::symbolic::enabled() {
@@ -326,9 +326,13 @@ impl TransitionSystem {
     }
 
     /// The engine's count of this system, plain or reduced, within a cone's budget; `None`
-    /// when it gave up. It counts with `RDRA_ISH_SYMBOLIC=0` too.
-    pub fn count_from_set(&self) -> Option<u128> {
-        super::symbolic::count(self)
+    /// when it gave up, also when `memory`, the run's pool, refused what it held. It counts
+    /// with `RDRA_ISH_SYMBOLIC=0` too.
+    pub fn count_from_set(
+        &self,
+        memory: Option<&'static crate::memory::MemoryPool>,
+    ) -> Option<u128> {
+        super::symbolic::count(self, memory)
     }
 }
 
