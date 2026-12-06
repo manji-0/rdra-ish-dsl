@@ -1410,3 +1410,36 @@ equivalence on the dumped pairs.
 | `Deep.Refines.check_always`, `Deep.Refines.check_stepProp`, `Deep.Refines.check_precedes` | `Deep/Refines.lean` | N19 | With a passing check, an `always` of `H` Lean decides holds of every reachable state of `L` through the projection (R2), a `stable` or `unchanged` of every step of `L`, a stutter included (R3; both hold of a step that leaves the image as it was), and a `precedes` of every finite trace of `L`, whose image is a trace of `H` with the stutters removed (R4a). |
 | `Deep.Refines.Proj.row_agree`, `Deep.Refines.Proj.renExpr_eval`, `Deep.Refines.ruleHolds_ren`, `Deep.Refines.rows_agree`, `Deep.Refines.ev_ren`, `Deep.Refines.pres_ren`, `Deep.Refines.linked_ren`, `Deep.Refines.trig_ren`, `Deep.Refines.goal_ren`, `Deep.Refines.both_ren`, `Deep.Refines.liveTrig_ren`, `Deep.Refines.liveGoal_ren`, `Deep.Refines.stepOk_ren` | `Deep/RefinesSkip.lean` | N19 | A rule body or a property of `H` renamed by the projection (`Proj.renBody`, `Proj.renProp`: each column, key and entity replaced by the one of `L` it is read from) reads at a state of `L` what the original reads at its image: a row of the image agrees with the row of `L` it is read from on every column and key the projection reads, a slot past the rows included. The syntactic equivalence `verify` checks before it leaves a check of `L` to the refinement is the semantic one. |
 | `Deep.Refines.skip_rule`, `Deep.Refines.skip_prop` | `Deep/RefinesSkip.lean` | N19 | With a passing check of the refinement, `H`'s verdict (a rule holding on a closed list of its states; a property decided on a graph of `H`, with the variant and the side conditions for `eventually` and `leads_to`), and `L`'s check `H`'s renamed, `L`'s check holds of `L`: a rule on every reachable state, a property at every binding in the form `verify` decides it (liveness under `L`'s `WF_vars(Next)`). Skipping it in `verify` is sound. |
+
+## The symbolic engine's certificate
+
+<!-- derived-from ../../docs/design/symbolic-engine.md#soundness -->
+
+`SymbolicCert.lean` proves what the run-time certificate of the symbolic engine
+(`symbolic/certify.rs::certify`, [the design](../../docs/design/symbolic-engine.md#soundness))
+gives. Before the engine decides a cone from its set `R`, it checks that the initial states
+are in `R`, that `R` is closed under every learned move, and that every projection of `R` onto
+a group's read cells was asked of the move generator (`Reached::asked`). The file imports only
+`LTS.lean`, and does not depend on a proof of the BFS loop.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `SymCert.covers_of_sub`, `SymCert.covers` | `SymbolicCert.lean` | none (design) | A set that holds the initial states and is closed under a relation `L`, on which every step of the system is an `L` step, holds every reachable state. Only the inclusion of the steps in `L` is used. |
+| `SymCert.length_lt_of_sub`, `SymCert.eq_reach_of_length` | `SymbolicCert.lean` | none (design) | With the reachable states a list without repeats, a certified set given as a list no longer than it is the reachable set: the count equal to explicit BFS's (owner decision A1) closes the gap. |
+| `SymCert.eq_reach_of_least` | `SymbolicCert.lean` | none (design) | A certified set that holds only states `L` reaches from the initial states, the least fixpoint saturation computes, is the reachable set without a count. |
+| `SymCert.decode_upd` | `SymbolicCert.lean` | none (design) | The move the learner reads off the two calls of one projection, filled from `f₁` and from `f₂`, has the generator's effect on every state with that projection, given that the two fills differ on every cell whose value can differ. |
+| `SymCert.step_iff_learned`, `SymCert.certificate_covers` | `SymbolicCert.lean` | none (design) | When each action's moves depend only on its read cells (`Local`) and every projection of `R` was asked, the steps from a state of `R` are the learned ones; with the first two checks, `R` holds every reachable state. |
+
+### What these hypotheses are
+
+- **`Local`**: an action's list of moves, each a binding and the cells it writes, depends
+  only on the state's values on the action's read cells. In the code these cells are
+  `Plan::reads` (the step cache's key), plus the class key for a group of a reduced system
+  that applies `recanon`. The certificate does not check `Local`. The learner's two-fill
+  check gives up on a projection whose two calls disagree on a cell outside it, and the
+  `shadow` twin holds the engine's set to explicit BFS's.
+- **The fills** (`hfill`): `f₁` is an initial state and `f₂` moves each cell up by one modulo
+  its domain, so they agree only on a cell of one value, which every state shares.
+- **The learned relation** is modelled as the decoded moves of both calls paired in order, as
+  `Learner::learn` pairs them. The code also gives up when the two lists differ in length or
+  binding, which `Local` rules out.

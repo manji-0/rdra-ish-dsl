@@ -1,16 +1,19 @@
-//! The symbolic set engine of docs/design/symbolic-engine.md, stages 1.1 to 1.3: the reachable
+//! The symbolic set engine of docs/design/symbolic-engine.md, stages 1.1 to 1.4: the reachable
 //! set and count of a cone, plain or reduced, as an MDD, computed by saturation with relations
-//! learned on the fly from the move generator (`learn.rs`), and the readers that decide a plain
-//! cone's checks from that set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is
-//! that of its reduced run, learned through the reduced move function.
+//! learned on the fly from the move generator (`learn.rs`), the certificate that the set holds
+//! every reachable state (`certify.rs`), and the readers that decide a plain cone's checks from
+//! that set (`decide.rs`, `read.rs`, `deadlock.rs`). A reduced cone's set is that of its reduced
+//! run, learned through the reduced move function.
 //!
 //! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A plain cone whose checks the
-//! readers all read, with no finding, is decided from the set and runs no BFS (`decide`); every
+//! readers all read, whose set passes its certificate, with no finding, is decided from the set
+//! and runs no BFS (`decide`); every
 //! other cone, reduced cones included, runs explicitly, with the engine beside it when the engine
 //! did not try it (`beside`). A `shadow` build holds the set, the count and each reader's verdict
 //! to the explicit run's; the twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each
 //! cone prints one line to stderr: whether the engine decided it or why not, and its time.
 
+mod certify;
 mod deadlock;
 mod decide;
 mod learn;
@@ -26,7 +29,8 @@ use std::time::{Duration, Instant};
 
 use super::explore::ComponentRun;
 
-use learn::reach;
+use certify::{certify, Failed};
+use learn::{reach, Reached};
 
 pub(crate) use decide::{decide, fell_back};
 
@@ -83,7 +87,30 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         );
     }
     #[cfg(feature = "shadow")]
-    twin(run, &reached);
+    {
+        if let Ok(r) = &reached {
+            let _ = certified(ts, r);
+        }
+        twin(run, &reached);
+    }
+}
+
+/// The certificate of `reached`, the set the engine finished for `ts` (`certify.rs`). A
+/// failure is a bug of the engine, which a `shadow` build panics on; each check is counted for
+/// `RDRA_ISH_SHADOW_STATS`.
+fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Result<(), Failed> {
+    let got = certify(ts, reached);
+    #[cfg(feature = "shadow")]
+    {
+        if let Err(why) = got {
+            panic!(
+                "shadow: symbolic::certificate: the engine's set of the cone over {:?} fails its certificate: {why:?}",
+                (ts.entities.iter()).map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            );
+        }
+        crate::shadow::compared(crate::shadow::Twin::SymbolicCertificate);
+    }
+    got
 }
 
 /// The `shadow` twin of the engine: explicit BFS's run of the same system. The set holds every

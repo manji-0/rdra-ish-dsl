@@ -650,3 +650,11 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Deep.per_init
 #print axioms RdraIsh.Deep.per_rows
 #print axioms RdraIsh.Deep.per_one_child
+#print axioms RdraIsh.SymCert.covers_of_sub
+#print axioms RdraIsh.SymCert.covers
+#print axioms RdraIsh.SymCert.length_lt_of_sub
+#print axioms RdraIsh.SymCert.eq_reach_of_length
+#print axioms RdraIsh.SymCert.eq_reach_of_least
+#print axioms RdraIsh.SymCert.decode_upd
+#print axioms RdraIsh.SymCert.step_iff_learned
+#print axioms RdraIsh.SymCert.certificate_covers

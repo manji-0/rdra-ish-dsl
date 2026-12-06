@@ -67,13 +67,15 @@ pub(super) struct Reached {
     pub(super) mdd: Mdd,
     pub(super) root: u32,
     /// The cells, top level first.
-    #[cfg_attr(not(any(test, feature = "shadow")), allow(dead_code))]
     pub(super) top_first: Vec<usize>,
     /// Per cell, its level.
     pub(super) level_of: Vec<usize>,
     /// Per group, its action (`None` for the class moves of a reduced system) and the cells
     /// it reads, by descending level. A plain system has one group per action, in action order.
     pub(super) groups: Vec<(Option<ActId>, Vec<usize>)>,
+    /// Per group, the projections asked of the move generator whose two calls passed the
+    /// two-fill check, which the certificate reads (`certify.rs`).
+    pub(super) asked: Vec<FastSet<Bytes>>,
     /// The events learned, in the order first learned, and the relation of each in `rels`.
     pub(super) events: Vec<Event>,
     pub(super) rels: Rels,
@@ -96,14 +98,13 @@ pub(super) struct Reached {
 
 impl Reached {
     /// Whether the set holds `state`.
-    #[cfg(any(test, feature = "shadow"))]
     pub(super) fn contains(&self, state: &[u8]) -> bool {
         let row: Vec<u8> = self.top_first.iter().map(|&c| state[c]).collect();
         self.mdd.contains(self.root, &row)
     }
 }
 
-type FastSet<T> = HashSet<T, BuildHasherDefault<FastHasher>>;
+pub(super) type FastSet<T> = HashSet<T, BuildHasherDefault<FastHasher>>;
 
 pub(super) type Bytes = Box<[u8]>;
 /// A move from a filled projection: its binding and its successor.
@@ -280,7 +281,7 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         rounds += 1;
         let mut fresh = 0usize;
         for (gi, g) in groups.iter_mut().enumerate() {
-            let (p, root) = projection(&m, cur, &g.reads, &layout);
+            let (p, root) = projection(&m, cur, &g.reads, &layout.level_of);
             if p.full {
                 return Err(GaveUp::Nodes);
             }
@@ -309,7 +310,7 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         }
         rels = Rels::new();
         roots = (learner.events.iter())
-            .map(|e| relation(&mut rels, e, &groups[e.group].reads, &layout))
+            .map(|e| relation(&mut rels, e, &groups[e.group].reads, &layout.level_of))
             .collect();
         m.forget();
         cur = Sat::new(&rels, &roots, w).saturate(&mut m, cur);
@@ -322,6 +323,10 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
         root: cur,
         top_first: layout.top_first,
         level_of: layout.level_of,
+        asked: groups
+            .iter_mut()
+            .map(|g| std::mem::take(&mut g.asked))
+            .collect(),
         groups: groups
             .into_iter()
             .map(|g| (g.kind.act(), g.reads))
@@ -338,26 +343,28 @@ pub(super) fn reach(ts: &TransitionSystem, budget: usize) -> Result<Reached, Gav
     })
 }
 
-/// The set `root` of `m` projected onto `cells` (by descending level), in a diagram of its own.
-fn projection(m: &Mdd, root: u32, cells: &[usize], layout: &Layout) -> (Mdd, u32) {
+/// The set `root` of `m` projected onto `cells` (by descending level), in a diagram of its own;
+/// `level_of` gives each cell's level.
+pub(super) fn projection(m: &Mdd, root: u32, cells: &[usize], level_of: &[usize]) -> (Mdd, u32) {
     let mut at = vec![None; m.levels()];
     for (i, &c) in cells.iter().enumerate() {
-        at[layout.level_of[c]] = Some(cells.len() - 1 - i);
+        at[level_of[c]] = Some(cells.len() - 1 - i);
     }
     let dom = (0..cells.len())
-        .map(|l| layout.dom[cells[cells.len() - 1 - l]])
+        .map(|l| m.dom(level_of[cells[cells.len() - 1 - l]]))
         .collect();
     let mut p = Mdd::new(dom);
     let r = m.project(root, &mut p, &at);
     (p, r)
 }
 
-/// The relation of event `e`, over the cells its group reads and the cells it writes.
-fn relation(rels: &mut Rels, e: &Event, reads: &[usize], layout: &Layout) -> u32 {
+/// The relation of event `e`, over the cells its group reads and the cells it writes;
+/// `level_of` gives each cell's level.
+pub(super) fn relation(rels: &mut Rels, e: &Event, reads: &[usize], level_of: &[usize]) -> u32 {
     let mut support: Vec<usize> = reads.to_vec();
     support.extend(e.written.iter().filter(|c| !reads.contains(c)));
-    layout.top_down(&mut support);
-    let levels: Vec<usize> = support.iter().map(|&c| layout.level_of[c]).collect();
+    support.sort_by_key(|&c| std::cmp::Reverse(level_of[c]));
+    let levels: Vec<usize> = support.iter().map(|&c| level_of[c]).collect();
     let mut tuples: Vec<Vec<(Option<u8>, u8)>> = (e.tuples.iter())
         .map(|(key, values)| {
             (support.iter())

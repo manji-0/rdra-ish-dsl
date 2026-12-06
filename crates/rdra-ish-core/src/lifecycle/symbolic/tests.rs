@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, VecDeque};
 
+use super::certify::{certify, Failed};
 use super::learn::{reach, GaveUp};
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::saturate::{Rels, Sat};
@@ -189,6 +190,7 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
             let s = run.states.get(i).expect("a stored state");
             assert!(reached.contains(&s.0), "{rel}: state {i}");
         }
+        assert_eq!(certify(&ts, &reached), Ok(()), "{rel}");
         finished += 1;
     }
     assert_eq!(finished, 7);
@@ -237,6 +239,7 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
             let s = run.states.get(i).expect("a stored state");
             assert!(reached.contains(&s.0), "{what}: state {i}");
         }
+        assert_eq!(certify(&run.system, &reached), Ok(()), "{what}");
         seen.runs += 1;
         seen.recanon += reached.recanon_calls;
         seen.class += reached.class_calls;
@@ -285,4 +288,67 @@ fn the_engine_moves_the_s_part_a_rise_changes() {
         "{} reduced runs",
         seen.runs
     );
+}
+
+/// The certificate fails a set that saturation built without one learned move: the set is
+/// closed under every other move, holds the initial states and every projection it has was
+/// asked, but the dropped move leads out of it.
+#[test]
+fn the_certificate_fails_a_set_missing_a_learned_move() {
+    let ts = system("samples/formal-verification/order.rdra");
+    let mut reached = reach(&ts, super::CALL_BUDGET).expect("within the budget");
+    assert_eq!(certify(&ts, &reached), Ok(()));
+    let mut rows: Vec<Vec<u8>> = (ts.initial_states().iter())
+        .map(|s| reached.top_first.iter().map(|&c| s.0[c]).collect())
+        .collect();
+    rows.sort_unstable();
+    let inits = (reached.mdd).of_rows(&rows.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    let full = reached.root;
+    let mut planted = 0;
+    for drop in 0..reached.roots.len() {
+        let others: Vec<u32> = (reached.roots.iter().enumerate())
+            .filter(|(i, _)| *i != drop)
+            .map(|(_, &r)| r)
+            .collect();
+        let w = reached.level_of.len();
+        let smaller = Sat::new(&reached.rels, &others, w).saturate(&mut reached.mdd, inits);
+        if reached.mdd.count(smaller) == reached.mdd.count(full) {
+            continue;
+        }
+        reached.root = smaller;
+        assert_eq!(
+            certify(&ts, &reached),
+            Err(Failed::Image(drop)),
+            "move {drop}"
+        );
+        reached.root = full;
+        planted += 1;
+    }
+    assert!(planted > 0, "no move whose drop shrinks the set");
+}
+
+/// The certificate fails a set without an initial state, and a set one of whose projections
+/// was not asked of the move generator.
+#[test]
+fn the_certificate_fails_a_set_without_an_initial_state_or_an_asked_projection() {
+    let ts = system("samples/formal-verification/order.rdra");
+    let mut reached = reach(&ts, super::CALL_BUDGET).expect("within the budget");
+    let init: Vec<u8> = {
+        let s = &ts.initial_states()[0];
+        reached.top_first.iter().map(|&c| s.0[c]).collect()
+    };
+    let rest: Vec<Vec<u8>> = (reached.mdd.rows(reached.root).into_iter())
+        .filter(|r| *r != init)
+        .collect();
+    let full = reached.root;
+    reached.root = (reached.mdd).of_rows(&rest.iter().map(Vec::as_slice).collect::<Vec<_>>());
+    assert_eq!(certify(&ts, &reached), Err(Failed::Initial));
+    reached.root = full;
+
+    let g = (reached.asked.iter())
+        .position(|a| !a.is_empty())
+        .expect("a group asked something");
+    let key = reached.asked[g].iter().next().expect("a key").clone();
+    reached.asked[g].remove(&key);
+    assert_eq!(certify(&ts, &reached), Err(Failed::Asked(g)));
 }

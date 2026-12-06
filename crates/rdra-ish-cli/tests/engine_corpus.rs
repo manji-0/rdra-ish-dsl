@@ -1850,4 +1850,12 @@ fn the_symbolic_engine_is_held_to_explicit_bfs() {
         .and_then(|n| n.parse().ok())
         .unwrap_or_else(|| panic!("no symbolic_set count: {stderr}"));
     assert!(compared >= 2, "{stderr}");
+    // Each set the engine finished passed its certificate (`symbolic::certify`).
+    let certified: u64 = stderr
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("symbolic_certificate="))
+        .and_then(|counts| counts.split('/').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no symbolic_certificate count: {stderr}"));
+    assert!(certified >= 2, "{stderr}");
 }
