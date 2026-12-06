@@ -1481,3 +1481,35 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 - **The learned relation** is modelled as the decoded moves of both calls paired in order, as
   `Learner::learn` pairs them. The code also gives up when the two lists differ in length or
   binding, which `Local` rules out.
+
+### Groups per binding
+
+<!-- derived-from ../../docs/design/symbolic-engine.md#groups-per-binding -->
+
+`SymRefine.lean` proves, on the slot model of `SymActions.lean`, that the engine may learn an
+action one binding at a time (`learn::Refine`, `Kind::Bound`): the certificate above holds
+for any family of groups, each local to its read cells, and the groups per binding are such a
+family whose relation is the system's. A state reads as a valuation of cells (`Cell`, `cell`),
+one per slot of a variable and one for the clock.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `SymAct.tval_agree`, `SymAct.Pred.eval_agree` | `SymRefine.lean` | none (design) | A term's, and a predicate's, value at the slots `sl` depends only on the cells `predCells sl` names (`TransitionSystem::pred_cells_at`), in the pre-state and in the successor: a term at a parameter or at its successor slot reads one cell, at a quantifier's slot every slot of its variable, and a quantifier every slot of its entity's existence. |
+| `SymAct.Sys.post_wmap`, `SymAct.Sys.post_cell` | `SymRefine.lean` | none (design) | A step writes its write map (`wmap`) and keeps every other cell; a cell's value after the step depends only on its value before it. |
+| `SymAct.Sys.wmap_agree`, `SymAct.Sys.Bound.local` | `SymRefine.lean` | none (design) | `SymCert.Local` of the group of an action at one binding: on two states that agree on `stepCells` (`TransitionSystem::step_cells`), a step at that binding, with any choice, is enabled on both or on neither and writes the same values to the same cells. |
+| `SymAct.Refine.next_eq`, `SymAct.Refine.reach_eq` | `SymRefine.lean` | none (design) | The relation of the groups, any action whole or one binding at a time, is the cone system's, so the two reach the same states and saturation builds the same least set. |
+
+- **The cells of a role.** A parameter binds a slot by its existence alone (`roleOk`, the
+  code's `candidate_slots`): one cell for a present row, the cells up to its slot for `New`,
+  which takes the lowest absent slot, none for `Earlier`. The link of a `Parent`, the run
+  mark of an `Earlier` and the event mark of a `Triggered` parameter are guards, which
+  `Pred.eval_agree` covers.
+- **`Bound.local` is relational.** `SymCert.Local` compares the lists of moves the generator
+  makes; the slot model has a choice per binding rather than a list, and a choice is a
+  function `Nat → Option Nat`, so the moves at a binding form no finite list to give
+  `SymCert.Local`. `Bound.local` states the same per choice: the step is enabled alike and its
+  write map is equal, which is `Local` for any finite enumeration of the choices.
+- **Not covered.** That the code's `step_cells` computes `stepCells`. The Kani harnesses of
+  `cone.rs` (`reads_only_its_cells`) check `pred_cells_at` against `eval` on a small system,
+  and the `shadow` twin (`Twin::SymbolicGroups`) holds the refined set to the set of one group per
+  action on every cone.

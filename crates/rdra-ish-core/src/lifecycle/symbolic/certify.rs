@@ -5,13 +5,16 @@
 //! 2. R is closed under every learned move: the image of R under each event's relation, built
 //!    afresh from the moves the learner recorded, lies in R. A move that writes nothing maps a
 //!    state to itself, so the self-loops need no check.
-//! 3. Every projection of R onto a group's reads (`Plan::reads`, plus the class key on a
+//! 3. Every projection of R onto a group's reads (`Plan::reads`, or the `step_cells` of one
+//!    binding of the action for a group per binding, plus the class key on a
 //!    reduced system) was asked of the move generator, and its two calls passed the two-fill
 //!    check: `Reached::asked` holds a projection only once `Learner::learn` accepted it.
 //!
-//! Under 3, and since a step's moves depend only on the cells its action reads, the learned
+//! Under 3, and since a step's moves depend only on the cells its group reads, the learned
 //! relation is the move generator's on R; with 1 and 2, R then holds every reachable state.
-//! proofs/lean/RdraIsh/SymbolicCert.lean proves both steps (`step_iff_learned`, `covers`).
+//! proofs/lean/RdraIsh/SymbolicCert.lean proves both steps (`step_iff_learned`, `covers`), and
+//! proofs/lean/RdraIsh/SymRefine.lean that a step at one binding depends only on its
+//! `step_cells` (`Bound.local`).
 //! The count equal to explicit BFS's (A1), or R built as the least set closed under the learned
 //! moves (`eq_reach_of_least`), makes R the reachable set.
 //!

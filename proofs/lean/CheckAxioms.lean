@@ -668,3 +668,11 @@ an axiom outside Lean's three standard ones (`propext`, `Classical.choice`, `Quo
 #print axioms RdraIsh.Lump.reach_sub
 #print axioms RdraIsh.Lump.reach_rel
 #print axioms RdraIsh.Lump.holds_iff
+#print axioms RdraIsh.SymAct.tval_agree
+#print axioms RdraIsh.SymAct.Pred.eval_agree
+#print axioms RdraIsh.SymAct.Sys.post_wmap
+#print axioms RdraIsh.SymAct.Sys.post_cell
+#print axioms RdraIsh.SymAct.Sys.wmap_agree
+#print axioms RdraIsh.SymAct.Sys.Bound.local
+#print axioms RdraIsh.SymAct.Refine.next_eq
+#print axioms RdraIsh.SymAct.Refine.reach_eq
