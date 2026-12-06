@@ -1176,6 +1176,10 @@ Entity lines that name each rule or reason:
 == samples/formal-verification/refines_order_overlay.rdra
   [entity Order, Forbidden_Order_0, property PlacedConfirmed, property OrderConfirmed] unreduced
     Order[2] moves
+== samples/formal-verification/refines_order_retry.rdra --instances PayRequest=6
+  [entity Order, entity PayRequest, Forbidden_Order_0, AfterAssert_Confirm_0, property PlacedConfirmed, property OrderConfirmed] unreduced
+    Order[2] moves
+    PayRequest[6] moves
 == samples/formal-verification-fail/order.rdra
   [entity Order, Inv_Order_0] unreduced
     Order[2] moves

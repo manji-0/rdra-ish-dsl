@@ -4,10 +4,10 @@
 <!-- constrained-by ../language-reference.md#refinement-between-two-models-refines -->
 <!-- constrained-by ../incremental-modeling.md#principle -->
 
-Status (2026-12-05): design, with milestone 1 built (#724, see [Milestone 1](#milestone-1-the-overlay)):
-the overlay, `rdra-ish refines --print-elaborated`, and the non-vacuity checks of D5. Chains
-(D10), requests as delta entities, protocols attached by contract and the OIDC peer are not
-built. It extends `refines` (#683) and the parties of #686.
+Status (2026-12-07): design, with milestone 1 built (#724, see [Milestone 1](#milestone-1-the-overlay)) and milestone 2 built ([Milestone 2](#milestone-2-requests-and-bounded-retry)):
+the overlay, `rdra-ish refines --print-elaborated`, the non-vacuity checks of D5, requests as
+delta entities and `.retries(n)` with its derived variant. Chains (D10), protocols attached by
+contract and the OIDC peer are not built. It extends `refines` (#683) and the parties of #686.
 
 A model states a use case as one atomic step. The protocols under it take several steps: an
 HTTP request is sent, handled and answered, and an OpenID Connect sign-in redirects, issues a
@@ -21,6 +21,7 @@ app layer, and the order in which to build it.
 - [A layer is added later](#a-layer-is-added-later)
 - [Decisions](#decisions)
 - [Milestone 1: the overlay](#milestone-1-the-overlay)
+- [Milestone 2: requests and bounded retry](#milestone-2-requests-and-bounded-retry)
 - [Later milestones](#later-milestones)
 - [Evidence](#evidence)
 - [Open questions](#open-questions)
@@ -121,6 +122,8 @@ it, often much later, and possibly by someone else. So a layer is a retrofit:
 
 | D10 | Several layers | A chain of overlays, with transfer through the composed map. | Several `refines` in one model. One model would then refine two models, which the theory does not cover. |
 
+| D12 (proposed: awaiting the owner's confirmation) | Bounded retry | `.retries(n)` after the `.commit(C)` bounds the requests of that `.implements(U)` to `n + 1` per row of `E`, the entity of `U` that the request entity `R` has a mandatory N:1 key to. The elaboration adds `E.<u>_tries: Enum(t0, ..., t{n+1})`, moves it up on each step that creates `R`, sets it back to `t0` on `C` with no guard, and derives the `.variant` from it and from the order of the values of the layer's `Enum` columns along the stutters' arms. The bound caps the requests sent, not those lost. A written `.variant` replaces the derived one. | A bound on losses or timeouts (`.lossy(n)`): the tool would have to tell a step that loses a request from one that answers it. A counter the user writes: the user would also have to write the variant, which is what D6 leaves to the tool. A counter on `R`: a retry is a new row, so no row of `R` sees two attempts. A guarded reset on `C`: the source guard of the reset arm would stop `C` from handling a duplicate after the reset, which hides the duplicate a test must see. |
+
 ## Milestone 1: the overlay
 
 **Scope.**
@@ -195,12 +198,72 @@ reference the [`--print-elaborated` flag](../cli-reference.md#refines).
   marks with `in_run`; a key column added to an entity of `H`; an overlay whose `H` is itself an
   overlay (`OverlayUnsupported`).
 
+## Milestone 2: requests and bounded retry
+
+<!-- constrained-by #decisions -->
+
+It lifts the exclusion of request entities (D7) and of derived variants (D6) for a protocol whose
+retries are bounded (D12).
+
+**Scope.**
+
+- A request is a delta entity with a mandatory N:1 key to a row of an entity of `H` that the
+  implemented use case updates. A step of `.by(...)` creates it, so a row can have several
+  requests in flight, and a duplicate after a retry is a second row. The commit step binds the
+  request and, through the key, the row it belongs to. This needed no change of the elaboration:
+  milestone 1 already elaborates a delta entity, and the key joins the two rows of a step.
+- `.retries(n)`, after the `.commit(C)` of an `.implements(U)`, says at most `n + 1` requests are
+  sent per row:
+
+  ```rdra
+  overlays("refines_order.rdra")
+    .implements(Pay).by(SendPay, TimeoutPay, HandlePay, ReplayPay).commit(HandlePay).retries(2)
+  ```
+
+- The elaboration adds the counter `E.<u>_tries` and its writes as ordinary items, and, when the
+  block writes no `.variant`, the variant D12 derives. `--print-elaborated` prints all three.
+
+**The derived variant.** Let `rank(x)` be the length of the longest path from the value `x` of an
+`Enum` column the layer adds along the arms that the stutters of every `.implements` of the block
+write on that column, and let a row weigh the sum of its columns' ranks. For each `.retries`, let
+`w` be one more than the weight of a new row of its `R`. The variant is, summed, `w` times the
+tries left on each row of `E`, plus the weights of all rows. A send spends a try (`-w`) and adds a
+row (`w - 1`); every other stutter moves a row along an arm, to a lower rank. So every stutter
+lowers it when the arms have no cycle and each stutter moves a row along them. An `.implements`
+with no `.retries` in the same block takes part through its arms: a send and an acknowledgement
+on a column (`idle -> waiting`) is ranked like a request, so it needs no variant of its own. The tool does not rely on that: `rdra-ish refines` checks the
+variant on every stutter step of its search, as it checks a written one (R14′), and a stutter
+that does not lower it is `RefinesVariant` with its trace.
+
+**What a check finds.** These are the acceptance cases, in `tests/overlays_cli.rs`:
+
+- The sample `samples/formal-verification/refines_order_retry.rdra`: Pay as requests, up to three
+  per order, a client timeout and a duplicate the server answers without paying. `OK`, and both
+  liveness properties of `refines_order.rdra` transfer.
+- A retry that resends the same row (`timed_out -> sent`) escapes the counter:
+  `RefinesVariant`, and no liveness transfers.
+- A server that pays any request it receives pays a duplicate after `Confirm`: `RefinesStep`,
+  with two requests of one order in the trace.
+- A server that pays again on a duplicate of a paid order refines `H` (`Pay` may run on a paid
+  order), but the step leaves the image where it was, so no liveness transfers (R14′).
+- A network that loses every try leaves the order unpaid where `H` can pay it:
+  `RefinesStuck`. The bound caps the requests sent, not those lost.
+
+**Bounds.** A row needs `n + 1` rows of `R` to send all its tries. With fewer, a row whose
+requests used up the slots sends no more, and `check` and `verify` report the counter's last
+values unreached (`Witness_*`) or the row stuck (`Deadlock_*`). Give `R` `(n + 1)` slots per row of
+`E` (`--instances PayRequest=3`).
+
+**Not in this milestone.** A use case that creates its row (`OverlayRetry`); a request keyed to
+two rows; a bound on losses; requests across two `.implements`; `.retries` on a split use case
+of `H`.
+
 ## Later milestones
 
 In this order. Each one lifts one exclusion of milestone 1.
 
-1. **Requests as delta entities, with bounded retry** (D7, D6). Several requests per row,
-   duplicates after a retry, and a derived variant for bounded retries.
+1. **Requests as delta entities, with bounded retry** (D7, D6, D12). Built: see
+   [Milestone 2](#milestone-2-requests-and-bounded-retry).
 2. **Transfer over several hops** (D10). Compose the maps along the chain, so the top model's
    rules reach the bottom. The check of each link already works.
 3. **Protocols attached by contract.** A `protocol` declaration, attached with

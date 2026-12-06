@@ -41,4 +41,5 @@ samples/formal-verification/counting_rules.rdra
 samples/formal-verification/refines_order.rdra
 samples/formal-verification/refines_order_protocol.rdra
 samples/formal-verification/refines_order_overlay.rdra
+samples/formal-verification/refines_order_retry.rdra
 samples/formal-verification-fail/order.rdra

@@ -1161,7 +1161,8 @@ form, so `fmt --write` migrates it; a removed form is a parse error. The layout:
   added. Ids are not aligned.
 - Annotations use compact spacing; a predicate call keeps its chain on one line, except
   `refines(...)` and `overlays(...)`, whose chain methods each get their own line, indented
-  two spaces; the `.by(...)` and `.commit(...)` of an `.implements(...)` stay on its line.
+  two spaces; the `.by(...)`, `.commit(...)` and `.retries(...)` of an `.implements(...)` stay on
+  its line.
 - A trailing comment stays at the end of its line; an own-line comment stays above the line
   after it. A comment from a line `fmt` joins moves above its item.
 

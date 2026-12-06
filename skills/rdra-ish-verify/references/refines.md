@@ -156,3 +156,11 @@ on it.
   app model by doing nothing.
 - `rdra-ish refines --print-elaborated` prints the low-level model and the whole mapping as
   plain `.rdra`, to read what the tool built.
+- A request with retries is an entity of the layer, keyed N:1 to the app's row and created by the
+  send, so a row can have several requests and a duplicate. Add `.retries(n)` after `.commit(C)`
+  to send at most `n + 1` per row: the tool adds the counter `<u>_tries` to the row and a variant,
+  and `refines` checks the variant and then transfers the app model's `eventually` and `leads_to`.
+  A retry that resends the same request row escapes the counter and fails as `RefinesVariant`; a
+  duplicate handled as a commit after the row moved on fails as `RefinesStep`. Give the request
+  `n + 1` slots per row (`--instances PayRequest=3`). `samples/refines_order_retry.rdra` pays an
+  order this way.
