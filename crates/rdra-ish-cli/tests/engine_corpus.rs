@@ -1854,6 +1854,104 @@ fn the_symbolic_readers_of_a_reduced_cone_are_held_to_explicit_bfs() {
     assert!(compared >= 1, "{stderr}");
 }
 
+/// In a `shadow` build, the partition of each S run that `Classes::of` computes from the
+/// engine's set is held to the explicit partition (`symbolic_partition`): its blocks, `init`,
+/// class moves, rises and loop marks. cone_fold_key_dropped's reduced cones have S runs.
+#[cfg(feature = "shadow")]
+#[test]
+fn the_symbolic_partition_of_s_is_held_to_the_explicit_one() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/engine_corpus/cone_fold_key_dropped.rdra");
+    symbolic_partition_compared(&model, &[]);
+}
+
+/// The loop marks of a nested S read the inner classes off every cell the inner key reads,
+/// the vars its input bits fold over among them: here `Use`'s bit reads `K.status` and
+/// `Sh.status`, outside the inner key's spans, and two classes whose rows sit in an inner
+/// class that can loop were left unmarked (reduction-diff seed 0 with `--stubs`).
+#[cfg(feature = "shadow")]
+#[test]
+fn the_symbolic_loop_marks_read_the_inner_bits() {
+    let model = Path::new(env!("CARGO_TARGET_TMPDIR")).join("symbolic_loop_marks_inner_bits.rdra");
+    std::fs::write(&model, INNER_BITS_MODEL).expect("model written");
+    symbolic_partition_compared(&model, &["--instance-count", "2", "--deny-undecided"]);
+}
+
+#[cfg(feature = "shadow")]
+const INNER_BITS_MODEL: &str = r#"entity O "o" { id: Int @pk  status: Enum(s0, s1, s2) @default(s0) }
+entity V "v" { id: Int @pk  status: Enum(s0, s1) @default(s0) }
+relate(V, O, N:1)
+entity K "k" { id: Int @pk  status: Enum(s0, s1, s2) @default(s0) }
+entity Sh "sh" { id: Int @pk  status: Enum(s0) @default(s0) }
+relate(Sh, O, N:1)
+
+usecase Place "place"
+creates(Place, O)
+usecase Go0 "Go0"
+updates(Go0, O)
+transitions(Go0, O.status, s0 -> s1)
+usecase Go1 "Go1"
+updates(Go1, O)
+transitions(Go1, O.status, s1 -> s2)
+condition C0 "C0"
+holds(C0, V.status == s1)
+applies_to(C0, Go1)
+usecase Grant "grant"
+creates(Grant, V)
+usecase Draft "draft"
+creates(Draft, K)
+usecase Issue "issue"
+updates(Issue, K)
+transitions(Issue, K.status, s0 -> s2)
+condition C1 "C1"
+holds(C1, K.status == s2)
+event Ev "ev"
+raises(Go0, Ev)
+triggers(Ev, Issue)
+usecase Note "note"
+creates(Note, Sh)
+condition C2 "C2"
+holds(C2, O.status == s1)
+applies_to(C2, Note)
+condition C3 "C3"
+holds(C3, Sh.status == s0)
+usecase Use "use"
+updates(Use, V)
+transitions(Use, V.status, s0 -> s1)
+applies_to(C1, Use)
+applies_to(C3, Use)
+usecase BackK "BackK"
+updates(BackK, K)
+transitions(BackK, K.status, s2 -> s0)
+
+property P0
+  always(O.status != s2)
+"#;
+
+/// Runs `verify --no-prove` on `model` in a `shadow` build and asserts that no twin panicked
+/// and that `symbolic_partition` compared at least one S.
+#[cfg(feature = "shadow")]
+fn symbolic_partition_compared(model: &Path, flags: &[&str]) {
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .env_remove("RDRA_TLC_JAR")
+        .env("RDRA_ISH_SHADOW_STATS", "1")
+        .args(["verify", "--no-prove"])
+        .args(flags)
+        .arg(model)
+        .output()
+        .expect("rdra-ish runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // The models have findings; a twin that disagrees panics.
+    assert_ne!(out.status.code(), Some(101), "{stderr}");
+    let compared: u64 = stderr
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("symbolic_partition="))
+        .and_then(|counts| counts.split('/').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("no symbolic_partition count: {stderr}"));
+    assert!(compared >= 1, "{stderr}");
+}
+
 /// In a `shadow` build, with the symbolic engine on as by default, the engine's set and count of
 /// each cone it finishes are held to explicit BFS's run (`symbolic_set`), and the twin compared
 /// calls: counting_rules has two plain cones.

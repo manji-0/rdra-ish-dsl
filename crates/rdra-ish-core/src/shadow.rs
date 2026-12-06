@@ -120,9 +120,10 @@ pub(crate) enum Twin {
     SymbolicReaders,
     SymbolicCertificate,
     SymbolicReducedReaders,
+    SymbolicPartition,
 }
 
-const TWINS: [(Twin, &str); 44] = [
+const TWINS: [(Twin, &str); 45] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -167,6 +168,7 @@ const TWINS: [(Twin, &str); 44] = [
     (Twin::SymbolicReaders, "symbolic_readers"),
     (Twin::SymbolicCertificate, "symbolic_certificate"),
     (Twin::SymbolicReducedReaders, "symbolic_reduced_readers"),
+    (Twin::SymbolicPartition, "symbolic_partition"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

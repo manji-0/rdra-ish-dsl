@@ -20,6 +20,7 @@ mod decide;
 mod learn;
 mod mdd;
 mod order;
+pub(crate) mod partition;
 mod read;
 mod saturate;
 #[cfg(test)]
@@ -171,3 +172,95 @@ fn set_twin(run: &ComponentRun, reached: &learn::Reached) {
     }
     crate::shadow::compared(crate::shadow::Twin::SymbolicSet);
 }
+
+/// Why `s_partition` has no partition.
+pub(crate) enum NoPartition {
+    /// The engine or the refinement stopped at a limit: the call budget, its nodes, the count,
+    /// or the refinement's `NODE_CAP`.
+    Limit,
+    /// The set holds at most the states asked for, this many: explicit BFS reads S.
+    Small(u128),
+    /// The set holds more states than the run's state cap, this many: an explicit run of S
+    /// would stop at the cap.
+    OverCap(u128),
+    /// The partition has more blocks than asked for.
+    TooLarge,
+    /// The engine gave up for a reason that, on a system explicit BFS completed, is a bug: the
+    /// `shadow` twin panics on it, the route runs S explicitly.
+    #[cfg_attr(any(test, not(feature = "shadow")), allow(dead_code))]
+    Bug(String),
+}
+
+impl NoPartition {
+    /// The name the stats line prints.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            NoPartition::Limit => "limit",
+            NoPartition::Small(_) => "small",
+            NoPartition::OverCap(_) => "over_cap",
+            NoPartition::TooLarge => "too_large",
+            NoPartition::Bug(_) => "bug",
+        }
+    }
+}
+
+/// The partition of S, an extended sub-lifecycle `ts`, read off the engine's set
+/// (`partition.rs`): the blocks of the explicit partition keyed by the projection onto `cells`
+/// (`obs` and the inputs), stable under the silent moves and the rises (`is_rise`), when the
+/// set holds more than `above` states and at most `most_states`, and the partition at most
+/// `most_blocks` blocks (docs/design/symbolic-engine.md, "Stage 3: the partition").
+pub(crate) fn s_partition(
+    ts: &crate::lifecycle::TransitionSystem,
+    cells: &[usize],
+    is_rise: &[bool],
+    above: u128,
+    most_states: u128,
+    most_blocks: usize,
+) -> Result<partition::SymPartition, NoPartition> {
+    use learn::GaveUp;
+    let r = reach(
+        ts,
+        learn::Budget {
+            calls: S_CALL_BUDGET,
+            cost: false,
+        },
+    )
+    .map_err(|why| match why {
+        GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count => NoPartition::Limit,
+        GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class => {
+            NoPartition::Bug(format!("{why:?}"))
+        }
+    })?;
+    if r.count <= above {
+        return Err(NoPartition::Small(r.count));
+    }
+    if r.count > most_states {
+        return Err(NoPartition::OverCap(r.count));
+    }
+    partition::refine(r, cells, is_rise, most_blocks).map_err(|stop| match stop {
+        partition::Stop::Nodes => NoPartition::Limit,
+        partition::Stop::Blocks => NoPartition::TooLarge,
+    })
+}
+
+/// The fewest states of S, counted by the engine, past which `Classes::of` reads the partition
+/// off the engine's set instead of an explicit run. The largest S of a sample at its `// expect`
+/// flags has 2,153,635 states (clinic-ops), so no sample takes the symbolic route, whose class
+/// numbers and representatives differ from explicit BFS's (owner decision, 2026-12-06).
+const S_SYMBOLIC_STATES: u128 = 4_000_000;
+
+/// `S_SYMBOLIC_STATES`, or the count `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE` names: a check of A1
+/// forces the route onto the samples' S with `0`.
+pub(crate) fn s_symbolic_states() -> u128 {
+    static AT: OnceLock<u128> = OnceLock::new();
+    *AT.get_or_init(|| {
+        std::env::var("RDRA_ISH_SYMBOLIC_PARTITION_ABOVE")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(S_SYMBOLIC_STATES)
+    })
+}
+
+/// The engine's call budget on an S system: food-permit-ops' largest S at three instances took
+/// 269,497 projections.
+const S_CALL_BUDGET: usize = 5_000_000;
