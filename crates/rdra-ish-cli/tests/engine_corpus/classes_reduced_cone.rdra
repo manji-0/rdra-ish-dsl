@@ -1,0 +1,62 @@
+// trap: value classes on a cone the reduction folds, under the caps of a run that stops
+// once every check fails. The gate is the job's independent sub-lifecycle, prepared from
+// x0 to x1 and then opened, which the reduction folds into classes. A job is created with
+// any of three channels, and only `channel != phone` (the guard of Start) and `channel ==
+// phone` (the rule) read the channel, so web and mail are one class. Flag writes a
+// column the rule's cone leaves out, so the cone is no entity cone and runs on its own,
+// stopped once its one check fails. Under `shadow` its complete run is held to the run of its
+// value classes, and the rewritten cone is reduced again: a rewrite that handed the
+// reduction those caps would run the gate's sub-lifecycle, which checks nothing, with the
+// stop, which a shadow assertion refuses. The rule holds: Start never runs for a phone job.
+// One gate keeps the runs at 3 and 4 instances small.
+// flags: --instances Gate=1
+// expect Forbidden_Job_0: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+variation Channel "経路" {
+  web
+  mail
+  phone
+}
+
+entity Gate "門" {
+  id: Int @pk
+  status: Enum(shut, open) @default(shut)
+  x: Enum(x0, x1) @default(x0)
+}
+
+entity Job "作業" {
+  id: Int @pk
+  channel: Channel
+  status: Enum(waiting, running) @default(waiting) @end(waiting, running)
+  flagged: Bool @default(false)
+}
+
+relate(Job, Gate, N:1)
+
+usecase Prep1 "準備1"
+usecase Swing "開く"
+usecase Submit "投入"
+usecase Start "開始"
+usecase Flag "印付け"
+
+transitions(Prep1, Gate.x, x0 -> x1)
+transitions(Swing, Gate.status, shut -> open)
+
+condition Prepared "準備ができている"
+holds(Prepared, Gate.x == x1)
+applies_to(Prepared, Swing)
+
+creates(Submit, Job)
+transitions(Start, Job.status, waiting -> running)
+
+condition GateOpen "門が開いている"
+holds(GateOpen, Gate.status == open)
+applies_to(GateOpen, Start)
+
+condition NotPhone "電話以外"
+holds(NotPhone, Job.channel != phone)
+applies_to(NotPhone, Start)
+
+updates(Flag, Job)
+sets(Flag, Job.flagged == true)
+
+forbidden(Job, status == running, channel == phone)

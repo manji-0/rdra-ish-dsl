@@ -1,0 +1,37 @@
+// trap: value classes on a column with a guarded choice.
+// A request starts on web, and Reroute offers mail only when it is done, which it never is,
+// and fax always. The rule forbids anything but web, so mail, fax and phone look like one
+// class. A rewrite that kept the first value of each class a choice offers, blind to the
+// `.when`, would keep mail and drop fax: mail never passes its condition, no request leaves
+// web, and the capped cone would print ok. Two things keep mail apart: the condition's guard
+// reads the chosen value as an atom of its own, and value classes leave a column with a
+// guarded choice whole. The cone stops at the cap of 2 states before the fax reroute and
+// stays not decided, while TLC finds the violation.
+// flags: --max-states 2 --instance-count 1
+// expect Forbidden_Request_0: native=not_decided tlc=counterexample z3=unproved
+variation Channel "経路" {
+  web
+  mail
+  fax
+  phone
+}
+
+entity Request "依頼" {
+  id: Int @pk
+  channel: Channel
+  status: Enum(open, done) @default(open) @end(open)
+}
+
+usecase Submit "受付"
+usecase Reroute "転送"
+
+creates(Submit, Request)
+sets(Submit, Request.channel == web)
+
+condition Done "完了済み"
+holds(Done, Request.status == done)
+
+chooses(Reroute, Request.channel, mail).when(Done)
+chooses(Reroute, Request.channel, fax)
+
+forbidden(Request, channel != web)

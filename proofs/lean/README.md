@@ -1411,6 +1411,44 @@ equivalence on the dumped pairs.
 | `Deep.Refines.Proj.row_agree`, `Deep.Refines.Proj.renExpr_eval`, `Deep.Refines.ruleHolds_ren`, `Deep.Refines.rows_agree`, `Deep.Refines.ev_ren`, `Deep.Refines.pres_ren`, `Deep.Refines.linked_ren`, `Deep.Refines.trig_ren`, `Deep.Refines.goal_ren`, `Deep.Refines.both_ren`, `Deep.Refines.liveTrig_ren`, `Deep.Refines.liveGoal_ren`, `Deep.Refines.stepOk_ren` | `Deep/RefinesSkip.lean` | N19 | A rule body or a property of `H` renamed by the projection (`Proj.renBody`, `Proj.renProp`: each column, key and entity replaced by the one of `L` it is read from) reads at a state of `L` what the original reads at its image: a row of the image agrees with the row of `L` it is read from on every column and key the projection reads, a slot past the rows included. The syntactic equivalence `verify` checks before it leaves a check of `L` to the refinement is the semantic one. |
 | `Deep.Refines.skip_rule`, `Deep.Refines.skip_prop` | `Deep/RefinesSkip.lean` | N19 | With a passing check of the refinement, `H`'s verdict (a rule holding on a closed list of its states; a property decided on a graph of `H`, with the variant and the side conditions for `eventually` and `leads_to`), and `L`'s check `H`'s renamed, `L`'s check holds of `L`: a rule on every reachable state, a property at every binding in the form `verify` decides it (liveness under `L`'s `WF_vars(Next)`). Skipping it in `verify` is sound. |
 
+## Value classes of create-chosen columns
+
+<!-- derived-from ../../docs/cli-reference.md#value-classes -->
+
+`Lump.lean` proves what `verify`'s value-classes retry (`lifecycle/classes.rs::value_classes`,
+rule Q1) rests on. A safety cone that no other route decides is rewritten so that each
+choice of a column only literal atoms read keeps one value per class of values no atom tells
+apart. The file models a state as a value per cell, a predicate as literal atoms and any other
+two-cell relation under negation, conjunction and disjunction, and an action as a guard and
+one effect per cell (keep, set a literal, choose, or any write the pre-state decides). It
+imports only `LTS.lean`.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `Lump.atom_congr`, `Lump.eval_congr` | `Lump.lean` | none (design) | Two states that agree outside the lumpable cells and hold equivalent values in them (`Classes.Rel`) satisfy the same predicates, when a lumpable cell is read only by its own literal atoms (`Classes.Reads`, condition R). |
+| `Lump.cell_fwd`, `Lump.cell_bwd`, `Lump.step_congr` | `Lump.lean` | none (design) | From related states, a step of an action in the original is matched by a step of the same action with its choices cut, and the other way, to related successors, when a lumpable cell is written only by keeps, literals and choices (`Eff.Lumps`, condition W) and the cut keeps a value of every class a choice offers (`Cut`). |
+| `Lump.sub` | `Lump.lean` | none (design) | A step of the cut system is a step of the original: its counterexamples are runs of the cone. |
+| `Lump.bisim` | `Lump.lean` | none (design) | `Classes.Rel` is a strong bisimulation between the two systems that keeps each step's action and relates each initial state to itself. |
+| `Lump.reach_sub`, `Lump.reach_rel`, `Lump.holds_iff` | `Lump.lean` | none (design) | The cut system reaches only states the original reaches, every state the original reaches is related to one it reaches, and an invariant read as condition R asks holds in one exactly when it holds in the other. |
+
+### What these hypotheses are
+
+- **`Classes.Reads`** is what `classes.rs` checks as condition (R): every read of a lumpable
+  column, in each guard, rule body and premise, and after-assert post, is a literal atom on one
+  slot, and the column is read by no property or `can_reach` goal and by nothing a step reads
+  outside its guards (`step_reads`). A quantifier ranges over the existence cells of its
+  entity, which are never lumpable, so it is a finite conjunction or disjunction the model
+  covers.
+- **`Eff.Lumps`** is condition (W): the column starts at base, and every write of it is a
+  `Choose` with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base (a
+  `set`). A creation leaves the slot's columns at base. Any other write is a `read`, which
+  the model allows only on a cell outside the lumping and only when it depends on what
+  related states agree on.
+- **`Cut`** is the rewrite: a subset of each choice that meets every class the choice offers.
+  The code keeps the first value of each class, base when the choice offers it, so it keeps
+  at least one value per class. What the readers of an entity cone list (each value a state
+  model or a choice reaches) is not covered: the retry runs on safety cones only.
+
 ## The symbolic engine's certificate
 
 <!-- derived-from ../../docs/design/symbolic-engine.md#soundness -->

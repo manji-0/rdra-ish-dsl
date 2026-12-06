@@ -4,6 +4,14 @@
 
 ### Added
 
+- `verify` decides a safety cone that every other route left undecided at the state cap or the
+  memory limit on its [value classes](docs/cli-reference.md#value-classes). It lumps the values
+  of a column that only literal atoms read and only unguarded choices and literal writes set.
+  The verdict is the cone's, and each counterexample is a run of the cone (`Lump.bisim` and `Lump.sub` in
+  `proofs/lean/RdraIsh/Lump.lean`). The line prints both counts, `ok (13 states, 133 before
+  value classes)`, or `(13 states, after value classes)` when the engine cannot count the
+  cone. A cone that decided before prints the count it printed before. The TLA+ module stays
+  the cone's.
 - Overlays (#724, first milestone of [layered lifecycles](docs/design/layered-lifecycles.md)):
   `overlays("app.rdra").implements(U).by(S, ...).commit(C)` writes a protocol layer as a delta
   over an app model, without restating it and without editing it. The file holds delta columns

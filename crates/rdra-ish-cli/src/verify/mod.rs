@@ -26,6 +26,7 @@
 
 mod bfs;
 mod certify;
+mod classes;
 mod compare;
 mod end;
 mod escalate;
@@ -484,6 +485,18 @@ pub fn run(
             &run.proved,
             run.unchecked.as_deref(),
         );
+    }
+    // A cone every route above left undecided before a violation is decided on its value
+    // classes when they decide it, its line saying so (`classes.rs`).
+    rdra_ish_core::perf::pass("value_classes");
+    let (safety, classes_vacuous) = classes::value_classes(&ts, &jobs, natives.safety, caps);
+    natives.safety = safety;
+    if scope.bucs.is_empty() {
+        for d in classes_vacuous {
+            if let Some(text) = render_violation(program, model, &d.diag, TraceSource::Bfs) {
+                eprintln!("{}", Finding::new(&d.diag, &[], text));
+            }
+        }
     }
     // A rule the proof left unproved and BFS passed is checked again at more instances, on
     // its own cone (#421); a counterexample there is an error.
