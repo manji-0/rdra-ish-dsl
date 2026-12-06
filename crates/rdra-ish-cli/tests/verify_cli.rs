@@ -2869,3 +2869,105 @@ fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
     let (off, _) = run(true);
     assert_eq!(on, off);
 }
+
+/// `guarded_panel(k, vacuous)` with a column `note` that a use case sets and no rule reads: the
+/// rule's safety cone leaves it out, so no entity cone runs the rule's system, and the safety
+/// pass runs that cone itself.
+fn standalone_panel(k: usize, vacuous: bool) -> String {
+    let out = guarded_panel(k, vacuous).replacen(
+        "  status:",
+        "  note: Bool @default(false)\n  status:",
+        1,
+    );
+    out + "usecase Mark \"印\"\ncontains(BucPanel, Mark)\nupdates(Mark, Panel)\n\
+           sets(Mark, Panel.note == true)\n"
+}
+
+/// The cone line of `stdout`.
+fn cone_line(stdout: &str) -> &str {
+    (stdout.lines())
+        .find(|l| l.starts_with("Cone_"))
+        .unwrap_or_else(|| panic!("a cone line: {stdout}"))
+}
+
+/// A safety cone no entity cone shares, which the symbolic engine counts past the
+/// 4,294,967,295 states explicit BFS numbers, is decided from the set in the safety pass: every
+/// check holds, none is vacuous, and its line prints the count. Up to that count it runs
+/// explicitly, with the line the engine-off run prints. A vacuous rule leaves it to explicit
+/// BFS, which stops at the memory limit. A cone that may run up to symmetry, or with a havoc
+/// split, runs as with the engine off.
+#[test]
+fn the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numbers() {
+    let dir = scratch("symbolic_engine_standalone_past_u32");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let small = dir.join("standalone3.rdra");
+    std::fs::write(&small, standalone_panel(3, false)).unwrap();
+    let n = guarded_panel_states(3);
+    let line = format!("Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: ok ({n} states)");
+    for off in [true, false] {
+        let (stdout, stderr) = verify_engine(&dir, &small, &[], off);
+        assert_eq!(cone_line(&stdout), line, "off {off}: {stdout}");
+        // The entity cone, which holds `note`, counts more states than the rule's cone.
+        assert!(
+            off || stderr.contains("symbolic: decided count=601 "),
+            "{stderr}"
+        );
+        assert!(
+            off || stderr.contains("symbolic: fallback=shared "),
+            "{stderr}"
+        );
+    }
+
+    let large = dir.join("standalone16.rdra");
+    std::fs::write(&large, standalone_panel(16, false)).unwrap();
+    let n = guarded_panel_states(16);
+    let (stdout, stderr) = verify_engine(&dir, &large, &["--memory", "256MiB"], false);
+    assert!(
+        stderr.contains(&format!("symbolic: decided count={n} ")),
+        "{stderr}"
+    );
+    assert_eq!(
+        cone_line(&stdout),
+        format!("Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: ok ({n} states)"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("result: ok"), "{stdout}");
+
+    // The lines the engine-off runs print, written out to keep the test short in debug. The
+    // engine runs on the entity cone alone: the safety pass does not ask it.
+    let cases = [
+        (
+            &["--symmetry", "always", "--max-states", "1000"][..],
+            "not decided (about 1.6K states, stopped at the state cap (--max-states) or the memory limit)",
+        ),
+        (
+            &["--havoc-split", "--memory", "1MiB"][..],
+            "ok (13 states, decided on its havoc split: 1 system of the cone's 18 vars: 3 vars (writer cut))",
+        ),
+    ];
+    for (args, verdict) in cases {
+        let (on, stderr) = verify_engine(&dir, &large, args, false);
+        assert_eq!(
+            cone_line(&on),
+            format!("Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: {verdict}"),
+            "{args:?}"
+        );
+        let asked = stderr
+            .lines()
+            .filter(|l| l.starts_with("symbolic: "))
+            .count();
+        assert_eq!(asked, 1, "{args:?}: {stderr}");
+    }
+
+    let vacuous = dir.join("vacuous16.rdra");
+    std::fs::write(&vacuous, standalone_panel(16, true)).unwrap();
+    let (stdout, stderr) = verify_engine(&dir, &vacuous, &["--memory", "1MiB"], false);
+    assert!(
+        stderr.contains("symbolic: fallback=found_vacuity "),
+        "{stderr}"
+    );
+    assert!(
+        cone_line(&stdout).contains("[Forbidden_Panel_0, Forbidden_Panel_1]: not decided ("),
+        "{stdout}"
+    );
+}
