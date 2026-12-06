@@ -115,8 +115,9 @@ pub(super) struct Reached {
     pub(super) recanon_calls: usize,
     pub(super) class_calls: usize,
     pub(super) rounds: usize,
-    /// The nodes the diagram made.
+    /// The nodes the diagram made, and the most it held at once (`Mdd::collect`).
     pub(super) nodes: usize,
+    pub(super) peak: usize,
     /// The cells of relations built, over every round (`over_cost`).
     pub(super) relwork: u128,
 }
@@ -372,13 +373,18 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         roots = (learner.events.iter())
             .map(|e| relation(&mut rels, e, &groups[e.group].reads, &layout.level_of))
             .collect();
-        m.forget();
         cur = Sat::new(&rels, &roots, w).saturate(&mut m, cur);
+        // The round's set is the only one kept: the sets saturation made on the way go, with
+        // the memo of `union`, which names them.
+        let mut kept = [cur];
+        m.collect(&mut kept);
+        cur = kept[0];
     }
     let fill = learner.fills[0].clone();
     Ok(Reached {
         count: m.count(cur).ok_or(GaveUp::Count)?,
         nodes: m.made(),
+        peak: m.peak(),
         mdd: m,
         root: cur,
         top_first: layout.top_first,
