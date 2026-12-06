@@ -1533,10 +1533,12 @@ random-graph test below, which also certifies every worklist partition it builds
   counters cyclic, so no counter is an input. P-full by reading. M: Lean,
   `proofs/lean/RdraIsh/Split.lean::no_counter_input` (every input is monotone, so a counter that
   `monotone_vars` marks non-monotone is none).
-- **A13** (one reduction for both engines): `reduced_with` rejects a reduction past
-  `TLA_CELL_BUDGET` (530,000 cells, `Reduction::tla_cells`) and an identity quotient
-  (`Classified::Nothing`, `Reduction::shrinks`); the one `Reduction` value feeds the native checker and
-  the TLA+ printer. Past the budget, a split with inputs or folds is tried again without inputs
+- **A13** (one reduction for both engines): `reduced_with` rejects an identity quotient
+  (`Classified::Nothing`, `Reduction::shrinks`), and, under `Caps::cell_budget`, a reduction
+  past `TLA_CELL_BUDGET` (530,000 cells, `Reduction::tla_cells`); the one `Reduction` value
+  feeds the native checker and the TLA+ printer. `Caps::cell_budget` is on for every run that
+  prints a module (`export`, `verify -o`, `--with-tlc`) and off for a `verify` that prints
+  none, so no reduction TLC reads passes the budget. Past the budget, a split with inputs or folds is tried again without inputs
   (`reduce/mod.rs::TransitionSystem::reduced_in` on `Unreduced::OverBudgetWithInputs`), and the
   partition stops building a quotient once its classes times the observed variables pass the
   budget (`Classified::TooLarge` in `reduce/partition.rs`). True by construction; the

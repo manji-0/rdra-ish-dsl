@@ -144,8 +144,10 @@ The cone's vars split into a target side T and the rest S:
 - The tables a reduced cone hands TLC are bounded. `Reduction::tla_cells` counts one cell per
   class for each observed var and each S action, plus one per rise, and a reduction past
   `TLA_CELL_BUDGET` (530,000 cells) is not used: the split without inputs is tried, and the
-  cone stays unreduced when that fails too. The native checker and TLC reduce under the same
-  budget, so they check the same cones. Measured with TLC's 1 GB cone heap, a cone of 2,428
+  cone stays unreduced when that fails too. Every run that writes modules for TLC reduces
+  under that budget, so the native checker and TLC check the same cones; a `verify` that
+  writes no module does not count the tables, and keeps only the partition's guard on
+  classes times observed vars. Measured with TLC's 1 GB cone heap, a cone of 2,428
   classes prints 72,840 cells and runs, the insurance-claim-ops `ClaimCase` view's 4,368
   classes print 104,832 at a peak of 912 MB, and a random model's 24,000 classes printed
   326,400 and ran out of heap. The budget was 200,000 until #284 raised it to take

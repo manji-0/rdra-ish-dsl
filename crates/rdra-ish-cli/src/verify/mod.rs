@@ -219,6 +219,9 @@ pub fn run(
     // Under `always`, an entity cone that stops at the memory limit runs again up to
     // symmetry (#212 phase 4): only a cone that stopped there changes.
     .with_entity_orbits(symmetry != Symmetry::Never)
+    // A run that writes modules, for `-o` or TLC, reduces under the TLA+ cell budget, so TLC
+    // checks the cones BFS explores; one that writes none is not bounded by it (2026-12-06).
+    .with_cell_budget(keep || with_tlc.is_some())
     .charged_to(MemoryPool::share_of(
         memory.limit,
         memory.bfs,

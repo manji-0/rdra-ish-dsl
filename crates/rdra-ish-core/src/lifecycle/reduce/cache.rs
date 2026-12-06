@@ -239,6 +239,7 @@ struct Key {
     /// call that may run S up to `H`, or the reverse.
     s_up_to_h: bool,
     force_s_up_to_h: bool,
+    cell_budget: bool,
 }
 
 impl Key {
@@ -252,6 +253,7 @@ impl Key {
             stops: Stops::of(caps),
             s_up_to_h: caps.s_up_to_h,
             force_s_up_to_h: caps.force_s_up_to_h,
+            cell_budget: caps.cell_budget,
         }
     }
 
@@ -265,10 +267,12 @@ impl Key {
             stops,
             s_up_to_h,
             force_s_up_to_h,
+            cell_budget,
         } = self;
         *stops == Stops::of(caps)
             && *s_up_to_h == caps.s_up_to_h
             && *force_s_up_to_h == caps.force_s_up_to_h
+            && *cell_budget == caps.cell_budget
             && *rise == ext.rise
             && *obs == ext.obs_local
             && *inputs == ext.inputs_local

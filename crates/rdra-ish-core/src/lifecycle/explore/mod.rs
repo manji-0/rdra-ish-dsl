@@ -132,6 +132,11 @@ pub struct Caps {
     /// findings are read on that run when it completes (#212 phase 4; `verify --symmetry
     /// always`).
     pub entity_orbits: bool,
+    /// A reduction keeps its TLA+ tables (`Reduction::tla_cells`) under `TLA_CELL_BUDGET`,
+    /// past which it is built without inputs or not at all: on for every system TLC gets
+    /// (`export`, `verify -o` and `--with-tlc`), off for a `verify` that writes no module,
+    /// which TLC never checks.
+    pub cell_budget: bool,
 }
 
 impl Caps {
@@ -165,6 +170,7 @@ impl Caps {
             s_up_to_h: false,
             force_s_up_to_h: false,
             entity_orbits: false,
+            cell_budget: true,
         }
     }
 
@@ -187,6 +193,14 @@ impl Caps {
     pub const fn with_entity_orbits(self, on: bool) -> Self {
         Caps {
             entity_orbits: on,
+            ..self
+        }
+    }
+
+    /// These caps, with the reduction bounded by `TLA_CELL_BUDGET` or not (`cell_budget`).
+    pub const fn with_cell_budget(self, on: bool) -> Self {
+        Caps {
+            cell_budget: on,
             ..self
         }
     }

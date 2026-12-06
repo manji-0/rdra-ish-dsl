@@ -63,9 +63,13 @@ use partition::{NoQuotient, Quotient};
 use split::Split;
 pub use table::{ClassTable, NoClassTable, CLASS_TABLE_CAP};
 
-/// The most cells (`Reduction::tla_cells`) a reduced cone may print for TLC; the native
-/// checker reduces under the same budget, so both check the same cones. A cone past it is
-/// explored through the split without inputs, or unreduced.
+/// The most cells (`Reduction::tla_cells`) a reduced cone may print for TLC. A run that writes
+/// modules (`Caps::cell_budget`: `export`, `verify -o`, `--with-tlc`) reduces under it, so the
+/// native checker and TLC check the same cones; there a cone past it is explored through the
+/// split without inputs, or unreduced. A `verify` that writes no module does not count the
+/// tables against it (owner decision, 2026-12-06); the partition still stops building a
+/// quotient whose classes times observed vars pass it (`Classified::TooLarge`), which bounds
+/// the cost of the quotient, not of the tables.
 ///
 /// TLC's 1 GB cone heap (`Heap::Cone`) holds the modules up to about 200,000 cells (#112):
 /// the `ClaimCase` view's 104,832 (a 1.6 MB module) checks at a peak of 912 MB, and a random
@@ -1062,7 +1066,7 @@ impl TransitionSystem {
             up_to_h: classes.up_to_h,
             digest,
         };
-        if reduction.tla_cells() > TLA_CELL_BUDGET {
+        if caps.cell_budget && reduction.tla_cells() > TLA_CELL_BUDGET {
             return Err(over_budget());
         }
         if std::env::var_os("RDRA_ISH_REDUCTION_SHAPE_STATS").is_some() {
