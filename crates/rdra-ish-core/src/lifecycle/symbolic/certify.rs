@@ -63,10 +63,13 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
     }
     for (g, (_, reads)) in reached.groups.iter().enumerate() {
         let (p, root) = projection(&reached.mdd, reached.root, reads, &reached.level_of);
-        if !p
-            .rows(root)
-            .iter()
-            .all(|k| reached.asked[g].contains(&k[..]))
+        // A projection past its cap holds too few rows; `reach` gave up on the same projection
+        // in its last round, so a full one here is a bug too.
+        if p.full
+            || !p
+                .rows(root)
+                .iter()
+                .all(|k| reached.asked[g].contains(&k[..]))
         {
             return Err(Failed::Asked(g));
         }
