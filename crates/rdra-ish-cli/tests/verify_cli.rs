@@ -2909,15 +2909,30 @@ fn the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numb
     );
     assert!(stdout.contains("result: ok"), "{stdout}");
 
-    for flags in [&["--symmetry", "always"][..], &["--havoc-split"][..]] {
-        let args = [&["--memory", "1MiB"][..], flags].concat();
-        let (on, stderr) = verify_engine(&dir, &large, &args, false);
-        let (off, _) = verify_engine(&dir, &large, &args, true);
-        assert_eq!(cone_line(&on), cone_line(&off), "{flags:?}");
-        assert!(
-            !stderr.contains(&format!("symbolic: decided count={n} ")),
-            "{flags:?}: {stderr}"
+    // The lines the engine-off runs print, written out to keep the test short in debug. The
+    // engine runs on the entity cone alone: the safety pass does not ask it.
+    let cases = [
+        (
+            &["--symmetry", "always", "--max-states", "1000"][..],
+            "not decided (about 1.6K states, stopped at the state cap (--max-states) or the memory limit)",
+        ),
+        (
+            &["--havoc-split", "--memory", "1MiB"][..],
+            "ok (13 states, decided on its havoc split: 1 system of the cone's 18 vars: 3 vars (writer cut))",
+        ),
+    ];
+    for (args, verdict) in cases {
+        let (on, stderr) = verify_engine(&dir, &large, args, false);
+        assert_eq!(
+            cone_line(&on),
+            format!("Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: {verdict}"),
+            "{args:?}"
         );
+        let asked = stderr
+            .lines()
+            .filter(|l| l.starts_with("symbolic: "))
+            .count();
+        assert_eq!(asked, 1, "{args:?}: {stderr}");
     }
 
     let vacuous = dir.join("vacuous16.rdra");
