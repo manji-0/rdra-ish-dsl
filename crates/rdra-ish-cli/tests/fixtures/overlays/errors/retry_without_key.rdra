@@ -1,0 +1,19 @@
+// Publish as a request row with `.retries(1)`, whose request has no key to a post: its requests
+// belong to no row, so there is nothing to count them per.
+entity Request "Request" {
+  id: Int @pk
+  state: Enum(sent, done) @default(sent) @end(done)
+}
+
+usecase SendPublish "Send"
+usecase HandlePublish "Handle"
+
+contains(BucApp, SendPublish)
+contains(BucApp, HandlePublish)
+
+creates(SendPublish, Request)
+updates(HandlePublish, Request)
+transitions(HandlePublish, Request.state, sent -> done)
+
+overlays("app.rdra")
+  .implements(Publish).by(SendPublish, HandlePublish).commit(HandlePublish).retries(1)

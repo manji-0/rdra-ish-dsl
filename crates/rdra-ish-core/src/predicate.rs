@@ -291,7 +291,15 @@ impl Predicate {
             Triggers => &["counted"],
             Reads => &["by", "order", "page", "count", "sum"],
             Refines => &["maps", "stutter", "variant", "invariant", "when"],
-            Overlays => &["implements", "by", "commit", "variant", "invariant", "when"],
+            Overlays => &[
+                "implements",
+                "by",
+                "commit",
+                "retries",
+                "variant",
+                "invariant",
+                "when",
+            ],
             _ => &[],
         }
     }

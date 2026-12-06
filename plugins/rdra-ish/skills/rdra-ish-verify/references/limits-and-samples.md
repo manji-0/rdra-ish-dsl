@@ -78,6 +78,7 @@ exact set of error names. The repository's `scripts/verify-samples.sh` checks ev
 | `samples/refines_order.rdra` | ok | ok | The use-case level of an order: Place, Pay and Confirm are one step each, and a draft order is never paid |
 | `samples/refines_order_protocol.rdra` | ok | ok | Its request/ack protocol; `rdra-ish refines` passes on it and transfers the use-case level's rule and `after` (`references/refines.md`); `verify` leaves its own copy of that rule and of `PlacedConfirmed` to the refinement (`transferred: ...: ok (by refinement: ...)`) |
 | `samples/refines_order_overlay.rdra` | ok | ok | The same protocol written as an overlay (`overlays("refines_order.rdra")`, `references/refines.md`): only the `request` column, the sends and the receives, and which use cases they implement; the tool elaborates the whole model, and `rdra-ish refines` gives the verdict of `refines_order_protocol.rdra` |
+| `samples/refines_order_retry.rdra` | ok at `--instances PayRequest=3` | ok at `--instances PayRequest=6` | Pay as request rows over `refines_order.rdra`, with `.retries(2)`: up to three requests per order, a client timeout, and a duplicate answered without paying; `rdra-ish refines` checks the derived variant and transfers `PlacedConfirmed` and `OrderConfirmed` |
 | `samples/fail/order.rdra` | fail `Inv_Order_0` | fail, on the same names | DeliverOrder never sets `delivered_at` |
 
 `docs/formal-verification.md` in the repository holds the full mapping tables.

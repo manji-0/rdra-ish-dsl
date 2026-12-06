@@ -46,9 +46,14 @@ pub struct Implementation {
     pub steps: Vec<QRef>,
     /// `C`: one of the steps.
     pub commit: QRef,
+    /// `.retries(n)`: at most `n + 1` requests per row of the use case, and the `.retries` call.
+    pub retries: Option<(u32, Span)>,
     /// The `.implements(...)` call.
     pub span: Span,
 }
+
+/// The largest `n` of `.retries(n)`: the attempt counter is an `Enum` of `n + 2` values.
+pub const MAX_RETRIES: u32 = 8;
 
 /// What the chain of an `overlays(...)` block says of its implementations.
 #[derive(Debug, Default)]
@@ -66,6 +71,7 @@ pub fn read_block(pred: &PredicateCall) -> Block {
         upper: QRef,
         steps: Option<Vec<QRef>>,
         commit: Option<QRef>,
+        retries: Option<(u32, Span)>,
         span: Span,
     }
     fn close(draft: Option<Draft>, block: &mut Block) {
@@ -139,6 +145,7 @@ pub fn read_block(pred: &PredicateCall) -> Block {
             upper: d.upper,
             steps,
             commit,
+            retries: d.retries,
             span: d.span,
         });
     }
@@ -155,6 +162,7 @@ pub fn read_block(pred: &PredicateCall) -> Block {
                             upper,
                             steps: None,
                             commit: None,
+                            retries: None,
                             span: cc.span.clone(),
                         })
                     }
@@ -185,6 +193,30 @@ pub fn read_block(pred: &PredicateCall) -> Block {
                 )),
                 (Some(d), Ok(c)) => d.commit = Some(c),
                 (Some(_), Err(e)) => block.errors.push((cc.span.clone(), e)),
+            },
+            "retries" => match (&mut draft, cc.args.as_slice()) {
+                (None, _) => block.errors.push((
+                    cc.span.clone(),
+                    "`.retries(n)` follows the `.implements(...)` whose requests it bounds".into(),
+                )),
+                (Some(d), _) if d.retries.is_some() => block.errors.push((
+                    cc.span.clone(),
+                    "an `.implements(...)` takes one `.retries(n)`".into(),
+                )),
+                (Some(d), [PredicateArg::Int(n)]) => match n.parse::<u32>() {
+                    Ok(n) if n <= MAX_RETRIES => d.retries = Some((n, cc.span.clone())),
+                    _ => block.errors.push((
+                        cc.span.clone(),
+                        format!("`.retries(n)` takes a number of retries from 0 to {MAX_RETRIES}, got {n}"),
+                    )),
+                },
+                (Some(_), _) => block.errors.push((
+                    cc.span.clone(),
+                    format!(
+                        "`.retries(n)` takes one number, the retries after the first request, got {} argument(s)",
+                        cc.args.len()
+                    ),
+                )),
             },
             // `.variant`, `.invariant` and `.when` are read as `refines` reads them.
             _ => {}
@@ -720,10 +752,457 @@ pub fn elaborate(
             other => out.push((s, other)),
         }
     }
+
+    // `.retries(n)`: the attempt counter, its writes and the derived variant.
+    let mut derived: Vec<PredicateArg> = Vec::new();
+    for imp in &implementations {
+        let Some((n, span)) = &imp.retries else {
+            continue;
+        };
+        if !names.hidden.contains_key(imp.upper.parts[0].as_str()) {
+            continue;
+        }
+        match Retry::derive(imp, *n, span, &out, &extensions, &names, &up_entities) {
+            Ok(retry) => {
+                extensions.push((block_source, retry.counter_extension()));
+                let items = retry.items().into_iter();
+                out.extend(items.map(|p| (block_source, Item::Predicate(p))));
+                derived.extend(retry.variant());
+            }
+            Err(detail) => err(
+                block_source,
+                span.clone(),
+                RdraError::OverlayRetry { detail },
+            ),
+        }
+    }
+    if !derived.is_empty() {
+        let block = out.iter_mut().find_map(|(s, item)| match item {
+            Item::Predicate(p) if *s == block_source && p.name == BLOCK => Some(p),
+            _ => None,
+        });
+        // A written `.variant(...)` is the user's measure: nothing is derived beside it.
+        if let Some(p) = block.filter(|p| !p.chain.iter().any(|cc| cc.name == "variant")) {
+            let span = p.span.clone();
+            p.chain.push(ChainCall {
+                name: "variant".into(),
+                args: derived,
+                span,
+            });
+        }
+    }
     Elaborated {
         items: out,
         extensions,
     }
+}
+
+/// What `.retries(n)` of one `.implements(U)` adds to the lower model (D12 of the design note):
+/// a counter of the requests sent for a row of `E`, the upper entity the request entity `R` is
+/// keyed to; its writes; and a variant that every stutter of the implementation lowers when
+/// the requests only move forward.
+///
+/// - `E.<u>_tries: Enum(t0, ..., t{n+1}) @default(t0)`: each step that creates `R` moves it up
+///   one, so at most `n + 1` requests are sent per row, and the commit sets it back to `t0`.
+/// - The rank of a value of a column of `R` is the length of the longest path from it along the
+///   arms the stutters of the implementation write on that column. A back edge of a cycle is
+///   not followed, and the search of `rdra-ish refines` then finds the step that does not lower
+///   the variant. A row of `R` weighs the sum of its columns' ranks, and a try left on a row of
+///   `E` one more than a new request.
+/// - The variant is that sum, as conditions that each count the rows meeting them: a sending
+///   step spends a try and adds a request, and each other stutter moves a request down.
+///
+/// Nothing here is trusted: the counter and its writes are ordinary items, and the variant is
+/// checked by `rdra-ish refines` on every stutter step it reaches (Definition V′).
+struct Retry {
+    span: Span,
+    /// `E`, an entity of the upper model, and the counter column added to it.
+    row: String,
+    column: String,
+    /// `t0` to `t{n+1}`.
+    values: Vec<String>,
+    /// The steps that create `R`, each with whether it updates `E` already.
+    senders: Vec<(String, bool)>,
+    commit: String,
+    /// `R`, and per column of `R` the values at each rank: `levels[j]` holds those of rank
+    /// above `j`.
+    request: String,
+    ranks: Vec<(String, Vec<Vec<String>>)>,
+    /// What a try left weighs: one more than a new request.
+    weight: usize,
+}
+
+impl Retry {
+    fn derive(
+        imp: &Implementation,
+        n: u32,
+        span: &Span,
+        out: &[(SourceId, Item)],
+        extensions: &[(SourceId, InstanceDecl)],
+        names: &Names,
+        up_entities: &HashMap<String, HashSet<String>>,
+    ) -> Result<Retry, String> {
+        let u = imp.upper.parts[0].as_str();
+        let commit = imp.commit.parts[0].clone();
+        let stutters: Vec<&str> = (imp.steps.iter())
+            .map(|q| q.parts[0].as_str())
+            .filter(|s| *s != commit)
+            .collect();
+        let last = |q: &QRef| q.parts.last().cloned().unwrap_or_default();
+        let delta: HashMap<&str, &InstanceDecl> = (out.iter())
+            .filter_map(|(_, item)| match item {
+                Item::Instance(i) if i.kind == Kind::Entity && !up_entities.contains_key(&i.id) => {
+                    Some((i.id.as_str(), i))
+                }
+                _ => None,
+            })
+            .collect();
+        let preds = |name: &'static str| {
+            out.iter().filter_map(move |(s, item)| match item {
+                Item::Predicate(p) if p.name == name => Some((*s, p)),
+                _ => None,
+            })
+        };
+        let refs = |p: &PredicateCall| -> Vec<QRef> {
+            (p.args.iter())
+                .filter_map(|a| match a {
+                    PredicateArg::Ref(q) => Some(q.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // The request: the one entity this overlay adds that a stutter of `U` creates.
+        let mut created: Vec<(String, String)> = Vec::new();
+        for (s, p) in preds("creates") {
+            if let [step, entity, ..] = refs(p).as_slice() {
+                let step = last(step);
+                let entity = names.entity(s, &entity.parts);
+                if let Some(e) = entity.filter(|e| delta.contains_key(e.as_str())) {
+                    if stutters.contains(&step.as_str()) {
+                        created.push((step, e));
+                    }
+                }
+            }
+        }
+        let mut requests: Vec<&str> = created.iter().map(|(_, e)| e.as_str()).collect();
+        requests.sort_unstable();
+        requests.dedup();
+        let request = match requests.as_slice() {
+            [r] => r.to_string(),
+            [] => {
+                return Err(format!(
+                    "no step of `.implements({u})` other than its commit creates an entity this overlay adds, so `.retries` has no request to count"
+                ))
+            }
+            several => {
+                return Err(format!(
+                    "the steps of `.implements({u})` create {}, each an entity this overlay adds; `.retries` counts the requests of one",
+                    several.join(" and ")
+                ))
+            }
+        };
+
+        // The row it belongs to: a mandatory N:1 key from the request to an upper entity.
+        let mut keys: Vec<String> = Vec::new();
+        for (s, p) in preds("relate") {
+            if p.chain.iter().any(|cc| cc.name == "optional") {
+                continue;
+            }
+            let card = p.args.iter().find_map(|a| match a {
+                PredicateArg::Card(c) => Some(c.as_str()),
+                _ => None,
+            });
+            let ends = refs(p);
+            let [a, b, ..] = ends.as_slice() else {
+                continue;
+            };
+            let (a, b) = (names.entity(s, &a.parts), names.entity(s, &b.parts));
+            let parent = match (card, a, b) {
+                (Some("N:1"), Some(a), Some(b)) if a == request => b,
+                (Some("1:N"), Some(a), Some(b)) if b == request => a,
+                _ => continue,
+            };
+            if up_entities.contains_key(&parent) {
+                keys.push(parent);
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        let row = match keys.as_slice() {
+            [e] => e.clone(),
+            [] => {
+                return Err(format!(
+                    "`{request}`, the request of `.implements({u})`, has no mandatory N:1 key to an entity of the upper model, so its requests belong to no row; write `relate({request}, Entity, N:1)`"
+                ))
+            }
+            several => {
+                return Err(format!(
+                    "`{request}` has keys to {}; `.retries` counts its requests per row of one entity of the upper model",
+                    several.join(" and ")
+                ))
+            }
+        };
+        let updates = |step: &str| {
+            preds("updates").any(|(s, p)| {
+                matches!(refs(p).as_slice(), [st, e, ..] if last(st) == step
+                    && names.entity(s, &e.parts).as_deref() == Some(row.as_str()))
+            })
+        };
+        if !updates(&commit) {
+            return Err(format!(
+                "`{u}` does not update `{row}`, the entity `{request}` is keyed to, so its commit step `{commit}` has no row to give the tries back to; a use case that creates its row is not in this version"
+            ));
+        }
+
+        let column = format!("{}_tries", snake(u));
+        let taken = up_entities[&row].contains(&column)
+            || (extensions.iter())
+                .any(|(_, x)| x.id == row && x.columns.iter().any(|c| c.name == column));
+        if taken {
+            return Err(format!(
+                "`{row}` has a column `{column}` already, which `.retries` adds as the counter of the requests sent for `{u}`"
+            ));
+        }
+
+        // The rank of each value of each column of the request, along the stutters' arms.
+        let decl = delta[request.as_str()];
+        let mut ranks = Vec::new();
+        let mut weight = 1;
+        for col in &decl.columns {
+            let ColType::Enum(values) = &col.col_type else {
+                continue;
+            };
+            let values: Vec<String> = values.iter().map(|v| v.value.clone()).collect();
+            let mut arms: HashMap<String, Vec<String>> = HashMap::new();
+            for (s, p) in preds("transitions") {
+                let [PredicateArg::Ref(step), PredicateArg::Ref(target), rest @ ..] =
+                    p.args.as_slice()
+                else {
+                    continue;
+                };
+                let Some((c, entity)) = target.parts.split_last() else {
+                    continue;
+                };
+                let on_request = names.entity(s, entity).as_deref() == Some(request.as_str());
+                if !(on_request && *c == col.name && stutters.contains(&last(step).as_str())) {
+                    continue;
+                }
+                for arm in rest {
+                    if let PredicateArg::Transition { from, to } = arm {
+                        for f in from {
+                            arms.entry(f.clone()).or_default().push(to.clone());
+                        }
+                    }
+                }
+            }
+            if arms.is_empty() {
+                continue;
+            }
+            let rank = longest_paths(&values, &arms);
+            let base = (col.annotations.iter())
+                .find_map(|a| match a {
+                    Annotation::Default { value, .. } => Some(value.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| values[0].clone());
+            weight += rank.get(&base).copied().unwrap_or(0);
+            let top = rank.values().copied().max().unwrap_or(0);
+            let levels = (1..=top)
+                .map(|j| (values.iter()).filter(|v| rank[*v] >= j).cloned().collect())
+                .collect();
+            ranks.push((col.name.clone(), levels));
+        }
+
+        let mut senders: Vec<(String, bool)> = Vec::new();
+        for (step, _) in &created {
+            if !senders.iter().any(|(s, _)| s == step) {
+                senders.push((step.clone(), updates(step)));
+            }
+        }
+        Ok(Retry {
+            span: span.clone(),
+            row,
+            column,
+            values: (0..=n + 1).map(|i| format!("t{i}")).collect(),
+            senders,
+            commit,
+            request,
+            ranks,
+            weight,
+        })
+    }
+
+    fn qref(&self, parts: &[&str]) -> QRef {
+        QRef {
+            kind_qualifier: None,
+            parts: parts.iter().map(|p| p.to_string()).collect(),
+            span: self.span.clone(),
+        }
+    }
+
+    fn predicate(&self, name: &str, args: Vec<PredicateArg>) -> PredicateCall {
+        PredicateCall {
+            name: name.into(),
+            args,
+            chain: Vec::new(),
+            span: self.span.clone(),
+        }
+    }
+
+    /// `entity E { <u>_tries: Enum(t0, ...) @default(t0) @end(t0, ...) }`: every value is an
+    /// end, since a row may keep its tries for good.
+    fn counter_extension(&self) -> InstanceDecl {
+        let values = (self.values.iter())
+            .map(|v| EnumValue {
+                value: v.clone(),
+                label: None,
+            })
+            .collect();
+        InstanceDecl {
+            kind: Kind::Entity,
+            id: self.row.clone(),
+            label: self.row.clone(),
+            description: None,
+            requirement: Default::default(),
+            adr: Default::default(),
+            api: Default::default(),
+            nfr: Default::default(),
+            field: Default::default(),
+            usecase: Default::default(),
+            table: None,
+            rows: None,
+            bare_values: Vec::new(),
+            columns: vec![Column {
+                name: self.column.clone(),
+                col_type: ColType::Enum(values),
+                type_args: Vec::new(),
+                annotations: vec![
+                    Annotation::Default {
+                        value: self.values[0].clone(),
+                        quoted: false,
+                    },
+                    Annotation::End(self.values.clone()),
+                ],
+                span: self.span.clone(),
+            }],
+            variation_values: Vec::new(),
+            per: None,
+            span: self.span.clone(),
+        }
+    }
+
+    /// The writes of the counter: each sending step moves it up one, the commit sets it back.
+    fn items(&self) -> Vec<PredicateCall> {
+        let target = || PredicateArg::Ref(self.qref(&[&self.row, &self.column]));
+        let mut items = Vec::new();
+        for (step, updates) in &self.senders {
+            if !updates {
+                items.push(self.predicate(
+                    "updates",
+                    vec![
+                        PredicateArg::Ref(self.qref(&[step])),
+                        PredicateArg::Ref(self.qref(&[&self.row])),
+                    ],
+                ));
+            }
+            for w in self.values.windows(2) {
+                let arm = PredicateArg::Transition {
+                    from: vec![w[0].clone()],
+                    to: w[1].clone(),
+                };
+                let args = vec![PredicateArg::Ref(self.qref(&[step])), target(), arm];
+                items.push(self.predicate("transitions", args));
+            }
+        }
+        items.push(self.predicate(
+            "transitions",
+            vec![
+                PredicateArg::Ref(self.qref(&[&self.commit])),
+                target(),
+                PredicateArg::Transition {
+                    from: self.values.clone(),
+                    to: self.values[0].clone(),
+                },
+            ],
+        ));
+        items
+    }
+
+    /// The conditions of the variant: per try left on a row, `weight` times the rows with at
+    /// least that many left; per rank of a column of the request, the rows at or above it.
+    fn variant(&self) -> Vec<PredicateArg> {
+        let cond = |entity: &str, column: &str, values: &[String]| {
+            PredicateArg::Expr(Expr::Cmp(Comparison {
+                lhs: Operand::QualifiedColumn(QualifiedColumnRef {
+                    entity: self.qref(&[entity]),
+                    column: column.into(),
+                    span: self.span.clone(),
+                }),
+                op: CmpOp::In,
+                rhs: Operand::Values(values.to_vec()),
+                span: self.span.clone(),
+            }))
+        };
+        let mut terms = Vec::new();
+        // At `t_i` a row has `n + 1 - i` tries left: those with at least `k` left are at `t0`
+        // to `t{n+1-k}`.
+        let attempts = self.values.len() - 1;
+        for k in 1..=attempts {
+            let at_least = &self.values[..=attempts - k];
+            for _ in 0..self.weight {
+                terms.push(cond(&self.row, &self.column, at_least));
+            }
+        }
+        for (column, levels) in &self.ranks {
+            for level in levels {
+                terms.push(cond(&self.request, column, level));
+            }
+        }
+        terms
+    }
+}
+
+/// The length of the longest path from each value along `arms`, following no back edge: the
+/// edge that closes a cycle is ranked as if it were not there.
+fn longest_paths(values: &[String], arms: &HashMap<String, Vec<String>>) -> HashMap<String, usize> {
+    fn visit(
+        v: &str,
+        arms: &HashMap<String, Vec<String>>,
+        on_path: &mut HashSet<String>,
+        rank: &mut HashMap<String, usize>,
+    ) -> usize {
+        if let Some(r) = rank.get(v) {
+            return *r;
+        }
+        on_path.insert(v.to_string());
+        let mut best = 0;
+        for next in arms.get(v).map(Vec::as_slice).unwrap_or(&[]) {
+            if !on_path.contains(next) {
+                best = best.max(visit(next, arms, on_path, rank) + 1);
+            }
+        }
+        on_path.remove(v);
+        rank.insert(v.to_string(), best);
+        best
+    }
+    let mut rank = HashMap::new();
+    for v in values {
+        visit(v, arms, &mut HashSet::new(), &mut rank);
+    }
+    rank
+}
+
+/// `ConfirmOrder` as `confirm_order`.
+fn snake(name: &str) -> String {
+    let mut out = String::new();
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_uppercase() && i > 0 {
+            out.push('_');
+        }
+        out.extend(ch.to_lowercase());
+    }
+    out
 }
 
 /// Makes what each half of the program declares visible in the files of the other half that

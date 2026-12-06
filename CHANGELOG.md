@@ -4,6 +4,16 @@
 
 ### Added
 
+- Overlays with requests and bounded retry (second milestone of [layered
+  lifecycles](docs/design/layered-lifecycles.md#milestone-2-requests-and-bounded-retry)): a
+  request is an entity of the layer keyed to the app model's row, so a row can have several
+  requests in flight and a duplicate after a retry. `.retries(n)` after an `.implements(U)...commit(C)`
+  sends at most `n + 1` per row: the lower model gains a counter `<u>_tries` on the row and,
+  unless the block writes one, a variant derived from it and from the order of the request's
+  states, which `rdra-ish refines` checks on every stutter step and then uses to transfer the app
+  model's `eventually` and `leads_to` properties. A malformed `.retries` is `OverlayForm`; one
+  with no request to count is `OverlayRetry`. Sample:
+  `samples/formal-verification/refines_order_retry.rdra`.
 - Overlays (#724, first milestone of [layered lifecycles](docs/design/layered-lifecycles.md)):
   `overlays("app.rdra").implements(U).by(S, ...).commit(C)` writes a protocol layer as a delta
   over an app model, without restating it and without editing it. The file holds delta columns

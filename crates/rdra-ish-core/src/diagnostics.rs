@@ -469,6 +469,9 @@ pub enum RdraError {
     #[error("{detail}\n  hint: this is outside the first milestone of overlays (docs/design/layered-lifecycles.md)")]
     OverlayUnsupported { detail: String },
 
+    #[error("{detail}\n  hint: `.retries(n)` bounds the requests of an `.implements(U)`: a step of it other than the commit creates the request, an entity the overlay adds with a mandatory N:1 key to a row of an entity `U` updates")]
+    OverlayRetry { detail: String },
+
     #[error("chooses second argument must be `Entity.column`, got '{got}'\n  hint: write `chooses(DraftResponse, OfficeAction.amendment)` or `chooses(DraftResponse, OfficeAction.amendment, limited)`")]
     InvalidChoosesColumnRef { got: String },
 

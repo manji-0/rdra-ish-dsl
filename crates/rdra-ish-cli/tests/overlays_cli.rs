@@ -302,10 +302,30 @@ fn each_fault_of_an_overlay_is_a_load_error_in_its_file() {
             "3:1",
             "`entity Post` of this overlay extends the entity of the upper model, and carries `table`, which an extension drops",
         ),
+        (
+            "retry_out_of_range",
+            "17:76",
+            "`.retries(n)` takes a number of retries from 0 to 8, got 9",
+        ),
+        (
+            "retry_without_request",
+            "17:76",
+            "no step of `.implements(Publish)` other than its commit creates an entity this overlay adds, so `.retries` has no request to count",
+        ),
+        (
+            "retry_without_key",
+            "19:76",
+            "`Request`, the request of `.implements(Publish)`, has no mandatory N:1 key to an entity of the upper model",
+        ),
     ];
     for (name, at, message) in faults {
         load_error(&format!("errors/{name}"), at, message);
     }
+    load_error(
+        "retry/creates_its_row",
+        "21:64",
+        "`Open` does not update `Order`, the entity `OpenRequest` is keyed to",
+    );
 }
 
 /// `check` and `refines` of the fixture `name` fail to load it, with `message` at `at` of its
@@ -484,6 +504,11 @@ fn the_elaborated_model_run_as_a_plain_one_gives_the_same_verdict() {
             "samples/formal-verification/refines_order_overlay.rdra".to_string(),
             vec!["--bounded"],
         ),
+        (
+            "samples/formal-verification/refines_order_retry.rdra".to_string(),
+            vec!["--instances", "PayRequest=3"],
+        ),
+        (fixture("retry/resend"), vec!["--instances", "PayRequest=3"]),
     ];
     for (n, (overlay, flags)) in cases.iter().enumerate() {
         let dir = scratch(&format!("elaborated_{n}"));
@@ -545,4 +570,99 @@ fn print_elaborated_of_a_refines_block_is_refused() {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stdout.is_empty(), "{stdout}");
     assert!(stderr.contains("not an `overlays(...)` block"), "{stderr}");
+}
+
+/// The flags every run of the retry overlays takes: three requests of one order need three rows.
+const THREE_REQUESTS: &[&str] = &["--instances", "PayRequest=3"];
+
+/// Pay as requests of their own, at most three per order (`.retries(2)`): the client may stop
+/// waiting and send another, and the server answers a duplicate of a paid order without paying
+/// again. The refinement holds, and the variant `.retries` derives falls on every stutter, so
+/// the liveness of the app model transfers with its safety. The printed model holds the counter
+/// and its writes as ordinary items, and the variant in the block.
+#[test]
+fn bounded_retries_transfer_the_liveness_of_the_app() {
+    let sample = "samples/formal-verification/refines_order_retry.rdra";
+    let (code, stdout, stderr) = refines(sample, THREE_REQUESTS);
+    assert_eq!(code, Some(0), "{stderr}{stdout}");
+    assert!(errors(&stderr).is_empty(), "{stderr}");
+    let all = format!("{stdout}{stderr}");
+    for name in ["PlacedConfirmed", "OrderConfirmed", "Forbidden_Order_0"] {
+        assert!(transferred(&all).iter().any(|n| n == name), "{name}: {all}");
+    }
+    let variant = "variant: the number of rows that meet Order.pay_tries in (t0, t1, t2)";
+    assert!(all.contains(variant), "{all}");
+
+    let (code, printed, stderr) = refines(sample, &["--print-elaborated"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    for line in [
+        "pay_tries: Enum(t0, t1, t2, t3) @default(t0) @end(t0, t1, t2, t3)",
+        "transitions(SendPay, Order.pay_tries, t2 -> t3)",
+        "transitions(HandlePay, Order.pay_tries, (t0, t1, t2, t3) -> t0)",
+        ".variant(Order.pay_tries in (t0, t1, t2), ",
+        "PayRequest.state in (sent, timed_out), PayRequest.state in (sent))",
+    ] {
+        assert!(printed.contains(line), "want `{line}` in\n{printed}");
+    }
+}
+
+/// A retry that sends the same request again rather than a new one escapes the counter: the
+/// requests of an order can go round for ever. The derived variant is checked, not trusted, so
+/// the search finds the step that raises it, and nothing of the app's liveness transfers.
+#[test]
+fn a_retry_the_counter_does_not_see_fails_the_variant() {
+    let (code, stdout, stderr) = refines(&fixture("retry/resend"), THREE_REQUESTS);
+    assert_eq!(code, Some(1), "{stderr}{stdout}");
+    assert_eq!(errors(&stderr), ["RefinesVariant"], "{stderr}");
+    let step = "a step of ResendPay is a stutter, but the variant goes from";
+    assert!(stderr.contains(step), "{stderr}");
+    let all = format!("{stdout}{stderr}");
+    let lost = "not transferred: PlacedConfirmed: the variant does not fall";
+    assert!(all.contains(lost), "{all}");
+}
+
+/// A server that pays whatever request it receives pays a duplicate that arrives after the
+/// order is confirmed. The trace has two requests in flight for one order.
+#[test]
+fn a_duplicate_paid_after_confirm_fails_the_refinement() {
+    let (code, stdout, stderr) = refines(&fixture("retry/duplicate"), THREE_REQUESTS);
+    assert_eq!(code, Some(1), "{stderr}{stdout}");
+    assert_eq!(errors(&stderr), ["RefinesStep"], "{stderr}");
+    let steps: Vec<&str> = (stderr.lines())
+        .filter_map(|l| l.trim_start().split_once(". "))
+        .filter(|(n, _)| n.parse::<u32>().is_ok())
+        .map(|(_, rest)| rest.split(" [").next().unwrap_or(""))
+        .collect();
+    let want = [
+        "Open",
+        "Place",
+        "SendPay",
+        "SendPay",
+        "HandlePay",
+        "Confirm",
+        "HandlePay",
+    ];
+    assert_eq!(steps, want, "{stderr}");
+}
+
+/// A server that pays again on a duplicate of a paid order refines the app, since Pay may run on
+/// a paid order, but that step leaves the image where it was, so no liveness transfers (R14′).
+#[test]
+fn a_duplicate_that_pays_again_keeps_the_liveness_here() {
+    let (code, stdout, stderr) = refines(&fixture("retry/repays"), THREE_REQUESTS);
+    assert_eq!(code, Some(0), "{stderr}{stdout}");
+    let all = format!("{stdout}{stderr}");
+    for name in ["PlacedConfirmed", "OrderConfirmed"] {
+        let line = format!("not transferred: {name}: a step of this model maps to a step of the refined model but leaves the image unchanged");
+        assert!(all.contains(&line), "{all}");
+    }
+}
+
+/// The bound caps the requests sent, not those lost: once every try is lost the order can send
+/// no more, and the app could still pay it, so the overlay is stuck.
+#[test]
+fn requests_that_are_all_lost_leave_the_overlay_stuck() {
+    let (code, stdout, stderr) = refines(&fixture("retry/lost"), THREE_REQUESTS);
+    assert_eq!(code, Some(1), "{stderr}{stdout}");
+    assert_eq!(errors(&stderr), ["RefinesStuck"], "{stderr}");
 }

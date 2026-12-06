@@ -2423,6 +2423,27 @@ names them without declaring them again.
   this file's (`OverlayStep`); `C` is among the steps, no step belongs to two `.implements`, and
   `U` is implemented once (`OverlayForm`).
 - `.variant(...)`, `.invariant(...)` and `.when(...)` are as in `refines`.
+- A request may be an entity of the layer with a mandatory N:1 key to a row of the app model, which
+  a step creates: a row then has as many requests in flight as the steps sent, and a retry or a
+  duplicate is another row. The commit step binds the request and, through the key, its row.
+- `.retries(n)`, after `.commit(C)`, with `n` from 0 to 8, bounds such requests to `n + 1` per row
+  ([the design note](./design/layered-lifecycles.md#milestone-2-requests-and-bounded-retry)).
+  The request is the one entity of the layer that a step of `.by(...)` other than `C` creates,
+  and its row an entity of the app model that `U` updates and the request has a mandatory N:1 key
+  to. The lower model gains a column of that entity, `<u>_tries: Enum(t0, ..., t{n+1})
+  @default(t0)` (`pay_tries` for `Pay`), which each step that creates the request moves up one,
+  so a row at `t{n+1}` sends no more, and which `C` sets back to `t0`. Unless the block writes
+  a `.variant(...)`, it also gains a variant: the tries left on each row, weighted, plus the
+  requests by how far each is from the end of its column's arms. `rdra-ish refines` checks it on
+  every stutter step as it checks a written one, and with it transfers the app model's
+  `eventually` and `leads_to` properties. The bound caps the requests sent, not those lost. A row
+  needs `n + 1` rows of the request to send all its tries: give the request that many slots per
+  row (`--instances PayRequest=3`), or the counter's last values are unreached.
+
+  ```rdra
+  overlays("refines_order.rdra")
+    .implements(Pay).by(SendPay, TimeoutPay, HandlePay, ReplayPay).commit(HandlePay).retries(2)
+  ```
 - The app model may have modules and imports, and so may the layer's files. A file with an
   `import` sees the names it imports and its own, as in any model; between the two halves it sees
   the other half's: the layer's files see every declaration of the app model, and the app model's
@@ -2458,7 +2479,8 @@ transfers.
 
 | Diagnostic | Meaning |
 |---|---|
-| `OverlayForm` | A malformed `.implements`, `.by` or `.commit`: one missing, one that follows nothing, a commit that is not a step, a step listed twice or in two `.implements`, a use case implemented twice, or a name that is not a use case. |
+| `OverlayForm` | A malformed `.implements`, `.by`, `.commit` or `.retries`: one missing, one that follows nothing, a commit that is not a step, a step listed twice or in two `.implements`, a use case implemented twice, a name that is not a use case, or a `.retries` given twice or with no number from 0 to 8. |
+| `OverlayRetry` | `.retries(n)` with no request to count: no step other than the commit creates an entity of the layer, steps create two, the request has no mandatory N:1 key to one entity of the app model, the implemented use case does not update that entity (one that creates its row is not in this version), or the entity has a column of the counter's name. |
 | `OverlayUpper` | The app model the block names is not a readable `.rdra` file or directory. |
 | `OverlayUnknownUpper` | `.implements(U)` names no use case of the app model. |
 | `OverlayStep` | A step is a use case of the app model. |

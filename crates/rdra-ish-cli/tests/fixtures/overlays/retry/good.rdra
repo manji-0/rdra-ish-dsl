@@ -1,0 +1,44 @@
+// app.rdra is refines_order.rdra. This overlay is samples/formal-verification/refines_order_retry.rdra:
+// Pay as a request the client may send up to three times, of which the first the server
+// receives pays the order and the others are answered as duplicates. The other overlays in
+// this directory are this one with one fault, and tests/overlays_cli.rs names what each gives.
+entity PayRequest "Pay request" {
+  id: Int @pk
+  state: Enum(sent, timed_out, answered) @default(sent) @end(answered)
+}
+
+relate(PayRequest, Order, N:1)
+
+usecase SendPay "Send"
+usecase TimeoutPay "Stop waiting"
+usecase HandlePay "Handle"
+usecase ReplayPay "Answer a duplicate"
+
+contains(BucOrder, SendPay)
+contains(BucOrder, TimeoutPay)
+contains(BucOrder, HandlePay)
+contains(BucOrder, ReplayPay)
+
+creates(SendPay, PayRequest)
+updates(TimeoutPay, PayRequest)
+updates(HandlePay, PayRequest)
+updates(ReplayPay, PayRequest)
+
+transitions(TimeoutPay, PayRequest.state, sent -> timed_out)
+transitions(HandlePay, PayRequest.state, (sent, timed_out) -> answered)
+transitions(ReplayPay, PayRequest.state, (sent, timed_out) -> answered)
+
+condition Unpaid "The order is not paid"
+holds(Unpaid, Order.paid == false)
+
+condition IsPaid "The order is paid"
+holds(IsPaid, Order.paid == true)
+
+applies_to(Placed, SendPay)
+applies_to(Unpaid, SendPay)
+applies_to(Placed, HandlePay)
+applies_to(Unpaid, HandlePay)
+applies_to(IsPaid, ReplayPay)
+
+overlays("app.rdra")
+  .implements(Pay).by(SendPay, TimeoutPay, HandlePay, ReplayPay).commit(HandlePay).retries(2)
