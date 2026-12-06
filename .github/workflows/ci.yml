@@ -496,10 +496,11 @@ jobs:
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify samples/formal-verification/quantifier_guard.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # The symbolic engine runs only under `RDRA_ISH_SYMBOLIC` (docs/design/symbolic-engine.md
-          # stages 1.1 and 1.3): this run holds its set of each cone to explicit BFS's
-          # (`symbolic_set`). The sample step below runs every sample with it too, reduced
+          # stages 1.1 to 1.3): this run holds its set of each cone to explicit BFS's
+          # (`symbolic_set`), and the readers of the two cones it decides to explicit BFS's run
+          # (`symbolic_readers`). The sample step below runs every sample with it too, reduced
           # cones included.
-          RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_SYMBOLIC=1 target/release/rdra-ish verify --no-prove samples/formal-verification/counting_rules.rdra 2>&1 >/dev/null \
+          RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_SYMBOLIC=1 target/release/rdra-ish verify --no-prove samples/formal-verification/min_card_unmet.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
           test "$(wc -l < shadow-stats.txt)" -eq 12
