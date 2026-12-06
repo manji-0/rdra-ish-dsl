@@ -463,7 +463,7 @@ jobs:
         # properties that fail: an orbit self-edge loop, the `FirstAbsent` asymmetry, and a
         # key that moves. The variables change nothing without `--symmetry`. The step fails
         # when a line is missing (a build without the feature) or a twin compared none in all
-        # twelve. The tenth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
+        # thirteen. The tenth runs clinic-ops with the BFS workers probing (#296 item 3.1 part 2).
         # Each line counts `compared/skipped/stopped` per twin: a call skipped over the twin's
         # cap, or stopped at a limit of the run, passed unchecked (claim T14 of
         # docs/theory/claims.md), so the step fails on such a call in a run and twin
@@ -496,14 +496,18 @@ jobs:
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify samples/formal-verification/quantifier_guard.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # The symbolic engine runs only under `RDRA_ISH_SYMBOLIC` (docs/design/symbolic-engine.md
-          # stages 1.1 to 1.3): this run holds its set of each cone to explicit BFS's
-          # (`symbolic_set`), and the readers of the two cones it decides to explicit BFS's run
-          # (`symbolic_readers`). The sample step below runs every sample with it too, reduced
-          # cones included.
-          RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_SYMBOLIC=1 target/release/rdra-ish verify --no-prove samples/formal-verification/min_card_unmet.rdra 2>&1 >/dev/null \
-            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          # stages 1.1 to 1.4): these runs hold its set of each cone to explicit BFS's
+          # (`symbolic_set`), and the readers of the cones it decides to explicit BFS's run
+          # (`symbolic_readers`): min_card_unmet's two plain cones, and a reduced cone of
+          # cone_fold_key_dropped (`symbolic_reduced_readers`). The sample step below runs every
+          # sample with it too, reduced cones included.
+          for model in samples/formal-verification/min_card_unmet.rdra \
+                       crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra; do
+            RDRA_ISH_SHADOW_STATS=1 RDRA_ISH_SYMBOLIC=1 target/release/rdra-ish verify --no-prove "$model" 2>&1 >/dev/null \
+              | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
+          done
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 12
+          test "$(wc -l < shadow-stats.txt)" -eq 13
           python3 - <<'EOF'
           import collections, re
           runs = []

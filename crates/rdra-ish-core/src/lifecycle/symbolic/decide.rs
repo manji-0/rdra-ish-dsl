@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use crate::lifecycle::cone::Target;
 use crate::lifecycle::explore::{store_bytes, Caps, Checks, Shape, MOST_STATES};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, StateModelFindings, ValueWitness};
-use crate::lifecycle::types::EntId;
+use crate::lifecycle::types::{ActId, EntId};
 use crate::lifecycle::TransitionSystem;
 
 use super::certify::Failed;
@@ -30,6 +30,8 @@ use super::read::{afters, arms, invariants, runs, set_run, witnesses, Reader, St
 pub(crate) enum Fallback {
     /// The run gathers entity views, which no reader reads (`check`, `states`).
     Views,
+    /// A reader would read an S action of a reduced cone (`reads_s_action`).
+    SAction,
     /// The run has a deadline: explicit BFS may stop at it.
     Deadline,
     /// A `can_reach` target, which no reader reads.
@@ -54,13 +56,18 @@ impl Fallback {
     pub(crate) fn before_engine(self) -> bool {
         matches!(
             self,
-            Fallback::Views | Fallback::Deadline | Fallback::Reach | Fallback::Shared
+            Fallback::Views
+                | Fallback::SAction
+                | Fallback::Deadline
+                | Fallback::Reach
+                | Fallback::Shared
         )
     }
 
     fn name(self) -> String {
         match self {
             Fallback::Views => "views".into(),
+            Fallback::SAction => "s_action".into(),
             Fallback::Deadline => "deadline".into(),
             Fallback::Reach => "can_reach".into(),
             Fallback::Shared => "shared".into(),
@@ -210,6 +217,9 @@ fn decide_in(
     if *checks == Checks::All && !caps.stop_when_all_violated {
         return Err(Fallback::Shared);
     }
+    if reads_s_action(whole, sys, targets) {
+        return Err(Fallback::SAction);
+    }
     let mut reached = reach(sys, Budget::RUN).map_err(Fallback::GaveUp)?;
     let count = usize::try_from(reached.count).unwrap_or(usize::MAX);
     if count > caps.states.min(MOST_STATES) {
@@ -254,6 +264,40 @@ fn decide_in(
         bound: store_bytes(count as u64, sys.width, edges, shape),
         certified,
     })
+}
+
+/// Whether a reader of `targets`, ids of `whole`, would read the moves of an S action of `sys`,
+/// a reduced cone: explicit BFS labels a class move with the S action that ends its path, which
+/// the engine's class group does not tell apart. The checks a reduced cone keeps step on T
+/// actions only (`drop_unreadable_checks`), and an S action writes no T entity, so no sample or
+/// corpus case reads one; this keeps it so.
+fn reads_s_action(whole: &TransitionSystem, sys: &TransitionSystem, targets: &[Target]) -> bool {
+    use crate::lifecycle::types::Effect;
+    let Some(r) = sys.reduction() else {
+        return false;
+    };
+    let skipped = |act: &ActId| r.skips(*act);
+    let entity = |e: EntId| {
+        let e = sys.local_entity(whole.entity(e).key);
+        // `runs` reads the actions `kept_actions` keeps; `arms`, those with an arm on e.
+        sys.kept_actions(e).any(|a| skipped(&a))
+            || (sys.action_ids()).filter(skipped).any(|a| {
+                let action = &sys.actions[a.index()];
+                (action.effects.iter()).any(|effect| match effect {
+                    Effect::Transition { param, .. } | Effect::Choose { param, .. } => {
+                        action.params[usize::from(*param)].entity == e
+                    }
+                    _ => false,
+                })
+            })
+    };
+    // `afters` and the vacuity of an assert read the steps of each assert.
+    let steps = (sys.after.iter()).any(|a| a.steps.iter().any(|s| skipped(&s.act)));
+    steps
+        || targets.iter().any(|t| match t {
+            Target::Entity(e) => entity(*e),
+            _ => false,
+        })
 }
 
 /// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`;

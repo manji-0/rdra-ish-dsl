@@ -96,11 +96,13 @@ Decided 2026-12-06 (#256):
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is
     labelled as explicit BFS labels its edge (`moves_of_into`). A T action's moves are its
-    group's, the recanon included. An S action's moves are the class moves it labels: the
-    class group's moves whose binding starts with its index. The checks a reduced cone keeps
-    read T and `obs`, and their steps are T actions (`drop_unreadable_checks`), so no reader
-    of the samples reads an S action. The deadlock check takes every relation, the class
-    moves' and the recanon groups' included, as `leave_cells` takes every edge.
+    group's, the recanon included. Explicit BFS labels a class move with the S action that
+    ends its path; the engine's class group does not tell these apart, so a cone where a reader
+    would read an S action runs explicitly (`fallback=s_action`). None does on the samples or
+    the corpus: the checks a reduced cone keeps step on T actions only
+    (`drop_unreadable_checks`), and an S action writes no T entity. The deadlock check takes
+    every relation, the class moves' and the recanon groups' included, as `leave_cells` takes
+    every edge.
 
 ## When the engine decides and when it falls back
 
@@ -114,6 +116,7 @@ other case it hands the cone to explicit BFS, which then runs as today.
 | A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
 | The count exceeds `--max-states` | Explicit BFS, which stops and prints `not decided`. |
 | Explicit BFS might reach the memory limit | Explicit BFS. See [the memory rule](#memory). |
+| A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
@@ -164,18 +167,32 @@ the set so far:
 - **No node term.** Saturation's nodes cost 0.9 to 2.3 µs each, but food-permit-ops'
   winning cone of 4.8 M states makes more nodes than its count in its early rounds, so a node
   term stops it.
-- **What it stops.** Replayed on every cone of the six samples, it stops each cone the engine
-  lost by more than twice and no cone it won. Halving or doubling any weight, the slack or the
-  rate of explicit BFS changes the verdict on no cone where either side won by more than twice.
-  It stops cones that would pass the call budget too, sooner: insurance-claim-ops' reduced
-  cones of 0.8 to 4.6 M states after 5 to 10 ms rather than 58 to 162 ms. On the samples the
-  stopped cones cost 4 to 40 ms each before they fall back.
+- **What it stops.** Replayed on every cone of the six samples, it stops every cone where
+  the engine took over 10 ms and lost. It stops no cone where the engine won by more than a few
+  percent: the two cones near the line are ties, microblog-oidc's reduced cone of 59,949 states
+  (stopped; 128 against 131 ms) and insurance-claim-ops' of 39,205 (decided; 35 against
+  36 ms). A stopped cone costs the engine 4 to 40 ms before it falls back.
+- **What it lets through.** The slack admits small losers, each at up to about 7 ms of engine
+  time: patent-ops' reduced cone of 549 states (7.6 against 0.4 ms explicit) and clinic-ops'
+  six small reduced cones (26 ms of engine time against 3 ms explicit, in all).
+- **Sensitivity.** Halving or doubling one weight, the slack or the rate of explicit BFS
+  flips the verdict on five cones, all near the line:
+  - food-permit-ops' reduced cone of 23,601 states (114 against 25 ms) passes at twice the
+    rate of explicit BFS;
+  - clinic-ops' plain cone of 78,752 states, which the engine decides in 28 ms, stops at twice
+    the weight of a projection, as does its plain cone of 315 states, also at half the slack;
+  - patent-ops' cone of 549 stops at half the weight of a cell or half the slack;
+  - insurance-claim-ops' tie of 39,205 stops at three of them.
+- **The call budget too.** The guard stops cones that would pass the call budget, sooner:
+  insurance-claim-ops' reduced cones of 0.8 to 4.6 M states after 5 to 10 ms rather than 58
+  to 162 ms.
 
 ## Soundness
 
 - **Twin.** Explicit BFS is the engine's twin under the `shadow` feature. A give-up past a limit
-  (budget, nodes, count) passes; any other give-up on a cone explicit BFS completed fails the
-  run, since it means the learned moves disagree with explicit BFS's. Otherwise the engine's set and
+  (budget, cost guard, nodes, count) passes; any other give-up on a cone explicit BFS
+  completed fails the run, since it means the learned moves disagree with explicit BFS's. A
+  cone the cost guard stops has no set to compare. Otherwise the engine's set and
   count must equal explicit BFS's, and each reader's verdict must equal the explicit one.
   CLAUDE.md treats a reference that costs a second whole BFS as no twin. Here the explicit
   path is the twin itself, and it already runs in the `shadow` job.

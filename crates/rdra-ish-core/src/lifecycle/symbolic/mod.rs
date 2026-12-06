@@ -8,10 +8,11 @@
 //! The engine runs only under `RDRA_ISH_SYMBOLIC` (`enabled`). A cone, plain or reduced, that
 //! the engine finishes within its budget and cost guard (`learn::Budget`), whose checks the
 //! readers all read, whose set passes its certificate, with no finding, is decided from the set
-//! and runs no BFS (`decide`); every other cone runs explicitly, with the engine beside it when
-//! the engine did not try it (`beside`). A `shadow` build holds the set, the count and each reader's verdict
-//! to the explicit run's; the twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each
-//! cone prints one line to stderr: whether the engine decided it or why not, and its time.
+//! and runs no BFS (`decide`); every other cone runs explicitly. Under `RDRA_ISH_SYMBOLIC_STATS`
+//! or in a `shadow` build the engine also runs beside a cone it did not try (`beside`). A
+//! `shadow` build holds the set, the count and each reader's verdict to the explicit run's; the
+//! twin is explicit BFS itself. Under `RDRA_ISH_SYMBOLIC_STATS` each cone prints one line to
+//! stderr: whether the engine decided it or why not, and its time.
 
 mod certify;
 mod deadlock;
@@ -36,10 +37,11 @@ pub(crate) use decide::{decide, fell_back};
 
 /// The most projections the engine asks of the move generator on one system before it gives
 /// up on it: each is two calls of `each_raw_move` on one action. On the samples (#256) the
-/// cones where the engine gains took 7.5 k to 17 k projections on 1 to 5 M states, and those
-/// where it loses, insurance-claim-ops' reduced cones, 570 k to 605 k. At about 5.3 µs a
-/// projection the engine gives up within about 0.27 s. A count of calls does not depend on the
-/// machine; a count of nodes does not tell the two kinds of cone apart.
+/// cones where the engine gains took 7.5 k to 17 k projections on 1 to 5 M states (and
+/// microblog-oidc's reduced cone of 59,949 states, a tie, 44 k), and those where it loses,
+/// insurance-claim-ops' reduced cones, 570 k to 605 k. A count of calls does not depend on the
+/// machine; a count of nodes does not tell the two kinds of cone apart. The cost guard
+/// (`learn::over_cost`) stops most losing cones well before the budget.
 pub(crate) const CALL_BUDGET: usize = 50_000;
 
 /// Whether the engine runs: `RDRA_ISH_SYMBOLIC` is set. Off by default.
@@ -54,8 +56,12 @@ fn stats() -> bool {
 }
 
 /// The engine run beside `run`, a cone's explicit run that took `explicit`, plain or reduced.
-/// It runs on a run that completed; a cone explicit BFS stopped on it leaves alone.
+/// It runs on a run that completed; a cone explicit BFS stopped on it leaves alone. Only the
+/// stats line and the `shadow` twin read what it finds, so without either it does not run.
 pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
+    if !stats() && !cfg!(feature = "shadow") {
+        return;
+    }
     let ts = &run.system;
     let reduced = ts.reduction().is_some();
     if !run.complete {

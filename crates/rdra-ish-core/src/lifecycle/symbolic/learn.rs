@@ -62,12 +62,13 @@ pub(crate) enum GaveUp {
 /// about 2 (two calls of the move generator; 0.4 to 4.7 across cones), a cell of a relation
 /// about 1/40 (`relation` builds every relation again each round; 26 ns, steady across
 /// cones), and explicit BFS about 1 a state (0.3 to 2.3). The slack lets every cone spend
-/// about 5 ms before the guard compares. On the six large samples it stops every cone where
-/// the engine lost by more than twice (clinic-ops' reduced cones of 8,723 and 38,533 states
-/// among them) within 4 to 40 ms, and no cone where it won; halving or doubling any weight
-/// changes the verdict on no cone where either side won by twice. The diagram's nodes are no
-/// term: food-permit-ops' winning cone of 4.8 M states makes 129 k of them, more than its
-/// count in its early rounds.
+/// about 5 ms before the guard compares. On the six large samples it stops, within 4 to 40 ms,
+/// every cone where the engine took over 10 ms and lost (clinic-ops' reduced cones of 8,723
+/// and 38,533 states among them), and no cone where the engine won by more than a few percent.
+/// The slack lets small losers through, at up to about 7 ms each. The cones whose verdict a
+/// halved or doubled weight flips are listed in docs/design/symbolic-engine.md ("The cost
+/// guard"). The diagram's nodes are no term: food-permit-ops' winning cone of 4.8 M states
+/// makes 129 k of them, more than its count in its early rounds.
 fn over_cost(calls: u128, relwork: u128, count: u128) -> bool {
     const SLACK: u128 = 5_000;
     2 * calls + relwork / 40 > SLACK + count

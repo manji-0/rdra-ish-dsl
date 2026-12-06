@@ -10,11 +10,11 @@
 //! R, the moves that write nothing included. A cell outside the projection is one the move
 //! leaves as it is and the reader does not read, so a source and its successor agree on it.
 //!
-//! On a reduced system R is the reduced run's set, and a move is one of the reduced move
-//! function's, as explicit BFS labels its edges (`moves_of_into`): a T action's moves are its
-//! group's, recanon included, and an S action's are the class moves it labels, the class
-//! group's moves whose binding starts with its index (`learn::moves`). An S action that labels
-//! no class move does not run, there as here.
+//! On a reduced system R is the reduced run's set, and an action's moves are those explicit BFS
+//! labels with it (`moves_of_into`): a T action's are its group's, the recanon included. The
+//! class moves, which explicit BFS labels with S actions, stand in no action's moves here:
+//! `decide` lets no reader read an S action (`Fallback::SAction`). They count in `most_moves`,
+//! and the deadlock reader reads them through the relations.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -93,23 +93,10 @@ struct ActMoves<'a> {
 pub(super) struct View<'a> {
     pub(super) ts: &'a TransitionSystem,
     r: &'a Reached,
-    /// Per action, its moves.
+    /// Per action, its moves: on a reduced system, a T action's.
     acts: Vec<ActMoves<'a>>,
     /// Per group, per projection onto its reads, how many moves it has.
     per_key: Vec<FastMap<&'a [u8], u64>>,
-}
-
-/// The action a move of group `g`, with binding `params`, is labelled with, and the action's
-/// params: a class move's binding is its action's index and then its params (`learn::moves`).
-fn label<'a>(r: &Reached, g: usize, params: &'a [u8]) -> (ActId, &'a [u8]) {
-    match r.groups[g].0 {
-        Some(act) => (act, params),
-        None => {
-            let (at, rest) = params.split_at(4);
-            let at = u32::from_le_bytes(at.try_into().expect("four bytes"));
-            (ActId::at(at as usize), rest)
-        }
-    }
 }
 
 impl<'a> View<'a> {
@@ -118,7 +105,9 @@ impl<'a> View<'a> {
         let mut per_key: Vec<FastMap<&[u8], u64>> =
             (0..r.groups.len()).map(|_| HashMap::default()).collect();
         let mut add = |g: usize, params: &'a [u8], key: &'a [u8], written: &'a [usize], values| {
-            let (act, params) = label(r, g, params);
+            *per_key[g].entry(key).or_default() += 1;
+            // The class moves are no action's (`Fallback::SAction`).
+            let Some(act) = r.groups[g].0 else { return };
             let a = &mut acts[act.index()];
             a.group = g;
             a.by_key
@@ -126,7 +115,6 @@ impl<'a> View<'a> {
                 .or_default()
                 .push((params, written, values));
             a.writes.extend_from_slice(written);
-            *per_key[g].entry(key).or_default() += 1;
         };
         for e in &r.events {
             for (key, values) in &e.tuples {
@@ -157,7 +145,18 @@ impl<'a> View<'a> {
 
     /// Whether some state of R has a move of `act`, one that writes nothing included.
     pub(super) fn runs(&self, act: ActId) -> bool {
+        self.no_s_action(act);
         !self.acts[act.index()].by_key.is_empty()
+    }
+
+    /// `decide` lets no reader read an S action of a reduced system, whose moves are the class
+    /// moves it labels (`Fallback::SAction`).
+    fn no_s_action(&self, act: ActId) {
+        debug_assert!(
+            !self.ts.reduction().is_some_and(|r| r.skips(act)),
+            "a reader read the S action {}",
+            self.ts.actions[act.index()].name
+        );
     }
 
     /// R on `cells`: its distinct rows, each filled into a whole state.
@@ -209,6 +208,7 @@ impl<'a> View<'a> {
         extra: &[usize],
         mut f: impl FnMut(&StateSlice, &[u8], &StateSlice) -> bool,
     ) -> Result<bool, Stop> {
+        self.no_s_action(act);
         let a = &self.acts[act.index()];
         if a.by_key.is_empty() {
             return Ok(false);
