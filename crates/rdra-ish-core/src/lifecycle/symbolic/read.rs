@@ -181,15 +181,20 @@ impl<'a> View<'a> {
                             })
                             .collect();
                         let mut key = Vec::new();
+                        let mut seen: Vec<Mv> = Vec::new();
                         (rows.iter())
                             .map(|row| {
-                                (groups.iter().zip(&at))
-                                    .map(|((_, by_key), at)| {
-                                        key.clear();
-                                        key.extend(at.iter().map(|&i| row[i]));
-                                        by_key.get(&key[..]).map_or(0, |m| m.len() as u64)
-                                    })
-                                    .sum::<u64>()
+                                seen.clear();
+                                for ((_, by_key), at) in groups.iter().zip(&at) {
+                                    key.clear();
+                                    key.extend(at.iter().map(|&i| row[i]));
+                                    for mv in by_key.get(&key[..]).into_iter().flatten() {
+                                        if !seen.contains(mv) {
+                                            seen.push(*mv);
+                                        }
+                                    }
+                                }
+                                seen.len() as u64
                             })
                             .max()
                             .unwrap_or(0)
@@ -276,14 +281,23 @@ impl<'a> View<'a> {
         cells.extend_from_slice(&a.writes);
         cells.extend_from_slice(extra);
         let mut key = Vec::new();
+        let mut seen: Vec<Mv> = Vec::new();
         for s in self.states(&cells)? {
+            seen.clear();
             for (g, by_key) in &a.groups {
                 key.clear();
                 key.extend(self.r.groups[*g].1.iter().map(|&c| s.0[c]));
                 let Some(moves) = by_key.get(&key[..]) else {
                     continue;
                 };
-                for &(params, written, values) in moves {
+                for &mv @ (params, written, values) in moves {
+                    // Two ways of one binding can make the same move (`lift.rs`).
+                    if a.groups.len() > 1 {
+                        if seen.contains(&mv) {
+                            continue;
+                        }
+                        seen.push(mv);
+                    }
                     let mut t = s.clone();
                     for (&c, &v) in written.iter().zip(values) {
                         t.0[c] = v;

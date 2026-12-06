@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, VecDeque};
 use super::certify::{certify, Failed};
 use super::learn::{reach, reach_with, Budget, GaveUp, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
+use super::read::View;
 use super::saturate::{Rels, Sat};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
 
@@ -204,7 +205,7 @@ fn system(rel: &str) -> TransitionSystem {
 /// every state BFS stores.
 #[test]
 fn the_engine_reaches_what_explicit_bfs_reaches() {
-    let (mut finished, mut split, mut refined) = (0, 0, 0);
+    let (mut finished, mut split, mut refined, mut lifted) = (0, 0, 0, 0);
     for rel in [
         "samples/formal-verification/order.rdra",
         "samples/formal-verification/quantifier_guard.rdra",
@@ -213,13 +214,23 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         "samples/formal-verification/deadlock.rdra",
         "samples/formal-verification/one_to_one_shared.rdra",
         "samples/formal-verification/counting_rules.rdra",
+        // Guards with an `Exists` the engine lifts (`lift.rs`).
+        "crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra",
     ] {
         let ts = system(rel);
         let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
         assert!(run.complete, "{rel}");
-        // `reach`'s own groups; groups split on the way, after some of their moves were
-        // learned; and every action split into groups per binding from the start.
-        for refine in [Refine::Asked(SPLIT_AT), Refine::Asked(2), Refine::Always] {
+        // One group per action; `reach`'s own groups; groups split on the way, after some of
+        // their moves were learned; and every action split into groups per binding and ways
+        // from the start. Each reads the same most moves of a state (`most_moves`).
+        let mut most = Vec::new();
+        for refine in [
+            Refine::Never,
+            Refine::Asked(SPLIT_AT),
+            Refine::Asked(2),
+            Refine::Always,
+        ] {
             let budget = Budget::calls(super::CALL_BUDGET);
             let reached = match reach_with(&ts, budget, refine) {
                 Ok(r) => r,
@@ -231,16 +242,27 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
                 assert!(reached.contains(&s.0), "{rel} {refine:?}: state {i}");
             }
             assert_eq!(certify(&ts, &reached), Ok(()), "{rel} {refine:?}");
+            most.push(View::new(&ts, &reached).most_moves());
             match refine {
                 Refine::Asked(2) => split += reached.refined,
-                Refine::Always => refined += reached.refined,
+                Refine::Always => {
+                    refined += reached.refined;
+                    lifted += reached.lifted;
+                }
                 _ => {}
             }
         }
+        assert!(
+            most.iter().all(|&m| m == most[0]),
+            "{rel}: most moves {most:?}"
+        );
         finished += 1;
     }
-    assert_eq!(finished, 7);
-    assert!(split > 0 && refined > 0);
+    assert_eq!(finished, 9);
+    assert!(
+        split > 0 && refined > 0 && lifted > 0,
+        "{split} {refined} {lifted}"
+    );
 }
 
 /// Past its budget of projections the engine gives up on a system; within it, it finishes.
@@ -271,41 +293,56 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
     use super::learn::reach_refined;
     use super::meter::Part;
     use crate::memory::{MemoryPool, MemorySize};
-    let ts = system("samples/formal-verification/order.rdra");
     let budget = Budget::calls(super::CALL_BUDGET);
     let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
-    // `reach`'s own groups; groups split on the way, whose learned moves are forgotten; and
-    // groups per binding from the start: each is charged alike.
-    for refine in [Refine::Asked(SPLIT_AT), Refine::Asked(2), Refine::Always] {
-        let reach = |memory| reach_refined(&ts, budget, refine, memory, &mut 0);
-        let alone = reach(None).expect("within the budget");
-        assert_eq!(
-            alone.refined > 0,
-            refine != Refine::Asked(SPLIT_AT),
-            "{refine:?}"
-        );
-        let most = alone.meter().most();
-        for part in Part::ALL.into_iter().filter(|p| *p != Part::Partition) {
-            assert!(
-                alone.meter().peak_of(part) > 0,
-                "{refine:?}: {part:?} counted nothing"
+    let (mut refined, mut lifted) = (0, 0);
+    for rel in [
+        "samples/formal-verification/order.rdra",
+        "samples/formal-verification/quantifier_guard.rdra",
+        "samples/formal-verification/int_stock.rdra",
+        "samples/formal-verification/now_coupon.rdra",
+        // Guards with an `Exists` the engine lifts (`lift.rs`).
+        "crates/rdra-ish-cli/tests/engine_corpus/z3_needs_exists.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra",
+    ] {
+        let ts = system(rel);
+        // `reach`'s own groups; groups split on the way, whose learned moves are forgotten;
+        // and groups per binding and way from the start: each is charged alike.
+        for refine in [Refine::Asked(SPLIT_AT), Refine::Asked(2), Refine::Always] {
+            let reach = |memory| reach_refined(&ts, budget, refine, memory, &mut 0);
+            let alone = reach(None).expect("within the budget");
+            if refine != Refine::Asked(SPLIT_AT) {
+                refined += alone.refined;
+                lifted += alone.lifted;
+            }
+            let most = alone.meter().most();
+            for part in Part::ALL.into_iter().filter(|p| *p != Part::Partition) {
+                assert!(
+                    alone.meter().peak_of(part) > 0,
+                    "{rel} {refine:?}: {part:?} counted nothing"
+                );
+            }
+            drop(alone);
+            let room = pool(most);
+            let fits = reach(Some(room)).expect("in a pool of the most it held");
+            assert_eq!(fits.meter().most(), most, "{rel} {refine:?}");
+            assert!(room.held() >= most);
+            drop(fits);
+            assert_eq!(room.held(), 0, "{rel} {refine:?}");
+            let short = pool(most - 1);
+            assert_eq!(
+                reach(Some(short)).err(),
+                Some(GaveUp::Memory),
+                "{rel} {refine:?}"
+            );
+            assert_eq!(
+                short.held(),
+                0,
+                "{rel} {refine:?}: the engine gives its charge back when it gives up"
             );
         }
-        drop(alone);
-        let room = pool(most);
-        let fits = reach(Some(room)).expect("in a pool of the most it held");
-        assert_eq!(fits.meter().most(), most, "{refine:?}");
-        assert!(room.held() >= most);
-        drop(fits);
-        assert_eq!(room.held(), 0, "{refine:?}");
-        let short = pool(most - 1);
-        assert_eq!(reach(Some(short)).err(), Some(GaveUp::Memory), "{refine:?}");
-        assert_eq!(
-            short.held(),
-            0,
-            "{refine:?}: the engine gives its charge back when it gives up"
-        );
     }
+    assert!(refined > 0 && lifted > 0, "{refined} {lifted}");
 }
 
 /// The partition's stores are charged to the pool with the set they refine: in a pool of the

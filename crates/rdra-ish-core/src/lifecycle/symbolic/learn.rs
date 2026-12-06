@@ -38,6 +38,7 @@ use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
 use crate::memory::MemoryPool;
 
+use super::lift::{ways, Way};
 use super::mdd::Mdd;
 use super::meter::{boxed, table, vec, Meter, Part, Slot};
 use super::order::force;
@@ -91,7 +92,7 @@ impl Kind {
     /// The action whose steps the group asks; the class moves have none.
     fn act(&self) -> Option<ActId> {
         match self {
-            Kind::Step(a) | Kind::Bound(a, _) | Kind::Recanon(a) => Some(*a),
+            Kind::Step(a) | Kind::Bound(a, _) | Kind::Lifted(a, ..) | Kind::Recanon(a) => Some(*a),
             Kind::Class => None,
         }
     }
@@ -136,8 +137,10 @@ pub(super) struct Reached {
     /// What the projections asked and the moves learned hold of the meter, which the diagram
     /// and the relations count too: the set's charge lasts while it is read.
     pub(super) held: [Slot; 2],
-    /// The actions whose steps were learned one binding at a time (`refine`).
+    /// The actions split into groups per binding, or per binding and way (`Refine`).
     pub(super) refined: usize,
+    /// Of those, the bindings split into their ways (`lift.rs`).
+    pub(super) lifted: usize,
 }
 
 impl Reached {
@@ -167,8 +170,11 @@ enum Kind {
     /// One action's steps as they are: an action of a plain system, or a T action of a
     /// reduced one whose steps leave the class where it is.
     Step(ActId),
-    /// The steps of a `Step` action at one binding, its params' slots (`refine`).
+    /// The steps of a `Step` action at one binding, its params' slots (`Refine`).
     Bound(ActId, Bytes),
+    /// The steps of a `Step` action at one binding whose guards hold one way, its witnesses
+    /// fixed (`lift::Way`), labelled with the binding alone.
+    Lifted(ActId, Bytes, Box<Way>),
     /// A T action's steps, each successor that changes the inputs of S moved to the
     /// representative of the class it enters (`Reduction::recanon`).
     Recanon(ActId),
@@ -232,6 +238,43 @@ fn per_binding(ts: &TransitionSystem, act: ActId, layout: &Layout) -> Option<Vec
         .collect();
     Some(groups)
 }
+
+/// The groups `Step` action `act` splits into: one per binding (`per_binding`), each split
+/// into one per way its guards hold (`lift::ways`, the same at every binding) reading the
+/// cells of its way (`Way::cells`) by descending level; and how many bindings were split into
+/// ways. The bindings are left whole when the guards have one way or the groups would pass
+/// `MOST_PARTS`; `None` past `MOST_BINDINGS` bindings.
+fn parts_of(ts: &TransitionSystem, act: ActId, layout: &Layout) -> Option<(Vec<Group>, usize)> {
+    let bound = per_binding(ts, act, layout)?;
+    let action = &ts.actions[act.index()];
+    let ways = (ways(ts, action, MOST_WAYS))
+        .filter(|ways| ways.len().saturating_mul(bound.len()) <= MOST_PARTS);
+    let Some(ways) = ways else {
+        return Some((bound, 0));
+    };
+    let mut out = Vec::with_capacity(ways.len() * bound.len());
+    for part in &bound {
+        let Kind::Bound(_, b) = &part.kind else {
+            unreachable!("per_binding makes Bound groups")
+        };
+        for way in &ways {
+            let mut reads = way.cells(ts, action, b);
+            layout.top_down(&mut reads);
+            out.push(Group {
+                kind: Kind::Lifted(act, b.clone(), Box::new(way.clone())),
+                reads,
+                asked: HashSet::default(),
+            });
+        }
+    }
+    Some((out, bound.len()))
+}
+
+/// The most groups one action splits into, its bindings times its ways.
+const MOST_PARTS: usize = 4096;
+
+/// The most ways of one action at one binding for the engine to learn them apart.
+const MOST_WAYS: usize = 64;
 
 /// Every binding of params with `sizes` slots each, the last param varying fastest, as
 /// `TransitionSystem::bindings` lists them.
@@ -482,14 +525,15 @@ pub(super) fn reach_refined(
     for g in &mut groups {
         layout.top_down(&mut g.reads);
     }
-    let mut refined = 0;
+    let (mut refined, mut lifted) = (0, 0);
     if refine == Refine::Always {
         let mut out = Vec::with_capacity(groups.len());
         for g in groups {
             match g.kind {
-                Kind::Step(act) => match per_binding(ts, act, &layout) {
-                    Some(parts) => {
+                Kind::Step(act) => match parts_of(ts, act, &layout) {
+                    Some((parts, ways)) => {
                         refined += 1;
+                        lifted += ways;
                         out.extend(parts);
                     }
                     None => out.push(g),
@@ -567,13 +611,13 @@ pub(super) fn reach_refined(
                 let Kind::Step(act) = groups[gi].kind else {
                     unreachable!("only a Step group is weighed")
                 };
-                if let Some(parts) = per_binding(ts, act, &layout) {
+                if let Some((parts, ways)) = parts_of(ts, act, &layout) {
                     let level_of = &layout.level_of;
                     // The parts' projections are metered as the group's are; one the pool
                     // refused, or past the node cap, stops the engine.
                     let split = split(&m, cur, rows, &parts, level_of, &mut scratch);
                     if split.ok_or_else(stopped)? {
-                        // The group's moves are learned again, one binding at a time.
+                        // The group's moves are learned again, one binding or way at a time.
                         learner.forget(gi);
                         let mut parts = parts.into_iter();
                         groups[gi] = parts.next().expect("an action has a binding");
@@ -583,6 +627,7 @@ pub(super) fn reach_refined(
                             weigh_at.push(u128::MAX);
                         }
                         refined += 1;
+                        lifted += ways;
                         // What the group learned and asked is gone: the slots shrink.
                         refused(learned_slot.set(learner.bytes()))?;
                         refused(asked_slot.set(asked_bytes(&groups)))?;
@@ -607,7 +652,7 @@ pub(super) fn reach_refined(
                 }
                 fresh += 1;
                 match g.kind {
-                    Kind::Step(_) | Kind::Bound(..) => {}
+                    Kind::Step(_) | Kind::Bound(..) | Kind::Lifted(..) => {}
                     Kind::Recanon(_) => recanon_calls += 1,
                     Kind::Class => class_calls += 1,
                 }
@@ -685,6 +730,7 @@ pub(super) fn reach_refined(
         relwork,
         held: [asked_slot, learned_slot],
         refined,
+        lifted,
     })
 }
 
@@ -867,6 +913,14 @@ fn moves(
             scratch,
             None,
             |_, params, next| out.push((params.into(), next.0.clone())),
+        ),
+        Kind::Lifted(act, binding, way) => ts.each_lifted_move(
+            *act,
+            binding,
+            &|g, s, next| way.holds(ts, binding, g, s, next),
+            s,
+            scratch,
+            |params, next| out.push((params.into(), next.0.clone())),
         ),
         Kind::Bound(act, binding) => {
             ts.each_bound_move(*act, binding, s, scratch, |params, next| {
