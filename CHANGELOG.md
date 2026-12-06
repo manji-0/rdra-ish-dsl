@@ -214,6 +214,12 @@
   classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
   explicitly until it stops there. A cone up to that count prints what it printed before.
 
+- `verify`'s safety pass also decides from the symbolic engine's set a safety cone that no
+  entity cone shares, once the engine counts it past 4294967295 states, with every check
+  holding and none vacuous. Such a cone printed `not decided` at the memory limit and now
+  prints `ok (<count> states)`. A cone that may run up to instance symmetry or has a havoc
+  split runs as before, and a cone up to that count prints what it printed before.
+
 - The default memory limits rise: `check`, `states` and the generators run within `6GiB`
   (was `4GiB`), and `verify` within `20GiB` (was `16GiB`; BFS takes `10GiB` of it under
   `--with-tlc`). `memory` under `[check]` or `[verify]` in `rdra.toml`, and `--memory`, still
