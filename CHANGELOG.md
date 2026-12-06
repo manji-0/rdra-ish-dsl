@@ -189,6 +189,12 @@
   have more room: a model whose cone stops at `--memory` with the engine off may finish with
   it on.
 
+- `verify`'s symbolic engine decides a cone past 4294967295 states (`u32::MAX`), the most one
+  explicit BFS run numbers, and prints its whole count under `RDRA_ISH_SYMBOLIC_STATS`. Such a
+  cone stopped at that limit or at `--memory` before; with the engine off it still does. A
+  `--max-states` above `u32::MAX` now bounds the cones the engine decides, and one under a
+  cone's count leaves that cone to explicit BFS, which stops there as before.
+
 - The default memory limits rise: `check`, `states` and the generators run within `6GiB`
   (was `4GiB`), and `verify` within `20GiB` (was `16GiB`; BFS takes `10GiB` of it under
   `--with-tlc`). `memory` under `[check]` or `[verify]` in `rdra.toml`, and `--memory`, still

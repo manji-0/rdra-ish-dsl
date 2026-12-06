@@ -8,9 +8,14 @@
 //! target's findings are the readers'. In every other case (`Fallback`) the cone runs
 //! explicitly and prints what it printed before.
 //!
-//! A `shadow` build runs explicit BFS beside every cone the engine finishes, holds the set and
-//! the count to it (`super::twin`), and each reader's verdict to the explicit run's, both ways:
-//! a finding one sees the other sees.
+//! The engine decides a cone up to `--max-states` (`Caps::states`) states, past `MOST_STATES`
+//! too, the most explicit BFS numbers: such a cone's count prints in full, where explicit BFS
+//! would have stopped at that limit.
+//!
+//! A `shadow` build runs explicit BFS beside every cone the engine finishes up to `MOST_STATES`
+//! states, holds the set and the count to it (`super::twin`), and each reader's verdict to the
+//! explicit run's, both ways: a finding one sees the other sees. A cone past `MOST_STATES` has
+//! no twin, since explicit BFS cannot run it to its end; the twin counts it as skipped.
 
 use std::time::{Duration, Instant};
 
@@ -41,7 +46,7 @@ pub(crate) enum Fallback {
     Shared,
     /// The engine gave up.
     GaveUp(GaveUp),
-    /// Explicit BFS stops at the state cap.
+    /// The count passes the state cap (`--max-states`), where explicit BFS stops.
     StateCap,
     /// A reader's projection was too wide.
     Wide,
@@ -85,12 +90,14 @@ impl Fallback {
 /// A cone the engine decided: its count, each entity target's findings, and a bound on the
 /// store explicit BFS would have held, which its caller holds to the memory limit.
 pub(crate) struct Decided {
+    /// At most `Caps::states`, and past `MOST_STATES` when the set is.
     pub(crate) count: usize,
     /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
     pub(crate) entities: Vec<(EntId, StateModelFindings)>,
     /// `store_bytes` at the count, the most moves a state has, and the widest shape: never
-    /// under what explicit BFS's store counts at its end.
-    pub(crate) bound: u64,
+    /// under what explicit BFS's store counts at its end. `None` past `MOST_STATES` states,
+    /// where explicit BFS stops at any memory limit, so that no store bounds what it decides.
+    pub(crate) bound: Option<u64>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
 }
@@ -221,10 +228,12 @@ fn decide_in(
         return Err(Fallback::SAction);
     }
     let mut reached = reach(sys, Budget::RUN).map_err(Fallback::GaveUp)?;
-    let count = usize::try_from(reached.count).unwrap_or(usize::MAX);
-    if count > caps.states.min(MOST_STATES) {
+    // Compared before it narrows: a count past `usize` is past every cap.
+    if reached.count > caps.states as u128 {
         return Err(Fallback::StateCap);
     }
+    let count = usize::try_from(reached.count).expect("a count within the state cap");
+    let bfs_ends = count <= MOST_STATES;
     // The readers read a set that holds every reachable state, and nothing more once its count
     // is explicit BFS's.
     let cert = Instant::now();
@@ -234,7 +243,13 @@ fn decide_in(
     let all = cfg!(feature = "shadow");
     let (verdicts, most) = read(whole, sys, &mut reached, checks, targets, all);
     #[cfg(feature = "shadow")]
-    twin(whole, sys, caps, checks, targets, &reached, &verdicts);
+    match bfs_ends {
+        true => twin(whole, sys, caps, checks, targets, &reached, &verdicts),
+        false => crate::shadow::skipped(
+            crate::shadow::Twin::SymbolicReaders,
+            crate::shadow::Skip::OverCap,
+        ),
+    }
     if verdicts.wide {
         return Err(Fallback::Wide);
     }
@@ -261,7 +276,7 @@ fn decide_in(
     Ok(Decided {
         count,
         entities,
-        bound: store_bytes(count as u64, sys.width, edges, shape),
+        bound: bfs_ends.then(|| store_bytes(count as u64, sys.width, edges, shape)),
         certified,
     })
 }
