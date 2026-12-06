@@ -547,7 +547,7 @@ decides and the symmetric run does not decide the same way, `not decided` includ
 `rule_8_fails_a_check_symmetry_leaves_undecided` test both on canned output. Rule 1 in the
 harness reads the printed verdicts, so it inherits the run-time comparison above.
 
-**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 93 corpus cases).
+**Known disagreements [read].** The corpus has none: no case carries a `known` line (0 of 97 corpus cases).
 
 ## 3. Differential evidence
 
@@ -569,11 +569,11 @@ compares; what the test shows when it passes is [test].
 
 `cli/tests/engine_corpus.rs` over `cli/tests/engine_corpus/*.rdra` (T7).
 
-- **Inputs.** 93 cases with 224 `expect` lines; families `cap` 2, `cone` 16, `fair` 9,
+- **Inputs.** 97 cases with 228 `expect` lines; families `cap` 2, `classes` 4, `cone` 16, `fair` 9,
   `presence` 9, `safety` 27, `sym` 10, `width` 2, `z3` 18. One case (`cap_memory_limit`)
-  skips TLC. 39 cases carry a `bfs=` list.
+  skips TLC. 40 cases carry a `bfs=` list.
 - **Bounds.** TLC runs at the case's flags: 2 instances and Int `0..5` by default; 1 instance
-  in the seven cases with `--instance-count 1`; per-entity counts above 2 in three cases
+  in the ten cases with `--instance-count 1`; per-entity counts above 2 in three cases
   (`presence_per_entity_slots`: Loan and Room at 3 over `--instance-count 1`;
   `safety_count_per_entity`: Loan at 4, Shelf at 3; `sym_per_entity_bounds`: Room at 3,
   Booking at 2); one entity held at 1 instance (`--instances X=1`, the others at 2) in four
@@ -857,7 +857,7 @@ included, so they are lower bounds on that fraction.
 
 | Source | Native fault | Printer fault | TLC fault | Common-mode fault | Bounds and inputs |
 |---|---|---|---|---|---|
-| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 93 corpus cases, TLC at each case's flags and at the `bfs=` counts |
+| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 97 corpus cases, TLC at each case's flags and at the `bfs=` counts |
 | Corpus rules 1 to 3 | where TLC differs | where native differs | where native differs | no | as above |
 | Sample graph comparison | states, edges with params, initial states, safety verdicts | same | same | no | 40 roots, 1 and 2 instances, cones under 300,000 states |
 | Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
@@ -950,7 +950,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    ([print-time checks](#terms)) [runtime], so what remains of those two is a wrong
    `Reduction` and a renaming that the printer and the decoder share. A value the build wrapped past a
    byte, or a cone whose over-approximation reports a state the event order forbids as the
-   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 93 corpus cases with 224 `expect` lines, all hand-written, see these on the traps they name.
+   model's ([cones.md](./cones.md#safety-cones)), would be a fault of this kind. The 97 corpus cases with 228 `expect` lines, all hand-written, see these on the traps they name.
 
    For the builder, the reference interpreter (`crates/rdra-ish-core/src/semref/`) is a second check
    [test]. It reads a subset of the language from the `SemanticModel` without
@@ -1068,7 +1068,7 @@ the sections it cites, and carries the tag of the statements it rests on.
   modules. The decoder is the same code in the printing and in the comparison, so a
   consistent renaming is invisible (harmless) and a decoder that maps two TLC states to one
   native state would show as a count mismatch, which the comparison checks.
-- **External.** The inputs are 40 sample roots, 93 corpus cases, 23 temporal cases, the 36
+- **External.** The inputs are 40 sample roots, 97 corpus cases, 23 temporal cases, the 36
   `bfs_and_tlc_*` tests of `engine_equivalence.rs`, and 45 random models with TLC. The samples
   were written alongside the tools, so they exercise what the authors thought of. The random
   generator has a fixed shape (no counts, three to five entities).

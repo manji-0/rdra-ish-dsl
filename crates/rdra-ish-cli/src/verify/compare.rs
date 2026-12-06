@@ -46,6 +46,11 @@ pub(super) fn disagreements(
                 if (a, b) != (Some(Outcome::Counterexample), Some(Outcome::Counterexample)) {
                     continue;
                 }
+                // A cone decided on its value classes violates what the cone violates.
+                let native = match native {
+                    BfsCone::Classes { run: Some(run), .. } => &**run,
+                    _ => native,
+                };
                 let BfsCone::Ran { found, .. } = native else {
                     continue;
                 };

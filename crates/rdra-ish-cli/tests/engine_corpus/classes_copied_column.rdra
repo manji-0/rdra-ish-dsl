@@ -1,0 +1,35 @@
+// trap: value classes on a column a copy reads.
+// Answer creates a reply and copies the request's channel onto it, and the rule forbids a
+// reply by fax. The copy reads the request's channel slot against the reply's, and no literal
+// atom reads the request's channel, so a rewrite that counted only literal atoms would keep
+// web alone as the request's channel: no reply by fax, and the capped cone would print ok.
+// A copy is no literal atom, so value classes leave both columns whole: the cone stops at the
+// cap of 6 states before the fax reply, and stays not decided, while TLC finds the violation.
+// flags: --max-states 6 --instance-count 1
+// expect Forbidden_Reply_0: native=not_decided tlc=counterexample z3=unproved
+variation Channel "経路" {
+  web
+  mail
+  fax
+}
+
+entity Request "依頼" {
+  id: Int @pk
+  channel: Channel
+}
+
+entity Reply "回答" {
+  id: Int @pk
+  via: Channel
+}
+
+relate(Reply, Request, N:1)
+
+usecase Submit "受付"
+usecase Answer "回答"
+
+creates(Submit, Request)
+creates(Answer, Reply)
+sets(Answer, Reply.via == Request.channel)
+
+forbidden(Reply, via == fax)

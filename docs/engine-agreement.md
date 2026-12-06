@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 93 cases with 224 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 97 cases with 228 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -217,6 +217,10 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 |---|---|---|---|
 | `cap_memory_limit` | The memory limit stops a run partway, which must leave a check not decided, never ok | `--memory 2KiB` | `PaidShipsUnfair` nd, TLC none; `NoShip` cex, TLC none |
 | `cap_temporal_budget_zero` | `--temporal-budget 0` stops the whole-model run before it decides | `--temporal-budget 0` | `PaidShipsUnfair` nd; `PaidShips` ok |
+| `classes_choice_lumped` | Value classes decide a safety cone the state cap stopped, with the cone's verdict | `--max-states 50` | `Forbidden_Request_0` ok, z3 proved, BFS ok/ok/ok |
+| `classes_copied_column` | Value classes on a column a copy reads, which a rule on literals alone would lump | `--max-states 6 --instance-count 1` | `Forbidden_Reply_0` nd, TLC cex, z3 unproved |
+| `classes_guarded_choice` | Value classes on a column with a guarded choice, whose dropped value is the only one admitted | `--max-states 2 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
+| `classes_two_columns_differ` | Value classes on a column a rule compares with another column | `--max-states 10 --instance-count 1` | `Forbidden_Request_0` nd, TLC cex, z3 unproved |
 | `cone_always_frees_slots` | `always` on a cone that frees slots |  | `NeverD` ok |
 | `cone_copy_from_parent` | A fair use case copies its parent's column into the cone |  | `IssueEventually`, `IssueEventuallyPlain` ok |
 | `cone_entity_mark_left_out` | An entity cone that leaves a raised mark out, and its state-model findings |  | `Deadlock_Order_status_placed`, `Deadlock_Payment_status_unpaid`, `Witness_Order_status_shipped`, `Witness_Payment_status_paid`, `Witness_Notice_status_received`, `Witness_Notice_status_read` cex |

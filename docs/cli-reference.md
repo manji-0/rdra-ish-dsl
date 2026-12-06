@@ -1824,6 +1824,37 @@ nothing undecided, otherwise on stderr.
 
 Usage errors exit 2.
 
+### Value classes
+
+A safety cone that every other route leaves undecided gets one more try on its value classes:
+BFS stopped at `--max-states` or `--memory`, and the havoc split, the run up to symmetry and the
+proof did not decide it either. Some columns can be lumped. Such a column starts at its
+default, and every write of it is a `chooses` with no `.when`, a literal `sets`, or a delete's
+reset. Every read of it is a literal atom on one slot: `c == v`, `c != v` or `c in (v, ...)`.
+That covers every guard, rule body and premise, and after-assert post. Two values of such a column are one class when every atom
+gives them the same truth value, and the retry keeps one value of each class a choice offers,
+the default when the choice offers it. A column a property, a `can_reach` goal, a copy, a
+comparison with another column, a `@unique` key or a guarded choice reads keeps all its values.
+
+The rewritten cone is a strong bisimulation of the cone that keeps each step's use case
+(`Lump.bisim` in [the Lean proofs](../proofs/lean/README.md#value-classes-of-create-chosen-columns)):
+every check has the same verdict in both, and each of its counterexamples is a run of the cone.
+It reaches fewer states, so the line prints both counts when the engine can count the cone, and
+says so when it cannot:
+
+```text
+Cone_Forbidden_Request_0 [Forbidden_Request_0]: ok (13 states, 133 before value classes)
+Cone_Forbidden_Request_0 [Forbidden_Request_0]: ok (13 states, after value classes)
+```
+
+The symbolic engine decides the rewritten cone first. Otherwise it runs explicitly, stopped at
+the first violation of every check, unless the engine counted it above the states the cone's
+run stored before it stopped. A retry that does not decide leaves the cone's line as it was. A
+cone that decides without the retry prints the count it printed before. The retry runs on
+safety cones only. The TLA+ module of the cone, under `-o` and `--with-tlc`, is the cone's own,
+so TLC checks the cone itself. `RDRA_ISH_CLASSES_STATS` prints a `classes:` stderr line per
+cone the retry looked at.
+
 ### With TLC
 
 Under `--with-tlc`, `verify` writes the specs and runs TLC on them while BFS runs, then on
@@ -2523,6 +2554,7 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 |---|---|
 | `RDRA_ISH_SYMMETRY_STATS` | Per run up to symmetry, a stderr line of orbits, estimate, branch-cap cuts, and entities left out; see [Instance symmetry](#instance-symmetry). |
 | `RDRA_ISH_CLOSURE_STATS` | Per safety cone's complete run, a `closure:` stderr line of its states, the moves it read, what the closure check found, and how long the check took; see [What verify checks](./formal-verification.md#what-verify-checks). |
+| `RDRA_ISH_CLASSES_STATS` | A `classes:` stderr line per safety cone the [value-classes](#value-classes) retry looked at: `none` (no column to lump), `past_stop` (the engine counted the rewritten cone past where the cone's run stopped), `undecided`, or `decided by=set\|bfs states=<n> lumped=<column>:<values>-><classes>,...`, with its time. |
 | `RDRA_ISH_WF_REDUCED_STATS` | A stderr line per `WF_vars(Next)` run on a reduced cone. |
 | `RDRA_ISH_HAVOC_STATS` | Under `verify --havoc-split`, a `havoc-stats:` stderr line per safety cone: per group of checks its cut (party or writer), the size of the kept side `K` and of `W`, or the check that needs every var of the cone, which leaves it whole; and one per candidate counterexample of a havoc system: the check, the vars, and the use cases its trace runs. |
 | `RDRA_ISH_SPLIT_STATS` | A `split-stats:` stderr line per cone the reduction tries whose sub-lifecycle reads back a var of the target side that is not monotone: the size of T in the reduction's split, the size it would have if those reads were checked against a havoc of T, and the vars read back (#682). |

@@ -137,6 +137,13 @@ impl Shared {
             }
             match &job.kind {
                 JobKind::Cone(cone) if self.safety[k].is_none() && cone.system == run.system => {
+                    #[cfg(feature = "shadow")]
+                    ts.value_classes_twin(
+                        &cone.cone,
+                        cone.targets.iter().map(|t| ts.target_seed(*t)),
+                        None,
+                        run,
+                    );
                     self.safety[k] = Some(safety_on(ts, jobs, covers, k, run));
                 }
                 JobKind::PropertyCone(p)
