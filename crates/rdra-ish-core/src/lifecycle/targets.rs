@@ -557,23 +557,24 @@ impl TransitionSystem {
             // bounds of the cones it decided before, stays within a quarter of the room left:
             // explicit BFS could not have stopped at the limit on this cone, and the cones
             // after it have at most that much more room than they would have had. Past that
-            // the cone runs explicitly.
-            let (run, set) = match (set, caps.memory) {
+            // the cone runs explicitly. No peak was watched on that run, so a later cone of the
+            // same plan does not share it.
+            let (run, set, side) = match (set, caps.memory) {
                 (Some(set), Some(pool)) => {
                     let room = pool.room().saturating_sub(held);
                     match unheld.saturating_add(set.bound) <= room / 4 {
                         true => {
                             unheld += set.bound;
-                            (run, Some(set))
+                            (run, Some(set), side)
                         }
                         false => {
                             super::symbolic::fell_back("memory");
                             let caps = caps.charged_to(pool.with_room(room));
-                            (Arc::new(plan(&cone, &shared, caps).explicit()), None)
+                            (Arc::new(plan(&cone, &shared, caps).explicit()), None, false)
                         }
                     }
                 }
-                (set, _) => (run, set),
+                (set, _) => (run, set, side),
             };
             took.push(own.filter(|_| side));
             if let Some(set) = set {
