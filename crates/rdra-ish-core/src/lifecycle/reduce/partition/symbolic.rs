@@ -6,29 +6,36 @@ use super::*;
 
 impl Classes {
     /// The classes of S read off the engine's set (`of_symbolic`), when the engine finishes S,
-    /// counts more than `above` states, and the refinement finishes; `None` otherwise, and S
+    /// counts more than `above` states, and the refinement finishes; `Err` otherwise, and S
     /// runs explicitly. With the flag, whether a cap stopped it: past `caps.states` states S
     /// reduces nothing, as its explicit run would stop there. A partition past the classes
     /// `TLA_CELL_BUDGET` allows is `TooLarge` as soon as a round has that many blocks. The
-    /// rule reads counts alone, so it takes the same route on every machine.
+    /// rule reads counts alone, so it takes the same route on every machine, in a pool of the
+    /// same room: the engine's structures are charged to `caps.memory`. The `Err` flag says
+    /// whether the pool refused the engine within its room, which others held: the classes
+    /// of the explicit run then depend on what ran beside, so they are not to be cached, and
+    /// the cone runs again alone (`memory::watch`).
     pub(super) fn symbolic(
         ext: &Extended,
         sub: &TransitionSystem,
         above: u128,
         caps: Caps,
-    ) -> Option<(Classified, bool)> {
+    ) -> Result<(Classified, bool), bool> {
         use crate::lifecycle::symbolic::{self, NoPartition};
         let cells = key_cells(ext, sub);
         let started = std::time::Instant::now();
         let most_blocks = TLA_CELL_BUDGET / ext.obs_local.len().max(1);
-        let got = symbolic::s_partition(
-            sub,
-            &cells,
-            &ext.rise,
-            above,
-            caps.states as u128,
-            most_blocks,
-        );
+        let (got, seen) = crate::memory::watch(|| {
+            symbolic::s_partition(
+                sub,
+                &cells,
+                &ext.rise,
+                above,
+                caps.states as u128,
+                most_blocks,
+                caps.memory,
+            )
+        });
         let refined = started.elapsed();
         let stats = std::env::var_os("RDRA_ISH_SYMBOLIC_STATS").is_some();
         let mut sym = match got {
@@ -36,24 +43,39 @@ impl Classes {
             Err(why) => {
                 if stats {
                     let states = match why {
-                        NoPartition::Small(n) | NoPartition::OverCap(n) => format!(" states={n}"),
+                        NoPartition::Small(n)
+                        | NoPartition::OverCap(n)
+                        | NoPartition::PastBfs(n) => {
+                            format!(" states={n}")
+                        }
                         _ => String::new(),
                     };
                     eprintln!(
-                        "symbolic-partition: no route why={}{states} ms={:.1}",
+                        "symbolic-partition: no route why={}{states} ms={:.1}{}",
                         why.name(),
-                        refined.as_secs_f64() * 1e3
+                        refined.as_secs_f64() * 1e3,
+                        symbolic::last_held()
                     );
                 }
                 return match why {
-                    NoPartition::OverCap(_) => Some((Classified::Nothing, true)),
-                    NoPartition::TooLarge => Some((Classified::TooLarge, false)),
-                    NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => None,
+                    NoPartition::OverCap(_) => Ok((Classified::Nothing, true)),
+                    // The explicit run of S stops at `MOST_STATES`, and the cone runs unreduced
+                    // (`Classes::of`), but up to `H` under `--symmetry always`, whose run of S
+                    // may end.
+                    NoPartition::PastBfs(_) if !caps.s_up_to_h => Ok((Classified::Nothing, true)),
+                    NoPartition::PastBfs(_) => Err(false),
+                    NoPartition::TooLarge => Ok((Classified::TooLarge, false)),
+                    NoPartition::Memory => Err(seen.crowded),
+                    NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => Err(false),
                 };
             }
         };
         let _label = crate::perf::label("S symbolic");
         let classified = Self::of_symbolic(ext, sub, &mut sym);
+        let count = sym.count;
+        // The set and the partition's stores go before the stats line, which tells what they
+        // held at most.
+        drop(sym);
         if stats {
             let classes = match &classified {
                 Classified::Classes(c) => c.reps.len().to_string(),
@@ -62,13 +84,13 @@ impl Classes {
                 Classified::Untrusted => "untrusted".into(),
             };
             eprintln!(
-                "symbolic-partition: states={} classes={classes} refine_ms={:.0} read_ms={:.0}",
-                sym.count,
+                "symbolic-partition: states={count} classes={classes} refine_ms={:.0} read_ms={:.0}{}",
                 refined.as_secs_f64() * 1e3,
-                (started.elapsed() - refined).as_secs_f64() * 1e3
+                (started.elapsed() - refined).as_secs_f64() * 1e3,
+                symbolic::last_held()
             );
         }
-        Some((classified, false))
+        Ok((classified, false))
     }
 
     /// The classes read off `sym`, the symbolic partition of `sub`'s states: numbered in the
@@ -216,6 +238,7 @@ impl Classes {
             0,
             u128::MAX,
             usize::MAX,
+            None,
         );
         let mut sym = match all {
             Ok(sym) => sym,
@@ -223,12 +246,17 @@ impl Classes {
                 NoPartition::Limit
                 | NoPartition::Small(_)
                 | NoPartition::OverCap(_)
-                | NoPartition::TooLarge,
+                | NoPartition::TooLarge
+                | NoPartition::Memory,
             ) => {
                 return skipped(Twin::SymbolicPartition, Skip::Stopped)
             }
             Err(NoPartition::Bug(why)) => panic!(
                 "shadow: symbolic::partition: the engine gave up on S, which explicit BFS completed ({}): {why}",
+                at()
+            ),
+            Err(NoPartition::PastBfs(seen)) => panic!(
+                "shadow: symbolic::partition: the engine saw {seen} S states, past what explicit BFS numbers, which completed ({})",
                 at()
             ),
         };

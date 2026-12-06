@@ -1,0 +1,148 @@
+//! The engine's groups as they were before groups per binding: one per action, reading the
+//! cells of `Plan::reads`, with the class key on a reduced system (`Kind`). `learn.rs` splits
+//! some of them into one group per binding (`Refine`) and orders the cells by these groups'
+//! supports. A `shadow` build learns every cone on these groups too and holds the sets to each
+//! other (`twin`).
+
+use std::collections::HashSet;
+
+use crate::lifecycle::TransitionSystem;
+
+use super::{Group, Kind};
+
+impl Group {
+    /// The groups of `ts`, each with its support: the cells it reads or writes, ascending.
+    pub(super) fn of(ts: &TransitionSystem) -> Vec<(Group, Vec<usize>)> {
+        let group = |kind, mut reads: Vec<usize>, mut support: Vec<usize>| {
+            reads.sort_unstable();
+            reads.dedup();
+            support.extend(&reads);
+            support.sort_unstable();
+            support.dedup();
+            let asked = HashSet::default();
+            (Group { kind, reads, asked }, support)
+        };
+        let r = ts.reduction();
+        let key = r.map(|r| r.key_cells(ts)).unwrap_or_default();
+        let mut groups: Vec<(Group, Vec<usize>)> = (ts.action_ids())
+            .zip(ts.plans())
+            .filter(|(act, _)| r.is_none_or(|r| !r.skips(*act)))
+            .map(|(act, plan)| {
+                let mut reads: Vec<usize> = (plan.reads.iter())
+                    .flat_map(|&(at, len)| at..at + len)
+                    .collect();
+                let mut writes: Vec<usize> = (plan.writes.iter().enumerate())
+                    .filter(|(_, w)| **w)
+                    .map(|(c, _)| c)
+                    .collect();
+                if r.is_some_and(|r| r.rises() && !r.is_steady(act)) {
+                    reads.extend(&key);
+                    writes.extend(&key);
+                    group(Kind::Recanon(act), reads, writes)
+                } else {
+                    group(Kind::Step(act), reads, writes)
+                }
+            })
+            .collect();
+        if r.is_some() {
+            groups.push(group(Kind::Class, key.clone(), key));
+        }
+        groups
+    }
+}
+
+/// The `shadow` twin of the groups per binding: `reach` of `ts` on `Group::of`'s groups alone
+/// (`Refine::Never`), held to `got`, the set `reach` learned, when it split a group or gave up
+/// other than at a limit. Both are the least set closed under one relation, so when both
+/// finish they are one set with one count; their cells are in one order, so their diagrams are
+/// one diagram. A split set that gave up for a reason other than a limit where the reference
+/// finished means a binding's group read a cell outside its reads. A set where no group split
+/// is the reference's own, and limits leave nothing to compare, so neither runs the reference.
+/// `RDRA_ISH_FORCE_SPLIT` splits every action (`learn::forced_split`).
+#[cfg(feature = "shadow")]
+pub(super) fn twin(
+    ts: &TransitionSystem,
+    budget: super::Budget,
+    got: &Result<super::Reached, super::GaveUp>,
+) {
+    use super::GaveUp;
+    match got {
+        Ok(r) if r.refined == 0 => return,
+        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count | GaveUp::Memory) => {
+            return
+        }
+        _ => {}
+    }
+    held(
+        ts,
+        got,
+        &super::reach_with(ts, budget, super::Refine::Never),
+    );
+}
+
+/// Holds `got`, a set learned on groups per binding, to `want`, the reference's.
+#[cfg(feature = "shadow")]
+fn held(
+    ts: &TransitionSystem,
+    got: &Result<super::Reached, super::GaveUp>,
+    want: &Result<super::Reached, super::GaveUp>,
+) {
+    use super::GaveUp;
+    let names = || {
+        (ts.entities.iter())
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    match (got, want) {
+        (Ok(r), Ok(w)) if r.refined > 0 => {
+            assert!(
+                r.count == w.count,
+                "shadow: symbolic::groups: the engine counted {} states of the cone over {:?} with {} actions refined, {} with one group per action",
+                r.count,
+                names(),
+                r.refined,
+                w.count,
+            );
+            assert!(
+                r.top_first == w.top_first
+                    && same(&r.mdd, r.root, &w.mdd, w.root, &mut Default::default()),
+                "shadow: symbolic::groups: the engine's set of the cone over {:?} with {} actions refined is not its set with one group per action",
+                names(),
+                r.refined,
+            );
+            crate::shadow::compared(crate::shadow::Twin::SymbolicGroups);
+        }
+        (Err(why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class)), Ok(w)) => panic!(
+            "shadow: symbolic::groups: the engine gave up on the cone over {:?} with its actions refined ({why:?}), which it finished with one group per action at {} states",
+            names(),
+            w.count,
+        ),
+        _ => {}
+    }
+}
+
+/// Whether node `x` of `a` and node `y` of `b`, two quasi-reduced diagrams over the same
+/// levels, hold one set: equal sets are equal diagrams.
+#[cfg(feature = "shadow")]
+fn same(
+    a: &super::Mdd,
+    x: u32,
+    b: &super::Mdd,
+    y: u32,
+    memo: &mut crate::fasthash::FastMap<(u32, u32), bool>,
+) -> bool {
+    use super::super::mdd::ONE;
+    if x <= ONE || y <= ONE {
+        return x == y;
+    }
+    if a.level(x) != b.level(y) {
+        return false;
+    }
+    if let Some(&s) = memo.get(&(x, y)) {
+        return s;
+    }
+    let l = a.level(x);
+    let s = (0..a.dom(l)).all(|v| same(a, a.kid(x, v), b, b.kid(y, v), memo));
+    memo.insert((x, y), s);
+    s
+}

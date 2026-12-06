@@ -6,7 +6,9 @@
 Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon split (#736,
 #743) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
 engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard,
-past the 4294967295 states explicit BFS numbers too.
+past the 4294967295 states explicit BFS numbers too, where its call budget grows with the
+count and a cone a later pass reads (`shared`) is decided as well, as is a safety cone
+the safety pass runs alone.
 `RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3 reads
 the reduction's classes of an S past 4 M states off the engine's set. The later stages
 are design. The prototypes
@@ -120,6 +122,112 @@ Decided 2026-12-06 (#256):
     every relation, the class moves' and the recanon groups' included, as `leave_cells` takes
     every edge.
 
+### Groups per binding
+
+<!-- constrained-by #soundness -->
+
+An action's group reads every cell of `Plan::reads`: all slots of each variable its params
+and guards read. A step at one binding of the params reads far fewer: the existence cell of
+each param's slot (and the slots below it for a `New` param, which takes the lowest absent
+slot), the cells its guards read at that binding (`pred_cells_at`: one slot of a param's
+variable, every slot of a quantified entity), the cell its transition writes, and the clock
+(`TransitionSystem::step_cells`). The link of a `Parent`, the run mark of an `Earlier` and
+the event mark of a `Triggered` param are guards, so `step_cells` covers them. The set can
+have far fewer distinct projections onto one binding's cells than onto the action's.
+
+- **When.** An action (a steady T action, in a reduced cone) keeps its one group until the
+  set's projections onto its reads pass 1,024 (`SPLIT_AT`), then each time they double. The
+  engine then counts the projections onto each part's cells, and splits the group into one
+  group per binding (`Kind::Bound`), or per binding and way
+  ([Witnesses and disjuncts](#witnesses-and-disjuncts)), when they add up to at most half
+  (`learn::split`). The
+  moves learned for the group are dropped and learned again by binding. An action with more than 729 bindings
+  (`MOST_BINDINGS`) keeps its group, as does a recanon group or the class moves of a reduced
+  cone. The cells' order is FORCE's on the actions' whole reads either way.
+- **Why on demand.** Split from the start (by an estimate of each group's projections from
+  its cells' domains), the samples' cones at their `// expect` flags gained nothing:
+  clinic-ops' 29 cones took 1.80 s of engine time against 1.46 s on one group per action,
+  since each group projects the set once a round and once more in the certificate. A split
+  on demand looks at the set it has, and pays only where the projections grow. At the
+  `// expect` flags it splits one action of one cone (patent-ops' reduced cone of 1.3 M
+  states); the samples' output, decisions and instructions retired (within 0.5%) are main's.
+- **What it gains.** oidc-auth's `--entity Interaction` cone at `--instance-count 2`
+  (1.7 × 10^10 states) took 1,230,118 calls and 1.14 s on one group per action, and
+  183,030 calls and 0.30 s with 13 actions split. Both are past the call budget, so the
+  default run still falls back there. At `--instance-count 3` both pass 40 M calls.
+  At `--instance-count 2`, insurance-claim-ops' four plain cones of 9.3 × 10^7 to
+  5.0 × 10^9 states take 80 k calls rather than 166 k, and 0.15 to 0.23 s rather than 0.25
+  to 0.32 s; its reduced cone of 4.6 M states, whose recanon groups ask most of its calls,
+  550 k rather than 569 k. Food-permit-ops' plain cones split two actions each for 8% fewer
+  calls at the same time. Clinic-ops splits none.
+- **The readers and the certificate.** A move is labelled with its action and binding
+  whichever group learned it, so the readers read the same moves. The memory rule's most
+  moves per state (`most_moves`) sums an action's groups per binding on each projection onto
+  the action's reads. Condition 3 of the certificate asks every projection onto each group's
+  own reads.
+- **Proof.** `proofs/lean/RdraIsh/SymRefine.lean`: a step at one binding depends only on its
+  `step_cells` (`SymAct.Sys.Bound.local`), which is `SymCert.Local` for that group, and the
+  groups per binding have the system's relation (`SymAct.Refine.next_eq`), so saturation
+  builds the same least set. The Kani harnesses `reads_only_its_cells` in `cone.rs` check
+  `pred_cells_at` against `eval`.
+- **Twin.** A `shadow` build learns a cone where it split a group again on one group per
+  action (`learn/reference.rs`), and holds the two sets and counts to each other, counted as
+  `symbolic_groups`. Under `RDRA_ISH_FORCE_SPLIT` a `shadow` build splits every action from
+  the start, so the twin, the readers and the certificate read groups per binding on every
+  cone (`symbolic_groups`, `symbolic_readers`, `symbolic_certificate`). CI's shadow job sets
+  it on its two runs with the engine on and on the sample step. Dropping the slots below a `New` param's from
+  `step_cells` makes the split engine give up (`Inexact`) on `min_card_unmet.rdra`, which the
+  reference finishes, and the twin panics.
+
+### Witnesses and disjuncts
+
+<!-- constrained-by #groups-per-binding -->
+
+A group per binding still reads every slot of an entity its guards quantify over, and both
+sides of an `Or`. When the engine splits an action, it also splits each binding into one
+group per way its guards can hold (`symbolic/lift.rs`, `Kind::Lifted`):
+
+- **L3, disjuncts.** A multi-part `Or` holds when one of its parts holds. Each part is a way.
+- **L2, witnesses.** An `Exists` whose body reads no successor holds when its body holds at
+  some present slot of its entity, the witness. Each slot is a way. The way reads that slot's
+  existence and the cells its body reads at that slot (`pred_cells_bound`), rather than
+  every slot.
+- **Where.** `lift::ways` descends from a guard's root through `And`, multi-part `Or` and
+  such an `Exists` only. It never descends through `Not`, `Forall` or `Count`, whose ways are
+  not a disjunction. A guard with more than 16 shapes is read whole, as is an action whose
+  ways pass 64, or whose bindings times ways pass 4,096 (`MOST_PARTS`). The ways do not
+  depend on the binding, so they are computed once per action.
+- **Labels.** A way's move is labelled with the action and the binding, as a group per
+  binding labels it. Two ways of one binding can make the same move, so `each_move` and
+  `most_moves` count a move once per state.
+- **What it gains.** These are calls and engine time at `RDRA_JOBS=1` with the split on
+  demand, against one group per action, and engine peak RSS. The number in brackets is the
+  same split taken from the start. The runs pass `--max-states 1000`, which changes which
+  cones a sample builds, so the figures compare with each other only.
+
+  | Cone | One group per action | Split on demand |
+  |---|---|---|
+  | oidc-auth `--entity Interaction`, ic 2 | 1,230,118 calls, 0.90 s, 257 MB | 171,284 calls, 0.32 s, 102 MB (116,483) |
+  | insurance-claim-ops, ic 2 | 995,871 calls, 1.27 s | 529,971 calls, 1.42 s (291,628) |
+  | food-permit-ops, ic 3 | 1,623,542 calls, 3.7 s | 167,315 calls, 6.9 s (96,734) |
+
+  The stage 1 split alone took 183,030 calls on oidc-auth at ic 2. With the split taken
+  from the start and a 150 M node cap, oidc-auth's ic 3 cone (4.9 × 10^16 states) finishes
+  in 2.2 M calls and 218 s at 25 GB. No policy finishes it within the default node cap.
+  Fewer calls do not always mean less time: each group projects the set once a round, and
+  clinic-ops at ic 3 gives up on five cones split on demand against three on one group per
+  action.
+- **Proof.** `proofs/lean/RdraIsh/SymLift.lean` proves the evaluation lemmas the rules rest
+  on (`Sys.Pred.unbind_eval`, `Sys.Split.eval_iff`, `Sys.Split.and_iff`). It also proves that
+  any family of ways whose disjunction is the guards has the system's labelled steps
+  (`Lift.step_iff`, `Lift.reader_label`), relation (`Lift.next_eq`) and reachable set
+  (`Lift.reach_eq`).
+- **Twin.** The same as for groups per binding: under `RDRA_ISH_FORCE_SPLIT` every action
+  splits into its bindings and ways from the start, and the twin holds the set to one group
+  per action. A debug or `shadow` build also holds each way's moves to be among its
+  binding's (`each_lifted_move`). Lifting a `Forall` makes the twin panic on
+  `quantifier_guard.rdra`.
+
 ## When the engine decides and when it falls back
 
 The engine decides a cone only when its output is byte-identical to explicit BFS's, or when
@@ -128,17 +236,20 @@ other case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
-| The engine spends more than its interpreter-call budget (about 50 k calls) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
+| The engine spends more than its interpreter-call budget (50 k calls, more on a set past 250 M states: see [the call budget](#the-call-budget)) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS. See [the cost guard](#the-cost-guard). |
 | A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
 | The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
-| The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it, whatever the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
+| The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it when its own structures fit the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
+| The engine's structures would pass what the cone's memory pool holds (`fallback=gave_up_memory`) | Explicit BFS. See [the engine's own memory](#the-engines-own-memory). |
 | Explicit BFS might reach the memory limit, within `MOST_STATES` | Explicit BFS. See [the memory rule](#memory). |
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
-| A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts) | Explicit BFS. |
+| A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), within `MOST_STATES` (`fallback=shared`) | Explicit BFS, after the engine counted the cone. |
+| The same, past `MOST_STATES` | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: every check holds and none is vacuous, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry or has a havoc split: those run as when the entity cone's explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. |
+| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): within `MOST_STATES` it runs explicitly as before (`fallback=shared`), and past them the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC still runs the cone, as with the engine off: the TLC cone runs start before BFS counts any cone and run until TLC ends, with no time limit, and `verify` prints the safety lines only once they have ended. The count only moves the cone to the head of TLC's queue (`BfsCone::counted`). On a cone of 9,663,774,721 states TLC had not ended after 240 s, so no line had printed. |
 | A reader's projection passes 2^20 rows | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
 | The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
@@ -167,9 +278,85 @@ targets. `store_bytes` never under-estimates the store at a run's end.
   cone stops at the memory limit with the engine off: with it on it may finish. The samples
   never stop there.
 
+### The call budget
+
 The call budget counts interpreter calls, which do not depend on the machine. A node budget
 does not separate the cones that gain from those that lose: food-permit-ops' winning cone
 built 133 k nodes, and insurance-claim-ops' losing cones built 133 k to 218 k.
+
+The budget is `CALL_BUDGET` (50,000) calls, or one call per `STATES_PER_CALL` (5,000) states
+of the set so far, whichever is more, up to `MOST_CALLS` (10 M) calls (`Budget::calls_at`).
+The count it grows with stops at the run's state cap, past which the cone falls back
+whatever the engine finds. It passes 50,000 only on a set past 250 M states, which explicit BFS
+takes minutes and gigabytes on, and the cost guard, which allows about one call per two
+states, still binds first up to `MOST_STATES`. Past `MOST_STATES` the cost guard is off:
+explicit BFS cannot end there, so it is never the faster.
+
+- **Why it grows.** Oidc-auth's `Cone_Forbidden_Interaction_1` at two instances has
+  17,054,689,965 states and takes 1,230,118 calls in 10 rounds. Its set holds 428,605,209 states
+  after round 3, and by the end of round 4 the engine has asked 53,014 calls in all; from
+  round 5 on the set holds at least 11,000 states per call asked. So it passes at any rate up
+  to 8,085 states a call, and 5,000 leaves that margin.
+- **Why the ceiling.** The ceiling bounds the time of a cone the engine cannot finish: oidc-auth's
+  Interaction cone at three instances gives up on it after 8.9 s and falls back. The diagram's nodes
+  stay under `NODE_CAP`. The projections asked and the moves learned grow with the calls: the
+  two-instance cone's 1.23 M calls ran in 1.1 s within an 894 MB process, and the
+  three-instance cone's run to the ceiling took 9.9 s and 2.5 GB when the engine's memory was
+  outside the limit. Counted in `--memory`, under `--memory 256MiB` the engine gives up
+  on that cone after 0.46 s, holding 256 MiB, and under `1GiB` after 3.6 s (see
+  [the engine's own memory](#the-engines-own-memory)).
+- **A cone it gives up on past `MOST_STATES`.** It runs explicitly, which stops at that count or
+  the memory limit, as before.
+
+### The engine's own memory
+
+The engine's structures are charged to the cone's memory pool (`--memory`), the pool explicit
+BFS charges its store to (`symbolic/meter.rs`). Each structure owns a slot of the engine's
+meter and sets it to the bytes it holds, recomputed from its lengths and capacities: a hash
+table's buckets, a vector's capacity, and each boxed key at the allocator's chunk size. A
+structure sets its slot before a table or a vector doubles, so the charge comes before the
+allocation, and dropping a structure gives its bytes back. The slots are:
+
+- the set's diagram: the nodes, the unique table and the memo of `union`;
+- saturation's memos;
+- the projection being asked, and its rows;
+- the projections asked and the moves learned, checked every 1,024 projections, of every
+  group, a group per binding too; a split gives back what the split group learned, and the
+  projections it weighs are charged as the others;
+- the round's relations, and the tuples one is built from;
+- the tables of a count, a projection and a collection;
+- the certificate's relations;
+- the partition's map, set and tuple stores (stage 3), checked at every 4,096 nodes or sets.
+
+When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
+and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
+`why=memory`). A refusal during the certificate or the readers makes the decision void the
+same way. The engine's slots are dropped before the cone runs explicitly, so explicit BFS
+starts with the whole room.
+
+**Cones side by side.** The engine charges the pool as explicit BFS does (`Charge::cover`), so
+it shares the pool with the cones beside it in the same way. A refusal within the pool's room
+means that other cones held the rest: the cone is crowded, and runs again alone in cone order
+(`run_cones`), where the engine meets the room the cones before it left. The most the engine
+held is the cone's peak, which the same rule reads. An S partition refused in a crowded pool
+is not cached (`Ended::Stopped`), so a later cone does not take classes that depend on what
+ran beside. Where the engine gives up therefore depends on the cone and the room alone, as
+where explicit BFS stops does. The engine gets no share of its own: it holds the pool while it
+runs, and gives it back before anything else of its cone runs. A run with a small room gets
+no more for the engine: `--prove`'s recheck at a larger bound runs within twenty times the
+peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone is less
+than the engine's first tables, so there the engine gives up for memory and the recheck
+runs explicitly.
+
+**Not counted.** The readers' own projection diagrams and memos, the certificate's memos, the
+refinement's memos (`apply2`, `pre`, `wstep`), its tries, and the tables `of_symbolic` builds.
+The per-thread copies of the map store that `SymPartition::moves` makes are counted, but
+cannot stop. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
+in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
+cones run again.
+
+Under `RDRA_ISH_SYMBOLIC_STATS` the engine's line ends with the most its structures held at
+once (`held_mib`) and the most each slot held.
 
 ### The cost guard
 
@@ -224,7 +411,10 @@ the set so far:
   it as skipped. Its set holds every reachable state by the run-time certificate below, and
   its count is exact because saturation builds the least such set (`SymCert.eq_reach_of_least`);
   `verify_cli.rs::the_symbolic_engine_decides_a_cone_past_the_states_bfs_numbers` holds one
-  such count to its closed form. No sample or corpus case has one at its flags.
+  such count to its closed form, and
+  `the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers` a shared one, with a
+  vacuous rule in the same system that leaves the cone to explicit BFS. No sample or corpus
+  case has one at its flags.
 - **Run-time certificate.** In every build, before the engine decides a cone and before its
   readers read the set, it checks (`symbolic/certify.rs`):
   1. the initial states are in R;
@@ -393,11 +583,20 @@ completes that run and is read as before. An S that reaches the cap is handed to
 and the symbolic route runs when the engine finishes S under its call budget and the
 refinement finishes. Otherwise S runs again explicitly without the cap:
 
-- the engine gives up (budget, nodes, `Inexact`, `Class`);
-- the refinement's store passes 8 M nodes. The largest refinement that finished in the
-  measurements below used 5,241,968 nodes, 28,928 blocks, in 2.8 s.
+- the engine gives up (budget, nodes, `Inexact`, `Class`) within `MOST_STATES` states;
+- the refinement's store passes 8 M nodes on a set within `MOST_STATES` states. The largest
+  refinement that finished in the measurements below used 5,241,968 nodes, 28,928 blocks, in
+  2.8 s.
 
-Two outcomes need no explicit run, and give what the explicit route would give:
+Three outcomes need no explicit run, and give what the explicit route would give:
+
+- The engine stops at its budget or its nodes after a round whose set held more than
+  `MOST_STATES` states, or the refinement stops at its nodes on such a set
+  (`NoPartition::PastBfs`, `why=past_bfs`): S reduces nothing, as its explicit run would stop
+  at `MOST_STATES`, the state cap or the memory limit, and the cone runs unreduced. Every
+  state of a set the engine saturated is reachable, so that count is a lower bound
+  (`learn::reach_seen`). Under `--symmetry always` S runs explicitly as before, since its run
+  up to `H` may end.
 
 - The count passes the run's state cap (`Caps::states`): S reduces nothing, as its explicit
   run would stop at the cap.
@@ -556,8 +755,10 @@ guard stops every one of them in its early rounds.
    `rise_function` check; the class moves read on up to 8 threads.
 3. Not built: the lift by a search inside one class; reading the class moves and rises as
    sets rather than per representative (up to 372 s per S on clinic-ops at three instances,
-   measured before the moves ran on threads); deciding cones past `MOST_STATES` from the set
-   (owner-approved, a separate PR).
+   measured before the moves ran on threads).
+4. Built: deciding cones past `MOST_STATES` from the set (#749), shared ones included, with the
+   call budget grown with the count, and an S past `MOST_STATES` left unreduced without its
+   explicit run (stage 0 of the reduction plan).
 
 ## Evidence
 
@@ -595,7 +796,17 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
 | microblog-oidc | 1.74 s | 1.78 s | 0 | 1 |
 
 Patent-ops' two largest reduced cones (0.2 M and 1.3 M states) are read again by a later
-pass (`shared`) and still run explicitly.
+pass (`shared`) and still run explicitly. The engine counts them first, and every shared cone of
+the samples, before it falls back: 85 ms of engine time over all sample runs on the cones that
+fall back as `shared`, 23.6 ms at most on one cone (a shared cone the engine gives up on prints
+`gave_up_*` and is not in that sum), within the noise of `verify`'s wall time.
+
+Past `MOST_STATES` (stage 0 of the reduction plan): oidc-auth `verify --entity Interaction
+--instance-count 2` decides the shared `Cone_Forbidden_Interaction_1`, 17,054,689,965 states,
+in 13 s (engine 1.1 s, 1,230,118 calls) with a peak of 894 MB, where it printed no verdict in
+150 s. At three instances, `--no-prove --memory 6GiB` stopped at 240 s, clinic-ops decides 12
+cones, a plain one of 390,044,388,552 states among them, where main reached no cone, since an
+S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly.
 
 ## Open questions
 

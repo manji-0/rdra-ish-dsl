@@ -1026,6 +1026,14 @@ number, `0`, and a fraction are refused.
   until its findings are read. `verify` gives back what a cone stopped at the limit held once
   it has read its findings. Cones run side by side, yet each stops where it would alone in
   order: a cone that met a pool the others filled runs again alone.
+- **The symbolic engine** (`verify`). A cone's set and what the engine learned for it, and
+  an S partition's stores, count in the same pool while the engine holds them: the diagram,
+  saturation's memos, the projections asked, the moves learned, the relations, and the
+  partition's maps and sets, each at the size its tables and vectors were allocated. Past
+  the limit the engine gives up and the cone runs explicitly, with the engine's memory given
+  back, so the output is the one with the engine off. Its readers' and its certificate's
+  memos, and the partition's memos, are not counted. See
+  [the engine's own memory](design/symbolic-engine.md#the-engines-own-memory).
 - **Shared quotients** (`verify`). Cones with equal sub-lifecycles share one quotient (#252),
   counted while held. A cone reuses it only when the runs that computed it fit its room;
   under a tight limit a later cone can stay unreduced. `RDRA_ISH_NO_QUOTIENT_CACHE=1` turns
@@ -1701,7 +1709,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 | `--int-range-max <N>` | `5` | `IntRange == 0..N`, `1..=255`; at most `254` with a nullable Int column. |
 | `--max-states <N>` | none | State cap of every BFS run (entity, safety, and property cones, `_Full` and `_WF` included, and the whole-model run). A run past it is `not decided`. One BFS run numbers at most 4294967295 states (`u32::MAX`), whatever the cap; [the symbolic engine](./design/symbolic-engine.md) decides an entity cone past that, up to the cap, and leaves a cone past the cap to BFS. Under `--with-tlc` TLC's whole-model run keeps 2,097,152 states without it; its cone runs have no cap. |
 | `--max-patterns <N>` | `256` | Accepted for scripts; no `verify` run builds an entity view, so it stops nothing. |
-| `--memory <SIZE>` | `memory` under `[verify]`, else `20GiB` | BFS takes all of it; under `--with-tlc`, half, and the TLC runs the rest (at least `64MiB`). See [Memory limit](#memory-limit). |
+| `--memory <SIZE>` | `memory` under `[verify]`, else `20GiB` | BFS and the symbolic engine take all of it; under `--with-tlc`, half, and the TLC runs the rest (at least `64MiB`). See [Memory limit](#memory-limit). |
 | `--symmetry` | `symmetry` under `[verify]`, else `never` | Experimental. `always` explores cones up to instance symmetry; see [Instance symmetry](#instance-symmetry). |
 | `--temporal-budget <SECS>` | `300` | Seconds a property's whole-model run gets when its cone does not decide it. Past them (or `--max-states`, or `--memory`) the property is `not decided` unless a counterexample was found. Under `--with-tlc`, TLC's whole-model run gets the same. |
 | `--deny-undecided` | off | Exit 1 when a finding is left undecided: a property past the budget, or a check, state, deadlock, or use case a cone left at a cap. What `--buc` or `--entity` leaves open does not count. |
@@ -1824,6 +1832,37 @@ nothing undecided, otherwise on stderr.
 | `tool_error` | A native counterexample failed its own check, a complete safety run failed its closure check (`ClosureFault`), a TLA+ module failed its print-time checks, `--certify` found a system that differs from the semantic reference, the engines disagree, or a TLC run failed without a model violation. | `1` |
 
 Usage errors exit 2.
+
+### Value classes
+
+A safety cone that every other route leaves undecided gets one more try on its value classes:
+BFS stopped at `--max-states` or `--memory`, and the havoc split, the run up to symmetry and the
+proof did not decide it either. Some columns can be lumped. Such a column starts at its
+default, and every write of it is a `chooses` with no `.when`, a literal `sets`, or a delete's
+reset. Every read of it is a literal atom on one slot: `c == v`, `c != v` or `c in (v, ...)`.
+That covers every guard, rule body and premise, and after-assert post. Two values of such a column are one class when every atom
+gives them the same truth value, and the retry keeps one value of each class a choice offers,
+the default when the choice offers it. A column a property, a `can_reach` goal, a copy, a
+comparison with another column, a `@unique` key or a guarded choice reads keeps all its values.
+
+The rewritten cone is a strong bisimulation of the cone that keeps each step's use case
+(`Lump.bisim` in [the Lean proofs](../proofs/lean/README.md#value-classes-of-create-chosen-columns)):
+every check has the same verdict in both, and each of its counterexamples is a run of the cone.
+It reaches fewer states, so the line prints both counts when the engine can count the cone, and
+says so when it cannot:
+
+```text
+Cone_Forbidden_Request_0 [Forbidden_Request_0]: ok (13 states, 133 before value classes)
+Cone_Forbidden_Request_0 [Forbidden_Request_0]: ok (13 states, after value classes)
+```
+
+The symbolic engine decides the rewritten cone first. Otherwise it runs explicitly, stopped at
+the first violation of every check, unless the engine counted it above the states the cone's
+run stored before it stopped. A retry that does not decide leaves the cone's line as it was. A
+cone that decides without the retry prints the count it printed before. The retry runs on
+safety cones only. The TLA+ module of the cone, under `-o` and `--with-tlc`, is the cone's own,
+so TLC checks the cone itself. `RDRA_ISH_CLASSES_STATS` prints a `classes:` stderr line per
+cone the retry looked at.
 
 ### With TLC
 
@@ -2524,6 +2563,7 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 |---|---|
 | `RDRA_ISH_SYMMETRY_STATS` | Per run up to symmetry, a stderr line of orbits, estimate, branch-cap cuts, and entities left out; see [Instance symmetry](#instance-symmetry). |
 | `RDRA_ISH_CLOSURE_STATS` | Per safety cone's complete run, a `closure:` stderr line of its states, the moves it read, what the closure check found, and how long the check took; see [What verify checks](./formal-verification.md#what-verify-checks). |
+| `RDRA_ISH_CLASSES_STATS` | A `classes:` stderr line per safety cone the [value-classes](#value-classes) retry looked at: `none` (no column to lump), `past_stop` (the engine counted the rewritten cone past where the cone's run stopped), `undecided`, or `decided by=set\|bfs states=<n> lumped=<column>:<values>-><classes>,...`, with its time. |
 | `RDRA_ISH_WF_REDUCED_STATS` | A stderr line per `WF_vars(Next)` run on a reduced cone. |
 | `RDRA_ISH_HAVOC_STATS` | Under `verify --havoc-split`, a `havoc-stats:` stderr line per safety cone: per group of checks its cut (party or writer), the size of the kept side `K` and of `W`, or the check that needs every var of the cone, which leaves it whole; and one per candidate counterexample of a havoc system: the check, the vars, and the use cases its trace runs. |
 | `RDRA_ISH_SPLIT_STATS` | A `split-stats:` stderr line per cone the reduction tries whose sub-lifecycle reads back a var of the target side that is not monotone: the size of T in the reduction's split, the size it would have if those reads were checked against a havoc of T, and the vars read back (#682). |
@@ -2533,7 +2573,7 @@ For developers. These change only diagnostics or turn an optimisation off; the v
 | `RDRA_ISH_NO_REDUCE` | Do not reduce cones to their quotient. |
 | `RDRA_ISH_NO_WF_REDUCED` | Do not run `WF_vars(Next)` on a reduced cone first. |
 | `RDRA_ISH_FORCE_ORBITS` | Test only: under `--symmetry always`, run every eligible job up to symmetry, sharing nothing. |
-| `RDRA_ISH_SYMBOLIC` | `0` turns off [the symbolic engine](./design/symbolic-engine.md), which is on by default, and leaves every cone to explicit BFS, for comparing the two and for debugging. The engine computes each cone's reachable set, plain or reduced, by MDD saturation and decides from it, without BFS, a cone with no finding whose checks it reads. A cone it gives up on, past its call budget or its cost guard, or with a finding, runs BFS. The output is the same either way, except in two cases. At the memory limit: a cone the engine decides holds no store, so the cones after it have more room, and a model whose cone stops at `--memory` with the engine off may finish with it on. Past 4294967295 states (`u32::MAX`), the most one BFS run numbers: the engine decides such a cone, up to `--max-states`, where explicit BFS stops at that limit or at `--memory`. A reduction's sub-lifecycle S whose explicit run passes 4,000,000 states is handed to the engine, which reads the reduction's classes off S's set instead, with the same counts but other class numbers and representatives, so TLA+ tables and lifted traces may differ. No sample's S is that large at its `// expect` flags. |
+| `RDRA_ISH_SYMBOLIC` | `0` turns off [the symbolic engine](./design/symbolic-engine.md), which is on by default, and leaves every cone to explicit BFS, for comparing the two and for debugging. The engine computes each cone's reachable set, plain or reduced, by MDD saturation and decides from it, without BFS, a cone with no finding whose checks it reads. A cone it gives up on, past its call budget or its cost guard, or with a finding, runs BFS. The output is the same either way, except in two cases. At the memory limit: a cone the engine decides holds no store, so the cones after it have more room, and a model whose cone stops at `--memory` with the engine off may finish with it on. Past 4294967295 states (`u32::MAX`), the most one BFS run numbers: the engine decides such a cone, up to `--max-states`, where explicit BFS stops at that limit or at `--memory`. That includes a safety cone `verify` runs in the entity pass for both, and one the safety pass runs alone, unless it may run up to instance symmetry (`--symmetry always`) or has a havoc split (`--havoc-split`). Its call budget grows with the count, from 50,000 calls to one per 5,000 states, up to 10,000,000. A reduction's sub-lifecycle the engine counts past that limit without classifying it leaves its cone unreduced, without an explicit run of it. A reduction's sub-lifecycle S whose explicit run passes 4,000,000 states is handed to the engine, which reads the reduction's classes off S's set instead, with the same counts but other class numbers and representatives, so TLA+ tables and lifted traces may differ. No sample's S is that large at its `// expect` flags. With the engine off, the [value-classes](#value-classes) retry still counts the cone and its value classes with it, so its line is the same; it decides the rewritten cone by explicit BFS. |
 | `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE` | The fewest states of S past which the engine reads the reduction's classes off S's set (default 4,000,000); `0` sends every S that way, to check that the counts do not change. |
 | `RDRA_ISH_SYMBOLIC_STATS` | Unless `RDRA_ISH_SYMBOLIC=0`, a `symbolic:` stderr line per cone run: whether the engine decided the cone (its count) or why it ran BFS (`fallback=`, `gave_up_cost` for the cost guard), with the engine's time. A cone the engine ran beside BFS prints whether it finished (its count, projections asked, those of them that moved the class, rounds, nodes, relation cells built) or gave up and why, or skipped a stopped cone, whether the cone is reduced, with its time and the explicit run's. An S whose classes the engine read, or whose read stopped at a limit, prints a `symbolic-partition:` line. |
 

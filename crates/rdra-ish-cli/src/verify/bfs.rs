@@ -381,6 +381,18 @@ pub(super) enum BfsCone {
     /// BFS stopped at the memory limit after `states` states and before a violation, and
     /// the proof proved every check of the cone for any number of rows (`decide_by_proof`).
     Proved { states: usize },
+    /// No other route decided the cone, and its value classes did (`classes.rs`): the cone
+    /// rewritten by `TransitionSystem::value_classes_cone` reaches the same verdict on every
+    /// check, and its counterexamples are runs of the cone.
+    Classes {
+        /// The rewritten cone's explicit run (`Ran`), or `None` when the engine decided it from
+        /// its set, every check holding.
+        run: Option<Box<BfsCone>>,
+        /// The states of the rewritten cone.
+        states: usize,
+        /// The states of the cone itself, when the engine counted them.
+        before: Option<u128>,
+    },
 }
 
 /// What a run up to instance symmetry adds to its cone's line.
@@ -454,7 +466,7 @@ impl BfsCone {
             ..
         } = &mut out
         {
-            *states = run.states.len();
+            *states = run.state_count();
             *peak = run.peak;
             // A run whose violation did not lift is a tool error already.
             if faults.is_empty() {
@@ -595,6 +607,9 @@ impl BfsCone {
             BfsCone::Covered(_) | BfsCone::Proved { .. } | BfsCone::Havoc { .. } => {
                 Some(Outcome::Ok)
             }
+            BfsCone::Classes { run, .. } => run
+                .as_ref()
+                .map_or(Some(Outcome::Ok), |r| r.module_verdict()),
         }
     }
 
@@ -612,6 +627,9 @@ impl BfsCone {
             if !faults.is_empty() || matches!(closure, Closure::Faults(_)) {
                 return Some(Outcome::ToolError);
             }
+        }
+        if let BfsCone::Classes { run: Some(run), .. } = self {
+            return run.verdict();
         }
         let BfsCone::Ran {
             found,
@@ -644,11 +662,18 @@ impl BfsCone {
     /// (`Trace::vouched`, slots aside: a trace past the bound is a run at a larger bound),
     /// and the counterexample of each exact cone that rechecked one it does not.
     pub(super) fn violations(&self) -> impl Iterator<Item = &Diag> {
-        let (found, rechecks): (&[Diag], &[(String, Recheck)]) = match self {
+        let me = match self {
+            BfsCone::Classes { run: Some(run), .. } => &**run,
+            _ => self,
+        };
+        let (found, rechecks): (&[Diag], &[(String, Recheck)]) = match me {
             BfsCone::Ran {
                 found, rechecks, ..
             } => (found, rechecks),
-            BfsCone::Covered(_) | BfsCone::Proved { .. } | BfsCone::Havoc { .. } => (&[], &[]),
+            BfsCone::Covered(_)
+            | BfsCone::Proved { .. }
+            | BfsCone::Havoc { .. }
+            | BfsCone::Classes { .. } => (&[], &[]),
         };
         let vouched = found.iter().filter(|d| vouched(d));
         let rechecked = rechecks.iter().filter_map(|(_, r)| match r {
@@ -660,6 +685,17 @@ impl BfsCone {
 
     /// The run line, in the form of `Ran::line`.
     pub(super) fn line(&self, module: &str, checks: &[String], jobs: &[Job]) -> String {
+        self.line_noted(module, checks, jobs, None)
+    }
+
+    /// `line`, with `classes`, what value classes did, as the first note after the count.
+    fn line_noted(
+        &self,
+        module: &str,
+        checks: &[String],
+        jobs: &[Job],
+        classes: Option<String>,
+    ) -> String {
         let verdict = self.verdict().map_or("not decided", Outcome::as_str);
         match self {
             BfsCone::Ran {
@@ -672,7 +708,7 @@ impl BfsCone {
                 havoc,
                 ..
             } => {
-                let mut notes = Vec::new();
+                let mut notes: Vec<String> = classes.into_iter().collect();
                 if let Some(why) = havoc {
                     notes.push(format!("the havoc split did not decide it: {why}"));
                 }
@@ -757,6 +793,20 @@ impl BfsCone {
                     "decided by proof: z3 proved every check for any number of rows".to_string(),
                 ],
             ),
+            BfsCone::Classes {
+                run,
+                states,
+                before,
+            } => {
+                let note = match before {
+                    Some(n) => format!("{n} before value classes"),
+                    None => "after value classes".to_string(),
+                };
+                match run {
+                    Some(run) => run.line_noted(module, checks, jobs, Some(note)),
+                    None => run_line(module, checks, verdict, Some(*states as u64), &[note]),
+                }
+            }
         }
     }
 }
@@ -1064,6 +1114,10 @@ fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
 /// Under `--symmetry always` a cone that no plain run decides runs up to instance symmetry,
 /// a reduced one up to `G_T` (#212 phase 3), alone (`Shared::up_to_symmetry`), and its run
 /// gives no property its plain answer.
+///
+/// Before any explicit run, the symbolic engine decides a cone from its set when it counts it
+/// past the states explicit BFS numbers (`TransitionSystem::decide_past_bfs`), as it decides
+/// a shared cone (`Shared::decide_on`); that run gives no property its plain answer.
 pub(super) fn bfs_cones(
     ts: &TransitionSystem,
     jobs: &[Job],
@@ -1076,6 +1130,7 @@ pub(super) fn bfs_cones(
         .map(|at| shared.up_to_symmetry(jobs, at))
         .collect();
     let up_to_symmetry = |at: usize| up_to_symmetry[at];
+    let symmetric: Vec<bool> = (0..jobs.len()).map(|at| shared.symmetric(at)).collect();
     // Per safety cone, the properties not yet decided whose reduced cone is its system. A
     // cone that runs up to symmetry has none, and a property that does is no partner.
     let partners: Vec<Vec<usize>> = (0..jobs.len())
@@ -1105,10 +1160,24 @@ pub(super) fn bfs_cones(
             Vec::new(),
         )
     };
+    // The cone decided from the symbolic engine's set, past the states explicit BFS numbers
+    // (`TransitionSystem::decide_past_bfs`), with the vacuity of every check it holds, so of
+    // the cones it covers too. A cone that may run up to symmetry or has a havoc split runs as
+    // without the engine, as `Shared::decide_on` leaves it.
+    let from_set = |at: usize| -> Option<Decided> {
+        let me = cone(at).expect("a safety cone");
+        if symmetric[at] || me.havoc.is_some() {
+            return None;
+        }
+        let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
+        let run = me.system.decide_past_bfs(ts, caps, &targets)?;
+        let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
+        Some((verdict, vacuous, false, Vec::new()))
+    };
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
     // it holds is then violated, so neither vacuous nor covering another. Under
     // `--havoc-split` its havoc split runs first, and decides the cone when it passes.
-    let alone = |at: usize, caps: Caps| {
+    let explicit = |at: usize, caps: Caps| {
         let havoc = match havoc_first(ts, jobs, covers, at, caps) {
             Ok(decided) => return decided,
             Err(why) => why,
@@ -1116,11 +1185,15 @@ pub(super) fn bfs_cones(
         let (mut verdict, vacuous, crowded, plains) = match up_to_symmetry(at) {
             true => orbits(at, caps),
             false => {
-                let run = cone(at)
-                    .expect("a safety cone")
-                    .system
-                    .clone()
-                    .run(caps.until_all_violated());
+                let me = cone(at).expect("a safety cone");
+                let run = me.system.clone().run(caps.until_all_violated());
+                #[cfg(feature = "shadow")]
+                ts.value_classes_twin(
+                    &me.cone,
+                    me.targets.iter().map(|t| ts.target_seed(*t)),
+                    Some(caps.until_all_violated()),
+                    &run,
+                );
                 let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
                 (verdict, vacuous, crowded(&run), Vec::new())
             }
@@ -1130,6 +1203,7 @@ pub(super) fn bfs_cones(
         }
         (verdict, vacuous, crowded, plains)
     };
+    let alone = |at: usize, caps: Caps| from_set(at).unwrap_or_else(|| explicit(at, caps));
     // The verdict of the cone at `at`, the vacuous checks of it and of the cones it covers,
     // and the plain answers of the properties on its system, read off its run; the run is
     // dropped here.
@@ -1137,14 +1211,17 @@ pub(super) fn bfs_cones(
     // too: beside other runs it may stop where it completes alone, and the run after it
     // would then decide the cone where one job decides it on the complete run (claims N4, N17).
     let decide = |at: usize, caps: Caps| -> (BfsCone, Vec<Diag>, bool, Vec<(usize, Plain)>) {
+        if let Some(decided) = from_set(at) {
+            return decided;
+        }
         if partners[at].is_empty() {
-            return alone(at, caps);
+            return explicit(at, caps);
         }
         let run = cone(at).expect("a safety cone").system.clone().run(caps);
         if !run.complete {
             let memory = crowded(&run);
             drop(run);
-            let (verdict, vacuous, crowded, plains) = alone(at, caps);
+            let (verdict, vacuous, crowded, plains) = explicit(at, caps);
             return (verdict, vacuous, crowded || memory, plains);
         }
         let plains = (partners[at].iter())

@@ -3,7 +3,12 @@
 //! PINS.
 //!
 //! Each action of a plain system is a group that reads the cells of `Plan::reads`, the step
-//! cache's key. A reduced system is learned through its reduced move function
+//! cache's key. Once the set has many projections onto them, an action's group may be split
+//! into one group per binding of its params, each reading the cells a step at that binding
+//! reads (`TransitionSystem::step_cells`, `Kind::Bound`, `Refine`). An action's moves are the
+//! union of its bindings' moves, so the learned relation, the set and its count are the same
+//! either way; a binding's group reads fewer cells than its action's, so the set can have far
+//! fewer distinct projections onto it. A reduced system is learned through its reduced move function
 //! (`moves_of_into`), in groups of three kinds (`Kind`): a T action whose steps leave the
 //! class where it is reads `Plan::reads`; one whose steps may move the class also reads the
 //! class key (`Reduction::key_cells`) and moves the successor's S part to the representative
@@ -19,20 +24,27 @@
 //! A projection is asked twice, the cells outside it filled once from an initial state and
 //! once from that state with every value moved up by one. A cell the step leaves as it was
 //! differs between the two; a cell it writes does not. Moves that differ in any other way
-//! mean the step read a cell outside `Plan::reads`, and the engine gives up.
+//! mean the step read a cell outside its group's reads, and the engine gives up.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
+use std::mem::size_of;
+use std::sync::Arc;
 
 use crate::fasthash::{FastHasher, FastMap};
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::ActId;
 use crate::lifecycle::TransitionSystem;
+use crate::memory::MemoryPool;
 
+use super::lift::{ways, Way};
 use super::mdd::Mdd;
+use super::meter::{boxed, table, vec, Meter, Part, Slot};
 use super::order::force;
 use super::saturate::{Rels, Sat};
+
+mod reference;
 
 /// Why the engine gave up on a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +63,8 @@ pub(crate) enum GaveUp {
     Class,
     /// The engine's work passed what explicit BFS would spend on the set (`over_cost`).
     Cost,
+    /// The run's memory pool refused what the engine's structures would hold (`meter.rs`).
+    Memory,
 }
 
 /// The cost guard: whether the engine's work, `calls` projections asked of the move generator
@@ -78,7 +92,7 @@ impl Kind {
     /// The action whose steps the group asks; the class moves have none.
     fn act(&self) -> Option<ActId> {
         match self {
-            Kind::Step(a) | Kind::Recanon(a) => Some(*a),
+            Kind::Step(a) | Kind::Bound(a, _) | Kind::Lifted(a, ..) | Kind::Recanon(a) => Some(*a),
             Kind::Class => None,
         }
     }
@@ -120,9 +134,21 @@ pub(super) struct Reached {
     pub(super) peak: usize,
     /// The cells of relations built, over every round (`over_cost`).
     pub(super) relwork: u128,
+    /// What the projections asked and the moves learned hold of the meter, which the diagram
+    /// and the relations count too: the set's charge lasts while it is read.
+    pub(super) held: [Slot; 2],
+    /// The actions split into groups per binding, or per binding and way (`Refine`).
+    pub(super) refined: usize,
+    /// Of those, the bindings split into their ways (`lift.rs`).
+    pub(super) lifted: usize,
 }
 
 impl Reached {
+    /// The meter the set's structures are counted in.
+    pub(super) fn meter(&self) -> &Arc<Meter> {
+        self.held[0].meter()
+    }
+
     /// Whether the set holds `state`.
     pub(super) fn contains(&self, state: &[u8]) -> bool {
         let row: Vec<u8> = self.top_first.iter().map(|&c| state[c]).collect();
@@ -139,11 +165,16 @@ type Move = (Bytes, Bytes);
 type EventKey = (usize, Bytes, Vec<usize>);
 
 /// What a group asks of the move generator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
     /// One action's steps as they are: an action of a plain system, or a T action of a
     /// reduced one whose steps leave the class where it is.
     Step(ActId),
+    /// The steps of a `Step` action at one binding, its params' slots (`Refine`).
+    Bound(ActId, Bytes),
+    /// The steps of a `Step` action at one binding whose guards hold one way, its witnesses
+    /// fixed (`lift::Way`), labelled with the binding alone.
+    Lifted(ActId, Bytes, Box<Way>),
     /// A T action's steps, each successor that changes the inputs of S moved to the
     /// representative of the class it enters (`Reduction::recanon`).
     Recanon(ActId),
@@ -158,45 +189,138 @@ struct Group {
     asked: FastSet<Box<[u8]>>,
 }
 
-impl Group {
-    /// The groups of `ts`, each with its support: the cells it reads or writes, ascending.
-    fn of(ts: &TransitionSystem) -> Vec<(Group, Vec<usize>)> {
-        let group = |kind, mut reads: Vec<usize>, mut support: Vec<usize>| {
-            reads.sort_unstable();
-            reads.dedup();
-            support.extend(&reads);
-            support.sort_unstable();
-            support.dedup();
-            let asked = HashSet::default();
-            (Group { kind, reads, asked }, support)
+/// How the engine groups the steps of a `Step` action: in one group, as `Group::of` makes it,
+/// or in one group per binding of its params (`Kind::Bound`), each reading the cells a step at
+/// that binding reads (`TransitionSystem::step_cells`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refine {
+    /// One group per action: `Group::of`'s groups, the `shadow` twin's.
+    #[cfg_attr(not(feature = "shadow"), allow(dead_code))]
+    Never,
+    /// An action's group is split into its groups per binding once the set's projections onto
+    /// its reads pass the given count (`SPLIT_AT` in `reach`), or twice the count it was last
+    /// weighed at, and the groups per binding would ask at most half as many (`split`).
+    Asked(u128),
+    /// Every action with at most `MOST_BINDINGS` bindings is split from the start: what a
+    /// `shadow` build does under `RDRA_ISH_FORCE_SPLIT`, which holds the groups per binding,
+    /// and the readers on them, to their twins on every cone.
+    Always,
+}
+
+/// The most bindings an action has for the engine to give it a group per binding: every group
+/// projects the set once a round, and once more in the certificate.
+const MOST_BINDINGS: usize = 729;
+
+/// The projections of the set onto an action's reads past which the engine weighs splitting
+/// its group, and again each time they double. Below it the action keeps its one group: the
+/// cones of the samples at their `// expect` flags gain nothing from a split there, and each
+/// group costs a projection of the set every round.
+pub(super) const SPLIT_AT: u128 = 1024;
+
+/// The groups per binding of `Step` action `act`, each reading the cells of `step_cells` by
+/// descending level (`layout`), in `bindings` order; `None` past `MOST_BINDINGS` bindings.
+fn per_binding(ts: &TransitionSystem, act: ActId, layout: &Layout) -> Option<Vec<Group>> {
+    let action = &ts.actions[act.index()];
+    let sizes: Vec<usize> = (action.params.iter()).map(|p| ts.slots(p.entity)).collect();
+    if sizes.iter().product::<usize>() > MOST_BINDINGS {
+        return None;
+    }
+    let groups = (every_binding(&sizes).into_iter())
+        .map(|b| {
+            let mut reads = ts.step_cells(action, &b);
+            layout.top_down(&mut reads);
+            Group {
+                kind: Kind::Bound(act, b.into()),
+                reads,
+                asked: HashSet::default(),
+            }
+        })
+        .collect();
+    Some(groups)
+}
+
+/// The groups `Step` action `act` splits into: one per binding (`per_binding`), each split
+/// into one per way its guards hold (`lift::ways`, the same at every binding) reading the
+/// cells of its way (`Way::cells`) by descending level; and how many bindings were split into
+/// ways. The bindings are left whole when the guards have one way or the groups would pass
+/// `MOST_PARTS`; `None` past `MOST_BINDINGS` bindings.
+fn parts_of(ts: &TransitionSystem, act: ActId, layout: &Layout) -> Option<(Vec<Group>, usize)> {
+    let bound = per_binding(ts, act, layout)?;
+    let action = &ts.actions[act.index()];
+    let ways = (ways(ts, action, MOST_WAYS))
+        .filter(|ways| ways.len().saturating_mul(bound.len()) <= MOST_PARTS);
+    let Some(ways) = ways else {
+        return Some((bound, 0));
+    };
+    let mut out = Vec::with_capacity(ways.len() * bound.len());
+    for part in &bound {
+        let Kind::Bound(_, b) = &part.kind else {
+            unreachable!("per_binding makes Bound groups")
         };
-        let r = ts.reduction();
-        let key = r.map(|r| r.key_cells(ts)).unwrap_or_default();
-        let mut groups: Vec<(Group, Vec<usize>)> = (ts.action_ids())
-            .zip(ts.plans())
-            .filter(|(act, _)| r.is_none_or(|r| !r.skips(*act)))
-            .map(|(act, plan)| {
-                let mut reads: Vec<usize> = (plan.reads.iter())
-                    .flat_map(|&(at, len)| at..at + len)
-                    .collect();
-                let mut writes: Vec<usize> = (plan.writes.iter().enumerate())
-                    .filter(|(_, w)| **w)
-                    .map(|(c, _)| c)
-                    .collect();
-                if r.is_some_and(|r| r.rises() && !r.is_steady(act)) {
-                    reads.extend(&key);
-                    writes.extend(&key);
-                    group(Kind::Recanon(act), reads, writes)
-                } else {
-                    group(Kind::Step(act), reads, writes)
-                }
+        for way in &ways {
+            let mut reads = way.cells(ts, action, b);
+            layout.top_down(&mut reads);
+            out.push(Group {
+                kind: Kind::Lifted(act, b.clone(), Box::new(way.clone())),
+                reads,
+                asked: HashSet::default(),
+            });
+        }
+    }
+    Some((out, bound.len()))
+}
+
+/// The most groups one action splits into, its bindings times its ways.
+const MOST_PARTS: usize = 4096;
+
+/// The most ways of one action at one binding for the engine to learn them apart.
+const MOST_WAYS: usize = 64;
+
+/// Every binding of params with `sizes` slots each, the last param varying fastest, as
+/// `TransitionSystem::bindings` lists them.
+fn every_binding(sizes: &[usize]) -> Vec<Vec<u8>> {
+    let mut out: Vec<Vec<u8>> = vec![Vec::new()];
+    for &n in sizes {
+        out = (out.into_iter())
+            .flat_map(|prefix| {
+                (0..n).map(move |s| {
+                    let mut b = prefix.clone();
+                    b.push(id8(s));
+                    b
+                })
             })
             .collect();
-        if r.is_some() {
-            groups.push(group(Kind::Class, key.clone(), key));
-        }
-        groups
     }
+    out
+}
+
+/// Whether to split a `Step` action's group of `whole` projections into `parts`, its groups
+/// per binding, on the set `cur` of `m`: when the parts' projections, which they would ask
+/// afresh, are at most half of `whole`. `None` when a projection passed the node cap or the
+/// pool refused it or its count's table (`scratch`).
+fn split(
+    m: &Mdd,
+    cur: u32,
+    whole: u128,
+    parts: &[Group],
+    level_of: &[usize],
+    scratch: &mut Slot,
+) -> Option<bool> {
+    let mut sum = 0u128;
+    for g in parts {
+        if !scratch.set(m.walk_bytes::<(u32, u32)>()) {
+            return None;
+        }
+        let (p, root) = projection(m, cur, &g.reads, level_of);
+        if p.full || !scratch.set(p.walk_bytes::<(u32, Option<u128>)>()) {
+            return None;
+        }
+        sum += p.count(root)?;
+        if 2 * sum > whole {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// The moves of one group, binding and written cells, learned so far: per projection, the
@@ -260,37 +384,173 @@ impl Layout {
 /// What the engine may spend on a system before it gives up.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Budget {
-    /// The most projections it asks of the move generator.
+    /// The most projections it asks of the move generator, whatever the count.
     pub(super) calls: usize,
-    /// Whether the cost guard applies (`over_cost`).
+    /// The count up to which the projections it may ask grow with the count of the set
+    /// (`calls_at`); 0 for none.
+    pub(super) grows_to: u128,
+    /// Whether the cost guard applies (`over_cost`) while the set holds at most `MOST_STATES`.
     pub(super) cost: bool,
 }
 
 impl Budget {
-    /// A cone's run: the call budget and the cost guard.
-    pub(super) const RUN: Budget = Budget {
-        calls: super::CALL_BUDGET,
-        cost: true,
-    };
+    /// A cone's run under a state cap of `states`: the call budget, grown with the count up
+    /// to that cap, past which the cone falls back whatever the engine finds, and the cost
+    /// guard.
+    pub(super) fn run(states: usize) -> Budget {
+        Budget {
+            calls: super::CALL_BUDGET,
+            grows_to: states as u128,
+            cost: true,
+        }
+    }
 
     /// `calls` projections, without the cost guard: what the tests of the set give it.
     #[cfg(test)]
     pub(super) fn calls(calls: usize) -> Budget {
-        Budget { calls, cost: false }
+        Budget {
+            calls,
+            grows_to: 0,
+            cost: false,
+        }
+    }
+
+    /// The most projections the engine may have asked once its set holds `count` states:
+    /// `calls`, or one per `STATES_PER_CALL` of them, counted up to `grows_to`, up to
+    /// `MOST_CALLS`, when that is more. The set only grows and holds reachable states alone,
+    /// so the budget only grows, and a cone the budget lets past `calls` has at least
+    /// `STATES_PER_CALL` states per projection asked.
+    pub(super) fn calls_at(&self, count: u128) -> u128 {
+        let grown = count.min(self.grows_to) / super::STATES_PER_CALL;
+        (self.calls as u128).max(grown.min(super::MOST_CALLS as u128))
+    }
+
+    /// Whether the cost guard applies at `count` states. Past `MOST_STATES` explicit BFS cannot
+    /// end, so no run of it is faster than the engine's.
+    fn guards(&self, count: u128) -> bool {
+        self.cost && count <= crate::lifecycle::explore::MOST_STATES as u128
     }
 }
 
+/// How many projections the engine asks between two checks of what its learning holds.
+const CHECK_EVERY: usize = 1024;
+
+/// The bytes the projections asked of `groups` hold: each group's table and its boxed keys.
+fn asked_bytes(groups: &[Group]) -> u64 {
+    (groups.iter())
+        .map(|g| table::<Bytes>(g.asked.capacity()) + g.asked.len() as u64 * boxed(g.reads.len()))
+        .sum()
+}
+
+/// The bytes the rows of a projection of `n` rows of `len` values hold (`Mdd::rows`).
+fn rows_bytes(n: u128, len: usize) -> u64 {
+    let n = u64::try_from(n).unwrap_or(u64::MAX);
+    let slots = n
+        .checked_next_power_of_two()
+        .unwrap_or(u64::MAX)
+        .saturating_mul(size_of::<Vec<u8>>() as u64);
+    slots.saturating_add(n.saturating_mul(boxed(len)))
+}
+
 /// The reachable set of `ts`, or why the engine gave up: past `budget`'s projections asked of
-/// the move generator, or past its cost guard (`over_cost`), among others. The set of a reduced
-/// system is that of its reduced run, whose states explicit BFS counts.
-pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, GaveUp> {
+/// the move generator, or past its cost guard (`over_cost`), or past what `memory`, the run's
+/// pool, lets its structures hold (`meter.rs`), among others. The set of a reduced system is
+/// that of its reduced run, whose states explicit BFS counts. A `shadow` build learns every
+/// system again on `Group::of`'s groups alone, and holds the sets to each other
+/// (`reference::twin`).
+pub(super) fn reach(
+    ts: &TransitionSystem,
+    budget: Budget,
+    memory: Option<&'static MemoryPool>,
+) -> Result<Reached, GaveUp> {
+    reach_seen(ts, budget, memory, &mut 0)
+}
+
+/// `reach`, with `seen` set to the count of each set the engine saturated before the next round.
+pub(super) fn reach_seen(
+    ts: &TransitionSystem,
+    budget: Budget,
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Reached, GaveUp> {
+    let refine = if forced_split() {
+        Refine::Always
+    } else {
+        Refine::Asked(SPLIT_AT)
+    };
+    let got = reach_refined(ts, budget, refine, memory, seen);
+    #[cfg(feature = "shadow")]
+    reference::twin(ts, budget, &got);
+    got
+}
+
+/// Whether a `shadow` build splits every action into its groups per binding from the start,
+/// so that the readers and the certificate of the cones at small bounds read the groups per
+/// binding beside their twins: `RDRA_ISH_FORCE_SPLIT`. A release build never does.
+fn forced_split() -> bool {
+    cfg!(feature = "shadow") && std::env::var_os("RDRA_ISH_FORCE_SPLIT").is_some()
+}
+
+/// `reach`, with `Group::of`'s groups split into groups per binding as `refine` says, and no
+/// pool. The cells' order is FORCE's on `Group::of`'s supports either way.
+#[cfg(any(test, feature = "shadow"))]
+pub(super) fn reach_with(
+    ts: &TransitionSystem,
+    budget: Budget,
+    refine: Refine,
+) -> Result<Reached, GaveUp> {
+    reach_refined(ts, budget, refine, None, &mut 0)
+}
+
+/// `reach_with`, charged to `memory`, with `seen` as `reach_seen` sets it.
+pub(super) fn reach_refined(
+    ts: &TransitionSystem,
+    budget: Budget,
+    refine: Refine,
+    memory: Option<&'static MemoryPool>,
+    seen: &mut u128,
+) -> Result<Reached, GaveUp> {
+    let meter = Meter::new(memory);
+    let refused = |fits: bool| if fits { Ok(()) } else { Err(GaveUp::Memory) };
+    let stopped = || match meter.over() {
+        true => GaveUp::Memory,
+        false => GaveUp::Nodes,
+    };
+    let mut asked_slot = meter.slot(Part::Asked);
+    let mut learned_slot = meter.slot(Part::Learned);
+    let mut scratch = meter.slot(Part::Scratch);
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();
     let layout = Layout::of(ts, &supports);
     for g in &mut groups {
         layout.top_down(&mut g.reads);
     }
-    let mut m = Mdd::new(layout.levels());
+    let (mut refined, mut lifted) = (0, 0);
+    if refine == Refine::Always {
+        let mut out = Vec::with_capacity(groups.len());
+        for g in groups {
+            match g.kind {
+                Kind::Step(act) => match parts_of(ts, act, &layout) {
+                    Some((parts, ways)) => {
+                        refined += 1;
+                        lifted += ways;
+                        out.extend(parts);
+                    }
+                    None => out.push(g),
+                },
+                _ => out.push(g),
+            }
+        }
+        groups = out;
+    }
+    // Per group, the projections past which `Refine::Asked` weighs splitting it.
+    let mut weigh_at: Vec<u128> = (groups.iter())
+        .map(|g| match (refine, &g.kind) {
+            (Refine::Asked(from), Kind::Step(_)) => from,
+            _ => u128::MAX,
+        })
+        .collect();
+    let mut m = Mdd::new(layout.levels()).metered(Some(&meter), Part::Diagram);
     let inits = ts.initial_states();
     let in_domain = |s: &[u8]| s.iter().zip(&layout.dom).all(|(&v, &d)| usize::from(v) < d);
     if !inits.iter().all(|s| in_domain(&s.0)) {
@@ -318,46 +578,96 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         events: Vec::new(),
         event_of: HashMap::default(),
         loops: Vec::new(),
+        heap: 0,
     };
     let (mut rels, mut roots) = (Rels::new(), Vec::new());
     let (mut calls, mut rounds) = (0usize, 0usize);
     let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
     let mut relwork = 0u128;
     loop {
-        // A diagram past its cap holds a wrong set (`Mdd::full`).
+        // A diagram past its cap, or refused memory, holds a wrong set (`Mdd::full`).
         if m.full {
-            return Err(GaveUp::Nodes);
+            return Err(stopped());
         }
         rounds += 1;
+        refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
         let count = m.count(cur).ok_or(GaveUp::Count)?;
+        *seen = count;
         let mut fresh = 0usize;
-        for (gi, g) in groups.iter_mut().enumerate() {
-            let (p, root) = projection(&m, cur, &g.reads, &layout.level_of);
+        let mut gi = 0;
+        while gi < groups.len() {
+            // What the projections asked of the other groups hold; this group's own table is
+            // added as it grows. Recomputed per group: a split adds groups and drops one.
+            let others = asked_bytes(&groups) - asked_bytes(std::slice::from_ref(&groups[gi]));
+            refused(scratch.set(m.walk_bytes::<(u32, u32)>()))?;
+            let (p, root) = projection(&m, cur, &groups[gi].reads, &layout.level_of);
             if p.full {
-                return Err(GaveUp::Nodes);
+                return Err(stopped());
             }
+            refused(scratch.set(p.walk_bytes::<(u32, Option<u128>)>()))?;
+            let rows = p.count(root).ok_or(GaveUp::Count)?;
+            if rows >= weigh_at[gi] {
+                weigh_at[gi] = rows.saturating_mul(2);
+                let Kind::Step(act) = groups[gi].kind else {
+                    unreachable!("only a Step group is weighed")
+                };
+                if let Some((parts, ways)) = parts_of(ts, act, &layout) {
+                    let level_of = &layout.level_of;
+                    // The parts' projections are metered as the group's are; one the pool
+                    // refused, or past the node cap, stops the engine.
+                    let split = split(&m, cur, rows, &parts, level_of, &mut scratch);
+                    if split.ok_or_else(stopped)? {
+                        // The group's moves are learned again, one binding or way at a time.
+                        learner.forget(gi);
+                        let mut parts = parts.into_iter();
+                        groups[gi] = parts.next().expect("an action has a binding");
+                        weigh_at[gi] = u128::MAX;
+                        for part in parts {
+                            groups.push(part);
+                            weigh_at.push(u128::MAX);
+                        }
+                        refined += 1;
+                        lifted += ways;
+                        // What the group learned and asked is gone: the slots shrink.
+                        refused(learned_slot.set(learner.bytes()))?;
+                        refused(asked_slot.set(asked_bytes(&groups)))?;
+                        continue;
+                    }
+                }
+            }
+            let g = &mut groups[gi];
             // The set only grows, so every projection asked before is one of these.
-            let new = p.count(root).ok_or(GaveUp::Count)? - g.asked.len() as u128;
+            let new = rows - g.asked.len() as u128;
             let asking = (calls + fresh) as u128 + new;
-            if asking > budget.calls as u128 {
+            if asking > budget.calls_at(count) {
                 return Err(GaveUp::Budget);
             }
-            if budget.cost && over_cost(asking, relwork, count) {
+            if budget.guards(count) && over_cost(asking, relwork, count) {
                 return Err(GaveUp::Cost);
             }
+            refused(scratch.set(rows_bytes(rows, g.reads.len())))?;
             for key in p.rows(root) {
                 if g.asked.contains(&key[..]) {
                     continue;
                 }
                 fresh += 1;
                 match g.kind {
-                    Kind::Step(_) => {}
+                    Kind::Step(_) | Kind::Bound(..) | Kind::Lifted(..) => {}
                     Kind::Recanon(_) => recanon_calls += 1,
                     Kind::Class => class_calls += 1,
                 }
                 learner.learn(gi, g, &key)?;
                 g.asked.insert(key.into_boxed_slice());
+                if fresh.is_multiple_of(CHECK_EVERY) {
+                    refused(learned_slot.set(learner.bytes()))?;
+                    refused(asked_slot.set(others + asked_bytes(std::slice::from_ref(g))))?;
+                }
             }
+            scratch.set(0);
+            drop(p);
+            refused(learned_slot.set(learner.bytes()))?;
+            refused(asked_slot.set(others + asked_bytes(std::slice::from_ref(g))))?;
+            gi += 1;
         }
         calls += fresh;
         if fresh == 0 {
@@ -366,14 +676,22 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         relwork += (learner.events.iter())
             .map(|e| (e.tuples.len() * (groups[e.group].reads.len() + e.written.len())) as u128)
             .sum::<u128>();
-        if budget.cost && over_cost(calls as u128, relwork, count) {
+        if budget.guards(count) && over_cost(calls as u128, relwork, count) {
             return Err(GaveUp::Cost);
         }
-        rels = Rels::new();
-        roots = (learner.events.iter())
-            .map(|e| relation(&mut rels, e, &groups[e.group].reads, &layout.level_of))
-            .collect();
-        cur = Sat::new(&rels, &roots, w).saturate(&mut m, cur);
+        rels = Rels::metered(Some(&meter));
+        roots = Vec::with_capacity(learner.events.len());
+        for e in &learner.events {
+            let reads = &groups[e.group].reads;
+            // The tuples `relation` sorts, one pair per support cell.
+            let support = reads.len() + e.written.len();
+            let tuple = size_of::<Vec<(Option<u8>, u8)>>() as u64 + boxed(2 * support);
+            refused(scratch.set(e.tuples.len() as u64 * tuple))?;
+            roots.push(relation(&mut rels, e, reads, &layout.level_of));
+            refused(rels.report())?;
+        }
+        scratch.set(0);
+        cur = Sat::new(&rels, &roots, w, m.meter()).saturate(&mut m, cur);
         // The round's set is the only one kept: the sets saturation made on the way go, with
         // the memo of `union`, which names them.
         let mut kept = [cur];
@@ -381,8 +699,11 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         cur = kept[0];
     }
     let fill = learner.fills[0].clone();
+    refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
+    let count = m.count(cur).ok_or(GaveUp::Count)?;
+    drop(scratch);
     Ok(Reached {
-        count: m.count(cur).ok_or(GaveUp::Count)?,
+        count,
         nodes: m.made(),
         peak: m.peak(),
         mdd: m,
@@ -407,6 +728,9 @@ pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, Ga
         class_calls,
         rounds,
         relwork,
+        held: [asked_slot, learned_slot],
+        refined,
+        lifted,
     })
 }
 
@@ -420,7 +744,7 @@ pub(super) fn projection(m: &Mdd, root: u32, cells: &[usize], level_of: &[usize]
     let dom = (0..cells.len())
         .map(|l| m.dom(level_of[cells[cells.len() - 1 - l]]))
         .collect();
-    let mut p = Mdd::new(dom);
+    let mut p = Mdd::new(dom).metered(m.meter(), Part::Projection);
     let r = m.project(root, &mut p, &at);
     (p, r)
 }
@@ -463,9 +787,43 @@ struct Learner<'a> {
     event_of: FastMap<EventKey, usize>,
     /// The moves that write nothing: per group, binding and projection.
     loops: Vec<(usize, Bytes, Bytes)>,
+    /// The bytes held by what `events`, `event_of` and `loops` point to, added as each is
+    /// pushed and counted again when a group is forgotten (`forget`), so the sum stays exact.
+    heap: u64,
 }
 
 impl Learner<'_> {
+    /// The bytes what the engine learned holds.
+    fn bytes(&self) -> u64 {
+        self.heap
+            + vec::<Event>(self.events.capacity())
+            + table::<(EventKey, usize)>(self.event_of.capacity())
+            + vec::<(usize, Bytes, Bytes)>(self.loops.capacity())
+    }
+
+    /// Drops what was learned of group `gi`, whose group per binding takes its place.
+    fn forget(&mut self, gi: usize) {
+        self.events.retain(|e| e.group != gi);
+        self.loops.retain(|(g, ..)| *g != gi);
+        self.event_of = (self.events.iter().enumerate())
+            .map(|(i, e)| ((e.group, e.params.clone(), e.written.clone()), i))
+            .collect();
+        // What is left holds what `learn` added for it, counted again from the parts.
+        let events: u64 = (self.events.iter())
+            .map(|e| {
+                2 * (boxed(e.params.len()) + vec::<usize>(e.written.len()))
+                    + vec::<(Bytes, Bytes)>(e.tuples.capacity())
+                    + (e.tuples.iter())
+                        .map(|(k, v)| boxed(k.len()) + boxed(v.len()))
+                        .sum::<u64>()
+            })
+            .sum();
+        let loops: u64 = (self.loops.iter())
+            .map(|(_, params, key)| boxed(params.len()) + boxed(key.len()))
+            .sum();
+        self.heap = events + loops;
+    }
+
     /// Asks the move generator for the moves of group `g` (the `gi`th) from projection `key`.
     fn learn(&mut self, gi: usize, g: &Group, key: &[u8]) -> Result<(), GaveUp> {
         let mut outs: [Vec<Move>; 2] = [Vec::new(), Vec::new()];
@@ -475,7 +833,7 @@ impl Learner<'_> {
                 bytes[c] = v;
             }
             let s = StateSlice::new(&bytes);
-            moves(self.ts, g.kind, s, &mut self.scratch, out)?;
+            moves(self.ts, &g.kind, s, &mut self.scratch, out)?;
         }
         let [a, b] = &outs;
         if a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0) {
@@ -507,12 +865,16 @@ impl Learner<'_> {
                 }
             }
             if written.is_empty() {
+                self.heap += boxed(params.len()) + boxed(key.len());
                 self.loops.push((gi, params.clone(), key.into()));
                 continue;
             }
+            let heap = &mut self.heap;
             let at = *(self.event_of)
                 .entry((gi, params.clone(), written.clone()))
                 .or_insert_with(|| {
+                    // The binding and the cells written, in the event and in its key.
+                    *heap += 2 * (boxed(params.len()) + vec::<usize>(written.len()));
                     self.events.push(Event {
                         group: gi,
                         params: params.clone(),
@@ -521,7 +883,12 @@ impl Learner<'_> {
                     });
                     self.events.len() - 1
                 });
-            self.events[at].tuples.push((key.into(), values.into()));
+            let tuples = &mut self.events[at].tuples;
+            let cap = tuples.capacity();
+            tuples.push((key.into(), values.into()));
+            self.heap += vec::<(Bytes, Bytes)>(tuples.capacity() - cap)
+                + boxed(key.len())
+                + boxed(tuples[tuples.len() - 1].1.len());
         }
         Ok(())
     }
@@ -529,10 +896,11 @@ impl Learner<'_> {
 
 /// The moves of a group of kind `kind` from `s`, as the reduced move function makes them
 /// (`moves_of_into`), into `out`: each with its binding (for a class move, its action's index
-/// and then its params) and its successor.
+/// and then its params) and its successor. A `Bound` group's are its action's at its binding
+/// alone (`each_bound_move`).
 fn moves(
     ts: &TransitionSystem,
-    kind: Kind,
+    kind: &Kind,
     s: &StateSlice,
     scratch: &mut State,
     out: &mut Vec<Move>,
@@ -541,11 +909,24 @@ fn moves(
     match kind {
         Kind::Step(act) => ts.each_raw_move(
             s,
-            |a| a != act,
+            |a| a != *act,
             scratch,
             None,
             |_, params, next| out.push((params.into(), next.0.clone())),
         ),
+        Kind::Lifted(act, binding, way) => ts.each_lifted_move(
+            *act,
+            binding,
+            &|g, s, next| way.holds(ts, binding, g, s, next),
+            s,
+            scratch,
+            |params, next| out.push((params.into(), next.0.clone())),
+        ),
+        Kind::Bound(act, binding) => {
+            ts.each_bound_move(*act, binding, s, scratch, |params, next| {
+                out.push((params.into(), next.0.clone()))
+            })
+        }
         Kind::Recanon(act) => {
             let r = reduction();
             let before = r.input_bytes(ts, s);
@@ -553,7 +934,7 @@ fn moves(
             let mut lost = false;
             ts.each_raw_move(
                 s,
-                |a| a != act,
+                |a| a != *act,
                 scratch,
                 None,
                 |_, params, next| {

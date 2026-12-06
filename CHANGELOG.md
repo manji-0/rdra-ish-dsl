@@ -14,6 +14,14 @@
   model's `eventually` and `leads_to` properties. A malformed `.retries` is `OverlayForm`; one
   with no request to count is `OverlayRetry`. Sample:
   `samples/formal-verification/refines_order_retry.rdra`.
+- `verify` decides a safety cone that every other route left undecided at the state cap or the
+  memory limit on its [value classes](docs/cli-reference.md#value-classes). It lumps the values
+  of a column that only literal atoms read and only unguarded choices and literal writes set.
+  The verdict is the cone's, and each counterexample is a run of the cone (`Lump.bisim` and `Lump.sub` in
+  `proofs/lean/RdraIsh/Lump.lean`). The line prints both counts, `ok (13 states, 133 before
+  value classes)`, or `(13 states, after value classes)` when the engine cannot count the
+  cone. A cone that decided before prints the count it printed before. The TLA+ module stays
+  the cone's.
 - Overlays (#724, first milestone of [layered lifecycles](docs/design/layered-lifecycles.md)):
   `overlays("app.rdra").implements(U).by(S, ...).commit(C)` writes a protocol layer as a delta
   over an app model, without restating it and without editing it. The file holds delta columns
@@ -204,6 +212,31 @@
   cone stopped at that limit or at `--memory` before; with the engine off it still does. A
   `--max-states` above `u32::MAX` now bounds the cones the engine decides, and one under a
   cone's count leaves that cone to explicit BFS, which stops there as before.
+
+- More cones past 4294967295 states get a verdict from `verify`'s symbolic engine. A safety
+  cone whose system an entity cone shares, which explicit BFS ran in the entity pass for both,
+  is decided from the engine's set: oidc-auth's `Cone_Forbidden_Interaction_1` at
+  `--entity Interaction --instance-count 2` now prints `ok (17054689965 states)` in about
+  13 s, where it printed nothing in 150 s. The engine's call budget grows with the states it
+  has counted, from 50,000 calls to one per 5,000 states, up to 10 M, so that a cone too large
+  for explicit BFS can finish; the cost guard still sends a smaller cone to explicit BFS when
+  that is faster. A reduction whose sub-lifecycle the engine counts past that limit without
+  classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
+  explicitly until it stops there. A cone up to that count prints what it printed before.
+- `verify`'s symbolic engine counts its own memory in `--memory`, in the pool explicit BFS
+  charges its stores to: the set's diagram, saturation's memos, the projections it asked,
+  the moves it learned, its relations, and an S partition's map, set and tuple stores. Where
+  the limit refuses them, the engine gives up (`fallback=gave_up_memory` under
+  `RDRA_ISH_SYMBOLIC_STATS`) and the cone runs explicitly, as with the engine off. Before,
+  the engine's memory was outside the limit: oidc-auth's Interaction cone at three instances
+  under `--memory 256MiB` peaked at 2.6 GB, and peaks at 1.9 GB now (1.6 GB with the engine
+  off). At the default limits nothing the samples print changes.
+
+- `verify`'s safety pass also decides from the symbolic engine's set a safety cone that no
+  entity cone shares, once the engine counts it past 4294967295 states, with every check
+  holding and none vacuous. Such a cone printed `not decided` at the memory limit and now
+  prints `ok (<count> states)`. A cone that may run up to instance symmetry or has a havoc
+  split runs as before, and a cone up to that count prints what it printed before.
 
 - The default memory limits rise: `check`, `states` and the generators run within `6GiB`
   (was `4GiB`), and `verify` within `20GiB` (was `16GiB`; BFS takes `10GiB` of it under

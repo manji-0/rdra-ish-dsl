@@ -154,6 +154,119 @@ impl TransitionSystem {
         out
     }
 
+    /// The cells a predicate reads under `binding`, the slot of each action param, into any
+    /// sequence: `pred_reads` a cell at a time. A slot term at a param, or at its slot in the
+    /// successor, reads that one cell of its var; at a quantifier's binder it reads every slot
+    /// of its var; `now` reads the clock. A quantifier reads every slot of its entity's
+    /// existence. Two states, and two successors, that agree on these cells give the
+    /// predicate one value under `binding` (the cell harnesses below). The symbolic engine
+    /// reads one step of an action at one binding off them (`step_cells`).
+    pub(crate) fn pred_cells_at(&self, pred: &Pred, binding: &[u8], out: &mut impl Extend<usize>) {
+        self.pred_cells_bound(pred, binding, &[], out);
+    }
+
+    /// `pred_cells_at` with the first binders fixed at the slots `bound`, as a guard's
+    /// quantifier is when the symbolic engine learns its step at one witness
+    /// (`symbolic/lift.rs`): a slot term at one of them reads that one cell. A binder of a
+    /// quantifier inside `pred` comes after them, and its terms read every slot.
+    pub(crate) fn pred_cells_bound(
+        &self,
+        pred: &Pred,
+        binding: &[u8],
+        bound: &[u8],
+        out: &mut impl Extend<usize>,
+    ) {
+        match pred {
+            Pred::Forall { entity, body }
+            | Pred::Exists { entity, body }
+            | Pred::Count { entity, body, .. } => {
+                let at = self.offset(self.entity(*entity).exists);
+                out.extend(at..at + self.slots(*entity));
+                self.pred_cells_bound(body, binding, bound, out);
+            }
+            Pred::Not(body) => self.pred_cells_bound(body, binding, bound, out),
+            Pred::And(parts) | Pred::Or(parts) => {
+                (parts.iter()).for_each(|p| self.pred_cells_bound(p, binding, bound, out));
+            }
+            Pred::True | Pred::False | Pred::Cmp(..) | Pred::In(..) => {
+                pred.each_term(&mut |t| self.term_cells_at(t, binding, bound, out));
+            }
+        }
+    }
+
+    fn term_cells_at(&self, t: &Term, binding: &[u8], bound: &[u8], out: &mut impl Extend<usize>) {
+        match t {
+            Term::Slot {
+                var,
+                at: At::Param(p) | At::Next(p),
+            } => out.extend([self.offset(*var) + usize::from(binding[usize::from(*p)])]),
+            Term::Slot {
+                var,
+                at: At::Bound(b),
+            } => match bound.get(usize::from(*b)) {
+                Some(&slot) => out.extend([self.offset(*var) + usize::from(slot)]),
+                None => {
+                    let at = self.offset(*var);
+                    out.extend(at..at + self.slots_of(&self.var(*var).kind));
+                }
+            },
+            Term::Now => out.extend(self.now.map(|n| self.offset(n))),
+            Term::Lit(_) | Term::Int(_) | Term::Index(_) => {}
+        }
+    }
+
+    /// The cells one step of `action` at `binding` reads, ascending: `step_reads` a cell at a
+    /// time. A param of a role that binds a present or any slot reads its own slot's
+    /// existence (`ParamRole::binds_exists`), a `New` param every slot of its entity's
+    /// existence up to its own, since it takes the lowest absent one (`candidate_slots`), and
+    /// an `Earlier` param none, its run mark being a guard. Every guard reads `pred_cells_at`,
+    /// the link of a `Parent` (`GuardWhy::Owner`), the mark of an `Earlier` (`Run`) and of a
+    /// `Triggered` (`Raised`) param among them; a transition reads its own cell and a tick the
+    /// clock. Two states that agree on these cells have the same moves at `binding`, each
+    /// writing the same cells with the same values.
+    pub(crate) fn step_cells(&self, action: &Action, binding: &[u8]) -> Vec<usize> {
+        self.step_cells_but(action, binding, |_| false)
+    }
+
+    /// `step_cells` without the cells of the guards `skip` names: the symbolic
+    /// engine adds those of the way it reads them (`symbolic/lift.rs`).
+    pub(crate) fn step_cells_but(
+        &self,
+        action: &Action,
+        binding: &[u8],
+        skip: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
+        let mut out = Vec::new();
+        for (param, &slot) in action.params.iter().zip(binding) {
+            let exists = self.offset(self.entity(param.entity).exists);
+            let slot = usize::from(slot);
+            match param.role {
+                ParamRole::New => out.extend(exists..=exists + slot),
+                ParamRole::Earlier { .. } => {}
+                ParamRole::Existing | ParamRole::Parent { .. } | ParamRole::Triggered => {
+                    out.push(exists + slot);
+                }
+            }
+        }
+        for (i, g) in action.guards.iter().enumerate() {
+            if !skip(i) {
+                self.pred_cells_at(&g.pred, binding, &mut out);
+            }
+        }
+        for eff in &action.effects {
+            match eff {
+                Effect::Transition { var, param, .. } => {
+                    out.push(self.offset(*var) + usize::from(binding[usize::from(*param)]));
+                }
+                Effect::Tick => out.extend(self.now.map(|n| self.offset(n))),
+                _ => {}
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// The `Triggered` params of an action, each with the mark its guard reads.
     pub(crate) fn triggered_params(&self, action: &Action) -> Vec<(u8, VarId)> {
         action
@@ -974,6 +1087,108 @@ mod proofs {
             Pred::Exists { entity, body }
         });
         reads_only_its_read_set(|s| {
+            let (entity, body) = quantified(s, E, |s| any_cmp(s));
+            Pred::Count {
+                entity,
+                body,
+                op: any_op(),
+                n: kani::any::<u8>() % 3,
+            }
+        });
+    }
+
+    /// A set of the state's cells, one flag per byte, which `pred_cells_at` writes into.
+    #[derive(Clone, Copy, Default)]
+    struct Cells([bool; WIDTH]);
+
+    impl Extend<usize> for Cells {
+        fn extend<I: IntoIterator<Item = usize>>(&mut self, cells: I) {
+            for c in cells {
+                self.0[c] = true;
+            }
+        }
+    }
+
+    /// A state that agrees with `s` on the cells of `keep` and is anything elsewhere.
+    fn agreeing_on(s: &[u8; WIDTH], keep: &Cells) -> [u8; WIDTH] {
+        let mut out: [u8; WIDTH] = kani::any();
+        each_byte(|i| {
+            if keep.0[i] {
+                out[i] = s[i];
+            }
+        });
+        out
+    }
+
+    /// Read locality of a predicate at a binding, a cell at a time: two states, and two
+    /// successors, that agree on the cells `pred_cells_at` returns under `binding` give the
+    /// predicate `make` builds the same value under that binding. The symbolic engine's group
+    /// per binding reads these cells (`step_cells`, `symbolic/learn.rs`). As
+    /// `reads_only_its_read_set`, under one binder of `E`.
+    fn reads_only_its_cells(make: impl Fn(&mut Scope) -> Pred) {
+        let ts = system();
+        let params = [E, P];
+        let mut scope = Scope {
+            params: &params,
+            bound: vec![E],
+        };
+        let pred = make(&mut scope);
+        let binding = any_binding();
+        let mut keep = Cells::default();
+        ts.pred_cells_at(&pred, &binding, &mut keep);
+        let (s, n): ([u8; WIDTH], [u8; WIDTH]) = (kani::any(), kani::any());
+        let (s2, n2) = (agreeing_on(&s, &keep), agreeing_on(&n, &keep));
+        let outer = any_slot();
+        let eval = |s: &[u8; WIDTH], n: &[u8; WIDTH]| {
+            let mut env = Env {
+                next: Some(StateSlice::new(n)),
+                bound: vec![outer],
+                ..Env::new(&binding)
+            };
+            ts.eval(&pred, StateSlice::new(s), &mut env)
+        };
+        let (a, b) = (eval(&s, &n), eval(&s2, &n2));
+        kani::cover!(differ(&s, &s2) && a);
+        kani::cover!(differ(&s, &s2) && !a);
+        assert_eq!(a, b);
+        std::mem::forget((pred, ts));
+    }
+
+    /// `an_atom_reads_only_its_read_set`, a cell at a time.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn an_atom_reads_only_its_cells() {
+        reads_only_its_cells(|_| Pred::True);
+        reads_only_its_cells(|_| Pred::False);
+        reads_only_its_cells(|s| any_cmp(s));
+        reads_only_its_cells(|s| any_in(s, false));
+        reads_only_its_cells(|s| any_in(s, true));
+    }
+
+    /// `a_connective_reads_only_its_read_set`, a cell at a time.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn a_connective_reads_only_its_cells() {
+        reads_only_its_cells(|s| Pred::Not(Box::new(any_cmp(s))));
+        reads_only_its_cells(|s| Pred::And(vec![any_cmp(s)]));
+        reads_only_its_cells(|s| Pred::Or(vec![any_cmp(s)]));
+        reads_only_its_cells(|_| Pred::And(Vec::new()));
+        reads_only_its_cells(|_| Pred::Or(Vec::new()));
+    }
+
+    /// `a_quantifier_reads_only_its_read_set`, a cell at a time.
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn a_quantifier_reads_only_its_cells() {
+        reads_only_its_cells(|s| {
+            let (entity, body) = quantified(s, E, |s| any_cmp(s));
+            Pred::Forall { entity, body }
+        });
+        reads_only_its_cells(|s| {
+            let (entity, body) = quantified(s, P, |s| any_cmp(s));
+            Pred::Exists { entity, body }
+        });
+        reads_only_its_cells(|s| {
             let (entity, body) = quantified(s, E, |s| any_cmp(s));
             Pred::Count {
                 entity,

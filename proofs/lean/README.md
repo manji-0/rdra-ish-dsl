@@ -1411,6 +1411,44 @@ equivalence on the dumped pairs.
 | `Deep.Refines.Proj.row_agree`, `Deep.Refines.Proj.renExpr_eval`, `Deep.Refines.ruleHolds_ren`, `Deep.Refines.rows_agree`, `Deep.Refines.ev_ren`, `Deep.Refines.pres_ren`, `Deep.Refines.linked_ren`, `Deep.Refines.trig_ren`, `Deep.Refines.goal_ren`, `Deep.Refines.both_ren`, `Deep.Refines.liveTrig_ren`, `Deep.Refines.liveGoal_ren`, `Deep.Refines.stepOk_ren` | `Deep/RefinesSkip.lean` | N19 | A rule body or a property of `H` renamed by the projection (`Proj.renBody`, `Proj.renProp`: each column, key and entity replaced by the one of `L` it is read from) reads at a state of `L` what the original reads at its image: a row of the image agrees with the row of `L` it is read from on every column and key the projection reads, a slot past the rows included. The syntactic equivalence `verify` checks before it leaves a check of `L` to the refinement is the semantic one. |
 | `Deep.Refines.skip_rule`, `Deep.Refines.skip_prop` | `Deep/RefinesSkip.lean` | N19 | With a passing check of the refinement, `H`'s verdict (a rule holding on a closed list of its states; a property decided on a graph of `H`, with the variant and the side conditions for `eventually` and `leads_to`), and `L`'s check `H`'s renamed, `L`'s check holds of `L`: a rule on every reachable state, a property at every binding in the form `verify` decides it (liveness under `L`'s `WF_vars(Next)`). Skipping it in `verify` is sound. |
 
+## Value classes of create-chosen columns
+
+<!-- derived-from ../../docs/cli-reference.md#value-classes -->
+
+`Lump.lean` proves what `verify`'s value-classes retry (`lifecycle/classes.rs::value_classes`,
+rule Q1) rests on. A safety cone that no other route decides is rewritten so that each
+choice of a column only literal atoms read keeps one value per class of values no atom tells
+apart. The file models a state as a value per cell, a predicate as literal atoms and any other
+two-cell relation under negation, conjunction and disjunction, and an action as a guard and
+one effect per cell (keep, set a literal, choose, or any write the pre-state decides). It
+imports only `LTS.lean`.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `Lump.atom_congr`, `Lump.eval_congr` | `Lump.lean` | none (design) | Two states that agree outside the lumpable cells and hold equivalent values in them (`Classes.Rel`) satisfy the same predicates, when a lumpable cell is read only by its own literal atoms (`Classes.Reads`, condition R). |
+| `Lump.cell_fwd`, `Lump.cell_bwd`, `Lump.step_congr` | `Lump.lean` | none (design) | From related states, a step of an action in the original is matched by a step of the same action with its choices cut, and the other way, to related successors, when a lumpable cell is written only by keeps, literals and choices (`Eff.Lumps`, condition W) and the cut keeps a value of every class a choice offers (`Cut`). |
+| `Lump.sub` | `Lump.lean` | none (design) | A step of the cut system is a step of the original: its counterexamples are runs of the cone. |
+| `Lump.bisim` | `Lump.lean` | none (design) | `Classes.Rel` is a strong bisimulation between the two systems that keeps each step's action and relates each initial state to itself. |
+| `Lump.reach_sub`, `Lump.reach_rel`, `Lump.holds_iff` | `Lump.lean` | none (design) | The cut system reaches only states the original reaches, every state the original reaches is related to one it reaches, and an invariant read as condition R asks holds in one exactly when it holds in the other. |
+
+### What these hypotheses are
+
+- **`Classes.Reads`** is what `classes.rs` checks as condition (R): every read of a lumpable
+  column, in each guard, rule body and premise, and after-assert post, is a literal atom on one
+  slot, and the column is read by no property or `can_reach` goal and by nothing a step reads
+  outside its guards (`step_reads`). A quantifier ranges over the existence cells of its
+  entity, which are never lumpable, so it is a finite conjunction or disjunction the model
+  covers.
+- **`Eff.Lumps`** is condition (W): the column starts at base, and every write of it is a
+  `Choose` with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base (a
+  `set`). A creation leaves the slot's columns at base. Any other write is a `read`, which
+  the model allows only on a cell outside the lumping and only when it depends on what
+  related states agree on.
+- **`Cut`** is the rewrite: a subset of each choice that meets every class the choice offers.
+  The code keeps the first value of each class, base when the choice offers it, so it keeps
+  at least one value per class. What the readers of an entity cone list (each value a state
+  model or a choice reaches) is not covered: the retry runs on safety cones only.
+
 ## The symbolic engine's certificate
 
 <!-- derived-from ../../docs/design/symbolic-engine.md#soundness -->
@@ -1443,3 +1481,60 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 - **The learned relation** is modelled as the decoded moves of both calls paired in order, as
   `Learner::learn` pairs them. The code also gives up when the two lists differ in length or
   binding, which `Local` rules out.
+
+### Groups per binding
+
+<!-- derived-from ../../docs/design/symbolic-engine.md#groups-per-binding -->
+
+`SymRefine.lean` proves, on the slot model of `SymActions.lean`, that the engine may learn an
+action one binding at a time (`learn::Refine`, `Kind::Bound`): the certificate above holds
+for any family of groups, each local to its read cells, and the groups per binding are such a
+family whose relation is the system's. A state reads as a valuation of cells (`Cell`, `cell`),
+one per slot of a variable and one for the clock.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `SymAct.tval_agree`, `SymAct.Pred.eval_agree` | `SymRefine.lean` | none (design) | A term's, and a predicate's, value at the slots `sl` depends only on the cells `predCells sl` names (`TransitionSystem::pred_cells_at`), in the pre-state and in the successor: a term at a parameter or at its successor slot reads one cell, at a quantifier's slot every slot of its variable, and a quantifier every slot of its entity's existence. |
+| `SymAct.Sys.post_wmap`, `SymAct.Sys.post_cell` | `SymRefine.lean` | none (design) | A step writes its write map (`wmap`) and keeps every other cell; a cell's value after the step depends only on its value before it. |
+| `SymAct.Sys.wmap_agree`, `SymAct.Sys.Bound.local` | `SymRefine.lean` | none (design) | `SymCert.Local` of the group of an action at one binding: on two states that agree on `stepCells` (`TransitionSystem::step_cells`), a step at that binding, with any choice, is enabled on both or on neither and writes the same values to the same cells. |
+| `SymAct.Refine.next_eq`, `SymAct.Refine.reach_eq` | `SymRefine.lean` | none (design) | The relation of the groups, any action whole or one binding at a time, is the cone system's, so the two reach the same states and saturation builds the same least set. |
+
+- **The cells of a role.** A parameter binds a slot by its existence alone (`roleOk`, the
+  code's `candidate_slots`): one cell for a present row, the cells up to its slot for `New`,
+  which takes the lowest absent slot, none for `Earlier`. The link of a `Parent`, the run
+  mark of an `Earlier` and the event mark of a `Triggered` parameter are guards, which
+  `Pred.eval_agree` covers.
+- **`Bound.local` is relational.** `SymCert.Local` compares the lists of moves the generator
+  makes; the slot model has a choice per binding rather than a list, and a choice is a
+  function `Nat → Option Nat`, so the moves at a binding form no finite list to give
+  `SymCert.Local`. `Bound.local` states the same per choice: the step is enabled alike and its
+  write map is equal, which is `Local` for any finite enumeration of the choices.
+- **Not covered.** That the code's `step_cells` computes `stepCells`. The Kani harnesses of
+  `cone.rs` (`reads_only_its_cells`) check `pred_cells_at` against `eval` on a small system,
+  and the `shadow` twin (`Twin::SymbolicGroups`) holds the refined set to the set of one group per
+  action on every cone that split, which `RDRA_ISH_FORCE_SPLIT` makes every cone with a large
+  enough action.
+
+### Witnesses and disjuncts
+
+<!-- derived-from ../../docs/design/symbolic-engine.md#witnesses-and-disjuncts -->
+
+`SymLift.lean` proves, on the same model, that the engine may split a group per binding
+further, into one group per way its guards hold (`symbolic/lift.rs`, `learn::Kind::Lifted`):
+a disjunct of each `Or` (rule L3) and a witness slot of each `Exists` (rule L2), each way's
+steps labelled with the action and the binding.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `SymAct.Sys.Pred.unbind_eval` | `SymLift.lean` | none (design) | An `any` holds when its body holds with some present slot of its entity, the witness, as the innermost binder (L2). |
+| `SymAct.Sys.Split.eval_iff`, `SymAct.Sys.Split.and_iff`, `SymAct.Lift.Split.step_iff` | `SymLift.lean` | none (design) | An `or` holds when one disjunct does and an `and` when both parts do; an action whose guard is one `or` steps by one disjunct or the other (L3). |
+| `SymAct.Lift.step_iff`, `SymAct.Lift.reader_label` | `SymLift.lean` | none (design) | For any family of ways whose disjunction is an action's guards at each binding (`Lift.Ways`), a step labelled `(a, b)` is a step of one of its ways, so a reader of the labelled steps reads the same steps from the ways. |
+| `SymAct.Lift.next_eq`, `SymAct.Lift.reach_eq` | `SymLift.lean` | none (design) | The ways' relation is the cone system's, so the two reach the same states. |
+
+- **Not covered.** That `lift::ways` builds a family `Lift.Ways` holds of: it descends from
+  a guard's root through `And`, multi-part `Or` and `Exists` only, which the evaluation
+  lemmas cover, and never through `Not`, `Forall` or `Count`. A debug or `shadow` build holds
+  each way's moves among the binding's (`each_lifted_move`), and the `shadow` twin compares
+  the sets as above. `Lift.next_eq` is stated beside `Refine.next_eq` rather than in place of
+  it: `Refine.refined` labels a group with an optional binding, and a way adds an index whose
+  type depends on the action.
