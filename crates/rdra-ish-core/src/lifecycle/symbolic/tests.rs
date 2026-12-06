@@ -156,6 +156,42 @@ fn a_diagram_past_its_cap_is_full() {
     assert!(m.full);
 }
 
+/// `collect` keeps the sets of its roots and drops every other node: the rows and the count
+/// stay, a node made again is the kept one under its new number, the nodes made and the most
+/// held count what was dropped, and the cap counts the nodes held, not those made.
+#[test]
+fn collecting_a_diagram_keeps_the_sets_of_its_roots() {
+    let kept_rows: [&[u8]; 3] = [&[0, 1, 2], &[1, 1, 0], &[3, 0, 1]];
+    let gone_rows: [&[u8]; 2] = [&[2, 0, 0], &[2, 1, 1]];
+    // A cap one node above what the two sets and their union make.
+    let mut m = Mdd::new(vec![3, 2, 4]);
+    let (a, b) = (m.of_rows(&kept_rows), m.of_rows(&gone_rows));
+    m.union(a, b);
+    let mut m = Mdd::with_cap(vec![3, 2, 4], m.made() + 1);
+    let kept = m.of_rows(&kept_rows);
+    let gone = m.of_rows(&gone_rows);
+    let both = m.union(kept, gone);
+    assert_eq!(m.count(both), Some(5));
+    let made = m.made();
+    let mut roots = [kept, EMPTY, ONE];
+    m.collect(&mut roots);
+    let [kept, empty, one] = roots;
+    assert_eq!((empty, one), (EMPTY, ONE));
+    assert_eq!(m.rows(kept), kept_rows.map(<[u8]>::to_vec).to_vec());
+    assert_eq!(m.count(kept), Some(3));
+    assert_eq!((m.made(), m.peak()), (made, made));
+    // The unique table finds the kept nodes under their new numbers: nothing is made.
+    assert_eq!(m.of_rows(&kept_rows), kept);
+    assert_eq!(m.made(), made);
+    // A dropped set is made anew, within the cap the dropped nodes freed.
+    let again = m.of_rows(&gone_rows);
+    let both = m.union(kept, again);
+    assert!(!m.full);
+    assert_eq!(m.count(both), Some(5));
+    assert!(m.made() > made);
+    assert_eq!(m.peak(), made);
+}
+
 fn system(rel: &str) -> TransitionSystem {
     let root = crate::lifecycle::tests::repo_root();
     let model = crate::load_project(&[root.join(rel)], None)
