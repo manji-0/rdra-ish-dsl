@@ -130,7 +130,7 @@ other case it hands the cone to explicit BFS, which then runs as today.
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
 | A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), within `MOST_STATES` (`fallback=shared`) | Explicit BFS, after the engine counted the cone. |
-| The same, past `MOST_STATES` | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: every check holds and none is vacuous, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry: those run as when the entity cone's explicit run stops. |
+| The same, past `MOST_STATES` | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: every check holds and none is vacuous, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry or has a havoc split: those run as when the entity cone's explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. |
 | A reader's projection passes 2^20 rows | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
 | The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
@@ -181,7 +181,9 @@ explicit BFS cannot end there, so it is never the faster.
 - **Why the ceiling.** The ceiling bounds the time of a cone the engine cannot finish: oidc-auth's
   Interaction cone at three instances gives up on it after 8.9 s and falls back. The diagram's nodes
   stay under `NODE_CAP`. The projections asked and the moves learned grow with the calls: the
-  two-instance cone's 1.23 M calls ran in 1.1 s within an 894 MB process.
+  two-instance cone's 1.23 M calls ran in 1.1 s within an 894 MB process, and the
+  three-instance cone's run to the ceiling, 9.9 s, within 2.5 GB (`--memory 256MiB`, so that
+  explicit BFS held little). The engine's memory is not charged to `--memory`.
 - **A cone it gives up on past `MOST_STATES`.** It runs explicitly, which stops at that count or
   the memory limit, as before.
 
@@ -624,8 +626,9 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
 
 Patent-ops' two largest reduced cones (0.2 M and 1.3 M states) are read again by a later
 pass (`shared`) and still run explicitly. The engine counts them first, and every shared cone of
-the samples, before it falls back: 85 ms of engine time over all sample runs, 23.6 ms at most
-on one cone, within the noise of `verify`'s wall time.
+the samples, before it falls back: 85 ms of engine time over all sample runs on the cones that
+fall back as `shared`, 23.6 ms at most on one cone (a shared cone the engine gives up on prints
+`gave_up_*` and is not in that sum), within the noise of `verify`'s wall time.
 
 Past `MOST_STATES` (stage 0 of the reduction plan): oidc-auth `verify --entity Interaction
 --instance-count 2` decides the shared `Cone_Forbidden_Interaction_1`, 17,054,689,965 states,

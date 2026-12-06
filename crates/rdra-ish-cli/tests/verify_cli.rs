@@ -2797,7 +2797,7 @@ fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
 
     let vacuous = dir.join("vacuous16.rdra");
     std::fs::write(&vacuous, guarded_panel(16, true)).unwrap();
-    let (stdout, stderr) = verify_engine(&dir, &vacuous, &["--memory", "32MiB"], false);
+    let (stdout, stderr) = verify_engine(&dir, &vacuous, &["--memory", "1MiB"], false);
     assert!(
         stderr.contains("symbolic: fallback=found_vacuity "),
         "{stderr}"

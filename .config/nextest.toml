@@ -76,7 +76,8 @@ not (
       | test(=verify_reports_every_rule_that_fails_in_the_same_state)
       | test(=a_native_verify_decides_the_safety_checks_without_tlc)
       | test(=a_rerun_cfg_named_like_a_property_module_leaves_that_cfg)
-      | test(=symmetry_always_decides_entity_cones_the_memory_limit_stopped_at_any_jobs)))
+      | test(=symmetry_always_decides_entity_cones_the_memory_limit_stopped_at_any_jobs)
+      | test(=an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced)))
   | (binary_id(rdra-ish-cli::engine_corpus) & test(=a_capped_graph_decides_nothing_the_full_graph_contradicts))
   | (binary_id(rdra-ish-cli::verify_havoc) & (
         test(=the_havoc_split_keeps_every_verdict_of_the_samples)
