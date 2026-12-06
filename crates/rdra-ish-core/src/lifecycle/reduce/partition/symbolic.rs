@@ -134,18 +134,10 @@ impl Classes {
                 loops[class_of_block[&b] as usize] = true;
             }
             // A class can loop when one of its rows sits in an inner class that can (as
-            // `divergence` reads it): the inner key reads the inner S cells and the bits, which
-            // read the inner inputs.
+            // `divergence` reads it): the inner key reads its spans, and its bits read vars
+            // that may lie outside them (`Reduction::class_cells`).
             if let Some(inner) = (sub.reduction()).filter(|inner| inner.loops.iter().any(|l| *l)) {
-                let mut cells: Vec<usize> = (inner.runs.key.iter())
-                    .flat_map(|&(at, w)| at..at + w)
-                    .chain(inner.inputs.iter().flat_map(|v| {
-                        let at = sub.offset(*v);
-                        at..at + sub.slots_of(&sub.var(*v).kind)
-                    }))
-                    .collect();
-                cells.sort_unstable();
-                cells.dedup();
+                let cells = inner.class_cells(sub);
                 let keep = |vals: &[u8]| {
                     let mut row = vec![0u8; sub.width];
                     for (c, v) in cells.iter().zip(vals) {

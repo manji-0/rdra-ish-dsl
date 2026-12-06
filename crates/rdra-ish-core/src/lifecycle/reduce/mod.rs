@@ -490,6 +490,23 @@ impl Reduction {
         reference::check_written(s, &want);
     }
 
+    /// The cells of a `ts` state that `class` reads: the key's spans and the vars the input
+    /// bits' folds read (`push_bits`), which may lie outside the key.
+    pub(super) fn class_cells(&self, ts: &TransitionSystem) -> Vec<usize> {
+        let mut cells: Vec<usize> = (self.runs.key.iter())
+            .flat_map(|&(at, w)| at..at + w)
+            .collect();
+        for fold in self.bits.iter().flatten() {
+            for v in fold.reads(ts).iter() {
+                let at = ts.offset(*v);
+                cells.extend(at..at + ts.slots_of(&ts.var(*v).kind));
+            }
+        }
+        cells.sort_unstable();
+        cells.dedup();
+        cells
+    }
+
     /// The class of a state whose S part is a representative.
     pub fn class(&self, ts: &TransitionSystem, s: &StateSlice) -> Option<u32> {
         self.class_into(ts, s, &mut Vec::new())
