@@ -280,17 +280,17 @@ Variable order matters: under the layout order, insurance-claim-ops' largest con
 2,490 ms instead of 24.8 ms.
 
 `verify` with the flag off and on, plain and reduced cones decided under the cost guard
-(#743): release build, the `// expect` flags, runs interleaved, median of 3, load 6 to 8.
+(#743): release build, the `// expect` flags, runs interleaved, median of 3, load 8 to 18.
 
 | Sample | Off | On | Reduced cones decided | Fell back on cost |
 |---|---:|---:|---:|---:|
-| patent-ops | 1.14 s | 1.10 s | 3 | 0 |
-| food-permit-ops | 3.92 s | 2.25 s | 2 | 4 |
-| clinic-ops | 3.32 s | 2.60 s | 6 | 4 |
-| insurance-claim-ops | 7.13 s | 6.81 s | 1 | 3 |
-| oidc-auth, `--instance-count 1 --prove` | 1.82 s | 1.84 s | 0 | 0 |
-| oidc-auth, `--entity ...` | 0.97 s | 0.97 s | 0 | 0 |
-| microblog-oidc | 1.77 s | 1.81 s | 0 | 1 |
+| patent-ops | 1.03 s | 1.00 s | 3 | 0 |
+| food-permit-ops | 3.46 s | 2.00 s | 2 | 4 |
+| clinic-ops | 3.05 s | 2.34 s | 6 | 4 |
+| insurance-claim-ops | 6.74 s | 6.57 s | 1 | 3 |
+| oidc-auth, `--instance-count 1 --prove` | 1.74 s | 1.78 s | 0 | 0 |
+| oidc-auth, `--entity ...` | 0.96 s | 0.94 s | 0 | 0 |
+| microblog-oidc | 1.74 s | 1.78 s | 0 | 1 |
 
 Patent-ops' two largest reduced cones (0.2 M and 1.3 M states) are read again by a later
 pass (`shared`) and still run explicitly.
