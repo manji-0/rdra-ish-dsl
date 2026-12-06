@@ -175,13 +175,14 @@ pub(crate) fn decide(
         Err(why) => format!("fallback={}", why.name()),
     };
     let ms = started.elapsed().as_secs_f64() * 1e3;
+    let reduced = sys.reduction().is_some();
     if super::stats() {
-        eprintln!("symbolic: {} engine_ms={ms:.2}", what());
+        eprintln!("symbolic: {} engine_ms={ms:.2} reduced={reduced}", what());
     }
     #[cfg(feature = "perf")]
     if crate::perf::level() > 0 {
         eprintln!(
-            "perf-symbolic pass={} label={} {} engine_ms={ms:.1}",
+            "perf-symbolic pass={} label={} {} engine_ms={ms:.1} reduced={reduced}",
             crate::perf::pass_name(),
             crate::perf::label_name(),
             what()

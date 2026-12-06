@@ -279,8 +279,8 @@ impl Budget {
 }
 
 /// The reachable set of `ts`, or why the engine gave up: past `budget`'s projections asked of
-/// the move generator, or past its cost guard (`over_cost`), among others. The set of a reduced system is that of its reduced run,
-/// whose states explicit BFS counts.
+/// the move generator, or past its cost guard (`over_cost`), among others. The set of a reduced
+/// system is that of its reduced run, whose states explicit BFS counts.
 pub(super) fn reach(ts: &TransitionSystem, budget: Budget) -> Result<Reached, GaveUp> {
     let w = ts.width;
     let (mut groups, supports): (Vec<Group>, Vec<Vec<usize>>) = Group::of(ts).into_iter().unzip();

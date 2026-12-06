@@ -407,15 +407,28 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
                     assert_eq!(d.count, run.states.len(), "{case}");
                     decided += 1;
                 }
-                Err(super::decide::Fallback::Found(_)) => {
+                Err(super::decide::Fallback::Found(reader)) => {
+                    use super::read::Reader;
                     use crate::lifecycle::findings::{Progress, Runs, Taken};
-                    let found = (explicit.witnesses.iter())
-                        .any(|w| matches!(w.witness, Witness::Missing(_)))
-                        || (explicit.runs.iter()).any(|a| matches!(a.runs, Runs::Never(_)))
-                        || (explicit.arms.iter()).any(|a| matches!(a.taken, Taken::Never(_)))
-                        || (explicit.deadlocks.iter())
-                            .any(|d| matches!(d.progress, Progress::Stuck { .. }));
-                    assert!(found, "{case}: a finding the run does not have");
+                    let found = match reader {
+                        Reader::Witness => (explicit.witnesses.iter())
+                            .any(|w| matches!(w.witness, Witness::Missing(_))),
+                        Reader::Runs => {
+                            (explicit.runs.iter()).any(|a| matches!(a.runs, Runs::Never(_)))
+                        }
+                        Reader::Arm => {
+                            (explicit.arms.iter()).any(|a| matches!(a.taken, Taken::Never(_)))
+                        }
+                        Reader::Deadlock => (explicit.deadlocks.iter())
+                            .any(|d| matches!(d.progress, Progress::Stuck { .. })),
+                        // A check's finding the shadow twin holds to the run's diagnostics.
+                        Reader::Invariant | Reader::After | Reader::Vacuity => true,
+                    };
+                    assert!(
+                        found,
+                        "{case}: a {} finding the run does not have",
+                        reader.name()
+                    );
                 }
                 Err(why) => panic!("{case}: {why:?}"),
             }

@@ -1843,7 +1843,8 @@ fn the_symbolic_readers_of_a_reduced_cone_are_held_to_explicit_bfs() {
         .output()
         .expect("rdra-ish runs");
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{stderr}");
+    // The model has findings; a twin that disagrees panics.
+    assert_ne!(out.status.code(), Some(101), "{stderr}");
     let compared: u64 = stderr
         .split_whitespace()
         .find_map(|w| w.strip_prefix("symbolic_reduced_readers="))
