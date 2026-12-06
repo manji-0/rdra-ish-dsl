@@ -76,6 +76,16 @@ Decided 2026-12-06 (#256):
 - **Saturation.** The engine computes the fixpoint by saturation (Ciardo et al., TACAS 2001),
   and learns relations on the fly as new projections appear (Blom, van de Pol and Weber,
   CAV 2010).
+- **Collection.** After each round the diagram drops every node the round's set does not
+  reach and numbers the rest anew (`Mdd::collect`), so the nodes held between rounds are the
+  set's. `NODE_CAP` bounds the nodes held, not those made. Within a round the engine collects
+  nothing: the nodes a round makes are nearly all keys or values of saturation's memos, so a
+  collection inside the round either frees few nodes or drops memo entries the round needs
+  again. On oidc-auth's Interaction cone at three instances under rule L (stage 3 measurement,
+  2026-12-07), a collection that kept the memos' nodes freed under 1 % of a round's nodes and
+  added the cost of rebuilding the memos; one that dropped the memos' dead entries made 85 M
+  nodes in a round that makes 2 M without it. The memos are also most of a round's memory: in that
+  round, 130 M memo entries against 24 M nodes.
 - **Reduced cones.** A reduced cone is learned through the reduced move function:
   - a steady T action reads `Plan::reads`;
   - a non-steady T action reads `Plan::reads` plus the class key, and applies `recanon`;

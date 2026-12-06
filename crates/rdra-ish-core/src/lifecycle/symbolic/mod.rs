@@ -83,8 +83,8 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
     if stats() {
         let what = match &reached {
             Ok(r) => format!(
-                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} relwork={} refined={} lifted={}",
-                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.relwork, r.refined, r.lifted
+                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} peak_nodes={} relwork={} refined={} lifted={}",
+                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.peak, r.relwork, r.refined, r.lifted
             ),
             Err(why) => format!("gave_up={why:?}"),
         };
