@@ -20,6 +20,7 @@ mod decide;
 mod learn;
 mod lift;
 mod mdd;
+mod meter;
 mod order;
 pub(crate) mod partition;
 mod read;
@@ -36,6 +37,7 @@ use certify::{certify, Failed};
 use learn::{reach, Reached};
 
 pub(crate) use decide::{decide, fell_back};
+pub(crate) use meter::last_held;
 
 /// The most projections the engine asks of the move generator on one system before it gives
 /// up on it: each is two calls of `each_raw_move` on one action. On the samples (#256) the
@@ -90,15 +92,16 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
         return;
     }
     let started = Instant::now();
-    let reached = reach(ts, learn::Budget::run(usize::MAX));
+    let reached = reach(ts, learn::Budget::run(usize::MAX), None);
     let took = started.elapsed();
     if stats() {
         let what = match &reached {
             Ok(r) => format!(
-                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} peak_nodes={} relwork={} refined={} lifted={}",
-                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.peak, r.relwork, r.refined, r.lifted
+                "finished count={} calls={} recanon_calls={} class_calls={} rounds={} nodes={} peak_nodes={} relwork={} refined={} lifted={} {}",
+                r.count, r.calls, r.recanon_calls, r.class_calls, r.rounds, r.nodes, r.peak, r.relwork, r.refined, r.lifted,
+                r.meter().summary()
             ),
-            Err(why) => format!("gave_up={why:?}"),
+            Err(why) => format!("gave_up={why:?}{}", meter::last_held()),
         };
         eprintln!(
             "symbolic: {what} reduced={reduced} states={} engine_ms={:.2} explicit_ms={:.2}",
@@ -121,8 +124,9 @@ pub(crate) fn beside(run: &ComponentRun, explicit: Duration) {
 /// `RDRA_ISH_SHADOW_STATS`.
 fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Result<(), Failed> {
     let got = certify(ts, reached);
+    // A certificate the pool refused memory checked a wrong diagram: no bug of the engine.
     #[cfg(feature = "shadow")]
-    {
+    if !reached.meter().over() {
         if let Err(why) = got {
             panic!(
                 "shadow: symbolic::certificate: the engine's set of the cone over {:?} fails its certificate: {why:?}",
@@ -136,9 +140,13 @@ fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Resu
 
 /// The engine's count of `ts`, plain or reduced, within a cone's budget and cost guard; `None`
 /// when it gave up. The value-classes retry reads it (`classes.rs`): the count of the cone
-/// before the rewrite, and whether the rewritten cone fits where the cone's run stopped.
-pub(crate) fn count(ts: &crate::lifecycle::TransitionSystem) -> Option<u128> {
-    reach(ts, learn::Budget::run(usize::MAX))
+/// before the rewrite, and whether the rewritten cone fits where the cone's run stopped. Its
+/// structures are held to `memory`, the run's pool, as a decided cone's are.
+pub(crate) fn count(
+    ts: &crate::lifecycle::TransitionSystem,
+    memory: Option<&'static crate::memory::MemoryPool>,
+) -> Option<u128> {
+    reach(ts, learn::Budget::run(usize::MAX), memory)
         .ok()
         .map(|r| r.count)
 }
@@ -157,7 +165,9 @@ fn twin(run: &ComponentRun, reached: &Result<learn::Reached, learn::GaveUp>) {
     };
     let reached = match reached {
         Ok(reached) => reached,
-        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count) => return,
+        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count | GaveUp::Memory) => {
+            return
+        }
         Err(why @ (GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class)) => panic!(
             "shadow: symbolic::reach: the engine gave up on the cone over {:?}, which explicit BFS completed with {} states: {why:?}",
             names(),
@@ -207,6 +217,9 @@ pub(crate) enum NoPartition {
     OverCap(u128),
     /// The partition has more blocks than asked for.
     TooLarge,
+    /// The engine's structures passed what the run's memory pool let them hold. A refusal
+    /// within the pool's room is a crowded one: the cone runs again alone.
+    Memory,
     /// The engine or the refinement stopped at a limit on a set of more than `MOST_STATES`
     /// states, at least this many: an explicit run of S would stop at that limit.
     PastBfs(u128),
@@ -224,6 +237,7 @@ impl NoPartition {
             NoPartition::Small(_) => "small",
             NoPartition::OverCap(_) => "over_cap",
             NoPartition::TooLarge => "too_large",
+            NoPartition::Memory => "memory",
             NoPartition::PastBfs(_) => "past_bfs",
             NoPartition::Bug(_) => "bug",
         }
@@ -242,6 +256,7 @@ pub(crate) fn s_partition(
     above: u128,
     most_states: u128,
     most_blocks: usize,
+    memory: Option<&'static crate::memory::MemoryPool>,
 ) -> Result<partition::SymPartition, NoPartition> {
     use learn::GaveUp;
     let most = super::explore::MOST_STATES as u128;
@@ -251,7 +266,8 @@ pub(crate) fn s_partition(
         grows_to: 0,
         cost: false,
     };
-    let r = learn::reach_seen(ts, budget, &mut seen).map_err(|why| match why {
+    let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
+        GaveUp::Memory => NoPartition::Memory,
         GaveUp::Count => NoPartition::PastBfs(u128::MAX),
         GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes if seen > most => NoPartition::PastBfs(seen),
         GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes => NoPartition::Limit,
@@ -269,6 +285,7 @@ pub(crate) fn s_partition(
     partition::refine(r, cells, is_rise, most_blocks).map_err(|stop| match stop {
         partition::Stop::Nodes if count > most => NoPartition::PastBfs(count),
         partition::Stop::Nodes => NoPartition::Limit,
+        partition::Stop::Memory => NoPartition::Memory,
         partition::Stop::Blocks => NoPartition::TooLarge,
     })
 }

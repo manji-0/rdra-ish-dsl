@@ -398,12 +398,17 @@ impl Classes {
                     (run, seen)
                 } else {
                     drop(run);
-                    if let Some((classified, capped)) = Self::symbolic(ext, &sub, above, caps) {
-                        let ended = match clean && !capped {
-                            true => Ended::Clean,
-                            false => Ended::Stopped,
-                        };
-                        return (classified, ended);
+                    match Self::symbolic(ext, &sub, above, caps) {
+                        Ok((classified, capped)) => {
+                            let ended = match clean && !capped {
+                                true => Ended::Clean,
+                                false => Ended::Stopped,
+                            };
+                            return (classified, ended);
+                        }
+                        // A refusal others' charges decided: the cone runs again alone, and
+                        // what it gives now is not cached (`Ended::Stopped`).
+                        Err(crowded) => clean &= !crowded,
                     }
                     run_of(caps)
                 }

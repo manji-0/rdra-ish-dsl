@@ -3,8 +3,21 @@
 
 use std::collections::HashMap;
 
+use std::sync::Arc;
+
 use crate::fasthash::FastMap;
 use crate::lifecycle::narrow::id32;
+
+use super::super::meter::{boxed, table_with, vec_with, Meter, Part, Slot};
+
+/// How many nodes or sets a store makes between two checks of what it holds, besides the
+/// checks before its tables and vectors grow: each makes a boxed key.
+const CHECK_EVERY: usize = 4096;
+
+/// Sets `slot` to `bytes`; false when the meter refused them. With no slot, true.
+fn fits(slot: &mut Option<Slot>, bytes: u64) -> bool {
+    slot.as_mut().is_none_or(|s| s.set(bytes))
+}
 
 /// A trie entry `(source, target, next)`.
 pub(super) type Entry = (Option<u8>, Option<u8>, u32);
@@ -26,19 +39,40 @@ pub(super) struct Sets {
     pub(super) of: Vec<Box<[u32]>>,
     pub(super) id: FastMap<Box<[u32]>, u32>,
     pub(super) union: FastMap<(u32, u32), u32>,
+    /// The bytes of the sets, each boxed twice: in `of` and as its key in `id`.
+    heap: u64,
+    slot: Option<Slot>,
 }
 
 impl Sets {
-    pub(super) fn new() -> Sets {
-        let mut s = Sets::default();
+    pub(super) fn new(meter: Option<&Arc<Meter>>) -> Sets {
+        let mut s = Sets {
+            slot: meter.map(|m| m.slot(Part::Partition)),
+            ..Sets::default()
+        };
         s.intern(Vec::new());
         s
     }
+
+    /// The bytes the sets hold once `sets` more are interned and `unions` more remembered.
+    fn bytes_with(&self, sets: usize, unions: usize) -> u64 {
+        vec_with::<Box<[u32]>>(self.of.len(), self.of.capacity(), sets)
+            + table_with::<(Box<[u32]>, u32)>(self.id.len(), self.id.capacity(), sets)
+            + table_with::<((u32, u32), u32)>(self.union.len(), self.union.capacity(), unions)
+            + self.heap
+    }
+
     pub(super) fn intern(&mut self, v: Vec<u32>) -> u32 {
         if let Some(i) = self.id.get(&v[..]) {
             return *i;
         }
         let i = id32(self.of.len());
+        self.heap += 2 * boxed(4 * v.len());
+        if self.of.len() == self.of.capacity() || self.of.len().is_multiple_of(CHECK_EVERY) {
+            // A refusal stops the refinement at its next check (`Meter::over`).
+            let bytes = self.bytes_with(1, 0);
+            fits(&mut self.slot, bytes);
+        }
         let b: Box<[u32]> = v.into();
         self.of.push(b.clone());
         self.id.insert(b, i);
@@ -89,6 +123,10 @@ impl Sets {
             }
         }
         let r = self.intern(out);
+        if self.union.len() == self.union.capacity() {
+            let bytes = self.bytes_with(0, 1);
+            fits(&mut self.slot, bytes);
+        }
         self.union.insert(key, r);
         r
     }
@@ -99,17 +137,26 @@ impl Sets {
 pub(super) struct Tuples {
     pub(super) of: Vec<[u32; 3]>,
     pub(super) id: FastMap<[u32; 3], u32>,
+    slot: Option<Slot>,
 }
 
 impl Tuples {
-    pub(super) fn new() -> Tuples {
-        let mut t = Tuples::default();
+    pub(super) fn new(meter: Option<&Arc<Meter>>) -> Tuples {
+        let mut t = Tuples {
+            slot: meter.map(|m| m.slot(Part::Partition)),
+            ..Tuples::default()
+        };
         t.of.push([0; 3]);
         t
     }
     pub(super) fn intern(&mut self, x: [u32; 3]) -> u32 {
         if let Some(i) = self.id.get(&x) {
             return *i;
+        }
+        if self.of.len() == self.of.capacity() || self.id.len() == self.id.capacity() {
+            let bytes = vec_with::<[u32; 3]>(self.of.len(), self.of.capacity(), 1)
+                + table_with::<([u32; 3], u32)>(self.id.len(), self.id.capacity(), 1);
+            fits(&mut self.slot, bytes);
         }
         let i = id32(self.of.len());
         self.of.push(x);
@@ -172,12 +219,16 @@ pub(super) struct Maps {
     pub(super) kids: Vec<u32>,
     pub(super) unique: FastMap<Box<[u32]>, u32>,
     pub(super) scratch: Vec<u32>,
-    /// A node past `NODE_CAP` was asked for: every map made since is wrong.
+    /// A node past `NODE_CAP` was asked for, or the meter refused the memory one needed:
+    /// every map made since is wrong.
     pub(super) over: bool,
+    /// The bytes of the boxed keys of `unique`.
+    keys: u64,
+    slot: Option<Slot>,
 }
 
 impl Maps {
-    pub(super) fn new(dom: Vec<usize>) -> Maps {
+    pub(super) fn new(dom: Vec<usize>, meter: Option<&Arc<Meter>>) -> Maps {
         Maps {
             dom,
             lvl: vec![u32::MAX],
@@ -186,7 +237,19 @@ impl Maps {
             unique: HashMap::default(),
             scratch: Vec::new(),
             over: false,
+            keys: 0,
+            slot: meter.map(|m| m.slot(Part::Partition)),
         }
+    }
+
+    /// The bytes the store holds once it holds one node more of `d` children.
+    fn bytes_with(&self, d: usize) -> u64 {
+        vec_with::<u32>(self.lvl.len(), self.lvl.capacity(), 1)
+            + vec_with::<u32>(self.off.len(), self.off.capacity(), 1)
+            + vec_with::<u32>(self.kids.len(), self.kids.capacity(), d)
+            + table_with::<(Box<[u32]>, u32)>(self.unique.len(), self.unique.capacity(), 1)
+            + self.keys
+            + boxed(4 * (d + 1))
     }
     pub(super) fn kid(&self, n: u32, v: usize) -> u32 {
         match n {
@@ -208,6 +271,19 @@ impl Maps {
             self.over = true;
             return ZERO;
         }
+        let n = self.lvl.len();
+        let grows = n == self.lvl.capacity()
+            || self.kids.len() + ch.len() > self.kids.capacity()
+            || self.unique.len() == self.unique.capacity()
+            || n.is_multiple_of(CHECK_EVERY);
+        if grows {
+            let bytes = self.bytes_with(ch.len());
+            if !fits(&mut self.slot, bytes) {
+                self.over = true;
+                return ZERO;
+            }
+        }
+        self.keys += boxed(4 * (ch.len() + 1));
         let id = id32(self.lvl.len());
         self.lvl.push(id32(level));
         self.off.push(id32(self.kids.len()));

@@ -106,7 +106,7 @@ pub(super) fn value_classes(
         cones[at] = Some(BfsCone::Classes {
             run,
             states,
-            before: me.system.count_from_set(),
+            before: me.system.count_from_set(caps.memory),
         });
     }
     (cones, vacuous)

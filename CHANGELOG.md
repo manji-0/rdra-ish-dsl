@@ -213,6 +213,14 @@
   that is faster. A reduction whose sub-lifecycle the engine counts past that limit without
   classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
   explicitly until it stops there. A cone up to that count prints what it printed before.
+- `verify`'s symbolic engine counts its own memory in `--memory`, in the pool explicit BFS
+  charges its stores to: the set's diagram, saturation's memos, the projections it asked,
+  the moves it learned, its relations, and an S partition's map, set and tuple stores. Where
+  the limit refuses them, the engine gives up (`fallback=gave_up_memory` under
+  `RDRA_ISH_SYMBOLIC_STATS`) and the cone runs explicitly, as with the engine off. Before,
+  the engine's memory was outside the limit: oidc-auth's Interaction cone at three instances
+  under `--memory 256MiB` peaked at 2.6 GB, and peaks at 1.9 GB now (1.6 GB with the engine
+  off). At the default limits nothing the samples print changes.
 
 - `verify`'s safety pass also decides from the symbolic engine's set a safety cone that no
   entity cone shares, once the engine counts it past 4294967295 states, with every check

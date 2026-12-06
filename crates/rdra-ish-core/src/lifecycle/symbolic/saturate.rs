@@ -13,6 +13,7 @@ use crate::fasthash::FastMap;
 use crate::lifecycle::narrow::id32;
 
 use super::mdd::{Mdd, EMPTY, ONE};
+use super::meter::{table, table_with, vec, Meter, Part, Slot};
 
 /// The relation node below a relation's last support level: every level below as it is.
 pub(super) const IDENTITY: u32 = 0;
@@ -26,6 +27,10 @@ pub(super) struct Rels {
     pub(super) lvl: Vec<usize>,
     pub(super) ents: Vec<Vec<Entry>>,
     unique: FastMap<(usize, Vec<Entry>), u32>,
+    /// The bytes of the entries, each held twice: in `ents` and in its key in `unique`.
+    heap: u64,
+    /// What the relations hold of the engine's meter (`metered`).
+    slot: Option<Slot>,
 }
 
 impl Rels {
@@ -34,7 +39,31 @@ impl Rels {
             lvl: vec![usize::MAX],
             ents: vec![Vec::new()],
             unique: HashMap::default(),
+            heap: 0,
+            slot: None,
         }
+    }
+
+    /// Relations counted in `meter`.
+    pub(super) fn metered(meter: Option<&std::sync::Arc<Meter>>) -> Rels {
+        Rels {
+            slot: meter.map(|m| m.slot(Part::Relations)),
+            ..Rels::new()
+        }
+    }
+
+    /// The bytes the relations hold.
+    fn bytes(&self) -> u64 {
+        vec::<usize>(self.lvl.capacity())
+            + vec::<Vec<Entry>>(self.ents.capacity())
+            + table::<((usize, Vec<Entry>), u32)>(self.unique.capacity())
+            + self.heap
+    }
+
+    /// Sets the relations' slot to what they hold; false when the meter refused it.
+    pub(super) fn report(&mut self) -> bool {
+        let bytes = self.bytes();
+        self.slot.as_mut().is_none_or(|s| s.set(bytes))
     }
 
     /// The relation of `tuples`, each one `(x, y)` per level of `levels` (from the top down),
@@ -66,9 +95,15 @@ impl Rels {
             return *r;
         }
         let id = id32(self.lvl.len());
+        self.heap += vec::<Entry>(key.1.capacity()) + vec::<Entry>(key.1.len());
         self.lvl.push(key.0);
         self.ents.push(key.1.clone());
         self.unique.insert(key, id);
+        if self.unique.len() == self.unique.capacity() {
+            // The next node doubles the table: count it before it does. A refusal stops the
+            // engine at its next check (`Meter::over`).
+            self.report();
+        }
         id
     }
 
@@ -93,10 +128,17 @@ pub(super) struct Sat<'a> {
     by_top: Vec<Vec<u32>>,
     sat_memo: FastMap<u32, u32>,
     image_memo: FastMap<(u32, u32), u32>,
+    /// What the memos hold of the engine's meter, as `Part::Memos`.
+    slot: Option<Slot>,
 }
 
 impl<'a> Sat<'a> {
-    pub(super) fn new(rels: &'a Rels, roots: &[u32], levels: usize) -> Sat<'a> {
+    pub(super) fn new(
+        rels: &'a Rels,
+        roots: &[u32],
+        levels: usize,
+        meter: Option<&std::sync::Arc<Meter>>,
+    ) -> Sat<'a> {
         let mut by_top = vec![Vec::new(); levels];
         for &r in roots.iter().filter(|&&r| r != IDENTITY) {
             by_top[rels.level(r)].push(r);
@@ -106,7 +148,22 @@ impl<'a> Sat<'a> {
             by_top,
             sat_memo: HashMap::default(),
             image_memo: HashMap::default(),
+            slot: meter.map(|m| m.slot(Part::Memos)),
         }
+    }
+
+    /// Whether the memos may take `sat` and `image` more entries; when the meter refuses the
+    /// growth, the diagram is made `full` and the caller stores nothing.
+    fn fits(&mut self, m: &mut Mdd, sat: usize, image: usize) -> bool {
+        let (s, i) = (&self.sat_memo, &self.image_memo);
+        if s.len() + sat <= s.capacity() && i.len() + image <= i.capacity() {
+            return !m.full;
+        }
+        let bytes = table_with::<(u32, u32)>(s.len(), s.capacity(), sat)
+            + table_with::<((u32, u32), u32)>(i.len(), i.capacity(), image);
+        let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
+        m.full |= !fits;
+        fits
     }
 
     /// The least set that holds `p` and is closed under every relation of the round.
@@ -147,8 +204,10 @@ impl<'a> Sat<'a> {
             }
         }
         let r = m.mk(l, &ch);
-        self.sat_memo.insert(p, r);
-        self.sat_memo.insert(r, r);
+        if self.fits(m, 2, 0) {
+            self.sat_memo.insert(p, r);
+            self.sat_memo.insert(r, r);
+        }
         r
     }
 
@@ -182,7 +241,9 @@ impl<'a> Sat<'a> {
         }
         let t = m.mk(l, &ch);
         let t = self.saturate(m, t);
-        self.image_memo.insert((s, r), t);
+        if self.fits(m, 0, 1) {
+            self.image_memo.insert((s, r), t);
+        }
         t
     }
 }

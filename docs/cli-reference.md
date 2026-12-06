@@ -1026,6 +1026,14 @@ number, `0`, and a fraction are refused.
   until its findings are read. `verify` gives back what a cone stopped at the limit held once
   it has read its findings. Cones run side by side, yet each stops where it would alone in
   order: a cone that met a pool the others filled runs again alone.
+- **The symbolic engine** (`verify`). A cone's set and what the engine learned for it, and
+  an S partition's stores, count in the same pool while the engine holds them: the diagram,
+  saturation's memos, the projections asked, the moves learned, the relations, and the
+  partition's maps and sets, each at the size its tables and vectors were allocated. Past
+  the limit the engine gives up and the cone runs explicitly, with the engine's memory given
+  back, so the output is the one with the engine off. Its readers' and its certificate's
+  memos, and the partition's memos, are not counted. See
+  [the engine's own memory](design/symbolic-engine.md#the-engines-own-memory).
 - **Shared quotients** (`verify`). Cones with equal sub-lifecycles share one quotient (#252),
   counted while held. A cone reuses it only when the runs that computed it fit its room;
   under a tight limit a later cone can stay unreduced. `RDRA_ISH_NO_QUOTIENT_CACHE=1` turns
@@ -1700,7 +1708,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 | `--int-range-max <N>` | `5` | `IntRange == 0..N`, `1..=255`; at most `254` with a nullable Int column. |
 | `--max-states <N>` | none | State cap of every BFS run (entity, safety, and property cones, `_Full` and `_WF` included, and the whole-model run). A run past it is `not decided`. One BFS run numbers at most 4294967295 states (`u32::MAX`), whatever the cap; [the symbolic engine](./design/symbolic-engine.md) decides an entity cone past that, up to the cap, and leaves a cone past the cap to BFS. Under `--with-tlc` TLC's whole-model run keeps 2,097,152 states without it; its cone runs have no cap. |
 | `--max-patterns <N>` | `256` | Accepted for scripts; no `verify` run builds an entity view, so it stops nothing. |
-| `--memory <SIZE>` | `memory` under `[verify]`, else `20GiB` | BFS takes all of it; under `--with-tlc`, half, and the TLC runs the rest (at least `64MiB`). See [Memory limit](#memory-limit). |
+| `--memory <SIZE>` | `memory` under `[verify]`, else `20GiB` | BFS and the symbolic engine take all of it; under `--with-tlc`, half, and the TLC runs the rest (at least `64MiB`). See [Memory limit](#memory-limit). |
 | `--symmetry` | `symmetry` under `[verify]`, else `never` | Experimental. `always` explores cones up to instance symmetry; see [Instance symmetry](#instance-symmetry). |
 | `--temporal-budget <SECS>` | `300` | Seconds a property's whole-model run gets when its cone does not decide it. Past them (or `--max-states`, or `--memory`) the property is `not decided` unless a counterexample was found. Under `--with-tlc`, TLC's whole-model run gets the same. |
 | `--deny-undecided` | off | Exit 1 when a finding is left undecided: a property past the budget, or a check, state, deadlock, or use case a cone left at a cap. What `--buc` or `--entity` leaves open does not count. |

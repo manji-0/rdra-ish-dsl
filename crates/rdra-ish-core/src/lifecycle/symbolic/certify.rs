@@ -46,11 +46,14 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
     if !(ts.initial_states().iter()).all(|s| reached.contains(&s.0)) {
         return Err(Failed::Initial);
     }
-    let mut rels = Rels::new();
+    // Counted with the set: a refusal makes the meter `over`, which the caller reads.
+    let mut rels = Rels::metered(Some(reached.meter()));
     let roots: Vec<u32> = (reached.events.iter())
         .map(|e| {
             let reads = &reached.groups[e.group].1;
-            relation(&mut rels, e, reads, &reached.level_of)
+            let root = relation(&mut rels, e, reads, &reached.level_of);
+            rels.report();
+            root
         })
         .collect();
     let mut within = Within {

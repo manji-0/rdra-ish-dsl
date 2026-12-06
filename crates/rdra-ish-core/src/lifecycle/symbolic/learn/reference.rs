@@ -68,7 +68,9 @@ pub(super) fn twin(
     use super::GaveUp;
     match got {
         Ok(r) if r.refined == 0 => return,
-        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count) => return,
+        Err(GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes | GaveUp::Count | GaveUp::Memory) => {
+            return
+        }
         _ => {}
     }
     held(
