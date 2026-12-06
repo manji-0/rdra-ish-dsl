@@ -1474,4 +1474,29 @@ one per slot of a variable and one for the clock.
 - **Not covered.** That the code's `step_cells` computes `stepCells`. The Kani harnesses of
   `cone.rs` (`reads_only_its_cells`) check `pred_cells_at` against `eval` on a small system,
   and the `shadow` twin (`Twin::SymbolicGroups`) holds the refined set to the set of one group per
-  action on every cone.
+  action on every cone that split, which `RDRA_ISH_FORCE_SPLIT` makes every cone with a large
+  enough action.
+
+### Witnesses and disjuncts
+
+<!-- derived-from ../../docs/design/symbolic-engine.md#witnesses-and-disjuncts -->
+
+`SymLift.lean` proves, on the same model, that the engine may split a group per binding
+further, into one group per way its guards hold (`symbolic/lift.rs`, `learn::Kind::Lifted`):
+a disjunct of each `Or` (rule L3) and a witness slot of each `Exists` (rule L2), each way's
+steps labelled with the action and the binding.
+
+| Lean (`RdraIsh.`) | File | Claim | Statement |
+|---|---|---|---|
+| `SymAct.Sys.Pred.unbind_eval` | `SymLift.lean` | none (design) | An `any` holds when its body holds with some present slot of its entity, the witness, as the innermost binder (L2). |
+| `SymAct.Sys.Split.eval_iff`, `SymAct.Sys.Split.and_iff`, `SymAct.Lift.Split.step_iff` | `SymLift.lean` | none (design) | An `or` holds when one disjunct does and an `and` when both parts do; an action whose guard is one `or` steps by one disjunct or the other (L3). |
+| `SymAct.Lift.step_iff`, `SymAct.Lift.reader_label` | `SymLift.lean` | none (design) | For any family of ways whose disjunction is an action's guards at each binding (`Lift.Ways`), a step labelled `(a, b)` is a step of one of its ways, so a reader of the labelled steps reads the same steps from the ways. |
+| `SymAct.Lift.next_eq`, `SymAct.Lift.reach_eq` | `SymLift.lean` | none (design) | The ways' relation is the cone system's, so the two reach the same states. |
+
+- **Not covered.** That `lift::ways` builds a family `Lift.Ways` holds of: it descends from
+  a guard's root through `And`, multi-part `Or` and `Exists` only, which the evaluation
+  lemmas cover, and never through `Not`, `Forall` or `Count`. A debug or `shadow` build holds
+  each way's moves among the binding's (`each_lifted_move`), and the `shadow` twin compares
+  the sets as above. `Lift.next_eq` is stated beside `Refine.next_eq` rather than in place of
+  it: `Refine.refined` labels a group with an optional binding, and a way adds an index whose
+  type depends on the action.

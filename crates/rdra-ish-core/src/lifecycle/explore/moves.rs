@@ -534,6 +534,21 @@ impl TransitionSystem {
         log: Option<&RefCell<Vec<u32>>>,
         found: &mut impl FnMut(ActId, &[u8], &mut State),
     ) {
+        self.step_at_with(act, params, s, scratch, log, &|_, _, _| None, found);
+    }
+
+    /// `step_at`, with each post-state guard read by `over` where it answers.
+    #[allow(clippy::too_many_arguments)]
+    fn step_at_with(
+        &self,
+        act: ActId,
+        params: &[u8],
+        s: &StateSlice,
+        scratch: &mut State,
+        log: Option<&RefCell<Vec<u32>>>,
+        over: &impl Fn(usize, &StateSlice, Option<&StateSlice>) -> Option<bool>,
+        found: &mut impl FnMut(ActId, &[u8], &mut State),
+    ) {
         let (action, plan) = (&self.actions[act.index()], &self.plans()[act.index()]);
         if let Some(log) = log {
             log.borrow_mut().clear();
@@ -545,6 +560,9 @@ impl TransitionSystem {
                     ..Env::new(params)
                 };
                 plan.post.iter().all(|&g| {
+                    if let Some(holds) = over(g, s, Some(next)) {
+                        return holds;
+                    }
                     #[cfg(feature = "perf")]
                     return super::perf::evaluated(super::perf::Kind::Post, || {
                         self.eval(&action.guards[g].pred, s, &mut env)
@@ -578,18 +596,7 @@ impl TransitionSystem {
         mut found: impl FnMut(&[u8], &mut State),
     ) {
         let action = &self.actions[act.index()];
-        let candidate = |p: &Param, slot: u8| {
-            let exists = self.entity(p.entity).exists;
-            let at = usize::from(slot);
-            let wanted = p.role.binds_exists();
-            at < self.slots(p.entity)
-                && wanted.is_none_or(|w| s.get(self, exists, at) == w)
-                && (p.role != ParamRole::New
-                    || (0..at).all(|j| s.get(self, exists, j) != Value::ABSENT))
-        };
-        let enabled = params.len() == action.params.len()
-            && (action.params.iter().zip(params)).all(|(p, &slot)| candidate(p, slot))
-            && self.pre_guards_hold(action, s, params);
+        let enabled = self.binds(action, params, s) && self.pre_guards_hold(action, s, params);
         #[cfg(any(debug_assertions, feature = "shadow"))]
         let mut got: Vec<Box<[u8]>> = Vec::new();
         if enabled {
@@ -611,6 +618,76 @@ impl TransitionSystem {
             assert!(
                 got == want,
                 "shadow: each_bound_move({}, {params:?}) in state {:?}: {got:?}, each_step {want:?}",
+                action.name,
+                &s.0
+            );
+        }
+    }
+}
+
+impl TransitionSystem {
+    /// Whether each of `action`'s params can take its slot in `params` in `s`: the slot is one
+    /// of its `candidate_slots`.
+    fn binds(&self, action: &Action, params: &[u8], s: &StateSlice) -> bool {
+        let candidate = |p: &Param, slot: u8| {
+            let exists = self.entity(p.entity).exists;
+            let at = usize::from(slot);
+            let wanted = p.role.binds_exists();
+            at < self.slots(p.entity)
+                && wanted.is_none_or(|w| s.get(self, exists, at) == w)
+                && (p.role != ParamRole::New
+                    || (0..at).all(|j| s.get(self, exists, j) != Value::ABSENT))
+        };
+        params.len() == action.params.len()
+            && (action.params.iter().zip(params)).all(|(p, &slot)| candidate(p, slot))
+    }
+
+    /// The moves of `each_bound_move` at `params` for which `over` holds of each guard it
+    /// answers for, in place of the guard: `over(guard, state, successor)`, the successor
+    /// `None` for a pre-state guard. The symbolic engine asks one way a guard can hold at a
+    /// time (`symbolic/lift.rs`); the moves are those labelled with the binding, and a debug
+    /// or `shadow` build holds them to be among `each_bound_move`'s.
+    pub(crate) fn each_lifted_move(
+        &self,
+        act: ActId,
+        params: &[u8],
+        over: &impl Fn(usize, &StateSlice, Option<&StateSlice>) -> Option<bool>,
+        s: &StateSlice,
+        scratch: &mut State,
+        mut found: impl FnMut(&[u8], &mut State),
+    ) {
+        let action = &self.actions[act.index()];
+        let pre = |(g, guard): (usize, &crate::lifecycle::types::Guard)| {
+            over(g, s, None).unwrap_or_else(|| self.eval(&guard.pred, s, &mut Env::new(params)))
+        };
+        let enabled = self.binds(action, params, s)
+            && (action.guards.iter().enumerate())
+                .filter(|(_, g)| !g.reads_successor())
+                .all(pre);
+        #[cfg(any(debug_assertions, feature = "shadow"))]
+        let mut got: Vec<Box<[u8]>> = Vec::new();
+        if enabled {
+            self.step_at_with(
+                act,
+                params,
+                s,
+                scratch,
+                None,
+                over,
+                &mut |_, params, next| {
+                    #[cfg(any(debug_assertions, feature = "shadow"))]
+                    got.push(next.0.clone());
+                    found(params, next)
+                },
+            );
+        }
+        #[cfg(any(debug_assertions, feature = "shadow"))]
+        {
+            let mut all: Vec<Box<[u8]>> = Vec::new();
+            self.each_bound_move(act, params, s, scratch, |_, next| all.push(next.0.clone()));
+            assert!(
+                got.iter().all(|m| all.contains(m)),
+                "shadow: each_lifted_move({}, {params:?}) in state {:?}: {got:?}, not among each_bound_move's {all:?}",
                 action.name,
                 &s.0
             );

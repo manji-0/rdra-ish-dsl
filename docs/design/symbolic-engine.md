@@ -125,8 +125,10 @@ have far fewer distinct projections onto one binding's cells than onto the actio
 
 - **When.** An action (a steady T action, in a reduced cone) keeps its one group until the
   set's projections onto its reads pass 1,024 (`SPLIT_AT`), then each time they double. The
-  engine then counts the projections onto each binding's cells, and splits the group into one
-  group per binding (`Kind::Bound`) when they add up to at most half (`learn::split`). The
+  engine then counts the projections onto each part's cells, and splits the group into one
+  group per binding (`Kind::Bound`), or per binding and way
+  ([Witnesses and disjuncts](#witnesses-and-disjuncts)), when they add up to at most half
+  (`learn::split`). The
   moves learned for the group are dropped and learned again by binding. An action with more than 729 bindings
   (`MOST_BINDINGS`) keeps its group, as does a recanon group or the class moves of a reduced
   cone. The cells' order is FORCE's on the actions' whole reads either way.
@@ -164,6 +166,54 @@ have far fewer distinct projections onto one binding's cells than onto the actio
   it on its two runs with the engine on and on the sample step. Dropping the slots below a `New` param's from
   `step_cells` makes the split engine give up (`Inexact`) on `min_card_unmet.rdra`, which the
   reference finishes, and the twin panics.
+
+### Witnesses and disjuncts
+
+<!-- constrained-by #groups-per-binding -->
+
+A group per binding still reads every slot of an entity its guards quantify over, and both
+sides of an `Or`. When the engine splits an action, it also splits each binding into one
+group per way its guards can hold (`symbolic/lift.rs`, `Kind::Lifted`):
+
+- **L3, disjuncts.** A multi-part `Or` holds when one of its parts holds. Each part is a way.
+- **L2, witnesses.** An `Exists` whose body reads no successor holds when its body holds at
+  some present slot of its entity, the witness. Each slot is a way. The way reads that slot's
+  existence and the cells its body reads at that slot (`pred_cells_bound`), rather than
+  every slot.
+- **Where.** `lift::ways` descends from a guard's root through `And`, multi-part `Or` and
+  such an `Exists` only. It never descends through `Not`, `Forall` or `Count`, whose ways are
+  not a disjunction. A guard with more than 16 shapes is read whole, as is an action whose
+  ways pass 64, or whose bindings times ways pass 4,096 (`MOST_PARTS`). The ways do not
+  depend on the binding, so they are computed once per action.
+- **Labels.** A way's move is labelled with the action and the binding, as a group per
+  binding labels it. Two ways of one binding can make the same move, so `each_move` and
+  `most_moves` count a move once per state.
+- **What it gains.** These are calls and engine time at `RDRA_JOBS=1` with the split on
+  demand, against one group per action, and engine peak RSS. The number in brackets is the
+  same split taken from the start.
+
+  | Cone | One group per action | Split on demand |
+  |---|---|---|
+  | oidc-auth `--entity Interaction`, ic 2 | 1,230,118 calls, 0.90 s, 257 MB | 171,284 calls, 0.32 s, 102 MB (116,483) |
+  | insurance-claim-ops, ic 2 | 995,871 calls, 1.27 s | 529,971 calls, 1.42 s (291,628) |
+  | food-permit-ops, ic 3 | 1,623,542 calls, 3.7 s | 167,315 calls, 6.9 s (96,734) |
+
+  The stage 1 split alone took 183,030 calls on oidc-auth at ic 2. With the split taken
+  from the start and a 150 M node cap, oidc-auth's ic 3 cone (4.9 × 10^16 states) finishes
+  in 2.2 M calls and 218 s at 25 GB. No policy finishes it within the default node cap.
+  Fewer calls do not always mean less time: each group projects the set once a round, and
+  clinic-ops at ic 3 gives up on five cones split on demand against three on one group per
+  action.
+- **Proof.** `proofs/lean/RdraIsh/SymLift.lean` proves the evaluation lemmas the rules rest
+  on (`Sys.Pred.unbind_eval`, `Sys.Split.eval_iff`, `Sys.Split.and_iff`). It also proves that
+  any family of ways whose disjunction is the guards has the system's labelled steps
+  (`Lift.step_iff`, `Lift.reader_label`), relation (`Lift.next_eq`) and reachable set
+  (`Lift.reach_eq`).
+- **Twin.** The same as for groups per binding: under `RDRA_ISH_FORCE_SPLIT` every action
+  splits into its bindings and ways from the start, and the twin holds the set to one group
+  per action. A debug or `shadow` build also holds each way's moves to be among its
+  binding's (`each_lifted_move`). Lifting a `Forall` makes the twin panic on
+  `quantifier_guard.rdra`.
 
 ## When the engine decides and when it falls back
 

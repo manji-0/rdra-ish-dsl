@@ -95,3 +95,4 @@ import RdraIsh.RefinementOverlay
 import RdraIsh.RefinementOverlayExample
 import RdraIsh.SymbolicCert
 import RdraIsh.SymRefine
+import RdraIsh.SymLift
