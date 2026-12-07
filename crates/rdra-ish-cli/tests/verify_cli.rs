@@ -2834,9 +2834,10 @@ fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
 
 /// A reduction's S whose set the engine stops on past the 4,294,967,295 states explicit BFS
 /// numbers is not run explicitly: the cone runs unreduced, as it does once that explicit run
-/// stops. Oidc-auth's Interaction cone at three instances has two such S, of at least
-/// 1.7 × 10^15 and 2.1 × 10^14 states; the symbolic route is forced on them, and the state cap
-/// keeps the unreduced cone short. Its output is the engine-off run's.
+/// stops. Oidc-auth's Interaction cone at three instances has two such S, of more than 10^14
+/// states each, and so does its value-classes rewrite, which the cone, undecided at the state
+/// cap, is retried on (rule Q1): four in all. The symbolic route is forced on them, and the
+/// state cap keeps the unreduced cones short. Its output is the engine-off run's.
 #[test]
 fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
     let dir = scratch("symbolic_s_past_u32");
@@ -2864,7 +2865,7 @@ fn an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced() {
     let past: Vec<&str> = (stderr.lines())
         .filter(|l| l.starts_with("symbolic-partition: no route why=past_bfs states="))
         .collect();
-    assert_eq!(past.len(), 2, "{stderr}");
+    assert_eq!(past.len(), 4, "{stderr}");
     assert!(on.contains("not decided (100 states"), "{on}");
     let (off, _) = run(true);
     assert_eq!(on, off);

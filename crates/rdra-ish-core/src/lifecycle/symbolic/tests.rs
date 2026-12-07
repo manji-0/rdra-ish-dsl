@@ -157,6 +157,35 @@ fn a_diagram_past_its_cap_is_full() {
     assert!(m.full);
 }
 
+/// Saturation stops once the diagram passes its cap. The set is every row of 60 levels above
+/// a bottom level whose one relation adds a value: each level's node has two children, the
+/// same node, and the first node saturation makes passes the cap. The memos store nothing
+/// once the diagram is full, so a saturation that went on would walk each of the 2^60 paths
+/// down to the bottom node; one that stops ends at once. The walk runs on a thread of its own,
+/// so a saturation that goes on fails the test rather than hanging it.
+#[test]
+fn saturation_stops_when_the_diagram_is_full() {
+    const LEVELS: usize = 60;
+    let mut dom = vec![3];
+    dom.extend([2; LEVELS]);
+    // The two terminals and one node per level: the next node passes the cap.
+    let mut m = Mdd::with_cap(dom, LEVELS + 3);
+    let mut node = m.mk(0, &[ONE, EMPTY, EMPTY]);
+    for l in 1..=LEVELS {
+        node = m.mk(l, &[node, node]);
+    }
+    assert!(!m.full);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut r = Rels::new();
+        let roots = [r.build(&[vec![(Some(0), 1)]], &[0])];
+        Sat::new(&r, &roots, LEVELS + 1, None).saturate(&mut m, node);
+        let _ = tx.send(m.full);
+    });
+    let full = rx.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(full, Ok(true), "saturation went on past the diagram's cap");
+}
+
 /// `collect` keeps the sets of its roots and drops every other node: the rows and the count
 /// stay, a node made again is the kept one under its new number, the nodes made and the most
 /// held count what was dropped, and the cap counts the nodes held, not those made.
