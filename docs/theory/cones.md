@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `91524792`. Code is cited as in
+This document describes main at `937d02ff`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`)
 or `core-root/` (`crates/rdra-ish-core/src/`). Test marks, such as "(main only)" and
@@ -1194,9 +1194,9 @@ the rise half: from every reachable state, every `T` step that changes the input
 rise of `X` by the same action to the successor's raw inputs, then one flip per bit slot that
 changes (`SilentSteps::rises_through`); the same step with an `S` variable of the successor
 moved must be no rise, which shows the check reads the state it is given. `::stub_and_dropped_rows_bind_where_the_cone_binds_them`
-and `::input_rows_bind_where_the_cone_binds_them` run it at 1 instance on models built to fill
+and `::input_rows_bind_where_the_cone_binds_them` (both main only) run it at 1 instance on models built to fill
 the cells with a row on a stub, a dropped entity, or an input.
-`::the_reduction_models_bind_where_their_cones_bind` runs it at 1 and 2 instances on the models
+`::the_reduction_models_bind_where_their_cones_bind` (main only) runs it at 1 and 2 instances on the models
 of the tests above, `RISE_ON_A_STUB` among them. Each asserts the cells that the actions these checks ran on fill
 (`Reduction::param_cells`) and that none fills a cell the matrix rules out. In every build, `moves_of_into` panics when the
 representative of a class lacks a rise a `T` step needs. Corpus cases
@@ -2564,7 +2564,8 @@ every split safety cone of the cone test's samples and microblog-oidc to the con
 `::a_havoc_without_the_dropped_sides_writes_fails_its_certificate_and_its_verdict` plants the
 fault (H4) rules out (`dropped("havoc_writers")`) and shows both the certificate and the
 comparison catch it; `cli/tests/verify_havoc.rs` runs `verify` with and without the flag on
-microblog-oidc, clinic-ops, patent-ops and the engine corpus and compares every verdict.
+small models, and on microblog-oidc, clinic-ops, patent-ops and the engine corpus (main only), and
+compares every verdict.
 
 ---
 
@@ -2577,7 +2578,9 @@ left unproved and that BFS passed at `β` (`passed_at`: a complete run of its co
 it other than ones its recheck found to hold, or a cone covered by one that passed, and not a run up to
 symmetry). For `k = 1, 2` it builds `T_{β+k}(M)` with `grown` (every count plus `k`, `None` past 255) and
 keeps it only when `same_system` holds (no build error, the same entities, variable count, and rules by
-name and site), and explores the rule's cone reduced (`explore_targets_reduced`). A counterexample its
+name and site), and explores the rule's cone reduced (`explore_targets_reduced`), unless an earlier rule's run at that
+bound planned the same system in the same room, without a deadline, and found no violation of any
+check: the rule then takes that run's end (`Clean::taken`), which prints what its own run would. A counterexample its
 cone cannot vouch for with `slots` (a free trigger, or more rows of an entity than the cone counts) is
 decided again by `recheck_on(…, true, …)`, the refinement loop of [Safety cones](#safety-cones). It
 prints `ok at n`, `counterexample at n`, or `not decided at n`, where `n = cone_instances` is
@@ -2605,12 +2608,12 @@ entities
 BFS's share: the reduction's run of `S` draws on the same child pool
 (`reduce/partition.rs` runs it under the caps it is given, with `without_views`, and checks it
 for `MemoryCapReached`); the partition and the lift are outside it. The factor 20 is measured: on the engine corpus's escalated cases one
-instance more multiplied the store by 0.4 to 17.9 and two more by 3.5 to 248, since the packed edge targets of #719 shrink
-the store at `β`, which keeps its edges, more than the runs past it, which mostly keep none; 20 lets the runs finish that 10
-let finish before #719 (`cli/src/verify/escalate.rs::GROWTH`'s doc).
+instance more multiplied the store by 0.4 to 17.9 and two more by 3.5 to 248, since the store at `β` keeps its packed
+edges and the runs past it mostly keep none (`cli/src/verify/escalate.rs::GROWTH`'s doc).
 The runs go one at a time after every other BFS and TLC run, so their stops do not depend on the
 schedule. P: none (the statement is a description of the code); D: one unit test of `grown`,
-and `cli/tests/prove_cli.rs::escalation_reports_no_counterexample_past_the_bound_it_prints` and
+`cli/src/verify/escalate.rs::tests::a_rule_takes_the_clean_run_of_an_earlier_rule_on_its_cone` and
+`::a_run_that_found_a_violation_is_not_taken`, and `cli/tests/prove_cli.rs::escalation_reports_no_counterexample_past_the_bound_it_prints` and
 `::escalation_names_each_entitys_instances_under_per_entity_bounds` (both with z3).
 
 ---

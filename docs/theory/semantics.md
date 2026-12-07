@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `91524792`.
+This document describes main at `937d02ff`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -224,7 +224,7 @@ a `transitions` arm, which is the `creates` of a row that exists per parent.
 
 *Choice.* The value is `none "Not issued"`, the name and label the samples gave such a
 status before the sugar existed (`samples/microblog-oidc`), so the sugar builds the system
-they built. The issue proposing it (#689) spelled it `unissued`.
+they built.
 
 *Implemented by* `analysis::per` (the expansion and its errors). *Evidence:* the explicit
 expansion, written out by hand, builds the same `ts_dump` on random models and on

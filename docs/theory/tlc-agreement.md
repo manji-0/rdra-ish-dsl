@@ -5,7 +5,7 @@
 <!-- derived-from ../engine-agreement.md -->
 <!-- derived-from ../formal-verification.md#mapping -->
 
-This document describes main at `91524792`.
+This document describes main at `937d02ff`.
 
 It states what assurance exists that the native verifier and TLC, reading the TLA+ module
 rdra-ish prints, give the same verdicts, and what kind of assurance each piece is. It owns
@@ -882,9 +882,8 @@ matter: they fix the native reading of null and ordering that `pred.rs::numeric`
 mirror. Nothing ties `pred.rs` to them except tests. No harness concerns the printer, the
 decoder, the TLC readers, or the comparison.
 
-**Shadow twins (T14) [read].** A `shadow` build runs 26 reference twins beside fast paths
-(`crates/rdra-ish-core/src/shadow.rs::TWINS`). The ones on the path TLC is compared against are
-the move generation (`EnableMask`, `EachEnabled`), the edge store (`Edges`, `StepEnds`), and the reduced
+**Shadow twins (T14) [read].** A `shadow` build runs 48 twins (`crates/rdra-ish-core/src/shadow.rs::TWINS`). The ones on the path TLC is compared against are
+the move generation (`EnableMask`, `EachEnabled`, `StepCache`, `Fork`), the edge store (`Edges`, `StepEnds`), and the reduced
 class moves (`ClassMoves`). They compare a fast native path with a slower native one; they say
 nothing about TLC or the printer. Their value for agreement is reach: the `shadow` job runs
 them on samples and corpus cases larger than the TLC comparison covers, below each twin's cap.

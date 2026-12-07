@@ -10,7 +10,7 @@ of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the 
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
 
-This document describes main at `91524792`. Code is cited as in
+This document describes main at `937d02ff`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
 for `crates/rdra-ish-core/src/`). Test marks, such as "(main only)" and "(release jobs)", are
@@ -205,7 +205,7 @@ The bounds are pinned by tests, not by Kani:
   reference interpreter's `core/tests/reference/mod.rs::a_value_past_a_byte_is_not_wrapped`,
   which decodes each native state through `Domain`'s documented encoding rather than the
   builder's tables.
-- Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back`,
+- Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back` (main only),
   `offsets.rs::tests::starts_past_u32_widen`, and the core tests under the `wide-edges`
   feature, which hold every edge number and start as a `u64` from the first.
 
@@ -331,7 +331,11 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
   at a time in cone order, each with the room the earlier results leave: a run that was
   crowded in the pool (the `crowded` field of `core-root/memory.rs::Watched`, set when a charge is refused
   although it fits the pool's room alone) or whose peak exceeds that room runs again under
-  `pool.with_room(room)`, an explicit room computed from the results before it. The quotients
+  `pool.with_room(room)`, an explicit room computed from the results before it. A cone whose plan
+(`ConePlan`: its system, reduced as the caller asked, its caps and its checks, compared with `==`)
+equals an earlier cone's takes that cone's run when that run was complete, taken side by side and
+not decided from the symbolic engine's set; the run is a function of the plan, so the cone gets
+the run its own would be (twin `Twin::SharedCone`). The quotients
   are reduced one at a time in target order (`cli/src/verify/jobs.rs`), so what the quotient
   cache holds is the same on any job count. native-bfs-parallel.md, "The memory pool",
   argues the same for that rerun. The CLI's safety and property passes
@@ -351,7 +355,7 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
   a pass already had the pool to itself; a run that met no limit beside others meets none
   alone, with at least as much room. Evidence:
   `cli/tests/memory_cli.rs::safety_and_property_passes_stop_where_they_stop_one_at_a_time` (main only)
-  (1, 3, 8 jobs at 7, 8, 10 MiB),
+  (1 and 8 jobs at 8 MiB),
   `cli/tests/memory_cli.rs::cones_side_by_side_stop_where_they_stop_one_at_a_time` (main only) and
   `::a_stopped_entity_cone_leaves_its_room_on_any_number_of_threads` (main only).
 - *The table under probing* (step 3) holds only on the probe paths, which release builds
@@ -369,8 +373,8 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
 | `Twin::Recycled` | a chunk expanded into the buffers of a chunk already read (`Scratch::spare`) | yes | every `shadow` run, when no probe ran |
 | `Twin::SeenGrowth` | the growth of `Seen`'s index, after every insert: the shared table's (`table::Writer`) under probing, the plain one's otherwise | yes | every `shadow` run |
 
-The unit test `explore/tests.rs::a_run_is_the_same_on_any_number_of_threads` (main only) compares 1, 2,
-3, 4, 7 and 17 workers with `R_0`, on a complete and a capped run, with probing on at 4
+The unit test `explore/tests.rs::a_run_is_the_same_on_any_number_of_threads` (main only) compares 1,
+4, 7 and 17 workers with `R_0`, on a complete and a capped run, with probing on at 4
 and 17 workers (`probes_at`), not under `shadow`. The loom model, the test-only jitter and a
 Miri CI job named in native-bfs-parallel.md, "Holding it correct", do not exist; the table
 and arena tests are Miri-aware (`cfg(miri)` in `explore/table.rs`, `explore/arena.rs`) but
