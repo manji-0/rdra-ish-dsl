@@ -74,19 +74,10 @@ impl ConePlan {
             super::symbolic::decide(whole, &self.system, self.caps, checks, targets, guard)
         };
         let mut got = decide(true);
-        let cap = super::symbolic::cost_cap();
-        if matches!(got, Err(why) if why.cost()) && cap < self.caps.states.min(MOST_STATES) {
+        if let Some(cap) = cost_cap(self.caps).filter(|_| matches!(got, Err(why) if why.cost())) {
             let capped =
                 (self.system.clone()).run_checking(self.caps.with_states(cap), self.checks.clone());
-            let past_cap =
-                matches!(stopped_at(&capped), Some(UndecidedWhy::StateCap(at)) if at == cap);
-            if super::symbolic::stats() {
-                eprintln!(
-                    "symbolic: cost_cap={cap} states={} past_cap={past_cap}",
-                    capped.states.len()
-                );
-            }
-            if !past_cap {
+            if !capped.past_cost_cap(cap) {
                 return Explored {
                     run: capped,
                     set: None,
@@ -129,31 +120,97 @@ impl ConePlan {
     }
 }
 
+/// The states explicit BFS runs a cone the symbolic engine's cost guard stopped up to, under
+/// `caps`: `symbolic::cost_cap`, when it is below `caps`' state cap and `MOST_STATES`.
+/// `None` when it is not, and the cone runs explicitly under its own caps.
+pub fn cost_cap(caps: Caps) -> Option<usize> {
+    let cap = super::symbolic::cost_cap();
+    (cap < caps.states.min(MOST_STATES)).then_some(cap)
+}
+
+impl ComponentRun {
+    /// Whether this run, under a state cap of `cap` (`cost_cap`), stopped at it, so that its
+    /// cone goes back to the symbolic engine without the cost guard. A run that ends within
+    /// the cap, or stops for any other reason, is its cone's run. Under
+    /// `RDRA_ISH_SYMBOLIC_STATS` it prints the `cost_cap=` line.
+    pub fn past_cost_cap(&self, cap: usize) -> bool {
+        let past = matches!(stopped_at(self), Some(UndecidedWhy::StateCap(at)) if at == cap);
+        if super::symbolic::stats() {
+            eprintln!(
+                "symbolic: cost_cap={cap} states={} past_cap={past}",
+                self.states.len()
+            );
+        }
+        past
+    }
+}
+
+/// What the symbolic engine made of a safety cone the safety pass runs alone
+/// (`TransitionSystem::decide_past_bfs`).
+pub enum Alone {
+    /// The run decided from the set.
+    Decided(Box<ComponentRun>),
+    /// The engine's cost guard stopped it. The cone runs explicitly up to this many states
+    /// (`cost_cap`); a run the cap stops (`ComponentRun::past_cost_cap`) is dropped, and the
+    /// cone goes to `TransitionSystem::decide_past_cost_cap`.
+    CostCap(usize),
+    /// The cone runs explicitly.
+    Explicit,
+}
+
 impl TransitionSystem {
-    /// The run of this system, a safety cone of `whole` with `targets`, ids of `whole`, decided
-    /// from the symbolic engine's set, or `None` and the cone runs explicitly. The engine
-    /// decides it as it decides a cone a later pass reads (`symbolic::decide`): only past the
-    /// `MOST_STATES` states explicit BFS numbers, under `caps`' state cap, when every check
-    /// holds and none the system holds is vacuous. The run is complete, evaluates every check,
-    /// and stores no graph (`ComponentRun::from_set`).
+    /// This system, a safety cone of `whole` with `targets`, ids of `whole`, decided from the
+    /// symbolic engine's set, or why the cone runs explicitly. The engine decides it as it
+    /// decides a cone a later pass reads (`symbolic::decide`): only past the `MOST_STATES`
+    /// states explicit BFS numbers, under `caps`' state cap, when every check holds and none
+    /// the system holds is vacuous. The run is complete, evaluates every check, and stores no
+    /// graph (`ComponentRun::from_set`).
     pub fn decide_past_bfs(
         &self,
         whole: &TransitionSystem,
         caps: Caps,
         targets: &[Target],
-    ) -> Option<ComponentRun> {
+    ) -> Alone {
         if !super::symbolic::enabled() {
-            return None;
+            return Alone::Explicit;
         }
         // Every check to the end, as a later pass reads it: the shape the engine decides only
         // past `MOST_STATES`, reading the vacuity of every check.
-        let caps = Caps {
+        let every = Caps {
             stop_when_all_violated: false,
             ..caps
         };
+        match super::symbolic::decide(whole, self, every, &Checks::All, targets, true) {
+            Ok(decided) => {
+                debug_assert!(decided.count > MOST_STATES);
+                Alone::Decided(Box::new(ComponentRun::from_set(
+                    self.clone(),
+                    Checks::All,
+                    decided.count,
+                )))
+            }
+            Err(why) => match cost_cap(caps).filter(|_| why.cost()) {
+                Some(cap) => Alone::CostCap(cap),
+                None => Alone::Explicit,
+            },
+        }
+    }
+
+    /// This system, a safety cone `decide_past_bfs` sent past the cost cap, decided from the
+    /// symbolic engine's set without the cost guard, at any count within `caps`' state cap,
+    /// when every check holds and none of `targets`, ids of `whole`, is vacuous; or `None`, and
+    /// the cone runs explicitly under its own caps. The engine decides it as the cone's own run
+    /// that stops once every check fails, which no later pass reads, so it reads the vacuity of
+    /// `targets` alone. The run is complete, evaluates every check, and stores no graph.
+    pub fn decide_past_cost_cap(
+        &self,
+        whole: &TransitionSystem,
+        caps: Caps,
+        targets: &[Target],
+    ) -> Option<ComponentRun> {
+        let caps = caps.until_all_violated();
         let decided =
-            super::symbolic::decide(whole, self, caps, &Checks::All, targets, true).ok()?;
-        debug_assert!(decided.count > MOST_STATES);
+            super::symbolic::decide(whole, self, caps, &Checks::All, targets, false).ok()?;
         Some(ComponentRun::from_set(
             self.clone(),
             Checks::All,

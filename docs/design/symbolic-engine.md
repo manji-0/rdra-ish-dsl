@@ -71,6 +71,10 @@ Decided 2026-12-06 (#256):
    explicitly under a state cap, `COST_CAP`; past it the engine runs again without the guard.
    The cap is above the largest cone the guard stops at the samples' `// expect` flags. See
    [the cost cap](#the-cost-cap).
+7. **The cost cap everywhere** (2026-12-07). The cost cap applies to every cone the engine
+   decides: the cones `run_cones` runs, a safety cone the safety pass runs alone, and the
+   rewritten cone of the value-classes retry. The call budget does not change for this
+   release (see [open questions](#open-questions)).
 
 ## The engine
 
@@ -318,7 +322,7 @@ then runs as today.
 | The run has a deadline (`Caps::until`) | Explicit BFS, which may stop at it. |
 | A later pass reads the run's graph: `verify`'s entity cone whose system is a safety or property cone's (`every_check`, `Shared::decide_on`, which reads the closure check, the peak and the liveness verdicts), within `MOST_STATES` (`fallback=shared`) | Explicit BFS, after the engine counted the cone. |
 | The same, past `MOST_STATES` | The engine decides it, and reads the vacuity of every check the system holds, not only its targets'. `Shared::decide_on` decides the safety cone on the run decided from the set: every check holds and none is vacuous, its closure check is the set's certificate (`ClosureSkip::Set`), and its line prints the count. It decides no property, whose plain run reads the graph, and no safety cone that may run up to symmetry or has a havoc split: those run as when the entity cone's explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. |
-| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): within `MOST_STATES` it runs explicitly as before (`fallback=shared`), and past them the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC still runs the cone, as with the engine off: the TLC cone runs start before BFS counts any cone and run until TLC ends, with no time limit, and `verify` prints the safety lines only once they have ended. The count only moves the cone to the head of TLC's queue (`BfsCone::counted`). On a cone of 9,663,774,721 states TLC had not ended after 240 s, so no line had printed. |
+| A safety cone no entity cone shares, which `verify`'s safety pass runs alone (`bfs_cones`) | The engine counts it as it counts a shared cone (`TransitionSystem::decide_past_bfs`): within `MOST_STATES` it runs explicitly as before (`fallback=shared`), unless the cost guard stopped the engine and the explicit run passes `COST_CAP` (see [the cost cap](#the-cost-cap)), and past them the engine decides it, with the vacuity of every check its system holds, so of the cones it covers too. Its line prints the count, and its closure check is the set's certificate (`ClosureSkip::Set`). A cone that may run up to symmetry or has a havoc split runs as without the engine, and the properties on its system run on their own, as when its explicit run stops. A cone the proof decides prints the count in place of the explicit run's stop. Under `--with-tlc`, TLC still runs the cone, as with the engine off: the TLC cone runs start before BFS counts any cone and run until TLC ends, with no time limit, and `verify` prints the safety lines only once they have ended. The count only moves the cone to the head of TLC's queue (`BfsCone::counted`). On a cone of 9,663,774,721 states TLC had not ended after 240 s, so no line had printed. |
 | A reader's projection passes 2^20 rows | Explicit BFS. |
 | A later cone with an equal plan (`run_cones`' twins) | It does not share a run decided from the set, which read the first cone's targets only: the engine decides it again for its own. |
 | The partition's S runs, orbit runs, mining | Explicit, as today. These runs do not go through the cone runs the engine decides. |
@@ -481,15 +485,36 @@ stops runs explicitly up to `COST_CAP` (8,000,000) states first (`targets.rs::Co
   own caps, from the start. Under `RDRA_ISH_SYMBOLIC_STATS` the capped run prints a
   `cost_cap=` line, and the engine's second line carries `guard=off`.
 - **The cap.** The largest cone the guard stops at the samples' `// expect` flags has 4,580,087
-  states (insurance-claim-ops' reduced cone; the 17 such cones run from 372 states up), so
-  every one ends within the cap, and those runs print and take what they did. Past the cap
+  states (insurance-claim-ops' reduced cone; the 17 such cones run from 372 states up). The
+  safety pass's standalone cones the guard stops there run from 255 to 783,427 states (8
+  cones, in food-permit-ops, insurance-claim-ops and microblog-oidc). So every one ends within
+  the cap, and those runs print and take what they did. Past the cap
   explicit BFS has spent seconds (4 M states take it 3 to 4.4 s), and the engine without the
   guard decided clinic-ops' cones of 2.08 × 10^8 to 3.94 × 10^9 states in 3 to 6 s. Both
   terms are counts, so where the engine runs again does not depend on the machine.
 - **What pays for it.** A cone past the cap that the engine still cannot decide, or that a
   later pass reads within `MOST_STATES` (`shared`), runs the first `COST_CAP` states twice.
-- **Where it applies.** The cones `run_cones` runs. A safety cone the safety pass runs alone
-  (`decide_past_bfs`) and the value-classes retry (`TransitionSystem::from_set`) keep the guard.
+- **Where it applies.** Every cone the engine decides (decision 7):
+  - The cones `run_cones` runs (`targets.rs::ConePlan::run`).
+  - A safety cone the safety pass runs alone (`bfs_cones`). The capped run is the run the
+    pass would make: stopped once every check fails, or to the end when a property on the
+    same system waits on it. Past the cap the engine decides the cone at any count, `MOST_STATES`
+    and under included (`TransitionSystem::decide_past_cost_cap`), as that cone's own run,
+    which no later pass reads: it reads the vacuity of the cone's checks and of the cones it
+    covers, and a property on its system runs on its own, as when the cone's explicit run
+    stops. A capped run to the end that stops at the memory limit leaves the cone to run as
+    without the engine.
+  - The rewritten cone of the value-classes retry, whose count the guard stopped
+    (`FromSet::CostCap`): it runs explicitly up to the cap, and past it the engine decides it
+    without the guard (`TransitionSystem::from_set_past_cost_cap`), or it runs explicitly as
+    when the engine gave up counting. With the engine off it runs as when the count gave up.
+- **The closure note.** A safety cone decided from the set has no stored graph, so no closure
+  check (`ClosureSkip::Set`). Within `MOST_STATES`, past the check's 1,048,576 states, its
+  line prints `closure not checked: over 1048576 states or 16777216 moves`, as the explicit
+  run's line does, and so does a rewritten cone of the value-classes retry decided from the
+  set. A set-decided cone of up to 1,048,576 states prints no such note, though an explicit
+  run past 16,777,216 moves would: the set does not count moves. Past `MOST_STATES` no note
+  prints, as before.
 
 ## Soundness
 
@@ -954,3 +979,7 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
   with it.
 - **Liveness on sets.** Liveness stays explicit unless a later measurement shows it worth
   moving.
+- **The call budget at three instances.** At `--entity PermitApplication --instance-count 3`
+  the engine stops on its call budget (`fallback=gave_up_budget`) on two of food-permit-ops'
+  reduced cones, which run explicitly; the run prints `result: ok` after about 205 s. The budget does not change in
+  this release (decision 7). Which change to the budget lets that cone finish is open.

@@ -14,7 +14,10 @@
 //! The rewritten cone goes first to the symbolic engine, which decides it from its set when
 //! every check holds. Otherwise it runs explicitly, stopped once every check fails, with the
 //! whole room of the pool, but only when it may fit where the cone's run stopped: the engine
-//! counted it below the states that run stored, or could not count it.
+//! counted it below the states that run stored, or could not count it. A count the engine's
+//! cost guard stopped runs explicitly up to the cost cap first (`FromSet::CostCap`): past it
+//! the engine decides the cone without the guard, or the cone runs as when the engine could
+//! not count it.
 //!
 //! The TLA+ module of the cone is the cone's own (`-o`, `--with-tlc`): the rewrite is native
 //! only, and TLC on the module checks the cone itself, whose verdict the rewritten cone
@@ -24,7 +27,7 @@ use std::time::Instant;
 
 use super::bfs::BfsCone;
 use super::jobs::{Job, JobKind};
-use rdra_ish_core::lifecycle::{Caps, Diag, FromSet, RunEnd, TransitionSystem};
+use rdra_ish_core::lifecycle::{Caps, ComponentRun, Diag, FromSet, RunEnd, TransitionSystem};
 
 /// Each safety cone of `cones` that nothing decided before a violation, decided on its value
 /// classes where they decide it; and the vacuous checks those runs show.
@@ -57,6 +60,15 @@ pub(super) fn value_classes(
             stats(&job.module, "none", started);
             continue;
         };
+        let alone = caps.alone().until_all_violated();
+        let explicit = |run: ComponentRun| {
+            let verdict = BfsCone::of(ts, me, &run);
+            verdict.verdict()?;
+            let found = (me.targets.iter())
+                .filter_map(|t| ts.vacuity(*t, &run))
+                .collect();
+            Some((Some(Box::new(verdict)), run.states.len(), found))
+        };
         let decided = match ts.from_set(&classes.system, caps, &me.targets) {
             FromSet::Decided(states) => Some((None, states, Vec::new())),
             FromSet::Counted(n) if n > stopped_at as u128 => {
@@ -67,17 +79,18 @@ pub(super) fn value_classes(
                 );
                 continue;
             }
-            FromSet::Counted(_) | FromSet::Unknown => {
-                let run = (classes.system.clone()).run(caps.alone().until_all_violated());
-                let verdict = BfsCone::of(ts, me, &run);
-                match verdict.verdict() {
-                    Some(_) => {
-                        let found = (me.targets.iter())
-                            .filter_map(|t| ts.vacuity(*t, &run))
-                            .collect();
-                        Some((Some(Box::new(verdict)), run.states.len(), found))
+            FromSet::Counted(_) | FromSet::Unknown => explicit(classes.system.clone().run(alone)),
+            FromSet::CostCap(cap) => {
+                let run = (classes.system.clone()).run(alone.with_states(cap));
+                match run.past_cost_cap(cap) {
+                    false => explicit(run),
+                    true => {
+                        drop(run);
+                        match ts.from_set_past_cost_cap(&classes.system, caps, &me.targets) {
+                            Some(states) => Some((None, states, Vec::new())),
+                            None => explicit(classes.system.clone().run(alone)),
+                        }
                     }
-                    None => None,
                 }
             }
         };

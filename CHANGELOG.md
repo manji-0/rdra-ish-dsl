@@ -222,6 +222,11 @@
   for explicit BFS can finish; the cost guard still sends a smaller cone to explicit BFS when
   that is faster. A cone the cost guard stops whose explicit run passes 8,000,000 states goes
   back to the engine without the guard: clinic-ops' `--entity Room --instance-count 3` now
+  prints `result: ok` in 14 s, where it printed nothing in 95 s. The same cap applies to a
+  safety cone the safety pass runs alone, which the engine then decides at any count, and to
+  the rewritten cone of the value-classes retry. clinic-ops' `--entity Encounter --instance-count 3` now prints `result: ok` in 68 s, where it
+  printed nothing in 300 s, and `--entity Appointment` prints the same lines in 33 s instead
+  of 68 s. A reduction whose sub-lifecycle the engine counts past that limit without
   prints `result: ok` in 14 s, where it printed nothing in 95 s. A reduction whose sub-lifecycle the engine counts past that limit without
   classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
   explicitly until it stops there. A cone up to that count prints what it printed before.
@@ -397,6 +402,10 @@
 - Under `--with-tlc`, TLC also runs each cone the symbolic engine decides past 4,294,967,295
   states, and a TLC cone run has no state cap, so `verify --with-tlc` does not finish on such
   a model. Leave out `--with-tlc` there, or name the other cones with `--entity`.
+- `verify`'s symbolic engine stops on its call budget (`fallback=gave_up_budget` under
+  `RDRA_ISH_SYMBOLIC_STATS`) on two of food-permit-ops' reduced cones at
+  `--entity PermitApplication --instance-count 3`, so those cones run explicitly, and the run
+  takes about 205 s. The budget does not change in this release.
 
 ## v4.0.0 - 2026-11-30
 

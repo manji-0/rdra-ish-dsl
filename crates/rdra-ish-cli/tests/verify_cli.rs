@@ -2705,56 +2705,71 @@ fn the_symbolic_engine_keeps_a_cone_explicit_bfs_stops_on_at_the_memory_limit() 
     );
 }
 
+/// `verify --no-prove` of `model` with `args` at one job, which keeps the symbolic engine's
+/// lines in cone order: the exit code, stdout and stderr. The engine's lines are asked for, the
+/// cost cap is `cap` when given (`RDRA_ISH_SYMBOLIC_COST_CAP`), and the engine is on unless
+/// `off`.
+fn verify_cost_cap(
+    dir: &Path,
+    model: &Path,
+    args: &[&str],
+    cap: Option<&str>,
+    off: bool,
+) -> (Option<i32>, String, String) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+    cmd.current_dir(dir)
+        .env("TMPDIR", dir)
+        .env("PATH", dir.join("no-tools"))
+        .env_remove("RDRA_TLC_JAR")
+        .env_remove("RDRA_ISH_SYMBOLIC")
+        .env_remove("RDRA_ISH_SYMBOLIC_COST_CAP")
+        .env("RDRA_ISH_SYMBOLIC_STATS", "1")
+        .env("RDRA_JOBS", "1")
+        .env_remove("RDRA_ISH_SHADOW_STATS")
+        .args(["verify", "--no-prove"])
+        .args(args)
+        .arg(model);
+    if let Some(cap) = cap {
+        cmd.env("RDRA_ISH_SYMBOLIC_COST_CAP", cap);
+    }
+    if off {
+        cmd.env("RDRA_ISH_SYMBOLIC", "0");
+    }
+    let out = cmd.output().expect("rdra-ish runs");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// The symbolic engine's lines of `stderr`.
+fn engine_lines(stderr: &str) -> Vec<String> {
+    (stderr.lines())
+        .filter(|l| l.starts_with("symbolic: "))
+        .map(String::from)
+        .collect()
+}
+
 /// A cone the symbolic engine's cost guard stops runs explicitly up to the cost cap; past it the
 /// engine decides the cone without the guard. microblog-oidc's AppSession cone of 4,489 states,
 /// which the guard stops, ends within the default cap and runs explicitly. Under a cap of 1,000
 /// states (`RDRA_ISH_SYMBOLIC_COST_CAP`) the explicit run stops there and the engine decides the
-/// cone from its set. Each prints what the engine-off run prints, to the byte. One job keeps
-/// the engine's lines in cone order.
+/// cone from its set. Each prints what the engine-off run prints, to the byte.
 #[test]
 fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
     let dir = scratch("symbolic_engine_cost_cap");
     std::fs::create_dir_all(dir.join("no-tools")).unwrap();
     let model = repo().join("samples/microblog-oidc");
-    let run = |cap: Option<&str>, off: bool| {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
-        cmd.current_dir(&dir)
-            .env("TMPDIR", &dir)
-            .env("PATH", dir.join("no-tools"))
-            .env_remove("RDRA_TLC_JAR")
-            .env_remove("RDRA_ISH_SYMBOLIC")
-            .env_remove("RDRA_ISH_SYMBOLIC_COST_CAP")
-            .env("RDRA_ISH_SYMBOLIC_STATS", "1")
-            .env("RDRA_JOBS", "1")
-            .env_remove("RDRA_ISH_SHADOW_STATS")
-            .args(["verify", "--no-prove", "--entity", "AppSession"])
-            .arg(&model);
-        if let Some(cap) = cap {
-            cmd.env("RDRA_ISH_SYMBOLIC_COST_CAP", cap);
-        }
-        if off {
-            cmd.env("RDRA_ISH_SYMBOLIC", "0");
-        }
-        let out = cmd.output().expect("rdra-ish runs");
-        (
-            out.status.code(),
-            String::from_utf8_lossy(&out.stdout).into_owned(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        )
-    };
+    let args = ["--entity", "AppSession"];
+    let run = |cap, off| verify_cost_cap(&dir, &model, &args, cap, off);
     let off = run(None, true);
     let within = run(None, false);
     let past = run(Some("1000"), false);
     for (name, got) in [("default cap", &within), ("cap 1000", &past)] {
         assert_eq!((got.0, &got.1), (off.0, &off.1), "{name}: {}", got.2);
     }
-    let lines = |stderr: &str| -> Vec<String> {
-        (stderr.lines())
-            .filter(|l| l.starts_with("symbolic: "))
-            .map(String::from)
-            .collect()
-    };
-    let within = lines(&within.2);
+    let within = engine_lines(&within.2);
     assert!(
         within
             .iter()
@@ -2762,7 +2777,7 @@ fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
                 && l.ends_with(" states=4489 past_cap=false")),
         "{within:?}"
     );
-    let past = lines(&past.2);
+    let past = engine_lines(&past.2);
     let at = (past.iter())
         .position(|l| l == "symbolic: cost_cap=1000 states=1000 past_cap=true")
         .unwrap_or_else(|| panic!("{past:?}"));
@@ -2771,6 +2786,53 @@ fn the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard() {
             && past[at + 1].contains(" guard=off"),
         "{past:?}"
     );
+}
+
+/// A safety cone the safety pass runs alone takes the same cost cap as a cone the entity pass
+/// runs. microblog-oidc's sign-in, sign-out and posts use cases leave
+/// `Cone_AfterAssert_PublishPost_2`, a reduced cone of 1,864 states that the cost guard stops,
+/// to the safety pass. It ends within the default cap and runs explicitly. Under a cap of 1,000
+/// states the explicit run stops there, and the engine decides the cone from its set without
+/// the guard, below the 4,294,967,295 states explicit BFS numbers. Each prints what the
+/// engine-off run prints, to the byte.
+#[test]
+fn the_symbolic_engine_decides_a_standalone_safety_cone_past_its_cost_cap_without_the_guard() {
+    let dir = scratch("symbolic_engine_standalone_cost_cap");
+    std::fs::create_dir_all(dir.join("no-tools")).unwrap();
+    let model = repo().join("samples/microblog-oidc");
+    let args = [
+        "--buc",
+        "BucSignIn",
+        "--buc",
+        "BucSignOut",
+        "--buc",
+        "BucPosts",
+    ];
+    let run = |cap, off| verify_cost_cap(&dir, &model, &args, cap, off);
+    let off = run(None, true);
+    let within = run(None, false);
+    let past = run(Some("1000"), false);
+    for (name, got) in [("default cap", &within), ("cap 1000", &past)] {
+        assert_eq!((got.0, &got.1), (off.0, &off.1), "{name}: {}", got.2);
+    }
+    assert!(
+        (off.1.lines()).any(|l| l.starts_with("Cone_AfterAssert_PublishPost_2 [")
+            && l.ends_with("]: ok (1864 states)")),
+        "{}",
+        off.1
+    );
+    let within = engine_lines(&within.2);
+    assert!(
+        within.contains(&"symbolic: cost_cap=8000000 states=1864 past_cap=false".to_string()),
+        "{within:?}"
+    );
+    let past = engine_lines(&past.2);
+    let decided = past.windows(2).any(|w| {
+        w[0] == "symbolic: cost_cap=1000 states=1000 past_cap=true"
+            && w[1].starts_with("symbolic: decided count=1864 ")
+            && w[1].contains(" guard=off")
+    });
+    assert!(decided, "{past:?}");
 }
 
 /// The symbolic engine's structures are charged to `--memory`, as explicit BFS's store is: the
