@@ -119,8 +119,12 @@ Decided 2026-12-06 (#256):
   - The readers that count self-loops (whether an action runs, a `chooses` value's arm, the
     `ran` of an `after` step) read the moves that write nothing, which the learner records
     beside the relations.
-  - The vacuity of a rule or an `after` target (`VacuousRule`) is a reader too: it reads the
-    premises' cells and the ends of the assert's steps.
+  - The vacuity of a rule or an `after` target (`VacuousRule`) is a reader too: it reads each
+    premise of a rule per binding, as the invariant reader reads the body (below), through
+    `StoredRun::meets_some`, and the ends of an assert's steps. Read on one projection onto
+    every premise's cells, a rule of insurance-claim-ops' Settlement cone at
+    `--instance-count 3` passed `ROW_CAP`. In a `shadow` build the reader is held to that one
+    projection wherever it stays within `ROW_CAP` (`symbolic_vacuity`).
   - A reader of moves (the arms, the `after` assertions, the ends of an `after` step) reads
     them group by group and, within a group, by the cells the moves write
     (`View::each_move`): per group and written cells, on the projection onto the group's
@@ -130,6 +134,46 @@ Decided 2026-12-06 (#256):
     group's reads and every written slot at once, oidc-auth's `RequestAuthentication` at
     `--instance-count 2` gave 7.5 M rows, past `ROW_CAP`, and its cone of 1.7 × 10^10 states
     ran explicitly and did not finish in 90 s; read this way, the run ends in 6.4 s.
+  - The invariant reader reads each binding of a rule's binders on its own projection: onto
+    the binders' existence at their slots and the cells the body reads with the binders fixed
+    there (`pred_cells_bound`), where the whole body reads every slot of each var. A state
+    breaks a rule exactly when its body fails at some binding of present slots
+    (`find_violation`), so the verdict is the same. On insurance-claim-ops' ClaimCase cone at
+    `--instance-count 3` (6.04 × 10^12 states) one projection of a rule's cells gave
+    4.6 M rows on 21 cells, past `ROW_CAP`; per binding it stays under it. (The 115 M rows on
+    27 cells that cone also projects are `most_moves`', which then takes its sum bound and
+    goes on.) In a `shadow` build
+    the reader is held to the whole projection wherever that stays within `ROW_CAP`
+    (`symbolic_invariants`).
+  - The deadlock reader makes the sets of one open value and slot in the set's diagram,
+    which are of no use to the next pair, so after each pair the diagram drops every node R does
+    not reach (`Mdd::collect`) and the reader's memos go with it. Without that, the nodes of
+    every pair piled up: on insurance-claim-ops' Investigation cone at `--instance-count 3` each
+    of its six pairs makes about 2.5 M nodes, together past `NODE_CAP`; one pair at a time the
+    diagram holds at most 2.7 M after a pair, R included.
+  - Under a memory pool the pool, not `NODE_CAP`, bounds the deadlock reader's diagram
+    (`Mdd::cap_by_pool`): the diagram charges each growth before it makes it, and so do the
+    reader's memos (`Part::Memos`), so a refusal makes the diagram `full`, the reader stops,
+    and the decision is void (`fallback=gave_up_memory`). The cap rises only as far as a node's
+    number and its children's offset, both `u32`, can name. A run with no pool keeps
+    `NODE_CAP`, and `reach` keeps it in every run, where it also picks the route
+    ([Variable order](#variable-order)). On insurance-claim-ops' Claim cone at
+    `--instance-count 3` one pair alone passes `NODE_CAP`: the largest holds 4.6 M nodes. The
+    cost: what bounds the reader's time is now the pool, not 4 M nodes, and a cone it stops in
+    the bindings' order is read again in the actions' (`decide`).
+  - With the three changes above, insurance-claim-ops at `--instance-count 3` (`verify
+    --no-prove --entity E`, macOS, 2026-12-07) finishes `Claim` in 157 s at 3.4 GB,
+    `Settlement` in 59 s at 1.8 GB, `Payment` in 69 s at 2.6 GB and `Investigation` in 49 s
+    at 2.0 GB, each with every entity cone decided from the set (6.0 to 11.1 × 10^12 states).
+    Before, each went wide after 17 to 25 s, ran explicitly and did not end: stopped at
+    120 s at 8 to 12 GB, and `Claim`, with the readers per binding but the node cap, killed at
+    24 GiB after 267 s. The times were taken beside other work on the machine and bound the
+    cost from above. Explicit BFS cannot end these cones, so no twin checks the four `ok`
+    verdicts; `Investigation`'s count and state models match a run with the node cap raised
+    to 40 M. `ClaimCase` gets past the invariant reader, and the arms reader reports an arm
+    never taken (`fallback=found_arm`, 29 s); the cone then runs explicitly, passes 20 GB and
+    does not end in 300 s. At two instances the engine gives this cone up on cost and explicit
+    BFS, which ends, warns of no arm, so whether the arm is never taken at three is open.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is
@@ -389,7 +433,7 @@ structure sets its slot before a table or a vector doubles, so the charge comes 
 allocation, and dropping a structure gives its bytes back. The slots are:
 
 - the set's diagram: the nodes, the unique table and the memo of `union`;
-- saturation's memos;
+- saturation's memos, and the deadlock reader's;
 - the projection being asked, and its rows;
 - the projections asked and the moves learned, checked every 1,024 projections, of every
   group, a group per binding too; a split gives back what the split group learned, and the
@@ -421,9 +465,10 @@ peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone 
 than the engine's first tables, so there the engine gives up for memory and the recheck
 runs explicitly.
 
-**Not counted.** The readers' own projection diagrams and memos, the certificate's memos, the
-refinement's memos (`apply2`, `pre`, `wstep`), its tries, the walks that read the class moves
-(`PairWalk`), and the tables `of_symbolic` builds. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
+**Not counted.** The readers' own projection diagrams and the memos of a projection, the
+certificate's memos, the refinement's memos (`apply2`, `pre`, `wstep`), its tries, the walks
+that read the class moves (`PairWalk`), and the tables `of_symbolic` builds. The engine runs
+beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
 in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
 cones run again.
 

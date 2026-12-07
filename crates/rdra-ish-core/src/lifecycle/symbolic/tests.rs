@@ -777,6 +777,191 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
     }
 }
 
+/// A Panel of `k` Bool columns, each set and cleared on its own, whose status goes from open
+/// to done once the last is set, and whose last column clears on an open Panel only; with
+/// `rules`, written to `name` in a scratch directory.
+fn panel(name: &str, k: usize, rules: &str) -> TransitionSystem {
+    let mut out = String::from("entity Panel \"パネル\" {\n  id: Int @pk\n");
+    out += "  status: Enum(open, done) @default(open)\n";
+    for i in 0..k {
+        out += &format!("  b{i}: Bool @default(false)\n");
+    }
+    out += "}\n\nusecase Place \"設置\"\nusecase Finish \"完了\"\nusecase Reopen \"再開\"\n";
+    out += "buc BucPanel \"Panel\"\ncreates(Place, Panel)\n";
+    for uc in ["Place", "Finish", "Reopen"] {
+        out += &format!("contains(BucPanel, {uc})\n");
+    }
+    out += "updates(Finish, Panel)\nupdates(Reopen, Panel)\n";
+    out += "transitions(Finish, Panel.status, open -> done)\n";
+    out += "transitions(Reopen, Panel.status, done -> open)\n";
+    for i in 0..k {
+        out += &format!(
+            "usecase On{i} \"入{i}\"\nusecase Off{i} \"切{i}\"\n\
+             contains(BucPanel, On{i})\ncontains(BucPanel, Off{i})\n\
+             updates(On{i}, Panel)\nupdates(Off{i}, Panel)\n\
+             sets(On{i}, Panel.b{i} == true)\nsets(Off{i}, Panel.b{i} == false)\n"
+        );
+    }
+    let last = k - 1;
+    out += &format!(
+        "condition Ready \"準備\"\nholds(Ready, Panel.b{last} == true)\n\
+         applies_to(Ready, Finish)\ncondition Open \"開\"\n\
+         holds(Open, Panel.status == open)\napplies_to(Open, Off{last})\n"
+    );
+    out += rules;
+    let dir = std::env::temp_dir().join(format!("rdra-symbolic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.rdra"));
+    std::fs::write(&path, out).unwrap();
+    let model = crate::load_project(&[path], None)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .model;
+    TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts
+}
+
+/// The invariant reader reads each binding of a rule's binders on its own cells: a rule over
+/// twelve columns of a Panel, whose projection onto every slot of them passes `ROW_CAP` rows
+/// at two instances, is read under it, both where it holds and where a state breaks it; and
+/// so is the same rule over six columns, whose whole projection the `shadow` twin reads.
+#[test]
+fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
+    use super::read::{invariants, pred_cells, vacuous, Reader, Stop};
+    use crate::lifecycle::explore::Checks;
+
+    for k in [6, 12] {
+        let columns: String = (0..k - 1).map(|i| format!(", b{i} == true")).collect();
+        let last = k - 1;
+        for (name, rule, broken) in [
+            // Done is reached with the last column set only.
+            (
+                format!("holds{k}"),
+                format!("forbidden(Panel, status == done, b{last} == false{columns})\n"),
+                false,
+            ),
+            (
+                format!("broken{k}"),
+                format!("forbidden(Panel, status == done{columns})\n"),
+                true,
+            ),
+        ] {
+            let ts = panel(&name, k, &rule);
+            let budget = Budget::calls(super::CALL_BUDGET);
+            let reached = reach_with(&ts, budget, Refine::Never, Order::Actions)
+                .unwrap_or_else(|why| panic!("{name}: the engine gave up: {why:?}"));
+            let v = View::new(&ts, &reached);
+            let inv = &ts.invariants[0];
+            let whole = v.states(&pred_cells(&ts, &inv.binders, &[&inv.body]));
+            assert_eq!(
+                matches!(whole, Err(Stop::Wide)),
+                k == 12,
+                "{name}: the rule's whole projection passes ROW_CAP at twelve columns only"
+            );
+            let want = match broken {
+                true => Err(Stop::Found(Reader::Invariant)),
+                false => Ok(()),
+            };
+            assert_eq!(invariants(&v, &Checks::All), want, "{name}");
+            // Each premise is met alone, at some binding: the rule is not vacuous.
+            let t = crate::lifecycle::cone::Target::Invariant(0);
+            assert_eq!(
+                vacuous(&v, &Checks::All, &ts, t, &inv.name),
+                Ok(false),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// The deadlock reader drops the sets of each open value and slot before the next: under a
+/// node cap one below what R and every pair's sets make together, it reads what it reads
+/// uncapped, on every entity with two pairs or more and no deadlock. Under a pool, the pool
+/// bounds the reader's diagram in place of the node cap.
+#[test]
+fn the_deadlock_reader_holds_one_pair_at_a_time() {
+    use super::deadlock::deadlocks;
+    use super::read::Stop;
+    use crate::memory::{MemoryPool, MemorySize};
+
+    let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let mut read = 0;
+    for rel in [
+        "samples/formal-verification/order.rdra",
+        "samples/formal-verification/quantifier_guard.rdra",
+        "samples/formal-verification/int_stock.rdra",
+        "samples/formal-verification/counting_rules.rdra",
+    ] {
+        let ts = system(rel);
+        for e in ts.entity_ids() {
+            let pairs = ts.open_states(e, &ts.state_model_values(e)).len() * ts.slots(e);
+            if pairs < 2 {
+                continue;
+            }
+            let mut r = reach_with(&ts, budget, Refine::Never, Order::Actions).expect(rel);
+            let (held, made) = (r.mdd.held(), r.mdd.made());
+            let Ok(uncapped) = deadlocks(&ts, &mut r, e) else {
+                continue;
+            };
+            let sets = r.mdd.made() - made;
+            let mut r = reach_with(&ts, budget, Refine::Never, Order::Actions).expect(rel);
+            r.mdd.set_cap(held + sets - 1);
+            assert_eq!(
+                deadlocks(&ts, &mut r, e),
+                Ok(uncapped.clone()),
+                "{rel} {e:?}"
+            );
+            // Under a pool the pool bounds the reader in place of the cap: capped at the set's
+            // own nodes, it reads what it reads uncapped with a pool and goes wide without.
+            for pool in [Some(pool), None] {
+                let mut r = reach(&ts, budget, pool).expect(rel);
+                r.mdd.set_cap(r.mdd.held());
+                let want = match pool {
+                    Some(_) => Ok(uncapped.clone()),
+                    None => Err(Stop::Wide),
+                };
+                assert_eq!(deadlocks(&ts, &mut r, e), want, "{rel} {e:?} {pool:?}");
+            }
+            read += 1;
+        }
+    }
+    assert!(read > 0, "no entity with two pairs and no deadlock");
+}
+
+/// The pool bounds the deadlock reader: in a pool of the most `reach` held, the reader's sets
+/// and memos, which hold more, are refused, the reader stops (`Stop::Wide`) and the meter is
+/// over, which voids the decision (`decide`'s `GaveUp::Memory`).
+#[test]
+fn the_pool_stops_the_deadlock_reader() {
+    use super::deadlock::deadlocks;
+    use super::read::Stop;
+    use crate::memory::{MemoryPool, MemorySize};
+
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
+    let mut stopped = 0;
+    for rel in [
+        "samples/formal-verification/order.rdra",
+        "samples/formal-verification/quantifier_guard.rdra",
+        "samples/formal-verification/counting_rules.rdra",
+    ] {
+        let ts = system(rel);
+        for e in ts.entity_ids() {
+            let mut r = reach(&ts, budget, Some(pool(1 << 30))).expect(rel);
+            let most = r.meter().most();
+            assert!(deadlocks(&ts, &mut r, e).is_ok(), "{rel} {e:?}");
+            assert!(
+                r.meter().most() > most,
+                "{rel} {e:?}: the reader holds more than reach did"
+            );
+            let mut r = reach(&ts, budget, Some(pool(most))).expect("in a pool of its most");
+            assert_eq!(deadlocks(&ts, &mut r, e), Err(Stop::Wide), "{rel} {e:?}");
+            assert!(r.meter().over(), "{rel} {e:?}");
+            stopped += 1;
+        }
+    }
+    assert!(stopped > 0);
+}
+
 /// The class moves the walk reads off the partition are the reference's, each call held to it
 /// in a test build (`partition/reference.rs`). The keys run from every cell, where each row is
 /// a block of its own and a successor's map differs from its source's below the event's trie,

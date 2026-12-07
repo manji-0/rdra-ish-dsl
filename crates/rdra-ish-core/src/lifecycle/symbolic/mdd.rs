@@ -140,6 +140,29 @@ impl Mdd {
         self.dropped + self.lvl.len()
     }
 
+    /// Lifts the cap of nodes held from `NODE_CAP` to the most a node's number and its
+    /// children's offset can name, when the diagram's meter charges a pool: the pool then bounds
+    /// the diagram, which charges each growth before it makes it. A diagram with no pool keeps
+    /// its cap.
+    pub(super) fn cap_by_pool(&mut self) {
+        if self.meter().is_some_and(|m| m.pooled()) {
+            let widest = self.dom.iter().copied().max().unwrap_or(1).max(1);
+            self.cap = self.cap.max(u32::MAX as usize / widest);
+        }
+    }
+
+    /// Sets the cap of nodes held.
+    #[cfg(test)]
+    pub(super) fn set_cap(&mut self, cap: usize) {
+        self.cap = cap;
+    }
+
+    /// How many nodes the diagram holds, the terminals included.
+    #[cfg(test)]
+    pub(super) fn held(&self) -> usize {
+        self.lvl.len()
+    }
+
     /// The most nodes the diagram held at once, the terminals included.
     pub(super) fn peak(&self) -> usize {
         self.peak.max(self.lvl.len())

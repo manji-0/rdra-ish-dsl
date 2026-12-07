@@ -19,9 +19,10 @@
 use std::cmp::Reverse;
 
 use crate::fasthash::FastMap;
+use crate::lifecycle::cone::Target;
 use crate::lifecycle::diag::Diag;
 use crate::lifecycle::explore::{Checks, Ends, StoredRun};
-use crate::lifecycle::expr::{State, StateSlice};
+use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, Taken, ValueWitness, Witness};
 use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
@@ -263,7 +264,7 @@ fn cells_of(ts: &TransitionSystem, var: VarId, out: &mut Vec<usize>) {
 }
 
 /// The cells of every slot of each var `pred` reads and of each binder's existence.
-fn pred_cells(ts: &TransitionSystem, binders: &[EntId], preds: &[&Pred]) -> Vec<usize> {
+pub(super) fn pred_cells(ts: &TransitionSystem, binders: &[EntId], preds: &[&Pred]) -> Vec<usize> {
     let mut vars = crate::lifecycle::cone::VarSet::new();
     for pred in preds {
         ts.pred_reads(pred, &mut vars);
@@ -338,19 +339,67 @@ pub(super) fn runs(v: &View, e: EntId) -> Result<Vec<ActionRuns>, Stop> {
     }
 }
 
-/// Whether a state of R breaks an invariant `checks` reads.
-pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
+/// Whether some state of R has a binding of `binders` whose slots are present and where `pred`
+/// is `holds`. Only the binders `read` marks range over their slots; the others stay at slot
+/// 0 and need not be present, as in `TransitionSystem::meets`. Each binding is read on its own:
+/// on R's projection onto the read binders' existence at their slots and the cells `pred`
+/// reads with the binders fixed there (`pred_cells_bound`), a slot term at a binder one cell
+/// where the whole of `pred` reads every slot of its var. The cells outside that projection,
+/// filled from an initial state, change nothing `pred` reads at that binding.
+fn some_binding(
+    v: &View,
+    binders: &[EntId],
+    read: &[bool],
+    pred: &Pred,
+    holds: bool,
+) -> Result<bool, Stop> {
     let ts = v.ts;
-    for (i, inv) in ts.invariants.iter().enumerate() {
-        if !checks.reads(&inv.name) {
-            continue;
-        }
-        let cells = pred_cells(ts, &inv.binders, &[&inv.body]);
+    let mut binding = vec![0u8; binders.len()];
+    let mut env = Env::new(&[]);
+    loop {
+        let rows = || (binders.iter().zip(&binding).zip(read)).filter(|(_, r)| **r);
+        let mut cells: Vec<usize> = rows()
+            .map(|((e, &slot), _)| ts.offset(ts.entity(*e).exists) + usize::from(slot))
+            .collect();
+        ts.pred_cells_bound(pred, &[], &binding, &mut cells);
         for s in v.states(&cells)? {
-            if ts.invariant_violation(i, &s).is_some() {
-                return Err(Stop::Found(Reader::Invariant));
+            let present = rows().all(|((e, &slot), _)| s.is_present(ts, *e, usize::from(slot)));
+            env.bound.clone_from(&binding);
+            if present && ts.eval(pred, &s, &mut env) == holds {
+                return Ok(true);
             }
         }
+        // The next binding, the last read binder first.
+        let Some(k) = (0..binding.len())
+            .rev()
+            .find(|&k| read[k] && usize::from(binding[k]) + 1 < ts.slots(binders[k]))
+        else {
+            return Ok(false);
+        };
+        binding[k] += 1;
+        for later in (k + 1..binding.len()).filter(|&l| read[l]) {
+            binding[later] = 0;
+        }
+    }
+}
+
+/// Whether a state of R breaks an invariant `checks` reads: its body fails at some binding of
+/// present slots of its binders (`find_violation`), each binding read on its own
+/// (`some_binding`).
+pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
+    let ts = v.ts;
+    for inv in ts.invariants.iter().filter(|inv| checks.reads(&inv.name)) {
+        let read = vec![true; inv.binders.len()];
+        if some_binding(v, &inv.binders, &read, &inv.body, false)? {
+            #[cfg(feature = "shadow")]
+            super::reference::invariants_twin(v, checks, true);
+            return Err(Stop::Found(Reader::Invariant));
+        }
+    }
+    // The twin compares a call only where the reader read a rule.
+    #[cfg(feature = "shadow")]
+    if (ts.invariants.iter()).any(|inv| checks.reads(&inv.name)) {
+        super::reference::invariants_twin(v, checks, false);
     }
     Ok(())
 }
@@ -416,17 +465,37 @@ pub(super) fn arms(v: &View, e: EntId) -> Result<Vec<ArmTaken>, Stop> {
 }
 
 /// What the vacuity of a rule or an assert reads of a run (`TransitionSystem::vacuity`), read
-/// off R: the states on the cells its premises read, and the ends of its steps.
+/// off R: each premise of a rule per binding, and the ends of an assert's steps.
 pub(super) struct SetRun<'a> {
-    system: &'a TransitionSystem,
+    view: &'a View<'a>,
     checks: &'a Checks,
+    /// One state of R, which no premise reads; or, for the `shadow` twin, R on the cells of
+    /// every premise of the rule, which `whole` reads them on.
     stored: States,
+    whole: bool,
     ends: Vec<(ActId, Vec<EntId>, Ends)>,
+    /// Why a premise could not be read, which voids the verdict (`vacuous`).
+    stop: std::cell::Cell<Option<Stop>>,
+}
+
+impl<'a> SetRun<'a> {
+    /// The `shadow` twin's run: the premises read on `stored`, R on every premise's cells.
+    #[cfg(feature = "shadow")]
+    pub(super) fn whole(view: &'a View<'a>, checks: &'a Checks, stored: States) -> SetRun<'a> {
+        SetRun {
+            view,
+            checks,
+            stored,
+            whole: true,
+            ends: Vec::new(),
+            stop: std::cell::Cell::new(None),
+        }
+    }
 }
 
 impl StoredRun for SetRun<'_> {
     fn system(&self) -> &TransitionSystem {
-        self.system
+        self.view.ts
     }
     fn stored(&self) -> &States {
         &self.stored
@@ -446,22 +515,39 @@ impl StoredRun for SetRun<'_> {
             .map(|(_, _, ends)| *ends)
             .expect("the ends of each step of the assert were read")
     }
+    /// Each premise read per binding (`some_binding`): a projection past `ROW_CAP` rows is
+    /// noted, and the verdict read with it is void.
+    fn meets_some(&self, binders: &[EntId], pred: &Pred) -> bool {
+        if self.whole {
+            let ts = self.view.ts;
+            return (self.stored.iter()).any(|s| ts.meets(binders, pred, &s));
+        }
+        let read = TransitionSystem::premise_rows(binders.len(), pred);
+        match some_binding(self.view, binders, &read, pred, true) {
+            Ok(met) => met,
+            Err(why) => {
+                self.stop.set(Some(why));
+                true
+            }
+        }
+    }
 }
 
-/// The `SetRun` of the rule or assert of the cone named `name`, read off R; `None` when the
-/// cone holds neither.
-pub(super) fn set_run<'a>(
-    v: &View<'a>,
-    checks: &'a Checks,
+/// Whether the rule or assert of the cone named `name`, target `t` of `whole`, is vacuous on
+/// R (`TransitionSystem::vacuity`): the premises of a rule are read per binding
+/// (`SetRun::meets_some`), the ends of an assert's steps by its moves. False when the cone
+/// holds neither.
+pub(super) fn vacuous(
+    v: &View,
+    checks: &Checks,
+    whole: &TransitionSystem,
+    t: Target,
     name: &str,
-) -> Result<Option<SetRun<'a>>, Stop> {
+) -> Result<bool, Stop> {
     let ts = v.ts;
-    let mut cells = Vec::new();
     let mut ends = Vec::new();
-    if let Some(inv) = ts.invariants.iter().find(|x| x.name == name) {
-        let preds: Vec<&Pred> = inv.premises.iter().map(|p| &p.pred).collect();
-        cells = pred_cells(ts, &inv.binders, &preds);
-    } else if let Some(a) = ts.after.iter().find(|x| x.name == name) {
+    let rule = ts.invariants.iter().any(|x| x.name == name);
+    if let Some(a) = ts.after.iter().find(|x| !rule && x.name == name) {
         for step in &a.steps {
             let rows = pred_cells(ts, &step.binders, &[]);
             let mut moved = false;
@@ -480,15 +566,26 @@ pub(super) fn set_run<'a>(
                 },
             ));
         }
-    } else {
-        return Ok(None);
+    } else if !rule {
+        return Ok(false);
     }
-    Ok(Some(SetRun {
-        system: ts,
+    let run = SetRun {
+        view: v,
         checks,
-        stored: v.stored(&cells)?,
+        stored: v.stored(&[])?,
+        whole: false,
         ends,
-    }))
+        stop: std::cell::Cell::new(None),
+    };
+    let vacuous = whole.vacuity(t, &run).is_some();
+    if let Some(why) = run.stop.get() {
+        return Err(why);
+    }
+    #[cfg(feature = "shadow")]
+    if rule {
+        super::reference::vacuous_twin(v, checks, whole, t, name, vacuous);
+    }
+    Ok(vacuous)
 }
 
 /// `Value::PRESENT` as a cell's byte.

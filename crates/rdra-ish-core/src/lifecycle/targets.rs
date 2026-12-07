@@ -1376,11 +1376,7 @@ impl TransitionSystem {
         // The cone's copy of the rule reads the cone's vars.
         let sys = run.system();
         let local = sys.invariants.iter().find(|x| x.name == inv.name)?;
-        let met = |pred: &Pred| {
-            run.stored()
-                .iter()
-                .any(|s| sys.meets(&local.binders, pred, &s))
-        };
+        let met = |pred: &Pred| run.meets_some(&local.binders, pred);
         let unmet = |premise: &Premise| UnmetPremise::Rows {
             rows: TransitionSystem::premise_rows(inv.binders.len(), &premise.pred)
                 .iter()

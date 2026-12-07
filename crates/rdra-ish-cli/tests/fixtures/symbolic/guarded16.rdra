@@ -1,0 +1,213 @@
+entity Panel "パネル" {
+  id: Int @pk
+  status: Enum(open, done) @default(open)
+  b0: Bool @default(false)
+  b1: Bool @default(false)
+  b2: Bool @default(false)
+  b3: Bool @default(false)
+  b4: Bool @default(false)
+  b5: Bool @default(false)
+  b6: Bool @default(false)
+  b7: Bool @default(false)
+  b8: Bool @default(false)
+  b9: Bool @default(false)
+  b10: Bool @default(false)
+  b11: Bool @default(false)
+  b12: Bool @default(false)
+  b13: Bool @default(false)
+  b14: Bool @default(false)
+  b15: Bool @default(false)
+}
+
+usecase Place "設置"
+usecase Finish "完了"
+usecase Reopen "再開"
+buc BucPanel "Panel"
+creates(Place, Panel)
+contains(BucPanel, Place)
+contains(BucPanel, Finish)
+contains(BucPanel, Reopen)
+updates(Finish, Panel)
+updates(Reopen, Panel)
+transitions(Finish, Panel.status, open -> done)
+transitions(Reopen, Panel.status, done -> open)
+usecase On0 "入0"
+usecase Off0 "切0"
+contains(BucPanel, On0)
+contains(BucPanel, Off0)
+updates(On0, Panel)
+updates(Off0, Panel)
+sets(On0, Panel.b0 == true)
+sets(Off0, Panel.b0 == false)
+condition Ready0 "準備0"
+holds(Ready0, Panel.b0 == true)
+applies_to(Ready0, On1)
+usecase On1 "入1"
+usecase Off1 "切1"
+contains(BucPanel, On1)
+contains(BucPanel, Off1)
+updates(On1, Panel)
+updates(Off1, Panel)
+sets(On1, Panel.b1 == true)
+sets(Off1, Panel.b1 == false)
+condition Ready1 "準備1"
+holds(Ready1, Panel.b1 == true)
+applies_to(Ready1, On2)
+usecase On2 "入2"
+usecase Off2 "切2"
+contains(BucPanel, On2)
+contains(BucPanel, Off2)
+updates(On2, Panel)
+updates(Off2, Panel)
+sets(On2, Panel.b2 == true)
+sets(Off2, Panel.b2 == false)
+condition Ready2 "準備2"
+holds(Ready2, Panel.b2 == true)
+applies_to(Ready2, On3)
+usecase On3 "入3"
+usecase Off3 "切3"
+contains(BucPanel, On3)
+contains(BucPanel, Off3)
+updates(On3, Panel)
+updates(Off3, Panel)
+sets(On3, Panel.b3 == true)
+sets(Off3, Panel.b3 == false)
+condition Ready3 "準備3"
+holds(Ready3, Panel.b3 == true)
+applies_to(Ready3, On4)
+usecase On4 "入4"
+usecase Off4 "切4"
+contains(BucPanel, On4)
+contains(BucPanel, Off4)
+updates(On4, Panel)
+updates(Off4, Panel)
+sets(On4, Panel.b4 == true)
+sets(Off4, Panel.b4 == false)
+condition Ready4 "準備4"
+holds(Ready4, Panel.b4 == true)
+applies_to(Ready4, On5)
+usecase On5 "入5"
+usecase Off5 "切5"
+contains(BucPanel, On5)
+contains(BucPanel, Off5)
+updates(On5, Panel)
+updates(Off5, Panel)
+sets(On5, Panel.b5 == true)
+sets(Off5, Panel.b5 == false)
+condition Ready5 "準備5"
+holds(Ready5, Panel.b5 == true)
+applies_to(Ready5, On6)
+usecase On6 "入6"
+usecase Off6 "切6"
+contains(BucPanel, On6)
+contains(BucPanel, Off6)
+updates(On6, Panel)
+updates(Off6, Panel)
+sets(On6, Panel.b6 == true)
+sets(Off6, Panel.b6 == false)
+condition Ready6 "準備6"
+holds(Ready6, Panel.b6 == true)
+applies_to(Ready6, On7)
+usecase On7 "入7"
+usecase Off7 "切7"
+contains(BucPanel, On7)
+contains(BucPanel, Off7)
+updates(On7, Panel)
+updates(Off7, Panel)
+sets(On7, Panel.b7 == true)
+sets(Off7, Panel.b7 == false)
+condition Ready7 "準備7"
+holds(Ready7, Panel.b7 == true)
+applies_to(Ready7, On8)
+usecase On8 "入8"
+usecase Off8 "切8"
+contains(BucPanel, On8)
+contains(BucPanel, Off8)
+updates(On8, Panel)
+updates(Off8, Panel)
+sets(On8, Panel.b8 == true)
+sets(Off8, Panel.b8 == false)
+condition Ready8 "準備8"
+holds(Ready8, Panel.b8 == true)
+applies_to(Ready8, On9)
+usecase On9 "入9"
+usecase Off9 "切9"
+contains(BucPanel, On9)
+contains(BucPanel, Off9)
+updates(On9, Panel)
+updates(Off9, Panel)
+sets(On9, Panel.b9 == true)
+sets(Off9, Panel.b9 == false)
+condition Ready9 "準備9"
+holds(Ready9, Panel.b9 == true)
+applies_to(Ready9, On10)
+usecase On10 "入10"
+usecase Off10 "切10"
+contains(BucPanel, On10)
+contains(BucPanel, Off10)
+updates(On10, Panel)
+updates(Off10, Panel)
+sets(On10, Panel.b10 == true)
+sets(Off10, Panel.b10 == false)
+condition Ready10 "準備10"
+holds(Ready10, Panel.b10 == true)
+applies_to(Ready10, On11)
+usecase On11 "入11"
+usecase Off11 "切11"
+contains(BucPanel, On11)
+contains(BucPanel, Off11)
+updates(On11, Panel)
+updates(Off11, Panel)
+sets(On11, Panel.b11 == true)
+sets(Off11, Panel.b11 == false)
+condition Ready11 "準備11"
+holds(Ready11, Panel.b11 == true)
+applies_to(Ready11, On12)
+usecase On12 "入12"
+usecase Off12 "切12"
+contains(BucPanel, On12)
+contains(BucPanel, Off12)
+updates(On12, Panel)
+updates(Off12, Panel)
+sets(On12, Panel.b12 == true)
+sets(Off12, Panel.b12 == false)
+condition Ready12 "準備12"
+holds(Ready12, Panel.b12 == true)
+applies_to(Ready12, On13)
+usecase On13 "入13"
+usecase Off13 "切13"
+contains(BucPanel, On13)
+contains(BucPanel, Off13)
+updates(On13, Panel)
+updates(Off13, Panel)
+sets(On13, Panel.b13 == true)
+sets(Off13, Panel.b13 == false)
+condition Ready13 "準備13"
+holds(Ready13, Panel.b13 == true)
+applies_to(Ready13, On14)
+usecase On14 "入14"
+usecase Off14 "切14"
+contains(BucPanel, On14)
+contains(BucPanel, Off14)
+updates(On14, Panel)
+updates(Off14, Panel)
+sets(On14, Panel.b14 == true)
+sets(Off14, Panel.b14 == false)
+condition Ready14 "準備14"
+holds(Ready14, Panel.b14 == true)
+applies_to(Ready14, On15)
+usecase On15 "入15"
+usecase Off15 "切15"
+contains(BucPanel, On15)
+contains(BucPanel, Off15)
+updates(On15, Panel)
+updates(Off15, Panel)
+sets(On15, Panel.b15 == true)
+sets(Off15, Panel.b15 == false)
+condition Ready15 "準備15"
+holds(Ready15, Panel.b15 == true)
+applies_to(Ready15, Finish)
+condition Open "開"
+holds(Open, Panel.status == open)
+applies_to(Open, Off15)
+forbidden(Panel, status == done, b15 == false)

@@ -28,7 +28,7 @@ use crate::lifecycle::TransitionSystem;
 use super::certify::Failed;
 use super::deadlock::deadlocks;
 use super::learn::{reach_in, refinement, Budget, GaveUp, Order, Reached};
-use super::read::{afters, arms, invariants, runs, set_run, witnesses, Reader, Stop, View};
+use super::read::{afters, arms, invariants, runs, vacuous, witnesses, Reader, Stop, View};
 
 /// Why a cone runs explicitly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -415,9 +415,7 @@ fn read(
             let Some(name) = whole.check_name(*t) else {
                 continue;
             };
-            let vacuous = set_run(&v, checks, name)
-                .map(|run| run.is_some_and(|run| whole.vacuity(*t, &run).is_some()));
-            let vacuous = match vacuous {
+            let vacuous = match vacuous(&v, checks, whole, *t, name) {
                 Ok(true) => Err(Stop::Found(Reader::Vacuity)),
                 Ok(false) => Ok(()),
                 Err(why) => Err(why),
