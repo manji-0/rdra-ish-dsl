@@ -13,11 +13,10 @@
 //! On a reduced system R is the reduced run's set, and an action's moves are those explicit BFS
 //! labels with it (`moves_of_into`): a T action's are its group's, the recanon included. The
 //! class moves, which explicit BFS labels with S actions, stand in no action's moves here:
-//! `decide` lets no reader read an S action (`Fallback::SAction`). They count in `most_moves`,
-//! and the deadlock reader reads them through the relations.
+//! `decide` lets no reader read an S action (`Fallback::SAction`). The deadlock reader reads
+//! them through the relations.
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
 
 use crate::fasthash::FastMap;
 use crate::lifecycle::diag::Diag;
@@ -105,17 +104,12 @@ pub(super) struct View<'a> {
     r: &'a Reached,
     /// Per action, its moves: on a reduced system, a T action's.
     acts: Vec<ActMoves<'a>>,
-    /// Per group, per projection onto its reads, how many moves it has.
-    per_key: Vec<FastMap<&'a [u8], u64>>,
 }
 
 impl<'a> View<'a> {
     pub(super) fn new(ts: &'a TransitionSystem, r: &'a Reached) -> View<'a> {
         let mut acts: Vec<ActMoves> = (0..ts.actions.len()).map(|_| ActMoves::default()).collect();
-        let mut per_key: Vec<FastMap<&[u8], u64>> =
-            (0..r.groups.len()).map(|_| HashMap::default()).collect();
         let mut add = |g: usize, params: &'a [u8], key: &'a [u8], written: &'a [usize], values| {
-            *per_key[g].entry(key).or_default() += 1;
             // The class moves are no action's (`Fallback::SAction`).
             let Some(act) = r.groups[g].0 else { return };
             let a = &mut acts[act.index()];
@@ -148,62 +142,7 @@ impl<'a> View<'a> {
             a.writes.sort_unstable();
             a.writes.dedup();
         }
-        View {
-            ts,
-            r,
-            acts,
-            per_key,
-        }
-    }
-
-    /// The most moves one state of R has: per group, the most of any projection, and per
-    /// action learned one binding at a time, the most of any state of R, read on the
-    /// projection onto its groups' reads. That is the most of the projection onto the cells
-    /// the action reads as a whole, which its one group would have read; past `ROW_CAP` rows
-    /// it is the sum of its groups' mosts, which is no less.
-    pub(super) fn most_moves(&self) -> u64 {
-        let one = |g: usize| (self.per_key[g].values().copied().max()).unwrap_or(0);
-        let mut most: u64 = (0..self.r.groups.len())
-            .filter(|&g| self.r.groups[g].0.is_none())
-            .map(one)
-            .sum();
-        for a in &self.acts {
-            most += match &a.groups[..] {
-                [] => 0,
-                [(g, _)] => one(*g),
-                groups => match self.project(&a.reads) {
-                    Ok((cells, rows)) => {
-                        let at: Vec<Vec<usize>> = (groups.iter())
-                            .map(|(g, _)| {
-                                (self.r.groups[*g].1.iter())
-                                    .map(|c| cells.iter().position(|x| x == c).expect("read"))
-                                    .collect()
-                            })
-                            .collect();
-                        let mut key = Vec::new();
-                        let mut seen: Vec<Mv> = Vec::new();
-                        (rows.iter())
-                            .map(|row| {
-                                seen.clear();
-                                for ((_, by_key), at) in groups.iter().zip(&at) {
-                                    key.clear();
-                                    key.extend(at.iter().map(|&i| row[i]));
-                                    for mv in by_key.get(&key[..]).into_iter().flatten() {
-                                        if !seen.contains(mv) {
-                                            seen.push(*mv);
-                                        }
-                                    }
-                                }
-                                seen.len() as u64
-                            })
-                            .max()
-                            .unwrap_or(0)
-                    }
-                    Err(_) => groups.iter().map(|(g, _)| one(*g)).sum(),
-                },
-            };
-        }
-        most
+        View { ts, r, acts }
     }
 
     /// Whether some state of R has a move of `act`, one that writes nothing included.

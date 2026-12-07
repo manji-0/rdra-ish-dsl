@@ -79,10 +79,9 @@ to N23).
   the least closed set, so its count is exact, past the 4,294,967,295 states one BFS run
   numbers too (N21). Its `ok` verdicts need only the inclusion; that it misses no warning
   needs the equality, and a finding always goes to BFS, so the engine prints no trace (N22).
-  Its structures are charged to `--memory` (N23). It keeps a decision within 4,294,967,295
-  states only while the store BFS would have held fits a quarter of the room left, so the one
-  output that can differ with the engine off is a later cone that the memory limit stops there
-  and that finishes with it on (N22).
+  Its structures are charged to `--memory` (N23). It keeps every decision it certifies, at any
+  memory limit, so the outputs that can differ with the engine off are a cone, or a later
+  cone, that the memory limit stops there and that gets its verdict with it on (N22).
 
 ### Cones, the reduction, and symmetry
 
@@ -643,8 +642,8 @@ not a bound on what exists.
   its guard holds computes `SymLift.lean`'s groups is read from the code.
 - **N22.** The readers on the set have no paper or Lean proof; the `shadow` twins and the
   engine-off comparison are their evidence, and past 4,294,967,295 states they have no twin.
-  No test makes the quarter-of-the-room rule send a cone to BFS, or a later cone finish with
-  the engine on where it stops with it off.
+  One test holds a cone the engine decides where explicit BFS stops at the memory limit; none
+  makes a later cone finish with the engine on where it stops with it off.
   Under `--with-tlc` TLC also runs a cone the engine decides past that count, and `verify`
   prints the safety lines only once TLC ends, which on such a cone it does not in practice.
 - **N23.** The readers' projection diagrams and memos, the certificate's memos, and the

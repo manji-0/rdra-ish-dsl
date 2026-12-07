@@ -36,7 +36,7 @@ use super::explore::ComponentRun;
 use certify::{certify, Failed};
 use learn::{reach, Reached};
 
-pub(crate) use decide::{decide, fell_back};
+pub(crate) use decide::decide;
 pub(crate) use meter::last_held;
 
 /// The most projections the engine asks of the move generator on one system before it gives
@@ -60,6 +60,29 @@ pub(crate) const STATES_PER_CALL: u128 = 5_000;
 /// bounds the time and the memory of the projections asked and the moves learned.
 pub(crate) const MOST_CALLS: usize = 10_000_000;
 
+/// The states explicit BFS runs a cone the engine's cost guard stopped (`learn::over_cost`) up
+/// to before the engine runs it again without the guard (`targets.rs::ConePlan::run`). The
+/// guard stops the engine within milliseconds on a cone it would lose, but also on some cones
+/// explicit BFS cannot finish within the memory limit, such as clinic-ops' `Appointment` cone of
+/// 3,942,323,040 states at three instances. Past this many states explicit BFS has spent
+/// seconds, and the engine's run without the guard costs less than the rest of the explicit run
+/// would. The largest cone the guard stops at the samples' `// expect` flags has 4,580,087
+/// states (insurance-claim-ops), so every such cone ends within the cap and prints what it
+/// printed before.
+const COST_CAP: usize = 8_000_000;
+
+/// `COST_CAP`, or the count `RDRA_ISH_SYMBOLIC_COST_CAP` names: a test sends a small cone past
+/// it.
+pub(crate) fn cost_cap() -> usize {
+    static AT: OnceLock<usize> = OnceLock::new();
+    *AT.get_or_init(|| {
+        std::env::var("RDRA_ISH_SYMBOLIC_COST_CAP")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(COST_CAP)
+    })
+}
+
 /// Whether the engine runs: on unless `RDRA_ISH_SYMBOLIC` is `0`, which leaves every cone to
 /// explicit BFS, for comparing the two and for debugging.
 pub(crate) fn enabled() -> bool {
@@ -67,7 +90,7 @@ pub(crate) fn enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("RDRA_ISH_SYMBOLIC").is_none_or(|v| v != "0"))
 }
 
-fn stats() -> bool {
+pub(crate) fn stats() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("RDRA_ISH_SYMBOLIC_STATS").is_some())
 }

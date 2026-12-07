@@ -319,7 +319,8 @@ impl TransitionSystem {
             return FromSet::Counted(count);
         }
         let checks = super::explore::Checks::All;
-        match super::symbolic::decide(self, sys, caps.until_all_violated(), &checks, targets) {
+        let caps = caps.until_all_violated();
+        match super::symbolic::decide(self, sys, caps, &checks, targets, true) {
             Ok(d) => FromSet::Decided(d.count),
             Err(_) => FromSet::Counted(count),
         }
