@@ -10,8 +10,8 @@
 //!   `explore/moves/reference.rs`, `explore/step_cache/reference.rs` and
 //!   `reduce/fold/reference.rs`.
 //! - `any(test, feature = "shadow")`: a test build checks or calls the twin as well.
-//!   `reduce/partition/reference.rs`, `reduce/partition/up_to_h.rs` and
-//!   `explore/symmetry/reference.rs`.
+//!   `reduce/partition/reference.rs`, `reduce/partition/up_to_h.rs`,
+//!   `symbolic/partition/reference.rs` and `explore/symmetry/reference.rs`.
 //!
 //! | Fast path | Twin |
 //! |---|---|

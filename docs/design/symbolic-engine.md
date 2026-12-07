@@ -755,6 +755,15 @@ completes under `reference::SHADOW_CAP` (2.5 M states), the symbolic route runs 
 the rise signature from a round; the twin catches it on food-permit-ops at default bounds,
 whose S have rises.
 
+The class moves have a twin of their own: `symbolic/partition/reference.rs` reads each
+event's moves as they were read before the walk, the preimage of the whole partition paired
+with it, and `SymPartition::moves` panics with `shadow: SymPartition::moves:` unless the two
+give the same pairs per event. A test build checks every call too, and a `shadow` build
+counts them (`symbolic_class_moves`), including on an S past `SHADOW_CAP`, which the
+explicit twin skips. The planted bug stops the walk at the trie's end even where the
+source's and the successor's maps differ; the unit test, microblog-oidc and patent-ops catch
+it.
+
 ### Lift
 
 `lift` runs S again explicitly to find a class move's S path (`lift.rs`), and it still does on
@@ -809,21 +818,23 @@ branch.
   cells). The run was killed at the 16 GB cap at 775 s, with two stores at `NODE_CAP` among
   what it held; 5 cones were decided from the set and 14 fell back to explicit BFS.
 
-- **The class moves at three instances.** `--instance-count 3 --entity E`, main against one
-  walk per event, release builds, one run each, `read_ms` of `RDRA_ISH_SYMBOLIC_STATS`.
-  Before the walk, each event's moves were the preimage of the whole partition paired with
-  it, and the pairing made a map of every row whether the event moved it or not: 82 s of
-  clinic-ops' 105 s over 1,677 events. Stdout is the same, and so are the states and classes.
+- **The class moves at three instances.** `--instance-count 3 --entity E`, the preimage per
+  event (now the twin) against one walk per event, release builds at cb4812fa, one run each,
+  `read_ms` of `RDRA_ISH_SYMBOLIC_STATS`. The preimage's pairing made a map of every row
+  whether the event moved it or not: 82 s of clinic-ops' 105 s over 1,677 events. Stdout is
+  the same, and so are the states and classes.
 
-  | S | States | Classes | Read, main | Read, walk | Max RSS, main | Max RSS, walk |
+  | S | States | Classes | Read, preimage | Read, walk | Max RSS, preimage | Max RSS, walk |
   |---|---:|---:|---:|---:|---:|---:|
   | clinic-ops `Charge` | 193,377,764,480 | 52,717 | 106.7 s | 25.4 s | 10.7 GB | 11.5 GB |
   | food-permit-ops (four cones) | 1,005,924,920 | 28,944 | 4.0 s | 0.07 s | | |
   | food-permit-ops `Inspection` | 8,544,400 | 43,952 | 5.4 s | 2.3 s | 6.5 GB | 4.3 GB |
   | food-permit-ops `ChangeNotice` | 199,716,485 | 3,536 | 9.8 s | 5.4 s | 4.9 GB | 3.4 GB |
 
-  Most of what is left is the loop marks' fixpoint (`cycle_blocks`): in a sampled run of
-  `Charge` with the walk it held 20 s of a 33 s read.
+  Timed apart in a scratch build, the walk reads `Charge`'s 1,677 events in 1.3 s, where
+  the preimage took 82 s, and the 199,716,485-state S's 176 in 0.13 s. What is left is the
+  loop marks' fixpoint (`cycle_blocks`): 22.3 s of `Charge`'s 24.1 s read and 5.0 s of the
+  other's 5.2 s.
 
 ### What it unlocks
 
@@ -870,7 +881,8 @@ guard stops every one of them in its early rounds.
 1. Built: the refinement and its twin (`symbolic/partition/`, `Classes::symbolic_twin`).
 2. Built: the route past `S_SYMBOLIC_STATES` (4 M) with the engine on, with the
    `rise_function` check; the class moves read as sets, one walk per event, on up to 8
-   threads.
+   threads. The rises stay per representative, which takes under a millisecond on
+   clinic-ops' 52,717 classes.
 3. Not built: the lift by a search inside one class.
 4. Built: deciding cones past `MOST_STATES` from the set (#749), shared ones included, with the
    call budget grown with the count, and an S past `MOST_STATES` left unreduced without its
