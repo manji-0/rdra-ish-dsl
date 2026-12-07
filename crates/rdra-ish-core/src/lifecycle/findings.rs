@@ -2,7 +2,7 @@
 //! the graph, so any engine that produces the graph gets the same findings.
 
 use super::diag::{Blocked, Entry, Exit, StateDiag};
-use super::explore::{Adjacency, Graph, Scan, States, Unpacked};
+use super::explore::{Adjacency, Edges, Graph, Scan, States, Unpacked};
 use super::expr::StateSlice;
 use super::trace::Trace;
 use super::types::{
@@ -357,17 +357,51 @@ impl TransitionSystem {
         if open.is_empty() {
             return Vec::new();
         }
-        let mut adjacency = g.backward();
-        let firsts = self.first_stuck(e, &open, g, &adjacency);
-        #[cfg(feature = "shadow")]
-        reference::check_first_stuck(self, e, &open, g, &adjacency, &firsts);
+        // The predecessors and the columns side by side are charged to the run's pool; where
+        // it has less left, the sweeps over the run's own moves find the same states with
+        // neither.
+        let firsts = match (g.hold(self.backward_bytes(e, &open, g)), g.run_edges()) {
+            (None, Some(edges)) => {
+                let firsts = self.first_stuck(e, &open, g, 1, |present, cells| {
+                    leave_sweeping(&edges, present, cells)
+                });
+                #[cfg(feature = "shadow")]
+                reference::check_first_stuck(self, e, &open, g, &g.backward(), &firsts);
+                firsts
+            }
+            (_held, _) => {
+                let adjacency = g.backward();
+                let helpers = crate::parallel::Helpers::take();
+                let threads = helpers.count() + 1;
+                let firsts = self.first_stuck(e, &open, g, threads, |present, cells| {
+                    leave_cells(g, &adjacency, present, cells)
+                });
+                drop(helpers);
+                #[cfg(feature = "shadow")]
+                {
+                    reference::check_first_stuck(self, e, &open, g, &adjacency, &firsts);
+                    // The sweeps the pool falls back to, held to the lists on every check.
+                    if let Some(edges) = g.run_edges() {
+                        let swept = self.first_stuck(e, &open, g, 1, |present, cells| {
+                            leave_sweeping(&edges, present, cells)
+                        });
+                        assert!(
+                            swept == firsts,
+                            "shadow: leave_sweeping({e:?}) on {} states: found {swept:?}, the predecessor lists {firsts:?}",
+                            g.states.len()
+                        );
+                        crate::shadow::compared(crate::shadow::Twin::LeaveSweeping);
+                    }
+                }
+                firsts
+            }
+        };
         let mut out = Vec::new();
         for ((var, value, exits), first) in open.into_iter().zip(firsts) {
             let progress = match first {
                 None => Progress::Leaves,
                 Some((at, k)) => {
-                    g.forward(&mut adjacency);
-                    let held = adjacency.forward_from(id32(at), |_| true);
+                    let held = g.reach_from(id32(at));
                     let held: Vec<(Unpacked, u8)> = (held.iter())
                         .map(|&i| (g.states.at(i as usize), id8(k)))
                         .collect();
@@ -386,38 +420,51 @@ impl TransitionSystem {
         out
     }
 
-    /// Per entry `(var, value, _)` of `open`, the least `(at, k)`, by state and then slot,
-    /// where slot `k` of `e` is present at `value` in `states[at]` and no path changes `var` at
-    /// `k` or deletes `k` (`can_leave`); `None` where every such instance leaves. Each column
-    /// and slot runs on its own, side by side on the helpers the process has to spare
-    /// (`parallel::Helpers`): on the largest cone of food-permit-ops this runs after the BFS on
-    /// its own, on the run's critical path (#296 item 3.1 part 3). It reads the two cells of a
-    /// column and slot of every state once, into a byte per state (`States::column`), not a
-    /// cell of a packed row per edge read. A `shadow` build holds the result to
-    /// `reference::first_stuck`, the cells read per edge and per state from the packed rows.
-    fn first_stuck(
-        &self,
-        e: EntId,
-        open: &[(VarId, Value, Vec<ExitArm>)],
-        g: &Graph,
-        adjacency: &Adjacency,
-    ) -> Vec<Option<(usize, usize)>> {
+    /// The pairs of a column of `open` and a slot of `e`, each column in the order it first
+    /// appears.
+    fn stuck_pairs(&self, e: EntId, open: &[(VarId, Value, Vec<ExitArm>)]) -> Vec<(VarId, usize)> {
         let mut vars: Vec<VarId> = Vec::new();
         for &(var, _, _) in open {
             if !vars.contains(&var) {
                 vars.push(var);
             }
         }
-        let pairs: Vec<(VarId, usize)> = (vars.iter())
+        (vars.iter())
             .flat_map(|&var| (0..self.slots(e)).map(move |k| (var, k)))
-            .collect();
+            .collect()
+    }
+
+    /// What `first_stuck` holds beside the run on `g`'s predecessors (`Graph::backward`):
+    /// those, and per pair of `stuck_pairs` its two columns and its marks, a byte per state
+    /// each.
+    fn backward_bytes(&self, e: EntId, open: &[(VarId, Value, Vec<ExitArm>)], g: &Graph) -> u64 {
+        let pairs = self.stuck_pairs(e, open).len() as u64;
+        g.backward_bytes() + pairs * 3 * g.states.len() as u64
+    }
+
+    /// Per entry `(var, value, _)` of `open`, the least `(at, k)`, by state and then slot,
+    /// where slot `k` of `e` is present at `value` in `states[at]` and no path changes `var` at
+    /// `k` or deletes `k` (`leave`, `can_leave` of a column and slot); `None` where every such
+    /// instance leaves. Each column and slot runs on its own, side by side on `threads`
+    /// threads: on the largest cone of food-permit-ops this runs after the BFS on its own, on
+    /// the run's critical path (#296 item 3.1 part 3). It reads the two cells of a column and
+    /// slot of every state once, into a byte per state (`States::column`), not a cell of a
+    /// packed row per edge read. A `shadow` build holds the result to
+    /// `reference::first_stuck`, the cells read per edge and per state from the packed rows.
+    fn first_stuck(
+        &self,
+        e: EntId,
+        open: &[(VarId, Value, Vec<ExitArm>)],
+        g: &Graph,
+        threads: usize,
+        leave: impl Fn(&[u8], &[u8]) -> Vec<bool> + Sync,
+    ) -> Vec<Option<(usize, usize)>> {
+        let pairs = self.stuck_pairs(e, open);
         let exists = self.offset(self.entity(e).exists);
-        let helpers = crate::parallel::Helpers::take();
-        let threads = helpers.count() + 1;
         let found = crate::parallel::in_parallel(pairs.clone(), threads, |(var, k)| {
             let present = g.states.column(exists + k);
             let cells = g.states.column(self.offset(var) + k);
-            let leave = leave_cells(g, adjacency, &present, &cells);
+            let leave = leave(&present, &cells);
             let stuck = |at: usize, value: Value| {
                 present[at] == Value::PRESENT.0 && cells[at] == value.0 && !leave[at]
             };
@@ -428,7 +475,6 @@ impl TransitionSystem {
                 })
                 .collect::<Vec<Option<usize>>>()
         });
-        drop(helpers);
         let mut firsts: Vec<Option<(usize, usize)>> = vec![None; open.len()];
         for (&(_, k), per) in pairs.iter().zip(found) {
             for (first, at) in firsts.iter_mut().zip(per) {
@@ -786,6 +832,38 @@ impl TransitionSystem {
             column: column.clone(),
             value: text(value),
             into,
+        }
+    }
+}
+
+/// `leave_cells` without the predecessors, on the run's own moves `edges`: sweeps the states
+/// from the last to the first, marking a held state with a move that leaves the column's
+/// value, leaves the slot, or enters a marked state, until a sweep marks none. Both mark the
+/// least set closed under that rule. A sweep follows a path whose states ascend in discovery
+/// order at once, so a breadth-first run mostly ends in a few sweeps. It holds a byte per
+/// state besides the run, where `leave_cells` holds four per move.
+fn leave_sweeping(edges: &Edges, present: &[u8], cells: &[u8]) -> Vec<bool> {
+    let held = |at: usize| present[at] == Value::PRESENT.0;
+    let mut leave = vec![false; present.len()];
+    loop {
+        let mut marked = false;
+        for from in (0..present.len()).rev() {
+            if leave[from] || !held(from) {
+                continue;
+            }
+            let at = cells[from];
+            // `fold` reads a state's moves as a slice (`EdgeIter::fold`).
+            let out = edges.from_state(id32(from)).fold(false, |out, e| {
+                let to = e.to as usize;
+                out || !held(to) || cells[to] != at || leave[to]
+            });
+            if out {
+                leave[from] = true;
+                marked = true;
+            }
+        }
+        if !marked {
+            return leave;
         }
     }
 }

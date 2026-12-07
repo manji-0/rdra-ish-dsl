@@ -688,6 +688,10 @@ pub struct Graph<'a> {
     pub complete: bool,
     edges: GraphEdges<'a>,
     bindings: &'a [(ActId, Box<[u8]>)],
+    /// The pool the run is charged to (`Caps::memory`): what a reader builds over the graph
+    /// is charged to it too (`Graph::hold`). `None` for a run under no limit and another
+    /// engine's moves.
+    pool: Option<&'static crate::memory::MemoryPool>,
 }
 
 /// The moves of a `Graph`: a BFS run's list, or another engine's moves in its order.
