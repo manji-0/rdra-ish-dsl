@@ -203,9 +203,9 @@
   checks it reads with no finding, is decided from that set without explicit BFS. The output
   does not change; on the samples `verify` takes as long or less (food-permit-ops 42% less,
   clinic-ops 23%) and up to 21% less peak memory. `RDRA_ISH_SYMBOLIC=0` turns the engine off
-  and leaves every cone to explicit BFS. A decided cone holds no store, so the cones after it
-  have more room: a model whose cone stops at `--memory` with the engine off may finish with
-  it on.
+  and leaves every cone to explicit BFS. The engine keeps every decision it certifies, at any
+  `--memory`: a cone that stops at the limit with the engine off may get its verdict with it
+  on. A decided cone holds no store, so the cones after it have more room and may finish too.
 
 - `verify`'s symbolic engine decides a cone past 4294967295 states (`u32::MAX`), the most one
   explicit BFS run numbers, and prints its whole count under `RDRA_ISH_SYMBOLIC_STATS`. Such a
@@ -220,7 +220,9 @@
   13 s, where it printed nothing in 150 s. The engine's call budget grows with the states it
   has counted, from 50,000 calls to one per 5,000 states, up to 10 M, so that a cone too large
   for explicit BFS can finish; the cost guard still sends a smaller cone to explicit BFS when
-  that is faster. A reduction whose sub-lifecycle the engine counts past that limit without
+  that is faster. A cone the cost guard stops whose explicit run passes 8,000,000 states goes
+  back to the engine without the guard: clinic-ops' `--entity Room --instance-count 3` now
+  prints `result: ok` in 14 s, where it printed nothing in 95 s. A reduction whose sub-lifecycle the engine counts past that limit without
   classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
   explicitly until it stops there. A cone up to that count prints what it printed before.
 - `verify`'s symbolic engine counts its own memory in `--memory`, in the pool explicit BFS
