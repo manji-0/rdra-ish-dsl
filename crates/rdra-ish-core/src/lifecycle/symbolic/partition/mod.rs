@@ -6,7 +6,9 @@
 //! A map gives each row of the engine's levels a leaf value. Node `ZERO` is the map to leaf 0
 //! at any level. A node at level 0 has leaves as children.
 
-use crate::fasthash::FastMap;
+use std::hash::BuildHasherDefault;
+
+use crate::fasthash::{FastHasher, FastMap};
 use crate::lifecycle::narrow::{id32, id8};
 use crate::lifecycle::types::ActId;
 
@@ -14,6 +16,8 @@ use super::learn::Reached;
 use super::meter::{boxed, table_with, Part, Slot};
 
 mod ops;
+#[cfg(any(test, feature = "shadow"))]
+mod reference;
 mod store;
 
 use ops::*;
@@ -186,60 +190,30 @@ impl SymPartition {
     /// Per silent event, in the order the engine learned them: its action, params and the
     /// `(from, to)` blocks of its moves between different blocks, ascending.
     pub(crate) fn moves(&mut self) -> Vec<EventMoves> {
-        // Each event's pairs read the partition alone; the events are split among helper
-        // threads, each on its own copy of the store, since a preimage adds nodes to it.
+        // Each event's pairs read the partition alone, so the helper threads share the store.
         let helpers = crate::parallel::Helpers::up_to(MOVES_THREADS - 1);
         let threads = helpers.count() + 1;
-        let events = self.event_tries.clone();
-        let chunks: Vec<Vec<(usize, EventTrie)>> = (0..threads)
-            .map(|k| {
-                (events.iter().cloned().enumerate())
-                    .filter(|(i, _)| i % threads == k)
-                    .collect()
-            })
-            .collect();
-        let (root, top) = (self.root, self.top());
-        let leaves = |rf: &Refine, n: u32| {
-            let mut out = std::collections::BTreeSet::new();
-            leaves_of(rf, n, top, &mut FastMap::default(), &mut out);
-            out
-        };
-        let base = &self.rf;
-        let per: Vec<Vec<(usize, EventMoves)>> =
-            crate::parallel::in_parallel(chunks, threads, |chunk| {
-                let mut rf = base.clone();
-                let mut out = Vec::new();
-                for (i, (_, act, params, t)) in chunk {
-                    let trie_root = rf.tries[t].root;
-                    let mut pairs = Vec::new();
-                    if trie_root != END {
-                        let a = rf.pre(t, trie_root, root, top, &mut Memo::default());
-                        let pa = rf.apply2(
-                            root,
-                            a,
-                            top,
-                            &mut |_, tu, p, a| tu.intern([p, a, 0]),
-                            &mut FastMap::default(),
-                        );
-                        let mut set = std::collections::BTreeSet::new();
-                        for l in leaves(&rf, pa) {
-                            let [p, a, _] = rf.tuples.of[l as usize];
-                            for &q in rf.sets.of[a as usize].iter() {
-                                if q != p {
-                                    set.insert((p, q));
-                                }
-                            }
-                        }
-                        pairs = set.into_iter().collect();
-                    }
-                    out.push((i, (act, params, pairs)));
+        let (rf, root, top) = (&self.rf, self.root, self.top());
+        let got: Vec<EventMoves> = crate::parallel::in_parallel(
+            self.event_tries.clone(),
+            threads,
+            |(_, act, params, t)| {
+                let mut walk = PairWalk {
+                    rf,
+                    t,
+                    seen: Default::default(),
+                    pairs: Default::default(),
+                };
+                if rf.tries[t].root != END {
+                    walk.walk(rf.tries[t].root, root, root, top);
                 }
-                out
-            });
+                (act, params, walk.pairs.into_iter().collect())
+            },
+        );
         drop(helpers);
-        let mut all: Vec<(usize, EventMoves)> = per.into_iter().flatten().collect();
-        all.sort_by_key(|(i, _)| *i);
-        all.into_iter().map(|(_, m)| m).collect()
+        #[cfg(any(test, feature = "shadow"))]
+        reference::check_moves(self, &got);
+        got
     }
 
     /// The successors of `state` by the rise moves the engine learned, self-loops included:
@@ -684,6 +658,60 @@ type EventTrie = (usize, ActId, Box<[u8]>, usize);
 
 /// The most threads `SymPartition::moves` reads the events on.
 const MOVES_THREADS: usize = 8;
+
+/// The walk that reads one silent event's class moves off the partition: the pairs of the
+/// blocks of a row and of its successor by trie `t`, both rows walked down `rf`'s map at
+/// once, the source by the trie's sources and the successor by its targets.
+struct PairWalk<'a> {
+    rf: &'a Refine,
+    t: usize,
+    /// The `(trie node, source map, successor map)` walked already.
+    seen: std::collections::HashSet<(u32, u32, u32), BuildHasherDefault<FastHasher>>,
+    pairs: std::collections::BTreeSet<(u32, u32)>,
+}
+
+impl PairWalk<'_> {
+    /// Adds the pairs `(P(s), P(t))`, `P(s) != P(t)`, of the rows `s` under map node `ps` at
+    /// `lvl` and their successors `t` under `z` by trie node `tn`.
+    fn walk(&mut self, tn: u32, ps: u32, z: u32, lvl: usize) {
+        // Past the trie's end each successor keeps the source's values, so the same map gives
+        // each row its own block.
+        if ps == ZERO || z == ZERO || (tn == END && ps == z) || !self.seen.insert((tn, ps, z)) {
+            return;
+        }
+        let m = &self.rf.m;
+        let d = m.dom[lvl];
+        let trie = &self.rf.tries[self.t];
+        if tn == END || trie.nodes[tn as usize].0 < lvl {
+            for v in 0..d {
+                self.step(tn, m.kid(ps, v), m.kid(z, v), lvl);
+            }
+            return;
+        }
+        for &(src, tgt, next) in &trie.nodes[tn as usize].1 {
+            let vs = match src {
+                Some(v) => usize::from(v)..usize::from(v) + 1,
+                None => 0..d,
+            };
+            for v in vs {
+                let target = tgt.map_or(v, usize::from);
+                self.step(next, m.kid(ps, v), m.kid(z, target), lvl);
+            }
+        }
+    }
+
+    /// One level down from `lvl`: at level 0, `a` and `b` are the blocks.
+    fn step(&mut self, tn: u32, a: u32, b: u32, lvl: usize) {
+        match lvl {
+            0 => {
+                if a != ZERO && b != ZERO && a != b {
+                    self.pairs.insert((a, b));
+                }
+            }
+            _ => self.walk(tn, a, b, lvl - 1),
+        }
+    }
+}
 
 /// The distinct leaves of the map `n` at `lvl` of `rf`'s store.
 fn leaves_of(
