@@ -554,7 +554,7 @@ exact by construction.
    (`shadow_assert!`) that its run is of `cone.reduced`. So the implication is Theorem A8.4
    (`R ⊨ P ⇔ C ⊨ P` under `Plain`), then Theorem A4.1, then D21. A8 is proved for a flat
    reduction relative to its hypotheses ((B1)–(B3), which every build certifies on the
-   partition it uses, and Lemma 6, from the fields of `Lemma6Hyp`), and sketched for a nested
+   partition the explicit route gives it, and A30 argues on the symbolic route's, and Lemma 6, from the fields of `Lemma6Hyp`), and sketched for a nested
    one. When nothing reduces, `reduced` is `C` itself and A4.1 alone suffices.
 2. `Cone_P_WF` (`WfNext` on `C`) counterexample, `W` exact ⇒ `T ⊭ P` under `WfNext`.
 3. `Cone_P_WF` `ok` and `whole` ⇒ `T ⊨ P` under `WfNext`. On a reduced cone, the first
@@ -1440,8 +1440,9 @@ by the sweeps' partition, which must pass `stable` too and a second reading of (
 `reference::marking_splits_nothing`: for each splitter it marks the states by the two rules of
 `Sweep.lean::Marked` alone, without `stuttering_blocks`, and checks that the marked set is closed
 under them and holds all or none of each block, which gives (B2) by `Sweep.lean::b2_of_marking`.
-A fallback that fails decides the cone unreduced. So (B1)–(B3) hold of every partition a
-reduction uses.
+A fallback that fails decides the cone unreduced. So (B1)–(B3) hold of every partition the
+explicit route gives a reduction; a partition the symbolic route reads off the engine's set
+rests on [A30](#the-partition-read-off-the-symbolic-set) instead.
 
 **Proposition (the certificate gives (B1)–(B3)).** Let the run be complete: its states are the
 reachable states of a flat `X`, numbered, its silent edges and rises are exactly `X`'s between
@@ -1588,8 +1589,9 @@ partitioned from its run as above. An `X` that reaches the cap goes to the symbo
 (`reduce/partition/symbolic.rs::Classes::symbolic`), and when the engine finishes `X` and the
 refinement finishes, its classes are read off the engine's set (`::of_symbolic`); otherwise `X`
 runs again explicitly without the cap. The rule reads counts alone, so it takes the same route
-on every machine. An `X` whose set the engine counts past `MOST_STATES` states, or past the
-run's state cap, reduces nothing, as its explicit run would stop there. On either route the
+on every machine. An `X` the engine or the refinement gives up on at a limit after its set
+passed `MOST_STATES` states, or whose set passes the run's state cap, reduces nothing, as its explicit run would stop there; an `X` the engine
+finishes past `MOST_STATES` states within the state cap takes the route. On either route the
 partition is `TooLarge` once its classes times the observed variables pass `TLA_CELL_BUDGET`;
 the symbolic route stops as soon as a round has that many blocks.
 
@@ -2686,8 +2688,9 @@ which is (R)); from related states a step of an action is matched by a step of t
 of the cut system and the other way, to related successors (`Lump.step_congr`, under
 `Eff.Lumps`, which is (W), and `Cut`, one kept value per offered class); hence (1)
 (`Lump.bisim`), (2) (`Lump.sub`, `Lump.reach_sub`), and, for an invariant read as (R) asks,
-(3) (`Lump.holds_iff`). An `after` assertion reads its step's action and ends, which the
-bisimulation keeps. ∎ Read from the code: that `classes.rs` checks (W) and (R) as the Lean
+(3) (`Lump.holds_iff`), which Lean states for invariants. For an `after` assertion the step is
+on paper: it reads its step's action and ends, related steps have the same action, and an
+atom of its post reads related ends alike. ∎ Read from the code: that `classes.rs` checks (W) and (R) as the Lean
 hypotheses state them (`lumpable`, `class_reads`).
 
 *Use.* `verify` runs the retry last, only on a cone left undecided before a violation
