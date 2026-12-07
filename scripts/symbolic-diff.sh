@@ -98,11 +98,10 @@ for root in "${roots[@]}"; do
       mismatches=$((mismatches + 1))
     fi
     decided="$(grep -c '^symbolic: decided' "$work/$n.stats")"
-    undone="$(grep -c '^symbolic: fallback=.* after decided' "$work/$n.stats")"
     reasons="$(sed -nE 's/^symbolic: fallback=([a-z_]+).*/\1/p' "$work/$n.stats" | sort | uniq -c |
       awk '{printf "%s%s=%s", sep, $2, $1; sep=","}')"
     printf '%-8s %-56s %-40s decided=%s %s\n' "$verdict" "$root" "$cmd $flags" \
-      "$((decided - undone))" "${reasons:-}"
+      "$decided" "${reasons:-}"
   done
 done
 echo "symbolic-diff: $runs runs, $mismatches differ"

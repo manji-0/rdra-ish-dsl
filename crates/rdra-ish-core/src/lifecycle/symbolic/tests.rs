@@ -3,7 +3,6 @@ use std::collections::{BTreeSet, VecDeque};
 use super::certify::{certify, Failed};
 use super::learn::{reach, reach_with, Budget, GaveUp, Order, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
-use super::read::View;
 use super::saturate::{Rels, Sat};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
 
@@ -252,9 +251,7 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         assert!(run.complete, "{rel}");
         // One group per action; `reach`'s own groups; groups split on the way, after some of
         // their moves were learned; and every action split into groups per binding and ways
-        // from the start; each in either order of the cells (`Order`). Each reads the same
-        // most moves of a state (`most_moves`).
-        let mut most = Vec::new();
+        // from the start; each in either order of the cells (`Order`).
         let refines = [
             Refine::Never,
             Refine::Asked(SPLIT_AT),
@@ -274,7 +271,6 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
                 assert!(reached.contains(&s.0), "{rel} {refine:?}: state {i}");
             }
             assert_eq!(certify(&ts, &reached), Ok(()), "{rel} {refine:?}");
-            most.push(View::new(&ts, &reached).most_moves());
             match (refine, order) {
                 (_, Order::Bindings) => {}
                 (Refine::Asked(2), _) => split += reached.refined,
@@ -285,10 +281,6 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
                 _ => {}
             }
         }
-        assert!(
-            most.iter().all(|&m| m == most[0]),
-            "{rel}: most moves {most:?}"
-        );
         finished += 1;
     }
     assert_eq!(finished, 9);
@@ -594,7 +586,8 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
             }
             let local = run.system.local_entity(ts.entity(*e).key);
             let explicit = run.system.state_model_findings(local, &run.graph());
-            match super::decide(&ts, &run.system, caps.without_views(), run.checks(), &[*t]) {
+            let caps = caps.without_views();
+            match super::decide(&ts, &run.system, caps, run.checks(), &[*t], true) {
                 Ok(d) => {
                     let (_, f) = &d.entities[0];
                     let at = |f: &crate::lifecycle::findings::StateModelFindings| {

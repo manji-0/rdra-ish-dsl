@@ -49,9 +49,6 @@ struct Explored {
 struct FromSet {
     /// Each entity target's findings.
     reads: Vec<(EntId, EntityRead)>,
-    /// A bound on the store explicit BFS would have held, `None` past the states it numbers
-    /// (`symbolic::Decided::bound`).
-    bound: Option<u64>,
 }
 
 impl ConePlan {
@@ -60,6 +57,11 @@ impl ConePlan {
     /// target's findings; otherwise it runs explicitly, with the engine beside it, under its
     /// stats or `shadow`, when the engine left the cone alone (`symbolic::beside`), which
     /// changes nothing the run gives.
+    ///
+    /// A cone the engine's cost guard stopped runs explicitly up to `symbolic::cost_cap`
+    /// states. A run that ends there, or stops for any other reason, is the cone's run, as
+    /// without the cap. A run the cap stops is dropped, and the engine decides the cone again
+    /// without the guard; when it cannot, the cone runs explicitly under its own caps.
     fn run(self, whole: &TransitionSystem, targets: &[Target]) -> Explored {
         if !super::symbolic::enabled() {
             return Explored {
@@ -67,7 +69,33 @@ impl ConePlan {
                 set: None,
             };
         }
-        match super::symbolic::decide(whole, &self.system, self.caps, &self.checks, targets) {
+        let decide = |guard| {
+            let checks = &self.checks;
+            super::symbolic::decide(whole, &self.system, self.caps, checks, targets, guard)
+        };
+        let mut got = decide(true);
+        let cap = super::symbolic::cost_cap();
+        if matches!(got, Err(why) if why.cost()) && cap < self.caps.states.min(MOST_STATES) {
+            let capped =
+                (self.system.clone()).run_checking(self.caps.with_states(cap), self.checks.clone());
+            let past_cap =
+                matches!(stopped_at(&capped), Some(UndecidedWhy::StateCap(at)) if at == cap);
+            if super::symbolic::stats() {
+                eprintln!(
+                    "symbolic: cost_cap={cap} states={} past_cap={past_cap}",
+                    capped.states.len()
+                );
+            }
+            if !past_cap {
+                return Explored {
+                    run: capped,
+                    set: None,
+                };
+            }
+            drop(capped);
+            got = decide(false);
+        }
+        match got {
             Ok(decided) => {
                 let reads = (decided.entities.into_iter())
                     .map(|(e, findings)| {
@@ -82,10 +110,7 @@ impl ConePlan {
                     .collect();
                 Explored {
                     run: ComponentRun::from_set(self.system, self.checks, decided.count),
-                    set: Some(FromSet {
-                        reads,
-                        bound: decided.bound,
-                    }),
+                    set: Some(FromSet { reads }),
                 }
             }
             Err(why) => {
@@ -126,7 +151,8 @@ impl TransitionSystem {
             stop_when_all_violated: false,
             ..caps
         };
-        let decided = super::symbolic::decide(whole, self, caps, &Checks::All, targets).ok()?;
+        let decided =
+            super::symbolic::decide(whole, self, caps, &Checks::All, targets, true).ok()?;
         debug_assert!(decided.count > MOST_STATES);
         Some(ComponentRun::from_set(
             self.clone(),
@@ -539,9 +565,6 @@ impl TransitionSystem {
         let mut took: Vec<Option<u64>> = Vec::with_capacity(ran.len());
         // By cone: the findings of a released cone, read before its release.
         let mut reads: Reads = HashMap::new();
-        // What the stores of the cones decided from the symbolic engine's set would have held
-        // at most, had they run explicitly (`symbolic::Decided::bound`).
-        let mut unheld = 0u64;
         for (cone, shared, ran, planning) in ran {
             // The run side by side, and the most bytes planning and running it took.
             let (run, peak, own) = match ran {
@@ -585,35 +608,6 @@ impl TransitionSystem {
                 // Only a run charged to a pool is crowded: the first cone of this one's plan
                 // stopped, and this one runs on its own.
                 (None, None) => (explore(caps), false),
-            };
-            // A cone decided from the set holds no store, where explicit BFS would have held
-            // up to its bound. The engine keeps the decision only while that bound, with the
-            // bounds of the cones it decided before, stays within a quarter of the room left:
-            // explicit BFS could not have stopped at the limit on this cone, and the cones
-            // after it have at most that much more room than they would have had. Past that
-            // the cone runs explicitly. No peak was watched on that run, so a later cone of the
-            // same plan does not share it. A cone past the states explicit BFS numbers
-            // (`MOST_STATES`) has no bound and is kept: explicit BFS stops on it at any memory
-            // limit. Stopped, a cone of entity targets alone is released under `release`, so the
-            // cones after it have the room they have after the decision; after any other cone,
-            // they have more.
-            let (run, set, side) = match (set, caps.memory) {
-                (Some(set), Some(pool)) => {
-                    let room = pool.room().saturating_sub(held);
-                    match set.bound.map(|b| unheld.saturating_add(b)) {
-                        None => (run, Some(set), side),
-                        Some(sum) if sum <= room / 4 => {
-                            unheld = sum;
-                            (run, Some(set), side)
-                        }
-                        Some(_) => {
-                            super::symbolic::fell_back("memory");
-                            let caps = caps.charged_to(pool.with_room(room));
-                            (Arc::new(plan(&cone, &shared, caps).explicit()), None, false)
-                        }
-                    }
-                }
-                (set, _) => (run, set, side),
             };
             took.push(own.filter(|_| side));
             if let Some(set) = set {

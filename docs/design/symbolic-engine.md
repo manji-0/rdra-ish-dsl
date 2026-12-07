@@ -5,10 +5,11 @@
 
 Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon split (#736,
 #743) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
-engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard,
-past the 4294967295 states explicit BFS numbers too, where its call budget grows with the
-count and a cone a later pass reads (`shared`) is decided as well, as is a safety cone
-the safety pass runs alone.
+engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard
+that a cone past `COST_CAP` explicit states lifts, past the 4294967295 states explicit BFS
+numbers too, where its call budget grows with the count and a cone a later pass reads
+(`shared`) is decided as well, as is a safety cone the safety pass runs alone. It keeps every
+decision it certifies, at any memory limit.
 `RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3 reads
 the reduction's classes of an S past 4 M states off the engine's set. The later stages
 are design. The prototypes
@@ -56,15 +57,20 @@ Decided 2026-12-06 (#256):
 
 1. **Counts (A1).** `verify` prints the same counts as today, including the reduced counts
    of reduced cones.
-2. **A cone explicit BFS would stop on.** A cone whose set passes `MOST_STATES`
-   (4294967295, `u32::MAX`), the most states one explicit BFS run numbers, is decided from
-   the set, and its count prints past `u32` (answered 2026-12-06). A cone under that count
-   that explicit BFS might stop on at the memory limit still runs explicitly. See
+2. **A cone explicit BFS would stop on.** The engine keeps every decision it certifies. A
+   cone whose set passes `MOST_STATES` (4294967295, `u32::MAX`), the most states one explicit
+   BFS run numbers, is decided from the set, and its count prints past `u32` (answered
+   2026-12-06). So is a cone under that count that explicit BFS would stop on at the memory
+   limit (answered 2026-12-07). See
    [the fallback rules](#when-the-engine-decides-and-when-it-falls-back).
 3. **Exact mining.** Mining from the engine's sets may change the proof's lines.
 4. **Traces.** Any valid counterexample may be printed; it need not be a shortest one. The
    change of trace is a separate PR.
 5. **Bounds.** Larger default bounds are decided by measuring large models with the engine.
+6. **The cost guard reads counts only** (2026-12-07). A cone the cost guard stops runs
+   explicitly under a state cap, `COST_CAP`; past it the engine runs again without the guard.
+   The cap is above the largest cone the guard stops at the samples' `// expect` flags. See
+   [the cost cap](#the-cost-cap).
 
 ## The engine
 
@@ -162,10 +168,8 @@ have far fewer distinct projections onto one binding's cells than onto the actio
   550 k rather than 569 k. Food-permit-ops' plain cones split two actions each for 8% fewer
   calls at the same time. Clinic-ops splits none.
 - **The readers and the certificate.** A move is labelled with its action and binding
-  whichever group learned it, so the readers read the same moves. The memory rule's most
-  moves per state (`most_moves`) sums an action's groups per binding on each projection onto
-  the action's reads. Condition 3 of the certificate asks every projection onto each group's
-  own reads.
+  whichever group learned it, so the readers read the same moves. Condition 3 of the
+  certificate asks every projection onto each group's own reads.
 - **Proof.** `proofs/lean/RdraIsh/SymRefine.lean`: a step at one binding depends only on its
   `step_cells` (`SymAct.Sys.Bound.local`), which is `SymCert.Local` for that group, and the
   groups per binding have the system's relation (`SymAct.Refine.next_eq`), so saturation
@@ -286,19 +290,19 @@ after each round are the same, and only the diagram's nodes differ.
 
 ## When the engine decides and when it falls back
 
-The engine decides a cone only when its output is byte-identical to explicit BFS's, or when
-its count passes `MOST_STATES` (decision 2), where explicit BFS cannot finish. In every
-other case it hands the cone to explicit BFS, which then runs as today.
+The engine decides a cone only when its output is byte-identical to what a complete explicit
+run of it prints. That holds where explicit BFS cannot finish too: past `MOST_STATES` and at
+the memory limit (decision 2). In every other case it hands the cone to explicit BFS, which
+then runs as today.
 
 | Case | What happens |
 |---|---|
 | The engine spends more than its interpreter-call budget (50 k calls, more on a set past 250 M states: see [the call budget](#the-call-budget)) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
-| The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS. See [the cost guard](#the-cost-guard). |
+| The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS up to `COST_CAP` states; past them the engine again, without the guard. See [the cost cap](#the-cost-cap). |
 | A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
 | The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
 | The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it when its own structures fit the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
 | The engine's structures would pass what the cone's memory pool holds (`fallback=gave_up_memory`) | Explicit BFS. See [the engine's own memory](#the-engines-own-memory). |
-| Explicit BFS might reach the memory limit, within `MOST_STATES` | Explicit BFS. See [the memory rule](#memory). |
 | A reader of a reduced cone would read an S action, whose moves are class moves (`fallback=s_action`) | Explicit BFS. No sample or corpus case has one. |
 | A check the engine does not read (`always`, `stable`, `precedes`, liveness, `can_reach`) | Explicit BFS for that run. |
 | The run gathers entity views (`check`, `states`, the language server) | Explicit BFS. |
@@ -316,23 +320,20 @@ nothing there.
 
 ### Memory
 
-A cone the engine decides holds no store. Explicit BFS would have held at most
-`store_bytes` at the count, with every state's moves bounded by the most moves any projection
-learned (self-loops included), the unpacked width, 4-byte binding ids and the widest blocks of
-targets. `store_bytes` never under-estimates the store at a run's end.
+A cone the engine decides holds no store. The engine keeps every decision it certifies,
+whatever the memory limit (decision 2): the cone prints what a complete explicit run of it
+prints, whether or not explicit BFS would have finished within the limit.
 
-- The engine keeps a decision only while that bound, with the bounds of the cones it decided
-  before in the same pass, stays within a quarter of the room left (`run_cones`). Explicit BFS
-  could then not have stopped at the limit on the cone.
-- A cone past `MOST_STATES` states has no bound (`Decided::bound` is `None`) and adds
-  nothing to the others: explicit BFS stops on it at any memory limit, so no limit tells
-  whether it could have finished. Stopped, a cone of entity targets alone is released
-  (`ComponentRun::release`), so the cones after it have the room they have after the
-  decision.
-- The cones after a decided cone have more room than they would have had with the engine off
-  (`RDRA_ISH_SYMBOLIC=0`), by at most those bounds. Output differs only where such a later
-  cone stops at the memory limit with the engine off: with it on it may finish. The samples
-  never stop there.
+- A cone explicit BFS stops on at the memory limit prints `not decided` with the engine off
+  (`RDRA_ISH_SYMBOLIC=0`). With it on, the engine may decide it, and the cone prints its
+  verdict.
+- The cones after a decided cone have more room than they would have had with the engine
+  off, by the store the cone would have held. Output differs only where such a later cone
+  stops at the memory limit with the engine off: with it on it may finish.
+- Stopped, a cone of entity targets alone is released (`ComponentRun::release`), so the
+  cones after it have the room they have after a decision.
+- The samples at their `// expect` flags never stop at the memory limit, with the engine on
+  or off.
 
 ### The call budget
 
@@ -345,8 +346,9 @@ of the set so far, whichever is more, up to `MOST_CALLS` (10 M) calls (`Budget::
 The count it grows with stops at the run's state cap, past which the cone falls back
 whatever the engine finds. It passes 50,000 only on a set past 250 M states, which explicit BFS
 takes minutes and gigabytes on, and the cost guard, which allows about one call per two
-states, still binds first up to `MOST_STATES`. Past `MOST_STATES` the cost guard is off:
-explicit BFS cannot end there, so it is never the faster.
+states, binds first up to `MOST_STATES` on a cone explicit BFS ends within `COST_CAP` states.
+Past `MOST_STATES` the cost guard is off: explicit BFS cannot end there, so it is never the
+faster.
 
 - **Why it grows.** Oidc-auth's `Cone_Forbidden_Interaction_1` at two instances has
   17,054,689,965 states and takes 1,230,118 calls in 10 rounds. Its set holds 428,605,209 states
@@ -456,12 +458,38 @@ the set so far:
   insurance-claim-ops' reduced cones of 0.8 to 4.6 M states after 5 to 10 ms rather than 58
   to 162 ms.
 
+### The cost cap
+
+The guard reads the set so far, which on a large cone is still small when it stops: it stops
+the engine on clinic-ops' `Appointment` cone at three instances after 38 ms, and the cone has
+3,942,323,040 states, which explicit BFS does not finish within 16 GiB. So a cone the guard
+stops runs explicitly up to `COST_CAP` (8,000,000) states first (`targets.rs::ConePlan::run`):
+
+- **Within the cap.** A run that ends there is the cone's run, as is a run that stops for any
+  other reason (the memory limit, every check failed). The cone prints what it printed before.
+- **Past the cap.** The run is dropped, and the engine runs again without the guard, under its
+  call budget and the memory pool. A cone it decides prints its verdict; on any fallback
+  (budget, memory, a finding, `shared` within `MOST_STATES`) the cone runs explicitly under its
+  own caps, from the start. Under `RDRA_ISH_SYMBOLIC_STATS` the capped run prints a
+  `cost_cap=` line, and the engine's second line carries `guard=off`.
+- **The cap.** The largest cone the guard stops at the samples' `// expect` flags has 4,580,087
+  states (insurance-claim-ops' reduced cone; the 17 such cones run from 372 states up), so
+  every one ends within the cap, and those runs print and take what they did. Past the cap
+  explicit BFS has spent seconds (4 M states take it 3 to 4.4 s), and the engine without the
+  guard decided clinic-ops' cones of 2.08 × 10^8 to 3.94 × 10^9 states in 3 to 6 s. Both
+  terms are counts, so where the engine runs again does not depend on the machine.
+- **What pays for it.** A cone past the cap that the engine still cannot decide, or that a
+  later pass reads within `MOST_STATES` (`shared`), runs the first `COST_CAP` states twice.
+- **Where it applies.** The cones `run_cones` runs. A safety cone the safety pass runs alone
+  (`decide_past_bfs`) and the value-classes retry (`TransitionSystem::from_set`) keep the guard.
+
 ## Soundness
 
 - **Twin.** Explicit BFS is the engine's twin under the `shadow` feature. A give-up past a limit
   (budget, cost guard, nodes, count) passes; any other give-up on a cone explicit BFS
   completed fails the run, since it means the learned moves disagree with explicit BFS's. A
-  cone the cost guard stops has no set to compare. Otherwise the engine's set and
+  cone the cost guard stops has no set to compare; one the engine decides again past
+  `COST_CAP` without the guard is compared as any other. Otherwise the engine's set and
   count must equal explicit BFS's, and each reader's verdict must equal the explicit one.
   CLAUDE.md treats a reference that costs a second whole BFS as no twin. Here the explicit
   path is the twin itself, and it already runs in the `shadow` job. A cone past `MOST_STATES`
@@ -869,11 +897,6 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
 
 ## Open questions
 
-- **Memory predictor.** Can the explicit store's size be bounded from the count and the
-  encoding, so that the engine may decide a cone explicit BFS would not stop on? Until it can,
-  a cone near the limit falls back.
-- **Decision 2.** Once the engine is reliable, should it decide a cone explicit BFS would
-  stop on? That would change `not decided` into a verdict.
 - **The recanon split.** Measured with the budget lifted. On insurance-claim-ops' three
   largest reduced cones the recanon groups ask 449 k to 503 k projections; their own reads
   would need 283 to 1,187. The other groups stay: 75.8 k to 88.6 k for the steady T actions

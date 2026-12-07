@@ -203,9 +203,9 @@
   checks it reads with no finding, is decided from that set without explicit BFS. The output
   does not change; on the samples `verify` takes as long or less (food-permit-ops 42% less,
   clinic-ops 23%) and up to 21% less peak memory. `RDRA_ISH_SYMBOLIC=0` turns the engine off
-  and leaves every cone to explicit BFS. A decided cone holds no store, so the cones after it
-  have more room: a model whose cone stops at `--memory` with the engine off may finish with
-  it on.
+  and leaves every cone to explicit BFS. The engine keeps every decision it certifies, at any
+  `--memory`: a cone that stops at the limit with the engine off may get its verdict with it
+  on. A decided cone holds no store, so the cones after it have more room and may finish too.
 
 - `verify`'s symbolic engine decides a cone past 4294967295 states (`u32::MAX`), the most one
   explicit BFS run numbers, and prints its whole count under `RDRA_ISH_SYMBOLIC_STATS`. Such a
