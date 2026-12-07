@@ -116,6 +116,93 @@ fn a_paid_order_that_ship_never_leaves_is_one_error() {
     assert!(d.has("Order", |x| matches!(x, StateDiag::Deadlock { .. })));
 }
 
+/// A run whose pool has no room left for the predecessors finds the same deadlocks, traces and
+/// states that leave as one with room: the reader sweeps the run's own moves instead
+/// (`leave_sweeping`), and holds nothing more against `--memory`.
+#[test]
+fn a_full_pool_reads_the_same_deadlocks_without_the_predecessors() {
+    use crate::memory::{Charge, MemoryPool, MemorySize};
+    let two = Bounds::uniform(std::num::NonZeroU8::new(2).unwrap(), 3);
+    let models = [
+        sample_model(DEADLOCK),
+        sample_model("samples/formal-verification/unwitnessed_state.rdra"),
+        model_from(RETRY),
+        model_from(SEALED),
+        model_from(RESEALED),
+    ];
+    let mut stuck = 0;
+    for model in &models {
+        let ts = TransitionSystem::build(model, two.clone(), &Scope::ALL).ts;
+        let roomy = ts.clone().run(Caps::VERIFY);
+        let pool = MemoryPool::for_command(MemorySize::VERIFY, "--memory");
+        let full = ts.clone().run(Caps::VERIFY.charged_to(pool));
+        assert!(full.complete);
+        let _rest = Charge::hold(pool, pool.left()).expect("what the pool has left");
+        assert!(full.graph().hold(1).is_none(), "the pool has no room left");
+        for e in ts.entity_ids() {
+            let want = ts.state_model_findings(e, &roomy.graph());
+            let got = ts.state_model_findings(e, &full.graph());
+            stuck += (got.deadlocks.iter())
+                .filter(|d| matches!(d.progress, crate::lifecycle::Progress::Stuck { .. }))
+                .count();
+            assert_eq!(got, want);
+        }
+    }
+    assert!(stuck > 0, "some instance is stuck");
+}
+
+/// A paid Order leaves paid only once Seal has sealed its box: the states with the box open
+/// leave by a path through another state at paid, not by a move of their own.
+const SEALED: &str = r#"
+entity Order "注文" {
+  id: Int @pk
+  status: Enum(pending, paid, shipped) @default(pending)
+  box: Enum(open, sealed) @default(open)
+}
+usecase Place "注文確定"
+usecase Pay "支払い"
+usecase Seal "封緘"
+usecase Ship "発送"
+creates(Place, Order)
+updates(Pay, Order)
+updates(Seal, Order)
+updates(Ship, Order)
+transitions(Pay, Order.status, pending -> paid)
+transitions(Seal, Order.box, open -> sealed)
+transitions(Ship, Order.status, paid -> shipped)
+condition Sealed "封緘済み"
+holds(Sealed, Order.box == sealed)
+applies_to(Sealed, Ship)
+"#;
+
+/// The box starts sealed and Unseal opens it: a paid Order with its box open, found after the
+/// sealed one, leaves paid only through it, by Reseal. A sweep from the last state to the
+/// first meets the open one before the sealed one is marked, so it takes a second sweep.
+const RESEALED: &str = r#"
+entity Order "注文" {
+  id: Int @pk
+  status: Enum(pending, paid, shipped) @default(pending)
+  box: Enum(sealed, open) @default(sealed)
+}
+usecase Place "注文確定"
+usecase Pay "支払い"
+usecase Unseal "開封"
+usecase Reseal "再封緘"
+usecase Ship "発送"
+creates(Place, Order)
+updates(Pay, Order)
+updates(Unseal, Order)
+updates(Reseal, Order)
+updates(Ship, Order)
+transitions(Pay, Order.status, pending -> paid)
+transitions(Unseal, Order.box, sealed -> open)
+transitions(Reseal, Order.box, open -> sealed)
+transitions(Ship, Order.status, paid -> shipped)
+condition Sealed "封緘済み"
+holds(Sealed, Order.box == sealed)
+applies_to(Sealed, Ship)
+"#;
+
 /// RetryPayment leaves awaiting_retry, and it needs a new Payment. At one instance per
 /// entity the failed Payment holds the only slot: a warning, since the model cannot fix the
 /// bound. At two instances two failed Orders take both slots, and that is a warning too.

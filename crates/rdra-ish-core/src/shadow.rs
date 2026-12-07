@@ -50,6 +50,7 @@
 //! | a graph's predecessors built alone, its successors only once a reader walks forward (`Graph::backward`, `Graph::forward`, `explore/graph.rs`) | `Adjacency::new`: its predecessors, and the whole once the successors are added, counted as `backward_adjacency` |
 //! | the states that can leave each column and slot, side by side (`leave_columns`, `findings/reference.rs`, #296 3.1) | `can_leave` on each column and slot in turn |
 //! | the first stuck instance of each open state, each column and slot's two cells read once into a byte per state (`first_stuck`, `findings.rs`) | `findings/reference.rs`: the cells read from the packed rows per edge and per state, the states that can leave held for every column and slot (`leave_columns`) |
+//! | the states that can leave each column and slot found by sweeping the run's own moves, when the pool has no room for the predecessor lists (`leave_sweeping`, `findings.rs`) | the predecessor lists' result (`leave_cells`) on every deadlock check that builds them, counted as `leave_sweeping` |
 //! | the admission check's skip of a rule whose read cells the step left as they were (`Bfs::check_invariants`, `explore/admission.rs`, #710) | each skipped rule evaluated, a violated one a panic, and the rules found violated held to `explore/bfs/reference.rs`: `violated_rules`, every open rule evaluated, counted as `rule_skip`. The skip does less work rather than the same work faster: a release run's skip rests on the proof under N5 in docs/theory/native.md and, within its cap, on the closure check, which evaluates every rule on every stored state |
 //! | the closure check's moves from a stored state written into buffers it keeps from one state to the next (`moves_from`, `explore/closure.rs`) | `explore/closure/reference.rs`: the same moves each in a `Move` of its own, compared in order, counted as `closure_moves` |
 //! | the miner's sets, each run recorded on its own thread and the parts merged in cone order (`Seen::merge`, `prove/mine.rs`) | `prove/mine/reference.rs`: every run recorded into one set per system, run after run, counted as `mined_seen` |
@@ -109,6 +110,7 @@ pub(crate) enum Twin {
     SideBySideAdjacency,
     LeaveColumns,
     FirstStuck,
+    LeaveSweeping,
     ClosureMoves,
     BackwardAdjacency,
     Writes,
@@ -133,7 +135,7 @@ pub(crate) enum Twin {
     ValueClasses,
 }
 
-const TWINS: [(Twin, &str); 51] = [
+const TWINS: [(Twin, &str); 52] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -163,6 +165,7 @@ const TWINS: [(Twin, &str); 51] = [
     (Twin::SideBySideAdjacency, "side_by_side_adjacency"),
     (Twin::LeaveColumns, "leave_columns"),
     (Twin::FirstStuck, "first_stuck"),
+    (Twin::LeaveSweeping, "leave_sweeping"),
     (Twin::ClosureMoves, "closure_moves"),
     (Twin::BackwardAdjacency, "backward_adjacency"),
     (Twin::Writes, "writes"),
