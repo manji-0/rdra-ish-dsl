@@ -486,8 +486,10 @@ stops runs explicitly up to `COST_CAP` (8,000,000) states first (`targets.rs::Co
   own caps, from the start. Under `RDRA_ISH_SYMBOLIC_STATS` the capped run prints a
   `cost_cap=` line, and the engine's second line carries `guard=off`.
 - **The cap.** The largest cone the guard stops at the samples' `// expect` flags has 4,580,087
-  states (insurance-claim-ops' reduced cone; the 17 such cones run from 372 states up), so
-  every one ends within the cap, and those runs print and take what they did. Past the cap
+  states (insurance-claim-ops' reduced cone; the 17 such cones run from 372 states up). The
+  safety pass's standalone cones the guard stops there run from 255 to 783,427 states (8
+  cones, in food-permit-ops, insurance-claim-ops and microblog-oidc). So every one ends within
+  the cap, and those runs print and take what they did. Past the cap
   explicit BFS has spent seconds (4 M states take it 3 to 4.4 s), and the engine without the
   guard decided clinic-ops' cones of 2.08 × 10^8 to 3.94 × 10^9 states in 3 to 6 s. Both
   terms are counts, so where the engine runs again does not depend on the machine.
@@ -945,7 +947,7 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
   with it.
 - **Liveness on sets.** Liveness stays explicit unless a later measurement shows it worth
   moving.
-- **The call budget at three instances.** On food-permit-ops' PermitApplication cone at
-  `--entity PermitApplication --instance-count 3` the engine stops on its call budget
-  (`fallback=gave_up_budget`), and the cone runs explicitly. The budget does not change in
+- **The call budget at three instances.** At `--entity PermitApplication --instance-count 3`
+  the engine stops on its call budget (`fallback=gave_up_budget`) on two of food-permit-ops'
+  reduced cones, which run explicitly; the run prints `result: ok` after about 205 s. The budget does not change in
   this release (decision 7). Which change to the budget lets that cone finish is open.

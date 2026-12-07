@@ -403,9 +403,9 @@
   states, and a TLC cone run has no state cap, so `verify --with-tlc` does not finish on such
   a model. Leave out `--with-tlc` there, or name the other cones with `--entity`.
 - `verify`'s symbolic engine stops on its call budget (`fallback=gave_up_budget` under
-  `RDRA_ISH_SYMBOLIC_STATS`) on food-permit-ops' PermitApplication cone at
-  `--entity PermitApplication --instance-count 3`, so that cone runs explicitly. The budget
-  does not change in this release.
+  `RDRA_ISH_SYMBOLIC_STATS`) on two of food-permit-ops' reduced cones at
+  `--entity PermitApplication --instance-count 3`, so those cones run explicitly, and the run
+  takes about 205 s. The budget does not change in this release.
 
 ## v4.0.0 - 2026-11-30
 
