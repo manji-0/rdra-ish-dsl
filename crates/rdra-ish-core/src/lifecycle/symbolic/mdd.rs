@@ -140,6 +140,12 @@ impl Mdd {
         self.dropped + self.lvl.len()
     }
 
+    /// Sets the cap of nodes held.
+    #[cfg(test)]
+    pub(super) fn set_cap(&mut self, cap: usize) {
+        self.cap = cap;
+    }
+
     /// How many nodes the diagram holds, the terminals included.
     pub(super) fn held(&self) -> usize {
         self.lvl.len()

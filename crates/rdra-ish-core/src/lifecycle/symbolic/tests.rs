@@ -827,47 +827,82 @@ fn panel(name: &str, k: usize, rules: &str) -> TransitionSystem {
 
 /// The invariant reader reads each binding of a rule's binders on its own cells: a rule over
 /// twelve columns of a Panel, whose projection onto every slot of them passes `ROW_CAP` rows
-/// at two instances, is read under it, both where it holds and where a state breaks it.
+/// at two instances, is read under it, both where it holds and where a state breaks it; and
+/// so is the same rule over six columns, whose whole projection the `shadow` twin reads.
 #[test]
 fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
     use super::read::{invariants, pred_cells, Reader, Stop};
     use crate::lifecycle::explore::Checks;
 
-    let k = 12;
-    let columns: String = (0..k - 1).map(|i| format!(", b{i} == true")).collect();
-    for (name, rule, broken) in [
-        // Done is reached with the last column set only.
-        (
-            "holds",
-            format!(
-                "forbidden(Panel, status == done, b{} == false{columns})\n",
-                k - 1
+    for k in [6, 12] {
+        let columns: String = (0..k - 1).map(|i| format!(", b{i} == true")).collect();
+        let last = k - 1;
+        for (name, rule, broken) in [
+            // Done is reached with the last column set only.
+            (
+                format!("holds{k}"),
+                format!("forbidden(Panel, status == done, b{last} == false{columns})\n"),
+                false,
             ),
-            false,
-        ),
-        (
-            "broken",
-            format!("forbidden(Panel, status == done{columns})\n"),
-            true,
-        ),
-    ] {
-        let ts = panel(name, k, &rule);
-        let budget = Budget::calls(super::CALL_BUDGET);
-        let reached = reach_with(&ts, budget, Refine::Never, Order::Actions)
-            .unwrap_or_else(|why| panic!("{name}: the engine gave up: {why:?}"));
-        let v = View::new(&ts, &reached);
-        let inv = &ts.invariants[0];
-        assert!(
-            matches!(
-                v.states(&pred_cells(&ts, &inv.binders, &[&inv.body])),
-                Err(Stop::Wide)
+            (
+                format!("broken{k}"),
+                format!("forbidden(Panel, status == done{columns})\n"),
+                true,
             ),
-            "{name}: the rule's whole projection passes ROW_CAP"
-        );
-        let want = match broken {
-            true => Err(Stop::Found(Reader::Invariant)),
-            false => Ok(()),
-        };
-        assert_eq!(invariants(&v, &Checks::All), want, "{name}");
+        ] {
+            let ts = panel(&name, k, &rule);
+            let budget = Budget::calls(super::CALL_BUDGET);
+            let reached = reach_with(&ts, budget, Refine::Never, Order::Actions)
+                .unwrap_or_else(|why| panic!("{name}: the engine gave up: {why:?}"));
+            let v = View::new(&ts, &reached);
+            let inv = &ts.invariants[0];
+            let whole = v.states(&pred_cells(&ts, &inv.binders, &[&inv.body]));
+            assert_eq!(
+                matches!(whole, Err(Stop::Wide)),
+                k == 12,
+                "{name}: the rule's whole projection passes ROW_CAP at twelve columns only"
+            );
+            let want = match broken {
+                true => Err(Stop::Found(Reader::Invariant)),
+                false => Ok(()),
+            };
+            assert_eq!(invariants(&v, &Checks::All), want, "{name}");
+        }
     }
+}
+
+/// The deadlock reader drops the sets of each open value and slot before the next: under a
+/// node cap one below what R and every pair's sets make together, it reads what it reads
+/// uncapped, on every entity with two pairs or more and no deadlock.
+#[test]
+fn the_deadlock_reader_holds_one_pair_at_a_time() {
+    use super::deadlock::deadlocks;
+
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let mut read = 0;
+    for rel in [
+        "samples/formal-verification/order.rdra",
+        "samples/formal-verification/quantifier_guard.rdra",
+        "samples/formal-verification/int_stock.rdra",
+        "samples/formal-verification/counting_rules.rdra",
+    ] {
+        let ts = system(rel);
+        for e in ts.entity_ids() {
+            let pairs = ts.open_states(e, &ts.state_model_values(e)).len() * ts.slots(e);
+            if pairs < 2 {
+                continue;
+            }
+            let mut r = reach_with(&ts, budget, Refine::Never, Order::Actions).expect(rel);
+            let (held, made) = (r.mdd.held(), r.mdd.made());
+            let Ok(uncapped) = deadlocks(&ts, &mut r, e) else {
+                continue;
+            };
+            let sets = r.mdd.made() - made;
+            let mut r = reach_with(&ts, budget, Refine::Never, Order::Actions).expect(rel);
+            r.mdd.set_cap(held + sets - 1);
+            assert_eq!(deadlocks(&ts, &mut r, e), Ok(uncapped), "{rel} {e:?}");
+            read += 1;
+        }
+    }
+    assert!(read > 0, "no entity with two pairs and no deadlock");
 }

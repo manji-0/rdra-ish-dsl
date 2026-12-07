@@ -120,6 +120,22 @@ Decided 2026-12-06 (#256):
     group's reads and every written slot at once, oidc-auth's `RequestAuthentication` at
     `--instance-count 2` gave 7.5 M rows, past `ROW_CAP`, and its cone of 1.7 × 10^10 states
     ran explicitly and did not finish in 90 s; read this way, the run ends in 6.4 s.
+  - The invariant reader reads each binding of a rule's binders on its own projection: onto
+    the binders' existence at their slots and the cells the body reads with the binders fixed
+    there (`pred_cells_bound`), where the whole body reads every slot of each var. A state
+    breaks a rule exactly when its body fails at some binding of present slots
+    (`find_violation`), so the verdict is the same. On insurance-claim-ops' ClaimCase cone at
+    `--instance-count 3` (6.04 × 10^12 states) one projection of a rule's cells gave
+    115 M rows on 27 cells, past `ROW_CAP`; per binding it stays under it. In a `shadow` build
+    the reader is held to the whole projection wherever that stays within `ROW_CAP`
+    (`symbolic_invariants`).
+  - The deadlock reader makes the sets of one open value and slot in the set's diagram,
+    which are of no use to the next pair, so after each pair the diagram drops every node R does
+    not reach (`Mdd::collect`) and the reader's memos go with it. Without that, the nodes of
+    every pair piled up: on insurance-claim-ops' Investigation cone at `--instance-count 3` each
+    of its six pairs makes about 2.5 M nodes, together past `NODE_CAP`; one pair at a time the
+    diagram holds at most 2.7 M after a pair, R included. The fixed cap still bounds the reader: no pair of the samples or of the five
+    insurance-claim-ops cones at three instances passes it, so no cap was lifted.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is
@@ -383,7 +399,7 @@ structure sets its slot before a table or a vector doubles, so the charge comes 
 allocation, and dropping a structure gives its bytes back. The slots are:
 
 - the set's diagram: the nodes, the unique table and the memo of `union`;
-- saturation's memos;
+- saturation's memos, and the deadlock reader's;
 - the projection being asked, and its rows;
 - the projections asked and the moves learned, checked every 1,024 projections, of every
   group, a group per binding too; a split gives back what the split group learned, and the
@@ -415,7 +431,7 @@ peak of the smaller bound's explicit run (`escalate.rs`), which on a small cone 
 than the engine's first tables, so there the engine gives up for memory and the recheck
 runs explicitly.
 
-**Not counted.** The readers' own projection diagrams and memos, the certificate's memos, the
+**Not counted.** The readers' own projection diagrams and the memos of a projection, the certificate's memos, the
 refinement's memos (`apply2`, `pre`, `wstep`), its tries, and the tables `of_symbolic` builds.
 The per-thread copies of the map store that `SymPartition::moves` makes are counted, but
 cannot stop. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or

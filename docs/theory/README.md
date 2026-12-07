@@ -642,13 +642,14 @@ not a bound on what exists.
   one test holds such a count to its closed form. That the code's split of a binding into the ways
   its guard holds computes `SymLift.lean`'s groups is read from the code.
 - **N22.** The readers on the set have no paper or Lean proof; the `shadow` twins and the
-  engine-off comparison are their evidence, and past 4,294,967,295 states they have no twin.
+  engine-off comparison are their evidence, and past 4,294,967,295 states they have no twin
+  but `symbolic_invariants`, which reads a rule's whole projection only within 2^20 rows.
   No test makes the quarter-of-the-room rule send a cone to BFS, or a later cone finish with
   the engine on where it stops with it off.
   Under `--with-tlc` TLC also runs a cone the engine decides past that count, and `verify`
   prints the safety lines only once TLC ends, which on such a cone it does not in practice.
-- **N23.** The readers' projection diagrams and memos, the certificate's memos, and the
-  refinement's memos and tries are not charged to `--memory`.
+- **N23.** The readers' projection diagrams and the memos of a projection, the certificate's
+  memos, and the refinement's memos and tries are not charged to `--memory`.
 
 **Agreement with TLC**
 
