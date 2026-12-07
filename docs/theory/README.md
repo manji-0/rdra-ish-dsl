@@ -6,7 +6,7 @@ terms before it uses them, states its guarantees as propositions, and says for e
 whether it rests on a proof, a mechanical check, a differential test, a run-time check, or
 an assumption.
 
-This document describes main at `91524792`.
+This document describes main at `937d02ff`.
 
 It is the entry point: what the verifier guarantees, engine by engine; what those guarantees
 rest on; what every run checks; the residual risks; the known limitations; and a map of the
@@ -723,7 +723,7 @@ not a bound on what exists.
 | [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
 | [(f) The front end](./frontend.md) | The resolver and `build_model`: the built system does not depend on layout or spelling, the front end returns on every input, an unknown reference is reported, a column a rule reads has a variable, `@per` builds its explicit expansion, and a bare name resolves by the kind of its slot. Claims F1 to F6. |
 | [(g) The local check](./local-check.md) | Paper proofs (P-full) that the local check holds a built system to its model's transition system, at every number of slots, fragment by fragment: [`Core₀`](./local-check.md), [`Core₁`](./local-check-keys.md) (keys), [`Core₂ₐ`](./local-check-reads.md) (reads of other rows), [`Core₃ₐ`](./local-check-two-rows.md) (two-row steps), [`Coreₛ`](./local-check-splits.md) (split use cases). The Lean proofs in `proofs/lean/RdraIsh/Deep/` follow them lemma by lemma. Evidence for claim I1 on those fragments. |
-| [(h) Refinement between two models](./refinement.md) | Theory only; the implementation of #683 is pending. Paper proofs (P-full), checked in Lean, that a protocol-level model refining a use-case-level model under a state map and a label map with stutters inherits its state rules, `after` assertions and traces, that refinements compose, that the step condition on an inductive invariant suffices, and that leads-to properties transfer under a variant that falls on the stutters; the per-action conditions for a projection of variables; why `can_reach` and per-instance fairness do not transfer. No claim rows yet. |
+| [(h) Refinement between two models](./refinement.md) | Paper proofs (P-full), checked in Lean, that a protocol-level model refining a use-case-level model under a state map and a label map with stutters inherits its state rules, `after` assertions and traces, that refinements compose, that the step condition on an inductive invariant suffices, and that leads-to properties transfer under a variant that falls on the stutters; the per-action conditions for a projection of variables; why `can_reach` and per-instance fairness do not transfer; the overlay instance; and what `rdra-ish refines` and `verify` implement of it. Claims N19 and N20. |
 
 Each theme document takes its rows of the [claims inventory](./claims.md) as its table of
 contents: it states each of its claims as a proposition in the notation of
