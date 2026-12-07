@@ -416,9 +416,8 @@ than the engine's first tables, so there the engine gives up for memory and the 
 runs explicitly.
 
 **Not counted.** The readers' own projection diagrams and memos, the certificate's memos, the
-refinement's memos (`apply2`, `pre`, `wstep`), its tries, and the tables `of_symbolic` builds.
-The per-thread copies of the map store that `SymPartition::moves` makes are counted, but
-cannot stop. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
+refinement's memos (`apply2`, `pre`, `wstep`), its tries, the walks that read the class moves
+(`PairWalk`), and the tables `of_symbolic` builds. The engine runs beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
 in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
 cones run again.
 
@@ -634,7 +633,13 @@ The rest comes from the set:
 
 - `init`: each initial S state, canonicalized for the inner reduction as today, looked up in
   `P`.
-- Class moves: per silent event, the pairs `(P(s), P(t))` with `P(s) ≠ P(t)`.
+- Class moves: per silent event, the pairs `(P(s), P(t))` with `P(s) ≠ P(t)`. One walk per
+  event reads them (`PairWalk`): it goes down `P` twice at once, the source by the event's
+  trie's sources and the successor by its targets, and at the leaves pairs the two blocks.
+  Below the trie's end the successor keeps the source's values, so where the two maps are the
+  same node every pair is a block with itself and the walk stops. It makes no map, so the
+  threads share the store. The cost is the part of `P` above the event's cells, where source
+  and successor are still the same row, and the rows the event moves below them.
 - Rises: the engine's rise events applied to each representative, self-loops included, as
   explicit BFS keeps a representative's self-loop rise.
 - Loop marks: the greatest fixpoint of the states with a silent successor in the same block
@@ -776,6 +781,21 @@ branch.
   cells). The run was killed at the 16 GB cap at 775 s, with two stores at `NODE_CAP` among
   what it held; 5 cones were decided from the set and 14 fell back to explicit BFS.
 
+- **The class moves at three instances.** `--instance-count 3 --entity E`, main against one
+  walk per event, release builds, one run each, `read_ms` of `RDRA_ISH_SYMBOLIC_STATS`.
+  Before the walk, each event's moves were the preimage of the whole partition paired with
+  it, and the pairing made a map of every row whether the event moved it or not: 82 s of
+  clinic-ops' 105 s over 1,677 events. Stdout is the same, and so are the states and classes.
+
+  | S | States | Classes | Read, main | Read, walk | Max RSS, main | Max RSS, walk |
+  |---|---:|---:|---:|---:|---:|---:|
+  | clinic-ops `Charge` | 193,377,764,480 | 52,717 | 106.7 s | 25.4 s | 10.7 GB | 11.5 GB |
+  | food-permit-ops (four cones) | 1,005,924,920 | 28,944 | 4.0 s | 0.07 s | | |
+  | food-permit-ops `Inspection` | 8,544,400 | 43,952 | 5.4 s | 2.3 s | 6.5 GB | 4.3 GB |
+  | food-permit-ops `ChangeNotice` | 199,716,485 | 3,536 | 9.8 s | 5.4 s | 4.9 GB | 3.4 GB |
+
+  What is left of the read is the loop marks' fixpoint.
+
 ### What it unlocks
 
 Nothing at three instances, on its own. Food-permit-ops shows the two limits behind the
@@ -820,10 +840,9 @@ guard stops every one of them in its early rounds.
 
 1. Built: the refinement and its twin (`symbolic/partition/`, `Classes::symbolic_twin`).
 2. Built: the route past `S_SYMBOLIC_STATES` (4 M) with the engine on, with the
-   `rise_function` check; the class moves read on up to 8 threads.
-3. Not built: the lift by a search inside one class; reading the class moves and rises as
-   sets rather than per representative (up to 372 s per S on clinic-ops at three instances,
-   measured before the moves ran on threads).
+   `rise_function` check; the class moves read as sets, one walk per event, on up to 8
+   threads.
+3. Not built: the lift by a search inside one class.
 4. Built: deciding cones past `MOST_STATES` from the set (#749), shared ones included, with the
    call budget grown with the count, and an S past `MOST_STATES` left unreduced without its
    explicit run (stage 0 of the reduction plan).
