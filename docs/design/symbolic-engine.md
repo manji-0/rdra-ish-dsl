@@ -136,7 +136,9 @@ Decided 2026-12-06 (#256):
     breaks a rule exactly when its body fails at some binding of present slots
     (`find_violation`), so the verdict is the same. On insurance-claim-ops' ClaimCase cone at
     `--instance-count 3` (6.04 × 10^12 states) one projection of a rule's cells gave
-    115 M rows on 27 cells, past `ROW_CAP`; per binding it stays under it. In a `shadow` build
+    4.6 M rows on 21 cells, past `ROW_CAP`; per binding it stays under it. (The 115 M rows on
+    27 cells that cone also projects are `most_moves`', which then takes its sum bound and
+    goes on.) In a `shadow` build
     the reader is held to the whole projection wherever that stays within `ROW_CAP`
     (`symbolic_invariants`).
   - The deadlock reader makes the sets of one open value and slot in the set's diagram,
@@ -152,15 +154,21 @@ Decided 2026-12-06 (#256):
     number and its children's offset, both `u32`, can name. A run with no pool keeps
     `NODE_CAP`, and `reach` keeps it in every run, where it also picks the route
     ([Variable order](#variable-order)). On insurance-claim-ops' Claim cone at
-    `--instance-count 3` one pair alone passes `NODE_CAP`: the largest holds 4.6 M nodes.
+    `--instance-count 3` one pair alone passes `NODE_CAP`: the largest holds 4.6 M nodes. The
+    cost: what bounds the reader's time is now the pool, not 4 M nodes, and a cone it stops in
+    the bindings' order is read again in the actions' (`decide`).
   - With the three changes above, insurance-claim-ops at `--instance-count 3` (`verify
     --no-prove --entity E`, macOS, 2026-12-07) finishes `Claim` in 157 s at 3.4 GB,
     `Settlement` in 59 s at 1.8 GB, `Payment` in 69 s at 2.6 GB and `Investigation` in 49 s
     at 2.0 GB, each with every entity cone decided from the set (6.0 to 11.1 × 10^12 states).
-    Before, each went wide after 17 to 25 s, ran explicitly and was stopped at 120 s at
-    8 to 12 GB. `ClaimCase` gets past the invariant reader, and the arms reader finds an arm
-    never taken, which explicit BFS reports with its trace; that run passes 20 GB and does not
-    end in 300 s.
+    Before, each went wide after 17 to 25 s, ran explicitly and did not end: stopped at
+    120 s at 8 to 12 GB, and `Claim`, with the readers per binding but the node cap, killed at
+    24 GiB after 267 s. The times were taken beside other work on the machine and bound the
+    cost from above. Explicit BFS cannot end these cones, so no twin checks the four `ok`
+    verdicts; `Investigation`'s count and state models match a run with the node cap raised
+    to 40 M. `ClaimCase` gets past the invariant reader, and the arms reader reports an arm
+    never taken (`fallback=found_arm`, 29 s), which the two-instance run does not report; the
+    cone then runs explicitly, passes 20 GB and does not end in 300 s.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is

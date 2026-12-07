@@ -926,3 +926,38 @@ fn the_deadlock_reader_holds_one_pair_at_a_time() {
     }
     assert!(read > 0, "no entity with two pairs and no deadlock");
 }
+
+/// The pool bounds the deadlock reader: in a pool of the most `reach` held, the reader's sets
+/// and memos, which hold more, are refused, the reader stops (`Stop::Wide`) and the meter is
+/// over, which voids the decision (`decide`'s `GaveUp::Memory`).
+#[test]
+fn the_pool_stops_the_deadlock_reader() {
+    use super::deadlock::deadlocks;
+    use super::read::Stop;
+    use crate::memory::{MemoryPool, MemorySize};
+
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
+    let mut stopped = 0;
+    for rel in [
+        "samples/formal-verification/order.rdra",
+        "samples/formal-verification/quantifier_guard.rdra",
+        "samples/formal-verification/counting_rules.rdra",
+    ] {
+        let ts = system(rel);
+        for e in ts.entity_ids() {
+            let mut r = reach(&ts, budget, Some(pool(1 << 30))).expect(rel);
+            let most = r.meter().most();
+            assert!(deadlocks(&ts, &mut r, e).is_ok(), "{rel} {e:?}");
+            assert!(
+                r.meter().most() > most,
+                "{rel} {e:?}: the reader holds more than reach did"
+            );
+            let mut r = reach(&ts, budget, Some(pool(most))).expect("in a pool of its most");
+            assert_eq!(deadlocks(&ts, &mut r, e), Err(Stop::Wide), "{rel} {e:?}");
+            assert!(r.meter().over(), "{rel} {e:?}");
+            stopped += 1;
+        }
+    }
+    assert!(stopped > 0);
+}

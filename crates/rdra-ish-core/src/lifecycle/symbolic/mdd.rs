@@ -158,6 +158,7 @@ impl Mdd {
     }
 
     /// How many nodes the diagram holds, the terminals included.
+    #[cfg(test)]
     pub(super) fn held(&self) -> usize {
         self.lvl.len()
     }

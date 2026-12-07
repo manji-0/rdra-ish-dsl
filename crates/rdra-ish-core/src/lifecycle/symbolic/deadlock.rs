@@ -216,14 +216,6 @@ pub(super) fn deadlocks(
         for k in 0..ts.slots(e) {
             let levels = [r.level_of[exists + k], r.level_of[ts.offset(var) + k]];
             let stuck = stuck(r, &roots, levels, value.0)?;
-            if super::stats() {
-                eprintln!(
-                    "symbolic-deadlock: var={var:?} value={} slot={k} held={} made={}",
-                    value.0,
-                    r.mdd.held(),
-                    r.mdd.made()
-                );
-            }
             if stuck {
                 return Err(Stop::Found(Reader::Deadlock));
             }

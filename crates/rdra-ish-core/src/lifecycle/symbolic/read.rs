@@ -196,11 +196,7 @@ impl<'a> View<'a> {
             .collect();
         let mut p = Mdd::new(dom);
         let root = self.r.mdd.project(self.r.root, &mut p, &at);
-        let rows = p.count(root);
-        if p.full || rows.is_none_or(|n| n > ROW_CAP) {
-            if super::stats() {
-                eprintln!("symbolic-wide: cells={k} rows={rows:?} full={}", p.full);
-            }
+        if p.full || p.count(root).is_none_or(|n| n > ROW_CAP) {
             return Err(Stop::Wide);
         }
         Ok((cells, p.rows(root)))
@@ -400,8 +396,11 @@ pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
             return Err(Stop::Found(Reader::Invariant));
         }
     }
+    // The twin compares a call only where the reader read a rule.
     #[cfg(feature = "shadow")]
-    super::reference::invariants_twin(v, checks, false);
+    if (ts.invariants.iter()).any(|inv| checks.reads(&inv.name)) {
+        super::reference::invariants_twin(v, checks, false);
+    }
     Ok(())
 }
 

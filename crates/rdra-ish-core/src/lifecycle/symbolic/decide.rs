@@ -144,12 +144,6 @@ impl Verdicts {
                 None
             }
             Err(Stop::Wide) => {
-                if super::stats() {
-                    eprintln!(
-                        "symbolic-wide: reader={} subject={subject:?}",
-                        reader.name()
-                    );
-                }
                 self.wide = true;
                 None
             }
