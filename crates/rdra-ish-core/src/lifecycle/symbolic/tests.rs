@@ -632,6 +632,61 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
     assert!(decided > 0, "no reduced cone decided");
 }
 
+/// The arms reader, which reads the moves of each action (`View::each_move`), finds the arms
+/// explicit BFS finds taken and never taken, on one group per action and on groups per binding
+/// and way, whose moves each write one binding's cells. The models have `.when` arms, one of
+/// them never taken (`sym_arm_reorders`).
+#[test]
+fn the_arms_reader_reads_the_moves_explicit_bfs_reads() {
+    use super::read::arms;
+    use crate::lifecycle::findings::Taken;
+
+    let (mut read, mut never) = (0, 0);
+    for case in [
+        "sym_arm_reorders",
+        "classes_guarded_choice",
+        "fair_split_use_case",
+        "safety_at_least_guard",
+        "z3_needs_exists",
+    ] {
+        let ts = system(&format!(
+            "crates/rdra-ish-cli/tests/engine_corpus/{case}.rdra"
+        ));
+        let run = ts.clone().run(Caps::new(usize::MAX, 200_000));
+        assert!(run.complete, "{case}");
+        for refine in [Refine::Never, Refine::Always] {
+            let reached = reach_with(
+                &ts,
+                Budget::calls(super::CALL_BUDGET),
+                refine,
+                Order::Actions,
+            )
+            .unwrap_or_else(|why| panic!("{case} {refine:?}: the engine gave up: {why:?}"));
+            let v = View::new(&ts, &reached);
+            for e in ts.entity_ids() {
+                let explicit = ts.state_model_findings(e, &run.graph()).arms;
+                let got = match arms(&v, e) {
+                    Ok(got) => got,
+                    Err(why) => {
+                        assert!(
+                            explicit.iter().any(|a| matches!(a.taken, Taken::Never(_))),
+                            "{case} {refine:?}: {why:?} where explicit BFS takes every arm"
+                        );
+                        never += 1;
+                        continue;
+                    }
+                };
+                assert_eq!(got, explicit, "{case} {refine:?}");
+                read += got.len();
+            }
+        }
+    }
+    assert!(
+        read > 0 && never > 0,
+        "{read} arms read, {never} never taken"
+    );
+}
+
 /// A cone's call budget grows with the count of its set, one projection per `STATES_PER_CALL`
 /// states up to `MOST_CALLS`, but no further than the run's state cap, past which the cone
 /// falls back whatever the engine finds.
