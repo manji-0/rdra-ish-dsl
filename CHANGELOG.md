@@ -366,6 +366,12 @@
   `--entity` or `--buc` (or `.fair(...)` for a whole-model property) instead of
   `--max-states`, which cannot raise it (#699).
 
+### Known issues
+
+- Under `--with-tlc`, TLC also runs each cone the symbolic engine decides past 4,294,967,295
+  states, and a TLC cone run has no state cap, so `verify --with-tlc` does not finish on such
+  a model. Leave out `--with-tlc` there, or name the other cones with `--entity`.
+
 ## v4.0.0 - 2026-11-30
 
 This is a major release. `verify` now proves the state rules with z3 for any number of rows
