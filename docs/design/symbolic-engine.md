@@ -170,10 +170,17 @@ Decided 2026-12-06 (#256):
     24 GiB after 267 s. The times were taken beside other work on the machine and bound the
     cost from above. Explicit BFS cannot end these cones, so no twin checks the four `ok`
     verdicts; `Investigation`'s count and state models match a run with the node cap raised
-    to 40 M. `ClaimCase` gets past the invariant reader, and the arms reader reports an arm
+    to 40 M. `ClaimCase` gets past the invariant reader, and the arms reader stops on an arm
     never taken (`fallback=found_arm`, 29 s); the cone then runs explicitly, passes 20 GB and
-    does not end in 300 s. At two instances the engine gives this cone up on cost and explicit
-    BFS, which ends, warns of no arm, so whether the arm is never taken at three is open.
+    does not end in 300 s. The arm is `investigating -> assessed` of `AssessDamage`, and the
+    reader is right: the variants `AssessDamage_by_EvSettlementAgreed` and
+    `_by_EvSettlementEnded` never take it, at any instance count, since a Settlement exists
+    only once its case has left `investigating` (proved for any number of rows), while
+    `_by_EvSurveyReported` takes it. Explicit BFS at two instances reads the same per variant.
+    `merge_variants` reports an arm only when no variant takes it, so no warning prints; the
+    reader's stop is a decision missed, not a verdict changed. Letting the reader pass would
+    not decide the cone: the deadlock reader then stops on the expected
+    `Deadlock_ClaimCase_status_assessed`, whose trace explicit BFS has to print.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is
