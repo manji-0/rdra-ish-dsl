@@ -364,6 +364,11 @@
 
 ### Fixed
 
+- The symbolic engine stops saturating once its diagram passes its node cap or the pool
+  refuses it. Since the engine's memory was charged to `--memory`, saturation stored nothing
+  in its memos past that point but walked on, in time exponential in the levels: oidc-auth's
+  `verify --no-prove --entity Interaction --instance-count 3 --max-states 100` with
+  `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0` ran for hours on an S past the cap. It ends in 17 s.
 - The walk that numbers the first labels of an S partition read off the symbolic engine's set
   now stops at the first label past the block limit and at the map store's stop, and its
   tables are charged to `--memory` (`labels_mib` under `RDRA_ISH_SYMBOLIC_STATS`). It used to

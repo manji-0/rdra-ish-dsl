@@ -166,9 +166,12 @@ impl<'a> Sat<'a> {
         fits
     }
 
-    /// The least set that holds `p` and is closed under every relation of the round.
+    /// The least set that holds `p` and is closed under every relation of the round. Once the
+    /// diagram is `full` every result is wrong and the caller gives up, so saturation stops
+    /// there: the memos store nothing past that point (`fits`), and without them the rest of
+    /// the walk would take time exponential in the levels.
     pub(super) fn saturate(&mut self, m: &mut Mdd, p: u32) -> u32 {
-        if p <= ONE {
+        if p <= ONE || m.full {
             return p;
         }
         if let Some(r) = self.sat_memo.get(&p) {
@@ -211,9 +214,10 @@ impl<'a> Sat<'a> {
         r
     }
 
-    /// The image of `s`, a saturated set, under relation node `r`, saturated.
+    /// The image of `s`, a saturated set, under relation node `r`, saturated; `EMPTY` once the
+    /// diagram is `full`, as `saturate` stops there.
     fn image(&mut self, m: &mut Mdd, s: u32, r: u32) -> u32 {
-        if s == EMPTY {
+        if s == EMPTY || m.full {
             return EMPTY;
         }
         if r == IDENTITY {
