@@ -776,3 +776,42 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
         );
     }
 }
+
+/// The class moves the walk reads off the partition are the reference's, each call held to it
+/// in a test build (`partition/reference.rs`). The keys run from every cell, where each row is
+/// a block of its own and a successor's map differs from its source's below the event's trie,
+/// to a single cell and none.
+#[test]
+fn the_class_moves_are_the_preimages_pairs() {
+    use super::partition::refine;
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let mut pairs = 0;
+    for (rel, n) in [
+        ("samples/formal-verification/int_stock.rdra", 3),
+        ("samples/formal-verification/counting_rules.rdra", 3),
+        ("samples/formal-verification/order.rdra", 2),
+    ] {
+        let root = crate::lifecycle::tests::repo_root();
+        let model = crate::load_project(&[root.join(rel)], None)
+            .unwrap_or_else(|e| panic!("{rel}: {e}"))
+            .model;
+        let bounds = Bounds::uniform(std::num::NonZeroU8::new(n).unwrap(), 5);
+        let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
+        let rises = vec![false; ts.action_ids().count()];
+        let reached = || reach(&ts, budget, None).expect("within the budget");
+        let cells = reached().level_of.len();
+        let keys: [Vec<usize>; 4] = [
+            (0..cells).collect(),
+            (0..cells).step_by(2).collect(),
+            vec![0],
+            vec![],
+        ];
+        for key in keys {
+            let Ok(mut p) = refine(reached(), &key, &rises, usize::MAX) else {
+                panic!("{rel}: the partition finishes");
+            };
+            pairs += p.moves().iter().map(|m| m.2.len()).sum::<usize>();
+        }
+    }
+    assert!(pairs > 0, "some event moves between blocks");
+}
