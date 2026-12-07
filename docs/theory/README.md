@@ -642,7 +642,8 @@ not a bound on what exists.
   its guard holds computes `SymLift.lean`'s groups is read from the code.
 - **N22.** The readers on the set have no paper or Lean proof; the `shadow` twins and the
   engine-off comparison are their evidence, and past 4,294,967,295 states they have no twin
-  but `symbolic_invariants`, which reads a rule's whole projection only within 2^20 rows.
+  but `symbolic_invariants` and `symbolic_vacuity`, which read a rule's whole projection only
+  within 2^20 rows.
   One test holds a cone the engine decides where explicit BFS stops at the memory limit; none
   makes a later cone finish with the engine on where it stops with it off.
   Under `--with-tlc` TLC also runs a cone the engine decides past that count, and `verify`

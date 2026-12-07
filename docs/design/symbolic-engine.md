@@ -115,8 +115,12 @@ Decided 2026-12-06 (#256):
   - The readers that count self-loops (whether an action runs, a `chooses` value's arm, the
     `ran` of an `after` step) read the moves that write nothing, which the learner records
     beside the relations.
-  - The vacuity of a rule or an `after` target (`VacuousRule`) is a reader too: it reads the
-    premises' cells and the ends of the assert's steps.
+  - The vacuity of a rule or an `after` target (`VacuousRule`) is a reader too: it reads each
+    premise of a rule per binding, as the invariant reader reads the body (below), through
+    `StoredRun::meets_some`, and the ends of an assert's steps. Read on one projection onto
+    every premise's cells, a rule of insurance-claim-ops' Settlement cone at
+    `--instance-count 3` passed `ROW_CAP`. In a `shadow` build the reader is held to that one
+    projection wherever it stays within `ROW_CAP` (`symbolic_vacuity`).
   - A reader of moves (the arms, the `after` assertions, the ends of an `after` step) reads
     them group by group and, within a group, by the cells the moves write
     (`View::each_move`): per group and written cells, on the projection onto the group's
@@ -140,8 +144,15 @@ Decided 2026-12-06 (#256):
     not reach (`Mdd::collect`) and the reader's memos go with it. Without that, the nodes of
     every pair piled up: on insurance-claim-ops' Investigation cone at `--instance-count 3` each
     of its six pairs makes about 2.5 M nodes, together past `NODE_CAP`; one pair at a time the
-    diagram holds at most 2.7 M after a pair, R included. The fixed cap still bounds the reader: no pair of the samples or of the five
-    insurance-claim-ops cones at three instances passes it, so no cap was lifted.
+    diagram holds at most 2.7 M after a pair, R included.
+  - Under a memory pool the pool, not `NODE_CAP`, bounds the deadlock reader's diagram
+    (`Mdd::cap_by_pool`): the diagram charges each growth before it makes it, and so do the
+    reader's memos (`Part::Memos`), so a refusal makes the diagram `full`, the reader stops,
+    and the decision is void (`fallback=gave_up_memory`). The cap rises only as far as a node's
+    number and its children's offset, both `u32`, can name. A run with no pool keeps
+    `NODE_CAP`, and `reach` keeps it in every run, where it also picks the route
+    ([Variable order](#variable-order)). On insurance-claim-ops' Claim cone at
+    `--instance-count 3` one pair alone passes `NODE_CAP`.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is

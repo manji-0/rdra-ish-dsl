@@ -608,7 +608,9 @@ warnings of the readers (`NoWitness`, `NeverRuns`, `ArmNeverTaken`, `ValueNeverC
 cells it reads (`symbolic/read.rs`); the invariant reader reads each binding of a rule's
 binders on its own projection, onto the binders' existence at their slots and the cells the
 body reads with the binders fixed there (`pred_cells_bound`), and a state breaks a rule
-exactly when its body fails at some binding of present slots. The deadlock reader is a
+exactly when its body fails at some binding of present slots; the vacuity reader reads each
+premise of a rule the same way, as `TransitionSystem::meets` asks for some binding of the rows
+it reads. The deadlock reader is a
 backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`). A finding sends the cone to explicit
 BFS (`symbolic/decide.rs::Fallback`), which prints it with its trace, so the engine prints
 only verdicts with no finding. Such a verdict needs only `Reach(C) ⊆ R`: a state rule that
@@ -619,8 +621,8 @@ state the deadlock reader finds can leave its value can, since its `L` steps are
 on a set larger than `Reach(C)` a reader could miss one; the absence of a warning needs
 `R = Reach(C)`. ∎ Not derived: that each reader's code computes its condition on `R`. The
 `shadow` twins `symbolic_readers` and `symbolic_reduced_readers` hold each reader's verdict to
-the explicit run's, both ways, `symbolic_invariants` holds the invariant reader's verdict to
-one projection onto every slot of the rule's cells, and
+the explicit run's, both ways, `symbolic_invariants` and `symbolic_vacuity` hold the invariant and vacuity readers' verdicts
+to one projection onto every slot of the rule's cells, and
 `cli/tests/verify_cli.rs::the_symbolic_engine_changes_nothing_verify_prints` holds the output
 with the engine on to the output with it off, byte for byte.
 
