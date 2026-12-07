@@ -128,6 +128,7 @@ fn a_full_pool_reads_the_same_deadlocks_without_the_predecessors() {
         sample_model("samples/formal-verification/unwitnessed_state.rdra"),
         model_from(RETRY),
         model_from(SEALED),
+        model_from(RESEALED),
     ];
     let mut stuck = 0;
     for model in &models {
@@ -168,6 +169,34 @@ updates(Seal, Order)
 updates(Ship, Order)
 transitions(Pay, Order.status, pending -> paid)
 transitions(Seal, Order.box, open -> sealed)
+transitions(Ship, Order.status, paid -> shipped)
+condition Sealed "封緘済み"
+holds(Sealed, Order.box == sealed)
+applies_to(Sealed, Ship)
+"#;
+
+/// The box starts sealed and Unseal opens it: a paid Order with its box open, found after the
+/// sealed one, leaves paid only through it, by Reseal. A sweep from the last state to the
+/// first meets the open one before the sealed one is marked, so it takes a second sweep.
+const RESEALED: &str = r#"
+entity Order "注文" {
+  id: Int @pk
+  status: Enum(pending, paid, shipped) @default(pending)
+  box: Enum(sealed, open) @default(sealed)
+}
+usecase Place "注文確定"
+usecase Pay "支払い"
+usecase Unseal "開封"
+usecase Reseal "再封緘"
+usecase Ship "発送"
+creates(Place, Order)
+updates(Pay, Order)
+updates(Unseal, Order)
+updates(Reseal, Order)
+updates(Ship, Order)
+transitions(Pay, Order.status, pending -> paid)
+transitions(Unseal, Order.box, sealed -> open)
+transitions(Reseal, Order.box, open -> sealed)
 transitions(Ship, Order.status, paid -> shipped)
 condition Sealed "封緘済み"
 holds(Sealed, Order.box == sealed)

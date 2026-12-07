@@ -378,7 +378,21 @@ impl TransitionSystem {
                 });
                 drop(helpers);
                 #[cfg(feature = "shadow")]
-                reference::check_first_stuck(self, e, &open, g, &adjacency, &firsts);
+                {
+                    reference::check_first_stuck(self, e, &open, g, &adjacency, &firsts);
+                    // The sweeps the pool falls back to, held to the lists on every check.
+                    if let Some(edges) = g.run_edges() {
+                        let swept = self.first_stuck(e, &open, g, 1, |present, cells| {
+                            leave_sweeping(&edges, present, cells)
+                        });
+                        assert!(
+                            swept == firsts,
+                            "shadow: leave_sweeping({e:?}) on {} states: found {swept:?}, the predecessor lists {firsts:?}",
+                            g.states.len()
+                        );
+                        crate::shadow::compared(crate::shadow::Twin::LeaveSweeping);
+                    }
+                }
                 firsts
             }
         };
