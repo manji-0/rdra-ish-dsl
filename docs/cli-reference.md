@@ -1034,13 +1034,18 @@ number, `0`, and a fraction are refused.
   back, so the output is the one with the engine off. Its readers' and its certificate's
   memos, and the partition's memos, are not counted. See
   [the engine's own memory](design/symbolic-engine.md#the-engines-own-memory).
+- **The deadlock check.** On a finished cone, the predecessor lists it builds count in the
+  pool while it reads them: four bytes per move and twelve per state, and three bytes per
+  state for each column and slot it checks. Where the pool has less left, the check sweeps
+  the cone's own moves from the last state to the first until a sweep marks no state, and
+  holds three bytes per state beside the cone, outside the pool. The findings are the same either way.
 - **Shared quotients** (`verify`). Cones with equal sub-lifecycles share one quotient (#252),
   counted while held. A cone reuses it only when the runs that computed it fit its room;
   under a tight limit a later cone can stay unreduced. `RDRA_ISH_NO_QUOTIENT_CACHE=1` turns
   sharing off.
 - **Not counted:** the transition system, the per-entity views, the states a worker holds
   while it expands them, each expanding thread's step cache (#709), and reading a cone's
-  findings. The step cache holds, per thread and per cone run, 24 KiB for each action looked
+  findings other than the deadlock check's predecessor lists. The step cache holds, per thread and per cone run, 24 KiB for each action looked
   up (512 entries of 48 bytes) and at most 16 MiB of cached moves in all, and is freed when
   the run ends; a run with `RDRA_JOBS=n` holds up to `n` of them at once. It is left out
   because what each thread caches depends on which states it expanded, and a count that
