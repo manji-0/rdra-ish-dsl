@@ -822,7 +822,8 @@ branch.
   | food-permit-ops `Inspection` | 8,544,400 | 43,952 | 5.4 s | 2.3 s | 6.5 GB | 4.3 GB |
   | food-permit-ops `ChangeNotice` | 199,716,485 | 3,536 | 9.8 s | 5.4 s | 4.9 GB | 3.4 GB |
 
-  What is left of the read is the loop marks' fixpoint.
+  Most of what is left is the loop marks' fixpoint (`cycle_blocks`): in a sampled run of
+  `Charge` with the walk it held 20 s of a 33 s read.
 
 ### What it unlocks
 
