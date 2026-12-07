@@ -10,6 +10,7 @@ use crate::lifecycle::TransitionSystem;
 
 use super::{AnEdge, ComponentRun, Edge, EdgeNums, Edges, Ends, Graph, GraphEdges, Reach, States};
 use crate::lifecycle::types::{EntId, Pred};
+use crate::memory::Charge;
 
 impl<'a> GraphEdges<'a> {
     fn iter(self) -> GraphEdgeIter<'a> {
@@ -114,6 +115,77 @@ impl Graph<'_> {
         adjacency
     }
 
+    /// The bytes `backward` holds at its peak: its counts, the row starts and their copy it
+    /// fills from, and four bytes per move before repeats go.
+    pub(crate) fn backward_bytes(&self) -> u64 {
+        let rows = self.states.len() as u64 + 1;
+        let moves = match self.edges {
+            GraphEdges::Run(edges) => edges.len(),
+            GraphEdges::Labelled(edges) => edges.len(),
+        } as u64;
+        let start = match u32::try_from(moves) {
+            Ok(_) => 4,
+            Err(_) => 8,
+        };
+        rows * (4 + 2 * start) + 4 * moves
+    }
+
+    /// `bytes` more held beside the run while the result lives, charged to the run's pool;
+    /// `None`, taking nothing, when the pool has less left. A graph under no pool holds any.
+    pub(crate) fn hold(&self, bytes: u64) -> Option<Hold> {
+        match self.pool {
+            None => Some(Hold(None)),
+            Some(pool) => Charge::hold(pool, bytes).map(|c| Hold(Some(c))),
+        }
+    }
+
+    /// The run's own moves, by state: `None` on another engine's moves.
+    pub(crate) fn run_edges(&self) -> Option<super::Edges<'_>> {
+        match self.edges {
+            GraphEdges::Run(edges) => Some(edges),
+            GraphEdges::Labelled(_) => None,
+        }
+    }
+
+    /// `at` and every state a path from it reaches, in the order a breadth-first search finds
+    /// them, `at` first, each state's successors ascending: `Adjacency::forward_from` read off
+    /// the run's own moves, so that no successor lists are built.
+    pub(crate) fn reach_from(&self, at: u32) -> Vec<u32> {
+        let Some(edges) = self.run_edges() else {
+            let n = self.states.len();
+            return Adjacency::new(n, || self.pairs()).forward_from(at, |_| true);
+        };
+        let mut seen = vec![false; self.states.len()];
+        let mut order = vec![at];
+        seen[at as usize] = true;
+        let mut next = 0;
+        let mut succs: Vec<u32> = Vec::new();
+        while let Some(&s) = order.get(next) {
+            next += 1;
+            succs.clear();
+            edges.from_state(s).for_each(|e| succs.push(e.to));
+            succs.sort_unstable();
+            succs.dedup();
+            for &to in &succs {
+                if !seen[to as usize] {
+                    seen[to as usize] = true;
+                    order.push(to);
+                }
+            }
+        }
+        #[cfg(feature = "shadow")]
+        {
+            let n = self.states.len();
+            let want = Adjacency::new(n, || self.pairs()).forward_from(at, |_| true);
+            assert!(
+                order == want,
+                "shadow: Graph::reach_from({at}) of {n} states: the states differ from the successor lists'"
+            );
+            crate::shadow::compared(crate::shadow::Twin::BackwardAdjacency);
+        }
+        order
+    }
+
     /// Adds the successors to `adjacency`, one `backward` built of this graph, when it has
     /// none. A `shadow` build holds the whole to `Adjacency::new`.
     pub(crate) fn forward(&self, adjacency: &mut Adjacency) {
@@ -132,6 +204,9 @@ impl Graph<'_> {
         }
     }
 }
+
+/// What a reader holds over a graph, charged to the run's pool until dropped (`Graph::hold`).
+pub(crate) struct Hold(#[allow(dead_code)] Option<Charge>);
 
 /// A graph's moves by state, in both directions, self-loops and repeats left out. Compressed:
 /// 4 bytes per move for each direction.
@@ -357,6 +432,7 @@ impl LabelledEdges {
             complete,
             edges: GraphEdges::Labelled(&self.edges),
             bindings: &self.bindings,
+            pool: None,
         }
     }
 }
@@ -389,6 +465,7 @@ impl ComponentRun {
             complete: self.complete,
             edges: GraphEdges::Run(self.edges()),
             bindings: &self.bindings,
+            pool: self._charge.as_ref().map(|c| c.pool()),
         }
     }
 

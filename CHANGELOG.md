@@ -371,6 +371,17 @@
 
 ### Fixed
 
+- The deadlock check on a finished cone charges the predecessor lists it builds to
+  `--memory`, four bytes per move. Where the pool has less left, it sweeps the cone's own
+  moves instead and builds no list; the findings are the same. It used to build them outside
+  the pool: on food-permit-ops at `--entity PermitApplication --instance-count 3
+  --memory 16GiB`, a reduced cone of 166,571,283 states and 2,192,776,461 moves took 8.4 GiB
+  more after BFS, and the process peaked at 26.6 GiB. It now peaks at 16.5 GiB, the most BFS
+  holds, with the same output. The check after BFS takes about 49 s (three columns and
+  slots of two sweeps, 16 s each) where the lists took about 24 s. A sweep follows a path to a
+  state found earlier only in the next sweep, so a cone whose ways out go back to earlier
+  states takes more sweeps; the lists took one pass. A deadlock's trace no longer builds the
+  successor lists either.
 - The symbolic engine stops saturating once its diagram passes its node cap or the pool
   refuses it. Since the engine's memory was charged to `--memory`, saturation stored nothing
   in its memos past that point but walked on, in time exponential in the levels: oidc-auth's
@@ -405,7 +416,7 @@
 - `verify`'s symbolic engine stops on its call budget (`fallback=gave_up_budget` under
   `RDRA_ISH_SYMBOLIC_STATS`) on two of food-permit-ops' reduced cones at
   `--entity PermitApplication --instance-count 3`, so those cones run explicitly, and the run
-  takes about 205 s. The budget does not change in this release.
+  takes about 245 s. The budget does not change in this release.
 
 ## v4.0.0 - 2026-11-30
 
