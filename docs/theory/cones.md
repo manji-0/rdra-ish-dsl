@@ -2564,7 +2564,8 @@ every split safety cone of the cone test's samples and microblog-oidc to the con
 `::a_havoc_without_the_dropped_sides_writes_fails_its_certificate_and_its_verdict` plants the
 fault (H4) rules out (`dropped("havoc_writers")`) and shows both the certificate and the
 comparison catch it; `cli/tests/verify_havoc.rs` runs `verify` with and without the flag on
-microblog-oidc, clinic-ops, patent-ops and the engine corpus and compares every verdict.
+small models, and on microblog-oidc, clinic-ops, patent-ops and the engine corpus (main only), and
+compares every verdict.
 
 ---
 
@@ -2578,8 +2579,8 @@ it other than ones its recheck found to hold, or a cone covered by one that pass
 symmetry). For `k = 1, 2` it builds `T_{β+k}(M)` with `grown` (every count plus `k`, `None` past 255) and
 keeps it only when `same_system` holds (no build error, the same entities, variable count, and rules by
 name and site), and explores the rule's cone reduced (`explore_targets_reduced`), unless an earlier rule's run at that
-bound planned the same system in the same room and found no violation of any check: the rule then
-takes that run's end (`Clean::taken`), which prints what its own run would. A counterexample its
+bound planned the same system in the same room, without a deadline, and found no violation of any
+check: the rule then takes that run's end (`Clean::taken`), which prints what its own run would. A counterexample its
 cone cannot vouch for with `slots` (a free trigger, or more rows of an entity than the cone counts) is
 decided again by `recheck_on(…, true, …)`, the refinement loop of [Safety cones](#safety-cones). It
 prints `ok at n`, `counterexample at n`, or `not decided at n`, where `n = cone_instances` is
@@ -2611,7 +2612,8 @@ instance more multiplied the store by 0.4 to 17.9 and two more by 3.5 to 248, si
 edges and the runs past it mostly keep none (`cli/src/verify/escalate.rs::GROWTH`'s doc).
 The runs go one at a time after every other BFS and TLC run, so their stops do not depend on the
 schedule. P: none (the statement is a description of the code); D: one unit test of `grown`,
-and `cli/tests/prove_cli.rs::escalation_reports_no_counterexample_past_the_bound_it_prints` and
+`cli/src/verify/escalate.rs::tests::a_rule_takes_the_clean_run_of_an_earlier_rule_on_its_cone` and
+`::a_run_that_found_a_violation_is_not_taken`, and `cli/tests/prove_cli.rs::escalation_reports_no_counterexample_past_the_bound_it_prints` and
 `::escalation_names_each_entitys_instances_under_per_entity_bounds` (both with z3).
 
 ---

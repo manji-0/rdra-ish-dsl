@@ -331,7 +331,11 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
   at a time in cone order, each with the room the earlier results leave: a run that was
   crowded in the pool (the `crowded` field of `core-root/memory.rs::Watched`, set when a charge is refused
   although it fits the pool's room alone) or whose peak exceeds that room runs again under
-  `pool.with_room(room)`, an explicit room computed from the results before it. The quotients
+  `pool.with_room(room)`, an explicit room computed from the results before it. A cone whose plan
+(`ConePlan`: its system, reduced as the caller asked, its caps and its checks, compared with `==`)
+equals an earlier cone's takes that cone's run when that run was complete, taken side by side and
+not decided from the symbolic engine's set; the run is a function of the plan, so the cone gets
+the run its own would be (twin `Twin::SharedCone`). The quotients
   are reduced one at a time in target order (`cli/src/verify/jobs.rs`), so what the quotient
   cache holds is the same on any job count. native-bfs-parallel.md, "The memory pool",
   argues the same for that rerun. The CLI's safety and property passes
