@@ -376,9 +376,10 @@
   moves instead and builds no list; the findings are the same. It used to build them outside
   the pool: on food-permit-ops at `--entity PermitApplication --instance-count 3
   --memory 16GiB`, a reduced cone of 166,571,283 states and 2,192,776,461 moves took 8.4 GiB
-  more after BFS, and the process peaked at 26.7 GiB. It now peaks at 16.5 GiB, the most BFS
-  holds, with the same output, in 232 s against 220 s. A deadlock's trace no longer builds
-  the successor lists either.
+  more after BFS, and the process peaked at 26.6 GiB. It now peaks at 16.5 GiB, the most BFS
+  holds, with the same output. The sweeps take about 16 s per column and slot where the
+  lists took 25 s for all three, so the run takes 232 to 257 s against 220 to 229 s. A
+  deadlock's trace no longer builds the successor lists either.
 - The symbolic engine stops saturating once its diagram passes its node cap or the pool
   refuses it. Since the engine's memory was charged to `--memory`, saturation stored nothing
   in its memos past that point but walked on, in time exponential in the levels: oidc-auth's
