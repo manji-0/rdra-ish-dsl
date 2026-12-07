@@ -12,7 +12,7 @@ use super::super::meter::{boxed, table_with, vec_with, Meter, Part, Slot};
 
 /// How many nodes or sets a store makes between two checks of what it holds, besides the
 /// checks before its tables and vectors grow: each makes a boxed key.
-const CHECK_EVERY: usize = 4096;
+pub(super) const CHECK_EVERY: usize = 4096;
 
 /// Sets `slot` to `bytes`; false when the meter refused them. With no slot, true.
 fn fits(slot: &mut Option<Slot>, bytes: u64) -> bool {

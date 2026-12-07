@@ -321,7 +321,10 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
                 lifted += alone.lifted;
             }
             let most = alone.meter().most();
-            for part in Part::ALL.into_iter().filter(|p| *p != Part::Partition) {
+            for part in Part::ALL
+                .into_iter()
+                .filter(|p| !matches!(p, Part::Partition | Part::Labels))
+            {
                 assert!(
                     alone.meter().peak_of(part) > 0,
                     "{rel} {refine:?}: {part:?} counted nothing"
@@ -644,4 +647,54 @@ fn the_engine_sees_a_lower_bound_of_the_count_when_it_gives_up() {
         .expect("at the budget");
     assert_eq!(seen, whole.count);
     assert!(initial < whole.count);
+}
+
+/// The walk that numbers the partition's first labels, one per row's projection onto the key,
+/// stops at the first label past the block limit, before its map store grows past what the
+/// set holds, and its tables are charged to the pool. Unbounded and uncharged, the walk held
+/// 24 GiB under `--memory 16GiB` on oidc-auth's `AuthorizationRequest` at two instances.
+#[test]
+fn the_partition_stops_numbering_labels_at_its_block_limit() {
+    use super::meter::{boxed, Part};
+    use super::partition::{refine, Stop};
+    use crate::memory::{watch, MemoryPool, MemorySize};
+    use std::num::NonZeroU8;
+    let budget = Budget::calls(super::CALL_BUDGET);
+    for (rel, n) in [
+        ("samples/formal-verification/int_stock.rdra", 4),
+        ("samples/formal-verification/counting_rules.rdra", 3),
+    ] {
+        let root = crate::lifecycle::tests::repo_root();
+        let model = crate::load_project(&[root.join(rel)], None)
+            .unwrap_or_else(|e| panic!("{rel}: {e}"))
+            .model;
+        let bounds = Bounds::uniform(NonZeroU8::new(n).unwrap(), 5);
+        let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
+        let rises = vec![false; ts.action_ids().count()];
+        let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
+        let (set, alone) = watch(|| reach(&ts, budget, Some(pool)).expect("within the budget"));
+        let count = set.count;
+        // Every cell is a key cell: each row is a label of its own.
+        let key: Vec<usize> = (0..set.level_of.len()).collect();
+        drop(set);
+        let partition =
+            |most| watch(|| refine(reach(&ts, budget, Some(pool)).unwrap(), &key, &rises, most));
+        let (Ok(whole), _) = partition(usize::MAX) else {
+            panic!("{rel}: the partition finishes");
+        };
+        assert_eq!(whole.blocks as u128, count, "{rel}");
+        let labels = whole.meter().peak_of(Part::Labels);
+        assert!(
+            labels >= count as u64 * boxed(key.len()),
+            "{rel}: {labels} bytes charged for {count} labels of {} cells",
+            key.len()
+        );
+        drop(whole);
+        let (got, seen) = partition(1);
+        assert!(matches!(got, Err(Stop::Blocks)), "{rel}");
+        assert_eq!(
+            seen.peak, alone.peak,
+            "{rel}: stopped at its second label, the partition holds no more than its set"
+        );
+    }
 }
