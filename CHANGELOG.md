@@ -232,6 +232,17 @@
   under `--memory 256MiB` peaked at 2.6 GB, and peaks at 1.9 GB now (1.6 GB with the engine
   off). At the default limits nothing the samples print changes.
 
+- `verify`'s symbolic engine chooses its variable order per system. Besides FORCE's order over
+  the cells each action reads and writes, it computes FORCE's order over the cells each
+  binding of an action reads and writes, and keeps the one under which the actions' reads and
+  writes span fewer levels. A cone, or an S partition, that passes the node cap or `--memory`
+  in the bindings' order runs again in the actions' order, so a cone the engine decided
+  before is still decided, with the same count. At `--instance-count 3` food-permit-ops' reduced cone of
+  119,235,450,105 states now fits the node cap (1.9 M nodes at its peak where it needed
+  13.3 M) and is decided in about 10 s instead of falling back to explicit BFS, which does not
+  end. The samples at their `// expect` flags print the same and retire 0.4% fewer
+  instructions in all. `RDRA_ISH_SYMBOLIC_ORDER=actions` keeps the actions' order everywhere.
+
 - `verify`'s safety pass also decides from the symbolic engine's set a safety cone that no
   entity cone shares, once the engine counts it past 4294967295 states, with every check
   holding and none vacuous. Such a cone printed `not decided` at the memory limit and now

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use super::certify::{certify, Failed};
-use super::learn::{reach, reach_with, Budget, GaveUp, Refine, SPLIT_AT};
+use super::learn::{reach, reach_with, Budget, GaveUp, Order, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::read::View;
 use super::saturate::{Rels, Sat};
@@ -223,16 +223,19 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
         assert!(run.complete, "{rel}");
         // One group per action; `reach`'s own groups; groups split on the way, after some of
         // their moves were learned; and every action split into groups per binding and ways
-        // from the start. Each reads the same most moves of a state (`most_moves`).
+        // from the start; each in either order of the cells (`Order`). Each reads the same
+        // most moves of a state (`most_moves`).
         let mut most = Vec::new();
-        for refine in [
+        let refines = [
             Refine::Never,
             Refine::Asked(SPLIT_AT),
             Refine::Asked(2),
             Refine::Always,
-        ] {
+        ];
+        let orders = [Order::Actions, Order::Bindings];
+        for (refine, order) in refines.into_iter().flat_map(|r| orders.map(|o| (r, o))) {
             let budget = Budget::calls(super::CALL_BUDGET);
-            let reached = match reach_with(&ts, budget, refine) {
+            let reached = match reach_with(&ts, budget, refine, order) {
                 Ok(r) => r,
                 Err(why) => panic!("{rel} {refine:?}: the engine gave up: {why:?}"),
             };
@@ -243,9 +246,10 @@ fn the_engine_reaches_what_explicit_bfs_reaches() {
             }
             assert_eq!(certify(&ts, &reached), Ok(()), "{rel} {refine:?}");
             most.push(View::new(&ts, &reached).most_moves());
-            match refine {
-                Refine::Asked(2) => split += reached.refined,
-                Refine::Always => {
+            match (refine, order) {
+                (_, Order::Bindings) => {}
+                (Refine::Asked(2), _) => split += reached.refined,
+                (Refine::Always, _) => {
                     refined += reached.refined;
                     lifted += reached.lifted;
                 }
@@ -309,7 +313,8 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
         // `reach`'s own groups; groups split on the way, whose learned moves are forgotten;
         // and groups per binding and way from the start: each is charged alike.
         for refine in [Refine::Asked(SPLIT_AT), Refine::Asked(2), Refine::Always] {
-            let reach = |memory| reach_refined(&ts, budget, refine, memory, &mut 0);
+            let order = Order::of(&ts);
+            let reach = |memory| reach_refined(&ts, budget, refine, order, memory, &mut 0);
             let alone = reach(None).expect("within the budget");
             if refine != Refine::Asked(SPLIT_AT) {
                 refined += alone.refined;

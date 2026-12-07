@@ -258,7 +258,7 @@ pub(crate) fn s_partition(
     most_blocks: usize,
     memory: Option<&'static crate::memory::MemoryPool>,
 ) -> Result<partition::SymPartition, NoPartition> {
-    use learn::GaveUp;
+    use learn::{GaveUp, Order};
     let most = super::explore::MOST_STATES as u128;
     let mut seen = 0;
     let budget = learn::Budget {
@@ -282,7 +282,22 @@ pub(crate) fn s_partition(
         return Err(NoPartition::OverCap(r.count));
     }
     let count = r.count;
-    partition::refine(r, cells, is_rise, most_blocks).map_err(|stop| match stop {
+    let order = r.order;
+    let got = match partition::refine(r, cells, is_rise, most_blocks) {
+        // A refinement past its node cap or its pool in the bindings' order runs again in the
+        // actions' (`learn::Order`).
+        Err(partition::Stop::Nodes | partition::Stop::Memory) if order == Order::Bindings => {
+            let refine = learn::refinement();
+            let again = learn::reach_in(ts, budget, refine, Order::Actions, memory, &mut seen);
+            match again {
+                Ok(r) => partition::refine(r, cells, is_rise, most_blocks),
+                Err(GaveUp::Memory) => Err(partition::Stop::Memory),
+                Err(_) => Err(partition::Stop::Nodes),
+            }
+        }
+        got => got,
+    };
+    got.map_err(|stop| match stop {
         partition::Stop::Nodes if count > most => NoPartition::PastBfs(count),
         partition::Stop::Nodes => NoPartition::Limit,
         partition::Stop::Memory => NoPartition::Memory,
