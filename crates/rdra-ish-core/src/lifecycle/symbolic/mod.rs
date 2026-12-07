@@ -266,6 +266,19 @@ impl NoPartition {
             NoPartition::Bug(_) => "bug",
         }
     }
+
+    /// Why there is no partition when the refinement of a set of `count` states, or a reader
+    /// of it (`SymPartition::stopped`), stopped for `stop`.
+    pub(crate) fn of(stop: partition::Stop, count: u128) -> NoPartition {
+        match stop {
+            partition::Stop::Nodes if count > super::explore::MOST_STATES as u128 => {
+                NoPartition::PastBfs(count)
+            }
+            partition::Stop::Nodes => NoPartition::Limit,
+            partition::Stop::Memory => NoPartition::Memory,
+            partition::Stop::Blocks => NoPartition::TooLarge,
+        }
+    }
 }
 
 /// The partition of S, an extended sub-lifecycle `ts`, read off the engine's set
@@ -321,12 +334,7 @@ pub(crate) fn s_partition(
         }
         got => got,
     };
-    got.map_err(|stop| match stop {
-        partition::Stop::Nodes if count > most => NoPartition::PastBfs(count),
-        partition::Stop::Nodes => NoPartition::Limit,
-        partition::Stop::Memory => NoPartition::Memory,
-        partition::Stop::Blocks => NoPartition::TooLarge,
-    })
+    got.map_err(|stop| NoPartition::of(stop, count))
 }
 
 /// The fewest states of S, counted by the engine, past which `Classes::of` reads the partition

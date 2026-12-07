@@ -1000,3 +1000,46 @@ fn the_class_moves_are_the_preimages_pairs() {
     }
     assert!(pairs > 0, "some event moves between blocks");
 }
+
+/// The loop marks make maps in the partition's store after `refine` returned. In a pool of the
+/// most the refinement held, the pool refuses some of them: the marks are the ones read
+/// without a pool, or the partition says it stopped for memory. Unchecked, a Panel of nine
+/// columns or more read no block that loops, where one does.
+#[test]
+fn the_loop_marks_stop_when_the_pool_refuses_their_maps() {
+    use super::partition::{refine, Stop};
+    use crate::memory::{MemoryPool, MemorySize};
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let pool = |bytes| MemoryPool::for_command(MemorySize::from_bytes(bytes).unwrap(), "--memory");
+    let (mut lost, mut stopped) = (0, 0);
+    for k in [3, 6, 9, 12] {
+        let ts = panel(&format!("loop_marks_{k}"), k, "");
+        let rises = vec![false; ts.action_ids().count()];
+        for key in [vec![], vec![0]] {
+            let partition = |pool| {
+                let r = reach(&ts, budget, pool).expect("within the budget");
+                let Ok(p) = refine(r, &key, &rises, usize::MAX) else {
+                    panic!("Panel of {k}: the partition finishes");
+                };
+                p
+            };
+            let mut alone = partition(None);
+            let most = alone.meter().most();
+            let want = alone.cycle_blocks();
+            assert!(!want.is_empty(), "Panel of {k}: a block loops");
+            drop(alone);
+            let mut p = partition(Some(pool(most)));
+            let got = p.cycle_blocks();
+            match p.stopped() {
+                None => assert_eq!(got, want, "Panel of {k}, key {key:?}"),
+                Some(Stop::Memory) => stopped += 1,
+                Some(_) => panic!("Panel of {k}, key {key:?}: stopped for nodes"),
+            }
+            lost += usize::from(got != want);
+        }
+    }
+    assert!(
+        lost > 0 && stopped >= lost,
+        "{lost} lost, {stopped} stopped"
+    );
+}

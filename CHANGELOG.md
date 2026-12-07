@@ -371,6 +371,12 @@
 
 ### Fixed
 
+- An S partition read off the symbolic engine's set no longer loses loop marks when its map
+  store fills up while the marks are read. The marks make maps after the refinement ends,
+  and a map past the node cap or refused by `--memory` came back empty, so a class that loops
+  could be marked as one that does not. The route now stops there as the refinement does,
+  and S runs explicitly. In a pool of the most the refinement held, a Panel of nine or twelve
+  toggled columns read no looping block where one loops.
 - The deadlock check on a finished cone charges the predecessor lists it builds to
   `--memory`, four bytes per move. Where the pool has less left, it sweeps the cone's own
   moves instead and builds no list; the findings are the same. It used to build them outside
