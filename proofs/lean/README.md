@@ -1425,11 +1425,11 @@ imports only `LTS.lean`.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
-| `Lump.atom_congr`, `Lump.eval_congr` | `Lump.lean` | none (design) | Two states that agree outside the lumpable cells and hold equivalent values in them (`Classes.Rel`) satisfy the same predicates, when a lumpable cell is read only by its own literal atoms (`Classes.Reads`, condition R). |
-| `Lump.cell_fwd`, `Lump.cell_bwd`, `Lump.step_congr` | `Lump.lean` | none (design) | From related states, a step of an action in the original is matched by a step of the same action with its choices cut, and the other way, to related successors, when a lumpable cell is written only by keeps, literals and choices (`Eff.Lumps`, condition W) and the cut keeps a value of every class a choice offers (`Cut`). |
-| `Lump.sub` | `Lump.lean` | none (design) | A step of the cut system is a step of the original: its counterexamples are runs of the cone. |
-| `Lump.bisim` | `Lump.lean` | none (design) | `Classes.Rel` is a strong bisimulation between the two systems that keeps each step's action and relates each initial state to itself. |
-| `Lump.reach_sub`, `Lump.reach_rel`, `Lump.holds_iff` | `Lump.lean` | none (design) | The cut system reaches only states the original reaches, every state the original reaches is related to one it reaches, and an invariant read as condition R asks holds in one exactly when it holds in the other. |
+| `Lump.atom_congr`, `Lump.eval_congr` | `Lump.lean` | A31 | Two states that agree outside the lumpable cells and hold equivalent values in them (`Classes.Rel`) satisfy the same predicates, when a lumpable cell is read only by its own literal atoms (`Classes.Reads`, condition R). |
+| `Lump.cell_fwd`, `Lump.cell_bwd`, `Lump.step_congr` | `Lump.lean` | A31 | From related states, a step of an action in the original is matched by a step of the same action with its choices cut, and the other way, to related successors, when a lumpable cell is written only by keeps, literals and choices (`Eff.Lumps`, condition W) and the cut keeps a value of every class a choice offers (`Cut`). |
+| `Lump.sub` | `Lump.lean` | A31 | A step of the cut system is a step of the original: its counterexamples are runs of the cone. |
+| `Lump.bisim` | `Lump.lean` | A31 | `Classes.Rel` is a strong bisimulation between the two systems that keeps each step's action and relates each initial state to itself. |
+| `Lump.reach_sub`, `Lump.reach_rel`, `Lump.holds_iff` | `Lump.lean` | A31 | The cut system reaches only states the original reaches, every state the original reaches is related to one it reaches, and an invariant read as condition R asks holds in one exactly when it holds in the other. |
 
 ### What these hypotheses are
 
@@ -1462,11 +1462,11 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
-| `SymCert.covers_of_sub`, `SymCert.covers` | `SymbolicCert.lean` | none (design) | A set that holds the initial states and is closed under a relation `L`, on which every step of the system is an `L` step, holds every reachable state. Only the inclusion of the steps in `L` is used. |
-| `SymCert.length_lt_of_sub`, `SymCert.eq_reach_of_length` | `SymbolicCert.lean` | none (design) | With the reachable states a list without repeats, a certified set given as a list no longer than it is the reachable set: the count equal to explicit BFS's (owner decision A1) closes the gap. |
-| `SymCert.eq_reach_of_least` | `SymbolicCert.lean` | none (design) | A certified set that holds only states `L` reaches from the initial states, the least fixpoint saturation computes, is the reachable set without a count. |
-| `SymCert.decode_upd` | `SymbolicCert.lean` | none (design) | The move the learner reads off the two calls of one projection, filled from `f₁` and from `f₂`, has the generator's effect on every state with that projection, given that the two fills differ on every cell whose value can differ. |
-| `SymCert.step_iff_learned`, `SymCert.certificate_covers` | `SymbolicCert.lean` | none (design) | When each action's moves depend only on its read cells (`Local`) and every projection of `R` was asked, the steps from a state of `R` are the learned ones; with the first two checks, `R` holds every reachable state. |
+| `SymCert.covers_of_sub`, `SymCert.covers` | `SymbolicCert.lean` | N21 | A set that holds the initial states and is closed under a relation `L`, on which every step of the system is an `L` step, holds every reachable state. Only the inclusion of the steps in `L` is used. |
+| `SymCert.length_lt_of_sub`, `SymCert.eq_reach_of_length` | `SymbolicCert.lean` | N21 | With the reachable states a list without repeats, a certified set given as a list no longer than it is the reachable set: the count equal to explicit BFS's (owner decision A1) closes the gap. |
+| `SymCert.eq_reach_of_least` | `SymbolicCert.lean` | N21 | A certified set that holds only states `L` reaches from the initial states, the least fixpoint saturation computes, is the reachable set without a count. |
+| `SymCert.decode_upd` | `SymbolicCert.lean` | N21 | The move the learner reads off the two calls of one projection, filled from `f₁` and from `f₂`, has the generator's effect on every state with that projection, given that the two fills differ on every cell whose value can differ. |
+| `SymCert.step_iff_learned`, `SymCert.certificate_covers` | `SymbolicCert.lean` | N21 | When each action's moves depend only on its read cells (`Local`) and every projection of `R` was asked, the steps from a state of `R` are the learned ones; with the first two checks, `R` holds every reachable state. |
 
 ### What these hypotheses are
 
@@ -1494,10 +1494,10 @@ one per slot of a variable and one for the clock.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
-| `SymAct.tval_agree`, `SymAct.Pred.eval_agree` | `SymRefine.lean` | none (design) | A term's, and a predicate's, value at the slots `sl` depends only on the cells `predCells sl` names (`TransitionSystem::pred_cells_at`), in the pre-state and in the successor: a term at a parameter or at its successor slot reads one cell, at a quantifier's slot every slot of its variable, and a quantifier every slot of its entity's existence. |
-| `SymAct.Sys.post_wmap`, `SymAct.Sys.post_cell` | `SymRefine.lean` | none (design) | A step writes its write map (`wmap`) and keeps every other cell; a cell's value after the step depends only on its value before it. |
-| `SymAct.Sys.wmap_agree`, `SymAct.Sys.Bound.local` | `SymRefine.lean` | none (design) | `SymCert.Local` of the group of an action at one binding: on two states that agree on `stepCells` (`TransitionSystem::step_cells`), a step at that binding, with any choice, is enabled on both or on neither and writes the same values to the same cells. |
-| `SymAct.Refine.next_eq`, `SymAct.Refine.reach_eq` | `SymRefine.lean` | none (design) | The relation of the groups, any action whole or one binding at a time, is the cone system's, so the two reach the same states and saturation builds the same least set. |
+| `SymAct.tval_agree`, `SymAct.Pred.eval_agree` | `SymRefine.lean` | N21 | A term's, and a predicate's, value at the slots `sl` depends only on the cells `predCells sl` names (`TransitionSystem::pred_cells_at`), in the pre-state and in the successor: a term at a parameter or at its successor slot reads one cell, at a quantifier's slot every slot of its variable, and a quantifier every slot of its entity's existence. |
+| `SymAct.Sys.post_wmap`, `SymAct.Sys.post_cell` | `SymRefine.lean` | N21 | A step writes its write map (`wmap`) and keeps every other cell; a cell's value after the step depends only on its value before it. |
+| `SymAct.Sys.wmap_agree`, `SymAct.Sys.Bound.local` | `SymRefine.lean` | N21 | `SymCert.Local` of the group of an action at one binding: on two states that agree on `stepCells` (`TransitionSystem::step_cells`), a step at that binding, with any choice, is enabled on both or on neither and writes the same values to the same cells. |
+| `SymAct.Refine.next_eq`, `SymAct.Refine.reach_eq` | `SymRefine.lean` | N21 | The relation of the groups, any action whole or one binding at a time, is the cone system's, so the two reach the same states and saturation builds the same least set. |
 
 - **The cells of a role.** A parameter binds a slot by its existence alone (`roleOk`, the
   code's `candidate_slots`): one cell for a present row, the cells up to its slot for `New`,
@@ -1526,10 +1526,10 @@ steps labelled with the action and the binding.
 
 | Lean (`RdraIsh.`) | File | Claim | Statement |
 |---|---|---|---|
-| `SymAct.Sys.Pred.unbind_eval` | `SymLift.lean` | none (design) | An `any` holds when its body holds with some present slot of its entity, the witness, as the innermost binder (L2). |
-| `SymAct.Sys.Split.eval_iff`, `SymAct.Sys.Split.and_iff`, `SymAct.Lift.Split.step_iff` | `SymLift.lean` | none (design) | An `or` holds when one disjunct does and an `and` when both parts do; an action whose guard is one `or` steps by one disjunct or the other (L3). |
-| `SymAct.Lift.step_iff`, `SymAct.Lift.reader_label` | `SymLift.lean` | none (design) | For any family of ways whose disjunction is an action's guards at each binding (`Lift.Ways`), a step labelled `(a, b)` is a step of one of its ways, so a reader of the labelled steps reads the same steps from the ways. |
-| `SymAct.Lift.next_eq`, `SymAct.Lift.reach_eq` | `SymLift.lean` | none (design) | The ways' relation is the cone system's, so the two reach the same states. |
+| `SymAct.Sys.Pred.unbind_eval` | `SymLift.lean` | N21 | An `any` holds when its body holds with some present slot of its entity, the witness, as the innermost binder (L2). |
+| `SymAct.Sys.Split.eval_iff`, `SymAct.Sys.Split.and_iff`, `SymAct.Lift.Split.step_iff` | `SymLift.lean` | N21 | An `or` holds when one disjunct does and an `and` when both parts do; an action whose guard is one `or` steps by one disjunct or the other (L3). |
+| `SymAct.Lift.step_iff`, `SymAct.Lift.reader_label` | `SymLift.lean` | N21 | For any family of ways whose disjunction is an action's guards at each binding (`Lift.Ways`), a step labelled `(a, b)` is a step of one of its ways, so a reader of the labelled steps reads the same steps from the ways. |
+| `SymAct.Lift.next_eq`, `SymAct.Lift.reach_eq` | `SymLift.lean` | N21 | The ways' relation is the cone system's, so the two reach the same states. |
 
 - **Not covered.** That `lift::ways` builds a family `Lift.Ways` holds of: it descends from
   a guard's root through `And`, multi-part `Or` and `Exists` only, which the evaluation

@@ -4,8 +4,8 @@
 <!-- derived-from ./claims.md#c-the-native-verifier -->
 
 This document states how rdra-ish's native verifier decides a check on a graph that its
-breadth-first search (BFS) explored, and on what evidence each step rests. It owns rows N1
-to N18 of the [claims inventory](./claims.md#c-the-native-verifier) and uses the notation
+breadth-first search (BFS) explored, or on the reachable set its symbolic engine computed, and
+on what evidence each step rests. It owns rows N1 to N18 and N21 to N23 of the [claims inventory](./claims.md#c-the-native-verifier) and uses the notation
 of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the system the
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
@@ -23,8 +23,10 @@ those of the [claims inventory](./claims.md#how-to-read-a-row).
 <!-- derived-from ../design/native-temporal-verification.md#one-graph-three-kinds-of-question -->
 
 The native verifier is the BFS of `explore/` together with the readers that decide checks
-on the graph it stores. It decides every check `verify`, `check` and `states` print except
-`proved` and the TLC side of `--with-tlc`. Which system it explores (a cone, a reduced
+on the graph it stores, and the symbolic engine of `symbolic/` with the readers that decide
+checks on its set ([Cones decided from a symbolic set](#cones-decided-from-a-symbolic-set)).
+It decides every check `verify`, `check` and `states` print except `proved` and the TLC side
+of `--with-tlc`. Except in that section, a run is a BFS run. Which system it explores (a cone, a reduced
 cone, a quotient by slot permutations) is theme (a); this document takes the explored
 system `T` as given and asks what the readers decide about `T`.
 
@@ -232,7 +234,8 @@ a slot past `2 * SEG` rows, can make it count more at a power of two, as
 which only a run of more than 2^31 states has);
 the unit
 test `store_bytes_models_the_store_a_run_counts` (main only) holds the model above what a run counts.
-The charge covers the state store only: the passes over a finished graph (liveness,
+The charge covers the state store only (the symbolic engine charges the same pool for its
+own structures, N23): the passes over a finished graph (liveness,
 `can_reach`, deadlocks, the partition) and the workers' scratch are outside it, as
 formal-verification.md says. The step cache (`explore/step_cache.rs`, #709) is such scratch:
 one per expanding thread and run, at most 24 KiB per action (`SETS` × `WAYS` entries of 48
@@ -541,6 +544,98 @@ of the binders to present rows, meets the `.along` link together with the form's
 condition (the trigger of a `leads_to`, what a `stable` keeps, the `.when` of an
 `unchanged`, what a `precedes` asks for first). It is read off the same run that decides
 the property and changes no verdict.
+
+## Cones decided from a symbolic set
+
+<!-- derived-from ../design/symbolic-engine.md#soundness -->
+<!-- constrained-by #explicit-state-exploration -->
+
+`verify` hands each plain or reduced cone to the symbolic engine first (`symbolic/`, the
+[design](../design/symbolic-engine.md)), unless `RDRA_ISH_SYMBOLIC=0` turns it off. The engine
+holds the cone's reachable set `R` as a multi-valued decision diagram over the cone's cells, in
+a variable order computed per system from the actions' read and write sets
+(`symbolic/order.rs`), and computes it by saturation (`symbolic/saturate.rs`). It learns each
+action's relation from the move generator, which is its only semantics: for each distinct
+projection of the set onto the cells a group reads (`Plan::reads`; a large action is learned
+one binding at a time on `TransitionSystem::step_cells`, and a binding one way its guard
+holds at a time, `symbolic/lift.rs`; a reduced cone through the reduced move function, with
+the class key), it asks for the moves twice, with the other cells filled in two ways, and
+keeps them only when the two calls agree (the two-fill check, `symbolic/learn.rs`). When the
+engine finishes `R` within its call budget, its cost guard and the memory pool, `R` passes its
+certificate, and the readers decide every check of the cone with no finding, the cone runs no
+BFS (`symbolic/decide.rs::decide`). Every other cone runs explicit BFS, and the sections above
+apply to it.
+
+**N21 (the set).** If the engine decides a cone `C`, then `Reach(C) ⊆ R`, and `R = Reach(C)`.
+
+*Proof sketch.* Before it decides, every build checks the certificate
+(`symbolic/certify.rs::certify`): (1) every initial state of `C` is in `R`; (2) the image of
+`R` under every learned move lies in `R`, through relations built again from the moves the
+learner recorded; (3) every projection of `R` onto a group's read cells was asked of the move
+generator and passed the two-fill check. Let `L` be the learned relation, and assume `Local`:
+an action's moves from a state depend only on the state's values on its group's read cells.
+By (3), the steps of `C` from a state of `R` are exactly its `L` steps
+(`proofs/lean/RdraIsh/SymbolicCert.lean`, `SymCert.step_iff_learned`, with the move read off
+the two calls the generator's by `SymCert.decode_upd`). By (1), (2) and induction on the length
+of a path, every reachable state of `C` is in `R` (`SymCert.covers`,
+`SymCert.certificate_covers`). A group per binding meets `Local` on `step_cells`
+(`SymRefine.lean`, `SymAct.Sys.Bound.local`), and the groups per binding together have the
+cone's relation (`SymAct.Refine.reach_eq`); a group per way a guard holds is covered by
+`SymLift.lean`. For equality, saturation builds `R` from the initial states by adding images
+under `L` only, so `R` is the least set that holds them and is closed under `L`; its states
+are `L`-reachable, and the `L` steps from `R` are steps of `C`, so `R = Reach(C)`
+(`SymCert.eq_reach_of_least`). ∎ Two steps are not derived. First, `Local` of the code's
+groups: the certificate does not check it, and the two-fill check catches a step that reads a
+cell outside its group only where the two fills tell that cell's values apart. Second, that
+saturation computes the least set: `symbolic/tests.rs::saturation_reaches_the_explicit_closure`
+holds it to an explicit closure on random relations, and the `symbolic_set` twin holds `R` and
+its count to explicit BFS's on every cone a `shadow` build finishes within `MOST_STATES`
+states. The count printed is `R`'s, so the count is `|Reach(C)|` by equality. A cone whose
+count passes `MOST_STATES` (4,294,967,295, the most states one explicit run numbers), within
+`--max-states`, is decided from the set and prints its count in full; it has no twin.
+
+**N22 (the readers).** A cone the engine decides prints what a complete explicit run of it
+would print: `ok` on each invariant and `after` assertion, no deadlock (N14), none of the
+warnings of the readers (`NoWitness`, `NeverRuns`, `ArmNeverTaken`, `ValueNeverChosen`,
+`VacuousRule`), and its count. The engine prints no counterexample and no warning.
+
+*Proof sketch.* Each reader runs its own code on the distinct projections of `R` onto the
+cells it reads (`symbolic/read.rs`); the deadlock reader is a backward closure on the learned
+relations, constrained to `R` (`symbolic/deadlock.rs`). A finding sends the cone to explicit
+BFS (`symbolic/decide.rs::Fallback`), which prints it with its trace, so the engine prints
+only verdicts with no finding. Such a verdict needs only `Reach(C) ⊆ R`: a state rule that
+holds on `R` holds on `Reach(C)`; an `after` assertion that holds on every `L` step from `R`
+holds on every step of `C` from a reachable state, which is such a step (N21); and a reachable
+state the deadlock reader finds can leave its value can, since its `L` steps are its steps in
+`C`. A warning is reported when no state of `R`, or no `L` step from it, meets a condition, so
+on a set larger than `Reach(C)` a reader could miss one; the absence of a warning needs
+`R = Reach(C)`. ∎ Not derived: that each reader's code computes its condition on `R`. The
+`shadow` twins `symbolic_readers` and `symbolic_reduced_readers` hold each reader's verdict to
+the explicit run's, both ways, and
+`cli/tests/verify_cli.rs::the_symbolic_engine_changes_nothing_verify_prints` holds the output
+with the engine on to the output with it off, byte for byte.
+
+The cones the engine leaves to explicit BFS: a check no reader reads (`always`, `stable`,
+`unchanged`, `precedes`, liveness, `can_reach`), a run that gathers entity views (`check`,
+`states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
+projection past 2^20 rows, a reduced cone whose reader would read an `S` action, a give-up
+(budget, cost guard, memory), and a failed certificate, which a `shadow` build turns into a
+panic. A cone whose graph a later pass reads (`every_check`) runs explicitly within
+`MOST_STATES` states; past them, where explicit BFS cannot end, the engine decides it, and
+`Shared::decide_on` decides the safety cone on that system from the set, with every check
+holding and none vacuous and the set's certificate in place of the closure check
+(`ClosureSkip::Set`). A safety cone that no entity cone shares is decided the same way past
+`MOST_STATES` (`TransitionSystem::decide_past_bfs`). A safety cone that may run up to symmetry
+or has a havoc split runs as without the engine.
+
+**N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,
+the pool a BFS store charges (`symbolic/meter.rs`): each sets its share from its lengths and
+capacities before it grows. When the pool refuses, the engine gives up and drops its
+structures, and the cone runs explicitly with the whole room. A refusal within the pool's room
+means cones beside it held the rest; the cone then runs again alone, in cone order, so where
+the engine gives up depends on the cone and the room, as where explicit BFS stops does (N17).
+The readers' projection diagrams and memos, the certificate's memos, and the refinement's
+memos and tries are not charged.
 
 ## Liveness
 
