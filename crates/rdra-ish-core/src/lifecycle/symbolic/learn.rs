@@ -469,6 +469,14 @@ impl Budget {
         }
     }
 
+    /// This budget without the cost guard: a cone explicit BFS ran past `cost_cap` states.
+    pub(super) fn unguarded(self) -> Budget {
+        Budget {
+            cost: false,
+            ..self
+        }
+    }
+
     /// `calls` projections, without the cost guard: what the tests of the set give it.
     #[cfg(test)]
     pub(super) fn calls(calls: usize) -> Budget {

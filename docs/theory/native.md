@@ -629,7 +629,9 @@ The cones the engine leaves to explicit BFS: a check no reader reads (`always`, 
 `states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
 projection past 2^20 rows, a reduced cone whose reader would read an `S` action, a give-up
 (budget, cost guard, memory), and a failed certificate, which a `shadow` build turns into a
-panic. A cone whose graph a later pass reads (`every_check`) runs explicitly within
+panic. A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
+the engine decides it again without the guard (`targets.rs::ConePlan::run`); a run that ends
+within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
 `MOST_STATES` states; past them, where explicit BFS cannot end, the engine decides it, and
 `Shared::decide_on` decides the safety cone on that system from the set, with every check
 holding and none vacuous and the set's certificate in place of the closure check
@@ -638,18 +640,14 @@ holding and none vacuous and the set's certificate in place of the closure check
 or has a havoc split runs as without the engine. The engine also decides the rewritten cone of
 the value-classes retry ([cones.md](./cones.md#value-classes-of-an-undecided-safety-cone)).
 
-*The memory rule.* A cone decided from the set holds no store, where explicit BFS would have
-held up to `store_bytes` at the count, with each state's moves bounded by the most moves any
-projection learned (`Decided::bound`). Under `--memory` the engine keeps a decision within
-`MOST_STATES` states only while that bound, with the bounds of the cones it decided before in
-the same pass, stays within a quarter of the room left
-(`targets.rs::TransitionSystem::run_cones`); past it the cone runs explicitly. So explicit BFS
-could not have stopped at the limit on a cone the engine decides, and N22's "what a complete
-explicit run would print" holds. A cone past `MOST_STATES` states has no bound and is kept,
-since explicit BFS stops on it at any limit. The cones after a decided cone have up to those
-bounds more room than with the engine off; the output differs from `RDRA_ISH_SYMBOLIC=0` only
-where such a later cone stops at the memory limit with the engine off and finishes with it
-on.
+*The memory limit.* A cone decided from the set holds no store, and the engine keeps every
+decision it certifies, at any memory limit: the cone prints what a complete explicit run of it
+would print, by N21 and N22, whether or not explicit BFS would have finished within the limit.
+A cone explicit BFS stops on at the limit prints `not decided` with the engine off
+(`RDRA_ISH_SYMBOLIC=0`) and may print its verdict with it on. The cones after a decided cone
+have more room than with the engine off, by the store it would have held, so a later cone that
+stops at the limit with the engine off may finish with it on. These are the only outputs that
+differ from the engine-off run.
 
 **N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,
 the pool a BFS store charges (`symbolic/meter.rs`): each sets its share from its lengths and

@@ -20,7 +20,7 @@
 use std::time::{Duration, Instant};
 
 use crate::lifecycle::cone::Target;
-use crate::lifecycle::explore::{store_bytes, Caps, Checks, Shape, MOST_STATES};
+use crate::lifecycle::explore::{Caps, Checks, MOST_STATES};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, StateModelFindings, ValueWitness};
 use crate::lifecycle::types::{ActId, EntId};
 use crate::lifecycle::TransitionSystem;
@@ -58,6 +58,11 @@ pub(crate) enum Fallback {
 }
 
 impl Fallback {
+    /// Whether the engine stopped at its cost guard (`learn::over_cost`).
+    pub(crate) fn cost(self) -> bool {
+        self == Fallback::GaveUp(GaveUp::Cost)
+    }
+
     /// Whether stage 1.1's run beside the cone's explicit run still runs: the engine left the
     /// cone alone, or (`Shared`) kept no set past its count, which no reader read.
     pub(crate) fn before_engine(self) -> bool {
@@ -89,35 +94,14 @@ impl Fallback {
     }
 }
 
-/// A cone the engine decided: its count, each entity target's findings, and a bound on the
-/// store explicit BFS would have held, which its caller holds to the memory limit.
+/// A cone the engine decided: its count and each entity target's findings.
 pub(crate) struct Decided {
     /// At most `Caps::states`, and past `MOST_STATES` when the set is.
     pub(crate) count: usize,
     /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
     pub(crate) entities: Vec<(EntId, StateModelFindings)>,
-    /// `store_bytes` at the count, the most moves a state has, and the widest shape: never
-    /// under what explicit BFS's store counts at its end. `None` past `MOST_STATES` states,
-    /// where explicit BFS stops at any memory limit, so that no store bounds what it decides.
-    pub(crate) bound: Option<u64>,
     /// The time the certificate took.
     pub(crate) certified: Duration,
-}
-
-/// Under `RDRA_ISH_SYMBOLIC_STATS`, the line of a cone the engine decided that its caller runs
-/// explicitly after all, for `why`.
-pub(crate) fn fell_back(why: &str) {
-    if super::stats() {
-        eprintln!("symbolic: fallback={why} after decided");
-    }
-    #[cfg(feature = "perf")]
-    if crate::perf::level() > 0 {
-        eprintln!(
-            "perf-symbolic pass={} label={} fallback={why} after decided",
-            crate::perf::pass_name(),
-            crate::perf::label_name(),
-        );
-    }
 }
 
 /// What the readers read of one entity, as far as they got.
@@ -178,18 +162,20 @@ impl Verdicts {
 }
 
 /// The cone's run of `sys`, its plan's system, under `caps`, evaluating `checks`, for
-/// `targets`, ids of `whole`: decided from the engine's set, or why it runs explicitly.
+/// `targets`, ids of `whole`: decided from the engine's set, or why it runs explicitly. The
+/// engine runs under its cost guard when `guard` is set (`learn::over_cost`).
 pub(crate) fn decide(
     whole: &TransitionSystem,
     sys: &TransitionSystem,
     caps: Caps,
     checks: &Checks,
     targets: &[Target],
+    guard: bool,
 ) -> Result<Decided, Fallback> {
     let started = Instant::now();
     super::meter::last_held();
     let order = Order::of(sys);
-    let mut got = decide_in(whole, sys, caps, checks, targets, order);
+    let mut got = decide_in(whole, sys, caps, checks, targets, order, guard);
     // A set, or a reader's diagram, past its node cap or its pool in the bindings' order is
     // decided again in the actions' (`learn::Order`).
     let stopped = |got: &Result<Decided, Fallback>| {
@@ -199,7 +185,7 @@ pub(crate) fn decide(
         )
     };
     if order == Order::Bindings && stopped(&got) {
-        got = decide_in(whole, sys, caps, checks, targets, Order::Actions);
+        got = decide_in(whole, sys, caps, checks, targets, Order::Actions, guard);
     }
     let what = || match &got {
         Ok(d) => format!(
@@ -213,8 +199,9 @@ pub(crate) fn decide(
     let reduced = sys.reduction().is_some();
     if super::stats() {
         eprintln!(
-            "symbolic: {} engine_ms={ms:.2} reduced={reduced}{}",
+            "symbolic: {} engine_ms={ms:.2} reduced={reduced}{}{}",
             what(),
+            if guard { "" } else { " guard=off" },
             super::meter::last_held()
         );
     }
@@ -237,6 +224,7 @@ fn decide_in(
     checks: &Checks,
     targets: &[Target],
     order: Order,
+    guard: bool,
 ) -> Result<Decided, Fallback> {
     if caps.views {
         return Err(Fallback::Views);
@@ -250,7 +238,10 @@ fn decide_in(
     if reads_s_action(whole, sys, targets) {
         return Err(Fallback::SAction);
     }
-    let budget = Budget::run(caps.states);
+    let budget = match guard {
+        true => Budget::run(caps.states),
+        false => Budget::run(caps.states).unguarded(),
+    };
     let mut reached = reach_in(sys, budget, refinement(), order, caps.memory, &mut 0)
         .map_err(Fallback::GaveUp)?;
     // Compared before it narrows: a count past `usize` is past every cap.
@@ -276,7 +267,6 @@ fn decide_in(
         }
     };
     let count = usize::try_from(reached.count).expect("a count within the state cap");
-    let bfs_ends = count <= MOST_STATES;
     // The readers read a set that holds every reachable state, and nothing more once its count
     // is explicit BFS's.
     // The set stays charged to the pool while the certificate and the readers grow it: a
@@ -292,10 +282,10 @@ fn decide_in(
     let certified = cert.elapsed();
     // A `shadow` build reads every reader, to hold each verdict to explicit BFS's.
     let all = cfg!(feature = "shadow");
-    let (verdicts, most) = read(whole, sys, &mut reached, checks, targets, all);
+    let verdicts = read(whole, sys, &mut reached, checks, targets, all);
     refused(&reached)?;
     #[cfg(feature = "shadow")]
-    match bfs_ends {
+    match count <= MOST_STATES {
         true => twin(whole, sys, caps, checks, targets, &reached, &verdicts),
         false => crate::shadow::skipped(
             crate::shadow::Twin::SymbolicReaders,
@@ -308,12 +298,6 @@ fn decide_in(
     if let Some(r) = verdicts.first() {
         return Err(Fallback::Found(r));
     }
-    let edges = (count as u64).saturating_mul(most);
-    let shape = Shape {
-        binding: 4,
-        graph: true,
-        block_bits: 64 * 33,
-    };
     let entities = (verdicts.entities.into_iter())
         .map(|(e, _, r)| {
             let findings = StateModelFindings {
@@ -328,7 +312,6 @@ fn decide_in(
     Ok(Decided {
         count,
         entities,
-        bound: bfs_ends.then(|| store_bytes(count as u64, sys.width, edges, shape)),
         certified,
     })
 }
@@ -383,8 +366,7 @@ fn check_targets<'a>(
         .filter(move |t| whole.check_name(*t).is_some_and(holds))
 }
 
-/// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`;
-/// and the most moves a state of the set has.
+/// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`.
 fn read(
     whole: &TransitionSystem,
     sys: &TransitionSystem,
@@ -392,7 +374,7 @@ fn read(
     checks: &Checks,
     targets: &[Target],
     all: bool,
-) -> (Verdicts, u64) {
+) -> Verdicts {
     let mut out = Verdicts {
         found: Vec::new(),
         entities: (targets.iter())
@@ -404,10 +386,8 @@ fn read(
             .collect(),
         wide: false,
     };
-    let most;
     {
         let v = View::new(sys, reached);
-        most = v.most_moves();
         let locals: Vec<EntId> = out.entities.iter().map(|(_, l, _)| *l).collect();
         for (i, &e) in locals.iter().enumerate() {
             if out.done(all) {
@@ -459,7 +439,7 @@ fn read(
         out.entities[i].2.deadlocks =
             out.note(Reader::Deadlock, Some(i), deadlocks(sys, reached, e));
     }
-    (out, most)
+    out
 }
 
 /// The `shadow` twin of the readers: explicit BFS on the same plan, its set and count held to
