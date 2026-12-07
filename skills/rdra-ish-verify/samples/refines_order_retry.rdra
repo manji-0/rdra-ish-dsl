@@ -1,0 +1,63 @@
+// expect check --instances PayRequest=3: ok
+// expect verify --instances PayRequest=6: ok; transferred: Forbidden_Order_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
+// expect verify --no-refines-skip --instances PayRequest=6: ok
+// expect refines --instances PayRequest=3: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
+// expect refines --instance-count 2 --instances PayRequest=6: ok; transferred: Forbidden_Order_0 AfterAssert_Confirm_0 PaidStaysPaid PaidBeforeConfirmed PlacedConfirmed OrderConfirmed
+// Paying for an order of refines_order.rdra over a network that can be slow, written as an
+// overlay whose requests are rows of their own. The client sends a pay request and may stop
+// waiting for it (TimeoutPay) and send another, up to two retries, so one order can have three
+// requests in flight at once: the server may still receive the ones the client gave up on. The
+// first request the server handles pays the order (HandlePay commits Pay). A duplicate that
+// arrives after it is answered without paying again (ReplayPay).
+// `.retries(2)` bounds the requests per order. The tool adds a counter of the requests sent for
+// each order (`Order.pay_tries`), moves it up on each send, gives the tries back when the order
+// is paid, and derives a variant from it and from the order of the request's states: each send
+// spends a try and each other step moves a request toward `answered`, so the steps between two
+// payments cannot run forever. `rdra-ish refines` checks that variant on every step it reaches,
+// and with it transfers that a placed order is confirmed in the end. Three requests on one order
+// need three rows of PayRequest, so every run here gives it three per order: with fewer, an
+// order whose requests used up the rows could send none, which is the bounds and not the model.
+// HandlePay is guarded by the order being unpaid: a duplicate handled as a payment would be a
+// step of Pay that changes nothing, and that model's liveness would not transfer. A server that
+// checks neither the payment nor the order's state would pay a duplicate that arrives after
+// Confirm, which Pay cannot do, and the refinement would fail.
+entity PayRequest "Pay request" {
+  id: Int @pk
+  state: Enum(sent, timed_out, answered) @default(sent) @end(answered)
+}
+
+relate(PayRequest, Order, N:1)
+
+usecase SendPay "Client sends the pay request"
+usecase TimeoutPay "Client stops waiting for the answer"
+usecase HandlePay "Server receives the request and pays"
+usecase ReplayPay "Server answers a duplicate of a paid order"
+
+contains(BucOrder, SendPay)
+contains(BucOrder, TimeoutPay)
+contains(BucOrder, HandlePay)
+contains(BucOrder, ReplayPay)
+
+creates(SendPay, PayRequest)
+updates(TimeoutPay, PayRequest)
+updates(HandlePay, PayRequest)
+updates(ReplayPay, PayRequest)
+
+transitions(TimeoutPay, PayRequest.state, sent -> timed_out)
+transitions(HandlePay, PayRequest.state, (sent, timed_out) -> answered)
+transitions(ReplayPay, PayRequest.state, (sent, timed_out) -> answered)
+
+condition Unpaid "The order is not paid"
+holds(Unpaid, Order.paid == false)
+
+condition IsPaid "The order is paid"
+holds(IsPaid, Order.paid == true)
+
+applies_to(Placed, SendPay)
+applies_to(Unpaid, SendPay)
+applies_to(Placed, HandlePay)
+applies_to(Unpaid, HandlePay)
+applies_to(IsPaid, ReplayPay)
+
+overlays("refines_order.rdra")
+  .implements(Pay).by(SendPay, TimeoutPay, HandlePay, ReplayPay).commit(HandlePay).retries(2)
