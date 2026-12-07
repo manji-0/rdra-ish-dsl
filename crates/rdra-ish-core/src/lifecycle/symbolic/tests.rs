@@ -782,3 +782,92 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
         );
     }
 }
+
+/// A Panel of `k` Bool columns, each set and cleared on its own, whose status goes from open
+/// to done once the last is set, and whose last column clears on an open Panel only; with
+/// `rules`, written to `name` in a scratch directory.
+fn panel(name: &str, k: usize, rules: &str) -> TransitionSystem {
+    let mut out = String::from("entity Panel \"パネル\" {\n  id: Int @pk\n");
+    out += "  status: Enum(open, done) @default(open)\n";
+    for i in 0..k {
+        out += &format!("  b{i}: Bool @default(false)\n");
+    }
+    out += "}\n\nusecase Place \"設置\"\nusecase Finish \"完了\"\nusecase Reopen \"再開\"\n";
+    out += "buc BucPanel \"Panel\"\ncreates(Place, Panel)\n";
+    for uc in ["Place", "Finish", "Reopen"] {
+        out += &format!("contains(BucPanel, {uc})\n");
+    }
+    out += "updates(Finish, Panel)\nupdates(Reopen, Panel)\n";
+    out += "transitions(Finish, Panel.status, open -> done)\n";
+    out += "transitions(Reopen, Panel.status, done -> open)\n";
+    for i in 0..k {
+        out += &format!(
+            "usecase On{i} \"入{i}\"\nusecase Off{i} \"切{i}\"\n\
+             contains(BucPanel, On{i})\ncontains(BucPanel, Off{i})\n\
+             updates(On{i}, Panel)\nupdates(Off{i}, Panel)\n\
+             sets(On{i}, Panel.b{i} == true)\nsets(Off{i}, Panel.b{i} == false)\n"
+        );
+    }
+    let last = k - 1;
+    out += &format!(
+        "condition Ready \"準備\"\nholds(Ready, Panel.b{last} == true)\n\
+         applies_to(Ready, Finish)\ncondition Open \"開\"\n\
+         holds(Open, Panel.status == open)\napplies_to(Open, Off{last})\n"
+    );
+    out += rules;
+    let dir = std::env::temp_dir().join(format!("rdra-symbolic-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.rdra"));
+    std::fs::write(&path, out).unwrap();
+    let model = crate::load_project(&[path], None)
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .model;
+    TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts
+}
+
+/// The invariant reader reads each binding of a rule's binders on its own cells: a rule over
+/// twelve columns of a Panel, whose projection onto every slot of them passes `ROW_CAP` rows
+/// at two instances, is read under it, both where it holds and where a state breaks it.
+#[test]
+fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
+    use super::read::{invariants, pred_cells, Reader, Stop};
+    use crate::lifecycle::explore::Checks;
+
+    let k = 12;
+    let columns: String = (0..k - 1).map(|i| format!(", b{i} == true")).collect();
+    for (name, rule, broken) in [
+        // Done is reached with the last column set only.
+        (
+            "holds",
+            format!(
+                "forbidden(Panel, status == done, b{} == false{columns})\n",
+                k - 1
+            ),
+            false,
+        ),
+        (
+            "broken",
+            format!("forbidden(Panel, status == done{columns})\n"),
+            true,
+        ),
+    ] {
+        let ts = panel(name, k, &rule);
+        let budget = Budget::calls(super::CALL_BUDGET);
+        let reached = reach_with(&ts, budget, Refine::Never, Order::Actions)
+            .unwrap_or_else(|why| panic!("{name}: the engine gave up: {why:?}"));
+        let v = View::new(&ts, &reached);
+        let inv = &ts.invariants[0];
+        assert!(
+            matches!(
+                v.states(&pred_cells(&ts, &inv.binders, &[&inv.body])),
+                Err(Stop::Wide)
+            ),
+            "{name}: the rule's whole projection passes ROW_CAP"
+        );
+        let want = match broken {
+            true => Err(Stop::Found(Reader::Invariant)),
+            false => Ok(()),
+        };
+        assert_eq!(invariants(&v, &Checks::All), want, "{name}");
+    }
+}

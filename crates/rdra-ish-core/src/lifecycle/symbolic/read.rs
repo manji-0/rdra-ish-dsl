@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use crate::fasthash::FastMap;
 use crate::lifecycle::diag::Diag;
 use crate::lifecycle::explore::{Checks, Ends, StoredRun};
-use crate::lifecycle::expr::{State, StateSlice};
+use crate::lifecycle::expr::{Env, State, StateSlice};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, Taken, ValueWitness, Witness};
 use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
@@ -256,7 +256,11 @@ impl<'a> View<'a> {
             .collect();
         let mut p = Mdd::new(dom);
         let root = self.r.mdd.project(self.r.root, &mut p, &at);
-        if p.full || p.count(root).is_none_or(|n| n > ROW_CAP) {
+        let rows = p.count(root);
+        if p.full || rows.is_none_or(|n| n > ROW_CAP) {
+            if super::stats() {
+                eprintln!("symbolic-wide: cells={k} rows={rows:?} full={}", p.full);
+            }
             return Err(Stop::Wide);
         }
         Ok((cells, p.rows(root)))
@@ -324,7 +328,7 @@ fn cells_of(ts: &TransitionSystem, var: VarId, out: &mut Vec<usize>) {
 }
 
 /// The cells of every slot of each var `pred` reads and of each binder's existence.
-fn pred_cells(ts: &TransitionSystem, binders: &[EntId], preds: &[&Pred]) -> Vec<usize> {
+pub(super) fn pred_cells(ts: &TransitionSystem, binders: &[EntId], preds: &[&Pred]) -> Vec<usize> {
     let mut vars = crate::lifecycle::cone::VarSet::new();
     for pred in preds {
         ts.pred_reads(pred, &mut vars);
@@ -399,20 +403,47 @@ pub(super) fn runs(v: &View, e: EntId) -> Result<Vec<ActionRuns>, Stop> {
     }
 }
 
-/// Whether a state of R breaks an invariant `checks` reads.
+/// Whether a state of R breaks an invariant `checks` reads. A state breaks one when its body
+/// fails at some binding of present slots of its binders (`find_violation`), so each binding
+/// is read on its own: on R's projection onto its binders' existence at their slots and the
+/// cells the body reads with the binders fixed there (`pred_cells_bound`), a slot term at a
+/// binder one cell where the whole body reads every slot of its var. The cells outside that
+/// projection, filled from an initial state, change nothing the body reads at that binding.
 pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
     let ts = v.ts;
-    for (i, inv) in ts.invariants.iter().enumerate() {
-        if !checks.reads(&inv.name) {
-            continue;
-        }
-        let cells = pred_cells(ts, &inv.binders, &[&inv.body]);
-        for s in v.states(&cells)? {
-            if ts.invariant_violation(i, &s).is_some() {
-                return Err(Stop::Found(Reader::Invariant));
+    for inv in ts.invariants.iter().filter(|inv| checks.reads(&inv.name)) {
+        let mut binding = vec![0u8; inv.binders.len()];
+        loop {
+            let mut cells: Vec<usize> = (inv.binders.iter().zip(&binding))
+                .map(|(e, &slot)| ts.offset(ts.entity(*e).exists) + usize::from(slot))
+                .collect();
+            ts.pred_cells_bound(&inv.body, &[], &binding, &mut cells);
+            let present = |s: &StateSlice| {
+                (inv.binders.iter().zip(&binding))
+                    .all(|(e, &slot)| s.is_present(ts, *e, usize::from(slot)))
+            };
+            let mut env = Env::new(&[]);
+            for s in v.states(&cells)? {
+                env.bound.clone_from(&binding);
+                if present(&s) && !ts.eval(&inv.body, &s, &mut env) {
+                    #[cfg(feature = "shadow")]
+                    super::reference::invariants_twin(v, checks, true);
+                    return Err(Stop::Found(Reader::Invariant));
+                }
             }
+            // The next binding, the last binder first.
+            let Some(k) = (0..binding.len())
+                .rev()
+                .find(|&k| usize::from(binding[k]) + 1 < ts.slots(inv.binders[k]))
+            else {
+                break;
+            };
+            binding[k] += 1;
+            binding[k + 1..].fill(0);
         }
     }
+    #[cfg(feature = "shadow")]
+    super::reference::invariants_twin(v, checks, false);
     Ok(())
 }
 

@@ -8,6 +8,11 @@
 //!
 //! The relations are exact on R: each was learned from every projection of R onto its
 //! action's reads, so `pre(Y) ∩ R` is the states of R with a move into `Y`.
+//!
+//! The sets of one value and slot are made in R's diagram and are of no use to the next, so
+//! after each the diagram drops every node R does not reach (`Mdd::collect`), and the memos,
+//! keyed by those nodes, go with it. The memos are charged to the engine's meter as
+//! saturation's are, so a pool that refuses them stops the reader as it stops the diagram.
 
 use std::collections::HashMap;
 
@@ -18,6 +23,7 @@ use crate::lifecycle::TransitionSystem;
 
 use super::learn::Reached;
 use super::mdd::{Mdd, EMPTY, ONE};
+use super::meter::{table_with, Part, Slot};
 use super::read::{Reader, Stop, PRESENT};
 use super::saturate::{Rels, IDENTITY};
 
@@ -29,11 +35,48 @@ struct Ops<'a> {
     minus: FastMap<(u32, u32), u32>,
     pre: FastMap<(u32, u32), u32>,
     select: FastMap<(u32, usize, u8), u32>,
+    /// What the memos hold of the engine's meter, as `Part::Memos`.
+    slot: Option<Slot>,
 }
 
-impl Ops<'_> {
+impl<'a> Ops<'a> {
+    fn new(m: &'a mut Mdd, rels: &'a Rels) -> Ops<'a> {
+        let slot = m.meter().map(|meter| meter.slot(Part::Memos));
+        Ops {
+            m,
+            rels,
+            and: HashMap::default(),
+            minus: HashMap::default(),
+            pre: HashMap::default(),
+            select: HashMap::default(),
+            slot,
+        }
+    }
+
+    /// Whether the memos may take one more entry; when the meter refuses the growth, the
+    /// diagram is made `full` and the caller stores nothing. Once the diagram is `full` every
+    /// result is wrong, so the operations stop there, as saturation does.
+    fn fits(&mut self) -> bool {
+        let (a, m, p, s) = (&self.and, &self.minus, &self.pre, &self.select);
+        let room = |len: usize, cap: usize| len < cap;
+        if room(a.len(), a.capacity())
+            && room(m.len(), m.capacity())
+            && room(p.len(), p.capacity())
+            && room(s.len(), s.capacity())
+        {
+            return !self.m.full;
+        }
+        let bytes = table_with::<((u32, u32), u32)>(a.len(), a.capacity(), 1)
+            + table_with::<((u32, u32), u32)>(m.len(), m.capacity(), 1)
+            + table_with::<((u32, u32), u32)>(p.len(), p.capacity(), 1)
+            + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1);
+        let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
+        self.m.full |= !fits;
+        fits
+    }
+
     fn and(&mut self, a: u32, b: u32) -> u32 {
-        if a == EMPTY || b == EMPTY {
+        if a == EMPTY || b == EMPTY || self.m.full {
             return EMPTY;
         }
         if a == b || a == ONE {
@@ -51,12 +94,14 @@ impl Ops<'_> {
             })
             .collect();
         let r = self.m.mk(l, &ch);
-        self.and.insert(key, r);
+        if self.fits() {
+            self.and.insert(key, r);
+        }
         r
     }
 
     fn minus(&mut self, a: u32, b: u32) -> u32 {
-        if a == EMPTY || a == b {
+        if a == EMPTY || a == b || self.m.full {
             return EMPTY;
         }
         if b == EMPTY {
@@ -73,13 +118,15 @@ impl Ops<'_> {
             })
             .collect();
         let r = self.m.mk(l, &ch);
-        self.minus.insert((a, b), r);
+        if self.fits() {
+            self.minus.insert((a, b), r);
+        }
         r
     }
 
     /// The rows of `a` whose value at `level` is `value`.
     fn select(&mut self, a: u32, level: usize, value: u8) -> u32 {
-        if a <= ONE {
+        if a <= ONE || self.m.full {
             return a;
         }
         if let Some(r) = self.select.get(&(a, level, value)) {
@@ -101,13 +148,15 @@ impl Ops<'_> {
                 .collect(),
         };
         let r = self.m.mk(l, &ch);
-        self.select.insert((a, level, value), r);
+        if self.fits() {
+            self.select.insert((a, level, value), r);
+        }
         r
     }
 
     /// The rows with a step under relation node `r` into a row of `s`: `Sat::image`, backward.
     fn pre(&mut self, s: u32, r: u32) -> u32 {
-        if s == EMPTY {
+        if s == EMPTY || self.m.full {
             return EMPTY;
         }
         if r == IDENTITY {
@@ -139,7 +188,9 @@ impl Ops<'_> {
             }
         }
         let t = self.m.mk(l, &ch);
-        self.pre.insert((s, r), t);
+        if self.fits() {
+            self.pre.insert((s, r), t);
+        }
         t
     }
 }
@@ -154,53 +205,27 @@ pub(super) fn deadlocks(
     if open.is_empty() {
         return Ok(Vec::new());
     }
-    let level_of = r.level_of.clone();
     let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
-    let (whole, exists) = (r.root, ts.offset(ts.entity(e).exists));
-    let mut ops = Ops {
-        m: &mut r.mdd,
-        rels: &r.rels,
-        and: HashMap::default(),
-        minus: HashMap::default(),
-        pre: HashMap::default(),
-        select: HashMap::default(),
-    };
+    let exists = ts.offset(ts.entity(e).exists);
     let mut out = Vec::with_capacity(open.len());
     for (var, value, _) in open {
         for k in 0..ts.slots(e) {
-            let present = ops.select(whole, level_of[exists + k], PRESENT);
-            let a = ops.select(present, level_of[ts.offset(var) + k], value.0);
-            if a == EMPTY {
-                continue;
+            let levels = [r.level_of[exists + k], r.level_of[ts.offset(var) + k]];
+            let stuck = stuck(r, &roots, levels, value.0)?;
+            if super::stats() {
+                eprintln!(
+                    "symbolic-deadlock: var={var:?} value={} slot={k} held={} made={}",
+                    value.0,
+                    r.mdd.held(),
+                    r.mdd.made()
+                );
             }
-            let rest = ops.minus(whole, a);
-            let mut leave = EMPTY;
-            for &root in &roots {
-                let p = ops.pre(rest, root);
-                let p = ops.and(a, p);
-                leave = ops.m.union(leave, p);
-            }
-            // Chaotic iteration: each relation's pre-image joins at once.
-            loop {
-                let before = leave;
-                for &root in &roots {
-                    let p = ops.pre(leave, root);
-                    let p = ops.and(a, p);
-                    leave = ops.m.union(leave, p);
-                }
-                if ops.m.full {
-                    return Err(Stop::Wide);
-                }
-                if leave == before {
-                    break;
-                }
-            }
-            if ops.minus(a, leave) != EMPTY {
+            if stuck {
                 return Err(Stop::Found(Reader::Deadlock));
             }
-        }
-        if ops.m.full {
-            return Err(Stop::Wide);
+            let mut keep = [r.root];
+            r.mdd.collect(&mut keep);
+            r.root = keep[0];
         }
         out.push(ValueProgress {
             var,
@@ -209,4 +234,46 @@ pub(super) fn deadlocks(
         });
     }
     Ok(out)
+}
+
+/// Whether a state of R holds a present slot at `levels[0]` whose column at `levels[1]` holds
+/// `value` and no path moves off it: the states of `A` outside the least `X` above.
+fn stuck(r: &mut Reached, roots: &[u32], levels: [usize; 2], value: u8) -> Result<bool, Stop> {
+    let whole = r.root;
+    let mut ops = Ops::new(&mut r.mdd, &r.rels);
+    let present = ops.select(whole, levels[0], PRESENT);
+    let a = ops.select(present, levels[1], value);
+    if a == EMPTY {
+        return match ops.m.full {
+            true => Err(Stop::Wide),
+            false => Ok(false),
+        };
+    }
+    let rest = ops.minus(whole, a);
+    let mut leave = EMPTY;
+    for &root in roots {
+        let p = ops.pre(rest, root);
+        let p = ops.and(a, p);
+        leave = ops.m.union(leave, p);
+    }
+    // Chaotic iteration: each relation's pre-image joins at once.
+    loop {
+        let before = leave;
+        for &root in roots {
+            let p = ops.pre(leave, root);
+            let p = ops.and(a, p);
+            leave = ops.m.union(leave, p);
+        }
+        if ops.m.full {
+            return Err(Stop::Wide);
+        }
+        if leave == before {
+            break;
+        }
+    }
+    let stuck = ops.minus(a, leave) != EMPTY;
+    match ops.m.full {
+        true => Err(Stop::Wide),
+        false => Ok(stuck),
+    }
 }

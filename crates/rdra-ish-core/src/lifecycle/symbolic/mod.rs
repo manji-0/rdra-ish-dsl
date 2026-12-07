@@ -24,6 +24,8 @@ mod meter;
 mod order;
 pub(crate) mod partition;
 mod read;
+#[cfg(feature = "shadow")]
+mod reference;
 mod saturate;
 #[cfg(test)]
 mod tests;

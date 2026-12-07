@@ -140,6 +140,11 @@ impl Mdd {
         self.dropped + self.lvl.len()
     }
 
+    /// How many nodes the diagram holds, the terminals included.
+    pub(super) fn held(&self) -> usize {
+        self.lvl.len()
+    }
+
     /// The most nodes the diagram held at once, the terminals included.
     pub(super) fn peak(&self) -> usize {
         self.peak.max(self.lvl.len())
