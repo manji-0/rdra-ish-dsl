@@ -51,8 +51,9 @@ the build implements the definition (claim [I1](./claims.md#0-the-build)).
 ### Native BFS
 
 The native verifier explores the graph of a cone, a reduced cone, or a quotient by
-symmetry, and decides each check on that one graph ([native.md](./native.md); claims
-N1 to N18).
+symmetry, and decides each check on that one graph, or decides a plain or reduced cone from
+the reachable set of its symbolic engine ([native.md](./native.md); claims N1 to N18 and N21
+to N23).
 
 - A complete run stores exactly the reachable states, each with a shortest-path parent
   (N1); the packed store reads back every state it stores (N2); the memory charge is
@@ -69,12 +70,25 @@ N1 to N18).
   changes a verdict (N18).
 - Every printed counterexample replays through the step relation of its run before it
   prints; one that does not is a tool error, never a counterexample (N11, N13, N16, A16).
+- The symbolic engine, on unless `RDRA_ISH_SYMBOLIC=0`, decides a plain or reduced cone from
+  its reachable set when it finishes the set within its budget and memory, the set passes its
+  run-time certificate, and no reader finds anything; every other cone runs BFS. The
+  certificate and the Lean theorems of `SymbolicCert.lean` give that the set holds every
+  reachable state, given that a step's moves depend only on the cells its group reads, which
+  the certificate does not check; the set equals the reachable set because saturation builds
+  the least closed set, so its count is exact, past the 4,294,967,295 states one BFS run
+  numbers too (N21). Its `ok` verdicts need only the inclusion; that it misses no warning
+  needs the equality, and a finding always goes to BFS, so the engine prints no trace (N22).
+  Its structures are charged to `--memory` (N23). It keeps a decision within 4,294,967,295
+  states only while the store BFS would have held fits a quarter of the room left, so the one
+  output that can differ with the engine off is a later cone that the memory limit stops there
+  and that finishes with it on (N22).
 
 ### Cones, the reduction, and symmetry
 
 The verifier decides most checks on a cone of influence, often reduced by an independent
 sub-lifecycle and explored up to slot permutations ([cones.md](./cones.md); claims A1 to
-A28).
+A31).
 
 - An exact cone decides what the whole system decides, and a trace lifts (A1). A cone that
   frees slots or leaves a raised mark out over-approximates: its `ok` is sound, and its
@@ -82,7 +96,8 @@ A28).
   Entity cones and `can_reach` cones are exact (A2, A7).
 - A property cone decides under its own fairness by the three-run protocol (A4, A5).
 - The sub-lifecycle reduction is a divergence-blind stuttering bisimulation, relative to the
-  stability of its partition, which every build certifies, and to Lemma 6, which is proved
+  stability of its partition, which every build certifies on the explicit route (on the
+  symbolic route of A30, a twin and the uniqueness of the partition stand in), and to Lemma 6, which is proved
   from per-action facts about the code (A8 to A15, A22). The proof is step by step for a flat
   reduction and a sketch for a nested one or one run up to `H`.
   `_WF` runs on a reduced cone are sound relative to the same hypotheses (A15).
@@ -90,8 +105,15 @@ A28).
   costs states, never a verdict (A18 to A23).
 - Bound escalation turns a counterexample at `n+1` or `n+2` instances into a failure only
   when it is a trace of the larger system, and prints the instances per entity (A25).
-- A covered cone's `ok` is the covering cone's (A27). The memory limit bounds the BFS stores,
-  not the process (A26).
+- An extended sub-lifecycle past 4,000,000 states is partitioned from the symbolic engine's
+  set, into the explicit partition's blocks, with other class numbers and representatives
+  (A30).
+- A safety cone that no other route decides is decided again with each choice of a column
+  only literal atoms read cut to one value per class; the rewritten cone is a strong
+  bisimulation of the cone, so it has the cone's verdicts, and its line says that its count
+  is its own (A31).
+- A covered cone's `ok` is the covering cone's (A27). The memory limit bounds the BFS stores
+  and the symbolic engine's structures, not the process (A26).
 
 ### Proofs with z3
 
@@ -235,10 +257,11 @@ Every run, in every build:
   every point of it against the bit Lemma 6's step (a) defines (`Lemma6Hyp.exact`), and each
   group of folds sharing a bit for the bit's width (`reduce/exact.rs::exact_faults`, A8,
   A11), and decides the cone unreduced on a fault;
-- checks every rise edge of the explored run of the extended sub-lifecycle: each raw input
+- on a partition the explicit route computes, checks every rise edge of the explored run of
+  the extended sub-lifecycle: each raw input
   byte the rise changes moves along an edge of that input's write graph in the cone
   (`reduce/hypotheses.rs::rise_faults`, A10), and decides the cone unreduced on a fault;
-- certifies the stability of the reduction's partition and falls back to the sweeps'
+- certifies the stability of the partition the explicit route computes and falls back to the sweeps'
   partition when the certificate fails, which it certifies the same way and by a marking of
   its own, or decides the cone unreduced (`partition/reference.rs::stable`,
   `::marking_splits_nothing`, A8, A9);
@@ -253,6 +276,11 @@ Every run, in every build:
   through the run's permutation tables, which it checks too, and each component whose fair
   flag is off checked to be strongly connected
   (`explore/orbit/liveness/certify.rs::Product::search_faults`, A23);
+- before the symbolic engine decides a cone from its set `R`, checks that every initial state
+  is in `R`, that `R` is closed under every learned move, and that every projection of `R`
+  onto a group's read cells was asked of the move generator and passed the two-fill check,
+  and runs the cone with BFS when one fails (`symbolic/certify.rs::certify`, N21); a cone so
+  decided takes this certificate in place of the closure check below (`ClosureSkip::Set`);
 - holds every complete run of a safety cone, plain or reduced and not up to symmetry, of at
   most 2^20 states and 2^24 moves, to a closure check on its stored states alone: every
   initial state is stored, every successor of every stored state, computed again (on an
@@ -372,7 +400,10 @@ documents arrive at them from their own side.
    and, on a reduced cone, the reduced step with the run, so a fault in those still passes
    it, and it says nothing of the reduction's soundness, of a run up to symmetry or past its
    cap (whose cone line says `closure not checked`), of a covered cone, or of a cone decided
-   by proof ([positive-verdicts.md](../design/positive-verdicts.md)). A liveness `ok` of a plain
+   by proof ([positive-verdicts.md](../design/positive-verdicts.md)). A safety `ok` of a cone
+   the symbolic engine decides is held to the set's certificate instead, which shares the move
+   generator and the groups' read cells with the engine and does not check that a step reads
+   only those cells (N21). A liveness `ok` of a plain
    run is: every run holds the search's witness to N9's criterion on the recorded graph. That
    check shares the run's states and edges, the goal, trigger and cause predicates, and the
    fair instances with the search, so a fault in those still passes it. Up to instance
@@ -452,12 +483,14 @@ not a bound on what exists.
   cones only, one way (`C ⇒ R`), without fairness. Of the locality Lemma 5 and 6 assume
   (`Local`), Kani proves only that a predicate reads its `pred_reads`, for shapes of depth 1;
   that a step writes only `Wr(a)` and writes a function of `Rd(a) ∪ Wr(a)` has no harness.
+  A cone reduced by a partition the symbolic route reads off the engine's set (A30) has A30's
+  argument and twin in place of the stability certificate.
 - **A10.** Rests on A8 (its nested case and the run up to `H` are sketched; its flat case rests on the facts read
   from the code). That the guards give `Pre` at each step is read from the code; every run
   checks its consequence on the rises it explores (each raw input byte moves along an edge of
   its write graph) and the order of each input's graph, but not on an unobserved `S`, on the
   bits, or for `s_cycles` (A15). The write-graph model of `monotone_vars` is not joined to the
-  action model of Lemma 5.
+  action model of Lemma 5. On the symbolic route of A30, `rise_faults` does not run.
 - **A11.** The fold equivalence (`Lemma6Hyp.exact`) is checked at run time for every
   `Param` fold whose read projection has at most 2^16 points (`reduce/exact.rs`), which
   every `Param` fold of the samples and the corpus is at the tested bounds; past that, and for node folds, it is
@@ -512,12 +545,20 @@ not a bound on what exists.
   and the states of a printed lasso only, and argued on paper elsewhere. The orbit search on a
   reduced cone and A22's run up to `H` are not modelled.
 - **A24.** That a counterexample a cap-stopped safety cone finds is real has no test.
-- **A26.** The memory limit does not bound the process.
+- **A26.** The memory limit does not bound the process: a run's resident memory can pass
+  `--memory` by the memory explicit BFS holds outside its stores (#237).
 - **A27.** Covered cones have no test of their own.
 - **A29.** (H5), that an effect's value on `W` reads only its variable, is read from the code.
   A counterexample of a havoc system is not replayed on the cone, so a check it leaves open
   costs its runs on top of the cone's. A vacuity warning of a check the havoc split decides is
   read off the havoc system, so one the cone's run would print can be missing.
+- **A30.** The symbolic partition's stability check is the last round of the refinement's own
+  code, and the per-edge checks of the explicit route (`stable`, `rise_faults`, `loop_faults`,
+  the Lean-checked checker) do not run on it. No sample's extended sub-lifecycle takes the
+  route at its `// expect` flags, so outside a `shadow` build it runs only past 4,000,000
+  states. A lift through it runs the sub-lifecycle explicitly, which does not finish at 10^9
+  states or more.
+- **A31.** That `classes.rs` checks the hypotheses of `Lump.lean` is read from the code.
 
 **Proofs with z3**
 
@@ -580,7 +621,9 @@ not a bound on what exists.
   are unchecked, but for two: a lift and a class table hold `Extended::rebuild` to a digest
   of the build the reduction made, and every restriction asserts that it keeps `now` with a
   `Tick`.
-- **N17.** As N4: the output's independence from `RDRA_JOBS` has the same open items.
+- **N17.** As N4: the output's independence from `RDRA_JOBS` has the same open items. No test
+  makes the symbolic engine give up in a crowded pool, so the rerun alone that keeps its
+  give-up independent of `RDRA_JOBS` is read from the code.
 - **N19.** `refines` checks variable projections only, and reports no verdict of the refined
   model for the refining one yet, nor any variant. The Lean comparison covers pairs in the
   semantic reference's subset of at most 400 states, and the projection on built states is
@@ -591,6 +634,21 @@ not a bound on what exists.
   does not guarantee the role conditions (D4 is a syntactic check over nine predicate names, and
   a use case the app model never takes a step of is a stutter); the theorem explains why only
   commit steps can fail.
+- **N21.** The certificate does not check that a step's moves depend only on its group's read
+  cells: the two-fill check catches a step that reads a cell outside them only where the two
+  fills tell that cell's values apart, and that `step_cells` computes the cells the Lean
+  theorem assumes is read from the code. That saturation builds the least set, on which the
+  exact count rests, is not checked at run time. A cone past 4,294,967,295 states has no twin;
+  one test holds such a count to its closed form. That the code's split of a binding into the ways
+  its guard holds computes `SymLift.lean`'s groups is read from the code.
+- **N22.** The readers on the set have no paper or Lean proof; the `shadow` twins and the
+  engine-off comparison are their evidence, and past 4,294,967,295 states they have no twin.
+  No test makes the quarter-of-the-room rule send a cone to BFS, or a later cone finish with
+  the engine on where it stops with it off.
+  Under `--with-tlc` TLC also runs a cone the engine decides past that count, and `verify`
+  prints the safety lines only once TLC ends, which on such a cone it does not in practice.
+- **N23.** The readers' projection diagrams and memos, the certificate's memos, and the
+  refinement's memos and tries are not charged to `--memory`.
 
 **Agreement with TLC**
 
@@ -603,7 +661,9 @@ not a bound on what exists.
 - **T8.** A wrong safety `ok` is not checked at run time when its run is up to symmetry or past
   the closure check's 2^20 states or 2^24 moves, when its cone is covered by another, or when
   a proof decided it; where the closure check runs, it shares the built system, `eval` and,
-  on a reduced cone, the reduced step with the run (residual risk 2). A `proved` is checked
+  on a reduced cone, the reduced step with the run (residual risk 2). A safety `ok` of a cone
+  the symbolic engine decides is held to the set's certificate, which does not check that a
+  step reads only its group's cells (N21). A `proved` is checked
   at run time only against the states the explorer reached (B16).
 - **T9.** The random-model comparison is no required check (Process, below).
 - **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and
@@ -655,10 +715,10 @@ not a bound on what exists.
 | Document | Contents |
 |---|---|
 | [Semantics and notation](./semantics.md) | The transition system `T_β(M)` a model denotes, defined from the model's text, the meaning of every rule and property on it, fairness, scopes, and the verdict vocabulary. Definitions D1 to D25. |
-| [Claims inventory](./claims.md) | One row per guarantee the tools make or the docs claim, with its evidence classes, code, tests, and open gap: I1 to I3 (the build), A1 to A29, B1 to B18, N1 to N18, T1 to T16, and the summary by evidence class. |
-| [(a) Cones of influence and reductions](./cones.md) | The cone of a check and its closure; when a cone's reachable set is the projection of the model's and when it is a superset; the reduction by an independent sub-lifecycle and its quotient; `_WF` runs on reduced cones; instance symmetry (the group, orbits, entity cones, `DeletedRowOwner`); the havoc split of a safety cone; bound escalation to N+1 and N+2 instances; memory caps and the meaning of `not decided`. Claims A1 to A29. |
+| [Claims inventory](./claims.md) | One row per guarantee the tools make or the docs claim, with its evidence classes, code, tests, and open gap: I1 to I3 (the build), A1 to A31, B1 to B18, N1 to N23, T1 to T16, and the summary by evidence class. |
+| [(a) Cones of influence and reductions](./cones.md) | The cone of a check and its closure; when a cone's reachable set is the projection of the model's and when it is a superset; the reduction by an independent sub-lifecycle and its quotient; `_WF` runs on reduced cones; instance symmetry (the group, orbits, entity cones, `DeletedRowOwner`); the havoc split of a safety cone; bound escalation to N+1 and N+2 instances; memory caps and the meaning of `not decided`; the partition read off the symbolic engine's set; the value-classes retry of an undecided safety cone. Claims A1 to A31. |
 | [(b) Theorem proving with z3](./z3.md) | The SMT encoding (`prove/smt.rs`, `prove/encode.rs`), what is folded and how Int terms are bounded; induction with Houdini; the lemma candidate shapes; what `proved` covers for any number of rows and what `.lemma()` adds to the trust base; rlimit determinism; the certificate cache; how proof and BFS refutation interact. Claims B1 to B18. |
-| [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model. Claims N1 to N18. |
+| [(c) The native verifier](./native.md) | BFS and the packed state store; parallel exploration and why it computes the one-thread result; safety, liveness under fairness, the temporal operators, `can_reach`; lifting a counterexample from a reduced or symmetric run to the model; cones decided from the symbolic engine's set, its certificate, readers and memory. Claims N1 to N18 and N21 to N23 (N19 and N20 are in [refinement.md](./refinement.md)). |
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |
 | [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
 | [(f) The front end](./frontend.md) | The resolver and `build_model`: the built system does not depend on layout or spelling, the front end returns on every input, an unknown reference is reported, a column a rule reads has a variable, `@per` builds its explicit expansion, and a bare name resolves by the kind of its slot. Claims F1 to F6. |

@@ -3,7 +3,7 @@
 <!-- derived-from ./semantics.md -->
 <!-- derived-from ./claims.md#a-cones-of-influence-and-reductions -->
 
-This document states, for rows A1 to A29 of the [claims inventory](./claims.md), when a run
+This document states, for rows A1 to A31 of the [claims inventory](./claims.md), when a run
 on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a cone reduced by
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
@@ -39,8 +39,9 @@ open gaps of each claim are in the rows of the
 10. [The havoc split](#the-havoc-split)
 11. [Bound escalation](#bound-escalation)
 12. [Caps, the memory limit, and `not decided`](#caps-the-memory-limit-and-not-decided)
-13. [Related work](#related-work)
-14. [Threats to validity](#threats-to-validity)
+13. [Value classes of an undecided safety cone](#value-classes-of-an-undecided-safety-cone)
+14. [Related work](#related-work)
+15. [Threats to validity](#threats-to-validity)
 
 ---
 
@@ -553,7 +554,7 @@ exact by construction.
    (`shadow_assert!`) that its run is of `cone.reduced`. So the implication is Theorem A8.4
    (`R ⊨ P ⇔ C ⊨ P` under `Plain`), then Theorem A4.1, then D21. A8 is proved for a flat
    reduction relative to its hypotheses ((B1)–(B3), which every build certifies on the
-   partition it uses, and Lemma 6, from the fields of `Lemma6Hyp`), and sketched for a nested
+   partition the explicit route gives it, and A30 argues on the symbolic route's, and Lemma 6, from the fields of `Lemma6Hyp`), and sketched for a nested
    one. When nothing reduces, `reduced` is `C` itself and A4.1 alone suffices.
 2. `Cone_P_WF` (`WfNext` on `C`) counterexample, `W` exact ⇒ `T ⊭ P` under `WfNext`.
 3. `Cone_P_WF` `ok` and `whole` ⇒ `T ⊨ P` under `WfNext`. On a reduced cone, the first
@@ -1439,8 +1440,9 @@ by the sweeps' partition, which must pass `stable` too and a second reading of (
 `reference::marking_splits_nothing`: for each splitter it marks the states by the two rules of
 `Sweep.lean::Marked` alone, without `stuttering_blocks`, and checks that the marked set is closed
 under them and holds all or none of each block, which gives (B2) by `Sweep.lean::b2_of_marking`.
-A fallback that fails decides the cone unreduced. So (B1)–(B3) hold of every partition a
-reduction uses.
+A fallback that fails decides the cone unreduced. So (B1)–(B3) hold of every partition the
+explicit route gives a reduction; a partition the symbolic route reads off the engine's set
+rests on [A30](#the-partition-read-off-the-symbolic-set) instead.
 
 **Proposition (the certificate gives (B1)–(B3)).** Let the run be complete: its states are the
 reachable states of a flat `X`, numbered, its silent edges and rises are exactly `X`'s between
@@ -1541,7 +1543,8 @@ random-graph test below, which also certifies every worklist partition it builds
   none, so no reduction TLC reads passes the budget. Past the budget, a split with inputs or folds is tried again without inputs
   (`reduce/mod.rs::TransitionSystem::reduced_in` on `Unreduced::OverBudgetWithInputs`), and the
   partition stops building a quotient once its classes times the observed variables pass the
-  budget (`Classified::TooLarge` in `reduce/partition.rs`). True by construction; the
+  budget (`Classified::TooLarge` in `reduce/partition.rs`, and on the symbolic route of A30 as
+  soon as a round has that many blocks). True by construction; the
   rejection past the budget is read from the code:
 the tests count one cone's cells and keep a cone below the budget, and none makes
 `reduced_with` reject one past it.
@@ -1574,6 +1577,54 @@ the tests count one cone's cells and keep a cone below the budget, and none make
   [claims inventory](./claims.md#panics-left-on-a-lifts-way).
 - **A17** (the cache): the cached quotient is keyed by the extended system, the caps, and the group;
   `Twin::CacheHit` recomputes every hit in a `shadow` build. M.
+
+### The partition read off the symbolic set
+
+<!-- derived-from ../design/symbolic-engine.md#stage-3-the-partition -->
+<!-- constrained-by #the-reduction-by-an-independent-sub-lifecycle -->
+
+**A30.** `Classes::of` runs `X` explicitly under a state cap of `S_SYMBOLIC_STATES`
+(4,000,000 states, `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE` moves it). An `X` within the cap is
+partitioned from its run as above. An `X` that reaches the cap goes to the symbolic engine
+(`reduce/partition/symbolic.rs::Classes::symbolic`), and when the engine finishes `X` and the
+refinement finishes, its classes are read off the engine's set (`::of_symbolic`); otherwise `X`
+runs again explicitly without the cap. The rule reads counts alone, so it takes the same route
+on every machine. An `X` the engine or the refinement gives up on at a limit after its set
+passed `MOST_STATES` states, or whose set passes the run's state cap, reduces nothing, as its explicit run would stop there; an `X` the engine
+finishes past `MOST_STATES` states within the state cap takes the route. On either route the
+partition is `TooLarge` once its classes times the observed variables pass `TLA_CELL_BUDGET`;
+the symbolic route stops as soon as a round has that many blocks.
+
+*Statement.* The blocks the symbolic route computes are the explicit route's.
+
+*Proof sketch.* The refinement (`symbolic/partition/`) computes signature refinement over map
+diagrams on the engine's levels. It starts from the labels (each row's projection onto `obs`
+and the inputs, numbered), and each round numbers anew each distinct triple of a row's block,
+`W(s)`, the blocks other than its own it enters by a silent move after a silent path inside its
+block, and `R(s)`, the blocks it enters by one rise. The rounds stop at the first round that
+splits no block. A partition no round splits refines the labels and is divergence-blind
+stuttering stable under the silent moves and strongly stable under the rises, (B1) to (B3); a
+round splits only blocks that some stable partition refining the labels also separates, so
+the result is the coarsest such partition. That partition is unique, so it is the explicit
+route's, whose worklist computes the same definition (A9). The set is `X`'s reachable set by
+N21 ([native.md](./native.md#cones-decided-from-a-symbolic-set)). ∎ Not derived: that the code
+of a round computes `W` and `R` from the learned relations. The `shadow` twin
+`symbolic_partition` holds every symbolic partition of an `X` that explicit BFS completes
+under 2,500,000 states to the explicit one: the same blocks, and the same `init`, class moves,
+rises and loop marks once each symbolic class is mapped to the explicit class of its block.
+
+What differs from the explicit route: the classes are numbered in the order of each block's
+least row in the engine's level order, that row is the representative, and class moves are
+listed in the order the engine learned them. So the TLA+ class tables and a lifted trace may
+differ from the explicit route's, and the reduced cone's count does not (A1). A lift reaches a
+class's `S` path through an explicit run of `X`, which maps each class to its block through
+the representative, a reachable state of `X`.
+
+*Run-time checks.* A rise of a representative that enters two classes under the same inputs
+decides the cone unreduced (`Classified::Untrusted`). The stability of the result is the last
+round of the refinement, which is the same code that refined, so it is not an independent
+check; `reference::stable`, `rise_faults`, `loop_faults` and the Lean-checked partition
+checker, which read the explicit run's edges, do not run on this route (row A30's open gap).
 
 ---
 
@@ -2600,11 +2651,56 @@ the code path alone; `cli/tests/verify_cli.rs::a_safety_cone_stops_once_every_ch
 (main only) checks a counterexample from a run that stopped early, once every check on it
 failed, against TLC's whole run, which is a stop of another kind.
 
-**A26 (what the memory limit bounds).** The limit is charged by the BFS state stores and, under
-`--with-tlc`, the TLC heaps. The passes over a finished graph (liveness, `can_reach`, deadlocks, the
-partition), the lift, and z3 are not charged. This is a statement of scope, not a guarantee, and
+**A26 (what the memory limit bounds).** The limit is charged by the BFS state stores, the
+symbolic engine's structures ([native.md](./native.md#cones-decided-from-a-symbolic-set), N23)
+and, under `--with-tlc`, the TLC heaps. The passes over a finished graph (liveness, `can_reach`,
+deadlocks, the explicit partition), the lift, z3, and the engine's memos that N23 lists are not
+charged, so a run's resident memory can pass the limit. This is a statement of scope, not a guarantee, and
 formal-verification.md, "Memory, state caps, and threads", says that runs were measured past the limit.
 Evidence: none beyond the reading of `escalate` and the guide.
+
+## Value classes of an undecided safety cone
+
+<!-- derived-from ../cli-reference.md#value-classes -->
+<!-- constrained-by #safety-cones -->
+
+**Proposition A31.** Let `C` be a safety cone that every other route leaves undecided before
+a violation: BFS stopped at a cap or the memory limit, and the havoc split, the run up to
+symmetry, the recheck of an unvouched counterexample and the proof did not decide it. A
+column `c` of `C` is *lumpable* when (W) it starts at base and every write of it is a `Choose`
+with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base, and (R) every
+read of it, in each guard, rule body and premise, and `after` post, is a literal atom on one
+slot (`c = lit`, `c != lit`, `c in (lits)`), and no property, `can_reach` goal or other read of
+a step reads it. Two values of `c` are equivalent when every atom on `c` gives them the same
+truth value. Let `C'` be `C` with each `Choose` of a lumpable column cut to one value per class
+it offers, base when it offers base (`classes.rs::TransitionSystem::value_classes_cone`). Then:
+
+1. the relation of states that agree outside the lumpable cells and hold equivalent values in
+   them is a strong bisimulation between `C` and `C'` that keeps each step's action and binding
+   and relates each initial state to itself;
+2. every step of `C'` is a step of `C`, so `Reach(C') ⊆ Reach(C)`;
+3. every rule and `after` assertion has the same verdict on `C` and `C'`, and a counterexample
+   of `C'` is a run of `C`.
+
+*Proof.* Mechanized in `proofs/lean/RdraIsh/Lump.lean`: a literal atom on a lumpable cell gives
+related states the same value (`Lump.atom_congr`, `Lump.eval_congr`, under `Classes.Reads`,
+which is (R)); from related states a step of an action is matched by a step of the same action
+of the cut system and the other way, to related successors (`Lump.step_congr`, under
+`Eff.Lumps`, which is (W), and `Cut`, one kept value per offered class); hence (1)
+(`Lump.bisim`), (2) (`Lump.sub`, `Lump.reach_sub`), and, for an invariant read as (R) asks,
+(3) (`Lump.holds_iff`), which Lean states for invariants. For an `after` assertion the step is
+on paper: it reads its step's action and ends, related steps have the same action, and an
+atom of its post reads related ends alike. ∎ Read from the code: that `classes.rs` checks (W) and (R) as the Lean
+hypotheses state them (`lumpable`, `class_reads`).
+
+*Use.* `verify` runs the retry last, only on a cone left undecided before a violation
+(`cli/src/verify/classes.rs::value_classes`), because `C'` prints its own count, not `C`'s, and
+the cone's line says so. `C'` goes to the symbolic engine first, and otherwise runs explicitly,
+stopped once every check fails. A retry that does not decide leaves the cone's verdict and line
+as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the
+`shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap and that
+the rewrite changes, the rewritten run to the same violated checks, the same end and at most
+the cone's states; and the five `classes_*` corpus cases.
 
 ---
 
