@@ -326,7 +326,9 @@ allocation, and dropping a structure gives its bytes back. The slots are:
 - the round's relations, and the tuples one is built from;
 - the tables of a count, a projection and a collection;
 - the certificate's relations;
-- the partition's map, set and tuple stores (stage 3), checked at every 4,096 nodes or sets.
+- the partition's map, set and tuple stores (stage 3), checked at every 4,096 nodes or sets;
+- the partition's first labels and the memo of the walk that numbers them (`Labels`,
+  `labels_mib`), checked at every 4,096 entries.
 
 When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
 and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
@@ -601,7 +603,8 @@ Three outcomes need no explicit run, and give what the explicit route would give
 - The count passes the run's state cap (`Caps::states`): S reduces nothing, as its explicit
   run would stop at the cap.
 - A round has more than `TLA_CELL_BUDGET / |obs|` blocks: the quotient is `TooLarge`.
-  Rounds only split blocks, so the refinement stops there.
+  Rounds only split blocks, so the refinement stops there. The walk that numbers the first
+  labels stops at the first label past the limit, and at the map store's stop.
 
 Without these two, oidc-auth at two instances under `Caps::VERIFY` (engine_equivalence)
 refined an S of 6.8 × 10^10 states for 49 s up to the old 40 M-node cap, then ran it

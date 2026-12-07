@@ -39,9 +39,12 @@ pub(super) enum Part {
     Scratch,
     /// The partition's stores: its map nodes, its interned sets and tuples (`partition`).
     Partition,
+    /// The partition's first labels and the memo of the walk that numbers them
+    /// (`partition::Labels`).
+    Labels,
 }
 
-const PARTS: usize = 8;
+const PARTS: usize = 9;
 
 impl Part {
     pub(super) const ALL: [Part; PARTS] = [
@@ -53,6 +56,7 @@ impl Part {
         Part::Relations,
         Part::Scratch,
         Part::Partition,
+        Part::Labels,
     ];
 
     fn name(self) -> &'static str {
@@ -65,6 +69,7 @@ impl Part {
             Part::Relations => "relations",
             Part::Scratch => "scratch",
             Part::Partition => "partition",
+            Part::Labels => "labels",
         }
     }
 }

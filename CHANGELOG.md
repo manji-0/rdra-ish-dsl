@@ -353,6 +353,14 @@
 
 ### Fixed
 
+- `verify` stays within `--memory` on an S that reads its classes off the symbolic engine's
+  set. The walk that numbers the partition's first labels ran to its end before the labels
+  were compared with the block limit, and its tables were charged to no pool: on oidc-auth at
+  two instances it took 24 GiB under `--memory 16GiB` in 30 s, and 61.5 GB in 240 s on the
+  whole model. The walk now stops at the first label past the limit and at the map store's
+  stop, and its tables are charged (`labels_mib` under `RDRA_ISH_SYMBOLIC_STATS`). That S now
+  ends `TooLarge` in 1.3 s holding 102 MiB, and the whole run holds what it holds with the
+  engine off (15.5 GiB at 240 s, against 16.2 GiB with `RDRA_ISH_SYMBOLIC=0`).
 - `verify` no longer panics with "edges fit in u32" when one BFS run passes 2^32 moves
   (#699). A run keeps each state's first edge, its parent edge and its orbit self-edges as
   `u32` until an edge number passes `u32::MAX`, then widens them to `u64`, a buffer segment at
