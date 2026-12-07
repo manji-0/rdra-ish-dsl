@@ -152,7 +152,15 @@ Decided 2026-12-06 (#256):
     number and its children's offset, both `u32`, can name. A run with no pool keeps
     `NODE_CAP`, and `reach` keeps it in every run, where it also picks the route
     ([Variable order](#variable-order)). On insurance-claim-ops' Claim cone at
-    `--instance-count 3` one pair alone passes `NODE_CAP`.
+    `--instance-count 3` one pair alone passes `NODE_CAP`: the largest holds 4.6 M nodes.
+  - With the three changes above, insurance-claim-ops at `--instance-count 3` (`verify
+    --no-prove --entity E`, macOS, 2026-12-07) finishes `Claim` in 157 s at 3.4 GB,
+    `Settlement` in 59 s at 1.8 GB, `Payment` in 69 s at 2.6 GB and `Investigation` in 49 s
+    at 2.0 GB, each with every entity cone decided from the set (6.0 to 11.1 × 10^12 states).
+    Before, each went wide after 17 to 25 s, ran explicitly and was stopped at 120 s at
+    8 to 12 GB. `ClaimCase` gets past the invariant reader, and the arms reader finds an arm
+    never taken, which explicit BFS reports with its trace; that run passes 20 GB and does not
+    end in 300 s.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is
