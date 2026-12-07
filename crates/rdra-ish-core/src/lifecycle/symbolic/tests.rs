@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, VecDeque};
 use super::certify::{certify, Failed};
 use super::learn::{reach, reach_with, Budget, GaveUp, Order, Refine, SPLIT_AT};
 use super::mdd::{Mdd, EMPTY, ONE};
+use super::read::View;
 use super::saturate::{Rels, Sat};
 use crate::lifecycle::{Bounds, Caps, Scope, TransitionSystem};
 
