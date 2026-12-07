@@ -13,6 +13,7 @@
 //! after each the diagram drops every node R does not reach (`Mdd::collect`), and the memos,
 //! keyed by those nodes, go with it. The memos are charged to the engine's meter as
 //! saturation's are, so a pool that refuses them stops the reader as it stops the diagram.
+//! Under a pool the pool alone bounds the diagram while the reader reads it, not `NODE_CAP`.
 
 use std::collections::HashMap;
 
@@ -205,6 +206,9 @@ pub(super) fn deadlocks(
     if open.is_empty() {
         return Ok(Vec::new());
     }
+    // The reader's sets and memos are charged to the pool, which bounds them in place of
+    // `NODE_CAP` (`Mdd::cap_by_pool`).
+    r.mdd.cap_by_pool();
     let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
     let exists = ts.offset(ts.entity(e).exists);
     let mut out = Vec::with_capacity(open.len());

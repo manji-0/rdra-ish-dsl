@@ -5,10 +5,16 @@
 //!   one projection of R onto every slot of each var its body reads and of its binders'
 //!   existence, as the reader did before it read each binding on its own. Moved here
 //!   unchanged.
+//! - `vacuous_twin`, the twin of `read::vacuous` on a rule: its premises read on one
+//!   projection of R onto every slot of the cells they read and of the binders' existence, as
+//!   the reader did before it read each premise per binding.
 
+use crate::lifecycle::cone::Target;
 use crate::lifecycle::explore::Checks;
+use crate::lifecycle::types::Pred;
+use crate::lifecycle::TransitionSystem;
 
-use super::read::{pred_cells, Reader, Stop, View};
+use super::read::{pred_cells, Reader, SetRun, Stop, View};
 
 /// Whether a state of R breaks an invariant `checks` reads.
 pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
@@ -43,4 +49,37 @@ pub(super) fn invariants_twin(v: &View, checks: &Checks, found: bool) {
         if reference { "one" } else { "none" },
     );
     compared(Twin::SymbolicInvariants);
+}
+
+/// Holds the per-binding vacuity of the rule `name`, target `t` of `whole`, `found`, to its
+/// vacuity on one projection of R onto every premise's cells; a projection past `ROW_CAP` rows
+/// is skipped over its cap.
+pub(super) fn vacuous_twin(
+    v: &View,
+    checks: &Checks,
+    whole: &TransitionSystem,
+    t: Target,
+    name: &str,
+    found: bool,
+) {
+    use crate::shadow::{compared, skipped, Skip, Twin};
+    let ts = v.ts;
+    let inv = (ts.invariants.iter())
+        .find(|x| x.name == name)
+        .expect("a rule of the cone");
+    let preds: Vec<&Pred> = inv.premises.iter().map(|p| &p.pred).collect();
+    let stored = match v.stored(&pred_cells(ts, &inv.binders, &preds)) {
+        Ok(stored) => stored,
+        Err(_) => return skipped(Twin::SymbolicVacuity, Skip::OverCap),
+    };
+    let reference = whole
+        .vacuity(t, &SetRun::whole(v, checks, stored))
+        .is_some();
+    assert!(
+        found == reference,
+        "shadow: symbolic::read::vacuous: the rule {name} read per binding is {}, on its whole projection {}",
+        if found { "vacuous" } else { "not vacuous" },
+        if reference { "vacuous" } else { "not vacuous" },
+    );
+    compared(Twin::SymbolicVacuity);
 }

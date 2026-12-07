@@ -116,6 +116,11 @@ impl Meter {
         self.over.load(Ordering::Relaxed)
     }
 
+    /// Whether the meter charges a pool, which then bounds what the structures hold.
+    pub(super) fn pooled(&self) -> bool {
+        self.charge.lock().expect("the meter's charge").is_some()
+    }
+
     /// The most bytes the slots held at once.
     pub(super) fn most(&self) -> u64 {
         self.most.load(Ordering::Relaxed)

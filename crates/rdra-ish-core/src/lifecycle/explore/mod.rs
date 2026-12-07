@@ -328,6 +328,12 @@ pub trait StoredRun {
     fn decided_from_set(&self) -> bool {
         false
     }
+    /// Whether some stored state meets `pred` over `binders` (`TransitionSystem::meets`): the
+    /// premise reader of a rule's vacuity.
+    fn meets_some(&self, binders: &[EntId], pred: &crate::lifecycle::Pred) -> bool {
+        let sys = self.system();
+        (self.stored().iter()).any(|s| sys.meets(binders, pred, &s))
+    }
 }
 
 impl StoredRun for ComponentRun {

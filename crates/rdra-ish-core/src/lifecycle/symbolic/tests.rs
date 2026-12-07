@@ -825,7 +825,7 @@ fn panel(name: &str, k: usize, rules: &str) -> TransitionSystem {
 /// so is the same rule over six columns, whose whole projection the `shadow` twin reads.
 #[test]
 fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
-    use super::read::{invariants, pred_cells, Reader, Stop};
+    use super::read::{invariants, pred_cells, vacuous, Reader, Stop};
     use crate::lifecycle::explore::Checks;
 
     for k in [6, 12] {
@@ -861,17 +861,28 @@ fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
                 false => Ok(()),
             };
             assert_eq!(invariants(&v, &Checks::All), want, "{name}");
+            // Each premise is met alone, at some binding: the rule is not vacuous.
+            let t = crate::lifecycle::cone::Target::Invariant(0);
+            assert_eq!(
+                vacuous(&v, &Checks::All, &ts, t, &inv.name),
+                Ok(false),
+                "{name}"
+            );
         }
     }
 }
 
 /// The deadlock reader drops the sets of each open value and slot before the next: under a
 /// node cap one below what R and every pair's sets make together, it reads what it reads
-/// uncapped, on every entity with two pairs or more and no deadlock.
+/// uncapped, on every entity with two pairs or more and no deadlock. Under a pool, the pool
+/// bounds the reader's diagram in place of the node cap.
 #[test]
 fn the_deadlock_reader_holds_one_pair_at_a_time() {
     use super::deadlock::deadlocks;
+    use super::read::Stop;
+    use crate::memory::{MemoryPool, MemorySize};
 
+    let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
     let budget = Budget::calls(super::CALL_BUDGET);
     let mut read = 0;
     for rel in [
@@ -894,7 +905,22 @@ fn the_deadlock_reader_holds_one_pair_at_a_time() {
             let sets = r.mdd.made() - made;
             let mut r = reach_with(&ts, budget, Refine::Never, Order::Actions).expect(rel);
             r.mdd.set_cap(held + sets - 1);
-            assert_eq!(deadlocks(&ts, &mut r, e), Ok(uncapped), "{rel} {e:?}");
+            assert_eq!(
+                deadlocks(&ts, &mut r, e),
+                Ok(uncapped.clone()),
+                "{rel} {e:?}"
+            );
+            // Under a pool the pool bounds the reader in place of the cap: capped at the set's
+            // own nodes, it reads what it reads uncapped with a pool and goes wide without.
+            for pool in [Some(pool), None] {
+                let mut r = reach(&ts, budget, pool).expect(rel);
+                r.mdd.set_cap(r.mdd.held());
+                let want = match pool {
+                    Some(_) => Ok(uncapped.clone()),
+                    None => Err(Stop::Wide),
+                };
+                assert_eq!(deadlocks(&ts, &mut r, e), want, "{rel} {e:?} {pool:?}");
+            }
             read += 1;
         }
     }
