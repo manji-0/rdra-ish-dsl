@@ -1,9 +1,14 @@
-//! The reference twin of `SymPartition::moves`: each silent event's class moves read as they
-//! were before `PairWalk`, by the preimage of the whole partition under the event's trie,
-//! paired with the partition in a map of its own, on a copy of the store per thread. A test
-//! build holds every call to it, and so does a `shadow` build.
+//! The reference twins of `SymPartition::moves` and `SymPartition::cycle_blocks`. The first
+//! reads each silent event's class moves as they were before `PairWalk`, by the preimage of
+//! the whole partition under the event's trie, paired with the partition in a map of its own,
+//! on a copy of the store per thread. The second marks the loops as they were before the
+//! memos were kept across rounds. A test build holds every call to each, and so does a
+//! `shadow` build.
+
+use std::collections::BTreeSet;
 
 use crate::fasthash::FastMap;
+use crate::lifecycle::narrow::id32;
 
 use super::*;
 
@@ -89,4 +94,138 @@ fn moves(sp: &SymPartition) -> Vec<EventMoves> {
     let mut all: Vec<(usize, EventMoves)> = per.into_iter().flatten().collect();
     all.sort_by_key(|(i, _)| *i);
     all.into_iter().map(|(_, m)| m).collect()
+}
+
+/// Holds `got`, what `SymPartition::cycle_blocks` returned on `sp`, to `cycle_blocks`, and
+/// panics naming the call when the two differ. The reference runs on a copy of the store, so
+/// the nodes it makes do not stay; past the copy's stop its maps are cut short, and the call
+/// passes unchecked (`Skip::Stopped`).
+pub(super) fn check_cycle_blocks(sp: &SymPartition, got: &BTreeSet<u32>) {
+    let mut rf = sp.rf.clone();
+    let want = cycle_blocks(sp, &mut rf);
+    if rf.m.over {
+        #[cfg(feature = "shadow")]
+        crate::shadow::skipped(
+            crate::shadow::Twin::SymbolicLoopMarks,
+            crate::shadow::Skip::Stopped,
+        );
+        return;
+    }
+    assert!(
+        *got == want,
+        "shadow: SymPartition::cycle_blocks: {} looping blocks of {}, the reference's {}; first difference at block {:?}",
+        got.len(),
+        sp.blocks,
+        want.len(),
+        got.symmetric_difference(&want).next()
+    );
+    #[cfg(feature = "shadow")]
+    crate::shadow::compared(crate::shadow::Twin::SymbolicLoopMarks);
+}
+
+/// The blocks that hold a cycle of silent moves between different states of the block, by
+/// the whole cycle check of every silent event per round, each on fresh memos, in `rf`, a
+/// copy of `sp`'s store.
+fn cycle_blocks(sp: &SymPartition, rf: &mut Refine) -> BTreeSet<u32> {
+    let top = sp.top();
+    let mut x = sp.root;
+    loop {
+        let mut y = ZERO;
+        let mut umemo = FastMap::default();
+        for t in sp.silent.clone() {
+            let root = rf.tries[t].root;
+            if root == END {
+                continue;
+            }
+            let mut memo = FastMap::default();
+            let c = rf.reference_cyc(t, root, x, x, top, false, &mut memo, &mut umemo);
+            y = rf.union(y, c, top, &mut umemo);
+        }
+        let mut m = FastMap::default();
+        let next = rf.apply2(
+            x,
+            y,
+            top,
+            &mut |_, _, x, y| if y != 0 { x } else { 0 },
+            &mut m,
+        );
+        if next == x {
+            break;
+        }
+        x = next;
+    }
+    let mut out = BTreeSet::new();
+    leaves_of(rf, x, top, &mut FastMap::default(), &mut out);
+    out
+}
+
+impl Refine {
+    /// The map at `lvl` that holds set `{1}` where a row of `ps` (its block, 0 outside) has a
+    /// successor by trie `t`'s node `tn` that differs from it and is in the same block by `z`,
+    /// memoized at every level per call.
+    #[allow(clippy::too_many_arguments)]
+    fn reference_cyc(
+        &mut self,
+        t: usize,
+        tn: u32,
+        ps: u32,
+        z: u32,
+        lvl: usize,
+        differs: bool,
+        memo: &mut FastMap<(u32, u32, u32, u32, bool), u32>,
+        umemo: &mut FastMap<(u32, u32), u32>,
+    ) -> u32 {
+        if ps == ZERO || z == ZERO {
+            return ZERO;
+        }
+        if let Some(r) = memo.get(&(id32(t), tn, ps, z, differs)) {
+            return *r;
+        }
+        let d = self.m.dom[lvl];
+        let identity = tn == END || self.tries[t].nodes[tn as usize].0 < lvl;
+        let leaf =
+            |sets: &mut Sets, a: u32, b: u32, differs: bool| match a != 0 && a == b && differs {
+                true => sets.one(1),
+                false => 0,
+            };
+        let r = if identity {
+            let mut ch = Vec::with_capacity(d);
+            for v in 0..d {
+                let (a, b) = (self.m.kid(ps, v), self.m.kid(z, v));
+                ch.push(match lvl {
+                    0 => leaf(&mut self.sets, a, b, differs),
+                    _ => self.reference_cyc(t, tn, a, b, lvl - 1, differs, memo, umemo),
+                });
+            }
+            self.m.mk(lvl, &ch)
+        } else {
+            let entries = self.tries[t].nodes[tn as usize].1.clone();
+            let mut ch = vec![0u32; d];
+            for (src, tgt, next) in entries {
+                let vs = match src {
+                    Some(v) => usize::from(v)..usize::from(v) + 1,
+                    None => 0..d,
+                };
+                for v in vs {
+                    let target = tgt.map_or(v, usize::from);
+                    let (a, b) = (self.m.kid(ps, v), self.m.kid(z, target));
+                    if a == 0 || b == 0 {
+                        continue;
+                    }
+                    let now = differs || target != v;
+                    let sub = match lvl {
+                        0 => leaf(&mut self.sets, a, b, now),
+                        _ => self.reference_cyc(t, next, a, b, lvl - 1, now, memo, umemo),
+                    };
+                    ch[v] = match lvl {
+                        0 => self.sets.union(ch[v], sub),
+                        _ => self.union(ch[v], sub, lvl - 1, umemo),
+                    };
+                }
+            }
+            self.m.mk(lvl, &ch)
+        };
+        memo.insert((id32(t), tn, ps, z, differs), r);
+        r
+    }
 }

@@ -1001,6 +1001,89 @@ fn the_class_moves_are_the_preimages_pairs() {
     assert!(pairs > 0, "some event moves between blocks");
 }
 
+/// A ticket's flag, which can be set again once set: that moves a row to itself, no loop.
+const FLAG: &str = r#"
+entity Ticket "t" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+  flagged: Bool
+}
+usecase Flag "f"
+sets(Flag, Ticket.flagged == true)
+"#;
+
+/// With `FLAG`, a ticket's status, which can go back.
+const REOPEN: &str = r#"
+usecase Close "c"
+usecase Reopen "r"
+transitions(Close, Ticket.status, open -> closed)
+transitions(Reopen, Ticket.status, closed -> open)
+"#;
+
+/// The loop marks are the reference's, each call held to it in a test build
+/// (`partition/reference.rs`), on keys from every cell, where no block holds two rows and so
+/// none loops, to none, where the one block loops when any silent cycle does. The flag alone
+/// loops in no block.
+#[test]
+fn the_loop_marks_are_the_whole_rounds_marks() {
+    use super::partition::refine;
+    use crate::lifecycle::tests::model_from;
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let file = |rel: &str| {
+        let root = crate::lifecycle::tests::repo_root();
+        (crate::load_project(&[root.join(rel)], None))
+            .unwrap_or_else(|e| panic!("{rel}: {e}"))
+            .model
+    };
+    let marks = |model: &crate::model::SemanticModel, n: u8| {
+        let bounds = Bounds::uniform(std::num::NonZeroU8::new(n).unwrap(), 5);
+        let ts = TransitionSystem::build(model, bounds, &Scope::ALL).ts;
+        let rises = vec![false; ts.action_ids().count()];
+        let reached = || reach(&ts, budget, None).expect("within the budget");
+        let cells = reached().level_of.len();
+        let keys: [Vec<usize>; 4] = [
+            (0..cells).collect(),
+            (0..cells).step_by(2).collect(),
+            vec![0],
+            vec![],
+        ];
+        keys.map(|key| {
+            let Ok(mut p) = refine(reached(), &key, &rises, usize::MAX) else {
+                panic!("the partition finishes");
+            };
+            (key.len() == cells, p.cycle_blocks().len(), p.blocks)
+        })
+    };
+    let (mut looping, mut blocks) = (0, 0);
+    for (name, model, n) in [
+        ("flag and reopen", model_from(&format!("{FLAG}{REOPEN}")), 2),
+        (
+            "temporal_fair",
+            file("samples/formal-verification/temporal_fair.rdra"),
+            2,
+        ),
+        (
+            "temporal_fair",
+            file("samples/formal-verification/temporal_fair.rdra"),
+            3,
+        ),
+        ("order", file("samples/formal-verification/order.rdra"), 2),
+    ] {
+        for (every_cell, looped, of) in marks(&model, n) {
+            assert!(
+                !every_cell || looped == 0,
+                "{name}: a block of one row loops"
+            );
+            looping += looped;
+            blocks += of;
+        }
+    }
+    assert!(0 < looping && looping < blocks, "some blocks loop, not all");
+    for (_, looped, _) in marks(&model_from(FLAG), 2) {
+        assert_eq!(looped, 0, "flag alone: a block loops");
+    }
+}
+
 /// The loop marks make maps in the partition's store after `refine` returned. In a pool of the
 /// most the refinement held, the pool refuses some of them: the marks are the ones read
 /// without a pool, or the partition says it stopped for memory. Unchecked, a Panel of nine

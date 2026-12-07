@@ -256,9 +256,20 @@ pub(super) struct Memo {
     pub(super) union: FastMap<(u32, u32), u32>,
 }
 
+/// One silent event's memo of `Refine::cyc`, kept across the loop marks' rounds: per trie
+/// node, source map, and successor map with the bit `DIFFERS` set when the row already moved
+/// above.
+pub(super) type CycMemo = FastMap<(u32, u32, u32), u32>;
+
+/// Above every map node: the store stops at `NODE_CAP`.
+const DIFFERS: u32 = 1 << 31;
+const _: () = assert!(NODE_CAP < DIFFERS as usize);
+
 impl Refine {
     /// The map at `lvl` that holds set `{1}` where a row of `ps` (its block, 0 outside) has a
     /// successor by trie `t`'s node `tn` that differs from it and is in the same block by `z`.
+    /// The memo is the event's alone, so a node pair keeps its answer across the loop marks'
+    /// rounds while they shrink the set elsewhere.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cyc(
         &mut self,
@@ -268,13 +279,14 @@ impl Refine {
         z: u32,
         lvl: usize,
         differs: bool,
-        memo: &mut FastMap<(u32, u32, u32, u32, bool), u32>,
+        memo: &mut CycMemo,
         umemo: &mut FastMap<(u32, u32), u32>,
     ) -> u32 {
         if ps == ZERO || z == ZERO {
             return ZERO;
         }
-        if let Some(r) = memo.get(&(id32(t), tn, ps, z, differs)) {
+        let key = (tn, ps, if differs { z | DIFFERS } else { z });
+        if let Some(r) = memo.get(&key) {
             return *r;
         }
         let d = self.m.dom[lvl];
@@ -321,7 +333,7 @@ impl Refine {
             }
             self.m.mk(lvl, &ch)
         };
-        memo.insert((id32(t), tn, ps, z, differs), r);
+        memo.insert(key, r);
         r
     }
 }
