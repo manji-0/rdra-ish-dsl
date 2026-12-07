@@ -4,6 +4,16 @@
 
 ### Added
 
+- Overlays with requests and bounded retry (second milestone of [layered
+  lifecycles](docs/design/layered-lifecycles.md#milestone-2-requests-and-bounded-retry)): a
+  request is an entity of the layer keyed to the app model's row, so a row can have several
+  requests in flight and a duplicate after a retry. `.retries(n)` after an `.implements(U)...commit(C)`
+  sends at most `n + 1` per row: the lower model gains a counter `<u>_tries` on the row and,
+  unless the block writes one, a variant derived from it and from the order of the request's
+  states, which `rdra-ish refines` checks on every stutter step and then uses to transfer the app
+  model's `eventually` and `leads_to` properties. A malformed `.retries` is `OverlayForm`; one
+  with no request to count is `OverlayRetry`. Sample:
+  `samples/formal-verification/refines_order_retry.rdra`.
 - `verify` decides a safety cone that every other route left undecided at the state cap or the
   memory limit on its [value classes](docs/cli-reference.md#value-classes). It lumps the values
   of a column that only literal atoms read and only unguarded choices and literal writes set.

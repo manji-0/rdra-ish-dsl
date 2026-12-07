@@ -1,0 +1,21 @@
+// Open of app.rdra as a request with `.retries(1)`. Open creates the order, so a request sent
+// for it has no order to belong to before the commit: this version refuses it.
+entity OpenRequest "Open request" {
+  id: Int @pk
+  state: Enum(sent, done) @default(sent) @end(done)
+}
+
+relate(OpenRequest, Order, N:1)
+
+usecase SendOpen "Send"
+usecase HandleOpen "Handle"
+
+contains(BucOrder, SendOpen)
+contains(BucOrder, HandleOpen)
+
+creates(SendOpen, OpenRequest)
+updates(HandleOpen, OpenRequest)
+transitions(HandleOpen, OpenRequest.state, sent -> done)
+
+overlays("app.rdra")
+  .implements(Open).by(SendOpen, HandleOpen).commit(HandleOpen).retries(1)

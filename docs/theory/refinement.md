@@ -577,6 +577,18 @@ and no hypothesis of O2 to O5. It decides what the refinement says: were `u` kep
 inherited action beside its commit, O2 would still hold, but `L` would keep the atomic path and
 the refinement would say nothing about the protocol.
 
+**Requests.** A request written as an entity of the delta, with a key to a row of `H`, is part
+of `D`: its existence, its columns and its key are delta variables, and so is the counter of
+requests a row of `H` gets from `.retries` (the
+[layered-lifecycles design](../design/layered-lifecycles.md#milestone-2-requests-and-bounded-retry)).
+A step that creates, moves or answers a request without committing writes only `D`, so it is a
+stutter with (iii); the commit writes what `u` writes and, besides, the request and the counter,
+which are in `D`, so it meets (ii). Several requests per row and a duplicate after a retry are
+more states of `D`, and O2 to O5 hold of them as stated: (C) is still the one obligation, now
+read on states where a row has several requests in flight. A duplicate handled as a commit after
+the row has moved on is a step of `C` whose guard holds where `u`'s does not, and O4 says that
+fails the refinement.
+
 ## What transfers and what does not
 
 In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
@@ -848,6 +860,33 @@ reached state that changes the state:
 - for R15′: a reached state of `L` with no step to another state has none in `H` from its
   image either, by `H`'s successor function from `π(s)`. The first one that does is printed
   with the use cases of `H` that move there and the trace of `L` to it.
+
+**A variant an overlay derives.** An `overlays(...)` block with no `.variant(...)` and a
+`.retries(n)` on an `.implements(u)` gets the variant the elaboration derives
+(`layer.rs::Retry`), written as conditions of the form above, so it is checked as a written one
+is, on every changing stutter step of the search. Its value is
+`v(s) = Σ_{retries} w · Σ_{e} left(e) + Σ_{r} weight(r)`, where `e` ranges over the present rows
+of the entity `E` a request entity `R` is keyed to, `left(e)` is the tries the counter of `e` has
+left, `r` ranges over the present rows of every entity, `weight(r)` is the sum over the `Enum`
+columns the layer adds of `rank(r.c)`, `rank(x)` is the length of the longest path from the value
+`x` along the arms that the stutters of the block's `.implements` write on that column, and `w`
+is one more than the weight of a new row of `R`. Each count of `left(e) ≥ k` and of `rank(r.c) ≥ j` is one condition, and `w` copies
+of a condition count it `w` times, so `v` is a sum of counts and a natural number.
+
+Why the check then passes, when it does: a send creates a row of `R`, which adds `w - 1`, and
+moves the counter of its row up one, which takes `w` off, so `v` falls by one; any other stutter
+that moves one row along an arm `x → y` of a graph with no cycle has
+`rank(y) < rank(x)`, since a longest path from `x` can start with that arm. This is an argument
+about when the derived `v` is a variant, not a premise of the transfer: R14′ and R15′ need a
+variant, and the search decides that this one is. A stutter that writes neither the request nor
+the counter, a retry that moves a row of `R` back along a cycle (the elaboration ranks a cycle
+as if its closing arm were not there), or a send that is not counted fails it with
+`RefinesVariant` and its trace, and nothing of `H`'s liveness transfers.
+
+The bound caps the requests sent. A stutter that loses a request for good is a stutter like
+another and lowers `v`. Once every try of a row is lost, that row stays where `H` can still
+commit `u`; a state where nothing else can move then fails the deadlock condition of R15′
+(`RefinesStuck`), and the variant has no part in it.
 
 **The liveness transfer (R14′, R15′).** `H`'s search for the transfer decides each of its
 `eventually` and `leads_to` properties under `WF_vars(Next)` alone

@@ -104,7 +104,7 @@ pub(super) fn process_refines_predicate(
                     },
                 ),
             },
-            "implements" | "by" | "commit" if overlay => {}
+            "implements" | "by" | "commit" | "retries" if overlay => {}
             "maps" if !overlay => {
                 let [PredicateArg::Ref(low), PredicateArg::Ref(high)] = cc.args.as_slice() else {
                     push_error(
