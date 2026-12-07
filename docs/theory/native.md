@@ -632,13 +632,17 @@ The cones the engine leaves to explicit BFS: a check no reader reads (`always`, 
 projection past 2^20 rows, a reduced cone whose reader would read an `S` action, a give-up
 (budget, cost guard, memory), and a failed certificate, which a `shadow` build turns into a
 panic. A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
-the engine decides it again without the guard (`targets.rs::ConePlan::run`); a run that ends
-within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
+the engine decides it again without the guard (`targets.rs::ConePlan::run`, and for the safety
+pass and the value-classes retry `TransitionSystem::decide_past_cost_cap` and
+`::from_set_past_cost_cap`); a run that ends within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
 `MOST_STATES` states; past them, where explicit BFS cannot end, the engine decides it, and
 `Shared::decide_on` decides the safety cone on that system from the set, with every check
 holding and none vacuous and the set's certificate in place of the closure check
 (`ClosureSkip::Set`). A safety cone that no entity cone shares is decided the same way past
-`MOST_STATES` (`TransitionSystem::decide_past_bfs`). A safety cone that may run up to symmetry
+`MOST_STATES` (`TransitionSystem::decide_past_bfs`), and at any count once its explicit run
+passes `COST_CAP`, as its own run, which reads the vacuity of its checks and of the cones it
+covers; within `MOST_STATES` and past 1,048,576 states its line prints the closure note an
+explicit run's line prints. A safety cone that may run up to symmetry
 or has a havoc split runs as without the engine. The engine also decides the rewritten cone of
 the value-classes retry ([cones.md](./cones.md#value-classes-of-an-undecided-safety-cone)).
 

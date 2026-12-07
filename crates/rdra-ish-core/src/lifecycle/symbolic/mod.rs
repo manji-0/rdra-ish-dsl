@@ -39,6 +39,7 @@ use certify::{certify, Failed};
 use learn::{reach, Reached};
 
 pub(crate) use decide::decide;
+pub(crate) use learn::GaveUp;
 pub(crate) use meter::last_held;
 
 /// The most projections the engine asks of the move generator on one system before it gives
@@ -163,17 +164,15 @@ fn certified(ts: &crate::lifecycle::TransitionSystem, reached: &Reached) -> Resu
     got
 }
 
-/// The engine's count of `ts`, plain or reduced, within a cone's budget and cost guard; `None`
-/// when it gave up. The value-classes retry reads it (`classes.rs`): the count of the cone
-/// before the rewrite, and whether the rewritten cone fits where the cone's run stopped. Its
+/// The engine's count of `ts`, plain or reduced, within a cone's budget and cost guard, or why
+/// it gave up. The value-classes retry reads it (`classes.rs`): the count of the cone before
+/// the rewrite, and whether the rewritten cone fits where the cone's run stopped. Its
 /// structures are held to `memory`, the run's pool, as a decided cone's are.
 pub(crate) fn count(
     ts: &crate::lifecycle::TransitionSystem,
     memory: Option<&'static crate::memory::MemoryPool>,
-) -> Option<u128> {
-    reach(ts, learn::Budget::run(usize::MAX), memory)
-        .ok()
-        .map(|r| r.count)
+) -> Result<u128, GaveUp> {
+    reach(ts, learn::Budget::run(usize::MAX), memory).map(|r| r.count)
 }
 
 /// The `shadow` twin of the engine: explicit BFS's run of the same system. The set holds every

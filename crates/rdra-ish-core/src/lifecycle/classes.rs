@@ -304,6 +304,8 @@ impl TransitionSystem {
     /// entity cone): decided when it finished within its budget, the set passed its
     /// certificate, and no reader found a violation or a vacuous check; else its count, when
     /// it finished the set, which it counts with the engine off (`RDRA_ISH_SYMBOLIC=0`) too.
+    /// With the engine on, a count its cost guard stopped sends the cone explicitly up to the
+    /// cost cap first (`FromSet::CostCap`).
     pub fn from_set(
         &self,
         sys: &TransitionSystem,
@@ -312,18 +314,41 @@ impl TransitionSystem {
     ) -> FromSet {
         // The count does not depend on `RDRA_ISH_SYMBOLIC`, so the line a retry prints does
         // not either: with the engine off the cone runs explicitly to the same count.
-        let Some(count) = super::symbolic::count(sys, caps.memory) else {
-            return FromSet::Unknown;
+        let count = match super::symbolic::count(sys, caps.memory) {
+            Ok(count) => count,
+            Err(why) => {
+                let cost = why == super::symbolic::GaveUp::Cost && super::symbolic::enabled();
+                return match super::targets::cost_cap(caps).filter(|_| cost) {
+                    Some(cap) => FromSet::CostCap(cap),
+                    None => FromSet::Unknown,
+                };
+            }
         };
         if !super::symbolic::enabled() {
             return FromSet::Counted(count);
         }
+        // The engine's run is the count's, under the same guard, so the guard does not stop it.
         let checks = super::explore::Checks::All;
         let caps = caps.until_all_violated();
         match super::symbolic::decide(self, sys, caps, &checks, targets, true) {
             Ok(d) => FromSet::Decided(d.count),
             Err(_) => FromSet::Counted(count),
         }
+    }
+
+    /// `sys`, a cone `from_set` sent past the cost cap (`FromSet::CostCap`), decided from the
+    /// symbolic engine's set without the cost guard, as `from_set` decides it: its count, or
+    /// `None` and the cone runs explicitly as when the engine gave up counting.
+    pub fn from_set_past_cost_cap(
+        &self,
+        sys: &TransitionSystem,
+        caps: Caps,
+        targets: &[super::Target],
+    ) -> Option<usize> {
+        let checks = super::explore::Checks::All;
+        let caps = caps.until_all_violated();
+        let decided = super::symbolic::decide(self, sys, caps, &checks, targets, false);
+        decided.ok().map(|d| d.count)
     }
 
     /// The engine's count of this system, plain or reduced, within a cone's budget; `None`
@@ -333,7 +358,7 @@ impl TransitionSystem {
         &self,
         memory: Option<&'static crate::memory::MemoryPool>,
     ) -> Option<u128> {
-        super::symbolic::count(self, memory)
+        super::symbolic::count(self, memory).ok()
     }
 }
 
@@ -348,6 +373,10 @@ pub enum FromSet {
     Counted(u128),
     /// The engine gave up counting.
     Unknown,
+    /// The engine's cost guard stopped the count. The cone runs explicitly up to this many
+    /// states (`cost_cap`); a run the cap stops (`ComponentRun::past_cost_cap`) is dropped,
+    /// and the cone goes to `TransitionSystem::from_set_past_cost_cap`.
+    CostCap(usize),
 }
 
 /// The `shadow` twin of the rewrite (`TransitionSystem::value_classes_cone`): `run`, a plain

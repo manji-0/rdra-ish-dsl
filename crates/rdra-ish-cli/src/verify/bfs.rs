@@ -6,10 +6,10 @@ use super::WholeRun;
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut, NotChecked, OrbitRun,
-    PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope, Selection, Severity, StateDiag,
-    StoredRun, Target, TargetExploration, TransitionSystem, Undecided, CLOSURE_MOVES,
-    CLOSURE_STATES,
+    Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut, NotChecked,
+    OrbitRun, PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope, Selection, Severity,
+    StateDiag, StoredRun, Target, TargetExploration, TransitionSystem, Undecided, CLOSURE_MOVES,
+    CLOSURE_STATES, MOST_STATES,
 };
 use rdra_ish_core::{in_parallel, ResolvedProgram, SemanticModel};
 use std::collections::BTreeSet;
@@ -722,11 +722,7 @@ impl BfsCone {
                         "stopped at the state cap (--max-states) or the memory limit".to_string(),
                     );
                 }
-                if let Closure::Skipped(ClosureSkip::Cap { .. }) = closure {
-                    notes.push(format!(
-                        "closure not checked: over {CLOSURE_STATES} states or {CLOSURE_MOVES} moves"
-                    ));
-                }
+                notes.extend(closure_note(closure, *states));
                 if let Some(why) = unchecked_proof {
                     notes.push(format!("not decided by proof: {why}"));
                 }
@@ -804,7 +800,13 @@ impl BfsCone {
                 };
                 match run {
                     Some(run) => run.line_noted(module, checks, jobs, Some(note)),
-                    None => run_line(module, checks, verdict, Some(*states as u64), &[note]),
+                    None => {
+                        let set = Closure::Skipped(ClosureSkip::Set);
+                        let notes: Vec<String> = std::iter::once(note)
+                            .chain(closure_note(&set, *states))
+                            .collect();
+                        run_line(module, checks, verdict, Some(*states as u64), &notes)
+                    }
                 }
             }
         }
@@ -901,6 +903,24 @@ fn closure_of(run: &ComponentRun) -> Closure {
         );
     }
     closure
+}
+
+/// The note of a run of `states` states whose closure check `closure` skipped past its cap. A
+/// run decided from the symbolic engine's set (`ClosureSkip::Set`) prints the note a complete
+/// explicit run of its count prints past `CLOSURE_STATES`, up to the `MOST_STATES` states one
+/// explicit run numbers; past them it prints none. Under `CLOSURE_STATES` states it prints
+/// none, though an explicit run past `CLOSURE_MOVES` moves would: the set does not count moves.
+fn closure_note(closure: &Closure, states: usize) -> Option<String> {
+    let past = match closure {
+        Closure::Skipped(ClosureSkip::Cap { .. }) => true,
+        Closure::Skipped(ClosureSkip::Set) => (CLOSURE_STATES + 1..=MOST_STATES).contains(&states),
+        Closure::Skipped(ClosureSkip::Incomplete)
+        | Closure::Checked { .. }
+        | Closure::Faults(_) => false,
+    };
+    past.then(|| {
+        format!("closure not checked: over {CLOSURE_STATES} states or {CLOSURE_MOVES} moves")
+    })
 }
 
 /// The run met the memory limit, maybe only because the runs beside it held the rest.
@@ -1117,7 +1137,9 @@ fn safety_cone(jobs: &[Job], at: usize) -> Option<&ConeSystem> {
 ///
 /// Before any explicit run, the symbolic engine decides a cone from its set when it counts it
 /// past the states explicit BFS numbers (`TransitionSystem::decide_past_bfs`), as it decides
-/// a shared cone (`Shared::decide_on`); that run gives no property its plain answer.
+/// a shared cone (`Shared::decide_on`); that run gives no property its plain answer. A cone
+/// its cost guard stops runs explicitly up to the cost cap first, and past it the engine
+/// decides it without the guard (`TransitionSystem::decide_past_cost_cap`).
 pub(super) fn bfs_cones(
     ts: &TransitionSystem,
     jobs: &[Job],
@@ -1160,19 +1182,74 @@ pub(super) fn bfs_cones(
             Vec::new(),
         )
     };
+    // The cone at `at` decided on `run`, its plain run under `caps` stopped once every check
+    // has failed.
+    let plain = |at: usize, caps: Caps, run: ComponentRun| -> Decided {
+        #[cfg(feature = "shadow")]
+        {
+            let me = cone(at).expect("a safety cone");
+            ts.value_classes_twin(
+                &me.cone,
+                me.targets.iter().map(|t| ts.target_seed(*t)),
+                Some(caps.until_all_violated()),
+                &run,
+            );
+        }
+        #[cfg(not(feature = "shadow"))]
+        let _ = caps;
+        let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
+        (verdict, vacuous, crowded(&run), Vec::new())
+    };
+    // The cone at `at` decided on `run`, its complete run, with the plain answers of the
+    // properties on its system.
+    let partnered = |at: usize, run: ComponentRun| -> Decided {
+        let plains = (partners[at].iter())
+            .map(|&k| (k, Plain::of(ts, property(k), &run)))
+            .collect();
+        let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
+        (verdict, vacuous, false, plains)
+    };
     // The cone decided from the symbolic engine's set, past the states explicit BFS numbers
     // (`TransitionSystem::decide_past_bfs`), with the vacuity of every check it holds, so of
     // the cones it covers too. A cone that may run up to symmetry or has a havoc split runs as
     // without the engine, as `Shared::decide_on` leaves it.
-    let from_set = |at: usize| -> Option<Decided> {
+    // A cone the engine's cost guard stopped (`Alone::CostCap`) runs explicitly up to the
+    // cost cap under `caps`: to the end when `to_end` (a run properties wait on, as `decide`
+    // runs it), else stopped once every check has failed. A run within the cap is the cone's
+    // run, unless it ran `to_end` and stopped at the memory limit, where the cone runs as
+    // without the engine. Past the cap the engine decides the cone without the guard
+    // (`TransitionSystem::decide_past_cost_cap`), with the vacuity of the checks of the cone
+    // and of the cones it covers. The engine runs under the pass's caps, also when the cone
+    // runs again alone.
+    let engine_caps = caps;
+    let from_set = |at: usize, caps: Caps, to_end: bool| -> Option<Decided> {
         let me = cone(at).expect("a safety cone");
         if symmetric[at] || me.havoc.is_some() {
             return None;
         }
         let targets: Vec<Target> = vacuous_targets(jobs, covers, at).collect();
-        let run = me.system.decide_past_bfs(ts, caps, &targets)?;
-        let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-        Some((verdict, vacuous, false, Vec::new()))
+        let on_set = |run: ComponentRun| {
+            let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
+            (verdict, vacuous, false, Vec::new())
+        };
+        let cap = match me.system.decide_past_bfs(ts, engine_caps, &targets) {
+            Alone::Decided(run) => return Some(on_set(*run)),
+            Alone::CostCap(cap) => cap,
+            Alone::Explicit => return None,
+        };
+        let capped = caps.with_states(cap);
+        let run = match to_end {
+            true => me.system.clone().run(capped),
+            false => me.system.clone().run(capped.until_all_violated()),
+        };
+        match (run.past_cost_cap(cap), to_end) {
+            (false, false) => return Some(plain(at, capped, run)),
+            (false, true) if run.complete => return Some(partnered(at, run)),
+            (false, true) => return None,
+            (true, _) => drop(run),
+        }
+        let run = me.system.decide_past_cost_cap(ts, engine_caps, &targets)?;
+        Some(on_set(run))
     };
     // A safety cone decides its checks alone, so it stops once every one has failed: a check
     // it holds is then violated, so neither vacuous nor covering another. Under
@@ -1186,16 +1263,7 @@ pub(super) fn bfs_cones(
             true => orbits(at, caps),
             false => {
                 let me = cone(at).expect("a safety cone");
-                let run = me.system.clone().run(caps.until_all_violated());
-                #[cfg(feature = "shadow")]
-                ts.value_classes_twin(
-                    &me.cone,
-                    me.targets.iter().map(|t| ts.target_seed(*t)),
-                    Some(caps.until_all_violated()),
-                    &run,
-                );
-                let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-                (verdict, vacuous, crowded(&run), Vec::new())
+                plain(at, caps, me.system.clone().run(caps.until_all_violated()))
             }
         };
         if let BfsCone::Ran { havoc: note, .. } = &mut verdict {
@@ -1203,7 +1271,8 @@ pub(super) fn bfs_cones(
         }
         (verdict, vacuous, crowded, plains)
     };
-    let alone = |at: usize, caps: Caps| from_set(at).unwrap_or_else(|| explicit(at, caps));
+    let alone =
+        |at: usize, caps: Caps| from_set(at, caps, false).unwrap_or_else(|| explicit(at, caps));
     // The verdict of the cone at `at`, the vacuous checks of it and of the cones it covers,
     // and the plain answers of the properties on its system, read off its run; the run is
     // dropped here.
@@ -1211,7 +1280,7 @@ pub(super) fn bfs_cones(
     // too: beside other runs it may stop where it completes alone, and the run after it
     // would then decide the cone where one job decides it on the complete run (claims N4, N17).
     let decide = |at: usize, caps: Caps| -> (BfsCone, Vec<Diag>, bool, Vec<(usize, Plain)>) {
-        if let Some(decided) = from_set(at) {
+        if let Some(decided) = from_set(at, caps, !partners[at].is_empty()) {
             return decided;
         }
         if partners[at].is_empty() {
@@ -1224,11 +1293,7 @@ pub(super) fn bfs_cones(
             let (verdict, vacuous, crowded, plains) = explicit(at, caps);
             return (verdict, vacuous, crowded || memory, plains);
         }
-        let plains = (partners[at].iter())
-            .map(|&k| (k, Plain::of(ts, property(k), &run)))
-            .collect();
-        let (verdict, vacuous) = safety_on(ts, jobs, covers, at, &run);
-        (verdict, vacuous, false, plains)
+        partnered(at, run)
     };
     let mut out: Vec<Option<BfsCone>> = jobs.iter().map(|_| None).collect();
     let mut found = Vec::new();
