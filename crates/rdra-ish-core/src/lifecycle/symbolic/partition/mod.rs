@@ -303,6 +303,13 @@ impl SymPartition {
         reference::check_cycle_blocks(self, &out);
         out
     }
+
+    /// Why the stores stopped after `refine` returned, as `refine` would have: `cycle_blocks`
+    /// makes maps in the store, and one made past `NODE_CAP` or the pool's refusal is `ZERO`,
+    /// so its blocks may miss some that loop. `None` while every map is right.
+    pub(crate) fn stopped(&self) -> Option<Stop> {
+        (self.rf.m.over || self.r.meter().over()).then(|| stop(&self.r))
+    }
 }
 
 /// The first partition's labels, each reachable row's projection onto the key numbered from

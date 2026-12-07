@@ -136,7 +136,7 @@ pub(crate) enum Twin {
     ValueClasses,
 }
 
-const TWINS: [(Twin, &str); 52] = [
+const TWINS: [(Twin, &str); 53] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),

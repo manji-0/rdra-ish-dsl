@@ -38,8 +38,19 @@ impl Classes {
         });
         let refined = started.elapsed();
         let stats = std::env::var_os("RDRA_ISH_SYMBOLIC_STATS").is_some();
-        let mut sym = match got {
-            Ok(sym) => sym,
+        // The read makes maps too (`SymPartition::stopped`): a store that stops there stops
+        // the route as the refinement's would, and the read is watched for the same reason.
+        let (got, seen) = match got {
+            Ok(mut sym) => {
+                let _label = crate::perf::label("S symbolic");
+                let (classified, read) =
+                    crate::memory::watch(|| Self::of_symbolic(ext, sub, &mut sym));
+                (classified.map(|c| (c, sym.count)), read)
+            }
+            Err(why) => (Err(why), seen),
+        };
+        let (classified, count) = match got {
+            Ok(got) => got,
             Err(why) => {
                 if stats {
                     let states = match why {
@@ -70,12 +81,8 @@ impl Classes {
                 };
             }
         };
-        let _label = crate::perf::label("S symbolic");
-        let classified = Self::of_symbolic(ext, sub, &mut sym);
-        let count = sym.count;
-        // The set and the partition's stores go before the stats line, which tells what they
-        // held at most.
-        drop(sym);
+        // The set and the partition's stores went with the read, before the stats line, which
+        // tells what they held at most.
         if stats {
             let classes = match &classified {
                 Classified::Classes(c) => c.reps.len().to_string(),
@@ -97,16 +104,17 @@ impl Classes {
     /// order of each block's least row in the engine's level order, which is its
     /// representative. The same classes as the explicit run's, with other numbers and
     /// representatives. A rise of a representative that enters two classes under the same
-    /// inputs makes it `Untrusted`, as in `draft`.
+    /// inputs makes it `Untrusted`, as in `draft`. `Err` when the partition's stores stopped
+    /// while the loop marks were read (`SymPartition::stopped`).
     pub(super) fn of_symbolic(
         ext: &Extended,
         sub: &TransitionSystem,
         sym: &mut crate::lifecycle::symbolic::partition::SymPartition,
-    ) -> Classified {
+    ) -> Result<Classified, crate::lifecycle::symbolic::NoPartition> {
         let raw = &ext.system;
         let n = usize::try_from(sym.count).expect("a count of S states fits usize");
         if !sub.reduction().is_some_and(|r| r.shrinks()) && sym.blocks == n {
-            return Classified::Nothing;
+            return Ok(Classified::Nothing);
         }
         let reps_of = sym.reps(sub.width);
         let mut class_of_block: HashMap<u32, u32> = HashMap::new();
@@ -119,7 +127,7 @@ impl Classes {
             reps.push(st);
         }
         if reps.len().saturating_mul(ext.obs_local.len()) > TLA_CELL_BUDGET {
-            return Classified::TooLarge;
+            return Ok(Classified::TooLarge);
         }
         let class = |sym: &crate::lifecycle::symbolic::partition::SymPartition, st: &[u8]| {
             class_of_block[&sym.block(st)]
@@ -163,7 +171,7 @@ impl Classes {
             eprintln!(
                 "warning: a rise of the symbolic partition is no function of its inputs; deciding the cone unreduced (a tool bug)"
             );
-            return Classified::Untrusted;
+            return Ok(Classified::Untrusted);
         }
         let mut loops = vec![false; reps.len()];
         if s_cycles(ext) {
@@ -188,13 +196,16 @@ impl Classes {
                 }
             }
         }
+        if let Some(stop) = sym.stopped() {
+            return Err(crate::lifecycle::symbolic::NoPartition::of(stop, sym.count));
+        }
         let classes = reps.len();
         let divergence = Divergence {
             classes,
             looping: loops.iter().filter(|l| **l).count(),
             ..Divergence::default()
         };
-        Classified::Classes(Arc::new(Classes {
+        Ok(Classified::Classes(Arc::new(Classes {
             reps,
             class_of,
             init,
@@ -205,7 +216,7 @@ impl Classes {
             loops,
             divergence,
             up_to_h: false,
-        }))
+        })))
     }
 
     /// The `shadow` twin of the symbolic route (docs/design/symbolic-engine.md, "Stage 3: the
@@ -266,11 +277,13 @@ impl Classes {
             sym.count,
             at()
         );
-        let Classified::Classes(got) = Self::of_symbolic(ext, sub, &mut sym) else {
-            panic!(
+        let got = match Self::of_symbolic(ext, sub, &mut sym) {
+            Ok(Classified::Classes(got)) => got,
+            Err(_) => return skipped(Twin::SymbolicPartition, Skip::Stopped),
+            Ok(_) => panic!(
                 "shadow: symbolic::partition: no classes from the set ({})",
                 at()
-            );
+            ),
         };
         // Each symbolic class's explicit class, through the blocks of the run's states.
         let mut to: Vec<Option<u32>> = vec![None; got.reps.len()];
