@@ -111,6 +111,15 @@ Decided 2026-12-06 (#256):
     beside the relations.
   - The vacuity of a rule or an `after` target (`VacuousRule`) is a reader too: it reads the
     premises' cells and the ends of the assert's steps.
+  - A reader of moves (the arms, the `after` assertions, the ends of an `after` step) reads
+    them group by group and, within a group, by the cells the moves write
+    (`View::each_move`): per group and written cells, on the projection onto the group's
+    reads, those cells and the reader's own. A successor differs from its source only on the
+    cells its move writes, so no reader needs the other cells. The arms read the existence and
+    the columns a transition or a choice sets, not the whole row (`arm_cells`). Read onto every
+    group's reads and every written slot at once, oidc-auth's `RequestAuthentication` at
+    `--instance-count 2` gave 7.5 M rows, past `ROW_CAP`, and its cone of 1.7 × 10^10 states
+    ran explicitly and did not finish in 90 s; read this way, the run ends in 6.4 s.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is

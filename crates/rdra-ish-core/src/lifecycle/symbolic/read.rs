@@ -24,7 +24,7 @@ use crate::lifecycle::diag::Diag;
 use crate::lifecycle::explore::{Checks, Ends, StoredRun};
 use crate::lifecycle::expr::{State, StateSlice};
 use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, Taken, ValueWitness, Witness};
-use crate::lifecycle::types::{ActId, EntId, Pred, Value, VarId};
+use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
 
 use super::learn::Reached;
@@ -262,10 +262,16 @@ impl<'a> View<'a> {
         Ok((cells, p.rows(root)))
     }
 
-    /// Each move of `act` from a state of R, read on the cells the action's groups read, the
-    /// cells it writes and `extra`: `f(source, binding, successor)` until it returns true.
-    /// Returns whether it did. A state's moves are those of its projection onto each group's
-    /// reads, the groups in order.
+    /// Each move of `act` from a state of R: `f(source, binding, successor)` until it returns
+    /// true. Returns whether it did. A state's moves are those of its projection onto each
+    /// group's reads, so the moves are read group by group, and within a group by the cells
+    /// they write: per group and written cells, on R's projection onto the cells the group
+    /// reads, those it writes and `extra`. `f` reads `extra`, the written cells and whether the
+    /// successor differs, which it can only on a written cell, so the cells outside that
+    /// projection, filled from an initial state, change nothing it returns. A move writes the
+    /// cells of its binding's slots, so a projection per written cells has fewer rows than one
+    /// onto every slot the action's moves write. A move two groups of one binding share
+    /// (`lift.rs`) may be read once per group.
     pub(super) fn each_move(
         &self,
         act: ActId,
@@ -274,36 +280,35 @@ impl<'a> View<'a> {
     ) -> Result<bool, Stop> {
         self.no_s_action(act);
         let a = &self.acts[act.index()];
-        if !a.any() {
-            return Ok(false);
-        }
-        let mut cells = a.reads.clone();
-        cells.extend_from_slice(&a.writes);
-        cells.extend_from_slice(extra);
         let mut key = Vec::new();
-        let mut seen: Vec<Mv> = Vec::new();
-        for s in self.states(&cells)? {
-            seen.clear();
-            for (g, by_key) in &a.groups {
-                key.clear();
-                key.extend(self.r.groups[*g].1.iter().map(|&c| s.0[c]));
-                let Some(moves) = by_key.get(&key[..]) else {
-                    continue;
-                };
-                for &mv @ (params, written, values) in moves {
-                    // Two ways of one binding can make the same move (`lift.rs`).
-                    if a.groups.len() > 1 {
-                        if seen.contains(&mv) {
+        for (g, by_key) in &a.groups {
+            let reads = &self.r.groups[*g].1;
+            let mut writes: Vec<&[usize]> = (by_key.values().flatten())
+                .map(|(_, written, _)| *written)
+                .collect();
+            writes.sort_unstable();
+            writes.dedup();
+            for w in writes {
+                let mut cells = reads.clone();
+                cells.extend_from_slice(w);
+                cells.extend_from_slice(extra);
+                for s in self.states(&cells)? {
+                    key.clear();
+                    key.extend(reads.iter().map(|&c| s.0[c]));
+                    let Some(moves) = by_key.get(&key[..]) else {
+                        continue;
+                    };
+                    for &(params, written, values) in moves {
+                        if written != w {
                             continue;
                         }
-                        seen.push(mv);
-                    }
-                    let mut t = s.clone();
-                    for (&c, &v) in written.iter().zip(values) {
-                        t.0[c] = v;
-                    }
-                    if f(&s, params, &t) {
-                        return Ok(true);
+                        let mut t = s.clone();
+                        for (&c, &v) in written.iter().zip(values) {
+                            t.0[c] = v;
+                        }
+                        if f(&s, params, &t) {
+                            return Ok(true);
+                        }
                     }
                 }
             }
@@ -332,11 +337,28 @@ fn pred_cells(ts: &TransitionSystem, binders: &[EntId], preds: &[&Pred]) -> Vec<
     out
 }
 
-/// The cells of `e`'s existence and of each of its columns.
-fn row_cells(ts: &TransitionSystem, e: EntId) -> Vec<usize> {
+/// The cells the arms of `e` read of a state and its successor (`guarded_arms_with`): every
+/// slot of `e`'s existence and of each column a transition or a choice on `e` sets. A chosen
+/// value's arm also asks whether the move wrote a column of its row, but a successor differs
+/// from its source only on the cells the move writes, which `each_move` reads anyway, so the
+/// other columns need not be read.
+fn arm_cells(ts: &TransitionSystem, e: EntId) -> Vec<usize> {
+    let mut vars: Vec<VarId> = Vec::new();
+    for action in &ts.actions {
+        for effect in &action.effects {
+            let (Effect::Transition { var, param, .. } | Effect::Choose { var, param, .. }) =
+                effect
+            else {
+                continue;
+            };
+            if action.params[usize::from(*param)].entity == e && !vars.contains(var) {
+                vars.push(*var);
+            }
+        }
+    }
     let mut out = Vec::new();
     cells_of(ts, ts.entity(e).exists, &mut out);
-    for &v in &ts.entity(e).columns {
+    for v in vars {
         cells_of(ts, v, &mut out);
     }
     out
@@ -424,7 +446,7 @@ pub(super) fn afters(v: &View, checks: &Checks) -> Result<(), Stop> {
 /// `state_model_findings`' arms of `e` on R: an arm never taken is a finding.
 pub(super) fn arms(v: &View, e: EntId) -> Result<Vec<ArmTaken>, Stop> {
     let ts = v.ts;
-    let cells = row_cells(ts, e);
+    let cells = arm_cells(ts, e);
     let stop = std::cell::Cell::new(None);
     let taken_by = |act: ActId, moves: &dyn Fn(&StateSlice, &StateSlice) -> bool| match v.each_move(
         act,
