@@ -62,6 +62,7 @@ not (
       | test(=safety_and_property_passes_stop_where_they_stop_one_at_a_time)))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::oracle::can_reach_and_deadlocks_agree_with_a_naive_oracle))
   | (binary_id(rdra-ish-core) & test(=lifecycle::explore::edges::tests::edge_numbers_past_u32_widen_and_read_back))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::explore::step_cache::tests::the_cache_hands_on_the_moves_generated_uncached))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::havoc::the_havoc_split_keeps_every_verdict_of_microblog_oidc))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::per::per_builds_the_system_of_its_explicit_encoding_on_random_models))
   | (binary_id(rdra-ish-core) & test(=lifecycle::symbolic::tests::the_engine_moves_the_s_part_a_rise_changes))
@@ -77,7 +78,8 @@ not (
       | test(=a_native_verify_decides_the_safety_checks_without_tlc)
       | test(=a_rerun_cfg_named_like_a_property_module_leaves_that_cfg)
       | test(=symmetry_always_decides_entity_cones_the_memory_limit_stopped_at_any_jobs)
-      | test(=an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced)))
+      | test(=an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced)
+      | test(=the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers)))
   | (binary_id(rdra-ish-cli::engine_corpus) & test(=a_capped_graph_decides_nothing_the_full_graph_contradicts))
   | (binary_id(rdra-ish-cli::verify_havoc) & (
         test(=the_havoc_split_keeps_every_verdict_of_the_samples)
