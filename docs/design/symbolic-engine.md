@@ -841,6 +841,16 @@ explicit twin skips. The planted bug stops the walk at the trie's end even where
 source's and the successor's maps differ; the unit test, microblog-oidc and patent-ops catch
 it.
 
+The loop marks have one too. `SymPartition::cycle_blocks` keeps each silent event's memo of
+the cycle check (`Refine::cyc`) across the fixpoint's rounds: a round drops rows, which
+changes the set's nodes only above them, so a pair of nodes the round left alone answers from
+the memo. The reference in the same file runs each round whole on fresh memos, as the loop
+marks were read before, on a copy of the store, and `cycle_blocks` panics with
+`shadow: SymPartition::cycle_blocks:` unless the two mark the same blocks. A test build checks
+every call, and a `shadow` build counts them (`symbolic_loop_marks`). The planted bug leaves
+the `differs` bit out of the memo's key, so a row that moved to itself answers as one that
+moved to another row; the unit test and patent-ops catch it, and microblog-oidc does not.
+
 ### Lift
 
 `lift` runs S again explicitly to find a class move's S path (`lift.rs`), and it still does on
@@ -912,6 +922,27 @@ branch.
   the preimage took 82 s, and the 199,716,485-state S's 176 in 0.13 s. What is left is the
   loop marks' fixpoint (`cycle_blocks`): 22.3 s of `Charge`'s 24.1 s read and 5.0 s of the
   other's 5.2 s.
+
+- **The loop marks at three instances.** The same runs, each round on fresh memos (now the
+  twin) against each event's memo kept across rounds, release builds at 6f2a4ef6, one run
+  each. `Charge`'s fixpoint takes 20 rounds and `ChangeNotice`'s 9. Timed apart in a scratch
+  build, `Charge`'s first round costs what it did (1.9 s, 2.1 s before), and the 19 after it
+  take 1.2 s where they took 20.2 s: they answer most pairs from the memos. The memos end at
+  55 M entries of 16 bytes, which the meter does not count. Stdout is the same, and so are
+  the states and classes.
+  Two runs of the main build on `ChangeNotice` peaked at 3.7 and 3.9 GB, so the RSS columns
+  say only that the kept memos stay under the refinement's peak on these S.
+
+  | S | Read, fresh memos | Read, kept memos | Wall, fresh | Wall, kept | Max RSS, fresh | Max RSS, kept |
+  |---|---:|---:|---:|---:|---:|---:|
+  | clinic-ops `Charge` | 23.9 s | 4.7 s | 132 s | 112 s | 11.4 GB | 11.7 GB |
+  | food-permit-ops `ChangeNotice` | 5.2 s | 1.7 s | 75 s | 71 s | 3.7 GB | 3.3 GB |
+  | food-permit-ops `Inspection` | 2.4 s | 1.6 s | 64 s | 63 s | 4.0 GB | 3.9 GB |
+
+  Re-checking only the rows with a move into what the last round dropped, on fresh memos,
+  did not pay: in one scratch run, on a loaded machine, `Charge`'s fixpoint took 25.4 s
+  against 22.3 s. Likely the dropped rows' map costs as much to walk as the set's, though
+  they are few.
 
 ### What it unlocks
 
