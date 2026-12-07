@@ -167,8 +167,9 @@ Decided 2026-12-06 (#256):
     cost from above. Explicit BFS cannot end these cones, so no twin checks the four `ok`
     verdicts; `Investigation`'s count and state models match a run with the node cap raised
     to 40 M. `ClaimCase` gets past the invariant reader, and the arms reader reports an arm
-    never taken (`fallback=found_arm`, 29 s), which the two-instance run does not report; the
-    cone then runs explicitly, passes 20 GB and does not end in 300 s.
+    never taken (`fallback=found_arm`, 29 s); the cone then runs explicitly, passes 20 GB and
+    does not end in 300 s. At two instances the engine gives this cone up on cost and explicit
+    BFS, which ends, warns of no arm, so whether the arm is never taken at three is open.
   - No reader reads entity views, which `check`, `states` and the language server gather.
   - On a reduced cone the readers read the reduced run, as explicit BFS's readers do: R is
     the reduced run's set, with the S cells at their class's representative, and a move is
