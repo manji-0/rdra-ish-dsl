@@ -220,7 +220,9 @@
   13 s, where it printed nothing in 150 s. The engine's call budget grows with the states it
   has counted, from 50,000 calls to one per 5,000 states, up to 10 M, so that a cone too large
   for explicit BFS can finish; the cost guard still sends a smaller cone to explicit BFS when
-  that is faster. A reduction whose sub-lifecycle the engine counts past that limit without
+  that is faster. A cone the cost guard stops whose explicit run passes 8,000,000 states goes
+  back to the engine without the guard: clinic-ops' `--entity Room --instance-count 3` now
+  prints `result: ok` in 14 s, where it printed nothing in 95 s. A reduction whose sub-lifecycle the engine counts past that limit without
   classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
   explicitly until it stops there. A cone up to that count prints what it printed before.
 - `verify`'s symbolic engine counts its own memory in `--memory`, in the pool explicit BFS
