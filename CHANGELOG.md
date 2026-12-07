@@ -353,6 +353,15 @@
 
 ### Fixed
 
+- The walk that numbers the first labels of an S partition read off the symbolic engine's set
+  now stops at the first label past the block limit and at the map store's stop, and its
+  tables are charged to `--memory` (`labels_mib` under `RDRA_ISH_SYMBOLIC_STATS`). It used to
+  run to its end before the labels were compared with the limit, outside the pool: on
+  oidc-auth at two instances, `--entity AuthorizationRequest` passed 24 GiB under
+  `--memory 16GiB` in 30 s, and the whole model reached 61.5 GB in 240 s. That S now ends
+  `TooLarge` in 1.3 s holding 102 MiB. The whole model holds what it holds with the engine off
+  (21.9 GiB at 540 s, against 20.7 GiB with `RDRA_ISH_SYMBOLIC=0`); the rest past
+  `--memory` is explicit BFS's memory outside its stores (#237).
 - `verify` no longer panics with "edges fit in u32" when one BFS run passes 2^32 moves
   (#699). A run keeps each state's first edge, its parent edge and its orbit self-edges as
   `u32` until an edge number passes `u32::MAX`, then widens them to `u64`, a buffer segment at

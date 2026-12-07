@@ -11,6 +11,7 @@ use crate::lifecycle::narrow::{id32, id8};
 use crate::lifecycle::types::ActId;
 
 use super::learn::Reached;
+use super::meter::{boxed, table_with, Part, Slot};
 
 mod ops;
 mod store;
@@ -325,6 +326,95 @@ impl SymPartition {
     }
 }
 
+/// The first partition's labels, each reachable row's projection onto the key numbered from
+/// 1, and the map of each engine node under a prefix of the key, made in `Refine::m`. Its
+/// tables are charged to the meter as they grow (`Part::Labels`), and the walk stops at the
+/// first label past `most`, at the store's stop (`Maps::over`), or at the meter's refusal:
+/// past any of them `refine` would stop anyway, so walking on only holds more.
+struct Labels {
+    key_at: Vec<bool>,
+    most: usize,
+    of: FastMap<Vec<u8>, u32>,
+    memo: FastMap<(u32, Vec<u8>), u32>,
+    /// The bytes of the prefixes `of` and `memo` hold as keys.
+    heap: u64,
+    slot: Slot,
+}
+
+impl Labels {
+    /// Charges the tables as they will be with `prefix` held once more, before they grow or
+    /// every `CHECK_EVERY` entries.
+    fn charge(&mut self, prefix: &[u8], r: &Reached) -> Result<(), Stop> {
+        self.heap += boxed(prefix.len());
+        let (of, memo) = (&self.of, &self.memo);
+        let due = of.len() == of.capacity()
+            || memo.len() == memo.capacity()
+            || (of.len() + memo.len()).is_multiple_of(CHECK_EVERY);
+        if !due {
+            return Ok(());
+        }
+        let bytes = table_with::<(Vec<u8>, u32)>(of.len(), of.capacity(), 1)
+            + table_with::<((u32, Vec<u8>), u32)>(memo.len(), memo.capacity(), 1)
+            + self.heap;
+        match self.slot.set(bytes) {
+            true => Ok(()),
+            false => Err(stop(r)),
+        }
+    }
+
+    /// The map of engine node `n` at `lvl` under `prefix`, the key's values above it.
+    fn walk(
+        &mut self,
+        r: &Reached,
+        rf: &mut Refine,
+        n: u32,
+        lvl: usize,
+        prefix: &mut Vec<u8>,
+    ) -> Result<u32, Stop> {
+        // Engine nodes: 0 empty, 1 the one row.
+        if n == 0 {
+            return Ok(0);
+        }
+        if let Some(x) = self.memo.get(&(n, prefix.clone())) {
+            return Ok(*x);
+        }
+        let kids: Vec<u32> = r.mdd.kids(n).to_vec();
+        let mut ch = Vec::with_capacity(kids.len());
+        for (v, k) in kids.into_iter().enumerate() {
+            if self.key_at[lvl] {
+                prefix.push(id8(v));
+            }
+            let x = match (lvl, k) {
+                (_, 0) => 0,
+                (0, _) => match self.of.get(prefix.as_slice()) {
+                    Some(x) => *x,
+                    None => {
+                        if self.of.len() >= self.most {
+                            return Err(Stop::Blocks);
+                        }
+                        self.charge(prefix, r)?;
+                        let label = id32(self.of.len()) + 1;
+                        self.of.insert(prefix.clone(), label);
+                        label
+                    }
+                },
+                _ => self.walk(r, rf, k, lvl - 1, prefix)?,
+            };
+            if self.key_at[lvl] {
+                prefix.pop();
+            }
+            ch.push(x);
+        }
+        let out = rf.m.mk(lvl, &ch);
+        if rf.m.over {
+            return Err(stop(r));
+        }
+        self.charge(prefix, r)?;
+        self.memo.insert((n, prefix.clone()), out);
+        Ok(out)
+    }
+}
+
 /// Why `refine` stopped.
 pub(crate) enum Stop {
     /// The map store passed `NODE_CAP`.
@@ -452,64 +542,17 @@ pub(super) fn refine(
     for &c in key {
         key_at[r.level_of[c]] = true;
     }
-    let mut labels: FastMap<Vec<u8>, u32> = FastMap::default();
-    let mut memo: FastMap<(u32, Vec<u8>), u32> = FastMap::default();
-    #[allow(clippy::too_many_arguments)]
-    fn label(
-        r: &Reached,
-        rf: &mut Refine,
-        key_at: &[bool],
-        n: u32,
-        lvl: usize,
-        prefix: &mut Vec<u8>,
-        labels: &mut FastMap<Vec<u8>, u32>,
-        memo: &mut FastMap<(u32, Vec<u8>), u32>,
-    ) -> u32 {
-        // Engine nodes: 0 empty, 1 the one row.
-        if n == 0 {
-            return 0;
-        }
-        if let Some(x) = memo.get(&(n, prefix.clone())) {
-            return *x;
-        }
-        let kids: Vec<u32> = r.mdd.kids(n).to_vec();
-        let mut ch = Vec::with_capacity(kids.len());
-        for (v, k) in kids.into_iter().enumerate() {
-            if key_at[lvl] {
-                prefix.push(id8(v));
-            }
-            let x = match (lvl, k) {
-                (_, 0) => 0,
-                (0, _) => {
-                    let len = id32(labels.len()) + 1;
-                    *labels.entry(prefix.clone()).or_insert(len)
-                }
-                _ => label(r, rf, key_at, k, lvl - 1, prefix, labels, memo),
-            };
-            if key_at[lvl] {
-                prefix.pop();
-            }
-            ch.push(x);
-        }
-        let out = rf.m.mk(lvl, &ch);
-        memo.insert((n, prefix.clone()), out);
-        out
-    }
-    let mut p = label(
-        &r,
-        &mut rf,
-        &key_at,
-        r.root,
-        w - 1,
-        &mut Vec::new(),
-        &mut labels,
-        &mut memo,
-    );
-    drop(memo);
-    let mut blocks = labels.len();
-    if blocks > most_blocks {
-        return Err(Stop::Blocks);
-    }
+    let mut labels = Labels {
+        key_at,
+        most: most_blocks,
+        of: FastMap::default(),
+        memo: FastMap::default(),
+        heap: 0,
+        slot: r.meter().slot(Part::Labels),
+    };
+    let mut p = labels.walk(&r, &mut rf, r.root, w - 1, &mut Vec::new())?;
+    let mut blocks = labels.of.len();
+    drop(labels);
     // Nodes in the store after the last compaction.
     let mut live = 0usize;
     loop {
