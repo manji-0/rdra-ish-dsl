@@ -203,8 +203,8 @@ group per way its guards can hold (`symbolic/lift.rs`, `Kind::Lifted`):
   ways pass 64, or whose bindings times ways pass 4,096 (`MOST_PARTS`). The ways do not
   depend on the binding, so they are computed once per action.
 - **Labels.** A way's move is labelled with the action and the binding, as a group per
-  binding labels it. Two ways of one binding can make the same move, so `each_move` and
-  `most_moves` count a move once per state.
+  binding labels it. Two ways of one binding can make the same move, so `each_move` counts a
+  move once per state.
 - **What it gains.** These are calls and engine time at `RDRA_JOBS=1` with the split on
   demand, against one group per action, and engine peak RSS. The number in brackets is the
   same split taken from the start. The runs pass `--max-states 1000`, which changes which
