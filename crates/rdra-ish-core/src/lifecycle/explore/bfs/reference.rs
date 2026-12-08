@@ -1,8 +1,10 @@
 //! The reference twins of `observe`'s two shortcuts (#251, #275), as `observe` read a
 //! written slot before them. Under the `shadow` feature each shortcut is held to its twin.
 
+use std::collections::BTreeSet;
+
 use crate::lifecycle::expr::StateSlice;
-use crate::lifecycle::types::EntId;
+use crate::lifecycle::types::{EntId, Value};
 use crate::lifecycle::TransitionSystem;
 
 use super::EntityView;
@@ -84,4 +86,20 @@ pub(super) fn violated_rules(
         }
     }
     out
+}
+
+/// Per variable of `ts`, in `var_ids` order, how many distinct values its slots hold across
+/// `states`, read as `Bfs::growth` read them before `reached_values`: var by var, each state
+/// unpacked anew, the values gathered in a set.
+pub(super) fn reached_values(ts: &TransitionSystem, states: &super::States) -> Vec<usize> {
+    ts.var_ids()
+        .map(|v| {
+            let slots = ts.slots_of(&ts.var(v).kind);
+            let reached: BTreeSet<Value> = states
+                .iter()
+                .flat_map(|s| (0..slots).map(move |slot| s.get(ts, v, slot)))
+                .collect();
+            reached.len()
+        })
+        .collect()
 }

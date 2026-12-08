@@ -1,7 +1,7 @@
 //! The BFS itself: interning bindings, admitting states, and checking each move.
 
 use crate::lifecycle::narrow::id32;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::fasthash::FastMap;
 use crate::lifecycle::diag::{CapGrowth, Diag, StateDiag, VarSpread};
 use crate::lifecycle::expr::{State, StateSlice};
-use crate::lifecycle::types::{ActId, Domain, EntId, Value, VarKind};
+use crate::lifecycle::types::{ActId, Domain, EntId, VarKind};
 use crate::lifecycle::view::pattern_bound;
 use crate::lifecycle::TransitionSystem;
 use crate::memory::Charge;
@@ -191,6 +191,32 @@ fn expand_into(
         probes.number_bindings(numbering, moves, from);
         ends.push(moves.len());
     }
+}
+
+/// Per variable of `ts`, in `var_ids` order, how many distinct values its slots hold across
+/// `states`. One pass over the store, each row unpacked once into one buffer, marks each
+/// cell's values in a bitset of 256; a variable's count is the union over its cells. Read
+/// var by var, a state unpacked into a new allocation for each var, the same count took about
+/// 7% of an `--instance-count 3` run whose cones stop at a cap (`reference::reached_values`).
+fn reached_values(ts: &TransitionSystem, states: &States) -> Vec<usize> {
+    let width = states.width();
+    let mut seen = vec![[0u64; 4]; width];
+    let mut row = vec![0u8; width];
+    for i in 0..states.len() {
+        states.read_into(i, &mut row);
+        for (bits, &b) in seen.iter_mut().zip(&row) {
+            bits[usize::from(b >> 6)] |= 1 << (b & 63);
+        }
+    }
+    ts.var_ids()
+        .map(|v| {
+            let at = ts.offset(v);
+            let cells = &seen[at..at + ts.slots_of(&ts.var(v).kind)];
+            (0..4)
+                .map(|w| cells.iter().fold(0u64, |u, c| u | c[w]).count_ones() as usize)
+                .sum()
+        })
+        .collect()
 }
 
 /// Workers that expand chunks of states while the caller reads the chunks before them. A
@@ -1053,16 +1079,23 @@ impl<'t> Bfs<'t> {
     /// case of the edge that first reached each state.
     fn growth(&self) -> CapGrowth {
         let ts = self.ts;
+        let reached = reached_values(ts, &self.states);
+        #[cfg(feature = "shadow")]
+        {
+            let want = reference::reached_values(ts, &self.states);
+            assert!(
+                reached == want,
+                "shadow: Bfs::growth over {} states: values reached per var {reached:?}, \
+                 reference {want:?}",
+                self.states.len()
+            );
+            crate::shadow::compared(crate::shadow::Twin::CapGrowth);
+        }
         let mut vars: Vec<VarSpread> = ts
             .var_ids()
-            .map(|v| {
+            .zip(reached)
+            .map(|(v, reached)| {
                 let decl = ts.var(v);
-                let slots = ts.slots_of(&decl.kind);
-                let reached: BTreeSet<Value> = self
-                    .states
-                    .iter()
-                    .flat_map(|s| (0..slots).map(move |slot| s.get(ts, v, slot)))
-                    .collect();
                 let (name, range) = match &decl.kind {
                     VarKind::Now => ("now".to_string(), Some("clock".to_string())),
                     VarKind::Column { entity, .. } | VarKind::Prop { entity, .. } => {
@@ -1078,7 +1111,7 @@ impl<'t> Bfs<'t> {
                 };
                 VarSpread {
                     name,
-                    reached: reached.len(),
+                    reached,
                     domain: decl.domain.size(ts),
                     range,
                 }
