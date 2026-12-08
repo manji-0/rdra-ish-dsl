@@ -562,10 +562,11 @@ a variable order computed per system from the actions' read and write sets
 action's relation from the move generator, which is its only semantics: for each distinct
 projection of the set onto the cells a group reads (`Plan::reads`; a large action is learned
 one binding at a time on `TransitionSystem::step_cells`, and a binding one way its guard
-holds at a time, `symbolic/lift.rs`; a reduced cone through the reduced move function, with
-the class key, or, under `RDRA_ISH_SYMBOLIC_SPLIT=1`, a T action that can move the class on
-its own reads with its class part read off the rise table and joined to its raw relation,
-`symbolic/learn/split.rs`), it asks for the moves twice, with the other cells filled in two ways, and
+holds at a time, `symbolic/lift.rs`; a reduced cone through the reduced move function, its
+class moves on the class key, and a T action that can move the class on its own reads, with
+its class part read off the rise table and joined to its raw relation,
+`symbolic/learn/split.rs`, or under `RDRA_ISH_SYMBOLIC_SPLIT=0` on its reads plus the class
+key), it asks for the moves twice, with the other cells filled in two ways, and
 keeps them only when the two calls agree (the two-fill check, `symbolic/learn.rs`). When the
 engine finishes `R` within its call budget, its cost guard and the memory pool, `R` passes its
 certificate, and the readers decide every check of the cone with no finding, the cone runs no
