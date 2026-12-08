@@ -463,7 +463,8 @@ were kept. The marks are the same, only slower; the stats line says `memos_dropp
 pool takes the spare bytes back before it refuses a slot (`Meter::take_spare`), and the memos
 are dropped at their next charge, so a map store that fits without the memos never stops for
 them. Only when the round's maps themselves do not fit does the read stop
-(`SymPartition::stopped`).
+(`SymPartition::stopped`). The spare bytes still take room from the cones beside: one of them
+may be refused while the memos hold it, and runs again alone, with the same result.
 
 When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
 and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
@@ -966,7 +967,10 @@ branch.
   4.8 s and 4.8 s, wall 121 s and 126 s, max RSS 11.8 and 11.7 GB, stdout the same. At
   `--memory 2GiB` they still fit (`memos_dropped=0`, read 4.9 s). At `--memory 1400MiB` the
   pool refuses them (`memos_dropped=1`): the read takes 21.3 s, as each round on fresh memos
-  did, and stdout differs only in the memory the bounds line names.
+  did, and stdout is the same as main's at that `--memory`. Main there reads in 4.7 s and
+  peaks at 5.7 GB, this change at 5.8 GB: one round's fresh memos, uncounted, cost about what
+  the kept ones did, so the drop bounds what the pool counts, not the process's RSS. The fall
+  in RSS from the default `--memory` to 2 GiB is not this change's.
 
 ### What it unlocks
 
