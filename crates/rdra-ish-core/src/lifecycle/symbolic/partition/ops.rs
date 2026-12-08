@@ -2,9 +2,13 @@
 //! the preimage of a block map under a relation, the semi-naive step of `W`, and the cycle
 //! check of the loop marks.
 
+use std::hash::Hash;
+use std::sync::Arc;
+
 use crate::fasthash::FastMap;
 use crate::lifecycle::narrow::id32;
 
+use super::super::meter::{table_with, Meter, Part, Slot};
 use super::store::*;
 
 /// The signature refinement's state.
@@ -27,14 +31,17 @@ impl Refine {
         b: u32,
         lvl: usize,
         f: &mut dyn FnMut(&mut Sets, &mut Tuples, u32, u32) -> u32,
-        memo: &mut FastMap<(u32, u32), u32>,
+        memo: &mut impl Table<(u32, u32)>,
     ) -> u32 {
         if a == ZERO {
             // Leaf 0 of the partition: no state.
             return ZERO;
         }
-        if let Some(r) = memo.get(&(a, b)) {
-            return *r;
+        if self.m.over {
+            return ZERO;
+        }
+        if let Some(r) = memo.find(&(a, b)) {
+            return r;
         }
         let d = self.m.dom[lvl];
         let mut ch = Vec::with_capacity(d);
@@ -50,7 +57,7 @@ impl Refine {
             ch.push(r);
         }
         let r = self.m.mk(lvl, &ch);
-        memo.insert((a, b), r);
+        self.keep(memo, (a, b), r);
         r
     }
 
@@ -60,7 +67,7 @@ impl Refine {
         a: u32,
         b: u32,
         lvl: usize,
-        memo: &mut FastMap<(u32, u32), u32>,
+        memo: &mut impl Table<(u32, u32)>,
     ) -> u32 {
         if a == b || b == ZERO {
             return a;
@@ -69,8 +76,11 @@ impl Refine {
             return b;
         }
         let key = (a.min(b), a.max(b));
-        if let Some(r) = memo.get(&key) {
-            return *r;
+        if self.m.over {
+            return ZERO;
+        }
+        if let Some(r) = memo.find(&key) {
+            return r;
         }
         let d = self.m.dom[lvl];
         let mut ch = Vec::with_capacity(d);
@@ -82,7 +92,7 @@ impl Refine {
             });
         }
         let r = self.m.mk(lvl, &ch);
-        memo.insert(key, r);
+        self.keep(memo, key, r);
         r
     }
 
@@ -256,10 +266,74 @@ pub(super) struct Memo {
     pub(super) union: FastMap<(u32, u32), u32>,
 }
 
+/// A memo of the operations on maps: a plain table, or one charged to the meter (`Charged`).
+pub(super) trait Table<K> {
+    fn find(&self, key: &K) -> Option<u32>;
+    /// Remembers `value` for `key`; false, remembering nothing, when the meter refused the
+    /// table's growth.
+    fn put(&mut self, key: K, value: u32) -> bool;
+}
+
+impl<K: Hash + Eq> Table<K> for FastMap<K, u32> {
+    fn find(&self, key: &K) -> Option<u32> {
+        self.get(key).copied()
+    }
+
+    fn put(&mut self, key: K, value: u32) -> bool {
+        self.insert(key, value);
+        true
+    }
+}
+
+/// A memo charged to the meter as `Part::Marks` before its table grows, so the pool bounds
+/// it as it does the stores.
+pub(super) struct Charged<K> {
+    map: FastMap<K, u32>,
+    slot: Option<Slot>,
+}
+
+impl<K> Charged<K> {
+    pub(super) fn new(meter: Option<&Arc<Meter>>) -> Charged<K> {
+        Charged {
+            map: FastMap::default(),
+            slot: meter.map(|m| m.slot(Part::Marks)),
+        }
+    }
+}
+
+impl<K: Hash + Eq> Table<K> for Charged<K> {
+    fn find(&self, key: &K) -> Option<u32> {
+        self.map.get(key).copied()
+    }
+
+    fn put(&mut self, key: K, value: u32) -> bool {
+        let (len, cap) = (self.map.len(), self.map.capacity());
+        if len == cap {
+            let bytes = table_with::<(K, u32)>(len, cap, 1);
+            if !self.slot.as_mut().is_none_or(|s| s.set(bytes)) {
+                return false;
+            }
+        }
+        self.map.insert(key, value);
+        true
+    }
+}
+
 /// One silent event's memo of `Refine::cyc`, kept across the loop marks' rounds: per trie
 /// node, source map, and successor map with the bit `DIFFERS` set when the row already moved
 /// above.
-pub(super) type CycMemo = FastMap<(u32, u32, u32), u32>;
+pub(super) type CycMemo = Charged<(u32, u32, u32)>;
+
+impl Refine {
+    /// Remembers `r` for `key` in `memo`. A refusal of the memo's growth stops the store, as a
+    /// refusal of the store's own does (`Maps::over`): every map made from then on is wrong,
+    /// and the operations return at once.
+    fn keep<K>(&mut self, memo: &mut impl Table<K>, key: K, r: u32) {
+        if !memo.put(key, r) {
+            self.m.over = true;
+        }
+    }
+}
 
 /// Above every map node: the store stops at `NODE_CAP`.
 const DIFFERS: u32 = 1 << 31;
@@ -279,15 +353,18 @@ impl Refine {
         z: u32,
         lvl: usize,
         differs: bool,
-        memo: &mut CycMemo,
-        umemo: &mut FastMap<(u32, u32), u32>,
+        memo: &mut impl Table<(u32, u32, u32)>,
+        umemo: &mut impl Table<(u32, u32)>,
     ) -> u32 {
         if ps == ZERO || z == ZERO {
             return ZERO;
         }
         let key = (tn, ps, if differs { z | DIFFERS } else { z });
-        if let Some(r) = memo.get(&key) {
-            return *r;
+        if self.m.over {
+            return ZERO;
+        }
+        if let Some(r) = memo.find(&key) {
+            return r;
         }
         let d = self.m.dom[lvl];
         let identity = tn == END || self.tries[t].nodes[tn as usize].0 < lvl;
@@ -333,7 +410,7 @@ impl Refine {
             }
             self.m.mk(lvl, &ch)
         };
-        memo.insert(key, r);
+        self.keep(memo, key, r);
         r
     }
 }
