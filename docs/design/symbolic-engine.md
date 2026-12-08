@@ -11,7 +11,8 @@ numbers too, where its call budget grows with the count and a cone a later pass 
 (`shared`) is decided as well, as is a safety cone the safety pass runs alone. It keeps every
 decision it certifies, at any memory limit.
 `RDRA_ISH_SYMBOLIC=0` turns it off and leaves every cone to explicit BFS. Stage 3 reads
-the reduction's classes of an S past 4 M states off the engine's set. The later stages
+the reduction's classes of an S past 50,000 states off the engine's set, where its cost
+guard lets it. The later stages
 are design. The prototypes
 and their logs are recorded in #256 and in [Evidence](#evidence).
 
@@ -674,8 +675,9 @@ instances reach 6.2 × 10^12 states, and `reach` finishes that one in 0.6 to 0.8
 computes the partition from that set, so that no S run is explicit.
 
 Status: the refinement (`symbolic/partition/`), its `shadow` twin in `Classes::of`, and the
-route past `S_SYMBOLIC_STATES` are built. No sample's S takes the route at its `// expect`
-flags. [What it unlocks](#what-it-unlocks) says what still stops the samples at three
+route past `S_SYMBOLIC_STATES` under a cost guard are built. At their `// expect` flags
+clinic-ops, food-permit-ops and oidc-auth take the route for some S
+([Which route an S takes](#which-route-an-s-takes)). [What it unlocks](#what-it-unlocks) says what still stops the samples at three
 instances.
 
 ### What `Classes::of` computes, and what the cone reads
@@ -769,7 +771,17 @@ refinement finishes. Otherwise S runs again explicitly without the cap:
 - the engine gives up (budget, nodes, `Inexact`, `Class`) within `MOST_STATES` states;
 - the refinement's store passes 8 M nodes on a set within `MOST_STATES` states. The largest
   refinement that finished in the measurements below used 5,241,968 nodes, 28,928 blocks, in
-  2.8 s.
+  2.8 s;
+- the cost guard stops the engine or the refinement (`NoPartition::Cost`, `why=cost`). The
+  engine runs under the cones' guard (`learn::Budget::cost`, `over_cost`): it stops once its
+  projections and relations cost more than explicit BFS of the states it has counted. The
+  refinement of an S of at most `S_GUARDED_STATES` (4 M) states stops once its map stores,
+  counted over every round and compaction, have made one node per `S_STATES_PER_NODE` (2)
+  states and `S_NODE_SLACK` (50,000) more; on a larger S the refinement is not guarded. An S
+  the guard stops does not run explicitly without a cap: it runs explicitly up to
+  `S_GUARDED_STATES` (4 M) states, and an S past them takes the route again unguarded, as
+  every S past 4 M states did before the guard existed. Without that second stage, clinic-ops
+  `--entity Charge --instance-count 3` ran an S the guard stopped explicitly past 23 GB.
 
 Three outcomes need no explicit run, and give what the explicit route would give:
 
@@ -794,18 +806,59 @@ for the tables, where the explicit route stopped both at the state cap in about 
 cones at a time, the test reached 30 GB. With them, both S stop in 1.0 to 1.4 s, and the
 test takes 113 s and 1.4 GB, against 108 s and 1.7 GB on main.
 
-At the samples' default bounds the largest S has 2,153,635 states (clinic-ops), so
-`S_SYMBOLIC_STATES = 4,000,000` leaves every sample on the explicit route: its output is
-unchanged, and so are its wall time and RSS, since the engine never runs on an S within the
-cap. An earlier version ran the engine on every S first, which cost insurance-claim-ops 8 s
-(two S of 633,787 states at 4.3 s each). An S past the cap pays for 4 M explicit states
-before the engine starts. A model whose S passes 4 M states at default bounds takes the new
-route and may print other TLA+ tables than today.
+### Which route an S takes
 
-The owner accepted that case (2026-12-06): the counts stay, and class numbers,
-representatives, TLA+ tables and lifted traces may differ above the threshold.
-`RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=<states>` moves the threshold; `0` forces the route onto
-every S the engine finishes, which is how A1 is checked on the samples.
+`S_SYMBOLIC_STATES` is 50,000, and the cost guard above decides past it. Size alone does not
+separate the S the route wins on from those it loses on. Per S of the samples at their
+`// expect` flags, forced onto the route (`RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=0`) against
+explicit BFS of S, which leaves out the explicit partition after it:
+
+| sample | states | explicit BFS | engine and refinement | map nodes a state |
+|---|---|---|---|---|
+| clinic-ops | 2,153,635 | 1,313 ms | 175 ms | 0.18 |
+| food-permit-ops | 1,274,000 | 1,227 ms | 91 ms | 0.17 |
+| food-permit-ops | 314,692 | 187 ms | 57 ms | 0.51 |
+| clinic-ops | 85,154 | 57 ms | 46 ms | 0.60 |
+| food-permit-ops | 52,444 | 27 ms | 11 ms | 0.38 |
+| microblog-oidc | 708,940 | 925 ms | 2,748 ms | 14.7 |
+| insurance-claim-ops | 633,787 | 854 ms | 10.5 to 13.8 s, 4 s of it the engine | 6.1 to 12.1 |
+| insurance-claim-ops | 255,292 | 166 ms | 312 ms | 3.15 |
+| food-permit-ops | 82,135 | 61 ms | 240 ms | 8.09 |
+| clinic-ops | 55,419 | 33 ms | 92 ms | 4.05 |
+| microblog-oidc | 12,183 | 6 ms | 2,275 ms | 632 |
+
+The S the route wins on made at most 0.6 map nodes a state; those it loses on made 2 to 650.
+The engine's fixed cost, a few to 30 ms an S, is about what explicit BFS of an S of 50,000
+states costs, so an S within that stays explicit. An S past it pays for 50,000 explicit states
+before the engine starts, and an S the guard stops pays for the refinement up to the guard
+as well: microblog-oidc's S of 708,940 states stops after 0.2 to 0.3 s.
+
+Instructions retired at `RDRA_JOBS=1`, and max RSS, against the rule before the guard, one
+route past 4,000,000 states. The sample rows run `verify -o` at every `// expect` flag set of
+`samples.txt`; the last three run `verify --no-prove` (`--memory 16G`, `8G` for
+Investigation). `verify` prints the same bytes on each before and after:
+
+| run | before | after |
+|---|---|---|
+| clinic-ops | 129.1 G, 680 MB | 95.2 G (−26%), 109 MB |
+| food-permit-ops | 94.7 G, 637 MB | 59.5 G (−37%), 86 MB |
+| oidc-auth | 1,377 G | 1,215 G (−12%) |
+| oidc-auth `--instance-count 1 --prove` | 66.9 G, 370 MB | 36.5 G (−45%), 63 MB |
+| insurance-claim-ops | 435.4 G | 447.5 G (+2.8%) |
+| microblog-oidc | 89.2 G | 93.2 G (+4.4%) |
+| every sample run, summed | 2,366 G | 2,120 G (−10.4%) |
+| clinic-ops `--entity Charge --instance-count 2` | 43.2 G, 676 MB | 6.3 G (−85%), 64 MB |
+| insurance-claim-ops `--entity Investigation --instance-count 3` | 2,067 G, 1.63 GB | 1,940 G (−6.1%), 1.52 GB |
+| clinic-ops `--entity Charge --instance-count 3` | 3,955 G, 7.41 GB | 3,949 G (−0.2%), 7.38 GB |
+
+Of the 400 TLA+ and CFG files `-o` writes on the samples,
+one changes: food-permit-ops' `Cone_AfterAssert_SuspendBusiness_0.tla`, whose class tables
+list the same classes under other numbers. The owner accepted that (2026-12-06): the counts
+stay, and class numbers, representatives, TLA+ tables and lifted traces may differ on the
+route. An S that takes the route is not checked by the explicit route's per-edge checks
+([Fault checks and the certificate](#fault-checks-and-the-certificate)).
+`RDRA_ISH_SYMBOLIC_PARTITION_ABOVE=<states>` moves the threshold; `0` sends every S the
+engine finishes to the route, guarded, which is how A1 is checked on the samples.
 
 ### Fault checks and the certificate
 
@@ -1009,7 +1062,7 @@ guard stops every one of them in its early rounds.
 ### Build order
 
 1. Built: the refinement and its twin (`symbolic/partition/`, `Classes::symbolic_twin`).
-2. Built: the route past `S_SYMBOLIC_STATES` (4 M) with the engine on, with the
+2. Built: the route past `S_SYMBOLIC_STATES` (50,000) under its cost guard, with the engine on, with the
    `rise_function` check; the class moves read as sets, one walk per event, on up to 8
    threads. The rises stay per representative, which takes under a millisecond on
    clinic-ops' 52,717 classes.

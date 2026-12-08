@@ -378,41 +378,53 @@ impl Classes {
             })
         };
         // With the engine on, the explicit run stops past `s_symbolic_states()` states, and
-        // the partition of a larger S comes from the engine's set; when the engine gives up,
-        // S runs again without that cap (docs/design/symbolic-engine.md, "Stage 3: the
-        // partition"). An S within the cap runs as before.
-        let above = crate::lifecycle::symbolic::s_symbolic_states();
-        let probe = crate::lifecycle::symbolic::enabled() && (caps.states as u128) > above;
-        let (run, seen) = match probe {
-            false => run_of(caps),
-            true => {
-                let capped = Caps {
-                    states: usize::try_from(above).unwrap_or(usize::MAX),
-                    ..caps
-                };
-                let (run, seen) = run_of(capped);
-                let past_cap = !run.complete
-                    && (run.diags.iter())
-                        .any(|d| matches!(d.diag, StateDiag::StateCapReached { .. }));
-                if !past_cap {
-                    (run, seen)
-                } else {
-                    drop(run);
-                    match Self::symbolic(ext, &sub, above, caps) {
-                        Ok((classified, capped)) => {
-                            let ended = match clean && !capped {
-                                true => Ended::Clean,
-                                false => Ended::Stopped,
-                            };
-                            return (classified, ended);
-                        }
-                        // A refusal others' charges decided: the cone runs again alone, and
-                        // what it gives now is not cached (`Ended::Stopped`).
-                        Err(crowded) => clean &= !crowded,
-                    }
-                    run_of(caps)
+        // the partition of a larger S comes from the engine's set under its cost guard. When
+        // the guard stops it, S runs explicitly up to `s_guarded_states()` states, and past
+        // them the engine runs again unguarded. When the engine gives up, S runs again without
+        // a cap (docs/design/symbolic-engine.md, "Stage 3: the partition"). An S within the
+        // first cap runs as before.
+        let stages = [
+            (crate::lifecycle::symbolic::s_symbolic_states(), true),
+            (crate::lifecycle::symbolic::s_guarded_states(), false),
+        ];
+        let mut ran = None;
+        for (above, guard) in stages {
+            if !crate::lifecycle::symbolic::enabled() || (caps.states as u128) <= above {
+                break;
+            }
+            let capped = Caps {
+                states: usize::try_from(above).unwrap_or(usize::MAX),
+                ..caps
+            };
+            let (run, seen) = run_of(capped);
+            let past_cap = !run.complete
+                && (run.diags.iter()).any(|d| matches!(d.diag, StateDiag::StateCapReached { .. }));
+            if !past_cap {
+                ran = Some((run, seen));
+                break;
+            }
+            drop(run);
+            match Self::symbolic(ext, &sub, above, caps, guard) {
+                Ok((classified, capped)) => {
+                    let ended = match clean && !capped {
+                        true => Ended::Clean,
+                        false => Ended::Stopped,
+                    };
+                    return (classified, ended);
+                }
+                // The cost guard stopped the route: the next stage.
+                Err(symbolic::Fallback::Cost) => continue,
+                // A refusal others' charges decided: the cone runs again alone, and what it
+                // gives now is not cached (`Ended::Stopped`).
+                Err(symbolic::Fallback::Explicit { crowded }) => {
+                    clean &= !crowded;
+                    break;
                 }
             }
+        }
+        let (run, seen) = match ran {
+            Some(ran) => ran,
+            None => run_of(caps),
         };
         if !run.complete {
             #[cfg(test)]

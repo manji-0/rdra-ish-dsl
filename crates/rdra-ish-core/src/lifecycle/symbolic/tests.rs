@@ -777,6 +777,38 @@ fn the_partition_stops_numbering_labels_at_its_block_limit() {
     }
 }
 
+/// The refinement's cost guard stops it with `Stop::Cost` once its map stores, counted across
+/// rounds and compactions, made more nodes than it allows, and lets it finish, with the same
+/// blocks, under a guard past what it makes.
+#[test]
+fn the_partition_stops_at_its_cost_guard() {
+    use super::partition::{refine, refine_within, Stop};
+    use std::num::NonZeroU8;
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let rel = "samples/formal-verification/int_stock.rdra";
+    let root = crate::lifecycle::tests::repo_root();
+    let model = crate::load_project(&[root.join(rel)], None)
+        .unwrap_or_else(|e| panic!("{rel}: {e}"))
+        .model;
+    let bounds = Bounds::uniform(NonZeroU8::new(4).unwrap(), 5);
+    let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
+    let rises = vec![false; ts.action_ids().count()];
+    let set = || reach(&ts, budget, None).expect("within the budget");
+    let key: Vec<usize> = (0..set().level_of.len()).collect();
+    let Ok(whole) = refine(set(), &key, &rises, usize::MAX) else {
+        panic!("{rel}: the partition finishes");
+    };
+    let got = refine_within(set(), &key, &rises, usize::MAX, 2);
+    assert!(
+        matches!(got, Err(Stop::Cost)),
+        "{rel}: two nodes stop the refinement"
+    );
+    let Ok(guarded) = refine_within(set(), &key, &rises, usize::MAX, 1 << 30) else {
+        panic!("{rel}: a guard past what it makes lets the refinement finish");
+    };
+    assert_eq!(guarded.blocks, whole.blocks, "{rel}");
+}
+
 /// A Panel of `k` Bool columns, each set and cleared on its own, whose status goes from open
 /// to done once the last is set, and whose last column clears on an open Panel only; with
 /// `rules`, written to `name` in a scratch directory.
