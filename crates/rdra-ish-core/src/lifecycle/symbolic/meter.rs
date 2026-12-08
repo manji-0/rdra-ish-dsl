@@ -42,9 +42,12 @@ pub(super) enum Part {
     /// The partition's first labels and the memo of the walk that numbers them
     /// (`partition::Labels`).
     Labels,
+    /// The memos of the loop marks' cycle checks, unions and restrictions
+    /// (`SymPartition::cycle_blocks`).
+    Marks,
 }
 
-const PARTS: usize = 9;
+const PARTS: usize = 10;
 
 impl Part {
     pub(super) const ALL: [Part; PARTS] = [
@@ -57,6 +60,7 @@ impl Part {
         Part::Scratch,
         Part::Partition,
         Part::Labels,
+        Part::Marks,
     ];
 
     fn name(self) -> &'static str {
@@ -70,6 +74,7 @@ impl Part {
             Part::Scratch => "scratch",
             Part::Partition => "partition",
             Part::Labels => "labels",
+            Part::Marks => "marks",
         }
     }
 }
@@ -119,6 +124,21 @@ impl Meter {
     /// Whether the meter charges a pool, which then bounds what the structures hold.
     pub(super) fn pooled(&self) -> bool {
         self.charge.lock().expect("the meter's charge").is_some()
+    }
+
+    /// What the slots hold now.
+    #[cfg(test)]
+    pub(super) fn held(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    /// Gives back what the charge holds ahead of the slots (`Charge::cover`), so that the next
+    /// growth asks the pool.
+    #[cfg(test)]
+    pub(super) fn trim(&self) {
+        if let Some(charge) = self.charge.lock().expect("the meter's charge").as_mut() {
+            charge.shrink_to(self.total.load(Ordering::Relaxed));
+        }
     }
 
     /// The most bytes the slots held at once.

@@ -450,7 +450,12 @@ allocation, and dropping a structure gives its bytes back. The slots are:
 - the certificate's relations;
 - the partition's map, set and tuple stores (stage 3), checked at every 4,096 nodes or sets;
 - the partition's first labels and the memo of the walk that numbers them (`Labels`,
-  `labels_mib`), checked at every 4,096 entries.
+  `labels_mib`), checked at every 4,096 entries;
+- the loop marks' memos: each silent event's cycle-check memo, the union's and the
+  restriction's (`partition::ops::Charged`, `marks_mib`), each charged before its table
+  doubles. A refusal stops the partition's store as a refusal of its own growth does
+  (`Maps::over`), the operations return at once, and the read stops
+  (`SymPartition::stopped`).
 
 When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
 and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
@@ -473,7 +478,8 @@ than the engine's first tables, so there the engine gives up for memory and the 
 runs explicitly.
 
 **Not counted.** The readers' own projection diagrams and the memos of a projection, the
-certificate's memos, the refinement's memos (`apply2`, `pre`, `wstep`), its tries, the walks
+certificate's memos, the refinement's memos (`apply2`, `pre`, `wstep`; the loop marks' are
+counted), its tries, the walks
 that read the class moves (`PairWalk`), and the tables `of_symbolic` builds. The engine runs
 beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
 in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
@@ -844,8 +850,10 @@ it.
 The loop marks have one too. `SymPartition::cycle_blocks` keeps each silent event's memo of
 the cycle check (`Refine::cyc`) across the fixpoint's rounds: a round drops rows, which
 changes the set's nodes only above them, so a pair of nodes the round left alone answers from
-the memo. The reference in the same file runs each round whole on fresh memos, as the loop
-marks were read before, on a copy of the store, and `cycle_blocks` panics with
+the memo. The memos are charged to the pool as they grow, and the read stops where the pool
+refuses them (see [The engine's own memory](#the-engines-own-memory)); the twin runs once the
+marks gave them back. The reference in the same file runs each round whole on fresh memos, as
+the loop marks were read before, on a copy of the store, and `cycle_blocks` panics with
 `shadow: SymPartition::cycle_blocks:` unless the two mark the same blocks. A test build checks
 every call, and a `shadow` build counts them (`symbolic_loop_marks`). The planted bug leaves
 the `differs` bit out of the memo's key, so a row that moved to itself answers as one that
@@ -928,8 +936,7 @@ branch.
   each. `Charge`'s fixpoint takes 20 rounds and `ChangeNotice`'s 9. Timed apart in a scratch
   build, `Charge`'s first round costs what it did (1.9 s, 2.1 s before), and the 19 after it
   take 1.2 s where they took 20.2 s: they answer most pairs from the memos. The memos end at
-  55 M entries of 16 bytes, which the meter does not count. Stdout is the same, and so are
-  the states and classes.
+  55 M entries of 16 bytes. Stdout is the same, and so are the states and classes.
   Two runs of the main build on `ChangeNotice` peaked at 3.7 and 3.9 GB, so the RSS columns
   say only that the kept memos stay under the refinement's peak on these S.
 
@@ -943,6 +950,21 @@ branch.
   did not pay: in one scratch run, on a loaded machine, `Charge`'s fixpoint took 25.4 s
   against 22.3 s. Likely the dropped rows' map costs as much to walk as the set's, though
   they are few.
+
+- **The loop marks' memos in the pool.** `Charge` at three instances, release builds of
+  3282dd16 and of the change that charges the memos, two runs each at the default
+  `--memory` (20 GiB), one at 1400 MiB. The memos peak at 1.5 GiB of tables
+  (`marks_mib=1514.8`), so the most the engine held rises from 1.2 GiB to 1.7 GiB
+  (`held_mib`). At the default the pool has room: the second pair, at load 3, read in 4.8 s
+  and 4.8 s, ended in 114 s and 113 s, and peaked at 12.1 and 11.9 GB; stdout is the same.
+  At `--memory 1400MiB` the pool refuses the memos, the partition stops
+  (`no route why=memory`, `held_mib=1425.8`), and the cone runs unreduced: its explicit run
+  passes the cost cap at 8 M states and the engine gives up on nodes, where the main build
+  read the marks and ran reduced cones of 4.0 M and 4.6 M states. Stdout is the same as
+  main's there, since the sample's `Charge` scope checks nothing, and the process peaks at
+  4.6 GB against main's 5.7 GB. It still peaks
+  above the limit: the pool counts the engine's structures, not the refinement's uncounted
+  memos above, the explicit runs' own tables or the process's other memory.
 
 ### What it unlocks
 

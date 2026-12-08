@@ -345,7 +345,7 @@ fn the_engine_gives_up_when_its_pool_refuses_what_it_holds() {
             let most = alone.meter().most();
             for part in Part::ALL
                 .into_iter()
-                .filter(|p| !matches!(p, Part::Partition | Part::Labels))
+                .filter(|p| !matches!(p, Part::Partition | Part::Labels | Part::Marks))
             {
                 assert!(
                     alone.meter().peak_of(part) > 0,
@@ -1124,5 +1124,64 @@ fn the_loop_marks_stop_when_the_pool_refuses_their_maps() {
     assert!(
         lost > 0 && stopped >= lost,
         "{lost} lost, {stopped} stopped"
+    );
+}
+
+/// The loop marks' memos are charged to the pool as they grow (`Part::Marks`). Each run here
+/// has the room a charge beside it leaves, swept from none past the maps the marks make and
+/// their memos together, and its own charge holds nothing ahead, so maps and memos meet the
+/// pool as they grow. A run that stops stops for memory; one that does not reads the marks
+/// of a run with no pool; one with room for both does not stop; and one with room for the
+/// maps but not the memos stops, where uncharged memos let it finish past the pool.
+#[test]
+fn the_loop_marks_stop_when_the_pool_refuses_their_memos() {
+    use super::meter::Part;
+    use super::partition::{refine, Stop};
+    use crate::memory::{Charge, MemoryPool, MemorySize};
+    let budget = Budget::calls(super::CALL_BUDGET);
+    let mut stopped_for_memos = 0;
+    for k in [6, 9, 12] {
+        let ts = panel(&format!("memo_room_{k}"), k, "");
+        let rises = vec![false; ts.action_ids().count()];
+        for key in [vec![], vec![0]] {
+            let partition = |pool| {
+                let r = reach(&ts, budget, pool).expect("within the budget");
+                let Ok(p) = refine(r, &key, &rises, usize::MAX) else {
+                    panic!("Panel of {k}: the partition finishes");
+                };
+                p
+            };
+            let mut alone = partition(None);
+            let before = alone.meter().held();
+            let want = alone.cycle_blocks();
+            let maps = alone.meter().held() - before;
+            let memos = alone.meter().peak_of(Part::Marks);
+            assert!(
+                memos > 0,
+                "Panel of {k}, key {key:?}: the memos are charged"
+            );
+            drop(alone);
+            let steps = 16;
+            for i in 0..=steps + 2 {
+                let room = (maps + memos) * i / steps;
+                let size = MemorySize::from_bytes(1 << 40).unwrap();
+                let pool = MemoryPool::for_command(size, "--memory");
+                let mut p = partition(Some(pool));
+                p.meter().trim();
+                let _beside = Charge::hold(pool, pool.left() - room).expect("the pool has it");
+                let got = p.loop_marks();
+                let at = format!("Panel of {k}, key {key:?}, room {room} for {maps} + {memos}");
+                match p.stopped() {
+                    None => assert_eq!(got, want, "{at}"),
+                    Some(Stop::Memory) => assert!(room < maps + memos, "{at}: stopped"),
+                    Some(_) => panic!("{at}: stopped for nodes"),
+                }
+                stopped_for_memos += usize::from(room >= maps && p.stopped().is_some());
+            }
+        }
+    }
+    assert!(
+        stopped_for_memos > 0,
+        "no run with room for the maps stopped for the memos"
     );
 }

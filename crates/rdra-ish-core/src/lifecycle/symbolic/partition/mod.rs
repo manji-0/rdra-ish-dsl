@@ -264,20 +264,31 @@ impl SymPartition {
     }
 
     /// The blocks that hold a cycle of silent moves between different states of the block.
+    pub(crate) fn cycle_blocks(&mut self) -> std::collections::BTreeSet<u32> {
+        let out = self.loop_marks();
+        #[cfg(any(test, feature = "shadow"))]
+        reference::check_cycle_blocks(self, &out);
+        out
+    }
+
+    /// `cycle_blocks`, unchecked.
     ///
     /// The rows that stay are the greatest set in which each row has a silent move to another
     /// row of its block in the set; each round drops the rows with no such move. A round
     /// changes the set only below the nodes it dropped rows from, so each event's memo of
     /// `Refine::cyc` is kept across rounds, and so are those of the union and the
-    /// restriction: a node pair a round leaves alone answers from the memo.
-    pub(crate) fn cycle_blocks(&mut self) -> std::collections::BTreeSet<u32> {
+    /// restriction: a node pair a round leaves alone answers from the memo. The memos are
+    /// charged to the meter as they grow (`Charged`); when it refuses them the store stops,
+    /// and so does the read (`stopped`).
+    pub(super) fn loop_marks(&mut self) -> std::collections::BTreeSet<u32> {
         let top = self.top();
         let silent: Vec<(usize, u32)> = (self.silent.iter())
             .map(|&t| (t, self.rf.tries[t].root))
             .filter(|&(_, root)| root != END)
             .collect();
-        let mut memos: Vec<CycMemo> = silent.iter().map(|_| CycMemo::default()).collect();
-        let (mut umemo, mut kept) = (FastMap::default(), FastMap::default());
+        let meter = Some(self.r.meter());
+        let mut memos: Vec<CycMemo> = silent.iter().map(|_| Charged::new(meter)).collect();
+        let (mut umemo, mut kept) = (Charged::new(meter), Charged::new(meter));
         let mut x = self.root;
         loop {
             let mut y = ZERO;
@@ -292,20 +303,20 @@ impl SymPartition {
                 &mut |_, _, x, y| if y != 0 { x } else { 0 },
                 &mut kept,
             );
-            if next == x {
+            if next == x || self.rf.m.over {
                 break;
             }
             x = next;
         }
+        drop((memos, umemo, kept));
         let mut out = std::collections::BTreeSet::new();
         self.leaves(x, top, &mut FastMap::default(), &mut out);
-        #[cfg(any(test, feature = "shadow"))]
-        reference::check_cycle_blocks(self, &out);
         out
     }
 
     /// Why the stores stopped after `refine` returned, as `refine` would have: `cycle_blocks`
-    /// makes maps in the store, and one made past `NODE_CAP` or the pool's refusal is `ZERO`,
+    /// makes maps in the store and memos charged beside them, and once the store passes
+    /// `NODE_CAP` or the pool refuses a map or a memo, every map made from then on is `ZERO`,
     /// so its blocks may miss some that loop. `None` while every map is right.
     pub(crate) fn stopped(&self) -> Option<Stop> {
         (self.rf.m.over || self.r.meter().over()).then(|| stop(&self.r))
