@@ -13,6 +13,11 @@ use scratch::scratch;
 
 /// Runs `args`; a `verify` runs with `--no-prove`, since no test here is about the proof.
 fn run(cwd: &Path, args: &[&str]) -> Output {
+    run_env(cwd, &[], args)
+}
+
+/// `run` with `env` set.
+fn run_env(cwd: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
     let (command, rest) = args.split_first().expect("a command");
     let no_prove: &[&str] = match *command {
         "verify" => &["--no-prove"],
@@ -21,6 +26,7 @@ fn run(cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
         .current_dir(cwd)
         .env("TMPDIR", Path::new(env!("CARGO_TARGET_TMPDIR")))
+        .envs(env.iter().copied())
         .arg(command)
         .args(no_prove)
         .args(rest)
@@ -442,10 +448,13 @@ fn a_bad_memory_value_is_a_manifest_error_with_its_line() {
 }
 
 /// Without `--with-tlc` BFS has all of `--memory`, and a cone past it leaves its findings
-/// undecided.
+/// undecided. The symbolic engine is off (`RDRA_ISH_SYMBOLIC=0`): it decides the Task cone
+/// from a set well under 1MiB and keeps that verdict at any `--memory` (#767), which
+/// `the_symbolic_engine_keeps_a_cone_explicit_bfs_stops_on_at_the_memory_limit` holds.
 #[test]
 fn verify_leaves_a_cone_past_its_bfs_share_undecided() {
-    let small = run(&repo(), &["verify", "--memory", "1MiB", FLAGS]);
+    let explicit = [("RDRA_ISH_SYMBOLIC", "0")];
+    let small = run_env(&repo(), &explicit, &["verify", "--memory", "1MiB", FLAGS]);
     let stdout = String::from_utf8_lossy(&small.stdout);
     let stderr = String::from_utf8_lossy(&small.stderr);
     assert!(small.status.success(), "{stdout}\n{stderr}");
@@ -464,8 +473,9 @@ fn verify_leaves_a_cone_past_its_bfs_share_undecided() {
         "{stderr}"
     );
 
-    let denied = run(
+    let denied = run_env(
         &repo(),
+        &explicit,
         &["verify", "--memory", "1MiB", "--deny-undecided", FLAGS],
     );
     assert_eq!(denied.status.code(), Some(1));
