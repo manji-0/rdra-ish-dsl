@@ -4,13 +4,14 @@
 
 ### Added
 
-- `RDRA_ISH_SYMBOLIC_SPLIT=1` (off by default) learns each T action of a reduced cone whose
-  steps can move the class on its own reads, and reads the class part of its moves off the
-  reduction's rise table ([the recanon split](docs/design/symbolic-engine.md#the-recanon-split)).
-  The engine asks far fewer projections of the move generator, with the same set and output. On
-  food-permit-ops at `--entity PermitApplication --instance-count 3` it decides the reduced
-  cone of 166,571,283 states that the call budget otherwise sends to explicit BFS: at
-  `RDRA_JOBS=1` the run takes 85 s at 3.3 GB peak, against 460 s at 17.7 GB without it.
+- `verify`'s symbolic engine learns each T action of a reduced cone whose steps can move the
+  class on its own reads, and reads the class part of its moves off the reduction's rise
+  table ([the recanon split](docs/design/symbolic-engine.md#the-recanon-split)). It asks far
+  fewer projections of the move generator, with the same set and output. On food-permit-ops
+  at `--entity PermitApplication --instance-count 3` it decides the reduced cone of
+  166,571,283 states that its call budget used to send to explicit BFS: at `RDRA_JOBS=1` the
+  run takes 85 s at 3.3 GB peak, where it took 460 s at 17.7 GB. `RDRA_ISH_SYMBOLIC_SPLIT=0`
+  learns each such action whole, on its reads plus the class key, as before.
 - Overlays with requests and bounded retry (second milestone of [layered
   lifecycles](docs/design/layered-lifecycles.md#milestone-2-requests-and-bounded-retry)): a
   request is an entity of the layer keyed to the app model's row, so a row can have several
@@ -431,12 +432,6 @@
 - Under `--with-tlc`, TLC also runs each cone the symbolic engine decides past 4,294,967,295
   states, and a TLC cone run has no state cap, so `verify --with-tlc` does not finish on such
   a model. Leave out `--with-tlc` there, or name the other cones with `--entity`.
-- `verify`'s symbolic engine stops on its call budget (`fallback=gave_up_budget` under
-  `RDRA_ISH_SYMBOLIC_STATS`) on two of food-permit-ops' reduced cones at
-  `--entity PermitApplication --instance-count 3`, so those cones run explicitly, and the run
-  takes about 245 s (460 s at `RDRA_JOBS=1`). The budget does not change in this release. With
-  `RDRA_ISH_SYMBOLIC_SPLIT=1` the engine decides the larger cone; the smaller one is read
-  again by a later pass and runs explicitly either way.
 
 ## v4.0.0 - 2026-11-30
 

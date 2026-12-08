@@ -32,11 +32,11 @@ use super::{projection, Event, GaveUp};
 /// One tuple of a relation: per support level, the value read (any for `None`) and written.
 type Tuple = Vec<(Option<u8>, u8)>;
 
-/// Whether the engine learns a reduced system's non-steady T actions split:
-/// `RDRA_ISH_SYMBOLIC_SPLIT=1`. Off by default.
+/// Whether the engine learns a reduced system's non-steady T actions split: by default, unless
+/// `RDRA_ISH_SYMBOLIC_SPLIT=0` keeps each recanon group whole, for comparing and debugging.
 pub(in crate::lifecycle::symbolic) fn on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RDRA_ISH_SYMBOLIC_SPLIT").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| std::env::var_os("RDRA_ISH_SYMBOLIC_SPLIT").is_none_or(|v| v != "0"))
 }
 
 /// What the split reads of a reduced system.

@@ -1473,7 +1473,7 @@ a group's read cells was asked of the move generator (`Reached::asked`). The fil
 - **`Local`**: an action's list of moves, each a binding and the cells it writes, depends
   only on the state's values on the action's read cells. In the code these cells are
   `Plan::reads` (the step cache's key), plus the class key for a group of a reduced system
-  that applies `recanon`. Under `RDRA_ISH_SYMBOLIC_SPLIT=1` such an action's group reads
+  that applies `recanon`, which `RDRA_ISH_SYMBOLIC_SPLIT=0` keeps. By default such an action's group reads
   `Plan::reads` alone, and its class part is read off the rise table on the class key, under
   both fills, which must give the same part (`learn/split.rs`). The certificate does not check `Local`. The learner's two-fill
   check gives up on a projection whose two calls disagree on a cell outside it, and the

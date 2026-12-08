@@ -504,7 +504,9 @@ jobs:
           # 1.4): these runs, with it on, hold its set of each cone to explicit BFS's
           # (`symbolic_set`), and the readers of the cones it decides to explicit BFS's run
           # (`symbolic_readers`): min_card_unmet's two plain cones, and a reduced cone of
-          # cone_fold_key_dropped (`symbolic_reduced_readers`). The sample step below runs every
+          # cone_fold_key_dropped (`symbolic_reduced_readers`), whose non-steady T actions the
+          # engine learns split from their class part, as by default, each such set held to
+          # the one learned with each recanon group whole (`symbolic_recanon_split`). The sample step below runs every
           # sample with it too, reduced cones included. `RDRA_ISH_FORCE_SPLIT` has the engine
           # learn every action one binding at a time, so these readers and the certificate
           # read the groups per binding, which the samples' cones split only at higher bounds
@@ -524,17 +526,12 @@ jobs:
           # cone reads a rule. Explicit BFS cannot end there, so the readers' twin skips it.
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove --memory 256MiB crates/rdra-ish-cli/tests/fixtures/symbolic/guarded16.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
-          # Under `RDRA_ISH_SYMBOLIC_SPLIT=1` the engine learns the reduced cones' non-steady T
-          # actions split from their class part, and each such set is held to the one learned
-          # with each recanon group whole (`symbolic_recanon_split`).
-          RDRA_ISH_SYMBOLIC_SPLIT=1 RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish verify --no-prove crates/rdra-ish-cli/tests/engine_corpus/cone_fold_key_dropped.rdra 2>&1 >/dev/null \
-            | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           # A cone stopped at the state cap names what its states vary in, read off them in
           # one pass (`cap_growth`); no run above stops at a cap.
           RDRA_ISH_SHADOW_STATS=1 target/release/rdra-ish check --max-states 3 samples/formal-verification/order.rdra 2>&1 >/dev/null \
             | grep '^shadow: compared/skipped/stopped ' >> shadow-stats.txt || true
           cat shadow-stats.txt
-          test "$(wc -l < shadow-stats.txt)" -eq 17
+          test "$(wc -l < shadow-stats.txt)" -eq 16
           python3 - <<'EOF'
           import collections, re
           runs = []
