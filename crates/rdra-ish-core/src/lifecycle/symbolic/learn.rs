@@ -45,6 +45,9 @@ use super::order::{force, least};
 use super::saturate::{Rels, Sat};
 
 mod reference;
+mod split;
+
+pub(super) use split::{compose, Split};
 
 /// Why the engine gave up on a system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +146,9 @@ pub(super) struct Reached {
     pub(super) lifted: usize,
     /// The supports the cells were ordered by.
     pub(super) order: Order,
+    /// Whether the non-steady T actions were learned split (`split.rs`): their events'
+    /// relations are conjoined with their class part.
+    pub(super) split: bool,
 }
 
 impl Reached {
@@ -455,6 +461,8 @@ pub(super) struct Budget {
     pub(super) grows_to: u128,
     /// Whether the cost guard applies (`over_cost`) while the set holds at most `MOST_STATES`.
     pub(super) cost: bool,
+    /// Whether a reduced system's non-steady T actions are learned split (`split.rs`).
+    pub(super) split: bool,
 }
 
 impl Budget {
@@ -466,6 +474,7 @@ impl Budget {
             calls: super::CALL_BUDGET,
             grows_to: states as u128,
             cost: true,
+            split: split::on(),
         }
     }
 
@@ -484,6 +493,7 @@ impl Budget {
             calls,
             grows_to: 0,
             cost: false,
+            split: false,
         }
     }
 
@@ -515,7 +525,7 @@ fn asked_bytes(groups: &[Group]) -> u64 {
 }
 
 /// The bytes the rows of a projection of `n` rows of `len` values hold (`Mdd::rows`).
-fn rows_bytes(n: u128, len: usize) -> u64 {
+pub(super) fn rows_bytes(n: u128, len: usize) -> u64 {
     let n = u64::try_from(n).unwrap_or(u64::MAX);
     let slots = n
         .checked_next_power_of_two()
@@ -577,6 +587,8 @@ pub(super) fn reach_in(
     let got = reach_refined(ts, budget, refine, order, memory, seen);
     #[cfg(feature = "shadow")]
     reference::twin(ts, budget, order, &got);
+    #[cfg(feature = "shadow")]
+    reference::split_twin(ts, budget, refine, order, &got);
     got
 }
 
@@ -630,6 +642,21 @@ pub(super) fn reach_refined(
     };
     for g in &mut groups {
         layout.top_down(&mut g.reads);
+    }
+    // The split: each non-steady T action's group reads its own reads and asks the raw move
+    // generator, as a `Step` group, which may split by binding (`split.rs`).
+    let splits = (budget.split)
+        .then(|| Split::of(ts, &layout.level_of))
+        .flatten();
+    if let Some(sp) = &splits {
+        for g in &mut groups {
+            if let Kind::Recanon(act) = g.kind {
+                debug_assert!(sp.applies(act), "a recanon group's action is split");
+                g.kind = Kind::Step(act);
+                g.reads = own_reads(ts, act);
+                layout.top_down(&mut g.reads);
+            }
+        }
     }
     let (mut refined, mut lifted) = (0, 0);
     if refine == Refine::Always {
@@ -687,6 +714,8 @@ pub(super) fn reach_refined(
         heap: 0,
     };
     let (mut rels, mut roots) = (Rels::new(), Vec::new());
+    // The moves a split event's class part misses, of the last relations built (`split.rs`).
+    let mut fails: Vec<u32> = Vec::new();
     let (mut calls, mut rounds) = (0usize, 0usize);
     let (mut recanon_calls, mut class_calls) = (0usize, 0usize);
     let mut relwork = 0u128;
@@ -796,6 +825,30 @@ pub(super) fn reach_refined(
             roots.push(relation(&mut rels, e, reads, &layout.level_of));
             refused(rels.report())?;
         }
+        if let Some(sp) = &splits {
+            let split_event =
+                |e: &Event| (groups[e.group].kind.act()).is_some_and(|a| sp.applies(a));
+            let events = &learner.events;
+            let fills = [&learner.fills[0][..], &learner.fills[1][..]];
+            let level_of = &layout.level_of;
+            let composed = compose(
+                ts,
+                sp,
+                &m,
+                cur,
+                level_of,
+                &mut rels,
+                events,
+                &split_event,
+                &roots,
+                fills,
+                &mut scratch,
+            )?;
+            refused(rels.report())?;
+            roots = composed.roots;
+            fails = composed.fails;
+            relwork += composed.work;
+        }
         scratch.set(0);
         cur = Sat::new(&rels, &roots, w, m.meter()).saturate(&mut m, cur);
         // The round's set is the only one kept: the sets saturation made on the way go, with
@@ -803,6 +856,11 @@ pub(super) fn reach_refined(
         let mut kept = [cur];
         m.collect(&mut kept);
         cur = kept[0];
+    }
+    // A state of the set that takes a move the class part misses has a class the tables do
+    // not hold, as the unsplit learner's `recanon` would find.
+    if (fails.iter()).any(|&f| !super::certify::image_empty(&m, &rels, cur, f)) {
+        return Err(GaveUp::Class);
     }
     let fill = learner.fills[0].clone();
     refused(scratch.set(m.walk_bytes::<(u32, Option<u128>)>()))?;
@@ -838,7 +896,19 @@ pub(super) fn reach_refined(
         refined,
         lifted,
         order,
+        split: splits.is_some(),
     })
+}
+
+/// The cells of `act`'s `Plan::reads`, ascending.
+fn own_reads(ts: &TransitionSystem, act: ActId) -> Vec<usize> {
+    let plan = &ts.plans()[act.index()];
+    let mut reads: Vec<usize> = (plan.reads.iter())
+        .flat_map(|&(at, len)| at..at + len)
+        .collect();
+    reads.sort_unstable();
+    reads.dedup();
+    reads
 }
 
 /// The set `root` of `m` projected onto `cells` (by descending level), in a diagram of its own;

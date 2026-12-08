@@ -129,6 +129,95 @@ fn saturation_reaches_the_explicit_closure() {
     }
 }
 
+/// A random relation over a random support of `doms`' levels, from the top down.
+fn random_rel(seed: &mut u64, doms: &[usize]) -> Rel {
+    let k = doms.len();
+    let mut levels: Vec<usize> = (0..k).filter(|_| below(seed, 2) == 0).collect();
+    if levels.is_empty() {
+        levels.push(below(seed, k));
+    }
+    levels.reverse();
+    let mut tuples: Vec<Vec<(Option<u8>, u8)>> = (0..1 + below(seed, 6))
+        .map(|_| {
+            (levels.iter())
+                .map(|&l| {
+                    let d = doms[l];
+                    let x = (below(seed, 4) > 0).then(|| below(seed, d) as u8);
+                    (x, below(seed, d) as u8)
+                })
+                .collect()
+        })
+        .collect();
+    tuples.sort_unstable();
+    tuples.dedup();
+    (levels, tuples)
+}
+
+/// The join of two relations (`Rels::conjoin`) makes the moves of the explicit join of their
+/// tuples, each level stepped by the relations whose support holds it: saturation under it
+/// reaches the explicit closure, on random relations over random domains.
+#[test]
+fn a_conjunction_makes_the_moves_both_relations_make() {
+    let mut seed = 11u64;
+    for case in 0..500 {
+        let k = 1 + below(&mut seed, 5);
+        let doms: Vec<usize> = (0..k).map(|_| 1 + below(&mut seed, 3)).collect();
+        let pairs: Vec<(Rel, Rel)> = (0..1 + below(&mut seed, 3))
+            .map(|_| (random_rel(&mut seed, &doms), random_rel(&mut seed, &doms)))
+            .collect();
+        let top_down: Vec<usize> = doms.iter().rev().copied().collect();
+        let all = every_row(&top_down);
+        let inits: Vec<Vec<u8>> = (0..1 + below(&mut seed, 2))
+            .map(|_| all[below(&mut seed, all.len())].clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        // Each pair joined explicitly: one tuple per pair of tuples that agree on the levels
+        // both read or write, over the union of their supports.
+        let joined: Vec<Rel> = (pairs.iter())
+            .map(|((la, ta), (lb, tb))| {
+                let mut levels: Vec<usize> = la.iter().chain(lb).copied().collect();
+                levels.sort_unstable_by(|x, y| y.cmp(x));
+                levels.dedup();
+                let mut tuples = Vec::new();
+                for x in ta {
+                    for y in tb {
+                        let at = |ls: &[usize], t: &[(Option<u8>, u8)], l| {
+                            ls.iter().position(|&m| m == l).map(|i| t[i])
+                        };
+                        let t: Option<Vec<(Option<u8>, u8)>> = (levels.iter())
+                            .map(|&l| match (at(la, x, l), at(lb, y, l)) {
+                                (Some(p), None) | (None, Some(p)) => Some(p),
+                                (Some((rx, wx)), Some((ry, wy))) if wx == wy => match (rx, ry) {
+                                    (None, r) | (r, None) => Some((r, wx)),
+                                    (Some(p), Some(q)) => (p == q).then_some((Some(p), wx)),
+                                },
+                                _ => None,
+                            })
+                            .collect();
+                        tuples.extend(t);
+                    }
+                }
+                (levels, tuples)
+            })
+            .collect();
+        let want = closure(&inits, &joined, k);
+        let mut m = Mdd::new(doms.clone());
+        let start = m.of_rows(&inits.iter().map(Vec::as_slice).collect::<Vec<_>>());
+        let mut r = Rels::new();
+        let mut memo = Default::default();
+        let roots: Vec<u32> = (pairs.iter())
+            .filter_map(|((la, ta), (lb, tb))| {
+                let (a, b) = (r.build(ta, la), r.build(tb, lb));
+                r.conjoin(a, b, &mut memo)
+            })
+            .collect();
+        let got = Sat::new(&r, &roots, k, None).saturate(&mut m, start);
+        let rows: BTreeSet<Vec<u8>> = m.rows(got).into_iter().collect();
+        assert_eq!(rows, want, "case {case}: {pairs:?} from {inits:?}");
+    }
+}
+
 /// The diagram's set operations on the rows they are given: union, projection, count.
 #[test]
 fn a_diagram_holds_the_rows_it_is_given() {
@@ -405,6 +494,10 @@ struct ReducedSeen {
     runs: usize,
     recanon: usize,
     class: usize,
+    /// The runs the engine learned again with the recanon split (`learn/split.rs`).
+    split: usize,
+    /// Of those, the runs whose split set the certificate fails without its class part.
+    needs_class: usize,
 }
 
 /// Holds the engine to each distinct complete reduced run of `ts`'s targets: the same count,
@@ -444,6 +537,32 @@ fn each_reduced_run(ts: &TransitionSystem, what: &str, seen: &mut ReducedSeen) {
         seen.runs += 1;
         seen.recanon += reached.recanon_calls;
         seen.class += reached.class_calls;
+        // Learned split, the set is the same set over the same cells, and certified.
+        let split = Budget {
+            split: true,
+            ..Budget::calls(super::CALL_BUDGET)
+        };
+        let got = reach(&run.system, split, None)
+            .unwrap_or_else(|why| panic!("{what}: the engine gave up split: {why:?}"));
+        assert_eq!(got.count, run.states.len() as u128, "{what}: split");
+        for i in 0..run.states.len() {
+            let s = run.states.get(i).expect("a stored state");
+            assert!(got.contains(&s.0), "{what}: split, state {i}");
+        }
+        assert_eq!(certify(&run.system, &got), Ok(()), "{what}: split");
+        if got.split {
+            assert_eq!(
+                got.recanon_calls, 0,
+                "{what}: a split cone asks no recanon group"
+            );
+            seen.split += 1;
+            // Read as raw moves alone, a rise that changes the S bytes leaves the set.
+            let mut raw = got;
+            raw.split = false;
+            if certify(&run.system, &raw).is_err() {
+                seen.needs_class += 1;
+            }
+        }
     }
 }
 
@@ -466,7 +585,7 @@ fn the_engine_reaches_what_a_reduced_run_reaches() {
         each_reduced_run(&ts, case, &mut seen);
     }
     assert!(seen.runs >= 5, "{} reduced runs", seen.runs);
-    assert!(seen.recanon > 0 && seen.class > 0);
+    assert!(seen.recanon > 0 && seen.class > 0 && seen.split > 0);
 }
 
 /// On food-permit-ops' cones of Inspection a T step moves the class to one whose
@@ -485,7 +604,7 @@ fn the_engine_moves_the_s_part_a_rise_changes() {
     let mut seen = ReducedSeen::default();
     each_reduced_run(&ts, "food-permit-ops, Inspection", &mut seen);
     assert!(
-        seen.runs >= 1 && seen.recanon > 0,
+        seen.runs >= 1 && seen.recanon > 0 && seen.needs_class > 0,
         "{} reduced runs",
         seen.runs
     );

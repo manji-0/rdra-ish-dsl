@@ -147,3 +147,74 @@ fn same(
     memo.insert((x, y), s);
     s
 }
+
+/// The `shadow` twin of the recanon split (`split.rs`): `reach` of `ts` with each non-steady
+/// T action learned whole, on its reads plus the class key with `recanon` (`Kind::Recanon`),
+/// under no call budget, held to `got`, the set learned split. Both are the least set closed
+/// under one relation, so when both finish they are one set over one order. A split set that
+/// gave up on a class, a cell read outside the reads or a value outside its domain where the
+/// reference finished, or one that finished where the reference gave up so, means the class
+/// part and the raw moves do not make the reduced moves.
+#[cfg(feature = "shadow")]
+pub(super) fn split_twin(
+    ts: &TransitionSystem,
+    budget: super::Budget,
+    refine: super::Refine,
+    order: super::Order,
+    got: &Result<super::Reached, super::GaveUp>,
+) {
+    use super::GaveUp;
+    if !budget.split || !ts.reduction().is_some_and(|r| r.rises()) {
+        return;
+    }
+    let bug = |why: &GaveUp| matches!(why, GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class);
+    match got {
+        Ok(_) => {}
+        Err(why) if bug(why) => {}
+        Err(_) => return,
+    }
+    let whole = super::Budget {
+        calls: crate::lifecycle::symbolic::MOST_CALLS,
+        grows_to: 0,
+        cost: false,
+        split: false,
+    };
+    let want = super::reach_refined(ts, whole, refine, order, None, &mut 0);
+    let names = || {
+        (ts.entities.iter())
+            .map(|e| e.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    match (got, &want) {
+        (Ok(r), Ok(w)) => {
+            assert!(
+                r.count == w.count,
+                "shadow: symbolic::recanon_split: the engine counted {} states of the cone over {:?} split, {} with each recanon group whole",
+                r.count,
+                names(),
+                w.count,
+            );
+            assert!(
+                r.top_first == w.top_first
+                    && same(&r.mdd, r.root, &w.mdd, w.root, &mut Default::default()),
+                "shadow: symbolic::recanon_split: the engine's set of the cone over {:?} split is not its set with each recanon group whole",
+                names(),
+            );
+            crate::shadow::compared(crate::shadow::Twin::SymbolicRecanonSplit);
+        }
+        (Err(why), Ok(w)) if bug(why) => panic!(
+            "shadow: symbolic::recanon_split: the engine gave up on the cone over {:?} split ({why:?}), which it finished with each recanon group whole at {} states",
+            names(),
+            w.count,
+        ),
+        (Ok(r), Err(why)) if bug(why) => panic!(
+            "shadow: symbolic::recanon_split: the engine finished the cone over {:?} split at {} states, where with each recanon group whole it gave up ({why:?})",
+            names(),
+            r.count,
+        ),
+        (Err(a), Err(b)) if bug(a) && a == b => {
+            crate::shadow::compared(crate::shadow::Twin::SymbolicRecanonSplit);
+        }
+        _ => {}
+    }
+}

@@ -4,6 +4,13 @@
 
 ### Added
 
+- `RDRA_ISH_SYMBOLIC_SPLIT=1` (off by default) learns each T action of a reduced cone whose
+  steps can move the class on its own reads, and reads the class part of its moves off the
+  reduction's rise table ([the recanon split](docs/design/symbolic-engine.md#the-recanon-split)).
+  The engine asks far fewer projections of the move generator, with the same set and output. On
+  food-permit-ops at `--entity PermitApplication --instance-count 3` it decides the reduced
+  cone of 166,571,283 states that the call budget otherwise sends to explicit BFS: at
+  `RDRA_JOBS=1` the run takes 85 s at 3.3 GB peak, against 460 s at 17.7 GB without it.
 - Overlays with requests and bounded retry (second milestone of [layered
   lifecycles](docs/design/layered-lifecycles.md#milestone-2-requests-and-bounded-retry)): a
   request is an entity of the layer keyed to the app model's row, so a row can have several
@@ -427,7 +434,9 @@
 - `verify`'s symbolic engine stops on its call budget (`fallback=gave_up_budget` under
   `RDRA_ISH_SYMBOLIC_STATS`) on two of food-permit-ops' reduced cones at
   `--entity PermitApplication --instance-count 3`, so those cones run explicitly, and the run
-  takes about 245 s. The budget does not change in this release.
+  takes about 245 s (460 s at `RDRA_JOBS=1`). The budget does not change in this release. With
+  `RDRA_ISH_SYMBOLIC_SPLIT=1` the engine decides the larger cone; the smaller one is read
+  again by a later pass and runs explicitly either way.
 
 ## v4.0.0 - 2026-11-30
 

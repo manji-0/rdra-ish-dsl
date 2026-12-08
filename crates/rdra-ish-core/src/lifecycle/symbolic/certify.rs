@@ -10,6 +10,11 @@
 //!    reduced system) was asked of the move generator, and its two calls passed the two-fill
 //!    check: `Reached::asked` holds a projection only once `Learner::learn` accepted it.
 //!
+//! 4. On a set learned with the recanon split (`learn/split.rs`), each split event's relation
+//!    is its raw relation conjoined afresh with its class part, read off the reduction's
+//!    tables on R's projection onto the class key, and no state of R takes a raw move into a
+//!    pair of key and written values the tables do not hold.
+//!
 //! Under 3, and since a step's moves depend only on the cells its group reads, the learned
 //! relation is the move generator's on R; with 1 and 2, R then holds every reachable state.
 //! proofs/lean/RdraIsh/SymbolicCert.lean proves both steps (`step_iff_learned`, `covers`), and
@@ -24,10 +29,12 @@
 //! explicitly, and a `shadow` build panics.
 
 use crate::fasthash::FastMap;
+use crate::lifecycle::narrow::id8;
 use crate::lifecycle::TransitionSystem;
 
-use super::learn::{projection, relation, Reached};
+use super::learn::{compose, projection, relation, Reached, Split};
 use super::mdd::{Mdd, EMPTY, ONE};
+use super::meter::Part;
 use super::saturate::{sources, Rels, IDENTITY};
 
 /// The condition a set failed.
@@ -39,6 +46,9 @@ pub(crate) enum Failed {
     Image(usize),
     /// A projection of the set onto a group's reads was not asked: the group's index.
     Asked(usize),
+    /// A state of the set takes a split move whose class the reduction's tables do not hold,
+    /// or the class part could not be built.
+    Class,
 }
 
 /// Checks the certificate of `reached`, the set the engine finished for `ts`.
@@ -56,6 +66,42 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
             root
         })
         .collect();
+    let (roots, fails) = match reached.split {
+        false => (roots, Vec::new()),
+        true => {
+            let level_of = &reached.level_of;
+            let sp = Split::of(ts, level_of).ok_or(Failed::Class)?;
+            let groups = &reached.groups;
+            let split_event =
+                |e: &super::learn::Event| groups[e.group].0.is_some_and(|a| sp.applies(a));
+            let (m, root, events) = (&reached.mdd, reached.root, &reached.events);
+            // The learner's two fills: an initial state, and every value moved up by one.
+            let fill = &reached.fill;
+            let up: Vec<u8> = (fill.iter().enumerate())
+                .map(|(c, &v)| id8((usize::from(v) + 1) % m.dom(level_of[c])))
+                .collect();
+            let mut scratch = reached.meter().slot(Part::Scratch);
+            let composed = compose(
+                ts,
+                &sp,
+                m,
+                root,
+                level_of,
+                &mut rels,
+                events,
+                &split_event,
+                &roots,
+                [fill, &up],
+                &mut scratch,
+            )
+            .map_err(|_| Failed::Class)?;
+            rels.report();
+            (composed.roots, composed.fails)
+        }
+    };
+    if (fails.iter()).any(|&f| !image_empty(&reached.mdd, &rels, reached.root, f)) {
+        return Err(Failed::Class);
+    }
     let mut within = Within {
         m: &reached.mdd,
         rels: &rels,
@@ -81,6 +127,17 @@ pub(super) fn certify(ts: &TransitionSystem, reached: &Reached) -> Result<(), Fa
         }
     }
     Ok(())
+}
+
+/// Whether the image of set `s` of `m` under relation `r` of `rels` is empty.
+pub(super) fn image_empty(m: &Mdd, rels: &Rels, s: u32, r: u32) -> bool {
+    let mut within = Within {
+        m,
+        rels,
+        memo: FastMap::default(),
+        subset: FastMap::default(),
+    };
+    within.image_within(s, r, EMPTY)
 }
 
 /// Whether the image of a set under a relation lies in another set, read on the diagram

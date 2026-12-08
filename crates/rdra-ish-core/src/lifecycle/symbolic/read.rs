@@ -162,6 +162,15 @@ impl<'a> View<'a> {
         );
     }
 
+    /// Whether `act` is learned split and `extra` holds an S cell.
+    fn reads_split_s(&self, act: ActId, extra: &[usize]) -> bool {
+        let Some(r) = self.ts.reduction() else {
+            return false;
+        };
+        let split = r.rises() && !r.skips(act) && !r.is_steady(act);
+        split && r.s_cells().iter().any(|c| extra.contains(c))
+    }
+
     /// R on `cells`: its distinct rows, each filled into a whole state.
     pub(super) fn states(&self, cells: &[usize]) -> Result<Vec<State>, Stop> {
         let (cells, rows) = self.project(cells)?;
@@ -219,6 +228,12 @@ impl<'a> View<'a> {
         mut f: impl FnMut(&StateSlice, &[u8], &StateSlice) -> bool,
     ) -> Result<bool, Stop> {
         self.no_s_action(act);
+        // A split action's moves here are its raw moves (`learn/split.rs`): their S cells are
+        // the source's, not the representative a move that changes the inputs enters. A
+        // reader that reads an S cell reads them on no projection here.
+        if self.r.split && self.reads_split_s(act, extra) {
+            return Err(Stop::Wide);
+        }
         let a = &self.acts[act.index()];
         let mut key = Vec::new();
         for (g, by_key) in &a.groups {
