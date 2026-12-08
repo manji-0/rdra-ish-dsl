@@ -302,6 +302,7 @@ pub(crate) fn s_partition(
         calls: S_CALL_BUDGET,
         grows_to: 0,
         cost: false,
+        split: false,
     };
     let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
         GaveUp::Memory => NoPartition::Memory,

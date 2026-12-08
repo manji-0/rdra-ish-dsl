@@ -90,6 +90,7 @@ impl Fallback {
             Fallback::Uncertified(Failed::Initial) => "uncertified_initial".into(),
             Fallback::Uncertified(Failed::Image(_)) => "uncertified_image".into(),
             Fallback::Uncertified(Failed::Asked(_)) => "uncertified_asked".into(),
+            Fallback::Uncertified(Failed::Class) => "uncertified_class".into(),
         }
     }
 }

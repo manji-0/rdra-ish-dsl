@@ -3,8 +3,8 @@
 <!-- constrained-by ../engine-agreement.md -->
 <!-- constrained-by ./cone-soundness.md -->
 
-Status (2026-12-06): stages 1.1 (#734), 1.2 (#737), 1.3 without the recanon split (#736,
-#743) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
+Status (2026-12-08): stages 1.1 (#734), 1.2 (#737), 1.3 (#736, #743; the recanon split
+behind `RDRA_ISH_SYMBOLIC_SPLIT=1`) and 1.4 (#741) are built (`crates/rdra-ish-core/src/lifecycle/symbolic/`), and the
 engine is on by default in `verify`: it decides plain and reduced cones, under a cost guard
 that a cone past `COST_CAP` explicit states lifts, past the 4294967295 states explicit BFS
 numbers too, where its call budget grows with the count and a cone a later pass reads
@@ -107,12 +107,11 @@ Decided 2026-12-06 (#256):
   This keying is built (stage 1.3), and the engine decides reduced cones from it (#743). On
   insurance-claim-ops' three largest reduced cones it
   asks 569 k to 605 k projections, 449 k to 503 k of them of the recanon groups, and the call
-  budget makes the engine give up on them in 54 to 156 ms. Splitting each recanon group into
-  the action's own reads (283 to 1,187 projections per cone) and a class part removes most of
-  those, but not enough: the steady T actions ask 75.8 k to 88.6 k projections and the class
-  moves 26.7 k to 31.2 k, so a split cone still asks about 104 k to 120 k, twice the budget.
-  The split also needs the relational product of a raw step and its recanon inside one event,
-  which `saturate.rs` does not build.
+  budget makes the engine give up on them in 54 to 156 ms. The split of each recanon group
+  into the action's own reads and a class part is built behind `RDRA_ISH_SYMBOLIC_SPLIT=1`
+  ([The recanon split](#the-recanon-split)). With it, four of insurance-claim-ops' reduced
+  cones finish within the call budget once the cost guard is lifted, and the largest still
+  passes it; the guard keeps sending all of them to explicit BFS, which is faster there.
 - **Readers.** Each reader runs its own code on the distinct projections of the set onto the
   cells it reads. A reader that reads edges uses the learned relations. The deadlock check
   (N14) is a backward closure on the learned relations, constrained to the reached set.
@@ -192,6 +191,60 @@ Decided 2026-12-06 (#256):
     (`drop_unreadable_checks`), and an S action writes no T entity. The deadlock check takes
     every relation, the class moves' and the recanon groups' included, as `leave_cells` takes
     every edge.
+
+### The recanon split
+
+<!-- constrained-by #soundness -->
+
+Under `RDRA_ISH_SYMBOLIC_SPLIT=1` (off by default) the engine learns each non-steady T action
+of a reduced cone in two parts (`learn/split.rs`):
+
+- **The raw part.** The action's group reads `Plan::reads` alone and asks the move generator
+  for its raw moves, with no `recanon`, as a `Step` group. It may split by binding and way
+  as any `Step` group does ([Groups per binding](#groups-per-binding)).
+- **The class part.** Per projection of the set onto the class key, and per values the raw
+  events write on the key's cells outside S, the S cells after the step: the representative
+  of `Reduction::recanon` when the input bytes change, the S cells as they were when they do
+  not. It is read off the reduction's tables, not asked of the move generator, with the cells
+  outside the key filled both ways the learner fills them; parts that differ mean the tables
+  read a cell outside the key, and the engine gives up (`GaveUp::Inexact`). The key's rows,
+  the parts and the join's memo are charged to `--memory` (`Part::Scratch`).
+- **The join.** An event that writes a key cell outside S has the join of its raw relation
+  and its class part as its relation (`Rels::conjoin`): each level of either support stepped
+  as the relation that holds it steps it, the two agreeing on the levels both hold. That is
+  the unsplit `Recanon` group's relation on every state of the set.
+- **A missing rise.** A pair of key projection and written values the rise table does not
+  hold has no move in the class part. Such a pair may never meet a reachable state, so the
+  engine does not give up while it learns. Once the set is closed it checks that no state of
+  the set takes a raw move into such a pair, and gives up with `GaveUp::Class` when one does,
+  as the unsplit learner's `recanon` would.
+- **The certificate** builds each split event's join again from the recorded moves and the
+  final set's key projection, and checks the missing pairs the same way (`Failed::Class`).
+  Condition 3 asks the raw groups' projections.
+- **The readers** read a split action's raw moves, whose S cells are the source's. A move
+  reader whose own cells hold an S cell of such an action stops the engine (`Stop::Wide`),
+  which also has `decide` try the cone again in the actions' order before it falls back;
+  none does on the samples at their `// expect` flags.
+- **The twin.** A `shadow` build learns every split cone again with each recanon group whole
+  and no call budget, and holds the sets to each other (`symbolic_recanon_split`). With the
+  representative left unwritten in the class part, it panics on food-permit-ops'
+  `PermitApplication` and `Inspection` cones at two instances.
+
+Measured on food-permit-ops `verify --entity PermitApplication --instance-count 3 --memory
+20GiB` at `RDRA_JOBS=1` (macOS, load 7 to 12 from other work):
+
+| | off | `RDRA_ISH_SYMBOLIC_SPLIT=1` |
+|---|---|---|
+| Reduced cone of 166,571,283 states | `gave_up_budget`, explicit | decided by the engine in 10.6 s, 21,098 projections |
+| Reduced cone of 877,301 states | `gave_up_budget`, explicit | `shared`, explicit |
+| Wall time | 459.7 s | 85.3 s |
+| Peak RSS | 17.7 GB | 3.3 GB |
+| stdout | | byte-identical |
+
+On the large cone the unsplit learner asks 1,334,384 projections (1,323,312 of the recanon
+groups) and decides it in 18.2 s once the budget is lifted; split, it asks 21,098 (6,424 of
+them of the class moves, five actions split by binding), under the budget of 50 k. The 877,301-state cone is read again by a later pass (`shared`),
+so it runs explicitly either way.
 
 ### Groups per binding
 
@@ -643,7 +696,8 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
       `scripts/symbolic-diff.sh` compares the output with the engine on and off on every sample
       and corpus case.
    3. **Reduced cones.** The reduced keying above, then the split of recanon groups. Built
-      without the split (#736, #743): with the engine on, a reduced cone the engine decides
+      (#736, #743), the split behind `RDRA_ISH_SYMBOLIC_SPLIT=1`
+      ([The recanon split](#the-recanon-split)): with the engine on, a reduced cone the engine decides
       with no finding skips explicit BFS, under [the cost guard](#the-cost-guard). Under
       `shadow` the readers of a reduced cone are counted apart (`symbolic_reduced_readers`).
    4. **Certificate and Lean proof.** Built (#741): `symbolic/certify.rs` and
@@ -1068,13 +1122,21 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
 
 ## Open questions
 
-- **The recanon split.** Measured with the budget lifted. On insurance-claim-ops' three
-  largest reduced cones the recanon groups ask 449 k to 503 k projections; their own reads
-  would need 283 to 1,187. The other groups stay: 75.8 k to 88.6 k for the steady T actions
-  and 26.7 k to 31.2 k for the class moves. A split cone would ask about 104 k to 120 k, still
-  past the budget of 50 k, so the split alone does not move these cones to the engine. On
-  food-permit-ops' cone of 138,298 states it would bring 67.7 k projections down to about 4.5 k.
-  Its cost in time is not measured: the relational product it needs is not built.
+- **The recanon split by default.** Built behind `RDRA_ISH_SYMBOLIC_SPLIT=1`
+  ([The recanon split](#the-recanon-split)). Whether it becomes the default is open.
+  On every sample at its `// expect` flags (104 runs) the output is byte-identical with
+  it on and off, and so is every cone's verdict but one, which it decides: food-permit-ops'
+  reduced cone of 138,298 states, in 103 ms, where the cost guard stopped the unsplit
+  learner. The cones the cost guard stops cost more before they stop, since they ask fewer
+  projections: on food-permit-ops up to 66 ms against 24 ms, within the noise of the run's
+  2 s. With the guard lifted (`RDRA_ISH_SYMBOLIC_COST_CAP=0`), four of insurance-claim-ops'
+  reduced cones (633,787 to 903,987 states) finish split in 2.9 to 3.5 s on 32.6 k to 32.7 k
+  projections (26.7 k of them of the class moves), where unsplit they pass the budget at
+  55 k projections with 40.8 k of them of the recanon groups; explicit BFS takes far less on
+  them, so the guard still sends them to it. Its largest reduced cone still passes the budget
+  split (51.8 k projections at 1.29 M states of the set).
+  `--entity Investigation --instance-count 3` has no reduced cone, and the other entities at
+  three instances run past an hour, so they are not measured.
 - **Building the relations once.** Each round builds every relation again from all its
   tuples (`learn::relation`). On clinic-ops' reduced cones of 8,723 states that takes about
   204 of their 250 ms: 20 k tuples over wide class keys, 15 rounds. Saturation takes 35 to
@@ -1087,4 +1149,6 @@ S past `MOST_STATES` now leaves its cone unreduced instead of running explicitly
 - **The call budget at three instances.** At `--entity PermitApplication --instance-count 3`
   the engine stops on its call budget (`fallback=gave_up_budget`) on two of food-permit-ops'
   reduced cones, which run explicitly; the run prints `result: ok` after about 205 s. The budget does not change in
-  this release (decision 7). Which change to the budget lets that cone finish is open.
+  this release (decision 7). Under `RDRA_ISH_SYMBOLIC_SPLIT=1` the larger cone stays under the
+  budget and the engine decides it ([The recanon split](#the-recanon-split)); the smaller one
+  is `shared` and runs explicitly either way.
