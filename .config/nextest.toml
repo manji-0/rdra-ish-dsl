@@ -81,7 +81,9 @@ not (
       | test(=an_s_past_the_states_bfs_numbers_leaves_its_cone_unreduced)
       | test(=the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers)
       | test(=the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numbers)
-      | test(=the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard)))
+      | test(=the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard)
+      | test(=the_symbolic_engine_decides_a_standalone_safety_cone_past_its_cost_cap_without_the_guard)
+      | test(=a_wf_run_on_the_reduced_cone_is_named_native_only)))
   | (binary_id(rdra-ish-cli::engine_corpus) & test(=a_capped_graph_decides_nothing_the_full_graph_contradicts))
   | (binary_id(rdra-ish-cli::verify_havoc) & (
         test(=the_havoc_split_keeps_every_verdict_of_the_samples)
@@ -128,6 +130,9 @@ not (
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::certify::every_cone_and_build_passes_its_certificate_on_the_whole_corpus))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::the_builder_agrees_with_the_reference_on_random_path_models_shard_0))
   | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reference::refines::checks_verify_leaves_to_the_refinement_hold_of_the_model))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::tests::vouch::no_counterexample_certificate_fires_on_the_samples))
+  | (binary_id(rdra-ish-core) & test(=lifecycle::tests::reduce::every_quotient_passes_the_checks_of_its_hypotheses))
+  | (binary_id(rdra-ish-syntax::roundtrip_generated) & test(=every_generated_ast_prints_to_text_that_parses_back_to_it))
 )
 """
 # Every failure, not only the first, and the slow tests again at the end of the log.
