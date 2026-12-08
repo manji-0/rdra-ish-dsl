@@ -285,6 +285,17 @@ impl Charge {
         charge.grow_to(bytes).then_some(charge)
     }
 
+    /// Raises the charge to `bytes` for data held outside a run, as `hold`; false, keeping the
+    /// charge, when the pool has less left.
+    pub(crate) fn hold_to(&mut self, bytes: u64) -> bool {
+        self.grow_to(bytes)
+    }
+
+    /// Whether `cover(bytes)` would be granted: the pool has what the charge lacks.
+    pub(crate) fn fits(&self, bytes: u64) -> bool {
+        bytes <= self.bytes || bytes - self.bytes <= self.pool.left()
+    }
+
     /// Lowers the charge to `bytes`, giving the rest back.
     pub(crate) fn shrink_to(&mut self, bytes: u64) {
         if bytes < self.bytes {

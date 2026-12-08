@@ -13,7 +13,7 @@ use crate::lifecycle::narrow::{id32, id8};
 use crate::lifecycle::types::ActId;
 
 use super::learn::Reached;
-use super::meter::{boxed, table_with, Part, Slot};
+use super::meter::{boxed, table, table_with, Part, Slot, Spare};
 
 mod ops;
 #[cfg(any(test, feature = "shadow"))]
@@ -45,6 +45,8 @@ pub(crate) struct SymPartition {
     pub(crate) blocks: usize,
     /// The engine's count of S's states.
     pub(crate) count: u128,
+    /// Whether the loop marks dropped their memos for want of room (`MarkMemos`).
+    pub(crate) memos_dropped: bool,
 }
 
 impl SymPartition {
@@ -264,43 +266,53 @@ impl SymPartition {
     }
 
     /// The blocks that hold a cycle of silent moves between different states of the block.
+    pub(crate) fn cycle_blocks(&mut self) -> std::collections::BTreeSet<u32> {
+        let out = self.loop_marks();
+        #[cfg(any(test, feature = "shadow"))]
+        reference::check_cycle_blocks(self, &out);
+        out
+    }
+
+    /// `cycle_blocks`, unchecked.
     ///
     /// The rows that stay are the greatest set in which each row has a silent move to another
     /// row of its block in the set; each round drops the rows with no such move. A round
-    /// changes the set only below the nodes it dropped rows from, so each event's memo of
-    /// `Refine::cyc` is kept across rounds, and so are those of the union and the
-    /// restriction: a node pair a round leaves alone answers from the memo.
-    pub(crate) fn cycle_blocks(&mut self) -> std::collections::BTreeSet<u32> {
+    /// changes the set only below the nodes it dropped rows from, so the memos are kept
+    /// across rounds (`MarkMemos`): a node pair a round leaves alone answers from them.
+    pub(super) fn loop_marks(&mut self) -> std::collections::BTreeSet<u32> {
         let top = self.top();
         let silent: Vec<(usize, u32)> = (self.silent.iter())
             .map(|&t| (t, self.rf.tries[t].root))
             .filter(|&(_, root)| root != END)
             .collect();
-        let mut memos: Vec<CycMemo> = silent.iter().map(|_| CycMemo::default()).collect();
-        let (mut umemo, mut kept) = (FastMap::default(), FastMap::default());
+        let mut memos = MarkMemos::new(silent.len(), self.r.meter().spare(Part::Marks));
         let mut x = self.root;
         loop {
+            memos.round();
             let mut y = ZERO;
-            for (&(t, root), memo) in silent.iter().zip(&mut memos) {
-                let c = (self.rf).cyc(t, root, x, x, top, false, memo, &mut umemo);
-                y = self.rf.union(y, c, top, &mut umemo);
+            for (i, &(t, root)) in silent.iter().enumerate() {
+                let (memo, umemo) = (&mut memos.cyc[i], &mut memos.union);
+                let c = (self.rf).cyc(t, root, x, x, top, false, memo, umemo);
+                y = self.rf.union(y, c, top, umemo);
+                memos.charge();
             }
             let next = self.rf.apply2(
                 x,
                 y,
                 top,
                 &mut |_, _, x, y| if y != 0 { x } else { 0 },
-                &mut kept,
+                &mut memos.kept,
             );
+            memos.charge();
             if next == x {
                 break;
             }
             x = next;
         }
+        self.memos_dropped = memos.spare.is_none();
+        drop(memos);
         let mut out = std::collections::BTreeSet::new();
         self.leaves(x, top, &mut FastMap::default(), &mut out);
-        #[cfg(any(test, feature = "shadow"))]
-        reference::check_cycle_blocks(self, &out);
         out
     }
 
@@ -309,6 +321,60 @@ impl SymPartition {
     /// so its blocks may miss some that loop. `None` while every map is right.
     pub(crate) fn stopped(&self) -> Option<Stop> {
         (self.rf.m.over || self.r.meter().over()).then(|| stop(&self.r))
+    }
+}
+
+/// The loop marks' memos: per silent event its memo of `Refine::cyc`, and those of the union
+/// and the restriction. They are kept across the rounds while the pool has room for them, as
+/// `Spare` bytes, charged after each event's check and after the restriction. When the pool
+/// refuses them, or takes them back for the partition's stores, they are dropped, and from
+/// then on each round starts on fresh memos, uncounted, as the marks were read before they
+/// were kept: the marks are the same either way, only slower.
+struct MarkMemos {
+    cyc: Vec<CycMemo>,
+    union: FastMap<(u32, u32), u32>,
+    kept: FastMap<(u32, u32), u32>,
+    /// `None` once the memos were dropped.
+    spare: Option<Spare>,
+}
+
+impl MarkMemos {
+    fn new(events: usize, spare: Spare) -> MarkMemos {
+        MarkMemos {
+            cyc: (0..events).map(|_| CycMemo::default()).collect(),
+            union: FastMap::default(),
+            kept: FastMap::default(),
+            spare: Some(spare),
+        }
+    }
+
+    /// Drops the memos, their tables included, once they are no longer kept across rounds.
+    fn round(&mut self) {
+        if self.spare.is_none() {
+            self.clear();
+        }
+    }
+
+    /// Charges what the memos hold; drops them when the pool refuses.
+    fn charge(&mut self) {
+        let Some(spare) = self.spare.as_mut() else {
+            return;
+        };
+        let bytes = (self.cyc.iter())
+            .map(|m| table::<((u32, u32, u32), u32)>(m.capacity()))
+            .sum::<u64>()
+            + table::<((u32, u32), u32)>(self.union.capacity())
+            + table::<((u32, u32), u32)>(self.kept.capacity());
+        if !spare.set(bytes) {
+            self.spare = None;
+            self.clear();
+        }
+    }
+
+    fn clear(&mut self) {
+        self.cyc.iter_mut().for_each(|m| *m = CycMemo::default());
+        self.union = FastMap::default();
+        self.kept = FastMap::default();
     }
 }
 
@@ -654,6 +720,7 @@ pub(super) fn refine(
         event_tries,
         is_rise: is_rise.to_vec(),
         rise_index: None,
+        memos_dropped: false,
     })
 }
 

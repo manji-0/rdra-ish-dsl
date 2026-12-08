@@ -371,6 +371,12 @@
 
 ### Fixed
 
+- `--memory` bounds the memos the loop marks of a symbolic S partition keep across their
+  rounds. They were held outside the pool: 1.5 GiB of tables on clinic-ops at `--entity Charge
+  --instance-count 3`. Where the pool has no room for them, the marks drop them and read each
+  round on fresh memos, more slowly, with the same result; the partition's
+  own maps take the memos' room first, so the read stops for memory only where the maps alone
+  do not fit.
 - An S partition read off the symbolic engine's set no longer loses loop marks when its map
   store fills up while the marks are read. The marks make maps after the refinement ends,
   and a map past the node cap or refused by `--memory` came back empty, so a class that loops

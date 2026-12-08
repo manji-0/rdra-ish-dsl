@@ -42,9 +42,12 @@ pub(super) enum Part {
     /// The partition's first labels and the memo of the walk that numbers them
     /// (`partition::Labels`).
     Labels,
+    /// The memos the loop marks keep across their rounds (`SymPartition::cycle_blocks`), held
+    /// as `Spare`.
+    Marks,
 }
 
-const PARTS: usize = 9;
+const PARTS: usize = 10;
 
 impl Part {
     pub(super) const ALL: [Part; PARTS] = [
@@ -57,6 +60,7 @@ impl Part {
         Part::Scratch,
         Part::Partition,
         Part::Labels,
+        Part::Marks,
     ];
 
     fn name(self) -> &'static str {
@@ -70,6 +74,7 @@ impl Part {
             Part::Scratch => "scratch",
             Part::Partition => "partition",
             Part::Labels => "labels",
+            Part::Marks => "marks",
         }
     }
 }
@@ -80,13 +85,24 @@ pub(super) struct Meter {
     /// Per part, what its slots hold now, and the most they held at once.
     held: [AtomicU64; PARTS],
     peak: [AtomicU64; PARTS],
-    /// What every slot holds now, and the most at once.
+    /// What every slot holds now, and the most at once; what the `Spare`s hold is not in them.
     total: AtomicU64,
     most: AtomicU64,
     /// The charge of `total` to the run's pool; `None` with no pool.
     charge: Mutex<Option<Charge>>,
     /// The pool refused a growth.
     over: AtomicBool,
+    /// What the `Spare`s hold, charged apart.
+    spare: Mutex<Spared>,
+}
+
+/// The bytes the `Spare`s hold, and their own charge to the pool.
+#[derive(Debug)]
+struct Spared {
+    charge: Option<Charge>,
+    bytes: u64,
+    /// How many times a slot's growth took the spare bytes back (`Meter::take_spare`).
+    taken: u64,
 }
 
 impl Meter {
@@ -99,7 +115,23 @@ impl Meter {
             most: AtomicU64::new(0),
             charge: Mutex::new(pool.map(Charge::new)),
             over: AtomicBool::new(false),
+            spare: Mutex::new(Spared {
+                charge: pool.map(Charge::new),
+                bytes: 0,
+                taken: 0,
+            }),
         })
+    }
+
+    /// A spare holding of this meter for a structure of `part`, holding nothing yet.
+    pub(super) fn spare(self: &Arc<Meter>, part: Part) -> Spare {
+        let taken = self.spare.lock().expect("the meter's spare").taken;
+        Spare {
+            meter: Arc::clone(self),
+            part,
+            bytes: 0,
+            taken,
+        }
     }
 
     /// A slot of this meter for a structure of `part`, holding nothing yet.
@@ -119,6 +151,21 @@ impl Meter {
     /// Whether the meter charges a pool, which then bounds what the structures hold.
     pub(super) fn pooled(&self) -> bool {
         self.charge.lock().expect("the meter's charge").is_some()
+    }
+
+    /// What the slots hold now.
+    #[cfg(test)]
+    pub(super) fn held(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+
+    /// Gives back what the charge holds ahead of the slots (`Charge::cover`), so that the next
+    /// growth asks the pool.
+    #[cfg(test)]
+    pub(super) fn trim(&self) {
+        if let Some(charge) = self.charge.lock().expect("the meter's charge").as_mut() {
+            charge.shrink_to(self.total.load(Ordering::Relaxed));
+        }
     }
 
     /// The most bytes the slots held at once.
@@ -174,11 +221,31 @@ impl Meter {
             charge.shrink_to(total + MIB);
             return true;
         }
+        // The spare bytes give way to the slots: the pool takes them back before it refuses a
+        // slot, so a slot is never refused for what the run could have done without. Asked
+        // first, the pool's refusal would read as a crowded one (`Charge::cover`).
+        if !charge.fits(total) {
+            self.take_spare();
+        }
         if charge.cover(total) {
             return true;
         }
         self.over.store(true, Ordering::Relaxed);
         false
+    }
+
+    /// Gives the spare bytes back to the pool. Each `Spare` learns it at its next `set`, and
+    /// its structure lets them go there.
+    fn take_spare(&self) {
+        let mut spared = self.spare.lock().expect("the meter's spare");
+        if spared.bytes == 0 {
+            return;
+        }
+        spared.bytes = 0;
+        spared.taken += 1;
+        if let Some(charge) = spared.charge.as_mut() {
+            charge.shrink_to(0);
+        }
     }
 }
 
@@ -241,6 +308,60 @@ impl Clone for Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         self.meter.moved(self.part, self.bytes, 0);
+    }
+}
+
+/// What a structure holds that the run can do without, such as a memo it can drop. It is
+/// charged to the pool apart from the slots and out of `memory::watch`'s sight, so it is in
+/// neither the run's peak nor its crowding, and a refusal sets no `over`: the structure lets
+/// its bytes go and the run goes on. The pool takes the bytes back before it refuses a slot
+/// (`Meter::take_spare`). Dropping it gives them back.
+#[derive(Debug)]
+pub(super) struct Spare {
+    meter: Arc<Meter>,
+    part: Part,
+    bytes: u64,
+    /// `Spared::taken` when this holding last counted its bytes.
+    taken: u64,
+}
+
+impl Spare {
+    /// Sets what the structure holds to `bytes`; false, holding nothing, when the pool refused
+    /// them or took the bytes back since the last call: the structure must let them go.
+    pub(super) fn set(&mut self, bytes: u64) -> bool {
+        let meter = Arc::clone(&self.meter);
+        let mut spared = meter.spare.lock().expect("the meter's spare");
+        if spared.taken != self.taken {
+            // `take_spare` gave the bytes back to the pool; the figures are this holding's.
+            self.taken = spared.taken;
+            meter.held[self.part as usize].fetch_sub(self.bytes, Ordering::Relaxed);
+            self.bytes = 0;
+            return bytes == 0;
+        }
+        let after = spared.bytes - self.bytes + bytes;
+        let fits = bytes <= self.bytes
+            || (!meter.over() && spared.charge.as_mut().is_none_or(|c| c.hold_to(after)));
+        let bytes = if fits { bytes } else { 0 };
+        let i = self.part as usize;
+        if bytes >= self.bytes {
+            let held = meter.held[i].fetch_add(bytes - self.bytes, Ordering::Relaxed);
+            meter.peak[i].fetch_max(held + bytes - self.bytes, Ordering::Relaxed);
+        } else {
+            meter.held[i].fetch_sub(self.bytes - bytes, Ordering::Relaxed);
+        }
+        spared.bytes = spared.bytes - self.bytes + bytes;
+        let now = spared.bytes;
+        if let Some(charge) = spared.charge.as_mut() {
+            charge.shrink_to(now);
+        }
+        self.bytes = bytes;
+        fits
+    }
+}
+
+impl Drop for Spare {
+    fn drop(&mut self) {
+        self.set(0);
     }
 }
 

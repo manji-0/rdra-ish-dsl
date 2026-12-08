@@ -45,11 +45,14 @@ impl Classes {
                 let _label = crate::perf::label("S symbolic");
                 let (classified, read) =
                     crate::memory::watch(|| Self::of_symbolic(ext, sub, &mut sym));
-                (classified.map(|c| (c, sym.count)), read)
+                (
+                    classified.map(|c| (c, (sym.count, sym.memos_dropped))),
+                    read,
+                )
             }
             Err(why) => (Err(why), seen),
         };
-        let (classified, count) = match got {
+        let (classified, (count, memos_dropped)) = match got {
             Ok(got) => got,
             Err(why) => {
                 if stats {
@@ -91,9 +94,10 @@ impl Classes {
                 Classified::Untrusted => "untrusted".into(),
             };
             eprintln!(
-                "symbolic-partition: states={count} classes={classes} refine_ms={:.0} read_ms={:.0}{}",
+                "symbolic-partition: states={count} classes={classes} refine_ms={:.0} read_ms={:.0} memos_dropped={}{}",
                 refined.as_secs_f64() * 1e3,
                 (started.elapsed() - refined).as_secs_f64() * 1e3,
+                u8::from(memos_dropped),
                 symbolic::last_held()
             );
         }

@@ -452,6 +452,19 @@ allocation, and dropping a structure gives its bytes back. The slots are:
 - the partition's first labels and the memo of the walk that numbers them (`Labels`,
   `labels_mib`), checked at every 4,096 entries.
 
+**Spare bytes.** The memos the loop marks keep across their rounds (`MarkMemos`,
+`marks_mib`) are held as spare bytes (`meter::Spare`): charged to the pool apart from the
+slots and out of `memory::watch`'s sight, so they are in neither the cone's peak nor its
+crowding. They are charged after each silent event's cycle check and after each round's
+restriction, so a check can grow them past the pool by what that one check adds before they
+are counted. A refusal is not a stop and sets no `over`: the memos are dropped, and each
+round from then on starts on fresh memos, uncounted, as the marks were read before the memos
+were kept. The marks are the same, only slower; the stats line says `memos_dropped=1`. The
+pool takes the spare bytes back before it refuses a slot (`Meter::take_spare`), and the memos
+are dropped at their next charge, so a map store that fits without the memos never stops for
+them. Only when the round's maps themselves do not fit does the read stop
+(`SymPartition::stopped`).
+
 When the pool refuses, the structure that asked stops growing (`Mdd::full`, `Maps::over`),
 and the engine gives up (`GaveUp::Memory`, `fallback=gave_up_memory`; for an S partition
 `why=memory`). A refusal during the certificate or the readers makes the decision void the
@@ -474,7 +487,8 @@ runs explicitly.
 
 **Not counted.** The readers' own projection diagrams and the memos of a projection, the
 certificate's memos, the refinement's memos (`apply2`, `pre`, `wstep`), its tries, the walks
-that read the class moves (`PairWalk`), and the tables `of_symbolic` builds. The engine runs
+that read the class moves (`PairWalk`), the loop marks' memos of one round once they were
+dropped for want of room, and the tables `of_symbolic` builds. The engine runs
 beside an explicit run only under `RDRA_ISH_SYMBOLIC_STATS` or
 in a `shadow` build (`beside`); that run charges no pool, so the stats cannot change which
 cones run again.
@@ -844,7 +858,9 @@ it.
 The loop marks have one too. `SymPartition::cycle_blocks` keeps each silent event's memo of
 the cycle check (`Refine::cyc`) across the fixpoint's rounds: a round drops rows, which
 changes the set's nodes only above them, so a pair of nodes the round left alone answers from
-the memo. The reference in the same file runs each round whole on fresh memos, as the loop
+the memo. The memos are spare bytes of the pool, dropped where it has no room for them (see
+[The engine's own memory](#the-engines-own-memory)), and the twin runs once the marks gave
+them back. The reference in the same file runs each round whole on fresh memos, as the loop
 marks were read before, on a copy of the store, and `cycle_blocks` panics with
 `shadow: SymPartition::cycle_blocks:` unless the two mark the same blocks. A test build checks
 every call, and a `shadow` build counts them (`symbolic_loop_marks`). The planted bug leaves
@@ -928,8 +944,7 @@ branch.
   each. `Charge`'s fixpoint takes 20 rounds and `ChangeNotice`'s 9. Timed apart in a scratch
   build, `Charge`'s first round costs what it did (1.9 s, 2.1 s before), and the 19 after it
   take 1.2 s where they took 20.2 s: they answer most pairs from the memos. The memos end at
-  55 M entries of 16 bytes, which the meter does not count. Stdout is the same, and so are
-  the states and classes.
+  55 M entries of 16 bytes. Stdout is the same, and so are the states and classes.
   Two runs of the main build on `ChangeNotice` peaked at 3.7 and 3.9 GB, so the RSS columns
   say only that the kept memos stay under the refinement's peak on these S.
 
@@ -943,6 +958,15 @@ branch.
   did not pay: in one scratch run, on a loaded machine, `Charge`'s fixpoint took 25.4 s
   against 22.3 s. Likely the dropped rows' map costs as much to walk as the set's, though
   they are few.
+
+- **The kept memos in the pool.** `Charge` at three instances again, release builds of
+  3282dd16 and of the change that charges the memos as spare bytes, one run each, load 10 at
+  the start. The memos peak at 1.5 GiB of tables (`marks_mib=1514.8`); the partition's slots
+  at 1.2 GiB (`held_mib=1199.3`). At the default `--memory` (20 GiB) the memos fit: read
+  4.8 s and 4.8 s, wall 121 s and 126 s, max RSS 11.8 and 11.7 GB, stdout the same. At
+  `--memory 2GiB` they still fit (`memos_dropped=0`, read 4.9 s). At `--memory 1400MiB` the
+  pool refuses them (`memos_dropped=1`): the read takes 21.3 s, as each round on fresh memos
+  did, and stdout differs only in the memory the bounds line names.
 
 ### What it unlocks
 
