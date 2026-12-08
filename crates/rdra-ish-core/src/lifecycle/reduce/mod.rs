@@ -290,6 +290,14 @@ impl Reduction {
         cells
     }
 
+    /// The cells of the S vars, ascending: those `write` sets to a representative.
+    pub(crate) fn s_cells(&self) -> Vec<usize> {
+        (self.spans.iter())
+            .filter(|&&(_, _, in_s)| in_s)
+            .flat_map(|&(at, w, _)| at..at + w)
+            .collect()
+    }
+
     /// The input bits: per group, the folds of the S actions that read it.
     pub fn bits(&self) -> &[Vec<Fold>] {
         &self.bits
