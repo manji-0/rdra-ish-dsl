@@ -90,7 +90,12 @@ impl Rels {
             ents.push((v.0, v.1, child));
             lo = hi;
         }
-        let key = (levels[depth], ents);
+        self.intern(levels[depth], ents)
+    }
+
+    /// The node at support level `level` with entries `ents`, sorted, made once.
+    fn intern(&mut self, level: usize, ents: Vec<Entry>) -> u32 {
+        let key = (level, ents);
         if let Some(r) = self.unique.get(&key) {
             return *r;
         }
@@ -110,6 +115,68 @@ impl Rels {
     /// The top support level of relation node `r`, which is not `IDENTITY`.
     fn level(&self, r: u32) -> usize {
         self.lvl[r as usize]
+    }
+
+    /// The join of relations `a` and `b` over the union of their supports: a move steps each
+    /// level of `a`'s support as `a` does and each level of `b`'s as `b` does, the two agreeing
+    /// on the levels both hold, and leaves every other level as it is. `None` for the empty
+    /// relation. `memo` holds the pairs already joined.
+    pub(super) fn conjoin(
+        &mut self,
+        a: u32,
+        b: u32,
+        memo: &mut FastMap<(u32, u32), Option<u32>>,
+    ) -> Option<u32> {
+        if a == IDENTITY {
+            return Some(b);
+        }
+        if b == IDENTITY {
+            return Some(a);
+        }
+        if let Some(&r) = memo.get(&(a, b)) {
+            return r;
+        }
+        let (la, lb) = (self.level(a), self.level(b));
+        let mut ents: Vec<Entry> = Vec::new();
+        if la != lb {
+            // A level outside one relation's support is the other's alone to read and write.
+            let (top, low) = if la > lb { (a, b) } else { (b, a) };
+            for (x, y, below) in self.ents[top as usize].clone() {
+                let kid = if la > lb {
+                    self.conjoin(below, low, memo)
+                } else {
+                    self.conjoin(low, below, memo)
+                };
+                if let Some(kid) = kid {
+                    ents.push((x, y, kid));
+                }
+            }
+        } else {
+            let (ea, eb) = (self.ents[a as usize].clone(), self.ents[b as usize].clone());
+            for &(xa, ya, ca) in &ea {
+                for &(xb, yb, cb) in &eb {
+                    if ya != yb {
+                        continue;
+                    }
+                    let x = match (xa, xb) {
+                        (None, x) | (x, None) => x,
+                        (Some(p), Some(q)) if p == q => Some(p),
+                        _ => continue,
+                    };
+                    if let Some(kid) = self.conjoin(ca, cb, memo) {
+                        ents.push((x, ya, kid));
+                    }
+                }
+            }
+        }
+        let r = if ents.is_empty() {
+            None
+        } else {
+            ents.sort_unstable();
+            Some(self.intern(la.max(lb), ents))
+        };
+        memo.insert((a, b), r);
+        r
     }
 }
 

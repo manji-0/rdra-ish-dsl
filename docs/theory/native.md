@@ -563,7 +563,9 @@ action's relation from the move generator, which is its only semantics: for each
 projection of the set onto the cells a group reads (`Plan::reads`; a large action is learned
 one binding at a time on `TransitionSystem::step_cells`, and a binding one way its guard
 holds at a time, `symbolic/lift.rs`; a reduced cone through the reduced move function, with
-the class key), it asks for the moves twice, with the other cells filled in two ways, and
+the class key, or, under `RDRA_ISH_SYMBOLIC_SPLIT=1`, a T action that can move the class on
+its own reads with its class part read off the rise table and joined to its raw relation,
+`symbolic/learn/split.rs`), it asks for the moves twice, with the other cells filled in two ways, and
 keeps them only when the two calls agree (the two-fill check, `symbolic/learn.rs`). When the
 engine finishes `R` within its call budget, its cost guard and the memory pool, `R` passes its
 certificate, and the readers decide every check of the cone with no finding, the cone runs no
@@ -576,7 +578,10 @@ apply to it.
 (`symbolic/certify.rs::certify`): (1) every initial state of `C` is in `R`; (2) the image of
 `R` under every learned move lies in `R`, through relations built again from the moves the
 learner recorded; (3) every projection of `R` onto a group's read cells was asked of the move
-generator and passed the two-fill check. Let `L` be the learned relation, and assume `Local`:
+generator and passed the two-fill check; on a set learned split, (4) each split event's
+relation is built again as the join of its raw moves and its class part, and no state of `R`
+takes a raw move into a pair of key and written values the rise table does not hold, so the
+learned relation of a split action is the reduced move function's on `R`. Let `L` be the learned relation, and assume `Local`:
 an action's moves from a state depend only on the state's values on its group's read cells.
 By (3), the steps of `C` from a state of `R` are exactly its `L` steps
 (`proofs/lean/RdraIsh/SymbolicCert.lean`, `SymCert.step_iff_learned`, with the move read off

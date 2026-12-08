@@ -133,10 +133,11 @@ pub(crate) enum Twin {
     SymbolicInvariants,
     SymbolicVacuity,
     SymbolicLoopMarks,
+    SymbolicRecanonSplit,
     ValueClasses,
 }
 
-const TWINS: [(Twin, &str); 53] = [
+const TWINS: [(Twin, &str); 54] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -189,6 +190,7 @@ const TWINS: [(Twin, &str); 53] = [
     (Twin::SymbolicInvariants, "symbolic_invariants"),
     (Twin::SymbolicVacuity, "symbolic_vacuity"),
     (Twin::SymbolicLoopMarks, "symbolic_loop_marks"),
+    (Twin::SymbolicRecanonSplit, "symbolic_recanon_split"),
     (Twin::ValueClasses, "value_classes"),
 ];
 
