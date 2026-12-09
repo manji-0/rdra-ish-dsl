@@ -493,15 +493,18 @@ show one. That the value is `T_β(M, σ)` is claim [I1](./claims.md#0-the-build)
 <a id="d24"></a>**D24 (Scope).** A *scope* `σ` is the set of use cases a run keeps. `--buc`
 keeps the use cases reachable from the named BUCs. `--without-usecase`, `--without-buc`, and
 `--actor` leave use cases out. `T_β(M, σ)` is `T_β(M)` with every action of a left-out use
-case removed, and `T_β(M) = T_β(M, ALL)`. The build departs from this where `σ` leaves out a
-raiser of an event: it reads D11 on the kept use cases, so the event is free and its handlers
-run without a raise, steps `T_β(M)` does not have (an open gap of claim
-[I1](./claims.md#0-the-build); an `ok` of a state rule or an `after` assertion, and a proof, still hold of `T_β(M, σ)`, which has fewer steps; a counterexample may not be one of it, and a finding that it has and the built system lacks, such as a handler that never runs, is not reported). `--entity` removes no action; it selects which
+case removed, and `T_β(M) = T_β(M, ALL)`. D11 is read on the whole model where `σ` leaves out
+a raiser of an event: the event stays tracked, its mark entities are those of `T_β(M)`, and the
+left-out raiser's steps that would set the mark are among the actions removed, so a handler
+whose raisers are all left out never runs. Every step of `T_β(M, σ)` is a step of `T_β(M)`,
+and a counterexample of a scoped run is a behaviour of `T_β(M)`. `--entity` removes no action; it selects which
 checks run. Every verdict of a scoped run is a verdict of `T_β(M, σ)`, and the `OK:` line
 says `in the selected scope`. The definitions below are stated for `T_β(M)` and apply to
 `T_β(M, σ)` unchanged. Theme (b) cites D24 for what a proof under a scope covers (claim B2).
 
-*Implemented by* `select.rs::Scope`, passed to `TransitionSystem::build`.
+*Implemented by* `select.rs::Scope`, passed to `TransitionSystem::build`; a left-out raiser's
+last step is read from the use case actions of the whole model
+(`build/actions.rs::left_out_raisers_last`, `build/events.rs::acts_in_model`).
 
 <a id="d14"></a>**D14 (Behaviors).** A *finite trace* is `s₀ → s₁ → … → s_k` with `s₀ ∈ I`. A
 *behavior* is an infinite sequence `σ = s₀ s₁ …` with `s₀ ∈ I` in which, for each `i`,

@@ -95,6 +95,7 @@ pub(crate) fn process_predicate(
             );
         }
     }
+    crate::analysis::constraint::global_arguments(&pred.name, &pred.chain, ctx, diags);
 
     if let Some(err) = arity_error(p, pred) {
         push_error(ctx, diags, pred.span.clone(), err);

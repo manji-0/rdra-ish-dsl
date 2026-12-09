@@ -507,6 +507,18 @@
 
 ### Fixed
 
+- A scope that left out every raiser of an event (`--without-usecase`, `--without-buc`,
+  `--actor`, `--buc`) built the event as free, so its handlers ran with no raise: `verify
+  --without-usecase Exec` printed a counterexample `Req; Handle` on a model where only `Exec`
+  raises the event that starts `Handle`, and no use case that never runs. Whether an event is
+  tracked is now read on the whole model, and its mark entities with it: a left-out raiser sets
+  no mark, so such a handler never runs (`Runs_Handle`), and the rule holds natively and by
+  proof. A counterexample of a scoped run is now always one of the whole model.
+- `.global(...)` with an argument, on a property or a rule, is the error
+  `GlobalRequiresNoArguments`. The argument was ignored, so `property P
+  eventually(E.s == b).global(Zq9.s == b)` passed `check` with a name nothing declares.
+- An `offset` (`E.n == E.n + 1`) or an empty `in ()` in the arguments of a property's chain
+  call, such as `.global(...)`, is a parse error, as it is everywhere else outside `sets`.
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the
   model refuses even alone, such as a create of an id in use; it writes that call's refusal.
   Its model port checked a triggered use case's raise before the core, while the traces and

@@ -96,7 +96,7 @@ panic or a hang.
 **Claim.** In an error-free model, replacing any occurrence of a declared name or column outside
 its own declaration by a name nothing declares makes `build_model` report an error or a warning.
 
-**Argument.** Every reference the front end reads goes through a lookup that reports a miss; it does not read the arguments of a property's `.global(...)`, where the claim is open (Threats to validity). The
+**Argument.** Every reference the front end reads goes through a lookup that reports a miss. A chain call that reads no argument, `.global()` on a rule or a property, refuses any argument (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
@@ -210,6 +210,6 @@ deep embedding, whose models name entities by index.
   `refines(..).maps(low, high)` is not probed: it names the refined model, which the front end
   does not read and `rdra-ish refines` resolves (`RefinesUnknownName`). A name replaced by one nothing declares is the only
   mutation; a name replaced by another declared name (a wrong reference that resolves) is not
-  probed. A name in the arguments of a property's `.global(...)`, which the analysis does not read (S5), is not resolved: an undeclared one there draws no diagnostic, and no corpus case or sample has one to probe.
+  probed.
 - **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
   path is not covered.

@@ -13,7 +13,7 @@ use rdra_ish_syntax::ast::{
 
 use super::arg_resolve::resolve_arg;
 use super::comparison::{resolve_bare_rhs, resolve_set_values, BareRhs};
-use super::constraint::{cross_scope_semantics_from_chain, global_chain};
+use super::constraint::{cross_scope_semantics_from_chain, global_arguments, global_chain};
 
 /// Why an atom does not lower: a message for `InvalidTemporalProperty`, a column no single
 /// entity owns, or a comparison error reported as itself.
@@ -55,6 +55,7 @@ pub(crate) fn register_property(
     };
     let scope_semantics =
         cross_scope_semantics_from_chain(model, "property", &decl.chain, ctx, diags);
+    global_arguments("property", &decl.chain, ctx, diags);
     let global = global_chain("property", &decl.chain, &scope_semantics, ctx, diags);
     match lower_formula(model, &decl.formula) {
         Ok(formula) => {

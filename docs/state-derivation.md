@@ -115,7 +115,9 @@ cases: `UC2` runs only after `UC` ran, on the rows `UC` ran on (the design is in
   with an action. An event with no `raises`, raised by an external system, or raised by a use
   case that writes nothing is *free*, as is a timer. A use case started only by free triggers,
   or by none, runs whenever its states and guards hold; one a free trigger starts beside a
-  tracked event is free too. `performs(Actor, UC)` adds no trigger.
+  tracked event is free too. `performs(Actor, UC)` adds no trigger. Both are read on the whole
+  model: a scope ([Partial runs](cli-reference.md#partial-runs)) that leaves a raiser out keeps the
+  event tracked, with the same mark entities, and the left-out raiser never sets the mark.
 - **The mark.** The entities that the last step of every raiser binds are the event's
   candidates, and the candidates some triggered use case reads are its *mark entities*. Each
   gets a raised mark per slot, `<E>._raised_<Ev>`: `false` at the start, `true` once a raiser

@@ -55,6 +55,9 @@ struct Builder<'m> {
     uc_actions: HashMap<UseCaseKey, Vec<super::types::ActId>>,
     /// Use cases with any write in the full model (before the scope filter).
     active_ucs: HashSet<UseCaseKey>,
+    /// The params of the last step, in the whole model, of each raiser of an event that the
+    /// scope leaves out (`actions.rs::left_out_raisers_last`).
+    left_out_last: HashMap<UseCaseKey, Vec<Param>>,
     /// Each diagnostic, with the entities of the actions it altered.
     diags: Vec<(Diag, Vec<EntityKey>)>,
     /// The entities of the use case action being built, if any.
@@ -83,6 +86,7 @@ impl<'m> Builder<'m> {
             run_marks: HashMap::new(),
             uc_actions: HashMap::new(),
             active_ucs: HashSet::new(),
+            left_out_last: HashMap::new(),
             diags: Vec::new(),
             acting: Vec::new(),
             later_reads: HashMap::new(),
