@@ -2885,6 +2885,24 @@ fn dump_partition_certificates() {
     assert!(written > 0, "a run");
 }
 
+/// The nested reduction of microblog-oidc's Like cone at one instance under `verify`'s caps
+/// puts `MemberAccount._exists`, an input of the extended sub-lifecycle, in its S outside its
+/// `obs`, which the inner split's check refuses: a `shadow` build panicked, a release build
+/// warned of a tool bug and decided the cone unreduced. `Classes::of` runs that S unreduced
+/// instead, and the cone still reduces.
+#[test]
+fn a_nested_reduction_that_puts_an_input_in_s_runs_that_s_unreduced() {
+    let model = load("samples/microblog-oidc");
+    let ts = TransitionSystem::build(&model, Bounds::STATES, &Scope::ALL).ts;
+    let like = entity_target(&ts, "Like");
+    let cone = ts.target_cone(like);
+    let before = crate::lifecycle::reduce::CHECKED.with(|c| c.get());
+    let sys = ts.reduced_cone(&cone, [ts.target_seed(like)], Caps::VERIFY);
+    let after = crate::lifecycle::reduce::CHECKED.with(|c| c.get());
+    assert_eq!(after.faults, before.faults, "no check fails");
+    assert!(sys.reduction().is_some(), "the cone reduces");
+}
+
 /// The checks of `reduce/hypotheses.rs` (`RiseTable` and the stages of `Lemma6Staged`,
 /// `succ_covers` on the raw inputs, `hloop`, the inner split) pass on the samples, the domain
 /// samples, and the engine corpus cases that build a model: every target and property cone is
