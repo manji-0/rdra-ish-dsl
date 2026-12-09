@@ -10,7 +10,7 @@ This document proves, in prose, the soundness theorem
 encoding of states, at every number of slots. The Lean proof follows it lemma by lemma; each
 lemma names the definitions it reads.
 
-Later chapters extend it, each reducing a larger fragment to the one before:
+Later chapters extend it, each reducing a larger fragment to an earlier one:
 [local-check-keys.md](./local-check-keys.md) (`Core₁`: keys, owners and the delete guard),
 [local-check-reads.md](./local-check-reads.md) (`Core₂ₐ`: guards that read other rows),
 [local-check-two-rows.md](./local-check-two-rows.md) (`Core₃ₐ`: steps that write two rows) and
@@ -25,7 +25,7 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
 3. [The encoding](#the-encoding)
 4. [The invariant](#the-invariant)
 5. [Locality of a row-local action](#locality-of-a-row-local-action)
-6. [The steps of the model in Core₀](#the-steps-of-the-model-in-core0)
+6. [The steps of the model](#the-steps-of-the-model)
 7. [The theorem](#the-theorem)
 8. [The Lean proof](#the-lean-proof)
 9. [What the proof assumes](#what-the-proof-assumes)
@@ -34,8 +34,9 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
 
 **The model.** `M : Model` is in `Core₀` (`Local.lean::Model.core0`): no splits, no keys, no
 variation columns, every action on one entity (`other = none`), and every guard and choice
-guard reads only the step's row (`place = param`, no quantifiers), and a copy reads only a
-column of the step's own row (`Src.own`; `LocalSound.lean::OwnCopies`). `β` is a
+guard reads only the step's row (`place = param`, no quantifiers), a copy reads only a
+column of the step's own row (`Src.own`; `LocalSound.lean::OwnCopies`), and no guard reads an
+`.along(...)` path (`Semantics.lean::Model.pathFree`; every later fragment asks the same). `β` is a
 bound: `β.slots i` slots of entity `i` and Int values `0..m` with `m = β.intMax`. Its
 transition system is `Model.lts M β` (`Semantics.lean`): initial states `Model.inits M β`, and
 `s →(l) t` iff `(l, t) ∈ Model.succ M m s`.
@@ -161,11 +162,10 @@ the slots of their entities, and `k` a slot of `e`. Write `ρ_k(S)` for the row 
 with `v ∈ E(i)`. A literal's operand does not depend on the state. `slot v (param 0)` reads
 `getV S v k`, which is a component of `ρ_k(S)`, with the domain of `v`, the same on both sides;
 `next 0` reads `ρ_k(t)` alike. So every operand is the same on both sides, and `compareOps` and
-the connectives return the same value. (Proved in Lean as `eval_local`, with `k' = k`; the
-general case is the same induction.) ∎
+the connectives return the same value. (Proved in Lean as `eval_local`, for any two slots `k` and `k'`.) ∎
 
 **Lemma L2 (effects).** Every state in `effects b [k] S` agrees with `S` off the slots
-`(v, k)` with `v ∈ E(i)`, and the multiset of rows `ρ_k(t)` for `t ∈ effects b [k] S` depends
+`(v, k)` with `v ∈ E(i)`, and the list of rows `ρ_k(t)` for `t ∈ effects b [k] S` depends
 only on `ρ_k(S)`: if `ρ_k(S) = ρ_{k'}(S')` then
 `[ρ_k(t) | t ← effects b [k] S] = [ρ_{k'}(t') | t' ← effects b [k'] S']`.
 
@@ -175,8 +175,8 @@ By C7 every effect names param 0, whose slot is `k`, and a var of `E(i)`:
 - `create 0` sets the existence var of `e` at `k` to present;
 - `delete 0` appends `0` to `del`;
 - `assign v 0 (lit x)` sets `v` at `k` to `x`;
-- `trans v 0 arms` reads `getV S v k`, a component of `ρ_k(S)`, and either sets `v` at `k` to the
-  one arm's target or appends `(v, 0, targets)` to `ch`;
+- `trans v 0 arms` reads `getV S v k`, a component of `ρ_k(S)`, and sets `v` at `k` to the
+  one arm's target, appends `(v, 0, targets)` to `ch`, or, when no arm has that source, changes nothing;
 - `choose v 0 vs` appends `(v, 0, vs)` to `ch`.
 
 By induction on the effect list, after each prefix `t` agrees with `S` off `E(i) × {k}`,
@@ -198,13 +198,14 @@ definition), the successors of `S` are `S` with `E(i)` at `k` set to the rows of
 of `oneRow(ρ_k(S))`, in the same order. By L1 a guard holds on `(S, t)` iff it holds on the
 corresponding pair at slot 0. ∎
 
-## The steps of the model in Core₀
+## The steps of the model
 
 **Lemma S1.** For `s` with `Inv(s)`, the successors of `s` under `Model.succ M m` are, for each
 action `a` on entity `i` (index `j`) and each slot `k` in `Act.slots a s`, the states
 `s.put i k r` for `r ∈ Act.post a m e rowHolds _ [] (s.row i k)`, labelled `(j, k)`.
 
-*Proof.* `Model.succ` is `Model.succActs` plus the split steps; `M` has no splits. In
+*Proof.* `Model.succ` is `Model.succActs` plus the split steps, as `M` has no paths
+(`Semantics.lean::Model.succ_pathFree`); `M` has no splits. In
 `Model.succActs`, `a.other = none`, so the action's successors are, for `k ∈ a.slots s`: none
 when `a` deletes and `Model.deleteOk s i k` fails, which never happens as no entity has a key;
 for each owner choice, of which there is one, `[]`, as `i` has no keys
@@ -229,9 +230,9 @@ rows. The slots of `ι(i)` are `β.slots i` (C5), the rows of `i` in `s` too (`I
 **Theorem.** If `check M T β = true`, then
 
 1. `TS.inits T = [enc(s₀)]` where `Model.inits M β = [s₀]`;
-2. for every state `s` with `Inv(s)`, the multisets of successors agree:
-   `[(name of a, t) | (a, t) ← TS.succ T (enc s)]` is
-   `[(name of j, enc(t)) | ((j, _), t) ← Model.succ M m s]`, up to order.
+2. for every state `s` with `Inv(s)`, the successors agree as sets:
+   `[(name of a, t) | (a, t) ← TS.succ T (enc s)]` and
+   `[(name of j, enc(t)) | ((j, _), t) ← Model.succ M m s]` have the same members.
 
 Hence `enc` is an isomorphism between the reachable part of `Model.lts M β` and the reachable
 part of the built transition system, mapping each step's action to the built action of its
@@ -282,12 +283,13 @@ steps by the action of a name are the encodings of the model's steps by the acti
 | The isomorphism | `LocalSound.lean::reach_enc`, `LocalInit.lean::check_sound`, `LocalInj.lean::check_iso` |
 
 The Lean `Inv` (`LocalSound.lean::Inv`) asks of every row that it has an encoding (`encRow` is
-`some`), in place of the prose's domains: `encVal` is injective on every value it encodes
-(`LocalInj.lean::encVal_inj`), so E1 needs no domain. E1 also reads that a model entity's
-column names are distinct, which the check now tests, and that a reachable state has one row
+`some`), in addition to the prose's domains: `encVal` is injective on every value it encodes
+(`LocalInj.lean::encVal_inj`), so E1 needs the domains only for a row's length and for columns with no var
+(`LocalInj.lean::row_eq`). E1 also reads that a model entity's
+column names are distinct, which the check tests (C4), and that a reachable state has one row
 list per model entity (`length_reach`).
 
-Writing the proof found five facts the check had not tested, now part of it: the built entity
+Beside the comparison of rows, the check tests these facts: the built entity
 names, the column vars per (entity, name), the existence vars per entity and the built action
 names are each distinct (`namesOk`), the model entity names too, every built action has a model
 action of its name, a create is checked on the base row (C8), the base values are a row of
@@ -298,13 +300,15 @@ a model entity's column names are distinct (C4, for E1).
 
 - **The model of the step.** The theorem is about `TS.succ`, the Lean model of the explorer's
   step (`Built.lean`), not the Rust function. That they agree is tested, not proved:
-  `deep-compile-check` replays every dumped system with `TS.succ` and requires the builder's own
-  state and edge counts.
+  `deep-compile-check` replays every dumped system without a clock with `TS.succ` and requires
+  the builder's own counts of states and of distinct labelled edges.
 - **The dump.** `ts_dump.rs` writes what the built `TransitionSystem` holds; it renames ids to
-  indices and drops sites and the reasons of guards, which the step does not read.
+  indices and drops what the step does not read, among it sites, the reasons of guards, and the
+  forms of a choice of numbers and of an addition that do not depend on the bounds
+  (`Choose::numbers`, `Transition::offset`; the step reads their expansions at the bounds).
 - **Domains.** The value written by a literal assignment or a choice is taken as written: the
   built domain's size is not checked against it. C8 compares the written values with the
   encodings of the model's, which lie in the domains by C9, so an out-of-domain value would make
   C8 fail.
-- **Order.** Successors are compared as multisets, and edges by the action's name, not its
-  index or binding.
+- **Order and multiplicity.** Successors are compared as sets (`sameSet` in `actOk`), and edges
+  by the action's name, not its index or binding.

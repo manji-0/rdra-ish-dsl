@@ -10,9 +10,10 @@ generators, and the language server. So a fault here is a common-mode fault in t
 [README.md, Residual risks](./README.md#residual-risks): the engines would agree on it, and no
 comparison between them would show it. The guarantees below are what stands against that.
 
-This document describes main at `63e3312d` with the changes of #625. Code is cited as `file.rs::symbol`, relative to
-`crates/rdra-ish-syntax/src/` unless the path starts with `cli/` (`crates/rdra-ish-cli/`) or
-`core-root/` (`crates/rdra-ish-core/src/`).
+This document describes main at `045e7b0c`. Code is cited as `file.rs::symbol`, relative to
+`crates/rdra-ish-syntax/src/` unless the path starts with `tests/` (the crate's
+`crates/rdra-ish-syntax/tests/`), `cli/` (`crates/rdra-ish-cli/`), `lsp/`
+(`crates/rdra-ish-lsp/`) or `core-root/` (`crates/rdra-ish-core/src/`).
 
 ## Contents
 
@@ -39,7 +40,9 @@ source), a list of errors, and a list of deprecation warnings. It runs four stag
 3. **Post-parse checks.** A removed top-level `when(...)` is an error (`removed.rs::removed_when`).
    A call in a legacy form is rewritten to its current form, with a warning for a deprecated
    form or an error for a removed one (`removed.rs::legacy_predicate`). An empty `in ()` is an
-   error (`parser.rs::empty_sets`). Each lexer error becomes a parse error.
+   error (`parser.rs::empty_sets`), and so is a `+ k` or `- k` after a comparison outside the
+   second argument of `sets` (`parser.rs::misplaced_offsets`). Each lexer error becomes a
+   parse error.
 4. **Result.** The AST is best-effort: on an error it holds what recovery kept. The errors are
    what callers must act on, and claim S3 says what they do.
 
@@ -49,7 +52,7 @@ parses and prints.
 ## The tokens
 
 Whitespace is `[ \t\r\n]+` and is skipped. The other lexemes, longest match first, then the
-earlier definition on a tie (logos):
+literal over `Ident` on a tie, the only tie there is (the reading `tests/lexer_tiling.rs` holds logos to):
 
 | Class | Lexeme |
 |---|---|
@@ -175,15 +178,19 @@ would print to text that parses back to another AST.
 ## Side conditions
 
 The parser rejects some inputs the grammar above admits, with an error that names the rule
-(`Simple::custom`). They are part of the language. Each check but the ones of `instance` is a
-`validate`, which keeps the parse and adds the error beside it, so the error is reported even
-when more of the file follows; a `try_map` that failed the parse let a later token's
-"unexpected" error stand in its place (claim S5's test found five such checks).
+(`Simple::custom`). They are part of the language. A check inside the grammar, but the ones of
+`instance`, is a `validate`, which keeps the parse and adds the error beside it, so the error
+is reported even when more of the file follows
+(`tests/grammar_conformance.rs::a_side_condition_names_its_rule_when_more_input_follows`
+holds seven cases of these checks to their own message); a `try_map` fails the parse, and a
+later token's "unexpected" error can then stand in its place. The checks of `membership`, `offset` and
+`predicate` run over the parsed items after the parse, and the cut of deep parentheses before
+it.
 
 | Where | Rejected | Code |
 |---|---|---|
 | `@end(...)` | an empty list | `parser.rs::annotation` |
-| `@check(...)`, `@derived(...)` | a quoted expression (the form of earlier versions) | `parser.rs::expr_annotation` |
+| `@check(...)`, `@derived(...)` | a quoted expression (a removed form) | `parser.rs::expr_annotation` |
 | `Enum(...)` | no value | `parser.rs::col_type` |
 | `instance` | a `variation` without values, with columns, or with a value twice; values on any other kind; `@per(...)` on any kind but `entity` | `parser.rs::instance_decl`, `check_variation_values` |
 | `instance` | `baseline` on a kind other than `goal`; `slo`, `availability`, `resilience`, `audit`, `logging`, `retention`, `privacy` on a `goal` | `parser.rs::check_goal_metadata` |
@@ -195,7 +202,14 @@ when more of the file follows; a `try_map` that failed the parse let a later tok
 | any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |
 | `predicate` | a removed top-level `when(...)`; a call in a removed legacy form | `removed.rs::removed_when`, `legacy_predicate` |
 
-A call in a legacy form is rewritten to its current form in the AST as well, so the rest of the
+Open gap (S5): `empty_sets` and `misplaced_offsets` read a property's formula and not the
+arguments of its chain calls, so an empty `in ()` or an `offset` written there, as in
+`property P eventually(...).global(E.c == E.c + 1)`, is not rejected. The analysis refuses an
+expression in `.along`, `.fair` and `.role` with an error of its own and ignores the arguments
+of `.global`, so no verdict reads such an argument. The grammar conformance test does not see it: it asks for a side-condition error
+only of an input the parser rejects, so an input both the grammar and the parser accept passes.
+
+A call in a legacy form that `legacy_predicate` rewrites is rewritten to its current form in the AST as well, so the rest of the
 file is read as meant (claim S6).
 
 ## Claims S1 to S6
@@ -214,8 +228,8 @@ byte of `src` outside them is whitespace (`[ \t\r\n]`). `lex` does not panic.
   end of `src`, the call returns `None`, and so does every later call. Otherwise it yields one
   item with span `p..q`, where `p < q`, and sets `p` to `q`.
 - **L2 (item).** The item is `Ok(t)` when a declaration of `token.rs` matches a non-empty prefix
-  of `src[p..]`. `q` is then the end of the longest match, and the earlier declaration wins a
-  tie. For the `/*` of `Comment`, `q` is where the callback `block_comment` leaves the lexer.
+  of `src[p..]`. `q` is then the end of the longest match, and a literal wins a
+  tie against `Ident`, the only tie there is. For the `/*` of `Comment`, `q` is where the callback `block_comment` leaves the lexer.
   The item is `Err(())` otherwise.
 - **L3 (boundaries).** Both ends of every span are char boundaries of `src`. logos checks this
   for a callback in `Lexer::bump`, and moves an error's end to the next boundary in
@@ -269,11 +283,11 @@ where that reading meets a byte no lexeme matches.
 `::the_declarations_are_the_ones_the_reference_implements` fails when a pattern of `token.rs`
 changes.
 
-The comparison found that the block-comment pattern `/\*([^*]|\*[^/])*\*/` of earlier versions
-read `**/` as `*`, `*` and a body `/`. A comment written `/** note **/` ran on to the next `*/`
-and swallowed the declarations between them, with no error. Under the corrected pattern
-`/\*([^*]|\*+[^*/])*\*+/`, logos 0.14 rejected `/* a * b */`, so the block comment is now a
-callback that scans to the first `*/` (`::a_block_comment_ends_at_its_first_star_slash`).
+The block comment is a callback that scans to the first `*/`, not a pattern
+(`::a_block_comment_ends_at_its_first_star_slash`). The pattern `/\*([^*]|\*[^/])*\*/` reads
+`**/` as `*`, `*` and a body `/`, so under it a comment written `/** note **/` runs on to the
+next `*/` and swallows the declarations between them, with no error; and logos 0.14 rejects
+`/* a * b */` under the pattern `/\*([^*]|\*+[^*/])*\*+/`.
 
 A: logos meets L1 to L3. The tests check L2 and what L1 and L3 imply, on the inputs they draw.
 
@@ -285,7 +299,8 @@ A: logos meets L1 to L3. The tests check L2 and what L1 and L3 imply, on the inp
 - **(b)** Every `Expr` in the AST that `parse` returns has a tree depth of at most
   `parser.rs::MAX_EXPR_DEPTH` (256). A comparison or a mark has depth 1, and each `Not`, `And` and
   `Or` adds one. So every recursion over one expression in the crate goes at most 256 levels deep:
-  `format.rs::format_expr`, `parser.rs::empty_sets`, the walks of `removed.rs`, and the derived
+  `format.rs::format_expr`, `parser.rs::empty_sets` and `misplaced_offsets`, the walks of
+  `removed.rs`, and the derived
   `Drop`, `Clone`, `Debug` and `PartialEq` of `Expr`.
 - **(c)** The parser's own recursion goes at most 513 levels deep. Each level starts with at
   least 1 MiB of stack left, either on the thread's stack or on a segment allocated on the heap.
@@ -301,11 +316,11 @@ An expression that would pass the limit is a syntax error at the expression, so 
   `try_map`, `validate`, `end`, `recursive`, and the recoveries `skip_then_retry_until` and
   `skip_until`. Each panics only at the sites listed under (a) below.
   - The span handed to `map_with_span`, `try_map` or `validate` runs from the start of the first
-    token the parser consumed to the end of the last one (`Stream::span_since`).
+    token the parser consumed to the end of the last one (chumsky's `Stream::span_since`).
   - An error a `validate` emits travels with its output: `then`, `repeated`, `or_not`, `choice`
     and the recoveries keep it with the value they return. `or` is the exception: when its first
     arm succeeds with errors, it also tries the second, and takes the second if that one
-    succeeds without errors (`combinator.rs`, `Or`).
+    succeeds without errors (chumsky's `combinator.rs`, `Or`).
 - **C2 (stack).** chumsky's `stacker` feature is on; `Cargo.toml` names it so that it stays on.
   With it, each entry into a `recursive` parser goes through `stacker::maybe_grow(1 MiB, 1 MiB)`,
   which runs the parser on a new 1 MiB heap segment when less than 1 MiB of stack is left. One
@@ -394,6 +409,7 @@ expression starts:
 - the `not` arm against `atom`: an atom starts with an operand or `(`, never with `not`;
 - `atom`'s `parens` is its second arm, and `column_expr`'s logical expression is its second arm;
 - an instance body's columns against its values: a value is not followed by `:`;
+- an annotation's string against its expression (`expr_annotation`): a string literal starts no expression;
 - the formulas and the items are a `choice`, which keeps the first success with its errors.
 
 At the limit no node is held back and no error is reported.
@@ -433,6 +449,7 @@ therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span 
 | `parse_with_deprecations`, `len..len + 1` | `len ≤ isize::MAX` |
 | `cut_deep_parens`, `open += 1`, `truncate` | `open ≤ 512`; `truncate` takes any length |
 | `nested_expr`, `fold_chain`, `depth + 1`, `parens + 1` | each count is at most the number of tokens |
+| `chain_call`, `at + 1` | `at` is a position in `args`, so less than its length |
 | `token.rs::block_comment`, `bump`, `end + 2` | the callback, under S1; `end + 2` is at most the input's length |
 | `token.rs`, `StringLit` callback, `s[1..s.len()-1]` | `s` matches `"[^"]*"`: `len ≥ 2`, both ends are the ASCII `"` |
 | `removed.rs::removed_when`, `split_at(leading)` | `leading` counts a prefix of the same list; text is read with `src.get` |
@@ -445,7 +462,7 @@ therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span 
 | `format.rs::place_comment`, `src[comment.span]`, `src[anchor..start]` | lexer span; called only with `anchor ≤ start`, and each anchor is a token's start, or `instance.span.end - 1`, the start of the closing `}` |
 | `format.rs::place_comment`, `items[item][line]`, `items[item][0]` | `(item, line)` comes from enumerating `items`, and `item` from `position` over `ast.items`, which has as many entries. Every item has a line: an instance has its header, and every other item prints text that does not start with a newline, which `lines_outside_strings` keeps |
 | `format.rs::blank_line_follows`, `rest[..rest.len() - rest.trim_start().len()]` | `trim_start` removes whole chars |
-| `format.rs::instance_lines`, `description[1..]`, `lines[0]`, `lines.len() - 1`, `span.end - 1` | the line starts with two ASCII spaces; the header is line 0; an instance's span holds at least three tokens |
+| `format.rs::instance_lines`, `description[1..]`, `lines[0]`, `lines.len() - 1`, `span.end - 1`, `p.len() + 1`, the sum of the widths | the line starts with two ASCII spaces; the header is line 0; an instance's span holds at least three tokens; each term is the length or the width of a string the call holds |
 | `format.rs::meta_value`, `borrow_mut`, `remove(at)` | the one borrow ends with the call, which borrows nothing else; `at` comes from `position` |
 | recursions over `Expr` | at most 256 deep, by (b) |
 | chumsky `Repeated`, "consumed no inputs" | Lemma 1 |
@@ -455,16 +472,16 @@ therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span 
 | chumsky `Parser::parse`, `expect` | the crate calls `parse_recovery` |
 
 The rest of chumsky's internal `unwrap`s, such as `Or`'s merge of two errors, are part of C1.
-The crate's own rows are the 41 sites that clippy's `indexing_slicing`, `string_slice`,
+The crate's own rows are the 43 sites that clippy's `indexing_slicing`, `string_slice`,
 `unwrap_used`, `expect_used`, `panic`, `unreachable` and `arithmetic_side_effects` lints flag in
-the library (29 in `format.rs`, 9 in `parser.rs`, 3 in `token.rs`), and the `Vec` and `RefCell`
+the library (30 in `format.rs`, 10 in `parser.rs`, 3 in `token.rs`), and the `Vec` and `RefCell`
 methods that can panic, which the lints do not flag. Two more lint sites, in
 `parse_error.rs::format_expected_set`, are not reached from `parse` or `format_source`. ∎
 
 **Evidence.** P-full (above), relative to L1 to L3, C1 and C2.
 
 D, termination and panics: `tests/totality.rs::token_soup_terminates_without_panicking` runs
-1,500 sequences of up to 40 grammar words and junk tokens.
+1,500 sequences of fewer than 40 grammar words and junk tokens.
 `::truncated_and_mutated_samples_terminate_without_panicking_shard_0` to `_shard_5`, the files
 in shards by path, run a prefix and a mutation of every sample and corpus file under 20 KB, where
 a mutation deletes, duplicates or replaces a run of bytes.
@@ -472,8 +489,7 @@ a mutation deletes, duplicates or replaces a run of bytes.
 prefixes and three mutations of every file of 20 KB or more. Each call runs under a 20-second
 watchdog, so a hang fails the test.
 
-D, the stack: each test of `tests/depth_limit.rs` runs on an 8 MiB thread and parses, prints
-and drops the AST.
+D, the stack: each test of `tests/depth_limit.rs` but the scan of the shipped models runs on an 8 MiB thread and parses and drops the AST, and prints it where the input is within the limit.
 
 - `::an_and_chain_at_the_limit_parses_and_one_past_it_is_an_error` and
   `::an_or_chain_at_the_limit_parses_and_one_past_it_is_an_error` test chains of 256 and 257.
@@ -485,23 +501,25 @@ and drops the AST.
   property and in a `@check`, with the declaration after the error still read.
 - `::a_million_parentheses_are_an_error_not_a_stack_overflow` checks the cut and where its
   error is.
-- `::every_production_with_an_expression_reports_one_past_the_limit` puts a chain of 257 and a
-  `not` 256 deep into every production that holds an expression: each side of `leads_to` and
-  `precedes`, `always`, `eventually`, `can_reach`, `stable`, `unchanged(..).when`, `@check` and
-  `@derived`. Each reports the error, reads the declarations after it, and keeps nothing deeper
-  than 256.
+- `::every_production_with_an_expression_reports_one_past_the_limit` covers every production
+  that holds an expression: a chain of 257 in each side of `leads_to` and `precedes`, in
+  `eventually`, `can_reach`, `stable` and `unchanged(..).when`, a `not` 256 deep in `always`,
+  and both in `@check` and `@derived`. Each reports the error, reads the declarations after
+  it, and keeps nothing deeper than 256.
 - `::every_shipped_model_is_far_below_the_limit` covers every sample, skill and corpus model.
-  The deepest expression is 3 levels deep and the deepest nesting of parentheses is 3, both in
+  It asserts a depth of at most an eighth of the limit; the deepest expression is 3 levels deep and the deepest nesting of parentheses is 3, both in
   `skills/rdra-ish-verify/samples/temporal_along.rdra`.
 - `cli/tests/check_cli.rs::a_chain_past_the_nesting_limit_is_a_syntax_error_not_a_crash` runs
   `check` and `fmt` on a chain of 4,000. Both exit 1, with the error at the expression.
-- `::a_chain_at_the_nesting_limit_is_checked` runs `check` and `verify` on a chain of 256. Both
-  exit 0.
-- `::a_chain_at_the_nesting_limit_is_checked_from_a_one_mib_thread` runs both on that chain
-  from a 1 MiB thread, through `cli/src/lib.rs::on_tool_stack`. Both decide it. In a debug
-  build, `check` run with `run_from` on the 1 MiB thread itself overflows it.
-- `::the_tool_stack_holds_sixteen_times_the_walks_at_the_nesting_limit` runs both on that chain
-  on a thread of a sixteenth of `core/src/stack.rs::STACK_SIZE`. Both decide it.
+- `cli/tests/check_cli.rs::a_chain_at_the_nesting_limit_is_checked` runs `check` and `verify`
+  on a chain of 256. Both exit 0.
+- `cli/tests/check_cli.rs::a_chain_at_the_nesting_limit_is_checked_from_a_one_mib_thread` runs
+  `check` and `verify --no-prove` on that chain from a 1 MiB thread, through
+  `cli/src/lib.rs::on_tool_stack`. Both decide it. In a debug build, `check` run with
+  `run_from` on the 1 MiB thread itself overflows it.
+- `cli/tests/check_cli.rs::the_tool_stack_holds_sixteen_times_the_walks_at_the_nesting_limit`
+  runs the same two commands on that chain on a thread of a sixteenth of
+  `core-root/stack.rs::STACK_SIZE`, without `on_tool_stack`. Both decide it.
 
 Three planted faults, run by hand, are caught:
 
@@ -512,12 +530,12 @@ Three planted faults, run by hand, are caught:
 - chumsky without `stacker`: 256 nested pairs overflow the 8 MiB thread in a debug build.
 
 The stack the walks run on: every thread that works on a model has
-`core/src/stack.rs::STACK_SIZE`, 64 MiB of reserved address space, whatever stack the OS gives
+`core-root/stack.rs::STACK_SIZE`, 64 MiB of reserved address space, whatever stack the OS gives
 the process's first thread (1 MiB on Windows, 8 MiB on Linux and macOS). The CLI runs its
 command on such a thread (`cli/src/lib.rs::on_tool_stack`). The language server answers
 requests on one and runs its runtime's workers and blocking threads with the same size
 (`lsp/src/lib.rs::run_stdio`). The workers of exploration, of `verify`'s passes and of the proof
-start through `stack.rs::spawn_scoped`. The only threads with Rust's default stack read a child
+start through `core-root/stack.rs::spawn_scoped`. The only threads with Rust's default stack read a child
 process's output line by line and walk no expression.
 
 Why 256, and why 64 MiB: with the check disabled, an `and` chain overflows an 8 MiB stack in a
@@ -535,16 +553,21 @@ A: L1 to L3, C1 and C2.
 
 **Claim.** (a) A parse with no error covers its input: every token lies in the span of some
 top-level item. (b) If `parse` reports an error for any file of a model, `verify`, `check`,
-`states`, `export`, `codegen`, `csv`, `next` and `lint` exit with a failure and print no verdict.
-Only the language server goes on, by design: it shows the errors in the editor and serves the
-items recovery kept.
+`states`, `refines`, `export`, `codegen`, `csv`, `next`, `diagram`, `list` and `lint` exit with a
+failure and print no verdict, and `fmt` fails on the file. Only the language server goes on, by
+design: it shows the errors in the editor and serves the items recovery kept. `files` reads no
+model: it prints the paths the inputs load.
 
 **Argument.** (a) `root_parser` is `item* EOF`. With no error, recovery never ran, so the items
 consumed every token up to the end. (b) `core-root/resolver.rs::take_parsed` turns every parse
 error into an error diagnostic (`RdraError::SyntaxError`). `verify`, `states`, `export`, `codegen`,
-`csv` and `next` load the model with `cli/src/load.rs::load_clean`, which refuses any error
-diagnostic ("model has errors; refusing to continue"). `check` stops before exploring ("the model
-did not load, so nothing was explored"), and `lint` exits with a failure.
+`csv`, `next`, `diagram` and `list` load the model with `cli/src/load.rs::load_clean` (the last
+two through `cli/src/session.rs::Session::load`), which refuses any error diagnostic ("model has
+errors; refusing to continue"). `check` stops before exploring ("the model did not load, so
+nothing was explored"), `refines` before checking, for its own model and for the one it refines
+("the model did not load, so nothing was checked", `cli/src/refines_cmd.rs::loaded`), and `lint`
+lists the error and exits with a failure. `fmt` stops with the parse errors at the first file
+`format_source` refuses (`cli/src/fmt_cmd.rs::run_fmt`).
 
 **Evidence.** P-full (above, a reading of the code). R: every run refuses on a syntax error.
 D: `tests/lexer_tiling.rs::every_token_of_an_error_free_parse_is_in_an_item` (every error-free
@@ -565,9 +588,9 @@ written so that the alternative the parser tries first is the one meant. An expr
 nesting limit of S2 whenever the parsed one was. This is a reading; the evidence below checks it.
 
 **Evidence.** D: `tests/roundtrip_generated.rs::every_generated_ast_prints_to_text_that_parses_back_to_it`
-generates 3,000 programs from a seeded generator, prints each with `format_ast`, parses it, and
+(main only) generates 3,000 programs from a seeded generator, prints each with `format_ast`, parses it, and
 compares the ASTs. The test asserts that the generator reached every production in the list it
-checks: every item kind, both declaration bodies, every column type, every annotation, both
+checks: every item kind, both declaration bodies, `@per`, the enum and named column types, every annotation (`@soft_delete`, `@history`, `@tenant` and `@version` counted as one), both
 column-expression forms, every operand, every comparison operator and both memberships, `not`,
 `and` and `or`, both marks, every predicate-argument form, typed, dotted and plain references,
 chain calls with bare kind words, braces of one and of several entities ending an `.along`,
@@ -575,17 +598,22 @@ kind words used as names, and all seven temporal formulas.
 Two planted faults, run by hand, are caught: the printer writing `a or b` without parentheses
 (an AST that parses back as another one) and `predicate_arg` trying a plain reference before a
 transition (a printed transition that no longer parses). `tests/fmt_samples.rs::fmt_keeps_every_sample_the_same_model_and_is_idempotent`
-checks the same property, with comments, bare metadata values and idempotence, on every sample
-and skill file. The generator draws a third of its identifiers at random
-(`[A-Za-z_][A-Za-z0-9_]{0,7}`, none of the words with a role of their own).
+(main only) checks the same property, with comments, bare metadata values and idempotence, on
+every sample and skill file. The generator draws a third of its identifiers at random
+(`[A-Za-z_][A-Za-z0-9_]{0,7}`, none of the words with a role of their own). It draws no
+`offset`: every comparison it builds has none. The printed form of an offset is checked by
+`parser/tests.rs::sets_reads_an_offset_after_its_right_operand`, where `format_source` returns
+`sets(Visit, Counter.n == Counter.n + 1)` and `sets(Visit, Counter.n == Counter.n - 12)` as
+written.
 
 `::format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_0` to `_shard_5` add
 what `format_ast` never writes from a generated AST: they print 1,500 generated programs, unquote
 metadata values that are a word or a number, and put block and line comments in the whitespace
-between tokens; then, on every sixth program in each shard, `format_source` must keep the declarations and the comments, and be idempotent. It found two
-faults of the printer, now fixed: a comment trailing a predicate or property whose string spans
-lines was written inside the string, after its first line, and changed the value; and of two
-equal values of one clause, one bare and one quoted, both were written bare. It compares the
+between tokens; then, on every sixth program in each shard, `format_source` must keep the declarations and the comments, and be idempotent. Two
+cases it holds the printer to: a comment trailing a predicate or property whose string spans
+lines is written after the string's last line, not inside the string, where it would change
+the value (`format.rs::place_comment`); and of two equal values of one clause, one bare and
+one quoted, one is written bare and one quoted (`format.rs::meta_value`). It compares the
 comments as a multiset: a comment inside an item printed on several lines goes above the item,
 ahead of one that trails its first line, so their order can change.
 
@@ -605,19 +633,21 @@ corpus file the parser accepts, the grammar accepts.
 duplication, an insertion, half of them punctuation); on each, the parser accepts only what the
 grammar accepts, and an input the grammar accepts either parses with no error or has an error
 that is a side condition (`Simple::custom`). Every production is used by an input both accept,
-in each shard. Each shard also judges one written input, `holds(C, A.x in (1, 2)).along(S, G,
+in each shard. Each shard also judges two written inputs: `holds(C, A.x in (1, 2)).along(S, G,
 {A, B}).role(r)`, since no generated chain call is named `along` and a generated membership
-seldom parses.
-A planted fault, a trailing comma allowed in `in (...)`, is caught. The test found four places
-where this document was wrong (a cardinality side `1` is an integer token, not a word; `in (...)`
+seldom parses, and `sets(U, A.x == A.x - 1)`, since no generated predicate is named `sets`, the
+one call whose second argument keeps an `offset`.
+A planted fault, a trailing comma allowed in `in (...)`, is caught. Points of the grammar the
+test holds this document to: a cardinality side `1` is an integer token, not a word; `in (...)`
 and a column's type arguments take no trailing comma and may be empty; `PATHWORD` admits
-`property`), and five side conditions whose error was lost (see "Side conditions").
-`::a_side_condition_names_its_rule_when_more_input_follows` keeps the last fixed.
+`property`. `::a_side_condition_names_its_rule_when_more_input_follows` holds the side
+conditions that are a `validate` to their own message when more input follows (see "Side
+conditions").
 
 ### S6: a legacy form is named and read as its current form
 
 **Claim.** A predicate call in a legacy form (`removed.rs::LEGACY_FORMS`) is an error that names
-the call in its current form, and the AST holds the call rewritten to that form, so the rest of
+the call in its current form, and for a form `legacy_predicate` rewrites (a `Detect::Predicate` row) the AST holds the call rewritten to that form (a rule without its entity whose conditions name none is kept as written, since no entity can be filled in), so the rest of
 the file is read as the user meant. At this commit every legacy form is removed. A form marked
 deprecated would parse to the same rewritten call with a warning instead of an error, and
 `removed.rs` admits that status only for a form that a rewrite function handles.

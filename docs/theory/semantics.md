@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `937d02ff`.
+This document describes main at `045e7b0c`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -30,7 +30,7 @@ severity error. Examples are `IntLiteralOutOfBounds`, `DomainTooLarge`, `Conflic
 [state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics). Which models are
 well-formed is the language's static semantics. This document does not restate it, and
 there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. The tools print the error and give no verdict.
+with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`.
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -80,8 +80,9 @@ slots per entity, and `m ∈ {1, …, 255}` is the top of the integer range `[m+
 `--instances` overrides (`cli/src/export.rs::model_bounds`), and `--int-range-max` sets `m`. Every result the tools print names `β` on its `bounds:` line.
 Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5` for `verify` and
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
-more than 256 values: a nullable Int-like column at `m = 255`, a nullable Enum of 256
-values, or an Enum of 257 (`DomainTooLarge`).
+more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
+values, or an Enum of 257 (`DomainTooLarge`), when a child whose owner starts by Identity
+(D4) has another number of slots than its parent (`IdentityStartSlots`), or when a state would pass its packed width (`StateTooWide`).
 
 *Implemented by* `lifecycle::types::Bounds` (`instances`, `per_entity`, `int_max`,
 `Bounds::STATES`, `Bounds::VERIFY`). Every call that turns the flags into bounds goes
@@ -104,10 +105,11 @@ state components `v[0] … v[n_E - 1]`. `V` is the set of variables a given syst
 An Int-like column (Int, Money, Decimal, Date, DateTime) is *read as a number* when any of
 the following holds:
 
-- a `sets` writes an integer to it;
+- a `sets` writes an integer to it, or adds a constant to it (`sets(UC, E.c == E.c + k)`,
+  D8);
 - it is compared with an integer literal, with `now`, or by an order comparison (`<`, `<=`,
   `>`, `>=`) in a rule, a `@check`, a condition body that `applies_to` or `.when` uses, an
-  `after` assertion, or a property;
+  `after` assertion, or a property (which cannot compare with `now`);
 - it is compared by `==` or `!=` with, or copied to or from, another Int-like column in a
   `sets` copy, a rule, or a condition.
 
@@ -141,8 +143,8 @@ expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)
 that such a column "exists when something names it". First, which columns are read as a
 number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. An
 `==` or `!=` between two Int-like columns in a temporal property reads both as numbers, as
-in a rule (it named them only, and so read `false`, before claim F3 of
-[frontend.md](./frontend.md) found it). The reference interpreter (`crates/rdra-ish-core/src/semref/`) shares this
+in a rule (`tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`, under claim
+F4 of [frontend.md](./frontend.md#f4-a-column-a-rule-reads-has-a-variable)). The reference interpreter (`crates/rdra-ish-core/src/semref/`) shares this
 reading with the build, so claim I1 has no independent evidence for it.
 
 *Implemented by* `lifecycle::types::VarKind`, `Domain`, `Domain::size`, and
@@ -185,14 +187,15 @@ base value, except that:
 3. the owner of a pre-existing child starts by the shape of its `relate`:
    - **Any.** For an N:1 child, the owner takes any parent slot, chosen independently per
      slot, and also `⊥` under `.optional()`.
-   - **Identity.** For a 1:1 child or the child of a `1..*:1` key, slot `i` is owned by
-     parent slot `i`.
+   - **Identity.** For a key with at most one child per parent (1:1, `0..1:1`) or at least
+     one (`1..*:1`, `1..k:1`), slot `i` is owned by parent slot `i`; the child and the parent
+     then have the same number of slots (D1, `IdentityStartSlots`).
    - **Base.** The owner of a created entity, and an `.optional()` owner whose parent is
      created, start at base (D3): `⊥` (unlinked) under `.optional()`, and parent slot 0 on a
      mandatory key, which only absent rows hold.
 
    A mandatory owner of a pre-existing child whose parent is created still starts by Any or
-   Identity, under a parent slot that is `absent`. The info
+   Identity, under a parent slot that is `absent`. The warning
    `PreExistingChildOfCreatedParent` reports it.
 
 `I_β(M)` is the product of these independent choices. No rule is assumed or checked to hold
@@ -217,14 +220,14 @@ a parent of `X` (D8 would move the row to the created `Q`), another `relate` bet
 `X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
 of `X` present, at `none`, under parent slot `i` (Identity). Nothing moves a row of `X` out
 of that: it is never created, deleted or relinked, and an update keeps its existence and
-owners (D8). In every reachable state, then, each parent slot `p < n_X` has exactly one
-present `X` row that names it, the row of slot `p`; with `n_X = n_P`, as a per-entity
-`--instance-count` should keep them, that is every parent slot. A use case leaves `none` by
+owners (D8). In every reachable state, then, each parent slot `p` has exactly one
+present `X` row that names it, the row of slot `p`: `n_X = n_P`, since another count is the
+build error `IdentityStartSlots` (D1). A use case leaves `none` by
 a `transitions` arm, which is the `creates` of a row that exists per parent.
 
-*Choice.* The value is `none "Not issued"`, the name and label the samples gave such a
-status before the sugar existed (`samples/microblog-oidc`), so the sugar builds the system
-they built.
+*Choice.* The value is `none "Not issued"`, the name and label of the expansion written by
+hand (`lifecycle/tests/microblog_protocol_explicit.rdra`), so the sugar builds the system
+that form builds.
 
 *Implemented by* `analysis::per` (the expansion and its errors). *Evidence:* the explicit
 expansion, written out by hand, builds the same `ts_dump` on random models and on
@@ -318,7 +321,7 @@ key joins them, the compared row itself included when the two are one entity.
 `applies_to(Cond, System)` adds no guard.
 
 *Implemented by* `lifecycle::types::Action` (`ActionOrigin::UseCase`, `Action::guards`,
-`Action::effects`), `UsecaseTx::groups` (`tx.rs`), and `build/actions.rs`.
+`Action::effects`), `UsecaseTx::groups` (`crates/rdra-ish-core/src/tx.rs`), and `build/actions.rs`.
 
 <a id="d7"></a>**D7 (Parameters and bindings).** A binding of `a` in `s` maps each parameter
 to a slot. The role of a parameter comes from the line that introduces it:
@@ -326,9 +329,9 @@ to a slot. The role of a parameter comes from the line that introduces it:
 | Line in `M` | Role | Admissible slot |
 |---|---|---|
 | `creates(UC, E)` | `New` | the lowest slot of `E` whose `Exists` is `absent`; none if there is none |
-| `updates`, `deletes`, `sets`, `transitions`, `chooses`, `drives`, `links`/`relinks`/`unlinks` on an `E` the use case does not create | `Existing` | any `present` slot |
+| `updates`, `deletes`, `sets`, `transitions`, `chooses`, `drives`, `links`/`relinks`/`unlinks` on an `E` the use case does not create | `Existing` | any `present` slot (in a split use case, one whose run mark is `none`, D10) |
 | a mandatory `relate` from a created child, a copy source that is the target's parent, a condition atom on a parent | `Parent{key}` | any `present` parent slot, with the guard that the child's owner on `key` names it, or for a created child, that the child is created under it |
-| a row of `E` that an earlier step of a split use case wrote (D10) | `Earlier{i}` | the slot whose run mark is `i`, present or not |
+| a row of `E` that an earlier step of a split use case wrote (D10) | `Earlier{i}`, `i` the step that wrote the row | the slot whose run mark is the number of the step before this one, present or not |
 | the first step of a handler with no row of a mark entity (D11) | `Triggered` | a `present` slot of a mark entity whose latch or counter admits the handler |
 
 Two keys between one pair of entities give independent parent parameters. A parent the
@@ -352,9 +355,8 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == v)`, `v` a value, a number, `true`, `false`, or `null` | — | `c[p] := v` (a number `k` on a nullable column is `k`, not `⊥`) |
 | `sets(UC, E.c == present)`, `c` of domain `{⊥, present}` | — | `c[p] := present` |
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
-| `sets(UC, E.c == present)`, `c` a non-null column of any type | — | none |
 | `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row |
-| `sets(UC, E.c == E.c + k)`, `- k` (`k ≥ 0`; `c` a non-null number column of an updated row) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); past `[m+1]` the step has no successor, never a wrapped or a saturated value |
+| `sets(UC, E.c == E.c + k)`, `- k` (an addition; `k` an integer literal, so `k ≥ 0`; `c` an Int, Money, or Decimal column with no `@null`, on a row the step does not create; the line takes no `.when`) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); where the result would leave `[m+1]` the guard fails and the step has no successor, never a wrapped or a saturated value |
 | `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
 | a created child under a parent the step binds | — | `owner[p] := q` |
@@ -373,16 +375,29 @@ The effects other than choices apply together to the pre-state. Then every choic
 post-state, and two choices multiply. Arm, value, and copy guards filter the forked
 successors. `Post_a(s, p)` is the set of successors of `s` under `(a, p)`. It is empty when
 a pre-state guard fails or every successor is filtered out. A use case leaves one value per
-column. Two unguarded values, a copy beside a value, or a `chooses` beside a `sets` of one
-column is an error (`ConflictingEffects`, `ChoosesAndSets`), and so is any step that writes
-one `(variable, parameter)` twice.
+column. Two unguarded values, a copy beside a value, an addition beside a value, a copy, or
+another addition, or a `chooses` beside a `sets` of one column is an error
+(`ConflictingEffects`, `ChoosesAndSets`), and so is any step that writes one
+`(variable, parameter)` twice.
+
+An addition reads the value the row holds before the step, so it has no meaning on a row the
+step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own column plus or
+minus a literal is an error of the model (`SetsOffsetUnsupported`): a `@null` or `@derived`
+column, a column that is not Int, Money, or Decimal (a Date or DateTime among them), another
+column or another row as the base, an operator other than `==`, a `k` too large to hold, or a
+`.when` on the line. Its column is read as a number (D2). The
+guard is the whole of its bound: an addition whose `k` is larger than `m` never runs, and
+`+ 0` has no guard and leaves the state as it is.
 
 *Choice.* The notes do not say how a `.when` arm guard combines with a second write of the
 same column in one step. Such a step is an error, so the question does not arise.
 
 *Implemented by* `lifecycle::types::Effect` (`Create`, `Delete`, `Assign`, `Transition`,
-`Choose`), `GuardWhy::{ArmCondition, Copy, Link}`, `build/sets.rs`,
-`build/transitions.rs`, `build/actions.rs`, and `explore/moves.rs::each_successor`.
+`Choose`), `GuardWhy::{ArmCondition, Copy, Link, Room, Floor}`, `build/sets.rs`,
+`build/transitions.rs`, `build/actions.rs`, and `explore/moves.rs::each_successor`. An
+addition is a `Transition` whose arms are `v -> v + k` over the values of `[m+1]` whose sum
+stays in it, with `k` kept beside them (`offset`), behind the guard `Room` (`+ k`) or `Floor`
+(`- k`) (`build/sets.rs::Builder::add_effects`; `tests/offsets.rs`).
 
 <a id="d9"></a>**D9 (Delete guards).** For each `relate(Child, E, …)` whose `.on_delete` is
 unset, `restrict`, or `no_action`, a `deletes(UC, E)` is guarded by: no present child names
@@ -406,8 +421,9 @@ last writes gets a run mark, `E._run_UC`. It records the last finished step of a
 on that row:
 
 - `UC_1` binds only rows whose mark is `none` and sets the mark to `1`;
-- `UC_i` (`i > 1`) binds each such row as `Earlier{i-1}` and sets the mark to `i`, or to
-  `none` at `i = k`;
+- `UC_i` (`i > 1`) binds each such row whose mark is `i-1`, as `Earlier{j}` for the step `j < i`
+  that wrote it, and sets the mark to `i`, or to
+  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing`, at mark `none`, and marks the same way (an entity only the last step writes has no mark);
 - any action may run between two steps, since each step is its own transaction.
 
 A run never aborts. A step whose guard fails waits forever, which shows as a deadlock or a
@@ -431,7 +447,7 @@ step of every raiser binds. Its *mark entities* are the candidates some handler 
   one.
 - **Variants.** A use case triggered by several tracked events has one copy of its first
   step per event, `UC2_by_Ev`.
-- **Free events.** A free event has no mark and orders nothing.
+- **Free events.** A free event has no mark and orders nothing. A handler that a free event or a timer also starts has no guard for its tracked events either.
 
 **The latch is never reset, by design.** Nothing sets the latch back to `false`: neither the
 handler, nor a delete, nor a second raise. So after the first raise on a row, the handler may
@@ -477,7 +493,10 @@ show one. That the value is `T_β(M, σ)` is claim [I1](./claims.md#0-the-build)
 <a id="d24"></a>**D24 (Scope).** A *scope* `σ` is the set of use cases a run keeps. `--buc`
 keeps the use cases reachable from the named BUCs. `--without-usecase`, `--without-buc`, and
 `--actor` leave use cases out. `T_β(M, σ)` is `T_β(M)` with every action of a left-out use
-case removed, and `T_β(M) = T_β(M, ALL)`. `--entity` removes no action; it selects which
+case removed, and `T_β(M) = T_β(M, ALL)`. The build departs from this where `σ` leaves out a
+raiser of an event: it reads D11 on the kept use cases, so the event is free and its handlers
+run without a raise, steps `T_β(M)` does not have (an open gap of claim
+[I1](./claims.md#0-the-build); an `ok` of a state rule or an `after` assertion, and a proof, still hold of `T_β(M, σ)`, which has fewer steps; a counterexample may not be one of it, and a finding that it has and the built system lacks, such as a handler that never runs, is not reported). `--entity` removes no action; it selects which
 checks run. Every verdict of a scoped run is a verdict of `T_β(M, σ)`, and the `OK:` line
 says `in the selected scope`. The definitions below are stated for `T_β(M)` and apply to
 `T_β(M, σ)` unchanged. Theme (b) cites D24 for what a proof under a scope covers (claim B2).
@@ -492,7 +511,7 @@ itself is *terminal*, and a behavior may stop there under every fairness assumpt
 
 <a id="d15"></a>**D15 (Cone).** Let `W ⊆ V` be a set of variables closed under the reads of
 the actions that write it (`cone.rs`). `T|W` is the system restricted to `W`: actions that
-write nothing in `W` are dropped, the others keep their effects on `W`, and states are
+write nothing in `W` and that the cone does not keep by name (an `after` assertion's steps) are dropped, the others keep their effects on `W` and their guards that read `W`, and states are
 projected to `W` (`TransitionSystem::restrict_to`). Theme (a) defines the closure. It states
 when `Reach(T|W) = π_W(Reach(T))` holds and when only `⊇` holds. This document needs only
 the definition, because every verdict below is defined on `T_β(M)` itself.
@@ -531,8 +550,8 @@ one, its parent's id. Every slot below is present, and an unlinked owner (`⊥`)
 
 | Key | Rule | Body |
 |---|---|---|
-| 1:1, `1..1:1` | `Unique_<Child>_<role>` | no two children name one parent slot |
-| a child-side minimum of 1 (`1..*:1`, `1..1:1`) | `MinCard_<Child>_<role>` | every parent slot has a child that names it |
+| at most one child per parent (1:1, `0..1:1`, `1..1:1`) | `Unique_<Child>_<role>` | no two children name one parent slot |
+| a child-side minimum of 1 (`1..*:1`, `1..k:1`, `1..1:1`) | `MinCard_<Child>_<role>` | every parent slot has a child that names it |
 | a child-side maximum `hi` from 2 to 255 | `MaxCard_<Child>_<role>` | no parent slot has more than `hi` children that name it |
 | `.on_delete` unset, `restrict` or `no_action`, whose parent some use case deletes | `DanglingKey_<Child>_<role>` | every child names a present parent slot, or none under `.optional()` |
 
@@ -570,7 +589,7 @@ of its premises
 Vacuity is a warning about a rule that holds and never changes a verdict. An after-assert's
 premise is a step of its use case's last step with `s' ≠ s`, the steps D17 checks. A last
 step that runs only with `s' = s` is reported (`UnmetPremise::OnlyStutters`), and so is one
-that never runs (`targets.rs::unmet_of_assert`).
+that never runs, or an assertion over entities no parameter of the step binds when the step never ends in a state with rows of them (`targets.rs::unmet_of_assert`).
 
 ## Temporal properties
 
@@ -689,20 +708,20 @@ this table says only as far as the build returns `T_β(M, σ)` (claim
 
 | Printed | Where | Meaning |
 |---|---|---|
-| `ok` | a cone or property line of `verify` (`cli/src/tlc_output.rs::Outcome::Ok`) | The checks of the line hold on `T_β(M)` (D16, D17, D19, D21 under the fairness of D20, D22). For a line of a cone the verdict is derived from the cone, and theme (a) owns the step from cone to model. |
+| `ok` | a cone or property line of `verify` (`cli/src/tlc_output.rs::Outcome::Ok`) | The checks of the line hold on `T_β(M)` (D16, D17, D19, D21 under the fairness of D20, D22). For a line of a cone the verdict is derived from the cone, and theme (a) owns the step from cone to model; a safety cone BFS stopped on at the memory limit prints `ok (…, decided by proof: …)` when z3 proved every check of it, which rests on theme (b) (claim B16). |
 | `ok (checked in Cone_X)` | a covered safety cone (`cli/src/verify/bfs.rs`) | `ok`, decided by the run of a cone `Cone_X` that holds every variable, action, guard, and parameter of this one. |
 | `counterexample` | a line, or `result:` (`RunResult::Counterexample`) | A finite trace (safety) or a lasso (liveness) of the explored system that breaks a check. It is a behavior of `T_β(M)` except where theme (a) says otherwise: a counterexample of a cone that frees slots or leaves a raised mark out counts, for a state rule or `after`, only once a refined or exact cone vouches for its trace (claim A2), and for a property only once the whole model decides it (claim A6). Every printed trace replays through the step relation of the system it is about before it prints; one that does not is a `tool_error` (claim N16). |
-| `violated` | `property P (BFS on its cone): violated`; `can_reach (BFS on N cones): k checked, m violated` (`cli/src/verify/bfs.rs`) | `counterexample`, in the lines of the forms only BFS decides (`stable`, `unchanged`, `precedes`, `can_reach`). |
-| `not decided` | a line (`cli/src/verify/native.rs::Answer::Stopped`, `RunResult::NotDecided`) | The run stopped before it found a counterexample. No claim is made either way. The line's note names the stop: `stopped at the state cap (--max-states) or the memory limit`, `stopped at the state cap of N states`, `stopped at the memory limit of L`, `stopped at the time budget of S s`, or, for a property its cone cannot decide, `needs the whole model's WF_vars(Next)` and `its counterexample may create instances past the bound`. |
-| `tool_error` | a line or `result:` | A tool fault, not a fact about the model: a counterexample or trace that does not certify itself (`LassoFault` for a property, `LiftFault` for a state rule or `after`, `TraceFault` for a deadlock, a `can_reach` failure, or a witness), a disagreement between the native checker and TLC, or a TLC failure without a violation. |
+| `violated` | `property P (BFS on its cone): violated`; `can_reach (BFS on N cones): k checked, m violated` (`cli/src/verify/bfs.rs`) | `counterexample`, in the lines of the forms the native checker decides by BFS alone (`stable`, `unchanged`, `precedes`, `can_reach`; under `--with-tlc` TLC runs the first three too). |
+| `not decided` | a line (`cli/src/verify/native.rs::Answer::Stopped`, `RunResult::NotDecided`) | The run stopped before it found a counterexample. No claim is made either way. The line's note names the stop: `stopped at the state cap (--max-states) or the memory limit`, `stopped at the state cap of N states`, `stopped at N states, the most one run numbers`, `stopped at the memory limit of L`, `stopped at the time budget of S s`, for a property only BFS decides `BFS stopped at the state cap (--max-states), the memory limit, or the time budget (--temporal-budget)`, or, for a property its cone cannot decide, `needs the whole model's WF_vars(Next)`, `its counterexample may create instances past the bound` and `its counterexample is a candidate: it may run a use case without its event having been raised` (`cli/src/property_cone.rs::Why`); a TLC line of a cone past TLC's limit says `not run: …`. |
+| `tool_error` | a line or `result:` | A tool fault, not a fact about the model: a counterexample or trace that does not certify itself (`LassoFault` for a property, `LiftFault` for a state rule or `after`, `TraceFault` for a deadlock, a `can_reach` failure, or a witness), a stored graph that fails its closure check (`ClosureFault`), a TLA+ module its print-time checks fault (`TlaPrintFault`), a failed check of a proof's output, a system `--certify` finds different from the reference, a disagreement between the native checker and TLC, or a TLC failure without a violation. |
 | `result: ok` | last lines | Every check of the run is `ok`, with no tool error, nothing undecided, and, under `--deny-unproved`, nothing unproved (`cli/src/verify/end.rs::End::result`). A trace that fails to replay counts as a tool error there. |
 | `result: not decided` | last lines | No failure and no tool error, but some finding a cap or budget left open, or an unproved rule under `--deny-unproved`. The exit status is 0 unless `--deny-undecided` (or `--deny-unproved`) is given. The `OK:` line then holds only for what was decided. |
 | `MemoryCapReached_*`, `StateCapReached_*`, `PatternCapReached_*` | `check`, `states` | An error: the cone stopped, so its rules are not checked. `check` does not report it as a pass. |
-| `proved: R` | `verify --prove` (`prove/mod.rs::Verdict::Proved`) | `R` belongs to a set of formulas that is inductive for the z3 encoding of the built system. That encoding widens D13: any absent row for `New`, and Int terms and `now` over all non-negative integers. Hence, if z3 is sound and the hypotheses of [z3.md, Theorem 1](./z3.md#the-soundness-theorem) hold, `T_{β'}(M, σ) ⊨ R` for every `β'` in the proof's scope `Sc(M, β)` ([z3.md, Definition 3](./z3.md#the-soundness-theorem)). That scope contains `β` whenever the run builds, and it is every bound at which the model builds; its conditions are owned by z3.md (claim B2). The `proved:` line, like every line that claims a proof, prints that scope: `for any number of rows and every --int-range-max from L to M`, where `L` and `M` are the least and the greatest `m'` at which the build reports no error (`cli/src/prove.rs::Claim::of`). Under a scope `σ` (D24) the encoded system is the scoped one, and the claim ends `in the selected scope: <flags>`; otherwise it ends `in the whole model`. |
-| `unproved: R: not inductive; …` / `unproved: R: z3 gave up on A` / `unproved: R: an initial state violates it` | `verify --prove` (`Verdict::Unproved`, printed by `cli/src/prove.rs`) | Not proved. `NotInductive`: a counterexample to induction exists from a state where `R` and every kept candidate hold, not necessarily reachable; the printed line says so ("it, every proved rule, and every kept lemma hold"). `Unknown`: z3 answered `unknown` or ran out of its resource limit on the step of action `A`. `Initial`: an initial state of the encoding, possibly with more rows or larger Int values than `β`, breaks `R`. None of these says anything about the bounded verdict. |
+| `proved: R` | `verify --prove` (`prove/mod.rs::Verdict::Proved`) | `R` belongs to a set of formulas that is inductive for the z3 encoding of the built system. That encoding widens D13: any absent row for `New`, and Int terms and `now` over all non-negative integers, so that `Tick` and an addition `+ k` (D8) run with no top. Hence, if z3 is sound and the hypotheses of [z3.md, Theorem 1](./z3.md#the-soundness-theorem) hold, `T_{β'}(M, σ) ⊨ R` for every `β'` in the proof's scope `Sc(M, β)` ([z3.md, Definition 3](./z3.md#the-soundness-theorem)). That scope contains `β` whenever the run builds, and it is every bound at which the model builds; its conditions are owned by z3.md (claim B2). The `proved:` line, like every line that claims a proof, prints that scope: `for any number of rows and every --int-range-max from L to M` (`for any number of rows` alone when the system has no Int-valued variable), where `L` and `M` are the least and the greatest `m'` at which the build reports no error (`cli/src/prove.rs::Claim::of`). Under a scope `σ` (D24) the encoded system is the scoped one, and the claim ends `in the selected scope: <flags>`; otherwise it ends `in the whole model`. |
+| `unproved: R: not inductive; …` / `unproved: R: z3 gave up on A` / `unproved: R: an initial state violates it` / `unproved: R: <why>` / `unproved: R: a check of the proof failed (see the fault line)` | `verify --prove` (`Verdict::Unproved`, printed by `cli/src/prove.rs`) | Not proved. `NotInductive`: a counterexample to induction exists from a state where `R` and every kept candidate hold, not necessarily reachable; the printed line says so ("it, every proved rule, and every kept lemma hold"). `Unknown`: z3 answered `unknown` or ran out of its resource limit on the step of action `A`, or on `the initial states`. `Initial`: an initial state of the encoding, possibly with more rows or larger Int values than `β`, breaks `R`. `Premise`: the premise every check assumes, the declarations and the initial states, is inconsistent, so no rule is proved, and `<why>` says so. `Uncertified`: a check of the proof's own output failed, a tool error printed on its fault line. None of these says anything about the bounded verdict. |
 | `out of scope: R: why` | `verify --prove` (`Verdict::OutOfScope`) | The encoding cannot state `R`. No claim. |
 | `refuted: R (BFS counterexample at k instances)` | `verify --prove` (`Verdict::Refuted`) | A safety cone of the same run reached a state that breaks `R`, so the prover did not try it (`cli/src/verify/refuted.rs`). The violation is BFS's error, not an unproved rule. Only a violation the cone vouches for, or one a rerun found again (`recheck_cones`, the refinement loop of claim A2), refutes a rule. `k` is the count of every entity of the cone when they share it; when the counts differ (under `--instances E=k`, or because the trace creates more rows of an entity the cone does not count than the bound), each is printed, as `Order=1 Payment=2 instances` (`cli/src/state_findings.rs::Instances`). |
-| `escalated: R: ok at k instances` / `counterexample at k instances` / `not decided at k instances` | `verify --prove` (`cli/src/verify/escalate.rs`) | For a rule BFS passed and the prover left unproved, BFS on its cone at one and two more instances per entity. `counterexample` there fails the run. It is a violation of `T_{β'}(M)` for some larger `β'` under the conditions of `counterexample` above. A counterexample the cone cannot vouch for, one that runs a use case without its event or creates more instances than the cone counts, is decided again (`recheck_on`) and its instances are printed: `k` is one number when every entity of the cone that decided has it, else each entity's own, as `ok at Loan=3 Member=2 instances` (claim A25). |
+| `escalated: R: ok at k instances` / `counterexample at k instances` / `not decided at k instances` / `tool error at k instances` | `verify --prove` (`cli/src/verify/escalate.rs`) | For a rule BFS passed and the prover left unproved, BFS on its cone at one and two more instances per entity. `counterexample` there fails the run, as does `tool error`, the exact cone's counterexample that is not one it vouches for (`error[TraceFault]`). A `counterexample` is a violation of `T_{β'}(M)` for some larger `β'` under the conditions of `counterexample` above. A counterexample the cone cannot vouch for, one that runs a use case without its event or creates more instances than the cone counts, is decided again (`recheck_on`) and its instances are printed: `k` is one number when every entity of the cone that decided has it, else each entity's own, as `ok at Loan=3 Member=2 instances` (claim A25). |
 | `decided` | prose, design notes | Not printed as a verdict. A check is decided when its verdict is `ok` or `counterexample`. |
 
 `stopped at the memory limit` and `stopped at the state cap` describe why a run is
@@ -711,7 +730,9 @@ this table says only as far as the build returns `T_β(M, σ)` (claim
 <a id="d25"></a>**D25 (Deadlock finding).** For an entity `E`, a lifecycle column `v` of `E`,
 and a slot `k`, a reachable state `s` of the explored system with row `k` present is
 *stuck at `v`* when no path from `s` takes an edge that changes `v` at `k` or deletes row
-`k` (`findings.rs::leave_cells`). A value `x` of `v` is *open* when `@end`
+`k` (`findings.rs::leave_cells`, over the predecessor lists of the explored graph, and
+`leave_sweeping`, which finds the same states from the run's own moves where the run's
+memory pool has no room for those lists). A value `x` of `v` is *open* when `@end`
 does not name it and some `transitions` arm of `v` leads from `x` to a value other than `x`
 (`findings.rs::deadlocks`, which keeps a value only when `has_way_on` holds of its `exits`).
 Every other value is an end state: one `@end` names, one no arm leaves, one whose only arms
@@ -727,7 +748,7 @@ bisimulation keeps whether a path reaches an edge that changes `T_v` ([cones.md,
 consequence 3](./cones.md#the-reduction-by-an-independent-sub-lifecycle)) and does not keep
 whether a state has a successor. TLC's
 deadlock is the other reading: a state with no successor at all. The two differ on a silent
-cycle, and the engine corpus records the cases (`cone_reduced_loop_unreached`).
+cycle, and `cli/tests/engine_equivalence.rs::tlc_alone_misses_a_deadlock_while_its_cone_cycles` holds such a case.
 
 ---
 
@@ -762,6 +783,6 @@ covers it. None of these rows is a soundness problem by itself.
   raise, and a raiser never waits. For safety this over-approximates every consuming
   delivery. It can hide only a liveness or reachability finding that needs "one run per
   raise", which `.counted(k)` states.
-- **The definitions are parametric in `β`.** `n` enters D2 (key domains), D4 (Identity
-  starts), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
-  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β`. Theme (b)'s Lemma U uses this.
+- **The definitions are parametric in `β`.** `n` enters D2 (key domains, and one component per slot), D4 (Identity
+  starts, and the parent slots of an Any start), D5 and D16 to D22 (a binder ranges over the slots), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
+  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U uses this.

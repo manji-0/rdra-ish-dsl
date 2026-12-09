@@ -20,7 +20,7 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
 2. [What the check establishes](#what-the-check-establishes)
 3. [The encoding](#the-encoding)
 4. [The invariant](#the-invariant)
-5. [The steps of the model in Core₁](#the-steps-of-the-model-in-core1)
+5. [The steps of the model](#the-steps-of-the-model)
 6. [An action and its row part](#an-action-and-its-row-part)
 7. [The delete guard](#the-delete-guard)
 8. [The owners after a step](#the-owners-after-a-step)
@@ -69,7 +69,7 @@ unpacks them.
 
 - **K1 (fragment).** `M` is in `Core₁` (`Model.core1`): no splits; every action on one entity;
   every guard and choice guard reads only the step's row, with no quantifier; a copy reads only
-  a column of the step's own row. No key
+  a column of the step's own row; no guard reads an `.along(...)` path (`Model.pathFree`). No key
   goes from an entity to itself, every key's parent is an entity, and an entity has at most one
   key to a given parent. `T` has no clock.
 - **K2 (names and vars).** `namesOk` holds as in Core₀'s C2–C6, and there is at most one owner
@@ -152,7 +152,7 @@ Clauses 3 and 4 are Core₀'s `Inv`. Clause 2 makes O1 apply to every owner var.
 what a create reads of the row it fills: the owners of an optional key it leaves alone.
 I1₁ below shows that `Inv1` holds on every reachable state.
 
-## The steps of the model in Core₁
+## The steps of the model
 
 **Lemma R1 (owners apart from the row).** For an action `a` of `M` on `i` with entity `e`, a
 row `r` and owners `os`,
@@ -507,16 +507,18 @@ The step lemmas read the check through `Local1Sound.lean::Base1`, which is `Chec
 the lookup of a built action by name: every model action has some built action that
 `actOk1` accepts. `Local2Sound.lean` reuses them for `Core₂ₐ` through that structure.
 
-Three things the check tests are not read by the proof: that no key goes from an entity to
-itself (K1), that a built entity's list of owner vars names owner vars of it (`entsOk1`), and
-that its length is the number of keys (`initOk1`). `TS.succ` and `TS.inits` do not read a built
+Five things the check tests are not read by the proof: that no key goes from an entity to
+itself (K1), that a built entity's list of owner vars names owner vars of it (`entsOk1`),
+that its length is the number of keys (`initOk1`), that `T` has no clock (K1), and that the
+model and the built system have as many actions. `TS.succ` and `TS.inits` do not read a built
 entity's owner list. They are kept as checks of the dump's shape.
 
 ## What the proof assumes
 
 - **The model of the step.** As for `Core₀`, the theorem is about `TS.succ` and `TS.inits`, the
   Lean model of the explorer (`Built.lean`), not the Rust code. `deep-compile-check` replays
-  every dumped system with them and requires the builder's own state and edge counts.
+  every dumped system without a clock with them and requires the builder's own counts of states
+  and of distinct labelled edges.
 - **The dump.** As for `Core₀`. The owner vars, their domains and their starts are read from
   the dump, and K3 checks them against D4.
 - **Domains.** A built owner value is not checked against its domain's size. An Identity start
