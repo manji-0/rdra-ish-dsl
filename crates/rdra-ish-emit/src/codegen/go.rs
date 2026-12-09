@@ -65,7 +65,7 @@ pub(super) fn print(
         let mut lines = c.doc();
         lines[0] = format!("is {}", lines[0].replacen("The largest", "the largest", 1));
         out.push_str(&doc(&name, &lines, ""));
-        out.push_str(&format!("const {name} = {}\n\n", c.top));
+        out.push_str(&format!("const {name} = {}\n\n", c.value()));
     }
     print_ids(domain, &mut out);
     print_enums(domain, &mut out);

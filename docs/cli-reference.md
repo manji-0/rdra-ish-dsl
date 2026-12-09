@@ -805,6 +805,7 @@ symmetry = "always"
 | `[check]`, `[verify]` | `instances` | Per-entity slot counts, `1..=255`; see [Per-entity instance counts](#per-entity-instance-counts). |
 | `[verify]` | `symmetry` | `never` or `always`; see [Instance symmetry](#instance-symmetry). Under `[check]` it is accepted but not read, and `verify` warns about it. |
 | `[code]` | `obligations`, `rust`, `go`, `ts` | See [The code tables](#the-code-tables). |
+| `[code]` | `ceilings` | The ceiling constants of the generated code; see [Ceilings](#ceilings). |
 
 A flag overrides its key. Every loading command exits 1, naming `rdra.toml` and the line, on a
 malformed file, a missing `[model] name`, an unknown table or key (a misspelled `[verfiy]`;
@@ -878,6 +879,31 @@ An unknown key fails every loading command, as under `[check]`. `seal` or `tscon
 `[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` under `[code.go]` or
 `[code.ts]`, `serde = true` in a table with `adapter`, a table with neither `domain` nor `adapter`, one with
 both, or one with `adapter` and no `traces`.
+
+#### Ceilings
+
+`[code.ceilings]` sets the ceiling constants of the generated code: the largest value of a
+column a use case adds to (`sets(UC, E.col == E.col + k)`), past which the function returns
+`Rejected` (`Ceiling_<Entity>_<column>`). Every `codegen` reads it, with or without `--code`,
+so `codegen --check` and `check --code=fresh` compare against the code it generates. There is
+no flag for it.
+
+```toml
+[code.ceilings]
+default = 1000000         # every column a use case adds to
+"Visit.count" = 99        # one column; overrides default
+```
+
+| Key | Meaning |
+|---|---|
+| `default` | The ceiling of every column a use case adds to that no other key names. |
+| `"Entity.column"` | The ceiling of that column. |
+
+Without a key, a ceiling is the top of the Int range `check` ran at (`0..5`). `codegen` exits
+1, naming `rdra.toml`, on a value below that top (the code would refuse additions the model
+runs) and on a key that names no column a generated function adds to. The constant's comment
+says whether its value comes from `rdra.toml` or from the checked range ([Code
+generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
 
 #### An async Rust service
 

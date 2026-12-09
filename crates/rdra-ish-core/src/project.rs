@@ -45,6 +45,11 @@ pub struct CodeSection {
     /// `[code.obligations]`: obligation name -> the file that owns it.
     #[serde(default)]
     pub obligations: BTreeMap<String, PathBuf>,
+    /// `[code.ceilings]`: the ceiling constants of the generated code, `default` and
+    /// `"Entity.column" = N` for a column a use case adds to (`sets(UC, E.col == E.col + k)`).
+    /// Every `codegen` reads it, with or without `--code`.
+    #[serde(default)]
+    pub ceilings: BTreeMap<String, i64>,
 }
 
 impl CodeSection {

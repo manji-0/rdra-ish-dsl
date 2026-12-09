@@ -13,8 +13,10 @@
   `col[p] + k` under the guard. Generated TypeScript, Rust and Go write the sum and refuse what
   the model refuses: `Rejected` below 0 (`Floor_<Entity>_<column>`) and past the column's
   ceiling (`Ceiling_<Entity>_<column>`), a named constant per column set to the top of the
-  Int range the model was checked at, which the project raises to its own limit; the
-  conformance traces try those refusals. Another column or
+  Int range the model was checked at unless
+  [`[code.ceilings]`](docs/cli-reference.md#ceilings) in `rdra.toml` sets it (`default`, or
+  `"Entity.column" = N`; a value below the checked top is refused); the conformance traces try
+  those refusals, except past a raised ceiling. Another column or
   row as the base, `.when`, `@null` and `@derived` are `SetsOffsetUnsupported`; an addition on
   a created row is `OffsetOnCreatedRow`; beside another write of the column it is
   `ConflictingEffects`. Corpus case: `z3_offset_at_the_top`.

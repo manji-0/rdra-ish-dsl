@@ -70,6 +70,7 @@ fn generated_from(src: &str, path: &str, lang: Lang) -> String {
         conformance: None,
         seal: false,
         serde: false,
+        ceilings: Ceilings::default(),
     };
     generate(&model, &options, &|_| None).expect("generates")
 }
@@ -292,6 +293,7 @@ fn json_snapshot() {
         conformance: None,
         seal: false,
         serde: false,
+        ceilings: Ceilings::default(),
     };
     insta::assert_snapshot!(generate_json(&model, &options, &|_| None).expect("generates"));
 }

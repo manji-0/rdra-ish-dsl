@@ -69,6 +69,67 @@ pub struct Options {
     /// serde`): the scalars and value sets in their wire spelling, the ids, the rows, the
     /// entities with states through their rows, the records, events, and run marks.
     pub serde: bool,
+    /// `[code.ceilings]` of `rdra.toml`: the ceilings of the columns use cases add to.
+    pub ceilings: Ceilings,
+}
+
+/// `[code.ceilings]`: the value of the ceiling constants, `default` for every column a use
+/// case adds to and `"Entity.column"` for one. A value below the top of the Int range the
+/// model was checked at is refused: the code would refuse calls the model runs.
+#[derive(Clone, Debug, Default)]
+pub struct Ceilings {
+    pub default: Option<i64>,
+    pub columns: std::collections::BTreeMap<String, i64>,
+}
+
+impl Ceilings {
+    /// Reads `[code.ceilings]`: the key `default`, else `Entity.column`.
+    pub fn of(table: &std::collections::BTreeMap<String, i64>) -> Ceilings {
+        let mut out = Ceilings::default();
+        for (key, value) in table {
+            if key == "default" {
+                out.default = Some(*value);
+            } else {
+                out.columns.insert(key.clone(), *value);
+            }
+        }
+        out
+    }
+
+    /// Sets the ceilings of `domain`'s conditions; or why a value cannot be one.
+    fn apply(&self, domain: &mut DomainModel) -> Result<(), CodegenError> {
+        let mut used = std::collections::BTreeSet::new();
+        for f in &mut domain.fns {
+            for c in &mut f.conditions {
+                let ir::Expr::Ceiling { ceiling, .. } = &mut c.expr else {
+                    continue;
+                };
+                let key = ceiling.key();
+                let set = self.columns.get(&key).copied().or(self.default);
+                if let Some(n) = set {
+                    if n < ceiling.top {
+                        let at = if self.columns.contains_key(&key) {
+                            format!("\"{key}\"")
+                        } else {
+                            "default".to_string()
+                        };
+                        return Err(CodegenError::Ceiling(format!(
+                            "{at} = {n} is below {}, the top of the Int range the model was checked at: the code would refuse additions to {key} the model runs",
+                            ceiling.top
+                        )));
+                    }
+                    used.insert(key);
+                }
+                ceiling.set = set;
+            }
+        }
+        if let Some(key) = self.columns.keys().find(|k| !used.contains(*k)) {
+            return Err(CodegenError::Ceiling(format!(
+                "\"{key}\" names no column a generated function adds to (sets(UC, E.col == E.col + k))"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// The result of the `check` the generator ran before printing.
@@ -92,6 +153,8 @@ pub enum CodegenError {
     },
     #[error("codegen: no conformance harness for this model: {0}")]
     Conformance(String),
+    #[error("[code.ceilings]: {0}")]
+    Ceiling(String),
 }
 
 /// The code, and the traces when the options ask for the conformance harness.
@@ -269,6 +332,7 @@ fn domain_of(
         CheckStatus::Failed { .. } => None,
     };
     let mut domain = build_for(model, refine, port, Some(options.lang), site)?;
+    options.ceilings.apply(&mut domain)?;
     if let CheckStatus::Failed { errors } = &options.check {
         for error in errors {
             let name = error.split_once(':').map_or(error.as_str(), |(n, _)| n);

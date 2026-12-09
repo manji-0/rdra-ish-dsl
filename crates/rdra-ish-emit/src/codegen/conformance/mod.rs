@@ -1474,6 +1474,47 @@ impl Cx<'_> {
     /// no move runs (`moves`), with the kind the functions refuse it with, or `-` when they
     /// would run it (the model refuses it for a mark, a raise, or a rule the service keeps
     /// outside them). A method whose bindings pass `BINDINGS` is counted in `untried`.
+    /// Whether a `Room` guard of `action` fails on the rows `params` binds in `state`, on a
+    /// column whose ceiling `[code.ceilings]` raises past the checked top.
+    fn past_raised_ceiling(
+        &self,
+        action: &rdra_ish_core::lifecycle::Action,
+        params: &[u8],
+        state: &StateSlice,
+    ) -> bool {
+        use rdra_ish_core::lifecycle::{At, CmpOp, GuardWhy, Pred, Term};
+        let ts = self.ts;
+        let raised: Vec<String> = (self.domain.ceilings().into_iter())
+            .filter(|c| c.value() > c.top)
+            .map(|c| c.key())
+            .collect();
+        if raised.is_empty() {
+            return false;
+        }
+        (action.guards.iter())
+            .filter(|g| g.why == GuardWhy::Room)
+            .any(|g| match &g.pred {
+                Pred::Cmp(
+                    Term::Slot {
+                        var,
+                        at: At::Param(p),
+                    },
+                    CmpOp::Le,
+                    Term::Int(top),
+                ) => {
+                    let VarKind::Column { entity, column, .. } = &ts.var(*var).kind else {
+                        return false;
+                    };
+                    let key = format!("{}.{column}", ts.entity(*entity).id);
+                    let slot = usize::from(params[usize::from(*p)]);
+                    raised.contains(&key)
+                        && (ts.var(*var).domain.number(state.get(ts, *var, slot)))
+                            .is_some_and(|n| n > *top)
+                }
+                _ => false,
+            })
+    }
+
     fn refusals(
         &self,
         port: &PortDecl,
@@ -1535,6 +1576,12 @@ impl Cx<'_> {
             }
             for params in bindings {
                 if moves(act, &params) {
+                    continue;
+                }
+                // Past the top the model was checked at, a raised ceiling runs the addition:
+                // the model's refusal is no refusal of the code.
+                if self.past_raised_ceiling(action, &params, state) {
+                    untried.past_ceiling += 1;
                     continue;
                 }
                 // A refusal the functions do not give (a mark, a raise, a rule the service keeps
@@ -1804,10 +1851,14 @@ struct Refused {
 pub struct Untried {
     /// A method with more bindings in a state than the traces try.
     pub capped: usize,
+    /// A call the model refuses only past the top of its Int range, on a column whose ceiling
+    /// `[code.ceilings]` raises: the code runs it, so it is no refusal to try, and `total`
+    /// leaves it out.
+    pub past_ceiling: usize,
 }
 
 impl Untried {
-    /// Every untried refusal.
+    /// Every untried refusal of the code.
     pub fn total(&self) -> usize {
         self.capped
     }
