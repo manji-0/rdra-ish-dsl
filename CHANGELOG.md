@@ -4,6 +4,16 @@
 
 ### Added
 
+- `codegen <MODEL> --replay <CASE>` (experimental) replays a case in the traces format, such
+  as the counterexample of the `--pbt` property test, through the model's own step relation at
+  as many rows per entity as the case names: one step check per call, then
+  `TransitionSystem::replay` of the path. It prints `verdict: service` when the model agrees
+  with every step (a service that fails the case is wrong), `verdict: core` with the first
+  step it disagrees with (the generated core or the model port's store is wrong), or
+  `verdict: outside`. The `--pbt` file prints the `--replay -` command with the case when a
+  generated case fails, and its report carries it as `replay`
+  ([Attributing a failure](docs/design/pbt-conformance.md#attributing-a-failure-service-or-core)).
+
 - `verify`'s symbolic engine learns each T action of a reduced cone whose steps can move the
   class on its own reads, and reads the class part of its moves off the reduction's rise
   table ([the recanon split](docs/design/symbolic-engine.md#the-recanon-split)). It asks far

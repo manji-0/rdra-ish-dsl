@@ -390,7 +390,7 @@ fn stage_label(stage: Option<StageId>) -> String {
 }
 
 /// `word` quoted for a POSIX shell when it holds a character the shell would split on.
-fn shell_word(word: &str) -> String {
+pub(crate) fn shell_word(word: &str) -> String {
     if word
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "/\\._-:".contains(c))

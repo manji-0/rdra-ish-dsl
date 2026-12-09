@@ -2287,6 +2287,7 @@ rdra-ish codegen <INPUTS...> --lang ts|rust|go [-o <FILE> | --check <FILE>] [--p
 rdra-ish codegen <INPUTS...> --format json [-o <FILE>] [--allow-failing]
 rdra-ish codegen <INPUTS...> --code
 rdra-ish codegen <INPUTS...> --probe
+rdra-ish codegen <INPUTS...> --replay <CASE>
 ```
 
 Most of `codegen` is experimental. [compatibility.md](./compatibility.md#the-typescript-types-of-codegen)
@@ -2314,10 +2315,12 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 | `--check <FILE>` | none | Generate again and compare with `FILE` instead of printing. Not with `-o`. With `--conformance <TRACES>`, also compares the traces by hash. |
 | `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--seal` or `--verus`. |
 | `--pbt <FILE>` | none | Experimental, `--lang ts` only (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test for fast-check: a model port built from the core, then generated calls with two rows per entity, each checked by `conform`. The domain code does not change. Actions whose functions take related rows, and steps of split use cases, are left out with a warning. Not with `--code`, `--probe`, `--check`, `--seal`, `--adapter` or `--verus`. See [the design](./design/pbt-conformance.md). |
+| `--replay <CASE>` | none | Experimental. Replay `CASE` (`-` reads stdin), a file in the traces format such as the counterexample the `--pbt` test prints, through the model's step relation, at as many rows per entity as the case names. Each line names a trace and what the model makes of it. The last line is `verdict: service` (the model agrees with every step, so a service that fails the case is wrong; exit 0), `verdict: core` (the model disagrees with a step, so the generated core or the model port's store is wrong; exit 1), or `verdict: outside` (the model cannot hold the case; exit 1). A file that is not a case is an error, exit 1. Takes only the inputs. See [Attributing a failure](./design/pbt-conformance.md#attributing-a-failure-service-or-core). |
 | `--verus <DIR>` | none | Experimental, `--lang rust` only (else exit 2). Also write to `DIR` a Verus crate in which a modified core is checked against the verified model for any number of rows: check it with `verus DIR/main.rs`. The ordinary output does not change. Covers `Enum`, `Bool` and key columns, conditions with quantifiers and counts, creates and deletes; on another model it writes the ordinary output, prints one line per reason, and exits 1. Not with `--code`, `--probe`, `--check` or `--conformance`. See [the design](./design/verus.md). |
 
-**Exit codes.** `0` when written or matched; `1` when `check` fails (without
-`--allow-failing`), on model errors, on a name collision (two declarations that generate one
+**Exit codes.** `0` when written or matched, or when `--replay` finds the model agrees with
+the case; `1` when `check` fails (without `--allow-failing`), on model errors, when `--replay`
+finds a step the model disagrees with or a case outside the model, on a name collision (two declarations that generate one
 type name, such as an entity `OrderStatus` beside the inline `Enum` of `Order.status`), or when
 `--check` finds a difference; `2` on a usage error.
 

@@ -280,7 +280,10 @@ same words. See [The model adapter](./cli-reference.md#the-model-adapter).
 
 `codegen --lang ts ... --pbt <FILE>` (experimental) writes, beside the domain code, a
 property test for fast-check that runs the traces and then generated calls with several
-rows per entity against a model port built from the core. See
+rows per entity against a model port built from the core. When a generated case fails, it
+prints a `codegen <MODEL> --replay -` command that replays the case through the model's own
+step relation and says whether the service or the generated core is wrong
+([`--replay`](./cli-reference.md#codegen)). See
 [the design study](./design/pbt-conformance.md).
 
 ### The Verus crate
@@ -477,9 +480,13 @@ that `check` and `verify` explore:
 - `codegen_contract.rs`: a snapshot of the TypeScript declarations the compatibility contract
   covers.
 - `codegen_pbt.rs` (experimental `--pbt`): the domain module is unchanged, the model port
-  passes its traces, and a fault `check --code=run` passes fails a generated case. Its Node
-  part needs fast-check in `RDRA_FAST_CHECK`, and skips without it unless
-  `RDRA_REQUIRE_FAST_CHECK=1`.
+  passes its traces, and a fault `check --code=run` passes fails a generated case whose
+  printed `--replay` command points at the service. A bug planted in the generated core
+  replays to the core. Its Node part needs fast-check in `RDRA_FAST_CHECK`, and skips
+  without it unless `RDRA_REQUIRE_FAST_CHECK=1`.
+- `codegen_replay.rs` (experimental `--replay`): hand-written cases on the conformance
+  fixture, each a run of the model, an answer the model does not give, or a case outside
+  the model, get their verdict and the line it names.
 - `codegen_verus.rs`: the Verus crates verify, reject a broken rule or core, and agree with
   BFS. It needs `verus` on `PATH`, and skips without it unless `RDRA_REQUIRE_VERUS=1`.
 

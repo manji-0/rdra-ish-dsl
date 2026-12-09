@@ -1,0 +1,38 @@
+# rdra-ish conformance traces 5
+S 0
+A Customer 1
+A Order 101 status=paid paid_at=+ qty=2 customer_id=1
+S 1
+A Customer 1
+A Order 101 status=paid paid_at=+ qty=2 customer_id=1
+A Order 102 status=pending paid_at=~ qty=1 customer_id=1
+S 2
+A Customer 1
+A Order 101 status=cancelled paid_at=+ qty=2 customer_id=1
+A Order 102 status=pending paid_at=~ qty=1 customer_id=1
+S 3
+A Customer 1
+A Order 101 status=cancelled paid_at=+ qty=2 customer_id=1
+A Order 102 status=paid paid_at=+ qty=2 customer_id=1
+S 4
+A Customer 1
+A Order 101 status=cancelled paid_at=+ qty=2 customer_id=1
+A Order 102 status=shipped paid_at=+ qty=2 customer_id=1
+A Shipment 202 status=packed order_id=102
+A raised EvShipped Shipment 202
+S 5
+A Customer 1
+A Order 101 status=cancelled paid_at=+ qty=2 customer_id=1
+A Order 102 status=shipped paid_at=+ qty=2 customer_id=1
+A Shipment 202 status=sent order_id=102
+A raised EvShipped Shipment 202
+T 0
+R Customer 1
+R Order 101 paid 2026-01-11T00:00:00Z card 2 s10 1
+G
+C 1 Place 1 102 card s0
+C 2 Cancel 101
+X NotEnabled Ship 101 201
+C 3 Pay 102 2026-01-01T00:00:00Z
+C 4 Ship 102 202
+C 5 Send 202 202
