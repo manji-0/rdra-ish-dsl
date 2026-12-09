@@ -18,6 +18,11 @@
 //! port passes its traces and generated cases, as it does on `replay/reserved.rdra`,
 //! `replay/event-first.rdra`, `replay/mark-first.rdra` and `offsets.rdra`.
 //!
+//! `check --code=run --pbt` on a crate around the reference service: it passes; with
+//! `cancel-by-customer`, which `--code=run` passes with its mutant self-check, a generated case
+//! fails and is the service's fault (`CodePbtService`); a crate without proptest fails as
+//! `CodePbtLibraryMissing`.
+//!
 //! `RDRA_PROPTEST` names a directory of vendored crates holding every crate
 //! `nix/proptest/Cargo.lock` names (`cargo vendor` lays one out too); the flake's dev shell
 //! sets it. Without it the cargo part is skipped, unless `RDRA_REQUIRE_PROPTEST=1`, which CI
@@ -424,8 +429,8 @@ fn replay_command(dir: &Path, report: &serde_json::Value) -> String {
     format!("{shown}\nverdict: {verdict}")
 }
 
-/// The Rust twins of the faults `check --code=run` passes on the TypeScript service
-/// (docs/design/pbt-conformance.md, "Measurements"): the traces pass them here too, and the
+/// The faults `check --code=run` passes, on the TypeScript service and on this one
+/// (docs/design/pbt-conformance.md, "Measurements"): the traces pass them, and the
 /// property finds each.
 const FAULTS: [&str; 4] = [
     "cancel-by-customer",
@@ -596,4 +601,197 @@ fn the_rust_model_port_passes_the_edge_fixtures() {
         assert_eq!(ported["runs"], 100, "{name}: {ported}");
         sampled_cases_replay(&exe, &dir, &model, 12);
     }
+}
+
+/// rdra.toml of a `check --code` project around the Rust reference service with its PBT
+/// faults, with the property test `pbt` names.
+const PBT_MANIFEST: &str = r#"[model]
+name = "shop"
+
+[code.rust]
+domain = "../svc/src/domain.rs"
+traces = "../svc/tests/traces.txt"
+conformance_states = 4096
+probe = "../svc/tests/rdra_contract.rs"
+service = "svc::service::pbt_faults::FaultyService"
+module = "svc::domain"
+new = "svc::service::pbt_faults::FaultyService::new(&std::env::var(\"FAULT\").unwrap_or_default(), &std::env::var(\"PBT_FAULT\").unwrap_or_default())"
+pbt = "../svc/tests/rdra_pbt.rs"
+"#;
+
+/// A project for `check --code`: `model/` with conformance.rdra and [`PBT_MANIFEST`], `svc/` a
+/// library crate holding the reference service and its PBT faults, with proptest and
+/// proptest-state-machine as dev-dependencies from `vendor` when it is given, and the files
+/// `codegen --code` writes.
+fn code_project(name: &str, vendor: Option<&Path>) -> PathBuf {
+    let dir = scratch(name);
+    // A `.git` marks the project's top, so no rdra.toml above it applies.
+    for d in ["model", "svc/src", "svc/tests", "svc/.cargo", ".git"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    std::fs::copy(
+        fixtures().join("conformance.rdra"),
+        dir.join("model/order.rdra"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("model/rdra.toml"), PBT_MANIFEST).unwrap();
+    let deps = match vendor {
+        Some(vendor) => {
+            std::fs::write(
+                dir.join("svc/.cargo/config.toml"),
+                format!(
+                    "[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = {:?}\n\n[net]\noffline = true\n",
+                    vendor.display().to_string()
+                ),
+            )
+            .unwrap();
+            "\n[dev-dependencies]\nproptest = \"=1.12.0\"\nproptest-state-machine = \"=0.9.0\"\n"
+        }
+        None => "",
+    };
+    std::fs::write(
+        dir.join("svc/Cargo.toml"),
+        format!("[package]\nname = \"svc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n{deps}"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("svc/src/lib.rs"),
+        "#[allow(dead_code)]\npub mod domain;\npub mod service;\n",
+    )
+    .unwrap();
+    let service = std::fs::read_to_string(fixtures().join("conformance_service.rs")).unwrap();
+    let service = service.replace(
+        "#[path = \"domain.rs\"]\n#[allow(dead_code)] // the service uses part of the module\nmod domain;\nuse domain::*;",
+        "use crate::domain::*;",
+    );
+    let main = service.find("\nfn main()").expect("the service has a main");
+    std::fs::write(
+        dir.join("svc/src/service.rs"),
+        format!(
+            "{}\n#[path = \"pbt_faults.rs\"]\npub mod pbt_faults;\n",
+            &service[..main]
+        ),
+    )
+    .unwrap();
+    let faults = std::fs::read_to_string(fixtures().join("pbt_faults.rs")).unwrap();
+    std::fs::write(
+        dir.join("svc/src/pbt_faults.rs"),
+        faults.replace("use super::domain::*;", "use crate::domain::*;"),
+    )
+    .unwrap();
+    let out = check(&dir, &["codegen", "model", "--code"], "", "");
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("rdra_pbt.rs"),
+        "codegen --code did not write the property test: {}",
+        text(&out)
+    );
+    dir
+}
+
+/// `rdra-ish <args>` in `dir`, the reference service's fault `fault` and PBT fault `pbt_fault`
+/// set, with a target directory per project.
+fn check(dir: &Path, args: &[&str], fault: &str, pbt_fault: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(dir)
+        .args(args)
+        .env("FAULT", fault)
+        .env("PBT_FAULT", pbt_fault)
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env_remove("RDRA_PBT_SEED")
+        .env_remove("RDRA_PBT_RUNS")
+        .output()
+        .expect("runs rdra-ish")
+}
+
+/// `check --code=run --pbt` on Rust (decision 4 of docs/design/pbt-conformance.md): the
+/// reference service passes the traces and the generated cases, at the seed given and printed.
+/// `cancel-by-customer` passes `--code=run` without `--pbt`, the mutant self-check included;
+/// with it, a generated case fails, is replayed through the model, and is the service's fault
+/// (`CodePbtService`). The command printed for it replays the case and says the same.
+#[test]
+fn rust_check_code_run_pbt_attributes_a_fault_the_traces_miss() {
+    let Some(vendor) = proptest() else {
+        return;
+    };
+    let dir = code_project("check-pbt", Some(&vendor));
+    let args = [
+        "check",
+        "model",
+        "--code=run",
+        "--pbt=100",
+        "--pbt-seed",
+        "7",
+        "--mutants",
+        "0",
+    ];
+    let pass = check(&dir, &args, "", "");
+    let shown = text(&pass);
+    assert!(pass.status.success(), "{shown}");
+    assert!(
+        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
+        "{shown}"
+    );
+
+    let traces_alone = check(
+        &dir,
+        &["check", "model", "--code=run"],
+        "",
+        "cancel-by-customer",
+    );
+    assert!(traces_alone.status.success(), "{}", text(&traces_alone));
+
+    let fails = check(&dir, &args, "", "cancel-by-customer");
+    let shown = text(&fails);
+    assert_eq!(fails.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("error[CodePbtService]: [code.rust]: a generated case fails (seed 7), and the model agrees with every step of it, so the service is wrong"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "  pbt: a generated case fails (seed 7); replayed through the model: service"
+        ),
+        "{shown}"
+    );
+    let stderr = String::from_utf8_lossy(&fails.stderr);
+    let start = stderr
+        .find("rdra-ish codegen model --replay - <<'RDRA_CASE'\n")
+        .unwrap_or_else(|| panic!("no replay command in {stderr}"));
+    let end = start
+        + stderr[start..]
+            .find("\nRDRA_CASE\n")
+            .unwrap_or_else(|| panic!("no end of the case in {stderr}"))
+        + "\nRDRA_CASE".len();
+    let replayed = replay_command(&dir, &serde_json::json!({ "command": &stderr[start..end] }));
+    assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+}
+
+/// `--pbt` on a crate without proptest fails with one named finding, after the traces pass;
+/// without `--pbt` the run does not need it.
+#[test]
+fn rust_check_code_run_pbt_without_proptest_is_named() {
+    if !tool("cargo", tools::CODEGEN) {
+        return;
+    }
+    let dir = code_project("check-pbt-no-proptest", None);
+    let out = check(
+        &dir,
+        &["check", "model", "--code=run", "--pbt", "--mutants", "0"],
+        "",
+        "",
+    );
+    let shown = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("error[CodePbtLibraryMissing]: --pbt: the crate does not have proptest"),
+        "{shown}"
+    );
+    let plain = check(
+        &dir,
+        &["check", "model", "--code=run", "--mutants", "0"],
+        "",
+        "",
+    );
+    assert!(plain.status.success(), "{}", text(&plain));
 }

@@ -1191,7 +1191,7 @@ pub(crate) fn run(
             model: None,
             code: None,
             fix: Some(
-                "set `pbt` in [code.ts] of rdra.toml (the only language with one yet) and run `rdra-ish codegen --code`"
+                "set `pbt` in [code.ts] or [code.rust] of rdra.toml (the languages with one yet) and run `rdra-ish codegen --code`"
                     .to_string(),
             ),
             warning: false,

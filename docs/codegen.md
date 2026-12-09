@@ -332,7 +332,9 @@ reads as `super::<stem of -o>`, so `-o` must name a Rust module (`domain.rs`, no
 `pbt::pbt(<new port>, <traces>, &pbt::PbtOptions::default())`. It prints the same model
 port, actions, order of checks and traces lines as the TypeScript test, runs the domain
 module's `conform`, and shrinks through proptest-state-machine. A case has at least one
-step.
+step. In a project, `pbt` in `[code.rust]` names a test file under the crate's `tests/` that
+`codegen --code` writes with the test and a runner, and `check --code=run --pbt` runs it with
+`cargo test` ([The property test](./cli-reference.md#the-property-test---pbt)).
 
 `codegen --lang go ... --pbt <FILE>` (experimental) writes the same test for
 [`pgregory.net/rapid`](https://pkg.go.dev/pgregory.net/rapid): `FILE` is a `_test.go` file
@@ -431,7 +433,7 @@ rdra-ish parses no service code. Each level includes the one before it.
 - **`run`**: the probe's conformance test passes along the traces. Then a self-check runs the
   test again on mutant traces, each wrong at one row (`refused-call-runs`, `call-refused`,
   `wrong-state`, `absent-row`, `guard-removed`). A mutant that passes is
-  `CodeMutantSurvived`. With `--pbt` (experimental, TypeScript), a model-based property test
+  `CodeMutantSurvived`. With `--pbt` (experimental, TypeScript and Rust), a model-based property test
   then runs generated cases at two rows per entity, and a failing case is replayed through
   the model to name the service or rdra-ish's generator as wrong.
 
@@ -558,7 +560,10 @@ that `check` and `verify` explore:
   fixtures, ec-site and the edge fixtures of `codegen_pbt.rs`; the reference services pass;
   each fault of `pbt_faults.rs`, which the traces pass, fails a generated case whose
   shrunk counterexample still fails the service, and `--replay` puts one of them on the
-  service; sampled cases replay to the service. Its cargo part builds offline from the crates in `RDRA_PROPTEST`, which the
+  service; sampled cases replay to the service. Through `check --code=run --pbt`, the
+  reference service passes, `cancel-by-customer` passes the traces and the mutant self-check
+  but fails a generated case that replays to the service (`CodePbtService`), and a crate
+  without proptest fails as `CodePbtLibraryMissing`. Its cargo part builds offline from the crates in `RDRA_PROPTEST`, which the
   flake's dev shell sets, and skips without them unless `RDRA_REQUIRE_PROPTEST=1`, which CI
   sets.
 - `codegen_pbt_go.rs` (experimental `--pbt` for Go): the same checks on the Go test, against
