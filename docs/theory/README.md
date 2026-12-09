@@ -716,10 +716,8 @@ not a bound on what exists.
 - **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
   ahead of one that trails the item's first line.
 - **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar
-  block is its own and is not verified. The parser does not apply the side conditions of
-  `offset` and of an empty `in ()` to the arguments of a property's chain calls, so
-  `.global(E.c == E.c + 1)` parses without an error; no verdict reads such an argument, and
-  the test cannot see a side condition the parser leaves out.
+  block is its own and is not verified, and it cannot see a side condition the parser leaves
+  out: those of `offset` and of an empty `in ()` are held by unit tests.
 - **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
   instead of an error has no live case.
 

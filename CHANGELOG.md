@@ -517,6 +517,8 @@
 - `.global(...)` with an argument, on a property or a rule, is the error
   `GlobalRequiresNoArguments`. The argument was ignored, so `property P
   eventually(E.s == b).global(Zq9.s == b)` passed `check` with a name nothing declares.
+- An `offset` (`E.n == E.n + 1`) or an empty `in ()` in the arguments of a property's chain
+  call, such as `.global(...)`, is a parse error, as it is everywhere else outside `sets`.
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the
   model refuses even alone, such as a create of an id in use; it writes that call's refusal.
   Its model port checked a triggered use case's raise before the core, while the traces and
