@@ -11,9 +11,9 @@
 //! to show and which `check --code=run` passes, fails a generated case, whose shrunk
 //! counterexample `conform` replays; and `skip-core` fails the traces first. On `samples/ec-site` the model port passes its traces and generated cases.
 //!
-//! fast-check is not in the dev shell: `RDRA_FAST_CHECK` names a `node_modules` directory that
-//! holds it (`npm install fast-check@4` anywhere). Without it the Node part is skipped, unless
-//! `RDRA_REQUIRE_FAST_CHECK=1`.
+//! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
+//! shell sets it to a pinned copy. Without it the Node part is skipped, unless
+//! `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
