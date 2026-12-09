@@ -485,6 +485,24 @@ fn the_go_property_finds_a_fault_check_code_run_passes() {
             .is_some_and(|r| r.starts_with("traces line")),
         "the counterexample does not replay: {fault}"
     );
+    // `Pbt(t, ...)` prints the failing case as `check --code=run --pbt` reads it: the report
+    // line, then the case in a heredoc that `RDRA_CASE` ends.
+    let failing = Command::new(svc.join("pbt.test"))
+        .args(["-test.run", "^TestRdraPbt$"])
+        .current_dir(&svc)
+        .env("PBT_FAULT", "cancel-by-customer")
+        .output()
+        .expect("runs the test binary");
+    assert!(!failing.status.success(), "{}", text(&failing));
+    let shown = text(&failing);
+    let (_, case) = shown
+        .split_once("rdra-ish pbt: a generated case fails (seed 7): ")
+        .and_then(|(_, rest)| rest.split_once(" --replay - <<'RDRA_CASE'\n"))
+        .unwrap_or_else(|| panic!("no report line and heredoc in\n{shown}"));
+    assert!(
+        case.starts_with("# rdra-ish conformance traces 5\n") && case.contains("\nRDRA_CASE\n"),
+        "{shown}"
+    );
     // The model agrees with every step of the counterexample: the service is wrong.
     let replayed = replay_command(&svc, &fault);
     assert!(replayed.ends_with("\nverdict: service"), "{replayed}");

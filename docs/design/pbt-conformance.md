@@ -22,7 +22,7 @@ the lifecycle ([Reaching deep states](#reaching-deep-states)). The results below
 measured again after that change, against `dcd57918` with the same versions.
 
 The Go port, `codegen --lang go ... --pbt <FILE>_test.go` with `pgregory.net/rapid` v1.3.0,
-is experimental as well ([The Go port](#the-go-port)). It was measured against `32e39802`
+is experimental as well ([The Go port](#the-go-port)). It was measured against `123d12de`
 with Go 1.26.
 
 ## Summary
