@@ -440,9 +440,10 @@ So `enc1` is an isomorphism between the reachable graph of `Model.lts M β` and 
 built system, with each edge labelled by its action's name. Parts 1 and 2 are
 `Local1Init.lean::check1_sound`; the three together are `Local1Inj.lean::check1_iso`. The
 successors are compared as sets: a model step and a built step are matched by name, slot and
-owner choice, not counted. As for `Core₀`, the bound's slots enter the check only through K3,
-so a model that passes at one number of slots and Int range passes at every number of slots
-with that Int range once K3 holds at that bound.
+owner choice, not counted. As for `Core₀`, the theorem holds at each bound `β` the check
+accepts (`check1 M T β = true` is its one hypothesis), and the check reads `β.slots` in K3
+alone; the theorem relates no two bounds, so it does not carry a pass at one number of slots
+to another.
 
 *Proof of 2.* Let `Inv1(s)`. A built step `enc1(s) →ₙ t` is a step of some built action `b` of
 name `n`; by K4 it is the built action of the model action `a` of name `n`, and the only one

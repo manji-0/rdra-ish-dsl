@@ -167,8 +167,8 @@ to S6), so a fault there would be shared by all of them.
 - The printer is a right inverse of the parser: a parsed AST prints to text that parses back to
   it, and `fmt` keeps the model and its comments (S4). The grammar is written down as a parsing
   expression grammar, with the side conditions the parser checks, and a test runs that text
-  against the parser in both directions (S5). A legacy form is an error that names its current
-  form (S6).
+  against the parser in both directions (S5). A legacy form is an error; for a predicate
+  call the parser rewrites, the error names the call's current form (S6).
 
 ### The front end
 
@@ -652,7 +652,7 @@ not a bound on what exists.
   makes the symbolic engine give up in a crowded pool, so the rerun alone that keeps its
   give-up independent of `RDRA_JOBS` is read from the code.
 - **N19.** `refines` checks variable projections only, onto a model with no `drives`
-  proposition, split use case, event or clock. `can_reach` goals and a liveness verdict that
+  proposition, split use case or event, and with no read of `now` in either model. `can_reach` goals and a liveness verdict that
   needs its `.fair` do not transfer, and the variant is a sum of counts of rows. The transfer
   holds at the bounds both searches ran at, but for a state rule z3 proves when the invariant
   establishes the refinement with z3, and that at the run's Int range only. `verify` leaves to
@@ -723,7 +723,10 @@ not a bound on what exists.
 - **S2.** The proof is relative to stated contracts of chumsky 0.9 and its `stacker` feature; the
   stack one parser level takes is measured, not derived.
 - **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
-  ahead of one that trails the item's first line.
+  ahead of one that trails the item's first line. On two inputs no generator draws the printed
+  text parses to another AST: `input` or `derived` on a kind other than `field`, which `fmt`
+  writes as `source` and that kind reads as a requirement's source, and a slot of one value
+  written twice, where the `bare_values` entry of an overwritten value without quotes is lost.
 - **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar
   block is its own and is not verified, and it cannot see a side condition the parser leaves
   out: those of `offset` and of an empty `in ()` are held by unit tests.
@@ -766,7 +769,7 @@ not a bound on what exists.
 | [(d) Agreement with TLC](./tlc-agreement.md) | The TLA+ translation, the agreement rules, the engine corpus, the sample and random-model comparisons, shadow twins, Kani harnesses, the mutation run, and known disagreements. Claims T1 to T16. |
 | [(e) The syntax](./syntax.md) | The tokens, the grammar as a parsing expression grammar, the side conditions the parser checks, and what the lexer, the parser and the printer guarantee: tiling, termination, fail-closed errors, the printer as a right inverse of the parser, the written grammar, legacy forms. Claims S1 to S6. |
 | [(f) The front end](./frontend.md) | The resolver and `build_model`: the built system does not depend on layout or spelling, the front end returns on every input, an unknown reference is reported, a column a rule reads has a variable, `@per` builds its explicit expansion, and a bare name resolves by the kind of its slot. Claims F1 to F6. |
-| [(g) The local check](./local-check.md) | Paper proofs (P-full) that the local check holds a built system to its model's transition system at the bound the check accepts (for `Core₀` and `Core₁`, at every number of slots), fragment by fragment: [`Core₀`](./local-check.md), [`Core₁`](./local-check-keys.md) (keys), [`Core₂ₐ`](./local-check-reads.md) (reads of other rows), [`Core₃ₐ`](./local-check-two-rows.md) (two-row steps), [`Coreₛ`](./local-check-splits.md) (split use cases). The Lean proofs in `proofs/lean/RdraIsh/Deep/` follow them lemma by lemma. Evidence for claim I1 on those fragments. |
+| [(g) The local check](./local-check.md) | Paper proofs (P-full) that the local check holds a built system to its model's transition system at the bound the check accepts, fragment by fragment: [`Core₀`](./local-check.md), [`Core₁`](./local-check-keys.md) (keys), [`Core₂ₐ`](./local-check-reads.md) (reads of other rows), [`Core₃ₐ`](./local-check-two-rows.md) (two-row steps), [`Coreₛ`](./local-check-splits.md) (split use cases). The Lean proofs in `proofs/lean/RdraIsh/Deep/` follow them lemma by lemma. Evidence for claim I1 on those fragments. |
 | [(h) Refinement between two models](./refinement.md) | Paper proofs (P-full), checked in Lean, that a protocol-level model refining a use-case-level model under a state map and a label map with stutters inherits its state rules, `after` assertions and traces, that refinements compose, that the step condition on an inductive invariant suffices, and that leads-to properties transfer under a variant that falls on the stutters; the per-action conditions for a projection of variables; why `can_reach` and per-instance fairness do not transfer; the overlay instance; and what `rdra-ish refines` and `verify` implement of it. Claims N19 and N20. |
 
 Each theme document takes its rows of the [claims inventory](./claims.md) as its table of
