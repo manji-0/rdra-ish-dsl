@@ -3,7 +3,7 @@
 <!-- derived-from ../language-reference.md -->
 <!-- derived-from ./claims.md#f-the-front-end -->
 
-This document states what the front end guarantees, for rows F1 to F4 of the
+This document states what the front end guarantees, for rows F1 to F6 of the
 [claims inventory](./claims.md#f-the-front-end). The front end is what runs between the parser
 ([syntax.md](./syntax.md)) and the builder: the resolver, which loads the files and their
 imports (`core-root/resolver.rs`, `core-root/project.rs::load_project`), and
@@ -20,17 +20,19 @@ with `core-root/` (the same crate, for symmetry with syntax.md) or `cli/`.
 1. [What the front end does](#what-the-front-end-does)
 2. [What the order of the items decides](#what-the-order-of-the-items-decides)
 3. [Claims F1 to F6](#claims-f1-to-f6)
-4. [Faults the claims found](#faults-the-claims-found)
+4. [Three readings the tests hold](#three-readings-the-tests-hold)
 5. [Threats to validity](#threats-to-validity)
 
 ## What the front end does
 
 `project.rs::load_project` collects the `.rdra` files of the inputs in path order, resolves their
 `import`s (`resolver.rs`), and passes every item, each with its file, to
-`analysis/mod.rs::build_model_items_with_scopes`. That function registers the variations, then the
-other declarations, then reads the statements (predicate calls, rules and properties) in order,
-and finally resolves what spans several statements: lifecycle states, condition links, rule
-guards, keys (`fk.rs::resolve_foreign_keys`), queries and joins. Each step reports what it cannot
+`analysis/mod.rs::build_model_layered` (`build_model` and `build_model_items_with_scopes` are
+that function with no column of an overlay). It expands each `@per` (`analysis/per.rs::expand`,
+claim F5), registers the variations, then the other declarations, then reads the statements
+(predicate calls, rules and properties) in order, and finally resolves what spans several
+statements: lifecycle states, condition links, rule guards, keys
+(`analysis/fk.rs::resolve_foreign_keys`), queries and joins. Each step reports what it cannot
 resolve as a diagnostic; `cli/src/load.rs::load_clean` refuses a model with an error (claim S3).
 
 ## What the order of the items decides
@@ -40,7 +42,7 @@ calls and rules. Two things do follow the order of the statements, and both are 
 
 - a split use case runs its groups in `invokes` order (language-reference.md, "Transactions");
 - the `<n>` of a rule's name (`Forbidden_<E>_<n>`, `Inv_<E>_<n>`, ...) counts the rules of its
-  kind and entity in statement order.
+  kind, of every entity, in statement order.
 
 So F1 moves the declarations among the statements and keeps the statements in their order. Moving
 a statement can rename a rule or reorder a use case's groups, which is a different model.
@@ -66,11 +68,14 @@ renamed one.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::layout_and_names_do_not_change_the_built_system_shard_0`
 to `_shard_5`, the models in shards by path, build every corpus case and formal-verification
-sample that builds without an error (95 at two rows per entity and `Int 0..3`, up to 600
-states; `::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus` holds the count
-on main) and each of its four layouts, explore each system naively, and compare them by names. A planted fault, which clears the unique sets of the
-first declared entity, is caught as a difference between the layouts. The test found the fault of
-`@unique` over an unknown column (below).
+sample that builds without an error at two rows per entity and `Int 0..3`, has no clock, and
+has at most 600 states (`MOST_STATES`), and each of its five layouts (the four of this claim
+and F6's), explore each system naively,
+and compare them by names. `::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus`
+(main only) asserts that more than 80 models are compared. A planted fault, which clears the
+unique sets of the first declared entity, is caught as a difference between the layouts. The
+renamed layout is what holds the `UnknownColumn` of a key set over a column that does not
+exist ([below](#three-readings-the-tests-hold)).
 
 ### F2: the front end and the build return on every input
 
@@ -79,11 +84,11 @@ AST of an input with errors included, and `TransitionSystem::build` returns on e
 without an error.
 
 **Argument.** The language server builds the model of every keystroke's best-effort AST, so a
-panic there takes the server down. No proof is offered; the test below is the evidence.
+panic there loses that analysis (`rdra-ish-lsp/src/catch_panic.rs` keeps the server up). No proof is offered; the test below is the evidence.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
 to `_shard_5`, the files in shards by path, run both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
-a 20-second watchdog. `RDRA_F2_ROUNDS=15` ran 15 rounds (about 9,000 inputs) by hand without a
+a 20-second watchdog. `RDRA_F2_ROUNDS=15` ran 15 rounds (two inputs per file and round) by hand without a
 panic or a hang.
 
 ### F3: no reference is ignored without a word
@@ -91,15 +96,16 @@ panic or a hang.
 **Claim.** In an error-free model, replacing any occurrence of a declared name or column outside
 its own declaration by a name nothing declares makes `build_model` report an error or a warning.
 
-**Argument.** Every reference the front end reads goes through a lookup that reports a miss. The
+**Argument.** Every reference the front end reads goes through a lookup that reports a miss; it does not read the arguments of a property's `.global(...)`, where the claim is open (Threats to validity). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
 to `_shard_11`, the models in shards by path, probe every corpus case and formal-verification
-sample, one probe per name and the kinds of the tokens around it (about 2,100 probes;
-`::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus` holds the count on
-main). The test found the fault of a bare
-right-hand column in a property (below).
+sample, one probe per name and the kinds of the tokens around it.
+`::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus` (main only)
+asserts more than 1,000 probes. The probes are what hold the
+`UnknownColumn` of a bare right-hand name in a property
+([below](#three-readings-the-tests-hold)).
 
 ### F4: a column a rule reads has a variable
 
@@ -110,18 +116,20 @@ a debug or `shadow` build panics with `shadow:`.
 
 **Argument.** Which columns get a variable is decided before the predicates are built
 (`build/naming.rs`, the reading of D2), and each predicate reads a column through
-`build/preds/atoms.rs::read_slot`. Before this check a read that `naming.rs` had not counted
-found no variable and the atom became `False`, which the engines and the reference then agreed
-on. The check turns that into a stop.
+`build/preds/atoms.rs::read_slot`, which records a read that finds no variable
+(`build/mod.rs::unread_columns`). Without the check, a read that `naming.rs` did not count
+would find no variable and the atom would be `False`, on which the engines and the reference
+would agree. The check makes it a stop.
 
-**Evidence.** R: every build. D: the regression test of the property fault below.
+**Evidence.** R: every build. D: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
+a property that compares two Int columns of which nothing else reads one as a number.
 
 ### F5: `@per` builds the system of its explicit expansion
 
 **Claim.** An error-free model with `entity X @per(P)` builds the system of the model that
 spells out its expansion ([semantics.md, "Entities per parent"](./semantics.md#per)): the
 `none "Not issued"` value and `@default(none)` on `status`, and `relate(X, P, 1:1)` after the
-declaration. In every reachable state of it each parent slot `p < n_X` has exactly one present
+declaration. In every reachable state of it each parent slot `p` has exactly one present
 `X` row that names it, the row of slot `p`.
 
 **Argument.** `analysis/per.rs::expand` rewrites the items before anything reads them, so every
@@ -134,11 +142,11 @@ row's existence and owners, D8).
 
 **Evidence.** M: the Lean theorems, checked by `scripts/check-lean-proofs.sh`. D:
 `lifecycle/tests/reference/per.rs::per_builds_the_system_of_its_explicit_encoding_on_random_models`
-writes 400 random `@per` models (`gen.rs::per_pair`: a parent created, updated and deleted at
+(main only) writes 400 random `@per` models (`gen.rs::per_pair`: a parent created, updated and deleted at
 random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
 `status`) and their expansion by hand, and compares the built systems (`ts_dump`);
 `::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
-`samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form of before
+`samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form
 (`lifecycle/tests/microblog_protocol_explicit.rdra`) at the bounds of `check` and `verify`;
 and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
 reference interpreter on 200 of them, which checks on its own reading that each `@per` entity
@@ -160,45 +168,48 @@ without a slot kind. No predicate slot takes both an actor and an entity, and ac
 variable, action or rule of the system. The analysis records each resolution by file and span
 (`SemanticModel::resolved_refs`), which the language server reads.
 
-**Evidence.** D: F1's test gains the layout "actors named as entities" (`frontend.rs::clashing`),
+**Evidence.** D: F1's test has the layout "actors named as entities" (`frontend.rs::clashing`),
 which renames each actor declared once to the name of an entity declared once and declares an
-actor for each entity left, and builds the same system on all 97 compared models; without the
-slot rule all 97 fail. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
+actor for each entity left, and builds the same system on every compared model; without the
+slot rule every one of them fails. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
 names `samples/microblog-oidc`'s `MemberAccount` `Member` beside its actor `Member` and
 compares the systems. The language server's tests
 (`rdra-ish-lsp/src/refs.rs::an_actor_and_an_entity_of_one_name_are_told_apart`) tell the two
 apart in references and go to definition. No Lean proof: name resolution is not part of the
 deep embedding, whose models name entities by index.
 
-## Faults the claims found
+## Three readings the tests hold
 
-- **`@unique` over a column that does not exist.** A composite `@pk(..)`, `@unique(..)` or
-  `@index(..)` naming no column of its entity was accepted, and the builder left the set out of
-  the system (`build/preds/entity_rules.rs::unique_columns` skips a set whose columns it does not
-  hold). Renaming a parent renames its key column `<parent>_id`, so a `@unique(room_id, slot)`
-  lost its rule without a word. Now `UnknownColumn` (`analysis/fk.rs::check_key_column_sets`).
-  Found by F1.
-- **A property compared two Int columns with `==` or `!=` as `False`.** `naming.rs` counted a
-  property's `a == b` between columns with `name`, not `typed`, so an Int column that nothing else
-  read as a number got no variable, and the atom read `False`: `always(Item.qty != lim)` was
-  violated where it holds, and `always(not (Item.qty == lim))` held where it is violated. The
-  semantic reference wrote the same reading again (`semref/interp.rs::numbers`), so the probe of
-  every build agreed with the fault. Both now read such a column as a number, as a rule does.
-  Found by F3.
-- **A bare right-hand name of a property that is no column was accepted.** `always(Item.qty !=
-  limm)` built, with the atom `False`. Now `UnknownColumn` (`analysis/property.rs::lower_atom`).
-  Found by F3.
+- **A key set over a column that does not exist is an error.** A composite `@pk(..)`,
+  `@unique(..)` or `@index(..)` that names no column of its entity is `UnknownColumn`
+  (`analysis/fk.rs::check_key_column_sets`). The builder leaves out a set whose columns it
+  does not hold (`build/preds/entity_rules.rs::unique_columns`), and renaming a parent renames
+  its key column `<parent>_id`, so without the error a `@unique(room_id, slot)` loses its rule
+  without a word. Held by F1's renamed layout.
+- **A property that compares two Int columns with `==` or `!=` reads both as numbers.**
+  `build/naming.rs` counts a property's `a == b` between columns as a rule's (`typed`), so an
+  Int column that nothing else reads as a number has a variable. Read with no variable, the
+  atom is `False`: `always(Item.qty != lim)` is violated where it holds, and
+  `always(not (Item.qty == lim))` holds where it is violated. The semantic reference has the
+  same reading written again (`semref/interp.rs::numbers`), so its probe of every build cannot
+  show a fault here; F4's check and
+  `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both` do.
+- **A bare right-hand name of a property that is no column is an error.**
+  `always(Item.qty != limm)` is `UnknownColumn` (`analysis/property.rs::lower_atom`). Held by
+  F3's probes.
 
 ## Threats to validity
 
 - **The models.** F1 and F3 run on the corpus and the formal-verification samples, which are
   single files; the import scopes of a multi-file project (`import_scope.rs`) are exercised by
   their own tests, not by these.
-- **F1's bounds.** Systems past 600 states at two rows per entity are skipped (14 models), and
-  two layouts that differ only past the bound are not told apart.
+- **F1's bounds.** Systems past 600 states at two rows per entity are skipped, as are models
+  with a clock, and two layouts that differ only past the bound are not told apart.
 - **F3's probes.** One probe per name and context: a reference whose resolution depends on more
-  than the tokens next to it can be missed. A name replaced by one nothing declares is the only
+  than the tokens next to it can be missed. A name in the second argument of a
+  `refines(..).maps(low, high)` is not probed: it names the refined model, which the front end
+  does not read and `rdra-ish refines` resolves (`RefinesUnknownName`). A name replaced by one nothing declares is the only
   mutation; a name replaced by another declared name (a wrong reference that resolves) is not
-  probed.
+  probed. A name in the arguments of a property's `.global(...)`, which the analysis does not read (S5), is not resolved: an undeclared one there draws no diagnostic, and no corpus case or sample has one to probe.
 - **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
   path is not covered.

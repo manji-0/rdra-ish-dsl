@@ -6,7 +6,7 @@
 This document proves, in prose, the soundness of the local check of the fragment `Core₂ₐ`
 (`proofs/lean/RdraIsh/Deep/Local2.lean::check2`): when the check accepts a model of `Core₂ₐ` and
 a built system, the built system's reachable graph is the model's under the encoding of
-`Core₁`, actions matched by name, at every number of slots. `Core₂ₐ` is `Core₁` with guards that
+`Core₁`, actions matched by name, at the bound's number of slots and Int range, for any bound the check accepts. `Core₂ₐ` is `Core₁` with guards that
 read the parent of the step's row, a child naming it, or a row no key joins, and with
 quantifiers that count rows linked down to a row or every row. The proof reduces `Core₂ₐ` to
 `Core₁`: it removes those reads from both sides, shows that what remains passes what `Core₁`'s
@@ -25,7 +25,7 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. The s
 5. [One row of another entity](#one-row-of-another-entity)
 6. [Quantifiers](#quantifiers)
 7. [Reads of other rows](#reads-of-other-rows)
-8. [The steps of the model in Core₂ₐ](#the-steps-of-the-model-in-core2a)
+8. [The steps of the model](#the-steps-of-the-model)
 9. [One action](#one-action)
 10. [The theorem](#the-theorem)
 11. [The Lean proof](#the-lean-proof)
@@ -66,7 +66,8 @@ Every row and every count other than `x₀` is read on the pre-state `s`.
 an entity names the entity itself, every key's parent is an entity, and an entity's keys name
 distinct parents; every read of an action's guard is at `param`, `parent`, `child` or `free`;
 a create reads a parent only on a mandatory key; no quantifier is linked up; every choice guard
-reads only `param`, with no quantifier; and every copy reads a column of the step's own row.
+reads only `param`, with no quantifier; every copy reads a column of the step's own row; and
+no guard reads an `.along(...)` path (`Model.pathFree`).
 
 **The built guards.** The build writes each read of another row as one built guard
 (`Local2.lean::isParentRead`, `isChildRead`, `isFreeRead`), over the present slots of the other
@@ -280,7 +281,7 @@ on rows of entity `c` (built `cb`). For a present slot `j` of `cb`, `rest` holds
 Lemma R with `d = 0`; the second, at binder 1 linked to `bound 0`, which names `j`, is the
 quantifiers of `ρ` counted from `j` by Lemma Q3. ∎
 
-**Lemma RP (parent read).** If `a` does not create and `ρ` at `parent kk` covers the built guard
+**Lemma RP (parent read).** If `a` does not create, `k` is a slot of `a`'s entity in `s`, and `ρ` at `parent kk` covers the built guard
 `g` (R3), then `g` holds on `(enc₁ s, t)` under `bd` iff `Model.readHolds` holds of `ρ` at slot
 `k` with `x₀ = s.row i k` (`Local2Reads.lean::parent_read_eval`).
 
@@ -353,7 +354,7 @@ quantifiers `split2(g)` of the guards `g` of `b` that are not other-row guards a
 *Proof.* R7 (`quantsOk`) pairs them at binder 0 linked to `param 0` or `next 0`; both name
 `bd[0] = k`. Apply Q3. ∎
 
-## The steps of the model in Core₂ₐ
+## The steps of the model
 
 **Lemma V1 (param reads).** A list of reads at `param` holds of `x` at slot `k` iff the same
 reads with their quantifiers dropped hold and every quantifier `q` of them has
@@ -405,8 +406,9 @@ labelled with action `j` iff, for `a = M.acts[j]` on entity `i` of `e`, there ar
 are the slots, owner choices and rows of `Act.post` with the model's guard, which V4 rewrites.
 The owner choices of `a` and `paramAct(a)` are the same: they differ only when, on a create, an
 `.optional()` key's parent is read (`Act.readsParent`, `Act.ownerChoices`); a create reads a
-parent only on a mandatory key (R1), its choice guards read only `param`, and there are no
-copies, so `Act.readsParent` agrees on every optional key (`readsParent_paramAct`). ∎
+parent only on a mandatory key (R1), so its guard has no read of a parent on an optional key,
+and `paramAct` changes only the guard, so `Act.readsParent` agrees on every optional key
+(`readsParent_paramAct`). ∎
 
 In particular every step of `M` is a step of `M₂` with the same label (`paramAct(a)` is
 `M₂.acts[j]`).

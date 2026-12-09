@@ -6,7 +6,7 @@
 This document proves, in prose, the soundness of the local check of split use cases
 (`LocalS.lean::checkS`): when the check accepts a model with one split use case and a built
 system, the built system's transition system is the model's, under an encoding of states, at
-every number of slots. It is the last chapter of the local check's proofs:
+the bound the check accepts. It is the last chapter of the local check's proofs:
 [local-check.md](./local-check.md) proves `Core₀`, [local-check-keys.md](./local-check-keys.md)
 `Core₁`, [local-check-reads.md](./local-check-reads.md) `Core₂ₐ`, and
 [local-check-two-rows.md](./local-check-two-rows.md) `Core₃ₐ`. This one reduces `Coreₛ` to
@@ -33,8 +33,8 @@ follows the lemmas below one for one (the table at the end).
 **The split use case (D10).** A use case whose writes form `k ≥ 2` transaction groups is `k`
 actions, its steps `a_0, …, a_{k-1}` (`Split.steps`), run in order. `M.splits = [sp]`: the model
 has one split use case, and its steps write distinct entities `e_0, …, e_{k-1}`. A row carries a
-run mark per split use case (`Row.runs`, `Row.run r 0`): `0` (none) or the number of the last
-step that bound it. Step `n` (`Model.splitSucc M m s 0 n sp a_n`):
+run mark per split use case (`Row.runs`, `Row.run r 0`): `0` (none) or one more than the number `n` of the last
+step that bound it (`nextMark`). Step `n` (`Model.splitSucc M m s 0 n sp a_n`):
 
 - binds its own row at a slot `i ∈ Act.slots a_n s` (D7), whose mark is `0` unless `a_n`
   creates it;
@@ -47,7 +47,7 @@ step that bound it. Step `n` (`Model.splitSucc M m s 0 n sp a_n`):
 
 Its label is `(0, i, 1000 + n)`: split use case `0`, slot `i`, and `slot2 = 1000 + n`.
 `Model.succ M m s` is the use cases' successors (`Model.succActs`) followed by the split
-steps'.
+steps', as a model of the fragment has no `.along(...)` path (`Semantics.lean::Model.succ_pathFree`).
 
 **The model without the split.** `MS M` (`LocalS.lean::MS`) has no split and the steps appended
 to the use cases as ordinary actions: `(MS M).acts = M.acts ++ [a_0, …, a_{k-1}]`.
@@ -55,8 +55,9 @@ to the use cases as ordinary actions: `(MS M).acts = M.acts ++ [a_0, …, a_{k-1
 **The built system.** `T`, as in [local-check.md](./local-check.md#the-objects). The build
 writes the mark of step `s`'s entity, for `s < k - 1`, as a run var `E._run_UC` of `e_s`'s
 built entity, on an enumeration of `k` values; the last step's entity has none, since no step
-after it reads its mark. Step `n`'s built action `b_n` has its own params first (its row's,
-then the parents a create binds, D7) and then one `Earlier` param per earlier step.
+after it reads its mark. The check asks of step `n`'s built action `b_n` its own params first and then one `Earlier`
+param per earlier step, in step order (S5). The build writes the written rows' params and then
+the `Earlier` params, ordered by built entity and then step (`build/actions.rs`).
 
 **The built system without the run vars.** Let `r0 = |T.vars| - (k - 1)`. `TSk T r0`
 (`LocalS.lean::TSk`) keeps the vars before `r0` and replaces each action `b` by
@@ -101,7 +102,9 @@ then the parents a create binds, D7) and then one `Earlier` param per earlier st
   split against the built system without the run vars
   ([local-check-reads.md](./local-check-reads.md)). It gives `Base1 (M2 (MS M)) (TSk T r0) β`,
   `Core2a (MS M)`, a built action `stripRunK r0 b` passing `actOk2` for every action of `MS M`,
-  and distinct built action names (`Local2Sound.lean::check2_parts`).
+  distinct built action names, and a model action of `MS M` of every built action's name
+  (`Local2Sound.lean::check2_parts`).
+- **S8 (no copies).** No write of an action of `MS M` copies (`SCtx`'s `hcopies`).
 
 ## The encoding
 
@@ -120,7 +123,7 @@ the run marks (`LocalSModel.lean::enc1_erase`), and its length is `r0`
 (`eraseRow`). It keeps each row's existence, values and owners, so every function of the model
 that reads only those agrees on `s` and `eraseS s`: the slots an action binds
 (`LocalSModel.lean::slots_erase`), its owner choices (`ownerChoices_erase`), the delete guard
-of D9 (`deleteOk_erase`), the rows a step leaves without their marks (`post_erase`), and the
+of D9 (`deleteOk_erase`), the rows a step of an action without copies (S8) leaves, without their marks (`post_erase`), and the
 reads of other rows and their counts (`LocalSCore2.lean::readHolds_erase`, `linkedCount_erase`,
 `parentCond_erase`). A row the erasure keeps unchanged under a put
 (`LocalSModel.lean::put_erase`): `eraseS(s.put e i r) = (eraseS s).put e i (eraseRow r)`.
@@ -229,7 +232,7 @@ Write `Runs01(r)` for "`r` has no mark or one non-zero mark". Under it the mark 
 function of `Row.run r 0` (`run_eq_runs`), and `r.setRun 0 v` has the mark list `[]` if `v = 0`
 and `[v]` otherwise, whose run is `v` (`setRun_runsK`, `setRun_runK`).
 
-**Lemma R1 (a step's own row).** If `RunInvK(R, s)`, `i ∈ Act.slots a s` and `r` is a row
+**Lemma R1 (a step's own row).** If `RunInvK(R, s)`, no write of `a` copies (S8), `i ∈ Act.slots a s` and `r` is a row
 `Act.post` leaves from `s.row a.ent i`, then `r` keeps the marks of `s.row a.ent i`, `r` is not
 absent, and `RunInvK(R, s.put a.ent i r)`; and the run column of every entity is unchanged by the
 put (`LocalSReach.lean::post_runs_eqK`, `post_ne_absent`, `RunInvK.post`, `runCol_postK`).
@@ -380,7 +383,7 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 
 | Prose | Lean |
 |---|---|
-| S1–S7 | `LocalSSound.lean::SCtx.of`, `SCtx.run`, `SCtx.var`, `SCtx.act`, `StepOk.of`, `StepOk.params`, `Local2Sound.lean::check2_parts` |
+| S1–S8 | `LocalSSound.lean::SCtx.of`, `SCtx.run`, `SCtx.var`, `SCtx.act`, `StepOk.of`, `StepOk.params`, `Local2Sound.lean::check2_parts` |
 | B1 | `LocalSBuilt.lean::effects_appK`, `fold_appK`, `eval_appK`, `bindings_appK` |
 | B2 | `LocalSReach.lean::SCtx.strip_other`, `SCtx.step_other` |
 | B3 | `LocalSSound.lean::stepN_bind`, `runsAfterK_spec`, `eval_runGuardK` |
@@ -402,13 +405,15 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 
 - **The model of the step.** As for `Core₀` ([local-check.md](./local-check.md#what-the-proof-assumes)):
   the theorem is about `TS.succ`, which `deep-compile-check` tests against the builder's run on
-  every dumped system.
+  every dumped system without a clock.
 - **One split use case.** The check admits a model with exactly one split use case, whose
-  steps write distinct entities. A use case split twice, or whose groups write one entity twice,
+  steps write distinct entities. A model with two split use cases, or a split use case whose groups write one entity twice,
   is outside it.
 - **The order of the built guards and effects.** S5 asks the run guards and run assignments in
-  the order the build writes them; a build that reordered them would fail the check, not pass
-  it wrongly.
+  the order the build writes them, and the `Earlier` params last and in step order; a build that
+  orders them otherwise (the build sorts the `Earlier` params by built entity, so one whose
+  earlier entities' built ids are not in step order, or that adds a param after them) fails the
+  check, and is not passed wrongly.
 - **A created row carries no mark.** The model starts a created row without marks (D8,
   `startRow`), the build writes no run var on a create. They agree because a create binds an
   absent slot and an absent row carries no mark (R1, `RunInvK`): a row with a mark has been

@@ -10,7 +10,7 @@ of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the 
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
 
-This document describes main at `937d02ff`. Code is cited as in
+This document describes main at `045e7b0c`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
 for `crates/rdra-ish-core/src/`). Test marks, such as "(main only)" and "(release jobs)", are
@@ -25,8 +25,9 @@ those of the [claims inventory](./claims.md#how-to-read-a-row).
 The native verifier is the BFS of `explore/` together with the readers that decide checks
 on the graph it stores, and the symbolic engine of `symbolic/` with the readers that decide
 checks on its set ([Cones decided from a symbolic set](#cones-decided-from-a-symbolic-set)).
-It decides every check `verify`, `check` and `states` print except `proved` and the TLC side
-of `--with-tlc`. Except in that section, a run is a BFS run. Which system it explores (a cone, a reduced
+It decides every check `verify`, `check` and `states` print except `proved`, the TLC side
+of `--with-tlc`, and a check `verify` leaves to a refinement (`transferred:`, N19), which
+neither engine runs. Except in that section, a run is a BFS run. Which system it explores (a cone, a reduced
 cone, a quotient by slot permutations) is theme (a); this document takes the explored
 system `T` as given and asks what the readers decide about `T`.
 
@@ -35,7 +36,9 @@ Terms used below:
 - A **run** is one BFS of a system `T` (`ComponentRun`, built by
   `TransitionSystem::bfs_on` in `explore/mod.rs`). It stores a **graph** `G = (S_G, E_G)`:
   the admitted states numbered `0, 1, …` in admission order, and one **edge**
-  `(from, to, binding)` per move read, self-loops included.
+  `(from, to, binding)` per move read, self-loops included. A run that stops once every
+  check has failed (`Caps::stop_when_all_violated`, a safety cone run alone) keeps a parent
+  per state and no edge list; what is said of `E_G` below is about a run that keeps one.
 - `idx(s)` is the number of state `s`; **BFS order** is the order of `idx`.
 - A run is **complete** when no cap stopped it (`ComponentRun::complete`), else
   **stopped**. Stops: the state cap, the memory limit, the time budget, the pattern cap
@@ -61,10 +64,11 @@ for each non-initial state the parent edge (`ComponentRun::parent`) lies on a sh
 
 *Algorithm.* `Bfs::go` admits the initial states (`TransitionSystem::initial_states`, D4)
 in the order that function lists them. `Bfs::explore` then reads the states in admission
-order; for each it computes the moves (`TransitionSystem::moves_into`, D6 to D8) and, in
+order; for each it computes the moves (`TransitionSystem::moves_cached_into`, which lists what
+`moves_into` lists, D6 to D8, taking an action's moves from the step cache below) and, in
 move order, resolves each successor against the store (`Bfs::resolve`): a known state gets
 its number, an unknown one is admitted with the current state and the move's binding as its
-parent (`Bfs::admit_packed`). Every move becomes an edge (`Bfs::push`).
+parent (`Bfs::admit_packed`). Every move becomes an edge (`Bfs::push`), on a run that keeps its edges.
 
 *Proof sketch.* Admission order is the queue order of textbook BFS, so the depth of the
 admitted states is non-decreasing in `idx`, and the first edge that reaches a state comes
@@ -89,8 +93,15 @@ read-locality harnesses of `cone.rs`), an effect only its transition's var or th
 the bindings only the existence of the params' entities; the cache holds each move as its
 params and the cells its successor writes, with their values, logged as `Successor` writes
 them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
-uncached and compares the moves in order. The closure check's moves are never taken from a
-cache. Two further premises are not part of
+uncached and compares the moves in order. In every build, under `verify`, a complete safety-cone run of at
+most 2^20 states and 2^24 moves is checked once more after it ends
+(`explore/closure.rs::ComponentRun::closure`, `CLOSURE_STATES`, `CLOSURE_MOVES`): the check
+recomputes each stored state's successors from the stored states alone, never from a cache and,
+on an unreduced system, from D13's definition (the bindings `bindings` lists, walked on
+each parameter's `candidate_slots`, `pre_guards_hold`, `successors`)
+rather than the guard plans; an initial state or a successor the run does not hold, or a state
+stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry and no
+cone decided from a symbolic set. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is held in as many bits as it needs,
 `explore/edges.rs::EdgeNums`, [The state store and its encoding](#the-state-store-and-its-encoding)).
@@ -118,7 +129,7 @@ Both preconditions are enforced by the build. (i): a column whose domain has mor
 values is the build error `DomainTooLarge` and gets no variable (`build/vars.rs`), so no value
 past a byte exists. `types.rs::Domain::of_number` returns `None` past a byte (`u8::try_from`)
 instead of wrapping, and `Domain::of_variant` goes through `Value::at`, which panics rather
-than wrap. Without this check a nullable Int column at `m = 255` (257 values) or an Enum
+than wrap. Without this check a nullable Int column read or written as a number at `m = 255` (257 values) or an Enum
 column with 256 values and `@null`, or with 257 or more values, would wrap a value onto
 another, often onto `Value::NULL`; the built `T` would then depart from `T_β(M)` (claim I1),
 and every engine, every replay against `T`, and the store's own checks would inherit the
@@ -193,7 +204,7 @@ The bounds are pinned by tests, not by Kani:
   columns, a cone state of 255 × (34 × 8 + 2) = 69,870 bits, with cells past bit 65,535. One
   model has two creating use cases that differ only in `c32` and a `forbidden` over every
   column, and must give `counterexample`; the other has one creating use case and must give
-  `ok`. The test asserts the verdicts written in the fixtures at 255 instances only.
+  `ok`. The test asserts the verdicts it states at 255 instances only.
   `explore/packing.rs::tests::a_state_past_bit_65535_packs_patches_and_reads_back` checks the patch, the
   unpack and `Packing::cell` on either side of the first cell past bit 65,535.
   `build/mod.rs::width_tests::a_state_past_the_packed_width_is_a_build_error` checks the
@@ -207,7 +218,7 @@ The bounds are pinned by tests, not by Kani:
   builder's tables.
 - Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back` (main only),
   `offsets.rs::tests::starts_past_u32_widen`, and the core tests under the `wide-edges`
-  feature, which hold every edge number and start as a `u64` from the first.
+  feature (main only), which hold every edge number and start as a `u64` from the first.
 
 ## Memory accounting and the stop rule
 
@@ -223,10 +234,11 @@ and edges), the orbit self-edges and permutations, the bindings' bytes, and the 
 each from its length and capacity, plus the table. It is a function of the
 sequence of admissions and edges alone (`explore/store.rs` models it as `store_bytes`), so
 for a fixed sequence it is the same on every machine and thread count. Kani proves
-`store_bytes` never overflows; that each of its terms only grows, from which `store_bytes`,
+`store_bytes` never overflows; that each of its terms but the words of packed targets, which the harness's comment argues, only grows, from which `store_bytes`,
 a saturating sum of products of those terms, all at least 0, does too (the harness
 `store_bytes_only_grows` does not call `store_bytes` itself); and that without the lists of
-segments, on a run of at most `u32::MAX` edges, it never counts more than a simpler model
+segments, on a run of at most `u32::MAX` edges, the state part is, factor by factor, and the edge part, as a whole, at most its counterpart in a simpler model
+(that the saturating sum of the parts is then at most the model's is read from the code, not proved by Kani)
 that charges an 8-byte parent per state and a 12-byte edge in doubling `Vec`s (past that the
 first-edge index and the parent edge are 8 bytes each, `edges::EdgeNums`; the lists, 24 bytes
 a slot past `2 * SEG` rows, can make it count more at a power of two, as
@@ -234,10 +246,16 @@ a slot past `2 * SEG` rows, can make it count more at a power of two, as
 which only a run of more than 2^31 states has);
 the unit
 test `store_bytes_models_the_store_a_run_counts` (main only) holds the model above what a run counts.
-The charge covers the state store only (the symbolic engine charges the same pool for its
-own structures, N23): the passes over a finished graph (liveness,
-`can_reach`, deadlocks, the partition) and the workers' scratch are outside it, as
-formal-verification.md says. The step cache (`explore/step_cache.rs`, #709) is such scratch:
+A run's charge covers its state store only. Three things beside it take from the same pool:
+the symbolic engine's structures (N23), the quotient cache's entries and held runs of `S`
+(`reduce/cache.rs`, charged to the pool's root until the cache is dropped), and what the deadlock check holds over a finished
+graph, its predecessor lists and the columns it reads beside them
+(`explore/graph.rs::Graph::hold`), which it takes only when the pool has that much left and
+gives back when the check ends; with less left it reads the run's own moves and takes nothing
+(N14). `Graph::hold` goes through `Charge::hold`, which leaves what `core-root/memory.rs::watch`
+sees alone, so it changes neither a run's peak nor whether a run counts as crowded (N4). The
+other passes over a finished graph (liveness, `can_reach`, the partition of a reduction's
+explicit run of S), the closure check's copy of the stored states (up to 2^20 of them, unpacked, and a hash set) and the workers' scratch are outside the pool. The step cache (`explore/step_cache.rs`, #709) is such scratch:
 one per expanding thread and run, at most 24 KiB per action (`SETS` × `WAYS` entries of 48
 bytes) and `BUDGET` = 16 MiB of moves, dropped with the run. It stays uncharged because its
 contents depend on which chunks a thread expanded, so charging it would make the stop a
@@ -280,8 +298,10 @@ within the state). Let `Σ_j` be the reader's state after `m_j`. Claim: `Σ_j` i
 `R_k` and `R_0` for every `j`.
 
 1. *The moves of a state, and their order, are a function of the state.*
-   `explore/moves.rs::TransitionSystem::moves_into` always calls
-   `reduce/mod.rs::TransitionSystem::moves_of_into`. That function goes through
+   `explore/moves.rs::TransitionSystem::moves_cached_into`, which the BFS calls, and `moves_into`
+   both call `reduce/mod.rs::TransitionSystem::moves_of_into`; the first passes its thread's
+   step cache, whose contents differ between threads, and a hit is the uncached moves by N1's
+   argument (`Twin::StepCache`), on which this step rests. That function goes through
    `each_raw_move`, which iterates the actions in index order and, per action, the bindings
    `each_enabled` yields and the successors `each_successor` yields; without a reduction
    that is all it does. With one, it skips the actions `Reduction::skips` names (a lookup in
@@ -289,10 +309,11 @@ within the state). Let `Σ_j` be the reader's state after `m_j`. Claim: `Σ_j` i
    `Reduction::recanon` and `Reduction::write`, and appends the class moves
    `r.moves[class]`, where the class comes from `Reduction::class_into`. These read the
    state `s`, the system's immutable fields (the `class_of`, `rises`, `reps` and `moves`
-   tables) and buffers they clear or overwrite first (`out.reduced`, `scratch`); `reduce/`
-   has no interior mutability outside the quotient cache (`reduce/cache.rs`), which this path
-   does not touch. The one lazily filled field on the path, `explore/plan.rs::plans`, is a
-   `OnceLock` of a function of the actions alone. Canonicalization (`Canon`) and packing
+   tables) and buffers they clear or overwrite first (`out.reduced`, `scratch`); the
+   interior mutability of `reduce/` (the quotient cache of `reduce/cache.rs`, the partition
+   dump and the statistics switches) is not on this path, and `Successor::fork`'s thread-local
+   buffer (`explore/successor.rs`) and the binder stack of `expr.rs` (`BOUND`) are written before they are read. The one lazily filled field on the path, `explore/plan.rs::plans`, is a
+   `OnceLock` of a function of the system's actions and vars, which no run changes. Canonicalization (`Canon`) and packing
    carry no state between calls. A worker and the reader call the same functions,
    so the move list read at `m_j` is the same, and so is each move's `Probe::Loop` or
    `Probe::OrbitSelf` flag, packed successor, hash and binding number. Chunk boundaries
@@ -310,12 +331,13 @@ within the state). Let `Σ_j` be the reader's state after `m_j`. Claim: `Σ_j` i
    build (`Probing::of_build`); a hit names a row the reader published before the chunk was
    handed out and compares the bytes, so by (2) it is `R_0`'s answer as well. A `Miss`
    under probing is then looked up only among the states admitted after publication
-   (`Recent`), which is correct exactly when the shared table's lookup has no false
+   (`Recent`), or in the whole table when that window no longer holds them all or the reader
+   expanded the chunk itself, which is correct exactly when the shared table's lookup has no false
    negatives; that property is the concurrency argument of native-bfs-parallel.md and is
    checked only by the twins named below.
 4. *Every other update reads only `Σ`.* Binding ids are assigned in first-seen order on the
    reader (`Bindings::id`, `id_numbered`); violations keep the first per name
-   (`Bfs::violation`); the stops are evaluated on the reader at the admission that causes
+   (`Bfs::violation`); the stops are evaluated on the reader, at the admission or the edge that causes
    them, and the charge requested is a function of `Σ` (N3).
 5. *Work past a stop is discarded.* Chunks expanded after the stop are dropped unread.
 
@@ -381,8 +403,10 @@ and arena tests are Miri-aware (`cfg(miri)` in `explore/table.rs`, `explore/aren
 no workflow runs Miri.
 
 **N17 (Output independent of `RDRA_JOBS`).** Follows from N4 for each run, from the
-in-order collection of `in_parallel` results, and, for runs that met the memory limit, from
-the reruns above. Evidence: as N4.
+in-order collection of `in_parallel` results, for runs that met the memory limit, from
+the reruns above, and, for the deadlock check, whose way of reading a graph depends on what
+the pool has left beside the other runs, from N14: both ways give the same finding. Evidence:
+as N4, and N14's test of a full pool.
 
 ## Safety
 
@@ -420,7 +444,9 @@ skipped rules too and panics when one is violated (`rule_skip`). For
 `TransitionSystem::property_failure` and checks, in every build (a `PropertyVerdict::Fault`
 otherwise), that the failure is at the last state; that holds because every earlier
 state of the path has a smaller `idx` and so breaks no binding. ∎ On a stopped graph a violation found is a path of `G`, hence a trace
-of `T`; no violation gives `Undecided`.
+of `T`; no violation gives `Undecided`. On the runs N1's closure check reads, the check also
+evaluates every stored state on every state rule the run passed, none skipped, and every
+recomputed move with `s' != s` on every `after` assertion it passed (`ClosureFault` on a break).
 
 **`after` assertions (D17).** `Bfs::check_after` evaluates each `after(UC)` on every move of
 the last step of `UC` read from an expanded state, on the move's concrete successor, before
@@ -504,16 +530,52 @@ have `E[k]` present, `c[k] = v`, and no path from `s` through states where `E[k]
 reaches an edge that changes `c[k]` or makes `E[k]` non-present. The state reported is the
 least such `s` in BFS order (over all slots).
 
-*Proof.* `findings.rs::leave_cells` marks the sources of leaving edges
-(source present, and target not present or with another value) and closes backwards
-through present predecessors; this is `E[present U leave]` per slot, as in N8. A state not
-marked has no such path, which is the definition. The reported state is the minimum over
-`(idx, k)` (`findings.rs::TransitionSystem::first_stuck`). ∎ On a stopped graph every
-candidate value is `Progress::NotDecided`. `leave_cells` reads the column's and the slot's
-cells of every state, which `States::column` reads into a byte per state, and the trace reads
-packed cells too, both through `Packing::cell`, so they rest on N2's preconditions. A
-`shadow` build holds `first_stuck` to `findings/reference.rs`, which reads every cell from the
-packed rows per edge (`can_leave`) and per state (`Twin::FirstStuck`).
+*Proof.* Fix a column and a slot `k`. Call a state *held* when `E[k]` is present in it, and
+let `L` be the least set of held states that contains every held state with an edge to a
+state that is not held or has another value of `c[k]`, and every held state with an edge
+into `L`. `L` is `E[present U leave]` per slot, as in N8: a held state is in `L` iff a path
+through held states reaches a leaving edge. A state not in `L` has no such path, which is the
+definition. `findings.rs::TransitionSystem::deadlocks` computes `L` in one of two ways, and
+reports for each open value the minimum over `(idx, k)` of the held states at that value
+outside `L` (`findings.rs::TransitionSystem::first_stuck`).
+
+- *By predecessor lists* (`findings.rs::leave_cells`). It marks the sources of leaving
+  edges and closes backwards through held predecessors (`Adjacency::mark_backward` on
+  `explore/graph.rs::Graph::backward`, which drops self-loops; a self-loop adds no state to
+  `L`). The marks are `L`: every state marked has a path of held states to a leaving edge,
+  and the closure ends only when no held predecessor of a marked state is unmarked.
+- *By sweeps* (`findings.rs::leave_sweeping`). It reads the run's own edge list and no
+  predecessors: each sweep goes over the states from the last to the first and marks a held
+  state with an edge that leaves or enters a marked state, and the sweeps repeat until one
+  marks none. Every mark is justified by the rule that defines `L`, so the marks stay inside
+  `L`; when a sweep marks none, the marked set is closed under that rule, so it contains `L`.
+  A sweep that marks none exists because each other sweep marks at least one of finitely many
+  states.
+
+Which way runs depends on the run's memory pool, and the finding does not, since both give
+`L`. The lists and the columns read beside them (`findings.rs::TransitionSystem::backward_bytes`:
+`Graph::backward_bytes`, which on a run of at most `u32::MAX` moves is four bytes per move and
+twelve per state, and three bytes per state for each pair of a column and a slot) are asked of
+the pool the run is charged to (`Graph::hold`, [N3](#memory-accounting-and-the-stop-rule)).
+When the pool has that much left, or the run is under no pool, the lists are built and the
+pairs run side by side; when it has less, the sweeps run, one pair at a time, and hold
+nothing against the pool. So whatever cones beside it hold, a cone's deadlocks are those of
+its graph alone (N17). The states a stuck instance stays in, over which the finding says what
+blocks each exit, are those a path from the reported state reaches, read off the run's edge
+list in breadth-first order with each state's successors ascending (`Graph::reach_from`), so
+no successor lists are built. ∎
+
+On a stopped graph every candidate value is `Progress::NotDecided`. Both ways read the
+column's and the slot's cells of every state, which `States::column` reads into a byte per
+state, through `Packing::cell`, and the trace unpacks whole states (`States::at`, `Packing::unpack`), so they rest on
+N2's preconditions. A `shadow` build holds `first_stuck`, on either way, to
+`findings/reference.rs`, which reads every cell from the packed rows per edge (`can_leave`)
+and per state (`Twin::FirstStuck`); it runs the sweeps beside the lists on every check that
+builds the lists and compares the two (`Twin::LeaveSweeping`); and it holds `reach_from` to
+`Adjacency::forward_from` on the successor lists (counted with `Twin::BackwardAdjacency`).
+`core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors` fills
+a run's pool and compares the findings with those of a run under no pool, on five models, one
+of which needs a second sweep.
 The evidence is in [row N14](./claims.md#c-the-native-verifier). The naive oracle there picks
 the open values with the checker's own filter (`exits`, `has_way_on`), so a fault in which
 values count as open passes it.
@@ -546,19 +608,26 @@ Properties have a check of the same kind, `targets.rs::TransitionSystem::propert
 on a complete run of the property's cone: it warns when no stored state, under some binding
 of the binders to present rows, meets the `.along` link together with the form's own
 condition (the trigger of a `leads_to`, what a `stable` keeps, the `.when` of an
-`unchanged`, what a `precedes` asks for first). It is read off the same run that decides
-the property and changes no verdict.
+`unchanged`, the second condition of a `precedes`, the one that must be preceded). For `always`, `eventually`
+and `leads_to` under `verify` it is read off the run that decides the property; for `stable`,
+`unchanged` and `precedes`, and under `check` and `states`, off a run of the cone made for it
+(`targets.rs::TransitionSystem::vacuous_property`). It changes no verdict.
 
 ## Cones decided from a symbolic set
 
 <!-- derived-from ../design/symbolic-engine.md#soundness -->
 <!-- constrained-by #explicit-state-exploration -->
 
-`verify` hands each plain or reduced cone to the symbolic engine first (`symbolic/`, the
-[design](../design/symbolic-engine.md)), unless `RDRA_ISH_SYMBOLIC=0` turns it off. The engine
+`verify` hands each plain or reduced entity cone, each safety cone the safety pass runs alone
+and the value-classes retry (A31) to the symbolic engine first (`symbolic/`, the
+[design](../design/symbolic-engine.md)), and so does every other cone run through
+`targets.rs::ConePlan::run`: the cones of state rules and `after` assertions alone that
+`check` and `states` run, those of `check`'s guard mutants (`guards.rs::guard_dependencies`)
+and of the bound escalation of `verify --prove`. `RDRA_ISH_SYMBOLIC=0` stops the engine
+deciding anything; the count that gates the value-classes retry is still the engine's (A31). The engine
 holds the cone's reachable set `R` as a multi-valued decision diagram over the cone's cells, in
-a variable order computed per system from the actions' read and write sets
-(`symbolic/order.rs`), and computes it by saturation (`symbolic/saturate.rs`). It learns each
+a variable order computed per system from the read and write sets of its actions or of their
+bindings, whichever spans fewer levels (`symbolic/order.rs`, `symbolic/learn.rs::Order`), and computes it by saturation (`symbolic/saturate.rs`). It learns each
 action's relation from the move generator, which is its only semantics: for each distinct
 projection of the set onto the cells a group reads (`Plan::reads`; a large action is learned
 one binding at a time on `TransitionSystem::step_cells`, and a binding one way its guard
@@ -568,7 +637,7 @@ its class part read off the rise table and joined to its raw relation,
 `symbolic/learn/split.rs`, or under `RDRA_ISH_SYMBOLIC_SPLIT=0` on its reads plus the class
 key), it asks for the moves twice, with the other cells filled in two ways, and
 keeps them only when the two calls agree (the two-fill check, `symbolic/learn.rs`). When the
-engine finishes `R` within its call budget, its cost guard and the memory pool, `R` passes its
+engine finishes `R` within its call budget, its cost guard, its node cap and the memory pool, `R` passes its
 certificate, and the readers decide every check of the cone with no finding, the cone runs no
 BFS (`symbolic/decide.rs::decide`). Every other cone runs explicit BFS, and the sections above
 apply to it.
@@ -599,13 +668,15 @@ groups: the certificate does not check it, and the two-fill check catches a step
 cell outside its group only where the two fills tell that cell's values apart. Second, that
 saturation computes the least set: `symbolic/tests.rs::saturation_reaches_the_explicit_closure`
 holds it to an explicit closure on random relations, and the `symbolic_set` twin holds `R` and
-its count to explicit BFS's on every cone a `shadow` build finishes within `MOST_STATES`
-states. The count printed is `R`'s, so the count is `|Reach(C)|` by equality. A cone whose
+its count to explicit BFS's, in a `shadow` build, on every cone the engine decides within
+`MOST_STATES` states, on a cone a reader's finding or width sends to a complete explicit run, and on the cones whose explicit run it runs beside (`symbolic::beside`); a set past `--max-states`
+(`Fallback::StateCap`), one a later pass reads past `MOST_STATES` states, or one only counted (A31) is not compared. The count printed is `R`'s, so the count is `|Reach(C)|` by equality. A cone whose
 count passes `MOST_STATES` (4,294,967,295, the most states one explicit run numbers), within
 `--max-states`, is decided from the set and prints its count in full; it has no twin.
 
-**N22 (the readers).** The engine decides `verify`'s entity cones at any count, and the cones
-named below only past `MOST_STATES` states. A cone it decides prints what a complete explicit
+**N22 (the readers).** The engine decides `verify`'s entity cones, and the cones of rules and
+assertions alone of `check`, `states`, the guard mutants and the escalation, at any count, and the cones
+named below only past `MOST_STATES` states or as said there. A cone it decides prints what a complete explicit
 run of it would print: `ok` on each invariant and `after` assertion, no deadlock (N14), none of the
 warnings of the readers (`NoWitness`, `NeverRuns`, `ArmNeverTaken`, `ValueNeverChosen`,
 `VacuousRule`), and its count. The engine prints no counterexample and no warning.
@@ -616,7 +687,12 @@ binders on its own projection, onto the binders' existence at their slots and th
 body reads with the binders fixed there (`pred_cells_bound`), and a state breaks a rule
 exactly when its body fails at some binding of present slots; the vacuity reader reads each
 premise of a rule the same way, as `TransitionSystem::meets` asks for some binding of the rows
-it reads. The deadlock reader is a
+it reads. A reader of moves (the `after` assertions, the arms, whether an action runs) reads an
+action's moves group by group and, within a group, per set of cells the moves write
+(`symbolic/read.rs::View::each_move`): on the projection of `R` onto the cells the group reads,
+the cells those moves write and the reader's own, each row stepped by the moves learned for its projection
+onto the group's reads. A successor differs from its source only on the cells its move
+writes, so the cells outside that projection change nothing the reader reads. The deadlock reader is a
 backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`). A finding sends the cone to explicit
 BFS (`symbolic/decide.rs::Fallback`), which prints it with its trace, so the engine prints
 only verdicts with no finding. Such a verdict needs only `Reach(C) ⊆ R`: a state rule that
@@ -633,11 +709,18 @@ to one projection onto every slot of the rule's cells, and
 with the engine on to the output with it off, byte for byte.
 
 The cones the engine leaves to explicit BFS: a check no reader reads (`always`, `stable`,
-`unchanged`, `precedes`, liveness, `can_reach`), a run that gathers entity views (`check`,
+`unchanged`, `precedes`, liveness, `can_reach`), a run that gathers entity views (the entity cones of `check` and
 `states`) or has a deadline, a count past `--max-states` (so N15 holds as for BFS), a reader's
-projection past 2^20 rows, a reduced cone whose reader would read an `S` action, a give-up
-(budget, cost guard, memory), and a failed certificate, which a `shadow` build turns into a
-panic. A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
+projection past 2^20 rows (`ROW_CAP`) or diagram past its node cap, a reduced cone whose
+reader would read an `S` action, or an `S` cell beside the moves of a T action learned split
+(the moves read there are the raw ones, whose `S` cells are the source's), a give-up (`symbolic/learn.rs::GaveUp`: the call budget, the
+cost guard, the memory pool, a diagram past `NODE_CAP` = 4,000,000 nodes, a count past
+`u128::MAX`, moves the two-fill check rejects, a value outside its cell's domain, a class the
+reduction's tables do not hold), and a failed certificate, which a `shadow` build turns into a
+panic. A set or a reader's diagram that passes its node cap or its pool in the bindings' order,
+or a reader that gives up as too wide (`Fallback::Wide`),
+is decided once more in the actions' order before the cone is left to explicit BFS
+(`symbolic/decide.rs::decide`). A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
 the engine decides it again without the guard (`targets.rs::ConePlan::run`, and for the safety
 pass and the value-classes retry `TransitionSystem::decide_past_cost_cap` and
 `::from_set_past_cost_cap`); a run that ends within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
@@ -658,17 +741,47 @@ would print, by N21 and N22, whether or not explicit BFS would have finished wit
 A cone explicit BFS stops on at the limit prints `not decided` with the engine off
 (`RDRA_ISH_SYMBOLIC=0`) and may print its verdict with it on. The cones after a decided cone
 have more room than with the engine off, by the store it would have held, so a later cone that
-stops at the limit with the engine off may finish with it on. These are the only outputs that
-differ from the engine-off run.
+stops at the limit with the engine off may finish with it on. A cone past `MOST_STATES` states
+that the engine decides from its set is `not decided` with the engine off at any limit. A
+set-decided cone of at most 2^20 states prints no `closure not checked` note, where its
+explicit run would past 2^24 moves: the set does not count moves
+(`cli/src/verify/bfs.rs::closure_note`). These are the only outputs that differ from the
+engine-off run. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
+retry (A31) still counts its rewritten cone with the engine (`classes.rs::TransitionSystem::from_set`).
 
 **N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,
-the pool a BFS store charges (`symbolic/meter.rs`): each sets its share from its lengths and
-capacities before it grows. When the pool refuses, the engine gives up and drops its
+the pool a BFS store charges (`symbolic/meter.rs`): the diagram, the memos and the scratch tables set their share from their lengths and
+capacities before they grow; the projections asked and the moves learned are checked every
+1,024 projections, and the relations after each is built. When the pool refuses, the engine gives up and drops its
 structures, and the cone runs explicitly with the whole room. A refusal within the pool's room
 means cones beside it held the rest; the cone then runs again alone, in cone order, so where
 the engine gives up depends on the cone and the room, as where explicit BFS stops does (N17).
-The readers' projection diagrams and memos, the certificate's memos, and the refinement's
-memos and tries are not charged.
+
+What is charged (`symbolic/meter.rs::Part`): the set's diagram with its unique table and the
+memo of `union`; saturation's memos; the projection being asked and its rows; the projections
+asked and the moves learned; a round's relations, and the certificate's; the tables of a
+count, a projection and a collection; the deadlock reader's sets, which it makes in the set's
+diagram, and its memos, charged as saturation's are (`symbolic/deadlock.rs::Ops`); and, for
+the partition of a sub-lifecycle read off the set
+([cones.md](./cones.md#the-partition-read-off-the-symbolic-set)), its map, set and tuple
+stores, its first labels, and the memos of its loop marks (`Part::Marks`,
+`symbolic/partition/ops.rs::Charged`). Under a pool the deadlock reader's diagram is bounded
+by the pool in place of the node cap (`Mdd::cap_by_pool`). A refusal while the certificate or
+a reader runs voids the decision as a give-up for memory does (`symbolic/decide.rs::decide_in`, which
+reads the meter after each), and a refusal while the loop marks are read stops the partition's
+route as a refusal during the refinement does (`symbolic/partition/mod.rs::SymPartition::stopped`, read by
+`reduce/partition/symbolic.rs::of_symbolic`), so no result made after a refusal is used.
+Evidence: `symbolic/tests.rs::the_engine_gives_up_when_its_pool_refuses_what_it_holds`,
+`::the_pool_stops_the_deadlock_reader`, `::the_partition_stops_when_its_pool_refuses_what_it_holds`,
+`::the_loop_marks_stop_when_the_pool_refuses_their_maps` and
+`::the_loop_marks_stop_when_the_pool_refuses_their_memos`.
+
+Not charged: the readers' own projection diagrams and their rows, the certificate's memos,
+the refinement's own memos and its tries, the walks that read the class moves
+(`symbolic/partition/mod.rs::PairWalk`), and the tables `of_symbolic` builds. A `shadow`
+build's references of the partition's class moves and loop marks run on copies of the store
+that no meter counts (`symbolic/partition/reference.rs::store_copy`), so a twin neither takes
+room from the run's pool nor is refused by it.
 
 ## Liveness
 
@@ -814,7 +927,7 @@ coarser than an SCC only adds states and edges, and so can only set a flag that 
 counterexample's checks then reject (N11).
 
 The checker shares with the search the run's states and edges, `holds_bound`, `triggers`,
-`fair_steps` (the fair instances and where each is enabled) and `expanded`. A fault is
+`fair_steps` (the fair instances and where each is enabled), `expanded` and, on a reduced run, the classes' looping flags. A fault is
 `LassoFault::Search`: the CLI reports a tool error for the property, prints no verdict, and
 a debug or `shadow` build panics with a message that starts `shadow:`. The search on a
 reduced cone with looping classes (`decide_liveness_reduced`) is checked the same way. A
@@ -825,7 +938,7 @@ certificate of the same shape with two more clauses, `Moved` and `Strong`
 is one evaluation of `goal_b` per
 state, `trig_b` and `cause_b` only where `toward ≠ NONE`, one pass over the edges, and
 per-component arrays of the size `avoid` allocates, which are freed before the next binding.
-At `RDRA_JOBS=1` it retires about 0.6% of the instructions of `verify` on patent-ops and
+At `RDRA_JOBS=1` it retires 0.5% to 0.6% of the instructions of `verify` on patent-ops and
 insurance-claim-ops, the samples whose liveness cones are largest
 ([certificate-plan.md](../design/certificate-plan.md#3-phases)).
 
@@ -897,10 +1010,10 @@ deleted row.
 <!-- derived-from ../formal-verification.md#what-verify-checks -->
 
 **N16** claims that every printed counterexample replays. The table records, per check and
-per kind of run, what the code does to a trace before it prints. *Replayed* means matched step by step,
-action, parameters and successor, against `moves` from an initial state
-(`explore/orbit.rs::replays`, which calls `trace.rs::TransitionSystem::replay`, or
-`lasso.rs::TransitionSystem::replay_lasso` for a lasso). *Re-evaluated* means the check is
+per kind of run, what the code does to a trace before it prints. *Replayed* means matched step by step
+against `moves` from an initial state: action, parameters and successor
+(`explore/orbit.rs::replays`), or action and successor, the first such move
+(`trace.rs::TransitionSystem::replay`, and `lasso.rs::TransitionSystem::replay_lasso` for a lasso). *Re-evaluated* means the check is
 evaluated again on the trace's last state or step. *Plain* is an unreduced run without
 symmetry; *reduced* a run of a cone reduced by its independent sub-lifecycle, whose
 trace is lifted by `reduce/lift.rs::TransitionSystem::lift`, which checks every lifted step
@@ -916,11 +1029,11 @@ for a deadlock or `can_reach`.
 
 | Check | Plain | Reduced | Symmetric |
 |---|---|---|---|
-| State rule, `after` | replayed (`explore/mod.rs::ComponentRun::trace_violations`, `trace_of`; `LiftFault` carrying `LassoFault::Replay` on failure); not re-evaluated: the violation was evaluated at admission on the same states | replayed on the reduced system, then lifted step by step (`LiftFault` on failure); re-evaluated on the lifted last state, and a lifted state that no longer violates is `LiftFault` carrying `LassoFault::Satisfies` | lifted (`lift_path`), replayed on the system the run explored, lifted through the reduction when that system is reduced (`explore/orbit.rs`, `LiftFault` on either failure); re-evaluated on the lifted last state (`LassoFault::Satisfies` as in the reduced column) |
-| `always` | re-evaluated on the stored path, failing at its last state, in every build (`explore/properties.rs::ComponentRun::decide_property`, `property_failure`; `PropertyVerdict::Fault` with `LassoFault::Satisfies` otherwise), then replayed (`trace_along_to`; `LassoFault::Replay` on failure) | re-evaluated on the reduced path as in the plain column, replayed on the reduced system and lifted step by step (`trace_along_to`), then re-evaluated on the lifted last state (`LassoFault::Satisfies` if it no longer fails) | only on a cone the reduction leaves whole (`cli/src/verify/jobs.rs::PropertyJob::symmetric`), so no lift through a reduction is needed: lifted, replayed (`LassoFault::Replay`) and re-evaluated on the lifted path (`OrbitRun::decide_always`, `LassoFault::Satisfies`) |
+| State rule, `after` | replayed (`explore/mod.rs::ComponentRun::trace_violations`, `trace_of`; `LiftFault` carrying `LassoFault::Replay` on failure); not re-evaluated by the explorer: the violation was evaluated at admission on the same states; on a system that carries the semantic reference the reference's own rule is read on the last state (`reference_violation`, `ReplayError::Reference` otherwise) | replayed on the reduced system, then lifted step by step (`LiftFault` on failure); re-evaluated on the lifted last state, and a lifted state that no longer violates is `LiftFault` carrying `LassoFault::Satisfies` | lifted (`lift_path`), replayed on the system the run explored, lifted through the reduction when that system is reduced (`explore/orbit.rs`, `LiftFault` on either failure); re-evaluated on the lifted last state (`LassoFault::Satisfies` as in the reduced column) |
+| `always` | re-evaluated on the stored path, failing at its last state, in every build (`explore/properties.rs::ComponentRun::decide_property`, `property_failure`; `PropertyVerdict::Fault` with `LassoFault::Satisfies` otherwise), then replayed (`trace_along_to`; `LassoFault::Replay` on failure) | re-evaluated on the reduced path as in the plain column, replayed on the reduced system and lifted step by step (`trace_along_to`), then re-evaluated on the lifted last state (`LassoFault::Satisfies` if it no longer fails); under `verify` that trace is not printed: a counterexample on a reduced cone reruns the unreduced cone, whose trace prints as in the plain column (`cli/src/verify/native.rs::native_property_after`; `not decided` if the rerun stops, a tool error if it is `ok`) | only on a cone the reduction leaves whole (`cli/src/verify/jobs.rs::PropertyJob::symmetric`), so no lift through a reduction is needed: lifted, replayed (`LassoFault::Replay`) and re-evaluated on the lifted path (`OrbitRun::decide_always`, `LassoFault::Satisfies`) |
 | `stable`, `unchanged`, `precedes` | as `always`, plain | never reduced (`decide_property` restricts without reduction) | not run up to symmetry |
-| `eventually`, `leads_to` | replayed, formula re-evaluated, fairness re-checked (N11; `LassoFault` on failure) | the reduced lasso is never printed; what prints is either the `WfNext` lasso lifted to the unreduced cone and replayed, re-evaluated and fairness-checked there (`decide_liveness_reduced`; `Spurious` otherwise, `Spurious::Fails` for a lift that fails its step checks), or the lasso of the rerun on the unreduced cone (`Cone_P_Full`); if that rerun stops, the property is `not decided` | run up to symmetry on any cone, but on a reduced cone a counterexample of that run is decided again by the plain runs and never printed (`cli/src/verify/native.rs::liveness_up_to_symmetry`); on a cone the reduction leaves whole, replayed, re-evaluated and fairness-checked after lifting (`explore/orbit/liveness.rs`, `LassoFault` on failure, `LassoFault::Unclosed` past 10,000 copies), and each lifted state from the start reads the property as the stored pair it stands for (`LassoFault::Equivariance` otherwise) |
-| `can_reach` | replayed (`targets.rs::TransitionSystem::verdict`, `trace_to`; `TraceFault` on failure); the finding is not decided again on the trace | never reduced (`explore_cone` keeps a `can_reach` cone whole) | not run up to symmetry |
+| `eventually`, `leads_to` | replayed, formula re-evaluated, fairness re-checked (N11; `LassoFault` on failure) | the reduced lasso is never printed; what prints is either the `WfNext` lasso lifted to the unreduced cone and replayed, re-evaluated and fairness-checked there (`decide_liveness_reduced`; `Spurious` otherwise, `Spurious::Fails` for a lift that fails its step checks, and a tool error, `ReducedVerdict::Fault`, for a lifted lasso the semantic reference does not run), or the lasso of the rerun on the unreduced cone (`Cone_P_Full`); if that rerun stops, the property is `not decided` | run up to symmetry on any cone, but on a reduced cone a counterexample of that run is decided again by the plain runs and never printed (`cli/src/verify/native.rs::liveness_up_to_symmetry`); on a cone the reduction leaves whole, replayed, re-evaluated and fairness-checked after lifting (`explore/orbit/liveness.rs`, `LassoFault` on failure, `LassoFault::Unclosed` past 10,000 copies), and each lifted state from the start reads the property as the stored pair it stands for (`LassoFault::Equivariance` otherwise) |
+| `can_reach` | replayed (`targets.rs::TransitionSystem::verdict`, `trace_to`; `TraceFault` on failure); the finding is not decided again on the trace | never reduced (`targets.rs::TransitionSystem::plan_cone` keeps a `can_reach` cone whole) | not run up to symmetry |
 | Deadlock | replayed (`targets.rs::read_entity`, `trace_to`; `TraceFault` in the deadlock's place on failure); not decided again on the trace | `verify` reduces entity cones (`explore_targets_reduced_in`), `check` does not: replayed on the reduced system and lifted step by step (`TraceFault`); the finding is decided on the reduced graph (cones.md, Theorem A8, consequence 3) | lifted (`lift_path`), replayed, and lifted through the reduction when the cone is reduced (`explore/orbit/findings.rs::trace_to_slot`, `TraceFault` on failure) |
 
 Three consequences.
@@ -986,8 +1099,7 @@ only what the lift computes.
 The `Twin::OrbitLiveness` twin compares the orbit search with the plain run's `avoid`
 (`ComponentRun::liveness_reference`), so it tests the quotient against N9's implementation,
 not N9 itself; it skips runs past 200,000 states (`explore/orbit/reference.rs::SHADOW_CAP`), as do
-`Twin::OrbitRun` and `Twin::OrbitStateModels`. The twin's description says it checks the
-quotient only, and a `shadow` build reports each skipped call.
+`Twin::OrbitRun` and `Twin::OrbitStateModels`. A `shadow` build reports each skipped call.
 
 ## Features that add no case to the verifier
 
@@ -997,8 +1109,9 @@ quotient only, and a `shadow` build reports each skipped call.
 
 Raised marks, counted triggers, and counted quantifiers reach the verifier as ordinary
 variables, guards and effects, so every statement above applies to them without a new
-case. A raised latch or counter is a `VarKind::Raised` variable whose raise and handling
-are `Effect::Transition` arms, with the overflow rule an ordinary `Invariant`
+case. A raised latch or counter is a `VarKind::Raised` variable: a counter's raise and handling
+are `Effect::Transition` arms, a latch is raised by an `Effect::Assign` of `true` and read by
+its handler's guard, with the overflow rule an ordinary `Invariant`
 (counted-events.md, "The transition system"). A counted quantifier is evaluated by `eval`
 over every slot of its entity (counting-rules.md, "Native checker"). Deadlocks read view
 columns only, so a mark is never a stuck value; `.fair(UC)` on a triggered use case makes
@@ -1066,25 +1179,25 @@ each of its variants a fair action whose enabledness reads its mark (event-order
 - **The step relation is trusted.** Every proof above assumes `moves_into` enumerates the
   steps of the built `T` (N1) and that the built `T` is `T_β(M)` of D13 (claim I1). The
   evidence is differential (TLC, which reads the same `TransitionSystem`, so a fault in the
-  build of `T` would pass both) and one twin. A reference interpreter (`crates/rdra-ish-core/src/semref/`)
+  build of `T` would pass both), N1's four twins and the closure check, which on an unreduced system walks D13's definition without the guard plans and on a reduced one calls the same step uncached. A reference interpreter (`crates/rdra-ish-core/src/semref/`)
   checks I1 without reading the build's output, on a subset of the language: it explores the
   model on its own and compares initial states, reachable states, labelled edges and broken
   rules with the native run of the whole model, on the engine corpus and on random models;
-  every run on the subset of at most 1,024 initial states probes the build to two steps and holds each printed trace and
-  lasso to it, and `verify --certify` makes the whole comparison on the user's model.
+  every unreduced run on the subset holds each printed trace and
+  lasso to it and, with at most 1,024 initial states, probes the build to two steps under the caps of I1, and `verify --certify` makes the whole comparison on the user's model up to 20,000 states (I1, N11).
 - **Bounded mechanical evidence.** The Kani harnesses cover widths far below 65,536 bits and no
   domain of more than 256 values; the store's bounds are pinned by the tests named in N2, not by
   Kani. `Twin::Packed` and `Twin::Seen` would detect a wrong offset but no `shadow` input is that
   wide; other shadow twins skip runs above 200,000 or 2,500,000 states, and a `shadow` build
   reports each skip. The probe twins run in one CI job, on code release builds do not run.
 - **Readers share code with the checks they certify.** `unfair_loop` and `avoid` both use
-  `moves` and `Property::fair_instance`; `explain_property` and `liveness_search` both use
+  the step relation (`moves`, and the edges the run stored) and `Property::fair_instance`; `explain_property` and `liveness_search` both use
   `holds_bound` and `triggers` (N11). Self-certification catches a fault in the search, not in
   these.
 - **Fixed-width integers.** A value that wrapped would give a wrong verdict within the
   documented bounds, which is why the value encoding, the bit offsets of the packing, and the
   edge index are checked (N2). The narrowing casts of the lifecycle code go through the
-  checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap. Every build, the
+  checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap, or carry an `#[allow]` whose comment argues the bound. Every build, the
   `release` profile users run included, compiles with `overflow-checks` (workspace
   `Cargo.toml`), so an arithmetic overflow panics rather than wraps. The panic prints under the
   tool-bug label `tool error: rdra-ish <version> panicked at ...` and exits 101
