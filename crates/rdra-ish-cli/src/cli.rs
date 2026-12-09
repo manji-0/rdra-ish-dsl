@@ -362,6 +362,14 @@ pub(crate) enum Commands {
         /// directory of -o. The domain code does not change
         #[arg(long, value_name = "FILE", requires_all = ["conformance", "out"], conflicts_with_all = ["code", "probe", "verus", "seal", "adapter", "check"])]
         pbt: Option<PathBuf>,
+        /// [experimental] Replay CASE (`-` for stdin), a case in the traces format such as the
+        /// counterexample the --pbt test prints, through the model's step relation at as many
+        /// rows per entity as it names, and say whom a service that fails it points at: the
+        /// service (the model agrees with every step; exit 0), the generated core or the model
+        /// port's store (the model disagrees with a step; exit 1), or neither (the case is
+        /// outside the model; exit 1). The last line is `verdict: service|core|outside`
+        #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "verus", "adapter", "pbt", "allow_failing"])]
+        replay: Option<PathBuf>,
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial
     /// state maps to an initial state of that model, and every reachable step to a step of the

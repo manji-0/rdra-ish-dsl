@@ -282,7 +282,10 @@ same words. See [The model adapter](./cli-reference.md#the-model-adapter).
 property test for fast-check that runs the traces and then generated calls with several
 rows per entity against a model port built from the core. The model port runs every
 action: it keeps the run marks of a split use case, and passes a function's list of related
-rows every present row of the entity, as the model's quantifier ranges over them. See
+rows every present row of the entity, as the model's quantifier ranges over them. When a
+generated case fails, it prints a `codegen <MODEL> --replay -` command that replays the case
+through the model's own step relation and says whether the service or the generated core
+is wrong ([`--replay`](./cli-reference.md#codegen)). See
 [the design study](./design/pbt-conformance.md).
 
 ### The Verus crate
@@ -480,9 +483,14 @@ that `check` and `verify` explore:
   covers.
 - `codegen_pbt.rs` (experimental `--pbt`): the domain module is unchanged, the model port
   passes its traces (with run marks and lists of related rows on the commit fixture), and a
-  fault `check --code=run` passes fails a generated case. Its Node part needs fast-check in
-  `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips without it unless
-  `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
+  fault `check --code=run` passes fails a generated case whose printed `--replay` command
+  points at the service. A bug planted in the generated core replays to the core. Its Node
+  part needs fast-check in `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips
+  without it unless `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
+- `codegen_replay.rs` (experimental `--replay`): hand-written cases on the conformance
+  fixture, each a run of the model, an answer the model does not give, or a case outside
+  the model, get their verdict and the line it names. The traces `codegen --conformance`
+  writes for several fixtures and samples replay to `service`.
 - `codegen_verus.rs`: the Verus crates verify, reject a broken rule or core, and agree with
   BFS. It needs `verus` on `PATH`, and skips without it unless `RDRA_REQUIRE_VERUS=1`.
 

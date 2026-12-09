@@ -1,0 +1,12 @@
+# rdra-ish conformance traces 5
+# Cancel of an order of qty 1 breaks the condition Big: the model refuses it with Rejected.
+S 0
+A Customer 1
+S 1
+A Customer 1
+A Order 101 status=pending paid_at=~ qty=1 customer_id=1
+T 0
+R Customer 1
+G
+C 1 Place 1 101 cash s1
+X NotEnabled Cancel 101

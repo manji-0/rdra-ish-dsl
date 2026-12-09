@@ -239,6 +239,23 @@ pub fn generate_json(
     Ok(json::print(model, &domain, options, site))
 }
 
+/// `codegen --replay`: the case `text` (the traces format) followed through the model's step
+/// relation ([`conformance::replay`]). It builds the domain and its port, and writes no traces.
+pub fn replay_case(
+    model: &SemanticModel,
+    options: &Options,
+    site: &dyn Fn(&LocatedSpan) -> Option<String>,
+    text: &str,
+) -> Result<conformance::replay::Replayed, CodegenError> {
+    if matches!(options.check, CheckStatus::Failed { .. }) {
+        return Err(CodegenError::Conformance(
+            "`check` rejects the model, so there are no transition functions to replay".to_string(),
+        ));
+    }
+    let domain = domain_of(model, options, true, site)?;
+    conformance::replay::replay(model, &domain, text).map_err(CodegenError::Conformance)
+}
+
 /// The domain model the options ask for: refined when `check` passed, with an unmet
 /// obligation per error when it did not.
 fn domain_of(

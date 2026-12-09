@@ -1,0 +1,13 @@
+// Fixture of tests/codegen_replay.rs: a row that exists from the start (Balance) refers to a
+// row a use case creates (Account), so the model gives the first account created the id the
+// balance refers to.
+entity Account "A" {
+  id: Int @pk
+  status: Enum(open, closed) @default(open)
+}
+entity Balance "B" { id: Int @pk }
+relate(Balance, Account, N:1)
+usecase Open "O"
+usecase Close "C"
+creates(Open, Account)
+transitions(Close, Account.status, open -> closed)

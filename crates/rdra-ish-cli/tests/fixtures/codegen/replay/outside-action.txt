@@ -1,0 +1,8 @@
+# rdra-ish conformance traces 5
+# An action the port does not have.
+S 0
+A Customer 1
+T 0
+R Customer 1
+G
+X NotEnabled Refund 101

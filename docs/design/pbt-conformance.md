@@ -6,7 +6,9 @@
 <!-- constrained-by ./algebraic-codegen.md#the-agent-contract -->
 
 Status: design study and prototype. The prototype is `codegen --lang ts --conformance
-<TRACES> -o <FILE> --pbt <FILE>`, experimental, TypeScript only. Rust (proptest with
+<TRACES> -o <FILE> --pbt <FILE>`, experimental, TypeScript only. A failing case is
+attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
+([Attributing a failure](#attributing-a-failure-service-or-core)). Rust (proptest with
 proptest-state-machine) and Go (`pgregory.net/rapid` state machines) are not started.
 Measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then the
 model port also runs the actions it first left out: functions that take a list of related
@@ -46,10 +48,10 @@ The shape the prototype validates:
 
 The trust gap is real but narrow. Beyond the traces' bound, the oracle is the core plus
 the generated store code (about 60 lines, an **estimate** from the prototype), not the
-model. [Attributing a
-failure](#attributing-a-failure-service-or-core) proposes a sound replay through
-`TransitionSystem::replay` at the number of rows the counterexample uses. It costs one
-step check per call and no BFS.
+model. `codegen --replay` ([Attributing a
+failure](#attributing-a-failure-service-or-core)) replays a counterexample through the
+model's step relation at the number of rows it uses, one step check per call, and says
+whether the service or the core is wrong.
 
 ## What exists today
 
@@ -257,28 +259,90 @@ from a seed. Four options were considered:
 | C. **Replay the counterexample through the model's step relation** (`rdra-ish codegen --replay <case.txt>`) | linear in the case's length: one `moves()` per step | yes, for `C`, `X` and `I` steps |
 | D. Run the property with rdra-ish as the oracle over a socket | a server mode, plus a round trip per call | yes, but it is the stream design under another name |
 
-**Recommended: C.** `TransitionSystem::replay` (`crates/rdra-ish-core/src/lifecycle/trace.rs`)
-already checks that a sequence of states joined by actions is a path of the model. It
-checks each step with the same `moves()` the BFS uses, from an initial state. TLC
-counterexamples use it today (`tlc_replay.rs`). The command needs four parts:
+**Built: C**, as `rdra-ish codegen <MODEL> --replay <CASE>` (`-` reads stdin), in
+`crates/rdra-ish-emit/src/codegen/conformance/replay.rs`. `TransitionSystem::replay`
+(`crates/rdra-ish-core/src/lifecycle/trace.rs`) checks that a sequence of states joined by
+actions is a path of the model, with the same `moves()` the BFS uses. It cannot follow a
+case by itself: it needs every full state, starts only at an initial state, and cannot say
+that no move exists, which an `X` step needs. The command therefore steps through the case
+with `moves_of` (the moves of one action from one state, beside `replay`) and hands the
+path it took to `replay` at the end. For each trace of the case:
 
-1. Decode the case's `S`/`A` lines and its `R` seed into `State`s, at `instances = k`,
-   where `k` is the highest slot the case names. Ids map back to `(entity, slot)` by the
-   band.
-2. For each `C`, find the move of that action at those slots, and check that it reaches
-   the decoded state. For each `X`, check that no such move exists; the kind comes from the
-   core's `refusal_kind`, which the traces generator already has. For `I`, check the second
-   call, and that the first call's write set conflicts.
-3. A seed at a reached state is not initial. It is accepted when it is in the reachable
-   set at `k`. If that BFS is too large, it is accepted under H1 with a note, which is
-   today's rule for seeded traces.
-4. Report the first step where the model and the case disagree. If none disagrees, the
-   service is wrong. If one does, the generated core or store is wrong, and that is a
-   generator bug to report.
+1. **Bounds.** The system is built per entity at as many rows as the case names: the
+   seed's rows, plus one slot per other id of that entity's band that a call or a state
+   names. An entity no use case creates keeps the seed's rows, since the model holds all its
+   slots from the start. Arguments are read by their port type, so an `Int` value is never
+   taken for an id of the first band.
+2. **The seed.** It is matched against the initial states at those bounds, by its abstract
+   lines. A seed at a reached state is looked for in a BFS at the seed's own bounds (one row
+   per entity for a `--pbt` case), capped at 65,536 states. The path the BFS found is then
+   taken again at the case's bounds, where the extra rows stay absent. A seed the BFS does
+   not reach is outside the model. That BFS is the only one, and it runs only for such a
+   seed.
+3. **Ids are not slots.** The model creates a row in the lowest slot never used, while a
+   case may create its second id first. Each id is bound to the slot the model creates it
+   in, and every state is compared through that binding. A slot that a seed row refers to
+   (an owner) keeps the id the traces gave it.
+4. **One step check per call.** For `C`, the command takes the move of the action whose
+   arguments are the call's and which reaches the case's state. The arguments are the
+   ones the move determines: the rows, the created id, the arms, and the inputs that set a
+   tracked column. An input the model does not track is not compared. For `X`, no such move
+   may exist, and the refusal kind must be the one the functions give (`refusal_kind`, with
+   the call's own arms). When the functions give none, or a named row is missing on a call
+   that also names a mark or an event, any kind fits. For `I`, the first call must have a
+   move, the second must reach the case's state, and that state must break a row the first
+   call writes (`Cx::breaks`).
+5. **The verdict.** If the model agrees with every step of every trace, the verdict is
+   `service`, exit 0: a service that fails the case is wrong. At the first step it disagrees
+   with, the verdict is `core`, exit 1: the model port answered what the model does not, so
+   the generated core or the store around it is wrong. The output names the line and what
+   the model does instead. A case the model cannot hold is `outside`, exit 1. The reasons
+   are these: an action the port lacks; more than 255 rows; a seed the model does not reach,
+   or that the BFS does not reach within its cap; a move no single function makes; a
+   refused call whose function has a condition on an input the model does not track (the
+   core may refuse that value where the model moves on another); and a created row whose
+   slot a seed row refers to (below). `core` and `outside` both exit 1, so a script tells
+   them apart by the last line. A seed the BFS misses is `outside`, not accepted under H1
+   as first proposed, since no state to follow from would exist.
 
-The **estimate** is about 300 lines of Rust in `rdra-ish-cli`, 2 to 3 days, reusing
-`conformance::Cx` for value decoding. The model of the case is concrete, so no search is
-needed. The prototype does not include it.
+The `--pbt` file prints the command when a generated case fails, as a heredoc that needs
+no file: `rdra-ish codegen <MODEL> --replay - <<'RDRA_CASE'` and the case. `MODEL` is the
+inputs as `codegen --pbt` was given them, relative to where it ran. The report carries the
+same command as `replay`.
+
+**What it found.** Sampled `--pbt` cases (fast-check seed 11) replayed with the model port
+as the service:
+
+| Model | Cases | `service` | `core` | `outside` |
+|---|---|---|---|---|
+| conformance fixture | 60 | 60 | 0 | 0 |
+| ec-site | 40 | 40 | 0 | 0 |
+| commit fixture (run marks, Purge over related rows) | 60 | 60 | 0 | 0 |
+| clinic-ops (`--conformance-states 4096`) | 30 | 17 | 0 | 13 |
+
+The 13 clinic-ops cases outside the model share one cause, a bound artifact of
+[the trust gap](#the-trust-gap). The initial state's AccountBalance, AuditEvent and
+InsurancePolicy rows refer to PatientAccount 1801, which does not exist yet. The model
+gives the first PatientAccount it creates that slot, so in the model the first account
+created is the one they refer to. The model port, like a service, lets a case create 1802
+first and leaves the references dangling. Such a case is no run of the model at any bound,
+and the command says so at the step that creates 1802. The generator could stop
+generating it by giving a created entity's first id to the rows that refer to it. That is
+not done yet.
+
+The tests are in `codegen_replay.rs` and `codegen_pbt.rs`. Hand-written cases on the
+fixture cover each verdict and the line it names, and a fixture whose row exists from the
+start and refers to a created row covers the created-row case, in a call and as the first
+call of an interleaving. The traces `codegen --conformance` writes are the model's own
+answers, so every trace of them must replay to `service`. That holds for the conformance,
+commit (run marks), choice-column and nullable fixtures, `none_any_child`,
+`quantifier_guard` and ec-site (in the test), and for personal-info and microblog-oidc
+(1,165 traces). With fast-check, two faults run end to
+end. The service fault `cancel-by-customer` replays to `service`. A core edited so that
+Place gives the order with the second id another quantity, a bug the traces cannot see,
+fails a generated case against a service built on the unedited core, and replays to
+`core`. One `--replay` on clinic-ops takes about 10 s in a debug build: `check`, the
+domain, and, for a seed at a reached state, the BFS.
 
 ## Measurements
 
@@ -432,9 +496,9 @@ steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, an
    cases, in milliseconds.
 2. **fast-check in CI.** The options are to add the two tarballs to the flake with
    `fetchurl` and set `RDRA_REQUIRE_FAST_CHECK=1`, or to leave the Node part skipped in CI.
-3. **Attribution.** The options are to build `codegen --replay` (option C, about 2 to 3
-   days) before the property may fail `check --code=run`, or to let it fail now with
-   "service or generator" undecided. The recommendation is C first.
+3. **Attribution.** Built as `codegen --replay` (option C). It answers `service`, `core` or
+   `outside` for a failing case, so the property may fail `check --code=run` with the
+   culprit named. One gap remains open: the clinic-ops cases outside the model (above).
 4. **Where it runs.** The options are a mode of `check --code=run` (`--pbt[=N]`, with a
    seed printed and a `pbt` key in `[code.ts]`), or only a file the project runs itself.
 5. **Next languages.** If 1 is yes: Rust with proptest and proptest-state-machine (a
