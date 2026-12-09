@@ -842,11 +842,49 @@ fn self_check(
     Ok((vec![line], survivors))
 }
 
-/// What `--pbt` asks of `--code=run`: the number of generated cases and the seed.
+/// The property test of one table at `--code=run`: the number of generated cases and the seed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PbtRun {
     pub runs: usize,
     pub seed: u32,
+}
+
+/// The number of generated cases when neither `--pbt=N` nor `pbt_cases` gives one.
+pub(crate) const PBT_DEFAULT_CASES: usize = 200;
+
+/// Which tables' property tests `--code=run` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PbtMode {
+    /// `--no-pbt`: none.
+    Off,
+    /// The default: each table that names a `pbt` file; the others run their traces alone.
+    Named,
+    /// `--pbt`: every table, and a table without one is a finding.
+    Every,
+}
+
+/// What the command line asks of the property tests: the mode, and the number of cases and
+/// the seed, which override the table's `pbt_cases` and `pbt_seed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PbtAsk {
+    pub mode: PbtMode,
+    pub runs: Option<usize>,
+    pub seed: Option<u32>,
+}
+
+impl PbtAsk {
+    /// The property test `table` runs, if any: the flag, else the table's key, else the default.
+    pub(crate) fn for_table(&self, table: &CodeTarget) -> Option<PbtRun> {
+        match self.mode {
+            PbtMode::Off => return None,
+            PbtMode::Named if table.pbt.is_none() => return None,
+            PbtMode::Named | PbtMode::Every => {}
+        }
+        Some(PbtRun {
+            runs: self.runs.or(table.pbt_cases).unwrap_or(PBT_DEFAULT_CASES),
+            seed: self.seed.or(table.pbt_seed).unwrap_or(0),
+        })
+    }
 }
 
 /// A failing case in a property test's output: the seed and what failed, from the line
@@ -978,7 +1016,7 @@ fn pbt_step(
             failing.case
         );
         eprintln!(
-            "[code.{}] --pbt: a generated case fails (seed {}). It replays through the model, which says `{word}`, with:\n{replay_command}",
+            "[code.{}] pbt: a generated case fails (seed {}). It replays through the model, which says `{word}`, with:\n{replay_command}",
             t.name, failing.seed
         );
         let (line, finding) = pbt_finding(t.name, failing, &replayed);
@@ -1066,7 +1104,7 @@ pub(crate) fn run(
     level: CodeLevel,
     deny_incomplete: bool,
     mutation: SelfCheck,
-    pbt: Option<PbtRun>,
+    pbt: PbtAsk,
 ) -> Result<bool> {
     let loaded = Loaded::load(inputs)?;
     // The tables `--pbt` reached: whose property test ran, or whose traces failed first.
@@ -1158,7 +1196,7 @@ pub(crate) fn run(
                             statements.extend(lines);
                             found.extend(survivors);
                         }
-                        if let Some(how) = pbt {
+                        if let Some(how) = pbt.for_table(t.target) {
                             if !passed {
                                 pbt_reached += 1;
                             } else if let Some(result) =
@@ -1169,7 +1207,7 @@ pub(crate) fn run(
                                 statements.extend(lines);
                                 found.extend(more);
                             } else {
-                                eprintln!("note: --pbt is not supported for [code.{name}] yet; its traces ran alone");
+                                eprintln!("note: the property test is not supported for [code.{name}] yet; its traces ran alone");
                             }
                         }
                     }
@@ -1183,7 +1221,7 @@ pub(crate) fn run(
             }
         }
     }
-    if pbt.is_some() && level == CodeLevel::Run && pbt_reached == 0 && failed == 0 {
+    if pbt.mode == PbtMode::Every && level == CodeLevel::Run && pbt_reached == 0 && failed == 0 {
         failed += 1;
         findings.push(CodeDiagnostic {
             name: "CodePbtUnavailable".to_string(),
@@ -1355,6 +1393,32 @@ mod tests {
         format!(
             "rdra-ish pbt: a generated case fails (seed 7): traces line 15: after `Pay 102 2026-01-01T00:00:00Z`, the store differs from the model:\n  model only: Order 102 status=paid\n  store only: Order 102 status=cancelled\nTo see whether the service or the generated core is wrong, replay it through the model:\nrdra-ish codegen ../model --replay - <<'RDRA_CASE'\n{case}RDRA_CASE\n"
         )
+    }
+
+    /// A table runs its property test by default when it names one; `--no-pbt` runs none,
+    /// `--pbt` every table's. The count and seed come from the flag, else the table's key,
+    /// else 200 and 0.
+    #[test]
+    fn the_flags_override_the_tables_pbt_keys() {
+        let named = CodeTarget {
+            pbt: Some("pbt.ts".into()),
+            pbt_cases: Some(50),
+            pbt_seed: Some(9),
+            ..CodeTarget::default()
+        };
+        let bare = CodeTarget::default();
+        let ask = |mode, runs, seed| PbtAsk { mode, runs, seed };
+        let run = |runs, seed| Some(PbtRun { runs, seed });
+        let default = ask(PbtMode::Named, None, None);
+        assert_eq!(default.for_table(&named), run(50, 9));
+        assert_eq!(default.for_table(&bare), None);
+        assert_eq!(ask(PbtMode::Off, Some(3), None).for_table(&named), None);
+        let every = ask(PbtMode::Every, None, None);
+        assert_eq!(every.for_table(&bare), run(PBT_DEFAULT_CASES, 0));
+        assert_eq!(
+            ask(PbtMode::Named, Some(3), Some(4)).for_table(&named),
+            run(3, 4)
+        );
     }
 
     #[test]

@@ -110,16 +110,16 @@ impl Backend for Rust {
                 .map(str::to_string)
                 .to_vec()),
                 None => Err(unavailable(
-                    format!("--pbt: `{}` names no test file", path.display()),
+                    format!("pbt: `{}` names no test file", path.display()),
                     "set `pbt` to a .rs file under the crate's tests/",
                 )),
             },
             Err(reasons) => Err(unavailable(
                 format!(
-                    "--pbt: the property test does not cover this model: {}",
+                    "pbt: the property test does not cover this model: {}",
                     reasons.join("; ")
                 ),
-                "check it by the traces alone (`--code=run` without --pbt)",
+                "check it by the traces alone: remove `pbt` from the table, or run `--code=run --no-pbt`",
             )),
         })
     }
@@ -134,7 +134,7 @@ impl Backend for Rust {
         let line = all.lines().find(|l| missing(l))?;
         Some(CodeDiagnostic {
             name: "CodePbtLibraryMissing".to_string(),
-            message: "--pbt: the crate does not have proptest and proptest-state-machine, which the property test uses".to_string(),
+            message: "pbt: the crate does not have proptest and proptest-state-machine, which the property test uses".to_string(),
             model: None,
             code: Some(line.trim().to_string()),
             fix: Some(

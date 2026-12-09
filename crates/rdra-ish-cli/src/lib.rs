@@ -110,6 +110,7 @@ where
             mutants,
             mutant_seed,
             pbt,
+            no_pbt,
             pbt_seed,
             bounds,
             scope,
@@ -119,6 +120,8 @@ where
                 (mutants.is_some(), "--mutants"),
                 (mutant_seed.is_some(), "--mutant-seed"),
                 (pbt.is_some(), "--pbt"),
+                (no_pbt, "--no-pbt"),
+                (pbt_seed.is_some(), "--pbt-seed"),
             ] {
                 if given && code != Some(cli::CodeLevel::Run) {
                     anyhow::bail!(
@@ -247,10 +250,15 @@ where
                     per_kind: mutants.unwrap_or(1),
                     seed: mutant_seed.unwrap_or(0),
                 };
-                let pbt = pbt.map(|runs| code_check::PbtRun {
-                    runs,
-                    seed: pbt_seed.unwrap_or(0),
-                });
+                let pbt = code_check::PbtAsk {
+                    mode: match (no_pbt, pbt.is_some()) {
+                        (true, _) => code_check::PbtMode::Off,
+                        (false, true) => code_check::PbtMode::Every,
+                        (false, false) => code_check::PbtMode::Named,
+                    },
+                    runs: pbt.flatten().map(|n| n as usize),
+                    seed: pbt_seed,
+                };
                 if !code_check::run(&inputs, manifest, level, deny_incomplete, mutation, pbt)? {
                     std::process::exit(1);
                 }

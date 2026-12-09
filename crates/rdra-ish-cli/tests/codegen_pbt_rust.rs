@@ -704,10 +704,10 @@ fn check(dir: &Path, args: &[&str], fault: &str, pbt_fault: &str) -> Output {
         .expect("runs rdra-ish")
 }
 
-/// `check --code=run --pbt` on Rust (decision 4 of docs/design/pbt-conformance.md): the
-/// reference service passes the traces and the generated cases, at the seed given and printed.
-/// `cancel-by-customer` passes `--code=run` without `--pbt`, the mutant self-check included;
-/// with it, a generated case fails, is replayed through the model, and is the service's fault
+/// `check --code=run` on a Rust table with `pbt` (decision 4 of
+/// docs/design/pbt-conformance.md): the reference service passes the traces and the generated
+/// cases, at the seed given and printed. `cancel-by-customer` passes `--code=run --no-pbt`,
+/// the mutant self-check included; without `--no-pbt`, a generated case fails, is replayed through the model, and is the service's fault
 /// (`CodePbtService`). The command printed for it replays the case and says the same.
 #[test]
 fn rust_check_code_run_pbt_attributes_a_fault_the_traces_miss() {
@@ -735,7 +735,7 @@ fn rust_check_code_run_pbt_attributes_a_fault_the_traces_miss() {
 
     let traces_alone = check(
         &dir,
-        &["check", "model", "--code=run"],
+        &["check", "model", "--code=run", "--no-pbt"],
         "",
         "cancel-by-customer",
     );
@@ -767,8 +767,8 @@ fn rust_check_code_run_pbt_attributes_a_fault_the_traces_miss() {
     assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
 }
 
-/// `--pbt` on a crate without proptest fails with one named finding, after the traces pass;
-/// without `--pbt` the run does not need it.
+/// A table with `pbt` on a crate without proptest fails `--code=run` with one named finding,
+/// after the traces pass; with `--no-pbt` the run does not need it.
 #[test]
 fn rust_check_code_run_pbt_without_proptest_is_named() {
     if !tool("cargo", tools::CODEGEN) {
@@ -777,19 +777,19 @@ fn rust_check_code_run_pbt_without_proptest_is_named() {
     let dir = code_project("check-pbt-no-proptest", None);
     let out = check(
         &dir,
-        &["check", "model", "--code=run", "--pbt", "--mutants", "0"],
+        &["check", "model", "--code=run", "--mutants", "0"],
         "",
         "",
     );
     let shown = text(&out);
     assert_eq!(out.status.code(), Some(1), "{shown}");
     assert!(
-        shown.contains("error[CodePbtLibraryMissing]: --pbt: the crate does not have proptest"),
+        shown.contains("error[CodePbtLibraryMissing]: pbt: the crate does not have proptest"),
         "{shown}"
     );
     let plain = check(
         &dir,
-        &["check", "model", "--code=run", "--mutants", "0"],
+        &["check", "model", "--code=run", "--no-pbt", "--mutants", "0"],
         "",
         "",
     );
