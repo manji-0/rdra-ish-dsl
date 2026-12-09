@@ -104,6 +104,46 @@ fn pbt_leaves_the_domain_module_as_it_is() {
     }
 }
 
+/// A use case split into transactions (Ship's two steps, linked by a run mark) and a function
+/// that takes a list of related rows (Purge reads every Shipment, so that none names the order)
+/// are in the test, with the domain module unchanged: the model port keeps the marks and loads
+/// the list as the quantifier ranges over it, every present row of the entity.
+#[test]
+fn pbt_covers_run_marks_and_lists_of_related_rows() {
+    let model = fixtures().join("commit.rdra");
+    let plain = scratch("commit-plain");
+    let with = scratch("commit-with");
+    generate(&model, &plain, false);
+    let output = generate(&model, &with, true);
+    assert!(
+        !text(&output).contains("--pbt leaves out"),
+        "{}",
+        text(&output)
+    );
+    let a = std::fs::read_to_string(plain.join("domain.ts")).unwrap();
+    let b = std::fs::read_to_string(with.join("domain.ts")).unwrap();
+    assert_eq!(a, b, "--pbt changed the domain module");
+    let test = std::fs::read_to_string(with.join("pbt.ts")).unwrap();
+    assert!(!test.contains("Unimplemented"), "{test}");
+    for line in [
+        "    for (const m of s.ship_order_runs) this.putMark({ usecase: \"Ship\", entity: \"Order\", id: m.id, step: m.step });",
+        "    ship_order_runs: this.marksOf(\"Ship\", \"Order\") as unknown as d.ShipOrderRun[],",
+        "    }) && this.marksHold(w.marks);",
+        "    if (this.mark(\"Ship\", \"Order\", orderMark) !== 1) return $anyRefusal(\"Ship\");",
+        "    const $out = d.ship2({ usecase: \"Ship\", step: 1, id: orderMark } as d.ShipOrderMark1, shipmentId);",
+        "    if ($out.ok && !this.marksHold(d.Ship1Outcome.writes($out.value).marks)) return $anyRefusal(\"Ship\");",
+        "    return d.runPurge($ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), [...(this.t[\"Shipment\"]?.values() ?? [])] as unknown as d.ShipmentRow[]);",
+        "  \"Ship_2\": {",
+    ] {
+        assert!(test.contains(line), "no {line:?} in\n{test}");
+    }
+    // A call naming a mark loads more than one row: its NotFound is not compared.
+    assert!(
+        test.contains("commit: (m, w) => m.commitShip2(w as d.Ship2Result),\n    oneRow: false,"),
+        "{test}"
+    );
+}
+
 /// `--pbt` is TypeScript only, and needs `--conformance` and `-o` in its own directory.
 #[test]
 fn pbt_takes_typescript_with_conformance_and_out() {
@@ -301,6 +341,31 @@ fn the_property_finds_a_fault_check_code_run_passes() {
         "{skip}"
     );
     assert_eq!(skip["runs"], 0, "{skip}");
+}
+
+/// The run marks and the lists of related rows: the model port passes the traces, which run
+/// both steps of Ship, refuse a second step without its mark, and interleave two second steps,
+/// and then generated cases at two rows per entity.
+#[test]
+fn the_model_port_keeps_run_marks_and_loads_related_rows() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("commit");
+    project(&fixtures().join("commit.rdra"), &dir, &modules);
+    let tsc = Command::new("tsc")
+        .args(["-p", "tsconfig.json"])
+        .current_dir(&dir)
+        .output()
+        .expect("runs tsc");
+    assert!(tsc.status.success(), "{}", text(&tsc));
+    let traces = std::fs::read_to_string(dir.join("traces.txt")).unwrap();
+    for row in ["X - Ship_2 101 201", "I 6 Ship_2 101 201 | Ship_2 101 201"] {
+        assert!(traces.contains(row), "no {row:?} in the traces");
+    }
+    let model = run(&dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    assert_eq!(model["runs"], 100, "{model}");
 }
 
 #[test]
