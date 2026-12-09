@@ -1707,7 +1707,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--with-tlc` | off | Also run TLC on every cone and property run, on each `stable`, `unchanged`, and `precedes` cone, and on the state models of each entity cone BFS finished, up to 100,000 states. Fails (exit 1) when the engines decide a check differently. `can_reach` has no TLC run. A cone the symbolic engine decides past 4,294,967,295 states runs in TLC too, with no state cap, so the run does not finish in practical time; leave `--with-tlc` out for such a model. Needs TLC ([Getting TLC](#getting-tlc)). |
+| `--with-tlc` | off | Also run TLC on every cone and property run, on each `stable`, `unchanged`, and `precedes` cone, and on the state models of each entity cone BFS finished, up to 100,000 states. Fails (exit 1) when the engines decide a check differently. `can_reach` has no TLC run. A safety cone the symbolic engine decides past 4,294,967,295 states gets no TLC run, which would not end: its `tlc:` line says `not decided (not run: the native checker counted <n> states, over TLC's limit of 4294967295 for a cone)`. Needs TLC ([Getting TLC](#getting-tlc)). |
 | `-o`, `--out <DIR>` | none; a temp dir under `--with-tlc` | Write the specs for a TLC run by hand; see [Specs](#with-tlc). The native checker reads none of them. |
 | `--instance-count <N>` | `2` | Slots per entity, `1..=255`; `1` warns. |
 | `--instances <ENTITY=N>` | `instances` under `[verify]` | One entity's slots; repeatable. See [Per-entity instance counts](#per-entity-instance-counts). |
@@ -1910,7 +1910,15 @@ property, or whole-model run ends with what its TLC launches cost: their wall ti
 workers of the first, as `(31 states, 0.9 s, -Xmx1g, 8 workers)`. A cone checked in another
 cone's run, and a module over the share, launch nothing and print no cost. The `tlc:` lines
 are not covered by [compatibility.md](./compatibility.md#what-is-not-covered); `tlc_result:`
-is. A failed run prints under
+is. A safety cone the native checker counted past 4,294,967,295 states (only the symbolic
+engine decides such a cone) gets no TLC run, which would not end: one that has started is
+stopped once the count comes, and its line reads `tlc: <module> [<checks>]: not decided (not
+run: the native checker counted <n> states, over TLC's limit of 4294967295 for a cone)`. A cone
+checked in such a cone does not run either: `not decided (not run: checked in <module>, whose
+<n> states the native checker counted are over TLC's limit of 4294967295 for a cone)`. Neither
+fails anything, and `tlc_result:` is that of the runs TLC made. A violation TLC printed before
+it was stopped stands: the line reads `counterexample` and notes `stopped once the native
+checker counted <n> states, ...`. A failed run prints under
 `tlc: <module> (<path>):` the counterexample decoded and replayed through BFS's step relation
 (the lowest binding when several give the same state), marked `from TLC`, then TLC's
 `violated: ...` line and raw trace. A TLC step that matches no move prints `error: TLC step <n>

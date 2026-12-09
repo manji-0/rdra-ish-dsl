@@ -88,10 +88,12 @@ run of a job or state model with a faulted module, whose run line says `tool_err
 **Decided [read].** A run is decided when its verdict is `ok` or `counterexample` (D23). TLC
 runs are read in two ways (`cli/src/tlc_output.rs`):
 
-- A cone run (`verify/tlc.rs::run_cfg`) always gets `TlcRun::outcome`: `tool_error` when the
+- A cone run (`verify/tlc.rs::run_cfg`) gets `TlcRun::outcome`: `tool_error` when the
   trace read-back failed, else `counterexample` when TLC printed any violation (a temporal
   violation counts even without its lasso), else `ok` when TLC exited successfully and
-  printed its success line, else `tool_error`. A cone run is therefore never `not decided`.
+  printed its success line, else `tool_error`. The one exception is a safety cone the native
+  checker counted past `TLC_CONE_STATES` (4,294,967,295, `MOST_STATES`), or one checked in
+  such a cone: it is `not decided` unless TLC printed a violation first (below).
 - A whole-model run (`verify/tlc.rs::run_whole`) that was killed at the time budget or the
   state cap gets `TlcRun::verdict` instead: decided when TLC had already printed its success
   line, or violations whose temporal ones all end in a lasso; otherwise `not decided`. A
@@ -526,9 +528,17 @@ every job, whatever the native verdict, and a job with one that does not replay 
 never at the time budget: the cone `Caps` that `verify/mod.rs` builds carry no deadline, and
 the only `.until(…)` in `verify/` is `WholeRun::caps`, which only whole-model runs use
 (`Native::capped` says "stopped at the state cap (--max-states) or the memory limit"). TLC
-cone runs have no cap at all: `verify/tlc.rs::run_cfg` runs TLC to the end, and only
+cone runs have no cap of their own: `verify/tlc.rs::run_cfg` runs TLC to the end, and only
 whole-model runs (`run_whole`) are killed at the budget or the state cap. So a native cone
-run can stop where TLC's run of the same module decides.
+run can stop where TLC's run of the same module decides. The one bound runs the other way: a
+safety cone the native checker counted past `TLC_CONE_STATES`, which only the symbolic engine
+decides, is not started, or is killed once the count comes (`run_cfg` polls it), and a cone
+checked in it (`covering`) does not run; either is `not decided (not run: ...)`. A TLC run that
+ended before the count came is read the same way at the end of the run
+(`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed before
+the kill stands, as a counterexample the comparison reads. A cone the native checker gives no
+count before TLC's cone runs end (one decided on its value classes, one stopped at
+`--memory`, a property cone, a `stable`, `unchanged` or `precedes` run) still has no bound.
 
 **Decided against undecided [read].** Rule 1 says `not decided` from either engine is no
 disagreement. The code keeps it for final verdicts, where `Decision` maps `Undecided` to

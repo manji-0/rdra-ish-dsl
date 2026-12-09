@@ -347,6 +347,12 @@ impl Pool {
         self.changed.notify_all();
     }
 
+    /// The states BFS, or the symbolic engine, has counted of `job` so far.
+    pub(super) fn states_of(&self, job: usize) -> Option<u64> {
+        let running = self.running.lock().expect("lock");
+        running.states.get(job).copied().flatten()
+    }
+
     /// BFS has ended: no more counts come, and the runs at once may hold `share` when that is
     /// more. A heap is still sized by the share the pool started with.
     pub(super) fn bfs_ended(&self, share: u64) {
