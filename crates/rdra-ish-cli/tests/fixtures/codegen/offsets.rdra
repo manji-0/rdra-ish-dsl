@@ -1,8 +1,9 @@
 // Additions codegen prints in its functions (codegen_differential.rs, codegen_builds.rs):
 // `sets(UC, E.col == E.col + k)` and `- k` on an Int column of a row with a state type. The
 // functions write the row's value plus or minus the constant; a subtraction checks that the
-// column stays at 0 or more (`Floor_Visit_count`), and an addition does not check the top of
-// the model's Int range, the bound it was checked at.
+// column stays at 0 or more (`Floor_Visit_count`), and an addition that it stays at or below
+// the column's ceiling (`Ceiling_Visit_count`), the top of the Int range the model was
+// checked at.
 entity Visit "来訪" {
   id: Int @pk
   status: Enum(open, closed) @default(open)

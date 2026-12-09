@@ -182,6 +182,15 @@ impl<'a> Rows<'a> {
                 let n = self.ts.var(var).domain.number(v)?;
                 op.holds(n, *value)
             }
+            Expr::Ceiling {
+                row,
+                field,
+                k,
+                ceiling,
+            } => {
+                let (var, v) = self.get(*row, &field.wire)?;
+                self.ts.var(var).domain.number(v)? <= ceiling.top - k
+            }
         })
     }
 

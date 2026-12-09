@@ -71,6 +71,7 @@ pub(super) fn print(
     print_results(&mut out);
     let mut body = String::new();
     print_scalars(domain, &mut body);
+    print_ceilings(domain, &mut body);
     print_records(&cx, &mut body);
     print_sums(&cx, &mut body);
     print_rows(&cx, &mut body);
@@ -406,6 +407,23 @@ fn branded_companion(name: &str, test: &str, reason: &str) -> String {
     ));
     out.push_str("} as const;\n\n");
     out
+}
+
+/// The ceiling of each column a use case adds to, a constant the project raises.
+fn print_ceilings(domain: &DomainModel, out: &mut String) {
+    let ceilings = domain.ceilings();
+    if ceilings.is_empty() {
+        return;
+    }
+    out.push_str("// ── Ceilings: the Int range the model was checked at; raise them to the project's own ──\n\n");
+    for c in ceilings {
+        out.push_str(&doc(&c.doc(), ""));
+        out.push_str(&format!(
+            "export const {} = {};\n\n",
+            c.name(super::Lang::TypeScript),
+            c.top
+        ));
+    }
 }
 
 fn print_scalars(domain: &DomainModel, out: &mut String) {
@@ -1391,6 +1409,12 @@ fn expr(
             op,
             value,
         } => format!("{} {} {value}", read(*r, field), cmp(op)),
+        Expr::Ceiling {
+            row: r,
+            field,
+            k,
+            ceiling,
+        } => ceiling.holds(&read(*r, field), *k, super::Lang::TypeScript),
         Expr::InputIsNull { input: i } => format!("{} === null", input(*i)),
         Expr::InputEnumEq {
             input: i, value, ..

@@ -1727,11 +1727,13 @@ sets(Leave, Counter.n == Counter.n - 1)
   `--int-range-max` to see it fail.
 - **TLA+** writes `col' = [col EXCEPT ![p] = col[p] + k]` under the guard `col[p] <= max - k`
   (or `col[p] >= k`).
-- **Generated code** writes the row's value plus `k`. A subtraction checks the condition
-  `Floor_<Entity>_<column>` and returns `Rejected` below 0. An addition does not check the top:
-  the top is the bound the model was checked at, not a rule of the service. The conformance
-  traces do not try a call the model refuses only at the top, and the coverage counts those
-  calls on a line of their own ("calls past the Int range").
+- **Generated code** writes the row's value plus `k`, so it refuses what the model refuses. A
+  subtraction checks the condition `Floor_<Entity>_<column>` and returns `Rejected` below 0. An
+  addition checks `Ceiling_<Entity>_<column>` and returns `Rejected` past the column's ceiling,
+  a named constant of the module (`CEILING_VISIT_COUNT`, Go `CeilingVisitCount`) set to the top
+  of the Int range the model was checked at. The ceiling is a bound of the check, not a
+  business limit: the project raises it to its own ([Code generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
+  The conformance traces try the calls the model refuses at the top, as `Rejected`.
 
 | Diagnostic | When |
 |---|---|

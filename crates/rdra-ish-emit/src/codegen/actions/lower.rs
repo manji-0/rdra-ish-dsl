@@ -5,7 +5,9 @@ use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
 use rdra_ish_core::model::LinkKind;
 
 use super::*;
-use crate::codegen::ir::{Chosen, EventIn, MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent};
+use crate::codegen::ir::{
+    Ceiling, Chosen, EventIn, MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent,
+};
 
 /// What every combination of one action shares.
 pub(super) struct ActionCx<'a> {
@@ -1284,10 +1286,55 @@ impl Frame<'_> {
                 GuardWhy::Run { .. } | GuardWhy::Raised { .. } => {}
                 // A copy is a write (`effects`), not a condition.
                 GuardWhy::Copy => {}
-                // The top of the model's Int range is the bound the model was checked at, not
-                // a rule of the service: the sum is not checked against it. The conformance
-                // traces do not try a call the model refuses only there (`Untried::past_top`).
-                GuardWhy::Room => {}
+                // The top of the model's Int range: the sum stays at or below the column's
+                // ceiling, a constant of the module the project raises to its own limit.
+                GuardWhy::Room => {
+                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                        let Expr::IntCmp {
+                            row,
+                            field,
+                            op: CmpOp::Le,
+                            value,
+                        } = e
+                        else {
+                            return Err(unsupported(
+                                "a ceiling on a column that is not a plain Int",
+                            ));
+                        };
+                        let k = (cx.action.effects.iter())
+                            .find_map(|eff| match eff {
+                                Effect::Transition {
+                                    var,
+                                    offset: Some(k),
+                                    ..
+                                } if guard.pred.terms().any(
+                                    |t| matches!(t, Term::Slot { var: v, .. } if v == var),
+                                ) =>
+                                {
+                                    Some(*k)
+                                }
+                                _ => None,
+                            })
+                            .ok_or_else(|| unsupported("a ceiling with no addition"))?;
+                        let ceiling = Ceiling {
+                            entity: self.rows[row].entity.clone(),
+                            column: field.wire.clone(),
+                            top: value + k,
+                        };
+                        let id = format!("Ceiling_{}_{}", ceiling.entity, ceiling.column);
+                        let label = format!(
+                            "{}.{} stays at or below its ceiling after the addition",
+                            ceiling.entity, ceiling.column
+                        );
+                        let e = Expr::Ceiling {
+                            row,
+                            field,
+                            k,
+                            ceiling,
+                        };
+                        conditions.push(self.condition(guard, id, label, e));
+                    }
+                }
                 // Below 0 the column has no value: the subtraction runs only from `k` up.
                 GuardWhy::Floor => {
                     if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {

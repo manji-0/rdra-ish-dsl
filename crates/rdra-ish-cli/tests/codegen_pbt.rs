@@ -10,8 +10,8 @@
 //! the planted fault `cancel-by-customer` (`ts_service/pbt_faults.ts`), which needs two orders
 //! to show and which `check --code=run` passes, fails a generated case, whose shrunk
 //! counterexample `conform` replays; and `skip-core` fails the traces first. On `samples/ec-site`
-//! and on `tests/fixtures/codegen/offsets.rdra`, whose use cases add to a column past the top of
-//! the Int range the traces were made at, the model port passes its traces and generated cases.
+//! and on `tests/fixtures/codegen/offsets.rdra`, whose use cases add to a column up to its ceiling
+//! and are refused past it, the model port passes its traces and generated cases.
 //!
 //! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
 //! shell sets it to a pinned copy. Without it the Node part is skipped, unless

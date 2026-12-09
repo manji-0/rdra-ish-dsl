@@ -46,6 +46,19 @@ pub(super) fn print(
         print_scalar(scalar, serde, &mut out);
     }
 
+    let ceilings = domain.ceilings();
+    if !ceilings.is_empty() {
+        out.push_str("// ── Ceilings: the Int range the model was checked at; raise them to the project's own ──\n\n");
+    }
+    for c in ceilings {
+        out.push_str(&doc(&c.doc(), ""));
+        out.push_str(&format!(
+            "pub const {}: i64 = {};\n\n",
+            c.name(super::Lang::Rust),
+            c.top
+        ));
+    }
+
     if !domain.ids.is_empty() {
         out.push_str("// ── Ids ──\n\n");
     }
@@ -1580,6 +1593,12 @@ fn expr(
             op,
             value,
         } => format!("{} {} {value}", place(r, field), op.symbol()),
+        Expr::Ceiling {
+            row: r,
+            field,
+            k,
+            ceiling,
+        } => ceiling.holds(&place(r, field), *k, super::Lang::Rust),
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i)),
         Expr::InputEnumEq {
             input: i,

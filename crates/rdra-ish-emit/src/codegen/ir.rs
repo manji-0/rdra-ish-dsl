@@ -519,6 +519,14 @@ pub enum Expr {
         op: CmpOp,
         value: i64,
     },
+    /// An addition's sum stays at or below the column's ceiling: `field <= CEILING - k`, the
+    /// ceiling a named constant of the module ([`Ceiling`]).
+    Ceiling {
+        row: usize,
+        field: Field,
+        k: i64,
+        ceiling: Ceiling,
+    },
     /// A nullable input is null: a condition on a value the caller chooses.
     InputIsNull {
         input: usize,
@@ -643,6 +651,57 @@ impl Expr {
     /// plainly.
     pub(in crate::codegen) fn fails(&self) -> Expr {
         Expr::Not(Box::new(self.clone())).simplify()
+    }
+}
+
+/// The top of an Int column that a use case adds to (`sets(UC, E.col == E.col + k)`): the
+/// top of the Int range the model was checked at. It is a bound of the check, not a rule of
+/// the model, so the module declares it as a constant the project raises to its own limit.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ceiling {
+    pub entity: String,
+    pub column: String,
+    pub top: i64,
+}
+
+impl Ceiling {
+    /// The constant's name: `CEILING_VISIT_COUNT` (TypeScript, Rust), `CeilingVisitCount` (Go).
+    pub fn name(&self, lang: super::Lang) -> String {
+        let snake = format!(
+            "{}_{}",
+            super::snake(&self.entity),
+            super::snake(&self.column)
+        );
+        match lang {
+            super::Lang::Go => format!("Ceiling{}", super::type_ident(&snake)),
+            _ => format!("CEILING_{}", snake.to_uppercase()),
+        }
+    }
+
+    /// `value + k` stays at or below the ceiling, as `value <= CEILING - k` (`value < CEILING`
+    /// for `k = 1`, the form linters ask for).
+    pub fn holds(&self, value: &str, k: i64, lang: super::Lang) -> String {
+        let name = self.name(lang);
+        match (k, lang) {
+            (1, _) => format!("{value} < {name}"),
+            // gofmt binds the subtraction tighter than the comparison.
+            (_, super::Lang::Go) => format!("{value} <= {name}-{k}"),
+            _ => format!("{value} <= {name} - {k}"),
+        }
+    }
+
+    /// The constant's doc comment, one line per entry.
+    pub fn doc(&self) -> Vec<String> {
+        vec![
+            format!(
+                "The largest value {}.{} takes: an addition past it is Rejected (condition Ceiling_{}_{}).",
+                self.entity, self.column, self.entity, self.column
+            ),
+            format!(
+                "It is the top of the Int range the model was checked at (0..{}), a bound of the check, not a business limit: raise it to the project's own.",
+                self.top
+            ),
+        ]
     }
 }
 
@@ -875,6 +934,20 @@ pub enum UseCaseKind {
 }
 
 impl DomainModel {
+    /// The ceilings the functions' conditions read, each once, in order.
+    pub fn ceilings(&self) -> Vec<Ceiling> {
+        let mut out: Vec<Ceiling> = (self.fns.iter())
+            .flat_map(|f| &f.conditions)
+            .filter_map(|c| match &c.expr {
+                Expr::Ceiling { ceiling, .. } => Some(ceiling.clone()),
+                _ => None,
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
     /// The name a printer derived under `key`, as claimed (`crate::codegen::derived_names`).
     pub fn derived(&self, key: &str) -> Option<&str> {
         self.derived.get(key).map(String::as_str)

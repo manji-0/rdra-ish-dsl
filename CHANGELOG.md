@@ -10,9 +10,11 @@
   Int range does not run: no wrap, no saturation. BFS, TLC, the symbolic engine and the
   semantic reference read the arms the build expands at the bound; z3 reads `col + k` with no
   top and keeps the floor of `- k`, so a rule only the top keeps is unproved. TLA+ writes
-  `col[p] + k` under the guard. Generated TypeScript, Rust and Go write the sum, reject a
-  subtraction below 0 (`Floor_<Entity>_<column>`), and do not check the top; the conformance
-  traces leave calls refused only at the top untried and count them apart. Another column or
+  `col[p] + k` under the guard. Generated TypeScript, Rust and Go write the sum and refuse what
+  the model refuses: `Rejected` below 0 (`Floor_<Entity>_<column>`) and past the column's
+  ceiling (`Ceiling_<Entity>_<column>`), a named constant per column set to the top of the
+  Int range the model was checked at, which the project raises to its own limit; the
+  conformance traces try those refusals. Another column or
   row as the base, `.when`, `@null` and `@derived` are `SetsOffsetUnsupported`; an addition on
   a created row is `OffsetOnCreatedRow`; beside another write of the column it is
   `ConflictingEffects`. Corpus case: `z3_offset_at_the_top`.
