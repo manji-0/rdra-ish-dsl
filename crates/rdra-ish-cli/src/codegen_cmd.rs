@@ -20,7 +20,9 @@ use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
 use rdra_ish_emit::codegen::ir::DomainModel;
-use rdra_ish_emit::codegen::{generate_all, generate_json, CheckStatus, Lang, Options};
+use rdra_ish_emit::codegen::{
+    generate_all, generate_json, Ceilings, CheckStatus, CodegenError, Lang, Options,
+};
 
 use crate::cli::CodegenLang;
 use crate::generated_file::{check_code, check_traces, stamp, stamp_traces, COMMAND_LINE};
@@ -254,6 +256,13 @@ fn write_verus(dir: &Path, model: &SemanticModel, domain: Option<&DomainModel>) 
     Ok(())
 }
 
+/// `[code.ceilings]` of the manifest; none without one.
+fn ceilings_of(manifest: Option<&Manifest>) -> Ceilings {
+    (manifest.and_then(|m| m.code.as_ref()))
+        .map(|code| Ceilings::of(&code.ceilings))
+        .unwrap_or_default()
+}
+
 /// The generated code, with `check` run first: it refuses a model `check` rejects unless
 /// `allow_failing`.
 pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> {
@@ -264,6 +273,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
     } = loaded;
     let model_hash = loaded.model_hash();
     let check = check_status(program, model, manifest.as_ref(), request.allow_failing)?;
+    let ceilings = ceilings_of(manifest.as_ref());
     let options = Options {
         lang: request.lang,
         package: request.package.clone(),
@@ -273,18 +283,24 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         conformance: request.conformance,
         seal: request.seal,
         serde: request.serde,
+        ceilings,
+    };
+    // A `[code.ceilings]` error names the manifest it is in.
+    let in_manifest = |e: CodegenError| match (&e, manifest) {
+        (CodegenError::Ceiling(_), Some(m)) => anyhow::anyhow!("{}: {e}", shown(&m.path)),
+        _ => anyhow::Error::from(e),
     };
     let bases = bases(request.base.as_deref());
     let site = |loc: &_| Some(without_base(format_location(program, loc)?, &bases));
     if request.json {
         return Ok(Generated {
-            code: generate_json(model, &options, &site)?,
+            code: generate_json(model, &options, &site).map_err(in_manifest)?,
             traces: None,
             model_hash,
             domain: None,
         });
     }
-    let generated = generate_all(model, &options, &site)?;
+    let generated = generate_all(model, &options, &site).map_err(in_manifest)?;
     let code = if request.adapter {
         rdra_ish_emit::codegen::adapter::generate(&generated.domain, &options)?
     } else {
@@ -373,6 +389,7 @@ pub(crate) fn run_replay(inputs: &[PathBuf], case: &Path) -> Result<bool> {
         conformance: None,
         seal: false,
         serde: false,
+        ceilings: ceilings_of(loaded.manifest.as_ref()),
     };
     let site = |loc: &_| format_location(&loaded.program, loc);
     let replayed = rdra_ish_emit::codegen::replay_case(&loaded.model, &options, &site, &text)?;

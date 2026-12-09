@@ -654,14 +654,18 @@ impl Expr {
     }
 }
 
-/// The top of an Int column that a use case adds to (`sets(UC, E.col == E.col + k)`): the
-/// top of the Int range the model was checked at. It is a bound of the check, not a rule of
-/// the model, so the module declares it as a constant the project raises to its own limit.
+/// The top of an Int column that a use case adds to (`sets(UC, E.col == E.col + k)`). The
+/// model refuses an addition past the top of the Int range it was checked at, `top`; that is
+/// a bound of the check, not a rule of the model, so the module declares the ceiling as a
+/// constant, `top` unless `[code.ceilings]` in `rdra.toml` sets it (`set`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Ceiling {
     pub entity: String,
     pub column: String,
+    /// The top of the Int range the model was checked at.
     pub top: i64,
+    /// The value `[code.ceilings]` sets, never below `top`.
+    pub set: Option<i64>,
 }
 
 impl Ceiling {
@@ -690,18 +694,40 @@ impl Ceiling {
         }
     }
 
-    /// The constant's doc comment, one line per entry.
+    /// The constant's value: what `[code.ceilings]` sets, else the checked top.
+    pub fn value(&self) -> i64 {
+        self.set.unwrap_or(self.top)
+    }
+
+    /// The `[code.ceilings]` key of the column: `Entity.column`.
+    pub fn key(&self) -> String {
+        format!("{}.{}", self.entity, self.column)
+    }
+
+    /// The constant's doc comment, one line per entry: where its value comes from.
     pub fn doc(&self) -> Vec<String> {
-        vec![
-            format!(
-                "The largest value {}.{} takes: an addition past it is Rejected (condition Ceiling_{}_{}).",
-                self.entity, self.column, self.entity, self.column
+        let first = format!(
+            "The largest value {} takes: an addition past it is Rejected (condition Ceiling_{}_{}).",
+            self.key(),
+            self.entity,
+            self.column
+        );
+        let second = match self.set {
+            Some(n) if n == self.top => format!(
+                "rdra.toml sets it ([code.ceilings]), at the top of the Int range the model was checked at (0..{n})."
             ),
-            format!(
-                "It is the top of the Int range the model was checked at (0..{}), a bound of the check, not a business limit: raise it to the project's own.",
-                self.top
+            None => format!(
+                "It is the top of the Int range the model was checked at (0..{}), a bound of the check, not a business limit: set the project's own in rdra.toml, [code.ceilings] \"{}\" = N.",
+                self.top,
+                self.key()
             ),
-        ]
+            Some(n) => format!(
+                "rdra.toml sets it ([code.ceilings]); the model was checked at 0..{}, so the values {}..{n} are past what the check reached.",
+                self.top,
+                self.top + 1
+            ),
+        };
+        vec![first, second]
     }
 }
 

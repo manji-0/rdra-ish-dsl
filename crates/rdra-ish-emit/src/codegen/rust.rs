@@ -55,7 +55,7 @@ pub(super) fn print(
         out.push_str(&format!(
             "pub const {}: i64 = {};\n\n",
             c.name(super::Lang::Rust),
-            c.top
+            c.value()
         ));
     }
 

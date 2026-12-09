@@ -171,18 +171,30 @@ through a `CommitStore` the service implements.
 An addition, `sets(UC, E.col == E.col + k)`, writes the row's value plus `k` and returns
 `Rejected` when the sum would pass the column's ceiling (condition `Ceiling_<E>_<col>`). A
 subtraction returns `Rejected` below 0 (`Floor_<E>_<col>`). The ceiling is a constant of the
-module, one per column, set to the top of the Int range `check` ran at:
+module, one per column. By default it is the top of the Int range `check` ran at, Int `0..5`:
 
 ```rust
 /// The largest value Visit.count takes: an addition past it is Rejected (condition Ceiling_Visit_count).
-/// It is the top of the Int range the model was checked at (0..5), a bound of the check, not a business limit: raise it to the project's own.
+/// It is the top of the Int range the model was checked at (0..5), a bound of the check, not a business limit: set the project's own in rdra.toml, [code.ceilings] "Visit.count" = N.
 pub const CEILING_VISIT_COUNT: i64 = 5;
 ```
 
-TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. `codegen` checks
-the model at Int `0..5` and takes no flag for the range, so every ceiling is 5. The project
-raises it to its own limit by changing the constant; generating again writes 5 back, and
-`--check` reports the file as edited.
+TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. The top of the
+checked range is a bound of the check, not a business limit. A project sets its own in
+[`[code.ceilings]`](./cli-reference.md#ceilings) of `rdra.toml`, which every `codegen` reads, so
+generating again keeps the value and `codegen --check` passes:
+
+```toml
+[code.ceilings]
+default = 1000000         # every column a use case adds to
+"Visit.count" = 99        # one column
+```
+
+The comment then says the value comes from `rdra.toml` and that the values past the checked
+top are past what the check reached. A value below the checked top is refused: the code
+would refuse additions the model runs. On a raised column the conformance traces do not try
+the calls the model refuses past its checked top, which the code runs; the coverage counts
+them on a line of its own ("calls past a raised ceiling").
 
 The errors are values: no transition function or dispatcher throws or panics, and only
 TypeScript's `assertNever` throws, on a value outside its type.

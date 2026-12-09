@@ -82,6 +82,12 @@ impl Traces {
         if self.complete && self.untried.total() > 0 {
             lines.push(format!("  untried refusals: {}", self.untried_parts()));
         }
+        if self.untried.past_ceiling > 0 {
+            lines.push(format!(
+                "  calls past a raised ceiling: {} not tried (the model, checked at Int 0..{}, refuses them; [code.ceilings] lets the code run them)",
+                self.untried.past_ceiling, self.int_max
+            ));
+        }
         if self.seeded > 0 {
             lines.push(format!(
                 "  seeded at a reached state: {} traces, each then one call (H1: seed and path agree)",
@@ -202,7 +208,10 @@ mod tests {
     #[test]
     fn untried_refusals_and_unrun_actions_are_counted_and_warned_about() {
         let mut t = stats(true);
-        t.untried = super::super::Untried { capped: 2 };
+        t.untried = super::super::Untried {
+            capped: 2,
+            past_ceiling: 0,
+        };
         t.never_run = vec!["Audit".to_string()];
         t.never_refused = vec!["Place".to_string()];
         t.seeded = 3;
@@ -220,6 +229,18 @@ mod tests {
             warning,
             "[code.ts]: the model refuses calls the traces do not try, 2 (2 past 64 bindings of one call): a service that runs one of them passes; the traces never run Audit: a service that does nothing on them passes"
         );
+    }
+
+    /// A call refused only past the checked top, on a column whose ceiling `[code.ceilings]`
+    /// raises, is no refusal of the code: the coverage counts it apart and does not warn.
+    #[test]
+    fn calls_past_a_raised_ceiling_are_counted_apart_without_a_warning() {
+        let mut t = stats(true);
+        t.untried.past_ceiling = 4;
+        let lines = t.coverage("[code.ts]", &[]);
+        let line = "  calls past a raised ceiling: 4 not tried (the model, checked at Int 0..5, refuses them; [code.ceilings] lets the code run them)";
+        assert!(lines.contains(&line.to_string()), "{lines:?}");
+        assert_eq!(t.incomplete("[code.ts]"), None);
     }
 
     #[test]
