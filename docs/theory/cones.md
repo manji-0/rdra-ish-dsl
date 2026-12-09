@@ -1663,7 +1663,7 @@ A22: that `X` runs explicitly, since its run up to `H` may end), or whose set pa
 run's state cap, reduces nothing, as its explicit run would stop there; an `X` the engine
 finishes past `MOST_STATES` states within the state cap takes the route. On the explicit route the
 partition is `TooLarge` once its classes times the observed variables pass `TLA_CELL_BUDGET`,
-unless it is the identity on an `X` no inner reduction shrank, which is `Nothing` first
+unless it is the identity on an `X` no inner reduction shrank (on a run of `S` up to `H`, only when every orbit is one state), which is `Nothing` first
 (`reduce/partition.rs::draft`); the symbolic route stops as `TooLarge` as soon as a round has
 more blocks than that budget allows, before it can tell an identity. `Nothing` ends the attempt,
 where `TooLarge` has the split without inputs tried when the split had inputs or folds (A13).

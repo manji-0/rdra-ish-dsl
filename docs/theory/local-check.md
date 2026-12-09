@@ -3,11 +3,12 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./semantics.md -->
 
-This document proves, in prose, the soundness theorem
-[lean-deep-compile.md](../design/lean-deep-compile.md) states for the local check
-(`proofs/lean/RdraIsh/Deep/Local.lean::check`): when the check accepts a model of the fragment
-`Core₀` and a built system, the built system's transition system is the model's, under an
-encoding of states, at the bound the check accepts. The Lean proof follows it lemma by lemma; each
+This document proves, in prose, the soundness theorem of the local check
+(`proofs/lean/RdraIsh/Deep/Local.lean::check`, `LocalInit.lean::check_sound`), the check
+[lean-deep-compile.md](../design/lean-deep-compile.md) describes: when the check accepts a model of the fragment
+`Core₀` and a built system at a bound `β`, the built system's transition system is the model's
+at `β`, under an encoding of states. The Lean statement is about that one `β`
+(`check M T β = true` is its hypothesis), not about every number of slots. The Lean proof follows it lemma by lemma; each
 lemma names the definitions it reads.
 
 Later chapters extend it, each reducing a larger fragment to an earlier one:

@@ -674,9 +674,11 @@ cone's relation (`SymAct.Refine.reach_eq`); a group per way a guard holds is cov
 `SymLift.lean`. For equality, saturation builds `R` from the initial states by adding images
 under `L` only, so `R` is the least set that holds them and is closed under `L`; its states
 are `L`-reachable, and the `L` steps from `R` are steps of `C`, so `R = Reach(C)`
-(`SymCert.eq_reach_of_least`). ∎ Two steps are not derived. First, `Local` of the code's
+(`SymCert.eq_reach_of_least`). ∎ Three steps are not derived. First, `Local` of the code's
 groups: the certificate does not check it, and the two-fill check catches a step that reads a
-cell outside its group only where the two fills tell that cell's values apart. Second, that
+cell outside its group only where the two fills tell that cell's values apart. Second,
+`hfill`: the certificate does not check it either, and it is read from the code as said above
+(the two fills of `symbolic/learn.rs`, and `GaveUp::OutOfDomain`). Third, that
 saturation computes the least set: `symbolic/tests.rs::saturation_reaches_the_explicit_closure`
 holds it to an explicit closure on random relations, and the `symbolic_set` twin holds `R` and
 its count to explicit BFS's, in a `shadow` build, on every cone the engine decides within
@@ -1194,7 +1196,7 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   checks I1 without reading the build's output, on a subset of the language: it explores the
   model on its own and compares initial states, reachable states, labelled edges and broken
   rules with the native run of the whole model, on the engine corpus and on random models;
-  every unreduced run on the subset holds each printed trace and
+  every unreduced run at the whole scope on the subset holds each printed trace and
   lasso to it and, with at most 1,024 initial states, probes the build to two steps under the caps of I1, and `verify --certify` makes the whole comparison on the user's model up to 20,000 states (I1, N11).
 - **Bounded mechanical evidence.** The Kani harnesses cover widths far below 65,536 bits and no
   domain of more than 256 values; the store's bounds are pinned by the tests named in N2, not by

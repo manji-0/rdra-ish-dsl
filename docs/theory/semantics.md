@@ -44,7 +44,8 @@ printed.
 
 Code is cited by Rust path (`lifecycle::types::Bounds`) or as `file.rs::symbol`, with file
 paths relative to `crates/rdra-ish-core/src/lifecycle/` unless they start with `cli/`
-(`crates/rdra-ish-cli/`), as in the [claims inventory](./claims.md). **Implemented by**
+(`crates/rdra-ish-cli/`), as in the [claims inventory](./claims.md), or are paths from the
+repository's root (`crates/`, `proofs/`). **Implemented by**
 notes are pointers, not statements.
 
 ---
@@ -82,7 +83,7 @@ Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5`
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
 more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
 values, or an Enum of 257 (`DomainTooLarge`), when a child whose owner starts by Identity
-(D4) has another number of slots than its parent (`IdentityStartSlots`), when a state would pass its packed width (`StateTooWide`), or when an integer the model writes or compares with, a `sets` value, a `@default` or a literal of a predicate, is outside `0..m` (`IntLiteralOutOfBounds`).
+(D4) has another number of slots than its parent (`IdentityStartSlots`), when a state would pass its packed width (`StateTooWide`), or when an integer the model writes or compares with, a `sets` value, the integer `@default` of a column read or written as a number (D2) or a literal of a predicate, is outside `0..m` (`IntLiteralOutOfBounds`).
 
 *Implemented by* `lifecycle::types::Bounds` (`instances`, `per_entity`, `int_max`,
 `Bounds::STATES`, `Bounds::VERIFY`). Every call that turns the flags into bounds goes
@@ -129,8 +130,8 @@ variation column only such lines mention is read by nothing, and has no variable
 | `drives(UC, E.c op r, b)` on a comparison `c op r` | the proposition | `{false, true}` | some `drives` names it |
 | `relate(Child, Parent, …)` of shape N:1, 1:N, or 1:1 | the owner of `Child` | `[n_Parent]`, plus `⊥` under `.optional()` | always |
 | a use case split into `k ≥ 2` transaction groups (D10) | the run mark `E._run_UC` | `{none, 1, …, k-1}` | a step before the last writes `E` |
-| a tracked event `Ev` (D11) | the latch `E._raised_Ev` | `{false, true}` | `E` is a mark entity of `Ev` |
-| `triggers(Ev, UC).counted(k)` (D11) | the counter `E._pending_Ev_UC` | `{0, …, k, over}` | `E` is a mark entity of `Ev` |
+| a tracked event `Ev` (D11) | the latch `E._raised_Ev` | `{false, true}` | `E` is a mark entity of `Ev` that a handler without `.counted` on its `triggers(Ev, …)` reads |
+| `triggers(Ev, UC).counted(k)` (D11) | the counter `E._pending_Ev_UC` | `{0, …, k, over}` | `E` is a mark entity of `Ev` that `UC` reads |
 | a predicate reads `now` | `now`, one global component | `[m+1]` | always |
 
 A state is an assignment `s` of a domain value to every component. Some columns have no
@@ -449,22 +450,31 @@ step of every raiser binds. Its *mark entities* are the candidates some handler 
 - **No candidate.** A tracked event whose raisers' last steps bind no entity in common has
   no mark, and its handlers no guard for it; the build says so (`UnanchoredTrigger`, an
   info).
-- **Variants.** A use case triggered by several tracked events has one copy of its first
-  step per event, `UC2_by_Ev`.
+- **Variants.** A use case that two or more tracked events with a candidate trigger, and
+  that no free event or timer also starts, has one copy of its first step per such event,
+  `UC2_by_Ev`.
 - **Free events.** A free event has no mark and orders nothing. A handler that a free event or a timer also starts has no guard for its tracked events either.
 
 The build departs from the Latch clause, and from the Counter clause below, where a raiser's
-only step is also a handler's first step. The clauses name no order; the build has one. It
-takes the handlers of tracked events that have an action under the scope (D24) and that no
-free event or timer also starts, in the order of the first event, by id, that triggers each,
-and by use case id among the handlers of one event (`build/events.rs::event_marks`,
-`::tracked_edges`). When it reaches a handler it makes the handler's copies (`UC_by_Ev`);
-then, for each event that triggers the handler, it applies that event's raise to the last
-step of each raiser the scope keeps, as that step is at that moment, and gives the handler
-its guard and, where D11 asks for one, its `Triggered` parameter. Three things depend on
-that order (the open gap of claim [I1](./claims.md#0-the-build)):
+only step is also a handler's first step. The clauses name no order; the build has one. An
+*edge* is a `triggers(Ev, UC2)` of a tracked event `Ev` with a candidate and a handler `UC2`
+that has an action under the scope (D24) and that no free event or timer also starts. The
+build lists the edges by the event's id, and by the handler's use case id among the edges of
+one event, and reads each edge's candidates, and the candidates its handler reads the mark
+on, as it lists them: before any step has a copy or a `Triggered` parameter
+(`build/events.rs::tracked_edges`, `::edge`). It then takes the handlers in the order of
+their first edges in that list (`::event_marks`). So a handler's place is that of the least
+id among the events of its edges, handlers with the same such event are in the order of
+their use case ids, and an event without a candidate places no handler. When the build
+reaches a handler it makes the handler's copies (`UC_by_Ev`, one per edge when it has two or
+more, `::trigger_variants`). Then it takes the handler's edges in the list's order, and for
+each edge the entities the handler reads the mark on: for each it applies the event's raise
+on that entity to the last step of each raiser the scope keeps, as that step is at that
+moment, and gives the handler's step of that edge its guard and, where D11 asks for one, its
+`Triggered` parameter. Three things depend on that order (the open gap of claim
+[I1](./claims.md#0-the-build)):
 
-- **Copies.** Where a raiser's only step has one copy per triggering event and the build made
+- **Copies.** Where a raiser's only step has copies and the build made
   the copies before it applied a raise, `::raise` and `::count_up` put the raise on the last
   copy alone, and the other copies raise nothing. So every copy sets the latch on a mark
   entity only when some handler of the raised event that reads the mark on that entity comes
@@ -474,23 +484,36 @@ that order (the open gap of claim [I1](./claims.md#0-the-build)):
   `Triggered` parameter on a mark entity of the event it raises, `::raise` sets the latch on
   that parameter's row too when some handler of the raised event that reads the mark on that
   entity comes after the raiser in that order, and on the step's other rows of the entity
-  alone when every such handler comes before it. A restriction that then keeps the raised
+  alone when none does. A restriction that then keeps the raised
   event's mark and drops the `Triggered` parameter, because the mark the parameter reads is
   outside it ([cones.md](./cones.md#the-cone-of-a-seed)), panics
   (`restrict.rs::renumber_by`): the command stops as a tool error and prints no verdict.
-- **Whether a counted edge counts.** The build refuses a counter, with the error
-  `UncountedTrigger`, when a raiser's last step has two parameters on a mark entity
-  (`build/events.rs::countable`). It reads that step when it reaches the counted edge's handler, so a
+- **Whether a counted edge counts.** The build refuses a counter for a counted edge, with
+  the error `UncountedTrigger`, when the edge's handler raises the event itself, or when the
+  last step of a raiser of the event has two parameters or more on an entity the edge's
+  handler reads the mark on (`build/events.rs::countable`). It reads that step when it
+  reaches the counted edge, as the step is at that moment, so a
   raiser's `Triggered` parameter on the entity is among them when the handler comes after the
-  raiser in that order and not when it comes before. The order of the events' ids then
-  decides whether the model has that error, and so whether `T_β(M)` is defined for it.
+  raiser in that order and not when it comes before. That order, and so the ids of the
+  events and of the use cases, then decides whether the model has that error, and so whether
+  `T_β(M)` is defined for it.
 
-A scope takes handlers out of that order and never reorders those it keeps (the events, their
-raisers and their mark entities are read on the whole model, D24). So a scope that leaves out
+A scope takes handlers out of that order and never reorders those it keeps: whether an event
+is tracked, its raisers, its candidates, and the candidates a kept handler reads the mark on
+are read on the whole model (D24). So a scope that leaves out
 the one handler that came before a raiser makes the scoped build depart where the whole build
-does not. For a raiser the scope leaves out, `build/events.rs::countable` reads the last step without any
+does not. For a raiser the scope leaves out, `build/events.rs::countable` reads the last step
+of the whole model's build without any
 `Triggered` parameter (`build/actions.rs::left_out_raisers_last`), so a scoped build can make
-the counter where the whole build reports `UncountedTrigger`.
+the counter where the whole build reports `UncountedTrigger`. The scoped build also makes a
+latch or a counter only for an edge, and so only for a handler the scope keeps: a latch
+`E._raised_Ev` that only left-out handlers read is not in it, and a left-out
+handler's counted edge has no counter and no `EventOverflow` rule, where `T_β(M, σ)` has
+the variables of `T_β(M)` (D24). So a scoped run does not decide that rule, which a trace
+with no step of the left-out handler can break in `T_β(M, σ)`: `check --without-usecase H`
+prints `OK` where the whole run reports `EventOverflow_<E>_<Ev>_H` by such a trace. A lemma that reads such a latch (`E.raised(Ev)`) is then
+the build error `NoSuchMark` under the scope, where the whole build reports none
+(`build/preds/cross_atoms.rs::mark_atom`).
 
 **The latch is never reset, by design.** Nothing sets the latch back to `false`: neither the
 handler, nor a delete, nor a second raise. So after the first raise on a row, the handler may
@@ -548,7 +571,7 @@ says `in the selected scope`. The definitions below are stated for `T_β(M)` and
 
 That a counterexample of a scoped run is a behaviour of `T_β(M)`, and that every verdict of
 a scoped run is one of `T_β(M, σ)`, hold as far as the scoped build returns
-`T_β(M, σ)` (claim [I1](./claims.md#0-the-build)), and so with two exceptions. First, where
+`T_β(M, σ)` (claim [I1](./claims.md#0-the-build)), and so with three exceptions. First, where
 the build departs from D11 (the paragraph after D11's clauses), a scope can make it depart
 where the whole build does not: the scoped system then has other steps than `T_β(M, σ)`, and
 both an `ok` that `T_β(M, σ)` does not give and a finding it does not have are possible.
@@ -556,7 +579,9 @@ Second, a scoped build reports no error of a left-out use case's actions, since 
 build them (`build/actions.rs::usecase_actions`), and can make a counter where the whole
 build reports `UncountedTrigger` (D11); so a scoped build can report no error where the
 whole build reports one. This document defines no `T_β(M, σ)` then, and nothing refuses the
-run: it prints verdicts, `in the selected scope`, of the system it built. The range of
+run: it prints verdicts, `in the selected scope`, of the system it built. Third, a scoped
+build has no counter and no `EventOverflow` rule for a counted edge whose handler is left out
+(D11), so the run's `OK:` line does not cover that rule, which `T_β(M, σ)` can break. The range of
 `--int-range-max` a proof under a scope prints is likewise that of the scoped build's errors
 (`cli/src/prove.rs::int_range` builds at the run's scope), so it can hold a bound at which
 the whole model does not build.

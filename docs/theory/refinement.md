@@ -748,7 +748,10 @@ model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
   (`lost_canReach`), and is decided on `L` by `verify`.
 
 A search of `H` that stops at a cap transfers nothing (a check it found broken is printed as
-broken, the others `not transferred` as undecided on the refined model), and a failed
+broken, the others `not transferred` as undecided on the refined model; an `eventually` or
+`leads_to`, broken or not, is `not transferred` for a reason of its own where one comes
+first: no variant, a stopped search of `L`, a variant a step does not lower, or a mapped
+step that leaves the image unchanged), and a failed
 refinement transfers nothing, nor does an overlay that does not run (`RefinesNeverRuns`,
 `RefinesStuck`): `transfer: none`. The transfer does not change the exit status, which the errors of the
 `refines` block decide (the refinement, its invariant, its variant, an overlay that does not
@@ -1251,7 +1254,7 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   `.fair` in the deep embedding (Lean decides `H`'s properties under `WF_vars(Next)` alone),
   a property of `H` with a comparison of two entities' columns in the Lean comparison (outside
   the deep fragment, so a pair whose `H` has one is not compared), computed columns, and maps of `H`'s
-  propositions, split use cases, events and clock. Of the invariant (R6): a condition across
+  propositions, split use cases and events, and of the clock (a read of `now` in either model is refused). Of the invariant (R6): a condition across
   two entities; the variant and the side conditions of the liveness transfer checked per action
   on the invariant (Lemma P3 with `I`) rather than on the search, so that liveness, too,
   transfers for any number of rows; the transfer of `H`'s `after` assertions and temporal
