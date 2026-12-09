@@ -129,10 +129,13 @@ function service(fault: string): d.ConformancePort {
       return done;
     },
 
+    // The rows, then the core, then the raise: the model's order.
     prepareSend: async (id, ev) => {
-      if (!evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
       const row = shipments.get(id);
-      return row === undefined ? notFound("Send", "Shipment", id) : d.runSend(stored(d.Shipment.fromRow(row)), ev);
+      if (row === undefined) return notFound("Send", "Shipment", id);
+      const out = d.runSend(stored(d.Shipment.fromRow(row)), ev);
+      if (out.ok && !evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
+      return out;
     },
     commitSend: async (r) => {
       if (!check([], [[r.shipment.id, r.shipment_expected]])) return notEnabled("Send");

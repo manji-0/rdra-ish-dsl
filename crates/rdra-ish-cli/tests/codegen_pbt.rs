@@ -16,7 +16,10 @@
 //! and on `tests/fixtures/codegen/offsets.rdra`, whose use cases add to a column up to its ceiling
 //! and are refused past it, the model port passes its traces and generated cases. On
 //! `tests/fixtures/codegen/replay/reserved.rdra`, whose seed row refers to an account not created
-//! yet, generated cases create accounts in the model's order and replay to the service.
+//! yet, generated cases create accounts in the model's order and replay to the service. On
+//! `tests/fixtures/codegen/replay/event-first.rdra`, whose triggered use case has a condition,
+//! the model port passes its traces, and generated refusals of that use case have the model's
+//! kind and replay to the service.
 //!
 //! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
 //! shell sets it to a pinned copy. Without it the Node part is skipped, unless
@@ -102,7 +105,7 @@ fn pbt_leaves_the_domain_module_as_it_is() {
         "export class ModelPort {",
         "  preparePay = async (order: d.OrderId, orderPaidAt: d.DateTime): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
         "    return d.runPay($ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), orderPaidAt);",
-        "    if (!this.raised(evShipped, [\"shipment_id\"])) return { ok: false, error: { kind: \"NotEnabled\", usecase: \"Send\" } };",
+        "    if ($out.ok && !this.raised(evShipped, [\"shipment_id\"])) return $anyRefusal(\"Send\");",
         "  \"Place\": {",
         "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\"]],",
         "export async function pbt(",
@@ -543,11 +546,13 @@ fn the_model_port_of_a_domain_sample_passes_its_traces() {
 }
 
 /// A use case an event triggers, whose condition also refuses the call. Past one row per
-/// entity, the raise, its ids and the rows can each refuse a call that names an event, in an
-/// order neither the functions nor the model port fix: generated cases write such refusals
-/// with any kind (`X -`), and replay to the service.
+/// entity, the rows, the core (with the event's ids) and the raise each refuse a call that
+/// names an event, in the model's order: generated cases write the core's refusals of such a
+/// call with their kind, the condition's (`Rejected`) and the event's ids' (`InvalidArgument`),
+/// and a refusal for the raise alone with any kind (`X -`), as the traces do; every case
+/// replays to the service.
 #[test]
-fn generated_refusals_of_a_triggered_use_case_take_any_kind() {
+fn generated_refusals_of_a_triggered_use_case_take_the_models_kind() {
     let Some(modules) = fast_check() else {
         return;
     };
@@ -555,15 +560,28 @@ fn generated_refusals_of_a_triggered_use_case_take_any_kind() {
     let model = fixtures().join("replay/event-first.rdra");
     project(&model, &dir, &modules);
     let ran = sampled_cases_replay(&dir, &model, 20);
-    assert!(
-        ran.lines().any(|l| l.starts_with("X - Archive ")),
-        "no generated case refuses Archive"
-    );
-    assert!(
-        !ran.lines()
-            .any(|l| l.starts_with("X ") && !l.starts_with("X - ") && l.contains(" Archive ")),
-        "a generated refusal of Archive has a kind"
-    );
+    for kind in ["Rejected", "InvalidArgument"] {
+        assert!(
+            ran.lines()
+                .any(|l| l.starts_with(&format!("X {kind} Archive "))),
+            "no generated case refuses Archive with {kind}"
+        );
+    }
+}
+
+/// A use case an event triggers whose condition also refuses the call. The model port checks
+/// the raise after the core, as the model's functions do, so it passes the traces, which give
+/// a call without its raise the functions' kind, and `pbt()` runs its cases.
+#[test]
+fn the_model_port_of_a_triggered_use_case_with_a_condition_passes_its_traces() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("event-first-model");
+    project(&fixtures().join("replay/event-first.rdra"), &dir, &modules);
+    let model = run(&dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    assert_eq!(model["runs"], 100, "{model}");
 }
 
 #[test]

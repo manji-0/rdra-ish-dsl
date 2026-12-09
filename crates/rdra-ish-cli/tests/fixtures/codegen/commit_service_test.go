@@ -270,9 +270,6 @@ func (sv *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domai
 		raised = raised || e == ev
 	}
 	row, ok := sv.s.shipments[id]
-	if !raised {
-		return domain.SendOutcome{}, notEnabled("Send")
-	}
 	if !ok {
 		return domain.SendOutcome{}, notFound("Send", "Shipment", id)
 	}
@@ -280,7 +277,15 @@ func (sv *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domai
 	if err != nil {
 		return domain.SendOutcome{}, err
 	}
-	return domain.RunSend(state, ev)
+	out, err := domain.RunSend(state, ev)
+	if err != nil {
+		return domain.SendOutcome{}, err
+	}
+	// The raise last, after the core: the model's order.
+	if !raised {
+		return domain.SendOutcome{}, notEnabled("Send")
+	}
+	return out, nil
 }
 
 func (sv *service) CommitSend(w domain.SendOutcome) error { return sv.commit(w) }

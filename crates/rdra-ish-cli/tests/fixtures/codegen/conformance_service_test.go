@@ -185,9 +185,6 @@ func (s *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domain
 		raised = raised || e == ev
 	}
 	row, ok := s.shipments[id]
-	if !raised {
-		return domain.SendOutcome{}, notEnabled("Send")
-	}
 	if !ok {
 		return domain.SendOutcome{}, notFound("Send", "Shipment", id)
 	}
@@ -195,7 +192,15 @@ func (s *service) PrepareSend(id domain.ShipmentId, ev domain.EvShipped) (domain
 	if err != nil {
 		panic(err)
 	}
-	return domain.RunSend(state, ev)
+	out, err := domain.RunSend(state, ev)
+	if err != nil {
+		return domain.SendOutcome{}, err
+	}
+	// The raise last, after the core: the model's order.
+	if !raised {
+		return domain.SendOutcome{}, notEnabled("Send")
+	}
+	return out, nil
 }
 
 func (s *service) CommitSend(out domain.SendOutcome) error {

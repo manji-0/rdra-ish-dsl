@@ -158,14 +158,32 @@ the model runs it with them too. Without this, an input such as clinic-ops'
 
 ### Refusal kinds
 
-The traces' rules apply. A refusal must have the model's kind, with two exceptions. When a
+The traces' rules apply. A refusal must have the model's kind, with one exception. When a
 call loads several rows and one is missing, `NotFound` is written as `-` (any kind),
-because a service may load the rows in another order. A refusal of a call that names an
-event is written as `-` too. Past one row per entity, the raise, the ids it carries and the
-rows can each refuse such a call, and no order is fixed: the model port checks the raise
-first, the model's functions (which the traces' kinds follow) do not read it, and the core
-checks that the event names the rows it loads. As in the traces, a `StoreFailed` from the
-service is always a failure.
+because a service may load the rows in another order. As in the traces, a `StoreFailed`
+from the service is always a failure.
+
+A call can break several preconditions at once, and its kind then depends on the order of
+the checks. For a call that names an event, the model port, the reference services, the
+traces and `--replay` all use the order of the model's functions:
+
+1. The rows the call loads: `NotFound`.
+2. The core: the rows' states (`NotEnabled`), the argument checks, among them that the
+   event names the rows the call loads (`InvalidArgument`), then the conditions
+   (`Rejected`).
+3. The raise the call names. The model's functions do not read it, so a call the core runs
+   and the store holds no raise for has any kind (`-`), as the traces write it.
+
+A call that names an event therefore has the core's kind when the core refuses it, and
+generated cases write that kind. In `replay/event-first.rdra`, Archive runs on the raise of
+EvTagged and its condition Big refuses an order of quantity 1. A call on such an order that
+no raise names is `Rejected`, not `NotEnabled`, and a call whose event names another order
+is `InvalidArgument`.
+
+A later step of a split use case is not in that order yet. The model port refuses a call
+that continues no run mark before it loads a row, with any kind (`-`), while the traces
+give the functions' kind when the functions also refuse the call
+([the trust gap](#the-trust-gap), 3).
 
 ### Ids are created at most once
 
@@ -310,6 +328,8 @@ seed S: no difference from the model port". A seed is printed on every run, so t
 
 ## The trust gap
 
+<!-- constrained-by #refusal-kinds -->
+
 The model port is checked by the traces at one row per entity. Past that bound it can
 differ from the model in four ways.
 
@@ -324,19 +344,24 @@ differ from the model in four ways.
 2. **Bound artifacts.** The model's slots and the deleted-id rule are encoded as described
    above. A seed at a reached state loses its tombstones. A start on a trace's calls keeps
    them.
-3. **The order of checks.** NotFound before the event, the event before the state, as the
-   reference services do. A service that checks in another order differs only in the
-   refusal kind, and only for calls that break two preconditions at once. The traces do not
-   follow this order for the event: at one row they give a call without its raise the
-   functions' kind. On a model whose triggered use case also has a condition
-   (`replay/event-first.rdra`), the model port therefore fails its own traces, and `pbt()`
-   stops before any case. Generated cases write the refusals of such calls with any kind
-   ([Refusal kinds](#refusal-kinds)).
+3. **The order of checks.** For a call that names an event: the rows, the core, then the
+   raise, as [Refusal kinds](#refusal-kinds) lists them. The model port, the reference
+   services, the traces and `--replay` follow it. A service that checks in another order
+   differs only in the refusal kind, and only for calls that break two preconditions at
+   once. The traces give a call the core refuses without its raise the core's kind, so they
+   already fail a service that checks the raise first there. They leave out a call that
+   names an event and a missing row, which generated cases write as `NotFound`: there only
+   the property fails a service that checks the raise before it loads the row. A later step
+   of a split use case is not in this order yet: the model port answers a missing run mark
+   with any kind before it loads a row, and the traces give the functions' kind when the
+   functions also refuse. On a model where both happen, the model port would fail its own
+   traces, as it did for events before.
 4. **A bug in the generator.** This risk is shared with every generated file.
    `codegen_pbt.rs` and the model port's own run of the traces guard against it.
 
 Cases 1 and 2 can make the model port more permissive than the model, which hides faults.
-Case 3 can report a difference that the model would not.
+Case 3 reports a difference in the refusal kind alone, for a service that checks in
+another order.
 
 ### Attributing a failure: service or core
 
@@ -381,8 +406,10 @@ path it took to `replay` at the end. For each trace of the case:
    ones the move determines: the rows, the created id, the arms, and the inputs that set a
    tracked column. An input the model does not track is not compared. For `X`, no such move
    may exist, and the refusal kind must be the one the functions give (`refusal_kind`, with
-   the call's own arms). When the functions give none, or a named row is missing on a call
-   that also names a mark or an event, any kind fits. For `I`, the first call must have a
+   the call's own arms). An event that names another row than the one the call loads is
+   `InvalidArgument` unless the rows' states refuse the call first, as in the core. When the
+   functions give none, or a named row is missing on a call that also names a run mark, any
+   kind fits. For `I`, the first call must have a
    move, the second must reach the case's state, and that state must break a row the first
    call writes (`Cx::breaks`).
 5. **The verdict.** If the model agrees with every step of every trace, the verdict is
@@ -425,13 +452,13 @@ The deeper cases found two bugs, both fixed:
   says the model runs the first call in that state. `--replay` said `core`. Such a step is
   now the first call's refusal (`X`).
 - **The kind of a refusal of a call that names an event.** A call whose event the state
-  holds no raise of, and whose rows break a condition or a link, is `NotEnabled` in the model
-  port, which checks the raise first. `--replay` takes the functions' kind, as the traces
-  do, and said `core`. The reference service of the harness tests also checks the raise
-  first, while the core refuses an event that names another row than the one loaded with
-  `InvalidArgument`. Generated cases now write any refusal of such a call as `X -`
-  ([Refusal kinds](#refusal-kinds)); `replay/event-first.txt` and
-  `replay/event-raise-first.txt` hold `--replay` to the functions' kind.
+  holds no raise of, and whose rows break a condition or a link, was `NotEnabled` in the
+  model port, which checked the raise first. `--replay` takes the functions' kind, as the
+  traces do, and said `core`. The model port and the reference services now check the raise
+  after the core, and `--replay` gives an event that names another row than the one loaded
+  `InvalidArgument`, as the core does ([Refusal kinds](#refusal-kinds)).
+  `replay/event-first.txt`, `replay/event-raise-first.txt` and `replay/event-other-row*.txt`
+  hold `--replay` to that order.
 
 The tests are in `codegen_replay.rs` and `codegen_pbt.rs`. Hand-written cases on the
 fixture cover each verdict and the line it names, and a fixture whose row exists from the
@@ -622,9 +649,11 @@ steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, an
    marks](#lists-of-related-rows-and-run-marks) describes, and generated cases reach them
    ([Reaching deep states](#reaching-deep-states)): 87 of clinic-ops' 90 actions run in
    1,800 cases, against 23 before.
-7. **The order of checks for an event.** Open. The model port and the reference services
-   check the raise first; the traces give a call without its raise the functions' kind. On
-   a model whose triggered use case has a condition, the model port fails its own traces
-   ([the trust gap](#the-trust-gap), 3). The options are to write `-` in the traces for a
-   refusal of a call that names an event, as generated cases now do, or to make the model
-   port and the services answer the functions' kind.
+7. **The order of checks for an event.** Decided and done: the model port and the reference
+   services answer the functions' kind. They check the raise after the core, so every part
+   checks in the model's order ([Refusal kinds](#refusal-kinds)). The traces stay exact, and
+   the generated core does not change. The other option was to write `-` in the traces for
+   any refusal of a call that names an event. It was not taken, because it loosens the
+   traces where the model gives one kind. On `replay/event-first.rdra`, whose triggered use
+   case has a condition, the model port now passes its traces and `pbt()` runs its cases.
+   Generated cases write the kind of such a refusal again, not `X -`.

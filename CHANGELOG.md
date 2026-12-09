@@ -435,12 +435,18 @@
 
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the
   model refuses even alone, such as a create of an id in use; it writes that call's refusal.
-  It writes a refusal of a call that names an event with any kind (`X -`): past one row per
-  entity the model port checks the raise first, while `--replay` and the traces take the
-  functions' kind, and the core checks the event's ids. Both made `--replay` say `core` for
-  a correct model port on deeper cases. Still open: on a model whose triggered use case has a
-  condition, the model port fails its own traces there
-  ([design](docs/design/pbt-conformance.md#decisions-for-the-owner), 7).
+  Its model port checked a triggered use case's raise before the core, while the traces and
+  `--replay` take the functions' kind. On a model whose triggered use case has a condition,
+  the model port failed its own traces and `pbt()` ran no case. The model port now checks in
+  the model's order: the rows, the core (with the event's ids), then the raise, whose
+  refusal alone has any kind (`-`), as in the traces. Generated refusals of a call that
+  names an event have the model's kind again, and `--replay` gives an event that names
+  another row than the one loaded `InvalidArgument`, as the core does
+  ([order of checks](docs/design/pbt-conformance.md#refusal-kinds)). A service that checks
+  the raise before the core already failed the traces on such a call. One case is new to
+  `--pbt`: a call that names an event and a missing row is `NotFound`, which the traces do
+  not try. The reference services of the tests now check the raise last. The traces and the
+  domain code do not change.
 - `--memory` bounds the memos the loop marks of a symbolic S partition keep across their
   rounds. They were held outside the pool: 1.5 GiB of tables on clinic-ops at `--entity
   Charge --instance-count 3`. They are now charged as the partition's stores are, and where

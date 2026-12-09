@@ -242,8 +242,8 @@ fn a_created_row_the_seed_refers_to_keeps_its_id() {
 
 /// A call whose event no raise names, and whose functions refuse it for a condition, has the
 /// functions' kind, as the model's own traces write it; `NotEnabled`, the answer of a store
-/// that checks the raise first (the model port among them), is not the model's. Generated
-/// cases therefore write such refusals with any kind (`codegen_pbt.rs`).
+/// that checks the raise first, is not the model's. The model port and the reference services
+/// check the raise last, after the core.
 #[test]
 fn a_refusal_without_its_raise_has_the_functions_kind() {
     let model = fixtures().join("replay/event-first.rdra");
@@ -263,6 +263,30 @@ fn a_refusal_without_its_raise_has_the_functions_kind() {
     );
     assert!(
         shown.contains("the model refuses it with Rejected, not NotEnabled"),
+        "{shown}"
+    );
+}
+
+/// A call whose event names another row than the one it loads is `InvalidArgument`, as the
+/// core refuses it: the event's ids are an argument check, before the conditions.
+#[test]
+fn an_event_that_names_another_row_is_an_invalid_argument() {
+    let model = fixtures().join("replay/event-first.rdra");
+    let other = replay_on(&model, &fixtures().join("replay/event-other-row.txt"));
+    assert_eq!(
+        verdict(&other),
+        ("service".to_string(), Some(0)),
+        "{}",
+        text(&other)
+    );
+    let rejected = replay_on(
+        &model,
+        &fixtures().join("replay/event-other-row-rejected.txt"),
+    );
+    let shown = text(&rejected);
+    assert_eq!(verdict(&rejected), ("core".to_string(), Some(1)), "{shown}");
+    assert!(
+        shown.contains("the model refuses it with InvalidArgument, not Rejected"),
         "{shown}"
     );
 }

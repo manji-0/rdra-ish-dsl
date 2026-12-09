@@ -71,6 +71,9 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     if !port.runs.is_empty() {
         out.push_str(MARKS_PRELUDE);
     }
+    if !port.runs.is_empty() || port.methods.iter().any(|m| m.event.is_some() && !skip(m)) {
+        out.push_str(ANY_REFUSAL);
+    }
     print_model(domain, port, &skip, &mut out);
     print_actions(domain, port, &skip, &mut out);
     print_abstract(port, &mut out);
@@ -342,8 +345,12 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         .first()
         .and_then(|f| domain.errors.iter().find(|e| e.usecase == f.usecase))
         .map_or(error, |e| format!("d.{}", e.name));
-    // The event first, as a store checks the raise before it loads the row.
+    // The raise last, after the core, in the order of the model's functions, which do not read
+    // it: a call the core refuses has the core's kind, and one it runs without its raise is a
+    // refusal of the model the functions do not give, with any kind (`-`), as the traces write
+    // it.
     let mut event_param = None;
+    let mut raise_check = None;
     if let Some(ev) = &m.event {
         let name = super::ts::local(&ev.name);
         event_param = Some(format!("{name}: d.{}", ev.ty));
@@ -359,11 +366,7 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
                     .collect()
             })
             .unwrap_or_default();
-        body.push_str(&format!(
-            "    if (!this.raised({name}, [{}])) return {{ ok: false, error: {{ kind: \"NotEnabled\", usecase: {} }} }};\n",
-            fields.join(", "),
-            string_literal(&m.usecase)
-        ));
+        raise_check = Some(format!("!this.raised({name}, [{}])", fields.join(", ")));
     }
     // A later step of a split use case: each mark it continues must be held at the step before.
     // The model refuses without one whatever the rows are, so the kind is any (`-`), as the
@@ -491,14 +494,22 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         .iter()
         .any(|f| !f.marks_out.is_empty() || !f.marks_in.is_empty());
     let call = format!("d.{function}({})", args.join(", "));
-    let ret = if writes_marks {
-        format!(
-            "    const $out = {call};\n    if ($out.ok && !this.marksHold(d.{w}.writes($out.value).marks)) return $anyRefusal({u});\n    return $out;\n",
-            w = m.write,
-            u = string_literal(&m.usecase)
-        )
-    } else {
+    let mut after: Vec<String> = raise_check.into_iter().collect();
+    if writes_marks {
+        after.push(format!(
+            "!this.marksHold(d.{}.writes($out.value).marks)",
+            m.write
+        ));
+    }
+    let ret = if after.is_empty() {
         format!("    return {call};\n")
+    } else {
+        let u = string_literal(&m.usecase);
+        let checks: String = after
+            .iter()
+            .map(|c| format!("    if ($out.ok && {c}) return $anyRefusal({u});\n"))
+            .collect();
+        format!("    const $out = {call};\n{checks}    return $out;\n")
     };
     out.push_str(&format!(
         "  {prepare} = async ({}): Promise<d.Result<d.{w}, {error}>> => {{\n{body}{ret}  }};\n",
@@ -593,10 +604,9 @@ fn print_actions(
                 }
             }
         }
-        let one_row = m.rows.len() == 1 && m.event.is_none() && m.marks.is_empty();
-        let event = m.event.is_some();
+        let one_row = m.rows.len() == 1 && m.marks.is_empty();
         out.push_str(&format!(
-            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n    event: {event},\n  }},\n",
+            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
@@ -726,10 +736,8 @@ type $Action = Readonly<{
   creates: readonly (readonly [number, string])[];
   prepare: (m: ModelPort, v: readonly string[]) => Promise<d.Result<unknown, unknown>>;
   commit: (m: ModelPort, w: unknown) => Promise<d.Result<void, unknown>>;
-  /** Whether the action loads exactly one row: its NotFound is compared, as the traces do. */
+  /** Whether the action loads exactly one row and continues no run mark: its NotFound is compared, as the rows load before the core and the raise. */
   oneRow: boolean;
-  /** Whether the call names an event: its refusals are not compared by kind. */
-  event: boolean;
 }>;
 
 "#;
@@ -789,16 +797,19 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
 
 "#;
 
+/// What a model with run marks or events adds before the model port.
+const ANY_REFUSAL: &str = r#"/** A refusal the model makes for a run mark or a missing raise, which its functions do not give: the traces take any kind (`X -`). */
+function $anyRefusal(usecase: string): d.Result<never, never> {
+  return { ok: false, error: { kind: "-", usecase } as never };
+}
+
+"#;
+
 /// What a model with run marks adds before the model port.
 const MARKS_PRELUDE: &str = r#"/** A run mark the model port holds: the step of the run that last wrote the row. */
 type $Mark = Readonly<{ usecase: string; entity: string; id: unknown; step: number }>;
 
 const $markKey = (m: Readonly<{ usecase: string; entity: string; id: unknown }>): string => `${m.usecase} ${m.entity} ${String(m.id)}`;
-
-/** A refusal the model makes for a run mark, whatever the rows: the traces take any kind (`X -`). */
-function $anyRefusal(usecase: string): d.Result<never, never> {
-  return { ok: false, error: { kind: "-", usecase } as never };
-}
 
 "#;
 
@@ -1121,14 +1132,13 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
 
 /**
  * The kind a refusal must have: `-` (any) for a missing row of an action that loads several,
- * which a service may load in another order, and for any refusal of a call that names an
- * event. Past one row per entity the raise, its ids and the rows can each refuse the call, and
- * neither the model's functions (which the traces follow) nor the model port (which checks the
- * raise first) fix the order a service checks them in.
+ * which a service may load in another order. Every other kind is the model port's, which
+ * checks in the model's order: the rows, then the core (the rows' states, the arguments with
+ * the event's ids, the conditions), then the raise, whose refusal is already `-`.
  */
 function $refusal(call: readonly string[], kind: string): string {
   const a = $action(call);
-  return a.event || (kind === "NotFound" && !a.oneRow) ? "-" : kind;
+  return kind === "NotFound" && !a.oneRow ? "-" : kind;
 }
 
 /**
