@@ -321,6 +321,16 @@ through the model's own step relation and says whether the service or the genera
 is wrong ([`--replay`](./cli-reference.md#codegen)). See
 [the design study](./design/pbt-conformance.md).
 
+`codegen --lang rust ... --pbt <FILE>` (experimental) writes the same test for proptest and
+proptest-state-machine, a dev-dependency of the service: the domain module stays free of
+dependencies and does not change. The file is a module beside the domain module, which it
+reads as `super::<stem of -o>`, so `-o` must name a Rust module (`domain.rs`, not
+`my-domain.rs`); the service declares it under `#[cfg(test)]` and calls
+`pbt::pbt(<new port>, <traces>, &pbt::PbtOptions::default())`. It prints the same model
+port, actions, order of checks and traces lines as the TypeScript test, runs the domain
+module's `conform`, and shrinks through proptest-state-machine. A case has at least one
+step.
+
 ### The Verus crate
 
 `--lang rust --verus <DIR>` writes, beside the ordinary Rust output, a crate checked with
@@ -524,6 +534,14 @@ that `check` and `verify` explore:
   a fixture whose later split step moves a row the core also refuses to move. Its Node
   part needs fast-check in `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips
   without it unless `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
+- `codegen_pbt_rust.rs` (experimental `--lang rust --pbt`): the same for Rust. The domain
+  module is unchanged; the model port passes its traces on the conformance and commit
+  fixtures, ec-site and the edge fixtures of `codegen_pbt.rs`; the reference services pass;
+  each fault of `pbt_faults.rs` that `check --code=run` passes fails a generated case whose
+  shrunk counterexample still fails the service, and `--replay` puts one of them on the
+  service; sampled cases replay to the service. Its cargo part builds offline from the crates in `RDRA_PROPTEST`, which the
+  flake's dev shell sets, and skips without them unless `RDRA_REQUIRE_PROPTEST=1`, which CI
+  sets.
 - `codegen_replay.rs` (experimental `--replay`): hand-written cases on the conformance
   fixture, each a run of the model, an answer the model does not give, or a case outside
   the model, get their verdict and the line it names; on a fixture whose triggered use case

@@ -6,10 +6,11 @@
 <!-- constrained-by ./algebraic-codegen.md#the-agent-contract -->
 
 Status: design study and prototype. The prototype is `codegen --lang ts --conformance
-<TRACES> -o <FILE> --pbt <FILE>`, experimental, TypeScript only. A failing case is
+<TRACES> -o <FILE> --pbt <FILE>`, experimental, and its Rust port, `--lang rust`, for
+proptest with proptest-state-machine ([The Rust port](#the-rust-port)). A failing case is
 attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
-([Attributing a failure](#attributing-a-failure-service-or-core)). Rust (proptest with
-proptest-state-machine) and Go (`pgregory.net/rapid` state machines) are not started.
+([Attributing a failure](#attributing-a-failure-service-or-core)). Go
+(`pgregory.net/rapid` state machines) is not started.
 First measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then
 the model port also runs the actions it first left out: functions that take a list of related
 rows, and the steps of a use case split into transactions ([Lists of related rows and run
@@ -574,6 +575,47 @@ before. At the default cap, the traces file is 226 MB and `pbt()` holds it as li
 0.7 GB for the generator, and more for Node. The starts keep only the line numbers of the
 traces and states. The property should take the traces as a stream, as `conform` does.
 
+### The Rust port
+
+The Rust test (`--lang rust --pbt`, decision 5) is the TypeScript design printed in Rust: the
+same model port over an in-memory store, the same actions and argument values (shared with
+the TypeScript printer), the same order of checks, cases written as traces lines and run
+by the domain module's `conform`, starts on a trace prefix, the least-run pick and ids in
+the model's order. proptest-state-machine's `Sequential` strategy holds the steps and
+shrinks them; the test does not use its `ReferenceStateMachine` trait, because the model's
+state is the model port, which the case's traces are written from after shrinking. The
+domain module is the same with and without the flag, and the test file is a module that
+reads it as `super::<stem of -o>`, because the harness's abstraction and its helpers are
+private to it and the test prints its own copies, as the TypeScript test does.
+
+The same faults, planted in `tests/fixtures/codegen/pbt_faults.rs` around the Rust reference
+service of `conformance_service.rs`, over 50 seeds of up to 300 cases with the traces
+skipped (proptest 1.12.0, proptest-state-machine 0.9.0, release build, against the branch
+of decision 5):
+
+| Fault | Found by the property | Cases to find (p50 / p90 / max) | Shrunk case, calls (p50 / max) |
+|---|---|---|---|
+| none | 0 / 50 | | |
+| `skip-core` | 50 / 50 | 1 / 1 / 2 | 2 / 3 |
+| `drop-row` | 50 / 50 | 1 / 1 / 2 | 3 / 6 |
+| `accept-disabled` | 50 / 50 | 1 / 2 / 3 | 4 / 8 |
+| `unconditional` | 50 / 50 | 2 / 4 / 9 | 2 / 7 |
+| `missing-not-enabled` | 50 / 50 | 1 / 1 / 3 | 1 / 4 |
+| `store-fails` | 50 / 50 | 2 / 4 / 9 | 2 / 5 |
+| `constant-observe` | 50 / 50 | 1 / 1 / 1 | 1 / 1 |
+| `ignore-id` | 50 / 50 | 1 / 1 / 2 | 3 / 6 |
+| **`cancel-by-customer`** | 50 / 50 | 1 / 3 / 4 | 7 / 8 |
+| **`one-order-per-customer`** | 50 / 50 | 1 / 1 / 2 | 4 / 5 |
+| **`idempotency-by-time`** | 50 / 50 | 2 / 4 / 11 | 5 / 8 |
+| **`long-history`** | 50 / 50 | 1 / 2 / 3 | 6 / 7 |
+
+The four faults `check --code=run` passes are found by every seed within 11 cases, and the
+shrunk cases are as long as fast-check's. Shrinking takes more cases: a median of 44 to 191
+per fault. 300 passing cases take about 90 ms on the reference service, with the model
+port's run of the traces. Cases are drawn with 1 to 64 steps, uniform, where fast-check's
+default leans short; a case has at least one step, because proptest-state-machine 0.9.0
+panics (a subtraction overflow) on a sequence of length 0.
+
 ## Coverage trade-offs
 
 - **Completeness against reach.** The traces prove H2 at one row and none past it. The
@@ -628,6 +670,17 @@ dependency, which has none) with `fetchurl` and a hash, unpacks them into one
 steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, and no
 `npm install` runs.
 
+`codegen_pbt_rust.rs` does the same for Rust. Its flag checks always run; its cargo part
+(a crate per model, built with `--offline --locked` and `-D warnings`) runs when
+`RDRA_PROPTEST` names a directory of vendored crates, and `RDRA_REQUIRE_PROPTEST=1`, which
+CI's test steps set, turns the skip into a failure. `nix/proptest/Cargo.lock` pins proptest
+1.12.0 and proptest-state-machine 0.9.0 with every dependency and its checksum; the flake's
+`importCargoLock` fetches them into the store, and the dev shell exports the directory.
+That is 51 crates, 9.7 MB of `.crate` files and 63 MB unpacked, because
+proptest-state-machine turns on proptest's `fork` and `timeout`, which bring tempfile,
+rustix and windows-sys. The repository holds only the lock. The test crates share one target
+directory, so proptest compiles once a run (about 3 s on 4 cores).
+
 ## Decisions for the owner
 
 1. **Keep the prototype, and on which terms.** The options are to merge it behind
@@ -643,10 +696,14 @@ steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, an
    `service`).
 4. **Where it runs.** The options are a mode of `check --code=run` (`--pbt[=N]`, with a
    seed printed and a `pbt` key in `[code.ts]`), or only a file the project runs itself.
-5. **Next languages.** If 1 is yes: Rust with proptest and proptest-state-machine (a
-   dev-dependency of the service, not of the core), then Go with
-   `pgregory.net/rapid`. The design is the same: a model port printed in the language,
-   steps written as traces, and the existing `conform` / `Conform`.
+5. **Next languages.** Rust is done ([The Rust port](#the-rust-port)): proptest and
+   proptest-state-machine, a dev-dependency of the service, not of the core. Go with
+   `pgregory.net/rapid` is next. The design is the same: a model port printed in the
+   language, steps written as traces, and the existing `conform` / `Conform`. Open for the
+   owner: the Rust test as a module reading `super::<stem of -o>` (the other option is
+   to make the harness's abstraction public under a flag, which changes the domain module),
+   and proptest-state-machine's dependency weight (it turns on proptest's `fork`; a
+   hand-written shrinker over `proptest` alone would avoid it).
 6. **The prototype's gaps.** Decided and done: the model port covers related-row lists
    and run marks (clinic-ops: 5 of 90 actions), as [Lists of related rows and run
    marks](#lists-of-related-rows-and-run-marks) describes, and generated cases reach them

@@ -1,0 +1,608 @@
+//! `codegen --lang rust --conformance <TRACES> -o <FILE> --pbt <FILE>` (experimental,
+//! docs/design/pbt-conformance.md, decision 5): the Rust property test, a module beside the
+//! domain module that reads it as `super::<stem of -o>`, for proptest with
+//! proptest-state-machine.
+//!
+//! Without proptest: the domain module is the same with and without `--pbt`; the module names
+//! the model port, the harness's calls and the runner; and `-o` must name a Rust module.
+//!
+//! With proptest, a crate per model, built offline from the crates the flake vendors: on
+//! `tests/fixtures/codegen/conformance.rdra` the model port passes the traces and 100 generated
+//! cases at a pinned seed; the reference service of `conformance_service.rs` passes them too;
+//! each planted fault of `pbt_faults.rs` (the Rust twin of `ts_service/pbt_faults.ts`), which
+//! the traces and the mutant self-check pass, fails a generated case, whose shrunk
+//! counterexample `conform` replays; `codegen --replay` attributes one of them to the service;
+//! and `skip-core` fails the traces first. On `tests/fixtures/codegen/commit.rdra` (run marks,
+//! a list of related rows) the reference service of `commit_service.rs` passes, and sampled
+//! cases that run `Ship_2` and `Purge` replay to the service. On `samples/ec-site` the model
+//! port passes its traces and generated cases, as it does on `replay/reserved.rdra`,
+//! `replay/event-first.rdra`, `replay/mark-first.rdra` and `offsets.rdra`.
+//!
+//! `RDRA_PROPTEST` names a directory of vendored crates holding every crate
+//! `nix/proptest/Cargo.lock` names (`cargo vendor` lays one out too); the flake's dev shell
+//! sets it. Without it the cargo part is skipped, unless `RDRA_REQUIRE_PROPTEST=1`, which CI
+//! sets.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+#[path = "common/output.rs"]
+mod output;
+use output::text;
+
+#[path = "common/tools.rs"]
+mod tools;
+use tools::{found_or_skip, tool};
+
+const REQUIRE: &str = "RDRA_REQUIRE_PROPTEST";
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen")
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("rdra-ish-codegen-pbt-rust-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn rdra(args: &[&std::ffi::OsStr]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(args)
+        .output()
+        .expect("runs rdra-ish")
+}
+
+/// `codegen --lang rust --conformance` of `model` into `dir` (`domain.rs`, `traces.txt`), with
+/// `--pbt pbt.rs` when `pbt`.
+fn generate(model: &Path, dir: &Path, pbt: bool) -> Output {
+    let (out, traces, test) = (
+        dir.join("domain.rs"),
+        dir.join("traces.txt"),
+        dir.join("pbt.rs"),
+    );
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "rust".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ];
+    if pbt {
+        args.extend(["--pbt".as_ref(), test.as_os_str()]);
+    }
+    let output = rdra(&args);
+    assert!(output.status.success(), "{}", text(&output));
+    output
+}
+
+/// The domain module does not change with `--pbt`; the module reads it as `super::domain` and
+/// names every action.
+#[test]
+fn rust_pbt_leaves_the_domain_module_as_it_is() {
+    let model = fixtures().join("conformance.rdra");
+    let plain = scratch("plain");
+    let with = scratch("with");
+    generate(&model, &plain, false);
+    generate(&model, &with, true);
+    let a = std::fs::read_to_string(plain.join("domain.rs")).unwrap();
+    let b = std::fs::read_to_string(with.join("domain.rs")).unwrap();
+    assert_eq!(a, b, "--pbt changed the domain module");
+    assert!(!a.contains("proptest"), "the domain module names proptest");
+    let test = std::fs::read_to_string(with.join("pbt.rs")).unwrap();
+    for line in [
+        "use super::domain::*;",
+        "pub struct ModelPort {",
+        "impl ConformancePort for ModelPort {",
+        "    fn prepare_pay(&mut self, order: OrderId, order_paid_at: DateTime) -> ::core::result::Result<PayOutcome, PayError> {",
+        "        let pbt_out = run_pay(pbt_ok(Order::from_row(pbt_r0)), order_paid_at)?;",
+        "        let pbt_raised = self.ev_ev_shipped.iter().any(|x| true && x.shipment_id == ev_shipped.shipment_id);",
+        "            name: \"Place\",",
+        "            args: ::std::vec![pbt_id(0, slots), pbt_slots(100, slots), pbt_values(&[\"card\", \"cash\"]), pbt_values(&[\"s0\", \"s1\"])],",
+        "            creates: ::std::vec![(1, \"Order\")],",
+        "fn conf_prepare<P: ConformancePort>(",
+        "fn conf_abstract(s: &StoreSnapshot)",
+        "pub fn pbt<P: ConformancePort>(",
+        "::proptest_state_machine::strategy::Sequential::new(",
+    ] {
+        assert!(test.contains(line), "no {line:?} in\n{test}");
+    }
+}
+
+/// A use case split into transactions (Ship's two steps, linked by a run mark) and a function
+/// that takes a list of related rows (Purge reads every Shipment): the model port keeps the
+/// marks, checks them after the core, and loads the list as the quantifier ranges over it.
+#[test]
+fn rust_pbt_covers_run_marks_and_lists_of_related_rows() {
+    let dir = scratch("commit-text");
+    let output = generate(&fixtures().join("commit.rdra"), &dir, true);
+    assert!(
+        !text(&output).contains("--pbt leaves out"),
+        "{}",
+        text(&output)
+    );
+    let test = std::fs::read_to_string(dir.join("pbt.rs")).unwrap();
+    assert!(
+        !test
+            .contains("unimplemented!(\"rdra-ish unimplemented port\")\n    }\n    fn commit_ship"),
+        "{test}"
+    );
+    for line in [
+        "            self.runs.insert(format!(\"Ship Order {}\", m.id), m.step);",
+        "            ship_order_runs: self.runs.iter().filter_map(|(k, step)| k.strip_prefix(\"Ship Order \").map(|id| ShipOrderRun { id: pbt_parse(id), step: *step })).collect(),",
+        "        let pbt_out = ship2(ShipOrderMark1 { id: order_mark }, shipment_id)?;",
+        "        if self.runs.get(&format!(\"Ship Order {}\", order_mark)).copied() != ::core::option::Option::Some(1) {",
+        "        if !self.pbt_marks_hold(&pbt_out.clone().into_writes().marks) {",
+        "        let pbt_out = run_purge(pbt_ok(Order::from_row(pbt_r0)), &self.t_shipment.values().cloned().collect::<::std::vec::Vec<_>>())?;",
+        "            name: \"Ship_2\",",
+    ] {
+        assert!(test.contains(line), "no {line:?} in\n{test}");
+    }
+    // Ship_2 loads no row, only its mark: it has no NotFound to compare.
+    let ship2 = test.split("name: \"Ship_2\",").nth(1).unwrap_or_default();
+    assert!(
+        ship2
+            .split("},")
+            .next()
+            .unwrap_or_default()
+            .contains("one_row: false"),
+        "{test}"
+    );
+}
+
+/// `--pbt` takes TypeScript and Rust, not Go; for Rust, `-o` names the module the test reads.
+#[test]
+fn rust_pbt_takes_a_module_name_and_go_is_refused() {
+    let dir = scratch("flags");
+    let model = fixtures().join("conformance.rdra");
+    let traces = dir.join("t.txt");
+    let go = rdra(&[
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "go".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "-o".as_ref(),
+        dir.join("domain.go").as_os_str(),
+        "--pbt".as_ref(),
+        dir.join("pbt.go").as_os_str(),
+    ]);
+    assert_eq!(go.status.code(), Some(2), "{}", text(&go));
+    assert!(
+        text(&go).contains("--pbt is for --lang ts and --lang rust only"),
+        "{}",
+        text(&go)
+    );
+    let dashed = rdra(&[
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "rust".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "-o".as_ref(),
+        dir.join("my-domain.rs").as_os_str(),
+        "--pbt".as_ref(),
+        dir.join("pbt.rs").as_os_str(),
+    ]);
+    assert_eq!(dashed.status.code(), Some(1), "{}", text(&dashed));
+    assert!(
+        text(&dashed).contains("name the file of -o as a Rust module"),
+        "{}",
+        text(&dashed)
+    );
+}
+
+/// The directory of vendored crates that holds proptest, or `None` (and a skip) without one.
+fn proptest() -> Option<PathBuf> {
+    if !tool("cargo", REQUIRE) {
+        return None;
+    }
+    let dir = std::env::var_os("RDRA_PROPTEST").map(PathBuf::from);
+    let found = dir.as_ref().is_some_and(|d| {
+        std::fs::read_dir(d).is_ok_and(|entries| {
+            entries.flatten().any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("proptest-state-machine")
+            })
+        })
+    });
+    if !found_or_skip(
+        found,
+        "RDRA_PROPTEST names no directory of vendored crates holding proptest",
+        REQUIRE,
+    ) {
+        return None;
+    }
+    dir
+}
+
+/// The runner, after the service: one JSON line per run, or the sampled cases as files.
+/// `{SERVICE}` is the arm that makes the reference service.
+const RUNNER: &str = r#"
+mod pbt;
+
+/// `text` as a JSON string, `null` for none.
+fn json(text: Option<&str>) -> String {
+    let Some(text) = text else {
+        return "null".to_string();
+    };
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn report<P: domain::ConformancePort>(new: impl Fn() -> P, traces: &str) {
+    let opts = pbt::PbtOptions { runs: Some(100), seed: Some(7), ..pbt::PbtOptions::default() };
+    let r = pbt::pbt(&new, traces, &opts);
+    let replay = r.counterexample.as_ref().map(|c| match domain::conform(&new, c) {
+        Ok(_) => "passed".to_string(),
+        Err(why) => why,
+    });
+    println!(
+        "{{\"failure\":{},\"runs\":{},\"counterexample\":{},\"replay\":{},\"command\":{}}}",
+        json(r.failure.as_deref()),
+        r.runs,
+        json(r.counterexample.as_deref()),
+        json(replay.as_deref()),
+        json(r.replay.as_deref())
+    );
+}
+
+fn main() {
+    let traces = std::fs::read_to_string("traces.txt").expect("reads the traces");
+    if let Ok(n) = std::env::var("SAMPLE") {
+        let opts = pbt::PbtOptions { seed: Some(11), ..pbt::PbtOptions::default() };
+        for (k, case) in pbt::sample(&traces, &opts, n.parse().expect("a count")).iter().enumerate() {
+            std::fs::write(format!("case{k}.txt"), case).expect("writes a case");
+        }
+        return;
+    }
+    let fault = std::env::var("FAULT").unwrap_or_default();
+    let pbt_fault = std::env::var("PBT_FAULT").unwrap_or_default();
+    let _ = (&fault, &pbt_fault);
+    match std::env::var("SERVICE").as_deref() {
+        Ok("service") => {SERVICE},
+        _ => report(pbt::ModelPort::default, &traces),
+    }
+}
+"#;
+
+/// A crate in `dir` for `model`, built: the generated files, the runner after `service` (a
+/// reference service whose `main` steps aside, `None` for the model port alone), `modules`
+/// beside it, and the arm that makes the service. Its binary, named `name`.
+fn project(
+    model: &Path,
+    dir: &Path,
+    vendor: &Path,
+    name: &str,
+    service: Option<(&str, &str)>,
+    modules: &[&str],
+) -> PathBuf {
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(dir.join(".cargo")).unwrap();
+    let (out, traces, test) = (
+        src.join("domain.rs"),
+        dir.join("traces.txt"),
+        src.join("pbt.rs"),
+    );
+    let made = rdra(&[
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "rust".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+        "--pbt".as_ref(),
+        test.as_os_str(),
+    ]);
+    assert!(made.status.success(), "{}", text(&made));
+    let deps = repo().join("nix/proptest");
+    let manifest = std::fs::read_to_string(deps.join("Cargo.toml")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        format!("{manifest}\n[[bin]]\nname = \"{name}\"\npath = \"src/main.rs\"\n"),
+    )
+    .unwrap();
+    std::fs::copy(deps.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
+    std::fs::write(
+        dir.join(".cargo/config.toml"),
+        format!(
+            "[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = {:?}\n",
+            vendor.display().to_string()
+        ),
+    )
+    .unwrap();
+    let main = match service {
+        Some((file, arm)) => {
+            let text = std::fs::read_to_string(fixtures().join(file)).unwrap();
+            assert_eq!(
+                text.matches("\nfn main() {").count(),
+                1,
+                "{file} moved its main"
+            );
+            let text = text.replace(
+                "\nfn main() {",
+                "\n#[allow(dead_code)]\nfn service_main() {",
+            );
+            format!("{text}{}", RUNNER.replace("{SERVICE}", arm))
+        }
+        None => format!(
+            "#[allow(dead_code)]\nmod domain;\n{}",
+            RUNNER.replace("{SERVICE}", "unreachable!()")
+        ),
+    };
+    let mods: String = modules
+        .iter()
+        .map(|m| {
+            std::fs::copy(fixtures().join(m), src.join(m)).unwrap();
+            format!("mod {};\n", m.trim_end_matches(".rs"))
+        })
+        .collect();
+    std::fs::write(src.join("main.rs"), format!("{main}{mods}")).unwrap();
+    // One target directory for every crate of the run: proptest compiles once.
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("codegen-pbt-rust");
+    let built = Command::new("cargo")
+        .args(["build", "--offline", "--locked", "--quiet"])
+        .current_dir(dir)
+        .env("CARGO_TARGET_DIR", &target)
+        .env("RUSTFLAGS", "-D warnings")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .output()
+        .expect("runs cargo");
+    assert!(built.status.success(), "{}", text(&built));
+    let exe = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    std::fs::copy(
+        target
+            .join("debug")
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+        &exe,
+    )
+    .unwrap();
+    exe
+}
+
+/// The runner's JSON line for `service` under `fault`.
+fn run(exe: &Path, dir: &Path, service: &str, fault: &str) -> serde_json::Value {
+    let out = Command::new(exe)
+        .current_dir(dir)
+        .env("SERVICE", service)
+        .env("FAULT", fault.strip_prefix("pbt:").map_or(fault, |_| ""))
+        .env("PBT_FAULT", fault.strip_prefix("pbt:").unwrap_or(""))
+        .env_remove("RDRA_PBT_SEED")
+        .env_remove("RDRA_PBT_RUNS")
+        .output()
+        .expect("runs the property");
+    assert!(out.status.success(), "{}", text(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(stdout.lines().last().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("{e}: {stdout}"))
+}
+
+/// Runs the `--replay` command the property printed, with this build's `rdra-ish` on `PATH`:
+/// its output, the verdict word last (`... verdict: service`).
+fn replay_command(dir: &Path, report: &serde_json::Value) -> String {
+    let command = report["command"].as_str().unwrap_or_default();
+    assert!(
+        command.starts_with("rdra-ish codegen ") && command.contains(" --replay - <<'RDRA_CASE'\n"),
+        "{report}"
+    );
+    let bin = Path::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let out = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(dir)
+        .env("PATH", path)
+        .output()
+        .expect("runs sh");
+    let shown = text(&out);
+    let verdict = shown
+        .lines()
+        .find_map(|l| l.strip_prefix("verdict: "))
+        .and_then(|r| r.split(':').next())
+        .unwrap_or_default();
+    format!("{shown}\nverdict: {verdict}")
+}
+
+/// The faults `check --code=run` passes (docs/design/pbt-conformance.md, "Measurements"): the
+/// traces and the mutant self-check cannot see them, and the property finds each.
+const FAULTS: [&str; 4] = [
+    "cancel-by-customer",
+    "one-order-per-customer",
+    "idempotency-by-time",
+    "long-history",
+];
+
+#[test]
+fn the_rust_property_finds_the_faults_check_code_run_passes() {
+    let Some(vendor) = proptest() else {
+        return;
+    };
+    let dir = scratch("conformance");
+    let exe = project(
+        &fixtures().join("conformance.rdra"),
+        &dir,
+        &vendor,
+        "pbt-conformance",
+        Some((
+            "conformance_service.rs",
+            "report(|| pbt_faults::FaultyService::new(&fault, &pbt_fault), &traces)",
+        )),
+        &["pbt_faults.rs"],
+    );
+    let model = run(&exe, &dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    assert_eq!(model["runs"], 100, "{model}");
+    let reference = run(&exe, &dir, "service", "");
+    assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
+    assert_eq!(reference["runs"], 100, "{reference}");
+
+    for fault in FAULTS {
+        let found = run(&exe, &dir, "service", &format!("pbt:{fault}"));
+        let failure = found["failure"].as_str().unwrap_or_default();
+        assert!(
+            !failure.is_empty() && !failure.starts_with("traces:"),
+            "{fault}: {found}"
+        );
+        assert!(
+            found["counterexample"]
+                .as_str()
+                .is_some_and(|c| c.starts_with("# rdra-ish conformance traces 5\n")),
+            "{fault}: {found}"
+        );
+        // The shrunk case still fails the service.
+        assert!(
+            found["replay"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("traces line")),
+            "{fault}: the counterexample does not fail the service: {found}"
+        );
+        if fault == "cancel-by-customer" {
+            // The model agrees with every step of the counterexample: the service is wrong.
+            let replayed = replay_command(&dir, &found);
+            assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+        }
+    }
+
+    // A fault the traces show stops the run before any generated case.
+    let skip = run(&exe, &dir, "service", "skip-core");
+    assert!(
+        skip["failure"]
+            .as_str()
+            .is_some_and(|f| f.starts_with("traces: ")),
+        "{skip}"
+    );
+    assert_eq!(skip["runs"], 0, "{skip}");
+}
+
+/// Writes `n` sampled cases with the crate's binary and replays each through the model, which
+/// must agree with every step (`verdict: service`): the cases, one after another.
+fn sampled_cases_replay(exe: &Path, dir: &Path, model: &Path, n: usize) -> String {
+    let sampled = Command::new(exe)
+        .current_dir(dir)
+        .env("SAMPLE", n.to_string())
+        .output()
+        .expect("samples cases");
+    assert!(sampled.status.success(), "{}", text(&sampled));
+    let mut ran = String::new();
+    for k in 0..n {
+        let case = dir.join(format!("case{k}.txt"));
+        ran.push_str(&std::fs::read_to_string(&case).unwrap());
+        let out = rdra(&[
+            "codegen".as_ref(),
+            model.as_os_str(),
+            "--replay".as_ref(),
+            case.as_os_str(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
+    }
+    ran
+}
+
+/// The run marks and the lists of related rows: the reference service of commit.rdra passes
+/// the traces and generated cases, and sampled cases that run both steps of Ship and Purge
+/// over its list replay to the service.
+#[test]
+fn the_rust_property_runs_run_marks_and_related_rows_on_the_commit_service() {
+    let Some(vendor) = proptest() else {
+        return;
+    };
+    let dir = scratch("commit");
+    let model = fixtures().join("commit.rdra");
+    let exe = project(
+        &model,
+        &dir,
+        &vendor,
+        "pbt-commit",
+        Some(("commit_service.rs", "report(Service::default, &traces)")),
+        &[],
+    );
+    let ported = run(&exe, &dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    let reference = run(&exe, &dir, "service", "");
+    assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
+    assert_eq!(reference["runs"], 100, "{reference}");
+    let ran = sampled_cases_replay(&exe, &dir, &model, 24);
+    for action in ["Ship_2", "Purge"] {
+        assert!(
+            ran.lines()
+                .any(|l| l.starts_with("C ") && l.split(' ').nth(2) == Some(action)),
+            "no generated case runs {action}"
+        );
+    }
+}
+
+#[test]
+fn the_rust_model_port_of_a_domain_sample_passes_its_traces() {
+    let Some(vendor) = proptest() else {
+        return;
+    };
+    let dir = scratch("ec-site");
+    let model = repo().join("samples/ec-site");
+    let exe = project(&model, &dir, &vendor, "pbt-ec-site", None, &[]);
+    let ported = run(&exe, &dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    sampled_cases_replay(&exe, &dir, &model, 12);
+}
+
+/// The fixtures of codegen_pbt.rs's edge cases: a seed row that refers to a row not created
+/// yet (reserved), a triggered use case with a condition (event-first), a later split step
+/// that moves a row the core also refuses to move (mark-first), additions up to a ceiling
+/// (offsets). The model port passes its traces and generated cases, and sampled cases replay
+/// to the service.
+#[test]
+fn the_rust_model_port_passes_the_edge_fixtures() {
+    let Some(vendor) = proptest() else {
+        return;
+    };
+    for (name, model) in [
+        ("reserved", "replay/reserved.rdra"),
+        ("event-first", "replay/event-first.rdra"),
+        ("mark-first", "replay/mark-first.rdra"),
+        ("offsets", "offsets.rdra"),
+    ] {
+        let dir = scratch(&format!("edge-{name}"));
+        let model = fixtures().join(model);
+        let exe = project(&model, &dir, &vendor, &format!("pbt-{name}"), None, &[]);
+        let ported = run(&exe, &dir, "model", "");
+        assert_eq!(
+            ported["failure"],
+            serde_json::Value::Null,
+            "{name}: {ported}"
+        );
+        assert_eq!(ported["runs"], 100, "{name}: {ported}");
+        sampled_cases_replay(&exe, &dir, &model, 12);
+    }
+}

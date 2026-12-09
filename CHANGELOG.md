@@ -30,6 +30,16 @@
   generated case fails, and its report carries it as `replay`
   ([Attributing a failure](docs/design/pbt-conformance.md#attributing-a-failure-service-or-core)).
 
+- The experimental `--pbt <FILE>` takes `--lang rust`: a property test for proptest with
+  proptest-state-machine, a module the service declares under `#[cfg(test)]` that reads the
+  domain module as `super::<stem of -o>` (so `-o` must name a Rust module). It is the
+  TypeScript test printed in Rust: the same model port, actions, order of checks and traces
+  lines, run by the domain module's `conform`, shrunk by proptest-state-machine, with the
+  `--replay -` command printed on a failure. The domain module does not change and keeps no
+  dependency. On the conformance fixture's Rust reference service it finds the four faults
+  `check --code=run` passes in every one of 50 seeds, within 11 cases
+  ([design](docs/design/pbt-conformance.md#the-rust-port)). The flake vendors the crates
+  `nix/proptest/Cargo.lock` pins as `RDRA_PROPTEST`, and CI sets `RDRA_REQUIRE_PROPTEST=1`.
 - The experimental `codegen --lang ts --conformance <TRACES> -o <FILE> --pbt <FILE>` writes a
   fast-check property test whose model port now runs every action
   ([design](docs/design/pbt-conformance.md#lists-of-related-rows-and-run-marks)). This
