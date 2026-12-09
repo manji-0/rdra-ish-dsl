@@ -1,0 +1,11 @@
+# rdra-ish conformance traces 5
+# The balance refers to account 1, which the model creates first; the case creates 2 first.
+S 0
+A Balance 101 account_id=1
+S 1
+A Account 2 status=open
+A Balance 101 account_id=1
+T 0
+R Balance 101 1
+G
+C 1 Open 2

@@ -11,6 +11,7 @@
 mod coverage;
 pub mod eval;
 mod mutants;
+pub mod replay;
 
 pub use mutants::{mutants, Mutant, MutantKind, Mutants};
 
@@ -1015,6 +1016,9 @@ struct Cx<'a> {
     /// Per column of a port entity, `(entity, column)`: whether the system tracks its value,
     /// and whether it tracks whether it is null.
     tracked: std::collections::HashMap<(String, String), (bool, bool)>,
+    /// Per entity of the system, the id number of each slot, for a case whose ids are not
+    /// the slots' ([`replay`]); empty for the traces, whose ids are [`row_id`]'s.
+    rename: Vec<Vec<Option<usize>>>,
 }
 
 impl<'a> Cx<'a> {
@@ -1048,6 +1052,7 @@ impl<'a> Cx<'a> {
             domain,
             bands,
             tracked,
+            rename: Vec::new(),
         }
     }
 }
@@ -1055,7 +1060,14 @@ impl<'a> Cx<'a> {
 impl Cx<'_> {
     /// The text of the id of entity `e`'s row at `slot` ([`row_id`]).
     fn id(&self, e: EntId, slot: usize) -> String {
-        (self.bands[e.index()] + slot).to_string()
+        match self.rename.get(e.index()) {
+            None => (self.bands[e.index()] + slot).to_string(),
+            Some(names) => names
+                .get(slot)
+                .copied()
+                .flatten()
+                .map_or_else(|| format!("?{slot}"), |n| n.to_string()),
+        }
     }
 
     fn entity(&self, id: &str) -> Option<EntId> {
@@ -1528,7 +1540,9 @@ impl Cx<'_> {
                 // A refusal the functions do not give (a mark, a raise, a rule the service keeps
                 // outside them) is tried too, with no kind to expect.
                 let (kind, conditions) = self
-                    .refusal_kind(m, &fns, action, &params, state)
+                    .refusal_kind(m, &fns, action, &params, state, &|name| {
+                        self.refused_choice(m, first, name)
+                    })
                     .unwrap_or(("-", Vec::new()));
                 out.push(Refused {
                     kind,
@@ -1665,7 +1679,8 @@ impl Cx<'_> {
     /// dispatcher and the function check: no function from the rows' states (`NotEnabled`),
     /// a failed argument check (`InvalidArgument`), a condition that does not hold
     /// (`Rejected`, with the ids of the conditions that do not). `None` when the function the
-    /// call picks runs it, or the functions it may pick disagree.
+    /// call picks runs it, or the functions it may pick disagree. `choice` is the target the
+    /// call names for each choice of `m`, by name.
     fn refusal_kind(
         &self,
         m: &PortMethod,
@@ -1673,6 +1688,7 @@ impl Cx<'_> {
         action: &rdra_ish_core::lifecycle::Action,
         params: &[u8],
         state: &StateSlice,
+        choice: &dyn Fn(&str) -> String,
     ) -> Option<(&'static str, Vec<String>)> {
         let ts = self.ts;
         let rows_of = |f: &FnDecl| -> Vec<(String, usize)> {
@@ -1696,12 +1712,11 @@ impl Cx<'_> {
         if from_states.is_empty() {
             return Some(("NotEnabled", Vec::new()));
         }
-        // The call names the targets of the first function's arms: the functions of those.
+        // The functions of the targets the call names.
         let picked = from_states.into_iter().filter(|f| {
-            f.chosen.iter().all(|c| {
-                let name = f.choice_name(c);
-                self.refused_choice(m, fns[0], &name) == c.value.wire
-            })
+            f.chosen
+                .iter()
+                .all(|c| choice(&f.choice_name(c)) == c.value.wire)
         });
         let kinds: BTreeSet<Option<(&'static str, Vec<String>)>> = picked
             .map(|f| {

@@ -313,7 +313,24 @@ where
             verus,
             adapter,
             pbt,
+            replay,
         } => {
+            if let Some(case) = replay {
+                if format == cli::CodegenFormat::Json {
+                    use clap::CommandFactory;
+                    Cli::command()
+                        .error(
+                            clap::error::ErrorKind::ArgumentConflict,
+                            "--replay takes no --format json",
+                        )
+                        .exit();
+                }
+                let agrees = codegen_cmd::run_replay(&inputs, &case)?;
+                if !agrees {
+                    std::process::exit(1);
+                }
+                return Ok(());
+            }
             if seal && !matches!(lang, Some(cli::CodegenLang::Ts) | None) {
                 use clap::CommandFactory;
                 Cli::command()

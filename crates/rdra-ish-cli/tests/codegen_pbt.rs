@@ -9,7 +9,10 @@
 //! `ts_service/order_service.ts` passes the traces and 100 generated cases at a pinned seed;
 //! the planted fault `cancel-by-customer` (`ts_service/pbt_faults.ts`), which needs two orders
 //! to show and which `check --code=run` passes, fails a generated case, whose shrunk
-//! counterexample `conform` replays; and `skip-core` fails the traces first. On `samples/ec-site`
+//! counterexample `conform` replays and `codegen --replay` attributes to the service; and
+//! `skip-core` fails the traces first. A core edited so that Place gives a second order
+//! another quantity (a bug the traces cannot see) fails a generated case against a service on
+//! the unedited core, and `codegen --replay` attributes it to the core. On `samples/ec-site`
 //! and on `tests/fixtures/codegen/offsets.rdra`, whose use cases add to a column up to its ceiling
 //! and are refused past it, the model port passes its traces and generated cases.
 //!
@@ -239,13 +242,17 @@ const lines = readFileSync("traces.txt", "utf8").split("\n");
 const service = process.env["SERVICE"] ?? "model";
 const make = async (): Promise<() => d.ConformancePort> => {
   if (service === "model") return () => new ModelPort() as unknown as d.ConformancePort;
+  if (service === "unedited") {
+    const u = await import("./unedited/order_service.ts");
+    return () => new u.OrderService() as unknown as d.ConformancePort;
+  }
   const m = await import("./pbt_faults.ts");
   return () => new m.FaultyService() as unknown as d.ConformancePort;
 };
 const newPort = await make();
 const r = await pbt(newPort, lines, { numRuns: 100, seed: 7 });
 const replay = r.counterexample === null ? null : await d.conform(newPort, r.counterexample);
-console.log(JSON.stringify({ failure: r.failure, runs: r.runs, counterexample: r.counterexample, replay: replay === null ? null : replay.ok ? "passed" : replay.error }));
+console.log(JSON.stringify({ failure: r.failure, runs: r.runs, counterexample: r.counterexample, replay: replay === null ? null : replay.ok ? "passed" : replay.error, command: r.replay }));
 "#;
 
 const TSCONFIG: &str = r#"{
@@ -334,6 +341,10 @@ fn the_property_finds_a_fault_check_code_run_passes() {
         "the counterexample does not replay: {ignore}"
     );
 
+    // The model agrees with every step of the counterexample: the service is wrong.
+    let replayed = replay_command(&dir, &ignore);
+    assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+
     // A fault the traces show stops the run before any generated case.
     let skip = run(&dir, "service", "skip-core");
     assert!(
@@ -343,6 +354,82 @@ fn the_property_finds_a_fault_check_code_run_passes() {
         "{skip}"
     );
     assert_eq!(skip["runs"], 0, "{skip}");
+}
+
+/// Runs the `--replay` command the property printed for `report`'s counterexample, with this
+/// build's `rdra-ish` on `PATH`: its output, the verdict word last (`... verdict: core`).
+fn replay_command(dir: &Path, report: &serde_json::Value) -> String {
+    let command = report["command"].as_str().unwrap_or_default();
+    assert!(
+        command.starts_with("rdra-ish codegen ") && command.contains(" --replay - <<'RDRA_CASE'\n"),
+        "{report}"
+    );
+    let bin = Path::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let out = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(dir)
+        .env("PATH", path)
+        .output()
+        .expect("runs sh");
+    let shown = text(&out);
+    let verdict = shown
+        .lines()
+        .find_map(|l| l.strip_prefix("verdict: "))
+        .and_then(|r| r.split(':').next())
+        .unwrap_or_default();
+    format!("{shown}\nverdict: {verdict}")
+}
+
+/// A bug planted in the generated core that the traces cannot see (Place gives an order
+/// created with the second id another quantity): the model port, built on that core, answers
+/// what the model does not, a service on the unedited core differs from it, and the
+/// counterexample replays to the core.
+#[test]
+fn a_core_bug_replays_to_the_core() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("core-bug");
+    project(&fixtures().join("conformance.rdra"), &dir, &modules);
+    let unedited = dir.join("unedited");
+    std::fs::create_dir_all(&unedited).unwrap();
+    std::fs::copy(dir.join("domain.ts"), unedited.join("domain.ts")).unwrap();
+    std::fs::copy(
+        fixtures().join("ts_service/order_service.ts"),
+        unedited.join("order_service.ts"),
+    )
+    .unwrap();
+    let domain = std::fs::read_to_string(dir.join("domain.ts")).unwrap();
+    let planted = "        qty: 1,\n        note: orderNote,";
+    assert_eq!(domain.matches(planted).count(), 1, "Place's core moved");
+    std::fs::write(
+        dir.join("domain.ts"),
+        domain.replace(
+            planted,
+            "        qty: Number(orderId) === 102 ? 3 : 1,\n        note: orderNote,",
+        ),
+    )
+    .unwrap();
+
+    let core = run(&dir, "unedited", "");
+    let failure = core["failure"].as_str().unwrap_or_default();
+    assert!(
+        !failure.is_empty() && !failure.starts_with("traces:"),
+        "the traces see the planted bug, or nothing fails: {core}"
+    );
+    let replayed = replay_command(&dir, &core);
+    assert!(replayed.ends_with("\nverdict: core"), "{replayed}");
+    assert!(
+        replayed.contains("the model disagrees at line"),
+        "{replayed}"
+    );
 }
 
 /// The run marks and the lists of related rows: the model port passes the traces, which run
@@ -368,7 +455,50 @@ fn the_model_port_keeps_run_marks_and_loads_related_rows() {
     let model = run(&dir, "model", "");
     assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
     assert_eq!(model["runs"], 100, "{model}");
+
+    // The model port's answers are the model's: generated cases that run both steps of Ship
+    // and Purge over its list of related rows replay to the service.
+    std::fs::write(dir.join("sample.ts"), SAMPLER).unwrap();
+    let sampled = Command::new("node")
+        .args(["sample.ts", "24"])
+        .current_dir(&dir)
+        .output()
+        .expect("runs node");
+    assert!(sampled.status.success(), "{}", text(&sampled));
+    let mut ran = String::new();
+    for k in 0..24 {
+        let case = dir.join(format!("case{k}.txt"));
+        ran.push_str(&std::fs::read_to_string(&case).unwrap());
+        let out = rdra(&[
+            "codegen".as_ref(),
+            fixtures().join("commit.rdra").as_os_str(),
+            "--replay".as_ref(),
+            case.as_os_str(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
+    }
+    for action in ["Ship_2", "Purge"] {
+        assert!(
+            ran.lines()
+                .any(|l| l.starts_with("C ") && l.split(' ').nth(2) == Some(action)),
+            "no generated case runs {action}"
+        );
+    }
 }
+
+/// Writes `case<k>.txt` for `k < argv[2]`: cases fast-check generates at a pinned seed, each
+/// the model port's answers as a traces file.
+const SAMPLER: &str = r#"import { readFileSync, writeFileSync } from "node:fs";
+import fc from "fast-check";
+import { seeds, traces, stepArbitrary } from "./pbt.ts";
+
+declare const process: { argv: string[] };
+
+const all = seeds(readFileSync("traces.txt", "utf8").split("\n"));
+const cases = fc.sample(fc.tuple(fc.constantFrom(...all), fc.array(stepArbitrary(2), { maxLength: 24, size: "medium" })), { numRuns: Number(process.argv[2]), seed: 11 });
+let k = 0;
+for (const [seed, steps] of cases) writeFileSync(`case${k++}.txt`, await traces(seed, steps, 2));
+"#;
 
 #[test]
 fn the_model_port_of_a_domain_sample_passes_its_traces() {

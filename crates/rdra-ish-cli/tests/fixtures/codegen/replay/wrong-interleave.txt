@@ -1,0 +1,16 @@
+# rdra-ish conformance traces 5
+# Placing a second order changes nothing Pay of the first writes: the model commits the Pay.
+S 0
+A Customer 1
+S 1
+A Customer 1
+A Order 101 status=pending paid_at=~ qty=1 customer_id=1
+S 2
+A Customer 1
+A Order 101 status=pending paid_at=~ qty=1 customer_id=1
+A Order 102 status=pending paid_at=~ qty=1 customer_id=1
+T 0
+R Customer 1
+G
+C 1 Place 1 101 cash s1
+I 2 Pay 101 2026-01-01T00:00:00Z | Place 1 102 card s0

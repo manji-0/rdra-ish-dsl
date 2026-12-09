@@ -1,0 +1,15 @@
+# rdra-ish conformance traces 5
+# The model port ran a Cancel the model refuses (Big does not hold at qty 1).
+S 0
+A Customer 1
+S 1
+A Customer 1
+A Order 101 status=pending paid_at=~ qty=1 customer_id=1
+S 2
+A Customer 1
+A Order 101 status=cancelled paid_at=~ qty=1 customer_id=1
+T 0
+R Customer 1
+G
+C 1 Place 1 101 cash s1
+C 2 Cancel 101

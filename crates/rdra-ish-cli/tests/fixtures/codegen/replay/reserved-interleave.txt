@@ -1,0 +1,11 @@
+# rdra-ish conformance traces 5
+# The first call of an interleaving creates account 2 while the balance refers to account 1.
+S 0
+A Balance 101 account_id=1
+S 1
+A Account 1 status=open
+A Balance 101 account_id=1
+T 0
+R Balance 101 1
+G
+I 1 Open 2 | Open 1

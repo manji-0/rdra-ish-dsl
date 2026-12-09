@@ -1,0 +1,10 @@
+# rdra-ish conformance traces 5
+# A seed no run reaches: a paid order with no payment time breaks an invariant.
+S 0
+A Customer 1
+A Order 101 status=paid paid_at=~ qty=2 customer_id=1
+T 0
+R Customer 1
+R Order 101 paid ~ card 2 s 1
+G
+X Rejected Cancel 101

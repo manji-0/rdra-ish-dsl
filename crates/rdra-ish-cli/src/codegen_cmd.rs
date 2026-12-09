@@ -171,14 +171,25 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
         write_verus(dir, &loaded.model, generated.domain.as_ref())?;
     }
     if let (Some(path), Some(out)) = (args.pbt, args.out) {
-        write_pbt(path, out, generated.domain.as_ref())?;
+        let replay: Vec<String> = ["rdra-ish", "codegen"]
+            .into_iter()
+            .map(str::to_string)
+            .chain(
+                args.inputs
+                    .iter()
+                    .map(|p| crate::next::shell_word(&p.display().to_string())),
+            )
+            .chain(["--replay", "-"].into_iter().map(str::to_string))
+            .collect();
+        write_pbt(path, out, generated.domain.as_ref(), &replay.join(" "))?;
     }
     Ok(())
 }
 
 /// Writes the property test of `--pbt` to `path`, importing the domain module `out` from the
-/// same directory, or says why the model is outside the prototype.
-fn write_pbt(path: &Path, out: &Path, domain: Option<&DomainModel>) -> Result<()> {
+/// same directory, or says why the model is outside the prototype. `replay` is the command
+/// that replays a counterexample read on stdin (`codegen --replay -`), which the test prints.
+fn write_pbt(path: &Path, out: &Path, domain: Option<&DomainModel>, replay: &str) -> Result<()> {
     let Some(domain) = domain else {
         bail!("--pbt needs the TypeScript code");
     };
@@ -193,7 +204,8 @@ fn write_pbt(path: &Path, out: &Path, domain: Option<&DomainModel>) -> Result<()
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let text = match rdra_ish_emit::codegen::ts_pbt::generate(domain, &format!("./{name}")) {
+    let text = match rdra_ish_emit::codegen::ts_pbt::generate(domain, &format!("./{name}"), replay)
+    {
         Ok(pbt) => {
             for line in &pbt.left_out {
                 eprintln!("warning: --pbt leaves out {line}");
@@ -251,41 +263,7 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         manifest,
     } = loaded;
     let model_hash = loaded.model_hash();
-    // The state types rest on the rules `check` verifies, so the generator runs it first, at
-    // the caps `check` runs at by default.
-    let caps = generator_caps(manifest.as_ref());
-    let found = state_findings(program, model, &Scope::ALL, Bounds::STATES, caps);
-    let errors: Vec<String> = found
-        .findings
-        .iter()
-        .filter(|f| f.severity == Severity::Error)
-        .map(|f| format!("{}: {}", f.name, first_line(&f.message)))
-        .collect();
-    let check = if errors.is_empty() {
-        let line = found.bounds.to_string();
-        CheckStatus::Passed {
-            bounds: line.strip_prefix("bounds: ").unwrap_or(&line).to_string(),
-            caps,
-        }
-    } else if request.allow_failing {
-        eprintln!(
-            "note: `check` reports {} error(s); the state types narrow no column, and the obligations list the errors",
-            errors.len()
-        );
-        CheckStatus::Failed { errors }
-    } else {
-        for finding in found
-            .findings
-            .iter()
-            .filter(|f| f.severity == Severity::Error)
-        {
-            eprintln!("{finding}");
-        }
-        bail!(
-            "`check` reports {} error(s); refusing to generate code for a model it rejects (--allow-failing generates it anyway)",
-            errors.len()
-        );
-    };
+    let check = check_status(program, model, manifest.as_ref(), request.allow_failing)?;
     let options = Options {
         lang: request.lang,
         package: request.package.clone(),
@@ -320,6 +298,103 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         model_hash,
         domain: Some(generated.domain),
     })
+}
+
+/// What `check` says of the model: the state types rest on the rules it verifies, so the
+/// generator runs it first, at the caps `check` runs at by default. A model it rejects is an
+/// error unless `allow_failing`.
+fn check_status(
+    program: &ResolvedProgram,
+    model: &SemanticModel,
+    manifest: Option<&Manifest>,
+    allow_failing: bool,
+) -> Result<CheckStatus> {
+    let caps = generator_caps(manifest);
+    let found = state_findings(program, model, &Scope::ALL, Bounds::STATES, caps);
+    let errors: Vec<String> = found
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error)
+        .map(|f| format!("{}: {}", f.name, first_line(&f.message)))
+        .collect();
+    if errors.is_empty() {
+        let line = found.bounds.to_string();
+        return Ok(CheckStatus::Passed {
+            bounds: line.strip_prefix("bounds: ").unwrap_or(&line).to_string(),
+            caps,
+        });
+    }
+    if allow_failing {
+        eprintln!(
+            "note: `check` reports {} error(s); the state types narrow no column, and the obligations list the errors",
+            errors.len()
+        );
+        return Ok(CheckStatus::Failed { errors });
+    }
+    for finding in found
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error)
+    {
+        eprintln!("{finding}");
+    }
+    bail!(
+        "`check` reports {} error(s); refusing to generate code for a model it rejects (--allow-failing generates it anyway)",
+        errors.len()
+    );
+}
+
+/// `codegen --replay <CASE>`: the case followed through the model's step relation
+/// (docs/design/pbt-conformance.md, "Attributing a failure"). Prints a line per trace and the
+/// verdict; `true` when the model agrees with every step.
+pub(crate) fn run_replay(inputs: &[PathBuf], case: &Path) -> Result<bool> {
+    use rdra_ish_emit::codegen::conformance::replay::Verdict;
+    let text = if case.as_os_str() == "-" {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+            .context("reading the case from stdin")?;
+        text
+    } else {
+        fs::read_to_string(case).with_context(|| format!("reading {}", case.display()))?
+    };
+    let loaded = Loaded::load(inputs)?;
+    let check = check_status(
+        &loaded.program,
+        &loaded.model,
+        loaded.manifest.as_ref(),
+        false,
+    )?;
+    let options = Options {
+        lang: Lang::TypeScript,
+        package: "domain".to_string(),
+        model_path: String::new(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        check,
+        conformance: None,
+        seal: false,
+        serde: false,
+    };
+    let site = |loc: &_| format_location(&loaded.program, loc);
+    let replayed = rdra_ish_emit::codegen::replay_case(&loaded.model, &options, &site, &text)?;
+    for line in &replayed.lines {
+        println!("{line}");
+    }
+    let (word, what) = match replayed.verdict {
+        Verdict::Service => (
+            "service",
+            "the model agrees with every step, so a service that fails this case is wrong",
+        ),
+        Verdict::Core => (
+            "core",
+            "the model disagrees with the case, so the generated core or the model port's store is wrong (a bug in rdra-ish's generator)",
+        ),
+        Verdict::Outside => (
+            "outside",
+            "the case is outside what the model can hold, so it shows neither the service nor the core wrong",
+        ),
+    };
+    println!("verdict: {word}: {what}");
+    Ok(replayed.verdict == Verdict::Service)
 }
 
 /// The prefixes a site drops: `dir` as given and as resolved, each with a trailing `/`.

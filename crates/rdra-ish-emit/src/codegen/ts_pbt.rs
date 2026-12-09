@@ -24,8 +24,9 @@ pub struct Pbt {
 }
 
 /// The property test of `domain`'s port, importing the domain module as `module`; or why no
-/// action is covered.
-pub fn generate(domain: &DomainModel, module: &str) -> Result<Pbt, Vec<String>> {
+/// action is covered. `replay` is the command that replays a counterexample read on stdin
+/// (`rdra-ish codegen <MODEL> --replay -`), which the test prints when a case fails.
+pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt, Vec<String>> {
     let Some(port) = domain.harness() else {
         return Err(vec![
             "--pbt needs the conformance harness (--conformance)".to_string()
@@ -60,9 +61,10 @@ pub fn generate(domain: &DomainModel, module: &str) -> Result<Pbt, Vec<String>> 
         string_literal(module)
     ));
     out.push_str(&format!(
-        "const FORMAT = {};\n\n/** An id no row has: past the last entity's band. */\nconst ABSENT = {};\n\n",
+        "const FORMAT = {};\n\n/** An id no row has: past the last entity's band. */\nconst ABSENT = {};\n\n/** The command that replays a counterexample on stdin through the model, to tell a wrong service from a wrong core. */\nconst REPLAY = {};\n\n",
         string_literal(TRACES_FORMAT),
-        port.entities.len() * ID_BAND + 1
+        port.entities.len() * ID_BAND + 1,
+        string_literal(replay)
     ));
     out.push_str(PRELUDE);
     if !port.runs.is_empty() {
@@ -648,6 +650,11 @@ function $notFound(usecase: string, entity: string, id: unknown): d.Result<never
   return { ok: false, error: { kind: "NotFound", usecase, entity, id: String(id) } };
 }
 
+/** Writes `text` to stderr where the runtime has a console. */
+function $stderr(text: string): void {
+  (globalThis as unknown as { console?: { error?: (line: string) => void } }).console?.error?.(text);
+}
+
 /** The argument at `i` of a call, as the traces spell it. */
 const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 
@@ -990,6 +997,12 @@ export type PbtReport = Readonly<{
   failure: string | null;
   /** The shrunk failing case as a traces file `conform` replays, or null. */
   counterexample: string | null;
+  /**
+   * The shell command that replays the counterexample through the model (`codegen --replay`),
+   * which says whether the service or the generated core is wrong; null when no case failed.
+   * `pbt` also prints it on stderr.
+   */
+  replay: string | null;
   shrinks: number;
   /** fast-check's seed of this run: rerun with it to generate the same cases. */
   seed: number;
@@ -1011,7 +1024,7 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
   const seed = opts.seed ?? (envSeed === undefined || envSeed === "" ? globalThis.Date.now() ^ (globalThis.Math.random() * 0x100000000) : Number(envSeed));
   const exhaustive = opts.skipTraces === true ? self : await d.conform(newPort, text);
   if (!exhaustive.ok) {
-    return { traces: self.value, runs: 0, seeds: all.length, failure: `traces: ${exhaustive.error}`, counterexample: null, shrinks: 0, seed };
+    return { traces: self.value, runs: 0, seeds: all.length, failure: `traces: ${exhaustive.error}`, counterexample: null, replay: null, shrinks: 0, seed };
   }
   const slots = opts.slots ?? 2;
   const prop = fc.asyncProperty(fc.constantFrom(...all), fc.array(stepArbitrary(slots, opts.weights), { maxLength: opts.maxSteps ?? 24, size: "medium" }), async (start, steps) => {
@@ -1023,17 +1036,13 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
   const runs = opts.numRuns ?? Number(process.env["RDRA_PBT_RUNS"] ?? "200");
   const out = await fc.check(prop, { numRuns: runs, seed });
   if (!out.failed || out.counterexample === null) {
-    return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, failure: null, counterexample: null, shrinks: 0, seed };
+    return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, failure: null, counterexample: null, replay: null, shrinks: 0, seed };
   }
   const [start, steps] = out.counterexample;
-  return {
-    traces: exhaustive.value,
-    runs: out.numRuns,
-    seeds: all.length,
-    failure: out.errorInstance instanceof globalThis.Error ? out.errorInstance.message : String(out.errorInstance),
-    counterexample: await traces(start, steps, slots),
-    shrinks: out.numShrinks,
-    seed,
-  };
+  const counterexample = await traces(start, steps, slots);
+  const replay = `${REPLAY} <<'RDRA_CASE'\n${counterexample}RDRA_CASE`;
+  const failure = out.errorInstance instanceof globalThis.Error ? out.errorInstance.message : String(out.errorInstance);
+  $stderr(`rdra-ish pbt: a generated case fails (seed ${seed}): ${failure}\nTo see whether the service or the generated core is wrong, replay it through the model:\n${replay}`);
+  return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, failure, counterexample, replay, shrinks: out.numShrinks, seed };
 }
 "#;

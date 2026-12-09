@@ -1,0 +1,11 @@
+# rdra-ish conformance traces 5
+# The account the balance refers to is created with the right id, but closed: the core is wrong.
+S 0
+A Balance 101 account_id=1
+S 1
+A Account 1 status=closed
+A Balance 101 account_id=1
+T 0
+R Balance 101 1
+G
+C 1 Open 1

@@ -408,6 +408,21 @@ impl TransitionSystem {
         Ok(Replay { states, moves })
     }
 
+    /// The initial states of this system, as `replay` and BFS start from them.
+    pub fn starts(&self) -> Vec<State> {
+        self.initial_states()
+    }
+
+    /// The moves of `action` from `state` in the step relation BFS uses (`moves`), in its
+    /// order: each binding and the state it reaches. `codegen --replay` follows a case one
+    /// call at a time with it, and hands the path it takes to `replay`.
+    pub fn moves_of(&self, state: &StateSlice, action: ActId) -> Vec<(Box<[u8]>, State)> {
+        self.moves(state)
+            .filter(|m| m.act == action)
+            .map(|m| (m.params, m.next))
+            .collect()
+    }
+
     /// The replayed path in model terms, lifted on a reduced system.
     pub(crate) fn replay_trace(&self, replay: &Replay) -> Result<Trace, ReplayError> {
         let (start, steps) = self.lifted_replay(replay)?;

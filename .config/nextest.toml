@@ -83,6 +83,7 @@ not (
       | test(=the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numbers)
       | test(=the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard)
       | test(=the_symbolic_engine_decides_a_standalone_safety_cone_past_its_cost_cap_without_the_guard)
+      | test(=tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker)
       | test(=a_wf_run_on_the_reduced_cone_is_named_native_only)))
   | (binary_id(rdra-ish-cli::engine_corpus) & test(=a_capped_graph_decides_nothing_the_full_graph_contradicts))
   | (binary_id(rdra-ish-cli::verify_havoc) & (
