@@ -207,7 +207,10 @@ calls, so an empty `in ()` or an `offset` written there, as in
 `property P eventually(...).global(E.c == E.c + 1)`, is a parse error
 (`parser/tests.rs::an_empty_set_names_the_missing_values`, `::an_offset_outside_sets_is_an_error`).
 The grammar conformance test asks for a side-condition error only of an input the parser
-rejects, so these unit tests, not it, hold the side conditions on every place they apply.
+rejects, so these unit tests, not it, hold the two side conditions, on an input or more for each of these places:
+a predicate's arguments and chain arguments, a property's formula and its `.global(...)`, and
+`@check(...)`. Neither has an input for `@derived(...)` or for another chain call of a
+property, which the two functions read as well.
 
 A call in a legacy form that `legacy_predicate` rewrites is rewritten to its current form in the AST as well, so the rest of the
 file is read as meant (claim S6).

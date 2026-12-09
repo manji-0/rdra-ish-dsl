@@ -30,7 +30,7 @@ severity error. Examples are `IntLiteralOutOfBounds`, `DomainTooLarge`, `Conflic
 [state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics). Which models are
 well-formed is the language's static semantics. This document does not restate it, and
 there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`.
+with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`. A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -453,14 +453,44 @@ step of every raiser binds. Its *mark entities* are the candidates some handler 
   step per event, `UC2_by_Ev`.
 - **Free events.** A free event has no mark and orders nothing. A handler that a free event or a timer also starts has no guard for its tracked events either.
 
-The build departs from the Latch clause, and from the Counter clause below, in one case. Where
-a raiser's only step has one copy per triggering event (`UC_by_Ev`) and the build made the
-copies before it applied the raise, `build/events.rs::raise` and `::count_up` put the raise on
-the last copy alone, and the other copies raise nothing. The build takes the handlers in the
-order of the first event, by id, that triggers each (`event_marks`), makes a handler's copies
-when it reaches it, and applies an event's raises when it reaches a handler of that event; so
-the raise is on every copy only when some handler of the raised event comes before the raiser
-in that order (the open gap of claim [I1](./claims.md#0-the-build)).
+The build departs from the Latch clause, and from the Counter clause below, where a raiser's
+only step is also a handler's first step. The clauses name no order; the build has one. It
+takes the handlers of tracked events that have an action under the scope (D24) and that no
+free event or timer also starts, in the order of the first event, by id, that triggers each,
+and by use case id among the handlers of one event (`build/events.rs::event_marks`,
+`::tracked_edges`). When it reaches a handler it makes the handler's copies (`UC_by_Ev`);
+then, for each event that triggers the handler, it applies that event's raise to the last
+step of each raiser the scope keeps, as that step is at that moment, and gives the handler
+its guard and, where D11 asks for one, its `Triggered` parameter. Three things depend on
+that order (the open gap of claim [I1](./claims.md#0-the-build)):
+
+- **Copies.** Where a raiser's only step has one copy per triggering event and the build made
+  the copies before it applied a raise, `::raise` and `::count_up` put the raise on the last
+  copy alone, and the other copies raise nothing. So every copy sets the latch on a mark
+  entity only when some handler of the raised event that reads the mark on that entity comes
+  before the raiser in that order, and every copy moves a counter only when the counted
+  edge's own handler does.
+- **A `Triggered` row.** Where a raiser's only step (its last copy, when it has copies) has a
+  `Triggered` parameter on a mark entity of the event it raises, `::raise` sets the latch on
+  that parameter's row too when some handler of the raised event that reads the mark on that
+  entity comes after the raiser in that order, and on the step's other rows of the entity
+  alone when every such handler comes before it. A restriction that then keeps the raised
+  event's mark and drops the `Triggered` parameter, because the mark the parameter reads is
+  outside it ([cones.md](./cones.md#the-cone-of-a-seed)), panics
+  (`restrict.rs::renumber_by`): the command stops as a tool error and prints no verdict.
+- **Whether a counted edge counts.** The build refuses a counter, with the error
+  `UncountedTrigger`, when a raiser's last step has two parameters on a mark entity
+  (`build/events.rs::countable`). It reads that step when it reaches the counted edge's handler, so a
+  raiser's `Triggered` parameter on the entity is among them when the handler comes after the
+  raiser in that order and not when it comes before. The order of the events' ids then
+  decides whether the model has that error, and so whether `T_β(M)` is defined for it.
+
+A scope takes handlers out of that order and never reorders those it keeps (the events, their
+raisers and their mark entities are read on the whole model, D24). So a scope that leaves out
+the one handler that came before a raiser makes the scoped build depart where the whole build
+does not. For a raiser the scope leaves out, `build/events.rs::countable` reads the last step without any
+`Triggered` parameter (`build/actions.rs::left_out_raisers_last`), so a scoped build can make
+the counter where the whole build reports `UncountedTrigger`.
 
 **The latch is never reset, by design.** Nothing sets the latch back to `false`: neither the
 handler, nor a delete, nor a second raise. So after the first raise on a row, the handler may
@@ -506,14 +536,30 @@ show one. That the value is `T_β(M, σ)` is claim [I1](./claims.md#0-the-build)
 <a id="d24"></a>**D24 (Scope).** A *scope* `σ` is the set of use cases a run keeps. `--buc`
 keeps the use cases reachable from the named BUCs. `--without-usecase`, `--without-buc`, and
 `--actor` leave use cases out. `T_β(M, σ)` is `T_β(M)` with every action of a left-out use
-case removed, and `T_β(M) = T_β(M, ALL)`. D11 is read on the whole model where `σ` leaves out
+case removed, and `T_β(M) = T_β(M, ALL)`. So `T_β(M, σ)` is defined where `T_β(M)` is: for a
+model whose whole build at `β` reports no error. D11 is read on the whole model where `σ` leaves out
 a raiser of an event: the event stays tracked, its mark entities are those of `T_β(M)`, and the
 left-out raiser's steps that would set the mark are among the actions removed, so a handler
-whose raisers are all left out never runs. Every step of `T_β(M, σ)` is a step of `T_β(M)`,
+with a guard for the event (D11) whose raisers are all left out never runs from that event. Every step of `T_β(M, σ)` is a step of `T_β(M)`,
 and a counterexample of a scoped run is a behaviour of `T_β(M)`. `--entity` removes no action; it selects which
 checks run. Every verdict of a scoped run is a verdict of `T_β(M, σ)`, and the `OK:` line
 says `in the selected scope`. The definitions below are stated for `T_β(M)` and apply to
 `T_β(M, σ)` unchanged. Theme (b) cites D24 for what a proof under a scope covers (claim B2).
+
+That a counterexample of a scoped run is a behaviour of `T_β(M)`, and that every verdict of
+a scoped run is one of `T_β(M, σ)`, hold as far as the scoped build returns
+`T_β(M, σ)` (claim [I1](./claims.md#0-the-build)), and so with two exceptions. First, where
+the build departs from D11 (the paragraph after D11's clauses), a scope can make it depart
+where the whole build does not: the scoped system then has other steps than `T_β(M, σ)`, and
+both an `ok` that `T_β(M, σ)` does not give and a finding it does not have are possible.
+Second, a scoped build reports no error of a left-out use case's actions, since it does not
+build them (`build/actions.rs::usecase_actions`), and can make a counter where the whole
+build reports `UncountedTrigger` (D11); so a scoped build can report no error where the
+whole build reports one. This document defines no `T_β(M, σ)` then, and nothing refuses the
+run: it prints verdicts, `in the selected scope`, of the system it built. The range of
+`--int-range-max` a proof under a scope prints is likewise that of the scoped build's errors
+(`cli/src/prove.rs::int_range` builds at the run's scope), so it can hold a bound at which
+the whole model does not build.
 
 *Implemented by* `select.rs::Scope`, passed to `TransitionSystem::build`; a left-out raiser's
 last step is read from the use case actions of the whole model

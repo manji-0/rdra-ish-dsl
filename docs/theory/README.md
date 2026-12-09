@@ -19,8 +19,8 @@ abbreviations of the [claims inventory](./claims.md#how-to-read-a-row): `core/` 
 ## What the verifier guarantees
 
 A model `M` at bounds `β` denotes a transition system `T_β(M)`, defined from the model's
-text in [semantics.md](./semantics.md) (D1 to D13; D24 under a scope). `check` and `verify`
-decide its rules and properties and print one verdict per check: `ok`, `counterexample` (`violated` on the lines BFS alone decides),
+text in [semantics.md](./semantics.md) (D1 to D13; D24 under a scope). `verify`
+decides its rules and properties and prints one verdict per check (`check` reports a broken rule as an error with its counterexample, prints no line for a rule that holds, and decides no temporal property: it prints a note that names `verify`): `ok`, `counterexample` (`violated` on the lines BFS alone decides),
 `not decided`, or, on the lines of `verify --prove`, `proved`, `unproved`, `out of scope`, `refuted` or `escalated`; a fault of the tool itself is `tool_error`
 ([semantics.md, D23](./semantics.md#d23)). Every engine reads the one system the build
 returns, so every guarantee below is about that system, and is about `T_β(M)` exactly when
@@ -28,8 +28,9 @@ the build implements the definition (claim [I1](./claims.md#0-the-build)).
 
 ### The model and its system
 
-- **The build implements the definition** for every model, bound and scope at which it
-  reports no error (I1). The build refuses what it cannot encode faithfully: a column domain
+- **The build implements the definition** for every model, bound and scope at which neither
+  the whole model's build nor the scoped one reports an error (I1; the claim has no proof as
+  a whole, and its open gap names where the build is known to depart). The build refuses what it cannot encode faithfully: a column domain
   of more than 256 values (`DomainTooLarge`), a state past the bits a packed state addresses
   (`StateTooWide`), and an action that writes one `(var, param)` twice
   (`ConflictingEffects`). Evidence: per-construct readings, the hand-written corpus headers,
@@ -369,9 +370,9 @@ documents arrive at them from their own side.
    `proved` at `m + 1` and `m + 3` (I1, B1). The subset holds single-entity writes, keys
    with their owners, delete guards and key rules, a child and its parent written in one
    step, guards on related rows, quantifiers, `chooses` and variations, copies from a row the
-   step writes or its key's parent, split use cases, `.along` guards and `after` assertions. It
-   leaves out APIs (`invokes`), triggers, `@unique`, multi-entity rules, the clock, links, a
-   copy from another row, N:M keys and `@soft_delete`, and with them every large sample: of `samples/`
+   step writes or its key's parent, split use cases, `.along` guards and `after` assertions. Among
+   what it leaves out are APIs (`invokes`), triggers, `@unique`, `@derived`, `drives`, `.role`, multi-entity rules, the clock, links, a
+   copy from another row, N:M keys and `@soft_delete` (the Evidence cell of row I1 has the list), and with them every large sample: of `samples/`
    only some files of `formal-verification`, the one of `formal-verification-fail`, and the first four steps of `incremental-order` are in it. On that subset every unreduced run holds every
    printed trace and
    lasso to it and, with at most 1,024
@@ -461,10 +462,18 @@ not a bound on what exists.
   columns are numbers, and the slots and Int range per entity, and read a native state by
   the vars' names and
   `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
-  of error diagnostics. A one-step use case that several tracked events trigger and that
-  raises an event raises it from its last `_by_<Ev>` copy alone when the build made the
-  copies before it applied the raise, and the other copies raise nothing
-  ([semantics.md, D11](./semantics.md#d11)).
+  of error diagnostics. For a one-step use case that an event triggers and that raises an
+  event, the build departs from D11 by the order in which it takes the handlers the scope
+  keeps, which the events' ids give ([semantics.md, D11](./semantics.md#d11)): one that
+  several tracked events trigger raises from its last `_by_<Ev>` copy alone when the build
+  made the copies before it applied the raise, and the other copies raise nothing; one with
+  a `Triggered` row of a mark entity of the event it raises sets the latch on that row or
+  not, and a restriction to a cone that keeps the latch and drops the row's parameter panics, a tool error with no verdict;
+  and a counted edge it raises is refused (`UncountedTrigger`) or counts. A scope takes
+  handlers out of that order, so a scoped run can print an `ok`, or a deadlock, that
+  `T_β(M, σ)` does not give where the whole run is right. A scoped build can also report no
+  error where the whole build reports one (it builds no action of a left-out use case); no
+  `T_β(M, σ)` is defined then, and the run still prints verdicts in the selected scope.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
   `ON DELETE CASCADE` / `SET NULL` / `SET DEFAULT`, so a rule over the children can be `ok`
@@ -694,8 +703,11 @@ not a bound on what exists.
 - **T2.** The traces of a property cone's earlier TLC runs (the cone's once `_Full` ran, either
   once `_WF` ran), of a safety cone's several-worker run that a one-worker run replaces, and
   of a state model's run are not replayed.
-- **T5.** The 26 `VERIFY_FALLBACK` cones meet TLC at 1 instance only, and oidc-auth's browser
-  flow at 2 instances rests on the native checker alone; whether an entity cone of the other
+- **T5.** The 26 `VERIFY_FALLBACK` cones meet TLC at 1 instance only in the sample
+  comparison. For the 13 of oidc-auth, `verify --with-tlc` in CI runs at 1 instance only too,
+  so oidc-auth's browser
+  flow at 2 instances rests on the native checker alone; of the other 13, by the code, it
+  runs TLC at 2 instances on the 5 invariant and `after` cones only, and whether an entity cone of those
   roots shares its variables with an invariant's cone, and so meets TLC there, is open.
 - **T6.** TLC's deadlock check is one-sided.
 - **T7.** Each corpus header checks only the model it names.
@@ -740,7 +752,10 @@ not a bound on what exists.
 - **F2.** No argument; the inputs are finite.
 - **F3.** One probe per name and context; a reference replaced by another declared name, which
   resolves wrongly, is not probed, nor is a name of the refined model in a
-  `refines(..).maps(low, high)`, which `rdra-ish refines` resolves.
+  `refines(..).maps(low, high)`, which `rdra-ish refines` resolves. The claim does not hold
+  for a name in an argument of a chain call the analysis reads for its presence alone, among
+  them `.lemma(...)`, `.apart(...)` and `.optional(...)`: an undeclared name there draws no
+  diagnostic, and no corpus case or sample has one.
 - **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check.

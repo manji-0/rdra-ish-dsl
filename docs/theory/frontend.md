@@ -98,7 +98,7 @@ panic or a hang.
 **Claim.** In an error-free model, replacing any occurrence of a declared name or column outside
 its own declaration by a name nothing declares makes `build_model` report an error or a warning.
 
-**Argument.** Every reference the front end reads goes through a lookup that reports a miss. A chain call that reads no argument, `.global()` on a rule or a property, refuses any argument (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). The
+**Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). Other chain calls are read for their presence alone and refuse no argument, among them `.lemma()` on a rule (`analysis/constraint/guards.rs::mark_lemma`), `.apart()` on a write (`analysis/predicate_process/mod.rs::process_predicate`) and `.optional()` on a `relate` (`analysis/fk.rs::relation_options`): a name written there is not looked up, an undeclared one draws no diagnostic, and the claim does not hold for it (Threats to validity). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
@@ -215,6 +215,11 @@ deep embedding, whose models name entities by index.
   `refines(..).maps(low, high)` is not probed: it names the refined model, which the front end
   does not read and `rdra-ish refines` resolves (`RefinesUnknownName`). A name replaced by one nothing declares is the only
   mutation; a name replaced by another declared name (a wrong reference that resolves) is not
-  probed.
+  probed. A name in an argument of a chain call the analysis reads for its presence alone,
+  among them `.lemma(...)`, `.apart(...)` and `.optional(...)`, is not looked up: `check`
+  accepts `forbidden(...).lemma(X)`, `creates(UC, E).apart(X)` and
+  `relate(A, B, N:1).optional(X)` with an `X` nothing declares, without a diagnostic, so
+  claim F3 does not hold there; no corpus case or sample writes such an argument, so no
+  probe meets it.
 - **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
   path is not covered.

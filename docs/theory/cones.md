@@ -162,7 +162,12 @@ every guard whose reads are in `W` except a copy guard whose target is outside `
 that names a dropped parameter other than a freed entity's `New` one, and every parameter except a `New` parameter on an entity whose
 existence is outside `W`, a `Triggered` parameter whose mark is outside `W` (its guards go with
 it), and a parameter on an entity neither kept nor stubbed. A cone has no stub: by (C4) the
-parent of every owner in `W` has its existence in `W`.
+parent of every owner in `W` has its existence in `W`. The renumbering of the parameters
+(`restrict.rs::drop_params`, `::renumber_by`) takes it that no kept effect names a dropped
+parameter, and panics on one. One built system breaks that: where the build sets a latch on
+a handler's `Triggered` row (a departure from D11,
+[semantics.md](./semantics.md#d11)), a `W` that holds that latch and not the mark the
+parameter reads stops the command as a tool error.
 
 **What every run checks of a cone.** `cone_check.rs::TransitionSystem::cone_faults` checks
 each cone `target_cone`, `property_cone` and `exact_target_cone` return: `σ ⊆ W`, (C1)–(C4)
