@@ -364,12 +364,14 @@ pub(crate) enum Commands {
         /// along the traces. It uses no type of the domain code
         #[arg(long, requires = "conformance", conflicts_with_all = ["code", "probe", "verus", "seal"])]
         adapter: bool,
-        /// [experimental] --lang ts or rust with --conformance and -o: also write to FILE a
+        /// [experimental] --lang ts, rust or go with --conformance and -o: also write to FILE a
         /// model-based property test (docs/design/pbt-conformance.md), for fast-check in
         /// TypeScript, for proptest with proptest-state-machine in Rust (a module beside the
-        /// domain module, `#[cfg(test)] mod`, which reads it as `super::<stem of -o>`). The model
-        /// is the generated core over an in-memory store; the test runs the traces, then
-        /// generated calls with several rows per entity, each checked by the harness. FILE goes
+        /// domain module, `#[cfg(test)] mod`, which reads it as `super::<stem of -o>`), for
+        /// pgregory.net/rapid in Go (a `_test.go` file in a `<pkg>_test` package under the
+        /// go.mod). The model is the generated core over an in-memory store; the test runs the
+        /// traces, then generated calls with several rows per entity, each checked by the
+        /// harness. For ts and rust, FILE goes
         /// in the directory of -o. The domain code does not change
         #[arg(long, value_name = "FILE", requires_all = ["conformance", "out"], conflicts_with_all = ["code", "probe", "verus", "seal", "adapter", "check"])]
         pbt: Option<PathBuf>,

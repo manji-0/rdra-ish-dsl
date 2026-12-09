@@ -160,30 +160,12 @@ fn rust_pbt_covers_run_marks_and_lists_of_related_rows() {
     );
 }
 
-/// `--pbt` takes TypeScript and Rust, not Go; for Rust, `-o` names the module the test reads.
+/// For Rust, `-o` names the module the `--pbt` test reads.
 #[test]
-fn rust_pbt_takes_a_module_name_and_go_is_refused() {
+fn rust_pbt_takes_a_module_name() {
     let dir = scratch("flags");
     let model = fixtures().join("conformance.rdra");
     let traces = dir.join("t.txt");
-    let go = rdra(&[
-        "codegen".as_ref(),
-        model.as_os_str(),
-        "--lang".as_ref(),
-        "go".as_ref(),
-        "--conformance".as_ref(),
-        traces.as_os_str(),
-        "-o".as_ref(),
-        dir.join("domain.go").as_os_str(),
-        "--pbt".as_ref(),
-        dir.join("pbt.go").as_os_str(),
-    ]);
-    assert_eq!(go.status.code(), Some(2), "{}", text(&go));
-    assert!(
-        text(&go).contains("--pbt is for --lang ts and --lang rust only"),
-        "{}",
-        text(&go)
-    );
     // Not an identifier, a keyword, a file that is no sibling module, the test's own name.
     for (out, test) in [
         ("my-domain.rs", "pbt.rs"),

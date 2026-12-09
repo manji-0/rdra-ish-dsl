@@ -149,6 +149,27 @@
       # 0.9.0 turns on proptest's `fork` and `timeout`, which bring tempfile, rustix and
       # windows-sys. Nothing is vendored in the repository.
       proptestFor = pkgs: pkgs.rustPlatform.importCargoLock { lockFile = ./nix/proptest/Cargo.lock; };
+      # pgregory.net/rapid for the experimental Go `codegen --pbt` test (tests/codegen_pbt_go.rs,
+      # docs/design/pbt-conformance.md): a Go module proxy directory holding the one module zip,
+      # pinned by hash, which the test reads through GOPROXY=file://... with no network. rapid
+      # has no dependencies. The .mod file is the proxy's, byte for byte: the test's go.sum pins
+      # it as well as the zip.
+      rapidFor =
+        pkgs:
+        let
+          zip = pkgs.fetchurl {
+            url = "https://proxy.golang.org/pgregory.net/rapid/@v/v1.3.0.zip";
+            hash = "sha256-uYwXH4VxwLfUlqqblLmEczmn+mwAVOtt3obJ+xO4dLI=";
+          };
+        in
+        pkgs.runCommand "rapid-1.3.0-goproxy" { } ''
+          d=$out/pgregory.net/rapid/@v
+          mkdir -p $d
+          cp ${zip} $d/v1.3.0.zip
+          printf 'module pgregory.net/rapid\n\ngo 1.23\n' > $d/v1.3.0.mod
+          printf '{"Version":"v1.3.0","Time":"2026-03-30T15:56:16Z"}\n' > $d/v1.3.0.info
+          echo v1.3.0 > $d/list
+        '';
     in
     {
       packages = forAllSystems (pkgs: {
@@ -237,6 +258,9 @@
 
           # The vendored crates tests/codegen_pbt_rust.rs builds its proptest crate from.
           RDRA_PROPTEST = "${proptestFor pkgs}";
+
+          # The Go module proxy directory tests/codegen_pbt_go.rs reads rapid from.
+          RDRA_RAPID = "${rapidFor pkgs}";
 
           # A GOROOT from the user's shell (a version manager's Go, say) points the flake's
           # `go` at another toolchain's standard library, and the codegen build tests then

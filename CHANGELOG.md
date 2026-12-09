@@ -75,6 +75,15 @@
   that take run marks or related rows. 200 cases take 4.9 to 5.2 s, against 8.0 to 8.6 s,
   since the `enabled` step commits on a copy only the calls it prepared
   ([design](docs/design/pbt-conformance.md#reaching-deep-states)).
+- The experimental `--pbt` takes `--lang go`: `codegen --lang go --conformance <TRACES> -o
+  <FILE> --pbt <FILE>_test.go` writes the same property test for `pgregory.net/rapid`, in a
+  `<pkg>_test` package under the `go.mod` that names the domain package. It dot-imports the
+  domain package, which stays byte-identical and does not import rapid; rapid (v1.3.0, Go
+  1.25 or later) is a test dependency of the service module. The model port, the check order,
+  the case shapes and the `--replay -` command are the TypeScript test's. On the conformance
+  fixture's reference service it finds each of the four faults `check --code=run` passes in
+  50 of 50 seeds, within 12 cases at most, and shrinks each to 4 to 8 calls
+  ([design](docs/design/pbt-conformance.md#the-go-port)).
 - `verify`'s symbolic engine learns each T action of a reduced cone whose steps can move the
   class on its own reads, and reads the class part of its moves off the reduction's rise
   table ([the recanon split](docs/design/symbolic-engine.md#the-recanon-split)). It asks far

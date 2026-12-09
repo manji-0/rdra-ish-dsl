@@ -12,7 +12,7 @@ attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the te
 ([Attributing a failure](#attributing-a-failure-service-or-core)). `check --code=run --pbt`
 runs the TypeScript test as a mode of the conformance run for a `[code.ts]` table that names
 a `pbt` file, and attributes a failing case itself ([In `check
---code=run`](#in-check---coderun)). Go (`pgregory.net/rapid` state machines) is not started.
+--code=run`](#in-check---coderun)).
 First measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then
 the model port also runs the actions it first left out: functions that take a list of related
 rows, and the steps of a use case split into transactions ([Lists of related rows and run
@@ -20,6 +20,10 @@ marks](#lists-of-related-rows-and-run-marks)). The generator now creates rows in
 id order ([Ids in the model's order](#ids-in-the-models-order)) and takes cases further into
 the lifecycle ([Reaching deep states](#reaching-deep-states)). The results below were
 measured again after that change, against `dcd57918` with the same versions.
+
+The Go port, `codegen --lang go ... --pbt <FILE>_test.go` with `pgregory.net/rapid` v1.3.0,
+is experimental as well ([The Go port](#the-go-port)). It was measured against `32e39802`
+with Go 1.26.
 
 ## Summary
 
@@ -724,6 +728,83 @@ port's run of the traces. Cases are drawn with 1 to 64 steps, uniform, where fas
 default leans short; a case has at least one step, because proptest-state-machine 0.9.0
 panics (a subtraction overflow) on a sequence of length 0.
 
+### The Go port
+
+<!-- derived-from #design -->
+
+`codegen --lang go --conformance <TRACES> -o <FILE> --pbt <FILE>` writes the same test for
+[`pgregory.net/rapid`](https://pkg.go.dev/pgregory.net/rapid) (decision 5). The design is
+the TypeScript one, and the generated file follows it part for part:
+
+- **Where it lives.** `FILE` is a `_test.go` file in any directory under the `go.mod` that
+  names the domain package's import path, usually the service's. Its package is
+  `<pkg>_test`, `<pkg>` being the package clause of another `.go` file there (or `--package`
+  beside `-o`). It dot-imports the domain package, so the model port, the abstraction and
+  the argument parsers the harness keeps unexported are printed again in the test, from the
+  same printers, and name the domain's types unqualified. The domain package is the same
+  bytes with and without `--pbt` and does not import rapid: rapid is a test dependency of
+  the service module only.
+- **The model port.** `ModelPort` embeds `UnimplementedConformancePort` and implements
+  every `Prepare<UC>` and `Commit<UC>` over an in-memory store, with the check order of
+  [Refusal kinds](#refusal-kinds): the rows (`NotFound`, `-` where an action loads more
+  than one row), the core, then the raise and the run mark, which refuse with `-`. Run
+  marks and lists of related rows are those of [Lists of related rows and run
+  marks](#lists-of-related-rows-and-run-marks); an id created again is refused with `-`.
+- **Cases.** A case starts on a trace prefix, then draws `call`, `enabled` and `interleave`
+  steps (weights 4, 8, 1) through `t.Repeat`; `enabled` picks among the least-run actions
+  and only the calls whose created ids are next in the model's order ([Ids in the model's
+  order](#ids-in-the-models-order)). Each case is a traces file that `Conform` checks.
+- **Running it.** `Pbt(t, newPort, traces, opts)` runs the model port's self-check and the
+  traces through `Conform`, then `rapid.Check`. rapid shrinks a failing case itself; the
+  test prints the shrunk case and its `rdra-ish codegen <MODEL> --replay - <<'RDRA_CASE'`
+  command. `PbtRun` returns the same as a `PbtReport`, and `PbtCases` is the case generator
+  alone. `RDRA_PBT_SEED` and `RDRA_PBT_RUNS` set the seed and the run count; rapid's fail
+  files are not written.
+
+Differences from the TypeScript test:
+
+- The run count defaults to rapid's 100, not 200. A case takes rapid's step count (30 on
+  average) under the same cap of 64 steps.
+- A test that plants a bug "in the core" plants it in the model port's store. A Go service
+  cannot take a core other than the package's, so the planted bug is the store's; `--replay`
+  attributes it to `core` all the same, as it covers the generated core and the model
+  port's store.
+
+**Measured.** The same faults as in [Measurements](#measurements), in Go:
+`tests/fixtures/codegen/go_service/service.go` around `conformance.rdra`, its `FAULT`
+values, and the four of `go_service/pbt_faults_test.go`.
+`go_service/pbt_measure_test.go` made the table: 50 rapid seeds of up to 300 cases, the
+traces skipped for the property column, as for TypeScript. The traces column is the
+first failing trace of `Conform`.
+
+| Fault | Traces | Found by the property | Cases to find (p50 / p90 / max) | Shrunk case, calls (p50 / max) | Time per seed (p50) |
+|---|---|---|---|---|---|
+| none | pass | 0 / 50 | | | 81 ms (300 cases) |
+| `skip-core` | fail, 6 | 50 / 50 | 1 / 1 / 2 | 2 / 2 | 21 ms |
+| `drop-row` | fail, 8 | 50 / 50 | 1 / 2 / 4 | 3 / 4 | 69 ms |
+| `accept-disabled` | fail, 10 | 50 / 50 | 2 / 4 / 8 | 4 / 4 | 228 ms |
+| `unconditional` | fail, 1 | 50 / 50 | 2 / 4 / 7 | 2 / 2 | 77 ms |
+| `missing-not-enabled` | fail, 1 | 50 / 50 | 1 / 2 / 2 | 1 / 1 | 4 ms |
+| `store-fails` | fail, 1 | 50 / 50 | 2 / 4 / 7 | 2 / 2 | 65 ms |
+| `constant-observe` | fail, 3 | 50 / 50 | 1 / 1 / 2 | 1 / 1 | 13 ms |
+| `ignore-id` | pass | 50 / 50 | 1 / 2 / 2 | 2 / 5 | 11 ms |
+| **`cancel-by-customer`** | **pass** | 50 / 50 | 2 / 6 / 12 | 7 / 8 | 591 ms |
+| **`one-order-per-customer`** | **pass** | 50 / 50 | 1 / 2 / 5 | 4 / 5 | 63 ms |
+| **`idempotency-by-time`** | **pass** | 50 / 50 | 2 / 8 / 11 | 5 / 6 | 247 ms |
+| **`long-history`** | **pass** | 50 / 50 | 1 / 4 / 6 | 6 / 6 | 353 ms |
+
+The traces pass the four bold faults, as in TypeScript, and the property finds each in
+every seed, within 12 cases. The time of a failing seed is mostly rapid's shrinking (about
+1,000 to 9,000 shrink steps): finding takes a few milliseconds. Every shrunk counterexample
+of the four replays through `Conform` and gets `verdict: service` from `--replay`.
+
+Sampled cases are runs of the model: 30 cases each of `conformance.rdra`, `commit.rdra`,
+`replay/reserved.rdra`, `replay/event-first.rdra`, `replay/mark-first.rdra` and
+`offsets.rdra`, 40 of ec-site and 100 of clinic-ops (`--conformance-states 4096`, 9,181
+traces) all get `verdict: service`. The 100 clinic-ops cases run 64 of its 90 actions. The
+model port passes its traces and 100 cases at seed 7 on each; on clinic-ops that run takes
+2.6 s.
+
 ## Coverage trade-offs
 
 - **Completeness against reach.** The traces prove H2 at one row and none past it. The
@@ -790,6 +871,20 @@ proptest-state-machine turns on proptest's `fork` and `timeout`, which bring tem
 rustix and windows-sys. The repository holds only the lock. The test crates share one target
 directory, so proptest compiles once a run (about 3 s on 4 cores).
 
+`codegen_pbt_go.rs` runs its flag checks and the "domain package unchanged" check always.
+Its Go part (gofmt, `go vet` and a build of the test file, the model port and the reference
+services, one fault the traces miss, one they catch, a bug in the model port's store, and
+the model ports of the replay fixtures, `offsets.rdra` and ec-site) runs only when
+`RDRA_RAPID` names a Go module proxy directory holding rapid. Otherwise it prints
+`skipped:`, and `RDRA_REQUIRE_RAPID=1`, which CI's test steps set, turns the skip into a
+failure. The flake fetches rapid's module zip from proxy.golang.org with `fetchurl` and a
+hash, and writes it with its `.mod`, `.info` and `list` into a proxy directory in the store,
+which the dev shell exports as `RDRA_RAPID`. The test reads it with
+`GOPROXY=file://$RDRA_RAPID` and `GOSUMDB=off`, and its `go.sum` pins the zip and the
+`.mod`. rapid has no dependencies; v1.3.0 needs Go 1.25 or later (`testing/synctest`). The
+tests that build Go are on the slow list, as the other Go build tests are: a pull request
+that touches codegen runs them.
+
 ## Decisions for the owner
 
 1. **Keep the prototype, and on which terms.** The options are to merge it behind
@@ -809,13 +904,20 @@ directory, so proptest compiles once a run (about 3 s on 4 cores).
    made there are left for the owner to confirm: off unless `--pbt` is given, every verdict
    fails the run, 200 cases and seed 0 by default.
 5. **Next languages.** Rust is done ([The Rust port](#the-rust-port)): proptest and
-   proptest-state-machine, a dev-dependency of the service, not of the core. Go with
-   `pgregory.net/rapid` is next. The design is the same: a model port printed in the
+   proptest-state-machine, a dev-dependency of the service, not of the core. The design is the same: a model port printed in the
    language, steps written as traces, and the existing `conform` / `Conform`. Open for the
    owner: the Rust test as a module reading `super::<stem of -o>` (the other option is
    to make the harness's abstraction public under a flag, which changes the domain module),
    and proptest-state-machine's dependency weight (it turns on proptest's `fork`; a
    hand-written shrinker over `proptest` alone would avoid it).
+
+   Go is done as well ([The Go port](#the-go-port)). Open for the owner: the test file
+   dot-imports the domain package, which keeps the model port's printers shared with the
+   harness but puts the domain's names in the test package's scope (a service test that
+   declares the same name fails to build; the generated names start with `pbt` or are the
+   harness's own). The other option is a qualified import, which needs a second printer for
+   every type the port names. Recommendation: keep the dot import while the port is
+   experimental.
 6. **The prototype's gaps.** Decided and done: the model port covers related-row lists
    and run marks (clinic-ops: 5 of 90 actions), as [Lists of related rows and run
    marks](#lists-of-related-rows-and-run-marks) describes, and generated cases reach them

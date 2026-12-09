@@ -184,13 +184,12 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
             )
             .chain(["--replay", "-"].into_iter().map(str::to_string))
             .collect();
-        write_pbt(
-            path,
-            out,
-            lang,
-            generated.domain.as_ref(),
-            &replay.join(" "),
-        )?;
+        let replay = replay.join(" ");
+        if lang == Lang::Go {
+            write_go_pbt(path, out, args.package, generated.domain.as_ref(), &replay)?;
+        } else {
+            write_pbt(path, out, lang, generated.domain.as_ref(), &replay)?;
+        }
     }
     Ok(())
 }
@@ -267,6 +266,108 @@ fn write_pbt(
         }
     };
     write_file(path, &text)
+}
+
+/// Writes the Go property test of `--pbt` to `path`, a `_test.go` file, or says why it cannot.
+/// The test dot-imports the domain package `out` by its import path, the module of the `go.mod`
+/// above it and the directory under that; its own package is `<pkg>_test`, where `<pkg>` is the
+/// domain's `package` beside `-o`, else the package clause of a Go file of its directory, else
+/// the directory's name. `replay` is as for [`write_pbt`].
+fn write_go_pbt(
+    path: &Path,
+    out: &Path,
+    package: &str,
+    domain: Option<&DomainModel>,
+    replay: &str,
+) -> Result<()> {
+    let Some(domain) = domain else {
+        bail!("--pbt needs the Go code");
+    };
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !name.ends_with("_test.go") {
+        bail!("--pbt: name the Go test file *_test.go, so that rapid stays a dependency of the tests only");
+    }
+    let dir = |p: &Path| {
+        let parent = p.parent().filter(|d| !d.as_os_str().is_empty());
+        dunce::canonicalize(parent.unwrap_or(Path::new("."))).ok()
+    };
+    let (Some(domain_dir), Some(test_dir)) = (dir(out), dir(path)) else {
+        bail!("--pbt: the directories of -o and of the test must exist");
+    };
+    let Some((root, module)) = domain_dir.ancestors().find_map(|d| {
+        let text = std::fs::read_to_string(d.join("go.mod")).ok()?;
+        let module = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("module "))?;
+        Some((d.to_path_buf(), module.trim().trim_matches('"').to_string()))
+    }) else {
+        bail!("--pbt: no go.mod above -o names the domain package's import path; write the module's go.mod first");
+    };
+    let import = domain_dir
+        .strip_prefix(&root)
+        .ok()
+        .into_iter()
+        .flat_map(|rel| rel.components())
+        .fold(module, |path, c| {
+            format!("{path}/{}", c.as_os_str().to_string_lossy())
+        });
+    let base = if test_dir == domain_dir {
+        package.to_string()
+    } else {
+        go_package_of(&test_dir, &name).unwrap_or_else(|| {
+            test_dir
+                .file_name()
+                .map(|n| {
+                    n.to_string_lossy()
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                        .collect()
+                })
+                .unwrap_or_else(|| "main".to_string())
+        })
+    };
+    let package = format!("{}_test", base.trim_end_matches("_test"));
+    let text = match rdra_ish_emit::codegen::go_pbt::generate(domain, &import, &package, replay) {
+        Ok(pbt) => {
+            for line in &pbt.left_out {
+                eprintln!("warning: --pbt leaves out {line}");
+            }
+            pbt.text
+        }
+        Err(reasons) => {
+            for r in &reasons {
+                eprintln!("  {r}");
+            }
+            bail!(
+                    "--pbt does not cover this model ({} reason(s) above); the ordinary output is unaffected",
+                    reasons.len()
+                );
+        }
+    };
+    write_file(path, &text)
+}
+
+/// The package clause of a Go file in `dir` other than `skip`: a non-test file's first, else a
+/// test file's.
+fn go_package_of(dir: &Path, skip: &str) -> Option<String> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "go")
+                && p.file_name().is_some_and(|n| n.to_string_lossy() != skip)
+        })
+        .collect();
+    files.sort_by_key(|p| (p.to_string_lossy().ends_with("_test.go"), p.clone()));
+    files.iter().find_map(|p| {
+        let text = std::fs::read_to_string(p).ok()?;
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix("package "))
+            .map(|n| n.trim().to_string())
+    })
 }
 
 /// Writes the Verus crate of `--verus` into `dir`, or says why the model is outside it.
