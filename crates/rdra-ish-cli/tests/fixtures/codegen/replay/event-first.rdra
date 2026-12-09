@@ -1,6 +1,6 @@
-// Fixture of tests/codegen_replay.rs: Archive runs on the raise of EvTagged on its order, and
-// its condition Big refuses an order of qty 1. A call on an order no raise names breaks both:
-// the event is checked first, so NotEnabled is the model's answer too.
+// Fixture of tests/codegen_replay.rs and tests/codegen_pbt.rs: Archive runs on the raise of
+// EvTagged on its order, and its condition Big refuses an order of qty 1. A call on an order no
+// raise names breaks both, and the model's traces refuse it with Big's kind, Rejected.
 entity Order "O" {
   id: Int @pk
   qty: Int @default("1")

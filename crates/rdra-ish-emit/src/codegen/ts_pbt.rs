@@ -594,8 +594,9 @@ fn print_actions(
             }
         }
         let one_row = m.rows.len() == 1 && m.event.is_none() && m.marks.is_empty();
+        let event = m.event.is_some();
         out.push_str(&format!(
-            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
+            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n    event: {event},\n  }},\n",
             string_literal(&m.action),
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
@@ -727,6 +728,8 @@ type $Action = Readonly<{
   commit: (m: ModelPort, w: unknown) => Promise<d.Result<void, unknown>>;
   /** Whether the action loads exactly one row: its NotFound is compared, as the traces do. */
   oneRow: boolean;
+  /** Whether the call names an event: its refusals are not compared by kind. */
+  event: boolean;
 }>;
 
 "#;
@@ -1116,9 +1119,16 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
   return (await $runs(m, varied)) ? varied : call;
 }
 
-/** The kind a refusal must have: `-` (any) for a missing row of an action that loads several, which a service may load in another order. */
+/**
+ * The kind a refusal must have: `-` (any) for a missing row of an action that loads several,
+ * which a service may load in another order, and for any refusal of a call that names an
+ * event. Past one row per entity the raise, its ids and the rows can each refuse the call, and
+ * neither the model's functions (which the traces follow) nor the model port (which checks the
+ * raise first) fix the order a service checks them in.
+ */
 function $refusal(call: readonly string[], kind: string): string {
-  return kind === "NotFound" && !$action(call).oneRow ? "-" : kind;
+  const a = $action(call);
+  return a.event || (kind === "NotFound" && !a.oneRow) ? "-" : kind;
 }
 
 /**

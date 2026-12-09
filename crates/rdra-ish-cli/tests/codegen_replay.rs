@@ -240,11 +240,12 @@ fn a_created_row_the_seed_refers_to_keeps_its_id() {
     }
 }
 
-/// A call whose event no raise names is refused for it first, as the model port checks:
-/// `NotEnabled` fits even where the functions alone refuse it for a condition. Where the raise
-/// is held, only the functions' kind fits.
+/// A call whose event no raise names, and whose functions refuse it for a condition, has the
+/// functions' kind, as the model's own traces write it; `NotEnabled`, the answer of a store
+/// that checks the raise first (the model port among them), is not the model's. Generated
+/// cases therefore write such refusals with any kind (`codegen_pbt.rs`).
 #[test]
-fn a_raise_the_state_lacks_refuses_first() {
+fn a_refusal_without_its_raise_has_the_functions_kind() {
     let model = fixtures().join("replay/event-first.rdra");
     let first = replay_on(&model, &fixtures().join("replay/event-first.txt"));
     assert_eq!(
@@ -253,9 +254,13 @@ fn a_raise_the_state_lacks_refuses_first() {
         "{}",
         text(&first)
     );
-    let held = replay_on(&model, &fixtures().join("replay/event-held.txt"));
-    let shown = text(&held);
-    assert_eq!(verdict(&held), ("core".to_string(), Some(1)), "{shown}");
+    let raise_first = replay_on(&model, &fixtures().join("replay/event-raise-first.txt"));
+    let shown = text(&raise_first);
+    assert_eq!(
+        verdict(&raise_first),
+        ("core".to_string(), Some(1)),
+        "{shown}"
+    );
     assert!(
         shown.contains("the model refuses it with Rejected, not NotEnabled"),
         "{shown}"

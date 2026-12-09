@@ -433,9 +433,12 @@
 
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the
   model refuses even alone, such as a create of an id in use; it writes that call's refusal.
-  `codegen --replay` takes `NotEnabled` for a call whose event the state holds no raise of,
-  where the functions alone refuse it for a condition or a link: the model port checks the
-  event first. Both made `--replay` say `core` for a correct model port on deeper cases.
+  It writes a refusal of a call that names an event with any kind (`X -`): past one row per
+  entity the model port checks the raise first, while `--replay` and the traces take the
+  functions' kind, and the core checks the event's ids. Both made `--replay` say `core` for
+  a correct model port on deeper cases. Still open: on a model whose triggered use case has a
+  condition, the model port fails its own traces there
+  ([design](docs/design/pbt-conformance.md#decisions-for-the-owner), 7).
 - `--memory` bounds the memos the loop marks of a symbolic S partition keep across their
   rounds. They were held outside the pool: 1.5 GiB of tables on clinic-ops at `--entity
   Charge --instance-count 3`. They are now charged as the partition's stores are, and where

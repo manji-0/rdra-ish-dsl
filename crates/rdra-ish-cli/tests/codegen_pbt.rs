@@ -542,6 +542,30 @@ fn the_model_port_of_a_domain_sample_passes_its_traces() {
     assert_eq!(model["runs"], 100, "{model}");
 }
 
+/// A use case an event triggers, whose condition also refuses the call. Past one row per
+/// entity, the raise, its ids and the rows can each refuse a call that names an event, in an
+/// order neither the functions nor the model port fix: generated cases write such refusals
+/// with any kind (`X -`), and replay to the service.
+#[test]
+fn generated_refusals_of_a_triggered_use_case_take_any_kind() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("event-first");
+    let model = fixtures().join("replay/event-first.rdra");
+    project(&model, &dir, &modules);
+    let ran = sampled_cases_replay(&dir, &model, 20);
+    assert!(
+        ran.lines().any(|l| l.starts_with("X - Archive ")),
+        "no generated case refuses Archive"
+    );
+    assert!(
+        !ran.lines()
+            .any(|l| l.starts_with("X ") && !l.starts_with("X - ") && l.contains(" Archive ")),
+        "a generated refusal of Archive has a kind"
+    );
+}
+
 #[test]
 fn the_model_port_of_additions_passes_its_traces() {
     let Some(modules) = fast_check() else {
