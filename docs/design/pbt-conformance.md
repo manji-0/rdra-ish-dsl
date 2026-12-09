@@ -10,8 +10,8 @@ Status: design study and prototype. The prototype is `codegen --lang ts --confor
 proptest with proptest-state-machine ([The Rust port](#the-rust-port)). A failing case is
 attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
 ([Attributing a failure](#attributing-a-failure-service-or-core)). `check --code=run --pbt`
-runs the TypeScript or Rust test as a mode of the conformance run for a `[code.ts]` or
-`[code.rust]` table that names a `pbt` file, and attributes a failing case itself ([In `check
+runs the TypeScript, Rust or Go test as a mode of the conformance run for a `[code.ts]`,
+`[code.rust]` or `[code.go]` table that names a `pbt` file, and attributes a failing case itself ([In `check
 --code=run`](#in-check---coderun)).
 First measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then
 the model port also runs the actions it first left out: functions that take a list of related
@@ -519,7 +519,7 @@ release build: `check`, the domain, and, for a seed at a reached state, the BFS.
 <!-- constrained-by #attributing-a-failure-service-or-core -->
 
 `check --code=run --pbt[=N] [--pbt-seed <SEED>]` runs the property after the traces, for a
-`[code.ts]` or `[code.rust]` table that names a `pbt` file. The traces stay the first gate: the property runs
+`[code.ts]`, `[code.rust]` or `[code.go]` table that names a `pbt` file. The traces stay the first gate: the property runs
 only when the probe's run of the traces and the mutant self-check passed.
 
 - **The file.** `pbt = "<file>"` in `[code.ts]` names where `codegen --code` writes it. It is
@@ -955,7 +955,7 @@ that touches codegen runs them.
    cases it put outside the model are gone (1,800 of 1,800 sampled cases replay to
    `service`).
 4. **Where it runs.** Decided and done: a mode of `check --code=run`, `--pbt[=N]` with
-   `--pbt-seed`, run on the file `pbt` in `[code.ts]` or `[code.rust]` names ([In `check
+   `--pbt-seed`, run on the file `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]` names ([In `check
    --code=run`](#in-check---coderun)). The file also runs by itself, as before. The choices
    made there are left for the owner to confirm: off unless `--pbt` is given, every verdict
    fails the run, 200 cases and seed 0 by default.

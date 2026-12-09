@@ -278,7 +278,12 @@ impl Backend for GoBackend {
                 .iter()
                 .any(|m| l.contains(m))
         });
-        let old = all.lines().find(|l| l.contains("testing/synctest"));
+        // A Go older than rapid needs: the build cannot find the package, not a run's traceback.
+        let old = all.lines().find(|l| {
+            l.contains("testing/synctest")
+                && (l.contains("build constraints exclude all Go files")
+                    || l.contains("is not in std"))
+        });
         let (line, message, fix) = match (missing, old) {
             (Some(line), _) => (
                 line,
