@@ -35,6 +35,16 @@
   keeps and checks as a store must, and functions that take a list of related rows, which
   get every present row of the entity, as the model's quantifier ranges over them. Before,
   these were left out with a warning: 5 of 90 actions in clinic-ops.
+- Cases of the experimental `--pbt` test create rows with the ids the model gives them (the
+  lowest unused id of the entity), so a seed row that refers to a row not created yet names
+  the first one created. On clinic-ops (`--conformance-states 4096`), `--replay` put 133 of
+  300 sampled cases outside the model before, and puts none of 1,800 now. Cases also start on
+  a trace's calls, the `enabled` step picks among the actions the case has run least and
+  varies the values it held at their first, and a case takes up to 64 steps (enabled weight
+  8). In 1,800 clinic-ops cases, 87 of 90 actions run, against 23 before, among them all five
+  that take run marks or related rows. 200 cases take 4.9 to 5.2 s, against 8.0 to 8.6 s,
+  since the `enabled` step commits on a copy only the calls it prepared
+  ([design](docs/design/pbt-conformance.md#reaching-deep-states)).
 - `verify`'s symbolic engine learns each T action of a reduced cone whose steps can move the
   class on its own reads, and reads the class part of its moves off the reduction's rise
   table ([the recanon split](docs/design/symbolic-engine.md#the-recanon-split)). It asks far
@@ -421,6 +431,11 @@
 
 ### Fixed
 
+- The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the
+  model refuses even alone, such as a create of an id in use; it writes that call's refusal.
+  `codegen --replay` takes `NotEnabled` for a call whose event the state holds no raise of,
+  where the functions alone refuse it for a condition or a link: the model port checks the
+  event first. Both made `--replay` say `core` for a correct model port on deeper cases.
 - `--memory` bounds the memos the loop marks of a symbolic S partition keep across their
   rounds. They were held outside the pool: 1.5 GiB of tables on clinic-ops at `--entity
   Charge --instance-count 3`. They are now charged as the partition's stores are, and where
