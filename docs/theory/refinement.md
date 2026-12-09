@@ -28,7 +28,11 @@ theory), `proofs/lean/RdraIsh/RefinementProj.lean` (the projection instance),
 step), and each is listed in `proofs/lean/CheckAxioms.lean`. Code is cited as File.lean::name,
 relative to `proofs/lean/RdraIsh/`; a name cited without a file is in the namespace
 `Refinement`, `Refinement.Proj` for the projection instance, or `Refinement.Overlay` for the
-overlay instance. Each result has a statement, its hypotheses, a proof (P-full: every
+overlay instance. Rust paths are relative to `crates/rdra-ish-core/src/lifecycle/` unless they
+start with `cli/` (`crates/rdra-ish-cli/`), `core-root/` (`crates/rdra-ish-core/src/`) or
+`core/` (`crates/rdra-ish-core/src/lifecycle/` itself, as in the claims inventory); `proofs/`,
+`scripts/` and `crates/` are paths from the repository root, and a fixture named by its file
+alone is in `crates/rdra-ish-cli/tests/fixtures/refines/`. Each result has a statement, its hypotheses, a proof (P-full: every
 step is given), and its evidence.
 
 ## Contents
@@ -55,7 +59,7 @@ step is given), and its evidence.
 `I ⊆ S` and steps `s →a t` labelled by actions (`LTS.lean::LTS`, D13 of
 [semantics.md](./semantics.md)). `Reach(M)` is the set of states at the end of a finite trace
 from `I` (`LTS.Reach`, D14). The deep embedding gives each model `M` at bounds `β` such a
-system, `LocalSound.lean::namedLts`, with states `Deep.State` and steps labelled by use-case
+system, `Deep/LocalSound.lean::namedLts`, with states `Deep.State` and steps labelled by use-case
 name, so every theorem below applies to two deep models.
 
 **Step or stutter.** For `o ∈ Option(A)`, `s →o t` means `s →b t` when `o = some b` and
@@ -102,8 +106,8 @@ model (the issue's (A)); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and f
 variant (C). The theorems below turn (A), (B) and (C) into verdicts about `L`, so `L` need not
 be explored against `H`'s rules again.
 
-Two existing results are instances. The local check (`Local3Sound.lean::check3_sound`,
-`LocalSReach.lean::checkS_sound`;
+Two existing results are instances. The local check (`Deep/Local3Sound.lean::check3_sound`,
+`Deep/LocalSReach.lean::checkS_sound`;
 [local-check-two-rows.md](./local-check-two-rows.md), [local-check-splits.md](./local-check-splits.md)) relates a built system to its model step for step under
 an encoding: a refinement with an injective `f` and no stutters. A cone (Lemma 2 of
 [cones.md](./cones.md)) maps the steps outside the cone to stutters under the projection
@@ -695,7 +699,8 @@ every reached state, self-loops included, which is the check of Theorem R6 with
 `I = Reach(L)` (R6a): a move by an action of a use case mapped to `b` must have, among the
 moves `H`'s own successor function gives from `π(s)`, one by an action of `b` that reaches
 `π(t)`; a move of a stutter must have `π(t) = π(s)`. A search that stops at a cap decides
-nothing (`RefinesUndecided`).
+nothing by itself: with no invariant that establishes the refinement (below) it is the error
+`RefinesUndecided`.
 
 **Lemma P2 in the code.** A stutter whose write set (`action_writes`) holds no variable `π`
 reads meets condition (b) on every state, and its moves are not compared; the summary names
@@ -723,7 +728,9 @@ model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
 - an `after(b).assert(ψ)` (D17) that holds on `H` is printed `transferred: <name>: after b:
   holds, read through the mapping, after every step of <the use cases of L mapped to b> that
   changes the image (R3a)`. A step of `L` mapped to `b` that leaves the image unchanged is
-  not covered, as D17 does not cover such a step of `H`.
+  not covered, as D17 does not cover such a step of `H`. When no use case of `L` maps to `b`,
+  the line reads `transferred: <name>: after b: no use case of this model maps to b, so it says
+  nothing here (R3a)`.
 - a check `H` breaks is printed `not transferred: <name>: the refined model breaks it`, with
   `H`'s counterexample on stderr. Nothing follows for `L`: R4 maps traces of `L` into `H`, not
   back, so `L` may or may not break `P ∘ π`.
@@ -740,8 +747,15 @@ model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
   says. Its `can_reach` goals are printed `not transferred`: `can_reach` never transfers
   (`lost_canReach`), and is decided on `L` by `verify`.
 
-A search of `H` that stops at a cap transfers nothing it did not find broken, and a failed
-refinement transfers nothing. The exit status is the refinement's: a check `H` breaks is `H`'s
+A search of `H` that stops at a cap transfers nothing (a check it found broken is printed as
+broken, the others `not transferred` as undecided on the refined model; an `eventually` or
+`leads_to`, broken or not, is `not transferred` for a reason of its own where one comes
+first: no variant, a stopped search of `L`, a variant a step does not lower, or a mapped
+step that leaves the image unchanged), and a failed
+refinement transfers nothing, nor does an overlay that does not run (`RefinesNeverRuns`,
+`RefinesStuck`): `transfer: none`. The transfer does not change the exit status, which the errors of the
+`refines` block decide (the refinement, its invariant, its variant, an overlay that does not
+run, a search that stopped with no invariant to decide): a check `H` breaks is `H`'s
 finding, for `verify` on `H`.
 
 *Bounds.* Both verdicts are bounded: the refinement holds at the bounds the `bounds:` line
@@ -779,7 +793,7 @@ run is then the run of a model without the block, its output byte for byte.
   (and R3a says nothing of a step of `L` that leaves the image unchanged, where D17 checks
   `L`'s); a rule the keys add, a rule over two entities, a quantifier and a `@check` are not
   compared yet; and a `can_reach` does not transfer.
-- *When the refinement decides it.* The run is a whole one (no `--entity` or `--buc`), the
+- *When the refinement decides it.* The run is a whole one (no `--entity`, `--buc`, `--without-usecase`, `--without-buc` or `--actor`), the
   block's mapping builds at `verify`'s bounds, with `H` built at the bounds `refines` builds it
   at for them (each entity at the slots of the entity of `L` it is read from), and the
   refinement holds at those bounds: by the search of `L` (R6a), which `verify` runs as `refines`
@@ -872,7 +886,7 @@ reached state that changes the state:
 
 **A variant an overlay derives.** An `overlays(...)` block with no `.variant(...)` and a
 `.retries(n)` on an `.implements(u)` gets the variant the elaboration derives
-(`layer.rs::Retry`), written as conditions of the form above, so it is checked as a written one
+(`core-root/layer.rs::Retry`), written as conditions of the form above, so it is checked as a written one
 is, on every changing stutter step of the search. Its value is
 `v(s) = Σ_{retries} w · Σ_{e} left(e) + Σ_{r} weight(r)`, where `e` ranges over the present rows
 of the entity `E` a request entity `R` is keyed to, `left(e)` is the tries the counter of `e` has
@@ -914,8 +928,9 @@ A property of `H` with a `.fair(...)` that holds without it transfers the same w
 being under `WF_vars(Next)` alone, which implies it under any fairness `L` adds. One that `H`
 breaks without its `.fair` is not transferred: its verdict holds under `Fair_P`, and carrying
 `Fair_P` needs a correspondence between the instances of the two models (R13), which `refines`
-does not have. The others are `not transferred` with the reason: no variant, a variant that
-fails, a mapped step that leaves the image, a property `H` breaks under `WF_vars(Next)` (its
+does not have. The others are `not transferred` with the reason: no variant, a search of `L` that stopped
+(the variant and the side conditions were read on part of it), a variant that
+fails, a mapped step that leaves the image unchanged, a property `H` breaks under `WF_vars(Next)` (its
 counterexample in `H` on stderr), or a search of `H` that stopped. A variant that fails makes
 `refines` exit 1, after the transfer of the rules, which the variant does not affect.
 
@@ -927,7 +942,7 @@ for it; so a transferred property holds of `L` at those bounds.
 
 In the sample, `H`'s `forbidden(Order, Order.status == draft, Order.paid == true)` transfers:
 no reachable state of the protocol model has a draft order that is paid (the protocol model
-states the same rule itself, which `verify` leaves to the refinement, below); and `after(Confirm).assert(Order.status == confirmed)` transfers
+states the same rule itself, which `verify` leaves to the refinement, above); and `after(Confirm).assert(Order.status == confirmed)` transfers
 to the steps of `RecvConfirmOk`. So do `H`'s `stable(Order.paid == true)`, on every step of
 the protocol model, the sends included, and
 `precedes(Order.paid == true, Order.status == confirmed)`, on its every trace. With the
@@ -974,8 +989,8 @@ hold any number of rows:
    `RefinesInvariantInit`.
 2. *(R-init)*: `Decl_L ∧ Init_L ∧ ¬Init_H∘π` is unsatisfiable, where `Init_H∘π` is `H`'s
    initial facts with each function of `H` read as the function of `L` its variable is read
-   from, and each sort of `H` as the sort of the entity it is read from (`refine.rs::lift`,
-   by `smt.rs::Expr::rewrite`).
+   from, and each sort of `H` as the sort of the entity it is read from (`prove/refine.rs::lift`,
+   by `prove/smt.rs::Expr::rewrite`).
 3. *Definition P (a)*, per action `a` of `L` mapped to `b`:
    `Decl_L ∧ K ∧ Step_L(a) ∧ ⋀_{b', σ} ¬Match(b', σ)` is unsatisfiable, over the actions `b'` of
    `b` and the bindings `σ` of their params to the params of `a` of the entity they map from.
@@ -1002,7 +1017,7 @@ of `L` at the run's Int range holds no value above `m`, so on the steps of `L` a
 the match holds only where the room does: the match admits no step `H` lacks there.
 
 *Translation validation.* The lifting stands between two encodings, so its output is held
-to the native semantics (`refine.rs::validate`). On the moves of a search of `L` at the run's
+to the native semantics (`prove/refine.rs::validate`). On the moves of a search of `L` at the run's
 bounds, up to 20,000 of them (`MOVE_CAP`; 1,000,000, `DEEP_MOVE_CAP`, in a test build or under
 `RDRA_ISH_CHECK_LEMMAS=1`, which CI's `formal-verify` sets; the output says `(capped)` past it), and on every move
 from every state of `L` at those bounds (reached or not, absent rows at base) where `K` holds,
@@ -1063,16 +1078,18 @@ assertion of `H` that holds after every step from `J` (`Refines.afterOn`, the re
 `Model.afterBroken`) holds after every step of `H` of its use case from `π(s)` to `π(t)`, for
 every step `s →a t` of `L` from a reachable state mapped to some `b` that changes the image,
 and that a step of `H` by `b` goes from `π(s)` to `π(t)`. `scripts/check-lean-refines.sh`, in CI's
-`formal-verify` job, dumps 721 pairs (`dump_refinement_pairs`): the pairs of
+`formal-verify` job, dumps 721 pairs (`dump_refinement_pairs`; `refines-check` prints this count and the dump's
+other counts below in its summary line, `proofs/lean/RefinesCheckMain.lean`, and no test
+asserts them): the pairs of
 `crates/rdra-ish-cli/tests/fixtures/refines`, the sample, and pairs drawn from the random
 models of the reference harness, each extended by a column and a stutter that moves it, with
 a mapped arm or `sets` changed to write another value, or the stutter made to write a mapped
 column, in some. `lake exe refines-check` explores each low-level model by `Model.explore`,
 and its verdict, its (R-init) and the use cases with a failing step must be those of
 `refines`, whose own search and successor functions are the Rust code's. The discharge by P2
-is held to it too: Lean compares every stutter step. Planted in the Rust check, a P2 that
-discharged every stutter made 78 lines differ, and accepting any step of `H` for a mapped one
-made 9.
+is held to it too: Lean compares every stutter step. Planted in the Rust check by hand, a P2 that
+discharged every stutter, and accepting any step of `H` for a mapped one, each made lines of
+the dump differ.
 
 The transfer is held to it the same way. Each line also carries the checks of `H` that Rust's
 search of `H` finds holding and broken, and those `refines` reports transferred; Lean
@@ -1083,8 +1100,8 @@ each transferred check directly on the explored states of `L`. On the dump's 721
 pairs, 1,486 checks transfer and 973 are broken on `H`, and no line differs. Four faults
 planted in the dump's lines (a transfer of a rule `H` breaks, planted in the transferred list and in the direct reading, each of which
 rejects it; a transfer for a pair that does not refine; a dropped transfer; a check of `H`
-reported broken that holds) are each reported. Planted in the Rust code, a transfer that
-ignored the refinement's verdict made 120 lines differ, and a search of `H` blind to broken
+reported broken that holds) are each reported. Planted in the Rust code by hand, a transfer that
+ignored the refinement's verdict made lines of the dump differ, and a search of `H` blind to broken
 `after` assertions made the 2 lines of the fixture `transfer.rdra` differ, in the `H` verdict,
 the transfer and the direct reading.
 
@@ -1157,10 +1174,11 @@ transfer after a failed variant; a transfer under `WF_vars(Next)` of one license
 behaviours that never stop; a liveness property of `H` reported broken that holds; a safety
 property reported broken that holds, one `H` breaks transferred, and one dropped from the
 transfer; and `.present()` read on every goal the other way round, with Rust's verdicts kept.
-Planted in the Rust code, a variant check that skipped the stutters P2 discharges made 50
+Planted in the Rust code by hand, a variant check that skipped the stutters P2 discharges made 50
 lines differ, a deadlock check that counted `H`'s self-loops as moves 204, and a transfer that
 ignored a failed variant 1 (on the dump of 2026-12-02), and a transfer of the safety
-properties that ignored the refinement's verdict 43 (2026-12-03).
+properties that ignored the refinement's verdict 43 (on the dump of 2026-12-03); each count is
+of the lines `refines-check` reported as differing on that dump.
 
 The invariant is held to Lean the same way. `Refines.checkInv` is Theorem R6 on two deep models
 with a Boolean invariant of `L` (`Refines.Inv`, per condition an entity and a row predicate)
@@ -1190,7 +1208,8 @@ differs. Six faults planted in the lines are each reported: Rust's bounded check
 invariant a step leaves, missing an initial state outside it, missing the step of the weak
 invariant that fails, the invariant read negated, z3 establishing a refinement the search
 refutes, and z3 proving inductive an invariant a reachable state breaks. Planted in the Rust
-code, a bounded check that skipped its closure made 50 lines differ, each in the steps that
+code (`RDRA_LEAN_REFINES_PLANT=refines_inv_open`, `refines.rs::planted_open`), a bounded check
+that skipped its closure made lines of the dump differ, each in the steps that
 leave the invariant; a lifting of `H`'s step that dropped its guards is caught by the
 translation validation on `inv_guard` and `inv_weak` (`core/tests/refines_inv.rs`), the second
 only on a state no search reaches.
@@ -1199,7 +1218,7 @@ only on a state no search reaches.
 not in the deep model, as `refines` drops it too (R13). The comparison holds the verdicts on
 the dumped models only, each graph checked by `Graph.ok` against `Model.succ`; that the Rust
 dump's `Model.props` is the property the model states rests on the translation in
-`semref/interp/deep.rs`, read apart from the build, and on the engine's verdicts agreeing with
+`core-root/semref/interp/deep.rs`, read apart from the build, and on the engine's verdicts agreeing with
 Lean's on every dumped property (`deep-check`), not on a proof.
 
 ## The example
@@ -1235,7 +1254,7 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   `.fair` in the deep embedding (Lean decides `H`'s properties under `WF_vars(Next)` alone),
   a property of `H` with a comparison of two entities' columns in the Lean comparison (outside
   the deep fragment, so a pair whose `H` has one is not compared), computed columns, and maps of `H`'s
-  propositions, split use cases, events and clock. Of the invariant (R6): a condition across
+  propositions, split use cases and events, and of the clock (a read of `now` in either model is refused). Of the invariant (R6): a condition across
   two entities; the variant and the side conditions of the liveness transfer checked per action
   on the invariant (Lemma P3 with `I`) rather than on the search, so that liveness, too,
   transfers for any number of rows; the transfer of `H`'s `after` assertions and temporal

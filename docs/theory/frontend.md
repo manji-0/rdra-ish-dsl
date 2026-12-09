@@ -13,7 +13,9 @@ what the two share). A fault here that drops, merges or misreads a declaration m
 and the reference alike, and no comparison between them shows it.
 
 Code is cited as `file.rs::symbol`, relative to `crates/rdra-ish-core/src/` unless the path starts
-with `core-root/` (the same crate, for symmetry with syntax.md) or `cli/`.
+with `core-root/` (the same crate, for symmetry with syntax.md), `cli/` (`crates/rdra-ish-cli/`)
+or `lsp/` (`crates/rdra-ish-lsp/`), or is a path from the repository's root (`proofs/`,
+`scripts/`, `samples/`).
 
 ## Contents
 
@@ -84,7 +86,7 @@ AST of an input with errors included, and `TransitionSystem::build` returns on e
 without an error.
 
 **Argument.** The language server builds the model of every keystroke's best-effort AST, so a
-panic there loses that analysis (`rdra-ish-lsp/src/catch_panic.rs` keeps the server up). No proof is offered; the test below is the evidence.
+panic there loses that analysis (`lsp/src/catch_panic.rs` keeps the server up). No proof is offered; the test below is the evidence.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
 to `_shard_5`, the files in shards by path, run both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
@@ -96,7 +98,7 @@ panic or a hang.
 **Claim.** In an error-free model, replacing any occurrence of a declared name or column outside
 its own declaration by a name nothing declares makes `build_model` report an error or a warning.
 
-**Argument.** Every reference the front end reads goes through a lookup that reports a miss. A chain call that reads no argument, `.global()` on a rule or a property, refuses any argument (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). The
+**Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). Other chain calls are read for their presence alone and refuse no argument, among them `.lemma()` on a rule (`analysis/constraint/guards.rs::mark_lemma`), `.apart()` on a write (`analysis/predicate_process/mod.rs::process_predicate`) and `.optional()` on a `relate` (`analysis/fk.rs::relation_options`): a name written there is not looked up, an undeclared one draws no diagnostic, and the claim does not hold for it (Threats to validity). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
 **Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
@@ -115,9 +117,9 @@ column). A read with no variable is a fault of the builder: the build stops as a
 a debug or `shadow` build panics with `shadow:`.
 
 **Argument.** Which columns get a variable is decided before the predicates are built
-(`build/naming.rs`, the reading of D2), and each predicate reads a column through
-`build/preds/atoms.rs::read_slot`, which records a read that finds no variable
-(`build/mod.rs::unread_columns`). Without the check, a read that `naming.rs` did not count
+(`lifecycle/build/naming.rs`, the reading of D2), and each predicate reads a column through
+`lifecycle/build/preds/atoms.rs::read_slot`, which records a read that finds no variable
+(`lifecycle/build/mod.rs::unread_columns`). Without the check, a read that `lifecycle/build/naming.rs` did not count
 would find no variable and the atom would be `False`, on which the engines and the reference
 would agree. The check makes it a stop.
 
@@ -134,15 +136,18 @@ declaration. In every reachable state of it each parent slot `p` has exactly one
 
 **Argument.** `analysis/per.rs::expand` rewrites the items before anything reads them, so every
 later stage, the builder, the exports and the reference among them, reads the explicit model.
-The second sentence is a theorem of the deep embedding over that model's shape:
+The second sentence, for each parent slot below `X`'s slot count, is a theorem of the deep
+embedding over that model's shape:
 `Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`), from `Deep.per_init` (D4 starts the
 rows present under their own parent slot) and `Deep.per_frame` (no step creates, deletes, moves
 or relinks one, which the errors of `analysis/per.rs::check` rule out, and an update keeps a
-row's existence and owners, D8).
+row's existence and owners, D8). Those are all the parent slots by the build, not by the
+theorem: `X` has as many slots as `P`, since another count is the build error
+`IdentityStartSlots` ([semantics.md, "Entities per parent"](./semantics.md#per)).
 
 **Evidence.** M: the Lean theorems, checked by `scripts/check-lean-proofs.sh`. D:
 `lifecycle/tests/reference/per.rs::per_builds_the_system_of_its_explicit_encoding_on_random_models`
-(main only) writes 400 random `@per` models (`gen.rs::per_pair`: a parent created, updated and deleted at
+(main only) writes 400 random `@per` models (`lifecycle/tests/reference/gen.rs::per_pair`: a parent created, updated and deleted at
 random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
 `status`) and their expansion by hand, and compares the built systems (`ts_dump`);
 `::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
@@ -168,13 +173,13 @@ without a slot kind. No predicate slot takes both an actor and an entity, and ac
 variable, action or rule of the system. The analysis records each resolution by file and span
 (`SemanticModel::resolved_refs`), which the language server reads.
 
-**Evidence.** D: F1's test has the layout "actors named as entities" (`frontend.rs::clashing`),
+**Evidence.** D: F1's test has the layout "actors named as entities" (`lifecycle/tests/frontend.rs::clashing`),
 which renames each actor declared once to the name of an entity declared once and declares an
 actor for each entity left, and builds the same system on every compared model; without the
 slot rule every one of them fails. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
 names `samples/microblog-oidc`'s `MemberAccount` `Member` beside its actor `Member` and
 compares the systems. The language server's tests
-(`rdra-ish-lsp/src/refs.rs::an_actor_and_an_entity_of_one_name_are_told_apart`) tell the two
+(`lsp/src/refs.rs::an_actor_and_an_entity_of_one_name_are_told_apart`) tell the two
 apart in references and go to definition. No Lean proof: name resolution is not part of the
 deep embedding, whose models name entities by index.
 
@@ -183,11 +188,11 @@ deep embedding, whose models name entities by index.
 - **A key set over a column that does not exist is an error.** A composite `@pk(..)`,
   `@unique(..)` or `@index(..)` that names no column of its entity is `UnknownColumn`
   (`analysis/fk.rs::check_key_column_sets`). The builder leaves out a set whose columns it
-  does not hold (`build/preds/entity_rules.rs::unique_columns`), and renaming a parent renames
+  does not hold (`lifecycle/build/preds/entity_rules.rs::unique_columns`), and renaming a parent renames
   its key column `<parent>_id`, so without the error a `@unique(room_id, slot)` loses its rule
   without a word. Held by F1's renamed layout.
 - **A property that compares two Int columns with `==` or `!=` reads both as numbers.**
-  `build/naming.rs` counts a property's `a == b` between columns as a rule's (`typed`), so an
+  `lifecycle/build/naming.rs` counts a property's `a == b` between columns as a rule's (`typed`), so an
   Int column that nothing else reads as a number has a variable. Read with no variable, the
   atom is `False`: `always(Item.qty != lim)` is violated where it holds, and
   `always(not (Item.qty == lim))` holds where it is violated. The semantic reference has the
@@ -210,6 +215,11 @@ deep embedding, whose models name entities by index.
   `refines(..).maps(low, high)` is not probed: it names the refined model, which the front end
   does not read and `rdra-ish refines` resolves (`RefinesUnknownName`). A name replaced by one nothing declares is the only
   mutation; a name replaced by another declared name (a wrong reference that resolves) is not
-  probed.
+  probed. A name in an argument of a chain call the analysis reads for its presence alone,
+  among them `.lemma(...)`, `.apart(...)` and `.optional(...)`, is not looked up: `check`
+  accepts `forbidden(...).lemma(X)`, `creates(UC, E).apart(X)` and
+  `relate(A, B, N:1).optional(X)` with an `X` nothing declares, without a diagnostic, so
+  claim F3 does not hold there; no corpus case or sample writes such an argument, so no
+  probe meets it.
 - **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
   path is not covered.

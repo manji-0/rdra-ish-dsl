@@ -10,7 +10,7 @@ of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the 
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
 
-This document describes main at `045e7b0c`. Code is cited as in
+This document describes main at `585c91ab`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
 for `crates/rdra-ish-core/src/`). Test marks, such as "(main only)" and "(release jobs)", are
@@ -93,15 +93,17 @@ read-locality harnesses of `cone.rs`), an effect only its transition's var or th
 the bindings only the existence of the params' entities; the cache holds each move as its
 params and the cells its successor writes, with their values, logged as `Successor` writes
 them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
-uncached and compares the moves in order. In every build, under `verify`, a complete safety-cone run of at
-most 2^20 states and 2^24 moves is checked once more after it ends
+uncached and compares the moves in order. In every build, under `verify`, a complete run a safety cone's verdict is read from
+(`cli/src/verify/bfs.rs::BfsCone::of`: the cone's run or the run of its value-classes rewrite), of at
+most 2^20 states and 2^24 moves, is checked once more after it ends
 (`explore/closure.rs::ComponentRun::closure`, `CLOSURE_STATES`, `CLOSURE_MOVES`): the check
 recomputes each stored state's successors from the stored states alone, never from a cache and,
 on an unreduced system, from D13's definition (the bindings `bindings` lists, walked on
 each parameter's `candidate_slots`, `pre_guards_hold`, `successors`)
 rather than the guard plans; an initial state or a successor the run does not hold, or a state
-stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry and no
-cone decided from a symbolic set. Two further premises are not part of
+stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry, no
+cone decided from a symbolic set, and no other run: not the rounds of `targets.rs::recheck_on`,
+a run made for a property, or the bound escalation's runs. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is held in as many bits as it needs,
 `explore/edges.rs::EdgeNums`, [The state store and its encoding](#the-state-store-and-its-encoding)).
@@ -173,7 +175,7 @@ generation made current after them, and in a table of two groups up to 9 indices
 past a full group. hashbrown's table, the one release builds keep (`Index::Local`), has no
 harness. Every growth of either table, in every build, holds the table it built to the
 indices it was to refile (`explore/table.rs::check_grown`, called from `Writer::insert` and
-`arena.rs::grown_in_store_order`): it must hold `len` indices summing to that of `0..len`, so
+`explore/arena.rs::grown_in_store_order`): it must hold `len` indices summing to that of `0..len`, so
 an index left out stops the run as a tool error at that growth. It is one pass over buckets the
 growth has just written. A debug or `shadow` build also holds the table to its store once a run's
 last state is admitted (`Seen::check_rows`): each stored row is found, under the hash of its
@@ -267,7 +269,9 @@ counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
 finding open) on a stopped graph unless it found a violation in the part explored: N5 and the
-`after` check by their code paths, N8 by the `complete` guard of `answer_targets`, N14 by
+`after` check by their code paths, N6 and N7 by
+`explore/properties.rs::ComponentRun::decide_property`, which returns `Undecided` when it found
+no violation and the run is not complete, N8 by the `complete` guard of `answer_targets`, N14 by
 `Progress::NotDecided`, N9 by N10. The CLI maps that to `not decided`
 (`cli/src/verify/end.rs::End::result`: with no failure and no tool error, a capped,
 undecided or denied-unproved finding makes the result `RunResult::NotDecided`). A stopped
@@ -433,7 +437,7 @@ skip changes neither: a rule's truth in a state is a function of the cells it re
 reads no other: the Kani harnesses of `cone.rs`, `an_atom_reads_only_its_read_set` and the
 two beside it), and a cell's value of its bits (N2), so a successor that agrees with its
 parent on the rule's bits agrees with it on the rule (Kani
-`a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed`, `packing.rs`). The parent was admitted before it; by
+`a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed`, `explore/packing.rs`). The parent was admitted before it; by
 induction on admission order, at the parent's admission the rule either held there
 (evaluated, or skipped under this same argument) or a violation of its name was already
 reported, which stays reported and stops its evaluation on every later state. So each
@@ -570,7 +574,7 @@ column's and the slot's cells of every state, which `States::column` reads into 
 state, through `Packing::cell`, and the trace unpacks whole states (`States::at`, `Packing::unpack`), so they rest on
 N2's preconditions. A `shadow` build holds `first_stuck`, on either way, to
 `findings/reference.rs`, which reads every cell from the packed rows per edge (`can_leave`)
-and per state (`Twin::FirstStuck`); it runs the sweeps beside the lists on every check that
+and per state (`Twin::FirstStuck`); it runs the sweeps beside the lists on every check of a run's own moves that
 builds the lists and compares the two (`Twin::LeaveSweeping`); and it holds `reach_from` to
 `Adjacency::forward_from` on the successor lists (counted with `Twin::BackwardAdjacency`).
 `core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors` fills
@@ -611,7 +615,9 @@ condition (the trigger of a `leads_to`, what a `stable` keeps, the `.when` of an
 `unchanged`, the second condition of a `precedes`, the one that must be preceded). For `always`, `eventually`
 and `leads_to` under `verify` it is read off the run that decides the property; for `stable`,
 `unchanged` and `precedes`, and under `check` and `states`, off a run of the cone made for it
-(`targets.rs::TransitionSystem::vacuous_property`). It changes no verdict.
+(`targets.rs::TransitionSystem::vacuous_property`), which `verify` makes for a `stable`,
+`unchanged` or `precedes` only when the property holds
+(`cli/src/verify/bfs.rs::explored_properties`). It changes no verdict.
 
 ## Cones decided from a symbolic set
 
@@ -653,6 +659,11 @@ relation is built again as the join of its raw moves and its class part, and no 
 takes a raw move into a pair of key and written values the rise table does not hold, so the
 learned relation of a split action is the reduced move function's on `R`. Let `L` be the learned relation, and assume `Local`:
 an action's moves from a state depend only on the state's values on its group's read cells.
+The Lean theorems also assume that on a cell where the two fills agree every state of `R`
+holds that value (`hfill`); the certificate does not check it, and it is read from the code:
+the second fill is the first plus one modulo the cell's domain (`symbolic/learn.rs`; with no
+initial state both are zero and `R` is empty), so the two agree only on a cell of one value, and the learner admits no value outside a cell's
+domain (`GaveUp::OutOfDomain`).
 By (3), the steps of `C` from a state of `R` are exactly its `L` steps
 (`proofs/lean/RdraIsh/SymbolicCert.lean`, `SymCert.step_iff_learned`, with the move read off
 the two calls the generator's by `SymCert.decode_upd`). By (1), (2) and induction on the length
@@ -663,9 +674,11 @@ cone's relation (`SymAct.Refine.reach_eq`); a group per way a guard holds is cov
 `SymLift.lean`. For equality, saturation builds `R` from the initial states by adding images
 under `L` only, so `R` is the least set that holds them and is closed under `L`; its states
 are `L`-reachable, and the `L` steps from `R` are steps of `C`, so `R = Reach(C)`
-(`SymCert.eq_reach_of_least`). ∎ Two steps are not derived. First, `Local` of the code's
+(`SymCert.eq_reach_of_least`). ∎ Three steps are not derived. First, `Local` of the code's
 groups: the certificate does not check it, and the two-fill check catches a step that reads a
-cell outside its group only where the two fills tell that cell's values apart. Second, that
+cell outside its group only where the two fills tell that cell's values apart. Second,
+`hfill`: the certificate does not check it either, and it is read from the code as said above
+(the two fills of `symbolic/learn.rs`, and `GaveUp::OutOfDomain`). Third, that
 saturation computes the least set: `symbolic/tests.rs::saturation_reaches_the_explicit_closure`
 holds it to an explicit closure on random relations, and the `symbolic_set` twin holds `R` and
 its count to explicit BFS's, in a `shadow` build, on every cone the engine decides within
@@ -888,7 +901,7 @@ and Emerson–Lei, which is why the design note keeps it out of scope.
 
 *Lean.* `proofs/lean/RdraIsh/Search.lean` states the check on a system whose reachable states
 lie in a list, with a component as mutual reachability by `E_N` and the stop rule as a predicate
-(`True`, `¬ Moves`, or a looping class for `StopRule::Looping`), and proves both directions
+(`True`, `¬ Moves`, or, for `StopRule::Looping`, `LoopingStop`: `¬ Moves` or a looping class), and proves both directions
 (`accepts_iff`): the check accepts iff a behavior that satisfies `F` violates the property.
 `SearchSym.lean` proves the same for the search on (state, binding) pairs of a run up to symmetry
 (`oAccepts_iff`), also with the commutation only on Theorem A18's set `W` (`oAccepts_on_iff`). Neither reads the code: Tarjan's components, the bit sets and N10's cut are
@@ -1183,7 +1196,7 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   checks I1 without reading the build's output, on a subset of the language: it explores the
   model on its own and compares initial states, reachable states, labelled edges and broken
   rules with the native run of the whole model, on the engine corpus and on random models;
-  every unreduced run on the subset holds each printed trace and
+  every unreduced run at the whole scope on the subset holds each printed trace and
   lasso to it and, with at most 1,024 initial states, probes the build to two steps under the caps of I1, and `verify --certify` makes the whole comparison on the user's model up to 20,000 states (I1, N11).
 - **Bounded mechanical evidence.** The Kani harnesses cover widths far below 65,536 bits and no
   domain of more than 256 values; the store's bounds are pinned by the tests named in N2, not by

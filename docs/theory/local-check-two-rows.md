@@ -13,7 +13,8 @@ built system alike, and asks the split pair to pass `Core₂ₐ`'s check. The re
 [local-check-reads.md](./local-check-reads.md) (`Core₂ₐ`) are used as proved there, and cited
 by their Lean names. [local-check.md](./local-check.md) proves `Core₀` and fixes the notation.
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. The Lean proof
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust paths are
+relative to `crates/rdra-ish-core/src/lifecycle/`. The Lean proof
 follows the lemmas below one for one (the table at the end).
 
 ## Contents
@@ -44,14 +45,15 @@ slot `x ∈ Act.slots a s` of the parent and each slot `y` of the child that `o.
 (`Kind.slots`: the lowest absent slot for a create, the present slots otherwise), it
 
 1. drops the pair unless `Model.linkOk` holds: for a created child always; for an updated child,
-   beside an updated or deleted parent, iff the child's owner on key `k` is `x` (`childOk`);
+   beside an updated or deleted parent, iff the child's owner on key `k` is `x`, and beside a
+   created parent iff `k` is not `.optional()` or the child has no owner on `k` (`childOk`);
 2. drops the pair if the parent is deleted and the delete guard of D9 fails
    (`Model.deleteOkExcept`, which spares a child the same step deletes);
 3. takes the owner choices of each row (`ownerChoicesSkip`; key `k` of a created child is left
    to step 4);
 4. forks both rows together (`Act.post2`): each row starts by `startRow` (created present at
    base with its owners, deleted at base with its owners kept, updated as itself), a created
-   child takes `x` as its owner on `k` (`Act.starts2`), the options of both rows' writes are
+   child, and an updated child beside a created parent, takes `x` as its owner on `k` (`Act.starts2`), the options of both rows' writes are
    multiplied (`product2`), and a pick is kept when the parent's guard and every pick's guard
    hold (`holds`, which reads the main row and, through `At.other`, the child's row);
 5. labels each successor `s.put P x r₁` then `.put C y r₂` with `(j, x, y)`.
@@ -153,7 +155,9 @@ built actions `splitB`: the built action `b` of a two-row `a` as
 - `b^c = childB a b pm pc`: the child guards and effects, with `pc` renamed to 0 and `pm` to 1
   (`renChild`); its params are `pc`'s and, in (A), `pm`'s with role `parent`.
 
-Neither part has the links. `b⁻ = restB b pm pc` is `b` without its links; `b^m` and `b^c` are
+Neither part has the links. `b⁻ = restB M a b pm pc` is `b` without its links
+and, in a step that moves, (R) and (O), without the move and the unlink guards of B8
+(`Local3Built.lean::restB`, `restB_eq` for the other shapes); `b^m` and `b^c` are
 the parts of `b⁻` too (`Local3Built.lean::mainB_rest`, `childB_rest`; a link names `pc`, so it is
 never a parent guard, `linkG_params`). The child's part's binding is
 `d^c = [d(pc), d(pm)]` in (A) and `[d(pc)]` otherwise (`Local3Built.lean::childBd`).
@@ -476,7 +480,9 @@ The child's rows in `s₁` are those of `s` (`P ≠ C`), so `Post(a^c, s₁, y, 
 
 These are exactly the conditions of N3, so the built successors under the pair `(x, y)` are the
 encodings of the model's successors at `(x, y)`, in both directions
-(`Local3Sound.lean::two_act_step` for (A), `two_act_stepU`, `two_act_stepD`). ∎
+(`Local3Sound.lean::two_act_step` for (A), `two_act_stepU`, `two_act_stepD`). In (R) and (O),
+where the step moves, the move is B8's on the built side and N6's on the model's:
+`two_act_stepR`, `two_act_stepO`. ∎
 
 The order matters in (A): the child's part binds the parent's slot as a present parent, and a
 parent the same step creates is present only in `s₁`. The built action reads the child's guards

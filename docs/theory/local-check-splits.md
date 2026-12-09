@@ -12,7 +12,8 @@ the bound the check accepts. It is the last chapter of the local check's proofs:
 [local-check-two-rows.md](./local-check-two-rows.md) `Core₃ₐ`. This one reduces `Coreₛ` to
 `Core₂ₐ` and uses that chapter's theorem and step lemmas as proved.
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. The Lean proof
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust paths are
+relative to `crates/rdra-ish-core/src/lifecycle/`. The Lean proof
 follows the lemmas below one for one (the table at the end).
 
 ## Contents
@@ -358,7 +359,7 @@ base `0` on every slot of its entity (S3), one list `replicate(slots, 0)`
 (`SCtx.perVar_run`), so `TS.inits T = [S0 ++ Z | S0 ∈ TS.inits (TSk T r0)]` with `Z` the
 zero columns (`SCtx.inits`, `cartesian_append_singles`). By S7 and `Core₂ₐ`'s initial states,
 `S0` ranges over `enc1(s)` for `s ∈ Model.inits (MS M) β = Model.inits M β`
-(`Local1Init.lean::inits_enc1_of`, `Local2Sound.lean::inits_M2`, `inits_MS`). An initial state
+(`Local1Init.lean::inits_enc1_of`, `Local2Sound.lean::inits_M2`, `LocalSReach.lean::inits_MS`). An initial state
 has no marks, so its run columns are `Z`: each has as many rows as slots (`Inv1`) and every run
 `0` (`SCtx.inits_enc`). ∎
 
@@ -415,7 +416,9 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
   earlier entities' built ids are not in step order, or that adds a param after them) fails the
   check, and is not passed wrongly.
 - **A created row carries no mark.** The model starts a created row without marks (D8,
-  `startRow`), the build writes no run var on a create. They agree because a create binds an
+  `startRow`) before a step sets its own; the built `create` effect writes the existence var
+  alone (`Built.lean::TS.effStep`) and resets no run var, and a step that creates its row
+  assigns that row its mark with no run guard on it (S5; `build/actions.rs`, `run_marks`). They agree because a create binds an
   absent slot and an absent row carries no mark (R1, `RunInvK`): a row with a mark has been
   bound by a step, which leaves it present or deleted, and a deleted slot is never created
   again (D7).
