@@ -16,7 +16,8 @@ use rdra_ish_emit::codegen::probe::Probe;
 use rdra_ish_emit::codegen::{Lang, ProbeBinding, GO_CONFORMANCE_TEST as CONFORMANCE_TEST};
 
 use super::map::{CompilerMessage, Finding};
-use super::{Backend, Target};
+use super::{Backend, CodeDiagnostic, Target};
+use crate::generated_file::stamp;
 
 #[derive(Default)]
 pub(super) struct GoBackend {
@@ -130,7 +131,177 @@ fn lacked(text: &str) -> Option<&str> {
     None
 }
 
+/// A package name for the import path `path`: its last element, other characters than letters
+/// and digits as `_`, as the probe names it.
+fn qualifier(path: &str) -> String {
+    path.rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// The rapid release the property test is written for.
+const RAPID: &str = "pgregory.net/rapid@v1.3.0";
+
+/// The property test `[code.go] pbt` names (docs/design/pbt-conformance.md): its path (relative
+/// to rdra.toml) and text, a `_test.go` file beside the probe, in the probe's package, bound to
+/// the service as the probe is; or why there is none. `None` when the table names no `pbt`.
+fn pbt_file(t: &Target<'_>) -> Option<Result<(PathBuf, String), Vec<String>>> {
+    let path = t.target.pbt.clone()?;
+    let (Some(domain), Some(svc), Some(probe), Some(traces)) = (
+        t.generated.domain.as_ref(),
+        service(t),
+        t.target.probe.as_ref(),
+        t.target.traces.as_ref(),
+    ) else {
+        return Some(Err(vec![
+            "`pbt` needs `domain`, `traces`, `probe` and `service` in [code.go]".to_string(),
+        ]));
+    };
+    let probe_dir = normalize(&t.path(probe)).parent()?.to_path_buf();
+    let file = normalize(&t.path(&path));
+    if file.parent() != Some(probe_dir.as_path()) || !file.to_string_lossy().ends_with("_test.go") {
+        return Some(Err(vec![
+            "`pbt` in [code.go] names a `_test.go` file in the directory of `probe`, whose package `go test` runs".to_string(),
+        ]));
+    }
+    // The names the probe gives the domain and the service packages, and its `new`.
+    let module = domain_import(t, &svc, probe);
+    let dom = t
+        .target
+        .package
+        .clone()
+        .unwrap_or_else(|| qualifier(&module));
+    let svc_name = if module == svc.import {
+        dom.clone()
+    } else {
+        qualifier(&svc.import)
+    };
+    let svc_package = match &t.target.package {
+        Some(package) if module == svc.import => package.clone(),
+        _ => svc.package.clone(),
+    };
+    let new = t
+        .target
+        .new
+        .clone()
+        .unwrap_or_else(|| format!("new({svc_package}.{})", svc.ty));
+    let replay = format!(
+        "rdra-ish codegen {} --replay -",
+        crate::next::shell_word(&relative(&probe_dir, t.manifest.dir()))
+    );
+    let runner = rdra_ish_emit::codegen::go_pbt::Runner {
+        service: (&svc.import, &svc_name),
+        domain: new.contains(&format!("{dom}.")).then_some(dom.as_str()),
+        new: &new,
+        traces: &relative(&probe_dir, &t.path(traces)),
+    };
+    let pbt = rdra_ish_emit::codegen::go_pbt::generate_run(
+        domain,
+        &module,
+        &format!("{svc_name}_test"),
+        &replay,
+        &runner,
+    );
+    Some(pbt.map(|pbt| (path, pbt.text)))
+}
+
 impl Backend for GoBackend {
+    /// The probe, and the property test `pbt` names.
+    fn extra_files(&self, t: &Target<'_>) -> Vec<(PathBuf, String)> {
+        let hash = &t.generated.model_hash;
+        self.probe(t)
+            .map(|(path, probe)| (path, stamp(&probe.text, hash)))
+            .into_iter()
+            .chain(match pbt_file(t) {
+                Some(Ok((path, text))) => Some((path, stamp(&text, hash))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `go test -tags rdra_pbt -run ^TestRdraPbt$` on the probe's package; the reasons the
+    /// model is outside the property test when it is.
+    fn pbt_command(&self, t: &Target<'_>) -> Option<Result<Vec<String>, CodeDiagnostic>> {
+        let unavailable = |message: String, fix: &str| CodeDiagnostic {
+            name: "CodePbtUnavailable".to_string(),
+            message,
+            model: None,
+            code: None,
+            fix: Some(fix.to_string()),
+            warning: false,
+        };
+        let Some(file) = pbt_file(t) else {
+            return Some(Err(unavailable(
+                "--pbt: [code.go] names no `pbt` file, so there is no property test to run".to_string(),
+                "set `pbt = \"<a _test.go file beside the probe>\"` in [code.go] of rdra.toml and run `rdra-ish codegen --code`",
+            )));
+        };
+        Some(match (file, package_dir(t)) {
+            (Ok(_), Some(dir)) => {
+                let run = format!("^{}$", rdra_ish_emit::codegen::go_pbt::RUN_TEST);
+                let tags = rdra_ish_emit::codegen::go_pbt::RUN_TAG;
+                Ok([
+                    "go", "test", "-count=1", "-v", "-tags", tags, "-run", &run, &dir,
+                ]
+                .map(String::from)
+                .to_vec())
+            }
+            (Ok(_), None) => Err(unavailable(
+                "--pbt: [code.go] names no `probe`, whose package the property test runs in"
+                    .to_string(),
+                "set `probe` in [code.go] of rdra.toml",
+            )),
+            (Err(reasons), _) => Err(unavailable(
+                format!(
+                    "--pbt: the property test does not cover this model: {}",
+                    reasons.join("; ")
+                ),
+                "check it by the traces alone (`--code=run` without --pbt)",
+            )),
+        })
+    }
+
+    /// The module does not provide rapid, or the Go toolchain is older than rapid needs.
+    fn pbt_setup_failure(&self, stdout: &str, stderr: &str) -> Option<CodeDiagnostic> {
+        let all = format!("{stdout}\n{stderr}");
+        let missing = all.lines().find(|l| {
+            l.contains("pgregory.net/rapid")
+                && [
+                    "no required module provides package",
+                    "missing go.sum entry",
+                    "cannot find module providing package",
+                    "is not in std",
+                ]
+                .iter()
+                .any(|m| l.contains(m))
+        });
+        let old = all.lines().find(|l| l.contains("testing/synctest"));
+        let (line, message, fix) = match (missing, old) {
+            (Some(line), _) => (
+                line,
+                "--pbt: the module does not provide pgregory.net/rapid, which the property test imports",
+                format!("add it to the module of the service: `go get {RAPID}` in the module's directory"),
+            ),
+            (None, Some(line)) => (
+                line,
+                "--pbt: this Go cannot build pgregory.net/rapid v1.3.0, which needs Go 1.25 or later (testing/synctest)",
+                "run `check` with Go 1.25 or later".to_string(),
+            ),
+            (None, None) => return None,
+        };
+        Some(CodeDiagnostic {
+            name: "CodePbtLibraryMissing".to_string(),
+            message: message.to_string(),
+            model: None,
+            code: Some(line.trim().to_string()),
+            fix: Some(fix),
+            warning: false,
+        })
+    }
+
     /// The probe `probe_for` prints, bound to the service, the domain's import path, and the
     /// traces' path from the probe's directory (where `go test` runs a test).
     fn probe(&self, target: &Target<'_>) -> Option<(PathBuf, Probe)> {

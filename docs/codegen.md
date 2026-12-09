@@ -321,8 +321,9 @@ through the model's own step relation and says whether the service or the genera
 is wrong ([`--replay`](./cli-reference.md#codegen)). In a project, `pbt` in `[code.ts]`
 names a file that `codegen --code` writes with the test and a runner, and `check --code=run
 --pbt` runs it after the traces and replays a failing case itself
-([The property test](./cli-reference.md#the-property-test---pbt)). See
-[the design study](./design/pbt-conformance.md).
+([The property test](./cli-reference.md#the-property-test---pbt)). `pbt` in `[code.go]`
+does the same for the Go test, a `_test.go` file beside the probe behind the build tag
+`rdra_pbt`. See [the design study](./design/pbt-conformance.md).
 
 `codegen --lang rust ... --pbt <FILE>` (experimental) writes the same test for proptest and
 proptest-state-machine, a dev-dependency of the service: the domain module stays free of
@@ -433,7 +434,7 @@ rdra-ish parses no service code. Each level includes the one before it.
 - **`run`**: the probe's conformance test passes along the traces. Then a self-check runs the
   test again on mutant traces, each wrong at one row (`refused-call-runs`, `call-refused`,
   `wrong-state`, `absent-row`, `guard-removed`). A mutant that passes is
-  `CodeMutantSurvived`. With `--pbt` (experimental, TypeScript and Rust), a model-based property test
+  `CodeMutantSurvived`. With `--pbt` (experimental, TypeScript, Rust and Go), a model-based property test
   then runs generated cases at two rows per entity, and a failing case is replayed through
   the model to name the service or rdra-ish's generator as wrong.
 

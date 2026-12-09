@@ -48,6 +48,11 @@ instead of the row. The project needs fast-check 4 where the file resolves it; a
 `pbt:` line to the statement. A failing case is replayed through the model, and stderr gets
 the case with the `rdra-ish codegen model --replay -` command that replays it.
 
+Go, experimental: with `pbt = "<file>_test.go"` in `[code.go]`, in the directory of `probe`,
+`codegen --code` writes the same test for `pgregory.net/rapid`, behind the build tag
+`rdra_pbt`, and `check model --code=run --pbt` runs it with `go test -tags rdra_pbt`. The
+service's module needs rapid: `go get pgregory.net/rapid@v1.3.0` (Go 1.25 or later).
+
 ## Findings
 
 The compiler's whole output prints first. A build error then maps back to a use case: by the
@@ -77,7 +82,7 @@ FAIL: code: 1 error(s) at --code=build
 | `CodeMutantSurvived` | `run`: a mutant trace of the self-check passed | The `fix:` line: look rows up by id, or make the run command use `RDRA_ISH_TRACES` |
 | `CodePbtService` | `--pbt`: a generated case fails and the model agrees with every step of it | Fix the service: the `code:` line is the first difference; replay the printed case |
 | `CodePbtCore`, `CodePbtOutside` | `--pbt`: the model disagrees with the case's answers, or cannot hold the case: a bug of rdra-ish, not of the service | Report it with the printed case; check by the traces alone meanwhile |
-| `CodePbtLibraryMissing`, `CodePbtUnavailable` | `--pbt`: fast-check (or, in Rust, proptest) is not installed; or the table names no `pbt` | `npm install --save-dev fast-check@4`, or `cargo add --dev proptest@1 proptest-state-machine@0.9`; set `pbt` in `[code.ts]` or `[code.rust]`, then `codegen --code` |
+| `CodePbtLibraryMissing`, `CodePbtUnavailable` | `--pbt`: fast-check (or, in Rust, proptest; in Go, `pgregory.net/rapid`) is not installed; or the table names no `pbt` | `npm install --save-dev fast-check@4`, `cargo add --dev proptest@1 proptest-state-machine@0.9`, or `go get pgregory.net/rapid@v1.3.0`; set `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]`, then `codegen --code` |
 | `CodeCoverageIncomplete` | `run`: the BFS behind the traces stopped at `conformance_states`; a warning, an error with `--deny-incomplete` | Raise `conformance_states`, then `codegen --code` |
 | `CodeUnimplemented` | `run`: calls reached the unimplemented port, so their traces stopped; a warning, an error with `--deny-incomplete` | Implement the use cases it names in place of the stand-in |
 

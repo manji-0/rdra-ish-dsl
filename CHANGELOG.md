@@ -41,6 +41,14 @@
   fast-check fails with `CodePbtLibraryMissing`. Without `--pbt`, `--code=run` is unchanged
   ([The property test](docs/cli-reference.md#the-property-test---pbt),
   [In `check --code=run`](docs/design/pbt-conformance.md#in-check---coderun)).
+- `check --code=run --pbt` runs the Go property test too: `pbt = "<file>_test.go"` in
+  `[code.go]`, beside the probe, names the file `codegen --code` writes, the Go `--pbt` test
+  bound to the service as the probe is, behind the build tag `rdra_pbt` so that the probe's
+  build and run need no rapid. `--pbt` runs it with `go test -tags rdra_pbt`; a module
+  without `pgregory.net/rapid` fails with `CodePbtLibraryMissing`, whose fix names `go get
+  pgregory.net/rapid@v1.3.0`. The four faults of the reference service that `--code=run` and
+  its mutant self-check pass each fail `--pbt` as `CodePbtService`
+  ([design](docs/design/pbt-conformance.md#in-check---coderun-for-go)).
 - The `enabled` step of the experimental TypeScript `--pbt` test takes, among the calls of the actions a
   case has run least, the calls enabled last, and picks an action before one of its calls. On
   clinic-ops, cases now run all 90 actions over seeds 11 to 16, against 87: they reach
@@ -91,8 +99,7 @@
   domain package, which stays byte-identical and does not import rapid; rapid (v1.3.0, Go
   1.25 or later) is a test dependency of the service module. The model port, the check order,
   the case shapes (the newest-first, by-action pick among them) and the `--replay -` command
-  are the TypeScript test's, and `Pbt` prints the `rdra-ish pbt:` lines; `[code.go]` takes no
-  `pbt` file yet. On the conformance fixture's reference service it finds each of the four
+  are the TypeScript test's, and `Pbt` prints the `rdra-ish pbt:` lines. On the conformance fixture's reference service it finds each of the four
   faults `check --code=run` passes in 50 of 50 seeds, within 12 cases at most, and shrinks
   each to 4 to 8 calls; 200 clinic-ops cases run 88 of its 90 actions and replay to
   `service` ([design](docs/design/pbt-conformance.md#the-go-port)).

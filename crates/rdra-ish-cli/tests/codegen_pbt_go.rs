@@ -460,8 +460,7 @@ fn the_go_property_finds_a_fault_check_code_run_passes() {
         .expect("runs the test binary");
     assert!(pbt.status.success(), "{}", text(&pbt));
     assert!(
-        text(&pbt).contains("\nrdra-ish pbt: ok 100 cases (seed 7)\n")
-            || text(&pbt).starts_with("rdra-ish pbt: ok 100 cases (seed 7)\n"),
+        text(&pbt).contains("rdra-ish pbt: ok 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7)\n"),
         "{}",
         text(&pbt)
     );
@@ -717,4 +716,180 @@ fn the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces() {
         model_passes(&dir);
         sampled_cases_replay(&dir, &model, 8);
     }
+}
+
+/// rdra.toml of a `check --code` project around the reference service with its PBT faults
+/// (`svc.NewFaulty()`), with the property test `pbt` names beside the probe.
+const PBT_MANIFEST: &str = r#"[model]
+name = "shop"
+
+[code.go]
+domain = "../domain/domain.go"
+traces = "../svc/traces.txt"
+conformance_states = 4096
+probe = "../svc/rdra_contract_test.go"
+service = "example.com/shop/svc.Service"
+new = "svc.NewFaulty()"
+pbt = "../svc/rdra_pbt_test.go"
+"#;
+
+/// A project for `check --code`: `model/` with conformance.rdra and [`PBT_MANIFEST`], `svc/`
+/// with the reference service and its PBT faults, a `go.mod` that requires rapid when
+/// `with_rapid`, and the files `codegen --code` writes.
+fn code_project(name: &str, with_rapid: bool) -> PathBuf {
+    let dir = scratch(name);
+    // A `.git` marks the project's top, so no rdra.toml above it applies.
+    for d in ["model", "svc", ".git"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    std::fs::copy(
+        fixtures().join("conformance.rdra"),
+        dir.join("model/order.rdra"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("model/rdra.toml"), PBT_MANIFEST).unwrap();
+    if with_rapid {
+        module(&dir, "example.com/shop");
+    } else {
+        std::fs::write(dir.join("go.mod"), "module example.com/shop\n\ngo 1.23\n").unwrap();
+    }
+    for file in ["service.go", "pbt_faults_test.go"] {
+        std::fs::copy(
+            fixtures().join("go_service").join(file),
+            dir.join("svc").join(file),
+        )
+        .unwrap();
+    }
+    let out = check(&dir, &["codegen", "model", "--code"], "", None);
+    assert!(out.status.success(), "{}", text(&out));
+    let test = std::fs::read_to_string(dir.join("svc/rdra_pbt_test.go"))
+        .unwrap_or_else(|e| panic!("codegen --code did not write the property test: {e}"));
+    for line in [
+        "\n//go:build rdra_pbt\n\npackage svc_test\n",
+        "\t. \"example.com/shop/domain\"\n\t\"example.com/shop/svc\"\n\t\"pgregory.net/rapid\"\n",
+        "\tPbt(t, func() ConformancePort { return svc.NewFaulty() }, string(traces), PbtOptions{SkipTraces: true})\n",
+    ] {
+        assert!(test.contains(line), "no {line:?} in\n{test}");
+    }
+    dir
+}
+
+/// `rdra-ish <args>` in `dir`, the reference service's PBT fault `fault` set; Go reads modules
+/// from the proxy `proxy` alone, or from none.
+fn check(dir: &Path, args: &[&str], fault: &str, proxy: Option<&Path>) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rdra-ish"));
+    cmd.current_dir(dir)
+        .args(args)
+        .env("FAULT", "")
+        .env("PBT_FAULT", fault)
+        .env("GOSUMDB", "off")
+        .env("GOFLAGS", "-mod=mod")
+        .env_remove("GOROOT");
+    match proxy {
+        Some(proxy) => cmd.env("GOPROXY", format!("file://{}", proxy.display())),
+        None => cmd.env("GOPROXY", "off"),
+    };
+    cmd.output().expect("runs rdra-ish")
+}
+
+/// `check --code=run --pbt` on `[code.go]` (decision 4 of docs/design/pbt-conformance.md): the
+/// reference service passes the traces and the generated cases, at the seed given and
+/// printed. Each of the four PBT faults passes `--code=run` without `--pbt`, the mutant
+/// self-check with it; with `--pbt`, a generated case fails, is replayed through the model, and
+/// is the service's fault (`CodePbtService`). The command printed for one replays the case from
+/// where `check` ran and says the same.
+#[test]
+fn check_code_run_pbt_attributes_go_faults_the_traces_miss() {
+    let Some(proxy) = rapid() else {
+        return;
+    };
+    let dir = code_project("check-pbt", true);
+    let args = [
+        "check",
+        "model",
+        "--code=run",
+        "--pbt=100",
+        "--pbt-seed",
+        "7",
+        "--mutants",
+        "0",
+    ];
+    let pass = check(&dir, &args, "", Some(&proxy));
+    let shown = text(&pass);
+    assert!(pass.status.success(), "{shown}");
+    assert!(
+        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
+        "{shown}"
+    );
+    for fault in [
+        "cancel-by-customer",
+        "one-order-per-customer",
+        "idempotency-by-time",
+        "long-history",
+    ] {
+        let traces_alone = check(&dir, &["check", "model", "--code=run"], fault, Some(&proxy));
+        let shown = text(&traces_alone);
+        assert!(traces_alone.status.success(), "{fault}: {shown}");
+        assert!(
+            shown.contains("  self-check: 5 of 5 mutant traces failed"),
+            "{fault}: {shown}"
+        );
+        let fails = check(&dir, &args, fault, Some(&proxy));
+        let shown = text(&fails);
+        assert_eq!(fails.status.code(), Some(1), "{fault}: {shown}");
+        assert!(
+            shown.contains("error[CodePbtService]: [code.go]: a generated case fails (seed 7), and the model agrees with every step of it, so the service is wrong"),
+            "{fault}: {shown}"
+        );
+        if fault != "cancel-by-customer" {
+            continue;
+        }
+        let stderr = String::from_utf8_lossy(&fails.stderr);
+        let start = stderr
+            .find("rdra-ish codegen model --replay - <<'RDRA_CASE'\n")
+            .unwrap_or_else(|| panic!("no replay command in {stderr}"));
+        let end = start
+            + stderr[start..]
+                .find("\nRDRA_CASE\n")
+                .unwrap_or_else(|| panic!("no end of the case in {stderr}"))
+            + "\nRDRA_CASE".len();
+        let replayed = replay_command(&dir, &serde_json::json!({ "command": &stderr[start..end] }));
+        assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+    }
+}
+
+/// `--pbt` on a module without rapid fails with one named finding, after the traces pass;
+/// without `--pbt` the run does not need it: the build tag keeps the property test out of the
+/// probe's build.
+#[test]
+fn check_code_run_pbt_without_rapid_is_named() {
+    if !tools(&["go"], "RDRA_REQUIRE_CODEGEN_TOOLS") {
+        return;
+    }
+    let dir = code_project("check-pbt-no-rapid", false);
+    let out = check(
+        &dir,
+        &["check", "model", "--code=run", "--pbt", "--mutants", "0"],
+        "",
+        None,
+    );
+    let shown = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains(
+            "error[CodePbtLibraryMissing]: --pbt: the module does not provide pgregory.net/rapid"
+        ),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("`go get pgregory.net/rapid@v1.3.0`"),
+        "{shown}"
+    );
+    let plain = check(
+        &dir,
+        &["check", "model", "--code=run", "--mutants", "0"],
+        "",
+        None,
+    );
+    assert!(plain.status.success(), "{}", text(&plain));
 }

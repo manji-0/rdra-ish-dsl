@@ -204,7 +204,7 @@ pub(crate) enum Commands {
         #[arg(long, value_name = "SEED", requires = "code")]
         mutant_seed: Option<u64>,
         /// [experimental] With `--code=run`: after the traces pass, run the model-based
-        /// property test that `pbt` in [code.ts] names on N generated cases (default 200), and
+        /// property test that `pbt` in [code.ts] or [code.go] names on N generated cases (default 200), and
         /// replay a failing case through the model, which says whether the service or the
         /// generator is wrong
         #[arg(long, value_name = "N", num_args = 0..=1, require_equals = true, default_missing_value = "200", requires = "code")]
