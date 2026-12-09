@@ -978,7 +978,7 @@ fn joined(args: &[String]) -> String {
 /// The ids of one entity's rows: entity `k` of the port numbers its rows from
 /// `k * ID_BAND + 1`, so a service that reads one entity's id where it should read another's
 /// names a row that does not exist.
-const ID_BAND: usize = 100;
+pub(super) const ID_BAND: usize = 100;
 
 /// The text of the id of `entity`'s row at `slot`: `k * ID_BAND + slot + 1` for the port's
 /// entity `k`, in every id type the harness parses.

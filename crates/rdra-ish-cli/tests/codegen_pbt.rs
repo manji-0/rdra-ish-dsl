@@ -7,9 +7,9 @@
 //! With Node, `tsc` and fast-check: on `tests/fixtures/codegen/conformance.rdra` the test file
 //! type-checks under `--strict`; its model port passes the traces; the reference service of
 //! `ts_service/order_service.ts` passes the traces and 100 generated cases at a pinned seed;
-//! the planted fault `ignore-id`, which needs two orders to show, passes the traces and fails a
-//! generated case, whose shrunk counterexample `conform` replays; and `skip-core` fails the
-//! traces first. On `samples/ec-site` the model port passes its traces and generated cases.
+//! the planted fault `cancel-by-customer` (`ts_service/pbt_faults.ts`), which needs two orders
+//! to show and which `check --code=run` passes, fails a generated case, whose shrunk
+//! counterexample `conform` replays; and `skip-core` fails the traces first. On `samples/ec-site` the model port passes its traces and generated cases.
 //!
 //! fast-check is not in the dev shell: `RDRA_FAST_CHECK` names a `node_modules` directory that
 //! holds it (`npm install fast-check@4` anywhere). Without it the Node part is skipped, unless
@@ -163,7 +163,12 @@ fn pbt_takes_typescript_with_conformance_and_out() {
 
 /// The `node_modules` directory that holds fast-check, or `None` (and a skip) without one.
 fn fast_check() -> Option<PathBuf> {
-    if !tools(&["node", "tsc"], REQUIRE) {
+    if !found_or_skip(
+        cfg!(unix),
+        "the fast-check project links node_modules, which needs Unix",
+        REQUIRE,
+    ) || !tools(&["node", "tsc"], REQUIRE)
+    {
         return None;
     }
     let dir = std::env::var_os("RDRA_FAST_CHECK").map(PathBuf::from);
@@ -192,8 +197,8 @@ const lines = readFileSync("traces.txt", "utf8").split("\n");
 const service = process.env["SERVICE"] ?? "model";
 const make = async (): Promise<() => d.ConformancePort> => {
   if (service === "model") return () => new ModelPort() as unknown as d.ConformancePort;
-  const m = await import("./order_service.ts");
-  return () => new m.OrderService() as unknown as d.ConformancePort;
+  const m = await import("./pbt_faults.ts");
+  return () => new m.FaultyService() as unknown as d.ConformancePort;
 };
 const newPort = await make();
 const r = await pbt(newPort, lines, { numRuns: 100, seed: 7 });
@@ -223,7 +228,7 @@ fn project(model: &Path, dir: &Path, modules: &Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(modules, dir.join("node_modules")).unwrap();
     #[cfg(not(unix))]
-    panic!("the fast-check project links node_modules, which needs a Unix symlink");
+    std::fs::write(dir.join("node_modules.txt"), modules.display().to_string()).unwrap();
     std::fs::write(dir.join("run.ts"), RUNNER).unwrap();
     std::fs::write(dir.join("tsconfig.json"), TSCONFIG).unwrap();
 }
@@ -234,7 +239,8 @@ fn run(dir: &Path, service: &str, fault: &str) -> serde_json::Value {
         .arg("run.ts")
         .current_dir(dir)
         .env("SERVICE", service)
-        .env("FAULT", fault)
+        .env("FAULT", fault.strip_prefix("pbt:").map_or(fault, |_| ""))
+        .env("PBT_FAULT", fault.strip_prefix("pbt:").unwrap_or(""))
         .output()
         .expect("runs node");
     assert!(out.status.success(), "{}", text(&out));
@@ -244,17 +250,15 @@ fn run(dir: &Path, service: &str, fault: &str) -> serde_json::Value {
 }
 
 #[test]
-fn the_property_finds_a_fault_the_traces_miss() {
+fn the_property_finds_a_fault_check_code_run_passes() {
     let Some(modules) = fast_check() else {
         return;
     };
     let dir = scratch("conformance");
     project(&fixtures().join("conformance.rdra"), &dir, &modules);
-    std::fs::copy(
-        fixtures().join("ts_service/order_service.ts"),
-        dir.join("order_service.ts"),
-    )
-    .unwrap();
+    for file in ["order_service.ts", "pbt_faults.ts"] {
+        std::fs::copy(fixtures().join("ts_service").join(file), dir.join(file)).unwrap();
+    }
     let tsc = Command::new("tsc")
         .args(["-p", "tsconfig.json"])
         .current_dir(&dir)
@@ -268,8 +272,9 @@ fn the_property_finds_a_fault_the_traces_miss() {
     assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
     assert_eq!(reference["runs"], 100, "{reference}");
 
-    // A call on a second order runs on the first: the traces, at one order, cannot see it.
-    let ignore = run(&dir, "service", "ignore-id");
+    // Cancel writes every order of the customer: at one order the traces cannot see it, and
+    // `check --code=run` passes it (docs/design/pbt-conformance.md, "Measurements").
+    let ignore = run(&dir, "service", "pbt:cancel-by-customer");
     let failure = ignore["failure"].as_str().unwrap_or_default();
     assert!(
         !failure.is_empty() && !failure.starts_with("traces:"),

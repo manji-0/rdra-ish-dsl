@@ -6,15 +6,11 @@
 //! own `conform` holds the service to it. The core needs no test library; only this file
 //! imports `fast-check`.
 
-use super::conformance::TRACES_FORMAT;
+use rdra_ish_core::lifecycle::Bounds;
+
+use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod, Scalar};
 use super::{conformance, function_name, string_literal, Lang};
-
-/// The ids of port entity `k` are `k * ID_BAND + slot + 1`, as the traces number them.
-const ID_BAND: usize = 100;
-
-/// The `Int` values a generated argument takes: `check`'s domain, `0..=5`.
-const INT_MAX: usize = 5;
 
 /// The property test of `domain`'s port, importing the domain module as `module` (a specifier
 /// relative to the test file, such as `./domain.ts`).
@@ -502,7 +498,9 @@ fn value_domain(domain: &DomainModel, port: &PortDecl, ty: &FieldType, nullable:
                 list
             };
         }
-        FieldType::Scalar(Scalar::Int) => (0..=INT_MAX).map(|n| n.to_string()).collect(),
+        FieldType::Scalar(Scalar::Int) => (0..=Bounds::STATES.int_max)
+            .map(|n| n.to_string())
+            .collect(),
         FieldType::Enum(name) => domain
             .enums
             .iter()
@@ -590,7 +588,9 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
       }
     });
     if (!holds) {
-      return { ok: false, error: { kind: "NotEnabled", usecase: w.usecase } };
+      // Creating an id deleted since the seed: the traces accept any kind there (`X -`).
+      const again = w.rows.some((r) => r.expected.kind === "absent" && this.gone.has(`${r.entity} ${String(r.id)}`));
+      return { ok: false, error: { kind: again ? "-" : "NotEnabled", usecase: w.usecase } as unknown as d.NotEnabled };
     }
     for (const r of w.rows) {
       const table = this.t[r.entity];
