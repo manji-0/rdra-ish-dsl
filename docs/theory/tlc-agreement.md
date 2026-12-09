@@ -549,7 +549,7 @@ and the counts are equal; a difference shows that T1 fails for this module, that
 missed or added states, or that a count was misread. Equal counts do not show equal graphs.
 
 **Every TLC trace replays [runtime].** `compare.rs::unreplayed` replays every trace of the TLC run
-each job reports, whatever the native verdict (a safety cone's one-worker run and its reruns; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran), and a job with one that does not replay prints
+each cone, property or whole-model job reports, whatever the native verdict (a safety cone's one-worker run and its reruns; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran; a state model's run is read without its traces), and a job with one that does not replay prints
 `error[EngineDisagreement]` and ends `tool_error`.
 
 **Caps are asymmetric [read].** Native cone runs stop at `--max-states` or the memory limit,
@@ -1039,8 +1039,12 @@ the sections it cites, and carries the tag of the statements it rests on.
    holds its seed and is exact where its use needs it, and the restriction of a cone a verdict
    reads (`restrict_to`) drops only what
    Definition 2 lists ([claims.md, A1](./claims.md#a-cones-of-influence-and-reductions)); the
+   cones of the rounds of `targets.rs::recheck_on` before its exact one come from `cone`
+   directly and meet the restriction check only; the
    miner's restriction of its cones (`prove/mine.rs::mine`, through `restrict_to_mapped`) is
-   not checked so, and the
+   not checked so, nor are the restrictions that make the havoc systems (`havoc.rs::havoc_part`) and the
+   extended sub-lifecycle (`reduce/extended.rs::Extended::build`), which have checks of their
+   own (`havoc_faults`, `lemma6_faults`), and the
    read and write sets that check shares with the choice remain common-mode.
    It shares the parser, `build_model`, the rule names, the key facts `analysis::fk` writes, and D2's reading of which Int-typed
    columns are numbers with the builder. This item and the next are the main residual risks
@@ -1056,6 +1060,8 @@ the sections it cites, and carries the tag of the statements it rests on.
    returns `NoMove` for a class move with no S path behind it
    (`reduce/partition.rs::Succ::shortest_path` returns `None`). The lasso lift of a run up to
    symmetry (`explore/orbit/liveness.rs::Product::lift`) returns `NoMove` as well.
+   A lasso of a reduced cone is the exception: one whose lift fails (`reduce/lift.rs::lift_cycle`, `::lift_stop`), or whose lifted lasso is no lasso of the cone's step relation, is spurious and is not printed, and the property is decided on the
+   unreduced cone with no tool error in a release build (A16).
    `explore/properties.rs::ComponentRun::decide_property` checks in every build that its path
    breaks the property at its last state and, on a reduced system, reads an `always` again on
    the lifted last state (`PropertyVerdict::Fault`).

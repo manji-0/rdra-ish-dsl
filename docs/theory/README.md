@@ -129,8 +129,8 @@ CTI clauses ([z3.md](./z3.md); claims B1 to B18).
 
 - The encoding over-approximates the system at every bound in the range the model builds
   at (B1). A `proved` rule holds for any number of rows and every `--int-range-max` in the
-  printed range, under the printed scope (B2). The prover proves nothing from an
-  unsatisfiable premise (B2).
+  printed range, under the printed scope (B2). The prover proves nothing from a
+  premise z3 answers `unsat` for (B2).
 - Initiation and consecution are checked on every candidate; `unknown` never becomes
   `proved`; mined lemmas, CTI clauses and `.lemma()` rules add nothing to the trust base
   (B4, B5, B9 to B12, B17).
@@ -145,7 +145,7 @@ CTI clauses ([z3.md](./z3.md); claims B1 to B18).
 ([tlc-agreement.md](./tlc-agreement.md); claims T1 to T16).
 
 - The printed module denotes the cone's system (T1). Every check and run both engines decide
-  gets the same verdict, every trace of the TLC run a job reports replays through BFS's step relation, and a
+  gets the same verdict, every trace of the TLC run a cone, property or whole-model job reports replays through BFS's step relation, and a
   disagreement ends the run as `tool_error` (T2, T3, T4); a state model's witnesses and state count are compared both ways (T6, T1) and its deadlocks
   one way, a native deadlock TLC does not report being no disagreement (T6).
 - The evidence that the two readings agree: the sample comparison of states, edges with
@@ -225,7 +225,10 @@ Every run, in every build:
 
 - replays every printed counterexample through the step relation of the system it is about,
   and reports one that does not replay as a tool error (N16); the lifts' own look-ups are
-  faults too (A16, N13);
+  faults too (A16, N13), but for a lasso of a reduced cone: one whose lift fails, or whose lifted lasso is no lasso of the cone's step relation, is spurious and is
+  not printed, and the property is decided on the unreduced cone with no tool error in a
+  release build (A16); the trace `refines` prints to a failure is not a counterexample in this
+  sense and is not replayed (N19);
 - refuses, at build time, a column domain past a byte (`DomainTooLarge`), a state past the
   packed width (`StateTooWide`), and an action that writes one slot twice or has two params
   that can bind one slot and write one var there with values that can differ
@@ -241,15 +244,18 @@ Every run, in every build:
   trace and lasso a run of an unreduced system prints, on a cone after projection, to the
   reference's initial states, steps and rules, a trace that fails being a tool error
   (`refcheck.rs`, I1, N11). `verify --certify` compares the whole graph of the system and
-  of each exact cone up to 20,000 states, at about twice the cost of those runs (I1);
+  of each cone of an entity, a state rule or an `after` assertion (`target_cone`) that is exact, up to 20,000 states, at about twice the cost of those runs (I1);
 - checks every cone `target_cone`, `property_cone` and `exact_target_cone` return against
   what Theorems A1 and A2 need (closed, holding its seed, and exact where its use needs it)
   and decides on the whole system when one fails, and checks every restriction to a cone a verdict reads (`restrict_to`)
   against what Definition 2 lets it drop, stopping the run as a tool error when one does not
-  (`cone_check.rs`, A1);
-- holds each write a step makes to the state bytes of its action's `Wr(a)`, through
+  (`cone_check.rs`, A1); the cones of `recheck_on`'s rounds before its exact one meet the second
+  check only, and the miner's restriction of its cones and the restrictions that make the havoc
+  systems and the extended sub-lifecycle (all through `restrict_to_mapped`) do not meet the second;
+- holds each write the effects of a step make to the state bytes of its action's `Wr(a)`, through
   `explore/successor.rs::Successor`, the only handle through which `each_successor` can write
-  the successor, and stops as a tool error on a write outside them (A1, B6);
+  the successor, and stops as a tool error on a write outside them; the S part that a reduced
+  cone's rise or class move writes into a successor (`Reduction::write`) does not pass it (A1, B6);
 - holds every growth of a run's state table to the indices it was to refile, and stops the
   run as a tool error at a growth that left one out (`explore/table.rs::check_grown`, N2);
 - holds every edge number, and every start of an adjacency list over edges or over pairs of
@@ -275,10 +281,10 @@ Every run, in every build:
   `partition/reference.rs::stable`, `::marking_splits_nothing`, A8, A9);
 - lifts a reduced trace only through an extended sub-lifecycle that rebuilds as it was
   built (`Extended::rebuild_checked`, N16);
-- holds every liveness search that finds no counterexample for a binding to N9's criterion
+- holds the search of each binding of a liveness property that finds no counterexample, until a binding finds one, to N9's criterion
   on the recorded graph (its components, fair flags, stops and backward walk, with `N`
-  re-derived from the goal), and stops as a tool error when the witness fails, so no `ok`
-  or `not decided` prints (`explore/liveness/certify.rs::ComponentRun::search_faults`, N9,
+  re-derived from the goal), and gives the property `tool_error` when the witness fails, so no `ok`
+  or `not decided` prints for it (`explore/liveness/certify.rs::ComponentRun::search_faults`, N9,
   N10), and, up to instance symmetry, holds the search on (stored state, binding) pairs to
   the criterion of Theorem A23 for the search in the same way, with each pair edge read
   through the run's permutation tables, which it checks too, and each component whose fair
@@ -291,25 +297,31 @@ Every run, in every build:
   the join of its raw moves and that part and that no state of `R` moves to a key and written
   values the rise table lacks, and runs the cone with BFS when one fails (`symbolic/certify.rs::certify`, N21); a cone so
   decided takes this certificate in place of the closure check below (`ClosureSkip::Set`);
-- under `verify`, holds every complete run of a safety cone, plain or reduced and not up to symmetry, of at
+- under `verify`, holds every complete run a safety cone's verdict is read from (`BfsCone::of`: the cone's
+  run, or the run of its value-classes rewrite, A31), plain or reduced and not up to symmetry, of at
   most 2^20 states and 2^24 moves, to a closure check on its stored states alone: every
   initial state is stored, every successor of every stored state, computed again (on an
   unreduced system from the bindings and guards as D13 states them, not the guard plans), is
   stored, no state is stored twice, and no stored state or move from one breaks a rule or
   `after` assertion the run passed, with membership read in a hash set of the unpacked states
   and not in the run's table; a fault is `error[ClosureFault]` and ends the run
-  `tool_error`, and a run past the cap says `closure not checked` on its cone line
+  `tool_error`, and a run past the cap says `closure not checked` on its cone line; the check
+  meets no other run: not the rounds that decide a check again on its refined or exact cone
+  (`targets.rs::recheck_on`), not a run made for an `always`, `stable`, `unchanged` or
+  `precedes` property (`native_property`, `decide_property`), whose predicate it never
+  evaluates, and not the bound escalation's runs
   (`explore/closure.rs::ComponentRun::closure`, called from `cli/src/verify/bfs.rs` alone, N1, N5, stage 1 of
   [positive-verdicts.md](../design/positive-verdicts.md));
 - checks, up to symmetry, that a liveness property's trigger reads the same on every initial
   state and its canonical form, with the binding moved, and the cause and the goal where the
   trigger holds; and on every state of a lifted lasso from its start against the stored
-  state it stands for, with one concrete binding along it, stopping as a tool error on a
+  state it stands for, with one concrete binding along it, the property being `tool_error` on a
   fault (`Product::initial_faults`, `::lasso_faults`, part of (LiveEqui), A23);
 - checks, up to symmetry, that the permutation every canonical form reports is an element of
   `G_s`, and stores a state that fails as itself, counted as cut (`canon.rs::perm_fault`,
   A21);
-- refuses to prove anything from an unsatisfiable premise (`prove/mod.rs::premise`, B2);
+- refuses to prove anything from a premise (the declarations and the initial states) that z3
+  answers `unsat` for (`prove/mod.rs::premise`, B2);
 - reads each z3 answer for the check that asked it: every batch sent to z3 ends in an echo of
   its own number, a line is taken only for the batch whose marker follows it, a check's
   batch must print exactly one answer and a batch that asks for nothing no line, and any
@@ -319,7 +331,7 @@ Every run, in every build:
   checks each comparison the encoding states against the native one at the run's bounds
   (`prove/encode/compare_tv.rs`), and evaluates the declarations, initial states and steps
   it sent z3 on native states and steps of the system at one instance per entity, where the
-  proof has such a system, unreduced, to read, up to 20,000 moves (`prove/encode/step_tv.rs`), so that an encoding that loses a native step
+  proof has such a system, unreduced and with no more initial states than the cap, to read, expanding no state once 20,000 moves are checked (the cap; 1,000,000 under `RDRA_ISH_CHECK_LEMMAS=1`) (`prove/encode/step_tv.rs`), so that an encoding that loses a native step
   there proves nothing and the run is a tool error (B1);
 - on every such proof, holds the kept set K, every proved rule and every kept lemma, to the
   states the explorer reached: natively on the states the miner's runs stored at the run's
@@ -330,7 +342,7 @@ Every run, in every build:
   sliced per action (`prove/encode/inductive_tv.rs`, up to 2^24 partial assignments, and only for an unreduced
   one-instance system of at most 2^16 initial states); a state
   that breaks a formula of K, or a step the encoding admits that leaves K, makes the proof
-  prove nothing and the run a tool error, and a proof whose K was not read in full decides no
+  prove nothing and the run a tool error, and a proof with a formula of K that these checks read on no state decides no
   cone BFS left open at the memory limit, whose line then says why (B16);
 - uses a cached certificate only after it re-checks (B15);
 - checks every TLA+ module it prints, which `verify` does with or without TLC: its names
@@ -339,7 +351,7 @@ Every run, in every build:
   (`emit/tla/tables.rs::faults`); a module that fails gets `ASSUME FALSE`, `verify` prints
   `error[TlaPrintFault]` for it, ends `tool_error` and starts no TLC run of it, and `export`
   writes nothing (T1);
-- with TLC, replays every trace of the TLC run each job reports through BFS's step relation (T2), and holds TLC's count
+- with TLC, replays every trace of the TLC run each cone, property or whole-model job reports through BFS's step relation (a state model's run is read without its traces, T2), and holds TLC's count
   of distinct states on each state-model module, reduced or not, to BFS's wherever TLC
   counts them, a difference being an engine disagreement (T1).
 
@@ -377,7 +389,7 @@ documents arrive at them from their own side.
    printed trace and
    lasso to it and, with at most 1,024
    initial states, probes the built system against it to two steps from them and 4,096 moves, and `verify --certify` compares the whole graph of the system and of each
-   exact cone up to 20,000 states. Under `--certify`, on the subset and up to 20,000 states,
+   cone of an entity, a state rule or an `after` assertion that is exact, up to 20,000 states. Under `--certify`, on the subset and up to 20,000 states,
    the builder and the cone's restriction are held to a second reading of the model; the
    parser, `build_model`, the rule names, the key facts `analysis::fk` writes, the transaction
    groups of `tx.rs`, which Int
@@ -387,9 +399,13 @@ documents arrive at them from their own side.
    steps from the initial states that no printed trace takes is not seen. Every run checks each cone the cone builders
    return against what Theorems A1 and A2 need of it, not against a second choice: the cone is closed, holds
    its seed and is exact where its use needs it, and the restriction of a cone a verdict reads
-   (`restrict_to`) drops only what Definition 2 lists (A1). The miner restricts its cones
+   (`restrict_to`) drops only what Definition 2 lists (A1). The cones of the rounds of `targets.rs::recheck_on`
+   before its exact one come from `cone` directly, so only the restriction check meets them. The miner restricts its cones
    without that last check (`prove/mine.rs::mine` calls `restrict_to_mapped`); its runs give
-   the candidates (B9) and the states the kept set is held to (item 2). The check of the cones shares the actions' read and write sets
+   the candidates (B9) and the states the kept set is held to (item 2). The havoc systems
+   (`havoc.rs::havoc_part`) and the extended sub-lifecycle (`reduce/extended.rs::Extended::build`)
+   are restricted through `restrict_to_mapped` too, to sets that are not cones, and are held to
+   checks of their own (`havoc_faults`, A29; `lemma6_faults`, A11). The check of the cones shares the actions' read and write sets
    (`plain_reads`, `mark_reads`, `copy_reads`, `action_writes`, `pred_reads`) with the
    choice, so a fault in those is still common-mode. Outside the interpreter's subset, and
    for those sets, the property-cone ladder, the `Reduction`, and that shared renaming, only
@@ -399,23 +415,25 @@ documents arrive at them from their own side.
    before it prints (N16); a `proved` and a safety `ok` only in part. A `proved` is held to
    the states in hand: every formula of the kept set K (the proved rules and the kept lemmas)
    must hold on the states the miner's runs stored, natively, and, as encoded, by `eval_in`
-   on every state the one-instance step check reaches; and only a proof whose K was read in
-   full decides a cone stopped at the memory limit (`prove/explored.rs`,
+   on every state the one-instance step check reaches; and only a proof whose every formula of K was read on
+   some state decides a cone stopped at the memory limit (`prove/explored.rs`,
    `prove/encode/step_tv.rs`, B16). That shows no formula of K false on a state the explorer
    reached. At one instance per entity K is also held inductive on every state where it holds,
    reached or not, where the enumeration of `prove/encode/inductive_tv.rs` finishes under its
    cap. Past one instance it does not show K inductive: a `proved` that is wrong only at more
    rows than one instance, or at one instance where the enumeration did not finish, still rests on z3's
    `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
-   of a complete run, plain or reduced and not up to symmetry, of at most 2^20 states and
+   read from a complete run of a safety cone or of its value-classes rewrite, plain or reduced and not up to symmetry, of at most 2^20 states and
    2^24 moves, is: every such run of `verify` holds its stored states to a closure check that reads neither
    the run's state table nor its workers' moves (every initial state and every recomputed
    successor stored, no state stored twice, every rule and `after` assertion the run passed
    evaluated again; `explore/closure.rs`, N1, N5). That check shares the built system, `eval`
    and, on a reduced cone, the reduced step with the run, so a fault in those still passes
    it, and it says nothing of the reduction's soundness, of a run up to symmetry or past its
-   cap (whose cone line says `closure not checked`), of a covered cone, or of a cone decided
-   by its havoc systems or by proof ([positive-verdicts.md](../design/positive-verdicts.md)). A safety `ok` of a cone
+   cap (whose cone line says `closure not checked`), of a covered cone, of a cone decided
+   by its havoc systems or by proof, of a check decided `ok` again on its refined or exact cone
+   (`recheck_on`) or by the bound escalation, of whether the value-classes rewrite keeps the cone's
+   verdicts (A31), or of an `always`, `stable`, `unchanged` or `precedes` property ([positive-verdicts.md](../design/positive-verdicts.md)). A safety `ok` of a cone
    the symbolic engine decides is held to the set's certificate instead, which shares the move
    generator and the groups' read cells with the engine and does not check that a step reads
    only those cells (N21). A liveness `ok` of a plain
@@ -607,7 +625,8 @@ not a bound on what exists.
   test runs.
 - **B2.** A proof compares with its own system only the builds its printed `--int-range-max`
   range was found by, the two ends among them; between them Lemma U is a reading of the code,
-  checked by the reference interpreter on its subset.
+  checked by the reference interpreter on its subset. The premise check catches only a premise
+  z3 answers `unsat` for; an unsatisfiable one it answers `unknown` for passes.
 - **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked write by
   write on the native step in every build (A1), and read on the encoding.
 - **B7.** No test checks that an unstateable rule is `out of scope`, that a guard is dropped,
@@ -635,7 +654,7 @@ not a bound on what exists.
 - **N4.** The loom model and the test jitter of native-bfs-parallel.md are not
   built, and no workflow runs Miri.
 - **N5.** No test checks an `always` trace against an expected one. Past the closure check's
-  cap the admission check's skip of a rule rests on its proof and the `rule_skip` twin alone.
+  cap, or on a run the check does not read (N1), the admission check's skip of a rule rests on its proof and the `rule_skip` twin alone.
 - **N8.** TLC cannot state `can_reach`. The naive oracle shares the step relation and the
   evaluator, and does not cover entity cones up to symmetry. That the reported state is the
   first in BFS order rests on the proof alone.
@@ -713,7 +732,8 @@ not a bound on what exists.
 - **T7.** Each corpus header checks only the model it names.
 - **T8.** A wrong safety `ok` is not checked at run time when its run is up to symmetry or past
   the closure check's 2^20 states or 2^24 moves, when its cone is covered by another, or when
-  its havoc systems or a proof decided it; where the closure check runs, it shares the built system, `eval` and,
+  its havoc systems or a proof decided it, nor is the `ok` of a check decided again on its refined or exact cone
+  (`recheck_on`), of the bound escalation, or of an `always`, `stable`, `unchanged` or `precedes` property; where the closure check runs, it shares the built system, `eval` and,
   on a reduced cone, the reduced step with the run. A safety `ok` of a cone
   the symbolic engine decides is held to the set's certificate, which does not check that a
   step reads only its group's cells (N21). A `proved` is checked

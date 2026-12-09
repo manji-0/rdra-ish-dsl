@@ -93,15 +93,17 @@ read-locality harnesses of `cone.rs`), an effect only its transition's var or th
 the bindings only the existence of the params' entities; the cache holds each move as its
 params and the cells its successor writes, with their values, logged as `Successor` writes
 them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
-uncached and compares the moves in order. In every build, under `verify`, a complete safety-cone run of at
-most 2^20 states and 2^24 moves is checked once more after it ends
+uncached and compares the moves in order. In every build, under `verify`, a complete run a safety cone's verdict is read from
+(`cli/src/verify/bfs.rs::BfsCone::of`: the cone's run or the run of its value-classes rewrite), of at
+most 2^20 states and 2^24 moves, is checked once more after it ends
 (`explore/closure.rs::ComponentRun::closure`, `CLOSURE_STATES`, `CLOSURE_MOVES`): the check
 recomputes each stored state's successors from the stored states alone, never from a cache and,
 on an unreduced system, from D13's definition (the bindings `bindings` lists, walked on
 each parameter's `candidate_slots`, `pre_guards_hold`, `successors`)
 rather than the guard plans; an initial state or a successor the run does not hold, or a state
-stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry and no
-cone decided from a symbolic set. Two further premises are not part of
+stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry, no
+cone decided from a symbolic set, and no other run: not the rounds of `targets.rs::recheck_on`,
+a run made for a property, or the bound escalation's runs. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is held in as many bits as it needs,
 `explore/edges.rs::EdgeNums`, [The state store and its encoding](#the-state-store-and-its-encoding)).
