@@ -369,8 +369,10 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         raise_check = Some(format!("!this.raised({name}, [{}])", fields.join(", ")));
     }
     // A later step of a split use case: each mark it continues must be held at the step before.
-    // The model refuses without one whatever the rows are, so the kind is any (`-`), as the
-    // traces write it.
+    // Checked last, as the raise: the functions take the mark and do not read the store, so a
+    // call they refuse has their kind, and one they run without its mark has any kind (`-`), as
+    // the traces write it.
+    let mut mark_checks: Vec<String> = Vec::new();
     let dispatched = domain
         .dispatchers
         .iter()
@@ -390,11 +392,11 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         };
         let name = super::ts::local(&a.name);
         mark_params.push(format!("{name}: d.{}", a.ty));
-        body.push_str(&format!(
-            "    if (this.mark({u}, {e}, {name}) !== {step}) return $anyRefusal({u});\n",
-            u = string_literal(&decl.usecase),
-            e = string_literal(&decl.entity),
-            step = decl.step
+        mark_checks.push(format!(
+            "this.mark({}, {}, {name}) !== {}",
+            string_literal(&decl.usecase),
+            string_literal(&decl.entity),
+            decl.step
         ));
         mark_args.push(format!(
             "{{ usecase: {}, step: {}, id: {name} }} as d.{ty}",
@@ -494,7 +496,8 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         .iter()
         .any(|f| !f.marks_out.is_empty() || !f.marks_in.is_empty());
     let call = format!("d.{function}({})", args.join(", "));
-    let mut after: Vec<String> = raise_check.into_iter().collect();
+    let mut after: Vec<String> = mark_checks;
+    after.extend(raise_check);
     if writes_marks {
         after.push(format!(
             "!this.marksHold(d.{}.writes($out.value).marks)",
@@ -604,7 +607,7 @@ fn print_actions(
                 }
             }
         }
-        let one_row = m.rows.len() == 1 && m.marks.is_empty();
+        let one_row = m.rows.len() == 1;
         out.push_str(&format!(
             "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
@@ -736,7 +739,7 @@ type $Action = Readonly<{
   creates: readonly (readonly [number, string])[];
   prepare: (m: ModelPort, v: readonly string[]) => Promise<d.Result<unknown, unknown>>;
   commit: (m: ModelPort, w: unknown) => Promise<d.Result<void, unknown>>;
-  /** Whether the action loads exactly one row and continues no run mark: its NotFound is compared, as the rows load before the core and the raise. */
+  /** Whether the action loads exactly one row: its NotFound is compared, as the rows load before the core, the run marks and the raise. */
   oneRow: boolean;
 }>;
 
@@ -1134,7 +1137,8 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
  * The kind a refusal must have: `-` (any) for a missing row of an action that loads several,
  * which a service may load in another order. Every other kind is the model port's, which
  * checks in the model's order: the rows, then the core (the rows' states, the arguments with
- * the event's ids, the conditions), then the raise, whose refusal is already `-`.
+ * the event's ids, the conditions), then the run marks and the raise, whose refusal is
+ * already `-`.
  */
 function $refusal(call: readonly string[], kind: string): string {
   const a = $action(call);

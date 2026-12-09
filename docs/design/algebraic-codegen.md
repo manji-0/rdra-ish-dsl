@@ -1021,9 +1021,8 @@ service must refuse it with `NotFound`. The kind check of #452 stays strict both
 `NotEnabled` does not pass a `NotFound` row, and `NotFound` does not pass a `NotEnabled` row,
 so a service that answers every missing row with `NotEnabled` fails, as do the two services
 above. These rows do not depend on the BFS, so a capped run tries them too, and they do not
-count for `never refused`. A call that names a run mark is left out, because the service
-may refuse it for the missing mark first. A call that names an event is left out too,
-although a service loads the rows before it checks the raise
+count for `never refused`. A call that names a run mark or an event is left out, although
+a service loads the rows before it checks the mark or the raise
 ([the order of checks](./pbt-conformance.md#refusal-kinds)). A `StoreFailed` on any row
 (`C`, `X` of any kind, the prepare or the late commit of an `I` row) fails the run as a
 failure of the service, not as a refusal. The traces format is 5.

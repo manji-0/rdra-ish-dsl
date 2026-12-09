@@ -1,0 +1,17 @@
+# rdra-ish conformance traces 5
+# Ship_2 on label 1, used, with no run mark of Ship on order 101: the model refuses it with the
+# functions' kind, NotEnabled, as the traces do. On label 2, which does not exist, the row's
+# load answers first: NotFound.
+S 0
+A Label 1 status=ready
+A Order 101 status=paid
+S 1
+A Label 1 status=used
+A Order 101 status=paid
+T 0
+R Label 1 ready
+R Order 101 paid
+G
+C 1 Use 1
+X NotEnabled Ship_2 1 101
+X NotFound Ship_2 2 101

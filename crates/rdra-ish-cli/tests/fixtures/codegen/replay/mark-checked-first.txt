@@ -1,0 +1,11 @@
+# rdra-ish conformance traces 5
+# Ship_2 on label 2, which does not exist, with no run mark of Ship on order 101: NotEnabled,
+# the answer of a store that checks the mark before it loads the row, is not the model's.
+S 0
+A Label 1 status=ready
+A Order 101 status=paid
+T 0
+R Label 1 ready
+R Order 101 paid
+G
+X NotEnabled Ship_2 2 101

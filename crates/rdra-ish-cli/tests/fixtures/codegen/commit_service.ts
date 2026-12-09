@@ -159,15 +159,20 @@ function service(keepMarks: boolean): d.ConformancePort {
       return o.ok ? d.runPay(o.value) : o;
     },
     commitPay: (w) => commit(d.PayOutcome.writes(w)),
+    // The rows, then the core, then the run mark: the model's order.
     prepareShip1: async (id) => {
-      if (t.marks.has(markKey("Ship", "Order", id))) return notEnabled("Ship");
       const o = order(id, "Ship");
-      return o.ok ? d.runShip1(o.value) : o;
+      if (!o.ok) return o;
+      const out = d.runShip1(o.value);
+      if (out.ok && t.marks.has(markKey("Ship", "Order", id))) return notEnabled("Ship");
+      return out;
     },
     commitShip1: (w) => commit(d.Ship1Outcome.writes(w)),
+    // The core, then the run mark it continues: the model's order.
     prepareShip2: async (mark, shipmentId) => {
-      if (t.marks.get(markKey("Ship", "Order", mark)) !== 1) return notEnabled("Ship");
-      return d.ship2({ usecase: "Ship", step: 1, id: mark }, shipmentId);
+      const out = d.ship2({ usecase: "Ship", step: 1, id: mark }, shipmentId);
+      if (out.ok && t.marks.get(markKey("Ship", "Order", mark)) !== 1) return notEnabled("Ship");
+      return out;
     },
     commitShip2: (w) => commit(d.Ship2Result.writes(w)),
     // The rows, then the core, then the raise: the model's order.
