@@ -27,6 +27,50 @@ pub fn generate(
     package: &str,
     replay: &str,
 ) -> Result<Pbt, Vec<String>> {
+    print(domain, import, package, replay, None)
+}
+
+/// What the test `check --code=run --pbt` runs needs beyond [`generate`]'s: the service.
+pub struct Runner<'a> {
+    /// The service's package: its import path, and the name the runner imports it by.
+    pub service: (&'a str, &'a str),
+    /// The domain package's name in `new` when `new` names it (as the probe's `new` may), else
+    /// `None`.
+    pub domain: Option<&'a str>,
+    /// A Go expression of a fresh service, as the probe's `new`.
+    pub new: &'a str,
+    /// The traces' path from the test's directory, where `go test` runs it.
+    pub traces: &'a str,
+}
+
+/// The name of the Go build tag the file of [`generate_run`] needs: `go test -tags`
+/// [`RUN_TAG`]. Without it the file is out of every other build of the package, so the probe's
+/// build and conformance run need no rapid.
+pub const RUN_TAG: &str = "rdra_pbt";
+
+/// The test function of [`generate_run`]'s file: what `check --code=run --pbt` runs.
+pub const RUN_TEST: &str = "TestRdraPbt";
+
+/// [`generate`]'s test with the run of `check --code=run --pbt`: [`RUN_TEST`], which runs the
+/// generated cases against `runner.new` (the traces skipped: the conformance run ran them), in
+/// a file only the build tag [`RUN_TAG`] builds.
+pub fn generate_run(
+    domain: &DomainModel,
+    import: &str,
+    package: &str,
+    replay: &str,
+    runner: &Runner<'_>,
+) -> Result<Pbt, Vec<String>> {
+    print(domain, import, package, replay, Some(runner))
+}
+
+fn print(
+    domain: &DomainModel,
+    import: &str,
+    package: &str,
+    replay: &str,
+    runner: Option<&Runner<'_>>,
+) -> Result<Pbt, Vec<String>> {
     let Some(port) = domain.harness() else {
         return Err(vec![
             "--pbt needs the conformance harness (--conformance)".to_string()
@@ -55,12 +99,40 @@ pub fn generate(
     for (a, r) in &left_out {
         out.push_str(&format!("// Left out: {a}: {r}.\n"));
     }
+    if runner.is_some() {
+        out.push_str(&format!(
+            "// `rdra-ish check --code=run --pbt` runs {RUN_TEST} with `go test -tags {RUN_TAG}`: other builds\n// of the package leave the file out.\n\n//go:build {RUN_TAG}\n"
+        ));
+    }
     out.push_str(&format!("\npackage {package}\n\n"));
     out.push_str("import (\n\t\"errors\"\n\t\"flag\"\n\t\"fmt\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"time\"\n\n");
-    out.push_str(&format!(
-        "\t. {}\n\t\"pgregory.net/rapid\"\n)\n\n",
-        string_literal(import)
-    ));
+    // The domain package by the dot import; the runner's service and domain names beside it,
+    // in gofmt's order (by path, then by name).
+    let mut imports = vec![(import.to_string(), ".".to_string())];
+    if let Some(r) = runner {
+        imports.push((r.service.0.to_string(), r.service.1.to_string()));
+        if let Some(name) = r.domain.filter(|n| *n != r.service.1) {
+            imports.push((import.to_string(), name.to_string()));
+        }
+    }
+    imports.push(("pgregory.net/rapid".to_string(), String::new()));
+    // A name the path ends in is the package's own: the import needs none.
+    for (path, name) in &mut imports {
+        if path.rsplit('/').next() == Some(name.as_str()) {
+            name.clear();
+        }
+    }
+    imports.sort();
+    imports.dedup();
+    for (path, name) in &imports {
+        let name = if name.is_empty() {
+            String::new()
+        } else {
+            format!("{name} ")
+        };
+        out.push_str(&format!("\t{name}{}\n", string_literal(path)));
+    }
+    out.push_str(")\n\n");
     out.push_str(&format!(
         "const (\n\tpbtFormat = {}\n\t// pbtAbsent is an id no row has: past the last entity's band.\n\tpbtAbsent = {}\n\t// pbtReplay is the command that replays a counterexample on stdin through the model, to tell\n\t// a wrong service from a wrong core.\n\tpbtReplay = {}\n)\n\n",
         string_literal(TRACES_FORMAT),
@@ -81,6 +153,17 @@ pub fn generate(
     go_port::print_conf_helpers(&mut harness);
     out.push_str(&harness);
     out.push_str(RUNTIME);
+    if let Some(r) = runner {
+        while out.ends_with('\n') {
+            out.pop();
+        }
+        out.push_str(&format!(
+            "\n\n// ── The run of `rdra-ish check --code=run --pbt` ──\n\n// {RUN_TEST} runs the generated cases against a fresh service each, the traces skipped: the\n// conformance run ran them. RDRA_PBT_RUNS and RDRA_PBT_SEED set the number of cases and the seed.\nfunc {RUN_TEST}(t *testing.T) {{\n\tpath := {}\n\tif substitute := os.Getenv({}); substitute != \"\" {{\n\t\tpath = substitute\n\t}}\n\ttraces, err := os.ReadFile(path)\n\tif err != nil {{\n\t\tt.Fatal(err)\n\t}}\n\tPbt(t, func() ConformancePort {{ return {} }}, string(traces), PbtOptions{{SkipTraces: true}})\n}}\n",
+            string_literal(r.traces),
+            string_literal(super::conformance::TRACES_ENV),
+            r.new
+        ));
+    }
     while out.ends_with('\n') {
         out.pop();
     }
@@ -1303,11 +1386,18 @@ func PbtRun(newPort func() ConformancePort, traces string, opts PbtOptions) (Pbt
 	}
 	report.Seeds = x.seeds
 	report.Seed = opts.Seed
-	if report.Seed == 0 {
-		report.Seed, _ = strconv.ParseUint(os.Getenv("RDRA_PBT_SEED"), 10, 64)
+	seeded := report.Seed != 0
+	if env, ok := os.LookupEnv("RDRA_PBT_SEED"); ok && !seeded {
+		report.Seed, err = strconv.ParseUint(env, 10, 64)
+		seeded = err == nil
 	}
-	if report.Seed == 0 {
+	if !seeded {
 		report.Seed = uint64(time.Now().UnixNano()) | 1
+	}
+	// rapid takes a seed of 0 as "pick one": seed 0 of the run is another fixed seed of rapid's.
+	rapidSeed := report.Seed
+	if rapidSeed == 0 {
+		rapidSeed = 1 << 63
 	}
 	if !opts.SkipTraces {
 		exhaustive, err := Conform(newPort, traces)
@@ -1321,7 +1411,7 @@ func PbtRun(newPort func() ConformancePort, traces string, opts PbtOptions) (Pbt
 	if err != nil {
 		return report, err
 	}
-	set := map[string]string{"rapid.seed": strconv.FormatUint(report.Seed, 10), "rapid.nofailfile": "true"}
+	set := map[string]string{"rapid.seed": strconv.FormatUint(rapidSeed, 10), "rapid.nofailfile": "true"}
 	checks := opts.Checks
 	if checks <= 0 {
 		checks, _ = strconv.Atoi(os.Getenv("RDRA_PBT_RUNS"))
@@ -1368,7 +1458,7 @@ func Pbt(t *testing.T, newPort func() ConformancePort, traces string, opts PbtOp
 	}
 	o := opts.normal()
 	// The line `check --code=run --pbt` reads (PBT_REPORT in conformance/mod.rs).
-	fmt.Printf("rdra-ish pbt: ok %d cases (seed %d)\n", r.Runs, r.Seed)
+	fmt.Printf("rdra-ish pbt: ok %d cases at %d rows per entity, up to %d steps after the trace calls each starts with (seed %d)\n", r.Runs, o.slots, o.maxSteps, r.Seed)
 	t.Logf("rdra-ish pbt: the traces: bounded conformance (%d traces, %d calls, %d refusals, %d interleavings); then %d generated cases at %d rows per entity and up to %d steps after the trace calls each starts with, seed %d: no difference from the model port", r.Traces.Traces, r.Traces.Calls, r.Traces.Refusals, r.Traces.Interleavings, r.Runs, o.slots, o.maxSteps, r.Seed)
 	return r
 }

@@ -41,6 +41,28 @@
   fails as `CodePbtLibraryMissing`. The Rust test's `enabled` step takes the newest calls
   first, one action at a time, as the TypeScript one does: on clinic-ops all 90 actions run in
   each seed of 300 cases ([design](docs/design/pbt-conformance.md#the-rust-port)). The four
+  faults the traces miss pass Rust's `check --code=run`, mutant self-check included, and
+  `--pbt` finds each.
+- `check --code=run --pbt[=N]` (experimental, TypeScript) runs the model-based property test
+  after the traces and the self-check pass: `N` generated cases (default 200) at two rows per
+  entity, at the seed `--pbt-seed` gives (default 0), printed on a `pbt:` line of the
+  statement. `pbt = "<file>"` in `[code.ts]` names the file, which `codegen --code` writes
+  with a runner and `check --code=fresh` compares. A failing case is replayed through the
+  model's step relation in the same process, printed on stderr with the `codegen --replay -`
+  command that reproduces it, and fails the run as `CodePbtService` (the service is wrong),
+  `CodePbtCore` or `CodePbtOutside` (a bug of rdra-ish's generator). A project without
+  fast-check fails with `CodePbtLibraryMissing`. Without `--pbt`, `--code=run` is unchanged
+  ([The property test](docs/cli-reference.md#the-property-test---pbt),
+  [In `check --code=run`](docs/design/pbt-conformance.md#in-check---coderun)).
+- `check --code=run` runs the Go property test too: `pbt = "<file>_test.go"` in
+  `[code.go]`, beside the probe, names the file `codegen --code` writes, the Go `--pbt` test
+  bound to the service as the probe is, behind the build tag `rdra_pbt` so that the probe's
+  build and run need no rapid. `check` runs it with `go test -tags rdra_pbt` (200 cases by
+  default, as in TypeScript and Rust); a module
+  without `pgregory.net/rapid` fails with `CodePbtLibraryMissing`, whose fix names `go get
+  pgregory.net/rapid@v1.3.0`. The four faults of the reference service that `--code=run` and
+  its mutant self-check pass (with `--no-pbt`) each fail the property as `CodePbtService`
+  ([design](docs/design/pbt-conformance.md#in-check---coderun-for-go)).
   faults the traces miss pass Rust's `check --code=run --no-pbt`, mutant self-check
   included, and the property test finds each.
 - The `enabled` step of the experimental TypeScript `--pbt` test takes, among the calls of the actions a
@@ -93,8 +115,7 @@
   domain package, which stays byte-identical and does not import rapid; rapid (v1.3.0, Go
   1.25 or later) is a test dependency of the service module. The model port, the check order,
   the case shapes (the newest-first, by-action pick among them) and the `--replay -` command
-  are the TypeScript test's, and `Pbt` prints the `rdra-ish pbt:` lines; `[code.go]` takes no
-  `pbt` file yet. On the conformance fixture's reference service it finds each of the four
+  are the TypeScript test's, and `Pbt` prints the `rdra-ish pbt:` lines. On the conformance fixture's reference service it finds each of the four
   faults `check --code=run` passes in 50 of 50 seeds, within 12 cases at most, and shrinks
   each to 4 to 8 calls; 200 clinic-ops cases run 88 of its 90 actions and replay to
   `service` ([design](docs/design/pbt-conformance.md#the-go-port)).

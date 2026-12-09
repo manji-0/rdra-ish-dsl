@@ -27,7 +27,8 @@ slow-timeout = "10s"
 #
 # codegen_pbt_go's tests that build a Go test binary with rapid are listed without a run on the
 # runner, as the Go build tests of codegen_code_check_go are: 4 to 6 s each here on a cold Go
-# cache. A pull request that touches codegen runs them.
+# cache. Its two `check --code=run --pbt` tests run `go test` on every step: 20 s and 4.6 s here.
+# A pull request that touches codegen runs them.
 default-filter = """
 not (
     (binary_id(rdra-ish-cli::codegen_equivalence) & test(=functions_agree_with_the_transition_system))
@@ -65,7 +66,9 @@ not (
       | test(=generated_go_cases_create_rows_in_the_models_order)
       | test(=generated_go_refusals_of_a_triggered_use_case_take_the_models_kind)
       | test(=the_go_model_port_checks_a_run_mark_after_the_core)
-      | test(=the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces)))
+      | test(=the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces)
+      | test(=check_code_run_pbt_attributes_go_faults_the_traces_miss)
+      | test(=check_code_run_pbt_without_rapid_is_named)))
   | (binary_id(rdra-ish-cli::memory_cli) & (
         test(=shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads)
       | test(=the_generators_finish_a_cone_check_finishes)

@@ -10,8 +10,8 @@ Status: design study and prototype. The prototype is `codegen --lang ts --confor
 proptest with proptest-state-machine ([The Rust port](#the-rust-port)). A failing case is
 attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
 ([Attributing a failure](#attributing-a-failure-service-or-core)). `check --code=run`
-runs the TypeScript or Rust test as a mode of the conformance run for a `[code.ts]` or
-`[code.rust]` table that names a `pbt` file, and attributes a failing case itself ([In `check
+runs the TypeScript, Rust or Go test as a mode of the conformance run for a `[code.ts]`,
+`[code.rust]` or `[code.go]` table that names a `pbt` file, and attributes a failing case itself ([In `check
 --code=run`](#in-check---coderun)).
 First measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then
 the model port also runs the actions it first left out: functions that take a list of related
@@ -533,7 +533,7 @@ self-check passed.
   command its failing case prints names the model relative to the root the run runs in, so
   its text does not depend on where `codegen --code` ran, and `fresh` compares it as every
   other generated file. The table needs `domain`, `traces` and `service`. A table with
-  `adapter`, or a `pbt` under `[code.go]`, is refused for now.
+  `adapter` is refused.
 - **The Rust file.** `pbt = "<file>"` in `[code.rust]` names a test file of the service's
   crate, under its `tests/` as the probe is. It holds the domain module `module` names,
   re-exported as `domain`, the test `codegen --pbt` writes as a module beside it, and the test
@@ -609,6 +609,39 @@ the property to another language that prints the same, as the Rust test of [The 
 port](#the-rust-port) does, runs under the same code in `check`
 (`PBT_REPORT`, `PBT_CASE_END`, `PBT_RUNS_ENV` and `PBT_SEED_ENV` in
 `crates/rdra-ish-emit/src/codegen/conformance/mod.rs`), through `Backend::pbt_command`.
+
+
+### In `check --code=run`, for Go
+
+<!-- derived-from #in-check---coderun -->
+
+A `[code.go]` table takes `pbt` as a `[code.ts]` table does, with the choices above.
+
+- **The file.** A `_test.go` file in the directory of `probe`, in the probe's test package
+  (`<svc>_test`). `codegen --code` writes the Go test of [The Go port](#the-go-port) bound
+  to the service as the probe is: the domain package by the probe's import path, the
+  service's package imported beside it, and `TestRdraPbt`, which runs `Pbt` on the probe's
+  `new` with the traces skipped. It starts with `//go:build rdra_pbt`, so `--code=build`,
+  `--code=run` and the self-check, which run `go test` on the same package, leave it out:
+  a module without rapid, or a broken file, does not stop them.
+- **The run.** `go test -count=1 -v -tags rdra_pbt -run ^TestRdraPbt$ <probe's package>` in
+  the table's root, with `RDRA_PBT_RUNS` and `RDRA_PBT_SEED` (200 cases and seed 0 unless
+  `pbt_cases`, `pbt_seed` or the flags say otherwise, as in the other languages). The test
+  prints the lines of
+  the protocol (`rdra-ish pbt: ok ...`, or the failing case in its heredoc), and `check`
+  replays a failing case as for TypeScript. Seed 0, the default, is a fixed seed: rapid
+  reads 0 as "pick one", so the test gives rapid another fixed value for it.
+- **Setup failures.** A module that does not provide `pgregory.net/rapid`, or a Go older
+  than 1.25 (rapid v1.3.0 needs `testing/synctest`), is `CodePbtLibraryMissing`, whose fix
+  names `go get pgregory.net/rapid@v1.3.0`.
+
+On the conformance fixture's reference service, each of the four faults the traces miss
+(`go_service/pbt_faults_test.go`) passes `check --code=run --no-pbt` with its mutant self-check
+(5 of 5 mutant traces fail at their changed row, as on the reference service), and fails
+`check --code=run --pbt=100 --pbt-seed 7` with `CodePbtService`. They pass the self-check
+because it holds the traces to the service, not the service to anything past the traces: a
+mutant trace changes one row of a trace at one row created per entity, and each fault needs
+two orders or more than five commits.
 
 ## Measurements
 
@@ -798,10 +831,8 @@ the TypeScript one, and the generated file follows it part for part:
   alone. `RDRA_PBT_SEED` and `RDRA_PBT_RUNS` set the seed and the run count; rapid's fail
   files are not written. `Pbt` prints the lines of the `check --code=run --pbt` protocol
   (`rdra-ish pbt: ok <runs> cases (seed <seed>)`, or the failing case and its heredoc), but
-  `[code.go]` takes no `pbt` file yet: `check --code=run` runs the TypeScript and Rust
-  tests only.
-  Running the Go test there needs `codegen --code` to write it with a runner that makes the
-  service as the probe does, and rapid in the project's module.
+  `check --code=run --pbt` runs it for a `[code.go]` table ([In `check --code=run`, for
+  Go](#in-check---coderun-for-go)).
 
 Differences from the TypeScript test:
 
@@ -945,7 +976,7 @@ that touches codegen runs them.
    cases it put outside the model are gone (1,800 of 1,800 sampled cases replay to
    `service`).
 4. **Where it runs.** Decided and done: a mode of `check --code=run`, `--pbt[=N]` with
-   `--pbt-seed`, run on the file `pbt` in `[code.ts]` or `[code.rust]` names ([In `check
+   `--pbt-seed`, run on the file `pbt` in `[code.ts]`, `[code.rust]` or `[code.go]` names ([In `check
    --code=run`](#in-check---coderun)). The file also runs by itself, as before. The owner
    decided the rest: on by default for a table that names `pbt`, with `--no-pbt` to skip
    it; every verdict fails the run; 200 cases and seed 0 by default, settable per table
