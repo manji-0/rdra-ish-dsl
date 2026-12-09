@@ -164,16 +164,14 @@ because a service may load the rows in another order. As in the traces, a `Store
 from the service is always a failure.
 
 A call can break several preconditions at once, and its kind then depends on the order of
-the checks. The model port, the reference services, the traces and `--replay` all use the
-order of the model's functions:
+the checks. For a call that names an event, the model port, the reference services, the
+traces and `--replay` all use the order of the model's functions:
 
-1. The run marks the call continues. The model refuses a call without them whatever the
-   rows are, and its functions do not give that refusal, so it has any kind (`-`).
-2. The rows the call loads: `NotFound`.
-3. The core: the rows' states (`NotEnabled`), the argument checks, among them that the
+1. The rows the call loads: `NotFound`.
+2. The core: the rows' states (`NotEnabled`), the argument checks, among them that the
    event names the rows the call loads (`InvalidArgument`), then the conditions
    (`Rejected`).
-4. The raise the call names. The model's functions do not read it, so a call the core runs
+3. The raise the call names. The model's functions do not read it, so a call the core runs
    and the store holds no raise for has any kind (`-`), as the traces write it.
 
 A call that names an event therefore has the core's kind when the core refuses it, and
@@ -181,6 +179,11 @@ generated cases write that kind. In `replay/event-first.rdra`, Archive runs on t
 EvTagged and its condition Big refuses an order of quantity 1. A call on such an order that
 no raise names is `Rejected`, not `NotEnabled`, and a call whose event names another order
 is `InvalidArgument`.
+
+A later step of a split use case is not in that order yet. The model port refuses a call
+that continues no run mark before it loads a row, with any kind (`-`), while the traces
+give the functions' kind when the functions also refuse the call
+([the trust gap](#the-trust-gap), 3).
 
 ### Ids are created at most once
 
@@ -325,6 +328,8 @@ seed S: no difference from the model port". A seed is printed on every run, so t
 
 ## The trust gap
 
+<!-- constrained-by #refusal-kinds -->
+
 The model port is checked by the traces at one row per entity. Past that bound it can
 differ from the model in four ways.
 
@@ -339,12 +344,18 @@ differ from the model in four ways.
 2. **Bound artifacts.** The model's slots and the deleted-id rule are encoded as described
    above. A seed at a reached state loses its tombstones. A start on a trace's calls keeps
    them.
-3. **The order of checks.** The run marks, the rows, the core, then the raise, as
-   [Refusal kinds](#refusal-kinds) lists them. The model port, the reference services, the
-   traces and `--replay` follow it. A service that checks in another order differs only in
-   the refusal kind, and only for calls that break two preconditions at once. The property
-   then reports that difference, which is a real one: the traces already give such a call
-   the kind of this order.
+3. **The order of checks.** For a call that names an event: the rows, the core, then the
+   raise, as [Refusal kinds](#refusal-kinds) lists them. The model port, the reference
+   services, the traces and `--replay` follow it. A service that checks in another order
+   differs only in the refusal kind, and only for calls that break two preconditions at
+   once. The traces give a call the core refuses without its raise the core's kind, so they
+   already fail a service that checks the raise first there. They leave out a call that
+   names an event and a missing row, which generated cases write as `NotFound`: there only
+   the property fails a service that checks the raise before it loads the row. A later step
+   of a split use case is not in this order yet: the model port answers a missing run mark
+   with any kind before it loads a row, and the traces give the functions' kind when the
+   functions also refuse. On a model where both happen, the model port would fail its own
+   traces, as it did for events before.
 4. **A bug in the generator.** This risk is shared with every generated file.
    `codegen_pbt.rs` and the model port's own run of the traces guard against it.
 

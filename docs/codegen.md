@@ -313,8 +313,8 @@ action: it keeps the run marks of a split use case, and passes a function's list
 rows every present row of the entity, as the model's quantifier ranges over them. A case
 starts on a trace's calls and prefers the actions it has not run yet, so it reaches states
 past the traces' cap, and it creates rows with the ids the model gives them. A refusal has
-the kind of the model's order of checks: the run marks, the rows (`NotFound`), the core
-(`NotEnabled`, `InvalidArgument`, `Rejected`), then the raise of a triggered use case, so
+the kind of the model's order of checks: the rows (`NotFound`), the core (`NotEnabled`,
+`InvalidArgument`, `Rejected`), then the raise of a triggered use case, so
 a service that checks the raise before it runs the core fails a call that no raise names
 and a condition refuses. When a generated case fails, it prints a `codegen <MODEL> --replay -` command that replays the case
 through the model's own step relation and says whether the service or the generated core
