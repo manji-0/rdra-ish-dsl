@@ -13,7 +13,7 @@ use crate::tlc_env::{current_user_heap, heap_from_states, tlc_env_sized, xmx, He
 use crate::tlc_output::{out_of_memory, progress, summarize, Banner, Outcome, TlcRun};
 use crate::tlc_replay::{explain_property, explain_violation};
 use anyhow::{Context, Result};
-use rdra_ish_core::lifecycle::{StateDiag, TransitionSystem};
+use rdra_ish_core::lifecycle::{StateDiag, TransitionSystem, MOST_STATES};
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use rdra_ish_emit::tla::{self, PrintMode, TlaNames};
 use std::collections::BTreeSet;
@@ -23,6 +23,34 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+
+/// The most states of a safety cone TLC checks, by default: those one explicit BFS run
+/// numbers (`MOST_STATES`). A cone the symbolic engine decides past them is left to the native
+/// checker and its certificate: TLC, at about 10^5 distinct states a second, would not end on
+/// it. `RDRA_TLC_CONE_STATES` sets another limit, for tests; it is not documented.
+pub(super) const TLC_CONE_STATES: u64 = MOST_STATES as u64;
+
+/// The limit in force: `RDRA_TLC_CONE_STATES`, else `TLC_CONE_STATES`.
+fn cone_states_limit() -> u64 {
+    std::env::var("RDRA_TLC_CONE_STATES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(TLC_CONE_STATES)
+}
+
+/// What the line of a cone past the limit says in place of TLC's run: `by`, the cone it is
+/// checked in when that one is past the limit (`covering`).
+fn over_states_note(states: u64, by: Option<&str>) -> String {
+    let limit = cone_states_limit();
+    match by {
+        None => format!(
+            "not run: the native checker counted {states} states, over TLC's limit of {limit} for a cone"
+        ),
+        Some(by) => format!(
+            "not run: checked in {by}, whose {states} states the native checker counted are over TLC's limit of {limit} for a cone"
+        ),
+    }
+}
 
 /// What a run decides about its checks.
 pub(super) enum Decision {
@@ -177,6 +205,46 @@ impl Ran {
         }
     }
 
+    /// A safety cone the native checker counted past `TLC_CONE_STATES`, or one checked in such
+    /// a cone (`by`): not decided by TLC, and not run, or stopped once the count came. No TLC
+    /// run of such a cone ends.
+    fn over_states(states: u64, by: Option<&str>) -> Ran {
+        let why = over_states_note(states, by);
+        Ran {
+            decision: Decision::Undecided {
+                why: why.clone(),
+                stop: None,
+            },
+            run: TlcRun::parse(""),
+            log: String::new(),
+            notes: vec![why],
+            runs: Vec::new(),
+            unrun: None,
+            cost: Cost::default(),
+        }
+    }
+
+    /// This run of `job`, or `over_states` for a safety cone the native checker counted past
+    /// the limit (`counted`), or one checked in such a cone (`by`: its module and count): TLC
+    /// may have ended on it before the count came, and the line must not depend on that. A
+    /// violation TLC printed stands.
+    pub(super) fn past_cone_limit(
+        self,
+        job: &Job,
+        counted: Option<u64>,
+        by: Option<(&str, Option<u64>)>,
+    ) -> Ran {
+        let limit = cone_states_limit();
+        let keep = !matches!(job.kind, JobKind::Cone(_))
+            || self.decision.verdict() == Some(Outcome::Counterexample);
+        match (counted, by) {
+            _ if keep => self,
+            (Some(states), _) if states > limit => Ran::over_states(states, None),
+            (_, Some((by, Some(states)))) if states > limit => Ran::over_states(states, Some(by)),
+            _ => self,
+        }
+    }
+
     /// A job whose module needs more heap than the share holds: a tool error with no run.
     fn over_share(job: &Job, need: u64, share: u64) -> Ran {
         let (note, report) = TlcHeap::over_share(&job.module, job.module_bytes(), need, share);
@@ -233,6 +301,7 @@ fn run_job(
     modules: &Modules,
     job: &Job,
     (workers, heap): (&str, u64),
+    over: Over,
 ) -> Result<Ran> {
     let cfg = format!("{}.cfg", job.module);
     let safety = matches!(job.kind, JobKind::Cone(_));
@@ -244,20 +313,21 @@ fn run_job(
     // at twice the heap, or reports it.
     let (workers, first) = match (safety, workers) {
         (true, many) if many != "1" => {
-            let ran = run_cfg(tlc, dir, &job.module, heap, &cfg, many, safety)?;
-            if ran.decision.outcome() == Outcome::Ok || out_of_memory(&ran.log) {
+            let ran = run_cfg(tlc, dir, &job.module, heap, &cfg, many, safety, over)?;
+            if ran.decision.outcome() == Outcome::Ok || out_of_memory(&ran.log) || over().is_some()
+            {
                 return Ok(ran);
             }
             ("1", ran.cost)
         }
         _ => (workers, Cost::default()),
     };
-    let mut ran = run_cfg(tlc, dir, &job.module, heap, &cfg, workers, safety)?;
+    let mut ran = run_cfg(tlc, dir, &job.module, heap, &cfg, workers, safety, over)?;
     ran.cost = first.then(ran.cost);
     match &job.kind {
         JobKind::Cone(cs) => {
             let mut reruns = 0;
-            while ran.decision.outcome() == Outcome::Counterexample {
+            while ran.decision.outcome() == Outcome::Counterexample && over().is_none() {
                 let found = ran.run.violated_names();
                 if found.len() >= job.checks.len() {
                     break;
@@ -268,7 +338,7 @@ fn run_job(
                 let path = dir.join(&cfg_name);
                 fs::write(&path, cfg)
                     .with_context(|| format!("failed to write {}", path.display()))?;
-                let more = run_cfg(tlc, dir, &job.module, heap, &cfg_name, workers, true)?;
+                let more = run_cfg(tlc, dir, &job.module, heap, &cfg_name, workers, true, over)?;
                 ran.cost = ran.cost.then(more.cost);
                 ran.log.push_str(&more.log);
                 ran.run.violations.extend(more.run.violations);
@@ -285,7 +355,7 @@ fn run_job(
             // unreduced cone, whose run gives the verdict from here on.
             if let (Outcome::Counterexample, Some(full)) = (plain, &p.full) {
                 let cfg = format!("{}.cfg", full.module);
-                let more = run_cfg(tlc, dir, &full.module, heap, &cfg, workers, false)?;
+                let more = run_cfg(tlc, dir, &full.module, heap, &cfg, workers, false, over)?;
                 ran.cost = ran.cost.then(more.cost);
                 ran.notes.push(format!(
                     "{}: {}",
@@ -313,7 +383,7 @@ fn run_job(
                         .as_ref()
                         .expect("an eventually or leads_to has a WF module");
                     let cfg = format!("{}.cfg", wf.module);
-                    let more = run_cfg(tlc, dir, &wf.module, heap, &cfg, workers, false)?;
+                    let more = run_cfg(tlc, dir, &wf.module, heap, &cfg, workers, false, over)?;
                     ran.cost = ran.cost.then(more.cost);
                     let wf_outcome = more.decision.outcome();
                     ran.runs.push((ConeRun::WfNext, wf_outcome));
@@ -380,9 +450,18 @@ pub(super) fn clean_up(dir: &Path, module: &str) {
     let _ = fs::remove_dir_all(dir.join(format!("{module}.tmp")));
 }
 
+/// Whether a job's module is past `TLC_CONE_STATES`: `Some(states)` once the native checker
+/// has counted it past them. A run that is going stops then.
+pub(super) type Over<'a> = &'a (dyn Fn() -> Option<u64> + Sync);
+
 /// `safety` runs TLC with `-continue`, which keeps a cone run going past a violation so it
 /// reports more than one check, each with its own trace (see `run_job`). A property run
 /// keeps TLC's default and stops at its first violation.
+///
+/// The run is killed once `over` says the native checker counted the module past
+/// `TLC_CONE_STATES`, and does not start when it already has: it is then not decided
+/// (`Ran::over_states`), unless TLC printed a violation before the kill, which stands.
+#[allow(clippy::too_many_arguments)]
 fn run_cfg(
     tlc: &Tlc,
     dir: &Path,
@@ -391,28 +470,80 @@ fn run_cfg(
     cfg: &str,
     workers: &str,
     safety: bool,
+    over: Over,
 ) -> Result<Ran> {
+    if let Some(states) = over() {
+        return Ok(Ran::over_states(states, None));
+    }
     let tla = format!("{module}.tla");
     let mut command = tlc_command(tlc, dir, module, (heap, Jit::Tiered), workers)?;
     if safety {
         command.arg("-continue");
     }
     let start = Instant::now();
-    let output = command
+    let mut child = command
         .args(["-config", cfg, &tla])
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(Stdio::null())
+        .spawn()
         .with_context(|| format!("failed to execute {}", tlc.display()))?;
+    // Each stream is read whole on its own thread, so the log is stdout then stderr, as
+    // `output()` gives them.
+    let read = |stream: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut stream) = stream {
+                let _ = std::io::Read::read_to_end(&mut stream, &mut bytes);
+            }
+            bytes
+        })
+    };
+    let out = read(child.stdout.take().map(|s| Box::new(s) as Box<_>));
+    let err = read(child.stderr.take().map(|s| Box::new(s) as Box<_>));
+    let mut killed = None;
+    let status = loop {
+        if let Some(status) = child.try_wait().context("failed to wait for TLC")? {
+            break status;
+        }
+        if let (None, Some(states)) = (killed, over()) {
+            killed = Some(states);
+            let _ = child.kill();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let (out, err) = (
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    );
     let cost = Cost::launch(start.elapsed().as_secs_f64(), heap, workers);
     clean_up(dir, module);
     let log = format!(
         "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
     );
     tlc.read_banner(&Banner::read(&log));
     let run = TlcRun::parse(&log);
+    if let Some(states) = killed {
+        if run.violations.is_empty() {
+            return Ok(Ran::over_states(states, None));
+        }
+        // A violation printed before the kill stands: in a cone the engine passes it is an
+        // engine disagreement, which the comparison reports.
+        let mut ran = Ran::over_states(states, None);
+        ran.notes = vec![format!(
+            "stopped once the native checker counted {states} states, over TLC's limit of {} for a cone",
+            cone_states_limit()
+        )];
+        ran.decision = Decision::Decided(Outcome::Counterexample);
+        ran.run = run;
+        ran.log = log;
+        ran.cost = cost;
+        return Ok(ran);
+    }
     Ok(Ran {
-        decision: Decision::Decided(run.outcome(output.status.success())),
+        decision: Decision::Decided(run.outcome(status.success())),
         run,
         log,
         notes: Vec::new(),
@@ -572,9 +703,16 @@ pub(super) fn run_cones(
     let set = current_user_heap();
     let heap =
         |job: usize, share: u64| TlcHeap::of(jobs[job].module_bytes(), Heap::Cone, share, set);
+    // A safety cone the native checker counts past `TLC_CONE_STATES` does not start, or
+    // stops once the count comes: the symbolic engine decided it, and TLC would not end.
+    let limit = cone_states_limit();
+    let over = |at: usize| {
+        let safety = matches!(jobs[at].kind, JobKind::Cone(_));
+        move || (pool.states_of(at)).filter(|states| safety && *states > limit)
+    };
     let run = |only: &[usize]| {
-        run_some((jobs, only), pool, &heap, |job, jvm| {
-            run_job(tlc, dir, modules, job, jvm)
+        run_some((jobs, only), pool, &heap, |at, job, jvm| {
+            run_job(tlc, dir, modules, job, jvm, &over(at))
         })
     };
     let covers = covering(jobs);
@@ -589,9 +727,21 @@ pub(super) fn run_cones(
             Some(Decision::Decided(Outcome::Ok))
         )
     };
-    let again: Vec<usize> = (0..jobs.len())
-        .filter(|i| covers[*i].is_some_and(|by| !passed(&ran, by)))
-        .collect();
+    // A cone checked in one past the limit does not run either: it has no count of its own,
+    // so nothing would stop its run.
+    let past = |by: usize| pool.states_of(by).filter(|s| *s > limit);
+    let mut again: Vec<usize> = Vec::new();
+    for i in 0..jobs.len() {
+        match covers[i] {
+            Some(by) if !passed(&ran, by) => match past(by) {
+                Some(states) => {
+                    ran[i] = Some(Ran::over_states(states, Some(jobs[by].module.as_str())));
+                }
+                None => again.push(i),
+            },
+            _ => {}
+        }
+    }
     for (i, r) in again.iter().zip(run(&again)?) {
         ran[*i] = Some(r);
     }
@@ -705,7 +855,7 @@ fn run_wholes(
     };
     let pool = Pool::new(machine, share, jobs.len(), true);
     let all: Vec<usize> = (0..jobs.len()).collect();
-    run_some((jobs, &all), &pool, &heap, |job, jvm| {
+    run_some((jobs, &all), &pool, &heap, |_, job, jvm| {
         run_whole(tlc, dir, job, jvm, budget)
     })
 }
@@ -720,7 +870,7 @@ fn run_some(
     (jobs, only): (&[Job], &[usize]),
     pool: &Pool,
     heap: &(dyn Fn(usize, u64) -> TlcHeap + Sync),
-    run: impl Fn(&Job, (&str, u64)) -> Result<Ran> + Sync,
+    run: impl Fn(usize, &Job, (&str, u64)) -> Result<Ran> + Sync,
 ) -> Result<Vec<Ran>> {
     let by_states = heap_from_states();
     let sized = |job: usize, share: u64, states: Option<u64>| match (by_states, states) {
@@ -742,7 +892,7 @@ fn run_some(
         let heap = sized(started.job, share, started.states);
         let workers = started.workers.to_string();
         run_sized(job, heap, (share, slot), |bytes| {
-            run(job, (&workers, bytes))
+            run(started.job, job, (&workers, bytes))
         })
     });
     done.into_iter().collect()
@@ -943,6 +1093,62 @@ mod fault_tests {
         assert_eq!(
             r.line(&jobs[0].module, &jobs[0].checks),
             "Cone_P [P]: tool_error (not run: the print-time checks fault the module (a tool bug))"
+        );
+    }
+
+    /// A cone run killed once the native count comes past the limit keeps the violation TLC
+    /// printed before the kill: a stand-in TLC prints one and then waits, and the count comes
+    /// a second later.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_stopped_past_the_limit_keeps_the_violation_it_printed() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rdra-ish-stopped-run-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a temp dir");
+        let fake = dir.join("tlc");
+        fs::write(
+            &fake,
+            "#!/bin/sh\n\
+             echo 'Error: Invariant Inv is violated.'\n\
+             echo 'Error: The behavior up to this point is:'\n\
+             echo 'State 1: <Initial predicate>'\n\
+             echo '/\\ x = 1'\n\
+             echo ''\n\
+             exec sleep 60\n",
+        )
+        .expect("a stand-in tlc");
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("executable");
+        let tlc = Tlc::launcher(fake);
+        let start = Instant::now();
+        let over = || (start.elapsed() > Duration::from_secs(1)).then_some(500);
+        let ran = run_cfg(
+            &tlc,
+            &dir,
+            "Cone_P",
+            1 << 30,
+            "Cone_P.cfg",
+            "1",
+            true,
+            &over,
+        )
+        .expect("the stand-in starts");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the run was not killed"
+        );
+        assert_eq!(ran.decision.verdict(), Some(Outcome::Counterexample));
+        assert_eq!(
+            ran.run.violated_names(),
+            BTreeSet::from(["Inv".to_string()])
+        );
+        assert_eq!(
+            ran.line("Cone_P", &["Inv".to_string()]),
+            format!(
+                "Cone_P [Inv]: counterexample (stopped once the native checker counted 500 states, over TLC's limit of {} for a cone, {:.1} s, -Xmx1g, 1 worker)",
+                cone_states_limit(),
+                ran.cost.secs
+            )
         );
     }
 }

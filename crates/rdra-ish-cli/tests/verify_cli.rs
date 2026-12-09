@@ -2997,6 +2997,75 @@ fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
     );
 }
 
+/// Under `--with-tlc`, a safety cone the symbolic engine decides past the 4,294,967,295 states
+/// explicit BFS numbers gets no TLC run, which would not end: its `tlc:` line says why, and
+/// `tlc_result:` is that of the runs TLC made. A TLC run that started before the count came is
+/// stopped; `RDRA_TLC_CONE_STATES` lowers the limit, so a cone of 147,841 states shows the line
+/// in a run of its own.
+#[test]
+fn tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker() {
+    if !have_tlc() {
+        return;
+    }
+    let dir = scratch("tlc_past_u32");
+    let large = dir.join("guarded16.rdra");
+    std::fs::write(&large, guarded_panel(16, false)).unwrap();
+    let n = guarded_panel_states(16);
+    let large = large.to_str().unwrap();
+    let out = verify_with_tlc(&dir, &dir, &["--memory", "256MiB", large]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stdout}\n{stderr}");
+    let line = format!(
+        "tlc: Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: not decided (not run: the native checker counted {n} states, over TLC's limit of 4294967295 for a cone)"
+    );
+    assert!(stdout.lines().any(|l| l == line), "{stdout}");
+    assert!(stdout.lines().any(|l| l == "tlc_result: ok"), "{stdout}");
+
+    let small = dir.join("guarded8.rdra");
+    std::fs::write(&small, guarded_panel(8, false)).unwrap();
+    let n = guarded_panel_states(8);
+    assert_eq!(n, 147_841);
+    let small = small.to_str().unwrap();
+    for (limit, decided) in [(n - 1, false), (n, true)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(&dir)
+            .env("TMPDIR", &dir)
+            .env("RDRA_TLC_CONE_STATES", limit.to_string())
+            .args(["verify", "--no-prove", "--with-tlc", small])
+            .output()
+            .expect("rdra-ish runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{limit}: {stdout}");
+        let lines = tlc_lines_without_cost(&stdout);
+        let want = match decided {
+            true => format!("tlc: Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: ok ({n} states)"),
+            false => format!("tlc: Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: not decided (not run: the native checker counted {n} states, over TLC's limit of {limit} for a cone)"),
+        };
+        assert!(lines.contains(&want), "{limit}: {lines:?}");
+    }
+
+    // A cone checked in one past the limit has no count of its own, and does not run either.
+    let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(repo())
+        .env("TMPDIR", &dir)
+        .env("RDRA_TLC_CONE_STATES", "100000")
+        .args(["verify", "--no-prove", "--with-tlc", "samples/patent-ops"])
+        .output()
+        .expect("rdra-ish runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    let lines = tlc_lines_without_cost(&stdout);
+    for want in [
+        "tlc: Cone_Forbidden_Patent_4 [Forbidden_DraftingOrder_0, Forbidden_Patent_4, Inv_Patent_0, Inv_PatentApplication_2, Inv_Patent_4]: not decided (not run: the native checker counted 202569 states, over TLC's limit of 100000 for a cone)",
+        "tlc: Cone_Inv_Patent_0 [Forbidden_DraftingOrder_0, Inv_Patent_0, Inv_PatentApplication_2]: not decided (not run: checked in Cone_Forbidden_Patent_4, whose 202569 states the native checker counted are over TLC's limit of 100000 for a cone)",
+        "tlc: Cone_Forbidden_PatentApplication_1 [Forbidden_DraftingOrder_0, Forbidden_PatentApplication_1, Inv_PatentApplication_1, Inv_PatentApplication_2]: ok (47593 states)",
+        "tlc_result: ok",
+    ] {
+        assert!(lines.iter().any(|l| l == want) || stdout.lines().any(|l| l == want), "{want}: {lines:?}");
+    }
+}
+
 /// A reduction's S whose set the engine stops on past the 4,294,967,295 states explicit BFS
 /// numbers is not run explicitly: the cone runs unreduced, as it does once that explicit run
 /// stops. Oidc-auth's Interaction cone at three instances has two such S, of more than 10^14

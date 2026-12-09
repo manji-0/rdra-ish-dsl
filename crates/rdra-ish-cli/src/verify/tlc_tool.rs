@@ -76,6 +76,16 @@ impl Tlc {
         }
     }
 
+    /// A TLC started as the launcher at `path`, for a test's stand-in.
+    #[cfg(test)]
+    pub(super) fn launcher(path: PathBuf) -> Tlc {
+        Tlc {
+            launch: Launch::Launcher(path),
+            c1: OnceLock::new(),
+            readback_warned: OnceLock::new(),
+        }
+    }
+
     pub(super) fn command(&self) -> Command {
         match &self.launch {
             Launch::Launcher(path) => Command::new(path),
