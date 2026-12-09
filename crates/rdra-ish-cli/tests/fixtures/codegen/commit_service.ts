@@ -170,12 +170,13 @@ function service(keepMarks: boolean): d.ConformancePort {
       return d.ship2({ usecase: "Ship", step: 1, id: mark }, shipmentId);
     },
     commitShip2: (w) => commit(d.Ship2Result.writes(w)),
+    // The rows, then the core, then the raise: the model's order.
     prepareSend: async (id, ev) => {
       const row = t.shipments.get(id);
-      const raised = t.evShipped.some((e) => e.shipment_id === ev.shipment_id);
-      if (!raised) return notEnabled("Send");
       if (row === undefined) return notFound("Send", "Shipment", id);
-      return d.runSend(stored(d.Shipment.fromRow(row)), ev);
+      const out = d.runSend(stored(d.Shipment.fromRow(row)), ev);
+      if (out.ok && !t.evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
+      return out;
     },
     commitSend: (w) => commit(d.SendOutcome.writes(w)),
     prepareCancel: async (id) => {

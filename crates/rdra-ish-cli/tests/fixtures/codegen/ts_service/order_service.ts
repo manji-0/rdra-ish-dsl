@@ -155,11 +155,12 @@ export class OrderService {
     id: d.ShipmentId,
     ev: d.EvShipped,
   ): Promise<d.Result<d.SendOutcome, d.SendError>> => {
-    if (!this.evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
+    // The rows, then the core, then the raise: the model's order.
     const row = this.fault === "ignore-id" ? [...this.shipments.values()][0] : this.shipments.get(id);
-    return row === undefined
-      ? notFound("Send", "Shipment", id)
-      : d.runSend(stored(d.Shipment.fromRow(row)), ev);
+    if (row === undefined) return notFound("Send", "Shipment", id);
+    const out = d.runSend(stored(d.Shipment.fromRow(row)), ev);
+    if (out.ok && !this.evShipped.some((e) => e.shipment_id === ev.shipment_id)) return notEnabled("Send");
+    return out;
   };
   commitSend = async (r: d.SendOutcome): Promise<d.Result<void, d.SendError>> => {
     if (!this.check([], [[r.shipment.id, r.shipment_expected]])) return notEnabled("Send");

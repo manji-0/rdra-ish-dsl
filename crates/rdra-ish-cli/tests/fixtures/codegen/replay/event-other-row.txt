@@ -1,0 +1,19 @@
+# rdra-ish conformance traces 5
+# Archive 2 named with the raise of order 1: the core refuses an event that names another row
+# than the one loaded with InvalidArgument, after the rows' states and before Big.
+S 0
+S 1
+A Order 1 qty=1
+S 2
+A Order 1 qty=1
+A Order 2 qty=1
+S 3
+A Order 1 qty=1
+A Order 2 qty=1
+A raised EvTagged Order 1
+T 0
+G
+C 1 Open 1
+C 2 Open 2
+C 3 Tag 1
+X InvalidArgument Archive 2 1

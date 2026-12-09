@@ -201,10 +201,8 @@ impl ShipUseCase for Service {
 }
 
 impl SendUseCase for Service {
+    /// The rows, then the core, then the raise: the model's order.
     fn prepare_send(&mut self, shipment: ShipmentId, ev_shipped: EvShipped) -> Result<SendOutcome, SendError> {
-        if !self.ev_shipped.contains(&ev_shipped) {
-            return Err(not_enabled("Send"));
-        }
         let row = if self.fault == "ignore-id" {
             self.shipments.values().next()
         } else {
@@ -212,10 +210,15 @@ impl SendUseCase for Service {
         }
         .cloned()
         .ok_or_else(|| not_found("Send", "Shipment", shipment.get()))?;
-        run_send(
+        let raised = self.ev_shipped.contains(&ev_shipped);
+        let out = run_send(
             Shipment::from_row(row).expect("the store holds valid rows"),
             ev_shipped,
-        )
+        )?;
+        if !raised {
+            return Err(not_enabled("Send"));
+        }
+        Ok(out)
     }
 
     fn commit_send(&mut self, write: SendOutcome) -> Result<(), SendError> {

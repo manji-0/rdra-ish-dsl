@@ -122,6 +122,10 @@ The harness runs each trace on a fresh service, compares the store with the mode
 after every call, and expects each call the model refuses to fail and change nothing. It
 checks what is stored, not how. It checks the kind too: a call on a row that does not exist
 must be `NotFound`, and a call from the wrong states `NotEnabled`, not the other way round.
+A call that breaks several preconditions takes the kind of the first check it fails, in this order:
+the run marks, the rows (`NotFound`), the function (`NotEnabled`, `InvalidArgument`,
+`Rejected`), then the raise a triggered use case reads. Check the raise after the function
+returns, not before: a call that no raise names and a condition refuses must be `Rejected`.
 A `StoreFailed` anywhere fails the run as a failure of the service.
 
 To build before every use case is written, take the unimplemented port: embed

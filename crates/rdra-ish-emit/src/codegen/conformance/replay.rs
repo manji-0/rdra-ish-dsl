@@ -19,8 +19,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU8;
 
 use rdra_ish_core::lifecycle::{
-    ActId, Birth, Bounds, Caps, Domain, EntId, ParamRole, Scope, State, StateSlice,
-    TransitionSystem, Value, VarKind,
+    ActId, At, Birth, Bounds, Caps, Domain, EntId, GuardWhy, ParamRole, Pred, Scope, State,
+    StateSlice, Term, TransitionSystem, Value, VarKind,
 };
 use rdra_ish_core::SemanticModel;
 
@@ -968,9 +968,9 @@ impl<'a> Trace<'a> {
             }
         }
         if missing {
-            // The load answers first, unless the call also names a mark or an event, which a
-            // service may check before it.
-            return (m.marks.is_empty() && m.event.is_none()).then(|| vec!["NotFound"]);
+            // The load answers first, unless the call also names a run mark, which a service
+            // may check before it. The raise is checked last, after the core.
+            return m.marks.is_empty().then(|| vec!["NotFound"]);
         }
         // A created row: the lowest slot never used, when the id names none yet.
         let inputs_at = args.len() - m.inputs.len() - m.choices.len();
@@ -1007,8 +1007,58 @@ impl<'a> Trace<'a> {
                 .unwrap_or_default()
         };
         cx.rename = names.clone();
-        let (kind, _) = cx.refusal_kind(m, &fns, action, &params, here, &choice)?;
-        Some(vec![kind])
+        let kind = cx
+            .refusal_kind(m, &fns, action, &params, here, &choice)
+            .map(|(kind, _)| kind);
+        // The core checks that the event names the rows it was raised on after the rows'
+        // states and before the conditions, as an argument check.
+        if kind != Some("NotEnabled") && !self.event_names_its_rows(ts, m, first, action, args) {
+            return Some(vec!["InvalidArgument"]);
+        }
+        Some(vec![kind?])
+    }
+
+    /// Whether the event `args` (a call of `m`) names holds, in each field, the id of the row
+    /// `first` loads for the param the event was raised on, as the core checks.
+    fn event_names_its_rows(
+        &self,
+        ts: &TransitionSystem,
+        m: &PortMethod,
+        first: &FnDecl,
+        action: &rdra_ish_core::lifecycle::Action,
+        args: &[String],
+    ) -> bool {
+        let (Some(ev), Some(_)) = (&m.event, &first.event_in) else {
+            return true;
+        };
+        let Some(event) = self.domain.events.iter().find(|e| e.name == ev.ty) else {
+            return true;
+        };
+        let at = m.rows.len() + m.marks.len();
+        action.guards.iter().all(|guard| {
+            if !matches!(guard.why, GuardWhy::Raised { .. }) {
+                return true;
+            }
+            let Pred::Cmp(
+                Term::Slot {
+                    at: At::Param(p), ..
+                },
+                ..,
+            ) = &guard.pred
+            else {
+                return true;
+            };
+            let p = usize::from(*p);
+            let Some(r) = first.rows.iter().position(|row| row.param == Some(p)) else {
+                return true;
+            };
+            let entity = &ts.entity(action.params[p].entity).id;
+            event
+                .fields
+                .iter()
+                .position(|f| &f.entity == entity)
+                .is_none_or(|k| args.get(at + k) == args.get(r))
+        })
     }
 }
 

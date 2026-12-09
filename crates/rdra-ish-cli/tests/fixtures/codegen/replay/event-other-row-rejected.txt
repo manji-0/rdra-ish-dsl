@@ -1,0 +1,19 @@
+# rdra-ish conformance traces 5
+# Archive 2 named with the raise of order 1, answered Rejected (Big) as by a core that checks
+# the conditions before the event's ids: the model's kind is InvalidArgument.
+S 0
+S 1
+A Order 1 qty=1
+S 2
+A Order 1 qty=1
+A Order 2 qty=1
+S 3
+A Order 1 qty=1
+A Order 2 qty=1
+A raised EvTagged Order 1
+T 0
+G
+C 1 Open 1
+C 2 Open 2
+C 3 Tag 1
+X Rejected Archive 2 1

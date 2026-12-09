@@ -312,8 +312,11 @@ rows per entity against a model port built from the core. The model port runs ev
 action: it keeps the run marks of a split use case, and passes a function's list of related
 rows every present row of the entity, as the model's quantifier ranges over them. A case
 starts on a trace's calls and prefers the actions it has not run yet, so it reaches states
-past the traces' cap, and it creates rows with the ids the model gives them. When a
-generated case fails, it prints a `codegen <MODEL> --replay -` command that replays the case
+past the traces' cap, and it creates rows with the ids the model gives them. A refusal has
+the kind of the model's order of checks: the run marks, the rows (`NotFound`), the core
+(`NotEnabled`, `InvalidArgument`, `Rejected`), then the raise of a triggered use case, so
+a service that checks the raise before it runs the core fails a call that no raise names
+and a condition refuses. When a generated case fails, it prints a `codegen <MODEL> --replay -` command that replays the case
 through the model's own step relation and says whether the service or the generated core
 is wrong ([`--replay`](./cli-reference.md#codegen)). See
 [the design study](./design/pbt-conformance.md).
@@ -516,13 +519,15 @@ that `check` and `verify` explore:
   fault `check --code=run` passes fails a generated case whose printed `--replay` command
   points at the service. A bug planted in the generated core replays to the core. Sampled
   generated cases replay to the service, also where a seed row refers to a row not created
-  yet. Its Node
+  yet. On a fixture whose triggered use case has a condition, the model port passes its
+  traces, and generated refusals of that use case have the model's kind. Its Node
   part needs fast-check in `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips
   without it unless `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
 - `codegen_replay.rs` (experimental `--replay`): hand-written cases on the conformance
   fixture, each a run of the model, an answer the model does not give, or a case outside
   the model, get their verdict and the line it names; on a fixture whose triggered use case
-  has a condition, a call without its raise takes the functions' kind. The traces
+  has a condition, a call without its raise takes the functions' kind, and an event that
+  names another row than the one loaded is `InvalidArgument`. The traces
   `codegen --conformance` writes for several fixtures and samples replay to `service`.
 - `codegen_verus.rs`: the Verus crates verify, reject a broken rule or core, and agree with
   BFS. It needs `verus` on `PATH`, and skips without it unless `RDRA_REQUIRE_VERUS=1`.
