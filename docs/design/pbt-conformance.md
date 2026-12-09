@@ -540,8 +540,8 @@ self-check passed.
   `rdra_pbt`: the service made by `new`, the traces read from the crate (or the file
   `RDRA_ISH_TRACES` names), and `pbt()` with the traces not run through the service again. The
   table needs `domain`, `traces` (inside the crate), `service`, `module` and `new`; the crate
-  needs proptest and proptest-state-machine as dev-dependencies. `cargo test --test <file>
-  -- rdra_pbt --nocapture` runs it in the crate's root.
+  needs proptest and proptest-state-machine as dev-dependencies. `cargo test --color never
+  --test <file> -- rdra_pbt --nocapture` runs it in the crate's root.
 - **The run.** `node <file>` in the table's root, as the default `run` runs the probe, with
   `RDRA_PBT_RUNS` and `RDRA_PBT_SEED` set from the flags or the keys. A `run` command in the table does
   not change it. `build` does not type-check the file: `tsconfig.rdra.json` holds only the

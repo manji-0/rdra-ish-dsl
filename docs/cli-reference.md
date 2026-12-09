@@ -553,8 +553,8 @@ needs fast-check's types.
 A `[code.rust]` table that names a `pbt` file, a `.rs` file under the crate's `tests/` as the
 probe is, gets from `codegen --code` a test file that holds the domain module `module` names
 (re-exported as `domain`), the property test as a module beside it, and the test `rdra_pbt`,
-which makes the service with `new`. `--code=run` runs `cargo test --test <pbt> --
-rdra_pbt --nocapture` in `root`. The table needs `domain`, `traces` (inside the crate),
+which makes the service with `new`. `--code=run` runs `cargo test --color never --test <pbt>
+-- rdra_pbt --nocapture` in `root`. The table needs `domain`, `traces` (inside the crate),
 `service`, `module` and `new`, and the crate needs proptest (1.x) and proptest-state-machine
 (0.9) as dev-dependencies: `cargo add --dev proptest@1 proptest-state-machine@0.9`. The
 probe's `build` and `run` do not compile the file.

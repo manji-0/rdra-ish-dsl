@@ -79,7 +79,7 @@ impl Backend for Rust {
         out
     }
 
-    /// `cargo test --test <pbt> -- rdra_pbt --nocapture` in the root, as `run` runs the probe;
+    /// `cargo test --color never --test <pbt> -- rdra_pbt --nocapture` in the root, as `run` runs the probe;
     /// the reasons the model is outside the property test when it is.
     fn pbt_command(&self, t: &Target<'_>) -> Option<Result<Vec<String>, CodeDiagnostic>> {
         let unavailable = |message: String, fix: &str| CodeDiagnostic {
@@ -98,9 +98,13 @@ impl Backend for Rust {
         };
         Some(match file {
             Ok((path, _)) => match test_name(&path) {
+                // Without colour: `CARGO_TERM_COLOR=always` (as CI sets it) wraps rustc's
+                // `error[E0433]` in escapes, and `pbt_setup_failure` reads the plain line.
                 Some(name) => Ok([
                     "cargo",
                     "test",
+                    "--color",
+                    "never",
                     "--test",
                     &name,
                     "--",
