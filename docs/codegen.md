@@ -319,8 +319,9 @@ later step of a split use case continues, so a service that checks the raise or 
 before it runs the core fails a call that no raise or mark names and the core refuses. When a generated case fails, it prints a `codegen <MODEL> --replay -` command that replays the case
 through the model's own step relation and says whether the service or the generated core
 is wrong ([`--replay`](./cli-reference.md#codegen)). In a project, `pbt` in `[code.ts]`
-names a file that `codegen --code` writes with the test and a runner, and `check --code=run
---pbt` runs it after the traces and replays a failing case itself
+names a file that `codegen --code` writes with the test and a runner, and `check --code=run`
+runs it after the traces (`pbt_cases` cases, default 200; `--no-pbt` skips it) and replays a
+failing case itself
 ([The property test](./cli-reference.md#the-property-test---pbt)). `pbt` in `[code.go]`
 does the same for the Go test, a `_test.go` file beside the probe behind the build tag
 `rdra_pbt`. See [the design study](./design/pbt-conformance.md).
@@ -334,7 +335,7 @@ reads as `super::<stem of -o>`, so `-o` must name a Rust module (`domain.rs`, no
 port, actions, order of checks and traces lines as the TypeScript test, runs the domain
 module's `conform`, and shrinks through proptest-state-machine. A case has at least one
 step. In a project, `pbt` in `[code.rust]` names a test file under the crate's `tests/` that
-`codegen --code` writes with the test and a runner, and `check --code=run --pbt` runs it with
+`codegen --code` writes with the test and a runner, and `check --code=run` runs it with
 `cargo test` ([The property test](./cli-reference.md#the-property-test---pbt)).
 
 `codegen --lang go ... --pbt <FILE>` (experimental) writes the same test for
@@ -434,8 +435,8 @@ rdra-ish parses no service code. Each level includes the one before it.
 - **`run`**: the probe's conformance test passes along the traces. Then a self-check runs the
   test again on mutant traces, each wrong at one row (`refused-call-runs`, `call-refused`,
   `wrong-state`, `absent-row`, `guard-removed`). A mutant that passes is
-  `CodeMutantSurvived`. With `--pbt` (experimental, TypeScript, Rust and Go), a model-based property test
-  then runs generated cases at two rows per entity, and a failing case is replayed through
+  `CodeMutantSurvived`. For a table that names a `pbt` file (experimental, TypeScript, Rust and Go), a
+  model-based property test then runs generated cases at two rows per entity, and a failing case is replayed through
   the model to name the service or rdra-ish's generator as wrong.
 
 At every level, each obligation needs an owner: a `rdra: obligation <name>` marker in the
@@ -550,18 +551,21 @@ that `check` and `verify` explore:
   yet. On a fixture whose triggered use case has a condition, the model port passes its
   traces, and generated refusals of that use case have the model's kind; the same holds on
   a fixture whose later split step moves a row the core also refuses to move. Through
-  `check --code=run --pbt`, the reference service passes, and the fault the traces miss
-  fails as `CodePbtService` with a `--replay` command that says `service`; without
-  fast-check, `--pbt` fails as `CodePbtLibraryMissing`. Its Node part needs fast-check in
+  `check --code=run` on a table with `pbt`, `pbt_cases` and `pbt_seed`, the reference
+  service passes at the table's count and seed, and at the flags' when given; the fault the
+  traces miss passes with `--no-pbt` and fails without it as `CodePbtService`, with a
+  `--replay` command that says `service`; without fast-check, the run fails as
+  `CodePbtLibraryMissing`. Its Node part needs fast-check in
   `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips without it unless
   `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets. The unit tests of `check --code` replay
-  hand-written cases as `--pbt` does: each verdict is its own finding.
+  hand-written cases as `--pbt` does: each verdict is its own finding; and the flags
+  override the table's `pbt_cases` and `pbt_seed`, which override 200 and 0.
 - `codegen_pbt_rust.rs` (experimental `--lang rust --pbt`): the same for Rust. The domain
   module is unchanged; the model port passes its traces on the conformance and commit
   fixtures, ec-site and the edge fixtures of `codegen_pbt.rs`; the reference services pass;
   each fault of `pbt_faults.rs`, which the traces pass, fails a generated case whose
   shrunk counterexample still fails the service, and `--replay` puts one of them on the
-  service; sampled cases replay to the service. Through `check --code=run --pbt`, the
+  service; sampled cases replay to the service. Through `check --code=run`, the
   reference service passes, `cancel-by-customer` passes the traces and the mutant self-check
   but fails a generated case that replays to the service (`CodePbtService`), and a crate
   without proptest fails as `CodePbtLibraryMissing`. Its cargo part builds offline from the crates in `RDRA_PROPTEST`, which the

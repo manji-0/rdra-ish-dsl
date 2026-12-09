@@ -116,11 +116,16 @@ fn print(
         }
     }
     imports.push(("pgregory.net/rapid".to_string(), String::new()));
+    // A name the path ends in is the package's own: the import needs none.
+    for (path, name) in &mut imports {
+        if path.rsplit('/').next() == Some(name.as_str()) {
+            name.clear();
+        }
+    }
     imports.sort();
     imports.dedup();
     for (path, name) in &imports {
-        // A name the path ends in is the package's own: the import needs none.
-        let name = if name.is_empty() || path.rsplit('/').next() == Some(name.as_str()) {
+        let name = if name.is_empty() {
             String::new()
         } else {
             format!("{name} ")

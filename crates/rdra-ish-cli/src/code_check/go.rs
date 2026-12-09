@@ -250,16 +250,16 @@ impl Backend for GoBackend {
                 .to_vec())
             }
             (Ok(_), None) => Err(unavailable(
-                "--pbt: [code.go] names no `probe`, whose package the property test runs in"
+                "pbt: [code.go] names no `probe`, whose package the property test runs in"
                     .to_string(),
                 "set `probe` in [code.go] of rdra.toml",
             )),
             (Err(reasons), _) => Err(unavailable(
                 format!(
-                    "--pbt: the property test does not cover this model: {}",
+                    "pbt: the property test does not cover this model: {}",
                     reasons.join("; ")
                 ),
-                "check it by the traces alone (`--code=run` without --pbt)",
+                "check it by the traces alone: remove `pbt` from the table, or run `--code=run --no-pbt`",
             )),
         })
     }
@@ -287,12 +287,12 @@ impl Backend for GoBackend {
         let (line, message, fix) = match (missing, old) {
             (Some(line), _) => (
                 line,
-                "--pbt: the module does not provide pgregory.net/rapid, which the property test imports",
+                "pbt: the module does not provide pgregory.net/rapid, which the property test imports",
                 format!("add it to the module of the service: `go get {RAPID}` in the module's directory"),
             ),
             (None, Some(line)) => (
                 line,
-                "--pbt: this Go cannot build pgregory.net/rapid v1.3.0, which needs Go 1.25 or later (testing/synctest)",
+                "pbt: this Go cannot build pgregory.net/rapid v1.3.0, which needs Go 1.25 or later (testing/synctest)",
                 "run `check` with Go 1.25 or later".to_string(),
             ),
             (None, None) => return None,

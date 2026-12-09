@@ -116,8 +116,14 @@ pub struct CodeTarget {
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
     /// The model-based property test `codegen --code` writes (docs/design/pbt-conformance.md),
-    /// which `check --code=run --pbt` runs after the traces pass. Needs `traces` and `domain`.
+    /// which `check --code=run` runs after the traces pass, unless `--no-pbt` is given. Needs
+    /// `traces` and `domain`.
     pub pbt: Option<PathBuf>,
+    /// The number of generated cases `pbt` runs, at least 1; `--pbt=N` overrides it.
+    /// Default 200. Needs `pbt`.
+    pub pbt_cases: Option<usize>,
+    /// The seed of `pbt`'s generated cases; `--pbt-seed` overrides it. Default 0. Needs `pbt`.
+    pub pbt_seed: Option<u32>,
 }
 
 impl CodeTarget {

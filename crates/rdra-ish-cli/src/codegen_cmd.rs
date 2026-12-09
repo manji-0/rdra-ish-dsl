@@ -685,6 +685,19 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                         shown(&manifest.path)
                     );
                 }
+                if target.pbt.is_none() && (target.pbt_cases.is_some() || target.pbt_seed.is_some())
+                {
+                    bail!(
+                        "[code.{name}] in {}: `pbt_cases` and `pbt_seed` need `pbt`, the property test they set",
+                        shown(&manifest.path)
+                    );
+                }
+                if target.pbt_cases == Some(0) {
+                    bail!(
+                        "[code.{name}] in {}: `pbt_cases` is at least 1; to skip the property test, run `check --code=run --no-pbt`",
+                        shown(&manifest.path)
+                    );
+                }
                 if target.pbt.is_some() && (target.adapter.is_some() || target.traces.is_none()) {
                     bail!(
                         "[code.{name}] in {}: `pbt` needs `domain` and `traces`: the property test runs the domain code's harness",

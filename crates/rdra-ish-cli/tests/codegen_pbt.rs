@@ -613,7 +613,7 @@ fn the_model_port_of_additions_passes_its_traces() {
 }
 
 /// rdra.toml of a `check --code` project around the reference service with its PBT faults,
-/// with the property test `pbt` names.
+/// with the property test `pbt` names, at 100 cases and seed 7.
 const PBT_MANIFEST: &str = r#"[model]
 name = "shop"
 
@@ -624,6 +624,8 @@ conformance_states = 4096
 probe = "../svc/src/rdra_contract.ts"
 service = "../svc/src/pbt_faults.ts#FaultyService"
 pbt = "../svc/src/rdra_pbt.ts"
+pbt_cases = 100
+pbt_seed = 7
 "#;
 
 /// A project for `check --code`: `model/` with conformance.rdra and [`PBT_MANIFEST`], `svc/` a
@@ -674,28 +676,21 @@ fn check(dir: &Path, args: &[&str], fault: &str) -> Output {
         .expect("runs rdra-ish")
 }
 
-/// `check --code=run --pbt` (decision 4 of docs/design/pbt-conformance.md): the reference
-/// service passes the traces and the generated cases, at the seed given and printed. Cancel
-/// writing every order of the customer (`cancel-by-customer`) passes `--code=run` without
-/// `--pbt`, since the traces never hold two orders; with it, a generated case fails, is
-/// replayed through the model, and is the service's fault (`CodePbtService`). The command
-/// printed for it replays the case from where `check` ran and says the same.
+/// `check --code=run` runs the property test `pbt` names by default (decisions 1 and 4 of
+/// docs/design/pbt-conformance.md): the reference service passes the traces and the
+/// generated cases, at the count and seed `pbt_cases` and `pbt_seed` give, which `--pbt=N`
+/// and `--pbt-seed` override. Cancel writing every order of the customer
+/// (`cancel-by-customer`) passes with `--no-pbt`, since the traces never hold two orders;
+/// without it, a generated case fails, is replayed through the model, and is the service's
+/// fault (`CodePbtService`). The command printed for it replays the case from where `check`
+/// ran and says the same.
 #[test]
 fn check_code_run_pbt_attributes_a_fault_the_traces_miss() {
     let Some(modules) = fast_check() else {
         return;
     };
     let dir = code_project("check-pbt", Some(&modules));
-    let args = [
-        "check",
-        "model",
-        "--code=run",
-        "--pbt=100",
-        "--pbt-seed",
-        "7",
-        "--mutants",
-        "0",
-    ];
+    let args = ["check", "model", "--code=run", "--mutants", "0"];
     let pass = check(&dir, &args, "");
     let shown = text(&pass);
     assert!(pass.status.success(), "{shown}");
@@ -703,11 +698,36 @@ fn check_code_run_pbt_attributes_a_fault_the_traces_miss() {
         shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
         "{shown}"
     );
+    let flags = check(
+        &dir,
+        &[
+            "check",
+            "model",
+            "--code=run",
+            "--mutants",
+            "0",
+            "--pbt=20",
+            "--pbt-seed",
+            "3",
+        ],
+        "",
+    );
+    assert!(flags.status.success(), "{}", text(&flags));
+    assert!(
+        text(&flags).contains("  pbt: 20 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 3)"),
+        "{}",
+        text(&flags)
+    );
 
     let traces_alone = check(
         &dir,
-        &["check", "model", "--code=run"],
+        &["check", "model", "--code=run", "--no-pbt"],
         "cancel-by-customer",
+    );
+    assert!(
+        !text(&traces_alone).contains("  pbt:"),
+        "{}",
+        text(&traces_alone)
     );
     assert!(traces_alone.status.success(), "{}", text(&traces_alone));
 
@@ -737,8 +757,8 @@ fn check_code_run_pbt_attributes_a_fault_the_traces_miss() {
     assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
 }
 
-/// `--pbt` where node cannot find fast-check fails with one named finding, after the traces
-/// pass; without `--pbt` the run does not need it.
+/// A table with `pbt` where node cannot find fast-check fails `--code=run` with one named
+/// finding, after the traces pass; with `--no-pbt` the run does not need it.
 #[test]
 fn check_code_run_pbt_without_fast_check_is_named() {
     if !tools(&["node"], REQUIRE) {
@@ -747,18 +767,18 @@ fn check_code_run_pbt_without_fast_check_is_named() {
     let dir = code_project("check-pbt-no-fast-check", None);
     let out = check(
         &dir,
-        &["check", "model", "--code=run", "--pbt", "--mutants", "0"],
+        &["check", "model", "--code=run", "--mutants", "0"],
         "",
     );
     let shown = text(&out);
     assert_eq!(out.status.code(), Some(1), "{shown}");
     assert!(
-        shown.contains("error[CodePbtLibraryMissing]: --pbt: node cannot find fast-check"),
+        shown.contains("error[CodePbtLibraryMissing]: pbt: node cannot find fast-check"),
         "{shown}"
     );
     let plain = check(
         &dir,
-        &["check", "model", "--code=run", "--mutants", "0"],
+        &["check", "model", "--code=run", "--no-pbt", "--mutants", "0"],
         "",
     );
     assert!(plain.status.success(), "{}", text(&plain));

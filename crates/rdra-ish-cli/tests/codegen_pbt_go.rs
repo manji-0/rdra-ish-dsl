@@ -771,6 +771,16 @@ fn code_project(name: &str, with_rapid: bool) -> PathBuf {
     ] {
         assert!(test.contains(line), "no {line:?} in\n{test}");
     }
+    let fmt = Command::new("gofmt")
+        .arg("-l")
+        .arg(dir.join("svc/rdra_pbt_test.go"))
+        .env_remove("GOROOT")
+        .output()
+        .expect("runs gofmt");
+    assert!(
+        fmt.stdout.is_empty(),
+        "gofmt names the property test:\n{test}"
+    );
     dir
 }
 
@@ -821,13 +831,31 @@ fn check_code_run_pbt_attributes_go_faults_the_traces_miss() {
         shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
         "{shown}"
     );
+    // A table that names `pbt` runs it without a flag: the shared default, 200 cases at seed 0.
+    let default = check(
+        &dir,
+        &["check", "model", "--code=run", "--mutants", "0"],
+        "",
+        Some(&proxy),
+    );
+    let shown = text(&default);
+    assert!(default.status.success(), "{shown}");
+    assert!(
+        shown.contains("  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 0): no difference from the model port"),
+        "{shown}"
+    );
     for fault in [
         "cancel-by-customer",
         "one-order-per-customer",
         "idempotency-by-time",
         "long-history",
     ] {
-        let traces_alone = check(&dir, &["check", "model", "--code=run"], fault, Some(&proxy));
+        let traces_alone = check(
+            &dir,
+            &["check", "model", "--code=run", "--no-pbt"],
+            fault,
+            Some(&proxy),
+        );
         let shown = text(&traces_alone);
         assert!(traces_alone.status.success(), "{fault}: {shown}");
         assert!(
@@ -858,9 +886,9 @@ fn check_code_run_pbt_attributes_go_faults_the_traces_miss() {
     }
 }
 
-/// `--pbt` on a module without rapid fails with one named finding, after the traces pass;
-/// without `--pbt` the run does not need it: the build tag keeps the property test out of the
-/// probe's build.
+/// A table that names `pbt` in a module without rapid fails with one named finding, after the
+/// traces pass; with `--no-pbt` the run does not need rapid: the build tag keeps the property
+/// test out of the probe's build.
 #[test]
 fn check_code_run_pbt_without_rapid_is_named() {
     if !tools(&["go"], "RDRA_REQUIRE_CODEGEN_TOOLS") {
@@ -869,7 +897,7 @@ fn check_code_run_pbt_without_rapid_is_named() {
     let dir = code_project("check-pbt-no-rapid", false);
     let out = check(
         &dir,
-        &["check", "model", "--code=run", "--pbt", "--mutants", "0"],
+        &["check", "model", "--code=run", "--mutants", "0"],
         "",
         None,
     );
@@ -877,7 +905,7 @@ fn check_code_run_pbt_without_rapid_is_named() {
     assert_eq!(out.status.code(), Some(1), "{shown}");
     assert!(
         shown.contains(
-            "error[CodePbtLibraryMissing]: --pbt: the module does not provide pgregory.net/rapid"
+            "error[CodePbtLibraryMissing]: pbt: the module does not provide pgregory.net/rapid"
         ),
         "{shown}"
     );
@@ -887,7 +915,7 @@ fn check_code_run_pbt_without_rapid_is_named() {
     );
     let plain = check(
         &dir,
-        &["check", "model", "--code=run", "--mutants", "0"],
+        &["check", "model", "--code=run", "--no-pbt", "--mutants", "0"],
         "",
         None,
     );

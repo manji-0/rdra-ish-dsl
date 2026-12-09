@@ -203,14 +203,18 @@ pub(crate) enum Commands {
         /// With `--code=run`: the seed that picks the mutant traces (default 0)
         #[arg(long, value_name = "SEED", requires = "code")]
         mutant_seed: Option<u64>,
-        /// [experimental] With `--code=run`: after the traces pass, run the model-based
-        /// property test that `pbt` in [code.ts], [code.rust] or [code.go] names on N generated cases (default 200), and
-        /// replay a failing case through the model, which says whether the service or the
-        /// generator is wrong
-        #[arg(long, value_name = "N", num_args = 0..=1, require_equals = true, default_missing_value = "200", requires = "code")]
-        pbt: Option<usize>,
-        /// With `--pbt`: the seed of the generated cases (default 0); the run prints it
-        #[arg(long, value_name = "SEED", requires = "pbt")]
+        /// [experimental] With `--code=run`: run the model-based property test on N generated
+        /// cases (default: `pbt_cases` of the table, else 200), and require every table to have
+        /// one. Without it, the tables that set `pbt` run theirs anyway; a failing case is
+        /// replayed through the model, which says whether the service or the generator is wrong
+        #[arg(long, value_name = "N", num_args = 0..=1, require_equals = true, value_parser = clap::value_parser!(u32).range(1..), conflicts_with = "no_pbt")]
+        pbt: Option<Option<u32>>,
+        /// With `--code=run`: skip the property tests the tables' `pbt` name
+        #[arg(long)]
+        no_pbt: bool,
+        /// With `--code=run`: the seed of the generated cases (default: `pbt_seed` of the
+        /// table, else 0); the run prints it
+        #[arg(long, value_name = "SEED", conflicts_with = "no_pbt")]
         pbt_seed: Option<u32>,
         #[command(flatten)]
         bounds: BoundsArgs,
