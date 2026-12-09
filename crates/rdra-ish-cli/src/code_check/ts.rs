@@ -227,10 +227,10 @@ impl Backend for TypeScript {
             ]),
             Err(reasons) => Err(unavailable(
                 format!(
-                    "--pbt: the property test does not cover this model: {}",
+                    "pbt: the property test does not cover this model: {}",
                     reasons.join("; ")
                 ),
-                "check it by the traces alone (`--code=run` without --pbt)",
+                "check it by the traces alone: remove `pbt` from the table, or run `--code=run --no-pbt`",
             )),
         })
     }
@@ -243,7 +243,7 @@ impl Backend for TypeScript {
         }
         Some(CodeDiagnostic {
             name: "CodePbtLibraryMissing".to_string(),
-            message: "--pbt: node cannot find fast-check, which the property test imports"
+            message: "pbt: node cannot find fast-check, which the property test imports"
                 .to_string(),
             model: None,
             code: all

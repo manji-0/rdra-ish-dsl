@@ -20,15 +20,17 @@
   row as the base, `.when`, `@null` and `@derived` are `SetsOffsetUnsupported`; an addition on
   a created row is `OffsetOnCreatedRow`; beside another write of the column it is
   `ConflictingEffects`. Corpus case: `z3_offset_at_the_top`.
-- `check --code=run --pbt[=N]` (experimental, TypeScript) runs the model-based property test
-  after the traces and the self-check pass: `N` generated cases (default 200) at two rows per
-  entity, at the seed `--pbt-seed` gives (default 0), printed on a `pbt:` line of the
-  statement. `pbt = "<file>"` in `[code.ts]` names the file, which `codegen --code` writes
-  with a runner and `check --code=fresh` compares. A failing case is replayed through the
-  model's step relation in the same process, printed on stderr with the `codegen --replay -`
-  command that reproduces it, and fails the run as `CodePbtService` (the service is wrong),
-  `CodePbtCore` or `CodePbtOutside` (a bug of rdra-ish's generator). A project without
-  fast-check fails with `CodePbtLibraryMissing`. Without `--pbt`, `--code=run` is unchanged
+- `check --code=run` (experimental, TypeScript) runs the model-based property test of a
+  table that names a `pbt` file, after the traces and the self-check pass: `pbt_cases`
+  generated cases (default 200) at two rows per entity, at the seed `pbt_seed` (default 0),
+  printed on a `pbt:` line of the statement. `--pbt=N` and `--pbt-seed` override the keys,
+  `--no-pbt` skips the test, and `--pbt` requires one in every table. `pbt = "<file>"` in
+  `[code.ts]` names the file, which `codegen --code` writes with a runner and
+  `check --code=fresh` compares. A failing case is replayed through the model's step
+  relation in the same process, printed on stderr with the `codegen --replay -` command that
+  reproduces it, and fails the run as `CodePbtService` (the service is wrong), `CodePbtCore`
+  or `CodePbtOutside` (a bug of rdra-ish's generator). A project without fast-check fails
+  with `CodePbtLibraryMissing`. A table without `pbt` runs its traces alone, as before
   ([The property test](docs/cli-reference.md#the-property-test---pbt),
   [In `check --code=run`](docs/design/pbt-conformance.md#in-check---coderun)).
 - The `enabled` step of the experimental TypeScript `--pbt` test takes, among the calls of the actions a
