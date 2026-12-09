@@ -1412,6 +1412,7 @@ fn printed(model: &SemanticModel, lang: Lang, package: &str) -> String {
         conformance: None,
         seal: false,
         serde: false,
+        ceilings: Default::default(),
         check: CheckStatus::Passed {
             bounds: "test".to_string(),
             caps: caps(),

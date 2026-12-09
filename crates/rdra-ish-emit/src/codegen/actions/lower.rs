@@ -1320,6 +1320,7 @@ impl Frame<'_> {
                             entity: self.rows[row].entity.clone(),
                             column: field.wire.clone(),
                             top: value + k,
+                            set: None,
                         };
                         let id = format!("Ceiling_{}_{}", ceiling.entity, ceiling.column);
                         let label = format!(

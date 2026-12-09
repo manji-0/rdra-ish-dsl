@@ -421,7 +421,7 @@ fn print_ceilings(domain: &DomainModel, out: &mut String) {
         out.push_str(&format!(
             "export const {} = {};\n\n",
             c.name(super::Lang::TypeScript),
-            c.top
+            c.value()
         ));
     }
 }
