@@ -291,6 +291,33 @@ fn an_event_that_names_another_row_is_an_invalid_argument() {
     );
 }
 
+/// A later step of a split use case that continues no run mark has the functions' kind when
+/// they refuse it, as the traces write it, and `NotFound` when its row does not exist: the
+/// rows load first, the core checks them, and the mark is checked last. `NotEnabled` for a
+/// missing row, the answer of a store that checks the mark first, is not the model's.
+#[test]
+fn a_later_step_without_its_mark_is_checked_in_the_models_order() {
+    let model = fixtures().join("replay/mark-first.rdra");
+    let first = replay_on(&model, &fixtures().join("replay/mark-first.txt"));
+    assert_eq!(
+        verdict(&first),
+        ("service".to_string(), Some(0)),
+        "{}",
+        text(&first)
+    );
+    let mark_first = replay_on(&model, &fixtures().join("replay/mark-checked-first.txt"));
+    let shown = text(&mark_first);
+    assert_eq!(
+        verdict(&mark_first),
+        ("core".to_string(), Some(1)),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("the model refuses it with NotFound, not NotEnabled"),
+        "{shown}"
+    );
+}
+
 /// `--replay` takes the model and the case only.
 #[test]
 fn replay_takes_no_generator_flags() {

@@ -164,15 +164,16 @@ because a service may load the rows in another order. As in the traces, a `Store
 from the service is always a failure.
 
 A call can break several preconditions at once, and its kind then depends on the order of
-the checks. For a call that names an event, the model port, the reference services, the
-traces and `--replay` all use the order of the model's functions:
+the checks. For a call that names an event or a run mark, the model port, the reference
+services, the traces and `--replay` all use the order of the model's functions:
 
 1. The rows the call loads: `NotFound`.
 2. The core: the rows' states (`NotEnabled`), the argument checks, among them that the
    event names the rows the call loads (`InvalidArgument`), then the conditions
    (`Rejected`).
-3. The raise the call names. The model's functions do not read it, so a call the core runs
-   and the store holds no raise for has any kind (`-`), as the traces write it.
+3. The run marks the call continues and the raise it names. The model's functions do not
+   read them, so a call the core runs and the store holds no such mark or raise for has any
+   kind (`-`), as the traces write it.
 
 A call that names an event therefore has the core's kind when the core refuses it, and
 generated cases write that kind. In `replay/event-first.rdra`, Archive runs on the raise of
@@ -180,10 +181,10 @@ EvTagged and its condition Big refuses an order of quantity 1. A call on such an
 no raise names is `Rejected`, not `NotEnabled`, and a call whose event names another order
 is `InvalidArgument`.
 
-A later step of a split use case is not in that order yet. The model port refuses a call
-that continues no run mark before it loads a row, with any kind (`-`), while the traces
-give the functions' kind when the functions also refuse the call
-([the trust gap](#the-trust-gap), 3).
+The same holds for a later step of a split use case. In `replay/mark-first.rdra`, the
+second step of Ship moves a label from ready to used. A call of that step on a used label
+that continues no run mark is `NotEnabled`, the label's kind, and a call on a label that does
+not exist is `NotFound`.
 
 ### Ids are created at most once
 
@@ -237,16 +238,17 @@ now runs both.
   the order blocks.
 - **A step of a use case split into transactions** (run marks: `CheckInPatient_1` and
   `CheckInPatient_2` in clinic-ops). The model port keeps the marks by use case, entity and
-  row id, seeds them from the snapshot, and lists them in it. A later step loads each mark
-  it continues and refuses the call unless the mark is at the step before. Any step whose
-  result writes marks is also refused when the marks cannot take the write: for example,
-  step 1 on a row that already holds a mark of the use case. Both refusals have any kind
-  (`-`), as the traces write a refused second step (`X - Ship_2 101 201` in the commit
-  fixture): the functions would run the call, and the model refuses it for the mark alone.
-  The commit checks the mark writes as it checks the rows' `expected`. A put at step 1
-  needs no mark, a later put needs the step before, and a delete needs its own step.
-  Otherwise nothing is written and the call is `NotEnabled`. An action that takes a mark
-  loads more than one row, so its `NotFound` is not compared.
+  row id, seeds them from the snapshot, and lists them in it. A later step refuses the call
+  unless each mark it continues is at the step before. Any step whose result writes marks
+  is also refused when the marks cannot take the write: for example, step 1 on a row that
+  already holds a mark of the use case. Both checks come after the rows and the core, as in
+  [Refusal kinds](#refusal-kinds), and both refusals have any kind (`-`), as the traces write
+  a refused second step (`X - Ship_2 101 201` in the commit fixture): the functions run the
+  call, and the model refuses it for the mark alone. When the functions also refuse it, the
+  call has their kind. The commit checks the mark writes as it checks the rows' `expected`.
+  A put at step 1 needs no mark, a later put needs the step before, and a delete needs its
+  own step. Otherwise nothing is written and the call is `NotEnabled`. An action that loads
+  one row has its `NotFound` compared, whether or not it takes a mark.
 
 An action is still left out, with a warning, if its list names a type that no entity of the
 port stores or its mark type is not declared. No model that `codegen` prints has either.
@@ -344,18 +346,15 @@ differ from the model in four ways.
 2. **Bound artifacts.** The model's slots and the deleted-id rule are encoded as described
    above. A seed at a reached state loses its tombstones. A start on a trace's calls keeps
    them.
-3. **The order of checks.** For a call that names an event: the rows, the core, then the
-   raise, as [Refusal kinds](#refusal-kinds) lists them. The model port, the reference
-   services, the traces and `--replay` follow it. A service that checks in another order
-   differs only in the refusal kind, and only for calls that break two preconditions at
-   once. The traces give a call the core refuses without its raise the core's kind, so they
-   already fail a service that checks the raise first there. They leave out a call that
-   names an event and a missing row, which generated cases write as `NotFound`: there only
-   the property fails a service that checks the raise before it loads the row. A later step
-   of a split use case is not in this order yet: the model port answers a missing run mark
-   with any kind before it loads a row, and the traces give the functions' kind when the
-   functions also refuse. On a model where both happen, the model port would fail its own
-   traces, as it did for events before.
+3. **The order of checks.** For a call that names an event or a run mark: the rows, the
+   core, then the marks and the raise, as [Refusal kinds](#refusal-kinds) lists them. The
+   model port, the reference services, the traces and `--replay` follow it. A service that
+   checks in another order differs only in the refusal kind, and only for calls that break
+   two preconditions at once. The traces give a call the core refuses without its raise or
+   mark the core's kind, so they already fail a service that checks the raise or the mark
+   first there. They leave out a call that names an event or a mark and a missing row,
+   which generated cases write as `NotFound`: there only the property fails a service that
+   checks the raise or the mark before it loads the row.
 4. **A bug in the generator.** This risk is shared with every generated file.
    `codegen_pbt.rs` and the model port's own run of the traces guard against it.
 
@@ -407,11 +406,11 @@ path it took to `replay` at the end. For each trace of the case:
    tracked column. An input the model does not track is not compared. For `X`, no such move
    may exist, and the refusal kind must be the one the functions give (`refusal_kind`, with
    the call's own arms). An event that names another row than the one the call loads is
-   `InvalidArgument` unless the rows' states refuse the call first, as in the core. When the
-   functions give none, or a named row is missing on a call that also names a run mark, any
-   kind fits. For `I`, the first call must have a
-   move, the second must reach the case's state, and that state must break a row the first
-   call writes (`Cx::breaks`).
+   `InvalidArgument` unless the rows' states refuse the call first, as in the core. A named
+   row that is missing is `NotFound`, also on a call that names a run mark or an event. When
+   the functions give none, any kind fits. For `I`, the first call must have a move, the
+   second must reach the case's state, and that state must break a row the first call
+   writes (`Cx::breaks`).
 5. **The verdict.** If the model agrees with every step of every trace, the verdict is
    `service`, exit 0: a service that fails the case is wrong. At the first step it disagrees
    with, the verdict is `core`, exit 1: the model port answered what the model does not, so
@@ -439,6 +438,7 @@ the service:
 | ec-site | 11, 12 | 340 | 340 | 0 | 0 |
 | commit fixture (run marks, Purge over related rows) | 11, 12 | 360 | 360 | 0 | 0 |
 | `replay/reserved.rdra` (a seed row refers to a created row) | 11 | 60 | 60 | 0 | 0 |
+| `replay/mark-first.rdra` (a later split step moves a row) | 11 | 30 | 30 | 0 | 0 |
 | clinic-ops (`--conformance-states 4096`) | 11 to 16 | 1,800 | 1,800 | 0 | 0 |
 
 Before the generator created ids in the model's order, 13 of the first 30 clinic-ops cases
@@ -458,7 +458,10 @@ The deeper cases found two bugs, both fixed:
   after the core, and `--replay` gives an event that names another row than the one loaded
   `InvalidArgument`, as the core does ([Refusal kinds](#refusal-kinds)).
   `replay/event-first.txt`, `replay/event-raise-first.txt` and `replay/event-other-row*.txt`
-  hold `--replay` to that order.
+  hold `--replay` to that order. A later step of a split use case had the same fault for
+  its run mark, on a model whose step also moves a row (`replay/mark-first.rdra`): the model
+  port failed its own traces there. It now checks the mark after the core too, and
+  `replay/mark-first.txt` and `replay/mark-checked-first.txt` hold `--replay` to that order.
 
 The tests are in `codegen_replay.rs` and `codegen_pbt.rs`. Hand-written cases on the
 fixture cover each verdict and the line it names, and a fixture whose row exists from the
@@ -656,4 +659,8 @@ steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, an
    any refusal of a call that names an event. It was not taken, because it loosens the
    traces where the model gives one kind. On `replay/event-first.rdra`, whose triggered use
    case has a condition, the model port now passes its traces and `pbt()` runs its cases.
-   Generated cases write the kind of such a refusal again, not `X -`.
+   Generated cases write the kind of such a refusal again, not `X -`. The run mark of a
+   later step of a split use case follows the same order: the model port and the reference
+   services check it after the core, and `--replay` gives a missing row `NotFound` there.
+   On `replay/mark-first.rdra`, whose later step moves a label, the model port passes its
+   traces.

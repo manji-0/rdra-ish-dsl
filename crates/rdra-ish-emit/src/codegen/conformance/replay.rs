@@ -968,9 +968,9 @@ impl<'a> Trace<'a> {
             }
         }
         if missing {
-            // The load answers first, unless the call also names a run mark, which a service
-            // may check before it. The raise is checked last, after the core.
-            return m.marks.is_empty().then(|| vec!["NotFound"]);
+            // The load answers first. The run marks and the raise are checked last, after the
+            // core.
+            return Some(vec!["NotFound"]);
         }
         // A created row: the lowest slot never used, when the id names none yet.
         let inputs_at = args.len() - m.inputs.len() - m.choices.len();

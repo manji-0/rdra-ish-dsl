@@ -1,0 +1,23 @@
+// Fixture of tests/codegen_replay.rs and tests/codegen_pbt.rs: Ship runs as two transactions
+// linked by a run mark on its order, and its second step moves a label from ready to used, as
+// Use does. A second step on a used label that continues no mark breaks both, and the model's
+// traces refuse it with the label's kind, NotEnabled.
+entity Order "O" {
+  id: Int @pk
+  status: Enum(paid, shipped) @default(paid)
+}
+entity Label "L" {
+  id: Int @pk
+  status: Enum(ready, used) @default(ready)
+}
+usecase Ship "Ship"
+usecase Use "U"
+api OrderApi "order API"
+api LabelApi "label API"
+invokes(Ship, OrderApi)
+updates(OrderApi, Order)
+transitions(Ship, Order.status, paid -> shipped)
+invokes(Ship, LabelApi)
+updates(LabelApi, Label)
+transitions(Ship, Label.status, ready -> used)
+transitions(Use, Label.status, ready -> used)

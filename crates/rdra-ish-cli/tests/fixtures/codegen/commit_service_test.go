@@ -242,24 +242,34 @@ func (sv *service) PreparePay(id domain.OrderId) (domain.PayOutcome, error) {
 
 func (sv *service) CommitPay(w domain.PayOutcome) error { return sv.commit(w) }
 
+// PrepareShip1 checks the rows, then the core, then the run mark: the model's order.
 func (sv *service) PrepareShip1(id domain.OrderId) (domain.Ship1Outcome, error) {
-	if _, ok := sv.s.marks[markKey{"Ship", "Order", id}]; ok {
-		return domain.Ship1Outcome{}, notEnabled("Ship")
-	}
 	o, err := sv.order(id, "Ship")
 	if err != nil {
 		return domain.Ship1Outcome{}, err
 	}
-	return domain.RunShip1(o)
+	out, err := domain.RunShip1(o)
+	if err != nil {
+		return domain.Ship1Outcome{}, err
+	}
+	if _, ok := sv.s.marks[markKey{"Ship", "Order", id}]; ok {
+		return domain.Ship1Outcome{}, notEnabled("Ship")
+	}
+	return out, nil
 }
 
 func (sv *service) CommitShip1(w domain.Ship1Outcome) error { return sv.commit(w) }
 
+// PrepareShip2 checks the core, then the run mark it continues: the model's order.
 func (sv *service) PrepareShip2(mark domain.OrderId, shipmentId domain.ShipmentId) (domain.Ship2Result, error) {
+	out, err := domain.Ship2(domain.ShipOrderMark1{Id: mark}, shipmentId)
+	if err != nil {
+		return domain.Ship2Result{}, err
+	}
 	if sv.s.marks[markKey{"Ship", "Order", mark}] != 1 {
 		return domain.Ship2Result{}, notEnabled("Ship")
 	}
-	return domain.Ship2(domain.ShipOrderMark1{Id: mark}, shipmentId)
+	return out, nil
 }
 
 func (sv *service) CommitShip2(w domain.Ship2Result) error { return sv.commit(w) }

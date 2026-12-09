@@ -19,7 +19,9 @@
 //! yet, generated cases create accounts in the model's order and replay to the service. On
 //! `tests/fixtures/codegen/replay/event-first.rdra`, whose triggered use case has a condition,
 //! the model port passes its traces, and generated refusals of that use case have the model's
-//! kind and replay to the service.
+//! kind and replay to the service. On `tests/fixtures/codegen/replay/mark-first.rdra`, whose
+//! second step of a split use case moves a row the functions also refuse to move, the model port
+//! checks the run mark after the core and passes its traces.
 //!
 //! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
 //! shell sets it to a pinned copy. Without it the Node part is skipped, unless
@@ -139,7 +141,7 @@ fn pbt_covers_run_marks_and_lists_of_related_rows() {
         "    for (const m of s.ship_order_runs) this.putMark({ usecase: \"Ship\", entity: \"Order\", id: m.id, step: m.step });",
         "    ship_order_runs: this.marksOf(\"Ship\", \"Order\") as unknown as d.ShipOrderRun[],",
         "    }) && this.marksHold(w.marks);",
-        "    if (this.mark(\"Ship\", \"Order\", orderMark) !== 1) return $anyRefusal(\"Ship\");",
+        "    if ($out.ok && this.mark(\"Ship\", \"Order\", orderMark) !== 1) return $anyRefusal(\"Ship\");",
         "    const $out = d.ship2({ usecase: \"Ship\", step: 1, id: orderMark } as d.ShipOrderMark1, shipmentId);",
         "    if ($out.ok && !this.marksHold(d.Ship1Outcome.writes($out.value).marks)) return $anyRefusal(\"Ship\");",
         "    return d.runPurge($ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), [...(this.t[\"Shipment\"]?.values() ?? [])] as unknown as d.ShipmentRow[]);",
@@ -147,7 +149,7 @@ fn pbt_covers_run_marks_and_lists_of_related_rows() {
     ] {
         assert!(test.contains(line), "no {line:?} in\n{test}");
     }
-    // A call naming a mark loads more than one row: its NotFound is not compared.
+    // Ship_2 loads no row, only its mark: it has no NotFound to compare.
     assert!(
         test.contains("commit: (m, w) => m.commitShip2(w as d.Ship2Result),\n    oneRow: false,"),
         "{test}"
@@ -582,6 +584,37 @@ fn the_model_port_of_a_triggered_use_case_with_a_condition_passes_its_traces() {
     let model = run(&dir, "model", "");
     assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
     assert_eq!(model["runs"], 100, "{model}");
+}
+
+/// A later step of a split use case whose function also refuses a call that continues no run
+/// mark. The model port checks the mark after the rows and the core, as the model's functions
+/// do, so it passes the traces, which give such a call the functions' kind, and `pbt()` runs
+/// its cases. Generated cases write the second step's refusals with the model's kind, the
+/// label's state (`NotEnabled`) and its missing row (`NotFound`), and replay to the service.
+#[test]
+fn the_model_port_checks_a_run_mark_after_the_core() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("mark-first");
+    let model = fixtures().join("replay/mark-first.rdra");
+    project(&model, &dir, &modules);
+    let traces = std::fs::read_to_string(dir.join("traces.txt")).unwrap();
+    assert!(
+        traces.contains("X NotEnabled Ship_2 1 101"),
+        "no refusal of Ship_2 with the label's kind in the traces"
+    );
+    let ported = run(&dir, "model", "");
+    assert_eq!(ported["failure"], serde_json::Value::Null, "{ported}");
+    assert_eq!(ported["runs"], 100, "{ported}");
+    let ran = sampled_cases_replay(&dir, &model, 12);
+    for kind in ["NotEnabled", "NotFound"] {
+        assert!(
+            ran.lines()
+                .any(|l| l.starts_with(&format!("X {kind} Ship_2 "))),
+            "no generated case refuses Ship_2 with {kind}"
+        );
+    }
 }
 
 #[test]

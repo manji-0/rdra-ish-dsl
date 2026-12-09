@@ -447,6 +447,14 @@
   `--pbt`: a call that names an event and a missing row is `NotFound`, which the traces do
   not try. The reference services of the tests now check the raise last. The traces and the
   domain code do not change.
+- The experimental `--pbt` model port checked the run mark a later step of a split use case
+  continues before it loaded the step's rows, with any kind, while the traces and `--replay`
+  take the functions' kind. On a model whose later step moves a row the core also refuses to
+  move, the model port failed its own traces and `pbt()` ran no case. It now checks the mark
+  in the same place as a raise: after the rows and the core. Generated refusals of such a
+  step have the model's kind, and a missing row is `NotFound`, which `--replay` now requires
+  too where it took any kind. The reference services of the tests check the mark last. The
+  traces and the domain code do not change.
 - `--memory` bounds the memos the loop marks of a symbolic S partition keep across their
   rounds. They were held outside the pool: 1.5 GiB of tables on clinic-ops at `--entity
   Charge --instance-count 3`. They are now charged as the partition's stores are, and where

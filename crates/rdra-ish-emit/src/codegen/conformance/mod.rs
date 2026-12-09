@@ -1612,7 +1612,8 @@ impl Cx<'_> {
             let Some(action) = ts.actions().iter().find(|a| a.name == m.action) else {
                 continue;
             };
-            // A call that also names a run mark or an event could be refused for those first.
+            // A call that also names a run mark or an event is left out: the rows load before
+            // the mark and the raise are checked, and generated `--pbt` cases try such a call.
             let Some(first) =
                 self.domain.fns.iter().find(|f| {
                     f.action == m.action && f.marks_in.is_empty() && f.event_in.is_none()
