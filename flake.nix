@@ -141,6 +141,14 @@
           tar -xzf ${fastCheck} -C $out/node_modules/fast-check --strip-components=1
           tar -xzf ${pureRand} -C $out/node_modules/pure-rand --strip-components=1
         '';
+      # proptest and proptest-state-machine for the experimental `codegen --lang rust --pbt`
+      # test (tests/codegen_pbt_rust.rs, docs/design/pbt-conformance.md): every crate
+      # nix/proptest/Cargo.lock names, each fetched by the checksum the lock holds, in one
+      # directory a cargo source replacement reads, so the test builds its crate offline with
+      # `--locked`. 51 crates, 9.7 MB of .crate files (63 MB unpacked): proptest-state-machine
+      # 0.9.0 turns on proptest's `fork` and `timeout`, which bring tempfile, rustix and
+      # windows-sys. Nothing is vendored in the repository.
+      proptestFor = pkgs: pkgs.rustPlatform.importCargoLock { lockFile = ./nix/proptest/Cargo.lock; };
     in
     {
       packages = forAllSystems (pkgs: {
@@ -226,6 +234,9 @@
 
           # The node_modules tests/codegen_pbt.rs links into its TypeScript project.
           RDRA_FAST_CHECK = "${fastCheckFor pkgs}/node_modules";
+
+          # The vendored crates tests/codegen_pbt_rust.rs builds its proptest crate from.
+          RDRA_PROPTEST = "${proptestFor pkgs}";
 
           # A GOROOT from the user's shell (a version manager's Go, say) points the flake's
           # `go` at another toolchain's standard library, and the codegen build tests then

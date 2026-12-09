@@ -19,6 +19,7 @@ pub mod ir;
 pub mod json;
 pub mod probe;
 mod rust;
+pub mod rust_pbt;
 mod rust_port;
 mod states;
 mod ts;

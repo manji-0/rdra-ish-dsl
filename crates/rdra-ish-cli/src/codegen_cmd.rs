@@ -100,7 +100,7 @@ pub(crate) struct CodegenArgs<'a> {
     pub verus: Option<&'a Path>,
     /// Print the model adapter in place of the domain code (`--adapter`).
     pub adapter: bool,
-    /// Also write the fast-check property test to this file (`--pbt`).
+    /// Also write the property test (fast-check for TypeScript, proptest for Rust) to this file (`--pbt`).
     pub pbt: Option<&'a Path>,
 }
 
@@ -183,17 +183,30 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
             )
             .chain(["--replay", "-"].into_iter().map(str::to_string))
             .collect();
-        write_pbt(path, out, generated.domain.as_ref(), &replay.join(" "))?;
+        write_pbt(
+            path,
+            out,
+            lang,
+            generated.domain.as_ref(),
+            &replay.join(" "),
+        )?;
     }
     Ok(())
 }
 
 /// Writes the property test of `--pbt` to `path`, importing the domain module `out` from the
-/// same directory, or says why the model is outside the prototype. `replay` is the command
-/// that replays a counterexample read on stdin (`codegen --replay -`), which the test prints.
-fn write_pbt(path: &Path, out: &Path, domain: Option<&DomainModel>, replay: &str) -> Result<()> {
+/// same directory (TypeScript), or reading it as the sibling module named by its file stem
+/// (Rust), or says why the model is outside the prototype. `replay` is the command that
+/// replays a counterexample read on stdin (`codegen --replay -`), which the test prints.
+fn write_pbt(
+    path: &Path,
+    out: &Path,
+    lang: Lang,
+    domain: Option<&DomainModel>,
+    replay: &str,
+) -> Result<()> {
     let Some(domain) = domain else {
-        bail!("--pbt needs the TypeScript code");
+        bail!("--pbt needs the generated code");
     };
     let dir = |p: &Path| {
         let parent = p.parent().filter(|d| !d.as_os_str().is_empty());
@@ -206,8 +219,36 @@ fn write_pbt(path: &Path, out: &Path, domain: Option<&DomainModel>, replay: &str
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let text = match rdra_ish_emit::codegen::ts_pbt::generate(domain, &format!("./{name}"), replay)
-    {
+    let generated = if lang == Lang::Rust {
+        let module = out
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        // A keyword names no module, and `mod.rs`, `main.rs` and `lib.rs` are no sibling
+        // module of the test's file.
+        const NOT_A_MODULE: &[&str] = &[
+            "_", "mod", "main", "lib", "abstract", "as", "async", "await", "become", "box",
+            "break", "const", "continue", "crate", "do", "dyn", "else", "enum", "extern", "false",
+            "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match",
+            "move", "mut", "override", "priv", "pub", "ref", "return", "self", "Self", "static",
+            "struct", "super", "trait", "true", "try", "type", "typeof", "unsafe", "unsized",
+            "use", "virtual", "where", "while", "yield",
+        ];
+        if module.is_empty()
+            || module.starts_with(|c: char| c.is_ascii_digit())
+            || !module
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || NOT_A_MODULE.contains(&module.as_str())
+            || path.file_stem() == out.file_stem()
+        {
+            bail!("--pbt: name the file of -o as a Rust module, not a keyword, `mod`, `main`, `lib` or the test's own (`{name}` is not one): the test reads it as `super::<stem>`");
+        }
+        rdra_ish_emit::codegen::rust_pbt::generate(domain, &module, replay)
+    } else {
+        rdra_ish_emit::codegen::ts_pbt::generate(domain, &format!("./{name}"), replay)
+    };
+    let text = match generated {
         Ok(pbt) => {
             for line in &pbt.left_out {
                 eprintln!("warning: --pbt leaves out {line}");

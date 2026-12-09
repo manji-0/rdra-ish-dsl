@@ -1,0 +1,18 @@
+# The crates the property test of `codegen --lang rust --pbt` builds with
+# (tests/codegen_pbt_rust.rs, docs/design/pbt-conformance.md). The flake vendors every crate
+# this directory's Cargo.lock names (rustPlatform.importCargoLock), and the dev shell exports
+# the directory as RDRA_PROPTEST, so the test builds offline. The test copies this file and
+# the lock into a crate of its own, whose package this is: change the two together
+# (`cargo generate-lockfile` in this directory).
+[package]
+name = "rdra-pbt"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Its own workspace: the repository's does not take it in.
+[workspace]
+
+[dependencies]
+proptest = "=1.12.0"
+proptest-state-machine = "=0.9.0"

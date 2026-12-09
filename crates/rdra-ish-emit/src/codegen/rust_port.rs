@@ -316,7 +316,7 @@ where
 }
 
 /// The calls: `conf_prepare` reads a call's values and prepares it; `conf_commit` commits it.
-fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut String) {
+pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     // A model whose every action is an entry point has no call: the harness names none.
     if port.methods.is_empty() {
         out.push_str(&format!(
@@ -465,7 +465,7 @@ fn print_seed_rows(port: &PortDecl, out: &mut String) {
 }
 
 /// `conf_abstract`: the store as the traces spell a state.
-fn print_abstraction(port: &PortDecl, out: &mut String) {
+pub(super) fn print_abstraction(port: &PortDecl, out: &mut String) {
     // The abstraction.
     out.push_str(&format!(
         "/// The store as the traces spell a state: one line per row with the columns the model\n/// tracks, per pending run mark, and per raise a triggered use case reads; sorted.\n#[allow(unused_mut)]\nfn conf_abstract(s: &StoreSnapshot) -> {VEC}<{STRING}> {{\n    let mut out: {VEC}<{STRING}> = {VEC}::new();\n"
@@ -761,7 +761,7 @@ fn print_unimplemented(port: &PortDecl, c: &super::ir::ContractDecl, out: &mut S
     out.push_str("}\n\n");
 }
 
-fn params(m: &super::ir::PortMethod) -> Vec<String> {
+pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
     m.args()
         .map(|a| match a {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => {

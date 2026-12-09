@@ -90,7 +90,7 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
 /// The actions the model port cannot run, with why: a list of related rows of a type no
 /// entity of the port stores, or a run mark of a type the model does not declare. Neither
 /// happens on a model `codegen` prints; the check keeps a wrong load out of the oracle.
-fn unsupported(domain: &DomainModel, port: &PortDecl) -> Vec<(String, String)> {
+pub(super) fn unsupported(domain: &DomainModel, port: &PortDecl) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for m in &port.methods {
         let fns: Vec<_> = domain.fns.iter().filter(|f| f.action == m.action).collect();
@@ -125,19 +125,23 @@ fn unsupported(domain: &DomainModel, port: &PortDecl) -> Vec<(String, String)> {
 
 /// The port entity whose rows a list input of type `ty` holds: the quantifier it feeds ranges
 /// over every present row of that entity (`Rows::over`), which the function filters by key.
-fn list_entity<'a>(port: &'a PortDecl, ty: &str) -> Option<&'a PortEntity> {
+pub(super) fn list_entity<'a>(port: &'a PortDecl, ty: &str) -> Option<&'a PortEntity> {
     port.entities
         .iter()
         .find(|e| e.ty == ty || e.entity == ty.trim_end_matches("Row"))
 }
 
 /// The run mark type named `ty`.
-fn mark_decl<'a>(domain: &'a DomainModel, ty: &str) -> Option<&'a MarkDecl> {
+pub(super) fn mark_decl<'a>(domain: &'a DomainModel, ty: &str) -> Option<&'a MarkDecl> {
     domain.marks.iter().find(|m| m.name == ty)
 }
 
 /// The entity whose id type is `id_ty`, and its index among the port's entities.
-fn entity_of<'a>(domain: &'a DomainModel, port: &PortDecl, id_ty: &str) -> (usize, &'a str) {
+pub(super) fn entity_of<'a>(
+    domain: &'a DomainModel,
+    port: &PortDecl,
+    id_ty: &str,
+) -> (usize, &'a str) {
     let entity = domain
         .ids
         .iter()
@@ -154,7 +158,7 @@ fn entity_of<'a>(domain: &'a DomainModel, port: &PortDecl, id_ty: &str) -> (usiz
 /// The entity whose row `action` creates with the input `input` (of id type `id_ty`) as its
 /// id, or `None` for an id input that names a row another way. The same test as the replay's:
 /// a function of the action writes the input to the id column of a row it outputs.
-fn created_entity<'a>(
+pub(super) fn created_entity<'a>(
     domain: &DomainModel,
     port: &'a PortDecl,
     action: &str,
@@ -660,6 +664,20 @@ fn value_domain(domain: &DomainModel, port: &PortDecl, ty: &FieldType, nullable:
                 list
             };
         }
+        _ => scalar_values(domain, ty),
+    };
+    values.dedup();
+    if nullable {
+        values.push("~".to_string());
+    }
+    let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
+    format!("[{}]", quoted.join(", "))
+}
+
+/// The values an input of `ty`, not an id, takes: every enum value, `Int` over `0..=5`, two
+/// values of an open scalar.
+pub(super) fn scalar_values(domain: &DomainModel, ty: &FieldType) -> Vec<String> {
+    match ty {
         FieldType::Scalar(Scalar::Int) => (0..=Bounds::STATES.int_max)
             .map(|n| n.to_string())
             .collect(),
@@ -670,13 +688,7 @@ fn value_domain(domain: &DomainModel, port: &PortDecl, ty: &FieldType, nullable:
             .map(|e| e.values.iter().map(|v| v.wire.clone()).collect())
             .unwrap_or_default(),
         _ => (0..2).map(|k| conformance::fuzzed(domain, ty, k)).collect(),
-    };
-    values.dedup();
-    if nullable {
-        values.push("~".to_string());
     }
-    let quoted: Vec<String> = values.iter().map(|v| string_literal(v)).collect();
-    format!("[{}]", quoted.join(", "))
 }
 
 /// `$abstract`: the store as the traces spell a state, as `conform` abstracts it.

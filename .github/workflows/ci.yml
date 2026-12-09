@@ -101,8 +101,8 @@ jobs:
             fi
             # The models of the five domain samples and samples.txt too: the slow
             # printed_code_agrees_on_the_domain_samples reads them, and a change there would
-            # otherwise first fail on main.
-            if grep -qE '^crates/rdra-ish-emit/src/codegen/|^crates/rdra-ish-cli/src/codegen_cmd\.rs$|^crates/rdra-ish-cli/tests/(codegen_|fixtures/codegen/)|^samples/(clinic-ops|patent-ops|food-permit-ops|insurance-claim-ops|oidc-auth)/.*\.rdra$|^samples\.txt$' changed.txt; then
+            # otherwise first fail on main. nix/proptest too: its lock is what codegen_pbt_rust builds.
+            if grep -qE '^crates/rdra-ish-emit/src/codegen/|^crates/rdra-ish-cli/src/codegen_cmd\.rs$|^crates/rdra-ish-cli/tests/(codegen_|fixtures/codegen/)|^samples/(clinic-ops|patent-ops|food-permit-ops|insurance-claim-ops|oidc-auth)/.*\.rdra$|^samples\.txt$|^nix/proptest/' changed.txt; then
               codegen=true
             else
               codegen=false
@@ -160,6 +160,8 @@ jobs:
         # python3's sqlite3 would otherwise pass those tests without running them.
         # RDRA_REQUIRE_FAST_CHECK: the devShell sets RDRA_FAST_CHECK to the flake's fast-check,
         # so codegen_pbt may not skip its Node part here.
+        # RDRA_REQUIRE_PROPTEST: likewise RDRA_PROPTEST, the flake's vendored proptest crates,
+        # so codegen_pbt_rust may not skip its cargo part.
         env:
           EVENT: ${{ github.event_name }}
           CODEGEN: ${{ needs.changes.outputs.codegen }}
@@ -168,7 +170,7 @@ jobs:
           if [ "$EVENT" = pull_request ] && [ "$CODEGEN" != false ]; then
             also=(--filter 'default() | binary_id(rdra-ish-cli::codegen_*)')
           fi
-          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 \
+          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 RDRA_REQUIRE_PROPTEST=1 \
             scripts/diff-test.sh --profile pr "${also[@]}" --all
       - name: debug CLI
         # The binary the test step built (cargo-nextest builds it for the CLI tests), for
@@ -216,7 +218,7 @@ jobs:
         # diagram_contract and the doctests already.
         if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && github.event_name != 'pull_request' }}
         run: |
-          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 \
+          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 RDRA_REQUIRE_PROPTEST=1 \
             scripts/diff-test.sh --profile slow --filter 'not default()' --nextest-only --all
       - name: no test a pull request runs takes over 10 s
         # On main, from the test step's times: a test past 10 s fails the run until it joins

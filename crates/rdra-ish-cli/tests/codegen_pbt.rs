@@ -156,17 +156,18 @@ fn pbt_covers_run_marks_and_lists_of_related_rows() {
     );
 }
 
-/// `--pbt` is TypeScript only, and needs `--conformance` and `-o` in its own directory.
+/// `--pbt` is for TypeScript (and Rust, tests/codegen_pbt_rust.rs), not Go, and needs
+/// `--conformance` and `-o` in its own directory.
 #[test]
 fn pbt_takes_typescript_with_conformance_and_out() {
     let dir = scratch("flags");
     let model = fixtures().join("conformance.rdra");
     let (traces, out, test) = (dir.join("t.txt"), dir.join("domain.ts"), dir.join("pbt.ts"));
-    let rust = rdra(&[
+    let go = rdra(&[
         "codegen".as_ref(),
         model.as_os_str(),
         "--lang".as_ref(),
-        "rust".as_ref(),
+        "go".as_ref(),
         "--conformance".as_ref(),
         traces.as_os_str(),
         "-o".as_ref(),
@@ -174,11 +175,11 @@ fn pbt_takes_typescript_with_conformance_and_out() {
         "--pbt".as_ref(),
         test.as_os_str(),
     ]);
-    assert_eq!(rust.status.code(), Some(2), "{}", text(&rust));
+    assert_eq!(go.status.code(), Some(2), "{}", text(&go));
     assert!(
-        text(&rust).contains("--pbt is for --lang ts only"),
+        text(&go).contains("--pbt is for --lang ts and --lang rust only"),
         "{}",
-        text(&rust)
+        text(&go)
     );
     let no_out = rdra(&[
         "codegen".as_ref(),
