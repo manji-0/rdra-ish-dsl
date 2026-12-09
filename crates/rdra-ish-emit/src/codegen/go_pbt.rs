@@ -1281,8 +1281,8 @@ func (c *pbtCase) text() string {
 
 // PbtOptions are the options of PbtRun. A zero field takes its default.
 type PbtOptions struct {
-	// Checks is the number of generated cases: RDRA_PBT_RUNS, else rapid's -rapid.checks
-	// (100 by default).
+	// Checks is the number of generated cases: RDRA_PBT_RUNS, else 200, the default of every
+	// language's property test.
 	Checks int
 	// Seed is rapid's seed: the same seed generates the same cases. Default RDRA_PBT_SEED, else
 	// one made from the time, which the report holds.
@@ -1416,9 +1416,10 @@ func PbtRun(newPort func() ConformancePort, traces string, opts PbtOptions) (Pbt
 	if checks <= 0 {
 		checks, _ = strconv.Atoi(os.Getenv("RDRA_PBT_RUNS"))
 	}
-	if checks > 0 {
-		set["rapid.checks"] = strconv.Itoa(checks)
+	if checks <= 0 {
+		checks = 200
 	}
+	set["rapid.checks"] = strconv.Itoa(checks)
 	defer pbtFlags(set)()
 	failed := false
 	tb := &pbtTB{}
