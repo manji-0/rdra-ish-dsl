@@ -1525,6 +1525,12 @@ impl Cx<'_> {
                 if moves(act, &params) {
                     continue;
                 }
+                // The model's Int range ends at its bound; a service's does not, so a call
+                // whose sum would pass the top is not tried as refused.
+                if past_top(ts, action, &params, state) {
+                    untried.past_top += 1;
+                    continue;
+                }
                 // A refusal the functions do not give (a mark, a raise, a rule the service keeps
                 // outside them) is tried too, with no kind to expect.
                 let (kind, conditions) = self
@@ -1789,13 +1795,47 @@ struct Refused {
 pub struct Untried {
     /// A method with more bindings in a state than the traces try.
     pub capped: usize,
+    /// A call whose addition (`sets(UC, E.col == E.col + k)`) would leave the column past the
+    /// top of the model's Int range: the model refuses it there only because the range ends
+    /// at the bound it was checked at, so it is no refusal of the service, and `total` leaves
+    /// it out.
+    pub past_top: usize,
 }
 
 impl Untried {
-    /// Every untried refusal.
+    /// Every untried refusal of the service.
     pub fn total(&self) -> usize {
         self.capped
     }
+}
+
+/// Whether some `Room` guard of `action` fails on the rows `params` binds in `state`: the
+/// column holds more than `int_max - k`, as the build writes the guard. The functions do not
+/// check the top, so a call refused only here is no refusal of theirs.
+pub fn past_top(
+    ts: &TransitionSystem,
+    action: &rdra_ish_core::lifecycle::Action,
+    params: &[u8],
+    state: &StateSlice,
+) -> bool {
+    use rdra_ish_core::lifecycle::{At, CmpOp, GuardWhy, Pred, Term};
+    (action.guards.iter())
+        .filter(|g| g.why == GuardWhy::Room)
+        .any(|g| match &g.pred {
+            Pred::Cmp(
+                Term::Slot {
+                    var,
+                    at: At::Param(p),
+                },
+                CmpOp::Le,
+                Term::Int(top),
+            ) => {
+                let slot = usize::from(params[usize::from(*p)]);
+                let n = ts.var(*var).domain.number(state.get(ts, *var, slot));
+                n.is_some_and(|n| n > *top)
+            }
+            _ => false,
+        })
 }
 
 fn default_input(domain: &DomainModel, input: &PortInput) -> String {

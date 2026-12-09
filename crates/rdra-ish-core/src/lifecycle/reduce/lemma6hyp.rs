@@ -775,6 +775,7 @@ holds(NonePending, Case.status == open).none(Claim.status == open)
                         var: v,
                         param: 0,
                         arms: Vec::new(),
+                        offset: None,
                     });
                     true
                 });

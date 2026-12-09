@@ -315,6 +315,7 @@ impl<'m> Builder<'m> {
             var,
             param: id8(p),
             arms: (0..=k).map(|i| arm(i, i + 1, site)).collect(),
+            offset: None,
         });
     }
 
@@ -344,6 +345,7 @@ impl<'m> Builder<'m> {
                 var,
                 param: p,
                 arms: (1..=k).map(|i| arm(i, i - 1, site)).collect(),
+                offset: None,
             });
         }
     }

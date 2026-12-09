@@ -327,6 +327,17 @@ impl ActionCx<'_> {
                 Effect::Transition {
                     var,
                     param,
+                    offset: Some(k),
+                    ..
+                } => {
+                    let VarKind::Column { column, .. } = &ts.var(*var).kind else {
+                        return Err(unsupported("an addition to a var that is not a column"));
+                    };
+                    writes.insert((usize::from(*param), column.clone()), Write::Add(*k));
+                }
+                Effect::Transition {
+                    var,
+                    param,
                     arms: a,
                     ..
                 } => {
@@ -1045,6 +1056,27 @@ impl Frame<'_> {
                     wrap: target.nullable && !or_null,
                 }
             }
+            Some(Write::Add(k)) => {
+                let r = *self
+                    .row_of
+                    .get(&p)
+                    .ok_or_else(|| unsupported("an addition to a row that is not an argument"))?;
+                let source = self
+                    .field(r, &target.wire)
+                    .cloned()
+                    .ok_or_else(|| unsupported("an addition to a column with no field"))?;
+                if source.ty != FieldType::Scalar(Scalar::Int) || source.nullable || target.nullable
+                {
+                    return Err(unsupported(
+                        "an addition to a column that is not an Int without @null (Money and Decimal are decimal text)",
+                    ));
+                }
+                Assigned::Sum {
+                    row: r,
+                    field: source,
+                    k: *k,
+                }
+            }
             Some(Write::Copy(s, from)) => {
                 let r = *self
                     .row_of
@@ -1252,6 +1284,34 @@ impl Frame<'_> {
                 GuardWhy::Run { .. } | GuardWhy::Raised { .. } => {}
                 // A copy is a write (`effects`), not a condition.
                 GuardWhy::Copy => {}
+                // The top of the model's Int range is the bound the model was checked at, not
+                // a rule of the service: the sum is not checked against it. The conformance
+                // traces do not try a call the model refuses only there (`Untried::past_top`).
+                GuardWhy::Room => {}
+                // Below 0 the column has no value: the subtraction runs only from `k` up.
+                GuardWhy::Floor => {
+                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                        let (entity, column) = guard
+                            .pred
+                            .terms()
+                            .find_map(|t| match t {
+                                Term::Slot { var, .. } => match &cx.ts.var(*var).kind {
+                                    VarKind::Column { entity, column, .. } => {
+                                        Some((cx.ts.entity(*entity).id.clone(), column.clone()))
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            })
+                            .ok_or_else(|| unsupported("a floor on a var that is not a column"))?;
+                        conditions.push(self.condition(
+                            guard,
+                            format!("Floor_{entity}_{column}"),
+                            format!("{entity}.{column} stays at 0 or more after the subtraction"),
+                            e,
+                        ));
+                    }
+                }
                 // The from-states: the source state type holds the tag's; a second lifecycle
                 // column's are a condition.
                 // On a created row the arm from its start state was taken when its target was.

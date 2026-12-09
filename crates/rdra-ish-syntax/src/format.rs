@@ -743,10 +743,15 @@ pub fn format_sources(from: &[String]) -> String {
 fn format_expr(expr: &Expr) -> String {
     match expr {
         Expr::Cmp(cmp) => format!(
-            "{} {} {}",
+            "{} {} {}{}",
             format_operand(&cmp.lhs),
             format_cmp_op(&cmp.op),
-            format_operand(&cmp.rhs)
+            format_operand(&cmp.rhs),
+            cmp.offset.as_ref().map_or(String::new(), |o| format!(
+                " {} {}",
+                o.op.as_str(),
+                o.amount
+            ))
         ),
         Expr::Not(inner) => format!("not ({})", format_expr(inner)),
         Expr::And(a, b) => format!("({}) and ({})", format_expr(a), format_expr(b)),

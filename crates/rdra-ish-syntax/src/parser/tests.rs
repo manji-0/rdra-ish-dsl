@@ -1380,6 +1380,45 @@ fn an_empty_set_names_the_missing_values() {
 }
 
 #[test]
+fn sets_reads_an_offset_after_its_right_operand() {
+    for (src, op, amount) in [
+        ("sets(Visit, Counter.n == Counter.n + 1)", ArithOp::Add, "1"),
+        (
+            "sets(Visit, Counter.n == Counter.n - 12)",
+            ArithOp::Sub,
+            "12",
+        ),
+    ] {
+        let cmp = first_cmp(src);
+        let offset = cmp.offset.expect("an offset");
+        assert_eq!((offset.op, offset.amount.as_str()), (op, amount), "{src}");
+        let formatted = crate::format::format_source(src).unwrap();
+        assert_eq!(formatted.trim(), src, "fmt keeps the offset");
+    }
+    assert_eq!(first_cmp("sets(Visit, Counter.n == 3)").offset, None);
+}
+
+#[test]
+fn an_offset_outside_sets_is_an_error() {
+    for src in [
+        "forbidden(E, n == n + 1)",
+        "drives(U, E.n == E.n + 1, true)",
+        "holds(C, E.n < E.m - 1)",
+        "invariant(E).when(n == m + 1).then(x == y)",
+        "sets(U, E.n == 1).when(E.n == E.m + 1)",
+        "property P always(E.n == E.m + 1)",
+        "entity E \"E\" { id: Int @pk  n: Int @check(n == n + 1) }",
+    ] {
+        let (_, errors) = parse(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:?}");
+        assert!(
+            format!("{:?}", errors[0]).contains("only `sets(UC, E.col == E.col + k)`"),
+            "{src}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn set_membership_reads_in_logical_expressions() {
     let ast = parse_ok("property P always(not E.status in (a) or E.status not in (b, c))");
     let Some(Item::Property(prop)) = ast.items.first() else {

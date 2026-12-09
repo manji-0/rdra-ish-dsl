@@ -48,7 +48,7 @@ use super::{
     check_lemmas, prove_kept, read_cti, Cti, Proof, ProveOptions, Sat, Solver, SolverError, Verdict,
 };
 use crate::lifecycle::expr::{State, StateSlice};
-use crate::lifecycle::types::{ActId, EntId, GuardWhy, Pred, VarId};
+use crate::lifecycle::types::{ActId, EntId, Pred, VarId};
 use crate::lifecycle::TransitionSystem;
 
 /// Calls its argument with each state of a set; `false` when the set is too large to read.
@@ -508,7 +508,7 @@ pub fn prove_refinement<S: Solver + Send>(
     let guards: Vec<encode::Encoded> = (h.actions().iter().zip(&params))
         .flat_map(|(a, params)| {
             (a.guards.iter())
-                .filter(|g| g.why != GuardWhy::Clock)
+                .filter(|g| !g.reads_bound())
                 .map(move |g| encode::Encoded {
                     pred: &g.pred,
                     params,

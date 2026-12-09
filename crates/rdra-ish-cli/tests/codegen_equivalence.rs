@@ -32,6 +32,7 @@ use codegen_cases::{
 use rdra_ish_core::lifecycle::{
     ActId, ActionOrigin, Domain, GuardWhy, ParamRole, StateSlice, Value, VarKind,
 };
+use rdra_ish_emit::codegen::conformance::past_top;
 use rdra_ish_emit::codegen::ir::{Adapt, Assigned, Lit, OutKind};
 
 /// Whether two vars hold the same value, read through their domains: a copy writes a column
@@ -278,6 +279,16 @@ fn functions_agree_with_the_transition_system() {
                                         })
                                     }
                                 },
+                                // The source row's number in the pre-state, plus `k`.
+                                Assigned::Sum { row: r, field, k } => {
+                                    let (source, source_slot) = &slots[*r];
+                                    let d = &ts.var(var).domain;
+                                    column_var(ts, source, &field.wire).is_some_and(|v| {
+                                        let before =
+                                            ts.var(v).domain.number(pre.get(ts, v, *source_slot));
+                                        before.map(|n| n + k) == d.number(got)
+                                    })
+                                }
                                 Assigned::Input { input, .. } => match ts.var(var).domain {
                                     Domain::Nullable if !f.inputs[*input].nullable => {
                                         got == Value::PRESENT
@@ -388,7 +399,10 @@ fn functions_agree_with_the_transition_system() {
             let entity = ts.entity(e).id.clone();
             for (at, state) in run.states.iter().enumerate() {
                 for slot in 0..ts.slots(e) {
-                    if !state.is_present(ts, e, slot) {
+                    // A sum past the top of the Int range is the bound, which the functions
+                    // do not check.
+                    if !state.is_present(ts, e, slot) || past_top(ts, action, &[slot as u8], &state)
+                    {
                         continue;
                     }
                     let rows = Rows::new(

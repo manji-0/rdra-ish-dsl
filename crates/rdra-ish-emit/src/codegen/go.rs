@@ -5,6 +5,7 @@
 //! which checks it; transition functions that return new values or a `*<UseCase>Error`. No
 //! generated code calls `panic`, and the output is what `gofmt` prints.
 
+use rdra_ish_core::model::SetValue;
 use std::collections::BTreeSet;
 
 use super::ir::{
@@ -1324,6 +1325,9 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         }
                         Assigned::Lit { lit, wrap: w } => wrap(lit_go(lit, &target.ty), *w),
                         Assigned::Input { input: i, wrap: w } => wrap(input(*i), *w),
+                        Assigned::Sum { row: r, field, k } => {
+                            format!("{}{}", acc(*r, field), SetValue::offset_text(*k))
+                        }
                         Assigned::ParentId {
                             row: r,
                             field,

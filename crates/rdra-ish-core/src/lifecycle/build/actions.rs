@@ -267,6 +267,7 @@ impl<'m> Builder<'m> {
             a.param(e, ParamRole::Earlier { step: wrote });
         }
         self.sets_effects(uc, &mut a);
+        self.add_effects(uc, &mut a);
         self.chosen_columns(uc, &mut a);
         self.transition_effects(uc, &mut a);
         self.creation_choices(&mut a);

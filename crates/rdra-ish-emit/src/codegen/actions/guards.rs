@@ -104,7 +104,10 @@ pub(super) fn arm_conditions(
             }
             continue;
         }
-        let Effect::Transition { var, param, arms } = effect else {
+        let Effect::Transition {
+            var, param, arms, ..
+        } = effect
+        else {
             continue;
         };
         let Some(taken) = columns

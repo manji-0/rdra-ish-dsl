@@ -241,6 +241,7 @@ impl Gen {
                 lhs,
                 op,
                 rhs: Operand::Values(values),
+                offset: None,
                 span: sp(),
             });
         }
@@ -265,6 +266,7 @@ impl Gen {
             lhs,
             op,
             rhs: self.operand(),
+            offset: None,
             span: sp(),
         })
     }

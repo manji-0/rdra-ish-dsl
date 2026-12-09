@@ -111,6 +111,7 @@ Ast {
                                             rhs: IntLit(
                                                 "0",
                                             ),
+                                            offset: None,
                                             span: 133..143,
                                         },
                                     ),

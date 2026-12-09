@@ -796,8 +796,11 @@ fn parser_and_grammar_agree(shard: usize, of: usize) {
         }
         // A brace is an argument only of a chain call named `along`, which no generated name
         // is, and a generated membership seldom parses: one written input per shard has both.
+        // An offset parses only as the second argument of `sets`, which no generated predicate
+        // name is.
         if case < 3 {
             inputs.push("holds(C, A.x in (1, 2)).along(S, G, {A, B}).role(r)".to_string());
+            inputs.push("sets(U, A.x == A.x - 1)".to_string());
         }
         cases.push(inputs);
     }

@@ -59,6 +59,7 @@ mod membership;
 mod names;
 mod never_runs;
 mod null_table;
+mod offsets;
 mod oracle;
 mod owners;
 mod prove;

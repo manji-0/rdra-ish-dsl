@@ -42,6 +42,7 @@ impl Named {
                     n.typed(model, ce.entity, &ce.column);
                     n.typed(model, source.entity, &source.column);
                 }
+                SetValue::Add(_) => n.typed(model, ce.entity, &ce.column),
             }
         }
         let local = model

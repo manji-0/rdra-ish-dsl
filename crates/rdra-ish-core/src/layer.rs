@@ -970,6 +970,7 @@ fn value_set(entity: &str, column: &str, values: &[String], span: &Span) -> Pred
         }),
         op: CmpOp::In,
         rhs: Operand::Values(values.to_vec()),
+        offset: None,
         span: span.clone(),
     }))
 }

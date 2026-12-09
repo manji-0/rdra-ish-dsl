@@ -9,6 +9,7 @@ use super::ir::{
     DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, Scalar, UseCaseErrorDecl,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
+use rdra_ish_core::model::SetValue;
 
 pub(super) const OPTION: &str = "::core::option::Option";
 pub(super) const STRING: &str = "::std::string::String";
@@ -1271,6 +1272,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         }
                         Assigned::Lit { lit, wrap: w } => wrap(lit_rust(lit, &target.ty), *w),
                         Assigned::Input { input: i, wrap: w } => wrap(input(*i), *w),
+                        Assigned::Sum { row: r, field, k } => format!(
+                            "{}.{}{}",
+                            row(*r),
+                            ident(&field.name),
+                            SetValue::offset_text(*k)
+                        ),
                         Assigned::ParentId {
                             row: r,
                             field,

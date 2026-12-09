@@ -738,6 +738,13 @@ pub enum Assigned {
         field: Field,
         wrap: bool,
     },
+    /// The source row's Int field plus `k`: `sets(UC, E.col == E.col + k)`, `k` negative for
+    /// `- k`.
+    Sum {
+        row: usize,
+        field: Field,
+        k: i64,
+    },
     /// A second lifecycle column: the `to` of the arm whose `from` the row holds.
     Switch {
         row: usize,

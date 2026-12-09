@@ -44,6 +44,9 @@
 //! - `sets(UC, E.c == v)` with `v` an Enum value, `true`/`false`, an Int in `0..=m`, `null`,
 //!   or `present` (one successor per Int in `0..=m` on a nullable Int), with or without
 //!   `.when(Cond)`;
+//! - `sets(UC, E.c == E.c + k)` and `- k` on an Int column without `@null` of a row the step
+//!   updates, without `.when` or `.role`: the value before the step plus `k`, and no
+//!   successor where the sum is outside `0..=m` (D8);
 //! - `transitions(UC, E.c, a -> b)` on an Enum column, with choices and `.when(Cond)`;
 //! - copies `sets(UC, E.c == F.d)` between columns of one type, without `.when` or `.role`,
 //!   from a row the step writes (after the step when it creates the row, before it
@@ -2299,6 +2302,40 @@ impl Reader<'_> {
         {
             return out("an unguarded sets beside another sets of the column");
         }
+        // D8: `sets(UC, E.c == E.c + k)`: one arm per value whose sum `0..=m` holds, from the
+        // value to the sum, so the step has no successor where the sum leaves the range.
+        for ce in (m.column_effects.iter()).filter(|ce| ce.origin == uc && in_step(ce.entity)) {
+            let SetValue::Add(k) = ce.value else {
+                continue;
+            };
+            if ce.guard.is_some() || !ce.by.is_empty() {
+                return out("an addition with .when or .role");
+            }
+            let i = param_of(ce.entity).ok_or("a sets of an entity the use case does not write")?;
+            if params[i].kind != Kind::Update {
+                return out("an addition on a created or deleted row");
+            }
+            let e = params[i].ent;
+            let col = self.col_index(ents, e, &ce.column)?;
+            let c = &ents[e].cols[col];
+            if c.ty != Ty::Int || c.nullable {
+                return out("an addition to a column that is not an Int without @null");
+            }
+            if writes.contains_key(&(i, col)) {
+                return out("an addition beside another write of the column");
+            }
+            let range = 0..=self.int_max;
+            let arms = range.clone().filter_map(|v| {
+                let sum = v.checked_add(k).filter(|s| range.contains(s))?;
+                Some(Choice {
+                    val: Val::Int(sum),
+                    guard: None,
+                    from: Some(Val::Int(v)),
+                    copy: None,
+                })
+            });
+            writes.insert((i, col), arms.collect());
+        }
         for st in (m.state_transitions.iter()).filter(|st| st.usecase == uc && in_step(st.entity)) {
             let i = param_of(st.entity)
                 .ok_or("a transitions of an entity the use case does not write")?;
@@ -2981,7 +3018,10 @@ fn numbers(m: &SemanticModel) -> HashSet<(EntityKey, String)> {
         })
     };
     for ce in &m.column_effects {
-        if matches!(&ce.value, SetValue::Value(EffectValue::Int(_))) {
+        if matches!(
+            &ce.value,
+            SetValue::Value(EffectValue::Int(_)) | SetValue::Add(_)
+        ) {
             num(ce.entity, &ce.column);
         }
     }

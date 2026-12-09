@@ -38,6 +38,7 @@ use rdra_ish_core::lifecycle::{
 };
 use rdra_ish_core::model::{CheckExpr, CmpOpModel, CmpRhs, DerivedExpr, EffectValue, ModelColumn};
 use rdra_ish_core::SemanticModel;
+use rdra_ish_emit::codegen::conformance::past_top;
 use rdra_ish_emit::codegen::ir::{
     Adapt, Assigned, DomainModel, Field, FieldType, FnDecl, InputType, Lit, MarkSource, OutKind,
     Scalar,
@@ -592,6 +593,9 @@ fn expected(
                             },
                             Assigned::Input { input, .. } => input_arg(*input).clone(),
                             Assigned::ParentId { row, field, .. } => row_arg(*row, &field.wire),
+                            Assigned::Sum { row, field, k } => row_arg(*row, &field.wire)
+                                .as_i64()
+                                .map_or(Json::Null, |n| json!(n + k)),
                             Assigned::Switch {
                                 row, field, arms, ..
                             } => {
@@ -812,7 +816,12 @@ fn cases(sample: &str, x: &Explored) -> (Vec<Case>, Vec<String>) {
         let entity = ts.entity(e).id.clone();
         for (at, state) in run.states.iter().enumerate() {
             for slot in 0..ts.slots(e) {
-                if !state.is_present(ts, e, slot) || moved.contains(&(at as u32, fi, slot as u8)) {
+                // A sum past the top of the Int range is the bound, which the functions do not
+                // check.
+                if !state.is_present(ts, e, slot)
+                    || moved.contains(&(at as u32, fi, slot as u8))
+                    || past_top(ts, action, &[slot as u8], &state)
+                {
                     continue;
                 }
                 let rows = Rows::new(
@@ -1585,6 +1594,16 @@ fn printed_code_writes_null_to_nullable_enum_and_bool_columns() {
 fn printed_code_agrees_on_the_use_case_vocabulary() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/use_case_vocabulary.rdra".to_string(),
+    ]);
+}
+
+/// Additions to an Int column, `sets(UC, E.col == E.col + k)` and `- k`: the functions write the
+/// row's value plus the constant, and a subtraction is refused below 0
+/// (tests/fixtures/codegen/offsets.rdra).
+#[test]
+fn printed_code_adds_to_a_column() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/offsets.rdra".to_string(),
     ]);
 }
 

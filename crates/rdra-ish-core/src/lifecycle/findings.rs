@@ -296,6 +296,7 @@ impl TransitionSystem {
                         var: v,
                         param,
                         arms,
+                        ..
                     } if *v == var => {
                         for arm in arms {
                             if arm.from == value && arm.to != value {
@@ -611,7 +612,9 @@ impl TransitionSystem {
             for effect in &action.effects {
                 // Each guarded arm: (from, to, site, conditions); a chosen value has no `from`.
                 let (var, param, arms): (VarId, u8, Vec<GuardedArm>) = match effect {
-                    Effect::Transition { var, param, arms } => (
+                    Effect::Transition {
+                        var, param, arms, ..
+                    } => (
                         *var,
                         *param,
                         arms.iter()

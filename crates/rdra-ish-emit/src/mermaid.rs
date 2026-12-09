@@ -301,7 +301,7 @@ fn guard_derivation(model: &SemanticModel, condition: &NodeRef, usecase: &NodeRe
                 e.column,
                 v.literal()
             )),
-            SetValue::Copy(_) => None,
+            SetValue::Copy(_) | SetValue::Add(_) => None,
         });
     format!(
         "via {}",

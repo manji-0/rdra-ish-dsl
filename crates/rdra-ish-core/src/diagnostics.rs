@@ -518,6 +518,9 @@ pub enum RdraError {
         copied: String,
     },
 
+    #[error("`{statement}` cannot add to the column: {reason}\n  hint: a step leaves a number column at its own value plus or minus a constant with `sets(UseCase, Entity.column == Entity.column + k)` or `- k`, `k` an integer literal, on an `Int`, `Money` or `Decimal` column without `@null`")]
+    SetsOffsetUnsupported { statement: String, reason: String },
+
     #[error("`{pred}(...).when(...)` must name one condition, once\n  hint: declare `condition Name \"...\"` with `holds(Name, Entity.column == value)` and write `.when(Name)`; to guard every step of the use case write `applies_to(Name, UseCase)` instead")]
     WhenRequiresCondition { pred: String },
 

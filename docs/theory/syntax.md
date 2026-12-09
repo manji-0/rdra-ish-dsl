@@ -135,7 +135,8 @@ logical      ← andexpr (("or" / "\/") andexpr)*                  logical_expr
 andexpr      ← notexpr (("and" / "/\") notexpr)*
 notexpr      ← ("not" / "~") atom / atom
 atom         ← comparison / "(" logical ")"
-comparison   ← operand ( cmpop operand / membership )            comparison
+comparison   ← operand ( cmpop operand offset? / membership )    comparison
+offset       ← ("+" / "-") INT
 membership   ← "not"? 'in' "(" ((IDENT / INT) ("," (IDENT / INT))*)? ")"   membership
 cmpop        ← "<=" / ">=" / "==" / "!=" / "<" / ">"
 operand      ← "now" / INT / IDENT "." PATHWORD / PATHWORD       operand
@@ -189,6 +190,7 @@ when more of the file follows; a `try_map` that failed the parse let a later tok
 | `clause` | `acceptance` and `acceptance criteria` (removed spellings) | `metadata.rs::metadata_clause` |
 | `chain` | `actor` / `system` as a bare word outside `.caller(...)`; a bare integer outside `.counted`, `.retries`, `.at_most`, `.at_least`, `.exactly`; a `branch` outside `.along(...)`, or before its last argument | `parser.rs::chain_call` |
 | `membership` | `in ()`, an empty list | `parser.rs::empty_sets` |
+| `offset` | an `offset` anywhere but the second argument of `sets(...)` | `parser.rs::misplaced_offsets` |
 | `logical` | a tree depth past 256 (each `and`, `or` and `not` above a comparison is a level), or parentheses nested past 256 | `parser.rs::nested_expr`, `MAX_EXPR_DEPTH` |
 | any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |
 | `predicate` | a removed top-level `when(...)`; a call in a removed legacy form | `removed.rs::removed_when`, `legacy_predicate` |

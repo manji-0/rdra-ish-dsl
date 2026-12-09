@@ -773,6 +773,21 @@ fn effects(ts: &TransitionSystem, names: &TlaNames, a: &Action) -> (Vec<String>,
                 };
                 (*var, *param, Post::Expr(text))
             }
+            // `sets(UC, E.col == E.col + k)`: the step's `Room` or `Floor` guard keeps the sum
+            // in the range, where the arms list one target per value.
+            Effect::Transition {
+                var,
+                param,
+                offset: Some(k),
+                ..
+            } => {
+                let cur = format!("{}[p{param}]", names.var(*var));
+                let sum = match *k < 0 {
+                    true => format!("{cur} - {}", k.unsigned_abs()),
+                    false => format!("{cur} + {k}"),
+                };
+                (*var, *param, Post::Expr(sum))
+            }
             Effect::Transition {
                 var, param, arms, ..
             } => {

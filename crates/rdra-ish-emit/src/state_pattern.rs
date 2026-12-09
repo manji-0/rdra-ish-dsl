@@ -204,6 +204,7 @@ violation_message(text, pattern_desc)
         | StateDiag::UnbindableScope { .. }
         | StateDiag::UnbindableCondition { .. }
         | StateDiag::UnboundCopySource { .. }
+        | StateDiag::OffsetOnCreatedRow { .. }
         | StateDiag::AmbiguousOwnerLink { .. }
         | StateDiag::UnwrittenConstrainedVar { .. }
         | StateDiag::PreExistingChildOfCreatedParent { .. }

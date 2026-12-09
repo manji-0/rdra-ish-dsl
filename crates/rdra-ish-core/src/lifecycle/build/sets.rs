@@ -6,8 +6,8 @@ use crate::lifecycle::build::preds;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::narrow::id8;
 use crate::lifecycle::types::{
-    At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Numbers, Param, ParamRole,
-    Pred, Rhs, Site, Term, Value, VarId, VarKind,
+    Arm, At, Choice, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Numbers, Param,
+    ParamRole, Pred, Rhs, Site, Term, Value, VarId, VarKind,
 };
 use crate::model::{
     CmpOpModel, CmpRhs, ConditionKey, CrossConstraintScope, EffectValue, EntityKey, FkId, Join,
@@ -182,6 +182,90 @@ impl<'m> Builder<'m> {
                     site: Some(site.clone()),
                     conds: vec![cond.clone()],
                 }),
+            }
+        }
+    }
+
+    /// `sets(UC, E.col == E.col + k)` (or `- k`): a `Transition` of the column whose arms are
+    /// `v -> v + k` over the values whose sum the Int range holds, with `k` as its `offset`,
+    /// and a guard that the sum stays in the range: `col <= int_max - k` (`GuardWhy::Room`,
+    /// which reads the bound) for `k > 0`, `col >= -k` (`GuardWhy::Floor`) for `k < 0`. A step
+    /// whose sum leaves the range does not run, rather than wrap or stop at the end. A row the
+    /// step creates has no value to add to (`OffsetOnCreatedRow`); another write of the column
+    /// in the step conflicts with it.
+    pub(super) fn add_effects(&mut self, uc: UseCaseKey, a: &mut ActionDraft) {
+        let model = self.model;
+        for (idx, ce) in model.column_effects.iter().enumerate() {
+            let SetValue::Add(k) = ce.value else {
+                continue;
+            };
+            if ce.origin != uc {
+                continue;
+            }
+            let Some(&e) = self.ent_of.get(&ce.entity) else {
+                continue;
+            };
+            let (Some(p), Some(&var)) = (a.param_of(e), self.col_var.get(&(e, ce.column.clone())))
+            else {
+                continue;
+            };
+            let site = Site::new(ModelRef::ColumnEffect(idx), &ce.site);
+            let usecase = model.use_cases[uc].id.clone();
+            let column = format!("{}.{}", model.entities[ce.entity].id, ce.column);
+            if a.params[usize::from(p)].role == ParamRole::New {
+                let diag = StateDiag::OffsetOnCreatedRow {
+                    usecase,
+                    column,
+                    site,
+                };
+                self.diag(vec![ce.entity], diag);
+                continue;
+            }
+            if let Some(old) = prior_write(a, var, p) {
+                let column = self.ts.var_name(var);
+                let sites = vec![old, site];
+                let diag = StateDiag::ConflictingEffects {
+                    usecase,
+                    column,
+                    sites,
+                };
+                self.diag(vec![ce.entity], diag);
+                continue;
+            }
+            let domain = &self.ts.vars[var.index()].domain;
+            let arms = (0..domain.size(&self.ts))
+                .map(Value::at)
+                .filter_map(|from| {
+                    let sum = domain.number(from)?.checked_add(k)?;
+                    let to = domain.of_number(sum, &self.bounds)?;
+                    Some(Arm {
+                        from,
+                        to,
+                        site: site.clone(),
+                        conds: Vec::new(),
+                    })
+                })
+                .collect();
+            let slot = Term::Slot {
+                var,
+                at: At::Param(p),
+            };
+            let room = match k {
+                0 => None,
+                k if k > 0 => {
+                    let top = i64::from(self.bounds.int_max) - k;
+                    Some((Pred::Cmp(slot, CmpOp::Le, Term::Int(top)), GuardWhy::Room))
+                }
+                k => Some((Pred::Cmp(slot, CmpOp::Ge, Term::Int(-k)), GuardWhy::Floor)),
+            };
+            a.effects.push(Effect::Transition {
+                var,
+                param: p,
+                arms,
+                offset: Some(k),
+            });
+            if let Some((pred, why)) = room {
+                a.guards.push(Guard { pred, why, site });
             }
         }
     }

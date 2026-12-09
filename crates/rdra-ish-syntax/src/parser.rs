@@ -801,9 +801,76 @@ fn membership() -> impl Parser<Token, (CmpOp, Operand), Error = Simple<Token>> +
 /// 比較式: `operand cmp_op operand`（例: `stock < selling`, `expired_at < now`）, or
 /// `operand in (v, ...)` / `operand not in (v, ...)`.
 fn comparison() -> impl Parser<Token, Expr, Error = Simple<Token>> + Clone {
+    let offset_op = select! {
+        Token::Plus => ArithOp::Add,
+        Token::Minus => ArithOp::Sub,
+    };
+    let offset = offset_op
+        .then(select! { Token::IntLit(s) => s })
+        .map_with_span(|(op, amount), span| Offset { op, amount, span });
+    let compared = cmp_op().then(operand()).then(offset.or_not());
+    let listed = membership().map(|pair| (pair, None));
     operand()
-        .then(cmp_op().then(operand()).or(membership()))
-        .map_with_span(|(lhs, (op, rhs)), span| Expr::Cmp(Comparison { lhs, op, rhs, span }))
+        .then(compared.or(listed))
+        .map_with_span(|(lhs, ((op, rhs), offset)), span| {
+            Expr::Cmp(Comparison {
+                lhs,
+                op,
+                rhs,
+                offset,
+                span,
+            })
+        })
+}
+
+/// The span of each `+ k` / `- k` after a comparison outside the second argument of `sets`,
+/// the one place a step leaves a column at its own value plus or minus a constant.
+fn misplaced_offsets(items: &[Item]) -> Vec<Span> {
+    fn expr(e: &Expr, out: &mut Vec<Span>) {
+        match e {
+            Expr::Cmp(cmp) => out.extend(cmp.offset.iter().map(|o| o.span.clone())),
+            Expr::Not(inner) => expr(inner, out),
+            Expr::And(a, b) | Expr::Or(a, b) => {
+                expr(a, out);
+                expr(b, out);
+            }
+            Expr::Mark(_) => {}
+        }
+    }
+    let mut out = Vec::new();
+    for item in items {
+        match item {
+            Item::Predicate(call) => {
+                let effect =
+                    |i: usize, e: &Expr| call.name == "sets" && i == 1 && matches!(e, Expr::Cmp(_));
+                let own = call.args.iter().enumerate();
+                let chained = call.chain.iter().flat_map(|c| c.args.iter());
+                let args = own.chain(chained.map(|arg| (usize::MAX, arg)));
+                for (i, arg) in args {
+                    match arg {
+                        PredicateArg::Expr(e) if !effect(i, e) => expr(e, &mut out),
+                        _ => {}
+                    }
+                }
+            }
+            Item::Property(prop) => {
+                for e in prop.formula.exprs() {
+                    expr(e, &mut out);
+                }
+            }
+            Item::Instance(inst) => {
+                for ann in inst.columns.iter().flat_map(|c| c.annotations.iter()) {
+                    if let Annotation::Check(ColumnExpr::Logical(e))
+                    | Annotation::Derived(ColumnExpr::Logical(e)) = ann
+                    {
+                        expr(e, &mut out);
+                    }
+                }
+            }
+            Item::Module(..) | Item::Import(_) => {}
+        }
+    }
+    out
 }
 
 /// A row's mark: `Entity.in_run(UseCase)`, `Entity.in_run(UseCase, k)`, or
@@ -1319,6 +1386,13 @@ pub fn parse_with_deprecations(src: &str) -> Parsed {
         errors.push(Simple::custom(
             span,
             "`in` / `not in` takes at least one value: write `col in (a, b)`",
+        ));
+    }
+
+    for span in misplaced_offsets(&items) {
+        errors.push(Simple::custom(
+            span,
+            "`+ k` / `- k` after a comparison is only `sets(UC, E.col == E.col + k)`: a step that leaves a column at its own value plus or minus a constant",
         ));
     }
 

@@ -5,6 +5,7 @@
 
 use super::ir::{DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, Scalar, SumDecl};
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
+use rdra_ish_core::model::SetValue;
 
 /// What the printers below read of the model.
 struct Cx<'a> {
@@ -1204,6 +1205,9 @@ fn print_function(cx: &Cx<'_>, f: &FnDecl, out: &mut String) {
                         Assigned::Lit { lit, .. } => lit_ts(lit),
                         Assigned::Input { input: i, .. } => input(*i),
                         Assigned::ParentId { row: r, field, .. } => read(*r, field),
+                        Assigned::Sum { row: r, field, k } => {
+                            format!("{}{}", read(*r, field), SetValue::offset_text(*k))
+                        }
                         Assigned::Switch {
                             row: r,
                             field,

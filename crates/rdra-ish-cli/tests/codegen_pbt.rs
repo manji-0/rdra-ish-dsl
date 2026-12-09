@@ -9,7 +9,9 @@
 //! `ts_service/order_service.ts` passes the traces and 100 generated cases at a pinned seed;
 //! the planted fault `cancel-by-customer` (`ts_service/pbt_faults.ts`), which needs two orders
 //! to show and which `check --code=run` passes, fails a generated case, whose shrunk
-//! counterexample `conform` replays; and `skip-core` fails the traces first. On `samples/ec-site` the model port passes its traces and generated cases.
+//! counterexample `conform` replays; and `skip-core` fails the traces first. On `samples/ec-site`
+//! and on `tests/fixtures/codegen/offsets.rdra`, whose use cases add to a column past the top of
+//! the Int range the traces were made at, the model port passes its traces and generated cases.
 //!
 //! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
 //! shell sets it to a pinned copy. Without it the Node part is skipped, unless
@@ -310,6 +312,18 @@ fn the_model_port_of_a_domain_sample_passes_its_traces() {
     };
     let dir = scratch("ec-site");
     project(&repo().join("samples/ec-site"), &dir, &modules);
+    let model = run(&dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    assert_eq!(model["runs"], 100, "{model}");
+}
+
+#[test]
+fn the_model_port_of_additions_passes_its_traces() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("offsets");
+    project(&fixtures().join("offsets.rdra"), &dir, &modules);
     let model = run(&dir, "model", "");
     assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
     assert_eq!(model["runs"], 100, "{model}");
