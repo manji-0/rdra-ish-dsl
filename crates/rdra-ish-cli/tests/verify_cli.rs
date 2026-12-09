@@ -2997,11 +2997,47 @@ fn the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers() {
     );
 }
 
-/// Under `--with-tlc`, a safety cone the symbolic engine decides past the 4,294,967,295 states
-/// explicit BFS numbers gets no TLC run, which would not end: its `tlc:` line says why, and
-/// `tlc_result:` is that of the runs TLC made. A TLC run that started before the count came is
-/// stopped; `RDRA_TLC_CONE_STATES` lowers the limit, so a cone of 147,841 states shows the line
-/// in a run of its own.
+/// Under `--with-tlc`, a safety cone the native checker counts past TLC's limit gets no TLC run:
+/// its `tlc:` line says why, and `tlc_result:` is that of the runs TLC made. A cone at the limit
+/// runs. `RDRA_TLC_CONE_STATES` lowers the limit, so a cone of 601 states shows both in a run
+/// of its own, within a pull request's 10 s; the cone past 4,294,967,295 states, and a cone
+/// checked in one past the limit, are in the test after this one, on main.
+#[test]
+fn tlc_leaves_a_cone_past_its_limit_to_the_native_checker() {
+    if !have_tlc() {
+        return;
+    }
+    let dir = scratch("tlc_past_limit");
+    let small = dir.join("guarded4.rdra");
+    std::fs::write(&small, guarded_panel(4, false)).unwrap();
+    let n = guarded_panel_states(4);
+    assert_eq!(n, 601);
+    let small = small.to_str().unwrap();
+    for (limit, decided) in [(n - 1, false), (n, true)] {
+        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(&dir)
+            .env("TMPDIR", &dir)
+            .env("RDRA_TLC_CONE_STATES", limit.to_string())
+            .args(["verify", "--no-prove", "--with-tlc", small])
+            .output()
+            .expect("rdra-ish runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{limit}: {stdout}");
+        let lines = tlc_lines_without_cost(&stdout);
+        let want = match decided {
+            true => format!("tlc: Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: ok ({n} states)"),
+            false => format!("tlc: Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: not decided (not run: the native checker counted {n} states, over TLC's limit of {limit} for a cone)"),
+        };
+        assert!(lines.contains(&want), "{limit}: {lines:?}");
+        assert!(stdout.lines().any(|l| l == "tlc_result: ok"), "{stdout}");
+    }
+}
+
+/// The cone of 9,663,774,721 states the symbolic engine decides gets no TLC run at the default
+/// limit, and a cone checked in one past the limit does not run either. On main only
+/// (.config/nextest.toml): TLC starts on each cone before the native checker counts it, so
+/// both runs keep the cores busy until the count comes, 244 s on the 4-core runner beside the
+/// other tests, where the whole test takes about 4 s here.
 #[test]
 fn tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker() {
     if !have_tlc() {
@@ -3021,29 +3057,6 @@ fn tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker() {
     );
     assert!(stdout.lines().any(|l| l == line), "{stdout}");
     assert!(stdout.lines().any(|l| l == "tlc_result: ok"), "{stdout}");
-
-    let small = dir.join("guarded8.rdra");
-    std::fs::write(&small, guarded_panel(8, false)).unwrap();
-    let n = guarded_panel_states(8);
-    assert_eq!(n, 147_841);
-    let small = small.to_str().unwrap();
-    for (limit, decided) in [(n - 1, false), (n, true)] {
-        let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
-            .current_dir(&dir)
-            .env("TMPDIR", &dir)
-            .env("RDRA_TLC_CONE_STATES", limit.to_string())
-            .args(["verify", "--no-prove", "--with-tlc", small])
-            .output()
-            .expect("rdra-ish runs");
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success(), "{limit}: {stdout}");
-        let lines = tlc_lines_without_cost(&stdout);
-        let want = match decided {
-            true => format!("tlc: Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: ok ({n} states)"),
-            false => format!("tlc: Cone_Forbidden_Panel_0 [Forbidden_Panel_0]: not decided (not run: the native checker counted {n} states, over TLC's limit of {limit} for a cone)"),
-        };
-        assert!(lines.contains(&want), "{limit}: {lines:?}");
-    }
 
     // A cone checked in one past the limit has no count of its own, and does not run either.
     let out = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
