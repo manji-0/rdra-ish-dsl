@@ -1649,6 +1649,7 @@ sets(usecase::Issue, Coupon.expires_at == 3)               // Date, DateTime: a 
 sets(usecase::Login, UserAccount.last_login_at == present) // @null: present
 sets(usecase::Logout, Session.token == null)               // @null: null
 sets(RegisterPermit, BusinessPermit.business_type == PermitApplication.business_type)  // a copy
+sets(Visit, Counter.n == Counter.n + 1)                    // Int, Money, Decimal: its own value plus k
 ```
 
 `sets(UseCase, Entity.column == value)` says which value a use case leaves, not how it is
@@ -1662,6 +1663,7 @@ stored. The origin is a use case; an event is `TypeMismatch`, naming `scripts/mi
 | A number | `Date`, `DateTime` | That point on the clock `now` ticks through. |
 | `present` / `null` | `@null` | Non-null, or null. |
 | `Entity.column` | A column of the same type | A copy (below). |
+| `Entity.column + k`, `Entity.column - k` | The same column, `Int`, `Money`, `Decimal` | Its own value plus or minus `k` ([below](#adding-to-a-column)). |
 
 - A storage type name (`timestamptz`) is no value: write `present` for a nullable column the
   use case fills (`PgTypeNameInSets`).
@@ -1704,6 +1706,41 @@ step already binds for `F`, read as a `holds` atom on `F` is ([Actions](./state-
 
 On a created row the copy replaces the actor's choice of a variation and the `@default`. All
 engines read a copy alike; TLA+ chooses the column's value, then guards `col'[p] = source[q]`.
+
+### Adding to a column
+
+```rdra
+sets(Visit, Counter.n == Counter.n + 1)
+sets(Leave, Counter.n == Counter.n - 1)
+```
+
+`sets(UC, E.col == E.col + k)` leaves in `E.col` the value the row held before the step plus
+`k`; `- k` takes `k` away. `k` is a non-negative integer literal. The column is an `Int`,
+`Money` or `Decimal` column without `@null`, and the base is the same column of the same row.
+
+- **The range.** The column takes values in the Int range of the run (`0..5` by default,
+  `--int-range-max`). A step whose result would leave the range is not enabled: `+ k` runs while
+  `E.col <= max - k`, and `- k` while `E.col >= k`. The value never wraps and never saturates.
+- **The top is the bound.** `- k`'s floor at 0 holds at every range, so z3 keeps it. `+ k`'s
+  top moves with `--int-range-max`, so z3 reads `E.col + k` with no top. A rule that only the
+  top keeps true (`forbidden(Counter, n > 5)`) is `ok` in BFS and TLC and z3 `unproved`; raise
+  `--int-range-max` to see it fail.
+- **TLA+** writes `col' = [col EXCEPT ![p] = col[p] + k]` under the guard `col[p] <= max - k`
+  (or `col[p] >= k`).
+- **Generated code** writes the row's value plus `k`, so it refuses what the model refuses. A
+  subtraction checks the condition `Floor_<Entity>_<column>` and returns `Rejected` below 0. An
+  addition checks `Ceiling_<Entity>_<column>` and returns `Rejected` past the column's ceiling,
+  a named constant of the module (`CEILING_VISIT_COUNT`, Go `CeilingVisitCount`) set to the top
+  of the Int range the model was checked at. The ceiling is a bound of the check, not a
+  business limit: the project raises it to its own ([Code generation](./codegen.md#transition-functions-dispatchers-and-contracts)).
+  The conformance traces try the calls the model refuses at the top, as `Rejected`.
+
+| Diagnostic | When |
+|---|---|
+| `SetsOffsetUnsupported` | The base is another column or another row, the operator is not `==`, the column is not an `Int`, `Money` or `Decimal`, it is `@null` or `@derived`, or the line has `.when` (guard the use case with `applies_to` instead). |
+| `OffsetOnCreatedRow` (error) | The use case creates the row: the column has no value before the step. Give the created row a value with `@default` or a literal `sets`. |
+| `ConflictingEffects` | An addition beside a literal, a copy or another addition of the same column. |
+| A parse error | `+ k` or `- k` anywhere but the second argument of `sets`. |
 
 ### A value that follows a condition: `.when`
 

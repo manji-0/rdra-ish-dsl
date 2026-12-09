@@ -1,0 +1,39 @@
+// trap: a step that adds to a column, `sets(UC, E.col == E.col + k)`, at the ends of the
+// range. Visit adds 1 to n and runs only while n + 1 stays in Int 0..5; Leave takes 1 and
+// runs only while n >= 1; Jump adds 2 to m, so m takes 0, 2 and 4 and Jump stops at 4. BFS
+// and TLC read the arms the build expands at the bound; z3 reads `n + k` with no top, and
+// keeps the floor.
+// - Forbidden_Counter_0 (n == 3): three visits reach it, at every instance count.
+// - Forbidden_Counter_1 (n > 5): the top guard keeps n at 5 or less, so BFS and TLC find
+//   nothing; z3 has no top, so it must not prove the rule (as `now` in
+//   z3_int_and_now_boundary.rdra).
+// - Forbidden_Counter_2 (m == 5): m stays even; z3 cannot say so with one rule.
+// - Forbidden_Counter_3 (m > 4): only the top guard stops Jump at 4, so z3 must not prove it.
+// - Forbidden_Counter_4 (n < 0): Leave's floor guard keeps n at 0 or more at every range,
+//   so z3 proves it; an encoding that dropped the floor with the top would not.
+// expect Forbidden_Counter_0: native=counterexample tlc=counterexample z3=refuted bfs=counterexample,counterexample,counterexample
+// expect Forbidden_Counter_1: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+// expect Forbidden_Counter_2: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+// expect Forbidden_Counter_3: native=ok tlc=ok z3=unproved bfs=ok,ok,ok
+// expect Forbidden_Counter_4: native=ok tlc=ok z3=proved bfs=ok,ok,ok
+entity Counter "カウンタ" {
+  id: Int @pk
+  n: Int @default(0)
+  m: Int @default(0)
+}
+usecase Open "開設"
+usecase Visit "訪問"
+usecase Leave "退出"
+usecase Jump "二歩"
+creates(Open, Counter)
+updates(Visit, Counter)
+updates(Leave, Counter)
+updates(Jump, Counter)
+sets(Visit, Counter.n == Counter.n + 1)
+sets(Leave, Counter.n == Counter.n - 1)
+sets(Jump, Counter.m == Counter.m + 2)
+forbidden(Counter, n == 3)
+forbidden(Counter, n > 5)
+forbidden(Counter, m == 5)
+forbidden(Counter, m > 4)
+forbidden(Counter, n < 0)

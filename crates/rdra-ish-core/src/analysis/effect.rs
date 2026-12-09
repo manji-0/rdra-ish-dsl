@@ -7,7 +7,7 @@ use crate::model::{
     ColumnType, EffectValue, EntityKey, ModelColumn, QualifiedModelColumnRef, SemanticModel,
     SetValue, Variation, VariationKey,
 };
-use rdra_ish_syntax::ast::{CmpOp, Comparison, Operand};
+use rdra_ish_syntax::ast::{ArithOp, CmpOp, Comparison, Operand};
 use slotmap::SlotMap;
 
 use super::comparison::type_category;
@@ -209,6 +209,89 @@ pub(crate) fn resolve_copy(
             column: source.column.clone(),
         },
     )))
+}
+
+/// `sets(UC, E.column == E.column + k)` or `- k`: the column and `k`, negative for `- k`, or
+/// `None` when the comparison has no offset. `Err` after reporting an unknown column, or any
+/// other form (`SetsOffsetUnsupported`): another operator, another column or row as the base,
+/// a column that is not an `Int`, `Money` or `Decimal`, or one marked `@null` or `@derived`.
+pub(crate) fn resolve_offset(
+    model: &SemanticModel,
+    entity: EntityKey,
+    statement: &str,
+    cmp: &Comparison,
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<Option<(String, i64)>, ()> {
+    let Some(offset) = &cmp.offset else {
+        return Ok(None);
+    };
+    let refuse = |diags: &mut Vec<Diagnostic>, reason: String| {
+        let err = RdraError::SetsOffsetUnsupported {
+            statement: statement.to_string(),
+            reason,
+        };
+        push_error_cmp(ctx, diags, cmp, err);
+        Err(())
+    };
+    let entity_id = &model.entities[entity].id;
+    let column = match &cmp.lhs {
+        Operand::Column(name) => name.clone(),
+        Operand::QualifiedColumn(q) => q.column.clone(),
+        _ => return refuse(diags, "the left-hand side is not a column".to_string()),
+    };
+    if cmp.op != CmpOp::Eq {
+        return refuse(
+            diags,
+            "a step leaves one value, so the operator is `==`".to_string(),
+        );
+    }
+    let same = match &cmp.rhs {
+        Operand::QualifiedColumn(q) => {
+            qref_id(&q.entity).as_ref() == Some(entity_id) && q.column == column
+        }
+        _ => false,
+    };
+    if !same {
+        return refuse(diags, format!(
+            "the base is not `{entity_id}.{column}` itself; adding to another column or another row is not supported"
+        ));
+    }
+    let Ok(k) = offset.amount.parse::<i64>() else {
+        return refuse(diags, format!("`{}` is too large", offset.amount));
+    };
+    let k = match offset.op {
+        ArithOp::Sub => -k,
+        _ => k,
+    };
+    let Some(target) = find_entity_column(model, entity, &column, cmp.span.clone(), ctx, diags)
+    else {
+        return Err(());
+    };
+    if !matches!(
+        target.col_type,
+        ColumnType::Int | ColumnType::Money | ColumnType::Decimal
+    ) {
+        return refuse(
+            diags,
+            format!(
+                "`{column}` is {}, not an `Int`, `Money` or `Decimal`",
+                type_text(model, &target)
+            ),
+        );
+    }
+    if target.is_nullable {
+        return refuse(diags, format!(
+            "`{column}` is `@null`, and a null has no value to add to; drop `@null`, or set a literal first"
+        ));
+    }
+    if target.derived_expr.is_some() {
+        return refuse(
+            diags,
+            format!("`{column}` is `@derived`, which no step writes"),
+        );
+    }
+    Ok(Some((column, k)))
 }
 
 /// After the foreign keys resolve: a copy from or into a relate's foreign key column, which

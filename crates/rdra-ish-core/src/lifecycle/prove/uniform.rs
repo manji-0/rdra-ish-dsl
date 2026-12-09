@@ -1,6 +1,6 @@
 //! Lemma U of docs/theory/z3.md, checked on the systems a proof's claim names: two builds of
 //! one model and scope at Int bounds `m` and `m'` must be the same system except for the
-//! three items the lemma lists. The comparator is written from the lemma's statement, not
+//! four items the lemma lists. The comparator is written from the lemma's statement, not
 //! from the builder:
 //!
 //! 1. the sizes of the `Int`/`NullableInt` domains and of the key domains, which a `Domain`
@@ -9,7 +9,10 @@
 //!    `from` the two lists are the same, and from it each holds exactly the values up to its
 //!    own top, the values both hold alike and each value only one holds as the numbers' own
 //!    (`Numbers::conds`, as `build/transitions.rs::arm_guards` folds it into the numbers' arm);
-//! 3. the `Tick` guard, `now < m` on one side and `now < m'` on the other.
+//! 3. the `Tick` guard, `now < m` on one side and `now < m'` on the other;
+//! 4. an addition `sets(UC, E.col == E.col + k)`: its `Transition`'s arms, `v -> v + k` over
+//!    the values whose sum each side's range holds, and, for `k > 0`, its `Room` guard,
+//!    `col <= m - k` on one side and `col <= m' - k` on the other.
 //!
 //! Everything else the prover reads must be equal: the entities, the vars with their domains,
 //! bases and starts, `now`, each action's name, origin, params, guards and effects, and each
@@ -20,11 +23,11 @@
 use std::collections::BTreeMap;
 
 use crate::lifecycle::types::{
-    Action, Bounds, Choice, CmpOp, Effect, Guard, GuardWhy, Pred, Term, Value,
+    Action, Arm, At, Bounds, Choice, CmpOp, Effect, Guard, GuardWhy, Pred, Term, Value, VarId,
 };
 use crate::lifecycle::TransitionSystem;
 
-/// `Ok` when `a` and `b` are the same system up to Lemma U's three items; else the first
+/// `Ok` when `a` and `b` are the same system up to Lemma U's four items; else the first
 /// difference.
 pub fn same_up_to_bound(a: &TransitionSystem, b: &TransitionSystem) -> Result<(), String> {
     let unbounded = |bounds: &Bounds| Bounds {
@@ -88,6 +91,11 @@ fn same_action(
             (GuardWhy::Clock, GuardWhy::Clock) => {
                 g.site == h.site && is_tick(g, a.bounds.int_max) && is_tick(h, b.bounds.int_max)
             }
+            // Item 4: an addition's room reads each side's own bound, and nothing else.
+            (GuardWhy::Room, GuardWhy::Room) => {
+                let room = room_of(x, g, a.bounds.int_max);
+                g.site == h.site && room.is_some() && room == room_of(y, h, b.bounds.int_max)
+            }
             _ => g == h,
         };
         if !same {
@@ -116,6 +124,25 @@ fn same_action(
                 let domain = &a.var(*var).domain;
                 same_numbers(values, domain.size(a), values2, domain.size(b), n)
             }
+            (
+                Effect::Transition {
+                    var,
+                    param,
+                    arms,
+                    offset: Some(k),
+                },
+                Effect::Transition {
+                    var: var2,
+                    param: param2,
+                    arms: arms2,
+                    offset: Some(k2),
+                },
+            ) if (var, param, k) == (var2, param2, k2) => {
+                is_addition(a, *var, arms, *k) && is_addition(b, *var, arms2, *k) && {
+                    let site = |arms: &[Arm]| arms.first().map(|x| x.site.clone());
+                    arms.is_empty() || arms2.is_empty() || site(arms) == site(arms2)
+                }
+            }
             _ => e == f,
         };
         if !same {
@@ -134,6 +161,48 @@ fn same_action(
 /// `now < int_max`, as the build writes the clock's guard.
 fn is_tick(g: &Guard, int_max: u8) -> bool {
     g.pred == Pred::Cmp(Term::Now, CmpOp::Lt, Term::Int(i64::from(int_max)))
+}
+
+/// The slot and `k` of an addition's room, `col <= int_max - k` on a param's row, as the
+/// build writes it for the action's `Transition` of that slot with offset `k > 0`; `None` for
+/// any other guard.
+fn room_of(action: &Action, g: &Guard, int_max: u8) -> Option<(VarId, u8, i64)> {
+    let Pred::Cmp(
+        Term::Slot {
+            var,
+            at: At::Param(p),
+        },
+        CmpOp::Le,
+        Term::Int(top),
+    ) = g.pred
+    else {
+        return None;
+    };
+    let k = action.effects.iter().find_map(|e| match e {
+        Effect::Transition {
+            var: v,
+            param,
+            offset: Some(k),
+            ..
+        } if (*v, *param) == (var, p) => Some(*k),
+        _ => None,
+    })?;
+    (k > 0 && top == i64::from(int_max) - k).then_some((var, p, k))
+}
+
+/// Item 4: the arms of an addition of `k` to `var` are `v -> v + k` for every value `v` of
+/// its domain in `ts` whose sum the domain holds, in order, one site and no conditions.
+fn is_addition(ts: &TransitionSystem, var: VarId, arms: &[Arm], k: i64) -> bool {
+    let domain = &ts.var(var).domain;
+    let expected = (0..domain.size(ts)).map(Value::at).filter_map(|from| {
+        let sum = domain.number(from)?.checked_add(k)?;
+        Some((from, domain.of_number(sum, &ts.bounds)?))
+    });
+    let site = arms.first().map(|x| &x.site);
+    arms.iter().map(|x| (x.from, x.to)).eq(expected)
+        && arms
+            .iter()
+            .all(|x| Some(&x.site) == site && x.conds.is_empty())
 }
 
 /// Item 2: two lists of one choice of every number from `n.from`, of domains of `size` and
@@ -189,6 +258,7 @@ entity Account "口座" {
   spare: Int @null
   mode: Enum(open, held) @default(open)
   expires_at: Date @default("3")
+  visits: Int @default(0)
 }
 usecase Open "開設"
 usecase Hold "保留"
@@ -205,6 +275,12 @@ sets(Raise, Account.limit == present).when(Held)
 sets(Raise, Account.limit == 3).when(Free)
 updates(Copy, Account)
 sets(Copy, Account.spare == Account.limit)
+usecase Count "計数"
+usecase Uncount "減算"
+updates(Count, Account)
+updates(Uncount, Account)
+sets(Count, Account.visits == Account.visits + 2)
+sets(Uncount, Account.visits == Account.visits - 1)
 forbidden(Account, mode == held, limit == null)
 forbidden(Account, mode == open, expires_at < now)
 "#;
@@ -226,6 +302,24 @@ forbidden(Account, mode == open, expires_at < now)
                 }
             ))),
             "the model has a choice of every number"
+        );
+        let additions = |ts: &TransitionSystem| {
+            (ts.actions.iter().flat_map(|x| &x.effects))
+                .filter(|e| {
+                    matches!(
+                        e,
+                        Effect::Transition {
+                            offset: Some(_),
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        assert_eq!(
+            additions(&a),
+            2,
+            "the model adds to a column and takes from it"
         );
         same_up_to_bound(&a, &b).unwrap();
         same_up_to_bound(&b, &a).unwrap();
@@ -280,6 +374,35 @@ forbidden(Account, mode == open, expires_at < now)
             inv.body = Pred::Cmp(Term::Now, CmpOp::Le, Term::Int(9));
         });
         assert!(why.contains("rule"), "{why}");
+        // An addition whose arms stop below the larger top.
+        let why = leak(&|b| {
+            for x in &mut b.actions {
+                for e in &mut x.effects {
+                    if let Effect::Transition {
+                        arms,
+                        offset: Some(_),
+                        ..
+                    } = e
+                    {
+                        arms.retain(|arm| arm.to.0 <= 5);
+                    }
+                }
+            }
+        });
+        assert!(why.contains("an effect differs"), "{why}");
+        // An addition's room at a fixed top rather than its own bound's.
+        let why = leak(&|b| {
+            for x in &mut b.actions {
+                for g in &mut x.guards {
+                    if g.why == GuardWhy::Room {
+                        if let Pred::Cmp(_, _, Term::Int(top)) = &mut g.pred {
+                            *top = 2;
+                        }
+                    }
+                }
+            }
+        });
+        assert!(why.contains("a guard differs"), "{why}");
         // The clock's guard at the other side's bound.
         let mut clocked = at(4);
         if let Some(tick) = clocked.actions.iter_mut().find(|x| x.name == "Tick") {

@@ -567,7 +567,6 @@ fn certify(
     proof: &mut Proof,
 ) {
     use crate::lifecycle::explore::symmetry::dropped;
-    use crate::lifecycle::types::GuardWhy;
     if proof.proved() == 0 && proof.lemmas.is_empty() {
         return;
     }
@@ -604,7 +603,7 @@ fn certify(
         .map(|a| a.params.iter().map(|p| p.entity).collect())
         .collect();
     for (a, params) in ts.actions().iter().zip(&params) {
-        for g in a.guards.iter().filter(|g| g.why != GuardWhy::Clock) {
+        for g in a.guards.iter().filter(|g| !g.reads_bound()) {
             preds.push(encode::Encoded {
                 pred: &g.pred,
                 params,

@@ -615,6 +615,12 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// The clock's guard or an addition's `Room`: it reads the Int range's top, which the
+    /// prover's encoding does not have, so the prover drops it.
+    pub fn reads_bound(&self) -> bool {
+        matches!(self.why, GuardWhy::Clock | GuardWhy::Room)
+    }
+
     pub fn reads_successor(&self) -> bool {
         self.pred.reads_next()
     }
@@ -742,6 +748,12 @@ pub enum GuardWhy {
     ArmCondition { cond: ConditionKey },
     /// `sets(UC, E.column == F.source)`: the successor's column holds the source row's value.
     Copy,
+    /// `sets(UC, E.col == E.col + k)`, `k > 0`: the sum stays in the Int range,
+    /// `col <= int_max - k`. It reads the bound, as the clock's guard does.
+    Room,
+    /// `sets(UC, E.col == E.col - k)`, `k > 0`: the difference stays in the Int range,
+    /// `col >= k`.
+    Floor,
     /// The run mark of the bound row is `step`: `0` on a row step 1 takes (in no run), `i`
     /// on an `Earlier` row step `i + 1` continues.
     Run { step: u8 },
@@ -773,6 +785,12 @@ pub enum Effect {
         var: VarId,
         param: u8,
         arms: Vec<Arm>,
+        /// `sets(UC, E.col == E.col + k)` (or `- k`, a negative `k`): `k`, in a form that does
+        /// not depend on the run's bounds; `arms` is its expansion `v -> v + k` over the values
+        /// whose sum the run's Int range holds, which the explorer, TLC and the generated code
+        /// read. The prover reads this, never the arms, as it reads `Choose::numbers`. `None`
+        /// for a `transitions` column or a counter.
+        offset: Option<i64>,
     },
     /// One successor per value. A `GuardWhy::ArmCondition` guard of the action filters the
     /// successors.

@@ -13,7 +13,8 @@
 //! `skip-core` fails the traces first. A core edited so that Place gives a second order
 //! another quantity (a bug the traces cannot see) fails a generated case against a service on
 //! the unedited core, and `codegen --replay` attributes it to the core. On `samples/ec-site`
-//! the model port passes its traces and generated cases.
+//! and on `tests/fixtures/codegen/offsets.rdra`, whose use cases add to a column up to its ceiling
+//! and are refused past it, the model port passes its traces and generated cases.
 //!
 //! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
 //! shell sets it to a pinned copy. Without it the Node part is skipped, unless
@@ -506,6 +507,18 @@ fn the_model_port_of_a_domain_sample_passes_its_traces() {
     };
     let dir = scratch("ec-site");
     project(&repo().join("samples/ec-site"), &dir, &modules);
+    let model = run(&dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    assert_eq!(model["runs"], 100, "{model}");
+}
+
+#[test]
+fn the_model_port_of_additions_passes_its_traces() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("offsets");
+    project(&fixtures().join("offsets.rdra"), &dir, &modules);
     let model = run(&dir, "model", "");
     assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
     assert_eq!(model["runs"], 100, "{model}");

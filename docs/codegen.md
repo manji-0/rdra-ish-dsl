@@ -168,6 +168,22 @@ record and state type gets a rule check (`rule_violations`), which names the ent
 rules a row breaks. Each result lists what its commit writes, and `commit_writes` writes that list
 through a `CommitStore` the service implements.
 
+An addition, `sets(UC, E.col == E.col + k)`, writes the row's value plus `k` and returns
+`Rejected` when the sum would pass the column's ceiling (condition `Ceiling_<E>_<col>`). A
+subtraction returns `Rejected` below 0 (`Floor_<E>_<col>`). The ceiling is a constant of the
+module, one per column, set to the top of the Int range `check` ran at:
+
+```rust
+/// The largest value Visit.count takes: an addition past it is Rejected (condition Ceiling_Visit_count).
+/// It is the top of the Int range the model was checked at (0..5), a bound of the check, not a business limit: raise it to the project's own.
+pub const CEILING_VISIT_COUNT: i64 = 5;
+```
+
+TypeScript names it `CEILING_VISIT_COUNT` too, and Go `CeilingVisitCount`. `codegen` checks
+the model at Int `0..5` and takes no flag for the range, so every ceiling is 5. The project
+raises it to its own limit by changing the constant; generating again writes 5 back, and
+`--check` reports the file as edited.
+
 The errors are values: no transition function or dispatcher throws or panics, and only
 TypeScript's `assertNever` throws, on a value outside its type.
 Every `<UseCase>Error` has `NotEnabled`, `NotFound` and `StoreFailed`, and `Rejected` and

@@ -278,6 +278,16 @@ fn functions_agree_with_the_transition_system() {
                                         })
                                     }
                                 },
+                                // The source row's number in the pre-state, plus `k`.
+                                Assigned::Sum { row: r, field, k } => {
+                                    let (source, source_slot) = &slots[*r];
+                                    let d = &ts.var(var).domain;
+                                    column_var(ts, source, &field.wire).is_some_and(|v| {
+                                        let before =
+                                            ts.var(v).domain.number(pre.get(ts, v, *source_slot));
+                                        before.map(|n| n + k) == d.number(got)
+                                    })
+                                }
                                 Assigned::Input { input, .. } => match ts.var(var).domain {
                                     Domain::Nullable if !f.inputs[*input].nullable => {
                                         got == Value::PRESENT

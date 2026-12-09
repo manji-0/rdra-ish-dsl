@@ -54,11 +54,15 @@ impl Builder<'_> {
                     var,
                     param: p,
                     arms: vec![arm],
+                    offset: None,
                 }),
             }
         }
         for eff in &a.effects[first..] {
-            let Effect::Transition { var, param, arms } = eff else {
+            let Effect::Transition {
+                var, param, arms, ..
+            } = eff
+            else {
                 continue;
             };
             let at = At::Param(*param);
@@ -94,7 +98,9 @@ impl Builder<'_> {
         for eff in &a.effects {
             // Each arm or value: its comparisons on the column, its site, its conditions.
             let arms: Vec<GuardedArm> = match eff {
-                Effect::Transition { var, param, arms } => {
+                Effect::Transition {
+                    var, param, arms, ..
+                } => {
                     let slot = |at| Term::Slot { var: *var, at };
                     arms.iter()
                         .map(|arm| {

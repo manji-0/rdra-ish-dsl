@@ -1,5 +1,6 @@
 ---
 source: crates/rdra-ish-core/src/lifecycle/explore/symmetry/snapshot.rs
+assertion_line: 536
 expression: text
 ---
 The group rules and reasons, per cone (docs/design/instance-symmetry.md, the per-rule gate).
@@ -2179,6 +2180,20 @@ Entity lines that name each rule or reason:
     Coupon[3] moves
   [Forbidden_Coupon_0] unreduced
     Coupon[3] moves
+== engine_corpus/z3_offset_at_the_top.rdra
+  [entity Counter] unreduced
+    Counter[2] moves
+  [Forbidden_Counter_0, Forbidden_Counter_1, Forbidden_Counter_4] unreduced
+    Counter[2] moves
+  [Forbidden_Counter_2, Forbidden_Counter_3] unreduced
+    Counter[2] moves
+== engine_corpus/z3_offset_at_the_top.rdra --instance-count 3
+  [entity Counter] unreduced
+    Counter[3] moves
+  [Forbidden_Counter_0, Forbidden_Counter_1, Forbidden_Counter_4] unreduced
+    Counter[3] moves
+  [Forbidden_Counter_2, Forbidden_Counter_3] unreduced
+    Counter[3] moves
 == engine_corpus/z3_two_ok_three_fails.rdra
   [entity Order, Forbidden_Order_0] unreduced
     Order[2] moves

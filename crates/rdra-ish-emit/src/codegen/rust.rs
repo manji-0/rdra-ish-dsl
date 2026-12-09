@@ -9,6 +9,7 @@ use super::ir::{
     DomainModel, Field, FieldType, FnDecl, InputType, RecordKind, Scalar, UseCaseErrorDecl,
 };
 use super::{header_lines, obligation_lines, one_line, string_literal, Options};
+use rdra_ish_core::model::SetValue;
 
 pub(super) const OPTION: &str = "::core::option::Option";
 pub(super) const STRING: &str = "::std::string::String";
@@ -43,6 +44,19 @@ pub(super) fn print(
     out.push_str("// ── Scalars: replace with the project's own types if it has them ──\n\n");
     for scalar in Scalar::PRELUDE {
         print_scalar(scalar, serde, &mut out);
+    }
+
+    let ceilings = domain.ceilings();
+    if !ceilings.is_empty() {
+        out.push_str("// ── Ceilings: the Int range the model was checked at; raise them to the project's own ──\n\n");
+    }
+    for c in ceilings {
+        out.push_str(&doc(&c.doc(), ""));
+        out.push_str(&format!(
+            "pub const {}: i64 = {};\n\n",
+            c.name(super::Lang::Rust),
+            c.top
+        ));
     }
 
     if !domain.ids.is_empty() {
@@ -1271,6 +1285,12 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         }
                         Assigned::Lit { lit, wrap: w } => wrap(lit_rust(lit, &target.ty), *w),
                         Assigned::Input { input: i, wrap: w } => wrap(input(*i), *w),
+                        Assigned::Sum { row: r, field, k } => format!(
+                            "{}.{}{}",
+                            row(*r),
+                            ident(&field.name),
+                            SetValue::offset_text(*k)
+                        ),
                         Assigned::ParentId {
                             row: r,
                             field,
@@ -1573,6 +1593,12 @@ fn expr(
             op,
             value,
         } => format!("{} {} {value}", place(r, field), op.symbol()),
+        Expr::Ceiling {
+            row: r,
+            field,
+            k,
+            ceiling,
+        } => ceiling.holds(&place(r, field), *k, super::Lang::Rust),
         Expr::InputIsNull { input: i } => format!("{}.is_none()", input(*i)),
         Expr::InputEnumEq {
             input: i,

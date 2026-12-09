@@ -208,7 +208,7 @@ reads no nextest filter, so they run it on every pull request that can change a 
 
 ## Cases by trap
 
-The corpus has 98 cases with 229 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
+The corpus has 99 cases with 234 `expect` lines. Each row gives the case, its trap, its `flags`, and every `expect` line of its header. A verdict
 stands for both the native checker and TLC unless it names TLC apart. `cex` is
 `counterexample` and `nd` is `not_decided`; `BFS a/b/c[/d]` is the `bfs=` list. `cap_memory_limit`
 skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
@@ -312,6 +312,7 @@ skips TLC, since `verify` refuses `--with-tlc` under `64MiB`.
 | `z3_needs_exists_global` | A true rule whose proof needs a ∀∃ lemma over rows no key links ("while a gate is ajar, some guard is on duty"), mined from what every reached state shows |  | `Quantifier_Gate_0` ok, z3 proved, BFS ok/ok/ok; `Deadlock_Gate_state_shut`, `Deadlock_Guard_state_on` cex |
 | `z3_needs_run_mark` | A true rule whose proof needs a lemma that reads a run mark and relates rows no key links, which no mined lemma states; `z3_lemma_run_mark` adds it as a `.lemma()` |  | `MultiForbidden_Light_0` ok, z3 unproved, BFS ok/ok/ok; `Deadlock_Light_state_on`, `Deadlock_Sign_state_dark` cex |
 | `z3_now_past_the_top` | The `now` rule of `z3_int_and_now_boundary` with one more value of range | `--int-range-max 6` | `Forbidden_Coupon_0` cex, z3 refuted, BFS cex/cex/cex |
+| `z3_offset_at_the_top` | A step that adds to a column (`sets(UC, E.col == E.col + k)`) runs only while the sum stays in the range; z3 reads `n + k` with no top, so a rule only the top keeps is unproved, and one the floor of `- 1` keeps is proved |  | `Forbidden_Counter_0` cex, z3 refuted, BFS cex/cex/cex; `Forbidden_Counter_1`, `Forbidden_Counter_2`, `Forbidden_Counter_3` ok, z3 unproved, BFS ok/ok/ok; `Forbidden_Counter_4` ok, z3 proved, BFS ok/ok/ok |
 | `z3_two_ok_three_fails` | An invariant true at 2 instances and false at 3 |  | `Forbidden_Order_0` ok, z3 unproved, BFS ok/ok/cex; `Deadlock_Order_status_c`, `Witness_Order_status_d` cex |
 
 The state-cap trap has no file of its own: it is rule 7, which the capped-graph test checks on

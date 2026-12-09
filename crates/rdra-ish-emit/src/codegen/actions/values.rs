@@ -20,6 +20,8 @@ pub(super) enum Write {
     Parent(usize, String),
     /// The value of another param's column (`sets(UC, E.column == F.source)`).
     Copy(usize, String),
+    /// The column's own value plus `k` (`sets(UC, E.col == E.col + k)`).
+    Add(i64),
 }
 
 /// The write of a literal value of `domain`.
@@ -68,6 +70,7 @@ pub(super) fn start_literal(
         | Write::InputOrNull
         | Write::Parent(..)
         | Write::Copy(..)
+        | Write::Add(_)
         | Write::Switch(_) => None,
     }
 }

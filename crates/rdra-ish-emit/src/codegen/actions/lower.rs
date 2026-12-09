@@ -5,7 +5,9 @@ use rdra_ish_core::lifecycle::{Guard, ModelRef, Param};
 use rdra_ish_core::model::LinkKind;
 
 use super::*;
-use crate::codegen::ir::{Chosen, EventIn, MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent};
+use crate::codegen::ir::{
+    Ceiling, Chosen, EventIn, MarkDecl, MarkIn, MarkOut, MarkSource, RaisedEvent,
+};
 
 /// What every combination of one action shares.
 pub(super) struct ActionCx<'a> {
@@ -324,6 +326,17 @@ impl ActionCx<'_> {
             match effect {
                 Effect::Create { .. } => {}
                 Effect::Delete { param } => deleted.push(usize::from(*param)),
+                Effect::Transition {
+                    var,
+                    param,
+                    offset: Some(k),
+                    ..
+                } => {
+                    let VarKind::Column { column, .. } = &ts.var(*var).kind else {
+                        return Err(unsupported("an addition to a var that is not a column"));
+                    };
+                    writes.insert((usize::from(*param), column.clone()), Write::Add(*k));
+                }
                 Effect::Transition {
                     var,
                     param,
@@ -1045,6 +1058,27 @@ impl Frame<'_> {
                     wrap: target.nullable && !or_null,
                 }
             }
+            Some(Write::Add(k)) => {
+                let r = *self
+                    .row_of
+                    .get(&p)
+                    .ok_or_else(|| unsupported("an addition to a row that is not an argument"))?;
+                let source = self
+                    .field(r, &target.wire)
+                    .cloned()
+                    .ok_or_else(|| unsupported("an addition to a column with no field"))?;
+                if source.ty != FieldType::Scalar(Scalar::Int) || source.nullable || target.nullable
+                {
+                    return Err(unsupported(
+                        "an addition to a column that is not an Int without @null (Money and Decimal are decimal text)",
+                    ));
+                }
+                Assigned::Sum {
+                    row: r,
+                    field: source,
+                    k: *k,
+                }
+            }
             Some(Write::Copy(s, from)) => {
                 let r = *self
                     .row_of
@@ -1252,6 +1286,79 @@ impl Frame<'_> {
                 GuardWhy::Run { .. } | GuardWhy::Raised { .. } => {}
                 // A copy is a write (`effects`), not a condition.
                 GuardWhy::Copy => {}
+                // The top of the model's Int range: the sum stays at or below the column's
+                // ceiling, a constant of the module the project raises to its own limit.
+                GuardWhy::Room => {
+                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                        let Expr::IntCmp {
+                            row,
+                            field,
+                            op: CmpOp::Le,
+                            value,
+                        } = e
+                        else {
+                            return Err(unsupported(
+                                "a ceiling on a column that is not a plain Int",
+                            ));
+                        };
+                        let k = (cx.action.effects.iter())
+                            .find_map(|eff| match eff {
+                                Effect::Transition {
+                                    var,
+                                    offset: Some(k),
+                                    ..
+                                } if guard.pred.terms().any(
+                                    |t| matches!(t, Term::Slot { var: v, .. } if v == var),
+                                ) =>
+                                {
+                                    Some(*k)
+                                }
+                                _ => None,
+                            })
+                            .ok_or_else(|| unsupported("a ceiling with no addition"))?;
+                        let ceiling = Ceiling {
+                            entity: self.rows[row].entity.clone(),
+                            column: field.wire.clone(),
+                            top: value + k,
+                        };
+                        let id = format!("Ceiling_{}_{}", ceiling.entity, ceiling.column);
+                        let label = format!(
+                            "{}.{} stays at or below its ceiling after the addition",
+                            ceiling.entity, ceiling.column
+                        );
+                        let e = Expr::Ceiling {
+                            row,
+                            field,
+                            k,
+                            ceiling,
+                        };
+                        conditions.push(self.condition(guard, id, label, e));
+                    }
+                }
+                // Below 0 the column has no value: the subtraction runs only from `k` up.
+                GuardWhy::Floor => {
+                    if let Some(e) = self.lower_guard(&guard.pred, targets, &mut quant)? {
+                        let (entity, column) = guard
+                            .pred
+                            .terms()
+                            .find_map(|t| match t {
+                                Term::Slot { var, .. } => match &cx.ts.var(*var).kind {
+                                    VarKind::Column { entity, column, .. } => {
+                                        Some((cx.ts.entity(*entity).id.clone(), column.clone()))
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            })
+                            .ok_or_else(|| unsupported("a floor on a var that is not a column"))?;
+                        conditions.push(self.condition(
+                            guard,
+                            format!("Floor_{entity}_{column}"),
+                            format!("{entity}.{column} stays at 0 or more after the subtraction"),
+                            e,
+                        ));
+                    }
+                }
                 // The from-states: the source state type holds the tag's; a second lifecycle
                 // column's are a condition.
                 // On a created row the arm from its start state was taken when its target was.

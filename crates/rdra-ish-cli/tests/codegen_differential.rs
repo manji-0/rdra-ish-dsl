@@ -592,6 +592,9 @@ fn expected(
                             },
                             Assigned::Input { input, .. } => input_arg(*input).clone(),
                             Assigned::ParentId { row, field, .. } => row_arg(*row, &field.wire),
+                            Assigned::Sum { row, field, k } => row_arg(*row, &field.wire)
+                                .as_i64()
+                                .map_or(Json::Null, |n| json!(n + k)),
                             Assigned::Switch {
                                 row, field, arms, ..
                             } => {
@@ -1585,6 +1588,17 @@ fn printed_code_writes_null_to_nullable_enum_and_bool_columns() {
 fn printed_code_agrees_on_the_use_case_vocabulary() {
     agree_on(vec![
         "crates/rdra-ish-cli/tests/fixtures/codegen/use_case_vocabulary.rdra".to_string(),
+    ]);
+}
+
+/// Additions to an Int column, `sets(UC, E.col == E.col + k)` and `- k`: the functions write the
+/// row's value plus the constant, a subtraction is refused below 0 and an addition past the
+/// column's ceiling
+/// (tests/fixtures/codegen/offsets.rdra).
+#[test]
+fn printed_code_adds_to_a_column() {
+    agree_on(vec![
+        "crates/rdra-ish-cli/tests/fixtures/codegen/offsets.rdra".to_string(),
     ]);
 }
 

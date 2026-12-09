@@ -97,4 +97,5 @@ z3_needs_exists
 z3_needs_exists_global
 z3_needs_run_mark
 z3_now_past_the_top
+z3_offset_at_the_top
 z3_two_ok_three_fails

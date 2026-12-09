@@ -232,7 +232,9 @@ impl Dump<'_> {
                     outside(self, what)
                 }
             },
-            Effect::Transition { var, param, arms } => match self.slot[var.index()] {
+            Effect::Transition {
+                var, param, arms, ..
+            } => match self.slot[var.index()] {
                 Slot::Col(c) => {
                     let arms: Vec<Json> = arms.iter().map(|a| json!([a.from.0, a.to.0])).collect();
                     json!(["trans", c, param, arms])

@@ -183,6 +183,13 @@ fn effects_text(model: &SemanticModel, usecase: UseCaseKey, entity: EntityKey) -
                 "{} == {}.{}",
                 e.column, model.entities[source.entity].id, source.column
             ),
+            SetValue::Add(k) => format!(
+                "{} == {}.{}{}",
+                e.column,
+                model.entities[e.entity].id,
+                e.column,
+                SetValue::offset_text(*k)
+            ),
         });
     let choices = model
         .column_choices

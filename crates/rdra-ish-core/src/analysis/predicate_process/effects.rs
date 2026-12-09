@@ -216,6 +216,32 @@ fn record_sets_effect(
     };
     let entity_id = model.entities[entity_key].id.clone();
     let entity_cols = model.entities[entity_key].columns.clone();
+    let statement = format!(
+        "sets({}, {})",
+        model.use_cases[origin].id,
+        rdra_ish_syntax::format::format_predicate_arg(&pred.args[1])
+    );
+    match crate::analysis::effect::resolve_offset(model, entity_key, &statement, cmp, ctx, diags) {
+        Ok(None) => {}
+        Ok(Some(_)) if guard.is_some() => {
+            let err = RdraError::SetsOffsetUnsupported {
+                statement,
+                reason: format!(
+                    "`.when` guards a literal value; to guard the step write `applies_to(Cond, {})`",
+                    model.use_cases[origin].id
+                ),
+            };
+            push_error(ctx, diags, pred.span.clone(), err);
+            return true;
+        }
+        Ok(Some((column, k))) => {
+            crate::analysis::constraint::report_leading_by(&pred.chain, ctx, diags);
+            let value = SetValue::Add(k);
+            push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
+            return true;
+        }
+        Err(()) => return true,
+    }
     let value = match crate::analysis::constraint::resolve_entity_equals_from_comparison(
         &model.variations,
         &entity_cols,
@@ -252,7 +278,7 @@ fn record_sets_effect(
             );
             return true;
         }
-        SetValue::Copy(_) => {}
+        SetValue::Copy(_) | SetValue::Add(_) => {}
     }
     push_column_effect(model, pred, origin, entity_key, column, value, guard, ctx);
     true

@@ -87,6 +87,12 @@ fn write_label(
                         "{}={}.{}",
                         e.column, model.entities[source.entity].id, source.column
                     ),
+                    SetValue::Add(k) => format!(
+                        "{}={}{}",
+                        e.column,
+                        e.column,
+                        SetValue::offset_text(*k).replace(' ', "")
+                    ),
                 };
                 // A `sets(..).when(Cond)` value, with its guard as a `chooses` value shows it.
                 match e.guard {

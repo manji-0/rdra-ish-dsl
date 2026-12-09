@@ -275,6 +275,7 @@ impl TransitionSystem {
                     var: v,
                     param,
                     arms,
+                    ..
                 } if *v == var && slot(param) == at => {
                     // Of a choice, the arm the step took.
                     let taken = (pre.get(self, var, at), post.get(self, var, at));

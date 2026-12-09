@@ -97,7 +97,9 @@ fn effect(e: &Effect) -> Json {
             };
             json!({ "assign": { "var": var.index(), "p": param, "rhs": rhs } })
         }
-        Effect::Transition { var, param, arms } => {
+        Effect::Transition {
+            var, param, arms, ..
+        } => {
             let arms: Vec<Json> = (arms.iter())
                 .map(|a| json!({ "src": a.from.0, "dst": a.to.0 }))
                 .collect();

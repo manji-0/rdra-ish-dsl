@@ -18,8 +18,8 @@ use std::collections::BTreeMap;
 
 use super::smt::{self, and, eq, not, or, Command, Expr, Fun, Rel, Script, Sort};
 use crate::lifecycle::types::{
-    Action, At, Birth, CmpOp, Domain, Effect, EntId, GuardWhy, Numbers, ParamRole, Pred, Rhs,
-    Start, Term, Value, VarId, VarKind,
+    Action, At, Birth, CmpOp, Domain, Effect, EntId, Numbers, ParamRole, Pred, Rhs, Start, Term,
+    Value, VarId, VarKind,
 };
 use crate::lifecycle::TransitionSystem;
 
@@ -496,6 +496,17 @@ impl Enc<'_> {
                         }
                     }
                 }
+                // An addition reads its column plus `k`, at every Int range: the arms are its
+                // expansion at the run's top, which the step's `Room` guard reads.
+                Effect::Transition {
+                    var,
+                    param: p,
+                    offset: Some(k),
+                    ..
+                } => {
+                    let pre = self.read(*var, Frame::Pre, &row(*p));
+                    set(&mut next, *var, *p, None, smt::add(pre, Expr::int(*k)));
+                }
                 Effect::Transition {
                     var,
                     param: p,
@@ -603,8 +614,9 @@ impl Enc<'_> {
             params: &entities,
             bound: Vec::new(),
         };
-        // The clock's guard is the bound's top; without a top, `Tick` always runs.
-        for g in action.guards.iter().filter(|g| g.why != GuardWhy::Clock) {
+        // The clock's guard and an addition's `Room` read the bound's top; without a top, `Tick`
+        // and the addition always run.
+        for g in action.guards.iter().filter(|g| !g.reads_bound()) {
             match self.pred(&g.pred, &scope) {
                 Ok(p) => cmds.push(Command::Assert(p)),
                 Err(Unsupported(why)) => loose.push(format!("a guard of {}: {why}", action.name)),

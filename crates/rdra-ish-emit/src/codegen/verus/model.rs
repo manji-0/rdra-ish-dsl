@@ -261,7 +261,9 @@ impl Ctx<'_> {
                             rdra_ish_core::lifecycle::Rhs::Param(j) => id(*j),
                         };
                     }
-                    Effect::Transition { var, param, arms } if *var == f.var && *param == k => {
+                    Effect::Transition {
+                        var, param, arms, ..
+                    } if *var == f.var && *param == k => {
                         let mut chain = String::new();
                         for arm in arms {
                             chain.push_str(&format!(

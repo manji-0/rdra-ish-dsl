@@ -82,14 +82,26 @@ pub enum SetValue {
     Value(EffectValue),
     /// `column == F.source`: the value `F.source` holds in the row the step binds for `F`.
     Copy(super::QualifiedModelColumnRef),
+    /// `column == E.column + k` (or `- k`, a negative `k`): the column's own value before the
+    /// step plus `k`, on the row the step updates. A step whose result leaves the model's
+    /// Int range does not run.
+    Add(i64),
 }
 
 impl SetValue {
-    /// The literal, or `None` for a copy.
+    /// `k` as the right-hand side writes it after the column: ` + 1`, ` - 2`.
+    pub fn offset_text(k: i64) -> std::string::String {
+        match k < 0 {
+            true => format!(" - {}", k.unsigned_abs()),
+            false => format!(" + {k}"),
+        }
+    }
+
+    /// The literal, or `None` for a copy or an addition.
     pub fn literal(&self) -> Option<&EffectValue> {
         match self {
             SetValue::Value(v) => Some(v),
-            SetValue::Copy(_) => None,
+            SetValue::Copy(_) | SetValue::Add(_) => None,
         }
     }
 }

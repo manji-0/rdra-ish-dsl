@@ -440,6 +440,13 @@ pub enum StateDiag {
         rewrite: String,
         site: Site,
     },
+    /// `sets(UC, E.col == E.col + k)` on a row the use case creates, which has no value
+    /// before the step to add to.
+    OffsetOnCreatedRow {
+        usecase: String,
+        column: String,
+        site: Site,
+    },
     /// `sets(UC, E.column == F.source)` where the step binds no one row of `F` to read.
     UnboundCopySource {
         usecase: String,
@@ -732,6 +739,9 @@ impl StateDiag {
             StateDiag::UnboundCopySource {
                 usecase, column, ..
             } => with("UnboundCopySource", &[usecase, column]),
+            StateDiag::OffsetOnCreatedRow {
+                usecase, column, ..
+            } => with("OffsetOnCreatedRow", &[usecase, column]),
             StateDiag::AmbiguousOwnerLink { a, b, .. } => with("AmbiguousOwnerLink", &[a, b]),
             StateDiag::ContradictoryDrivenComparison {
                 usecase,
@@ -851,6 +861,7 @@ impl StateDiag {
             | StateDiag::UnbindableScope { site, .. }
             | StateDiag::AmbiguousOwnerLink { site, .. }
             | StateDiag::UnboundCopySource { site, .. }
+            | StateDiag::OffsetOnCreatedRow { site, .. }
             | StateDiag::UnbindableCondition { site, .. }
             | StateDiag::UnwrittenConstrainedVar { site, .. }
             | StateDiag::UnsupportedComparison { site, .. }
@@ -964,6 +975,7 @@ impl StateDiag {
             | StateDiag::UnbindableScope { .. }
             | StateDiag::UnbindableCondition { .. }
             | StateDiag::UnboundCopySource { .. }
+            | StateDiag::OffsetOnCreatedRow { .. }
             | StateDiag::AmbiguousOwnerLink { .. }
             | StateDiag::AmbiguousAfterRead { .. }
             | StateDiag::UnsupportedComparison { .. }
@@ -1388,6 +1400,12 @@ impl fmt::Display for StateDiag {
             } => write!(
                 f,
                 "{statement} cannot tell which key joins {a} and {b}: roles {roles}; name one with `{rewrite}`"
+            ),
+            StateDiag::OffsetOnCreatedRow {
+                usecase, column, ..
+            } => write!(
+                f,
+                "{usecase} creates the row it adds to: {column} has no value before the step; set a literal (`@default` or `sets`) on creation, and add in a use case that updates the row"
             ),
             StateDiag::UnboundCopySource {
                 usecase,

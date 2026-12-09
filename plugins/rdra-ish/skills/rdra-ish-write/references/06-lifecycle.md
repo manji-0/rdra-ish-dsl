@@ -88,6 +88,10 @@ nothing is `UnbindableCondition`.
   The source is an entity the use case writes, or the target's parent through a `relate`;
   any other is `UnboundCopySource`. Both columns hold one set of values
   (`SetsCopyMismatch`).
+- Add to a counter: `sets(Visit, Counter.n == Counter.n + 1)`, or `- 1`. The base is the
+  same column of the same row, an `Int`, `Money` or `Decimal` without `@null`, on a row the
+  use case updates. The step runs only while the result stays in the Int range; z3 has no
+  top, so a rule only the top keeps true stays unproved.
 - Give an existing row a parent with `links(Assign, Case, Handler)` (the key must be
   `.optional()`), move it with `relinks`, drop it with `unlinks`. A use case states one of
   the three per key (`ConflictingLinks`).

@@ -5,6 +5,7 @@
 //! which checks it; transition functions that return new values or a `*<UseCase>Error`. No
 //! generated code calls `panic`, and the output is what `gofmt` prints.
 
+use rdra_ish_core::model::SetValue;
 use std::collections::BTreeSet;
 
 use super::ir::{
@@ -55,6 +56,17 @@ pub(super) fn print(
     }
 
     print_scalars(&mut out);
+    let ceilings = domain.ceilings();
+    if !ceilings.is_empty() {
+        out.push_str("// ── Ceilings: the Int range the model was checked at; raise them to the project's own ──\n\n");
+    }
+    for c in ceilings {
+        let name = c.name(super::Lang::Go);
+        let mut lines = c.doc();
+        lines[0] = format!("is {}", lines[0].replacen("The largest", "the largest", 1));
+        out.push_str(&doc(&name, &lines, ""));
+        out.push_str(&format!("const {name} = {}\n\n", c.top));
+    }
     print_ids(domain, &mut out);
     print_enums(domain, &mut out);
     print_records(domain, &mut out);
@@ -1324,6 +1336,9 @@ fn print_function(domain: &DomainModel, f: &FnDecl, out: &mut String) {
                         }
                         Assigned::Lit { lit, wrap: w } => wrap(lit_go(lit, &target.ty), *w),
                         Assigned::Input { input: i, wrap: w } => wrap(input(*i), *w),
+                        Assigned::Sum { row: r, field, k } => {
+                            format!("{}{}", acc(*r, field), SetValue::offset_text(*k))
+                        }
                         Assigned::ParentId {
                             row: r,
                             field,
@@ -1561,6 +1576,12 @@ fn expr(
             op,
             value,
         } => format!("{} {} {value}", acc(*r, field), op.symbol()),
+        Expr::Ceiling {
+            row: r,
+            field,
+            k,
+            ceiling,
+        } => ceiling.holds(&acc(*r, field), *k, super::Lang::Go),
         Expr::InputIsNull { input: i } => format!("{} == nil", input(*i)),
         Expr::InputEnumEq {
             input: i,

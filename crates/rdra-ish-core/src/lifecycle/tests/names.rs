@@ -170,6 +170,11 @@ fn one_of_each() -> Vec<StateDiag> {
             reason: "several Line rows".into(),
             site: site(),
         },
+        StateDiag::OffsetOnCreatedRow {
+            usecase: "Open".into(),
+            column: "Counter.n".into(),
+            site: site(),
+        },
         StateDiag::AmbiguousOwnerLink {
             statement: ".none(Permit)".into(),
             a: "Application".into(),
@@ -346,6 +351,7 @@ fn one_of_each() -> Vec<StateDiag> {
             | StateDiag::UnbindableScope { .. }
             | StateDiag::UnbindableCondition { .. }
             | StateDiag::UnboundCopySource { .. }
+            | StateDiag::OffsetOnCreatedRow { .. }
             | StateDiag::AmbiguousOwnerLink { .. }
             | StateDiag::ContradictoryDrivenComparison { .. }
             | StateDiag::UnwrittenConstrainedVar { .. }

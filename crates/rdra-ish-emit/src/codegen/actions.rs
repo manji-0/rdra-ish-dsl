@@ -380,6 +380,7 @@ fn printable_guards(action: &Action) -> Result<(), String> {
             GuardWhy::Raised { .. } => {}
             GuardWhy::Clock => return Err("reads `now`".into()),
             GuardWhy::Copy => {}
+            GuardWhy::Room | GuardWhy::Floor => {}
             GuardWhy::ArmCondition { .. } => {}
             GuardWhy::Run { .. } | GuardWhy::Restrict { .. } => {}
             GuardWhy::Condition { later: Some(_), .. } => {
@@ -405,7 +406,7 @@ fn transition_arms(
             var,
             param,
             arms: a,
-            ..
+            offset: None,
         } = effect
         {
             let p = usize::from(*param);

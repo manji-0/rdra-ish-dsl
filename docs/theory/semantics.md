@@ -354,6 +354,7 @@ parameter `p`, applied to the pre-state `s`:
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
 | `sets(UC, E.c == present)`, `c` a non-null column of any type | — | none |
 | `sets(UC, E.c == vᵢ).when(Cᵢ)`, one or more lines for `c` | the step has some successor | one successor per line whose body `Cᵢ` holds, with `c[p] := vᵢ`; the body is read on the post-state for a created row and on the pre-state for an updated row |
+| `sets(UC, E.c == E.c + k)`, `- k` (`k ≥ 0`; `c` a non-null number column of an updated row) | `c[p] + k ≤ m` for `+ k`, `c[p] ≥ k` for `- k` | `c[p] := c[p] + k` (or `c[p] - k`); past `[m+1]` the step has no successor, never a wrapped or a saturated value |
 | `sets(UC, E.c == F.d)` (copy) | `F`'s row `q` is a parameter of the step, an `Earlier` row, or `p`'s parent on the join key | `c[p] := d[q]`, with `d[q]` read before the step for an updated or earlier row and after it for a row the step creates |
 | `drives(UC, E.c op r, b)` | — | the proposition of `c op r` on `p` becomes `b` |
 | a created child under a parent the step binds | — | `owner[p] := q` |
@@ -762,5 +763,5 @@ covers it. None of these rows is a soundness problem by itself.
   delivery. It can hide only a liveness or reachability finding that needs "one run per
   raise", which `.counted(k)` states.
 - **The definitions are parametric in `β`.** `n` enters D2 (key domains), D4 (Identity
-  starts), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number), and D12
-  (`Tick`). Nothing else depends on `β`. Theme (b)'s Lemma U uses this.
+  starts), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
+  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β`. Theme (b)'s Lemma U uses this.

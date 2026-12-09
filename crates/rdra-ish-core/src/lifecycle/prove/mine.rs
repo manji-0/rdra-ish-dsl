@@ -793,6 +793,7 @@ fn quotas(ts: &TransitionSystem) -> BTreeSet<Quota> {
                         var,
                         param: q,
                         arms,
+                        ..
                     } if *q == param => {
                         after.extend(arms.iter().map(|arm| (*var, arm.to.0)));
                     }

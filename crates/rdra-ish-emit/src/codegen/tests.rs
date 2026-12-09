@@ -140,6 +140,48 @@ fn entry_only_go_snapshot() {
     insta::assert_snapshot!(generated_from(ENTRY_ONLY_SRC, "entry_only.rdra", Lang::Go));
 }
 
+/// An addition is refused past its column's ceiling, a named constant at the top of the Int
+/// range the model was checked at, and a subtraction below 0, in every language.
+#[test]
+fn an_addition_checks_a_named_ceiling_and_a_subtraction_the_floor() {
+    let src = include_str!("../../../rdra-ish-cli/tests/fixtures/codegen/offsets.rdra");
+    for (lang, constant, enter, earn, leave) in [
+        (
+            Lang::TypeScript,
+            "export const CEILING_VISIT_COUNT = 5;",
+            "visit.count < CEILING_VISIT_COUNT",
+            "visit.points <= CEILING_VISIT_POINTS - 2",
+            "visit.count >= 1",
+        ),
+        (
+            Lang::Rust,
+            "pub const CEILING_VISIT_COUNT: i64 = 5;",
+            "visit.count < CEILING_VISIT_COUNT",
+            "visit.points <= CEILING_VISIT_POINTS - 2",
+            "visit.count >= 1",
+        ),
+        (
+            Lang::Go,
+            "const CeilingVisitCount = 5",
+            "visit.Count() < CeilingVisitCount",
+            "visit.Points() <= CeilingVisitPoints-2",
+            "visit.Count() >= 1",
+        ),
+    ] {
+        let code = generated_from(src, "offsets.rdra", lang);
+        for text in [
+            constant,
+            enter,
+            earn,
+            leave,
+            "Ceiling_Visit_count",
+            "Floor_Visit_count",
+        ] {
+            assert!(code.contains(text), "{lang:?}: no {text:?}");
+        }
+    }
+}
+
 /// A name the Go printer derives from a model name steps aside, with a trailing `_`, for a
 /// model type that has it already; the model's type keeps its name.
 #[test]
