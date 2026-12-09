@@ -456,9 +456,7 @@ not a bound on what exists.
   columns are numbers, and the slots and Int range per entity, and read a native state by
   the vars' names and
   `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
-  of error diagnostics. Under a scope that leaves out a raiser of an event, the build makes the
-  event free, so its handlers run without a raise: a counterexample of the scoped run may
-  be none of the model with those use cases never running, and a handler that never runs there is not reported (D24).
+  of error diagnostics.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
   `ON DELETE CASCADE` / `SET NULL` / `SET DEFAULT`, so a rule over the children can be `ok`

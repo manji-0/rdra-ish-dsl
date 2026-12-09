@@ -2,10 +2,11 @@
 
 use crate::lifecycle::narrow::id8;
 use rdra_ish_syntax::ast::Kind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::{first_buc, ActionDraft, Builder};
 use crate::analysis::{applied_bodies, AppliedBody};
+use crate::event_flow::collect_event_flows;
 use crate::lifecycle::types::{
     Action, ActionOrigin, At, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Param,
     ParamRole, Pred, Rhs, Site, Term, Value, VarKind,
@@ -17,7 +18,56 @@ use crate::tx::{infer_usecase_transactions, UcWrite, WriteKind};
 
 impl<'m> Builder<'m> {
     pub(super) fn actions(&mut self, scope: &Scope) {
+        let left_out = self.usecase_actions(scope);
+        self.left_out_last = self.left_out_raisers_last(&left_out);
+        self.event_marks();
+        if let Some(tick) = self.tick() {
+            self.ts.actions.push(tick);
+        }
+        for (i, a) in self.ts.actions.iter_mut().enumerate() {
+            a.source = crate::lifecycle::types::ActId::at(i);
+        }
+        self.name_generated_actions_apart();
+        self.inert_conditions();
+    }
+
+    /// The params of the last step of each use case in `left_out` that raises an event, read
+    /// from the use case actions of the whole model. A scope leaves the use case's steps out
+    /// and nothing else (D24 of docs/theory/semantics.md), so an event it raises stays tracked
+    /// and keeps the whole model's mark entities, which its raisers' last steps decide.
+    fn left_out_raisers_last(&self, left_out: &[UseCaseKey]) -> HashMap<UseCaseKey, Vec<Param>> {
+        let raisers: HashSet<UseCaseKey> = collect_event_flows(self.model)
+            .iter()
+            .flat_map(|f| f.raising_usecases())
+            .collect();
+        let wanted: Vec<UseCaseKey> = left_out
+            .iter()
+            .copied()
+            .filter(|uc| raisers.contains(uc))
+            .collect();
+        if wanted.is_empty() {
+            return HashMap::new();
+        }
+        let mut whole = Builder::new(self.model, self.bounds.clone());
+        whole.entities();
+        whole.clock();
+        whole.usecase_actions(&Scope::ALL);
+        wanted
+            .into_iter()
+            .map(|uc| {
+                let last = whole.uc_actions[&uc]
+                    .last()
+                    .expect("a use case with a write has an action");
+                (uc, whole.ts.actions[last.index()].params.clone())
+            })
+            .collect()
+    }
+
+    /// The actions of the use cases `scope` keeps, one per transaction step. Returns the use
+    /// cases with a step that `scope` leaves out.
+    fn usecase_actions(&mut self, scope: &Scope) -> Vec<UseCaseKey> {
         let model = self.model;
+        let mut left_out = Vec::new();
         let in_scope: Option<HashSet<NodeRef>> =
             (!scope.bucs.is_empty()).then(|| reachable_from_bucs(model, &scope.bucs));
         let mut txs = infer_usecase_transactions(model);
@@ -38,13 +88,6 @@ impl<'m> Builder<'m> {
         });
         for utx in &txs {
             let uc = utx.usecase;
-            if in_scope
-                .as_ref()
-                .is_some_and(|r| !r.contains(&NodeRef::UseCase(uc)))
-                || scope.without.contains(&uc)
-            {
-                continue;
-            }
             let groups: Vec<Vec<UcWrite>> = utx
                 .groups()
                 .map(|g| {
@@ -56,6 +99,16 @@ impl<'m> Builder<'m> {
                 })
                 .filter(|writes: &Vec<UcWrite>| !writes.is_empty())
                 .collect();
+            if in_scope
+                .as_ref()
+                .is_some_and(|r| !r.contains(&NodeRef::UseCase(uc)))
+                || scope.without.contains(&uc)
+            {
+                if !groups.is_empty() {
+                    left_out.push(uc);
+                }
+                continue;
+            }
             let entities: Vec<Vec<EntityKey>> = groups
                 .iter()
                 .map(|writes| writes.iter().map(|w| w.entity).collect())
@@ -84,15 +137,7 @@ impl<'m> Builder<'m> {
             let built = self.ts.actions[first_action..].to_vec();
             self.unjoined_writes(uc, &built);
         }
-        self.event_marks();
-        if let Some(tick) = self.tick() {
-            self.ts.actions.push(tick);
-        }
-        for (i, a) in self.ts.actions.iter_mut().enumerate() {
-            a.source = crate::lifecycle::types::ActId::at(i);
-        }
-        self.name_generated_actions_apart();
-        self.inert_conditions();
+        left_out
     }
 
     /// A generated action name, `<UC>_<n>` for a step of a split use case or `Tick` for the

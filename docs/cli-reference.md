@@ -632,6 +632,11 @@ proved in the selected scope`. `unproved:` and
 `refuted:` lines carry no such note: what breaks a rule in the smaller system breaks it in the
 whole model too.
 
+A use case a scope leaves out raises nothing. An event stays tracked or free as in the whole
+model ([Triggers](state-derivation.md#triggers)), so a handler of a tracked event whose raisers
+are all left out never runs: `--without-usecase Exec` on a model where only `Exec` raises the
+event that starts `Handle` reports that `Handle` never runs, and does not run it without a raise.
+
 A deadlock that another actor's use case hides is an error under `--actor`: `check --actor
 Staff` finds a state a staff member cannot leave by their own use cases, even though an
 operator's deletion leaves it.

@@ -299,3 +299,171 @@ fn an_unknown_left_out_id_is_an_error() {
         .unwrap_err();
     assert_eq!(err.to_string(), "unknown actor `Nope`");
 }
+
+/// Exec raises Ev, which triggers Handle. In the whole model Ev is tracked, so Handle runs only
+/// after Exec on its row, and `forbidden(Order, status == requested, done == yes)` holds.
+const LEFT_OUT_RAISER: &str = r#"
+actor Clerk "c"
+actor Boss "b"
+entity Order "o" {
+  id: Int @pk
+  status: Enum(requested, executed) @default(requested)
+  done: Enum(no, yes) @default(no)
+}
+buc BucMain "m"
+buc BucExec "x"
+usecase Req "r"
+usecase Exec "e"
+usecase Handle "h"
+event Ev "ev"
+contains(BucMain, Req)
+contains(BucMain, Handle)
+contains(BucExec, Exec)
+performs(Clerk, BucMain)
+performs(Boss, BucExec)
+creates(Req, Order)
+transitions(Exec, Order.status, requested -> executed)
+raises(Exec, Ev)
+triggers(Ev, Handle)
+transitions(Handle, Order.done, no -> yes)
+forbidden(Order, status == requested, done == yes)
+"#;
+
+fn diag_names(model: &SemanticModel, scope: &Scope) -> Vec<String> {
+    let report = super::super::derive_states(model, scope, Caps::for_instances(1));
+    report.diags.iter().map(|d| d.diag.name(&[])).collect()
+}
+
+/// A scope that leaves out every raiser of a tracked event leaves the event unraised: its
+/// handler never runs (D24: `T_β(M, σ)` is `T_β(M)` without the left-out use cases' steps),
+/// rather than running free as if nothing in the model raised the event.
+#[test]
+fn a_scope_that_leaves_out_every_raiser_never_raises_the_event() {
+    let model = model_from(LEFT_OUT_RAISER);
+    let whole = diag_names(&model, &Scope::ALL);
+    assert!(
+        !whole.iter().any(|n| n.starts_with("Forbidden")),
+        "{whole:?}"
+    );
+    let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let (ucs, bucs, actors) = (ids(&["Exec"]), ids(&["BucExec"]), ids(&["Clerk"]));
+    for w in [
+        crate::lifecycle::Without {
+            usecases: &ucs,
+            ..Default::default()
+        },
+        crate::lifecycle::Without {
+            bucs: &bucs,
+            ..Default::default()
+        },
+        crate::lifecycle::Without {
+            actors: &actors,
+            ..Default::default()
+        },
+    ] {
+        let scope = without(&model, w);
+        let names = diag_names(&model, &scope);
+        assert!(
+            !names.iter().any(|n| n.starts_with("Forbidden")),
+            "{names:?}"
+        );
+        assert!(names.iter().any(|n| n == "Runs_Handle"), "{names:?}");
+    }
+    let by_buc = Scope::parse(&model, &ids(&["BucMain"]), &[]).unwrap();
+    let names = diag_names(&model, &by_buc);
+    assert!(
+        !names.iter().any(|n| n.starts_with("Forbidden")),
+        "{names:?}"
+    );
+}
+
+/// The same with a counted edge: nothing adds to the counter, so Handle never runs.
+#[test]
+fn a_scope_that_leaves_out_every_raiser_of_a_counted_edge_never_raises_the_event() {
+    let src = LEFT_OUT_RAISER.replace(
+        "triggers(Ev, Handle)\n",
+        "triggers(Ev, Handle).counted(2)\n",
+    );
+    let model = model_from(&src);
+    let whole = diag_names(&model, &Scope::ALL);
+    assert!(
+        !whole.iter().any(|n| n.starts_with("Forbidden")),
+        "{whole:?}"
+    );
+    let ucs = vec!["Exec".to_string()];
+    let scope = without(
+        &model,
+        crate::lifecycle::Without {
+            usecases: &ucs,
+            ..Default::default()
+        },
+    );
+    let names = diag_names(&model, &scope);
+    assert!(
+        !names.iter().any(|n| n.starts_with("Forbidden")),
+        "{names:?}"
+    );
+    assert!(names.iter().any(|n| n == "Runs_Handle"), "{names:?}");
+}
+
+/// Exec binds Order and Exec2 binds Order and its Item, so in the whole model the mark of Ev is
+/// on Order only. Leaving Exec out keeps that mark: Handle reads the marks the whole model
+/// reads, set now by Exec2 alone, not the marks of the raisers the scope keeps.
+#[test]
+fn a_scope_that_leaves_out_one_raiser_keeps_the_whole_models_marks() {
+    let src = r#"
+entity Order "o" {
+  id: Int @pk
+  status: Enum(requested, executed) @default(requested)
+  done: Enum(no, yes) @default(no)
+}
+entity Item "i" {
+  id: Int @pk
+  flag: Bool @default(false)
+}
+relate(Item, Order, N:1)
+usecase Req "r"
+usecase Exec "e"
+usecase Exec2 "e2"
+usecase Handle "h"
+event Ev "ev"
+creates(Req, Order)
+transitions(Exec, Order.status, requested -> executed)
+transitions(Exec2, Order.status, requested -> executed)
+updates(Exec2, Item)
+sets(Exec2, Item.flag == true)
+raises(Exec, Ev)
+raises(Exec2, Ev)
+triggers(Ev, Handle)
+transitions(Handle, Order.done, no -> yes)
+updates(Handle, Item)
+sets(Handle, Item.flag == false)
+"#;
+    let model = model_from(src);
+    let marks = |scope: &Scope| -> Vec<String> {
+        let built = TransitionSystem::build(&model, Bounds::STATES, scope);
+        let handle = built
+            .ts
+            .actions()
+            .iter()
+            .find(|a| a.name == "Handle")
+            .expect("Handle");
+        handle
+            .guards
+            .iter()
+            .filter(|g| matches!(g.why, crate::lifecycle::types::GuardWhy::Raised { .. }))
+            .map(|g| format!("{:?}", g.pred))
+            .collect()
+    };
+    let whole = marks(&Scope::ALL);
+    assert_eq!(whole.len(), 1, "{whole:?}");
+    let ucs = vec!["Exec".to_string()];
+    let scope = without(
+        &model,
+        crate::lifecycle::Without {
+            usecases: &ucs,
+            ..Default::default()
+        },
+    );
+    assert_eq!(marks(&scope), whole);
+}
