@@ -609,8 +609,9 @@ of decision 5):
 | **`idempotency-by-time`** | 50 / 50 | 2 / 4 / 11 | 5 / 8 |
 | **`long-history`** | 50 / 50 | 1 / 2 / 3 | 6 / 7 |
 
-The four faults `check --code=run` passes are found by every seed within 11 cases, and the
-shrunk cases are as long as fast-check's. Shrinking takes more cases: a median of 44 to 191
+The four faults the traces pass (and `check --code=run` on their TypeScript twins; the
+Rust self-check was not run on them) are found by every seed within 11 cases, and the
+shrunk cases are about as long as fast-check's. Shrinking takes more cases: a median of 44 to 191
 per fault. 300 passing cases take about 90 ms on the reference service, with the model
 port's run of the traces. Cases are drawn with 1 to 64 steps, uniform, where fast-check's
 default leans short; a case has at least one step, because proptest-state-machine 0.9.0

@@ -224,13 +224,25 @@ fn write_pbt(
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        // A keyword names no module, and `mod.rs`, `main.rs` and `lib.rs` are no sibling
+        // module of the test's file.
+        const NOT_A_MODULE: &[&str] = &[
+            "_", "mod", "main", "lib", "abstract", "as", "async", "await", "become", "box",
+            "break", "const", "continue", "crate", "do", "dyn", "else", "enum", "extern", "false",
+            "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match",
+            "move", "mut", "override", "priv", "pub", "ref", "return", "self", "Self", "static",
+            "struct", "super", "trait", "true", "try", "type", "typeof", "unsafe", "unsized",
+            "use", "virtual", "where", "while", "yield",
+        ];
         if module.is_empty()
             || module.starts_with(|c: char| c.is_ascii_digit())
             || !module
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || NOT_A_MODULE.contains(&module.as_str())
+            || path.file_stem() == out.file_stem()
         {
-            bail!("--pbt: name the file of -o as a Rust module (`{name}` is not one): the test reads it as `super::<stem>`");
+            bail!("--pbt: name the file of -o as a Rust module, not a keyword, `mod`, `main`, `lib` or the test's own (`{name}` is not one): the test reads it as `super::<stem>`");
         }
         rdra_ish_emit::codegen::rust_pbt::generate(domain, &module, replay)
     } else {

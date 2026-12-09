@@ -10,7 +10,7 @@
 //! `tests/fixtures/codegen/conformance.rdra` the model port passes the traces and 100 generated
 //! cases at a pinned seed; the reference service of `conformance_service.rs` passes them too;
 //! each planted fault of `pbt_faults.rs` (the Rust twin of `ts_service/pbt_faults.ts`), which
-//! the traces and the mutant self-check pass, fails a generated case, whose shrunk
+//! the traces pass, fails a generated case, whose shrunk
 //! counterexample `conform` replays; `codegen --replay` attributes one of them to the service;
 //! and `skip-core` fails the traces first. On `tests/fixtures/codegen/commit.rdra` (run marks,
 //! a list of related rows) the reference service of `commit_service.rs` passes, and sampled
@@ -184,24 +184,32 @@ fn rust_pbt_takes_a_module_name_and_go_is_refused() {
         "{}",
         text(&go)
     );
-    let dashed = rdra(&[
-        "codegen".as_ref(),
-        model.as_os_str(),
-        "--lang".as_ref(),
-        "rust".as_ref(),
-        "--conformance".as_ref(),
-        traces.as_os_str(),
-        "-o".as_ref(),
-        dir.join("my-domain.rs").as_os_str(),
-        "--pbt".as_ref(),
-        dir.join("pbt.rs").as_os_str(),
-    ]);
-    assert_eq!(dashed.status.code(), Some(1), "{}", text(&dashed));
-    assert!(
-        text(&dashed).contains("name the file of -o as a Rust module"),
-        "{}",
-        text(&dashed)
-    );
+    // Not an identifier, a keyword, a file that is no sibling module, the test's own name.
+    for (out, test) in [
+        ("my-domain.rs", "pbt.rs"),
+        ("type.rs", "pbt.rs"),
+        ("mod.rs", "pbt.rs"),
+        ("domain.rs", "domain.rs"),
+    ] {
+        let refused = rdra(&[
+            "codegen".as_ref(),
+            model.as_os_str(),
+            "--lang".as_ref(),
+            "rust".as_ref(),
+            "--conformance".as_ref(),
+            traces.as_os_str(),
+            "-o".as_ref(),
+            dir.join(out).as_os_str(),
+            "--pbt".as_ref(),
+            dir.join(test).as_os_str(),
+        ]);
+        assert_eq!(refused.status.code(), Some(1), "{out}: {}", text(&refused));
+        assert!(
+            text(&refused).contains("name the file of -o as a Rust module"),
+            "{out}: {}",
+            text(&refused)
+        );
+    }
 }
 
 /// The directory of vendored crates that holds proptest, or `None` (and a skip) without one.
@@ -434,8 +442,9 @@ fn replay_command(dir: &Path, report: &serde_json::Value) -> String {
     format!("{shown}\nverdict: {verdict}")
 }
 
-/// The faults `check --code=run` passes (docs/design/pbt-conformance.md, "Measurements"): the
-/// traces and the mutant self-check cannot see them, and the property finds each.
+/// The Rust twins of the faults `check --code=run` passes on the TypeScript service
+/// (docs/design/pbt-conformance.md, "Measurements"): the traces pass them here too, and the
+/// property finds each.
 const FAULTS: [&str; 4] = [
     "cancel-by-customer",
     "one-order-per-customer",

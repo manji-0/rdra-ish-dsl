@@ -1,6 +1,6 @@
-// Faults of tests/codegen_pbt_rust.rs and docs/design/pbt-conformance.md that `check --code=run`
-// passes (the traces and their mutant self-check): each needs two orders, or a run longer than
-// any trace. The Rust twin of ts_service/pbt_faults.ts, around the service of
+// Faults of tests/codegen_pbt_rust.rs and docs/design/pbt-conformance.md that the traces pass
+// (and `check --code=run`, traces and mutant self-check, on their TypeScript twins): each needs
+// two orders, or a run longer than any trace. The Rust twin of ts_service/pbt_faults.ts, around the service of
 // conformance_service.rs, which the test declares as the crate root with this file as the
 // module `pbt_faults`. PBT_FAULT picks one; the base service's FAULT still works.
 //   cancel-by-customer      Cancel writes every order of the customer, not just the one named

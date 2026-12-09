@@ -101,8 +101,8 @@ jobs:
             fi
             # The models of the five domain samples and samples.txt too: the slow
             # printed_code_agrees_on_the_domain_samples reads them, and a change there would
-            # otherwise first fail on main.
-            if grep -qE '^crates/rdra-ish-emit/src/codegen/|^crates/rdra-ish-cli/src/codegen_cmd\.rs$|^crates/rdra-ish-cli/tests/(codegen_|fixtures/codegen/)|^samples/(clinic-ops|patent-ops|food-permit-ops|insurance-claim-ops|oidc-auth)/.*\.rdra$|^samples\.txt$' changed.txt; then
+            # otherwise first fail on main. nix/proptest too: its lock is what codegen_pbt_rust builds.
+            if grep -qE '^crates/rdra-ish-emit/src/codegen/|^crates/rdra-ish-cli/src/codegen_cmd\.rs$|^crates/rdra-ish-cli/tests/(codegen_|fixtures/codegen/)|^samples/(clinic-ops|patent-ops|food-permit-ops|insurance-claim-ops|oidc-auth)/.*\.rdra$|^samples\.txt$|^nix/proptest/' changed.txt; then
               codegen=true
             else
               codegen=false

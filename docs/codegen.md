@@ -537,7 +537,7 @@ that `check` and `verify` explore:
 - `codegen_pbt_rust.rs` (experimental `--lang rust --pbt`): the same for Rust. The domain
   module is unchanged; the model port passes its traces on the conformance and commit
   fixtures, ec-site and the edge fixtures of `codegen_pbt.rs`; the reference services pass;
-  each fault of `pbt_faults.rs` that `check --code=run` passes fails a generated case whose
+  each fault of `pbt_faults.rs`, which the traces pass, fails a generated case whose
   shrunk counterexample still fails the service, and `--replay` puts one of them on the
   service; sampled cases replay to the service. Its cargo part builds offline from the crates in `RDRA_PROPTEST`, which the
   flake's dev shell sets, and skips without them unless `RDRA_REQUIRE_PROPTEST=1`, which CI
