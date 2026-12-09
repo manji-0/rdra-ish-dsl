@@ -10,7 +10,10 @@ Status: design study and prototype. The prototype is `codegen --lang ts --confor
 attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
 ([Attributing a failure](#attributing-a-failure-service-or-core)). Rust (proptest with
 proptest-state-machine) and Go (`pgregory.net/rapid` state machines) are not started.
-Measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21.
+Measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then the
+model port also runs the actions it first left out: functions that take a list of related
+rows, and the steps of a use case split into transactions ([Lists of related rows and run
+marks](#lists-of-related-rows-and-run-marks)).
 
 ## Summary
 
@@ -161,21 +164,36 @@ later create of it is refused with any kind (`-`), as the traces write it. Witho
 the snapshot. A seed at a reached state therefore forgets earlier deletes, and there the
 model port is more permissive than the model (see [the trust gap](#the-trust-gap)).
 
-### What the prototype leaves out
+### Lists of related rows and run marks
 
-Two kinds of action are left out, each with one stderr warning and one header line. The
-model port rejects them with `Unimplemented`, so `conform` stops those traces, and no
-generated case calls them.
+The first prototype left out two kinds of action (5 of 90 in clinic-ops). The model port
+now runs both.
 
-- **A function that takes a list of related rows** (`.has`, `.none`, counts). The service
-  loads the list, and the model port would need the relation to load it. Three clinic-ops
-  actions are left out for this reason.
-- **A step of a use case split into transactions** (run marks). These are
-  `CheckInPatient_1` and `CheckInPatient_2` in clinic-ops. The model port holds marks as
-  they were seeded.
+- **A function that takes a list of related rows** (`.has`, `.none`, counts). The port
+  method does not take the list: the service loads it. The generator makes the list an
+  input that holds every present row of the entity, and the function keeps the rows its
+  keys link (`Every present <Entity> row` in the input's doc). The quantifier the condition
+  checks ranges over the same rows in the model (`Rows::over` in the traces generator). The
+  model port therefore passes every row of that entity in its store. A narrower load, such
+  as only the children of the loaded row, would agree at one row per entity and differ at
+  two. In clinic-ops these are `ApplySelectedTreatmentFee`, `BatchVerifyEligibility` and
+  `SendFollowUpMessage`. In the commit fixture it is `Purge`, which a `Shipment` that names
+  the order blocks.
+- **A step of a use case split into transactions** (run marks: `CheckInPatient_1` and
+  `CheckInPatient_2` in clinic-ops). The model port keeps the marks by use case, entity and
+  row id, seeds them from the snapshot, and lists them in it. A later step loads each mark
+  it continues and refuses the call unless the mark is at the step before. Any step whose
+  result writes marks is also refused when the marks cannot take the write: for example,
+  step 1 on a row that already holds a mark of the use case. Both refusals have any kind
+  (`-`), as the traces write a refused second step (`X - Ship_2 101 201` in the commit
+  fixture): the functions would run the call, and the model refuses it for the mark alone.
+  The commit checks the mark writes as it checks the rows' `expected`. A put at step 1
+  needs no mark, a later put needs the step before, and a delete needs its own step.
+  Otherwise nothing is written and the call is `NotEnabled`. An action that takes a mark
+  loads more than one row, so its `NotFound` is not compared.
 
-Both kinds are mechanical to add. The relation is in the IR, and the marks have the same
-put and delete shape as rows.
+An action is still left out, with a warning, if its list names a type that no entity of the
+port stores or its mark type is not declared. No model that `codegen` prints has either.
 
 ## What H1 to H5 become
 
@@ -210,10 +228,12 @@ port". A seed is printed on every run, so that a failure can be reproduced.
 The model port is checked by the traces at one row per entity. Past that bound it can
 differ from the model in four ways.
 
-1. **Rules over several rows** (uniqueness, counts, quantifiers over related rows). These
-   are obligations, not core code, so the core lets through a call the model refuses.
-   Actions whose functions take related rows are left out, so the remaining risk is a
-   uniqueness or `forbidden` rule over two rows. In that case the model refuses, the model
+1. **Rules over several rows** (uniqueness, counts, quantifiers over related rows). A
+   quantifier in a use case's condition is core code, and the model port passes it every
+   present row of the entity, which is what the model ranges over. The traces check that
+   load at one row per entity, and only the generated cases check it at two. Other rules
+   over several rows are obligations, not core code, so the core lets through a call the
+   model refuses. The remaining risk is a uniqueness or `forbidden` rule over two rows. In that case the model refuses, the model
    port runs the call, and so does a service that also skips the rule. The property then
    misses the fault. It never reports a false failure for it.
 2. **Bound artifacts.** The model's slots and the deleted-id rule are encoded as described
@@ -297,6 +317,7 @@ as the service:
 |---|---|---|---|---|
 | conformance fixture | 60 | 60 | 0 | 0 |
 | ec-site | 40 | 40 | 0 | 0 |
+| commit fixture (run marks, Purge over related rows) | 60 | 60 | 0 | 0 |
 | clinic-ops (`--conformance-states 4096`) | 30 | 17 | 0 | 13 |
 
 The 13 clinic-ops cases outside the model share one cause, a bound artifact of
@@ -368,6 +389,9 @@ the traces, then the mutant self-check.
   calls long. Shrinking does not always reach the minimum: `cancel-by-customer` needs
   3 calls (place two orders, cancel one), and the shrunk cases have a median of 4 and up
   to 8.
+- **The table after lists and marks.** The fixture has neither a list of related rows nor
+  a split use case, and the test file `--pbt` writes for it is byte for byte the same with
+  the model port that covers them. The table therefore still holds.
 - **Time.** On the in-memory reference service, 300 passing cases take 43 ms (about
   0.14 ms a case), and the traces 1.5 ms. With a database at an assumed 100 µs per call
   and about 10 calls per case, 300 cases would take about 0.3 s. Shrinking costs a few
@@ -381,7 +405,18 @@ property finds bugs.
 | Sample | Model port vs its traces | 200 cases, clean | `ignore-id` (the traces pass) | `unconditional` | `first-write` (stores only the first row) |
 |---|---|---|---|---|---|
 | ec-site (11 actions, BFS complete at 54 states) | passes 430 calls, 186 refusals | 0.25 s | found by 20 / 20 seeds, p50 8 cases, shrunk ≤ 5 calls | traces fail; property alone 20 / 20, p50 45 | traces fail; property alone 20 / 20, p50 1 |
-| clinic-ops (`--conformance-states 4096`, 5 of 90 actions left out) | passes 56,120 calls | 4.3 s | 20 / 20, p50 6 cases, ≤ 5 calls | traces fail; property alone 10 / 10, p50 3 | traces fail; property alone 20 / 20, p50 1 |
+| clinic-ops (`--conformance-states 4096`, measured with 5 of 90 actions left out) | passes 56,120 calls | 4.3 s | 20 / 20, p50 6 cases, ≤ 5 calls | traces fail; property alone 10 / 10, p50 3 | traces fail; property alone 20 / 20, p50 1 |
+
+How often the actions that the first prototype left out run, through the model port. The
+traces run them first. In clinic-ops at a cap of 4,096 states, the traces run
+`BatchVerifyEligibility` 342 times, `CheckInPatient_1` 277 times and `CheckInPatient_2`
+11 times, and interleave the check-in steps 20 times. They never reach
+`ApplySelectedTreatmentFee` or `SendFollowUpMessage`. In 300 generated cases at the
+defaults, the five actions are called and refused (14 to 21 times each), but none runs: each
+needs a state more than 24 steps from a seed. At up to 80 steps, `CheckInPatient_1` runs
+11 times in 100 cases. In the commit fixture, whose model is small, 300 cases run `Purge`
+262 times, `Ship_1` 97 times and `Ship_2` 75 times. Two shipments, or a mark on each of
+two orders, are common there.
 
 Shape of the generated cases, from 300 samples at the defaults:
 
@@ -393,7 +428,10 @@ Shape of the generated cases, from 300 samples at the defaults:
 
 **Cost on clinic-ops.** The model's run of the traces, 9.5 MB at a cap of 4,096 states,
 takes about 0.5 s. The `enabled` step enumerates the calls of about 85 actions on a copy
-of the model each time, which is most of the 4.3 s. At the default cap, the traces file is
+of the model each time, which is most of the 4.3 s. With all 90 actions covered, the
+model port passes the whole traces file, and 200 clean cases took 9.0 s, where the first
+prototype's file took 7.8 s in the same session on a busier machine: the five actions add
+about a sixth to each `enabled` step. At the default cap, the traces file is
 226 MB and `pbt()` holds it as lines: 0.7 GB for the generator, and more for Node. The
 property should take the traces as a stream, as `conform` does.
 
@@ -438,17 +476,17 @@ property should take the traces as a stream, as `conform` does.
 
 ## The toolchain in CI
 
-The flake's dev shell has Node and tsc but no npm packages. The prototype vendors nothing.
 `codegen_pbt.rs` runs the flag checks and the "domain module unchanged" check always. The
 Node part (tsc `--strict` on the test file, the model port, the reference service, one
 fault the traces miss, one they catch, and the ec-site model port) runs only when
-`RDRA_FAST_CHECK` names a `node_modules` holding fast-check, as it does locally. Otherwise
-it prints `skipped:`. `RDRA_REQUIRE_FAST_CHECK=1` turns the skip into a failure.
+`RDRA_FAST_CHECK` names a `node_modules` holding fast-check. Otherwise it prints
+`skipped:`, and `RDRA_REQUIRE_FAST_CHECK=1` turns the skip into a failure.
 
-To run that part in CI, the flake can fetch the two tarballs (fast-check 4.11.0 and
-pure-rand 8.4.2, which has no dependencies) with `fetchurl` and a hash. It then exports
-their directory as `RDRA_FAST_CHECK` and CI sets the require variable. That is offline
-after the first fetch, with no `npm install` in the build.
+The flake fetches the two npm tarballs (fast-check 4.11.0 and pure-rand 8.4.2, its only
+dependency, which has none) with `fetchurl` and a hash, unpacks them into one
+`node_modules` in the store, and the dev shell exports it as `RDRA_FAST_CHECK`. CI's test
+steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, and no
+`npm install` runs.
 
 ## Decisions for the owner
 
@@ -467,5 +505,6 @@ after the first fetch, with no `npm install` in the build.
    dev-dependency of the service, not of the core), then Go with
    `pgregory.net/rapid`. The design is the same: a model port printed in the language,
    steps written as traces, and the existing `conform` / `Conform`.
-6. **The prototype's gaps.** Should related-row lists and run marks (clinic-ops: 5 of 90
-   actions) be covered before any of the above?
+6. **The prototype's gaps.** Decided and done: the model port covers related-row lists
+   and run marks (clinic-ops: 5 of 90 actions), as [Lists of related rows and run
+   marks](#lists-of-related-rows-and-run-marks) describes.

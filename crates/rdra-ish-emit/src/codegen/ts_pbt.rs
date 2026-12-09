@@ -9,7 +9,9 @@
 use rdra_ish_core::lifecycle::Bounds;
 
 use super::conformance::{ID_BAND, TRACES_FORMAT};
-use super::ir::{DomainModel, FieldType, InputType, PortArg, PortDecl, PortMethod, Scalar};
+use super::ir::{
+    DomainModel, FieldType, InputType, MarkDecl, PortArg, PortDecl, PortEntity, PortMethod, Scalar,
+};
 use super::{conformance, function_name, string_literal, Lang};
 
 /// The property test of `domain`'s port, importing the domain module as `module` (a specifier
@@ -65,6 +67,9 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
         string_literal(replay)
     ));
     out.push_str(PRELUDE);
+    if !port.runs.is_empty() {
+        out.push_str(MARKS_PRELUDE);
+    }
     print_model(domain, port, &skip, &mut out);
     print_actions(domain, port, &skip, &mut out);
     print_abstract(port, &mut out);
@@ -78,33 +83,53 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     })
 }
 
-/// The actions the prototype's model port cannot run yet, with why.
+/// The actions the model port cannot run, with why: a list of related rows of a type no
+/// entity of the port stores, or a run mark of a type the model does not declare. Neither
+/// happens on a model `codegen` prints; the check keeps a wrong load out of the oracle.
 fn unsupported(domain: &DomainModel, port: &PortDecl) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for m in &port.methods {
         let fns: Vec<_> = domain.fns.iter().filter(|f| f.action == m.action).collect();
-        if fns
+        let lists = fns
             .iter()
-            .any(|f| f.inputs.iter().any(|i| matches!(i.ty, InputType::Rows(_))))
-        {
+            .flat_map(|f| &f.inputs)
+            .filter_map(|i| match &i.ty {
+                InputType::Rows(ty) => Some(ty),
+                InputType::Value(_) => None,
+            });
+        if let Some(ty) = lists.into_iter().find(|ty| list_entity(port, ty).is_none()) {
             out.push((
                 m.action.clone(),
-                "its function takes a list of related rows, which the model port does not load"
-                    .to_string(),
+                format!("its function takes a list of {ty}, which no entity of the port stores"),
             ));
-        } else if !m.marks.is_empty()
-            || fns
-                .iter()
-                .any(|f| !f.marks_in.is_empty() || !f.marks_out.is_empty())
+        } else if let Some(mk) = fns
+            .iter()
+            .flat_map(|f| &f.marks_in)
+            .find(|mk| mark_decl(domain, &mk.ty).is_none())
         {
             out.push((
                 m.action.clone(),
-                "a step of a use case split into transactions: the model port keeps no run marks"
-                    .to_string(),
+                format!(
+                    "it takes a run mark of type {}, which the model does not declare",
+                    mk.ty
+                ),
             ));
         }
     }
     out
+}
+
+/// The port entity whose rows a list input of type `ty` holds: the quantifier it feeds ranges
+/// over every present row of that entity (`Rows::over`), which the function filters by key.
+fn list_entity<'a>(port: &'a PortDecl, ty: &str) -> Option<&'a PortEntity> {
+    port.entities
+        .iter()
+        .find(|e| e.ty == ty || e.entity == ty.trim_end_matches("Row"))
+}
+
+/// The run mark type named `ty`.
+fn mark_decl<'a>(domain: &'a DomainModel, ty: &str) -> Option<&'a MarkDecl> {
+    domain.marks.iter().find(|m| m.name == ty)
 }
 
 /// The entity whose id type is `id_ty`, and its index among the port's entities.
@@ -165,9 +190,9 @@ fn print_model(
         "  private ev: Record<string, $Row[]> = {{ {} }};\n",
         events.join(", ")
     ));
-    // Run marks: held as seeded, since every action that writes one is left out.
+    // Run marks, by use case, entity and row id: the step of the run that last wrote the row.
     if !port.runs.is_empty() {
-        out.push_str("  private runs: Record<string, readonly unknown[]> = {};\n");
+        out.push_str("  private runs = new Map<string, $Mark>();\n");
     }
     out.push('\n');
 
@@ -191,15 +216,15 @@ fn print_model(
     }
     out.push_str("    };\n");
     if !port.runs.is_empty() {
-        out.push_str("    this.runs = {\n");
+        out.push_str("    this.runs = new Map();\n");
         for r in &port.runs {
-            let f = super::ts::property(&r.field);
             out.push_str(&format!(
-                "      {}: [...s.{f}],\n",
-                string_literal(&r.field)
+                "    for (const m of s.{}) this.putMark({{ usecase: {}, entity: {}, id: m.id, step: m.step }});\n",
+                super::ts::property(&r.field),
+                string_literal(&r.usecase),
+                string_literal(&r.entity)
             ));
         }
-        out.push_str("    };\n");
     }
     out.push_str("  };\n\n");
     out.push_str("  snapshot = async (): Promise<d.StoreSnapshot> => ({\n");
@@ -221,14 +246,30 @@ fn print_model(
     }
     for r in &port.runs {
         out.push_str(&format!(
-            "    {f}: [...(this.runs[{l}] ?? [])] as unknown as d.{t}[],\n",
+            "    {f}: this.marksOf({u}, {e}) as unknown as d.{t}[],\n",
             f = super::ts::property(&r.field),
-            l = string_literal(&r.field),
+            u = string_literal(&r.usecase),
+            e = string_literal(&r.entity),
             t = r.name
         ));
     }
     out.push_str("  });\n\n");
-    out.push_str(MODEL_STORE);
+    if port.runs.is_empty() {
+        out.push_str(MODEL_STORE);
+    } else {
+        out.push_str(
+            &MODEL_STORE
+                .replace(
+                    "    });\n    if (!holds) {",
+                    "    }) && this.marksHold(w.marks);\n    if (!holds) {",
+                )
+                .replace(
+                    "    for (const e of w.events",
+                    "    for (const m of w.marks) {\n      if (m.kind === \"put\") {\n        this.putMark(m.mark);\n      } else {\n        this.runs.delete($markKey(m.mark));\n      }\n    }\n    for (const e of w.events",
+                ),
+        );
+        out.push_str(MARKS);
+    }
     if port.methods.iter().any(|m| m.event.is_some() && !skip(m)) {
         out.push_str(RAISED);
     }
@@ -292,6 +333,40 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
             string_literal(&m.usecase)
         ));
     }
+    // A later step of a split use case: each mark it continues must be held at the step before.
+    // The model refuses without one whatever the rows are, so the kind is any (`-`), as the
+    // traces write it.
+    let dispatched = domain
+        .dispatchers
+        .iter()
+        .find(|x| x.name == format!("Run{}", m.name));
+    let mark_types: Vec<String> = match dispatched {
+        Some(x) => x.marks.iter().map(|(_, ty)| ty.clone()).collect(),
+        None => fns
+            .first()
+            .map(|f| f.marks_in.iter().map(|mk| mk.ty.clone()).collect())
+            .unwrap_or_default(),
+    };
+    let mut mark_params: Vec<String> = Vec::new();
+    let mut mark_args: Vec<String> = Vec::new();
+    for (a, ty) in m.marks.iter().zip(&mark_types) {
+        let Some(decl) = mark_decl(domain, ty) else {
+            continue;
+        };
+        let name = super::ts::local(&a.name);
+        mark_params.push(format!("{name}: d.{}", a.ty));
+        body.push_str(&format!(
+            "    if (this.mark({u}, {e}, {name}) !== {step}) return $anyRefusal({u});\n",
+            u = string_literal(&decl.usecase),
+            e = string_literal(&decl.entity),
+            step = decl.step
+        ));
+        mark_args.push(format!(
+            "{{ usecase: {}, step: {}, id: {name} }} as d.{ty}",
+            string_literal(&decl.usecase),
+            decl.step
+        ));
+    }
     for (i, a) in m.rows.iter().enumerate() {
         let name = super::ts::local(&a.name);
         params.push(format!("{name}: d.{}", a.ty));
@@ -338,7 +413,10 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
         };
         args.push(arg);
     }
-    // Port order: rows, the event, inputs, choices.
+    // Port order: rows, marks, the event, inputs, choices. The callee takes the lists of
+    // related rows among its inputs: every row of the entity the store holds.
+    params.extend(mark_params);
+    args.extend(mark_args);
     if let (Some(p), Some(ev)) = (event_param, &m.event) {
         params.push(p);
         args.push(super::ts::local(&ev.name));
@@ -346,25 +424,53 @@ fn print_method(domain: &DomainModel, port: &PortDecl, k: usize, m: &PortMethod,
     for i in &m.inputs {
         let name = super::ts::local(&i.name);
         params.push(format!("{name}: {}", ts_type(&i.ty, i.nullable)));
-        args.push(name);
+    }
+    let callee_inputs = match dispatched {
+        Some(x) => x.inputs.as_slice(),
+        None => fns.first().map_or(&[][..], |f| f.inputs.as_slice()),
+    };
+    for i in callee_inputs {
+        args.push(match &i.ty {
+            InputType::Rows(ty) => {
+                let entity = list_entity(port, ty).map_or("", |e| e.entity.as_str());
+                format!(
+                    "[...(this.t[{}]?.values() ?? [])] as unknown as d.{ty}[]",
+                    string_literal(entity)
+                )
+            }
+            InputType::Value(_) => super::ts::local(&i.name),
+        });
     }
     for c in &m.choices {
         let name = super::ts::local(&c.name);
         params.push(format!("{name}: d.{}", c.ty));
         args.push(name);
     }
-    let dispatcher = format!("Run{}", m.name);
-    let function = if domain.dispatchers.iter().any(|x| x.name == dispatcher) {
-        function_name(Lang::TypeScript, &dispatcher)
+    let function = if let Some(x) = dispatched {
+        function_name(Lang::TypeScript, &x.name)
     } else {
         fns.first()
             .map(|f| function_name(Lang::TypeScript, &f.name))
             .unwrap_or_default()
     };
+    // A step that writes marks: one it cannot write on the rows as they are (step 1 on a row
+    // that holds a mark of the use case) is refused, with any kind.
+    let writes_marks = fns
+        .iter()
+        .any(|f| !f.marks_out.is_empty() || !f.marks_in.is_empty());
+    let call = format!("d.{function}({})", args.join(", "));
+    let ret = if writes_marks {
+        format!(
+            "    const $out = {call};\n    if ($out.ok && !this.marksHold(d.{w}.writes($out.value).marks)) return $anyRefusal({u});\n    return $out;\n",
+            w = m.write,
+            u = string_literal(&m.usecase)
+        )
+    } else {
+        format!("    return {call};\n")
+    };
     out.push_str(&format!(
-        "  {prepare} = async ({}): Promise<d.Result<d.{w}, {error}>> => {{\n{body}    return d.{function}({});\n  }};\n",
+        "  {prepare} = async ({}): Promise<d.Result<d.{w}, {error}>> => {{\n{body}{ret}  }};\n",
         params.join(", "),
-        args.join(", "),
         w = m.write
     ));
     out.push_str(&format!(
@@ -448,7 +554,7 @@ fn print_actions(
                 }
             }
         }
-        let one_row = m.rows.len() == 1 && m.event.is_none();
+        let one_row = m.rows.len() == 1 && m.event.is_none() && m.marks.is_empty();
         out.push_str(&format!(
             "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
             string_literal(&m.action),
@@ -616,6 +722,43 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
       this.ev[String(raised["kind"])]?.push(raised);
     }
     return { ok: true, value: undefined };
+  }
+
+"#;
+
+/// What a model with run marks adds before the model port.
+const MARKS_PRELUDE: &str = r#"/** A run mark the model port holds: the step of the run that last wrote the row. */
+type $Mark = Readonly<{ usecase: string; entity: string; id: unknown; step: number }>;
+
+const $markKey = (m: Readonly<{ usecase: string; entity: string; id: unknown }>): string => `${m.usecase} ${m.entity} ${String(m.id)}`;
+
+/** A refusal the model makes for a run mark, whatever the rows: the traces take any kind (`X -`). */
+function $anyRefusal(usecase: string): d.Result<never, never> {
+  return { ok: false, error: { kind: "-", usecase } as never };
+}
+
+"#;
+
+/// The run marks of `ModelPort`, for a model with a use case split into transactions.
+const MARKS: &str = r#"  /** The step of `usecase`'s run mark on `entity`'s row `id`, or undefined when it holds none. */
+  private mark(usecase: string, entity: string, id: unknown): number | undefined {
+    return this.runs.get($markKey({ usecase, entity, id }))?.step;
+  }
+
+  private putMark(m: $Mark): void {
+    this.runs.set($markKey(m), { usecase: m.usecase, entity: m.entity, id: m.id, step: m.step });
+  }
+
+  private marksOf(usecase: string, entity: string): Readonly<{ id: unknown; step: number }>[] {
+    return [...this.runs.values()].filter((m) => m.usecase === usecase && m.entity === entity).map((m) => ({ id: m.id, step: m.step }));
+  }
+
+  /** Whether the marks hold what each write needs: none for a put at step 1, the step before for a later put, its own step for a delete. */
+  private marksHold(ms: readonly d.MarkWrite[]): boolean {
+    return ms.every((m) => {
+      const now = this.runs.get($markKey(m.mark))?.step;
+      return m.kind === "delete" ? now === m.mark.step : now === (m.mark.step === 1 ? undefined : m.mark.step - 1);
+    });
   }
 
 "#;

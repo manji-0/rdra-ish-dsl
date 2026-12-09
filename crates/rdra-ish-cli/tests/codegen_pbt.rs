@@ -15,9 +15,9 @@
 //! the unedited core, and `codegen --replay` attributes it to the core. On `samples/ec-site`
 //! the model port passes its traces and generated cases.
 //!
-//! fast-check is not in the dev shell: `RDRA_FAST_CHECK` names a `node_modules` directory that
-//! holds it (`npm install fast-check@4` anywhere). Without it the Node part is skipped, unless
-//! `RDRA_REQUIRE_FAST_CHECK=1`.
+//! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
+//! shell sets it to a pinned copy. Without it the Node part is skipped, unless
+//! `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -106,6 +106,46 @@ fn pbt_leaves_the_domain_module_as_it_is() {
     ] {
         assert!(test.contains(line), "no {line:?} in\n{test}");
     }
+}
+
+/// A use case split into transactions (Ship's two steps, linked by a run mark) and a function
+/// that takes a list of related rows (Purge reads every Shipment, so that none names the order)
+/// are in the test, with the domain module unchanged: the model port keeps the marks and loads
+/// the list as the quantifier ranges over it, every present row of the entity.
+#[test]
+fn pbt_covers_run_marks_and_lists_of_related_rows() {
+    let model = fixtures().join("commit.rdra");
+    let plain = scratch("commit-plain");
+    let with = scratch("commit-with");
+    generate(&model, &plain, false);
+    let output = generate(&model, &with, true);
+    assert!(
+        !text(&output).contains("--pbt leaves out"),
+        "{}",
+        text(&output)
+    );
+    let a = std::fs::read_to_string(plain.join("domain.ts")).unwrap();
+    let b = std::fs::read_to_string(with.join("domain.ts")).unwrap();
+    assert_eq!(a, b, "--pbt changed the domain module");
+    let test = std::fs::read_to_string(with.join("pbt.ts")).unwrap();
+    assert!(!test.contains("Unimplemented"), "{test}");
+    for line in [
+        "    for (const m of s.ship_order_runs) this.putMark({ usecase: \"Ship\", entity: \"Order\", id: m.id, step: m.step });",
+        "    ship_order_runs: this.marksOf(\"Ship\", \"Order\") as unknown as d.ShipOrderRun[],",
+        "    }) && this.marksHold(w.marks);",
+        "    if (this.mark(\"Ship\", \"Order\", orderMark) !== 1) return $anyRefusal(\"Ship\");",
+        "    const $out = d.ship2({ usecase: \"Ship\", step: 1, id: orderMark } as d.ShipOrderMark1, shipmentId);",
+        "    if ($out.ok && !this.marksHold(d.Ship1Outcome.writes($out.value).marks)) return $anyRefusal(\"Ship\");",
+        "    return d.runPurge($ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), [...(this.t[\"Shipment\"]?.values() ?? [])] as unknown as d.ShipmentRow[]);",
+        "  \"Ship_2\": {",
+    ] {
+        assert!(test.contains(line), "no {line:?} in\n{test}");
+    }
+    // A call naming a mark loads more than one row: its NotFound is not compared.
+    assert!(
+        test.contains("commit: (m, w) => m.commitShip2(w as d.Ship2Result),\n    oneRow: false,"),
+        "{test}"
+    );
 }
 
 /// `--pbt` is TypeScript only, and needs `--conformance` and `-o` in its own directory.
@@ -390,6 +430,74 @@ fn a_core_bug_replays_to_the_core() {
         "{replayed}"
     );
 }
+
+/// The run marks and the lists of related rows: the model port passes the traces, which run
+/// both steps of Ship, refuse a second step without its mark, and interleave two second steps,
+/// and then generated cases at two rows per entity.
+#[test]
+fn the_model_port_keeps_run_marks_and_loads_related_rows() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("commit");
+    project(&fixtures().join("commit.rdra"), &dir, &modules);
+    let tsc = Command::new("tsc")
+        .args(["-p", "tsconfig.json"])
+        .current_dir(&dir)
+        .output()
+        .expect("runs tsc");
+    assert!(tsc.status.success(), "{}", text(&tsc));
+    let traces = std::fs::read_to_string(dir.join("traces.txt")).unwrap();
+    for row in ["X - Ship_2 101 201", "I 6 Ship_2 101 201 | Ship_2 101 201"] {
+        assert!(traces.contains(row), "no {row:?} in the traces");
+    }
+    let model = run(&dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    assert_eq!(model["runs"], 100, "{model}");
+
+    // The model port's answers are the model's: generated cases that run both steps of Ship
+    // and Purge over its list of related rows replay to the service.
+    std::fs::write(dir.join("sample.ts"), SAMPLER).unwrap();
+    let sampled = Command::new("node")
+        .args(["sample.ts", "24"])
+        .current_dir(&dir)
+        .output()
+        .expect("runs node");
+    assert!(sampled.status.success(), "{}", text(&sampled));
+    let mut ran = String::new();
+    for k in 0..24 {
+        let case = dir.join(format!("case{k}.txt"));
+        ran.push_str(&std::fs::read_to_string(&case).unwrap());
+        let out = rdra(&[
+            "codegen".as_ref(),
+            fixtures().join("commit.rdra").as_os_str(),
+            "--replay".as_ref(),
+            case.as_os_str(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
+    }
+    for action in ["Ship_2", "Purge"] {
+        assert!(
+            ran.lines()
+                .any(|l| l.starts_with("C ") && l.split(' ').nth(2) == Some(action)),
+            "no generated case runs {action}"
+        );
+    }
+}
+
+/// Writes `case<k>.txt` for `k < argv[2]`: cases fast-check generates at a pinned seed, each
+/// the model port's answers as a traces file.
+const SAMPLER: &str = r#"import { readFileSync, writeFileSync } from "node:fs";
+import fc from "fast-check";
+import { seeds, traces, stepArbitrary } from "./pbt.ts";
+
+declare const process: { argv: string[] };
+
+const all = seeds(readFileSync("traces.txt", "utf8").split("\n"));
+const cases = fc.sample(fc.tuple(fc.constantFrom(...all), fc.array(stepArbitrary(2), { maxLength: 24, size: "medium" })), { numRuns: Number(process.argv[2]), seed: 11 });
+let k = 0;
+for (const [seed, steps] of cases) writeFileSync(`case${k++}.txt`, await traces(seed, steps, 2));
+"#;
 
 #[test]
 fn the_model_port_of_a_domain_sample_passes_its_traces() {

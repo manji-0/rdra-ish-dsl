@@ -119,6 +119,28 @@
               ln -s ${tlaplus}/bin/$tool $out/bin/$tool
             done
           '';
+      # fast-check for the experimental `codegen --pbt` test (tests/codegen_pbt.rs,
+      # docs/design/pbt-conformance.md): a node_modules of the two npm tarballs, pinned by
+      # hash, so the devShell has it offline with no `npm install`. pure-rand is fast-check's
+      # only dependency and has none. The directory is named node_modules: Node resolves the
+      # test's link to the store path and finds pure-rand by walking up to a node_modules.
+      fastCheckFor =
+        pkgs:
+        let
+          fastCheck = pkgs.fetchurl {
+            url = "https://registry.npmjs.org/fast-check/-/fast-check-4.11.0.tgz";
+            hash = "sha256-v1ch7eX9aTaCpE6/XjTHSzPeXKi7VYbcVXt9nHbp1bw=";
+          };
+          pureRand = pkgs.fetchurl {
+            url = "https://registry.npmjs.org/pure-rand/-/pure-rand-8.4.2.tgz";
+            hash = "sha256-PORJx1jLLqDbf/MKGzeNOB2edGgazsdOHiWR6mqjgco=";
+          };
+        in
+        pkgs.runCommand "fast-check-4.11.0-node-modules" { } ''
+          mkdir -p $out/node_modules/fast-check $out/node_modules/pure-rand
+          tar -xzf ${fastCheck} -C $out/node_modules/fast-check --strip-components=1
+          tar -xzf ${pureRand} -C $out/node_modules/pure-rand --strip-components=1
+        '';
     in
     {
       packages = forAllSystems (pkgs: {
@@ -201,6 +223,9 @@
           ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.time ];
 
           JAVA_HOME = "${pkgs.jdk25_headless}";
+
+          # The node_modules tests/codegen_pbt.rs links into its TypeScript project.
+          RDRA_FAST_CHECK = "${fastCheckFor pkgs}/node_modules";
 
           # A GOROOT from the user's shell (a version manager's Go, say) points the flake's
           # `go` at another toolchain's standard library, and the codegen build tests then

@@ -14,6 +14,13 @@
   generated case fails, and its report carries it as `replay`
   ([Attributing a failure](docs/design/pbt-conformance.md#attributing-a-failure-service-or-core)).
 
+- The experimental `codegen --lang ts --conformance <TRACES> -o <FILE> --pbt <FILE>` writes a
+  fast-check property test whose model port now runs every action
+  ([design](docs/design/pbt-conformance.md#lists-of-related-rows-and-run-marks)). This
+  includes the steps of a use case split into transactions, whose run marks the model port
+  keeps and checks as a store must, and functions that take a list of related rows, which
+  get every present row of the entity, as the model's quantifier ranges over them. Before,
+  these were left out with a warning: 5 of 90 actions in clinic-ops.
 - `verify`'s symbolic engine learns each T action of a reduced cone whose steps can move the
   class on its own reads, and reads the class part of its moves off the reduction's rise
   table ([the recanon split](docs/design/symbolic-engine.md#the-recanon-split)). It asks far
