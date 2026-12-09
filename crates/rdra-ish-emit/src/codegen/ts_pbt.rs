@@ -87,6 +87,52 @@ pub fn generate(domain: &DomainModel, module: &str, replay: &str) -> Result<Pbt,
     })
 }
 
+/// What `check --code=run --pbt` runs, appended to the test `[code.ts] pbt` names: the
+/// property over a fresh service per case, made by `new` (an expression over `service`, the
+/// module `service` names, and `domain`, the domain module, as in the probe), and the traces
+/// at `traces` (relative to the directory the run runs in), or the file `RDRA_ISH_TRACES`
+/// names. The traces are not run through the service again: the probe's run did that. It
+/// prints `rdra-ish pbt: ok <runs> cases at <slots> rows per entity, ... (seed <seed>)` when
+/// every case passes; `pbt` prints a failing case itself, and the exit code is then 1. The
+/// number of cases and the seed are `RDRA_PBT_RUNS` and `RDRA_PBT_SEED`.
+pub fn runner(service: &str, new: &str, traces: &str) -> String {
+    format!(
+        r#"
+// ── The run of `rdra-ish check --code=run --pbt` ──
+
+import * as service from {service};
+{domain}
+const $node = (globalThis as unknown as {{ process: {{
+  exitCode: number | undefined;
+  env: Record<string, string | undefined>;
+  getBuiltinModule: ((id: "node:fs") => {{ createReadStream: (path: string) => unknown }}) &
+    ((id: "node:readline") => {{ createInterface: (options: {{ input: unknown; crlfDelay: number }}) => AsyncIterable<string> }});
+}} }}).process;
+const $lines: string[] = [];
+for await (const line of $node.getBuiltinModule("node:readline").createInterface({{ input: $node.getBuiltinModule("node:fs").createReadStream($node.env[{env}] || {traces}), crlfDelay: Infinity }})) {{
+  $lines.push(line);
+}}
+const $runSlots = 2;
+const $runSteps = 64;
+const $report = await pbt((): d.ConformancePort => {new}, $lines, {{ skipTraces: true, slots: $runSlots, maxSteps: $runSteps }});
+if ($report.failure === null) {{
+  (globalThis as unknown as {{ console: {{ log: (line: string) => void }} }}).console.log(`rdra-ish pbt: ok ${{$report.runs}} cases at ${{$runSlots}} rows per entity, up to ${{$runSteps}} steps after the trace calls each starts with (seed ${{$report.seed}})`);
+}} else {{
+  $node.exitCode = 1;
+}}
+"#,
+        service = string_literal(service),
+        // `new` may name the domain module as the probe does; only then, for `noUnusedLocals`.
+        domain = if new.contains("domain") {
+            "\nconst domain = d;"
+        } else {
+            ""
+        },
+        env = string_literal(conformance::TRACES_ENV),
+        traces = string_literal(traces),
+    )
+}
+
 /// The actions the model port cannot run, with why: a list of related rows of a type no
 /// entity of the port stores, or a run mark of a type the model does not declare. Neither
 /// happens on a model `codegen` prints; the check keeps a wrong load out of the oracle.
@@ -1093,12 +1139,23 @@ function $ordered(m: ModelPort, call: readonly string[], slots: number): readonl
 }
 
 /**
- * The call an `enabled` step makes: among the calls the model runs in `m`, those of the actions
- * the case has run least (`ran`), so that a case moves on through the lifecycle; the `pick`-th
- * of them. Past 256 combinations an action's calls hold its values other than rows and arms at
- * their first, and the higher digits of `pick` choose them, if the model runs that call too.
+ * When each call the model runs became enabled: the number of the `enabled` step that found it
+ * so, kept while it stays so. The `enabled` step prefers the newest calls.
  */
-async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMap<string, number>, pick: number, slots: number): Promise<readonly string[] | undefined> {
+type $Since = { step: number; readonly at: Map<string, number> };
+
+/**
+ * The call an `enabled` step makes: among the calls the model runs in `m`, those of the actions
+ * the case has run least (`ran`), so that a case moves on through the lifecycle, and of those
+ * the calls that became enabled last (`since`), so that it follows the rows the last calls
+ * wrote deeper into their lifecycle instead of spreading over every action enabled from the
+ * start. The `pick`-th action of them, then by the higher digits of `pick` one of its calls,
+ * so that an action with many combinations of values is not picked more often than one with
+ * few. Past 256 combinations an action's calls hold its values other than rows and arms at
+ * their first, and the digits of `pick` above those choose them, if the model runs that call
+ * too.
+ */
+async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMap<string, number>, since: $Since, pick: number, slots: number): Promise<readonly string[] | undefined> {
   // A call that creates a row with another id than the model's is the same as the one with it:
   // keep the calls whose new ids are the lowest unused (the first of the entity's slots).
   const lowest = new Map<string, string | undefined>();
@@ -1121,10 +1178,29 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
       enabled.push(c);
     }
   }
+  since.step += 1;
+  const key = (c: $Candidate): string => c.call.join(" ");
+  const now = new Set(enabled.map(key));
+  for (const k of [...since.at.keys()]) {
+    if (!now.has(k)) {
+      since.at.delete(k);
+    }
+  }
+  for (const k of now) {
+    if (!since.at.has(k)) {
+      since.at.set(k, since.step);
+    }
+  }
   const times = (c: $Candidate): number => ran.get(c.call[0] ?? "") ?? 0;
   const least = globalThis.Math.min(...enabled.map(times));
   const fresh = enabled.filter((c) => times(c) === least);
-  const chosen = fresh[pick % globalThis.Math.max(1, fresh.length)];
+  const age = (c: $Candidate): number => since.at.get(key(c)) ?? 0;
+  const newest = globalThis.Math.max(...fresh.map(age));
+  const last = fresh.filter((c) => age(c) === newest);
+  const actions = [...new Set(last.map((c) => c.call[0] ?? ""))];
+  const action = actions[pick % globalThis.Math.max(1, actions.length)];
+  const of = last.filter((c) => c.call[0] === action);
+  const chosen = of[globalThis.Math.floor(pick / globalThis.Math.max(1, actions.length)) % globalThis.Math.max(1, of.length)];
   if (chosen === undefined) {
     return undefined;
   }
@@ -1132,7 +1208,7 @@ async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMa
   if (!chosen.held) {
     return call;
   }
-  let rest = globalThis.Math.floor(pick / fresh.length);
+  let rest = globalThis.Math.floor(pick / (actions.length * of.length));
   const varied = call.map((x, i) => {
     const xs = args[i - 1] ?? [];
     if (i === 0 || a.keys[i - 1] === true || xs.length === 0) {
@@ -1182,6 +1258,7 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
   const body: string[] = [`T ${await state(m)}`, ...seed.rows, "G"];
   // How often each action has run in the case, for the `enabled` step.
   const ran = new Map<string, number>();
+  const since: $Since = { step: 0, at: new Map() };
   const ranTo = async (call: readonly string[]): Promise<string> => {
     ran.set(call[0] ?? "", (ran.get(call[0] ?? "") ?? 0) + 1);
     return `C ${await state(m)} ${call.join(" ")}`;
@@ -1190,7 +1267,7 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
   for (const s of [...start, ...steps]) {
     let step: Step = s;
     if (step.kind === "enabled") {
-      const call = await $pick(m, every, ran, step.pick, slots);
+      const call = await $pick(m, every, ran, since, step.pick, slots);
       if (call === undefined) {
         continue;
       }

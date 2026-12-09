@@ -9,8 +9,10 @@ Status: design study and prototype. The prototype is `codegen --lang ts --confor
 <TRACES> -o <FILE> --pbt <FILE>`, experimental, and its Rust port, `--lang rust`, for
 proptest with proptest-state-machine ([The Rust port](#the-rust-port)). A failing case is
 attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
-([Attributing a failure](#attributing-a-failure-service-or-core)). Go
-(`pgregory.net/rapid` state machines) is not started.
+([Attributing a failure](#attributing-a-failure-service-or-core)). `check --code=run --pbt`
+runs the TypeScript test as a mode of the conformance run for a `[code.ts]` table that names
+a `pbt` file, and attributes a failing case itself ([In `check
+--code=run`](#in-check---coderun)). Go (`pgregory.net/rapid` state machines) is not started.
 First measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then
 the model port also runs the actions it first left out: functions that take a list of related
 rows, and the steps of a use case split into transactions ([Lists of related rows and run
@@ -276,6 +278,13 @@ Three changes take the cases further:
   action that is enabled.
 - **Longer cases.** Up to 64 steps, and the `enabled` step weighs 8 against 4 for `call` and
   1 for `interleave`.
+- **The newest calls first, one action at a time.** Among the calls of the actions run least,
+  the `enabled` step takes those that became enabled last: each call keeps the number of the
+  `enabled` step that first found it enabled, for as long as it stays so. A case therefore
+  follows the rows the last calls wrote further along their lifecycle, instead of running
+  every action enabled from the start before it goes one step deeper. The step's number then
+  picks an action of those, and its higher digits one of the action's calls, so an action
+  with many combinations of values is not picked more often than one with few.
 
 The `enabled` step prepares each candidate call in the model port itself, since a prepare
 only reads, and commits on a copy only the calls it prepared. Each step makes the same
@@ -284,22 +293,41 @@ In a prototype at 64 steps and weight 8, the least-run pick alone took 300 cases
 actions run to 79, and the starts on a trace alone to 48.
 
 On clinic-ops at a cap of 4,096 states, 6 fast-check seeds (11 to 16) of 300 cases each,
-with the model port as the service:
+with the model port as the service. The middle column is the first three changes, the last
+column all four:
 
-| | Before (seeds, 24 steps) | After (the defaults) |
-|---|---|---|
-| Actions run, of 90 | 23 | 87 |
-| `BatchVerifyEligibility` runs | 0 | 462 |
-| `CheckInPatient_1` runs | 1 | 718 |
-| `CheckInPatient_2` runs | 0 | 306 |
-| `ApplySelectedTreatmentFee` runs | 0 | 46 (6 to 10 per seed) |
-| `SendFollowUpMessage` runs | 0 | 22 (0 to 8 per seed) |
-| Cases `--replay` puts outside the model (seed 11) | 133 of 300 | 0 of 300 |
-| 200 cases, `pbt()` (seeds 1 to 3) | 8.0 to 8.6 s | 4.9 to 5.2 s |
+| | Before (seeds, 24 steps) | Starts on a trace, least run, 64 steps | And the newest calls first |
+|---|---|---|---|
+| Actions run, of 90 | 23 | 87 | 90 (89 or 90 per seed) |
+| `BatchVerifyEligibility` runs | 0 | 462 | 411 |
+| `CheckInPatient_1` runs | 1 | 718 | 623 |
+| `CheckInPatient_2` runs | 0 | 306 | 386 |
+| `ApplySelectedTreatmentFee` runs | 0 | 46 (6 to 10 per seed) | 41 (4 to 8 per seed) |
+| `SendFollowUpMessage` runs | 0 | 22 (0 to 8 per seed) | 68 (7 to 15 per seed) |
+| `CounselMedication` runs | 0 | 0 | 82 (9 to 20 per seed) |
+| `HandOverMedication` runs | 0 | 0 | 72 (8 to 17 per seed) |
+| `NotifyCriticalResult` runs | 0 | 0 | 41 (5 to 12 per seed) |
+| Cases `--replay` puts outside the model (seed 11) | 133 of 300 | 0 of 300 | 0 of 300 |
+| 200 cases, `pbt()` (seeds 1 to 3) | 8.0 to 8.6 s | 4.9 to 5.2 s | 4.7 to 5.1 s |
 
-All 1,800 cases replay to `service`. Three actions still never run: `CounselMedication`,
-`HandOverMedication` and `NotifyCriticalResult`. `SendFollowUpMessage` stays rare: the 300
-cases of seed 15 never run it.
+All 1,800 cases of the middle column replay to `service`, and so do the 600 cases of seeds 11
+and 12 of the last. Every action runs in at least one seed: `AnswerPharmacyInquiry` is the
+one action seed 11 never runs.
+
+**Why three actions never ran before the fourth change.** They are reachable, and not by a
+guard the generator rarely meets. In the states the cases reached right after
+`DispenseAndAudit` and `ReviewLabResult`, the model port prepares `CounselMedication` and
+`NotifyCriticalResult`. The cases did not go that deep. The cases that ran
+`CounselMedication` made 40 to 50 calls before it: register a patient, book and check in,
+open an encounter, issue a prescription voucher, dispense and audit it. The least-run pick
+spread a case's steps over every action enabled at a state, dozens on clinic-ops, so a case
+ran out of its 64 steps before it got there. The fourth change makes these chains common. Of
+the variants tried, taking the newest calls on every `enabled` step gave the most runs of all
+three. Taking them on every other step only, or the calls new since the step before, ran
+each 0 to 4 times per seed. The pick by action fixed `SettleAtKiosk`, which the newest-first pick
+alone never ran. It is enabled with `SettleAtWindow` on the same bill, and one call of it
+(its values past 256 combinations held at their first) stood against 12 of `SettleAtWindow`,
+which runs first and disables it.
 
 ## What H1 to H5 become
 
@@ -325,9 +353,12 @@ passing property run claims is different:
   `expected` check, the deleted-id set). The traces check that store at their bound. The
   next section covers what lies past it.
 
-A passing run should print: "the traces: bounded conformance (as today); then N generated
-cases at `slots` rows per entity and up to 64 steps after the trace calls each starts with,
-seed S: no difference from the model port". A seed is printed on every run, so that a failure can be reproduced.
+A passing `check --code=run --pbt` prints the traces' coverage statement, as before, and
+then one line for the property, with its seed, so that a failure can be reproduced:
+
+```
+  pbt: 200 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 0): no difference from the model port
+```
 
 ## The trust gap
 
@@ -441,6 +472,7 @@ the service:
 | `replay/reserved.rdra` (a seed row refers to a created row) | 11 | 60 | 60 | 0 | 0 |
 | `replay/mark-first.rdra` (a later split step moves a row) | 11 | 30 | 30 | 0 | 0 |
 | clinic-ops (`--conformance-states 4096`) | 11 to 16 | 1,800 | 1,800 | 0 | 0 |
+| clinic-ops, the newest calls first ([Reaching deep states](#reaching-deep-states)) | 11, 12 | 600 | 600 | 0 | 0 |
 
 Before the generator created ids in the model's order, 13 of the first 30 clinic-ops cases
 were outside the model ([Ids in the model's order](#ids-in-the-models-order)). On the
@@ -478,6 +510,75 @@ fails a generated case against a service built on the unedited core, and replays
 `core`. One `--replay` on clinic-ops takes about 10 s in a debug build and about 0.15 s in a
 release build: `check`, the domain, and, for a seed at a reached state, the BFS.
 
+## In `check --code=run`
+
+<!-- constrained-by #attributing-a-failure-service-or-core -->
+<!-- constrained-by ../cli-reference.md#the-property-test---pbt -->
+
+`check --code=run --pbt[=N] [--pbt-seed <SEED>]` runs the property after the traces, for a
+`[code.ts]` table that names a `pbt` file. The traces stay the first gate: the property runs
+only when the probe's run of the traces and the mutant self-check passed.
+
+- **The file.** `pbt = "<file>"` in `[code.ts]` names where `codegen --code` writes it. It is
+  the test `codegen --pbt` writes, followed by a runner: the service made as the probe makes
+  it (`new`, default `new service.<Type>()`), the traces read line by line from their file
+  (or the file `RDRA_ISH_TRACES` names), and `pbt()` with the traces not run through the
+  service again, since the probe's run did that. The file imports the domain module and the
+  service by paths relative to itself, so it may sit anywhere fast-check resolves from. The
+  command its failing case prints names the model relative to the root the run runs in, so
+  its text does not depend on where `codegen --code` ran, and `fresh` compares it as every
+  other generated file. The table needs `domain`, `traces` and `service`. A table with
+  `adapter`, or a `pbt` under `[code.rust]` or `[code.go]`, is refused for now.
+- **The run.** `node <file>` in the table's root, as the default `run` runs the probe, with
+  `RDRA_PBT_RUNS` and `RDRA_PBT_SEED` set from the flags. A `run` command in the table does
+  not change it. `build` does not type-check the file: `tsconfig.rdra.json` holds only the
+  probe. A project tsconfig that includes it needs fast-check's types.
+- **A failing case.** The runner prints the case and the shrunk counterexample's first
+  difference. `check` replays the case through the model's step relation in the same
+  process, with the code `codegen --replay` runs, and prints on stderr the case with the
+  `rdra-ish codegen <INPUTS> --replay -` command that replays it from the directory `check`
+  ran in. The finding names the verdict: `CodePbtService`, `CodePbtCore`, or
+  `CodePbtOutside`. Its `model:` line is the replay's, and its `code:` line the difference.
+
+The choices, with their reasons:
+
+1. **Off by default.** `--code=run` without `--pbt` runs the traces and the self-check, as
+   before. The property needs fast-check in the project, a dependency the traces do not
+   have. It is experimental, and it exists for TypeScript only: with it on by default,
+   `--code=run` would check more in one language than in the others. On the fixture it adds
+   well under a second, and on clinic-ops about 5 s at 200 cases.
+2. **Every verdict fails the run.** `service` is the service's fault. `core` means the model
+   port answered what the model does not, so the run has no oracle to hold the service to.
+   `outside` means the generator made a case the model cannot hold, so the case's answers
+   were never the model's, and the run cannot say whether the service is wrong there.
+   Both are bugs of rdra-ish, and the finding says so. A warning would let a wrong oracle
+   pass a gate unnoticed, and no sampled case of any model in [Attributing a
+   failure](#attributing-a-failure-service-or-core) is `core` or `outside`, so the run
+   does not fail at random for rdra-ish's own reasons.
+3. **200 cases by default**, the property's own default. On the fixture every planted
+   fault is found within 10 cases ([Measurements](#measurements)). `--pbt=N` sets another
+   number.
+4. **Seed 0 by default**, as `--mutant-seed`. The same model, service and seed generate the
+   same cases, so a run that passes passes again, the statement prints the same on every
+   run, and a gate does not fail at random. `--pbt-seed` takes another seed, and the seed
+   is printed on every run and in every finding.
+5. **Without fast-check.** Node's `Cannot find package 'fast-check'` is the error
+   `CodePbtLibraryMissing`, which says to install it. `codegen_pbt.rs` still skips its Node
+   part without `RDRA_FAST_CHECK`, unless `RDRA_REQUIRE_FAST_CHECK=1`.
+6. **What cannot run.** A `[code.ts]` table with no `pbt`, or a model outside the
+   prototype, is the error `CodePbtUnavailable`. A Rust or Go table gets a note, and its
+   traces run alone. A `--pbt` that runs no property test at all is an error.
+
+**The output, in every language.** The runner prints, on stdout, `rdra-ish pbt: ok <what it
+ran> (seed <seed>)` when every case passes; `check` prints `<what it ran> (seed <seed>)` on
+its statement line. For a failing case it prints `rdra-ish pbt: a generated case fails (seed
+<seed>): <difference>`, with the difference's indented lines under it, then a line ending
+`<<'RDRA_CASE'`, the case as a traces file, and a line `RDRA_CASE`, on either stream. It
+reads the number of cases from `RDRA_PBT_RUNS` and the seed from `RDRA_PBT_SEED`. A port of
+the property to Rust or Go that prints the same runs under the same code in `check`
+(`PBT_REPORT`, `PBT_CASE_END`, `PBT_RUNS_ENV` and `PBT_SEED_ENV` in
+`crates/rdra-ish-emit/src/codegen/conformance/mod.rs`), through `Backend::pbt_command`.
+
 ## Measurements
 
 The planted faults run against the TypeScript reference service of the harness tests
@@ -498,7 +599,9 @@ the property column, so that the property's own time to find a fault shows. The
 `check --code=run` column is the whole run of a `[code.ts]` project around the service:
 the traces, then the mutant self-check. The generator's id order, starts on a trace, the
 least-run pick and the longer cases change the cases generated, so the table was measured
-again after them. The numbers before them are in parentheses where they differ.
+again after them. The numbers before them are in parentheses where they differ. Measured
+once more after the newest-first pick, only `cancel-by-customer` moved, from 2 / 6 / 9 cases
+to find to the 2 / 5 / 7 below.
 
 | Fault | Traces | `check --code=run` | Found by the property | Cases to find (p50 / p90 / max) | Shrunk case, calls (p50 / max) |
 |---|---|---|---|---|---|
@@ -511,7 +614,7 @@ again after them. The numbers before them are in parentheses where they differ.
 | `store-fails` | fail, 1 | fail | 50 / 50 | 2 / 5 / 10 (3 / 12 / 22) | 2 / 6 (2 / 3) |
 | `constant-observe` | fail, 3 | fail | 50 / 50 | 1 / 1 / 1 (1 / 2 / 3) | 1 / 1 |
 | `ignore-id` | pass | fail (`CodeMutantSurvived`, absent-row mutant) | 50 / 50 | 1 / 2 / 3 (1 / 2 / 4) | 2 / 6 (2 / 5) |
-| **`cancel-by-customer`** | **pass** | **pass** | 50 / 50 | 2 / 6 / 9 (3 / 7 / 8) | 7 / 8 (4 / 8) |
+| **`cancel-by-customer`** | **pass** | **pass** | 50 / 50 | 2 / 5 / 7 (3 / 7 / 8) | 7 / 8 (4 / 8) |
 | **`one-order-per-customer`** | **pass** | **pass** | 50 / 50 | 1 / 2 / 3 (1 / 2 / 4) | 4 / 6 (2 / 4) |
 | **`idempotency-by-time`** | **pass** | **pass** | 50 / 50 | 2 / 7 / 8 (5 / 13 / 18) | 5 / 7 (4 / 6) |
 | **`long-history`** | **pass** | **pass** | 50 / 50 | 2 / 3 / 8 (3 / 9 / 20) | 6 / 7 |
@@ -526,8 +629,9 @@ again after them. The numbers before them are in parentheses where they differ.
   `cancel-by-customer` needs 3 calls (place two orders, cancel one), and the shrunk cases
   have a median of 7 and up to 8. A shrunk case often keeps the trace calls it starts
   with: without them, the least-run pick makes other calls, and the case passes.
-- **Time.** On the in-memory reference service, 300 passing cases take 82 ms (about
-  0.27 ms a case; 43 ms before), and the traces 1.6 ms. A case now runs about 6 calls and
+- **Time.** On the in-memory reference service, 300 passing cases take 100 ms (about
+  0.33 ms a case; 82 ms before the newest-first pick, 43 ms before the deeper cases), and
+  the traces 1.6 ms. A case now runs about 6 calls and
   has about 11 refused. With a database at an assumed 100 µs per call, 300 cases would
   take about 0.5 s. Shrinking costs a few dozen extra cases.
 
@@ -635,7 +739,8 @@ panics (a subtraction overflow) on a sequence of length 0.
   would test H4 better. The traces already cover it at one row.
 - **Determinism.** A run prints its seed, and `RDRA_PBT_SEED` reproduces it. A CI gate
   should pin the seed and the run count, as `codegen_pbt.rs` does (seed 7, 100 cases), or
-  report a new seed on each run for exploration only.
+  report a new seed on each run for exploration only. `check --code=run --pbt` pins both by
+  default (seed 0, 200 cases); `--pbt-seed` explores another seed.
 
 ## Alternatives considered
 
@@ -695,8 +800,11 @@ directory, so proptest compiles once a run (about 3 s on 4 cores).
    culprit named. Generated cases create rows in the model's id order, so the clinic-ops
    cases it put outside the model are gone (1,800 of 1,800 sampled cases replay to
    `service`).
-4. **Where it runs.** The options are a mode of `check --code=run` (`--pbt[=N]`, with a
-   seed printed and a `pbt` key in `[code.ts]`), or only a file the project runs itself.
+4. **Where it runs.** Decided and done: a mode of `check --code=run`, `--pbt[=N]` with
+   `--pbt-seed`, run on the file `pbt` in `[code.ts]` names ([In `check
+   --code=run`](#in-check---coderun)). The file also runs by itself, as before. The choices
+   made there are left for the owner to confirm: off unless `--pbt` is given, every verdict
+   fails the run, 200 cases and seed 0 by default.
 5. **Next languages.** Rust is done ([The Rust port](#the-rust-port)): proptest and
    proptest-state-machine, a dev-dependency of the service, not of the core. Go with
    `pgregory.net/rapid` is next. The design is the same: a model port printed in the

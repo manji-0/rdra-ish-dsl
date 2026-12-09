@@ -462,6 +462,22 @@ pub(crate) const UNIMPLEMENTED_PORT: &str = "UnimplementedConformancePort";
 /// unimplemented port's error (`check --code=run` reads the line).
 pub const UNIMPLEMENTED_REPORT: &str = "rdra-ish conformance: unimplemented:";
 
+/// The prefix of what a property test run by `check --code=run --pbt` prints
+/// (docs/design/pbt-conformance.md). Every language's runner prints, on stdout, `<prefix> ok
+/// <runs> cases (seed <seed>)` when every generated case passed; and, for a case that failed,
+/// `<prefix> a generated case fails (seed <seed>): <why>`, then a line ending `<<'RDRA_CASE'`,
+/// the case as a traces file, and a line `RDRA_CASE` ([`PBT_CASE_END`]), on either stream.
+pub const PBT_REPORT: &str = "rdra-ish pbt:";
+
+/// The line that ends a failing case in a property test's output, after the heredoc that
+/// starts it (`... --replay - <<'RDRA_CASE'`).
+pub const PBT_CASE_END: &str = "RDRA_CASE";
+
+/// The environment variables a property test reads the number of its cases and its seed
+/// from; `check --code=run --pbt` sets both.
+pub const PBT_RUNS_ENV: &str = "RDRA_PBT_RUNS";
+pub const PBT_SEED_ENV: &str = "RDRA_PBT_SEED";
+
 /// Rust's marker trait of a contract a service has not implemented yet.
 pub(crate) fn unimplemented_contract(contract: &str) -> String {
     format!("Unimplemented{contract}")

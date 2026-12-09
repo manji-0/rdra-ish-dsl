@@ -109,6 +109,8 @@ where
             deny_incomplete,
             mutants,
             mutant_seed,
+            pbt,
+            pbt_seed,
             bounds,
             scope,
         } => {
@@ -116,6 +118,7 @@ where
                 (deny_incomplete, "--deny-incomplete"),
                 (mutants.is_some(), "--mutants"),
                 (mutant_seed.is_some(), "--mutant-seed"),
+                (pbt.is_some(), "--pbt"),
             ] {
                 if given && code != Some(cli::CodeLevel::Run) {
                     anyhow::bail!(
@@ -244,7 +247,11 @@ where
                     per_kind: mutants.unwrap_or(1),
                     seed: mutant_seed.unwrap_or(0),
                 };
-                if !code_check::run(&inputs, manifest, level, deny_incomplete, mutation)? {
+                let pbt = pbt.map(|runs| code_check::PbtRun {
+                    runs,
+                    seed: pbt_seed.unwrap_or(0),
+                });
+                if !code_check::run(&inputs, manifest, level, deny_incomplete, mutation, pbt)? {
                     std::process::exit(1);
                 }
             }

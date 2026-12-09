@@ -65,6 +65,52 @@ impl TypeScript {
         }
     }
 
+    /// The property test `[code.ts] pbt` names: its path (relative to rdra.toml) and text, or
+    /// why there is none. `None` when the table names no `pbt`.
+    fn pbt_file(t: &Target<'_>) -> Option<Result<(PathBuf, String), Vec<String>>> {
+        let path = t.target.pbt.clone()?;
+        let (Some(domain), Some((service_file, ty)), Some(traces), Some(_)) = (
+            t.generated.domain.as_ref(),
+            service(t),
+            t.target.traces.as_ref(),
+            t.target.domain.as_ref(),
+        ) else {
+            return Some(Err(vec![
+                "`pbt` needs `domain`, `traces` and `service` in [code.ts]".to_string(),
+            ]));
+        };
+        let dir = normal(&t.path(&path))
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let root = normal(&t.root());
+        // The command the test prints for a failing case, from the root it runs in.
+        let model = match relative(&root, &normal(t.manifest.dir())) {
+            rel if rel.is_empty() => ".".to_string(),
+            rel => rel,
+        };
+        let replay = format!(
+            "rdra-ish codegen {} --replay -",
+            crate::next::shell_word(&model)
+        );
+        let module = specifier(&dir, &normal(&t.path(t.target.code_file())));
+        let pbt = rdra_ish_emit::codegen::ts_pbt::generate(domain, &module, &replay);
+        let new = t
+            .target
+            .new
+            .clone()
+            .unwrap_or_else(|| format!("new service.{ty}()"));
+        Some(pbt.map(|pbt| {
+            let mut text = pbt.text;
+            text.push_str(&rdra_ish_emit::codegen::ts_pbt::runner(
+                &specifier(&dir, &service_file),
+                &new,
+                &relative(&root, &normal(&t.path(traces))),
+            ));
+            (path, text)
+        }))
+    }
+
     fn tsconfig(&self, t: &Target<'_>, probe: &Path) -> String {
         let root = normal(&t.root());
         let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
@@ -135,20 +181,81 @@ impl Backend for TypeScript {
         ))
     }
 
-    /// The probe, and `tsconfig.rdra.json` in the root.
+    /// The probe, `tsconfig.rdra.json` in the root, and the property test `pbt` names.
     fn extra_files(&self, t: &Target<'_>) -> Vec<(PathBuf, String)> {
-        let Some((path, probe)) = self.probe(t) else {
-            return Vec::new();
-        };
         let hash = &t.generated.model_hash;
+        let pbt = match Self::pbt_file(t) {
+            Some(Ok((path, text))) => Some((path, stamp(&text, hash))),
+            _ => None,
+        };
+        let Some((path, probe)) = self.probe(t) else {
+            return pbt.into_iter().collect();
+        };
         let config = self.tsconfig(t, &path);
         let root = normal(&t.root());
         let dir = normal(t.manifest.dir());
         let config_path = PathBuf::from(relative(&dir, &root)).join(TSCONFIG);
-        vec![
+        let mut out = vec![
             (path, stamp(&probe.text, hash)),
             (config_path, stamp(&config, hash)),
-        ]
+        ];
+        out.extend(pbt);
+        out
+    }
+
+    /// `node <pbt>` in the root, as `run` runs the probe; the reasons the model is outside the
+    /// property test when it is.
+    fn pbt_command(&self, t: &Target<'_>) -> Option<Result<Vec<String>, CodeDiagnostic>> {
+        let unavailable = |message: String, fix: &str| CodeDiagnostic {
+            name: "CodePbtUnavailable".to_string(),
+            message,
+            model: None,
+            code: None,
+            fix: Some(fix.to_string()),
+            warning: false,
+        };
+        let Some(file) = Self::pbt_file(t) else {
+            return Some(Err(unavailable(
+                "--pbt: [code.ts] names no `pbt` file, so there is no property test to run".to_string(),
+                "set `pbt = \"<a .ts file beside the probe>\"` in [code.ts] of rdra.toml and run `rdra-ish codegen --code`",
+            )));
+        };
+        Some(match file {
+            Ok((path, _)) => Ok(vec![
+                "node".to_string(),
+                relative(&normal(&t.root()), &normal(&t.path(&path))),
+            ]),
+            Err(reasons) => Err(unavailable(
+                format!(
+                    "--pbt: the property test does not cover this model: {}",
+                    reasons.join("; ")
+                ),
+                "check it by the traces alone (`--code=run` without --pbt)",
+            )),
+        })
+    }
+
+    /// Node cannot find fast-check from the property test.
+    fn pbt_setup_failure(&self, stdout: &str, stderr: &str) -> Option<CodeDiagnostic> {
+        let all = format!("{stdout}\n{stderr}");
+        if !all.contains("Cannot find package 'fast-check'") {
+            return None;
+        }
+        Some(CodeDiagnostic {
+            name: "CodePbtLibraryMissing".to_string(),
+            message: "--pbt: node cannot find fast-check, which the property test imports"
+                .to_string(),
+            model: None,
+            code: all
+                .lines()
+                .find(|l| l.contains("Cannot find package 'fast-check'"))
+                .map(|l| l.trim().to_string()),
+            fix: Some(
+                "install it where the property test resolves it: `npm install --save-dev fast-check@4` in the root"
+                    .to_string(),
+            ),
+            warning: false,
+        })
     }
 
     fn build_command(&self, t: &Target<'_>) -> Option<Vec<String>> {

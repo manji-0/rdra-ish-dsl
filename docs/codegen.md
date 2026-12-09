@@ -318,7 +318,10 @@ the kind of the model's order of checks: the rows (`NotFound`), the core (`NotEn
 later step of a split use case continues, so a service that checks the raise or the mark
 before it runs the core fails a call that no raise or mark names and the core refuses. When a generated case fails, it prints a `codegen <MODEL> --replay -` command that replays the case
 through the model's own step relation and says whether the service or the generated core
-is wrong ([`--replay`](./cli-reference.md#codegen)). See
+is wrong ([`--replay`](./cli-reference.md#codegen)). In a project, `pbt` in `[code.ts]`
+names a file that `codegen --code` writes with the test and a runner, and `check --code=run
+--pbt` runs it after the traces and replays a failing case itself
+([The property test](./cli-reference.md#the-property-test---pbt)). See
 [the design study](./design/pbt-conformance.md).
 
 `codegen --lang rust ... --pbt <FILE>` (experimental) writes the same test for proptest and
@@ -418,7 +421,9 @@ rdra-ish parses no service code. Each level includes the one before it.
 - **`run`**: the probe's conformance test passes along the traces. Then a self-check runs the
   test again on mutant traces, each wrong at one row (`refused-call-runs`, `call-refused`,
   `wrong-state`, `absent-row`, `guard-removed`). A mutant that passes is
-  `CodeMutantSurvived`.
+  `CodeMutantSurvived`. With `--pbt` (experimental, TypeScript), a model-based property test
+  then runs generated cases at two rows per entity, and a failing case is replayed through
+  the model to name the service or rdra-ish's generator as wrong.
 
 At every level, each obligation needs an owner: a `rdra: obligation <name>` marker in the
 service code, or an entry under `[code.obligations]`. The check says that an obligation has
@@ -531,9 +536,13 @@ that `check` and `verify` explore:
   generated cases replay to the service, also where a seed row refers to a row not created
   yet. On a fixture whose triggered use case has a condition, the model port passes its
   traces, and generated refusals of that use case have the model's kind; the same holds on
-  a fixture whose later split step moves a row the core also refuses to move. Its Node
-  part needs fast-check in `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips
-  without it unless `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
+  a fixture whose later split step moves a row the core also refuses to move. Through
+  `check --code=run --pbt`, the reference service passes, and the fault the traces miss
+  fails as `CodePbtService` with a `--replay` command that says `service`; without
+  fast-check, `--pbt` fails as `CodePbtLibraryMissing`. Its Node part needs fast-check in
+  `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips without it unless
+  `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets. The unit tests of `check --code` replay
+  hand-written cases as `--pbt` does: each verdict is its own finding.
 - `codegen_pbt_rust.rs` (experimental `--lang rust --pbt`): the same for Rust. The domain
   module is unchanged; the model port passes its traces on the conformance and commit
   fixtures, ec-site and the edge fixtures of `codegen_pbt.rs`; the reference services pass;

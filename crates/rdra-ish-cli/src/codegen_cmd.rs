@@ -18,6 +18,7 @@ use rdra_ish_core::fingerprint;
 use rdra_ish_core::lifecycle::{Bounds, Scope, Severity};
 use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
+use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
 use rdra_ish_emit::codegen::ir::DomainModel;
 use rdra_ish_emit::codegen::{
@@ -405,7 +406,6 @@ fn check_status(
 /// (docs/design/pbt-conformance.md, "Attributing a failure"). Prints a line per trace and the
 /// verdict; `true` when the model agrees with every step.
 pub(crate) fn run_replay(inputs: &[PathBuf], case: &Path) -> Result<bool> {
-    use rdra_ish_emit::codegen::conformance::replay::Verdict;
     let text = if case.as_os_str() == "-" {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
@@ -415,6 +415,18 @@ pub(crate) fn run_replay(inputs: &[PathBuf], case: &Path) -> Result<bool> {
         fs::read_to_string(case).with_context(|| format!("reading {}", case.display()))?
     };
     let loaded = Loaded::load(inputs)?;
+    let replayed = replay(&loaded, &text)?;
+    for line in &replayed.lines {
+        println!("{line}");
+    }
+    let (word, what) = verdict_words(replayed.verdict);
+    println!("verdict: {word}: {what}");
+    Ok(replayed.verdict == Verdict::Service)
+}
+
+/// The case `text` (the traces format) followed through the model's step relation: what
+/// `codegen --replay` prints and what `check --code=run --pbt` attributes a failing case by.
+pub(crate) fn replay(loaded: &Loaded, text: &str) -> Result<Replayed> {
     let check = check_status(
         &loaded.program,
         &loaded.model,
@@ -433,11 +445,17 @@ pub(crate) fn run_replay(inputs: &[PathBuf], case: &Path) -> Result<bool> {
         ceilings: ceilings_of(loaded.manifest.as_ref()),
     };
     let site = |loc: &_| format_location(&loaded.program, loc);
-    let replayed = rdra_ish_emit::codegen::replay_case(&loaded.model, &options, &site, &text)?;
-    for line in &replayed.lines {
-        println!("{line}");
-    }
-    let (word, what) = match replayed.verdict {
+    Ok(rdra_ish_emit::codegen::replay_case(
+        &loaded.model,
+        &options,
+        &site,
+        text,
+    )?)
+}
+
+/// A verdict's word and what it means, as `codegen --replay` prints them.
+pub(crate) fn verdict_words(verdict: Verdict) -> (&'static str, &'static str) {
+    match verdict {
         Verdict::Service => (
             "service",
             "the model agrees with every step, so a service that fails this case is wrong",
@@ -450,9 +468,7 @@ pub(crate) fn run_replay(inputs: &[PathBuf], case: &Path) -> Result<bool> {
             "outside",
             "the case is outside what the model can hold, so it shows neither the service nor the core wrong",
         ),
-    };
-    println!("verdict: {word}: {what}");
-    Ok(replayed.verdict == Verdict::Service)
+    }
 }
 
 /// The prefixes a site drops: `dir` as given and as resolved, each with a trailing `/`.
@@ -565,6 +581,18 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                 if name != "rust" && target.serde.is_some() {
                     bail!(
                         "[code.{name}] in {}: `serde` is for [code.rust] only",
+                        shown(&manifest.path)
+                    );
+                }
+                if target.pbt.is_some() && name != "ts" {
+                    bail!(
+                        "[code.{name}] in {}: `pbt` is for [code.ts] only for now",
+                        shown(&manifest.path)
+                    );
+                }
+                if target.pbt.is_some() && (target.adapter.is_some() || target.traces.is_none()) {
+                    bail!(
+                        "[code.{name}] in {}: `pbt` needs `domain` and `traces`: the property test runs the domain code's harness",
                         shown(&manifest.path)
                     );
                 }

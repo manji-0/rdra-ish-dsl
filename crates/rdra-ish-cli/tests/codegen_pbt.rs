@@ -629,3 +629,155 @@ fn the_model_port_of_additions_passes_its_traces() {
     assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
     assert_eq!(model["runs"], 100, "{model}");
 }
+
+/// rdra.toml of a `check --code` project around the reference service with its PBT faults,
+/// with the property test `pbt` names.
+const PBT_MANIFEST: &str = r#"[model]
+name = "shop"
+
+[code.ts]
+domain = "../svc/src/domain.ts"
+traces = "../svc/src/traces.txt"
+conformance_states = 4096
+probe = "../svc/src/rdra_contract.ts"
+service = "../svc/src/pbt_faults.ts#FaultyService"
+pbt = "../svc/src/rdra_pbt.ts"
+"#;
+
+/// A project for `check --code`: `model/` with conformance.rdra and [`PBT_MANIFEST`], `svc/` a
+/// TypeScript project holding the reference service and its PBT faults, fast-check linked as
+/// its `node_modules` when `modules` is given, and the files `codegen --code` writes.
+fn code_project(name: &str, modules: Option<&Path>) -> PathBuf {
+    let dir = scratch(name);
+    // A `.git` marks the project's top, so no rdra.toml above it applies.
+    for d in ["model", "svc/src", ".git"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    std::fs::copy(
+        fixtures().join("conformance.rdra"),
+        dir.join("model/order.rdra"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("model/rdra.toml"), PBT_MANIFEST).unwrap();
+    std::fs::write(dir.join("svc/tsconfig.json"), TSCONFIG).unwrap();
+    for file in ["order_service.ts", "pbt_faults.ts"] {
+        std::fs::copy(
+            fixtures().join("ts_service").join(file),
+            dir.join("svc/src").join(file),
+        )
+        .unwrap();
+    }
+    #[cfg(unix)]
+    if let Some(modules) = modules {
+        std::os::unix::fs::symlink(modules, dir.join("svc/node_modules")).unwrap();
+    }
+    let out = check(&dir, &["codegen", "model", "--code"], "");
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("rdra_pbt.ts"),
+        "codegen --code did not write the property test: {}",
+        text(&out)
+    );
+    dir
+}
+
+/// `rdra-ish <args>` in `dir`, the reference service's PBT fault `fault` set.
+fn check(dir: &Path, args: &[&str], fault: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(dir)
+        .args(args)
+        .env("FAULT", "")
+        .env("PBT_FAULT", fault)
+        .output()
+        .expect("runs rdra-ish")
+}
+
+/// `check --code=run --pbt` (decision 4 of docs/design/pbt-conformance.md): the reference
+/// service passes the traces and the generated cases, at the seed given and printed. Cancel
+/// writing every order of the customer (`cancel-by-customer`) passes `--code=run` without
+/// `--pbt`, since the traces never hold two orders; with it, a generated case fails, is
+/// replayed through the model, and is the service's fault (`CodePbtService`). The command
+/// printed for it replays the case from where `check` ran and says the same.
+#[test]
+fn check_code_run_pbt_attributes_a_fault_the_traces_miss() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = code_project("check-pbt", Some(&modules));
+    let args = [
+        "check",
+        "model",
+        "--code=run",
+        "--pbt=100",
+        "--pbt-seed",
+        "7",
+        "--mutants",
+        "0",
+    ];
+    let pass = check(&dir, &args, "");
+    let shown = text(&pass);
+    assert!(pass.status.success(), "{shown}");
+    assert!(
+        shown.contains("  pbt: 100 cases at 2 rows per entity, up to 64 steps after the trace calls each starts with (seed 7): no difference from the model port"),
+        "{shown}"
+    );
+
+    let traces_alone = check(
+        &dir,
+        &["check", "model", "--code=run"],
+        "cancel-by-customer",
+    );
+    assert!(traces_alone.status.success(), "{}", text(&traces_alone));
+
+    let fails = check(&dir, &args, "cancel-by-customer");
+    let shown = text(&fails);
+    assert_eq!(fails.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("error[CodePbtService]: [code.ts]: a generated case fails (seed 7), and the model agrees with every step of it, so the service is wrong"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(
+            "  pbt: a generated case fails (seed 7); replayed through the model: service"
+        ),
+        "{shown}"
+    );
+    let stderr = String::from_utf8_lossy(&fails.stderr);
+    let start = stderr
+        .find("rdra-ish codegen model --replay - <<'RDRA_CASE'\n")
+        .unwrap_or_else(|| panic!("no replay command in {stderr}"));
+    let end = start
+        + stderr[start..]
+            .find("\nRDRA_CASE\n")
+            .unwrap_or_else(|| panic!("no end of the case in {stderr}"))
+        + "\nRDRA_CASE".len();
+    let replayed = replay_command(&dir, &serde_json::json!({ "command": &stderr[start..end] }));
+    assert!(replayed.ends_with("\nverdict: service"), "{replayed}");
+}
+
+/// `--pbt` where node cannot find fast-check fails with one named finding, after the traces
+/// pass; without `--pbt` the run does not need it.
+#[test]
+fn check_code_run_pbt_without_fast_check_is_named() {
+    if !tools(&["node"], REQUIRE) {
+        return;
+    }
+    let dir = code_project("check-pbt-no-fast-check", None);
+    let out = check(
+        &dir,
+        &["check", "model", "--code=run", "--pbt", "--mutants", "0"],
+        "",
+    );
+    let shown = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    assert!(
+        shown.contains("error[CodePbtLibraryMissing]: --pbt: node cannot find fast-check"),
+        "{shown}"
+    );
+    let plain = check(
+        &dir,
+        &["check", "model", "--code=run", "--mutants", "0"],
+        "",
+    );
+    assert!(plain.status.success(), "{}", text(&plain));
+}
