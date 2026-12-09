@@ -480,9 +480,9 @@ that `check` and `verify` explore:
   covers.
 - `codegen_pbt.rs` (experimental `--pbt`): the domain module is unchanged, the model port
   passes its traces (with run marks and lists of related rows on the commit fixture), and a
-  fault `check --code=run` passes fails a generated case. Its Node
-  part needs fast-check in `RDRA_FAST_CHECK`, and skips without it unless
-  `RDRA_REQUIRE_FAST_CHECK=1`.
+  fault `check --code=run` passes fails a generated case. Its Node part needs fast-check in
+  `RDRA_FAST_CHECK`, which the flake's dev shell sets, and skips without it unless
+  `RDRA_REQUIRE_FAST_CHECK=1`, which CI sets.
 - `codegen_verus.rs`: the Verus crates verify, reject a broken rule or core, and agree with
   BFS. It needs `verus` on `PATH`, and skips without it unless `RDRA_REQUIRE_VERUS=1`.
 

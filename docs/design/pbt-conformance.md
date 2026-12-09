@@ -412,17 +412,17 @@ property should take the traces as a stream, as `conform` does.
 
 ## The toolchain in CI
 
-The flake's dev shell has Node and tsc but no npm packages. The prototype vendors nothing.
 `codegen_pbt.rs` runs the flag checks and the "domain module unchanged" check always. The
 Node part (tsc `--strict` on the test file, the model port, the reference service, one
 fault the traces miss, one they catch, and the ec-site model port) runs only when
-`RDRA_FAST_CHECK` names a `node_modules` holding fast-check, as it does locally. Otherwise
-it prints `skipped:`. `RDRA_REQUIRE_FAST_CHECK=1` turns the skip into a failure.
+`RDRA_FAST_CHECK` names a `node_modules` holding fast-check. Otherwise it prints
+`skipped:`, and `RDRA_REQUIRE_FAST_CHECK=1` turns the skip into a failure.
 
-To run that part in CI, the flake can fetch the two tarballs (fast-check 4.11.0 and
-pure-rand 8.4.2, which has no dependencies) with `fetchurl` and a hash. It then exports
-their directory as `RDRA_FAST_CHECK` and CI sets the require variable. That is offline
-after the first fetch, with no `npm install` in the build.
+The flake fetches the two npm tarballs (fast-check 4.11.0 and pure-rand 8.4.2, its only
+dependency, which has none) with `fetchurl` and a hash, unpacks them into one
+`node_modules` in the store, and the dev shell exports it as `RDRA_FAST_CHECK`. CI's test
+steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, and no
+`npm install` runs.
 
 ## Decisions for the owner
 
