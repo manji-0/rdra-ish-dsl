@@ -54,6 +54,8 @@
   fast-check fails with `CodePbtLibraryMissing`. Without `--pbt`, `--code=run` is unchanged
   ([The property test](docs/cli-reference.md#the-property-test---pbt),
   [In `check --code=run`](docs/design/pbt-conformance.md#in-check---coderun)).
+- The Go `--pbt` test runs 200 cases by default (`PbtOptions{}`, without `RDRA_PBT_RUNS`),
+  as the TypeScript and Rust tests do, not rapid's own 100.
 - `check --code=run` runs the Go property test too: `pbt = "<file>_test.go"` in
   `[code.go]`, beside the probe, names the file `codegen --code` writes, the Go `--pbt` test
   bound to the service as the probe is, behind the build tag `rdra_pbt` so that the probe's

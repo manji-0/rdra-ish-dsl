@@ -344,8 +344,8 @@ under the `go.mod` that names the domain package's import path, in package `<pkg
 beside the service. It dot-imports the domain package, so the domain package stays as it is
 and does not import rapid; rapid is a test dependency of the service module. The file holds
 `ModelPort`, `PbtRun`, `PbtCases` and `Pbt(t, newPort, traces, opts)`, which runs the traces
-through `Conform`, then rapid's generated cases, and on a failure prints the shrunk case and
-its `--replay -` command. A model port's checks, steps and case shapes are those of the
+through `Conform`, then rapid's generated cases (200 by default, as in the other languages),
+and on a failure prints the shrunk case and its `--replay -` command. A model port's checks, steps and case shapes are those of the
 TypeScript test.
 
 ### The Verus crate

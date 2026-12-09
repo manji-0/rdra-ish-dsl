@@ -836,8 +836,8 @@ the TypeScript one, and the generated file follows it part for part:
 
 Differences from the TypeScript test:
 
-- The run count defaults to rapid's 100, not 200. A case takes rapid's step count (30 on
-  average) under the same cap of 64 steps.
+- A case takes rapid's step count (30 on average) under the same cap of 64 steps. The run
+  count defaults to 200, as in the other languages, not to rapid's own 100.
 - A test that plants a bug "in the core" plants it in the model port's store. A Go service
   cannot take a core other than the package's, so the planted bug is the store's; `--replay`
   attributes it to `core` all the same, as it covers the generated core and the model
