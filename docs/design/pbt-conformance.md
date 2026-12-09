@@ -276,9 +276,14 @@ path it took to `replay` at the end. For each trace of the case:
    `service`, exit 0: a service that fails the case is wrong. At the first step it disagrees
    with, the verdict is `core`, exit 1: the model port answered what the model does not, so
    the generated core or the store around it is wrong. The output names the line and what
-   the model does instead. A case the model cannot hold is `outside`, exit 1. Examples are
-   an action the port lacks, more than 255 rows, a seed the model does not reach, and the
-   case below.
+   the model does instead. A case the model cannot hold is `outside`, exit 1. The reasons
+   are these: an action the port lacks; more than 255 rows; a seed the model does not reach,
+   or that the BFS does not reach within its cap; a move no single function makes; a
+   refused call whose function has a condition on an input the model does not track (the
+   core may refuse that value where the model moves on another); and a created row whose
+   slot a seed row refers to (below). `core` and `outside` both exit 1, so a script tells
+   them apart by the last line. A seed the BFS misses is `outside`, not accepted under H1
+   as first proposed, since no state to follow from would exist.
 
 The `--pbt` file prints the command when a generated case fails, as a heredoc that needs
 no file: `rdra-ish codegen <MODEL> --replay - <<'RDRA_CASE'` and the case. `MODEL` is the
@@ -305,7 +310,13 @@ generating it by giving a created entity's first id to the rows that refer to it
 not done yet.
 
 The tests are in `codegen_replay.rs` and `codegen_pbt.rs`. Hand-written cases on the
-fixture cover each verdict and the line it names. With fast-check, two faults run end to
+fixture cover each verdict and the line it names, and a fixture whose row exists from the
+start and refers to a created row covers the created-row case, in a call and as the first
+call of an interleaving. The traces `codegen --conformance` writes are the model's own
+answers, so every trace of them must replay to `service`. That holds for the conformance,
+commit (run marks), choice-column and nullable fixtures, `none_any_child`,
+`quantifier_guard` and ec-site (in the test), and for personal-info and microblog-oidc
+(1,165 traces). With fast-check, two faults run end to
 end. The service fault `cancel-by-customer` replays to `service`. A core edited so that
 Place gives the order with the second id another quantity, a bug the traces cannot see,
 fails a generated case against a service built on the unedited core, and replays to

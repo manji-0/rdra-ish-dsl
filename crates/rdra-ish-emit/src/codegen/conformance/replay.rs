@@ -27,7 +27,7 @@ use rdra_ish_core::SemanticModel;
 use super::eval::column_var;
 use super::{owner_var, Cx, ID_BAND, TRACES_FORMAT};
 use crate::codegen::ir::{
-    Assigned, DomainModel, FieldType, FnDecl, OutKind, PortArg, PortDecl, PortMethod,
+    Assigned, DomainModel, Expr, FieldType, FnDecl, OutKind, PortArg, PortDecl, PortMethod,
 };
 
 /// Who a failing service run of the case points at.
@@ -237,6 +237,9 @@ enum Pin {
     Null(bool),
     /// The id of the row the move creates in this slot, which no id names yet.
     New(EntId, usize),
+    /// The id of the row the move creates in a slot a row of the seed refers to: the id
+    /// the traces gave that slot.
+    Reserved(EntId, usize),
     /// A value the model does not track.
     Free,
 }
@@ -716,15 +719,37 @@ impl<'a> Trace<'a> {
             .find(|a| ts.actions()[a.index()].name == m.action)
             .ok_or_else(|| CallFault::Outside(format!("the model has no action {}", m.action)))?;
         let mut elsewhere: Option<Vec<String>> = None;
+        let mut reserved: Option<String> = None;
+        let mut unnamed = false;
         for (params, next) in ts.moves_of(here, act) {
             cx.rename = names.clone();
             let Some(f) = cx.function(&m.action, &params, here, &next) else {
+                unnamed = true;
                 continue;
             };
             let pins = self.pins(cx, m, f, act, &params, &next, names);
-            let Some(renamed) = bind(&pins, args, names, &cx.bands, ts) else {
+            let Some(renamed) = bind(&pins, args, names, &cx.bands, ts, false) else {
+                // The model creates a row in the lowest slot never used. When a row of the
+                // seed refers to that slot, the row created there has the id it refers to,
+                // and a case that creates another id first is no run of the model.
+                if bind(&pins, args, names, &cx.bands, ts, true).is_some() {
+                    reserved = pins.iter().find_map(|p| match p {
+                        Pin::Reserved(e, id) => Some(format!("{} {id}", ts.entity(*e).id)),
+                        _ => None,
+                    });
+                }
                 continue;
             };
+            // A refused call whose function reads an input the model does not track: the
+            // core may refuse this value where the model moves on another.
+            if target.is_none() {
+                if let Some(input) = self.untracked_condition(m, f, &pins) {
+                    return Err(CallFault::Outside(format!(
+                        "a condition of {} reads the input {input}, which the model does not track, so it cannot say whether this value is refused",
+                        f.name
+                    )));
+                }
+            }
             cx.rename = renamed.clone();
             let reached = cx.abstract_state(self.port, &next);
             match target {
@@ -734,28 +759,32 @@ impl<'a> Trace<'a> {
                 _ => return Ok((act, next, renamed)),
             }
         }
-        if elsewhere.is_none() && target.is_some() {
-            // The model creates a row in the lowest slot never used. When a row of the seed
-            // refers to that slot, the row created there has the id it refers to, and a case
-            // that creates another id first is no run of the model at these bounds.
-            let action = &ts.actions()[act.index()];
-            let reserved = ts.moves_of(here, act).into_iter().find_map(|(params, _)| {
-                action.params.iter().zip(params.iter()).find_map(|(p, s)| {
-                    let slot = usize::from(*s);
-                    let id = names[p.entity.index()].get(slot).copied().flatten()?;
-                    (p.role == ParamRole::New && !here.is_present(ts, p.entity, slot))
-                        .then(|| format!("{} {id}", ts.entity(p.entity).id))
-                })
-            });
-            if let Some(row) = reserved {
-                return Err(CallFault::Outside(format!(
-                    "a row of the seed refers to {row}, which does not exist; the model creates that row first, and the case creates another"
-                )));
-            }
+        if let Some(row) = reserved {
+            return Err(CallFault::Outside(format!(
+                "a row of the seed refers to {row}, which does not exist; the model creates that row first, and the case creates another"
+            )));
+        }
+        if unnamed && elsewhere.is_none() {
+            return Err(CallFault::Outside(format!(
+                "a move of {} has no one function that makes it, so its arguments cannot be read",
+                m.action
+            )));
         }
         Err(match elsewhere {
             Some(lines) => CallFault::Elsewhere(lines),
             None => CallFault::NoMove,
+        })
+    }
+
+    /// The name of an input of `f` a condition reads whose argument the move leaves free.
+    fn untracked_condition(&self, m: &PortMethod, f: &FnDecl, pins: &[Pin]) -> Option<String> {
+        let first_input = pins.len() - m.inputs.len() - m.choices.len();
+        f.conditions.iter().find_map(|c| {
+            f.inputs.iter().enumerate().find_map(|(i, input)| {
+                let k = m.inputs.iter().position(|x| x.name == input.name)?;
+                (matches!(pins.get(first_input + k), Some(Pin::Free)) && reads_input(&c.expr, i))
+                    .then(|| input.name.clone())
+            })
         })
     }
 
@@ -877,6 +906,9 @@ impl<'a> Trace<'a> {
                 }
                 if target.wire == port.id.wire {
                     return match names[e.index()].get(slot).copied().flatten() {
+                        Some(n) if action.params[o.param].role == ParamRole::New => {
+                            Pin::Reserved(e, n)
+                        }
                         Some(n) => Pin::Exact(n.to_string()),
                         None if action.params[o.param].role == ParamRole::New => Pin::New(e, slot),
                         None => Pin::Exact(cx.id(e, slot)),
@@ -1020,33 +1052,39 @@ impl CallFault {
 }
 
 /// The ids `names` binds, with each `Pin::New` bound to the id the call gives it; `None`
-/// when an argument is not what the move takes.
+/// when an argument is not what the move takes. With `relax`, a `Pin::Reserved` takes
+/// another fresh id instead of its own.
 fn bind(
     pins: &[Pin],
     args: &[String],
     names: &Names,
     bands: &[usize],
     ts: &TransitionSystem,
+    relax: bool,
 ) -> Option<Names> {
     if pins.len() != args.len() {
         return None;
     }
     let mut out = names.clone();
+    let fresh = |out: &Names, e: EntId, arg: &str| {
+        let first = bands[e.index()];
+        arg.parse::<usize>().is_ok_and(|n| {
+            n >= first && n < first + ID_BAND - 1 && !out[e.index()].contains(&Some(n))
+        })
+    };
     for (pin, arg) in pins.iter().zip(args) {
         match pin {
             Pin::Exact(v) if v != arg => return None,
+            Pin::Reserved(_, id) if !relax && id.to_string() != *arg => return None,
+            Pin::Reserved(e, id) if relax && (id.to_string() == *arg || !fresh(&out, *e, arg)) => {
+                return None
+            }
             Pin::Null(null) if *null != (arg == "~") => return None,
             Pin::New(e, slot) => {
-                let n: usize = arg.parse().ok()?;
-                let first = bands[e.index()];
-                let fresh = n >= first
-                    && n < first + ID_BAND - 1
-                    && !out[e.index()].contains(&Some(n))
-                    && *slot < ts.slots(*e);
-                if !fresh {
+                if !fresh(&out, *e, arg) || *slot >= ts.slots(*e) {
                     return None;
                 }
-                out[e.index()][*slot] = Some(n);
+                out[e.index()][*slot] = arg.parse().ok();
             }
             _ => {}
         }
@@ -1077,6 +1115,20 @@ fn referenced(ts: &TransitionSystem, names: &Names, s: &StateSlice, bands: &[usi
         }
     }
     out
+}
+
+/// Whether `e` reads input `i` of its function.
+fn reads_input(e: &Expr, i: usize) -> bool {
+    match e {
+        Expr::InputIsNull { input } => *input == i,
+        Expr::InputEnumEq { input, .. } | Expr::InputBoolEq { input, .. } => *input == i,
+        Expr::Not(x) => reads_input(x, i),
+        Expr::And(xs) | Expr::Or(xs) => xs.iter().any(|x| reads_input(x, i)),
+        Expr::Exists { body, .. } | Expr::Forall { body, .. } | Expr::Count { body, .. } => {
+            reads_input(body, i)
+        }
+        _ => false,
+    }
 }
 
 fn sorted(lines: &[String]) -> Vec<String> {

@@ -486,7 +486,8 @@ that `check` and `verify` explore:
   without it unless `RDRA_REQUIRE_FAST_CHECK=1`.
 - `codegen_replay.rs` (experimental `--replay`): hand-written cases on the conformance
   fixture, each a run of the model, an answer the model does not give, or a case outside
-  the model, get their verdict and the line it names.
+  the model, get their verdict and the line it names. The traces `codegen --conformance`
+  writes for several fixtures and samples replay to `service`.
 - `codegen_verus.rs`: the Verus crates verify, reject a broken rule or core, and agree with
   BFS. It needs `verus` on `PATH`, and skips without it unless `RDRA_REQUIRE_VERUS=1`.
 

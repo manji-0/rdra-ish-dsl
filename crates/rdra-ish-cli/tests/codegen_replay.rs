@@ -156,6 +156,90 @@ fn replay_reads_stdin_and_refuses_a_file_that_is_no_case() {
     assert!(!text(&out).contains("verdict:"), "{}", text(&out));
 }
 
+fn replay_on(model: &Path, case: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .arg("codegen")
+        .arg(model)
+        .arg("--replay")
+        .arg(case)
+        .output()
+        .expect("runs rdra-ish")
+}
+
+/// The traces `codegen --conformance` writes are the model's own answers, so every trace of
+/// them replays to `service`: run marks and their `X -` steps, interleavings of two steps,
+/// quantifiers over related rows, refusals by kind, and seeds at reached states.
+#[test]
+fn the_generators_own_traces_replay_to_the_service() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!("rdra-ish-codegen-replay-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, model) in [
+        ("conformance", fixtures().join("conformance.rdra")),
+        ("commit", fixtures().join("commit.rdra")),
+        ("choice_column", fixtures().join("choice_column.rdra")),
+        (
+            "nullable_enum_bool",
+            fixtures().join("nullable_enum_bool.rdra"),
+        ),
+        (
+            "none_any_child",
+            repo.join("samples/formal-verification/none_any_child.rdra"),
+        ),
+        (
+            "quantifier_guard",
+            repo.join("samples/formal-verification/quantifier_guard.rdra"),
+        ),
+        ("reserved", fixtures().join("replay/reserved.rdra")),
+        ("ec-site", repo.join("samples/ec-site")),
+    ] {
+        let traces = dir.join(format!("{name}.txt"));
+        let generated = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .arg("codegen")
+            .arg(&model)
+            .args(["--lang", "ts", "--conformance"])
+            .arg(&traces)
+            .arg("-o")
+            .arg(dir.join(format!("{name}.ts")))
+            .output()
+            .unwrap();
+        assert!(generated.status.success(), "{name}: {}", text(&generated));
+        let out = replay_on(&model, &traces);
+        assert_eq!(
+            verdict(&out),
+            ("service".to_string(), Some(0)),
+            "{name}: {}",
+            text(&out)
+        );
+    }
+}
+
+/// A row of the seed that refers to a row not created yet names the slot the model creates
+/// first: a case that creates another id there is outside the model, also as the first call
+/// of an interleaving, while a wrong state at the right id is still the core's.
+#[test]
+fn a_created_row_the_seed_refers_to_keeps_its_id() {
+    let model = fixtures().join("replay/reserved.rdra");
+    for (case, word, why) in [
+        (
+            "reserved-create.txt",
+            "outside",
+            "line 11: a row of the seed refers to Account 1, which does not exist; the model creates that row first",
+        ),
+        (
+            "reserved-interleave.txt",
+            "outside",
+            "line 11: a row of the seed refers to Account 1, which does not exist",
+        ),
+        ("reserved-wrong.txt", "core", "the model disagrees at line 11,"),
+    ] {
+        let out = replay_on(&model, &fixtures().join("replay").join(case));
+        let shown = text(&out);
+        assert_eq!(verdict(&out), (word.to_string(), Some(1)), "{case}: {shown}");
+        assert!(shown.contains(why), "{case}: {shown}");
+    }
+}
+
 /// `--replay` takes the model and the case only.
 #[test]
 fn replay_takes_no_generator_flags() {
