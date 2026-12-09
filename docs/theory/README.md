@@ -104,9 +104,9 @@ A31).
   costs states, never a verdict (A18 to A23).
 - Bound escalation turns a counterexample at `n+1` or `n+2` instances into a failure only
   when it is a trace of the larger system, and prints the instances per entity (A25).
-- An extended sub-lifecycle past 4,000,000 states is partitioned from the symbolic engine's
-  set, into the explicit partition's blocks, with other class numbers and representatives
-  (A30).
+- An extended sub-lifecycle past 50,000 states is partitioned from the symbolic engine's
+  set, where the route's cost guard lets it, into the explicit partition's blocks, with other
+  class numbers and representatives (A30).
 - A safety cone that no other route decides is decided again with each choice of a column
   only literal atoms read cut to one value per class; the rewritten cone is a strong
   bisimulation of the cone, so it has the cone's verdicts, and its line says that its count
@@ -553,9 +553,9 @@ not a bound on what exists.
   read off the havoc system, so one the cone's run would print can be missing.
 - **A30.** The symbolic partition's stability check is the last round of the refinement's own
   code, and the per-edge checks of the explicit route (`stable`, `rise_faults`, `loop_faults`,
-  the Lean-checked checker) do not run on it. No sample's extended sub-lifecycle takes the
-  route at its `// expect` flags, so outside a `shadow` build it runs only past 4,000,000
-  states. A lift through it runs the sub-lifecycle explicitly, which does not finish at 10^9
+  the Lean-checked checker) do not run on it. At their `// expect` flags clinic-ops, food-permit-ops
+  and oidc-auth take the route for some extended sub-lifecycles, which the per-edge checks
+  then do not check. A lift through it runs the sub-lifecycle explicitly, which does not finish at 10^9
   states or more.
 - **A31.** That `classes.rs` checks the hypotheses of `Lump.lean` is read from the code.
 

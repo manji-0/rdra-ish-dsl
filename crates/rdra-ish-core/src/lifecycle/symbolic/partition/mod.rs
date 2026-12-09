@@ -319,7 +319,7 @@ impl SymPartition {
     /// `NODE_CAP` or the pool refuses a map or a memo, every map made from then on is `ZERO`,
     /// so its blocks may miss some that loop. `None` while every map is right.
     pub(crate) fn stopped(&self) -> Option<Stop> {
-        (self.rf.m.over || self.r.meter().over()).then(|| stop(&self.r))
+        (self.rf.m.over || self.r.meter().over()).then(|| stop_at(&self.r, false))
     }
 }
 
@@ -355,7 +355,7 @@ impl Labels {
             + self.heap;
         match self.slot.set(bytes) {
             true => Ok(()),
-            false => Err(stop(r)),
+            false => Err(stop_at(r, false)),
         }
     }
 
@@ -404,7 +404,7 @@ impl Labels {
         }
         let out = rf.m.mk(lvl, &ch);
         if rf.m.over {
-            return Err(stop(r));
+            return Err(stop_at(r, rf.m.costly()));
         }
         self.charge(prefix, r)?;
         self.memo.insert((n, prefix.clone()), out);
@@ -420,6 +420,8 @@ pub(crate) enum Stop {
     Memory,
     /// A round had more blocks than asked for.
     Blocks,
+    /// The map stores made more nodes than the cost guard of `refine_within` allows.
+    Cost,
 }
 
 /// The partition of `r`, the engine's set of `ts`, refining the labels of `key` (cells), stable
@@ -427,11 +429,24 @@ pub(crate) enum Stop {
 /// per action.
 /// Stops when the map store passes `NODE_CAP`, or once a round has more than `most_blocks`
 /// blocks: each round only splits blocks, so the partition would have more too.
+#[cfg(test)]
 pub(super) fn refine(
     r: Reached,
     key: &[usize],
     is_rise: &[bool],
     most_blocks: usize,
+) -> Result<SymPartition, Stop> {
+    refine_within(r, key, is_rise, most_blocks, usize::MAX)
+}
+
+/// `refine`, stopped with `Stop::Cost` once its map stores, counted over every round and
+/// compaction, have made more than `most_made` nodes.
+pub(super) fn refine_within(
+    r: Reached,
+    key: &[usize],
+    is_rise: &[bool],
+    most_blocks: usize,
+    most_made: usize,
 ) -> Result<SymPartition, Stop> {
     let w = r.top_first.len();
     let dom: Vec<usize> = (0..w).map(|l| r.mdd.dom(l)).collect();
@@ -528,7 +543,7 @@ pub(super) fn refine(
     }
     let mut rf = Refine {
         inert_only: false,
-        m: Maps::new(dom, Some(r.meter())),
+        m: Maps::new(dom, Some(r.meter())).capped(most_made),
         sets: Sets::new(Some(r.meter())),
         tuples: Tuples::new(Some(r.meter())),
         tries,
@@ -552,6 +567,10 @@ pub(super) fn refine(
     drop(labels);
     // Nodes in the store after the last compaction.
     let mut live = 0usize;
+    // Nodes the stores replaced so far made, and the cap of the next store: what the guard
+    // has left once the store in use is counted.
+    let mut spent = 0usize;
+    let left = |spent: usize, m: &Maps| most_made.saturating_sub(spent + m.nodes()).max(1);
     loop {
         // W: per state, the blocks other than its own it enters by a silent move after a
         // silent path inside its block, a least fixpoint. The first step reads every
@@ -598,19 +617,21 @@ pub(super) fn refine(
             wmap = rf.union(wmap, delta, w - 1, &mut FastMap::default());
             first = false;
             if rf.m.over || r.meter().over() {
-                return Err(stop(&r));
+                return Err(stop_at(&r, rf.m.costly()));
             }
             // Compact when the store has grown well past what it held after the last one.
             if rf.m.nodes() > 4 * live.max(100_000) {
-                let mut fresh = Maps::new(rf.m.dom.clone(), Some(r.meter()));
+                let mut fresh =
+                    Maps::new(rf.m.dom.clone(), Some(r.meter())).capped(left(spent, &rf.m));
                 p = copy(&rf.m, p, w - 1, &mut fresh, &mut FastMap::default());
                 wmap = copy(&rf.m, wmap, w - 1, &mut fresh, &mut FastMap::default());
                 delta = copy(&rf.m, delta, w - 1, &mut fresh, &mut FastMap::default());
+                spent += rf.m.nodes();
                 rf.m = fresh;
                 live = rf.m.nodes();
             }
             if rf.m.over || r.meter().over() {
-                return Err(stop(&r));
+                return Err(stop_at(&r, rf.m.costly()));
             }
             if delta == ZERO {
                 break;
@@ -638,14 +659,15 @@ pub(super) fn refine(
             &mut FastMap::default(),
         );
         let now = fresh.len();
-        let mut m2 = Maps::new(rf.m.dom.clone(), Some(r.meter()));
+        let mut m2 = Maps::new(rf.m.dom.clone(), Some(r.meter())).capped(left(spent, &rf.m));
         p = copy(&rf.m, np, w - 1, &mut m2, &mut FastMap::default());
         if rf.m.over || m2.over || r.meter().over() {
-            return Err(stop(&r));
+            return Err(stop_at(&r, rf.m.costly() || m2.costly()));
         }
         if now > most_blocks {
             return Err(Stop::Blocks);
         }
+        spent += rf.m.nodes();
         rf.m = m2;
         live = rf.m.nodes();
         // The next partition refines this one, so the same count is the same partition: no
@@ -655,6 +677,8 @@ pub(super) fn refine(
         }
         blocks = now;
     }
+    // The readers make maps in the last store: the guard held the refinement alone.
+    rf.m.cap = store::NODE_CAP;
     Ok(SymPartition {
         root: p,
         blocks,
@@ -668,11 +692,13 @@ pub(super) fn refine(
     })
 }
 
-/// Why the stores stopped: the meter's refusal, or else `NODE_CAP`.
-fn stop(r: &Reached) -> Stop {
-    match r.meter().over() {
-        true => Stop::Memory,
-        false => Stop::Nodes,
+/// Why the stores stopped: the meter's refusal, else the cost guard's cap when a store
+/// stopped at it (`costly`), else `NODE_CAP`.
+fn stop_at(r: &Reached, costly: bool) -> Stop {
+    match (r.meter().over(), costly) {
+        (true, _) => Stop::Memory,
+        (false, true) => Stop::Cost,
+        (false, false) => Stop::Nodes,
     }
 }
 

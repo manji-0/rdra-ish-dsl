@@ -247,6 +247,9 @@ pub(crate) enum NoPartition {
     /// The engine or the refinement stopped at a limit on a set of more than `MOST_STATES`
     /// states, at least this many: an explicit run of S would stop at that limit.
     PastBfs(u128),
+    /// The engine, or the refinement, passed the cost guard of `s_partition_within`: on this S
+    /// explicit BFS is the cheaper route.
+    Cost,
     /// The engine gave up for a reason that, on a system explicit BFS completed, is a bug: the
     /// `shadow` twin panics on it, the route runs S explicitly.
     #[cfg_attr(any(test, not(feature = "shadow")), allow(dead_code))]
@@ -263,6 +266,7 @@ impl NoPartition {
             NoPartition::TooLarge => "too_large",
             NoPartition::Memory => "memory",
             NoPartition::PastBfs(_) => "past_bfs",
+            NoPartition::Cost => "cost",
             NoPartition::Bug(_) => "bug",
         }
     }
@@ -277,6 +281,7 @@ impl NoPartition {
             partition::Stop::Nodes => NoPartition::Limit,
             partition::Stop::Memory => NoPartition::Memory,
             partition::Stop::Blocks => NoPartition::TooLarge,
+            partition::Stop::Cost => NoPartition::Cost,
         }
     }
 }
@@ -286,6 +291,7 @@ impl NoPartition {
 /// (`obs` and the inputs), stable under the silent moves and the rises (`is_rise`), when the
 /// set holds more than `above` states and at most `most_states`, and the partition at most
 /// `most_blocks` blocks (docs/design/symbolic-engine.md, "Stage 3: the partition").
+#[cfg(any(test, feature = "shadow"))]
 pub(crate) fn s_partition(
     ts: &crate::lifecycle::TransitionSystem,
     cells: &[usize],
@@ -295,20 +301,39 @@ pub(crate) fn s_partition(
     most_blocks: usize,
     memory: Option<&'static crate::memory::MemoryPool>,
 ) -> Result<partition::SymPartition, NoPartition> {
+    let caps = (above, most_states, most_blocks);
+    s_partition_within(ts, cells, is_rise, caps, memory, false)
+}
+
+/// `s_partition`, under the cost guard when `guard` holds: the engine's (`learn::Budget::cost`),
+/// which stops `reach` once its projections and relations cost more than explicit BFS of the
+/// states it has counted would, and, on an S of at most `S_GUARDED_STATES` states, the
+/// refinement's, which stops once its map stores have made one node per `S_STATES_PER_NODE`
+/// states and `S_NODE_SLACK` more (`refine_within`). Either stop is `NoPartition::Cost`.
+/// `caps` are `above`, `most_states` and `most_blocks`.
+pub(crate) fn s_partition_within(
+    ts: &crate::lifecycle::TransitionSystem,
+    cells: &[usize],
+    is_rise: &[bool],
+    (above, most_states, most_blocks): (u128, u128, usize),
+    memory: Option<&'static crate::memory::MemoryPool>,
+    guard: bool,
+) -> Result<partition::SymPartition, NoPartition> {
     use learn::{GaveUp, Order};
     let most = super::explore::MOST_STATES as u128;
     let mut seen = 0;
     let budget = learn::Budget {
         calls: S_CALL_BUDGET,
         grows_to: 0,
-        cost: false,
+        cost: guard,
         split: false,
     };
     let r = learn::reach_seen(ts, budget, memory, &mut seen).map_err(|why| match why {
         GaveUp::Memory => NoPartition::Memory,
         GaveUp::Count => NoPartition::PastBfs(u128::MAX),
         GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes if seen > most => NoPartition::PastBfs(seen),
-        GaveUp::Budget | GaveUp::Cost | GaveUp::Nodes => NoPartition::Limit,
+        GaveUp::Cost => NoPartition::Cost,
+        GaveUp::Budget | GaveUp::Nodes => NoPartition::Limit,
         GaveUp::Inexact | GaveUp::OutOfDomain | GaveUp::Class => {
             NoPartition::Bug(format!("{why:?}"))
         }
@@ -321,14 +346,18 @@ pub(crate) fn s_partition(
     }
     let count = r.count;
     let order = r.order;
-    let got = match partition::refine(r, cells, is_rise, most_blocks) {
+    let most_made = match guard && count <= S_GUARDED_STATES {
+        true => usize::try_from(count / S_STATES_PER_NODE).unwrap_or(usize::MAX) + S_NODE_SLACK,
+        false => usize::MAX,
+    };
+    let got = match partition::refine_within(r, cells, is_rise, most_blocks, most_made) {
         // A refinement past its node cap or its pool in the bindings' order runs again in the
         // actions' (`learn::Order`).
         Err(partition::Stop::Nodes | partition::Stop::Memory) if order == Order::Bindings => {
             let refine = learn::refinement();
             let again = learn::reach_in(ts, budget, refine, Order::Actions, memory, &mut seen);
             match again {
-                Ok(r) => partition::refine(r, cells, is_rise, most_blocks),
+                Ok(r) => partition::refine_within(r, cells, is_rise, most_blocks, most_made),
                 Err(GaveUp::Memory) => Err(partition::Stop::Memory),
                 Err(_) => Err(partition::Stop::Nodes),
             }
@@ -339,10 +368,28 @@ pub(crate) fn s_partition(
 }
 
 /// The fewest states of S, counted by the engine, past which `Classes::of` reads the partition
-/// off the engine's set instead of an explicit run. The largest S of a sample at its `// expect`
-/// flags has 2,153,635 states (clinic-ops), so no sample takes the symbolic route, whose class
-/// numbers and representatives differ from explicit BFS's (owner decision, 2026-12-06).
-const S_SYMBOLIC_STATES: u128 = 4_000_000;
+/// off the engine's set instead of an explicit run, under the cost guard
+/// (`s_partition_within`). Explicit BFS of S runs to this many states first, and an S within
+/// it stays explicit: below it the engine's fixed cost, a few to 30 ms an S on the samples,
+/// is about what explicit BFS of the whole S costs (docs/design/symbolic-engine.md, "Which
+/// route an S takes").
+const S_SYMBOLIC_STATES: u128 = 50_000;
+
+/// The most states of an S the cost guard holds. An S the guard stops runs explicitly up to
+/// this many states, and past them takes the symbolic route unguarded, as every S past them
+/// did before the guard was added (`Classes::of`).
+const S_GUARDED_STATES: u128 = 4_000_000;
+
+/// `S_GUARDED_STATES`, or at least the threshold `s_symbolic_states()` reads.
+pub(crate) fn s_guarded_states() -> u128 {
+    S_GUARDED_STATES.max(s_symbolic_states())
+}
+
+/// The refinement's cost guard: the map stores may make one node per `S_STATES_PER_NODE`
+/// states, and `S_NODE_SLACK` more. On the samples the S the route won on made 0.2 to 0.6
+/// nodes a state, the S it lost on 2 to 650.
+const S_STATES_PER_NODE: u128 = 2;
+const S_NODE_SLACK: usize = 50_000;
 
 /// `S_SYMBOLIC_STATES`, or the count `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE` names: a check of A1
 /// forces the route onto the samples' S with `0`.

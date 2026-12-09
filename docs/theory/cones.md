@@ -1584,11 +1584,13 @@ the tests count one cone's cells and keep a cone below the budget, and none make
 <!-- constrained-by #the-reduction-by-an-independent-sub-lifecycle -->
 
 **A30.** `Classes::of` runs `X` explicitly under a state cap of `S_SYMBOLIC_STATES`
-(4,000,000 states, `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE` moves it). An `X` within the cap is
+(50,000 states, `RDRA_ISH_SYMBOLIC_PARTITION_ABOVE` moves it). An `X` within the cap is
 partitioned from its run as above. An `X` that reaches the cap goes to the symbolic engine
 (`reduce/partition/symbolic.rs::Classes::symbolic`), and when the engine finishes `X` and the
-refinement finishes, its classes are read off the engine's set (`::of_symbolic`); otherwise `X`
-runs again explicitly without the cap. The rule reads counts alone, so it takes the same route
+refinement finishes, both within their cost guard (`symbolic::s_partition_within`), its classes
+are read off the engine's set (`::of_symbolic`). An `X` the guard stops runs explicitly under a
+cap of `S_GUARDED_STATES` (4,000,000 states), and one that reaches it takes the route again
+unguarded; otherwise `X` runs again explicitly without the cap. The rule reads counts alone, so it takes the same route
 on every machine. An `X` the engine or the refinement gives up on at a limit after its set
 passed `MOST_STATES` states, or whose set passes the run's state cap, reduces nothing, as its explicit run would stop there; an `X` the engine
 finishes past `MOST_STATES` states within the state cap takes the route. On either route the

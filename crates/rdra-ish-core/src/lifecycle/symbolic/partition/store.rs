@@ -225,6 +225,9 @@ pub(super) struct Maps {
     /// The bytes of the boxed keys of `unique`.
     keys: u64,
     slot: Option<Slot>,
+    /// The most nodes the store holds: `NODE_CAP`, or fewer under the cost guard of
+    /// `refine_within`.
+    pub(super) cap: usize,
 }
 
 impl Maps {
@@ -239,7 +242,19 @@ impl Maps {
             over: false,
             keys: 0,
             slot: meter.map(|m| m.slot(Part::Partition)),
+            cap: NODE_CAP,
         }
+    }
+
+    /// This store, holding at most `cap` nodes, `NODE_CAP` at the most.
+    pub(super) fn capped(mut self, cap: usize) -> Maps {
+        self.cap = cap.min(NODE_CAP);
+        self
+    }
+
+    /// Whether the store stopped at a cap below `NODE_CAP`: the cost guard's.
+    pub(super) fn costly(&self) -> bool {
+        self.over && self.cap < NODE_CAP && self.lvl.len() >= self.cap
     }
 
     /// The bytes the store holds once it holds one node more of `d` children.
@@ -267,7 +282,7 @@ impl Maps {
         if let Some(n) = self.unique.get(&self.scratch[..]) {
             return *n;
         }
-        if self.lvl.len() >= NODE_CAP {
+        if self.lvl.len() >= self.cap {
             self.over = true;
             return ZERO;
         }

@@ -4,6 +4,16 @@
 
 use super::*;
 
+/// Why `Classes::symbolic` gave no classes, and so how S runs instead.
+pub(super) enum Fallback {
+    /// The cost guard stopped the engine or the refinement: S runs as the route's next stage
+    /// says (`Classes::of`).
+    Cost,
+    /// S runs explicitly without a cap. `crowded`: the pool refused the engine within its
+    /// room, which others held, so the classes of the explicit run are not to be cached.
+    Explicit { crowded: bool },
+}
+
 impl Classes {
     /// The classes of S read off the engine's set (`of_symbolic`), when the engine finishes S,
     /// counts more than `above` states, and the refinement finishes; `Err` otherwise, and S
@@ -20,20 +30,20 @@ impl Classes {
         sub: &TransitionSystem,
         above: u128,
         caps: Caps,
-    ) -> Result<(Classified, bool), bool> {
+        guard: bool,
+    ) -> Result<(Classified, bool), Fallback> {
         use crate::lifecycle::symbolic::{self, NoPartition};
         let cells = key_cells(ext, sub);
         let started = std::time::Instant::now();
         let most_blocks = TLA_CELL_BUDGET / ext.obs_local.len().max(1);
         let (got, seen) = crate::memory::watch(|| {
-            symbolic::s_partition(
+            symbolic::s_partition_within(
                 sub,
                 &cells,
                 &ext.rise,
-                above,
-                caps.states as u128,
-                most_blocks,
+                (above, caps.states as u128, most_blocks),
                 caps.memory,
+                guard,
             )
         });
         let refined = started.elapsed();
@@ -68,16 +78,20 @@ impl Classes {
                         symbolic::last_held()
                     );
                 }
+                let explicit = |crowded| Err(Fallback::Explicit { crowded });
                 return match why {
                     NoPartition::OverCap(_) => Ok((Classified::Nothing, true)),
                     // The explicit run of S stops at `MOST_STATES`, and the cone runs unreduced
                     // (`Classes::of`), but up to `H` under `--symmetry always`, whose run of S
                     // may end.
                     NoPartition::PastBfs(_) if !caps.s_up_to_h => Ok((Classified::Nothing, true)),
-                    NoPartition::PastBfs(_) => Err(false),
+                    NoPartition::PastBfs(_) => explicit(false),
                     NoPartition::TooLarge => Ok((Classified::TooLarge, false)),
-                    NoPartition::Memory => Err(seen.crowded),
-                    NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => Err(false),
+                    NoPartition::Memory => explicit(seen.crowded),
+                    NoPartition::Cost => Err(Fallback::Cost),
+                    NoPartition::Limit | NoPartition::Small(_) | NoPartition::Bug(_) => {
+                        explicit(false)
+                    }
                 };
             }
         };
@@ -255,6 +269,7 @@ impl Classes {
             Ok(sym) => sym,
             Err(
                 NoPartition::Limit
+                | NoPartition::Cost
                 | NoPartition::Small(_)
                 | NoPartition::OverCap(_)
                 | NoPartition::TooLarge
