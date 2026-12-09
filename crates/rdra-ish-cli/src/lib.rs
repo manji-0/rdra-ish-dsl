@@ -312,6 +312,7 @@ where
             check,
             verus,
             adapter,
+            pbt,
         } => {
             if seal && !matches!(lang, Some(cli::CodegenLang::Ts) | None) {
                 use clap::CommandFactory;
@@ -319,6 +320,15 @@ where
                     .error(
                         clap::error::ErrorKind::ArgumentConflict,
                         "--seal is for --lang ts only",
+                    )
+                    .exit();
+            }
+            if pbt.is_some() && !matches!(lang, Some(cli::CodegenLang::Ts)) {
+                use clap::CommandFactory;
+                Cli::command()
+                    .error(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        "--pbt is for --lang ts only",
                     )
                     .exit();
             }
@@ -350,6 +360,7 @@ where
                 probe,
                 verus: verus.as_deref(),
                 adapter,
+                pbt: pbt.as_deref(),
             })?
         }
 

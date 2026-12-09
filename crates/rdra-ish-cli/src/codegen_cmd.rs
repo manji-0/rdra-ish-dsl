@@ -98,6 +98,8 @@ pub(crate) struct CodegenArgs<'a> {
     pub verus: Option<&'a Path>,
     /// Print the model adapter in place of the domain code (`--adapter`).
     pub adapter: bool,
+    /// Also write the fast-check property test to this file (`--pbt`).
+    pub pbt: Option<&'a Path>,
 }
 
 pub(crate) fn lang_of(lang: CodegenLang) -> Lang {
@@ -168,7 +170,47 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
     if let Some(dir) = args.verus {
         write_verus(dir, &loaded.model, generated.domain.as_ref())?;
     }
+    if let (Some(path), Some(out)) = (args.pbt, args.out) {
+        write_pbt(path, out, generated.domain.as_ref())?;
+    }
     Ok(())
+}
+
+/// Writes the property test of `--pbt` to `path`, importing the domain module `out` from the
+/// same directory, or says why the model is outside the prototype.
+fn write_pbt(path: &Path, out: &Path, domain: Option<&DomainModel>) -> Result<()> {
+    let Some(domain) = domain else {
+        bail!("--pbt needs the TypeScript code");
+    };
+    let dir = |p: &Path| {
+        let parent = p.parent().filter(|d| !d.as_os_str().is_empty());
+        dunce::canonicalize(parent.unwrap_or(Path::new("."))).ok()
+    };
+    if dir(path) != dir(out) {
+        bail!("--pbt: put the test in the directory of -o, which it imports");
+    }
+    let name = out
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let text = match rdra_ish_emit::codegen::ts_pbt::generate(domain, &format!("./{name}")) {
+        Ok(pbt) => {
+            for line in &pbt.left_out {
+                eprintln!("warning: --pbt leaves out {line}");
+            }
+            pbt.text
+        }
+        Err(reasons) => {
+            for r in &reasons {
+                eprintln!("  {r}");
+            }
+            bail!(
+                "--pbt does not cover this model ({} reason(s) above); the ordinary output is unaffected",
+                reasons.len()
+            );
+        }
+    };
+    write_file(path, &text)
 }
 
 /// Writes the Verus crate of `--verus` into `dir`, or says why the model is outside it.

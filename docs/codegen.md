@@ -278,6 +278,11 @@ code: `ModelState`, `Call`, and `ModelAdapter` (`reset`, `seed`, `observe`, `inv
 optionally `prepare` and `commit`). It runs the same traces and reports differences in the
 same words. See [The model adapter](./cli-reference.md#the-model-adapter).
 
+`codegen --lang ts ... --pbt <FILE>` (experimental) writes, beside the domain code, a
+property test for fast-check that runs the traces and then generated calls with several
+rows per entity against a model port built from the core. See
+[the design study](./design/pbt-conformance.md).
+
 ### The Verus crate
 
 `--lang rust --verus <DIR>` writes, beside the ordinary Rust output, a crate checked with
@@ -471,6 +476,10 @@ that `check` and `verify` explore:
   and `check --code`.
 - `codegen_contract.rs`: a snapshot of the TypeScript declarations the compatibility contract
   covers.
+- `codegen_pbt.rs` (experimental `--pbt`): the domain module is unchanged, the model port
+  passes its traces, and a fault `check --code=run` passes fails a generated case. Its Node
+  part needs fast-check in `RDRA_FAST_CHECK`, and skips without it unless
+  `RDRA_REQUIRE_FAST_CHECK=1`.
 - `codegen_verus.rs`: the Verus crates verify, reject a broken rule or core, and agree with
   BFS. It needs `verus` on `PATH`, and skips without it unless `RDRA_REQUIRE_VERUS=1`.
 

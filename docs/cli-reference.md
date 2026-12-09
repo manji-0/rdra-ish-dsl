@@ -2283,7 +2283,7 @@ finish.
 ```
 rdra-ish codegen <INPUTS...> --lang ts|rust|go [-o <FILE> | --check <FILE>] [--package <NAME>]
                  [--allow-failing] [--conformance <FILE> [--conformance-states <N>] [--adapter]]
-                 [--seal] [--verus <DIR>]
+                 [--seal] [--verus <DIR>] [--pbt <FILE>]
 rdra-ish codegen <INPUTS...> --format json [-o <FILE>] [--allow-failing]
 rdra-ish codegen <INPUTS...> --code
 rdra-ish codegen <INPUTS...> --probe
@@ -2313,6 +2313,7 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 | `--seal` | off | `--lang ts` only (else exit 2): each state type gets a property keyed by an unexported `unique symbol`, so code outside the module cannot write a state as an object literal (TS2741). A type assertion still gets around it. |
 | `--check <FILE>` | none | Generate again and compare with `FILE` instead of printing. Not with `-o`. With `--conformance <TRACES>`, also compares the traces by hash. |
 | `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--seal` or `--verus`. |
+| `--pbt <FILE>` | none | Experimental, `--lang ts` only (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test for fast-check: a model port built from the core, then generated calls with two rows per entity, each checked by `conform`. The domain code does not change. Actions whose functions take related rows, and steps of split use cases, are left out with a warning. Not with `--code`, `--probe`, `--check`, `--seal`, `--adapter` or `--verus`. See [the design](./design/pbt-conformance.md). |
 | `--verus <DIR>` | none | Experimental, `--lang rust` only (else exit 2). Also write to `DIR` a Verus crate in which a modified core is checked against the verified model for any number of rows: check it with `verus DIR/main.rs`. The ordinary output does not change. Covers `Enum`, `Bool` and key columns, conditions with quantifiers and counts, creates and deletes; on another model it writes the ordinary output, prints one line per reason, and exits 1. Not with `--code`, `--probe`, `--check` or `--conformance`. See [the design](./design/verus.md). |
 
 **Exit codes.** `0` when written or matched; `1` when `check` fails (without

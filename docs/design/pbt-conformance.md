@@ -1,0 +1,408 @@
+# Conformance by property-based testing: fast-check over the generated core
+
+<!-- derived-from ../codegen.md#the-conformance-port-harness-and-traces -->
+<!-- constrained-by ../codegen.md#what-a-conformance-run-shows -->
+<!-- constrained-by ../codegen.md#what-is-not-checked -->
+<!-- constrained-by ./algebraic-codegen.md#the-agent-contract -->
+
+Status: design study and prototype. The prototype is `codegen --lang ts --conformance
+<TRACES> -o <FILE> --pbt <FILE>`, experimental, TypeScript only. Rust (proptest with
+proptest-state-machine) and Go (`pgregory.net/rapid` state machines) are not started.
+Measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21.
+
+## Summary
+
+**The traces check a service at one row created per entity, and on the larger samples
+only up to a state cap. A model-based property test adds cases past that bound: two or
+more rows of an entity, and longer call sequences. Each case is shrunk to a short
+counterexample. The prototype finds four planted faults that `check --code=run` passes
+(the traces and their mutant self-check), each in at most 20 generated cases. It keeps the
+core free of dependencies and reuses the harness's comparison unchanged.**
+
+The shape the prototype validates:
+
+- **Model: a reference port generated from the core.** `ModelPort` implements the
+  conformance port over an in-memory store. Its `prepare*` loads rows by id (`NotFound`
+  when one is missing), checks a triggered use case's event, and calls the generated
+  dispatcher or function. Its `commit*` applies `<Result>.writes(...)` in one step: every
+  row must still be what its `expected` names, or nothing is written and the call is
+  `NotEnabled`. The model's code is the core's own transition functions. Only the store
+  around them is new generated code.
+- **Comparison by the existing harness.** A generated case is written as a traces file.
+  It holds the seed (`T`/`R`/`G`) and, for every step, the model's answer: `C` with the
+  state reached, `X` with the refusal kind, or `I` for an interleaved commit the model
+  refuses. The domain module's own `conform` runs the service along it. The rules for
+  what counts as a difference are therefore the traces' rules, word for word. A shrunk
+  counterexample is a traces file, which `conform` replays.
+- **The exhaustive traces run first.** `pbt()` runs the traces file through `ModelPort`
+  first, as a self-check of the oracle at the traces' bound. It then runs them through the
+  service, and only then the generated cases. A fault the traces show stops the run
+  before any case is generated.
+- **Separate and opt-in.** `--pbt` writes a second file that imports the domain module
+  and `fast-check`. The domain module is byte for byte the same with and without the flag.
+
+The trust gap is real but narrow. Beyond the traces' bound, the oracle is the core plus
+the generated store code (about 60 lines, an **estimate** from the prototype), not the
+model. [Attributing a
+failure](#attributing-a-failure-service-or-core) proposes a sound replay through
+`TransitionSystem::replay` at the number of rows the counterexample uses. It costs one
+step check per call and no BFS.
+
+## What exists today
+
+<!-- constrained-by ../codegen.md#the-model-adapter -->
+<!-- constrained-by ./conformance-stream.md#what-this-does-not-fix-clinic-ops -->
+
+- `codegen --conformance` writes a traces file from a BFS at `check`'s bounds (one row
+  created per entity, `Int 0..5`). The file holds every move of a printed use case, the
+  refused calls of the states it reaches (up to 64 bindings a state, and none on existing
+  rows once the BFS stops at its cap), and interleaved commits of moves that write the
+  same row. The harness `conform` drives a fresh port per trace and compares the
+  store, cut down to the tracked columns, after every call.
+- The traces BFS stops at `--conformance-states` (65,536 by default). On clinic-ops, at the
+  cap, it tries only 48 refused calls and never runs 22 use cases
+  ([What is not checked](../codegen.md#what-is-not-checked)).
+  [The stream study](./conformance-stream.md) shows that removing the cap does not make
+  clinic-ops complete at 4 GiB.
+- [#439](https://github.com/manji-0/rdra-ish-dsl/issues/439) defines the bounded claim
+  (H1 to H5) and [#590](https://github.com/manji-0/rdra-ish-dsl/issues/590) proposes the
+  stream. This design changes neither: it adds cases past their bound.
+- `check --code=run` checks the traces themselves with mutant traces
+  ([the self-check](./code-check.md#the-self-check-by-mutant-traces)). The self-check
+  also catches some faults that need two rows. A service that runs a call on the first
+  order whatever its id (`ignore-id`) passes the traces, but survives the absent-row
+  mutant, which fails the run with `CodeMutantSurvived`.
+- `codegen_equivalence.rs` holds the IR functions to the BFS on reached states.
+  `codegen_differential.rs` runs the printed Rust and Go on every move. Neither looks past
+  one row per entity.
+- [The agent contract](./algebraic-codegen.md#the-agent-contract) planned item 5 as
+  properties for fast-check, proptest or rapid. Item 5 landed as rule checks in the core
+  and the harness instead, so that the output builds with no test library. This design
+  keeps that: the property test is a separate file.
+
+What a service can get wrong that the traces cannot show:
+
+- **Anything that needs two rows of an entity.** Examples: a call that names a second
+  order but runs on the first, an update keyed by the parent instead of the row, a
+  uniqueness the model does not have, or two rows confused by a shared value.
+- **Anything past the longest trace.** At one row per entity, a trace is at most as long
+  as one lifecycle. A fault that shows only after the sixth commit is out of reach.
+- **Anything past the cap.** This applies on large models.
+
+## Design
+
+### Commands and the model
+
+A **step** is one of three kinds. The weights are 4, 4 and 1 by default.
+
+| Step | Generated as | What the model makes of it |
+|---|---|---|
+| `call` | an action and one value per argument, from the [value domains](#argument-values) | `C <state> <call>` if the model runs it, else `X <kind> <call>` |
+| `enabled` | a natural number `n` | the `n mod k`-th of the `k` calls the model runs in the current state (enumerated, each tried on a copy of the model); nothing if `k = 0` |
+| `interleave` | two calls | prepare the first, run the second, commit the first: `I` if the model refuses the late commit; the two calls one after the other if the accepted late commit amounts to that; else the second call alone |
+
+fast-check's generator cannot see the model state, so a `call` step is often refused. That
+is useful in itself, because refusals are half of what the traces check. The `enabled` step
+is how the design meets the brief "generate only calls the core says are enabled". It is
+resolved against the model when the case runs, and it shrinks like any number. A pick is
+tried on a copy of the model through prepare and commit, since a call whose prepare
+passes can still fail its commit (a created id that exists). The fault that needs six
+commits (`long-history`) shows what the step buys. With `call` and `interleave` steps
+only, at up to 12 steps, no seed of 50 found it within 300 cases. With `enabled` steps
+tried by prepare alone, 10 of 50 found it. With the full run on a copy, at up to 24 steps
+of fast-check size `medium` (the defaults), all 50 found it.
+
+A case is `(seed, steps)`: a seed drawn from the traces file and up to 24 steps (fast-check
+size `medium`). `ModelPort` is seeded through `conform` itself, from a one-trace traces
+text made of the seed's `R` lines. The harness's own parser therefore builds the typed
+seed, and its seeding check (H3) runs on the model too.
+
+fast-check's `Command` API (`fc.commands` and `asyncModelRun`) is not used. It would make
+the comparison step by step in generated code, a second copy of what `conform` already
+does. An array of plain steps gives the same shrinking: fast-check drops steps and
+shrinks each step's values.
+
+### Argument values
+
+Each argument takes values from a small domain that is derived from the model. The traces
+spell these values the same way.
+
+- **Ids of rows the call loads:** the ids of `slots` rows of that entity (`k·100 + 1 ..`,
+  the traces' banding) plus one id no row has. `slots` is 2 by default.
+- **Ids of created rows, and event payload ids:** the `slots` ids.
+- **Enums and choices:** every value.
+- **`Int`:** `0..=5`, `check`'s domain.
+- **`Bool`:** both values.
+- **Other scalars:** the two values the traces' generator uses (`s0`, `s1`;
+  `2026-01-01` and `2026-01-02`).
+- **Nullable inputs:** the domain values, plus `~`.
+
+Each entity has its own id band, so an id read for the wrong entity finds no row, as in
+the traces. Because ids come from a few slots, each call is likely to name an existing
+row, and `slots = 2` already reaches two rows of an entity. For the `enabled` step, an
+action whose argument domains multiply to more than 256 combinations is enumerated over
+its ids and choices only, with the other values at their first.
+
+### Refusal kinds
+
+The traces' rules apply. A refusal must have the model's kind, with one exception. When a
+call loads several rows and one is missing, `NotFound` is written as `-` (any kind),
+because a service may load the rows in another order. As in the traces, a `StoreFailed`
+from the service is always a failure.
+
+### Ids are created at most once
+
+At one row per entity, the model never creates a row whose id it deleted: a slot is
+created once. `ModelPort` keeps the same rule. A delete leaves the id in a set, and a
+later create of it is refused with any kind (`-`), as the traces write it. Without this, the model port failed ec-site's traces at
+`AddToCart` after `RemoveCartItem` (`X - AddToCart 1 701 101 0`). The set is not part of
+the snapshot. A seed at a reached state therefore forgets earlier deletes, and there the
+model port is more permissive than the model (see [the trust gap](#the-trust-gap)).
+
+### What the prototype leaves out
+
+Two kinds of action are left out, each with one stderr warning and one header line. The
+model port rejects them with `Unimplemented`, so `conform` stops those traces, and no
+generated case calls them.
+
+- **A function that takes a list of related rows** (`.has`, `.none`, counts). The service
+  loads the list, and the model port would need the relation to load it. Three clinic-ops
+  actions are left out for this reason.
+- **A step of a use case split into transactions** (run marks). These are
+  `CheckInPatient_1` and `CheckInPatient_2` in clinic-ops. The model port holds marks as
+  they were seeded.
+
+Both kinds are mechanical to add. The relation is in the IR, and the marks have the same
+put and delete shape as rows.
+
+## What H1 to H5 become
+
+<!-- constrained-by ../codegen.md#what-a-conformance-run-shows -->
+
+A generated case is a traces file, so each hypothesis keeps its meaning per case. What a
+passing property run claims is different:
+
+- **H1, the service answers from the tracked columns and the call alone.** The run tests
+  H1 directly. Every case reaches states with several rows, which the traces cannot reach.
+  This is where the property adds the most.
+- **H2, every reachable call is tried.** A property run cannot claim H2 at any bound. H2
+  stays with the traces, which run first. The property adds a sample of the states past
+  the traces' bound, not an enumeration of them.
+- **H3, `seed` and `snapshot` reach the real store.** The run tests H3 on every case, and
+  on the model port as well.
+- **H4, one call one transaction, every write through the port.** Unchanged. Interleaved
+  commits on two rows are generated, but rarely refused: about 0.03 per case on the
+  fixture. The traces still carry H4.
+- **H5, the rules read tracked columns only.** Unchanged.
+- **New, H6p: the model port is the model past the traces' bound.** Beyond one row per
+  entity, the oracle is the core's functions plus the generated store (load by id, the
+  `expected` check, the deleted-id set). The traces check that store at their bound. The
+  next section covers what lies past it.
+
+A passing run should print: "the traces: bounded conformance (as today); then N generated
+cases at `slots` rows per entity and up to 24 steps, seed S: no difference from the model
+port". A seed is printed on every run, so that a failure can be reproduced.
+
+## The trust gap
+
+The model port is checked by the traces at one row per entity. Past that bound it can
+differ from the model in four ways.
+
+1. **Rules over several rows** (uniqueness, counts, quantifiers over related rows). These
+   are obligations, not core code, so the core lets through a call the model refuses.
+   Actions whose functions take related rows are left out, so the remaining risk is a
+   uniqueness or `forbidden` rule over two rows. In that case the model refuses, the model
+   port runs the call, and so does a service that also skips the rule. The property then
+   misses the fault. It never reports a false failure for it.
+2. **Bound artifacts.** The model's slots and the deleted-id rule are encoded as described
+   above. A seed at a reached state loses its tombstones.
+3. **The order of checks.** NotFound before the event, the event before the state, as the
+   reference services do. A service that checks in another order differs only in the
+   refusal kind, and only for calls that break two preconditions at once.
+4. **A bug in the generator.** This risk is shared with every generated file.
+   `codegen_pbt.rs` and the model port's own run of the traces guard against it.
+
+Cases 1 and 2 can make the model port more permissive than the model, which hides faults.
+Case 3 can report a difference that the model would not.
+
+### Attributing a failure: service or core
+
+When the property fails, the shrunk counterexample is a traces file of about 1 to 8 calls
+from a seed. Four options were considered:
+
+| Option | Cost | Sound? |
+|---|---|---|
+| A. Trust the model port | none | no: open for cases 1 to 3 above |
+| B. Regenerate the traces at `--instance-count k` (k = rows the case uses) and run the model port through them | one BFS at k; ec-site and the fixture are small, clinic-ops at k=2 is out of reach | yes, where the BFS completes |
+| C. **Replay the counterexample through the model's step relation** (`rdra-ish codegen --replay <case.txt>`) | linear in the case's length: one `moves()` per step | yes, for `C`, `X` and `I` steps |
+| D. Run the property with rdra-ish as the oracle over a socket | a server mode, plus a round trip per call | yes, but it is the stream design under another name |
+
+**Recommended: C.** `TransitionSystem::replay` (`crates/rdra-ish-core/src/lifecycle/trace.rs`)
+already checks that a sequence of states joined by actions is a path of the model. It
+checks each step with the same `moves()` the BFS uses, from an initial state. TLC
+counterexamples use it today (`tlc_replay.rs`). The command needs four parts:
+
+1. Decode the case's `S`/`A` lines and its `R` seed into `State`s, at `instances = k`,
+   where `k` is the highest slot the case names. Ids map back to `(entity, slot)` by the
+   band.
+2. For each `C`, find the move of that action at those slots, and check that it reaches
+   the decoded state. For each `X`, check that no such move exists; the kind comes from the
+   core's `refusal_kind`, which the traces generator already has. For `I`, check the second
+   call, and that the first call's write set conflicts.
+3. A seed at a reached state is not initial. It is accepted when it is in the reachable
+   set at `k`. If that BFS is too large, it is accepted under H1 with a note, which is
+   today's rule for seeded traces.
+4. Report the first step where the model and the case disagree. If none disagrees, the
+   service is wrong. If one does, the generated core or store is wrong, and that is a
+   generator bug to report.
+
+The **estimate** is about 300 lines of Rust in `rdra-ish-cli`, 2 to 3 days, reusing
+`conformance::Cx` for value decoding. The model of the case is concrete, so no search is
+needed. The prototype does not include it.
+
+## Measurements
+
+The planted faults run against the TypeScript reference service of the harness tests
+(`tests/fixtures/codegen/ts_service/order_service.ts` around `conformance.rdra`). Its
+eight `FAULT` values are the ones the harness tests use, `ignore-id` among them (a call
+on an order runs on the first order). Four more are planted in a subclass,
+`ts_service/pbt_faults.ts`, and `ts_service/pbt_measure.ts` is the script that made the
+table:
+
+- `cancel-by-customer`: Cancel writes every order of the customer.
+- `one-order-per-customer`: Place refuses a second order of a customer.
+- `idempotency-by-time`: a Pay whose time equals another order's payment time is taken as
+  a retry, so it returns success and writes nothing.
+- `long-history`: every commit after the fifth fails.
+
+Each fault ran over 50 fast-check seeds of up to 300 cases. The traces were skipped for
+the property column, so that the property's own time to find a fault shows. The
+`check --code=run` column is the whole run of a `[code.ts]` project around the service:
+the traces, then the mutant self-check.
+
+| Fault | Traces | `check --code=run` | Found by the property | Cases to find (p50 / p90 / max) | Shrunk case, calls (p50 / max) |
+|---|---|---|---|---|---|
+| none | pass | pass | 0 / 50 | | |
+| `skip-core` | fail, trace of 6 calls | fail | 50 / 50 | 1 / 2 / 3 | 2 / 3 |
+| `drop-row` | fail, 8 | fail | 50 / 50 | 2 / 4 / 7 | 3 / 4 |
+| `accept-disabled` | fail, 10 | fail | 50 / 50 | 3 / 9 / 16 | 4 / 6 |
+| `unconditional` | fail, 1 | fail | 50 / 50 | 3 / 10 / 22 | 2 / 6 |
+| `missing-not-enabled` | fail, 1 | fail | 50 / 50 | 1 / 3 / 4 | 1 / 1 |
+| `store-fails` | fail, 1 | fail | 50 / 50 | 3 / 12 / 22 | 2 / 3 |
+| `constant-observe` | fail, 3 | fail | 50 / 50 | 1 / 2 / 3 | 1 / 1 |
+| `ignore-id` | pass | fail (`CodeMutantSurvived`, absent-row mutant) | 50 / 50 | 1 / 2 / 4 | 2 / 5 |
+| **`cancel-by-customer`** | **pass** | **pass** | 50 / 50 | 3 / 7 / 8 | 4 / 8 |
+| **`one-order-per-customer`** | **pass** | **pass** | 50 / 50 | 1 / 2 / 4 | 2 / 4 |
+| **`idempotency-by-time`** | **pass** | **pass** | 50 / 50 | 5 / 13 / 18 | 4 / 6 |
+| **`long-history`** | **pass** | **pass** | 50 / 50 | 3 / 9 / 20 | 6 / 7 |
+
+- The traces find every fault they can see at the first failing trace, in 0.1 ms. The
+  property finds the same faults within 22 cases. **The traces stay the fast,
+  deterministic first gate.**
+- The four faults `check --code=run` passes are each found within 20 cases by every
+  seed, and so is `ignore-id`, which only the self-check flags (as a weak trace, not as the
+  fault itself). Their shrunk counterexamples are 2 to 8 calls long. The traces' failing traces are 1 to 10
+  calls long. Shrinking does not always reach the minimum: `cancel-by-customer` needs
+  3 calls (place two orders, cancel one), and the shrunk cases have a median of 4 and up
+  to 8.
+- **Time.** On the in-memory reference service, 300 passing cases take 43 ms (about
+  0.14 ms a case), and the traces 1.5 ms. With a database at an assumed 100 µs per call
+  and about 10 calls per case, 300 cases would take about 0.3 s. Shrinking costs a few
+  dozen extra cases.
+
+The domain samples have no TypeScript service in the repository. On ec-site and
+clinic-ops, the model port is the service under test, with one generic fault planted in a
+subclass. This tests the generator's coverage of a domain model, not how well the
+property finds bugs.
+
+| Sample | Model port vs its traces | 200 cases, clean | `ignore-id` (the traces pass) | `unconditional` | `first-write` (stores only the first row) |
+|---|---|---|---|---|---|
+| ec-site (11 actions, BFS complete at 54 states) | passes 430 calls, 186 refusals | 0.25 s | found by 20 / 20 seeds, p50 8 cases, shrunk ≤ 5 calls | traces fail; property alone 20 / 20, p50 45 | traces fail; property alone 20 / 20, p50 1 |
+| clinic-ops (`--conformance-states 4096`, 5 of 90 actions left out) | passes 56,120 calls | 4.3 s | 20 / 20, p50 6 cases, ≤ 5 calls | traces fail; property alone 10 / 10, p50 3 | traces fail; property alone 20 / 20, p50 1 |
+
+Shape of the generated cases, from 300 samples at the defaults:
+
+| Sample | Calls run per case | Refused per case | Most calls run in a case | Cases with two rows of an entity |
+|---|---|---|---|---|
+| fixture | 3.9 | 5.8 | 8 (every commit 2 rows allow) | 234 / 300 |
+| ec-site | 5.4 | 5.7 | 21 | 164 / 300 |
+| clinic-ops | 5.2 | 5.9 | 15 | 174 / 300 |
+
+**Cost on clinic-ops.** The model's run of the traces, 9.5 MB at a cap of 4,096 states,
+takes about 0.5 s. The `enabled` step enumerates the calls of about 85 actions on a copy
+of the model each time, which is most of the 4.3 s. At the default cap, the traces file is
+226 MB and `pbt()` holds it as lines: 0.7 GB for the generator, and more for Node. The
+property should take the traces as a stream, as `conform` does.
+
+## Coverage trade-offs
+
+- **Completeness against reach.** The traces prove H2 at one row and none past it. The
+  property samples past it and proves nothing about any bound. Neither replaces the other.
+  The order is: the traces first, the property second.
+- **Seeds.** Cases start at the traces' seeds, which are model-reachable states with one
+  row per entity. A second row appears only when a case creates it. Entities that no use
+  case creates, such as Customer, keep one row. A seed widened to `slots` rows of such
+  entities, read from the initial state at `instances = slots`, would also reach "two
+  customers". It needs the Rust side to print that seed.
+- **Slots.** Two slots reach every two-row fault here. Three slots make each call less
+  likely to hit an existing row. `slots` is an option.
+- **Interleavings.** Random pairs rarely touch the same row: 0.03 refused interleavings per
+  case. A pair drawn from the enabled calls that write one row would test H4 better. The
+  traces already cover it at one row.
+- **Determinism.** A run prints its seed, and `RDRA_PBT_SEED` reproduces it. A CI gate
+  should pin the seed and the run count, as `codegen_pbt.rs` does (seed 7, 100 cases), or
+  report a new seed on each run for exploration only.
+
+## Alternatives considered
+
+- **fast-check `examples` holding the traces.** This would run each trace as a property
+  case, so every trace would also be shrunk and counted against `numRuns`. Running
+  `conform` over the file is the same check, needs no translation, and keeps the traces'
+  report.
+- **Properties per rule** (the original plan of item 5: one property per `forbidden` or
+  `invariant`, run against the core). The rule checks already guard the core, and
+  `codegen_equivalence.rs` holds them to the model. A property per rule says nothing about
+  the service. The design tests the service against the core instead.
+- **Comparing in the property** (fast-check `Command.run` compares model and service).
+  This duplicates `conform`, and two comparators drift apart. Rejected.
+- **Exporting the harness's private helpers from the domain module under `--pbt`.** This
+  would change the domain file under the flag. The test reaches only exported names
+  (`conform`, the companions' `parse`, `fromRow`, `writes`), and re-prints the
+  abstraction, which uses no private name.
+- **rdra-ish as the oracle** (option D above). It is sound, but the model is then out of
+  process, as in [the stream](./conformance-stream.md). A design that already has the
+  stream can add random walks to it as a generation strategy, without fast-check.
+
+## The toolchain in CI
+
+The flake's dev shell has Node and tsc but no npm packages. The prototype vendors nothing.
+`codegen_pbt.rs` runs the flag checks and the "domain module unchanged" check always. The
+Node part (tsc `--strict` on the test file, the model port, the reference service, one
+fault the traces miss, one they catch, and the ec-site model port) runs only when
+`RDRA_FAST_CHECK` names a `node_modules` holding fast-check, as it does locally. Otherwise
+it prints `skipped:`. `RDRA_REQUIRE_FAST_CHECK=1` turns the skip into a failure.
+
+To run that part in CI, the flake can fetch the two tarballs (fast-check 4.11.0 and
+pure-rand 8.4.2, which has no dependencies) with `fetchurl` and a hash. It then exports
+their directory as `RDRA_FAST_CHECK` and CI sets the require variable. That is offline
+after the first fetch, with no `npm install` in the build.
+
+## Decisions for the owner
+
+1. **Keep the prototype, and on which terms.** The options are to merge it behind
+   `--pbt` as experimental, as in this PR, or to keep only the design. The numbers support
+   keeping it. Four faults that `check --code=run` passes are each found in at most 20
+   cases, in milliseconds.
+2. **fast-check in CI.** The options are to add the two tarballs to the flake with
+   `fetchurl` and set `RDRA_REQUIRE_FAST_CHECK=1`, or to leave the Node part skipped in CI.
+3. **Attribution.** The options are to build `codegen --replay` (option C, about 2 to 3
+   days) before the property may fail `check --code=run`, or to let it fail now with
+   "service or generator" undecided. The recommendation is C first.
+4. **Where it runs.** The options are a mode of `check --code=run` (`--pbt[=N]`, with a
+   seed printed and a `pbt` key in `[code.ts]`), or only a file the project runs itself.
+5. **Next languages.** If 1 is yes: Rust with proptest and proptest-state-machine (a
+   dev-dependency of the service, not of the core), then Go with
+   `pgregory.net/rapid`. The design is the same: a model port printed in the language,
+   steps written as traces, and the existing `conform` / `Conform`.
+6. **The prototype's gaps.** Should related-row lists and run marks (clinic-ops: 5 of 90
+   actions) be covered before any of the above?

@@ -1,0 +1,316 @@
+//! `codegen --lang ts --conformance <TRACES> -o <FILE> --pbt <FILE>` (experimental,
+//! docs/design/pbt-conformance.md): the property test file it writes beside the domain module.
+//!
+//! Without Node: the domain module is the same with and without `--pbt`, and the flag's limits
+//! (TypeScript only, with `--conformance` and `-o`, in the directory of `-o`).
+//!
+//! With Node, `tsc` and fast-check: on `tests/fixtures/codegen/conformance.rdra` the test file
+//! type-checks under `--strict`; its model port passes the traces; the reference service of
+//! `ts_service/order_service.ts` passes the traces and 100 generated cases at a pinned seed;
+//! the planted fault `cancel-by-customer` (`ts_service/pbt_faults.ts`), which needs two orders
+//! to show and which `check --code=run` passes, fails a generated case, whose shrunk
+//! counterexample `conform` replays; and `skip-core` fails the traces first. On `samples/ec-site` the model port passes its traces and generated cases.
+//!
+//! fast-check is not in the dev shell: `RDRA_FAST_CHECK` names a `node_modules` directory that
+//! holds it (`npm install fast-check@4` anywhere). Without it the Node part is skipped, unless
+//! `RDRA_REQUIRE_FAST_CHECK=1`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+#[path = "common/output.rs"]
+mod output;
+use output::text;
+
+#[path = "common/tools.rs"]
+mod tools;
+use tools::{found_or_skip, tools};
+
+const REQUIRE: &str = "RDRA_REQUIRE_FAST_CHECK";
+
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen")
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("rdra-ish-codegen-pbt-{}", std::process::id()))
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn rdra(args: &[&std::ffi::OsStr]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .args(args)
+        .output()
+        .expect("runs rdra-ish")
+}
+
+/// `codegen --lang ts --conformance` of `model` into `dir`, with `--pbt pbt.ts` when `pbt`.
+fn generate(model: &Path, dir: &Path, pbt: bool) -> Output {
+    let (out, traces, test) = (
+        dir.join("domain.ts"),
+        dir.join("traces.txt"),
+        dir.join("pbt.ts"),
+    );
+    let mut args: Vec<&std::ffi::OsStr> = vec![
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "ts".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ];
+    if pbt {
+        args.extend(["--pbt".as_ref(), test.as_os_str()]);
+    }
+    let output = rdra(&args);
+    assert!(output.status.success(), "{}", text(&output));
+    output
+}
+
+/// The domain module does not change with `--pbt`; the test imports it and names every action.
+#[test]
+fn pbt_leaves_the_domain_module_as_it_is() {
+    let model = fixtures().join("conformance.rdra");
+    let plain = scratch("plain");
+    let with = scratch("with");
+    generate(&model, &plain, false);
+    generate(&model, &with, true);
+    let a = std::fs::read_to_string(plain.join("domain.ts")).unwrap();
+    let b = std::fs::read_to_string(with.join("domain.ts")).unwrap();
+    assert_eq!(a, b, "--pbt changed the domain module");
+    let test = std::fs::read_to_string(with.join("pbt.ts")).unwrap();
+    for line in [
+        "import fc from \"fast-check\";",
+        "import * as d from \"./domain.ts\";",
+        "export class ModelPort {",
+        "  preparePay = async (order: d.OrderId, orderPaidAt: d.DateTime): Promise<d.Result<d.PayOutcome, d.PayError>> => {",
+        "    return d.runPay($ok(d.Order.fromRow($r0 as unknown as d.OrderRow)), orderPaidAt);",
+        "    if (!this.raised(evShipped, [\"shipment_id\"])) return { ok: false, error: { kind: \"NotEnabled\", usecase: \"Send\" } };",
+        "  \"Place\": {",
+        "    args: (k) => [$id(0, k), $slots(100, k), [\"card\", \"cash\"], [\"s0\", \"s1\"]],",
+        "export async function pbt(",
+    ] {
+        assert!(test.contains(line), "no {line:?} in\n{test}");
+    }
+}
+
+/// `--pbt` is TypeScript only, and needs `--conformance` and `-o` in its own directory.
+#[test]
+fn pbt_takes_typescript_with_conformance_and_out() {
+    let dir = scratch("flags");
+    let model = fixtures().join("conformance.rdra");
+    let (traces, out, test) = (dir.join("t.txt"), dir.join("domain.ts"), dir.join("pbt.ts"));
+    let rust = rdra(&[
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "rust".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+        "--pbt".as_ref(),
+        test.as_os_str(),
+    ]);
+    assert_eq!(rust.status.code(), Some(2), "{}", text(&rust));
+    assert!(
+        text(&rust).contains("--pbt is for --lang ts only"),
+        "{}",
+        text(&rust)
+    );
+    let no_out = rdra(&[
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "ts".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "--pbt".as_ref(),
+        test.as_os_str(),
+    ]);
+    assert_eq!(no_out.status.code(), Some(2), "{}", text(&no_out));
+    let elsewhere = dir.join("sub");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let apart = rdra(&[
+        "codegen".as_ref(),
+        model.as_os_str(),
+        "--lang".as_ref(),
+        "ts".as_ref(),
+        "--conformance".as_ref(),
+        traces.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+        "--pbt".as_ref(),
+        elsewhere.join("pbt.ts").as_os_str(),
+    ]);
+    assert_eq!(apart.status.code(), Some(1), "{}", text(&apart));
+    assert!(
+        text(&apart).contains("put the test in the directory of -o"),
+        "{}",
+        text(&apart)
+    );
+}
+
+/// The `node_modules` directory that holds fast-check, or `None` (and a skip) without one.
+fn fast_check() -> Option<PathBuf> {
+    if !found_or_skip(
+        cfg!(unix),
+        "the fast-check project links node_modules, which needs Unix",
+        REQUIRE,
+    ) || !tools(&["node", "tsc"], REQUIRE)
+    {
+        return None;
+    }
+    let dir = std::env::var_os("RDRA_FAST_CHECK").map(PathBuf::from);
+    let found = dir
+        .as_ref()
+        .is_some_and(|d| d.join("fast-check/package.json").is_file());
+    if !found_or_skip(
+        found,
+        "RDRA_FAST_CHECK names no node_modules holding fast-check",
+        REQUIRE,
+    ) {
+        return None;
+    }
+    dir
+}
+
+/// What `run.ts` prints: one JSON line per service it runs.
+const RUNNER: &str = r#"import { readFileSync } from "node:fs";
+import * as d from "./domain.ts";
+import { pbt, ModelPort } from "./pbt.ts";
+
+declare const process: { env: Record<string, string | undefined>; argv: string[] };
+declare const console: { log: (line: string) => void };
+
+const lines = readFileSync("traces.txt", "utf8").split("\n");
+const service = process.env["SERVICE"] ?? "model";
+const make = async (): Promise<() => d.ConformancePort> => {
+  if (service === "model") return () => new ModelPort() as unknown as d.ConformancePort;
+  const m = await import("./pbt_faults.ts");
+  return () => new m.FaultyService() as unknown as d.ConformancePort;
+};
+const newPort = await make();
+const r = await pbt(newPort, lines, { numRuns: 100, seed: 7 });
+const replay = r.counterexample === null ? null : await d.conform(newPort, r.counterexample);
+console.log(JSON.stringify({ failure: r.failure, runs: r.runs, counterexample: r.counterexample, replay: replay === null ? null : replay.ok ? "passed" : replay.error }));
+"#;
+
+const TSCONFIG: &str = r#"{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2022",
+    "module": "nodenext",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true
+  },
+  "files": ["pbt.ts"]
+}
+"#;
+
+/// A project in `dir` for `model`: the generated files, fast-check, the runner.
+fn project(model: &Path, dir: &Path, modules: &Path) {
+    generate(model, dir, true);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(modules, dir.join("node_modules")).unwrap();
+    #[cfg(not(unix))]
+    std::fs::write(dir.join("node_modules.txt"), modules.display().to_string()).unwrap();
+    std::fs::write(dir.join("run.ts"), RUNNER).unwrap();
+    std::fs::write(dir.join("tsconfig.json"), TSCONFIG).unwrap();
+}
+
+/// The runner's JSON line for `service` under `fault`.
+fn run(dir: &Path, service: &str, fault: &str) -> serde_json::Value {
+    let out = Command::new("node")
+        .arg("run.ts")
+        .current_dir(dir)
+        .env("SERVICE", service)
+        .env("FAULT", fault.strip_prefix("pbt:").map_or(fault, |_| ""))
+        .env("PBT_FAULT", fault.strip_prefix("pbt:").unwrap_or(""))
+        .output()
+        .expect("runs node");
+    assert!(out.status.success(), "{}", text(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    serde_json::from_str(stdout.lines().last().unwrap_or_default())
+        .unwrap_or_else(|e| panic!("{e}: {stdout}"))
+}
+
+#[test]
+fn the_property_finds_a_fault_check_code_run_passes() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("conformance");
+    project(&fixtures().join("conformance.rdra"), &dir, &modules);
+    for file in ["order_service.ts", "pbt_faults.ts"] {
+        std::fs::copy(fixtures().join("ts_service").join(file), dir.join(file)).unwrap();
+    }
+    let tsc = Command::new("tsc")
+        .args(["-p", "tsconfig.json"])
+        .current_dir(&dir)
+        .output()
+        .expect("runs tsc");
+    assert!(tsc.status.success(), "{}", text(&tsc));
+
+    let model = run(&dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    let reference = run(&dir, "service", "");
+    assert_eq!(reference["failure"], serde_json::Value::Null, "{reference}");
+    assert_eq!(reference["runs"], 100, "{reference}");
+
+    // Cancel writes every order of the customer: at one order the traces cannot see it, and
+    // `check --code=run` passes it (docs/design/pbt-conformance.md, "Measurements").
+    let ignore = run(&dir, "service", "pbt:cancel-by-customer");
+    let failure = ignore["failure"].as_str().unwrap_or_default();
+    assert!(
+        !failure.is_empty() && !failure.starts_with("traces:"),
+        "{ignore}"
+    );
+    let counterexample = ignore["counterexample"].as_str().unwrap_or_default();
+    assert!(
+        counterexample.starts_with("# rdra-ish conformance traces 5\n"),
+        "{ignore}"
+    );
+    assert!(
+        ignore["replay"]
+            .as_str()
+            .is_some_and(|r| r != "passed" && r.starts_with("traces line")),
+        "the counterexample does not replay: {ignore}"
+    );
+
+    // A fault the traces show stops the run before any generated case.
+    let skip = run(&dir, "service", "skip-core");
+    assert!(
+        skip["failure"]
+            .as_str()
+            .is_some_and(|f| f.starts_with("traces: ")),
+        "{skip}"
+    );
+    assert_eq!(skip["runs"], 0, "{skip}");
+}
+
+#[test]
+fn the_model_port_of_a_domain_sample_passes_its_traces() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("ec-site");
+    project(&repo().join("samples/ec-site"), &dir, &modules);
+    let model = run(&dir, "model", "");
+    assert_eq!(model["failure"], serde_json::Value::Null, "{model}");
+    assert_eq!(model["runs"], 100, "{model}");
+}

@@ -355,6 +355,13 @@ pub(crate) enum Commands {
         /// along the traces. It uses no type of the domain code
         #[arg(long, requires = "conformance", conflicts_with_all = ["code", "probe", "verus", "seal"])]
         adapter: bool,
+        /// [experimental] --lang ts with --conformance and -o: also write to FILE a model-based
+        /// property test for fast-check (docs/design/pbt-conformance.md). The model is the
+        /// generated core over an in-memory store; the test runs the traces, then generated
+        /// calls with several rows per entity, each checked by the harness. FILE goes in the
+        /// directory of -o. The domain code does not change
+        #[arg(long, value_name = "FILE", requires_all = ["conformance", "out"], conflicts_with_all = ["code", "probe", "verus", "seal", "adapter", "check"])]
+        pbt: Option<PathBuf>,
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial
     /// state maps to an initial state of that model, and every reachable step to a step of the
