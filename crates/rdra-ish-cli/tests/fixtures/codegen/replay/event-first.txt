@@ -1,0 +1,20 @@
+# rdra-ish conformance traces 5
+# Archive 2: no raise names order 2, and its qty breaks Big. The model refuses it with the
+# functions' kind, Rejected, as the traces do; Archive 1 has its raise, and Big refuses it.
+S 0
+S 1
+A Order 1 qty=1
+S 2
+A Order 1 qty=1
+A Order 2 qty=1
+S 3
+A Order 1 qty=1
+A Order 2 qty=1
+A raised EvTagged Order 1
+T 0
+G
+C 1 Open 1
+C 2 Open 2
+C 3 Tag 1
+X Rejected Archive 2 2
+X Rejected Archive 1 1

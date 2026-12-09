@@ -10,7 +10,8 @@ use rdra_ish_core::lifecycle::Bounds;
 
 use super::conformance::{ID_BAND, TRACES_FORMAT};
 use super::ir::{
-    DomainModel, FieldType, InputType, MarkDecl, PortArg, PortDecl, PortEntity, PortMethod, Scalar,
+    Assigned, DomainModel, FieldType, InputType, MarkDecl, OutKind, PortArg, PortDecl, PortEntity,
+    PortMethod, Scalar,
 };
 use super::{conformance, function_name, string_literal, Lang};
 
@@ -145,6 +146,37 @@ fn entity_of<'a>(domain: &'a DomainModel, port: &PortDecl, id_ty: &str) -> (usiz
         .position(|e| e.entity == entity)
         .unwrap_or(0);
     (k, entity)
+}
+
+/// The entity whose row `action` creates with the input `input` (of id type `id_ty`) as its
+/// id, or `None` for an id input that names a row another way. The same test as the replay's:
+/// a function of the action writes the input to the id column of a row it outputs.
+fn created_entity<'a>(
+    domain: &DomainModel,
+    port: &'a PortDecl,
+    action: &str,
+    input: &str,
+    id_ty: &str,
+) -> Option<&'a str> {
+    let (k, entity) = entity_of(domain, port, id_ty);
+    let e = port.entities.get(k).filter(|e| e.entity == entity)?;
+    domain
+        .fns
+        .iter()
+        .filter(|f| f.action == action)
+        .any(|f| {
+            f.inputs
+                .iter()
+                .position(|x| x.name == input)
+                .is_some_and(|i| {
+                    f.outputs.iter().any(|o| {
+                        matches!(&o.kind, OutKind::Row { fields, .. }
+                        if fields.iter().any(|(t, a)| t.wire == e.id.wire
+                            && matches!(a, Assigned::Input { input: k, .. } if *k == i)))
+                    })
+                })
+        })
+        .then_some(e.entity.as_str())
 }
 
 /// A value type of the domain module, as this file names it.
@@ -497,6 +529,8 @@ fn print_actions(
         let mut values: Vec<String> = Vec::new();
         // Whether each argument names a row or picks an arm: the `enabled` step tries all of them.
         let mut keys: Vec<bool> = Vec::new();
+        // The arguments that are the id of a row the action creates, with its entity.
+        let mut creates: Vec<String> = Vec::new();
         if let Some(caller) = port
             .contracts
             .iter()
@@ -543,6 +577,11 @@ fn print_actions(
                     domains.push(value_domain(domain, port, &input.ty, input.nullable));
                     keys.push(matches!(input.ty, FieldType::Id(_)));
                     values.push(input_value(domain, &input.ty, input.nullable, i));
+                    if let FieldType::Id(ty) = &input.ty {
+                        if let Some(e) = created_entity(domain, port, &m.action, &input.name, ty) {
+                            creates.push(format!("[{i}, {}]", string_literal(e)));
+                        }
+                    }
                     i += 1;
                 }
                 PortArg::Choice(a) => {
@@ -555,11 +594,13 @@ fn print_actions(
             }
         }
         let one_row = m.rows.len() == 1 && m.event.is_none() && m.marks.is_empty();
+        let event = m.event.is_some();
         out.push_str(&format!(
-            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n  }},\n",
+            "  {}: {{\n    args: (k) => [{}],\n    keys: [{}],\n    creates: [{}],\n    prepare: (m, v) => m.{prepare}({}),\n    commit: (m, w) => m.{commit}(w as d.{}),\n    oneRow: {one_row},\n    event: {event},\n  }},\n",
             string_literal(&m.action),
             domains.join(", "),
             keys.iter().map(bool::to_string).collect::<Vec<_>>().join(", "),
+            creates.join(", "),
             values.join(", "),
             m.write
         ));
@@ -659,20 +700,36 @@ function $stderr(text: string): void {
 const $v = (v: readonly string[], i: number): string => v[i] ?? "";
 
 /** The ids of the rows of the entity at `band` in `slots` slots: `band + 1 ..`. */
-const $slots = (band: number, slots: number): readonly string[] => globalThis.Array.from({ length: slots }, (_, i) => String(band + i + 1));
+const $slots = (band: number, slots: number): readonly string[] => $memo(`s ${band} ${slots}`, () => globalThis.Array.from({ length: slots }, (_, i) => String(band + i + 1)));
 
 /** The ids a call can name for a row it loads: the slots, and one no row has. */
-const $id = (band: number, slots: number): readonly string[] => [...$slots(band, slots), String(ABSENT)];
+const $id = (band: number, slots: number): readonly string[] => $memo(`i ${band} ${slots}`, () => [...$slots(band, slots), String(ABSENT)]);
+
+const $memos = new Map<string, readonly string[]>();
+
+/** The ids `make` lists, made once per `key`: the generator asks for them at every call. */
+function $memo(key: string, make: () => readonly string[]): readonly string[] {
+  let ids = $memos.get(key);
+  if (ids === undefined) {
+    ids = make();
+    $memos.set(key, ids);
+  }
+  return ids;
+}
 
 type $Action = Readonly<{
   /** Per argument, the values it takes at `slots` slots per entity, as the traces spell them. */
   args: (slots: number) => readonly (readonly string[])[];
   /** Per argument, whether it names a row or picks an arm. */
   keys: readonly boolean[];
+  /** The arguments that are the id of a row the action creates: the argument's index and the row's entity. */
+  creates: readonly (readonly [number, string])[];
   prepare: (m: ModelPort, v: readonly string[]) => Promise<d.Result<unknown, unknown>>;
   commit: (m: ModelPort, w: unknown) => Promise<d.Result<void, unknown>>;
   /** Whether the action loads exactly one row: its NotFound is compared, as the traces do. */
   oneRow: boolean;
+  /** Whether the call names an event: its refusals are not compared by kind. */
+  event: boolean;
 }>;
 
 "#;
@@ -683,6 +740,12 @@ const MODEL_STORE: &str = r#"  /** The rows deleted since the seed: as in the mo
 
   private row(entity: string, id: unknown): $Row | undefined {
     return this.t[entity]?.get(id);
+  }
+
+  /** Whether no row of `entity` has the id `id` (as the traces spell it), or had it since the seed. */
+  unused(entity: string, id: string): boolean {
+    const table = this.t[entity];
+    return !(table?.has(id) === true || table?.has(Number(id)) === true) && !this.gone.has(`${entity} ${id}`);
   }
 
   /** Commits `w` in one step: every row still what it expects, or nothing and NotEnabled. */
@@ -781,8 +844,12 @@ export type Step =
   | Readonly<{ kind: "enabled"; pick: number }>
   | Readonly<{ kind: "interleave"; first: readonly string[]; second: readonly string[] }>;
 
-/** A state a trace starts at: its lines, and the rows its seed stores (`R` lines). */
-export type Seed = Readonly<{ state: readonly string[]; rows: readonly string[] }>;
+/**
+ * Where a case starts: a seed of the traces (its state's lines, and the rows it stores, `R`
+ * lines) and the calls a trace of it makes first (`C` lines, and the call an `I` line runs). The
+ * case makes those calls before its own steps, so it starts at a state the traces reach.
+ */
+export type Seed = Readonly<{ state: readonly string[]; rows: readonly string[]; path: readonly (readonly string[])[] }>;
 
 const $call = (slots: number): fc.Arbitrary<readonly string[]> =>
   fc.oneof(
@@ -792,8 +859,12 @@ const $call = (slots: number): fc.Arbitrary<readonly string[]> =>
   );
 
 /** The calls the `enabled` step picks among: per action, every combination, or past 256 the rows and arms with the other values at their first. */
-function $everyCall(slots: number): (readonly string[])[] {
-  const out: (readonly string[])[] = [];
+function $everyCall(slots: number): readonly $Candidate[] {
+  const made = $every.get(slots);
+  if (made !== undefined) {
+    return made;
+  }
+  const out: $Candidate[] = [];
   for (const [name, a] of globalThis.Object.entries(ACTIONS)) {
     const args = a.args(slots);
     const size = args.reduce((n, xs) => n * xs.length, 1);
@@ -802,26 +873,33 @@ function $everyCall(slots: number): (readonly string[])[] {
       const keep = size <= 256 || a.keys[i] === true ? xs : xs.slice(0, 1);
       calls = calls.flatMap((c) => keep.map((x) => [...c, x]));
     });
-    out.push(...calls);
+    const twice = new globalThis.Set(a.creates.map(([, e]) => e)).size < a.creates.length;
+    out.push(...calls.map((call) => ({ call, a, args, held: size > 256, twice })));
   }
+  $every.set(slots, out);
   return out;
 }
 
-/** One step at `slots` rows per entity: a call, a pick among the enabled calls, or an interleaving, by `weights` (default 4, 4, 1). */
+const $every = new Map<number, readonly $Candidate[]>();
+
+/** A call the `enabled` step may pick: its action, the values each argument takes, whether the values other than rows and arms are held at their first, and whether it creates two rows of an entity. */
+type $Candidate = Readonly<{ call: readonly string[]; a: $Action; args: readonly (readonly string[])[]; held: boolean; twice: boolean }>;
+
+/** One step at `slots` rows per entity: a call, a pick among the enabled calls, or an interleaving, by `weights` (default 4, 8, 1). */
 export function stepArbitrary(slots: number, weights: PbtOptions["weights"] = {}): fc.Arbitrary<Step> {
   return fc.oneof(
     { weight: weights?.call ?? 4, arbitrary: $call(slots).map((call): Step => ({ kind: "call", call })) },
-    { weight: weights?.enabled ?? 4, arbitrary: fc.nat().map((pick): Step => ({ kind: "enabled", pick })) },
+    { weight: weights?.enabled ?? 8, arbitrary: fc.nat().map((pick): Step => ({ kind: "enabled", pick })) },
     { weight: weights?.interleave ?? 1, arbitrary: fc.tuple($call(slots), $call(slots)).map(([first, second]): Step => ({ kind: "interleave", first, second })) },
   );
 }
 
-/** The seeds of a traces file: each distinct `T` .. `G` block, with its state's lines. */
+/** The seeds of a traces file: each distinct `T` .. `G` block, with its state's lines, and no calls. */
 export function seeds(lines: readonly string[]): Seed[] {
   const states = new Map<string, string[]>();
   let defining: string[] | null = null;
   const out = new Map<string, Seed>();
-  let current: { state: readonly string[]; rows: string[] } | null = null;
+  let current: { state: readonly string[]; rows: string[]; path: readonly (readonly string[])[] } | null = null;
   for (const line of lines) {
     const [kind, ...rest] = line.split(/\s+/).filter((t) => t !== "");
     if (kind === "S") {
@@ -830,7 +908,7 @@ export function seeds(lines: readonly string[]): Seed[] {
     } else if (kind === "A" && defining !== null) {
       defining.push(rest.join(" "));
     } else if (kind === "T") {
-      current = { state: states.get(rest[0] ?? "") ?? [], rows: [] };
+      current = { state: states.get(rest[0] ?? "") ?? [], rows: [], path: [] };
     } else if (kind === "R" && current !== null) {
       current.rows.push(line.trim());
     } else if (kind === "G" && current !== null) {
@@ -839,6 +917,68 @@ export function seeds(lines: readonly string[]): Seed[] {
     }
   }
   return [...out.values()];
+}
+
+/**
+ * Where generated cases start: a trace of the file, and how many of its calls the case makes
+ * first, from none to all (all when the number drawn, up to the longest trace's, is past the
+ * trace's). Both shrink to none of the first trace's. The file is read once for
+ * where its traces and states are; a start's lines are read when a case draws it.
+ */
+export function startArbitrary(lines: readonly string[]): fc.Arbitrary<Seed> {
+  const words = (i: number): string[] => (lines[i] ?? "").split(/\s+/).filter((t) => t !== "");
+  const defs = new Map<string, number>();
+  const starts: number[] = [];
+  // The most calls a trace makes, and the calls of the trace read so far.
+  let longest = 0;
+  let calls = 0;
+  lines.forEach((line, i) => {
+    if (line.startsWith("S ")) {
+      defs.set(words(i)[1] ?? "", i);
+    } else if (line.startsWith("T ")) {
+      starts.push(i);
+      calls = 0;
+    } else if (line.startsWith("C ") || line.startsWith("I ")) {
+      calls += 1;
+      longest = globalThis.Math.max(longest, calls);
+    }
+  });
+  if (starts.length === 0) {
+    throw new globalThis.Error("rdra-ish pbt: the traces file has no trace to start a case at");
+  }
+  const stateOf = (id: string): string[] => {
+    const out: string[] = [];
+    for (let i = (defs.get(id) ?? lines.length) + 1; i < lines.length && words(i)[0] === "A"; i++) {
+      out.push(words(i).slice(1).join(" "));
+    }
+    return out;
+  };
+  return fc.tuple(fc.nat({ max: starts.length - 1 }), fc.nat({ max: longest })).map(([t, cut]): Seed => {
+    const at = starts[t] ?? 0;
+    const rows: string[] = [];
+    const path: (readonly string[])[] = [];
+    for (let i = at + 1; i < lines.length; i++) {
+      const [kind, ...rest] = words(i);
+      if (kind === "T") {
+        break;
+      } else if (kind === "R") {
+        rows.push((lines[i] ?? "").trim());
+      } else if (kind === "C") {
+        path.push(rest.slice(1));
+      } else if (kind === "I") {
+        const second = rest.slice(1).join(" ").split(" | ")[1];
+        if (second !== undefined) {
+          path.push(second.split(" "));
+        }
+      }
+    }
+    return { state: stateOf(words(at)[1] ?? ""), rows, path: path.slice(0, cut) };
+  });
+}
+
+/** A generated case: where it starts, and up to `maxSteps` steps (fast-check size `medium`). */
+export function caseArbitrary(lines: readonly string[], opts: PbtOptions = {}): fc.Arbitrary<[Seed, Step[]]> {
+  return fc.tuple(startArbitrary(lines), fc.array(stepArbitrary(opts.slots ?? 2, opts.weights), { maxLength: opts.maxSteps ?? 64, size: "medium" }));
 }
 
 /** A model seeded with `seed` through `conform`, which parses the rows and checks the store. */
@@ -892,9 +1032,103 @@ async function $run(m: ModelPort, call: readonly string[]): Promise<$Ran> {
   return p.ok ? $commit(m, call, p.write) : p;
 }
 
-/** The kind a refusal must have: `-` (any) for a missing row of an action that loads several, which a service may load in another order. */
+/** Whether the model runs `call` in `m`. A prepare only reads, so only a call the model prepares is committed, on a copy. */
+async function $runs(m: ModelPort, call: readonly string[]): Promise<boolean> {
+  const p = await $prepare(m, call);
+  return p.ok && (await $commit(await $clone(m), call, p.write)).ok;
+}
+
+/**
+ * `call` with the ids of the rows it creates in the model's order: an id no row of the entity
+ * has or had becomes the lowest such id, as the model creates a row in its lowest slot never
+ * used. A row the seed holds may refer to a row not created yet, and the model creates that
+ * row first, with the id it refers to. An id in use stays, and the call is refused.
+ */
+function $ordered(m: ModelPort, call: readonly string[], slots: number): readonly string[] {
+  const a = $action(call);
+  if (a.creates.length === 0) {
+    return call;
+  }
+  const args = a.args(slots);
+  let out: string[] | null = null;
+  const taken = new Set<string>();
+  for (const [i, entity] of a.creates) {
+    if (!m.unused(entity, call[i + 1] ?? "")) {
+      continue;
+    }
+    const id = (args[i] ?? []).find((x) => m.unused(entity, x) && !taken.has(`${entity} ${x}`));
+    if (id !== undefined && id !== call[i + 1]) {
+      out ??= [...call];
+      out[i + 1] = id;
+    }
+    taken.add(`${entity} ${id ?? ""}`);
+  }
+  return out ?? call;
+}
+
+/**
+ * The call an `enabled` step makes: among the calls the model runs in `m`, those of the actions
+ * the case has run least (`ran`), so that a case moves on through the lifecycle; the `pick`-th
+ * of them. Past 256 combinations an action's calls hold its values other than rows and arms at
+ * their first, and the higher digits of `pick` choose them, if the model runs that call too.
+ */
+async function $pick(m: ModelPort, every: readonly $Candidate[], ran: ReadonlyMap<string, number>, pick: number, slots: number): Promise<readonly string[] | undefined> {
+  // A call that creates a row with another id than the model's is the same as the one with it:
+  // keep the calls whose new ids are the lowest unused (the first of the entity's slots).
+  const lowest = new Map<string, string | undefined>();
+  const inOrder = (c: $Candidate): boolean =>
+    !c.twice
+      ? c.a.creates.every(([i, entity]) => {
+          const id = c.call[i + 1] ?? "";
+          if (!m.unused(entity, id)) {
+            return true;
+          }
+          if (!lowest.has(entity)) {
+            lowest.set(entity, (c.args[i] ?? []).find((x) => m.unused(entity, x)));
+          }
+          return lowest.get(entity) === id;
+        })
+      : $ordered(m, c.call, slots) === c.call;
+  const enabled: $Candidate[] = [];
+  for (const c of every) {
+    if (inOrder(c) && (await $runs(m, c.call))) {
+      enabled.push(c);
+    }
+  }
+  const times = (c: $Candidate): number => ran.get(c.call[0] ?? "") ?? 0;
+  const least = globalThis.Math.min(...enabled.map(times));
+  const fresh = enabled.filter((c) => times(c) === least);
+  const chosen = fresh[pick % globalThis.Math.max(1, fresh.length)];
+  if (chosen === undefined) {
+    return undefined;
+  }
+  const { call, a, args } = chosen;
+  if (!chosen.held) {
+    return call;
+  }
+  let rest = globalThis.Math.floor(pick / fresh.length);
+  const varied = call.map((x, i) => {
+    const xs = args[i - 1] ?? [];
+    if (i === 0 || a.keys[i - 1] === true || xs.length === 0) {
+      return x;
+    }
+    const v = xs[rest % xs.length] ?? x;
+    rest = globalThis.Math.floor(rest / xs.length);
+    return v;
+  });
+  return (await $runs(m, varied)) ? varied : call;
+}
+
+/**
+ * The kind a refusal must have: `-` (any) for a missing row of an action that loads several,
+ * which a service may load in another order, and for any refusal of a call that names an
+ * event. Past one row per entity the raise, its ids and the rows can each refuse the call, and
+ * neither the model's functions (which the traces follow) nor the model port (which checks the
+ * raise first) fix the order a service checks them in.
+ */
 function $refusal(call: readonly string[], kind: string): string {
-  return kind === "NotFound" && !$action(call).oneRow ? "-" : kind;
+  const a = $action(call);
+  return a.event || (kind === "NotFound" && !a.oneRow) ? "-" : kind;
 }
 
 /**
@@ -920,29 +1154,42 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
     return id;
   };
   const body: string[] = [`T ${await state(m)}`, ...seed.rows, "G"];
-  for (const s of steps) {
+  // How often each action has run in the case, for the `enabled` step.
+  const ran = new Map<string, number>();
+  const ranTo = async (call: readonly string[]): Promise<string> => {
+    ran.set(call[0] ?? "", (ran.get(call[0] ?? "") ?? 0) + 1);
+    return `C ${await state(m)} ${call.join(" ")}`;
+  };
+  const start = seed.path.map((call): Step => ({ kind: "call", call }));
+  for (const s of [...start, ...steps]) {
     let step: Step = s;
     if (step.kind === "enabled") {
-      const enabled: (readonly string[])[] = [];
-      for (const call of every) {
-        if ((await $run(await $clone(m), call)).ok) {
-          enabled.push(call);
-        }
-      }
-      const call = enabled[step.pick % globalThis.Math.max(1, enabled.length)];
+      const call = await $pick(m, every, ran, step.pick, slots);
       if (call === undefined) {
         continue;
       }
       step = { kind: "call", call };
+    } else if (step.kind === "call") {
+      step = { kind: "call", call: $ordered(m, step.call, slots) };
+    } else {
+      // Both in the order of the state the first call reads, as the model takes them.
+      step = { kind: "interleave", first: $ordered(m, step.first, slots), second: $ordered(m, step.second, slots) };
     }
     if (step.kind === "call") {
       const r = await $run(m, step.call);
-      body.push(r.ok ? `C ${await state(m)} ${step.call.join(" ")}` : `X ${$refusal(step.call, r.kind)} ${step.call.join(" ")}`);
+      body.push(r.ok ? await ranTo(step.call) : `X ${$refusal(step.call, r.kind)} ${step.call.join(" ")}`);
       continue;
     }
     const p = await $prepare(m, step.first);
     if (!p.ok) {
       body.push(`X ${$refusal(step.first, p.kind)} ${step.first.join(" ")}`);
+      continue;
+    }
+    // A first call the model refuses even alone (a create of an id in use passes the prepare)
+    // is a refusal, not an interleaving: an `I` line says the model runs it here.
+    const solo = await $run(await $clone(m), step.first);
+    if (!solo.ok) {
+      body.push(`X ${$refusal(step.first, solo.kind)} ${step.first.join(" ")}`);
       continue;
     }
     const before = await $clone(m);
@@ -951,7 +1198,7 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
       // Nothing changed between the prepare and the commit: the first call runs as it would alone.
       body.push(`X ${$refusal(step.second, r.kind)} ${step.second.join(" ")}`);
       const late = await $commit(m, step.first, p.write);
-      body.push(late.ok ? `C ${await state(m)} ${step.first.join(" ")}` : `X ${late.kind} ${step.first.join(" ")}`);
+      body.push(late.ok ? await ranTo(step.first) : `X ${late.kind} ${step.first.join(" ")}`);
       continue;
     }
     const between = await state(m);
@@ -960,13 +1207,16 @@ export async function traces(seed: Seed, steps: readonly Step[], slots = 2): Pro
     const late = await $commit(m, step.first, p.write);
     if (!late.ok) {
       body.push(`I ${between} ${step.first.join(" ")} | ${step.second.join(" ")}`);
+      ran.set(step.second[0] ?? "", (ran.get(step.second[0] ?? "") ?? 0) + 1);
     } else if (seq.ok && $abstract(await alone.snapshot()).join("\n") === $abstract(await m.snapshot()).join("\n")) {
-      body.push(`C ${between} ${step.second.join(" ")}`, `C ${await state(m)} ${step.first.join(" ")}`);
+      body.push(`C ${between} ${step.second.join(" ")}`, await ranTo(step.first));
+      ran.set(step.second[0] ?? "", (ran.get(step.second[0] ?? "") ?? 0) + 1);
     } else {
       const back = await $clone(before);
       await $run(back, step.second);
       await $restore(m, back);
       body.push(`C ${between} ${step.second.join(" ")}`);
+      ran.set(step.second[0] ?? "", (ran.get(step.second[0] ?? "") ?? 0) + 1);
     }
   }
   return [FORMAT, ...defs, ...body, ""].join("\n");
@@ -977,11 +1227,11 @@ export type PbtOptions = Readonly<{
   numRuns?: number;
   /** fast-check's seed: the same seed generates the same cases. Default RDRA_PBT_SEED, else fast-check's. */
   seed?: number;
-  /** Steps per case at most. Default 24. */
+  /** Steps per case at most, after the calls of the trace it starts on. Default 64. */
   maxSteps?: number;
   /** Rows per entity a call may name. Default 2. */
   slots?: number;
-  /** Weights of the three kinds of step. Default call 4, enabled 4, interleave 1. */
+  /** Weights of the three kinds of step. Default call 4, enabled 8, interleave 1. */
   weights?: Readonly<{ call?: number; enabled?: number; interleave?: number }>;
   /** Skip the exhaustive traces through the service (the model still runs them). */
   skipTraces?: boolean;
@@ -1027,7 +1277,7 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
     return { traces: self.value, runs: 0, seeds: all.length, failure: `traces: ${exhaustive.error}`, counterexample: null, replay: null, shrinks: 0, seed };
   }
   const slots = opts.slots ?? 2;
-  const prop = fc.asyncProperty(fc.constantFrom(...all), fc.array(stepArbitrary(slots, opts.weights), { maxLength: opts.maxSteps ?? 24, size: "medium" }), async (start, steps) => {
+  const prop = fc.asyncProperty(caseArbitrary(lines, opts), async ([start, steps]) => {
     const r = await d.conform(newPort, await traces(start, steps, slots));
     if (!r.ok) {
       throw new globalThis.Error(r.error);
@@ -1038,7 +1288,7 @@ export async function pbt(newPort: () => d.ConformancePort, lines: readonly stri
   if (!out.failed || out.counterexample === null) {
     return { traces: exhaustive.value, runs: out.numRuns, seeds: all.length, failure: null, counterexample: null, replay: null, shrinks: 0, seed };
   }
-  const [start, steps] = out.counterexample;
+  const [[start, steps]] = out.counterexample;
   const counterexample = await traces(start, steps, slots);
   const replay = `${REPLAY} <<'RDRA_CASE'\n${counterexample}RDRA_CASE`;
   const failure = out.errorInstance instanceof globalThis.Error ? out.errorInstance.message : String(out.errorInstance);

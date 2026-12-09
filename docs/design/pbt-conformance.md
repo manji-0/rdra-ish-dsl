@@ -10,10 +10,13 @@ Status: design study and prototype. The prototype is `codegen --lang ts --confor
 attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
 ([Attributing a failure](#attributing-a-failure-service-or-core)). Rust (proptest with
 proptest-state-machine) and Go (`pgregory.net/rapid` state machines) are not started.
-Measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then the
-model port also runs the actions it first left out: functions that take a list of related
+First measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then
+the model port also runs the actions it first left out: functions that take a list of related
 rows, and the steps of a use case split into transactions ([Lists of related rows and run
-marks](#lists-of-related-rows-and-run-marks)).
+marks](#lists-of-related-rows-and-run-marks)). The generator now creates rows in the model's
+id order ([Ids in the model's order](#ids-in-the-models-order)) and takes cases further into
+the lifecycle ([Reaching deep states](#reaching-deep-states)). The results below were
+measured again after that change, against `dcd57918` with the same versions.
 
 ## Summary
 
@@ -21,7 +24,7 @@ marks](#lists-of-related-rows-and-run-marks)).
 only up to a state cap. A model-based property test adds cases past that bound: two or
 more rows of an entity, and longer call sequences. Each case is shrunk to a short
 counterexample. The prototype finds four planted faults that `check --code=run` passes
-(the traces and their mutant self-check), each in at most 20 generated cases. It keeps the
+(the traces and their mutant self-check), each in at most 9 generated cases. It keeps the
 core free of dependencies and reuses the harness's comparison unchanged.**
 
 The shape the prototype validates:
@@ -98,13 +101,13 @@ What a service can get wrong that the traces cannot show:
 
 ### Commands and the model
 
-A **step** is one of three kinds. The weights are 4, 4 and 1 by default.
+A **step** is one of three kinds. The weights are 4, 8 and 1 by default.
 
 | Step | Generated as | What the model makes of it |
 |---|---|---|
 | `call` | an action and one value per argument, from the [value domains](#argument-values) | `C <state> <call>` if the model runs it, else `X <kind> <call>` |
-| `enabled` | a natural number `n` | the `n mod k`-th of the `k` calls the model runs in the current state (enumerated, each tried on a copy of the model); nothing if `k = 0` |
-| `interleave` | two calls | prepare the first, run the second, commit the first: `I` if the model refuses the late commit; the two calls one after the other if the accepted late commit amounts to that; else the second call alone |
+| `enabled` | a natural number `n` | the `n mod k`-th of the `k` calls the model runs in the current state, among the actions the case has run least (enumerated; each prepared, and committed on a copy of the model); nothing if `k = 0` |
+| `interleave` | two calls | prepare the first, run the second, commit the first: `I` if the model refuses the late commit; the two calls one after the other if the accepted late commit amounts to that; else the second call alone. The first call's refusal (`X`) if the model refuses it even alone |
 
 fast-check's generator cannot see the model state, so a `call` step is often refused. That
 is useful in itself, because refusals are half of what the traces check. The `enabled` step
@@ -115,12 +118,13 @@ passes can still fail its commit (a created id that exists). The fault that need
 commits (`long-history`) shows what the step buys. With `call` and `interleave` steps
 only, at up to 12 steps, no seed of 50 found it within 300 cases. With `enabled` steps
 tried by prepare alone, 10 of 50 found it. With the full run on a copy, at up to 24 steps
-of fast-check size `medium` (the defaults), all 50 found it.
+of fast-check size `medium` (the first defaults), all 50 found it.
 
-A case is `(seed, steps)`: a seed drawn from the traces file and up to 24 steps (fast-check
-size `medium`). `ModelPort` is seeded through `conform` itself, from a one-trace traces
-text made of the seed's `R` lines. The harness's own parser therefore builds the typed
-seed, and its seeding check (H3) runs on the model too.
+A case is `(start, steps)`: a start drawn from the traces file, which is a seed and the calls
+a trace makes from it ([Reaching deep states](#reaching-deep-states)), and up to 64 steps
+(fast-check size `medium`). `ModelPort` is seeded through `conform` itself, from a one-trace
+traces text made of the seed's `R` lines. The harness's own parser therefore builds the
+typed seed, and its seeding check (H3) runs on the model too.
 
 fast-check's `Command` API (`fc.commands` and `asyncModelRun`) is not used. It would make
 the comparison step by step in generated code, a second copy of what `conform` already
@@ -146,14 +150,22 @@ Each entity has its own id band, so an id read for the wrong entity finds no row
 the traces. Because ids come from a few slots, each call is likely to name an existing
 row, and `slots = 2` already reaches two rows of an entity. For the `enabled` step, an
 action whose argument domains multiply to more than 256 combinations is enumerated over
-its ids and choices only, with the other values at their first.
+its ids and choices only, with the other values at their first. When the step picks such a
+call, the higher digits of its number choose the other values, and the call takes them if
+the model runs it with them too. Without this, an input such as clinic-ops'
+`appointmentReferral` stayed at its first value (`revisit`) in every `enabled` step, and
+`ApplySelectedTreatmentFee`, which needs an `unreferred` appointment, almost never ran.
 
 ### Refusal kinds
 
-The traces' rules apply. A refusal must have the model's kind, with one exception. When a
+The traces' rules apply. A refusal must have the model's kind, with two exceptions. When a
 call loads several rows and one is missing, `NotFound` is written as `-` (any kind),
-because a service may load the rows in another order. As in the traces, a `StoreFailed`
-from the service is always a failure.
+because a service may load the rows in another order. A refusal of a call that names an
+event is written as `-` too. Past one row per entity, the raise, the ids it carries and the
+rows can each refuse such a call, and no order is fixed: the model port checks the raise
+first, the model's functions (which the traces' kinds follow) do not read it, and the core
+checks that the event names the rows it loads. As in the traces, a `StoreFailed` from the
+service is always a failure.
 
 ### Ids are created at most once
 
@@ -162,7 +174,33 @@ created once. `ModelPort` keeps the same rule. A delete leaves the id in a set, 
 later create of it is refused with any kind (`-`), as the traces write it. Without this, the model port failed ec-site's traces at
 `AddToCart` after `RemoveCartItem` (`X - AddToCart 1 701 101 0`). The set is not part of
 the snapshot. A seed at a reached state therefore forgets earlier deletes, and there the
-model port is more permissive than the model (see [the trust gap](#the-trust-gap)).
+model port is more permissive than the model (see [the trust gap](#the-trust-gap)). A case
+that starts on a trace's calls runs them through the model port, which keeps the set.
+
+### Ids in the model's order
+
+<!-- constrained-by #attributing-a-failure-service-or-core -->
+
+The model creates a row in the lowest slot never used. A case may name any id for the row a
+call creates, and `--replay` binds each id to the slot the model creates it in, so the order
+of the ids alone does not matter. It matters when a row the seed holds refers to a row not
+created yet. In clinic-ops, the initial state's AccountBalance, AuditEvent and
+InsurancePolicy rows refer to PatientAccount 1801, and the model gives the first
+PatientAccount it creates that id. The model port, like a service, let a case create 1802
+first and left the references dangling, which no run of the model does. In 300 cases
+sampled at fast-check seed 11, 133 did that, and `--replay` put them outside the model.
+
+The generator therefore writes created ids in the model's order. Before a step runs, the
+id of each row its call creates becomes the lowest id of the entity's slots that no row has
+or had since the seed, when the call's id is also such an id. An id in use stays, so a call
+that creates an existing or a deleted row is still made and refused. An argument is a
+created row's id when a function of the action writes that input to the id column of a row
+it outputs, the test `--replay` uses. The `enabled` step keeps only the calls already in
+that order, since each other call is the same call with another id. Both calls of an
+interleaving are put in order in the state the first call reads. The seed's references then
+name the first row created, as in the model. The model port itself is unchanged: a service
+may take ids in any order, and refusing that would report a failure the service does not
+have.
 
 ### Lists of related rows and run marks
 
@@ -195,6 +233,53 @@ now runs both.
 An action is still left out, with a warning, if its list names a type that no entity of the
 port stores or its mark type is not declared. No model that `codegen` prints has either.
 
+### Reaching deep states
+
+The first generator started every case at a seed of the traces, which are initial states,
+and made up to 24 steps. On clinic-ops, 1,800 such cases ran 23 of the 90 actions. The five
+actions the model port newly covered were called and refused, but `CheckInPatient_1` ran
+once and the other four never ran. The traces at a cap of 4,096 states never run 44 actions.
+Three changes take the cases further:
+
+- **Cases start on a trace.** A case draws a trace of the traces file and a number up to
+  the most calls a trace makes (`startArbitrary`). It starts at the trace's seed and makes
+  that many of the trace's calls first, or all of them when the trace has fewer: the call
+  of each `C` line, and the call an `I` line runs alone. The calls are the BFS's path to a
+  state it reached, so the case starts at a reached state, with its history. The model port
+  keeps its deleted ids and run marks, and `--replay` follows the case from an initial state
+  without a BFS. Both numbers shrink to 0: the first trace, with none of its calls. The file
+  is read once for where its traces and states are, and a start's lines are read when a
+  case draws it.
+- **The `enabled` step picks among the actions the case has run least**, the start's calls
+  included. A case therefore moves on through the lifecycle instead of repeating the first
+  action that is enabled.
+- **Longer cases.** Up to 64 steps, and the `enabled` step weighs 8 against 4 for `call` and
+  1 for `interleave`.
+
+The `enabled` step prepares each candidate call in the model port itself, since a prepare
+only reads, and commits on a copy only the calls it prepared. Each step makes the same
+picks as before and is about 6 times faster on clinic-ops, which pays for the longer cases.
+In a prototype at 64 steps and weight 8, the least-run pick alone took 300 cases from 41
+actions run to 79, and the starts on a trace alone to 48.
+
+On clinic-ops at a cap of 4,096 states, 6 fast-check seeds (11 to 16) of 300 cases each,
+with the model port as the service:
+
+| | Before (seeds, 24 steps) | After (the defaults) |
+|---|---|---|
+| Actions run, of 90 | 23 | 87 |
+| `BatchVerifyEligibility` runs | 0 | 462 |
+| `CheckInPatient_1` runs | 1 | 718 |
+| `CheckInPatient_2` runs | 0 | 306 |
+| `ApplySelectedTreatmentFee` runs | 0 | 46 (6 to 10 per seed) |
+| `SendFollowUpMessage` runs | 0 | 22 (0 to 8 per seed) |
+| Cases `--replay` puts outside the model (seed 11) | 133 of 300 | 0 of 300 |
+| 200 cases, `pbt()` (seeds 1 to 3) | 8.0 to 8.6 s | 4.9 to 5.2 s |
+
+All 1,800 cases replay to `service`. Three actions still never run: `CounselMedication`,
+`HandOverMedication` and `NotifyCriticalResult`. `SendFollowUpMessage` stays rare: the 300
+cases of seed 15 never run it.
+
 ## What H1 to H5 become
 
 <!-- constrained-by ../codegen.md#what-a-conformance-run-shows -->
@@ -212,7 +297,7 @@ passing property run claims is different:
   on the model port as well.
 - **H4, one call one transaction, every write through the port.** Unchanged. Interleaved
   commits on two rows are generated, but rarely refused: about 0.03 per case on the
-  fixture. The traces still carry H4.
+  fixture with the first generator. The traces still carry H4.
 - **H5, the rules read tracked columns only.** Unchanged.
 - **New, H6p: the model port is the model past the traces' bound.** Beyond one row per
   entity, the oracle is the core's functions plus the generated store (load by id, the
@@ -220,8 +305,8 @@ passing property run claims is different:
   next section covers what lies past it.
 
 A passing run should print: "the traces: bounded conformance (as today); then N generated
-cases at `slots` rows per entity and up to 24 steps, seed S: no difference from the model
-port". A seed is printed on every run, so that a failure can be reproduced.
+cases at `slots` rows per entity and up to 64 steps after the trace calls each starts with,
+seed S: no difference from the model port". A seed is printed on every run, so that a failure can be reproduced.
 
 ## The trust gap
 
@@ -237,10 +322,16 @@ differ from the model in four ways.
    port runs the call, and so does a service that also skips the rule. The property then
    misses the fault. It never reports a false failure for it.
 2. **Bound artifacts.** The model's slots and the deleted-id rule are encoded as described
-   above. A seed at a reached state loses its tombstones.
+   above. A seed at a reached state loses its tombstones. A start on a trace's calls keeps
+   them.
 3. **The order of checks.** NotFound before the event, the event before the state, as the
    reference services do. A service that checks in another order differs only in the
-   refusal kind, and only for calls that break two preconditions at once.
+   refusal kind, and only for calls that break two preconditions at once. The traces do not
+   follow this order for the event: at one row they give a call without its raise the
+   functions' kind. On a model whose triggered use case also has a condition
+   (`replay/event-first.rdra`), the model port therefore fails its own traces, and `pbt()`
+   stops before any case. Generated cases write the refusals of such calls with any kind
+   ([Refusal kinds](#refusal-kinds)).
 4. **A bug in the generator.** This risk is shared with every generated file.
    `codegen_pbt.rs` and the model port's own run of the traces guard against it.
 
@@ -282,7 +373,9 @@ path it took to `replay` at the end. For each trace of the case:
 3. **Ids are not slots.** The model creates a row in the lowest slot never used, while a
    case may create its second id first. Each id is bound to the slot the model creates it
    in, and every state is compared through that binding. A slot that a seed row refers to
-   (an owner) keeps the id the traces gave it.
+   (an owner) keeps the id the traces gave it. Generated cases create ids in the model's
+   order ([Ids in the model's order](#ids-in-the-models-order)), so for them the binding
+   is the traces' own numbering. It matters for a case written by hand.
 4. **One step check per call.** For `C`, the command takes the move of the action whose
    arguments are the call's and which reaches the case's state. The arguments are the
    ones the move determines: the rows, the created id, the arms, and the inputs that set a
@@ -310,25 +403,35 @@ no file: `rdra-ish codegen <MODEL> --replay - <<'RDRA_CASE'` and the case. `MODE
 inputs as `codegen --pbt` was given them, relative to where it ran. The report carries the
 same command as `replay`.
 
-**What it found.** Sampled `--pbt` cases (fast-check seed 11) replayed with the model port
-as the service:
+**What it found.** Sampled `--pbt` cases at the defaults, replayed with the model port as
+the service:
 
-| Model | Cases | `service` | `core` | `outside` |
-|---|---|---|---|---|
-| conformance fixture | 60 | 60 | 0 | 0 |
-| ec-site | 40 | 40 | 0 | 0 |
-| commit fixture (run marks, Purge over related rows) | 60 | 60 | 0 | 0 |
-| clinic-ops (`--conformance-states 4096`) | 30 | 17 | 0 | 13 |
+| Model | Fast-check seeds | Cases | `service` | `core` | `outside` |
+|---|---|---|---|---|---|
+| conformance fixture | 11, 12 | 360 | 360 | 0 | 0 |
+| ec-site | 11, 12 | 340 | 340 | 0 | 0 |
+| commit fixture (run marks, Purge over related rows) | 11, 12 | 360 | 360 | 0 | 0 |
+| `replay/reserved.rdra` (a seed row refers to a created row) | 11 | 60 | 60 | 0 | 0 |
+| clinic-ops (`--conformance-states 4096`) | 11 to 16 | 1,800 | 1,800 | 0 | 0 |
 
-The 13 clinic-ops cases outside the model share one cause, a bound artifact of
-[the trust gap](#the-trust-gap). The initial state's AccountBalance, AuditEvent and
-InsurancePolicy rows refer to PatientAccount 1801, which does not exist yet. The model
-gives the first PatientAccount it creates that slot, so in the model the first account
-created is the one they refer to. The model port, like a service, lets a case create 1802
-first and leaves the references dangling. Such a case is no run of the model at any bound,
-and the command says so at the step that creates 1802. The generator could stop
-generating it by giving a created entity's first id to the rows that refer to it. That is
-not done yet.
+Before the generator created ids in the model's order, 13 of the first 30 clinic-ops cases
+were outside the model ([Ids in the model's order](#ids-in-the-models-order)). On the
+reserved fixture, 7 of 40 cases were outside and 2 were `core` (the first bug below).
+
+The deeper cases found two bugs, both fixed:
+
+- **An interleaving whose first call the model refuses alone.** A create of an id in use
+  passes the prepare and fails the commit. The generator wrote such a pair as `I`, which
+  says the model runs the first call in that state. `--replay` said `core`. Such a step is
+  now the first call's refusal (`X`).
+- **The kind of a refusal of a call that names an event.** A call whose event the state
+  holds no raise of, and whose rows break a condition or a link, is `NotEnabled` in the model
+  port, which checks the raise first. `--replay` takes the functions' kind, as the traces
+  do, and said `core`. The reference service of the harness tests also checks the raise
+  first, while the core refuses an event that names another row than the one loaded with
+  `InvalidArgument`. Generated cases now write any refusal of such a call as `X -`
+  ([Refusal kinds](#refusal-kinds)); `replay/event-first.txt` and
+  `replay/event-raise-first.txt` hold `--replay` to the functions' kind.
 
 The tests are in `codegen_replay.rs` and `codegen_pbt.rs`. Hand-written cases on the
 fixture cover each verdict and the line it names, and a fixture whose row exists from the
@@ -341,8 +444,8 @@ commit (run marks), choice-column and nullable fixtures, `none_any_child`,
 end. The service fault `cancel-by-customer` replays to `service`. A core edited so that
 Place gives the order with the second id another quantity, a bug the traces cannot see,
 fails a generated case against a service built on the unedited core, and replays to
-`core`. One `--replay` on clinic-ops takes about 10 s in a debug build: `check`, the
-domain, and, for a seed at a reached state, the BFS.
+`core`. One `--replay` on clinic-ops takes about 10 s in a debug build and about 0.15 s in a
+release build: `check`, the domain, and, for a seed at a reached state, the BFS.
 
 ## Measurements
 
@@ -362,40 +465,40 @@ table:
 Each fault ran over 50 fast-check seeds of up to 300 cases. The traces were skipped for
 the property column, so that the property's own time to find a fault shows. The
 `check --code=run` column is the whole run of a `[code.ts]` project around the service:
-the traces, then the mutant self-check.
+the traces, then the mutant self-check. The generator's id order, starts on a trace, the
+least-run pick and the longer cases change the cases generated, so the table was measured
+again after them. The numbers before them are in parentheses where they differ.
 
 | Fault | Traces | `check --code=run` | Found by the property | Cases to find (p50 / p90 / max) | Shrunk case, calls (p50 / max) |
 |---|---|---|---|---|---|
 | none | pass | pass | 0 / 50 | | |
-| `skip-core` | fail, trace of 6 calls | fail | 50 / 50 | 1 / 2 / 3 | 2 / 3 |
-| `drop-row` | fail, 8 | fail | 50 / 50 | 2 / 4 / 7 | 3 / 4 |
-| `accept-disabled` | fail, 10 | fail | 50 / 50 | 3 / 9 / 16 | 4 / 6 |
-| `unconditional` | fail, 1 | fail | 50 / 50 | 3 / 10 / 22 | 2 / 6 |
-| `missing-not-enabled` | fail, 1 | fail | 50 / 50 | 1 / 3 / 4 | 1 / 1 |
-| `store-fails` | fail, 1 | fail | 50 / 50 | 3 / 12 / 22 | 2 / 3 |
-| `constant-observe` | fail, 3 | fail | 50 / 50 | 1 / 2 / 3 | 1 / 1 |
-| `ignore-id` | pass | fail (`CodeMutantSurvived`, absent-row mutant) | 50 / 50 | 1 / 2 / 4 | 2 / 5 |
-| **`cancel-by-customer`** | **pass** | **pass** | 50 / 50 | 3 / 7 / 8 | 4 / 8 |
-| **`one-order-per-customer`** | **pass** | **pass** | 50 / 50 | 1 / 2 / 4 | 2 / 4 |
-| **`idempotency-by-time`** | **pass** | **pass** | 50 / 50 | 5 / 13 / 18 | 4 / 6 |
-| **`long-history`** | **pass** | **pass** | 50 / 50 | 3 / 9 / 20 | 6 / 7 |
+| `skip-core` | fail, trace of 6 calls | fail | 50 / 50 | 1 / 1 / 2 (1 / 2 / 3) | 2 / 3 |
+| `drop-row` | fail, 8 | fail | 50 / 50 | 1 / 2 / 4 (2 / 4 / 7) | 3 / 3 (3 / 4) |
+| `accept-disabled` | fail, 10 | fail | 50 / 50 | 2 / 5 / 8 (3 / 9 / 16) | 4 / 5 (4 / 6) |
+| `unconditional` | fail, 1 | fail | 50 / 50 | 2 / 5 / 10 (3 / 10 / 22) | 2 / 7 (2 / 6) |
+| `missing-not-enabled` | fail, 1 | fail | 50 / 50 | 1 / 2 / 5 (1 / 3 / 4) | 1 / 1 |
+| `store-fails` | fail, 1 | fail | 50 / 50 | 2 / 5 / 10 (3 / 12 / 22) | 2 / 6 (2 / 3) |
+| `constant-observe` | fail, 3 | fail | 50 / 50 | 1 / 1 / 1 (1 / 2 / 3) | 1 / 1 |
+| `ignore-id` | pass | fail (`CodeMutantSurvived`, absent-row mutant) | 50 / 50 | 1 / 2 / 3 (1 / 2 / 4) | 2 / 6 (2 / 5) |
+| **`cancel-by-customer`** | **pass** | **pass** | 50 / 50 | 2 / 6 / 9 (3 / 7 / 8) | 7 / 8 (4 / 8) |
+| **`one-order-per-customer`** | **pass** | **pass** | 50 / 50 | 1 / 2 / 3 (1 / 2 / 4) | 4 / 6 (2 / 4) |
+| **`idempotency-by-time`** | **pass** | **pass** | 50 / 50 | 2 / 7 / 8 (5 / 13 / 18) | 5 / 7 (4 / 6) |
+| **`long-history`** | **pass** | **pass** | 50 / 50 | 2 / 3 / 8 (3 / 9 / 20) | 6 / 7 |
 
 - The traces find every fault they can see at the first failing trace, in 0.1 ms. The
-  property finds the same faults within 22 cases. **The traces stay the fast,
+  property finds the same faults within 10 cases. **The traces stay the fast,
   deterministic first gate.**
-- The four faults `check --code=run` passes are each found within 20 cases by every
+- The four faults `check --code=run` passes are each found within 9 cases by every
   seed, and so is `ignore-id`, which only the self-check flags (as a weak trace, not as the
-  fault itself). Their shrunk counterexamples are 2 to 8 calls long. The traces' failing traces are 1 to 10
-  calls long. Shrinking does not always reach the minimum: `cancel-by-customer` needs
-  3 calls (place two orders, cancel one), and the shrunk cases have a median of 4 and up
-  to 8.
-- **The table after lists and marks.** The fixture has neither a list of related rows nor
-  a split use case, and the test file `--pbt` writes for it is byte for byte the same with
-  the model port that covers them. The table therefore still holds.
-- **Time.** On the in-memory reference service, 300 passing cases take 43 ms (about
-  0.14 ms a case), and the traces 1.5 ms. With a database at an assumed 100 µs per call
-  and about 10 calls per case, 300 cases would take about 0.3 s. Shrinking costs a few
-  dozen extra cases.
+  fault itself). Their shrunk counterexamples are 2 to 8 calls long. The traces' failing
+  traces are 1 to 10 calls long. Shrinking does not always reach the minimum:
+  `cancel-by-customer` needs 3 calls (place two orders, cancel one), and the shrunk cases
+  have a median of 7 and up to 8. A shrunk case often keeps the trace calls it starts
+  with: without them, the least-run pick makes other calls, and the case passes.
+- **Time.** On the in-memory reference service, 300 passing cases take 82 ms (about
+  0.27 ms a case; 43 ms before), and the traces 1.6 ms. A case now runs about 6 calls and
+  has about 11 refused. With a database at an assumed 100 µs per call, 300 cases would
+  take about 0.5 s. Shrinking costs a few dozen extra cases.
 
 The domain samples have no TypeScript service in the repository. On ec-site and
 clinic-ops, the model port is the service under test, with one generic fault planted in a
@@ -404,36 +507,42 @@ property finds bugs.
 
 | Sample | Model port vs its traces | 200 cases, clean | `ignore-id` (the traces pass) | `unconditional` | `first-write` (stores only the first row) |
 |---|---|---|---|---|---|
-| ec-site (11 actions, BFS complete at 54 states) | passes 430 calls, 186 refusals | 0.25 s | found by 20 / 20 seeds, p50 8 cases, shrunk ≤ 5 calls | traces fail; property alone 20 / 20, p50 45 | traces fail; property alone 20 / 20, p50 1 |
-| clinic-ops (`--conformance-states 4096`, measured with 5 of 90 actions left out) | passes 56,120 calls | 4.3 s | 20 / 20, p50 6 cases, ≤ 5 calls | traces fail; property alone 10 / 10, p50 3 | traces fail; property alone 20 / 20, p50 1 |
+| ec-site (11 actions, BFS complete at 54 states) | passes 430 calls, 186 refusals | 0.54 to 0.56 s (0.39 to 0.45 s before) | found by 20 / 20 seeds, p50 8 cases, shrunk ≤ 5 calls | traces fail; property alone 20 / 20, p50 45 | traces fail; property alone 20 / 20, p50 1 |
+| clinic-ops (`--conformance-states 4096`) | passes 56,120 calls | 4.9 to 5.2 s (8.0 to 8.6 s before) | 20 / 20, p50 6 cases, ≤ 5 calls | traces fail; property alone 10 / 10, p50 3 | traces fail; property alone 20 / 20, p50 1 |
+
+The fault columns were measured with the first generator, and on clinic-ops with 5 of 90
+actions left out. The clean times are `pbt()` with the model port as the service, the
+traces skipped through it, at fast-check seeds 1 to 3, before and after the changes of
+[Ids in the model's order](#ids-in-the-models-order) and
+[Reaching deep states](#reaching-deep-states). They include the model port's own run of the
+traces: 9 ms on ec-site, 0.4 s on clinic-ops.
 
 How often the actions that the first prototype left out run, through the model port. The
 traces run them first. In clinic-ops at a cap of 4,096 states, the traces run
 `BatchVerifyEligibility` 342 times, `CheckInPatient_1` 277 times and `CheckInPatient_2`
 11 times, and interleave the check-in steps 20 times. They never reach
-`ApplySelectedTreatmentFee` or `SendFollowUpMessage`. In 300 generated cases at the
-defaults, the five actions are called and refused (14 to 21 times each), but none runs: each
-needs a state more than 24 steps from a seed. At up to 80 steps, `CheckInPatient_1` runs
-11 times in 100 cases. In the commit fixture, whose model is small, 300 cases run `Purge`
-262 times, `Ship_1` 97 times and `Ship_2` 75 times. Two shipments, or a mark on each of
-two orders, are common there.
+`ApplySelectedTreatmentFee` or `SendFollowUpMessage`. Generated cases now run all five
+([Reaching deep states](#reaching-deep-states)). In the commit fixture, whose model is
+small, 300 cases run `Purge` 304 times, `Ship_1` 221 times and `Ship_2` 212 times (262, 97
+and 75 before). Two shipments, or a mark on each of two orders, are common there.
 
-Shape of the generated cases, from 300 samples at the defaults:
+Shape of the generated cases, from 300 samples at the defaults (fast-check seed 11; before
+the changes in parentheses). The calls run include the trace calls a case starts with.
 
 | Sample | Calls run per case | Refused per case | Most calls run in a case | Cases with two rows of an entity |
 |---|---|---|---|---|
-| fixture | 3.9 | 5.8 | 8 (every commit 2 rows allow) | 234 / 300 |
-| ec-site | 5.4 | 5.7 | 21 | 164 / 300 |
-| clinic-ops | 5.2 | 5.9 | 15 | 174 / 300 |
+| fixture | 6.0 (3.9) | 10.8 (5.8) | 8 (8; every commit 2 rows allow) | 273 / 300 (234) |
+| ec-site | 22.0 (5.4) | 10.3 (5.7) | 54 (21) | 230 / 300 (164) |
+| clinic-ops | 22.1 (5.2) | 10.6 (5.9) | 54 (15) | 216 / 300 (174) |
 
 **Cost on clinic-ops.** The model's run of the traces, 9.5 MB at a cap of 4,096 states,
-takes about 0.5 s. The `enabled` step enumerates the calls of about 85 actions on a copy
-of the model each time, which is most of the 4.3 s. With all 90 actions covered, the
-model port passes the whole traces file, and 200 clean cases took 9.0 s, where the first
-prototype's file took 7.8 s in the same session on a busier machine: the five actions add
-about a sixth to each `enabled` step. At the default cap, the traces file is
-226 MB and `pbt()` holds it as lines: 0.7 GB for the generator, and more for Node. The
-property should take the traces as a stream, as `conform` does.
+takes about 0.4 s. The `enabled` step tries the calls of all 90 actions each time: it
+prepares each in the model port and commits on a copy only the calls it prepared. Trying
+each on a copy, as before, was about 6 times slower and most of the time of a run. With
+cases about 4 times as long, 200 clean cases take 4.9 to 5.2 s, against 8.0 to 8.6 s
+before. At the default cap, the traces file is 226 MB and `pbt()` holds it as lines:
+0.7 GB for the generator, and more for Node. The starts keep only the line numbers of the
+traces and states. The property should take the traces as a stream, as `conform` does.
 
 ## Coverage trade-offs
 
@@ -441,15 +550,16 @@ property should take the traces as a stream, as `conform` does.
   property samples past it and proves nothing about any bound. Neither replaces the other.
   The order is: the traces first, the property second.
 - **Seeds.** Cases start at the traces' seeds, which are model-reachable states with one
-  row per entity. A second row appears only when a case creates it. Entities that no use
+  row per entity, and make a prefix of a trace's calls first. A second row appears only when
+  a case creates it. Entities that no use
   case creates, such as Customer, keep one row. A seed widened to `slots` rows of such
   entities, read from the initial state at `instances = slots`, would also reach "two
   customers". It needs the Rust side to print that seed.
 - **Slots.** Two slots reach every two-row fault here. Three slots make each call less
   likely to hit an existing row. `slots` is an option.
 - **Interleavings.** Random pairs rarely touch the same row: 0.03 refused interleavings per
-  case. A pair drawn from the enabled calls that write one row would test H4 better. The
-  traces already cover it at one row.
+  case with the first generator. A pair drawn from the enabled calls that write one row
+  would test H4 better. The traces already cover it at one row.
 - **Determinism.** A run prints its seed, and `RDRA_PBT_SEED` reproduces it. A CI gate
   should pin the seed and the run count, as `codegen_pbt.rs` does (seed 7, 100 cases), or
   report a new seed on each run for exploration only.
@@ -498,7 +608,9 @@ steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, an
    `fetchurl` and set `RDRA_REQUIRE_FAST_CHECK=1`, or to leave the Node part skipped in CI.
 3. **Attribution.** Built as `codegen --replay` (option C). It answers `service`, `core` or
    `outside` for a failing case, so the property may fail `check --code=run` with the
-   culprit named. One gap remains open: the clinic-ops cases outside the model (above).
+   culprit named. Generated cases create rows in the model's id order, so the clinic-ops
+   cases it put outside the model are gone (1,800 of 1,800 sampled cases replay to
+   `service`).
 4. **Where it runs.** The options are a mode of `check --code=run` (`--pbt[=N]`, with a
    seed printed and a `pbt` key in `[code.ts]`), or only a file the project runs itself.
 5. **Next languages.** If 1 is yes: Rust with proptest and proptest-state-machine (a
@@ -507,4 +619,12 @@ steps set `RDRA_REQUIRE_FAST_CHECK=1`. Nothing is vendored in the repository, an
    steps written as traces, and the existing `conform` / `Conform`.
 6. **The prototype's gaps.** Decided and done: the model port covers related-row lists
    and run marks (clinic-ops: 5 of 90 actions), as [Lists of related rows and run
-   marks](#lists-of-related-rows-and-run-marks) describes.
+   marks](#lists-of-related-rows-and-run-marks) describes, and generated cases reach them
+   ([Reaching deep states](#reaching-deep-states)): 87 of clinic-ops' 90 actions run in
+   1,800 cases, against 23 before.
+7. **The order of checks for an event.** Open. The model port and the reference services
+   check the raise first; the traces give a call without its raise the functions' kind. On
+   a model whose triggered use case has a condition, the model port fails its own traces
+   ([the trust gap](#the-trust-gap), 3). The options are to write `-` in the traces for a
+   refusal of a call that names an event, as generated cases now do, or to make the model
+   port and the services answer the functions' kind.

@@ -1,0 +1,19 @@
+// Fixture of tests/codegen_replay.rs and tests/codegen_pbt.rs: Archive runs on the raise of
+// EvTagged on its order, and its condition Big refuses an order of qty 1. A call on an order no
+// raise names breaks both, and the model's traces refuse it with Big's kind, Rejected.
+entity Order "O" {
+  id: Int @pk
+  qty: Int @default("1")
+}
+usecase Open "O"
+usecase Tag "T"
+usecase Archive "A"
+event EvTagged "tagged"
+creates(Open, Order)
+sets(Tag, Order.qty == 1)
+raises(Tag, EvTagged)
+triggers(EvTagged, Archive)
+sets(Archive, Order.qty == 3)
+condition Big "big"
+holds(Big, Order.qty >= 2)
+applies_to(Big, Archive)

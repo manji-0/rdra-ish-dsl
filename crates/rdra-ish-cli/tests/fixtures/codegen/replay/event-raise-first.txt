@@ -1,0 +1,19 @@
+# rdra-ish conformance traces 5
+# Archive 2 without its raise, answered NotEnabled as by a store that checks the raise first:
+# the model's kind is the functions', Rejected (Big), as its own traces write it.
+S 0
+S 1
+A Order 1 qty=1
+S 2
+A Order 1 qty=1
+A Order 2 qty=1
+S 3
+A Order 1 qty=1
+A Order 2 qty=1
+A raised EvTagged Order 1
+T 0
+G
+C 1 Open 1
+C 2 Open 2
+C 3 Tag 1
+X NotEnabled Archive 2 2
