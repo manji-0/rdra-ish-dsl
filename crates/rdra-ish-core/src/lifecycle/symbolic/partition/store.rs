@@ -45,6 +45,17 @@ pub(super) struct Sets {
 }
 
 impl Sets {
+    /// A copy that no meter counts: cloning `slot` would charge the copy to the run's meter.
+    pub(super) fn unmetered(&self) -> Sets {
+        Sets {
+            of: self.of.clone(),
+            id: self.id.clone(),
+            union: self.union.clone(),
+            heap: self.heap,
+            slot: None,
+        }
+    }
+
     pub(super) fn new(meter: Option<&Arc<Meter>>) -> Sets {
         let mut s = Sets {
             slot: meter.map(|m| m.slot(Part::Partition)),
@@ -141,6 +152,15 @@ pub(super) struct Tuples {
 }
 
 impl Tuples {
+    /// A copy that no meter counts, as `Sets::unmetered`.
+    pub(super) fn unmetered(&self) -> Tuples {
+        Tuples {
+            of: self.of.clone(),
+            id: self.id.clone(),
+            slot: None,
+        }
+    }
+
     pub(super) fn new(meter: Option<&Arc<Meter>>) -> Tuples {
         let mut t = Tuples {
             slot: meter.map(|m| m.slot(Part::Partition)),
@@ -231,6 +251,22 @@ pub(super) struct Maps {
 }
 
 impl Maps {
+    /// A copy that no meter counts, as `Sets::unmetered`.
+    pub(super) fn unmetered(&self) -> Maps {
+        Maps {
+            dom: self.dom.clone(),
+            lvl: self.lvl.clone(),
+            off: self.off.clone(),
+            kids: self.kids.clone(),
+            unique: self.unique.clone(),
+            scratch: Vec::new(),
+            over: self.over,
+            keys: self.keys,
+            slot: None,
+            cap: self.cap,
+        }
+    }
+
     pub(super) fn new(dom: Vec<usize>, meter: Option<&Arc<Meter>>) -> Maps {
         Maps {
             dom,

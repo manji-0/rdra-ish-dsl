@@ -37,6 +37,21 @@ pub(super) fn check_moves(sp: &SymPartition, got: &[EventMoves]) {
     crate::shadow::compared(crate::shadow::Twin::SymbolicClassMoves);
 }
 
+/// A copy of `sp`'s store for a reference to make its own nodes in, which the run's meter
+/// does not count: a reference is a check beside the run, so its copy must neither take room
+/// from the run's pool nor be refused by it (#775). It stops at `NODE_CAP` alone.
+fn store_copy(sp: &SymPartition) -> Refine {
+    let rf = &sp.rf;
+    Refine {
+        inert_only: rf.inert_only,
+        m: rf.m.unmetered(),
+        sets: rf.sets.unmetered(),
+        tuples: rf.tuples.unmetered(),
+        tries: rf.tries.clone(),
+        top: rf.top,
+    }
+}
+
 /// Per silent event, in the order the engine learned them: its action, params and the
 /// `(from, to)` blocks of its moves between different blocks, ascending.
 fn moves(sp: &SymPartition) -> Vec<EventMoves> {
@@ -58,7 +73,7 @@ fn moves(sp: &SymPartition) -> Vec<EventMoves> {
         leaves_of(rf, n, top, &mut FastMap::default(), &mut out);
         out
     };
-    let base = &sp.rf;
+    let base = store_copy(sp);
     let per: Vec<Vec<(usize, EventMoves)>> =
         crate::parallel::in_parallel(chunks, threads, |chunk| {
             let mut rf = base.clone();
@@ -101,7 +116,7 @@ fn moves(sp: &SymPartition) -> Vec<EventMoves> {
 /// the nodes it makes do not stay; past the copy's stop its maps are cut short, and the call
 /// passes unchecked (`Skip::Stopped`).
 pub(super) fn check_cycle_blocks(sp: &SymPartition, got: &BTreeSet<u32>) {
-    let mut rf = sp.rf.clone();
+    let mut rf = store_copy(sp);
     let want = cycle_blocks(sp, &mut rf);
     if rf.m.over {
         #[cfg(feature = "shadow")]
@@ -227,5 +242,62 @@ impl Refine {
         };
         memo.insert((id32(t), tn, ps, z, differs), r);
         r
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lifecycle::symbolic::learn::{reach, Budget};
+    use crate::lifecycle::{Bounds, Scope, TransitionSystem};
+    use crate::memory::{MemoryPool, MemorySize};
+    use std::num::NonZeroU8;
+
+    /// The references run on copies of the store that the run's meter does not count (#775):
+    /// they charge nothing to its pool, so a tight `--memory` neither refuses their maps,
+    /// which made the moves' reference read no pairs and the twin report a mismatch that was
+    /// none, nor sets the meter's `over`, which made the run itself fall back.
+    #[test]
+    fn the_references_charge_nothing_to_the_runs_meter() {
+        let rel = "samples/formal-verification/int_stock.rdra";
+        let root = crate::lifecycle::tests::repo_root();
+        let model = crate::load_project(&[root.join(rel)], None)
+            .unwrap_or_else(|e| panic!("{rel}: {e}"))
+            .model;
+        let bounds = Bounds::uniform(NonZeroU8::new(4).unwrap(), 5);
+        let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
+        let rises = vec![false; ts.action_ids().count()];
+        let pool = MemoryPool::for_command(MemorySize::from_bytes(1 << 30).unwrap(), "--memory");
+        let set = reach(
+            &ts,
+            Budget::calls(super::super::super::CALL_BUDGET),
+            Some(pool),
+        )
+        .expect("within the budget");
+        let key: Vec<usize> = (0..set.level_of.len()).collect();
+        let Ok(sp) = refine(set, &key, &rises, usize::MAX) else {
+            panic!("{rel}: the partition finishes");
+        };
+        let meter = sp.meter().clone();
+        let (held, most) = (meter.held(), meter.most());
+        let want = moves(&sp);
+        assert!(
+            want.iter().any(|(_, _, pairs)| !pairs.is_empty()),
+            "{rel}: some event moves"
+        );
+        let mut rf = store_copy(&sp);
+        cycle_blocks(&sp, &mut rf);
+        assert_eq!(
+            meter.held(),
+            held,
+            "{rel}: the copies hold nothing of the meter"
+        );
+        drop(rf);
+        assert_eq!(
+            meter.most(),
+            most,
+            "{rel}: the copies never charged the meter"
+        );
+        assert!(!meter.over(), "{rel}");
     }
 }
