@@ -206,6 +206,17 @@
 
 ### Changed
 
+- Under `--with-tlc`, a safety cone the native checker counts past 4,294,967,295 states
+  (`u32::MAX`, the most one explicit BFS run numbers), which only the symbolic engine decides,
+  gets no TLC run: its line reads `tlc: <module> [<checks>]: not decided (not run: the native
+  checker counted <n> states, over TLC's limit of 4294967295 for a cone)`, and `tlc_result:`
+  is that of the runs TLC made. TLC, at about 10^5 states a second, never ended on such a cone,
+  so `verify --with-tlc` did not finish on the model. A TLC run that started before the count
+  came is stopped once it comes; a violation TLC printed by then still counts. A cone checked
+  in such a cone does not run either, and says so: `not decided (not run: checked in
+  <module>, whose <n> states the native checker counted are over TLC's limit of 4294967295
+  for a cone)`.
+
 - `verify` runs [the symbolic engine](docs/design/symbolic-engine.md) by default: a cone, plain
   or reduced, whose reachable set it computes within its call budget and cost guard, and whose
   checks it reads with no finding, is decided from that set without explicit BFS. The output
@@ -429,9 +440,12 @@
 
 ### Known issues
 
-- Under `--with-tlc`, TLC also runs each cone the symbolic engine decides past 4,294,967,295
-  states, and a TLC cone run has no state cap, so `verify --with-tlc` does not finish on such
-  a model. Leave out `--with-tlc` there, or name the other cones with `--entity`.
+- Under `--with-tlc`, a TLC cone run still has no state cap where the native checker gives it
+  no count before TLC's cone runs end: a cone decided on its value classes after its explicit
+  run stopped at 4,294,967,295 states, a cone whose explicit run stopped at `--memory`, a
+  property cone, and a `stable`, `unchanged` or `precedes` run. On such a model `verify
+  --with-tlc` may not finish. Leave out `--with-tlc` there, or name the other cones with
+  `--entity`.
 
 ## v4.0.0 - 2026-11-30
 

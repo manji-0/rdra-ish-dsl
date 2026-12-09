@@ -588,6 +588,20 @@ pub fn run(
         let dir = dir.as_deref().expect("--with-tlc writes the specs");
         let (index, index_path) = index.as_mut().expect("--with-tlc writes the index");
         let ran = cones_ran.expect("TLC started once the specs and the tools were there")?;
+        // Whether TLC ended on a cone counted past the limit before the count came depends on
+        // timing; such a cone is not decided by TLC either way.
+        let covers = covering(&jobs);
+        let counted = |k: usize| {
+            (natives.safety.get(k))
+                .and_then(|c| c.as_ref())
+                .and_then(BfsCone::counted)
+        };
+        let ran: Vec<Ran> = (ran.into_iter().enumerate())
+            .map(|(k, r)| {
+                let by = covers[k].map(|by| (jobs[by].module.as_str(), counted(by)));
+                r.past_cone_limit(&jobs[k], counted(k), by)
+            })
+            .collect();
         for (job, r) in jobs.iter().zip(&ran) {
             println!("tlc: {}", r.line(&job.module, &job.checks));
         }

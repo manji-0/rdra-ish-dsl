@@ -646,8 +646,8 @@ not a bound on what exists.
   within 2^20 rows.
   One test holds a cone the engine decides where explicit BFS stops at the memory limit; none
   makes a later cone finish with the engine on where it stops with it off.
-  Under `--with-tlc` TLC also runs a cone the engine decides past that count, and `verify`
-  prints the safety lines only once TLC ends, which on such a cone it does not in practice.
+  Under `--with-tlc` such a cone gets no TLC run (`not decided (not run: ...)`), so past that
+  count nothing but the certificate and the readers stands behind the engine's verdict.
 - **N23.** The readers' projection diagrams and the memos of a projection, the certificate's
   memos, and the refinement's memos and tries are not charged to `--memory`.
 
