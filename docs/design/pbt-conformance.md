@@ -278,8 +278,9 @@ Three changes take the cases further:
   action that is enabled.
 - **Longer cases.** Up to 64 steps, and the `enabled` step weighs 8 against 4 for `call` and
   1 for `interleave`.
-- **The newest calls first, one action at a time.** Among the calls of the actions run least,
-  the `enabled` step takes those that became enabled last: each call keeps the number of the
+- **The newest calls first, one action at a time** (the TypeScript test only so far; the
+  Rust test keeps the least-run pick). Among the calls of the actions run least, the
+  `enabled` step takes those that became enabled last: each call keeps the number of the
   `enabled` step that first found it enabled, for as long as it stays so. A case therefore
   follows the rows the last calls wrote further along their lifecycle, instead of running
   every action enabled from the start before it goes one step deeper. The step's number then
@@ -513,7 +514,6 @@ release build: `check`, the domain, and, for a seed at a reached state, the BFS.
 ## In `check --code=run`
 
 <!-- constrained-by #attributing-a-failure-service-or-core -->
-<!-- constrained-by ../cli-reference.md#the-property-test---pbt -->
 
 `check --code=run --pbt[=N] [--pbt-seed <SEED>]` runs the property after the traces, for a
 `[code.ts]` table that names a `pbt` file. The traces stay the first gate: the property runs
@@ -544,7 +544,7 @@ The choices, with their reasons:
 
 1. **Off by default.** `--code=run` without `--pbt` runs the traces and the self-check, as
    before. The property needs fast-check in the project, a dependency the traces do not
-   have. It is experimental, and it exists for TypeScript only: with it on by default,
+   have. It is experimental, and the mode runs the TypeScript test only: with it on by default,
    `--code=run` would check more in one language than in the others. On the fixture it adds
    well under a second, and on clinic-ops about 5 s at 200 cases.
 2. **Every verdict fails the run.** `service` is the service's fault. `core` means the model
@@ -575,7 +575,8 @@ its statement line. For a failing case it prints `rdra-ish pbt: a generated case
 <seed>): <difference>`, with the difference's indented lines under it, then a line ending
 `<<'RDRA_CASE'`, the case as a traces file, and a line `RDRA_CASE`, on either stream. It
 reads the number of cases from `RDRA_PBT_RUNS` and the seed from `RDRA_PBT_SEED`. A port of
-the property to Rust or Go that prints the same runs under the same code in `check`
+the property to Rust or Go that prints the same (the Rust test of [The Rust
+port](#the-rust-port) does not yet) runs under the same code in `check`
 (`PBT_REPORT`, `PBT_CASE_END`, `PBT_RUNS_ENV` and `PBT_SEED_ENV` in
 `crates/rdra-ish-emit/src/codegen/conformance/mod.rs`), through `Backend::pbt_command`.
 
@@ -685,7 +686,9 @@ The Rust test (`--lang rust --pbt`, decision 5) is the TypeScript design printed
 same model port over an in-memory store, the same actions and argument values (shared with
 the TypeScript printer), the same order of checks, cases written as traces lines and run
 by the domain module's `conform`, starts on a trace prefix, the least-run pick and ids in
-the model's order. proptest-state-machine's `Sequential` strategy holds the steps and
+the model's order. It does not yet take the newest calls first, as the TypeScript test does
+([Reaching deep states](#reaching-deep-states)), and prints no `rdra-ish pbt:` lines, so
+`check --code=run --pbt` does not run it. proptest-state-machine's `Sequential` strategy holds the steps and
 shrinks them; the test does not use its `ReferenceStateMachine` trait, because the model's
 state is the model port, which the case's traces are written from after shrinking. The
 domain module is the same with and without the flag, and the test file is a module that

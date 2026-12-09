@@ -31,7 +31,7 @@
   fast-check fails with `CodePbtLibraryMissing`. Without `--pbt`, `--code=run` is unchanged
   ([The property test](docs/cli-reference.md#the-property-test---pbt),
   [In `check --code=run`](docs/design/pbt-conformance.md#in-check---coderun)).
-- The `enabled` step of the experimental `--pbt` test takes, among the calls of the actions a
+- The `enabled` step of the experimental TypeScript `--pbt` test takes, among the calls of the actions a
   case has run least, the calls enabled last, and picks an action before one of its calls. On
   clinic-ops, cases now run all 90 actions over seeds 11 to 16, against 87: they reach
   `CounselMedication`, `HandOverMedication` and `NotifyCriticalResult`, which sit 40 to 50
