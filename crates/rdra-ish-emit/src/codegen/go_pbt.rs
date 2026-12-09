@@ -911,6 +911,10 @@ type pbtCase struct {
 	body  []string
 	ran   map[string]int
 	steps int
+	// When each call the model runs became enabled: the number of the `enabled` step that found
+	// it so, kept while it stays so. The `enabled` step prefers the newest calls.
+	since   int
+	sinceAt map[string]int
 }
 
 // pbtNewCase is a case at s's seed, which the model takes through Conform itself: the harness
@@ -925,7 +929,7 @@ func pbtNewCase(s pbtStart, slots int) *pbtCase {
 	if _, err := Conform(func() ConformancePort { return m }, strings.Join(text, "\n")); err != nil {
 		panic("rdra-ish pbt: the model does not take the seed: " + err.Error())
 	}
-	c := &pbtCase{m: m, slots: slots, ids: map[string]int{}, ran: map[string]int{}}
+	c := &pbtCase{m: m, slots: slots, ids: map[string]int{}, ran: map[string]int{}, sinceAt: map[string]int{}}
 	c.body = append(append([]string{"T " + strconv.Itoa(c.state(m))}, s.rows...), "G")
 	return c
 }
@@ -1003,10 +1007,12 @@ func (c *pbtCase) ordered(call []string) []string {
 }
 
 // pick is the call an enabled step makes: among the calls the model runs, those of the actions the
-// case has run least, so that a case moves on through the lifecycle; one of them, drawn. Past 256
-// combinations an action's calls hold their values other than rows and arms at their first, and
-// the step draws those values too, if the model runs that call as well. Nil when the model runs
-// no call.
+// case has run least, so that a case moves on through the lifecycle, and of those the calls that
+// became enabled last, so that it follows the rows the last calls wrote deeper into their
+// lifecycle. It draws an action, then one of its calls, so that an action with many combinations
+// of values is not picked more often than one with few. Past 256 combinations an action's calls
+// hold their values other than rows and arms at their first, and the step draws those values
+// too, if the model runs that call as well. Nil when the model runs no call.
 func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
 	// A call that creates a row with another id than the model's is the same as the one with it:
 	// keep the calls whose new ids are the lowest unused (the first of the entity's slots).
@@ -1042,6 +1048,21 @@ func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
 			enabled = append(enabled, cd)
 		}
 	}
+	c.since++
+	now := map[string]bool{}
+	for _, cd := range enabled {
+		now[strings.Join(cd.call, " ")] = true
+	}
+	for k := range c.sinceAt {
+		if !now[k] {
+			delete(c.sinceAt, k)
+		}
+	}
+	for k := range now {
+		if _, ok := c.sinceAt[k]; !ok {
+			c.sinceAt[k] = c.since
+		}
+	}
 	if len(enabled) == 0 {
 		return nil
 	}
@@ -1051,13 +1072,25 @@ func (c *pbtCase) pick(t *rapid.T, every []pbtCandidate) []string {
 			least = n
 		}
 	}
-	var fresh []*pbtCandidate
+	newest := 0
 	for _, cd := range enabled {
-		if c.ran[cd.a.name] == least {
-			fresh = append(fresh, cd)
+		if at := c.sinceAt[strings.Join(cd.call, " ")]; c.ran[cd.a.name] == least && at > newest {
+			newest = at
 		}
 	}
-	chosen := fresh[rapid.IntRange(0, len(fresh)-1).Draw(t, "pick")]
+	var actions []string
+	byAction := map[string][]*pbtCandidate{}
+	for _, cd := range enabled {
+		if c.ran[cd.a.name] != least || c.sinceAt[strings.Join(cd.call, " ")] != newest {
+			continue
+		}
+		if _, ok := byAction[cd.a.name]; !ok {
+			actions = append(actions, cd.a.name)
+		}
+		byAction[cd.a.name] = append(byAction[cd.a.name], cd)
+	}
+	of := byAction[actions[rapid.IntRange(0, len(actions)-1).Draw(t, "action")]]
+	chosen := of[rapid.IntRange(0, len(of)-1).Draw(t, "call")]
 	if !chosen.held {
 		return chosen.call
 	}
@@ -1334,6 +1367,8 @@ func Pbt(t *testing.T, newPort func() ConformancePort, traces string, opts PbtOp
 		t.Fatalf("rdra-ish pbt (seed %d): %s", r.Seed, r.Failure)
 	}
 	o := opts.normal()
+	// The line `check --code=run --pbt` reads (PBT_REPORT in conformance/mod.rs).
+	fmt.Printf("rdra-ish pbt: ok %d cases (seed %d)\n", r.Runs, r.Seed)
 	t.Logf("rdra-ish pbt: the traces: bounded conformance (%d traces, %d calls, %d refusals, %d interleavings); then %d generated cases at %d rows per entity and up to %d steps after the trace calls each starts with, seed %d: no difference from the model port", r.Traces.Traces, r.Traces.Calls, r.Traces.Refusals, r.Traces.Interleavings, r.Runs, o.slots, o.maxSteps, r.Seed)
 	return r
 }

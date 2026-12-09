@@ -282,8 +282,8 @@ Three changes take the cases further:
   action that is enabled.
 - **Longer cases.** Up to 64 steps, and the `enabled` step weighs 8 against 4 for `call` and
   1 for `interleave`.
-- **The newest calls first, one action at a time** (the TypeScript test only so far; the
-  Rust test keeps the least-run pick). Among the calls of the actions run least, the
+- **The newest calls first, one action at a time** (the TypeScript and Go tests; the Rust
+  test keeps the least-run pick). Among the calls of the actions run least, the
   `enabled` step takes those that became enabled last: each call keeps the number of the
   `enabled` step that first found it enabled, for as long as it stays so. A case therefore
   follows the rows the last calls wrote further along their lifecycle, instead of running
@@ -751,15 +751,21 @@ the TypeScript one, and the generated file follows it part for part:
   marks and lists of related rows are those of [Lists of related rows and run
   marks](#lists-of-related-rows-and-run-marks); an id created again is refused with `-`.
 - **Cases.** A case starts on a trace prefix, then draws `call`, `enabled` and `interleave`
-  steps (weights 4, 8, 1) through `t.Repeat`; `enabled` picks among the least-run actions
-  and only the calls whose created ids are next in the model's order ([Ids in the model's
-  order](#ids-in-the-models-order)). Each case is a traces file that `Conform` checks.
+  steps (weights 4, 8, 1) through `t.Repeat`. `enabled` takes, among the least-run actions'
+  calls whose created ids are next in the model's order ([Ids in the model's
+  order](#ids-in-the-models-order)), the calls enabled last, and draws an action before one
+  of its calls, as the TypeScript test does since `check --code=run --pbt`. Each case is a
+  traces file that `Conform` checks.
 - **Running it.** `Pbt(t, newPort, traces, opts)` runs the model port's self-check and the
   traces through `Conform`, then `rapid.Check`. rapid shrinks a failing case itself; the
   test prints the shrunk case and its `rdra-ish codegen <MODEL> --replay - <<'RDRA_CASE'`
   command. `PbtRun` returns the same as a `PbtReport`, and `PbtCases` is the case generator
   alone. `RDRA_PBT_SEED` and `RDRA_PBT_RUNS` set the seed and the run count; rapid's fail
-  files are not written.
+  files are not written. `Pbt` prints the lines of the `check --code=run --pbt` protocol
+  (`rdra-ish pbt: ok <runs> cases (seed <seed>)`, or the failing case and its heredoc), but
+  `[code.go]` takes no `pbt` file yet: `check --code=run --pbt` runs the TypeScript test only.
+  Running the Go test there needs `codegen --code` to write it with a runner that makes the
+  service as the probe does, and rapid in the project's module.
 
 Differences from the TypeScript test:
 
@@ -779,31 +785,34 @@ first failing trace of `Conform`.
 
 | Fault | Traces | Found by the property | Cases to find (p50 / p90 / max) | Shrunk case, calls (p50 / max) | Time per seed (p50) |
 |---|---|---|---|---|---|
-| none | pass | 0 / 50 | | | 81 ms (300 cases) |
-| `skip-core` | fail, 6 | 50 / 50 | 1 / 1 / 2 | 2 / 2 | 21 ms |
-| `drop-row` | fail, 8 | 50 / 50 | 1 / 2 / 4 | 3 / 4 | 69 ms |
-| `accept-disabled` | fail, 10 | 50 / 50 | 2 / 4 / 8 | 4 / 4 | 228 ms |
-| `unconditional` | fail, 1 | 50 / 50 | 2 / 4 / 7 | 2 / 2 | 77 ms |
+| none | pass | 0 / 50 | | | 80 ms (300 cases) |
+| `skip-core` | fail, 6 | 50 / 50 | 1 / 2 / 3 | 2 / 2 | 23 ms |
+| `drop-row` | fail, 8 | 50 / 50 | 1 / 3 / 5 | 3 / 3 | 53 ms |
+| `accept-disabled` | fail, 10 | 50 / 50 | 2 / 4 / 6 | 4 / 4 | 152 ms |
+| `unconditional` | fail, 1 | 50 / 50 | 2 / 4 / 8 | 2 / 2 | 58 ms |
 | `missing-not-enabled` | fail, 1 | 50 / 50 | 1 / 2 / 2 | 1 / 1 | 4 ms |
-| `store-fails` | fail, 1 | 50 / 50 | 2 / 4 / 7 | 2 / 2 | 65 ms |
-| `constant-observe` | fail, 3 | 50 / 50 | 1 / 1 / 2 | 1 / 1 | 13 ms |
+| `store-fails` | fail, 1 | 50 / 50 | 2 / 5 / 8 | 2 / 2 | 80 ms |
+| `constant-observe` | fail, 3 | 50 / 50 | 1 / 1 / 2 | 1 / 1 | 7 ms |
 | `ignore-id` | pass | 50 / 50 | 1 / 2 / 2 | 2 / 5 | 11 ms |
-| **`cancel-by-customer`** | **pass** | 50 / 50 | 2 / 6 / 12 | 7 / 8 | 591 ms |
-| **`one-order-per-customer`** | **pass** | 50 / 50 | 1 / 2 / 5 | 4 / 5 | 63 ms |
-| **`idempotency-by-time`** | **pass** | 50 / 50 | 2 / 8 / 11 | 5 / 6 | 247 ms |
-| **`long-history`** | **pass** | 50 / 50 | 1 / 4 / 6 | 6 / 6 | 353 ms |
+| **`cancel-by-customer`** | **pass** | 50 / 50 | 2 / 6 / 12 | 7 / 8 | 633 ms |
+| **`one-order-per-customer`** | **pass** | 50 / 50 | 1 / 2 / 3 | 4 / 5 | 174 ms |
+| **`idempotency-by-time`** | **pass** | 50 / 50 | 2 / 5 / 9 | 6 / 6 | 386 ms |
+| **`long-history`** | **pass** | 50 / 50 | 1 / 4 / 5 | 6 / 8 | 401 ms |
 
 The traces pass the four bold faults, as in TypeScript, and the property finds each in
-every seed, within 12 cases. The time of a failing seed is mostly rapid's shrinking (about
+every seed, within 12 cases. With the least-run pick alone, before the newest-first pick,
+the numbers were within one or two cases of these. The time of a failing seed is mostly rapid's shrinking (about
 1,000 to 9,000 shrink steps): finding takes a few milliseconds. Every shrunk counterexample
 of the four replays through `Conform` and gets `verdict: service` from `--replay`.
 
 Sampled cases are runs of the model: 30 cases each of `conformance.rdra`, `commit.rdra`,
 `replay/reserved.rdra`, `replay/event-first.rdra`, `replay/mark-first.rdra` and
 `offsets.rdra`, 40 of ec-site and 100 of clinic-ops (`--conformance-states 4096`, 9,181
-traces) all get `verdict: service`. The 100 clinic-ops cases run 64 of its 90 actions. The
-model port passes its traces and 100 cases at seed 7 on each; on clinic-ops that run takes
-2.6 s.
+traces) all get `verdict: service`, as do 200 more of clinic-ops with the newest-first pick.
+Those 200 cases run 88 of its 90 actions (100 cases with the least-run pick alone ran 64),
+CounselMedication in 19 of them, HandOverMedication in 16 and NotifyCriticalResult in 12; a
+case runs 13 calls at the median and 42 at most. The model port passes its traces and 100
+cases at seed 7 on each; on clinic-ops that run takes 2.7 s.
 
 ## Coverage trade-offs
 

@@ -301,6 +301,14 @@ func TestRdraPbtRun(t *testing.T) {{
 	fmt.Println(string(line))
 }}
 
+func TestRdraPbt(t *testing.T) {{
+	traces, err := os.ReadFile("traces.txt")
+	if err != nil {{
+		t.Fatal(err)
+	}}
+	Pbt(t, func() domain.ConformancePort {{ return {service} }}, string(traces), PbtOptions{{Checks: 100, Seed: 7}})
+}}
+
 func TestRdraPbtSample(t *testing.T) {{
 	traces, err := os.ReadFile("traces.txt")
 	if err != nil {{
@@ -444,6 +452,19 @@ fn the_go_property_finds_a_fault_check_code_run_passes() {
     let reference = run(&svc, "service", "");
     assert_eq!(reference["failure"], "", "{reference}");
     assert_eq!(reference["runs"], 100, "{reference}");
+    // `Pbt(t, ...)` prints the line `check --code=run --pbt` reads.
+    let pbt = Command::new(svc.join("pbt.test"))
+        .args(["-test.run", "^TestRdraPbt$"])
+        .current_dir(&svc)
+        .output()
+        .expect("runs the test binary");
+    assert!(pbt.status.success(), "{}", text(&pbt));
+    assert!(
+        text(&pbt).contains("\nrdra-ish pbt: ok 100 cases (seed 7)\n")
+            || text(&pbt).starts_with("rdra-ish pbt: ok 100 cases (seed 7)\n"),
+        "{}",
+        text(&pbt)
+    );
 
     // Cancel writes every order of the customer: at one order the traces cannot see it, and
     // `check --code=run` passes it (docs/design/pbt-conformance.md, "Measurements").
