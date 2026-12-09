@@ -10,8 +10,8 @@ Status: design study and prototype. The prototype is `codegen --lang ts --confor
 proptest with proptest-state-machine ([The Rust port](#the-rust-port)). A failing case is
 attributed by `codegen <MODEL> --replay <CASE>`, also experimental, which the test prints
 ([Attributing a failure](#attributing-a-failure-service-or-core)). `check --code=run`
-runs the TypeScript test as a mode of the conformance run for a `[code.ts]` table that names
-a `pbt` file, and attributes a failing case itself ([In `check
+runs the TypeScript or Rust test as a mode of the conformance run for a `[code.ts]` or
+`[code.rust]` table that names a `pbt` file, and attributes a failing case itself ([In `check
 --code=run`](#in-check---coderun)).
 First measured against `904788d2` on main with fast-check 4.11.0 and Node 24.21. Since then
 the model port also runs the actions it first left out: functions that take a list of related
@@ -282,8 +282,7 @@ Three changes take the cases further:
   action that is enabled.
 - **Longer cases.** Up to 64 steps, and the `enabled` step weighs 8 against 4 for `call` and
   1 for `interleave`.
-- **The newest calls first, one action at a time** (the TypeScript and Go tests; the Rust
-  test keeps the least-run pick). Among the calls of the actions run least, the
+- **The newest calls first, one action at a time.** Among the calls of the actions run least, the
   `enabled` step takes those that became enabled last: each call keeps the number of the
   `enabled` step that first found it enabled, for as long as it stays so. A case therefore
   follows the rows the last calls wrote further along their lifecycle, instead of running
@@ -534,7 +533,15 @@ self-check passed.
   command its failing case prints names the model relative to the root the run runs in, so
   its text does not depend on where `codegen --code` ran, and `fresh` compares it as every
   other generated file. The table needs `domain`, `traces` and `service`. A table with
-  `adapter`, or a `pbt` under `[code.rust]` or `[code.go]`, is refused for now.
+  `adapter`, or a `pbt` under `[code.go]`, is refused for now.
+- **The Rust file.** `pbt = "<file>"` in `[code.rust]` names a test file of the service's
+  crate, under its `tests/` as the probe is. It holds the domain module `module` names,
+  re-exported as `domain`, the test `codegen --pbt` writes as a module beside it, and the test
+  `rdra_pbt`: the service made by `new`, the traces read from the crate (or the file
+  `RDRA_ISH_TRACES` names), and `pbt()` with the traces not run through the service again. The
+  table needs `domain`, `traces` (inside the crate), `service`, `module` and `new`; the crate
+  needs proptest and proptest-state-machine as dev-dependencies. `cargo test --test <file>
+  -- rdra_pbt --nocapture` runs it in the crate's root.
 - **The run.** `node <file>` in the table's root, as the default `run` runs the probe, with
   `RDRA_PBT_RUNS` and `RDRA_PBT_SEED` set from the flags or the keys. A `run` command in the table does
   not change it. `build` does not type-check the file: `tsconfig.rdra.json` holds only the
@@ -578,14 +585,15 @@ The choices, with their reasons:
    run, and a gate does not fail at random. `--pbt-seed` takes another seed, and the seed
    is printed on every run and in every finding.
 5. **Without fast-check.** Node's `Cannot find package 'fast-check'` is the error
-   `CodePbtLibraryMissing`, which says to install it, whether the table's `pbt` or `--pbt`
-   asked for the test. A table names the file only when its project has the library, so a
+   `CodePbtLibraryMissing`, which says to install it. So is rustc's E0433 on `proptest` or
+   `proptest_state_machine` for Rust, which says to add them as dev-dependencies. Either
+   fails whether the table's `pbt` or `--pbt` asked for the test. A table names the file only when its project has the library, so a
    missing one is a broken setup, not a project that has not adopted the property. `codegen_pbt.rs` still skips its Node
    part without `RDRA_FAST_CHECK`, unless `RDRA_REQUIRE_FAST_CHECK=1`.
-6. **What cannot run.** Under `--pbt`, a `[code.ts]` table with no `pbt` is the error
+6. **What cannot run.** Under `--pbt`, a `[code.ts]` or `[code.rust]` table with no `pbt` is the error
    `CodePbtUnavailable`, and so is a `--pbt` that runs no property test at all. A model
-   outside the prototype is the same error. A table whose language has no property test in
-   `check` yet gets a note, and its traces run alone.
+   outside the prototype is the same error. A Go table, whose language has no property test in
+   `check` yet, gets a note, and its traces run alone.
 7. **No key is written for the project.** Nothing in rdra-ish writes rdra.toml: the
    tables, `pbt` among them, are written by hand or by an agent following the
    `rdra-ish-implement` skill. A new project gets the property by adding `pbt` once it has
@@ -597,8 +605,8 @@ its statement line. For a failing case it prints `rdra-ish pbt: a generated case
 <seed>): <difference>`, with the difference's indented lines under it, then a line ending
 `<<'RDRA_CASE'`, the case as a traces file, and a line `RDRA_CASE`, on either stream. It
 reads the number of cases from `RDRA_PBT_RUNS` and the seed from `RDRA_PBT_SEED`. A port of
-the property to Rust or Go that prints the same (the Rust test of [The Rust
-port](#the-rust-port) does not yet) runs under the same code in `check`
+the property to another language that prints the same, as the Rust test of [The Rust
+port](#the-rust-port) does, runs under the same code in `check`
 (`PBT_REPORT`, `PBT_CASE_END`, `PBT_RUNS_ENV` and `PBT_SEED_ENV` in
 `crates/rdra-ish-emit/src/codegen/conformance/mod.rs`), through `Backend::pbt_command`.
 
@@ -707,10 +715,10 @@ traces and states. The property should take the traces as a stream, as `conform`
 The Rust test (`--lang rust --pbt`, decision 5) is the TypeScript design printed in Rust: the
 same model port over an in-memory store, the same actions and argument values (shared with
 the TypeScript printer), the same order of checks, cases written as traces lines and run
-by the domain module's `conform`, starts on a trace prefix, the least-run pick and ids in
-the model's order. It does not yet take the newest calls first, as the TypeScript test does
-([Reaching deep states](#reaching-deep-states)), and prints no `rdra-ish pbt:` lines, so
-`check --code=run --pbt` does not run it. proptest-state-machine's `Sequential` strategy holds the steps and
+by the domain module's `conform`, starts on a trace prefix, the least-run pick with the
+newest calls first ([Reaching deep states](#reaching-deep-states)) and ids in the model's
+order. `check --code=run` runs it for a `[code.rust]` table ([In `check
+--code=run`](#in-check---coderun)). proptest-state-machine's `Sequential` strategy holds the steps and
 shrinks them; the test does not use its `ReferenceStateMachine` trait, because the model's
 state is the model port, which the case's traces are written from after shrinking. The
 domain module is the same with and without the flag, and the test file is a module that
@@ -738,13 +746,22 @@ of decision 5):
 | **`idempotency-by-time`** | 50 / 50 | 2 / 4 / 11 | 5 / 8 |
 | **`long-history`** | 50 / 50 | 1 / 2 / 3 | 6 / 7 |
 
-The four faults the traces pass (and `check --code=run` on their TypeScript twins; the
-Rust self-check was not run on them) are found by every seed within 11 cases, and the
-shrunk cases are about as long as fast-check's. Shrinking takes more cases: a median of 44 to 191
+The four faults pass Rust's `check --code=run --no-pbt` too, the traces and the mutant self-check (5 of
+5 mutant traces failed), and `check --code=run` with `pbt` finds each and replays it to `service`.
+The property finds them by every seed within 11 cases, and the shrunk cases are about as long
+as fast-check's. With the newest calls first the numbers are the same, but
+`cancel-by-customer` takes 2 / 3 / 4 cases where it took 1 / 3 / 4: the fixture has few
+calls enabled at once, so the pick changes little. Shrinking takes more cases: a median of 44 to 191
 per fault. 300 passing cases take about 90 ms on the reference service, with the model
 port's run of the traces. Cases are drawn with 1 to 64 steps, uniform, where fast-check's
 default leans short; a case has at least one step, because proptest-state-machine 0.9.0
 panics (a subtraction overflow) on a sequence of length 0.
+
+On clinic-ops at a cap of 4,096 states, with the model port as the service (release build):
+all 90 actions run in each of seeds 11 to 16 of 300 sampled cases, CounselMedication,
+HandOverMedication and NotifyCriticalResult among them, at 24.7 calls a case; 30 sampled cases
+replay to `service`; 200 cases take 5.4 to 6.2 s (seeds 1 to 3, the model port's run of the
+traces included), against 4.7 to 5.1 s for the TypeScript test.
 
 ### The Go port
 
@@ -781,7 +798,8 @@ the TypeScript one, and the generated file follows it part for part:
   alone. `RDRA_PBT_SEED` and `RDRA_PBT_RUNS` set the seed and the run count; rapid's fail
   files are not written. `Pbt` prints the lines of the `check --code=run --pbt` protocol
   (`rdra-ish pbt: ok <runs> cases (seed <seed>)`, or the failing case and its heredoc), but
-  `[code.go]` takes no `pbt` file yet: `check --code=run --pbt` runs the TypeScript test only.
+  `[code.go]` takes no `pbt` file yet: `check --code=run` runs the TypeScript and Rust
+  tests only.
   Running the Go test there needs `codegen --code` to write it with a runner that makes the
   service as the probe does, and rapid in the project's module.
 
@@ -927,7 +945,7 @@ that touches codegen runs them.
    cases it put outside the model are gone (1,800 of 1,800 sampled cases replay to
    `service`).
 4. **Where it runs.** Decided and done: a mode of `check --code=run`, `--pbt[=N]` with
-   `--pbt-seed`, run on the file `pbt` in `[code.ts]` names ([In `check
+   `--pbt-seed`, run on the file `pbt` in `[code.ts]` or `[code.rust]` names ([In `check
    --code=run`](#in-check---coderun)). The file also runs by itself, as before. The owner
    decided the rest: on by default for a table that names `pbt`, with `--no-pbt` to skip
    it; every verdict fails the run; 200 cases and seed 0 by default, settable per table

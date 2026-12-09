@@ -61,7 +61,8 @@ equivalence). `codegen` and
    each finding with `references/code-check.md`. The last line is
    `OK: code: what the model requires, at --code=<level>` or
    `FAIL: code: <n> error(s) at --code=<level>`; paste it as printed. A TypeScript service
-   with `pbt` in `[code.ts]` and fast-check installed also runs, by default, generated cases
+   with `pbt` in `[code.ts]` and fast-check installed, or a Rust crate with `pbt` in
+   `[code.rust]` and proptest as a dev-dependency, also runs, by default, generated cases
    at two rows per entity after the traces (experimental; `--no-pbt` skips them).
 8. After a model change, run `rdra-ish codegen model --code` again and repeat step 7. In
    CI, `rdra-ish check model --code` (`fresh`, no compiler) fails when a generated file is

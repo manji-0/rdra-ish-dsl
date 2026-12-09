@@ -685,9 +685,9 @@ pub(crate) fn code_manifest(manifest: Option<&Manifest>) -> Result<&Manifest> {
                         shown(&manifest.path)
                     );
                 }
-                if target.pbt.is_some() && name != "ts" {
+                if target.pbt.is_some() && name != "ts" && name != "rust" {
                     bail!(
-                        "[code.{name}] in {}: `pbt` is for [code.ts] only for now",
+                        "[code.{name}] in {}: `pbt` is for [code.ts] and [code.rust] only for now",
                         shown(&manifest.path)
                     );
                 }

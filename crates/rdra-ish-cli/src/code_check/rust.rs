@@ -9,7 +9,10 @@ use rdra_ish_emit::codegen::probe::Probe;
 use rdra_ish_emit::codegen::{Lang, ProbeBinding};
 
 use super::map::{CompilerMessage, Finding};
-use super::{Backend, Target};
+use super::ts::normal;
+use super::{Backend, CodeDiagnostic, Target};
+use crate::generated_file::stamp;
+use crate::paths::relative;
 
 pub(crate) struct Rust;
 
@@ -18,7 +21,130 @@ fn test_name(probe: &Path) -> Option<String> {
     Some(probe.file_stem()?.to_str()?.to_string())
 }
 
+impl Rust {
+    /// The property test `[code.rust] pbt` names: its path (relative to rdra.toml) and text, or
+    /// why there is none. `None` when the table names no `pbt`.
+    fn pbt_file(t: &Target<'_>) -> Option<Result<(PathBuf, String), Vec<String>>> {
+        let path = t.target.pbt.clone()?;
+        let root = normal(&t.root());
+        let traces = t.target.traces.as_ref().and_then(|traces| {
+            normal(&t.path(traces))
+                .strip_prefix(&root)
+                .ok()
+                .map(Path::to_path_buf)
+        });
+        let (Some(domain), Some(service), Some(module), Some(new), Some(traces)) = (
+            t.generated.domain.as_ref(),
+            t.target.service.as_ref(),
+            t.target.module.as_ref(),
+            t.target.new.as_ref(),
+            traces,
+        ) else {
+            return Some(Err(vec![
+                "`pbt` needs `domain`, `traces` (inside the crate), `service`, `module` and `new` in [code.rust]"
+                    .to_string(),
+            ]));
+        };
+        // The command the test prints for a failing case, from the crate's root it runs in.
+        let model = match relative(&root, &normal(t.manifest.dir())) {
+            rel if rel.is_empty() => ".".to_string(),
+            rel => rel,
+        };
+        let replay = format!(
+            "rdra-ish codegen {} --replay -",
+            crate::next::shell_word(&model)
+        );
+        let traces = traces.to_string_lossy().replace('\\', "/");
+        Some(
+            rdra_ish_emit::codegen::rust_pbt::check_test(
+                domain, module, service, new, &traces, &replay,
+            )
+            .map(|pbt| (path, pbt.text)),
+        )
+    }
+}
+
 impl Backend for Rust {
+    /// The probe, and the property test `pbt` names.
+    fn extra_files(&self, t: &Target<'_>) -> Vec<(PathBuf, String)> {
+        let hash = &t.generated.model_hash;
+        let mut out: Vec<(PathBuf, String)> = self
+            .probe(t)
+            .map(|(path, probe)| (path, stamp(&probe.text, hash)))
+            .into_iter()
+            .collect();
+        if let Some(Ok((path, text))) = Self::pbt_file(t) {
+            out.push((path, stamp(&text, hash)));
+        }
+        out
+    }
+
+    /// `cargo test --test <pbt> -- rdra_pbt --nocapture` in the root, as `run` runs the probe;
+    /// the reasons the model is outside the property test when it is.
+    fn pbt_command(&self, t: &Target<'_>) -> Option<Result<Vec<String>, CodeDiagnostic>> {
+        let unavailable = |message: String, fix: &str| CodeDiagnostic {
+            name: "CodePbtUnavailable".to_string(),
+            message,
+            model: None,
+            code: None,
+            fix: Some(fix.to_string()),
+            warning: false,
+        };
+        let Some(file) = Self::pbt_file(t) else {
+            return Some(Err(unavailable(
+                "--pbt: [code.rust] names no `pbt` file, so there is no property test to run".to_string(),
+                "set `pbt = \"<the crate's tests/rdra_pbt.rs>\"` in [code.rust] of rdra.toml and run `rdra-ish codegen --code`",
+            )));
+        };
+        Some(match file {
+            Ok((path, _)) => match test_name(&path) {
+                Some(name) => Ok([
+                    "cargo",
+                    "test",
+                    "--test",
+                    &name,
+                    "--",
+                    "rdra_pbt",
+                    "--nocapture",
+                ]
+                .map(str::to_string)
+                .to_vec()),
+                None => Err(unavailable(
+                    format!("pbt: `{}` names no test file", path.display()),
+                    "set `pbt` to a .rs file under the crate's tests/",
+                )),
+            },
+            Err(reasons) => Err(unavailable(
+                format!(
+                    "pbt: the property test does not cover this model: {}",
+                    reasons.join("; ")
+                ),
+                "check it by the traces alone: remove `pbt` from the table, or run `--code=run --no-pbt`",
+            )),
+        })
+    }
+
+    /// rustc cannot find proptest or proptest-state-machine from the property test.
+    fn pbt_setup_failure(&self, stdout: &str, stderr: &str) -> Option<CodeDiagnostic> {
+        let all = format!("{stdout}\n{stderr}");
+        let missing = |l: &str| {
+            l.starts_with("error[E0433]")
+                && (l.contains("`proptest`") || l.contains("`proptest_state_machine`"))
+        };
+        let line = all.lines().find(|l| missing(l))?;
+        Some(CodeDiagnostic {
+            name: "CodePbtLibraryMissing".to_string(),
+            message: "pbt: the crate does not have proptest and proptest-state-machine, which the property test uses".to_string(),
+            model: None,
+            code: Some(line.trim().to_string()),
+            fix: Some(
+                "add them as dev-dependencies: `cargo add --dev proptest@1 proptest-state-machine@0.9` in the crate"
+                    .to_string(),
+            ),
+            warning: false,
+        })
+    }
+
     fn probe(&self, t: &Target<'_>) -> Option<(PathBuf, Probe)> {
         let path = t.target.probe.clone()?;
         let domain = t.generated.domain.as_ref()?;

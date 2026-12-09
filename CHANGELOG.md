@@ -20,7 +20,7 @@
   row as the base, `.when`, `@null` and `@derived` are `SetsOffsetUnsupported`; an addition on
   a created row is `OffsetOnCreatedRow`; beside another write of the column it is
   `ConflictingEffects`. Corpus case: `z3_offset_at_the_top`.
-- `check --code=run` (experimental, TypeScript) runs the model-based property test of a
+- `check --code=run` (experimental, TypeScript; Rust below) runs the model-based property test of a
   table that names a `pbt` file, after the traces and the self-check pass: `pbt_cases`
   generated cases (default 200) at two rows per entity, at the seed `pbt_seed` (default 0),
   printed on a `pbt:` line of the statement. `--pbt=N` and `--pbt-seed` override the keys,
@@ -33,6 +33,16 @@
   with `CodePbtLibraryMissing`. A table without `pbt` runs its traces alone, as before
   ([The property test](docs/cli-reference.md#the-property-test---pbt),
   [In `check --code=run`](docs/design/pbt-conformance.md#in-check---coderun)).
+- `check --code=run` runs the Rust property test too: `pbt = "<file>"` in
+  `[code.rust]`, a `.rs` file under the crate's `tests/`, has `codegen --code` write the test
+  of `--lang rust --pbt` beside the domain module `module` names, with a test `rdra_pbt` that
+  makes the service with `new`; `check` runs it with `cargo test` and attributes a failing case
+  as for TypeScript. A crate without proptest and proptest-state-machine as dev-dependencies
+  fails as `CodePbtLibraryMissing`. The Rust test's `enabled` step takes the newest calls
+  first, one action at a time, as the TypeScript one does: on clinic-ops all 90 actions run in
+  each seed of 300 cases ([design](docs/design/pbt-conformance.md#the-rust-port)). The four
+  faults the traces miss pass Rust's `check --code=run --no-pbt`, mutant self-check
+  included, and the property test finds each.
 - The `enabled` step of the experimental TypeScript `--pbt` test takes, among the calls of the actions a
   case has run least, the calls enabled last, and picks an action before one of its calls. On
   clinic-ops, cases now run all 90 actions over seeds 11 to 16, against 87: they reach

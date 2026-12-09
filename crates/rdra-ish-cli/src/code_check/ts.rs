@@ -35,7 +35,7 @@ fn specifier(from: &Path, to: &Path) -> String {
 }
 
 /// `path` without `.` and `..` components, so two spellings of one file compare equal.
-fn normal(path: &Path) -> PathBuf {
+pub(super) fn normal(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in path.components() {
         match c {

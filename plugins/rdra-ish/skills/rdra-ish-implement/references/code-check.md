@@ -37,12 +37,14 @@ one row (`self-check: <k> of <n> mutant traces failed at their changed row`). A
 service look rows up by the id it is given. For any other kind, make the run command run
 the probe's test on the file `RDRA_ISH_TRACES` names and fail when that test fails.
 
-TypeScript, experimental: with `pbt = "<file>"` in `[code.ts]`, `codegen --code` also writes
-a model-based property test, and `check model --code=run` runs it after the self-check
-(`--no-pbt` skips it): 200 generated cases (`pbt_cases` in the table, or `--pbt=N`) at two
-rows per entity, seed 0 (`pbt_seed`, or `--pbt-seed`), which show
+TypeScript and Rust, experimental: with `pbt = "<file>"` in `[code.ts]` or `[code.rust]` (a
+`.rs` file under the crate's `tests/`; the table also needs `module` and `new`), `codegen
+--code` also writes a model-based property test, and `check model --code=run` runs it after
+the self-check (`--no-pbt` skips it): 200 generated cases (`pbt_cases` in the table, or
+`--pbt=N`) at two rows per entity, seed 0 (`pbt_seed`, or `--pbt-seed`), which show
 faults the traces at one row created per entity cannot, such as a write keyed by the parent
-instead of the row. The project needs fast-check 4 where the file resolves it. A pass adds a
+instead of the row. The project needs fast-check 4 where the file resolves it; a Rust crate needs
+`cargo add --dev proptest@1 proptest-state-machine@0.9`. A pass adds a
 `pbt:` line to the statement. A failing case is replayed through the model, and stderr gets
 the case with the `rdra-ish codegen model --replay -` command that replays it.
 
@@ -75,7 +77,7 @@ FAIL: code: 1 error(s) at --code=build
 | `CodeMutantSurvived` | `run`: a mutant trace of the self-check passed | The `fix:` line: look rows up by id, or make the run command use `RDRA_ISH_TRACES` |
 | `CodePbtService` | the property test: a generated case fails and the model agrees with every step of it | Fix the service: the `code:` line is the first difference; replay the printed case |
 | `CodePbtCore`, `CodePbtOutside` | the property test: the model disagrees with the case's answers, or cannot hold the case: a bug of rdra-ish, not of the service | Report it with the printed case; check by the traces alone meanwhile (`--no-pbt`) |
-| `CodePbtLibraryMissing`, `CodePbtUnavailable` | fast-check is not installed; or, with `--pbt`, the table names no `pbt` | `npm install --save-dev fast-check@4`; set `pbt` in `[code.ts]`, then `codegen --code` |
+| `CodePbtLibraryMissing`, `CodePbtUnavailable` | fast-check (or, in Rust, proptest) is not installed; or, with `--pbt`, the table names no `pbt` | `npm install --save-dev fast-check@4`, or `cargo add --dev proptest@1 proptest-state-machine@0.9`; set `pbt` in `[code.ts]` or `[code.rust]`, then `codegen --code` |
 | `CodeCoverageIncomplete` | `run`: the BFS behind the traces stopped at `conformance_states`; a warning, an error with `--deny-incomplete` | Raise `conformance_states`, then `codegen --code` |
 | `CodeUnimplemented` | `run`: calls reached the unimplemented port, so their traces stopped; a warning, an error with `--deny-incomplete` | Implement the use cases it names in place of the stand-in |
 

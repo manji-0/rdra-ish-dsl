@@ -152,7 +152,7 @@ The consistency checks cover:
 | `--code[=<LEVEL>]` | off; `fresh` when given bare | After a clean run, check the service code the [`[code]` tables](#the-code-tables) name: `fresh`, `build`, or `run`. Write the level with `=`. See [`check --code`](#check---code). |
 | `--mutants <N>` | `1` | With `--code=run` only (else exit 1): after a passing `--code=run`, run the run command again on `N` mutant traces of each kind and fail when one passes. `0` runs none. See [The self-check](#the-self-check). |
 | `--mutant-seed <SEED>` | `0` | With `--code=run` only (else exit 1): the seed that picks the mutant traces. The same model and seed pick the same ones. |
-| `--pbt[=<N>]` | `pbt_cases` of the table, else `200` | Experimental. With `--code=run` only (else exit 1): run the model-based property test of every table on `N` generated cases (at least 1), and fail a table that names no `pbt` file. Without it, the tables that name one run theirs anyway. Write the number with `=`. See [The property test](#the-property-test---pbt). |
+| `--pbt[=<N>]` | `pbt_cases` of the table, else `200` | Experimental. With `--code=run` only (else exit 1): run the model-based property test (`[code.ts]`, `[code.rust]`) of every table on `N` generated cases (at least 1), and fail a table that names no `pbt` file. Without it, the tables that name one run theirs anyway. Write the number with `=`. See [The property test](#the-property-test---pbt). |
 | `--no-pbt` | off | With `--code=run` only (else exit 1), not with `--pbt` or `--pbt-seed` (exit 2): run no property test; the traces and the self-check run as without a `pbt` key. |
 | `--pbt-seed <SEED>` | `pbt_seed` of the table, else `0` | With `--code=run` only (else exit 1): the seed of the generated cases, `0` to `4294967295`. The same model and seed generate the same cases. |
 | `--deny-incomplete` | off | With `--code=run` only (else exit 1; without `--code`, exit 2): fail when a table's traces are not complete: their BFS stopped at `conformance_states`, they leave refusals of the model untried, or they never run a use case of the port; and when calls reached the unimplemented port or the run did not say (`CodeUnimplemented`). See [What a run covers](#what-a-run-covers). |
@@ -340,8 +340,8 @@ error[CodeObligationUnowned_Unique_Order_note]: no code owns the obligation Uniq
 | `CodePbtService` | error | `run`, the property test: a generated case failed, and the model agrees with every step of it: the service is wrong. The `code:` line is the case's first difference; the case and the command that replays it are on stderr above. |
 | `CodePbtCore` | error | `run`, the property test: a generated case failed, and the model disagrees with the model port's answer at the line the `model:` line names: the generated core or the model port is wrong, a bug of rdra-ish. |
 | `CodePbtOutside` | error | `run`, the property test: a generated case failed, and the model cannot hold it (the `model:` line says why): the generator made a case outside the model, a bug of rdra-ish; whether the service is wrong there is not known. |
-| `CodePbtLibraryMissing` | error | `run`: the property test's library is not installed where the test resolves it (TypeScript: Node's `Cannot find package 'fast-check'`). |
-| `CodePbtUnavailable` | error | `run`: with `--pbt`, a `[code.ts]` table names no `pbt` or no table has one; or the model is outside the property test. |
+| `CodePbtLibraryMissing` | error | `run`: the property test's library is not installed where the test resolves it (TypeScript: Node's `Cannot find package 'fast-check'`; Rust: rustc's E0433 on `proptest` or `proptest_state_machine`, which the crate needs as dev-dependencies). |
+| `CodePbtUnavailable` | error | `run`: with `--pbt`, a `[code.ts]` or `[code.rust]` table names no `pbt` or no table has one; or the model is outside the property test. |
 | `CodePbtError` | error | `run`: the property test failed with no case to replay (it threw), or passed and printed no `rdra-ish pbt: ok` line. |
 | `CodeUnimplemented` | warning; error with `--deny-incomplete` | `run`: the run passed, but calls reached the [unimplemented port](#the-unimplemented-port) (the message names their use cases and calls), or the run printed no line saying whether any did. |
 | `CodeCoverageIncomplete` | warning; error with `--deny-incomplete` | `run`: the BFS behind the traces stopped at `conformance_states`, so the moves past it are not run and no call on an existing row is tried as refused; or the traces leave refusals of the model untried, or never run a use case of the port. |
@@ -525,7 +525,7 @@ self-check.
 
 <!-- derived-from ./design/pbt-conformance.md#in-check---coderun -->
 
-Experimental. A `[code.ts]` table that names a `pbt` file gets it from `codegen --code`: the
+Experimental, TypeScript and Rust. A `[code.ts]` table that names a `pbt` file gets it from `codegen --code`: the
 model-based property test of [`codegen --pbt`](#codegen), then a runner that makes the
 service as the probe does (`new`) and reads the traces. After the traces and the self-check
 pass, `--code=run` runs `node <pbt>` in `root`, whatever `run` the table gives. It runs on
@@ -544,11 +544,20 @@ pbt_seed = 0      # optional, default 0
 ```
 
 A table that names no `pbt` file runs its traces alone, as before. `--no-pbt` skips every
-table's property test; `--pbt` asks for one in every table, and fails a `[code.ts]` table
-that names none. The project needs fast-check (4.x) where the file
+table's property test; `--pbt` asks for one in every table, and fails a `[code.ts]` or
+`[code.rust]` table that names none. The project needs fast-check (4.x) where the file
 resolves it, and Node 22.18 or later, as `run` does. `build` does not compile the file:
 `tsconfig.rdra.json` holds only the probe, and a project tsconfig that includes the file
 needs fast-check's types.
+
+A `[code.rust]` table that names a `pbt` file, a `.rs` file under the crate's `tests/` as the
+probe is, gets from `codegen --code` a test file that holds the domain module `module` names
+(re-exported as `domain`), the property test as a module beside it, and the test `rdra_pbt`,
+which makes the service with `new`. `--code=run` runs `cargo test --test <pbt> --
+rdra_pbt --nocapture` in `root`. The table needs `domain`, `traces` (inside the crate),
+`service`, `module` and `new`, and the crate needs proptest (1.x) and proptest-state-machine
+(0.9) as dev-dependencies: `cargo add --dev proptest@1 proptest-state-machine@0.9`. The
+probe's `build` and `run` do not compile the file.
 
 A pass adds one line to the statement:
 
@@ -573,10 +582,10 @@ error[CodePbtService]: [code.ts]: a generated case fails (seed 7), and the model
 ```
 
 The statement then ends `pbt: a generated case fails (seed 7); replayed through the model:
-service`. A project without fast-check fails with `CodePbtLibraryMissing`, whether `pbt` or
-`--pbt` asked for the test. A `[code.ts]` table with no `pbt` fails `--pbt` with
-`CodePbtUnavailable`; a table whose language has no property test in `check` yet gets a
-note and runs its traces alone. See [In `check
+service`. A project without fast-check, or a crate without proptest, fails with
+`CodePbtLibraryMissing`, whether `pbt` or `--pbt` asked for the test. A `[code.ts]` or
+`[code.rust]` table with no `pbt` fails `--pbt` with `CodePbtUnavailable`; a `[code.go]`
+table gets a note and runs its traces alone. See [In `check
 --code=run`](./design/pbt-conformance.md#in-check---coderun) for why each choice was made.
 
 **Output and exit codes.** The last stdout line, after the model check's `OK:` line, is
@@ -941,16 +950,16 @@ Unique_Payment_Order = "../service/migrations/003_payment.sql"
 | `build`, `run` | The command `--code=build` / `--code=run` runs in place of the default, as a list of arguments. Runs only when that level is given on the command line. |
 | `seal` | TypeScript: `true` writes `domain` as `codegen --seal` does. Default `false`; set it in a table with `domain` (an `adapter` has no state types, and ignores it). Without it, a service can build a state as an object literal and skip the transition function and its rule checks, and `run`, which compares only what is stored, passes it wherever the traces store the same rows. With it, the literal fails `build` (TS2741). A service that makes states only through `fromRow` and the transition functions builds the same either way. |
 | `tsconfig` | TypeScript: the tsconfig `tsconfig.rdra.json` extends. Default: `tsconfig.json` in `root` when it exists; else `tsconfig.rdra.json` sets `strict` itself. |
-| `pbt` | TypeScript, experimental: the model-based property test `codegen --code` writes, a `.ts` file in the project, which [`check --code=run`](#the-property-test---pbt) runs unless `--no-pbt` is given. Needs `domain`, `traces` and `service`. |
+| `pbt` | TypeScript and Rust, experimental: the model-based property test `codegen --code` writes, a `.ts` file in the project or a `.rs` file under the crate's `tests/`, which [`check --code=run`](#the-property-test---pbt) runs unless `--no-pbt` is given. Needs `domain`, `traces` and `service`, and in Rust `module` and `new`. |
 | `pbt_cases` | The number of generated cases the `pbt` test runs, at least 1; `--pbt=N` overrides it. Default 200. Needs `pbt`. |
 | `pbt_seed` | The seed of the `pbt` test's generated cases, `0` to `4294967295`; `--pbt-seed` overrides it. Default 0. Needs `pbt`. |
 | `serde` | Rust: `true` adds `::serde::Serialize` and `::serde::Deserialize` to the derives of the data types in `domain`, so the crate needs `serde` with its `derive` feature. Ids go over the wire as their value, and scalars and value sets in the model's spelling (`"paid"`, `"12.50"`); a scalar or value set comes back through its parser, so text the parser refuses fails to deserialize. Rows, records, DTOs, events and run marks are plain structs with each column under its model name. An entity with states goes over the wire as its `<Entity>Row` and comes back through `from_row`, so a row that fits no state fails; a state struct gets no derive, and stays made only by a transition function and `from_row`. The errors, results and dispatcher outcomes, and the conformance types, get none. Default `false`, which leaves the output as it was before the key. |
 
 An unknown key fails every loading command, as under `[check]`. `seal` or `tsconfig` under
 `[code.rust]` or `[code.go]` makes `--code` exit 1, and so does `serde` under `[code.go]` or
-`[code.ts]`, `serde = true` in a table with `adapter`, `pbt` under `[code.rust]` or
-`[code.go]`, `pbt` in a table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed`
-without `pbt`, `pbt_cases = 0`, a table with neither
+`[code.ts]`, `serde = true` in a table with `adapter`, `pbt` under `[code.go]`, `pbt` in a
+table with `adapter` or without `traces`, `pbt_cases` or `pbt_seed` without `pbt`,
+`pbt_cases = 0`, a table with neither
 `domain` nor `adapter`, one with both, or one with `adapter` and no `traces`.
 
 #### Ceilings
@@ -2413,7 +2422,7 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 | `--seal` | off | `--lang ts` only (else exit 2): each state type gets a property keyed by an unexported `unique symbol`, so code outside the module cannot write a state as an object literal (TS2741). A type assertion still gets around it. |
 | `--check <FILE>` | none | Generate again and compare with `FILE` instead of printing. Not with `-o`. With `--conformance <TRACES>`, also compares the traces by hash. |
 | `--adapter` | off | Experimental, with `--conformance` only (else exit 2). Print the [model adapter](#the-model-adapter) in place of the domain code: plain data of the model's state and calls, `ModelAdapter`, and its harness. The traces are the same. Not with `--code`, `--probe`, `--seal` or `--verus`. |
-| `--pbt <FILE>` | none | Experimental, `--lang ts`, `--lang rust` or `--lang go` (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test, for fast-check in TypeScript and for proptest with proptest-state-machine in Rust (a module the service declares under `#[cfg(test)]`, which reads the domain module as `super::<stem of -o>`, so the stem must name a module: an identifier, not a keyword, `mod`, `main`, `lib` or the stem of `FILE`, else exit 1): a model port built from the core, then generated cases with two rows per entity, each starting on a trace's calls and checked by `conform`; created rows take the ids the model gives them. The domain code does not change. The model port runs every action, the steps of split use cases and functions that take lists of related rows among them. For `--lang go`, `FILE` is a `_test.go` file for `pgregory.net/rapid` in any directory under the `go.mod` that names the domain package's import path (else exit 1); it is in package `<pkg>_test` (the package clause of that directory, or `--package` beside `-o`), dot-imports the domain package and checks with `Conform`; the domain package does not import rapid. Not with `--code`, `--probe`, `--check`, `--seal`, `--adapter` or `--verus`; in a project, `pbt` in `[code.ts]` has `--code` write the TypeScript test with a runner, which [`check --code=run --pbt`](#the-property-test---pbt) runs. See [the design](./design/pbt-conformance.md). |
+| `--pbt <FILE>` | none | Experimental, `--lang ts`, `--lang rust` or `--lang go` (else exit 2), with `--conformance` and `-o`. Also write to `FILE`, in the directory of `-o`, a model-based property test, for fast-check in TypeScript and for proptest with proptest-state-machine in Rust (a module the service declares under `#[cfg(test)]`, which reads the domain module as `super::<stem of -o>`, so the stem must name a module: an identifier, not a keyword, `mod`, `main`, `lib` or the stem of `FILE`, else exit 1): a model port built from the core, then generated cases with two rows per entity, each starting on a trace's calls and checked by `conform`; created rows take the ids the model gives them. The domain code does not change. The model port runs every action, the steps of split use cases and functions that take lists of related rows among them. For `--lang go`, `FILE` is a `_test.go` file for `pgregory.net/rapid` in any directory under the `go.mod` that names the domain package's import path (else exit 1); it is in package `<pkg>_test` (the package clause of that directory, or `--package` beside `-o`), dot-imports the domain package and checks with `Conform`; the domain package does not import rapid. Not with `--code`, `--probe`, `--check`, `--seal`, `--adapter` or `--verus`; in a project, `pbt` in `[code.ts]` or `[code.rust]` has `--code` write the test with a runner, which [`check --code=run --pbt`](#the-property-test---pbt) runs. See [the design](./design/pbt-conformance.md). |
 | `--replay <CASE>` | none | Experimental. Replay `CASE` (`-` reads stdin), a file in the traces format such as the counterexample the `--pbt` test prints, through the model's step relation, at as many rows per entity as the case names. Each line names a trace and what the model makes of it. The last line is `verdict: service` (the model agrees with every step, so a service that fails the case is wrong; exit 0), `verdict: core` (the model disagrees with a step, so the generated core or the model port's store is wrong; exit 1), or `verdict: outside` (the model cannot hold the case; exit 1). A file that is not a case is an error, exit 1. Takes only the inputs. See [Attributing a failure](./design/pbt-conformance.md#attributing-a-failure-service-or-core). |
 | `--verus <DIR>` | none | Experimental, `--lang rust` only (else exit 2). Also write to `DIR` a Verus crate in which a modified core is checked against the verified model for any number of rows: check it with `verus DIR/main.rs`. The ordinary output does not change. Covers `Enum`, `Bool` and key columns, conditions with quantifiers and counts, creates and deletes; on another model it writes the ordinary output, prints one line per reason, and exits 1. Not with `--code`, `--probe`, `--check` or `--conformance`. See [the design](./design/verus.md). |
 
