@@ -46,6 +46,7 @@ pub(super) struct Sets {
 
 impl Sets {
     /// A copy that no meter counts: cloning `slot` would charge the copy to the run's meter.
+    #[cfg(any(test, feature = "shadow"))]
     pub(super) fn unmetered(&self) -> Sets {
         Sets {
             of: self.of.clone(),
@@ -153,6 +154,7 @@ pub(super) struct Tuples {
 
 impl Tuples {
     /// A copy that no meter counts, as `Sets::unmetered`.
+    #[cfg(any(test, feature = "shadow"))]
     pub(super) fn unmetered(&self) -> Tuples {
         Tuples {
             of: self.of.clone(),
@@ -252,6 +254,7 @@ pub(super) struct Maps {
 
 impl Maps {
     /// A copy that no meter counts, as `Sets::unmetered`.
+    #[cfg(any(test, feature = "shadow"))]
     pub(super) fn unmetered(&self) -> Maps {
         Maps {
             dom: self.dom.clone(),

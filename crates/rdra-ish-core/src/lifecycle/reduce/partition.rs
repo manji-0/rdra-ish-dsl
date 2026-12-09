@@ -321,22 +321,31 @@ impl Classes {
     /// The classes of an observed S (`Quotient::of`), and how the runs on the way ended.
     pub(super) fn of(ext: &Extended, caps: Caps, cache: &QuotientCache) -> (Classified, Ended) {
         let raw = &ext.system;
-        // The inputs stay on the nested T side: the rises are kept, and only `obs` anchors.
-        // A test may plant a fault: a seed that reads and keeps nothing (`dropped`).
-        let seed = match dropped("inner_seed_empty") {
+        // The rises are kept and `obs` anchors; the inputs are meant to stay on the nested T
+        // side. A test may plant a fault: a seed that reads and keeps nothing (`dropped`).
+        let planted = dropped("inner_seed_empty");
+        let seed = match planted {
             true => (VarSet::new(), BTreeSet::new()),
             false => (ext.obs_local.clone(), ext.rise_actions()),
         };
         let (mut sub, mut clean) = raw.reduced_in(std::slice::from_ref(&seed), caps, cache);
+        let faulty = |sub: &TransitionSystem| {
+            (sub.reduction()).is_some_and(|inner| !hypotheses::inner_faults(ext, inner).is_empty())
+        };
         // A nested reduction kept past `TLA_CELL_BUDGET` (`Caps::cell_budget` off) keeps the
         // inputs of its own S, and may hold one of `ext`'s in its S outside its `obs`
-        // (microblog-oidc). Under the budget it is the reduction without those inputs, which
-        // passes the check below: take that one.
-        if !caps.cell_budget
-            && (sub.reduction())
-                .is_some_and(|inner| !hypotheses::inner_faults(ext, inner).is_empty())
-        {
+        // (microblog-oidc). Under the budget it is the reduction without those inputs: try
+        // that one first.
+        if !caps.cell_budget && faulty(&sub) {
             (sub, clean) = raw.reduced_in(&[seed], caps.with_cell_budget(true), cache);
+        }
+        // Under the budget too an input of `ext` can land in the inner S outside its `obs`
+        // (microblog-oidc's Like cone at one instance: `MemberAccount._exists`). Then S runs
+        // unreduced: its classes are the plain run's, which asks nothing of an inner split.
+        // Anchoring the inputs instead reduces a system that is not smaller than this one,
+        // against the cache's lock order (`QuotientCache::classes`).
+        if !planted && faulty(&sub) {
+            (sub, clean) = (raw.clone(), true);
         }
         // The nested case: (B1) of the inner partition fixes the representative's `obs` and
         // input bytes, and the rises' guards and effects, on its inner class only when the
