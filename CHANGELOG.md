@@ -20,6 +20,16 @@
   row as the base, `.when`, `@null` and `@derived` are `SetsOffsetUnsupported`; an addition on
   a created row is `OffsetOnCreatedRow`; beside another write of the column it is
   `ConflictingEffects`. Corpus case: `z3_offset_at_the_top`.
+- `check --code=run --pbt` runs the Rust property test too: `pbt = "<file>"` in
+  `[code.rust]`, a `.rs` file under the crate's `tests/`, has `codegen --code` write the test
+  of `--lang rust --pbt` beside the domain module `module` names, with a test `rdra_pbt` that
+  makes the service with `new`; `check` runs it with `cargo test` and attributes a failing case
+  as for TypeScript. A crate without proptest and proptest-state-machine as dev-dependencies
+  fails as `CodePbtLibraryMissing`. The Rust test's `enabled` step takes the newest calls
+  first, one action at a time, as the TypeScript one does: on clinic-ops all 90 actions run in
+  each seed of 300 cases ([design](docs/design/pbt-conformance.md#the-rust-port)). The four
+  faults the traces miss pass Rust's `check --code=run`, mutant self-check included, and
+  `--pbt` finds each.
 - `check --code=run --pbt[=N]` (experimental, TypeScript) runs the model-based property test
   after the traces and the self-check pass: `N` generated cases (default 200) at two rows per
   entity, at the seed `--pbt-seed` gives (default 0), printed on a `pbt:` line of the
