@@ -82,7 +82,7 @@ Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5`
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
 more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
 values, or an Enum of 257 (`DomainTooLarge`), when a child whose owner starts by Identity
-(D4) has another number of slots than its parent (`IdentityStartSlots`), or when a state would pass its packed width (`StateTooWide`).
+(D4) has another number of slots than its parent (`IdentityStartSlots`), when a state would pass its packed width (`StateTooWide`), or when an integer the model writes or compares with, a `sets` value, a `@default` or a literal of a predicate, is outside `0..m` (`IntLiteralOutOfBounds`).
 
 *Implemented by* `lifecycle::types::Bounds` (`instances`, `per_entity`, `int_max`,
 `Bounds::STATES`, `Bounds::VERIFY`). Every call that turns the flags into bounds goes
@@ -111,7 +111,7 @@ the following holds:
   `>`, `>=`) in a rule, a `@check`, a condition body that `applies_to` or `.when` uses, an
   `after` assertion, or a property (which cannot compare with `now`);
 - it is compared by `==` or `!=` with, or copied to or from, another Int-like column in a
-  `sets` copy, a rule, or a condition.
+  `sets` copy, a rule, a `@check`, a condition, an `after` assertion, or a property.
 
 A column is *named* when any of these, or a `chooses` value with a `.when` guard (which
 reads the column on the successor), mentions it. An unguarded `chooses` does not name it: a
@@ -226,12 +226,12 @@ build error `IdentityStartSlots` (D1). A use case leaves `none` by
 a `transitions` arm, which is the `creates` of a row that exists per parent.
 
 *Choice.* The value is `none "Not issued"`, the name and label of the expansion written by
-hand (`lifecycle/tests/microblog_protocol_explicit.rdra`), so the sugar builds the system
+hand (`tests/microblog_protocol_explicit.rdra`), so the sugar builds the system
 that form builds.
 
 *Implemented by* `analysis::per` (the expansion and its errors). *Evidence:* the explicit
 expansion, written out by hand, builds the same `ts_dump` on random models and on
-`samples/microblog-oidc` (`lifecycle/tests/reference/per.rs`); the reference interpreter
+`samples/microblog-oidc` (`tests/reference/per.rs`); the reference interpreter
 checks the start on its own reading of the model (`semref::interp::per_start`); and
 `Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves the invariant above from
 the expansion over `Model.lts`.
@@ -273,7 +273,7 @@ expressions inlined.
 
 *Implemented by* `lifecycle::types::Pred`, `TransitionSystem::eval` (`expr.rs`),
 `expr.rs::compare`, `build/preds/mod.rs::columns_cmp` (the two-column rule), and
-`build/preds/atoms.rs::lists_whole_domain`; `lifecycle/tests/null_table.rs` computes the
+`build/preds/atoms.rs::lists_whole_domain`; `tests/null_table.rs` computes the
 reference's table through them and compares it with the page; `build/preds/checks.rs::passes`
 is the `@derived` reading. `lists_whole_domain` folds a set that lists every value of a
 finite domain to `true` and never folds an Int set. The fold does not
@@ -303,7 +303,7 @@ An action `a` has:
 
 **Conditions as guards.** `applies_to(Cond, UC)` with a `holds` body guards `UC`'s action,
 or the first step of a split use case. `applies_to(Cond, Api)` guards the step that writes
-through that API, in every use case that invokes it. The body's atoms read rows as follows:
+through that API, or the first step when the use case writes nothing through it, in every use case that invokes it. The body's atoms read rows as follows:
 
 - an atom on an entity the step writes reads that parameter, in the pre-state for an
   updated row and in the post-state for a created row;
@@ -332,7 +332,7 @@ to a slot. The role of a parameter comes from the line that introduces it:
 | `updates`, `deletes`, `sets`, `transitions`, `chooses`, `drives`, `links`/`relinks`/`unlinks` on an `E` the use case does not create | `Existing` | any `present` slot (in a split use case, one whose run mark is `none`, D10) |
 | a mandatory `relate` from a created child, a copy source that is the target's parent, a condition atom on a parent | `Parent{key}` | any `present` parent slot, with the guard that the child's owner on `key` names it, or for a created child, that the child is created under it |
 | a row of `E` that an earlier step of a split use case wrote (D10) | `Earlier{i}`, `i` the step that wrote the row | the slot whose run mark is the number of the step before this one, present or not |
-| the first step of a handler with no row of a mark entity (D11) | `Triggered` | a `present` slot of a mark entity whose latch or counter admits the handler |
+| the first step of a handler of an event with a candidate that on no candidate has exactly one row that can be the raiser's (D11) | `Triggered` | a `present` slot of a mark entity whose latch or counter admits the handler |
 
 Two keys between one pair of entities give independent parent parameters. A parent the
 action also writes is the child's parent only on the join key.
@@ -429,7 +429,7 @@ on that row:
 A run never aborts. A step whose guard fails waits forever, which shows as a deadlock or a
 use case that never runs. A delete does not reset the mark, so a run finishes on a row an
 earlier step deleted. A condition applied to the use case guards step 1 only. A condition
-applied to an API guards that API's step.
+applied to an API guards that API's step, or step 1 when the use case writes nothing through the API.
 
 *Implemented by* `VarKind::Run` and `build/actions.rs` (`run_marks`).
 
@@ -442,12 +442,25 @@ step of every raiser binds. Its *mark entities* are the candidates some handler 
 - **Latch.** The last step of every raiser sets `E._raised_Ev := true` on each of its
   parameters on a mark entity `E`. It never waits for the handler.
 - **Guard.** The first step of a handler `triggers(Ev, UC2)` is guarded by the latch on its
-  own row of `E` when it has exactly one row of `E` that can be the raiser's. Otherwise it
-  binds a `Triggered` parameter (D7), linked to its rows by the one direct key when there is
-  one.
+  own row of `E` when it has exactly one row of `E` that can be the raiser's. When it has
+  such a row on no candidate, it binds one `Triggered` parameter (D7), on a candidate that
+  one direct key links to its rows, with that link as a guard, or else on a candidate with no
+  link (`UnjoinedTrigger`, an info).
+- **No candidate.** A tracked event whose raisers' last steps bind no entity in common has
+  no mark, and its handlers no guard for it; the build says so (`UnanchoredTrigger`, an
+  info).
 - **Variants.** A use case triggered by several tracked events has one copy of its first
   step per event, `UC2_by_Ev`.
 - **Free events.** A free event has no mark and orders nothing. A handler that a free event or a timer also starts has no guard for its tracked events either.
+
+The build departs from the Latch clause, and from the Counter clause below, in one case. Where
+a raiser's only step has one copy per triggering event (`UC_by_Ev`) and the build made the
+copies before it applied the raise, `build/events.rs::raise` and `::count_up` put the raise on
+the last copy alone, and the other copies raise nothing. The build takes the handlers in the
+order of the first event, by id, that triggers each (`event_marks`), makes a handler's copies
+when it reaches it, and applies an event's raises when it reaches a handler of that event; so
+the raise is on every copy only when some handler of the raised event comes before the raiser
+in that order (the open gap of claim [I1](./claims.md#0-the-build)).
 
 **The latch is never reset, by design.** Nothing sets the latch back to `false`: neither the
 handler, nor a delete, nor a second raise. So after the first raise on a row, the handler may

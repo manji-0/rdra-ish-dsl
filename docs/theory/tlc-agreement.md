@@ -493,7 +493,7 @@ invariants of `print_state_models`, which are one-sided by design (T6).
 | 3 on reduced systems | none (not argued here) | graph equality on reduced sample cones, class moves by action alone; the reduced cone's violated set against the unreduced one's; on the 23 reduced corpus cones, every step of the unreduced cone a step of the reduced module or a stutter ([The reduction, step by step](#the-reduction-step-by-step)); at run time under `--with-tlc`, the number of reachable states of each reduced state-model cone TLC counts ([§2](#2-the-agreement-rules)) | the quotient tables (common-mode) outside the corpus |
 | 4, state rules and `after` | above, with D17's stuttering exemption | verdict and violated-set comparison on every compared cone; each TLC trace replayed through the native step relation | TLC |
 | 4, temporal properties and fairness | above | verdicts only: 23 `TEMPORAL_CASES` at 2 instances (under `-lncheck final`, [Batch JVMs](#batch-jvms)) and the corpus at each case's flags | TLC's liveness checking under quantified weak fairness |
-| 5, latch | above | verdicts only: `explored_along` (a `TEMPORAL_CASES` fixture) and the corpus case `safety_precedes_latch`. The graph comparison prints `PrintMode::Safety` modules, which declare no latch (`mod.rs::checked_properties` checks no property in that mode), so it never sees one | |
+| 5, latch | above | verdicts only: `explored_along` and the sample `order_stability.rdra` (both in `TEMPORAL_CASES`) and the corpus case `safety_precedes_latch`. The graph comparison prints `PrintMode::Safety` modules, which declare no latch (`mod.rs::checked_properties` checks no property in that mode), so it never sees one | |
 
 [read] Step 3 is checked per binding: the graph comparison prints the cone with one `Next`
 disjunct per binding (`tla::print_bound`), TLC names each edge after it, and edges compare as
@@ -510,7 +510,7 @@ reduced cone prints with no params, so its edges compare by action alone.
 
 - a safety cone: the two verdicts, and when both are `counterexample`, the set of checks
   each run violates, TLC's read by replaying each TLC trace (`tlc_replay::explain_violation`);
-- an `Explored` property (`stable`, `unchanged`, `precedes`): the final verdicts, the
+- an `Explored` property (`stable`, `unchanged`, `precedes`; T4): the final verdicts, the
   whole-model run's where a cone left the property open;
 - a property cone: each run in `Native::runs` against the TLC run on the same system
   (`RunOn`: property, graph, fairness), then the final verdicts. For a liveness property
@@ -587,7 +587,7 @@ reduced `WfNext` run records no entry when undecided.
 
 **The corpus harness's own reading [read].** In `cli/tests/engine_corpus.rs::check_case`,
 rule 2 (`rule_2`) fails a native `Cone_` line without TLC's line for the same module when the
-header gives its checks a TLC verdict, and rule 8 (`rule_8`) fails a check the plain run
+header gives its checks a TLC verdict, and rule 8 (`rule_8`, T10) fails a check the plain run
 decides and the symmetric run does not decide the same way, `not decided` included;
 `rule_2_fails_a_tlc_line_the_header_expects_and_the_run_lacks` and
 `rule_8_fails_a_check_symmetry_leaves_undecided` test both on canned output. Rule 1 in the
@@ -679,7 +679,10 @@ model's TLC verdict. It compares verdicts, not graphs. Its native `WfNext` run i
 `cap_memory_limit`; the `cone_reduced_*` cases are written for A15). That
 `cone_reduced_no_loop_capped` reaches `decide_liveness_reduced` is held by its header: under
 its `--max-states 300` the case is `ok` only through the reduced `_WF` run, and the corpus
-harness fails it otherwise. No test names the function for this case.
+harness fails it otherwise. No test asserts that `verify` calls the function on this case;
+`cli/tests/engine_corpus.rs::a_reduced_wf_next_run_decides_what_the_unreduced_one_decides` calls it, under
+`Caps::VERIFY`, on every liveness property of a corpus case whose cone reduces, and fails when
+it answers holds or violated and the unreduced cone's `WfNext` run answers otherwise.
 
 ### `verify --with-tlc` on the sample roots
 
@@ -975,8 +978,8 @@ jar (build of 2026-11-19, rev `bc1b506`, by the flake's comment) on JDK 25. The 
 is about that TLC; the notes also name 1.7.4, which nixpkgs ships.
 
 **No job gates a merge** ([README, Known limitations](./README.md#known-limitations)). Main
-runs on a 3-hour schedule, so a merge reaches the main-only steps (random models with TLC,
-`tlc-batch-both`, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
+runs on a 3-hour schedule, so a merge reaches the main-only steps (among them random models with TLC,
+`tlc-batch-both`, the `check` job's slow tests of `.config/nextest.toml`, which hold the tests marked main only in this document, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
 still.
 
 **The release gate's TLC items.** The release gate of
@@ -1013,7 +1016,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    `TransitionSystem::build`, explores it by brute force on plain values (`i64` integers,
    Enum values by name, no packing, cone, reduction or symmetry), and compares the initial
    states, reachable states, edges, rule names and violated rules with the native run of the
-   whole model and of each target's exact cone; every build on the subset is probed against it and every printed trace held to it ([I1](./claims.md#0-the-build)). Its subset of the language is the one claim
+   whole model and of each target's exact cone; every build on the subset with at most 1,024 initial states is probed against it, to two steps from the initial states and 4,096 moves, and every trace an unreduced run prints is held to it ([I1](./claims.md#0-the-build)). Its subset of the language is the one claim
    [I1](./claims.md#0-the-build) lists. It runs on the corpus cases and formal-verification samples in the subset at
    three bounds, on 300 random models of the subset and 200 with keys and quantifiers in
    every pull request, beside sweeps of models with variation columns, copies, split use
@@ -1042,7 +1045,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    It shares the parser, `build_model`, the rule names, the key facts `analysis::fk` writes, and D2's reading of which Int-typed
    columns are numbers with the builder. This item and the next are the main residual risks
    of all the theory documents.
-2. **A wrong verdict on any input no test ran [read; runtime].** Every trace the native
+2. **A wrong verdict on any input no test ran [read; runtime].** (T8) Every trace the native
    checker prints, safety or liveness, plain, reduced or symmetric, replays through the step
    relation of the system it is about before it prints, and one that does not is a fault
    (`LiftFault`, `LassoFault`, `TraceFault`) that ends the run `tool_error` (D23). The reduced

@@ -20,8 +20,8 @@ abbreviations of the [claims inventory](./claims.md#how-to-read-a-row): `core/` 
 
 A model `M` at bounds `β` denotes a transition system `T_β(M)`, defined from the model's
 text in [semantics.md](./semantics.md) (D1 to D13; D24 under a scope). `check` and `verify`
-decide its rules and properties and print one verdict per check: `ok`, `counterexample`,
-`not decided`, or, from the prover, `proved`; a fault of the tool itself is `tool_error`
+decide its rules and properties and print one verdict per check: `ok`, `counterexample` (`violated` on the lines BFS alone decides),
+`not decided`, or, on the lines of `verify --prove`, `proved`, `unproved`, `out of scope`, `refuted` or `escalated`; a fault of the tool itself is `tool_error`
 ([semantics.md, D23](./semantics.md#d23)). Every engine reads the one system the build
 returns, so every guarantee below is about that system, and is about `T_β(M)` exactly when
 the build implements the definition (claim [I1](./claims.md#0-the-build)).
@@ -461,7 +461,10 @@ not a bound on what exists.
   columns are numbers, and the slots and Int range per entity, and read a native state by
   the vars' names and
   `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
-  of error diagnostics.
+  of error diagnostics. A one-step use case that several tracked events trigger and that
+  raises an event raises it from its last `_by_<Ev>` copy alone when the build made the
+  copies before it applied the raise, and the other copies raise nothing
+  ([semantics.md, D11](./semantics.md#d11)).
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
   `ON DELETE CASCADE` / `SET NULL` / `SET DEFAULT`, so a rule over the children can be `ok`
@@ -705,8 +708,8 @@ not a bound on what exists.
   at run time against the states the explorer reached and, at one instance per entity, against
   every state of its kept set where that enumeration finishes, not past one instance (B16).
 - **T9.** The random-model comparison is no required check (Process, below).
-- **T11.** Batch JVMs are compared with processes only on cones of at most 5,000 states, and
-  in no required check.
+- **T11.** Batch JVMs are never compared with processes on a cone past 5,000 states or on a
+  whole-model run, and the comparison is in no required check.
 - **T13.** No Kani harness covers the canonical form, the TLA+ printer or the comparison.
 - **T14.** A call above a shadow twin's cap is not compared, and a twin checks two
   implementations, not a specification.

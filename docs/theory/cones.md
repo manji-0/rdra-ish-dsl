@@ -2771,7 +2771,7 @@ Evidence: for the scope, none beyond the reading of `escalate` and the guide. Th
 deadlock check finds the same deadlocks, traces and states by its sweeps as by the lists:
 `core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors`, and
 in a `shadow` build `Twin::LeaveSweeping`, which runs the sweeps beside the lists on every
-deadlock check that builds them.
+deadlock check of a run's own moves that builds them.
 
 ## Value classes of an undecided safety cone
 

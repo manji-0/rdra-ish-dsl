@@ -173,7 +173,7 @@ generation made current after them, and in a table of two groups up to 9 indices
 past a full group. hashbrown's table, the one release builds keep (`Index::Local`), has no
 harness. Every growth of either table, in every build, holds the table it built to the
 indices it was to refile (`explore/table.rs::check_grown`, called from `Writer::insert` and
-`arena.rs::grown_in_store_order`): it must hold `len` indices summing to that of `0..len`, so
+`explore/arena.rs::grown_in_store_order`): it must hold `len` indices summing to that of `0..len`, so
 an index left out stops the run as a tool error at that growth. It is one pass over buckets the
 growth has just written. A debug or `shadow` build also holds the table to its store once a run's
 last state is admitted (`Seen::check_rows`): each stored row is found, under the hash of its
@@ -267,7 +267,9 @@ counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
 finding open) on a stopped graph unless it found a violation in the part explored: N5 and the
-`after` check by their code paths, N8 by the `complete` guard of `answer_targets`, N14 by
+`after` check by their code paths, N6 and N7 by
+`explore/properties.rs::ComponentRun::decide_property`, which returns `Undecided` when it found
+no violation and the run is not complete, N8 by the `complete` guard of `answer_targets`, N14 by
 `Progress::NotDecided`, N9 by N10. The CLI maps that to `not decided`
 (`cli/src/verify/end.rs::End::result`: with no failure and no tool error, a capped,
 undecided or denied-unproved finding makes the result `RunResult::NotDecided`). A stopped
@@ -433,7 +435,7 @@ skip changes neither: a rule's truth in a state is a function of the cells it re
 reads no other: the Kani harnesses of `cone.rs`, `an_atom_reads_only_its_read_set` and the
 two beside it), and a cell's value of its bits (N2), so a successor that agrees with its
 parent on the rule's bits agrees with it on the rule (Kani
-`a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed`, `packing.rs`). The parent was admitted before it; by
+`a_cell_mask_meets_the_changed_bits_exactly_when_the_cell_changed`, `explore/packing.rs`). The parent was admitted before it; by
 induction on admission order, at the parent's admission the rule either held there
 (evaluated, or skipped under this same argument) or a violation of its name was already
 reported, which stays reported and stops its evaluation on every later state. So each
@@ -570,7 +572,7 @@ column's and the slot's cells of every state, which `States::column` reads into 
 state, through `Packing::cell`, and the trace unpacks whole states (`States::at`, `Packing::unpack`), so they rest on
 N2's preconditions. A `shadow` build holds `first_stuck`, on either way, to
 `findings/reference.rs`, which reads every cell from the packed rows per edge (`can_leave`)
-and per state (`Twin::FirstStuck`); it runs the sweeps beside the lists on every check that
+and per state (`Twin::FirstStuck`); it runs the sweeps beside the lists on every check of a run's own moves that
 builds the lists and compares the two (`Twin::LeaveSweeping`); and it holds `reach_from` to
 `Adjacency::forward_from` on the successor lists (counted with `Twin::BackwardAdjacency`).
 `core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors` fills
@@ -611,7 +613,9 @@ condition (the trigger of a `leads_to`, what a `stable` keeps, the `.when` of an
 `unchanged`, the second condition of a `precedes`, the one that must be preceded). For `always`, `eventually`
 and `leads_to` under `verify` it is read off the run that decides the property; for `stable`,
 `unchanged` and `precedes`, and under `check` and `states`, off a run of the cone made for it
-(`targets.rs::TransitionSystem::vacuous_property`). It changes no verdict.
+(`targets.rs::TransitionSystem::vacuous_property`), which `verify` makes for a `stable`,
+`unchanged` or `precedes` only when the property holds
+(`cli/src/verify/bfs.rs::explored_properties`). It changes no verdict.
 
 ## Cones decided from a symbolic set
 
@@ -653,6 +657,11 @@ relation is built again as the join of its raw moves and its class part, and no 
 takes a raw move into a pair of key and written values the rise table does not hold, so the
 learned relation of a split action is the reduced move function's on `R`. Let `L` be the learned relation, and assume `Local`:
 an action's moves from a state depend only on the state's values on its group's read cells.
+The Lean theorems also assume that on a cell where the two fills agree every state of `R`
+holds that value (`hfill`); the certificate does not check it, and it is read from the code:
+the second fill is the first plus one modulo the cell's domain (`symbolic/learn.rs`; with no
+initial state both are zero and `R` is empty), so the two agree only on a cell of one value, and the learner admits no value outside a cell's
+domain (`GaveUp::OutOfDomain`).
 By (3), the steps of `C` from a state of `R` are exactly its `L` steps
 (`proofs/lean/RdraIsh/SymbolicCert.lean`, `SymCert.step_iff_learned`, with the move read off
 the two calls the generator's by `SymCert.decode_upd`). By (1), (2) and induction on the length
@@ -888,7 +897,7 @@ and Emerson–Lei, which is why the design note keeps it out of scope.
 
 *Lean.* `proofs/lean/RdraIsh/Search.lean` states the check on a system whose reachable states
 lie in a list, with a component as mutual reachability by `E_N` and the stop rule as a predicate
-(`True`, `¬ Moves`, or a looping class for `StopRule::Looping`), and proves both directions
+(`True`, `¬ Moves`, or, for `StopRule::Looping`, `LoopingStop`: `¬ Moves` or a looping class), and proves both directions
 (`accepts_iff`): the check accepts iff a behavior that satisfies `F` violates the property.
 `SearchSym.lean` proves the same for the search on (state, binding) pairs of a run up to symmetry
 (`oAccepts_iff`), also with the commutation only on Theorem A18's set `W` (`oAccepts_on_iff`). Neither reads the code: Tarjan's components, the bit sets and N10's cut are
