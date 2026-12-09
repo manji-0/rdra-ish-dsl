@@ -935,7 +935,7 @@ engine finishes to the route, guarded, which is how A1 is checked on the samples
 ### Fault checks and the certificate
 
 The explicit route checks the partition and the tables against every edge of the run
-(`reference::stable`, `marking_splits_nothing`, `hypotheses::rise_faults`, `loop_faults`).
+(`certificate::stable`, `marking_splits_nothing`, `hypotheses::rise_faults`, `loop_faults`).
 The symbolic route has no edge list. Its checks:
 
 - **Stability.** The last round of the refinement splits nothing, and recomputes `W` and `R`

@@ -3,10 +3,10 @@
 //! nothing, and the rises' signatures as sets. A test build holds every quotient the tests
 //! compute to it, and the random graphs of `the_worklist_partition_is_the_partition_of_
 //! repeated_sweeps`. A `shadow` build holds the quotients of up to `SHADOW_CAP` states.
-//! Every build certifies the worklist's partition (`stable`) and falls back to the sweeps
-//! when the certificate fails, and certifies the sweeps' partition the same way, with a
-//! marking of its own besides (`marking_splits_nothing`); a fallback that fails too leaves the
-//! cone unreduced (claims A8, A9 of docs/theory/claims.md).
+//! Every build certifies the worklist's partition (`certificate::stable`, whose twin is
+//! `stable`) and falls back to the sweeps when the certificate fails, and certifies the sweeps'
+//! partition with `stable`, with a marking of its own besides (`marking_splits_nothing`); a
+//! fallback that fails too leaves the cone unreduced (claims A8, A9 of docs/theory/claims.md).
 
 use crate::lifecycle::narrow::id32;
 use std::collections::{BTreeSet, HashMap};
@@ -346,6 +346,80 @@ pub(super) fn check_rep(run: &ComponentRun, rep: &[u8], x: usize, by_index: bool
         "shadow: Classes::of_graph: state {x} is its class's representative by its bytes: {by_bytes}, by its index: {by_index}"
     );
     crate::shadow::compared(crate::shadow::Twin::RepIndex);
+}
+
+/// Holds `fast`, `certificate::stable`'s verdict on these arguments, to `stable`'s, and panics
+/// naming the call when the two differ.
+#[cfg(any(test, feature = "shadow"))]
+pub(super) fn check_stable(
+    n: usize,
+    silent: &[(u32, u32)],
+    rises: &[(u32, u32)],
+    initial: &[u32],
+    blocks: &[u32],
+    fast: bool,
+) {
+    #[cfg(all(feature = "shadow", not(test)))]
+    if n > SHADOW_CAP {
+        crate::shadow::skipped(crate::shadow::Twin::Stable, crate::shadow::Skip::OverCap);
+        return;
+    }
+    let want = stable(n, silent, rises, initial, blocks);
+    assert!(
+        fast == want,
+        "shadow: certificate::stable({n} states, {} silent edges, {} rises, {} blocks): {fast}, reference::stable: {want}",
+        silent.len(),
+        rises.len(),
+        blocks.iter().collect::<BTreeSet<_>>().len()
+    );
+    #[cfg(feature = "shadow")]
+    crate::shadow::compared(crate::shadow::Twin::Stable);
+}
+
+/// The twin of `draft`'s count of the blocks: the blocks collected into a `BTreeSet`, as
+/// `draft` counted them before. Panics naming the call when `got`, what `distinct` returned,
+/// differs.
+#[cfg(feature = "shadow")]
+pub(super) fn check_distinct(blocks: &[u32], got: usize) {
+    let want = blocks.iter().collect::<BTreeSet<_>>().len();
+    assert!(
+        got == want,
+        "shadow: draft: {got} distinct blocks of {} states, by a BTreeSet {want}",
+        blocks.len()
+    );
+    crate::shadow::compared(crate::shadow::Twin::DraftMoves);
+}
+
+/// The twin of `draft`'s class moves: each `(class, action, params, class)` of the run's
+/// silent edges between two classes kept once by a `BTreeSet`, in the order the edges first
+/// show it, as `draft` kept them before. Panics naming the call when `moves` differ.
+#[cfg(feature = "shadow")]
+pub(super) fn check_moves(
+    ext: &super::Extended,
+    run: &ComponentRun,
+    class: &[u32],
+    moves: &[Vec<super::ClassMove>],
+) {
+    let mut want: Vec<Vec<super::ClassMove>> = vec![Vec::new(); moves.len()];
+    let mut seen: BTreeSet<(u32, super::ActId, &[u8], u32)> = BTreeSet::new();
+    for e in run.edges() {
+        let (x, y) = (class[e.from as usize], class[e.to as usize]);
+        let (act, params) = run.step(e);
+        if ext.rise[act.index()] || x == y {
+            continue;
+        }
+        if seen.insert((x, act, params, y)) {
+            want[x as usize].push((act, params.into(), y));
+        }
+    }
+    assert!(
+        moves == want.as_slice(),
+        "shadow: draft: the class moves of {} classes ({} in all) are not the BTreeSet's ({})",
+        moves.len(),
+        moves.iter().map(Vec::len).sum::<usize>(),
+        want.iter().map(Vec::len).sum::<usize>()
+    );
+    crate::shadow::compared(crate::shadow::Twin::DraftMoves);
 }
 
 /// Two partitions are the same up to the numbering of their blocks.

@@ -1357,7 +1357,7 @@ What the proof does not cover is `WF_vars(Next)`, which a stop inside a divergin
 the next section treats it.
 
 *Hypotheses and code.* (B1)–(B3): `reduce/partition.rs::quotient_blocks`, certified by
-`reduce/partition/reference.rs::stable` before use (below);
+`reduce/partition/certificate.rs::stable` before use (below);
 Lemma 5: `split_at`, `split_with`, certified by `reduce/lemma5.rs::split_faults` before use; Lemma 6: `Extended::build`, `reduce/fold.rs`; the checks a
 reduced cone keeps: `drop_unreadable_checks` (A14).
 
@@ -1432,11 +1432,17 @@ when it returns. A `shadow` build compares the worklist's partition with the swe
 2,500,000 states (`SHADOW_CAP`).
 
 `reduce/partition.rs::of_graph` certifies, in every build, each partition before the
-reduction uses it, with `reference::stable`: (B1) every block lies inside one block of the
-labels the partition starts from; (B2) one sweep of `stuttering_blocks` with every block a
-splitter splits nothing; (B3) every state of a block enters by a rise the same set of blocks as
-the block's first state. A partition that fails is reported as a tool bug on stderr and replaced
-by the sweeps' partition, which must pass `stable` too and a second reading of (B2),
+reduction uses it, with `partition/certificate.rs::stable`: (B1) every block lies inside one
+block of the labels the partition starts from; (B2) for every block as a splitter, the states
+it marks by the two rules of `Sweep.lean::Marked` (outside the splitter with a silent edge into
+it, or a silent predecessor in its own block of a marked state, self-loops left out) are all or
+none of each block; (B3) every state of a block enters by a rise the same set of blocks as the
+block's first state. Its twin `reference::stable` reads (B2) off one sweep of
+`stuttering_blocks` with every block a splitter, which splits nothing exactly when every
+splitter's marking is all or none of each block; a test or `shadow` build holds every verdict
+of `stable` to the twin's. A partition that fails is reported as a tool bug on stderr and
+replaced by the sweeps' partition, which must pass `reference::stable` and a second reading of
+(B2),
 `reference::marking_splits_nothing`: for each splitter it marks the states by the two rules of
 `Sweep.lean::Marked` alone, without `stuttering_blocks`, and checks that the marked set is closed
 under them and holds all or none of each block, which gives (B2) by `Sweep.lean::b2_of_marking`.
@@ -1465,8 +1471,8 @@ block. ∎
 A `Stable` partition passes the check when the labels are exactly the values of `obs` and the
 input bytes (`Sweep.lean::cert_of_stable`).
 `Sweep.lean::check_sound` proves a Boolean checker over the run's lists sound for the same
-check. Read from the code and not proved: that the depth-first marking of `stuttering_blocks`
-computes the marked set, for the worklist's partition (the fallback is certified by
+check. Read from the code and not proved: that the marking of `certificate.rs::stable` computes
+the marked set, for the worklist's partition (the fallback is certified by
 `marking_splits_nothing` too, and a debug or `shadow` build holds every certified partition to
 it), and that the run is `X`'s reachable graph.
 Coarseness is not certified and is not needed: a finer stable partition is still a
@@ -1625,7 +1631,7 @@ the representative, a reachable state of `X`.
 *Run-time checks.* A rise of a representative that enters two classes under the same inputs
 decides the cone unreduced (`Classified::Untrusted`). The stability of the result is the last
 round of the refinement, which is the same code that refined, so it is not an independent
-check; `reference::stable`, `rise_faults`, `loop_faults` and the Lean-checked partition
+check; `certificate::stable`, `rise_faults`, `loop_faults` and the Lean-checked partition
 checker, which read the explicit run's edges, do not run on this route (row A30's open gap).
 
 ---
@@ -2793,7 +2799,7 @@ the cone's states; and the five `classes_*` corpus cases.
 - **Partition and Lemma 6.** A8, A15, and every reduced cone's verdict rest on (B1)–(B3), which
   every build certifies on the partition it uses (that the check gives (B1)–(B3) is proved in
   Lean over a model of it, `proofs/lean/RdraIsh/Sweep.lean::stable_of_cert`, given that the
-  run is `X`'s reachable graph and that `stuttering_blocks` marks what the model marks, which a
+  run is `X`'s reachable graph and that `certificate.rs::stable` marks what the model marks, which a
   second marking checks on the fallback partition); and on Lemma 6, proved step by step and in
   Lean from the sixteen fields of `Lemma6Hyp`, of which `exact` is read from the code and
   checked by no run, the syntactic fields are checked in every build for `FoldKey::Param` folds
