@@ -5,7 +5,7 @@
 //! - `rise_faults`: `RiseTable` and the stages of `Lemma6Staged` (Stages.lean). The rise
 //!   table holds exactly the rises of the representatives, under their class and the input
 //!   bytes they end at, with the class they enter, and each is one stage of `stages`. That
-//!   the other states of a class rise alike is (B3), which `reference::stable` certifies.
+//!   the other states of a class rise alike is (B3), which `certificate::stable` certifies.
 //!   It also checks `succ_covers`' conclusion (Monotone.lean) on every rise edge of the run:
 //!   each raw input cell a rise changes moves along an edge of that input's write graph in
 //!   the cone, the graph Lemma 5 (d) holds acyclic (claim A10).
@@ -156,7 +156,7 @@ pub(super) fn cell_graphs(ext: &Extended) -> Vec<&BTreeSet<(u8, u8)>> {
 /// class and the input bytes it ends at, with the class it enters (`RiseTable`), and each of
 /// those rises is one stage of `stage` (`stages`, or a planted one in a test). That every
 /// other state of a class rises as its representative does is (B3), which
-/// `reference::stable` certifies. On every rise edge, each of the first `raw` bytes it
+/// `certificate::stable` certifies. On every rise edge, each of the first `raw` bytes it
 /// changes moves along an edge of `moves[k]`, byte `k`'s write graph (`succ_covers`); `moves`
 /// holds one graph per raw byte.
 pub(super) fn rise_faults(

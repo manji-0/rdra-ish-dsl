@@ -309,7 +309,7 @@ The proofs assume the following hypotheses and do not derive them:
   rise keeps `S`. `Ext.extended` proves it of the `X` of `Restrict.lean`.
 - **(B1)–(B3)** (`Stable`), on the reachable states of `X`, with
   `rep(B x) ∈ Reach(X) ∩ B x`. `Sweep.stable_of_cert` derives it from the run-time
-  certificate, `partition/reference.rs::stable`, on a complete run of a flat `X`
+  certificate, `partition/certificate.rs::stable`, on a complete run of a flat `X`
   ([below](#the-partition-certificate-and-monotone-variables)).
 - **A18's commutation** (`Sym`). This covers:
   - every `g ∈ G_s` maps a step `s → t` to the step `g(s) → g(t)`, and `g ∈ G_t`;
@@ -386,7 +386,7 @@ The proofs assume the following hypotheses and do not derive them:
     `Sweep.stable_of_cert` proves that a partition that passes the certificate is `Stable`,
     over a model of the check ([below](#the-partition-certificate-and-monotone-variables)).
     That the run the check reads is `X`'s reachable graph (`Sweep.Complete`), that the
-    depth-first marking of `partition/reference.rs::stuttering_blocks` computes
+    marking of `partition/certificate.rs::stable` computes
     `Sweep.Marked` are read from the code. The fallback partition of
     `partition/reference.rs::quotient_blocks` passes the same check, and a second reading of
     (B2), `partition/reference.rs::marking_splits_nothing`, which marks by the rules of
@@ -1283,8 +1283,8 @@ What the model of the folds leaves out:
 <!-- constrained-by #what-is-not-covered -->
 
 `Sweep.lean` and `SweepExample.lean` model the check that `Classes::of_graph` runs on each
-partition before the reduction uses it, `partition/reference.rs::stable`, and prove that it
-gives `Stable`. `Monotone.lean` and `MonotoneExample.lean` model the write graph of
+partition before the reduction uses it, `partition/certificate.rs::stable` (its twin
+`partition/reference.rs::stable` gives the same verdict), and prove that it gives `Stable`. `Monotone.lean` and `MonotoneExample.lean` model the write graph of
 `reduce/split.rs::TransitionSystem::monotone_vars` and prove what the reduction uses of it:
 the proof's (iii) in Theorem A15, and case 4 of Definition 5 with no class marked.
 
@@ -1292,7 +1292,7 @@ The run (`Sweep.ExplRun`) is what the check reads: `n` states by number, the sil
 and the rises as pairs of numbers (`reduce/partition.rs::split_edges`), and each state's
 label (`Partition::initial`). `Sweep.Complete` says it is `X`'s reachable graph and that a
 label fixes `obs` and the input bytes. The check (`Sweep.Cert`) has three parts: a block lies
-in one label (B1); for every splitter, the states the sweep of `partition/reference.rs::stuttering_blocks` marks
+in one label (B1); for every splitter, the states `partition/certificate.rs::stable` marks
 (`Sweep.Marked`: outside the splitter with a silent edge into it, or a silent predecessor
 in its own block of a marked state, self-loops dropped) are every state of a block or none
 (B2); every state enters by a rise the blocks its block's first state enters (B3).
@@ -1321,9 +1321,11 @@ in its own block of a marked state, self-loops dropped) are every state of a blo
   run of `X` with no inner reduction and not up to `H`; otherwise the check reads the stored
   graph.
 - **The marking.** `Sweep.Marked` is the least set closed under the sweep's two rules. That
-  the depth-first marking of `partition/reference.rs::stuttering_blocks` computes it, and that `partition/reference.rs::same_partition` of
-  the sweep's result holds iff the sweep split nothing (a split adds a block, and a sweep
-  that splits nothing never changes the blocks its splitters see), are read from the code.
+  the marking of `partition/certificate.rs::stable` computes it is read from the code; a test
+  or `shadow` build holds each of its verdicts to `partition/reference.rs::stable`'s, whose
+  sweep of `partition/reference.rs::stuttering_blocks` splits nothing exactly when every
+  splitter's marking is all or none of each block (a split adds a block, and a sweep that
+  splits nothing never changes the blocks its splitters see).
   The fallback partition is also checked by `partition/reference.rs::marking_splits_nothing`,
   which needs neither reading: it meets the hypotheses of `Sweep.b2_of_marking` (a marking
   inside `Marked`, closed under its rules, all or none of each block).

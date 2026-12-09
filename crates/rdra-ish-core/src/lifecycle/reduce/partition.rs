@@ -7,13 +7,14 @@ use std::sync::Arc;
 use super::cache::QuotientCache;
 use super::extended::Extended;
 use super::*;
-use crate::fasthash::FastMap;
+use crate::fasthash::{FastMap, FastSet};
 use crate::lifecycle::cone::VarSet;
 use crate::lifecycle::explore::{Adjacency, Caps, Checks, ComponentRun, OrbitRun};
 use crate::lifecycle::types::{ActId, Domain, EntId, VarId};
 use crate::lifecycle::{StateDiag, TransitionSystem};
 use crate::memory::Watched;
 
+mod certificate;
 #[cfg(test)]
 pub(crate) mod dump;
 pub(super) mod reference;
@@ -554,9 +555,10 @@ impl Classes {
         reference::check(n, &silent, &rise_edges, &initial, &blocks);
         // The worklist's partition is certified before the reduction uses it (claims A8, A9 of
         // docs/theory/claims.md): a partition that is not stable could merge states the cone
-        // tells apart. One that fails is a tool bug; the sweeps' partition takes its place, and
-        // passes the same certificate and a marking of its own (`marking_splits_nothing`), or
-        // the cone is decided unreduced.
+        // tells apart (`certificate::stable`). One that fails is a tool bug; the sweeps'
+        // partition takes its place, and passes the certificate's twin (`reference::stable`)
+        // and a marking of its own (`marking_splits_nothing`), or the cone is decided
+        // unreduced.
         // A test may plant a fault (`dropped`): both partitions put every state in one block.
         let planted = dropped("sweeps_certified");
         let one = |blocks: Vec<u32>| match planted {
@@ -582,7 +584,7 @@ impl Classes {
         // test's planted faults.
         let (drafted, certified) = crate::parallel::join(
             || draft_of(&blocks),
-            || reference::stable(n, &silent, &rise_edges, &initial, &blocks),
+            || certificate::stable(n, &silent, &rise_edges, &initial, &blocks),
         );
         let drafted = match certified {
             true => drafted,
@@ -756,11 +758,13 @@ fn draft(
     // The identity on an S no inner reduction shrank reduces nothing (#101). Up to `H` a
     // class is a union of orbits: it is the identity only when every orbit is one state.
     let trivial = orbits.is_none_or(|o| o.estimate() == n as u128);
-    if trivial
-        && !sub.reduction().is_some_and(|r| r.shrinks())
-        && blocks.iter().collect::<BTreeSet<_>>().len() == n
-    {
-        return Drafted::Identity;
+    if trivial && !sub.reduction().is_some_and(|r| r.shrinks()) {
+        let blocks_n = distinct(blocks);
+        #[cfg(feature = "shadow")]
+        reference::check_distinct(blocks, blocks_n);
+        if blocks_n == n {
+            return Drafted::Identity;
+        }
     }
     // Each block's class, numbered as the blocks first show in discovery order, so a
     // class's representative is its block's first state.
@@ -821,7 +825,8 @@ fn draft(
     let mut rises: BTreeMap<(u32, Box<[u8]>), u32> = BTreeMap::new();
     let keyed_by_source = dropped("rise_table_by_source");
     let mut rise_function = true;
-    let mut seen: BTreeSet<(u32, ActId, &[u8], u32)> = BTreeSet::new();
+    // Each class move once; the set is never iterated, so its order reaches no output.
+    let mut seen: FastSet<(u32, ActId, &[u8], u32)> = FastSet::default();
     for e in run.edges() {
         let (x, y) = (e.from as usize, e.to as usize);
         let (act, params) = run.step(e);
@@ -850,6 +855,8 @@ fn draft(
         }
     }
     drop(seen);
+    #[cfg(feature = "shadow")]
+    reference::check_moves(ext, run, &class, &moves);
     // `RiseTable` and `Lemma6Staged`: the table holds the rises of the run, each one stage.
     // A test may plant a fault: the raw inputs listed as a stage whether they move or not.
     let raw_always = dropped("stages_raw_always");
@@ -1901,34 +1908,93 @@ property JobStarts eventually(Job.status == running).fair(Start)
         );
     }
 
-    /// Claims A8, A9: the certificate the reduction checks every partition against rejects one that
-    /// mixes labels, one where a state of a block reaches a block another cannot, and one
-    /// where a state of a block rises into a block another does not.
+    /// Claims A8, A9: the certificate the reduction checks every partition against, and its
+    /// twin, reject one that mixes labels, one where a state of a block reaches a block another
+    /// cannot, and one where a state of a block rises into a block another does not.
     #[test]
     fn the_stability_certificate_rejects_a_partition_that_is_not_stable() {
-        // 0 -> 1 silently; 0 and 2 share a label, 1 has its own.
-        let labels = [0, 1, 0];
-        assert!(reference::stable(3, &[(0, 1)], &[], &labels, &[0, 1, 2]));
-        assert!(!reference::stable(3, &[(0, 1)], &[], &labels, &[0, 1, 0]));
-        assert!(!reference::stable(3, &[], &[], &labels, &[0, 0, 0]));
-        // A rise from 0 into 1 that 2 does not take.
-        assert!(!reference::stable(3, &[], &[(0, 1)], &labels, &[0, 1, 0]));
-        assert!(reference::stable(
-            3,
-            &[],
-            &[(0, 1), (2, 1)],
-            &labels,
-            &[0, 1, 0]
-        ));
-        // A silent cycle with no exit in a block whose other state leaves it.
-        let labels = [0, 0, 0, 1];
-        assert!(!reference::stable(
-            4,
-            &[(0, 1), (1, 0), (2, 3)],
-            &[],
-            &labels,
-            &[0, 0, 0, 1]
-        ));
+        type Stable = fn(usize, &[(u32, u32)], &[(u32, u32)], &[u32], &[u32]) -> bool;
+        let both: [Stable; 2] = [certificate::stable, reference::stable];
+        for stable in both {
+            // 0 -> 1 silently; 0 and 2 share a label, 1 has its own.
+            let labels = [0, 1, 0];
+            assert!(stable(3, &[(0, 1)], &[], &labels, &[0, 1, 2]));
+            assert!(!stable(3, &[(0, 1)], &[], &labels, &[0, 1, 0]));
+            assert!(!stable(3, &[], &[], &labels, &[0, 0, 0]));
+            // A rise from 0 into 1 that 2 does not take.
+            assert!(!stable(3, &[], &[(0, 1)], &labels, &[0, 1, 0]));
+            assert!(stable(3, &[], &[(0, 1), (2, 1)], &labels, &[0, 1, 0]));
+            // A silent cycle with no exit in a block whose other state leaves it.
+            let labels = [0, 0, 0, 1];
+            assert!(!stable(
+                4,
+                &[(0, 1), (1, 0), (2, 3)],
+                &[],
+                &labels,
+                &[0, 0, 0, 1]
+            ));
+            // Block ids far past the states, and too few or too many of them.
+            assert!(stable(3, &[(0, 1)], &[], &[0, 1, 0], &[9, 7_000_000, 5]));
+            assert!(!stable(3, &[(0, 1)], &[], &[0, 1, 0], &[9, 7_000_000, 9]));
+            assert!(!stable(3, &[], &[], &[0, 1, 0], &[0, 1]));
+        }
+    }
+
+    /// Claim A8: the certificate's verdict is its twin's, `reference::stable`, on random
+    /// graphs with silent edges, self-loops, cycles and rises, on the coarsest partition and on
+    /// partitions near it and far from it, stable or not.
+    #[test]
+    fn the_certificate_gives_the_verdict_of_its_twin() {
+        let mut verdicts = [0usize; 2];
+        for seed0 in 0..600u64 {
+            let mut seed = seed0;
+            let n = 1 + (lcg(&mut seed) % 30) as usize;
+            let pairs = |m: u64, seed: &mut u64| -> Vec<(u32, u32)> {
+                (0..lcg(seed) % (m + 1))
+                    .map(|_| ((lcg(seed) % n as u64) as u32, (lcg(seed) % n as u64) as u32))
+                    .collect()
+            };
+            let silent = pairs(3 * n as u64, &mut seed);
+            let rises = pairs(n as u64, &mut seed);
+            let labels = 1 + lcg(&mut seed) % 3;
+            let initial: Vec<u32> = (0..n).map(|_| (lcg(&mut seed) % labels) as u32).collect();
+            let coarsest = quotient_blocks(n, &silent, &rises, &initial);
+            let mut candidates = vec![coarsest.clone()];
+            // Two blocks merged, a state moved to a block of its own, and one moved to
+            // another block.
+            let (a, b) = (lcg(&mut seed) % n as u64, lcg(&mut seed) % n as u64);
+            let (ba, bb) = (coarsest[a as usize], coarsest[b as usize]);
+            candidates.push(
+                coarsest
+                    .iter()
+                    .map(|x| if *x == bb { ba } else { *x })
+                    .collect(),
+            );
+            let mut alone = coarsest.clone();
+            alone[a as usize] = n as u32 + 3;
+            candidates.push(alone);
+            let mut moved = coarsest.clone();
+            moved[a as usize] = bb;
+            candidates.push(moved);
+            // The identity, the labels themselves, and a random partition.
+            candidates.push((0..n as u32).collect());
+            candidates.push(initial.clone());
+            let k = 1 + lcg(&mut seed) % 4;
+            candidates.push((0..n).map(|_| (lcg(&mut seed) % k) as u32).collect());
+            for blocks in candidates {
+                let want = reference::stable(n, &silent, &rises, &initial, &blocks);
+                assert_eq!(
+                    certificate::stable(n, &silent, &rises, &initial, &blocks),
+                    want,
+                    "seed {seed0}: {blocks:?}"
+                );
+                verdicts[usize::from(want)] += 1;
+            }
+        }
+        assert!(
+            verdicts.iter().all(|v| *v > 500),
+            "both verdicts are tried often: {verdicts:?}"
+        );
     }
 
     /// Claim A9: the second reading of (B2), the marking the sweeps' partition is certified

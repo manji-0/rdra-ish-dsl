@@ -136,9 +136,11 @@ pub(crate) enum Twin {
     SymbolicRecanonSplit,
     ValueClasses,
     CapGrowth,
+    Stable,
+    DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 55] = [
+const TWINS: [(Twin, &str); 57] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -194,6 +196,8 @@ const TWINS: [(Twin, &str); 55] = [
     (Twin::SymbolicRecanonSplit, "symbolic_recanon_split"),
     (Twin::ValueClasses, "value_classes"),
     (Twin::CapGrowth, "cap_growth"),
+    (Twin::Stable, "stable"),
+    (Twin::DraftMoves, "draft_moves"),
 ];
 
 static COMPARED: [AtomicU64; TWINS.len()] = [const { AtomicU64::new(0) }; TWINS.len()];

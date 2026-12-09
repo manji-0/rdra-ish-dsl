@@ -262,8 +262,8 @@ Every run, in every build:
   (`reduce/hypotheses.rs::rise_faults`, A10), and decides the cone unreduced on a fault;
 - certifies the stability of the partition the explicit route computes and falls back to the sweeps'
   partition when the certificate fails, which it certifies the same way and by a marking of
-  its own, or decides the cone unreduced (`partition/reference.rs::stable`,
-  `::marking_splits_nothing`, A8, A9);
+  its own, or decides the cone unreduced (`partition/certificate.rs::stable`, its twin
+  `partition/reference.rs::stable`, `::marking_splits_nothing`, A8, A9);
 - lifts a reduced trace only through an extended sub-lifecycle that rebuilds as it was
   built (`Extended::rebuild_checked`, N16);
 - holds every liveness search that finds no counterexample for a binding to N9's criterion

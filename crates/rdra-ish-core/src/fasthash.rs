@@ -1,12 +1,16 @@
 //! A fast hasher for the explorer's maps, whose keys are the model's own states and patterns.
 //! The default `SipHash` resists chosen keys, which these are not, and costs more per byte.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// A `HashMap` that hashes with [`FastHasher`]. Its iteration order is not the default map's,
 /// so nothing that reaches the output may iterate one.
 pub(crate) type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
+
+/// A `HashSet` that hashes with [`FastHasher`]; like [`FastMap`], nothing that reaches the
+/// output may iterate one.
+pub(crate) type FastSet<T> = HashSet<T, BuildHasherDefault<FastHasher>>;
 
 /// Multiply-rotate over 8-byte words (the FxHash scheme).
 #[derive(Clone, Copy, Default)]
