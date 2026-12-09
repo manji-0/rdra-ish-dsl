@@ -1940,7 +1940,7 @@ entity's (`Forbidden_Order_0`); a rule of several, or with `.along`, is cross-en
 - At one instance `check` sees one pair, so a rule broader than meant passes `check` and fails
   `verify`. When keys relate the entities, `lint` `multi-rule-unscoped` names the `.along` of the
   shortest key path. `.global()` says the rule is meant for every combination; with `.along` it
-  is `GlobalWithAlong`.
+  is `GlobalWithAlong`, and with an argument `GlobalRequiresNoArguments`.
 - `.lemma()` on a `forbidden` or `invariant` marks a fact that helps the proof of `verify`. `check`
   checks it; the proof lists it apart and uses it once proved; `verify` runs no cone of its own
   for it, but a cone of another rule that reads what it reads checks it there, and a
@@ -2149,7 +2149,8 @@ multi-entity `invariant`. The link joins the trigger, beside `present`:
 `link` is each hop's owner link (`Payment_owner_Order[b0] = b1`). A path entity no atom reads only
 links the ends. The path must cover every entity the atoms read, and each hop needs a key, else
 `UnbindableScope` and the property is not checked. A counterexample names the linked rows.
-`.global()` says every combination is meant (`GlobalWithAlong` with `.along`); with neither and
+`.global()` says every combination is meant (`GlobalWithAlong` with `.along`,
+`GlobalRequiresNoArguments` with an argument); with neither and
 keys relating the entities, `lint` `multi-rule-unscoped` warns. `.along` and `.global()` may come
 before or after `.fair(...)`.
 
@@ -2299,6 +2300,7 @@ samples `can_reach_unmet.rdra` and `can_reach_met.rdra`.
 | `FairOnReachProperty` | `.fair` on `can_reach`. |
 | `PresentOnNonGoalProperty` | `.present()` on `always`, `stable`, `unchanged`, `precedes`, or `can_reach`. |
 | `PresentRequiresNoArguments` | `.present(...)` with arguments, or a second `.present()`. |
+| `GlobalRequiresNoArguments` | `.global(...)` with arguments, on a property or a rule. |
 | `FairRequiresUseCases` | `.fair` with no argument, a non-use-case, a use case twice, or a second `.fair`. |
 | `FairOnInertUseCase` | A listed use case changes nothing. |
 | `UndefinedSymbol` | An undefined name. |

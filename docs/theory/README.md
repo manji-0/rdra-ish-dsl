@@ -730,8 +730,7 @@ not a bound on what exists.
 - **F2.** No argument; the inputs are finite.
 - **F3.** One probe per name and context; a reference replaced by another declared name, which
   resolves wrongly, is not probed, nor is a name of the refined model in a
-  `refines(..).maps(low, high)`, which `rdra-ish refines` resolves. A name in the arguments of
-  a property's `.global(...)` is not resolved, so an undeclared one there draws no diagnostic.
+  `refines(..).maps(low, high)`, which `rdra-ish refines` resolves.
 - **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check.

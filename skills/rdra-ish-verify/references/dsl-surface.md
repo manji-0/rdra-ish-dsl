@@ -182,7 +182,8 @@ invariant(Order, Payment).along(Order, Payment).when(Order.status == paid).then(
 - Qualify every column as `Entity.column`. The names are `MultiForbidden_<E>_<n>` and
   `MultiInv_<E>_<n>`.
 - `.along(...)` needs a `relate` for each adjacent pair, else `UnbindableScope`.
-  `.global()` with `.along` is `GlobalWithAlong`.
+  `.global()` with `.along` is `GlobalWithAlong`; `.global(...)` with an argument is
+  `GlobalRequiresNoArguments`.
 - When two keys join one pair, name the key on every join with `.role(role)`, else
   `AmbiguousOwnerLink`, which prints the rewrite.
 - A `holds` guard that compares an entity no key joins to the use case's rows is

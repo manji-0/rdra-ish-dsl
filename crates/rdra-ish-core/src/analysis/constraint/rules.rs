@@ -157,6 +157,29 @@ pub(crate) fn process_invariant(
     mark_lemma(model, pred, rule);
 }
 
+/// `GlobalRequiresNoArguments` for each `.global(...)` of `chain` with an argument: nothing
+/// reads one, so a name in it would otherwise go unresolved.
+pub(crate) fn global_arguments(
+    pred: &str,
+    chain: &[ChainCall],
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for cc in chain
+        .iter()
+        .filter(|cc| cc.name == "global" && !cc.args.is_empty())
+    {
+        push_error(
+            ctx,
+            diags,
+            cc.span.clone(),
+            RdraError::GlobalRequiresNoArguments {
+                pred: pred.to_string(),
+            },
+        );
+    }
+}
+
 /// Whether the rule says `.global()`. With `.along(...)` too it is `GlobalWithAlong`: the
 /// path already limits the rule to related rows.
 pub(crate) fn global_chain(
