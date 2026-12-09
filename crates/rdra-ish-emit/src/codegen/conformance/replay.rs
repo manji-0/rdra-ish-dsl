@@ -1008,7 +1008,58 @@ impl<'a> Trace<'a> {
         };
         cx.rename = names.clone();
         let (kind, _) = cx.refusal_kind(m, &fns, action, &params, here, &choice)?;
+        // The event before the rows' state ("The trust gap", 3): a call whose raise the state
+        // does not hold is refused with NotEnabled first, as the model port and the reference
+        // services check, where the functions alone may give another kind.
+        if kind != "NotEnabled" && !self.raised(ts, cx, names, here, m, args) {
+            return Some(vec![kind, "NotEnabled"]);
+        }
         Some(vec![kind])
+    }
+
+    /// Whether `here` holds the raise a call of `m` with `args` names: on every row its tracked
+    /// ids name, the model's latch of the event. True for a call that names no event.
+    fn raised(
+        &self,
+        ts: &TransitionSystem,
+        cx: &Cx<'_>,
+        names: &Names,
+        here: &State,
+        m: &PortMethod,
+        args: &[String],
+    ) -> bool {
+        let Some(ev) = &m.event else {
+            return true;
+        };
+        let (Some(event), Some(port)) = (
+            self.domain.events.iter().find(|e| e.name == ev.ty),
+            self.port.events.iter().find(|p| p.ty == ev.ty),
+        ) else {
+            return true;
+        };
+        let at = m.rows.len() + m.marks.len();
+        event.fields.iter().enumerate().all(|(k, field)| {
+            if !port
+                .ids
+                .iter()
+                .any(|(f, tracked)| *tracked && f.name == field.name)
+            {
+                return true;
+            }
+            let (Some(e), Some(var)) = (
+                cx.entity(&field.entity),
+                super::raised_var(ts, &field.entity, &ev.ty),
+            ) else {
+                return true;
+            };
+            let Some(n) = args.get(at + k).and_then(|id| id.parse::<usize>().ok()) else {
+                return false;
+            };
+            names[e.index()]
+                .iter()
+                .position(|x| *x == Some(n))
+                .is_some_and(|slot| here.get(ts, var, slot) == Value::TRUE)
+        })
     }
 }
 

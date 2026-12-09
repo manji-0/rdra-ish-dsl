@@ -14,7 +14,9 @@
 //! another quantity (a bug the traces cannot see) fails a generated case against a service on
 //! the unedited core, and `codegen --replay` attributes it to the core. On `samples/ec-site`
 //! and on `tests/fixtures/codegen/offsets.rdra`, whose use cases add to a column up to its ceiling
-//! and are refused past it, the model port passes its traces and generated cases.
+//! and are refused past it, the model port passes its traces and generated cases. On
+//! `tests/fixtures/codegen/replay/reserved.rdra`, whose seed row refers to an account not created
+//! yet, generated cases create accounts in the model's order and replay to the service.
 //!
 //! `RDRA_FAST_CHECK` names a `node_modules` directory that holds fast-check; the flake's dev
 //! shell sets it to a pinned copy. Without it the Node part is skipped, unless
@@ -458,25 +460,7 @@ fn the_model_port_keeps_run_marks_and_loads_related_rows() {
 
     // The model port's answers are the model's: generated cases that run both steps of Ship
     // and Purge over its list of related rows replay to the service.
-    std::fs::write(dir.join("sample.ts"), SAMPLER).unwrap();
-    let sampled = Command::new("node")
-        .args(["sample.ts", "24"])
-        .current_dir(&dir)
-        .output()
-        .expect("runs node");
-    assert!(sampled.status.success(), "{}", text(&sampled));
-    let mut ran = String::new();
-    for k in 0..24 {
-        let case = dir.join(format!("case{k}.txt"));
-        ran.push_str(&std::fs::read_to_string(&case).unwrap());
-        let out = rdra(&[
-            "codegen".as_ref(),
-            fixtures().join("commit.rdra").as_os_str(),
-            "--replay".as_ref(),
-            case.as_os_str(),
-        ]);
-        assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
-    }
+    let ran = sampled_cases_replay(&dir, &fixtures().join("commit.rdra"), 24);
     for action in ["Ship_2", "Purge"] {
         assert!(
             ran.lines()
@@ -486,19 +470,65 @@ fn the_model_port_keeps_run_marks_and_loads_related_rows() {
     }
 }
 
-/// Writes `case<k>.txt` for `k < argv[2]`: cases fast-check generates at a pinned seed, each
-/// the model port's answers as a traces file.
+/// Writes `case<k>.txt` for `k < argv[2]`: cases the property's own arbitrary generates at a
+/// pinned seed, each the model port's answers as a traces file.
 const SAMPLER: &str = r#"import { readFileSync, writeFileSync } from "node:fs";
 import fc from "fast-check";
-import { seeds, traces, stepArbitrary } from "./pbt.ts";
+import { caseArbitrary, traces } from "./pbt.ts";
 
 declare const process: { argv: string[] };
 
-const all = seeds(readFileSync("traces.txt", "utf8").split("\n"));
-const cases = fc.sample(fc.tuple(fc.constantFrom(...all), fc.array(stepArbitrary(2), { maxLength: 24, size: "medium" })), { numRuns: Number(process.argv[2]), seed: 11 });
+const lines = readFileSync("traces.txt", "utf8").split("\n");
+const cases = fc.sample(caseArbitrary(lines), { numRuns: Number(process.argv[2]), seed: 11 });
 let k = 0;
 for (const [seed, steps] of cases) writeFileSync(`case${k++}.txt`, await traces(seed, steps, 2));
 "#;
+
+/// Samples `n` generated cases in the project `dir` of `model` and replays each through the
+/// model, which must agree with every step (`verdict: service`): the cases, one after another.
+fn sampled_cases_replay(dir: &Path, model: &Path, n: usize) -> String {
+    std::fs::write(dir.join("sample.ts"), SAMPLER).unwrap();
+    let sampled = Command::new("node")
+        .args(["sample.ts", &n.to_string()])
+        .current_dir(dir)
+        .output()
+        .expect("runs node");
+    assert!(sampled.status.success(), "{}", text(&sampled));
+    let mut ran = String::new();
+    for k in 0..n {
+        let case = dir.join(format!("case{k}.txt"));
+        ran.push_str(&std::fs::read_to_string(&case).unwrap());
+        let out = rdra(&[
+            "codegen".as_ref(),
+            model.as_os_str(),
+            "--replay".as_ref(),
+            case.as_os_str(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "case{k}: {}", text(&out));
+    }
+    ran
+}
+
+/// A row that exists from the start (Balance) refers to an account not created yet, which the
+/// model creates first, with that id. Generated cases create accounts in the model's order, so
+/// every one is a run of the model, also where a case creates both accounts.
+#[test]
+fn generated_cases_create_rows_in_the_models_order() {
+    let Some(modules) = fast_check() else {
+        return;
+    };
+    let dir = scratch("reserved");
+    let model = fixtures().join("replay/reserved.rdra");
+    project(&model, &dir, &modules);
+    let ran = sampled_cases_replay(&dir, &model, 40);
+    for created in ["Open 1", "Open 2"] {
+        assert!(
+            ran.lines()
+                .any(|l| l.starts_with("C ") && l.ends_with(created)),
+            "no generated case runs {created}"
+        );
+    }
+}
 
 #[test]
 fn the_model_port_of_a_domain_sample_passes_its_traces() {

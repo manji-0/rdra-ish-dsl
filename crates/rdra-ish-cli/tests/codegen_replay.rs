@@ -240,6 +240,28 @@ fn a_created_row_the_seed_refers_to_keeps_its_id() {
     }
 }
 
+/// A call whose event no raise names is refused for it first, as the model port checks:
+/// `NotEnabled` fits even where the functions alone refuse it for a condition. Where the raise
+/// is held, only the functions' kind fits.
+#[test]
+fn a_raise_the_state_lacks_refuses_first() {
+    let model = fixtures().join("replay/event-first.rdra");
+    let first = replay_on(&model, &fixtures().join("replay/event-first.txt"));
+    assert_eq!(
+        verdict(&first),
+        ("service".to_string(), Some(0)),
+        "{}",
+        text(&first)
+    );
+    let held = replay_on(&model, &fixtures().join("replay/event-held.txt"));
+    let shown = text(&held);
+    assert_eq!(verdict(&held), ("core".to_string(), Some(1)), "{shown}");
+    assert!(
+        shown.contains("the model refuses it with Rejected, not NotEnabled"),
+        "{shown}"
+    );
+}
+
 /// `--replay` takes the model and the case only.
 #[test]
 fn replay_takes_no_generator_flags() {
