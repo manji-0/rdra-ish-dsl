@@ -19,8 +19,10 @@ use std::process::Command;
 use anyhow::{Context, Result};
 use rdra_ish_core::project::{CodeTarget, Manifest};
 use rdra_ish_emit::codegen::adapter::{Ran, REPORT};
+use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{
-    mutants, Mutant, MutantKind, TRACES_ENV, UNIMPLEMENTED_REPORT,
+    mutants, Mutant, MutantKind, PBT_CASE_END, PBT_REPORT, PBT_RUNS_ENV, PBT_SEED_ENV, TRACES_ENV,
+    UNIMPLEMENTED_REPORT,
 };
 use rdra_ish_emit::codegen::ir::{ContractDecl, PortMethod};
 use rdra_ish_emit::codegen::probe::{ContractIndex, Probe};
@@ -133,6 +135,19 @@ pub(crate) trait Backend {
 
     /// The command `run` runs in [`Target::root`] when rdra.toml gives none.
     fn run_command(&self, _target: &Target<'_>) -> Option<Vec<String>> {
+        None
+    }
+
+    /// The command `--code=run --pbt` runs in [`Target::root`]: the model-based property test
+    /// the table names (docs/design/pbt-conformance.md), which prints what
+    /// [`PBT_REPORT`] describes. `None` when the language has no property test yet; a
+    /// finding when the table names none or the model is outside it.
+    fn pbt_command(&self, _target: &Target<'_>) -> Option<Result<Vec<String>, CodeDiagnostic>> {
+        None
+    }
+
+    /// A failed property test's output that says its test library is missing, as a finding.
+    fn pbt_setup_failure(&self, _stdout: &str, _stderr: &str) -> Option<CodeDiagnostic> {
         None
     }
 
@@ -385,7 +400,7 @@ fn ran_line(t: &Target<'_>, stdout: &str, stderr: &str) -> Vec<String> {
 fn run_step(backend: &dyn Backend, t: &Target<'_>) -> Option<Result<Stepped>> {
     let command = t.target.run.clone().or_else(|| backend.run_command(t))?;
     Some((|| {
-        let (ok, stdout, stderr) = execute(t, &command, None)?;
+        let (ok, stdout, stderr) = execute(t, &command, None, &[])?;
         if ok {
             let mut lines = ran_line(t, &stdout, &stderr);
             let mut found = Vec::new();
@@ -436,6 +451,7 @@ fn execute(
     t: &Target<'_>,
     command: &[String],
     traces: Option<&Path>,
+    env: &[(&str, &str)],
 ) -> Result<(bool, String, String)> {
     let (program, args) = command
         .split_first()
@@ -447,6 +463,7 @@ fn execute(
         None => cmd.env_remove(TRACES_ENV),
     };
     let output = cmd
+        .envs(env.iter().copied())
         .args(args)
         .current_dir(&root)
         .output()
@@ -465,7 +482,7 @@ fn compile(
     t: &Target<'_>,
     command: &[String],
 ) -> Result<Vec<CodeDiagnostic>> {
-    let (ok, stdout, stderr) = execute(t, command, None)?;
+    let (ok, stdout, stderr) = execute(t, command, None, &[])?;
     let messages = backend.parse_messages(&stdout, &stderr);
     if ok && messages.is_empty() {
         return Ok(Vec::new());
@@ -761,7 +778,7 @@ fn self_check(
             let path = dir.join(format!("{i}-{}.txt", m.kind.name()));
             std::fs::write(&path, &m.text)
                 .with_context(|| format!("failed to write {}", path.display()))?;
-            let (ok, stdout, stderr) = execute(t, &command, Some(&path))?;
+            let (ok, stdout, stderr) = execute(t, &command, Some(&path), &[])?;
             let at = format!("traces line {}:", m.line);
             if !ok && format!("{stdout}\n{stderr}").contains(&at) {
                 continue;
@@ -825,6 +842,193 @@ fn self_check(
     Ok((vec![line], survivors))
 }
 
+/// What `--pbt` asks of `--code=run`: the number of generated cases and the seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PbtRun {
+    pub runs: usize,
+    pub seed: u32,
+}
+
+/// A failing case in a property test's output: the seed and what failed, from the line
+/// `rdra-ish pbt: a generated case fails (seed <seed>): <why>`, and the case, from the heredoc
+/// after it (docs/design/pbt-conformance.md, [`PBT_REPORT`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FailingCase {
+    seed: String,
+    why: String,
+    case: String,
+}
+
+impl FailingCase {
+    fn read(out: &str) -> Option<FailingCase> {
+        let head = format!("{PBT_REPORT} a generated case fails (seed ");
+        let at = out.find(&head)?;
+        let rest = &out[at + head.len()..];
+        let (seed, rest) = rest.split_once("): ")?;
+        // The first line, and the lines indented under it (`model only:`, `store only:`).
+        let mut lines = rest.split_inclusive('\n');
+        let mut why = lines.next()?.trim_end().to_string();
+        let mut rest: Vec<&str> = Vec::new();
+        for l in lines.by_ref() {
+            if !l.starts_with([' ', '\t']) {
+                rest.push(l);
+                break;
+            }
+            why.push('\n');
+            why.push_str(l.trim_end());
+        }
+        rest.extend(lines);
+        let rest: String = rest.concat();
+        let start = format!("<<'{PBT_CASE_END}'\n");
+        let (_, rest) = rest.split_once(start.as_str())?;
+        let end = rest
+            .split_inclusive('\n')
+            .position(|l| l.trim_end() == PBT_CASE_END)?;
+        let case: String = rest.split_inclusive('\n').take(end).collect();
+        Some(FailingCase {
+            seed: seed.to_string(),
+            why,
+            case,
+        })
+    }
+}
+
+/// `--pbt` on a table whose traces passed: the property test the backend runs, with `how`'s
+/// number of cases and seed. A failing case is replayed through the model's step relation, as
+/// `codegen --replay` does, and its finding says whether the service, the generated core, or
+/// the generator is wrong; the case and the command that replays it are printed on stderr.
+/// `None` when the language has no property test.
+fn pbt_step(
+    backend: &dyn Backend,
+    t: &Target<'_>,
+    how: PbtRun,
+    loaded: &Loaded,
+    inputs: &[PathBuf],
+) -> Option<Result<Stepped>> {
+    let command = match backend.pbt_command(t)? {
+        Ok(command) => command,
+        Err(finding) => return Some(Ok((vec![finding], Vec::new()))),
+    };
+    // Built as (statement lines, findings), returned as a step's (findings, lines).
+    let run = || -> Result<(Vec<String>, Vec<CodeDiagnostic>)> {
+        let runs = how.runs.to_string();
+        let seed = how.seed.to_string();
+        let env = [(PBT_RUNS_ENV, runs.as_str()), (PBT_SEED_ENV, seed.as_str())];
+        let (ok, stdout, stderr) = execute(t, &command, None, &env)?;
+        let all = format!("{stdout}\n{stderr}");
+        let shown_command = command.join(" ");
+        if ok {
+            let passed = all.lines().find_map(|l| {
+                l.find(PBT_REPORT)
+                    .and_then(|at| l[at + PBT_REPORT.len()..].trim().strip_prefix("ok "))
+            });
+            return Ok(match passed {
+                Some(what) => (
+                    vec![format!(
+                        "  pbt: {what}: no difference from the model port"
+                    )],
+                    Vec::new(),
+                ),
+                None => (
+                    vec!["  pbt: not reported".to_string()],
+                    vec![CodeDiagnostic {
+                        name: "CodePbtError".to_string(),
+                        message: format!(
+                            "[code.{}]: `{shown_command}` passed and printed no `{PBT_REPORT} ok` line",
+                            t.name
+                        ),
+                        model: None,
+                        code: last_line(&all),
+                        fix: None,
+                        warning: false,
+                    }],
+                ),
+            });
+        }
+        if let Some(finding) = backend.pbt_setup_failure(&stdout, &stderr) {
+            return Ok((Vec::new(), vec![finding]));
+        }
+        let Some(failing) = FailingCase::read(&all) else {
+            eprint!("{stdout}");
+            eprint!("{stderr}");
+            return Ok((
+                Vec::new(),
+                vec![CodeDiagnostic {
+                    name: "CodePbtError".to_string(),
+                    message: format!(
+                        "[code.{}]: `{shown_command}` failed with no generated case to replay",
+                        t.name
+                    ),
+                    model: None,
+                    code: backend.run_failure(&stdout, &stderr),
+                    fix: None,
+                    warning: false,
+                }],
+            ));
+        };
+        let replayed = crate::codegen_cmd::replay(loaded, &failing.case)?;
+        let (word, _) = crate::codegen_cmd::verdict_words(replayed.verdict);
+        let replay_command = format!(
+            "rdra-ish codegen {} --replay - <<'{PBT_CASE_END}'\n{}{PBT_CASE_END}",
+            inputs
+                .iter()
+                .map(|p| crate::next::shell_word(&p.display().to_string()))
+                .collect::<Vec<_>>()
+                .join(" "),
+            failing.case
+        );
+        eprintln!(
+            "[code.{}] --pbt: a generated case fails (seed {}). It replays through the model, which says `{word}`, with:\n{replay_command}",
+            t.name, failing.seed
+        );
+        let (line, finding) = pbt_finding(t.name, failing, &replayed);
+        Ok((vec![line], vec![finding]))
+    };
+    Some(run().map(|(lines, found)| (found, lines)))
+}
+
+/// The statement line and the finding of a failing generated case of the table `table`, by
+/// the verdict of its replay through the model: `service` is the service's fault; `core` and
+/// `outside` are rdra-ish's, and fail the run too, since it then shows nothing of the service.
+fn pbt_finding(table: &str, failing: FailingCase, replayed: &Replayed) -> (String, CodeDiagnostic) {
+    let (word, _) = crate::codegen_cmd::verdict_words(replayed.verdict);
+    let printed = "the case and the `codegen --replay` command that replays it are printed above";
+    let (name, message, fix) = match replayed.verdict {
+        Verdict::Service => (
+            "CodePbtService",
+            "the model agrees with every step of it, so the service is wrong",
+            format!("make the service pass the case: {printed}"),
+        ),
+        Verdict::Core => (
+            "CodePbtCore",
+            "the model disagrees with the model port's answer, so the generated core or the model port is wrong: a bug in rdra-ish's generator, not in the service",
+            format!("report it to rdra-ish with the case; {printed}"),
+        ),
+        Verdict::Outside => (
+            "CodePbtOutside",
+            "the model cannot hold the case, so the property test's generator made a case outside the model: a bug in rdra-ish's generator; whether the service is wrong there is not known",
+            format!("report it to rdra-ish with the case; {printed}"),
+        ),
+    };
+    (
+        format!(
+            "  pbt: a generated case fails (seed {}); replayed through the model: {word}",
+            failing.seed
+        ),
+        CodeDiagnostic {
+            name: name.to_string(),
+            message: format!(
+                "[code.{table}]: a generated case fails (seed {}), and {message}",
+                failing.seed
+            ),
+            model: Some(replayed.lines.join("\n")).filter(|l| !l.is_empty()),
+            code: Some(failing.why),
+            fix: Some(fix),
+            warning: false,
+        },
+    )
+}
+
 /// The error of a mutant the run did not fail at its changed row.
 fn survived(m: &Mutant, command: &[String], what: String, harness_runs: bool) -> CodeDiagnostic {
     let fix = match m.kind {
@@ -862,8 +1066,11 @@ pub(crate) fn run(
     level: CodeLevel,
     deny_incomplete: bool,
     mutation: SelfCheck,
+    pbt: Option<PbtRun>,
 ) -> Result<bool> {
     let loaded = Loaded::load(inputs)?;
+    // The tables `--pbt` reached: whose property test ran, or whose traces failed first.
+    let mut pbt_reached = 0usize;
     let code = manifest.code.as_ref().expect("the caller checked [code]");
     let mut failed = 0usize;
     let mut findings: Vec<CodeDiagnostic> = Vec::new();
@@ -951,6 +1158,20 @@ pub(crate) fn run(
                             statements.extend(lines);
                             found.extend(survivors);
                         }
+                        if let Some(how) = pbt {
+                            if !passed {
+                                pbt_reached += 1;
+                            } else if let Some(result) =
+                                pbt_step(backend.as_ref(), &t, how, &loaded, inputs)
+                            {
+                                pbt_reached += 1;
+                                let (more, lines) = result?;
+                                statements.extend(lines);
+                                found.extend(more);
+                            } else {
+                                eprintln!("note: --pbt is not supported for [code.{name}] yet; its traces ran alone");
+                            }
+                        }
                     }
                     let errors = found.iter().filter(|d| !d.warning).count();
                     findings.extend(found);
@@ -961,6 +1182,20 @@ pub(crate) fn run(
                 }
             }
         }
+    }
+    if pbt.is_some() && level == CodeLevel::Run && pbt_reached == 0 && failed == 0 {
+        failed += 1;
+        findings.push(CodeDiagnostic {
+            name: "CodePbtUnavailable".to_string(),
+            message: "--pbt: no [code] table has a property test to run".to_string(),
+            model: None,
+            code: None,
+            fix: Some(
+                "set `pbt` in [code.ts] of rdra.toml (the only language with one yet) and run `rdra-ish codegen --code`"
+                    .to_string(),
+            ),
+            warning: false,
+        });
     }
     let mut markers = Vec::new();
     for root in &roots {
@@ -1112,5 +1347,71 @@ mod tests {
             ts::TypeScript.run_failure("", node_out).as_deref(),
             Some("the service threw at Svc.prepare (file:///svc/p.ts:1:91): TypeError: Cannot read properties of undefined (reading 'a')")
         );
+    }
+
+    /// What a property test prints for a failing case (`pbt()` of the TypeScript test), the
+    /// case being `case`.
+    fn failing_output(case: &str) -> String {
+        format!(
+            "rdra-ish pbt: a generated case fails (seed 7): traces line 15: after `Pay 102 2026-01-01T00:00:00Z`, the store differs from the model:\n  model only: Order 102 status=paid\n  store only: Order 102 status=cancelled\nTo see whether the service or the generated core is wrong, replay it through the model:\nrdra-ish codegen ../model --replay - <<'RDRA_CASE'\n{case}RDRA_CASE\n"
+        )
+    }
+
+    #[test]
+    fn a_failing_case_is_read_from_the_output() {
+        let case = "# rdra-ish conformance traces 5\nS 0\nA Customer 1\nT 0\nR Customer 1\nG\n";
+        let read = FailingCase::read(&format!("noise\n{}", failing_output(case))).unwrap();
+        assert_eq!(read.seed, "7");
+        assert_eq!(
+            read.why,
+            "traces line 15: after `Pay 102 2026-01-01T00:00:00Z`, the store differs from the model:\n  model only: Order 102 status=paid\n  store only: Order 102 status=cancelled"
+        );
+        assert_eq!(read.case, case);
+        assert_eq!(
+            FailingCase::read("rdra-ish pbt: ok 200 cases (seed 0)"),
+            None
+        );
+    }
+
+    /// Hand-written cases of tests/fixtures/codegen/replay on conformance.rdra, as a property
+    /// test would print them, replayed as `--pbt` does: each verdict is its own finding, and
+    /// every one fails the run.
+    #[test]
+    fn each_verdict_of_a_failing_case_is_its_own_finding() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codegen");
+        let loaded = Loaded::load(&[fixtures.join("conformance.rdra")]).unwrap();
+        for (case, name, says) in [
+            ("agrees.txt", "CodePbtService", "so the service is wrong"),
+            (
+                "wrong-state.txt",
+                "CodePbtCore",
+                "a bug in rdra-ish's generator, not in the service",
+            ),
+            (
+                "outside-action.txt",
+                "CodePbtOutside",
+                "made a case outside the model",
+            ),
+        ] {
+            let text = std::fs::read_to_string(fixtures.join("replay").join(case)).unwrap();
+            let failing = FailingCase::read(&failing_output(&text)).unwrap();
+            let replayed = crate::codegen_cmd::replay(&loaded, &failing.case).unwrap();
+            let (line, d) = pbt_finding("ts", failing, &replayed);
+            assert_eq!(d.name, name, "{case}");
+            assert!(!d.warning, "{case}");
+            assert!(
+                d.message
+                    .starts_with("[code.ts]: a generated case fails (seed 7), and "),
+                "{case}: {}",
+                d.message
+            );
+            assert!(d.message.contains(says), "{case}: {}", d.message);
+            let (word, _) = crate::codegen_cmd::verdict_words(replayed.verdict);
+            assert!(
+                line.ends_with(&format!("replayed through the model: {word}")),
+                "{case}: {line}"
+            );
+            assert!(d.code.unwrap().starts_with("traces line 15:"), "{case}");
+        }
     }
 }

@@ -115,6 +115,9 @@ pub struct CodeTarget {
     /// TypeScript: the project's tsconfig that the generated `tsconfig.rdra.json` extends.
     /// Default: `tsconfig.json` in `root`, when it exists.
     pub tsconfig: Option<PathBuf>,
+    /// The model-based property test `codegen --code` writes (docs/design/pbt-conformance.md),
+    /// which `check --code=run --pbt` runs after the traces pass. Needs `traces` and `domain`.
+    pub pbt: Option<PathBuf>,
 }
 
 impl CodeTarget {
