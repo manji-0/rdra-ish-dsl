@@ -202,12 +202,12 @@ it.
 | any | parentheses nested past 512, cut off before parsing | `parser.rs::cut_deep_parens` |
 | `predicate` | a removed top-level `when(...)`; a call in a removed legacy form | `removed.rs::removed_when`, `legacy_predicate` |
 
-Open gap (S5): `empty_sets` and `misplaced_offsets` read a property's formula and not the
-arguments of its chain calls, so an empty `in ()` or an `offset` written there, as in
-`property P eventually(...).global(E.c == E.c + 1)`, is not rejected. The analysis refuses an
-expression in `.along`, `.fair` and `.role` with an error of its own and ignores the arguments
-of `.global`, so no verdict reads such an argument. The grammar conformance test does not see it: it asks for a side-condition error
-only of an input the parser rejects, so an input both the grammar and the parser accept passes.
+`empty_sets` and `misplaced_offsets` read a property's formula and the arguments of its chain
+calls, so an empty `in ()` or an `offset` written there, as in
+`property P eventually(...).global(E.c == E.c + 1)`, is a parse error
+(`parser/tests.rs::an_empty_set_names_the_missing_values`, `::an_offset_outside_sets_is_an_error`).
+The grammar conformance test asks for a side-condition error only of an input the parser
+rejects, so these unit tests, not it, hold the side conditions on every place they apply.
 
 A call in a legacy form that `legacy_predicate` rewrites is rewritten to its current form in the AST as well, so the rest of the
 file is read as meant (claim S6).

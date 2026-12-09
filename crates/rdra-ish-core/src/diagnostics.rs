@@ -382,6 +382,9 @@ pub enum RdraError {
     #[error("`{pred}` has both `.global()` and `.along(...)`\n  hint: `.along(...)` limits the rule to related rows and `.global()` says it is meant for every combination; keep one")]
     GlobalWithAlong { pred: String },
 
+    #[error("`.global()` on `{pred}` takes no arguments\n  hint: write `.global()`; it says the rule is meant for every combination of rows, and nothing reads an argument to it")]
+    GlobalRequiresNoArguments { pred: String },
+
     #[error("`@end` on column '{col}' of '{entity}': only an `Enum` or variation column has states to end at\n  hint: delete `@end`, or type the column as `Enum(...)`")]
     EndOnNonEnumColumn { entity: String, col: String },
 

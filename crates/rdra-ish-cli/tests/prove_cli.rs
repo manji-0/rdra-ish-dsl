@@ -823,6 +823,86 @@ forbidden(Door, state == open)
     assert!(stdout.contains("refuted: Forbidden_Door_0"), "{stdout}");
 }
 
+/// A scope that leaves out the one raiser of a tracked event leaves the event unraised: the
+/// handler never runs, as in the model with that use case never running (D24), so the rule
+/// the handler would break holds there, natively and by proof. Each flag that leaves Exec out
+/// says so; `--buc BucMain` keeps only Req and Handle.
+#[test]
+fn a_scope_that_leaves_out_a_raiser_does_not_free_its_event() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prove_cli_left_out_raiser");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("m.rdra");
+    std::fs::write(
+        &file,
+        r#"actor Clerk "c"
+actor Boss "b"
+entity Order "o" {
+  id: Int @pk
+  status: Enum(requested, executed) @default(requested)
+  done: Enum(no, yes) @default(no)
+}
+buc BucMain "m"
+buc BucExec "x"
+usecase Req "r"
+usecase Exec "e"
+usecase Handle "h"
+event Ev "ev"
+contains(BucMain, Req)
+contains(BucMain, Handle)
+contains(BucExec, Exec)
+performs(Clerk, BucMain)
+performs(Boss, BucExec)
+creates(Req, Order)
+transitions(Exec, Order.status, requested -> executed)
+raises(Exec, Ev)
+triggers(Ev, Handle)
+transitions(Handle, Order.done, no -> yes)
+forbidden(Order, status == requested, done == yes)
+"#,
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let z3 = tool("z3", "RDRA_REQUIRE_Z3");
+    for flags in [
+        &["--without-usecase", "Exec"][..],
+        &["--without-buc", "BucExec"][..],
+        &["--actor", "Clerk"][..],
+        &["--buc", "BucMain"][..],
+    ] {
+        let mut args = vec![if z3 { "--prove" } else { "--no-prove" }];
+        args.extend_from_slice(flags);
+        args.push(file);
+        let out = verify(&args);
+        let stdout = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            stdout.contains("Cone_Forbidden_Order_0 [Forbidden_Order_0]: ok"),
+            "{flags:?}: {stdout}"
+        );
+        assert!(
+            !stdout.contains("error[Forbidden_Order_0]"),
+            "{flags:?}: {stdout}"
+        );
+        if flags[0] != "--buc" {
+            assert!(
+                stdout.contains("warning[Runs_Handle]: use case Handle can never run"),
+                "{flags:?}: {stdout}"
+            );
+        }
+        if z3 {
+            let claim = format!(
+                "proved: Forbidden_Order_0 (for any number of rows, in the selected scope: {})\n",
+                flags.join(" ")
+            );
+            assert!(stdout.contains(&claim), "{flags:?}: {stdout}");
+        }
+    }
+}
+
 /// Under `--entity`, a build error the scope defers is in the system the prover encodes, so
 /// it must change nothing a proved rule depends on (claim B2). Approve's guard reads a derived
 /// column the build cannot evaluate and is built as `false`; Approve raises the event that

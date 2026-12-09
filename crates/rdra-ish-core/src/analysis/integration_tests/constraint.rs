@@ -648,6 +648,34 @@ fn a_property_with_global_and_along_is_an_error() {
     );
 }
 
+/// `.global()` takes no argument, on a property and on a rule: an argument, which no verdict
+/// would read, is `GlobalRequiresNoArguments`, so a name nothing declares there is reported.
+#[test]
+fn global_with_an_argument_is_an_error() {
+    for (rule, pred) in [
+        (
+            "property P eventually(Loan.status == open).global(Zq9.s == b)",
+            "property",
+        ),
+        (
+            "forbidden(Loan, status == open).global(Zq9.s == b)",
+            "forbidden",
+        ),
+        (
+            "property P always(Loan.status == open).global(Loan)",
+            "property",
+        ),
+    ] {
+        let (_, errors) = library_rule(rule);
+        assert!(
+            matches!(errors.as_slice(), [RdraError::GlobalRequiresNoArguments { pred: p }] if p == pred),
+            "{rule}: {errors:?}"
+        );
+    }
+    let (_, errors) = library_rule("forbidden(Loan, status == open).global()");
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 /// The `.along` of a `.has`/`.none` invariant is kept on the rule with its hops' keys (#90), and
 /// the rule table prints it.
 #[test]

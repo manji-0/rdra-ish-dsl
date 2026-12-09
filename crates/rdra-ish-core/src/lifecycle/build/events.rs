@@ -71,6 +71,12 @@ impl<'m> Builder<'m> {
                     site,
                     ..
                 } = edge;
+                // A raiser the scope leaves out has no step to set the mark.
+                let kept: Vec<UseCaseKey> = raisers
+                    .iter()
+                    .copied()
+                    .filter(|r| self.uc_actions.contains_key(r))
+                    .collect();
                 if let Some(k) = self.counted(event, uc) {
                     counted_edges.push((event, uc));
                     match self.countable(event, uc, &raisers, &reads) {
@@ -78,7 +84,7 @@ impl<'m> Builder<'m> {
                         Ok(()) => {
                             for (entity, read) in reads {
                                 let var = self.counter_var(entity, event, uc, k, &site);
-                                for &raiser in &raisers {
+                                for &raiser in &kept {
                                     self.count_up(raiser, entity, var, k, &site);
                                 }
                                 self.read_mark(handler, entity, var, read, event, &site);
@@ -97,7 +103,7 @@ impl<'m> Builder<'m> {
                             var
                         }
                     };
-                    for &raiser in &raisers {
+                    for &raiser in &kept {
                         self.raise(raiser, event, entity, var);
                     }
                     self.read_mark(handler, entity, var, read, event, &site);
@@ -105,6 +111,34 @@ impl<'m> Builder<'m> {
             }
         }
         self.counted_without_edge(&counted_edges);
+    }
+
+    /// Whether the use case `u` has an action in the whole model: one the scope keeps, or one
+    /// it leaves out. An event whose raisers all do is tracked under every scope, and a raiser
+    /// the scope leaves out never raises it (D24 of docs/theory/semantics.md).
+    fn acts_in_model(&self, u: &UseCaseKey) -> bool {
+        self.uc_actions.contains_key(u) || self.left_out_last.contains_key(u)
+    }
+
+    /// Whether nothing in the whole model orders the handlers of `f` (D11): nothing raises
+    /// the event, an external system does, or a raiser writes nothing.
+    fn is_free(&self, f: &EventFlow) -> bool {
+        f.raised_by.is_empty()
+            || f.raised_by.iter().any(|r| match r {
+                Raiser::ExtSystem(_) => true,
+                Raiser::UseCase(u) => !self.acts_in_model(u),
+            })
+    }
+
+    /// The params of the last step of `raiser` in the whole model.
+    fn raiser_last(&self, raiser: UseCaseKey) -> Vec<Param> {
+        match self.uc_actions.get(&raiser) {
+            Some(acts) => {
+                let last = acts.last().expect("a raiser has an action");
+                self.ts.actions[last.index()].params.clone()
+            }
+            None => self.left_out_last[&raiser].clone(),
+        }
     }
 
     /// The `k` of `triggers(event, uc).counted(k)`, when the edge is counted.
@@ -135,12 +169,9 @@ impl<'m> Builder<'m> {
             ));
         }
         for raiser in raisers {
-            let last = &self.ts.actions[self.uc_actions[raiser]
-                .last()
-                .expect("a raiser has an action")
-                .index()];
+            let last = self.raiser_last(*raiser);
             for (entity, _) in reads {
-                if last.params.iter().filter(|p| p.entity == *entity).count() > 1 {
+                if last.iter().filter(|p| p.entity == *entity).count() > 1 {
                     return Err(format!(
                         "{} binds two rows of {}, so a raise has no one row to count on",
                         model.use_cases[*raiser].id,
@@ -184,13 +215,7 @@ impl<'m> Builder<'m> {
     fn counted_without_edge(&mut self, counted: &[(EventKey, UseCaseKey)]) {
         let model = self.model;
         let flows = collect_event_flows(model);
-        let is_free = |f: &EventFlow| {
-            f.raised_by.is_empty()
-                || f.raised_by.iter().any(|r| match r {
-                    Raiser::ExtSystem(_) => true,
-                    Raiser::UseCase(u) => !self.uc_actions.contains_key(u),
-                })
-        };
+        let is_free = |f: &EventFlow| self.is_free(f);
         let freed: HashSet<UseCaseKey> = flows
             .iter()
             .filter(|f| is_free(f))
@@ -209,16 +234,11 @@ impl<'m> Builder<'m> {
             let ev = &model.events[event].id;
             let name = &model.use_cases[uc].id;
             let flow = flows.iter().find(|f| f.event == event);
-            // A use case the scope leaves out (`--buc`, an assumed-never-run use case) has no
-            // action here but writes in the model: the edge is out of this run, not wrong.
-            let scoped_out =
-                |u: &UseCaseKey| self.active_ucs.contains(u) && !self.uc_actions.contains_key(u);
-            let raisers = flow.into_iter().flat_map(|f| &f.raised_by);
-            if scoped_out(&uc)
-                || raisers
-                    .into_iter()
-                    .any(|r| matches!(r, Raiser::UseCase(u) if scoped_out(u)))
-            {
+            // A handler the scope leaves out (`--buc`, an assumed-never-run use case) has no
+            // action here but writes in the model: the edge is out of this run, not wrong. A
+            // raiser it leaves out changes nothing here: whether the event is free is read
+            // on the whole model.
+            if self.active_ucs.contains(&uc) && !self.uc_actions.contains_key(&uc) {
                 continue;
             }
             let why = if !self.uc_actions.contains_key(&uc) {
@@ -358,13 +378,7 @@ impl<'m> Builder<'m> {
         let model = self.model;
         let mut flows = collect_event_flows(model);
         flows.sort_by_key(|f| model.events[f.event].id.clone());
-        let is_free = |f: &EventFlow| {
-            f.raised_by.is_empty()
-                || f.raised_by.iter().any(|r| match r {
-                    Raiser::ExtSystem(_) => true,
-                    Raiser::UseCase(u) => !self.uc_actions.contains_key(u),
-                })
-        };
+        let is_free = |f: &EventFlow| self.is_free(f);
         let mut free_ucs: HashSet<UseCaseKey> = collect_timer_flows(model)
             .into_iter()
             .flat_map(|f| f.triggers_ucs)
@@ -409,19 +423,11 @@ impl<'m> Builder<'m> {
             NodeRef::Event(event),
             NodeRef::UseCase(uc),
         );
-        let raiser_last: Vec<&Action> = raisers
-            .iter()
-            .map(|r| {
-                &self.ts.actions[self.uc_actions[r]
-                    .last()
-                    .expect("a raiser has an action")
-                    .index()]
-            })
-            .collect();
-        let mut common: Vec<EntId> = raiser_last[0].params.iter().map(|p| p.entity).collect();
+        let raiser_last: Vec<Vec<Param>> = raisers.iter().map(|r| self.raiser_last(*r)).collect();
+        let mut common: Vec<EntId> = raiser_last[0].iter().map(|p| p.entity).collect();
         common.dedup();
         for a in &raiser_last[1..] {
-            let bound: BTreeSet<EntId> = a.params.iter().map(|p| p.entity).collect();
+            let bound: BTreeSet<EntId> = a.iter().map(|p| p.entity).collect();
             common.retain(|e| bound.contains(e));
         }
         let handler = &self.ts.actions[self.uc_actions[&uc][0].index()];
@@ -684,14 +690,13 @@ fn present(handler: &Action, e: EntId) -> Vec<u8> {
 /// action's own row of `e`, or a parent through a key some raiser binds `e` through. Two
 /// params on `e`, or a parent through a key no raiser uses, say nothing about which row the
 /// event was about.
-fn corresponds(handler: &Action, raisers: &[&Action], e: EntId) -> bool {
+fn corresponds(handler: &Action, raisers: &[Vec<Param>], e: EntId) -> bool {
     let [p] = present(handler, e)[..] else {
         return false;
     };
     match handler.params[usize::from(p)].role {
         ParamRole::Parent { key } => raisers.iter().any(|a| {
-            a.params
-                .iter()
+            a.iter()
                 .any(|q| q.entity == e && (q.role.is_row() || q.role == ParamRole::Parent { key }))
         }),
         _ => true,

@@ -28,7 +28,9 @@ pub(crate) use self::guards::{
     when_condition_ref,
 };
 pub(crate) use self::quantifier::{check_quantifier_paths, resolve_related_quantifier};
-pub(crate) use self::rules::{global_chain, process_forbidden, process_invariant};
+pub(crate) use self::rules::{
+    global_arguments, global_chain, process_forbidden, process_invariant,
+};
 pub(crate) use self::temporal::process_after_predicate;
 
 /// `Lit(s)` または kind修飾なし1セグメントの `Ref` から文字列を取り出す。

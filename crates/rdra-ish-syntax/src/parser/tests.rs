@@ -1368,6 +1368,7 @@ fn an_empty_set_names_the_missing_values() {
         "forbidden(E, status in ())",
         "invariant(E).when(status not in ()).then(x == y)",
         "property P always(E.status in ())",
+        "property P eventually(E.status == a).global(E.status in ())",
         "entity E \"E\" { id: Int @pk  s: Enum(a) @check(s in ()) }",
     ] {
         let (_, errors) = parse(src);
@@ -1407,6 +1408,7 @@ fn an_offset_outside_sets_is_an_error() {
         "invariant(E).when(n == m + 1).then(x == y)",
         "sets(U, E.n == 1).when(E.n == E.m + 1)",
         "property P always(E.n == E.m + 1)",
+        "property P eventually(E.n == 2).global(E.n == E.n + 1)",
         "entity E \"E\" { id: Int @pk  n: Int @check(n == n + 1) }",
     ] {
         let (_, errors) = parse(src);

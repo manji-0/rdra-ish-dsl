@@ -456,9 +456,7 @@ not a bound on what exists.
   columns are numbers, and the slots and Int range per entity, and read a native state by
   the vars' names and
   `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
-  of error diagnostics. Under a scope that leaves out a raiser of an event, the build makes the
-  event free, so its handlers run without a raise: a counterexample of the scoped run may
-  be none of the model with those use cases never running, and a handler that never runs there is not reported (D24).
+  of error diagnostics.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
   `ON DELETE CASCADE` / `SET NULL` / `SET DEFAULT`, so a rule over the children can be `ok`
@@ -718,10 +716,8 @@ not a bound on what exists.
 - **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
   ahead of one that trails the item's first line.
 - **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar
-  block is its own and is not verified. The parser does not apply the side conditions of
-  `offset` and of an empty `in ()` to the arguments of a property's chain calls, so
-  `.global(E.c == E.c + 1)` parses without an error; no verdict reads such an argument, and
-  the test cannot see a side condition the parser leaves out.
+  block is its own and is not verified, and it cannot see a side condition the parser leaves
+  out: those of `offset` and of an empty `in ()` are held by unit tests.
 - **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
   instead of an error has no live case.
 
@@ -732,8 +728,7 @@ not a bound on what exists.
 - **F2.** No argument; the inputs are finite.
 - **F3.** One probe per name and context; a reference replaced by another declared name, which
   resolves wrongly, is not probed, nor is a name of the refined model in a
-  `refines(..).maps(low, high)`, which `rdra-ish refines` resolves. A name in the arguments of
-  a property's `.global(...)` is not resolved, so an undeclared one there draws no diagnostic.
+  `refines(..).maps(low, high)`, which `rdra-ish refines` resolves.
 - **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check.

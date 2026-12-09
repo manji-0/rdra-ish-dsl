@@ -752,7 +752,7 @@ fn empty_sets(items: &[Item]) -> Vec<Span> {
                 }
             }
             Item::Property(prop) => {
-                for e in prop.formula.exprs() {
+                for e in prop.formula.exprs().into_iter().chain(chained_exprs(prop)) {
                     expr(e, &mut out);
                 }
             }
@@ -769,6 +769,18 @@ fn empty_sets(items: &[Item]) -> Vec<Span> {
         }
     }
     out
+}
+
+/// The expressions among the arguments of a property's chain calls (`.global(...)`,
+/// `.fair(...)`, ...), which the side conditions read as they read the formula's.
+fn chained_exprs(prop: &PropertyDecl) -> impl Iterator<Item = &Expr> {
+    prop.chain
+        .iter()
+        .flat_map(|c| c.args.iter())
+        .filter_map(|arg| match arg {
+            PredicateArg::Expr(e) => Some(e),
+            _ => None,
+        })
 }
 
 /// `in (a, b)` / `not in (a, b)` after a comparison's left operand. `in` is no keyword: it is
@@ -854,7 +866,7 @@ fn misplaced_offsets(items: &[Item]) -> Vec<Span> {
                 }
             }
             Item::Property(prop) => {
-                for e in prop.formula.exprs() {
+                for e in prop.formula.exprs().into_iter().chain(chained_exprs(prop)) {
                     expr(e, &mut out);
                 }
             }
