@@ -162,6 +162,8 @@ jobs:
         # so codegen_pbt may not skip its Node part here.
         # RDRA_REQUIRE_PROPTEST: likewise RDRA_PROPTEST, the flake's vendored proptest crates,
         # so codegen_pbt_rust may not skip its cargo part.
+        # RDRA_REQUIRE_RAPID: the devShell sets RDRA_RAPID to the flake's Go module proxy of
+        # pgregory.net/rapid, so codegen_pbt_go may not skip its Go part here.
         env:
           EVENT: ${{ github.event_name }}
           CODEGEN: ${{ needs.changes.outputs.codegen }}
@@ -170,7 +172,7 @@ jobs:
           if [ "$EVENT" = pull_request ] && [ "$CODEGEN" != false ]; then
             also=(--filter 'default() | binary_id(rdra-ish-cli::codegen_*)')
           fi
-          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 RDRA_REQUIRE_PROPTEST=1 \
+          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 RDRA_REQUIRE_PROPTEST=1 RDRA_REQUIRE_RAPID=1 \
             scripts/diff-test.sh --profile pr "${also[@]}" --all
       - name: debug CLI
         # The binary the test step built (cargo-nextest builds it for the CLI tests), for
@@ -218,7 +220,7 @@ jobs:
         # diagram_contract and the doctests already.
         if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && github.event_name != 'pull_request' }}
         run: |
-          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 RDRA_REQUIRE_PROPTEST=1 \
+          RDRA_REQUIRE_CODEGEN_TOOLS=1 RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 RDRA_REQUIRE_SQLITE=1 RDRA_REQUIRE_FAST_CHECK=1 RDRA_REQUIRE_PROPTEST=1 RDRA_REQUIRE_RAPID=1 \
             scripts/diff-test.sh --profile slow --filter 'not default()' --nextest-only --all
       - name: no test a pull request runs takes over 10 s
         # On main, from the test step's times: a test past 10 s fails the run until it joins

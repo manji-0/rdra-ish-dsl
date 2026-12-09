@@ -24,6 +24,10 @@ slow-timeout = "10s"
 # breaking when a case is added, are checked on main by its `_on_the_whole_corpus` test, listed
 # here. Of reference::the_builder_agrees_with_the_reference_on_the_corpus, the two runs of one
 # case at two instances (`MAIN_ONLY`) took about 8 s each, so they run only in that test.
+#
+# codegen_pbt_go's tests that build a Go test binary with rapid are listed without a run on the
+# runner, as the Go build tests of codegen_code_check_go are: 4 to 6 s each here on a cold Go
+# cache. A pull request that touches codegen runs them.
 default-filter = """
 not (
     (binary_id(rdra-ish-cli::codegen_equivalence) & test(=functions_agree_with_the_transition_system))
@@ -54,6 +58,14 @@ not (
       | test(=the_self_check_catches_a_service_that_ignores_the_id)
       | test(=a_model_adapter_conforms_whatever_the_domain_code_became)
       | test(=a_service_embedding_the_unimplemented_port_builds_and_its_calls_are_reported)))
+  | (binary_id(rdra-ish-cli::codegen_pbt_go) & (
+        test(=the_go_property_finds_a_fault_check_code_run_passes)
+      | test(=a_go_model_port_bug_replays_to_the_core)
+      | test(=the_go_model_port_keeps_run_marks_and_loads_related_rows)
+      | test(=generated_go_cases_create_rows_in_the_models_order)
+      | test(=generated_go_refusals_of_a_triggered_use_case_take_the_models_kind)
+      | test(=the_go_model_port_checks_a_run_mark_after_the_core)
+      | test(=the_go_model_port_of_additions_and_of_a_domain_sample_passes_its_traces)))
   | (binary_id(rdra-ish-cli::memory_cli) & (
         test(=shared_quotients_stop_no_cone_elsewhere_on_any_number_of_threads)
       | test(=the_generators_finish_a_cone_check_finishes)

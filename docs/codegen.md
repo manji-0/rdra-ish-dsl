@@ -336,6 +336,16 @@ step. In a project, `pbt` in `[code.rust]` names a test file under the crate's `
 `codegen --code` writes with the test and a runner, and `check --code=run --pbt` runs it with
 `cargo test` ([The property test](./cli-reference.md#the-property-test---pbt)).
 
+`codegen --lang go ... --pbt <FILE>` (experimental) writes the same test for
+[`pgregory.net/rapid`](https://pkg.go.dev/pgregory.net/rapid): `FILE` is a `_test.go` file
+under the `go.mod` that names the domain package's import path, in package `<pkg>_test`
+beside the service. It dot-imports the domain package, so the domain package stays as it is
+and does not import rapid; rapid is a test dependency of the service module. The file holds
+`ModelPort`, `PbtRun`, `PbtCases` and `Pbt(t, newPort, traces, opts)`, which runs the traces
+through `Conform`, then rapid's generated cases, and on a failure prints the shrunk case and
+its `--replay -` command. A model port's checks, steps and case shapes are those of the
+TypeScript test.
+
 ### The Verus crate
 
 `--lang rust --verus <DIR>` writes, beside the ordinary Rust output, a crate checked with
@@ -556,6 +566,11 @@ that `check` and `verify` explore:
   without proptest fails as `CodePbtLibraryMissing`. Its cargo part builds offline from the crates in `RDRA_PROPTEST`, which the
   flake's dev shell sets, and skips without them unless `RDRA_REQUIRE_PROPTEST=1`, which CI
   sets.
+- `codegen_pbt_go.rs` (experimental `--pbt` for Go): the same checks on the Go test, against
+  `go_service/service.go` and its planted faults (`go_service/pbt_faults_test.go`) and
+  `commit_service_test.go`; a bug planted in the model port's store replays to the core. Its
+  Go part needs a Go module proxy directory holding rapid in `RDRA_RAPID`, which the flake's
+  dev shell sets, and skips without it unless `RDRA_REQUIRE_RAPID=1`, which CI sets.
 - `codegen_replay.rs` (experimental `--replay`): hand-written cases on the conformance
   fixture, each a run of the model, an answer the model does not give, or a case outside
   the model, get their verdict and the line it names; on a fixture whose triggered use case

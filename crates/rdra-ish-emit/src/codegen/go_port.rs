@@ -10,7 +10,7 @@ use super::{string_literal, type_ident};
 pub(super) const IMPORTS: [&str; 5] = ["errors", "fmt", "sort", "strconv", "strings"];
 
 /// `Issue<Actor>Capability`.
-fn issue(domain: &DomainModel, cap: &super::ir::CapabilityDecl) -> String {
+pub(super) fn issue(domain: &DomainModel, cap: &super::ir::CapabilityDecl) -> String {
     super::go::derived(domain, &format!("go:issue:{}", cap.actor), || {
         format!("Issue{}", cap.name)
     })
@@ -210,7 +210,7 @@ pub(super) fn method_names(m: &PortMethod) -> [String; 2] {
     [format!("Prepare{}", m.name), format!("Commit{}", m.name)]
 }
 
-fn entry_params(e: &super::ir::EntryDecl) -> Vec<String> {
+pub(super) fn entry_params(e: &super::ir::EntryDecl) -> Vec<String> {
     e.rows
         .iter()
         .map(|(n, ty)| format!("{} {ty}", local(n)))
@@ -336,7 +336,7 @@ pub(super) fn print_port(domain: &DomainModel, out: &mut String) {
 
 /// The harness's value parsers, each only where a call or a row reads one: staticcheck's U1000
 /// names an unused one.
-fn print_conf_helpers(out: &mut String) {
+pub(super) fn print_conf_helpers(out: &mut String) {
     let helpers = [
         (
             "confA.bool(",
@@ -729,39 +729,44 @@ func confCompare(got, want []string, when string) error {{
 	return errors.New(out)
 }}
 
-// confArgs reads the values of a trace record; the first error sticks.
-type confArgs struct {{
-	toks []string
-	err  error
-}}
-
-func (a *confArgs) next() string {{
-	if len(a.toks) == 0 {{
-		if a.err == nil {{
-			a.err = errors.New("too few values")
-		}}
-		return "~"
-	}}
-	t := a.toks[0]
-	a.toks = a.toks[1:]
-	return t
-}}
-
-func (a *confArgs) int(t string) int64 {{
-	n, err := strconv.ParseInt(t, 10, 64)
-	if err != nil && a.err == nil {{
-		a.err = err
-	}}
-	return n
-}}
-
 "##,
         format = string_literal(TRACES_FORMAT),
     ));
+    out.push_str(CONF_ARGS);
 }
 
+/// `confArgs`, which reads the values of a trace record: the harness's, and the `--pbt` test's,
+/// which reads calls as the harness does.
+pub(super) const CONF_ARGS: &str = r#"// confArgs reads the values of a trace record; the first error sticks.
+type confArgs struct {
+	toks []string
+	err  error
+}
+
+func (a *confArgs) next() string {
+	if len(a.toks) == 0 {
+		if a.err == nil {
+			a.err = errors.New("too few values")
+		}
+		return "~"
+	}
+	t := a.toks[0]
+	a.toks = a.toks[1:]
+	return t
+}
+
+func (a *confArgs) int(t string) int64 {
+	n, err := strconv.ParseInt(t, 10, 64)
+	if err != nil && a.err == nil {
+		a.err = err
+	}
+	return n
+}
+
+"#;
+
 /// The calls: `confPrepare` reads a call's values, prepares it, and returns its commit.
-fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut String) {
+pub(super) fn print_calls(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     // The calls: the commit, the refusal, or an error in the trace.
     out.push_str(
         "func confPrepare(confP ConformancePort, call []string) (func() error, error, error) {\n",
@@ -851,7 +856,7 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, out: &mut String) {
 }
 
 /// `confAbstract`: the store as the traces spell a state.
-fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut String) {
+pub(super) fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     // The abstraction.
     out.push_str("// confAbstract spells the store as the traces spell a state: one line per row with the columns\n// the model tracks, per pending run mark, and per raise a triggered use case reads; sorted.\n");
     out.push_str("func confAbstract(s StoreSnapshot) []string {\n\tout := []string{}\n");
@@ -905,7 +910,7 @@ fn print_abstraction(domain: &DomainModel, port: &PortDecl, out: &mut String) {
     out.push_str("\tsort.Strings(out)\n\tdedup := out[:0]\n\tfor i, l := range out {\n\t\tif i == 0 || l != out[i-1] {\n\t\t\tdedup = append(dedup, l)\n\t\t}\n\t}\n\treturn dedup\n}\n\n");
 }
 
-fn params(m: &super::ir::PortMethod) -> Vec<String> {
+pub(super) fn params(m: &super::ir::PortMethod) -> Vec<String> {
     m.args()
         .map(|a| match a {
             PortArg::Id(a) | PortArg::Event(a) | PortArg::Choice(a) => {
@@ -953,7 +958,7 @@ fn scalar_parse(s: Scalar, t: &str) -> String {
 }
 
 /// The text of the value `e` of type `ty` (not null), as the traces spell it.
-fn text(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
+pub(super) fn text(domain: &DomainModel, e: &str, ty: &FieldType) -> String {
     match ty {
         FieldType::Scalar(Scalar::Int) => format!("strconv.FormatInt({e}, 10)"),
         FieldType::Scalar(Scalar::Bool) => format!("strconv.FormatBool({e})"),

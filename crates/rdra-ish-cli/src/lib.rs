@@ -347,13 +347,17 @@ where
                     )
                     .exit();
             }
-            if pbt.is_some() && !matches!(lang, Some(cli::CodegenLang::Ts | cli::CodegenLang::Rust))
+            if pbt.is_some()
+                && !matches!(
+                    lang,
+                    Some(cli::CodegenLang::Ts | cli::CodegenLang::Rust | cli::CodegenLang::Go)
+                )
             {
                 use clap::CommandFactory;
                 Cli::command()
                     .error(
                         clap::error::ErrorKind::ArgumentConflict,
-                        "--pbt is for --lang ts and --lang rust only",
+                        "--pbt needs --lang ts, rust or go",
                     )
                     .exit();
             }
