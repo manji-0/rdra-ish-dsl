@@ -278,6 +278,11 @@ code: `ModelState`, `Call`, and `ModelAdapter` (`reset`, `seed`, `observe`, `inv
 optionally `prepare` and `commit`). It runs the same traces and reports differences in the
 same words. See [The model adapter](./cli-reference.md#the-model-adapter).
 
+`codegen --lang ts ... --pbt <FILE>` (experimental) writes, beside the domain code, a
+property test for fast-check that runs the traces and then generated calls with several
+rows per entity against a model port built from the core. See
+[the design study](./design/pbt-conformance.md).
+
 ### The Verus crate
 
 `--lang rust --verus <DIR>` writes, beside the ordinary Rust output, a crate checked with

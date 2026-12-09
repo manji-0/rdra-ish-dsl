@@ -22,6 +22,7 @@ mod rust;
 mod rust_port;
 mod states;
 mod ts;
+pub mod ts_pbt;
 mod ts_port;
 mod validators;
 pub mod verus;

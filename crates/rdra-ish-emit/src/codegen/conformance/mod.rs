@@ -1814,7 +1814,7 @@ fn slot8(s: usize) -> u8 {
     u8::try_from(s).expect("an entity has at most 255 slots")
 }
 
-fn fuzzed(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
+pub(super) fn fuzzed(domain: &DomainModel, ty: &FieldType, k: usize) -> String {
     let day = 1 + k % 28;
     match ty {
         FieldType::Scalar(Scalar::Int | Scalar::Money | Scalar::Decimal) => k.to_string(),

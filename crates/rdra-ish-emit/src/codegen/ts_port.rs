@@ -878,7 +878,7 @@ fn print_seed_rows(domain: &DomainModel, port: &PortDecl, p: &mut String) {
 }
 
 /// `$confAbstract`: the store as the traces spell a state.
-fn print_abstraction(port: &PortDecl, p: &mut String) {
+pub(super) fn print_abstraction(port: &PortDecl, p: &mut String) {
     // The abstraction.
     p.push_str(&doc(
         &[
