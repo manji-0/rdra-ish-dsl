@@ -669,7 +669,7 @@ than the translator once for all inputs.
 - **Cannot detect.** Temporal properties (not printed in `PrintMode::Safety`); anything at
   3 or more instances; any cone of the 26 at 2 instances.
 
-`a_property_cone_decides_what_the_whole_model_decides` (T3) runs the property ladder on 23
+`a_property_cone_decides_what_the_whole_model_decides` (T3; release jobs) runs the property ladder on 23
 `TEMPORAL_CASES` (7 sample files and 16 inline fixtures), at 2 instances, each run of each
 property against TLC's run of the same module, and the cone's final verdict against the whole
 model's TLC verdict. It compares verdicts, not graphs. Its native `WfNext` run is always
@@ -1033,8 +1033,11 @@ the sections it cites, and carries the tag of the statements it rests on.
    since it
    compares whole-model runs and exact cones, the choice of the other cones, the ladder, the quotient tables and `TlaNames`.
    Of the cone choice, every run checks what Theorems A1 and A2 need: each cone is closed,
-   holds its seed and is exact where its use needs it, and its restriction drops only what
+   holds its seed and is exact where its use needs it, and the restriction of a cone a verdict
+   reads (`restrict_to`) drops only what
    Definition 2 lists ([claims.md, A1](./claims.md#a-cones-of-influence-and-reductions)); the
+   miner's restriction of its cones (`prove/mine.rs::mine`, through `restrict_to_mapped`) is
+   not checked so, and the
    read and write sets that check shares with the choice remain common-mode.
    It shares the parser, `build_model`, the rule names, the key facts `analysis::fk` writes, and D2's reading of which Int-typed
    columns are numbers with the builder. This item and the next are the main residual risks

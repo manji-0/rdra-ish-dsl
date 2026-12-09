@@ -741,7 +741,9 @@ model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
   (`lost_canReach`), and is decided on `L` by `verify`.
 
 A search of `H` that stops at a cap transfers nothing it did not find broken, and a failed
-refinement transfers nothing. The exit status is the refinement's: a check `H` breaks is `H`'s
+refinement transfers nothing. The transfer does not change the exit status, which the errors of the
+`refines` block decide (the refinement, its invariant, its variant, an overlay that does not
+run, a search that stopped with no invariant to decide): a check `H` breaks is `H`'s
 finding, for `verify` on `H`.
 
 *Bounds.* Both verdicts are bounded: the refinement holds at the bounds the `bounds:` line

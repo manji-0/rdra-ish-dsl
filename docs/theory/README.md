@@ -97,11 +97,13 @@ A31).
   frees slots or leaves a raised mark out over-approximates: its `ok` is sound, and its
   counterexample counts only once a refined or exact cone vouches for it (A2, A6, A28).
   `can_reach` cones are exact, and entity cones are exact for marks and can still free slots
-  (A2, A7).
+  (A2, A7). An entity cone that frees slots reads the system in which the freed entity never runs
+  out of slots, so a finding `T_β(M)` has only because that entity has no slot left, such as
+  the warning `deadlock at the bound`, is not reported.
 - A property cone decides under its own fairness by the three-run protocol (A4, A5).
 - The sub-lifecycle reduction is a divergence-blind stuttering bisimulation, relative to the
   stability of its partition, which every build certifies on the explicit route (on the
-  symbolic route of A30, a twin and the uniqueness of the partition stand in), and to Lemma 6, which is proved
+  symbolic route of A30 the uniqueness of the partition stands in; the `shadow` twin of that route compares the two partitions only on an `X` that is run explicitly), and to Lemma 6, which is proved
   from per-action facts about the code (A8 to A15, A22). The proof is step by step for a flat
   reduction and a sketch for a nested one or one run up to `H`.
   `_WF` runs on a reduced cone are sound relative to the same hypotheses (A15).
@@ -383,8 +385,10 @@ documents arrive at them from their own side.
    encoding stay common-mode there too. Without `--certify`, a builder fault three or more
    steps from the initial states that no printed trace takes is not seen. Every run checks each cone the cone builders
    return against what Theorems A1 and A2 need of it, not against a second choice: the cone is closed, holds
-   its seed and is exact where its use needs it, and its restriction drops only what
-   Definition 2 lists (A1). That check shares the actions' read and write sets
+   its seed and is exact where its use needs it, and the restriction of a cone a verdict reads
+   (`restrict_to`) drops only what Definition 2 lists (A1). The miner restricts its cones
+   without that last check (`prove/mine.rs::mine` calls `restrict_to_mapped`); its runs give
+   the candidates (B9) and the states the kept set is held to (item 2). The check of the cones shares the actions' read and write sets
    (`plain_reads`, `mark_reads`, `copy_reads`, `action_writes`, `pred_reads`) with the
    choice, so a fault in those is still common-mode. Outside the interpreter's subset, and
    for those sets, the property-cone ladder, the `Reduction`, and that shared renaming, only
@@ -440,7 +444,8 @@ documents arrive at them from their own side.
 Each item is open at this commit. There is one bullet per row of the
 [claims inventory](./claims.md) whose Open gap is not empty, led by that row's ID, and it
 summarises that gap, at times with a fact from the row's other cells; the row has the full statement. A test in `cli/tests/export_gate.rs` fails when a row with a
-gap has no bullet here, or a bullet names a row without one. The list is what has been found,
+gap has no bullet here, or a bullet names a row without one. The two bullets under "Process"
+lead with no row ID: they are about the repository, not a claim. The list is what has been found,
 not a bound on what exists.
 
 **The build and the language**
@@ -498,8 +503,9 @@ not a bound on what exists.
   cones only, one way (`C ⇒ R`), without fairness. Of the locality Lemma 5 and 6 assume
   (`Local`), Kani proves only that a predicate reads its `pred_reads`, for shapes of depth 1;
   that a step writes only `Wr(a)` and writes a function of `Rd(a) ∪ Wr(a)` has no harness.
-  A cone reduced by a partition the symbolic route reads off the engine's set (A30) has A30's
-  argument and twin in place of the stability certificate.
+  A cone reduced by a partition the symbolic route reads off the engine's set (A30) has neither
+  the stability certificate nor `rise_faults`: it rests on A30's argument, a sketch, and where
+  the route itself gives the classes the twin `symbolic_partition` compares nothing.
 - **A10.** Rests on A8 (its nested case and the run up to `H` are sketched; its flat case rests on the facts read
   from the code). That the guards give `Pre` at each step is read from the code; every run
   checks its consequence on the rises it explores (each raw input byte moves along an edge of

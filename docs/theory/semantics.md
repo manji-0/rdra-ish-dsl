@@ -576,7 +576,8 @@ of its path ("Conditions as guards" under [D6](#d6)) taken in `s'`. Segments tha
 a prefix share its slots. Two different segments for one `E` are `AmbiguousAfterRead`, an
 error. The remaining scope
 entities the action does not bind are universally quantified over present slots of `s'`,
-outside the existentials. States between two steps of a run are not checked, and neither is a
+outside the existentials; for one with no segment that no parameter of the step is on, the
+build warns `UnboundAfterRead` (`build/preds/temporal.rs::Builder::after_asserts`). States between two steps of a run are not checked, and neither is a
 last step that changes nothing. The native run skips the check on a self-loop
 (`explore/bfs.rs`, `Probe::Loop`, in every build). TLC checks the `PROPERTY`
 `[][(\A p : UC(p) => post')]_vars`, which every stuttering step satisfies. This is the
@@ -703,6 +704,8 @@ statement about every `T_{β'}(M, σ)` in the proof's scope. Below, "within `β`
 `T_β(M, σ)`". Every word the tools print for a check is one of these. A verdict means what
 this table says only as far as the build returns `T_β(M, σ)` (claim
 [I1](./claims.md#0-the-build)). The tools' own output says nothing about that claim.
+`verify --prove` names the proof, which `verify` runs unless `--no-prove` is given; the flag
+`--prove` only makes a missing z3 an error where it is otherwise a note (`cli/src/cli.rs`).
 
 <a id="d23"></a>**D23 (Verdict vocabulary).**
 
