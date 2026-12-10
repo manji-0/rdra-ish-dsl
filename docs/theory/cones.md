@@ -827,10 +827,10 @@ the actions outside `T_a` that write nothing. For every `(t, s) ∈ Reach(C)`:
    `Reduction::stages(inp(t), inp(t'))`, from `x(t, s)` to `x(t', s)`. A step that keeps the
    input bytes has no stage.
 
-`C` and `C°` reach the same states. A step of an action that writes nothing changes nothing,
-since an effect leaves every variable outside `Wr(a)` as it is (`Local`). `X` holds no such
-action, since `restrict_to` drops an action whose effects write nothing in `S_v ∪ inputs`
-(`Lemma6.lean::coneW_reach_iff`). Items 2 and 3 with `C` for `C°` differ only by those
+`C` and `C°` reach the same states (`Lemma6.lean::coneW_reach_iff`). A step of an action that
+writes nothing changes nothing, since an effect leaves every variable outside `Wr(a)` as it is
+(`Local`). `X` holds no such action, since `restrict_to` drops an action whose effects write
+nothing in `S_v ∪ inputs`. Items 2 and 3 with `C` for `C°` differ only by those
 stutters.
 
 *Hypotheses.* The proof is for a flat reduction (no inner reduction of `X`, and `X` not run up

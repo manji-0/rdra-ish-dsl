@@ -95,7 +95,8 @@ params and the cells its successor writes, with their values, logged as `Success
 them. The twin `Twin::StepCache` (`explore/step_cache/reference.rs`) recomputes every hit
 uncached and compares the moves in order. In every build, under `verify`, a complete run a safety cone's verdict is read from
 (`cli/src/verify/bfs.rs::BfsCone::of`: the cone's run or the run of its value-classes rewrite), of at
-most 2^20 states and 2^24 moves, is checked once more after it ends
+most 2^20 states and 2^24 moves and with no violation that failed to lift (a `LiftFault`,
+already a tool error), is checked once more after it ends
 (`explore/closure.rs::ComponentRun::closure`, `CLOSURE_STATES`, `CLOSURE_MOVES`): the check
 recomputes each stored state's successors from the stored states alone, never from a cache and,
 on an unreduced system, from D13's definition (the bindings `bindings` lists, walked on
