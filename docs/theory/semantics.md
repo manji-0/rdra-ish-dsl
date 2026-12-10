@@ -30,7 +30,7 @@ severity error. Examples are `IntLiteralOutOfBounds`, `DomainTooLarge`, `Conflic
 [state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics). Which models are
 well-formed is the language's static semantics. This document does not restate it, and
 there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`. A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
+with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` leaves out the errors of an entity with no state axes, and its csv format prints none. A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -220,12 +220,14 @@ has no meaning of its own: `M` means the model `M'` it expands to, before D2 rea
 
 `M` is an error, and so has no `M'`, when it writes `creates`, `deletes`, `links`,
 `relinks` or `unlinks` of `X` on that key, `updates(UC, X)` beside `creates(UC, Q)` with `Q`
-a parent of `X` (D8 would move the row to the created `Q`), another `relate` between `X` and
+a parent of `X` (D8 would move the row to the created `Q`; an update of `X` that `UC` writes
+by another statement, such as a `transitions` of `X`, is not an error and moves the row the
+same way, [frontend.md, "Threats to validity"](./frontend.md#threats-to-validity)), another `relate` between `X` and
 `P`, a `status` that is no Enum, lists `none`, or has `@default` or `@null`, or a `@per` of
 `X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
-of `X` present, at `none`, under parent slot `i` (Identity). Nothing moves a row of `X` out
-of that: it is never created, deleted or relinked, and an update keeps its existence and
-owners (D8). In every reachable state, then, each parent slot `p` has exactly one
+of `X` present, at `none`, under parent slot `i` (Identity). Unless a use case writes such an implied update,
+nothing moves a row of `X` out of that: it is never created, deleted or relinked, and an
+update keeps its existence and owners (D8). In every reachable state, then, each parent slot `p` has exactly one
 present `X` row that names it, the row of slot `p`: `n_X = n_P`, since another count is the
 build error `IdentityStartSlots` (D1). A use case leaves `none` by
 a `transitions` arm, which is the `creates` of a row that exists per parent.

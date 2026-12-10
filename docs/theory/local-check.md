@@ -144,7 +144,7 @@ variation column, no keys). Base values lie in their domains (`Col.base` of a co
 var: its `@default`, else null under `@null`, else the first value). A step replaces one row by
 a row of `Act.post` (Lemma S1); from a row of `V(i)` that row is in `V(i)` by C9, and a deleted
 row holds base values (`Act.post`, `delete`). Absent rows stay at base because a step that does
-not create writes only present rows (`Deep.reach_unlive_at_base`). ∎
+not create writes only present rows (`Props.lean::reach_unlive_at_base`). ∎
 
 Every row of a state satisfying `Inv` that an action can bind lies in `V(i)`: a created row is
 the lowest absent one, at base values; an updated or deleted row is present, with values in
@@ -217,7 +217,7 @@ for each owner choice, of which there is one, `[]`, as `i` has no keys
 no quantifier (C1), and `Model.readHolds` then evaluates the read's body on the row it is
 given, so `Model.guardHolds s i k none x g = rowHolds x g`. The copy reader `parentVal` is
 never called, as every copy reads the step's own row, which `Write.options` reads from the row
-itself (`post_parent_congr`). ∎
+itself (`LocalSound.lean::post_parent_congr`). ∎
 
 **Lemma S2 (bindings).** For `s` with `Inv(s)` and action `a` on `i` with built action `b`,
 `TS.bindings T (enc s) b.params = [[k] | k ∈ Act.slots a s]`.

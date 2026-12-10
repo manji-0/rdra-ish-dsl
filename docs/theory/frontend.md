@@ -140,7 +140,8 @@ The second sentence, for each parent slot below `X`'s slot count, is a theorem o
 embedding over that model's shape:
 `Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`), from `Deep.per_init` (D4 starts the
 rows present under their own parent slot) and `Deep.per_frame` (no step creates, deletes, moves
-or relinks one, which the errors of `analysis/per.rs::check` rule out, and an update keeps a
+or relinks one, which the errors of `analysis/per.rs::check` rule out but for the implied
+update under [Threats to validity](#threats-to-validity), and an update keeps a
 row's existence and owners, D8). Those are all the parent slots by the build, not by the
 theorem: `X` has as many slots as `P`, since another count is the build error
 `IdentityStartSlots` ([semantics.md, "Entities per parent"](./semantics.md#per)).
@@ -221,5 +222,13 @@ deep embedding, whose models name entities by index.
   `relate(A, B, N:1).optional(X)` with an `X` nothing declares, without a diagnostic, so
   claim F3 does not hold there; no corpus case or sample writes such an argument, so no
   probe meets it.
+- **F5's errors.** `analysis/per.rs::check` rejects `updates(UC, X)` beside `creates(UC, Q)`
+  with `Q` a parent of `X`, but not an update of `X` that `UC` writes by another statement
+  (`transitions`, `sets`, `chooses`, a `drives` effect or a link). D8 then moves the row to
+  the created `Q`: with `entity Permit @per(Shop)`, `creates(Open, Shop)` and
+  `transitions(Open, Permit.status, none -> issued)`, the model loads without an error and
+  `check --instance-count 2` reports the rule `Unique_Permit_Shop` violated after one `Open`
+  step that moves `Permit#2` to `Shop#1`. Claim F5 does not hold for such a model: the
+  premise of `Deep.per_frame` (no step moves a row) is not what the analysis enforces there.
 - **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
   path is not covered.

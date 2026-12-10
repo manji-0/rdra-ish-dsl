@@ -323,7 +323,7 @@ An expression that would pass the limit is a syntax error at the expression, so 
   - An error a `validate` emits travels with its output: `then`, `repeated`, `or_not`, `choice`
     and the recoveries keep it with the value they return. `or` is the exception: when its first
     arm succeeds with errors, it also tries the second, and takes the second if that one
-    succeeds without errors (chumsky's `combinator.rs`, `Or`).
+    succeeds with fewer errors (chumsky's `combinator.rs`, `Or`).
 - **C2 (stack).** chumsky's `stacker` feature is on; `Cargo.toml` names it so that it stays on.
   With it, each entry into a `recursive` parser goes through `stacker::maybe_grow(1 MiB, 1 MiB)`,
   which runs the parser on a new 1 MiB heap segment when less than 1 MiB of stack is left. One
@@ -425,7 +425,7 @@ the first `(` that would nest 513 deep (`MAX_PAREN_NESTING`, twice the limit), a
 names the nesting there. A `)` only lowers the nesting, so the stream that is parsed nests at
 most 512 pairs.
 
-An active call of `nested_expr` within another one entered through a `(` whose `)` the outer
+An active call of `nested_expr` within another one is entered through a `(` whose `)` the outer
 call has not yet read. So at most `1 + 512` calls of the one recursion are active at once.
 Every other recursion in the parser is through the finite combinator tree. By C2 each level
 starts with 1 MiB of stack left, so the parse does not overflow a thread that holds the frames
@@ -476,9 +476,9 @@ therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span 
 | chumsky `Parser::parse`, `expect` | the crate calls `parse_recovery` |
 
 The rest of chumsky's internal `unwrap`s, such as `Or`'s merge of two errors, are part of C1.
-The crate's own rows are the 43 sites that clippy's `indexing_slicing`, `string_slice`,
+The crate's own rows are the 42 sites that clippy's `indexing_slicing`, `string_slice`,
 `unwrap_used`, `expect_used`, `panic`, `unreachable` and `arithmetic_side_effects` lints flag in
-the library (30 in `format.rs`, 10 in `parser.rs`, 3 in `token.rs`), and the `Vec` and `RefCell`
+the library (30 in `format.rs`, 9 in `parser.rs`, 3 in `token.rs`), and the `Vec` and `RefCell`
 methods that can panic, which the lints do not flag. Two more lint sites, in
 `parse_error.rs::format_expected_set`, are not reached from `parse` or `format_source`. ∎
 
@@ -625,7 +625,7 @@ written.
 `::format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_0` to `_shard_5` add
 what `format_ast` never writes from a generated AST: they print 1,500 generated programs, unquote
 metadata values that are a word or a number, and put block and line comments in the whitespace
-between tokens; then, on every sixth program in each shard, `format_source` must keep the declarations and the comments, and be idempotent. Two
+between tokens; then each shard takes every sixth program, on which `format_source` must keep the declarations and the comments, and be idempotent. Two
 cases it holds the printer to: a comment trailing a predicate or property whose string spans
 lines is written after the string's last line, not inside the string, where it would change
 the value (`format.rs::place_comment`); and of two equal values of one clause, one bare and

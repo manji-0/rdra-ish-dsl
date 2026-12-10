@@ -281,7 +281,7 @@ successor of a state satisfying it (`SCtx.inv_init`, `SCtx.inv_succ`, `SCtx.inv_
 *Proof.* An initial state has no marks (`Model.inits` builds rows without them,
 `LocalSReach.lean::init_runs`), so it is its own erasure (`eraseS_of_runs`) and `RunInvK` holds;
 `Model.inits` of `M` and of `MS M` agree (`inits_MS`: `Model.created` reads every action, the
-steps included, in both), so `Inv1` holds by `Core₁`'s Lemma I1 on `M2 (MS M)`
+steps included, in both), so `Inv1` holds by `Core₁`'s Lemma I0 on `M2 (MS M)`
 (`Local1Init.lean::inv_init1`, with `Local2Rows.lean::core1_M2`). For a use case's step (M2),
 the erased successor is the successor, by the same action, of the erased state
 (`put_erase`, `post_erase`, `parentCond_erase`), so `Inv1` holds after it by `Core₂ₐ`'s
@@ -370,7 +370,7 @@ name some built action has (P3). ∎
 
 *Proof of 3.* Let `s`, `s'` be reachable with `encS(s) = encS(s')`. The two parts have the same
 lengths (`r0` and the run columns), so `enc1(s) = enc1(s')` and `cols(s) = cols(s')`. Then
-`enc1(eraseS s) = enc1(eraseS s')`, and by `Core₁`'s Lemma E1 (`Local1Inj.lean::enc1_inj`, on
+`enc1(eraseS s) = enc1(eraseS s')`, and by `Core₁`'s Lemma E1₁ (`Local1Inj.lean::enc1_inj`, on
 `M2 (MS M)`, whose reachable states keep one row list per entity, `SCtx.length_reach`, and
 satisfy `Inv1` after erasure, R4), `eraseS s = eraseS s'`. Every row of `s` and `s'` satisfies
 `Runs01`; on an entity outside `R` both have no mark, and on `e ∈ R` the marks are a function of

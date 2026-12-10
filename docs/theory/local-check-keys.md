@@ -150,7 +150,7 @@ row list for `i` with `β.slots i` rows, and each row `r` of it
 
 Clauses 3 and 4 are Core₀'s `Inv`. Clause 2 makes O1 apply to every owner var. Clause 5 is
 what a create reads of the row it fills: the owners of an optional key it leaves alone.
-I1₁ below shows that `Inv1` holds on every reachable state.
+I0 and I1₁ below show that `Inv1` holds on every reachable state.
 
 ## The steps of the model
 
