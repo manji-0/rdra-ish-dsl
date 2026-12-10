@@ -228,7 +228,7 @@ only set the vars they name (`getV_applyPick_ne`), so a var outside them keeps i
 child effects `F^c`. Then `t ∈ Eff(b, d, S)` iff `t ∈ Eff(F^c, d, t₁)` for some
 `t₁ ∈ Eff(F^m, d, S)`.
 
-*Proof, (A) and (U).* No effect deletes (K6). By K6 and C3 of `Core₀` (`entsOk`, the existence
+*Proof, (A), (U), (R) and (O).* No effect deletes (K6). By K6 and C3 of `Core₀` (`entsOk`, the existence
 var of `Π` is in `V(Π)` and that of `ι(C)` is not), the parent effects write and choose only
 vars of `V(Π)` and the child effects only vars outside it, and a child effect reads on the
 pre-state only the var of its transition, outside `V(Π)` (`Local3Comp.lean::SplitOk`). By B2 the
@@ -257,7 +257,7 @@ and on the existence vars of the entities it quantifies over.
 and a quantifier ranges over the slots its entity's existence var marks present
 (`present_congr`); `index` terms and literals read no state. ∎
 
-**Lemma B5 (one binding).** In (A) and (U), `t ∈ Step(b⁻, d, S)` iff there is
+**Lemma B5 (one binding).** In (A), (U), (R) and (O), `t ∈ Step(b⁻, d, S)` iff there is
 `t₁ ∈ Step(b^m, [d(pm)], S)` with `t ∈ Step(b^c, d^c, t₁)`. The same holds in (D).
 
 *Proof.* K3–K6 give the hypotheses `Local3Step.lean::TwoStep` collects (`Local3Built.lean::twoStep_of`;
@@ -280,7 +280,7 @@ conjunction splits (`Local3Step.lean::two_step`, `Local3Del.lean::two_step_del`)
 `ι(C)`: `t ∈ Step(b, d, S)` iff the child's row `s.row C d(pc)` has owner `d(pm)` on key `k`,
 and `t ∈ Step(b⁻, d, S)`. In (A), `Step(b, d, S) = Step(b⁻, d, S)`.
 
-*Proof.* The guards of `b` are those of `b⁻` and the links (`all_partition`). In (A) there is
+*Proof.* The guards of `b` are those of `b⁻` and the links (`Local2Rows.lean::all_partition`). In (A) there is
 none (K4). In (U) and (D) every link is `cmp (slot ov (param pc)) eq (index (param pm))` with
 `ov` the owner var of `ι(C)` on `Π` (K4, `linkVar_spec`). It reads the pre-state only. By
 `Core₂ₐ`'s `Local2Rows.lean::owner_cmp`, on `enc₁(s)` the slot `ov` holds at `d(pc)` names
@@ -398,7 +398,7 @@ a row of `Post`. For `a^m` at `x` these are N3's first two items, the owner choi
 `e.baseOwners` (`main_owner_mem`). For `a^c` from `s₁ = s.put P x r₁`: `P ≠ C` (K3), so `s₁`
 has the child rows of `s` and the same child slots (`rows_put_ne`, `slots_put_ne`); the guard of `a^c`
 reads its own row alone, without quantifiers, so `Cond` holds (`Local3Model.lean::parentCond_childAct`); in (A) its owner choice binds the parent's slot `x`, which is present in
-`s₁` as `r₁` is an update or a create of it (`present_after_main`, `parentChoices_two`); in (U)
+`s₁` as `r₁` is an update or a create of it (`Local3Sound.lean::present_after_main`, `parentChoices_two`); in (U)
 and (D) its owners are the base ones. ∎ (`Local3Sound.lean::main_step_M3`, `two_steps_M3`,
 `main_step_M3U`, `child_step_M3U`, `main_step_M3D`, `child_step_M3D`.)
 

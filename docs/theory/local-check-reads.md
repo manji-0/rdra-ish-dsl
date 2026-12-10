@@ -164,7 +164,7 @@ creates, which `paramAct` keeps (`created_M2`, `initOk1_M2`), and `enc1`, `Inv1`
 `keyOk` and `actOk` are unchanged by the passage to `M₂` (`enc1_M2`, `Inv1_M2`). For the actions:
 `actOk1` is `keyOk` and `actOk` of `strip`. `keyOk` reads the params, the owner assignments
 and the D9 guards (`Local1.lean::isD9`); `dropPR` keeps the params and the effects, and an
-other-row guard is never a D9 guard, nor is `split1(g)` unless `g` is (`isD9_other`,
+other-row guard is never a D9 guard, nor is `split1(g)` unless `g` is (`Local2Rows.lean::isD9_other`,
 `isD9_split1`), so `keyOk` of `dropPR(b)` is `keyOk` of `b` (`keyOk_dropPR`). And
 `strip(dropPR(b)) = strip2(b)` (`strip_dropPR`), the action `actOk2` passes to `actOk`. ∎
 
@@ -475,7 +475,7 @@ and A2 gives the built step by the built action of `a`'s name (R8). ∎
 *Proof of the invariant (`inv_succ2`).* By S1, every step of `M` is a step of `M₂`, and `Core₁`'s
 `Local1Sound.lean::inv_succ1` keeps `Inv₁` along steps of `M₂` under `Base1(M₂)` (Lemma B).
 `Inv₁` holds of the initial states (`Local1Init.lean::inv_init1`), as `M₂` has the initial
-states of `M` (`inits_M2`: `paramAct` keeps which entities are created, and the starts read
+states of `M` (`Local2Sound.lean::inits_M2`: `paramAct` keeps which entities are created, and the starts read
 nothing else). So `Inv₁` holds of every reachable state (`inv_reach2`). ∎
 
 *Proof of 1 and 2.* The built initial states are the encodings of the initial states of `M₂`
