@@ -256,7 +256,7 @@ Every run, in every build:
   trace and lasso a run of an unreduced system prints, on a cone after projection, to the
   reference's initial states, steps and rules, a trace that fails being a tool error
   (`core/refcheck.rs`, I1, N11). `verify --certify` compares the whole graph of the system and
-  of each cone of an entity, a state rule or an `after` assertion (`target_cone`) that is exact, up to 20,000 states, at about twice the cost of those runs (I1);
+  of each cone of an entity, a state rule or an `after` assertion (`target_cone`) that is exact, when the whole model's graph has at most 20,000 states, at about twice the cost of those runs (I1);
 - checks every cone `target_cone`, `property_cone` and `exact_target_cone` return against
   what Theorems A1 and A2 need (closed, holding its seed, and exact where its use needs it)
   and decides on the whole system when one fails, and checks every restriction to a cone a verdict reads (`restrict_to`)
@@ -316,7 +316,8 @@ Every run, in every build:
   decided takes this certificate in place of the closure check below (`ClosureSkip::Set`);
 - under `verify`, holds every complete run a safety cone's verdict is read from (`BfsCone::of`: the cone's
   run, or the run of its value-classes rewrite, A31), plain or reduced and not up to symmetry, of at
-  most 2^20 states and 2^24 moves, to a closure check on its stored states alone: every
+  most 2^20 states and 2^24 moves and with no violation that failed to lift (a tool error), to a
+  closure check on its stored states alone: every
   initial state is stored, every successor of every stored state, computed again (on an
   unreduced system from the bindings and guards as D13 states them, not the guard plans), is
   stored, no state is stored twice, and no stored state or move from one breaks a rule or
@@ -406,7 +407,7 @@ documents arrive at them from their own side.
    printed trace and
    lasso to it and, with at most 1,024
    initial states, probes the built system against it on the steps from them and from up to 64 of their successors, under 4,096 moves, and `verify --certify` compares the whole graph of the system and of each
-   cone of an entity, a state rule or an `after` assertion that is exact, up to 20,000 states. Under `--certify`, on the subset and up to 20,000 states,
+   cone of an entity, a state rule or an `after` assertion that is exact, when the whole model's graph has at most 20,000 states. Under `--certify`, on the subset and within that cap,
    the builder and the cone's restriction are held to a second reading of the model; the
    parser, `build_model`, the rule names, the key facts `analysis::fk` writes, the transaction
    groups of `crates/rdra-ish-core/src/tx.rs`, which Int

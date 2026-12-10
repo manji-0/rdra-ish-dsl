@@ -878,7 +878,7 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 | `eff_s` | a folded action's effect on `Wr(a)` depends only on `S_v ∪ inputs` | R: a transition's source, a tick's clock and a copy's reads lie in `S_v ∪ inputs` (`reduce/lemma6hyp.rs::lemma6_faults`); its other effects write a literal, a slot or a listed choice, the forms of step (c) |
 | `bind` | `bind_stub_params` runs | R: `reduce/extended.rs::StubCheck` checks the built `X` against it |
 
-D for all of them at once: `reduce/lemma6.rs::check` and `lemma6_steps_hold` check the lemma
+D for all of them at once: `reduce/lemma6.rs::check` and `core/tests/reduce.rs::lemma6_steps_hold` check the lemma
 itself on the tested cones (Evidence below).
 
 *Proof.* Steps 1 to 10, each with the Lean theorem it corresponds to
@@ -2930,7 +2930,8 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   each `FoldKey::Param` fold whose read projection has at most 2^16 points
   (`reduce/exact.rs::exact_faults`) and read from the code for a larger one and for node
   folds, the syntactic fields are checked in every build for `FoldKey::Param` folds
-  (`reduce/lemma6hyp.rs::lemma6_faults`) and read for node folds and bit groups, and the part of
+  (`reduce/lemma6hyp.rs::lemma6_faults`), a group's folds that share a bit included, and read for
+  node folds and for the action of `X` a merged variant stands for, and the part of
   `local_`, `shape` and `new_writes` that ties the slot model to the code's actions is read too.
   The nested case of Lemma 6 and Theorem A8 is sketched. Lemma 6's fold half is checked against the cone's step relation on the
   samples, the corpus and the built models only (`reduce/lemma6.rs::check`); its parameter matrix is checked cell by cell on

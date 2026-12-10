@@ -1038,7 +1038,7 @@ search, then transfer nothing.
 state of `L` that meets `I` and whose absent rows hold base values, enumerated without a search
 (`refines.rs::Pair::check_bounded`; deleted rows keep base columns and any key): that is R6
 with that set at those bounds, and the output says so. When `L` has more than two million
-states with absent rows at base, meeting `I` or not (`BOUNDED_CAP`), it decides nothing
+states with absent rows at base, meeting `I` or not (`cli/src/refines_cmd.rs::BOUNDED_CAP`), it decides nothing
 (`RefinesUndecided`).
 
 The output names how the refinement was established: `refinement: established by the
