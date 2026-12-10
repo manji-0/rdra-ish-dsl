@@ -2,8 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document states and proves, in prose, the theory behind layered models
-([#683](https://github.com/manji-0/rdra-ish-dsl/issues/683)): a protocol-level model `L`
+This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
 say about `L`. `rdra-ish refines` checks the refinement of two models under a variable
 projection, items 1 to 4 of [What an implementation must check](#what-an-implementation-must-check)
@@ -23,7 +22,7 @@ can cite them whatever the shape of its states.
 Every result is proved in Lean 4, in `proofs/lean/RdraIsh/Refinement.lean` (the general
 theory), `proofs/lean/RdraIsh/RefinementProj.lean` (the projection instance),
 `proofs/lean/RdraIsh/RefinementOverlay.lean` (the overlay instance),
-`proofs/lean/RdraIsh/RefinementExample.lean` (the issue's example and a counter-example) and
+`proofs/lean/RdraIsh/RefinementExample.lean` (the `Place` example and a counter-example) and
 `proofs/lean/RdraIsh/RefinementOverlayExample.lean` (an overlay that checks at the wrong
 step), and each is listed in `proofs/lean/CheckAxioms.lean`. Code is cited as File.lean::name,
 relative to `proofs/lean/RdraIsh/`; a name cited without a file is in the namespace
@@ -98,11 +97,11 @@ index where its state changes (`Refinement.lean::run_of_behaviour`).
 `H` is the use-case-level model: `Order: Draft → Placed` is one step of the use case `Place`.
 `L` is the protocol model that implements it: a request, a wait, an acknowledgement. `f`
 reads `H`'s columns off `L`'s rows, and `g` names, for each use case of `L`, the use case of
-`H` it completes, or `stutter`. In the issue's picture `send req` and `send commit` are
+`H` it completes, or `stutter`. For the order, `send req` and `send commit` are
 stutters, `recv ack` maps to `Place` and `recv ok` to `Confirm`.
 
 The point of the split is to check each level once. `verify` decides `H`'s rules on the small
-model (the issue's (A)); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
+model (A); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
 variant (C). The theorems below turn (A), (B) and (C) into verdicts about `L`, so `L` need not
 be explored against `H`'s rules again.
 
@@ -130,7 +129,7 @@ state predicate `P` holds on `Reach(H)`, then `P ∘ f` holds on `Reach(L)`.
 
 *Proof.* For `s ∈ Reach(L)`, `f(s) ∈ Reach(H)` by R1, so `P(f(s))`. ∎
 
-So every state rule of `H` (D16) holds of `L` read through `f`: `L ⊨ P ∘ f`, the issue's
+So every state rule of `H` (D16) holds of `L` read through `f`: `L ⊨ P ∘ f`, written
 `L ⊨ f⁻¹(P)`.
 
 **Theorem R3 (step predicates; `Refinement.lean::stepHolds_map`,
@@ -1223,7 +1222,7 @@ Lean's on every dumped property (`deep-check`), not on a proof.
 
 ## The example
 
-`RefinementExample.lean` writes the issue's `Place` protocol in the action model. `H` has one
+`RefinementExample.lean` writes the `Place` protocol in the action model. `H` has one
 variable, the order (`false` draft, `true` placed), and the action `place`. `L` adds a request
 flag (`false` idle, `true` waiting) and two actions: `send` (idle and draft to waiting), mapped
 to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.

@@ -74,8 +74,8 @@ sample that builds without an error at two rows per entity and `Int 0..3`, has n
 has at most 600 states (`MOST_STATES`), and each of its five layouts (the four of this claim
 and F6's), explore each system naively,
 and compare them by names. `::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus`
-(main only) asserts that more than 80 models are compared. A planted fault, which clears the
-unique sets of the first declared entity, is caught as a difference between the layouts. The
+(main only) asserts that more than 80 models are compared. A fault planted by hand, which clears
+the unique sets of the first declared entity, is caught as a difference between the layouts. The
 renamed layout is what holds the `UnknownColumn` of a key set over a column that does not
 exist ([below](#three-readings-the-tests-hold)).
 
@@ -113,13 +113,15 @@ asserts more than 1,000 probes. The probes are what hold the
 
 **Claim.** Every column a rule, a condition or a property of a built system reads has a variable
 in the system, or the build reports why not (`DerivedColumnRead` for an arithmetic `@derived`
-column). A read with no variable is a fault of the builder: the build stops as a tool error, and
-a debug or `shadow` build panics with `shadow:`.
+column, or another error of the build, such as `DomainTooLarge`, whose column has no variable on
+purpose). In a build that reports no error, a read with no variable is a fault of the builder:
+the build stops as a tool error, and a debug or `shadow` build panics with `shadow:`.
 
 **Argument.** Which columns get a variable is decided before the predicates are built
 (`lifecycle/build/naming.rs`, the reading of D2), and each predicate reads a column through
 `lifecycle/build/preds/atoms.rs::read_slot`, which records a read that finds no variable
-(`lifecycle/build/mod.rs::unread_columns`). Without the check, a read that `lifecycle/build/naming.rs` did not count
+for `lifecycle/build/mod.rs::unread_columns`, which stops the build on the first one when the
+build has no error diagnostic. Without the check, a read that `lifecycle/build/naming.rs` did not count
 would find no variable and the atom would be `False`, on which the engines and the reference
 would agree. The check makes it a stop.
 
@@ -157,7 +159,7 @@ random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a d
 and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
 reference interpreter on 200 of them, which checks on its own reading that each `@per` entity
 starts as the claim says (`semref/interp.rs::per_start`), and refuses, failing the sweep, one
-that does not. A planted `N:1` in place of `1:1` fails the first two and the third.
+that does not. An `N:1` planted by hand in place of `1:1` fails the first two and the third.
 
 ### F6: a bare name resolves by the kind of its slot
 
@@ -176,8 +178,8 @@ variable, action or rule of the system. The analysis records each resolution by 
 
 **Evidence.** D: F1's test has the layout "actors named as entities" (`lifecycle/tests/frontend.rs::clashing`),
 which renames each actor declared once to the name of an entity declared once and declares an
-actor for each entity left, and builds the same system on every compared model; without the
-slot rule every one of them fails. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
+actor for each entity left, and builds the same system on every compared model; with the
+slot rule removed by hand, every one of them fails. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
 names `samples/microblog-oidc`'s `MemberAccount` `Member` beside its actor `Member` and
 compares the systems. The language server's tests
 (`lsp/src/refs.rs::an_actor_and_an_entity_of_one_name_are_told_apart`) tell the two
