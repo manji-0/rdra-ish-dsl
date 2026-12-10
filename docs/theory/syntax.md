@@ -283,7 +283,7 @@ two-character string of printable ASCII, and on every sample file. On an input l
 without an error, the tokens and comments must be those of the longest match of the
 declarations, with the literal winning a tie. logos must report an error on exactly the inputs
 where that reading meets a byte no lexeme matches.
-`::the_declarations_are_the_ones_the_reference_implements` fails when a pattern of `token.rs`
+`tests/lexer_tiling.rs::the_declarations_are_the_ones_the_reference_implements` fails when a pattern of `token.rs`
 changes.
 
 The block comment is a callback that scans to the first `*/`, not a pattern

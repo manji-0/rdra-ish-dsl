@@ -150,7 +150,7 @@ theorem: `X` has as many slots as `P`, since another count is the build error
 (main only) writes 400 random `@per` models (`lifecycle/tests/reference/gen.rs::per_pair`: a parent created, updated and deleted at
 random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
 `status`) and their expansion by hand, and compares the built systems (`ts_dump`);
-`::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
+`lifecycle/tests/reference/per.rs::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
 `samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form
 (`lifecycle/tests/microblog_protocol_explicit.rdra`) at the bounds of `check` and `verify`;
 and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the

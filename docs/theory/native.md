@@ -736,7 +736,7 @@ is decided once more in the actions' order before the cone is left to explicit B
 (`symbolic/decide.rs::decide`). A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
 the engine decides it again without the guard (`targets.rs::ConePlan::run`, and for the safety
 pass and the value-classes retry `TransitionSystem::decide_past_cost_cap` and
-`::from_set_past_cost_cap`); a run that ends within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
+`classes.rs::TransitionSystem::from_set_past_cost_cap`); a run that ends within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
 `MOST_STATES` states; past them, where explicit BFS cannot end, the engine decides it, and
 `Shared::decide_on` decides the safety cone on that system from the set, with every check
 holding and none vacuous and the set's certificate in place of the closure check

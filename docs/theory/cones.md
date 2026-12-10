@@ -177,7 +177,7 @@ and a `can_reach`'s, no left-out mark (and no freed entity for a `can_reach`'s).
 the cone `V` with the same `K`, which is closed
 and exact, with a warning. An exact cone's exactness is checked by
 `vouch.rs::TransitionSystem::certified_exact`: no left-out mark and, with `slots`, no freed
-entity; a fault there gives the cone `V` with every action kept, with a warning. `::restriction_faults` checks every `restrict_to` against the
+entity; a fault there gives the cone `V` with every action kept, with a warning. `cone_check.rs::TransitionSystem::restriction_faults` checks every `restrict_to` against the
 paragraph above (`prove/mine.rs::mine` restricts its cones through `restrict_to_mapped` itself, which this check does not meet): the kept actions are `A_W`, each keeps as many effects as it has on `W` and as many guards as
 the rule keeps (counts, where the parameters are compared one by one), so that the
 only guards and parameters it drops are a copy guard with `τ ∉ W`, a left-out mark's guards

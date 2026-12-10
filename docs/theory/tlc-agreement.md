@@ -786,7 +786,7 @@ not only by verdict. [read] for the description; what a pass shows is [test].
   sub-lifecycle does not rebuild (`NoClassTable::Rebuilt`). The test pins 23 cones
   checked and none refused (`CHECKED`, `REFUSED`).
 - **Planted faults.**
-  `::tlc_refinement_catches_class_moves_left_out_that_tlc_on_the_reduced_cone_misses` empties
+  `engine_corpus.rs::tlc_refinement_catches_class_moves_left_out_that_tlc_on_the_reduced_cone_misses` empties
   the first five nonempty cells of `Succ_Use` in `R` on the first reduced cone of
   `cone_triggered_param_on_a_stub` whose `R` has that table. TLC on `R` alone prints the same verdicts as on the unplanted `R`, and the
   check reports `RefSteps` violated. `::tlc_refinement_catches_a_param_left_on_a_stub`
