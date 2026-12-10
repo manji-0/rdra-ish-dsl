@@ -216,7 +216,7 @@ The bounds are pinned by tests, not by Kani:
 - Wide domains. The engine-corpus cases `width_nullable_int_top` (the top value of a nullable Int
   column, one value past a byte) and `width_nullable_enum_256`,
   `cli/tests/check_cli.rs::an_enum_column_takes_no_more_values_than_a_state_holds`, and the
-  reference interpreter's `core/tests/reference/mod.rs::a_value_past_a_byte_is_not_wrapped`,
+  reference interpreter's `tests/reference/mod.rs::a_value_past_a_byte_is_not_wrapped`,
   which decodes each native state through `Domain`'s documented encoding rather than the
   builder's tables.
 - Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back` (main only),
@@ -243,7 +243,7 @@ a saturating sum of products of those terms, all at least 0, does too (the harne
 segments, on a run of at most `u32::MAX` edges, the state part is, factor by factor, and the edge part, as a whole, at most its counterpart in a simpler model
 (that the saturating sum of the parts is then at most the model's is read from the code, not proved by Kani)
 that charges an 8-byte parent per state and a 12-byte edge in doubling `Vec`s (past that the
-first-edge index and the parent edge are 8 bytes each, `edges::EdgeNums`; the lists, 24 bytes
+first-edge index and the parent edge are 8 bytes each, `explore/edges.rs::EdgeNums`; the lists, 24 bytes
 a slot past `2 * SEG` rows, can make it count more at a power of two, as
 `state_bytes_are_at_most_the_model_before`'s comment says, and so can targets of 33 bits,
 which only a run of more than 2^31 states has);
@@ -338,8 +338,9 @@ within the state). Let `Σ_j` be the reader's state after `m_j`. Claim: `Σ_j` i
    under probing is then looked up only among the states admitted after publication
    (`Recent`), or in the whole table when that window no longer holds them all or the reader
    expanded the chunk itself, which is correct exactly when the shared table's lookup has no false
-   negatives; that property is the concurrency argument of native-bfs-parallel.md and is
-   checked only by the twins named below.
+   negatives; that property is the concurrency argument of native-bfs-parallel.md. Kani
+   proves it without concurrent writes (N2); with them it is checked only by the twins named
+   below and the any-thread test's runs that probe.
 4. *Every other update reads only `Σ`.* Binding ids are assigned in first-seen order on the
    reader (`Bindings::id`, `id_numbered`); violations keep the first per name
    (`Bfs::violation`); the stops are evaluated on the reader, at the admission or the edge that causes
@@ -398,7 +399,7 @@ the run its own would be (twin `Twin::SharedCone`). The quotients
 | `Twin::Hit` | `Probe::Hit` | no (`Probing::Off`) | `shadow` runs under `RDRA_ISH_FORCE_PROBES` (one CI run, clinic-ops) |
 | `Twin::Recent` | the reader's `Recent` lookup | no | `shadow` runs under `RDRA_ISH_FORCE_PROBES` |
 | `Twin::Recycled` | a chunk expanded into the buffers of a chunk already read (`Scratch::spare`) | yes | every `shadow` run, when no probe ran |
-| `Twin::SeenGrowth` | the growth of `Seen`'s index, after every insert: the shared table's (`table::Writer`) under probing, the plain one's otherwise | yes | every `shadow` run |
+| `Twin::SeenGrowth` | the growth of `Seen`'s index, after every insert: the shared table's (`explore/table.rs::Writer`) under probing, the plain one's otherwise | yes | every `shadow` run |
 
 The unit test `explore/tests.rs::a_run_is_the_same_on_any_number_of_threads` (main only) compares 1,
 4, 7 and 17 workers with `R_0`, on a complete and a capped run, with probing on at 4
@@ -464,7 +465,7 @@ successor equals its source (`Probe::Loop`), so an `after` assertion is never ev
 step with `s' = s`. This is D17's reading, and TLC's: the TLA+ printer emits `[][… => …]_vars`
 (`crates/rdra-ish-emit/src/tla/module.rs`), whose subscript exempts stuttering steps. A last
 step that only ever stutters makes the assertion vacuous (N18). The model of
-`core/tests/vacuous.rs::an_assert_after_a_step_that_only_stutters_holds_vacuously` shows it:
+`tests/vacuous.rs::an_assert_after_a_step_that_only_stutters_holds_vacuously` shows it:
 `Touch` sets `Order.status := open` on a row created `open`, and
 `after(Touch).assert(Order.flag == true)` with `flag` false and never written. Every `Touch`
 step is a self-loop, so the assertion holds and the vacuity check reports
@@ -518,7 +519,7 @@ A stopped graph must not be read: an unexpanded state has no out-edges and would
 stuck. The guard is the match arm `Target::Reach(i) if !cones[at].run.complete` in
 `targets.rs::TransitionSystem::answer_targets`, which records the property as
 undecided; `reach_failure` and `TransitionSystem::verdict` also `assert!` completeness in
-every build. The tests, the naive oracle of `core/tests/oracle.rs` and what they leave open
+every build. The tests, the naive oracle of `tests/oracle.rs` and what they leave open
 (among it, that the reported state is the first in BFS order rests on the proof above) are
 in [row N8](./claims.md#c-the-native-verifier).
 
@@ -578,7 +579,7 @@ N2's preconditions. A `shadow` build holds `first_stuck`, on either way, to
 and per state (`Twin::FirstStuck`); it runs the sweeps beside the lists on every check of a run's own moves that
 builds the lists and compares the two (`Twin::LeaveSweeping`); and it holds `reach_from` to
 `Adjacency::forward_from` on the successor lists (counted with `Twin::BackwardAdjacency`).
-`core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors` fills
+`tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors` fills
 a run's pool and compares the findings with those of a run under no pool, on five models, one
 of which needs a second sweep.
 The evidence is in [row N14](./claims.md#c-the-native-verifier). The naive oracle there picks
@@ -616,8 +617,8 @@ condition (the trigger of a `leads_to`, what a `stable` keeps, the `.when` of an
 `unchanged`, the second condition of a `precedes`, the one that must be preceded). For `always`, `eventually`
 and `leads_to` under `verify` it is read off the run that decides the property; for `stable`,
 `unchanged` and `precedes`, and under `check` and `states`, off a run of the cone made for it
-(`targets.rs::TransitionSystem::vacuous_property`), which `verify` makes for a `stable`,
-`unchanged` or `precedes` only when the property holds
+(`targets.rs::TransitionSystem::vacuous_property`); `verify` makes that run for every `stable`,
+`unchanged` and `precedes` and prints its warning only when the property holds
 (`cli/src/verify/bfs.rs::explored_properties`). It changes no verdict.
 
 ## Cones decided from a symbolic set
@@ -683,7 +684,7 @@ cell outside its group only where the two fills tell that cell's values apart. S
 saturation computes the least set: `symbolic/tests.rs::saturation_reaches_the_explicit_closure`
 holds it to an explicit closure on random relations, and the `symbolic_set` twin holds `R` and
 its count to explicit BFS's, in a `shadow` build, on every cone the engine decides within
-`MOST_STATES` states, on a cone a reader's finding or width sends to a complete explicit run, and on the cones whose explicit run it runs beside (`symbolic::beside`); a set past `--max-states`
+`MOST_STATES` states, on a cone a reader's finding or width sends to a complete explicit run, and on the cones whose explicit run it runs beside (`symbolic/mod.rs::beside`); a set past `--max-states`
 (`Fallback::StateCap`), one a later pass reads past `MOST_STATES` states, or one only counted (A31) is not compared. The count printed is `R`'s, so the count is `|Reach(C)|` by equality. A cone whose
 count passes `MOST_STATES` (4,294,967,295, the most states one explicit run numbers), within
 `--max-states`, is decided from the set and prints its count in full; it has no twin.
@@ -1060,8 +1061,8 @@ Three consequences.
   the lifts' own look-ups, the `always` checks, and the search for a class move's S path
   (`reduce/partition.rs::Succ::shortest_path`, which returns `None`, reported as the
   `ReplayError::NoMove` of that step; test
-  `core/tests/reduce.rs::a_class_move_with_no_s_path_is_a_replay_error`) are faults when they
-  fail (test `core/tests/reduce.rs::a_lift_from_no_initial_state_is_a_replay_error`). The
+  `tests/reduce.rs::a_class_move_with_no_s_path_is_a_replay_error`) are faults when they
+  fail (test `tests/reduce.rs::a_lift_from_no_initial_state_is_a_replay_error`). The
   lifted start, built from an initial S state of the start's class, is checked against the
   unreduced cone's initial states (`vouch.rs::lifted_start`, `ReplayError::NotInitial`). A reduced
   liveness counterexample whose unreduced rerun stops becomes `not decided` rather than printing
