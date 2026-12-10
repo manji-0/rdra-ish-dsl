@@ -649,8 +649,8 @@ document and runs it as a PEG over the tokens of `lex` (memoized; `removed` alwa
 text above is the oracle. `::every_error_free_sample_is_in_the_written_grammar`: every sample and
 corpus file the parser accepts, the grammar accepts.
 `::the_parser_and_the_written_grammar_agree_on_generated_and_mutated_inputs_shard_0` to
-`_shard_2`, each every third of 1,200 programs generated from the grammar above, each with three one-token mutations (a deletion, a
-duplication, an insertion, half of them punctuation); on each, the parser accepts only what the
+`_shard_2`, each every third of 1,200 programs generated from the grammar above, each with three one-token mutations (each a deletion, a
+duplication or an insertion, about half of the insertions punctuation); on each, the parser accepts only what the
 grammar accepts, and an input the grammar accepts either parses with no error or has an error
 that is a side condition (`Simple::custom`). Every production is used by an input both accept,
 in each shard. Each shard also judges two written inputs: `holds(C, A.x in (1, 2)).along(S, G,

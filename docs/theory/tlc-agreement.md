@@ -1078,8 +1078,10 @@ the sections it cites, and carries the tag of the statements it rests on.
    wrong `ok` only where a test or a user runs `--with-tlc`.
 3. **Bounds [read].** In CI, TLC runs at 3 or more instances only on the corpus (the three
    cases with per-entity flags, and the `bfs=` runs of 42 cases, at 1 and 3 instances and, for
-   `safety_at_most_bound` alone, at 4), on the one sample header line that raises a count,
-   `verify --instances Loan=4` of `samples/formal-verification/counting_rules.rdra`, in
+   `safety_at_most_bound` alone, at 4), on the three sample header lines that raise a count,
+   `verify --instances Loan=4` of `samples/formal-verification/counting_rules.rdra` and
+   `verify --instances PayRequest=6` and `verify --no-refines-skip --instances PayRequest=6`
+   of `samples/formal-verification/refines_order_retry.rdra`, in
    `formal-verify` (verdicts only), and on the 3-instance seeds among the 45 main random
    seeds. It never runs on the 26 fallback cones at 2 instances in `engine_equivalence`, and
    `verify --with-tlc` runs 5 of them at 2 instances, verdicts only; the 13 of oidc-auth never
