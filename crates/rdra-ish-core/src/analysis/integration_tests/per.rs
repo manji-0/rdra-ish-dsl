@@ -143,7 +143,10 @@ fn a_per_row_is_never_moved_by_an_implied_update() {
             "transitions(Open, Permit.status, none -> issued)",
         ),
         ("creates(Open, Shop)\n", "sets(Open, Permit.flag == true)"),
-        ("creates(Open, Shop)\n", "chooses(Open, Permit.method, card)"),
+        (
+            "creates(Open, Shop)\n",
+            "chooses(Open, Permit.method, card)",
+        ),
         // The row written through an API, in an earlier step than the create.
         (
             "invokes(Open, Api)\ncreates(Open, Shop)\n",
