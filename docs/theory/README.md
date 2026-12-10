@@ -180,7 +180,7 @@ reference read ([frontend.md](./frontend.md); claims F1 to F6), are shared the s
 - The built system does not depend on the layout of the source or the spelling of its names
   (F1). The front end and the build return on every input (F2).
 - A reference to a name nothing declares is reported (F3), and a column a rule reads has a
-  variable, or the build stops (F4).
+  variable, or a build that reports no error stops (F4).
 - `entity X @per(P)` builds the system of its explicit expansion, in which each parent slot has
   exactly one `X` row from the start (F5, with a Lean proof of the second part), and a bare
   name that several kinds share resolves by the kind of its slot (F6).
