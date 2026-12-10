@@ -82,11 +82,11 @@ which runs in the release jobs only and needs TLC; marks as in
 [claims.md](./claims.md#how-to-read-a-row))
 and by the twins `Twin::EnableMask` and `Twin::EachEnabled` (`explore/moves/reference.rs`):
 the first compares the enumeration whose param masks every action of a state shares
-(`each_masked`, #713) with the one that computes each action's masks alone (`each_planned`),
+(`each_masked`) with the one that computes each action's masks alone (`each_planned`),
 the second that one with a filter over all bindings, and the twin `Twin::Fork`
 (`explore/successor/reference.rs`), which compares the forks made in place with every
 combination built apart. The BFS takes an action's moves from a state from its step cache
-(`explore/step_cache.rs`, #709) when the cache holds them for the bytes of the cells the
+(`explore/step_cache.rs`) when the cache holds them for the bytes of the cells the
 action reads (`step_reads`, `Plan::reads`), compared in full: the moves of an action are a
 function of those bytes, since every guard reads only the vars `pred_reads` returns (the
 read-locality harnesses of `cone.rs`), an effect only its transition's var or the clock, and
@@ -257,7 +257,7 @@ gives back when the check ends; with less left it reads the run's own moves and 
 (N14). `Graph::hold` goes through `Charge::hold`, which leaves what `core-root/memory.rs::watch`
 sees alone, so it changes neither a run's peak nor whether a run counts as crowded (N4). The
 other passes over a finished graph (liveness, `can_reach`, the partition of a reduction's
-explicit run of S), the closure check's copy of the stored states (up to 2^20 of them, unpacked, and a hash set) and the workers' scratch are outside the pool. The step cache (`explore/step_cache.rs`, #709) is such scratch:
+explicit run of S), the closure check's copy of the stored states (up to 2^20 of them, unpacked, and a hash set) and the workers' scratch are outside the pool. The step cache (`explore/step_cache.rs`) is such scratch:
 one per expanding thread and run, at most 24 KiB per action (`SETS` × `WAYS` entries of 48
 bytes) and `BUDGET` = 16 MiB of moves, dropped with the run. It stays uncharged because its
 contents depend on which chunks a thread expanded, so charging it would make the stop a
@@ -427,7 +427,7 @@ trace is the parent path (`ComponentRun::trace_of`). A successor reached by a mo
 each rule whose read cells (`explore/admission.rs::RuleReads`: its binders' existence and
 every slot of each var its body reads, `pred_reads`, which includes the existence of each
 entity a quantifier or a count ranges over) hold the same bits in the successor's packed row
-as in its parent's (#710). `always` is evaluated after the run by
+as in its parent's. `always` is evaluated after the run by
 `explore/properties.rs::ComponentRun::unsafe_state`: the first state in BFS order where some binding
 fails, and its parent path.
 
