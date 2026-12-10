@@ -224,10 +224,12 @@ deep embedding, whose models name entities by index.
   `relate(A, B, N:1).optional(X)` with an `X` nothing declares, without a diagnostic, so
   claim F3 does not hold there; no corpus case or sample writes such an argument, so no
   probe meets it.
-- **F5's errors.** `analysis/per.rs::check` rejects `updates(UC, X)` beside `creates(UC, Q)`
-  with `Q` a parent of `X`, but not an update of `X` that `UC` writes by another statement
-  (`transitions`, `sets`, `chooses`, a `drives` effect or a link). D8 then moves the row to
-  the created `Q`: with `entity Permit @per(Shop)`, `creates(Open, Shop)` and
+- **F5's errors.** `analysis/per.rs::check` rejects an `updates(N, X)` beside a
+  `creates(N, Q)`, with `Q` a parent of `X`, written by the same node `N` (the use case or one
+  API). It does not reject an update of `X` that a use case writes another way: by another
+  statement (`transitions`, `sets`, `chooses`, a `drives` effect or a link), through an invoked
+  API beside a `creates` of `Q` elsewhere in the use case, or in a step of a split use case
+  before the step that creates `Q`. D8 then moves the row to the created `Q`: with `entity Permit @per(Shop)`, `creates(Open, Shop)` and
   `transitions(Open, Permit.status, none -> issued)`, the model loads without an error and
   `check --instance-count 2` reports the rule `Unique_Permit_Shop` violated after one `Open`
   step that moves `Permit#2` to `Shop#1`. Claim F5 does not hold for such a model: the

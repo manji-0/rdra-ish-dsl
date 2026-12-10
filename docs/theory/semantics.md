@@ -221,9 +221,9 @@ has no meaning of its own: `M` means the model `M'` it expands to, before D2 rea
 
 `M` is an error, and so has no `M'`, when it writes `creates`, `deletes`, `links`,
 `relinks` or `unlinks` of `X` on that key, `updates(UC, X)` beside `creates(UC, Q)` with `Q`
-a parent of `X` (D8 would move the row to the created `Q`; an update of `X` that `UC` writes
-by another statement, such as a `transitions` of `X`, is not an error and moves the row the
-same way, [frontend.md, "Threats to validity"](./frontend.md#threats-to-validity)), another `relate` between `X` and
+a parent of `X` (D8 would move the row to the created `Q`; an update of `X` that the use case
+writes another way, such as a `transitions` of `X`, an `updates` through an invoked API, or a
+write in an earlier step of a split use case, is not an error and moves the row the same way, [frontend.md, "Threats to validity"](./frontend.md#threats-to-validity)), another `relate` between `X` and
 `P`, a `status` that is no Enum, lists `none`, or has `@default` or `@null`, or a `@per` of
 `X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
 of `X` present, at `none`, under parent slot `i` (Identity). Unless a use case writes such an implied update,
@@ -300,8 +300,10 @@ writes has one action per *transaction group* of its writes. The groups, in orde
    APIs never share a group);
 3. each remaining isolated write.
 
-A direct line on an entity that an invoked API writes joins that API's group, and the group
-of each such API when several write the entity. A write to a published entity joins the use
+A direct write of an entity that an invoked API writes makes no group of its own: the entity
+is in that API's group. A direct `creates` or `deletes` there, and an entity two APIs of one
+use case write, are where the build departs from D4, D8 and D10 (claim
+[I1](./claims.md#0-the-build), open). A write to a published entity joins the use
 case's one internal group.
 
 An action `a` has:

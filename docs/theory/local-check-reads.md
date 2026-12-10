@@ -67,7 +67,7 @@ an entity names the entity itself, every key's parent is an entity, and an entit
 distinct parents; every read of an action's guard is at `param`, `parent`, `child` or `free`;
 a create reads a parent only on a mandatory key; no quantifier is linked up; every choice guard
 reads only `param`, with no quantifier; every copy reads a column of the step's own row; and
-no guard reads an `.along(...)` path (`Model.pathFree`).
+no guard reads an `.along(...)` path (`Semantics.lean::Model.pathFree`).
 
 **The built guards.** The build writes each read of another row as one built guard
 (`Local2.lean::isParentRead`, `isChildRead`, `isFreeRead`), over the present slots of the other
@@ -100,7 +100,7 @@ carries its quantifiers in `rest`.
   guard `any pb (and (ov@param 0 == [bound 0] :: rest))` when (`readsParentAs`): `pb = ι(π)`
   for the parent `π` of key `kk`; `ov` is the owner var of `ι(i)` on `pb`
   (`Local1.lean::ownerVar`); the quantifier-free part of `rest` reads only vars of `pb` at
-  binder 0 (`Built.Pred.boundAt`); the quantifiers in `rest` pair with `ρ`'s at binder 1, linked
+  binder 0 (`Local2.lean::Built.Pred.boundAt`); the quantifiers in `rest` pair with `ρ`'s at binder 1, linked
   to `bound 0` (R7); and for every value `vals` of `rowVals(π)`, the quantifier-free part of
   `rest`, evaluated on `oneRow` of the present row with values `vals` at binder `[0]`, equals
   `φ` on that row. A create has no guard of this shape.
@@ -135,7 +135,7 @@ carries its quantifiers in `rest`.
   are not other-row guards, at binder 0, linked to `param 0` or to `next 0` (`quantsOk`).
 - **R8 (names).** `M` and `T` have the same number of actions; every built action has a model
   action of its name and every model action a built action of its name, which `actOk2`
-  accepts; the built action names are distinct (`check2`, `namesOk1`).
+  accepts; the built action names are distinct (`check2`, `Local1.lean::namesOk1`).
 
 Here `rowVals(π)` (`Local.lean::rowVals`) is as in `Core₀`: per column, the values of its
 domain at `m` if it has a var, else its base value; `oneRow` (`Local.lean::oneRow`) is the built
@@ -160,7 +160,7 @@ for `M₂` and `T`; and every action `paramAct(a)` of `M₂` has the built actio
 is at `param` without quantifiers; the other clauses of `Model.core1` are clauses of
 `Model.core2a` (R1). `M₂` differs from `M` only in guards; the facts `check1` reads of
 entities, vars and initial values do not read guards: `initOk1` reads which entities an action
-creates, which `paramAct` keeps (`created_M2`, `initOk1_M2`), and `enc1`, `Inv1`, `varsOk1`,
+creates, which `paramAct` keeps (`Local2Rows.lean::created_M2`, `initOk1_M2`), and `enc1`, `Inv1`, `varsOk1`,
 `keyOk` and `actOk` are unchanged by the passage to `M₂` (`enc1_M2`, `Inv1_M2`). For the actions:
 `actOk1` is `keyOk` and `actOk` of `strip`. `keyOk` reads the params, the owner assignments
 and the D9 guards (`Local1.lean::isD9`); `dropPR` keeps the params and the effects, and an
@@ -190,7 +190,7 @@ mandatory key `v` as `v`.
 
 The invariant is `Core₁`'s `Inv₁` (`Local1Sound.lean::Inv1`): for every model entity `i` with
 built entity `ι(i)`, `s` has one row per slot of `ι(i)`, and every row has no run marks, one
-owner per key, a mandatory owner linked, an encoding (`encRow` is defined), values in
+owner per key, a mandatory owner linked, an encoding (`Local.lean::encRow` is defined), values in
 `rowVals(i)` when present, base values when not present, and base owners when absent. Neither
 `enc₁` nor `Inv₁` reads guards, so they are the same for `M` and `M₂`.
 
@@ -225,7 +225,7 @@ of length `d`, and slot `j` of `bi` whose row `y = s.row i j` is present: `rest`
 states that agree on those vars at the slots the two binder lists put at `d`, whatever the
 binding and the successor (`eval_bound`, by induction on the predicate as Lemma L1 of
 `Core₀`). Binder `d` is `j` in `B ++ [j]` and `0` in the list of zeros. The row vars of
-`enc₁ s` at `j` are those of `enc s` (`getV_enc1_row`), and those agree with `oneRow` of
+`enc₁ s` at `j` are those of `enc s` (`Local1Sound.lean::getV_enc1_row`), and those agree with `oneRow` of
 `encRow(y)` at 0 (`LocalSound.lean::enc_agree_oneRow`); `encRow(y)` is defined and
 `y.vals ∈ rowVals(i)` by `Inv₁`, as `y` is present. So `rest` on `enc₁ s` is `rest` on that
 `oneRow`, which is `φ(present, y.vals)` by hypothesis, and `φ` reads only a row's values
@@ -405,10 +405,10 @@ labelled with action `j` iff, for `a = M.acts[j]` on entity `i` of `e`, there ar
 *Proof.* `M` has no splits, so `Model.succ` is `Model.succActs`; `a.other = none`, so its steps
 are the slots, owner choices and rows of `Act.post` with the model's guard, which V4 rewrites.
 The owner choices of `a` and `paramAct(a)` are the same: they differ only when, on a create, an
-`.optional()` key's parent is read (`Act.readsParent`, `Act.ownerChoices`); a create reads a
+`.optional()` key's parent is read (`Semantics.lean::Act.readsParent`, `Act.ownerChoices`); a create reads a
 parent only on a mandatory key (R1), so its guard has no read of a parent on an optional key,
 and `paramAct` changes only the guard, so `Act.readsParent` agrees on every optional key
-(`readsParent_paramAct`). ∎
+(`Local2Sound.lean::readsParent_paramAct`). ∎
 
 In particular every step of `M` is a step of `M₂` with the same label (`paramAct(a)` is
 `M₂.acts[j]`).
@@ -465,7 +465,7 @@ Points 1 and 2 are `Local2Sound.lean::check2_sound`, stated over `builtLts T` an
 `Local2Inj.lean::check2_iso`. So the reachable graphs are isomorphic under `enc₁`, actions
 matched by name, at the bound's number of slots and Int range.
 
-*Proof of the step (`succ_enc2`).* Let `Inv₁(s)`. A built step by action `j` named `n` is a
+*Proof of the step (`Local2Sound.lean::succ_enc2`).* Let `Inv₁(s)`. A built step by action `j` named `n` is a
 successor of `b = T.acts[j]` from `enc₁ s`. By R8 `b` is the built action `actOk2` accepts for
 the model action `a` of name `n`, as the built names are distinct. By A2 its successors are
 the `enc₁(s.put i k r)` with `k`, `os`, `r` as there, and by S1 these `s.put i k r` are exactly
@@ -531,7 +531,8 @@ the initial ones (`Local1Init.lean::length_init`), and `State.put` keeps the len
 `Base1` (`Local1Sound.lean::Base1`) is what `Core₁`'s step lemmas read of `check1`: `check1`'s
 facts without the lookup of the built action by name. The reduction rests on it: `Core₂ₐ`
 proves no row step of its own, and every lemma of `Core₁` it calls
-(`bind_step1`, `candidates_row`, `inv_succ1`, `inits_enc1_of`, `enc1_inj`) is called on `M₂`.
+(`bind_step1`, `candidates_row`, `inv_succ1`, `Local1Init.lean::inits_enc1_of`,
+`Local1Inj.lean::enc1_inj`) is called on `M₂`.
 
 ## What the proof assumes
 

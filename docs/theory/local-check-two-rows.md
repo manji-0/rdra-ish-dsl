@@ -5,7 +5,7 @@
 
 This document proves, in prose, the soundness of the local check of `Core₃ₐ`
 (`Local3.lean::check3`): when the check accepts a model whose use cases may write a row and one
-child of it in one step, and a built system, the built system's transition system is the
+child of it in one step, and a built system, the built system's reachable graph is the
 model's, under an encoding of states, at the bound the check accepts. The proof reduces `Core₃ₐ` to
 `Core₂ₐ`: the check splits each two-row step into two one-row actions, on the model and on the
 built system alike, and asks the split pair to pass `Core₂ₐ`'s check. The results of
@@ -85,7 +85,7 @@ at any binder (`Pred.slotVars`), *reads on the successor* those of its `slot v (
 
 `check3 M T β = true` gives the following facts (K1–K7; `Local3Sound.lean::Check3.of`).
 
-- **K1 (shape).** Every action passes `twoOk`. For `a` with `a.other = o`: the reads of the guard
+- **K1 (shape).** Every action passes `Local3.lean::twoOk`. For `a` with `a.other = o`: the reads of the guard
   of `a` of the other row (`At.other`), written `G°` (`Local3Model.lean::otherReads`), have no
   quantifiers; `o.link = parentOf k` with key `k` of `C` on parent `P`; and one of
   the five shapes holds (`Local3Model.lean::twoOk_spec`):
@@ -106,20 +106,23 @@ at any binder (`Pred.slotVars`), *reads on the successor* those of its `slot v (
   and has no quantifier. No write of `a` or of `o` copies (`Local3Model.lean::two_copies`).
 - **K2 (names).** The model's action names are distinct, and so are the built ones; every built
   action has a model action of its name, and every model action `a` a built action `b` of its
-  name with `twoBOk M T a b`.
+  name with `Local3.lean::twoBOk M T a b`.
 - **K3 (two params).** For a two-row `a` and its `b`, `twoParams` is some `(pm, pc)`: `b` has
   exactly two params, `pm` on `Π = ι(P)` and `pc` on `ι(C)`, and `Π ≠ ι(C)`
   (`Local3Built.lean::twoParams_spec`). As `ι` is a function, `P ≠ C`
   (`Local3Sound.lean::two_ne`). Param `pm` has role `new` iff `a` creates, `pc` iff `o` creates.
 - **K4 (links).** A *link* is a guard `cmp (slot v (param pc)) eq (index (param pm))`
-  (`linkVar` gives `v`). In (A), (R) and (O), where a row is created, `b` has none. In (U) and (D) it has at least one, and every link's
-  var is the owner var of `ι(C)` on `Π` (`ownerVar`; `Local3Sound.lean::twoBOk_links`).
+  (`Local3.lean::linkVar` gives `v`). In (A), (R) and (O), where a row is created, `b` has none. In (U) and (D) it has at least one, and every link's
+  var is the owner var of `ι(C)` on `Π` (`Local1.lean::ownerVar`; `Local3Sound.lean::twoBOk_links`).
 - **K5 (guards).** Every guard `g` of `b` is one of: a *parent guard*, naming only `pm`, whose
   reads on the successor are in `V(Π)`; a link; or a *child guard*, naming only `pc`, reading no
-  var of `V(Π)` at any slot, and quantifying over no slot of `Π`. A guard that names no param, a
-  constant the builder folded, is a parent guard unless `G°` is not empty, and then a child
-  guard (`Local3.lean::mainG`): the builder folds a read of the other row whose body holds on
-  every row, or on none, to such a constant.
+  var of `V(Π)` at any slot, and quantifying over no slot of `Π`. A guard that names no param is
+  a parent guard unless `G°` is not empty, and then a child guard (`Local3.lean::mainG`). Such
+  a guard reads no row the step binds: a read of a row no key joins, a count of every row, or a
+  read each of whose atoms the builder wrote as
+  `tt` or `ff`, as it writes an atom that holds on every value of its column, or on none (a set
+  that lists the whole domain, a value outside it, a column with no var;
+  `build/preds/atoms.rs::eq_atom`, `member_atom`).
 - **K6 (effects).** Every effect of `b` is one of: a *parent effect*, on row `pm`, which in every shape but (D) is a create, a literal assignment, a transition or a choice of a var of `V(Π)`, and in
   (D) is `delete pm`; or a *child effect*, on row `pc`, which writes no var of `V(Π)`, is never
   a delete or a tick, is a create only where `o` creates, (A) and (O), and assigns from a param only
@@ -192,7 +195,8 @@ Two results of the earlier chapters are used as proved:
 
 Fix a two-row action `a` with built action `b`, params `pm`, `pc` (K3), a binding `d` of `b`
 and a built state `S`. This section shows that `b` steps under `d` as its parent's part, then
-its child's part from the parent's successor. It reads K3–K6 only.
+its child's part from the parent's successor. B1–B5 read K3–K6 only; B6–B8 read also the links
+and move clauses of `twoBOk` (K2, K4) and, at `S = enc₁(s)`, `Inv₁` and K7.
 
 **Lemma B1 (renaming).** Let `σ` be an injective renaming of params, `b'` an action whose
 effects are `b`'s renamed by `σ`, and `d'` a binding with `d'(σ p) = d(p)`, and with `σ p`
@@ -228,7 +232,7 @@ only set the vars they name (`getV_applyPick_ne`), so a var outside them keeps i
 child effects `F^c`. Then `t ∈ Eff(b, d, S)` iff `t ∈ Eff(F^c, d, t₁)` for some
 `t₁ ∈ Eff(F^m, d, S)`.
 
-*Proof, (A), (U), (R) and (O).* No effect deletes (K6). By K6 and C3 of `Core₀` (`entsOk`, the existence
+*Proof, (A), (U), (R) and (O).* No effect deletes (K6). By K6 and C3 of `Core₀` (`Local.lean::entsOk`, the existence
 var of `Π` is in `V(Π)` and that of `ι(C)` is not), the parent effects write and choose only
 vars of `V(Π)` and the child effects only vars outside it, and a child effect reads on the
 pre-state only the var of its transition, outside `V(Π)` (`Local3Comp.lean::SplitOk`). By B2 the
@@ -282,7 +286,7 @@ and `t ∈ Step(b⁻, d, S)`. In (A), `Step(b, d, S) = Step(b⁻, d, S)`.
 
 *Proof.* The guards of `b` are those of `b⁻` and the links (`Local2Rows.lean::all_partition`). In (A) there is
 none (K4). In (U) and (D) every link is `cmp (slot ov (param pc)) eq (index (param pm))` with
-`ov` the owner var of `ι(C)` on `Π` (K4, `linkVar_spec`). It reads the pre-state only. By
+`ov` the owner var of `ι(C)` on `Π` (K4, `Local3Sound.lean::linkVar_spec`). It reads the pre-state only. By
 `Core₂ₐ`'s `Local2Rows.lean::owner_cmp`, on `enc₁(s)` the slot `ov` holds at `d(pc)` names
 `d(pm)` iff the model row's owner on the key of `C` to `P`, which is `k` (`Core₁` admits one key
 per parent), is `d(pm)` (`Local3Sound.lean::link_eval`). The links are not empty and all
@@ -290,7 +294,7 @@ evaluate to this one value (`all_const`). B5 then gives the parts (`Local3Sound.
 `two_step_b_del`). ∎
 
 **Lemma B7 (bindings).** For `S = enc₁(s)` with `Inv₁(s)`, the bindings of `b` are the pairs
-`d(pm) = x ∈ Act.slots a s` and `d(pc) = y ∈ Act.slots (a^c) s`, each pair once.
+`d(pm) = x ∈ Act.slots a s` and `d(pc) = y ∈ Act.slots (a^c) s`.
 
 *Proof.* `b` has two params (K3), so `TS.bindings` is the product of their candidates
 (`Local3Sound.lean::exists_bindings_two`). Param `pm` is on `Π` with role `new` iff `a`
@@ -301,13 +305,13 @@ param `pc` likewise, with `a^c`'s kind `o.kind`. ∎
 var of `ι(C)` on `Π`, and, in (R) under `.optional()`, one or more *unlink* guards
 `cmp (slot ov (param pc)) eq (lit 0)`, none otherwise (none in (O), whose child is new); no other effect writes `ov`, and no guard reads `ov` on the successor
 (`twoBOk`'s move clause; `Local3Sound.lean::twoBOk_moves`). The split leaves both out of `b^c`
-(`childB`, `restB`). Then `t ∈ Step(b, d, S)` iff the unlink guards hold on `S`, and
+(`Local3.lean::childB`, `Local3Built.lean::restB`). Then `t ∈ Step(b, d, S)` iff the unlink guards hold on `S`, and
 `t = setV t₂ ov d(pc) X` for a `t₂` of B5 on `b` without the move and the unlink guards, with `X`
-the value the move assigns, `d(pm)`, plus one under `.optional()` (`moveVal`).
+the value the move assigns, `d(pm)`, plus one under `.optional()` (`Local3Sound.lean::moveVal`).
 
 *Proof.* The move writes only `ov` and reads nothing, and no other effect writes `ov`, so B3
-splits it off as a group of its own (`effects_split`). The guards read `ov` only on the
-pre-state, so they read the successor as they read `t₂` (B4). ∎ (`two_step_bR`.) On
+splits it off as a group of its own (`Local3Comp.lean::effects_split`). The guards read `ov` only on the
+pre-state, so they read the successor as they read `t₂` (B4). ∎ (`Local3Sound.lean::two_step_bR`.) On
 `S = enc₁(s)`, an unlink guard holds iff the child at `d(pc)` has no owner on `k`, as `encOwner`
 writes none as `0` and a slot `q` as `q + 1` (`unlink_eval`). And `setV` of `ov` at `y` to
 `encOwner` of `x` is `enc₁` of the state with the child's owner moved (`enc1_moveRow`).
@@ -317,17 +321,17 @@ writes none as `0` and a slot `q` as `q + 1` (`unlink_eval`). And `setV` of `ov`
 This section shows that the model's two-row step is its parent's part, then its child's part.
 It reads K1, K7 (for `Core2a (M3 M)`) and the semantics. Write `Post(a', s, x, os)` for the
 successor rows of `paramAct a'` at slot `x` of `s` with owners `os`, guards read on the row
-alone (`rowHolds`), and `Cond(a', s, x, os)` for `parentCond`, the reads of other rows and the
+alone (`Local.lean::rowHolds`), and `Cond(a', s, x, os)` for `parentCond`, the reads of other rows and the
 quantifiers of `a'` (`Core₂ₐ`, `Local2Sound.lean::post_core2a`).
 
-**Lemma N1 (the forks are a product).** In each shape, for parent slot `x`, child slot `y` and
+**Lemma N1 (the forks are a product).** In (A), (U) and (D), for parent slot `x`, child slot `y` and
 pre-rows `r = s.row P x`, `r' = s.row C y`, a pair `(r₁, r₂)` is a successor pair of
 `Act.post2` iff `r₁` is a successor of the parent's step alone, `(a^m).post` with its guard read
 by `Model.guardHolds` without the other row, `G°` holds on the child's row as the guard reads it
 (`rowHolds`), and
 
 - (A): `r₂` is `C`'s row created at base values with owners `eo.baseOwners` but `x` on key `k`,
-  one value per variation column (`createdRow`, `forksOf`), and `G°` is read on `r₂`;
+  one value per variation column (`Local3Model.lean::createdRow`, `forksOf`), and `G°` is read on `r₂`;
 - (U), (D): `r₂` is `r'` with one pick of `o.writes`' options on `r'` whose guards hold on `r'`,
   and `G°` is read on `r'`.
 
@@ -386,7 +390,7 @@ row keeps its own), and which a created parent in (A) takes, having only `.optio
 reading no parent (`Core2a (M3 M)` admits a create's parent read only on a mandatory key;
 `readsParent_main`, `main_owners`); and in (A) the child's
 base owners, key `k` left to `Act.starts2` (`skip_owners`). N1 and N2 give the rows, and
-`Core₂ₐ`'s `post_core2a` turns the parent's `a.post` under `Model.guardHolds` into `Cond` and
+`Core₂ₐ`'s `Local2Sound.lean::post_core2a` turns the parent's `a.post` under `Model.guardHolds` into `Cond` and
 `Post` of `a^m` (`Local3Model.lean::succ2_split`, `succ2_splitU`, `succ2_splitD`). ∎
 
 **Lemma N4 (two steps of `M3`).** In N3, `s.put P x r₁` is a successor of `s` in `M3 M`, by
@@ -395,7 +399,7 @@ base owners, key `k` left to `Act.starts2` (`skip_owners`). N1 and N2 give the r
 *Proof.* `Core₂ₐ`'s Lemma S1 (`Local2Sound.lean::succ_core2a_label`) describes the successors of a
 `Core₂ₐ` model by action: the slots, the delete guard, an owner choice of `paramAct`, `Cond`, and
 a row of `Post`. For `a^m` at `x` these are N3's first two items, the owner choice being
-`e.baseOwners` (`main_owner_mem`). For `a^c` from `s₁ = s.put P x r₁`: `P ≠ C` (K3), so `s₁`
+`e.baseOwners` (`Local3Sound.lean::main_owner_mem`). For `a^c` from `s₁ = s.put P x r₁`: `P ≠ C` (K3), so `s₁`
 has the child rows of `s` and the same child slots (`rows_put_ne`, `slots_put_ne`); the guard of `a^c`
 reads its own row alone, without quantifiers, so `Cond` holds (`Local3Model.lean::parentCond_childAct`); in (A) its owner choice binds the parent's slot `x`, which is present in
 `s₁` as `r₁` is an update or a create of it (`Local3Sound.lean::present_after_main`, `parentChoices_two`); in (U)
@@ -406,8 +410,8 @@ and (D) its owners are the base ones. ∎ (`Local3Sound.lean::main_step_M3`, `tw
 entity of `M` (`Local3Sound.lean::Inv3`).
 
 *Proof.* By induction on the path. The initial states are those of `M3 M` (R0), which satisfy
-both (`inv_init1`, `length_init`). A step by a one-row action is one of `M3 M`, whose action list
-holds it (`oneAct_mem`, `branch_one`: its successors do not read its index). A step by a
+both (`Local1Init.lean::inv_init1`, `length_init`). A step by a one-row action is one of `M3 M`, whose action list
+holds it (`Local3Model.lean::oneAct_mem`, `Local3Sound.lean::branch_one`: its successors do not read its index). A step by a
 two-row action is two steps of `M3 M` (N3, N4), and in (R) and (O) then the move of the child's owner
 (N6). A step of `M3 M` keeps both, as `M3 M` is in `Core₂ₐ` (K7; `Inv3.step`), and so does the
 move (`Inv3.move`). So every reachable state keeps them (`reach_inv3`; `inv_reach3`). In (R) and (O) a
@@ -441,7 +445,7 @@ delete guard `M.deleteOk s i x` when `a'` deletes, and `t = enc₁(s.put i x r)`
 `r ∈ Post(a', s, x, ownersOf a' e ps)`.
 
 *Proof.* `Core₂ₐ`'s guards on other rows and its quantifiers hold iff `Cond` does, at every
-binding the step admits (`other_guards`, `quant_guards`); the rest is `Core₁`'s step at one
+binding the step admits (`Local2Sound.lean::other_guards`, `quant_guards`); the rest is `Core₁`'s step at one
 binding (`Local1Sound.lean::bind_step1`). This is `Local3Bind.lean::bind_step2`, read on the
 split by R0 (`Local3Sound.lean::bind_step3`). ∎
 
@@ -450,7 +454,7 @@ split by R0 (`Local3Sound.lean::bind_step3`). ∎
 **Lemma A1 (a one-row action).** For `a` with `a.other = none`, its built action `b` and `s` with
 `Inv₁(s)`: the successors of `enc₁(s)` by `b` are the encodings of the successors of `s` by `a`.
 
-*Proof.* `a` is an action of `M3 M` and `b` one of `T3 M T` (`splitB` keeps it); K7 and K2 make
+*Proof.* `a` is an action of `M3 M` and `b` one of `T3 M T` (`Local3.lean::splitB` keeps it); K7 and K2 make
 `b` the built action `Core₂ₐ` pairs with `a`. `Core₂ₐ`'s step of one action
 (`Local2Sound.lean::act_step2`) and its Lemma S1 give the claim on the split, and R0 reads it on
 `(M, T)` (`Local3Sound.lean::one_act_step`). ∎
@@ -469,7 +473,7 @@ model part a built action of its name that `actOk2` accepts. By P1 at `s`, slot 
 (in (A) a created parent binds no parent, its keys being `.optional()`):
 `t₁ ∈ Step(b^m, [x], enc₁(s))` iff `Cond(a^m, s, x, e.baseOwners)`, in (D) `M.deleteOk s P x`, and
 `t₁ = enc₁(s₁)` with `s₁ = s.put P x r₁`, `r₁ ∈ Post(a^m, s, x, e.baseOwners)`
-(`ownersOf_main`).
+(`Local3Model.lean::ownersOf_main`).
 
 Then `s₁` is a successor of `s` in `M3 M` (N4), so `Inv₁(s₁)` (I). By P1 at `s₁`, slot `y`
 (a slot of `a^c` in `s₁`, as in `s`), and `ps = [x]` in (A) (`x` is present in `s₁`, N4) or
@@ -496,7 +500,7 @@ on `t₁` for the same reason; B5 shows that `t₁` and `S` agree on what they r
    in `Model.lts M β`;
 2. for every reachable `s`, every action name `n` and built state `t`: `enc₁(s)` steps to `t`
    by a built action named `n` iff `t = enc₁(t₀)` for some `t₀` that `s` steps to by the model
-   action named `n` (`namedLts`);
+   action named `n` (`LocalSound.lean::namedLts`);
 3. `enc₁` is injective on the reachable states of `Model.lts M β`.
 
 So `enc₁` is an isomorphism between the reachable part of `Model.lts M β` and that of the built
@@ -504,18 +508,18 @@ transition system, mapping each step's action to the built action of its name. A
 the bound's slots enter only through `β.slots` and the start checks of K7.
 
 *Proof of 2.* Fix a reachable `s`; `Inv₁(s)` by N5. The model's successors labelled with the
-action at index `j` are those of `M.acts[j]` (`Local3Sound.lean::mem_succ_at`; `M` has no `.along` path, `Model.pathFree`, and no split
+action at index `j` are those of `M.acts[j]` (`Local3Sound.lean::mem_succ_at`; `M` has no `.along` path, `Semantics.lean::Model.pathFree`, and no split
 use cases, as `Core2a (M3 M)` asks none and `M3` keeps them). A built step by `b` named `n`: `b`
 has a model action `a` of its name (K2), the built action of `a`'s name is `b` (K2, distinct
 names), and A1 or A2 gives a model step by `a`. Conversely a model step by `a` named `n` is
-matched, by A1 or A2, by a step of the built action of its name (K2) (`succ_enc3`). ∎
+matched, by A1 or A2, by a step of the built action of its name (K2) (`Local3Sound.lean::succ_enc3`). ∎
 
 *Proof of 1.* `TS.inits T` are the encodings of `Model.inits M β`: this is `Core₁`'s initial-state
 lemma (`Local1Init.lean::inits_enc1_of`) for the split pair, which has `M`'s initial states and
 `T`'s (R0). Then by induction on the path, in each direction, with 2 at each step. ∎
 
 *Proof of 3.* Two reachable states of `M` satisfy `Inv₁` and
-have one row list per entity (N5); `enc1_inj` on the split pair (E1, reading `Base1` of K7) gives
+have one row list per entity (N5); `Local1Inj.lean::enc1_inj` on the split pair (E1, reading `Base1` of K7) gives
 `s = s'`. ∎
 
 ## The Lean proof
@@ -549,8 +553,8 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 | The theorem, 3 | `Local3Sound.lean::check3_iso` |
 
 The Lean states each built-side lemma for one binding and one pre-state, and B5 for any `S`;
-only B6, B7 and A2 take `S = enc₁(s)`. The Lean's `Inv1 M T` and `enc1 M T` are the split pair's
-by definition (R0), so `inv_succ2` and `bind_step2` are applied to `M3 M` and `T3 M T` and read on
+only B6, B7, B8's unlink and move facts, and A2 take `S = enc₁(s)`. The Lean's `Inv1 M T` and `enc1 M T` are the split pair's
+by definition (R0), so `Local2Sound.lean::inv_succ2` and `Local3Bind.lean::bind_step2` are applied to `M3 M` and `T3 M T` and read on
 `M` and `T` without a rewriting step.
 
 ## What the proof assumes
