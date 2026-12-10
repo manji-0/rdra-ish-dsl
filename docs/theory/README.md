@@ -21,7 +21,7 @@ abbreviations of the [claims inventory](./claims.md#how-to-read-a-row): `core/` 
 A model `M` at bounds `β` denotes a transition system `T_β(M)`, defined from the model's
 text in [semantics.md](./semantics.md) (D1 to D13; D24 under a scope). `verify`
 decides its rules and properties and prints one verdict per line, a cone's line for the checks the cone holds and a property's line for the property (`check` reports a broken rule as an error with its counterexample, prints no line for a rule that holds, and decides no temporal property: it prints a note that names `verify`): `ok`, `counterexample` (`violated` on the lines BFS alone decides),
-`not decided`, or, on the lines of `verify --prove`, `proved`, `unproved`, `out of scope`, `refuted` or `escalated`; a fault of the tool itself is `tool_error`
+`not decided`, or, on the lines of the proof (`verify` proves unless `--no-prove`), `proved`, `unproved`, `out of scope`, `refuted` or `escalated`; a fault of the tool itself is `tool_error`
 ([semantics.md, D23](./semantics.md#d23)). Every engine reads the one system the build
 returns, so every guarantee below is about that system, and is about `T_β(M)` exactly when
 the build implements the definition (claim [I1](./claims.md#0-the-build)).
@@ -35,8 +35,9 @@ the build implements the definition (claim [I1](./claims.md#0-the-build)).
   (`StateTooWide`), and an action that writes one `(var, param)` twice
   (`ConflictingEffects`). Evidence: per-construct readings, the hand-written corpus headers,
   and a reference interpreter that rebuilds the system from the `SemanticModel` without the
-  builder on a subset of the language, against which every run on that subset also probes
-  the built system and its printed traces, and `verify --certify` the whole graph.
+  builder on a subset of the language, against which a run at the whole scope on that subset
+  also probes the built system and holds the traces it prints of an unreduced system, and
+  `verify --certify` compares the whole graph.
 - **Readings a modeler should know.** Each is a decision, stated in the language reference
   and pinned by a test, under which every verdict is right for the model as written:
   - null in a comparison is two-valued, so `x != 3` holds on a null `x`; a lint flags
@@ -44,7 +45,8 @@ the build implements the definition (claim [I1](./claims.md#0-the-build)).
   - verification executes no referential action: `.on_delete(cascade)`, `set_null` and
     `set_default` delete the one row and leave the children, with a warning (I3);
   - a liveness goal is read on a slot whatever its existence, so deleting a row can meet a
-    goal its base values satisfy; `.present()` asks for a present row (N9);
+    goal its base values satisfy; `.present()` conjoins the presence of every row the
+    property binds with the goal (N9);
   - an `after` assertion does not check a step that changes nothing, as in TLA+ (N5, N18);
   - one raise runs a handler any number of times unless `.counted(k)` says otherwise
     ([semantics.md, D11](./semantics.md#d11)).
@@ -73,12 +75,15 @@ to N23).
   prints; one that does not is a tool error, never a counterexample (N11, N13, N16, A16).
 - The symbolic engine, on unless `RDRA_ISH_SYMBOLIC=0`, decides a plain or reduced cone from
   its reachable set when it finishes the set within its budget and memory, the set passes its
-  run-time certificate, no reader finds anything or gives up, the count is within
-  `--max-states`, and no later pass reads the cone's graph, unless the cone is past the
-  4,294,967,295 states one BFS run numbers (the full list is row N22); every other cone runs BFS. The
+  run-time certificate, no reader finds anything or gives up, and the count is within
+  `--max-states`: `verify`'s entity cones and the cones of state rules and `after` assertions
+  that `check`, `states` and the bound escalation run, at any count; a cone a later pass reads
+  and a safety cone of `verify`'s safety pass only past the 4,294,967,295 states one BFS run
+  numbers, or, for the latter, once its explicit run passes the cost guard's cap (row N22 has
+  the full list); every other cone runs BFS. The
   certificate and the Lean theorems of `proofs/lean/RdraIsh/SymbolicCert.lean` give that the set holds every
-  reachable state, given that a step's moves depend only on the cells its group reads, which
-  the certificate does not check; the set equals the reachable set because saturation builds
+  reachable state, given that a step's moves depend only on the cells its group reads and the
+  theorems' hypothesis `hfill` on the two fills, neither of which the certificate checks; the set equals the reachable set because saturation builds
   the least closed set, so its count is exact, past the 4,294,967,295 states one BFS run
   numbers too (N21). Its `ok` verdicts need only the inclusion; that it misses no warning
   needs the equality, and a finding always goes to BFS, so the engine prints no trace (N22).
@@ -113,11 +118,13 @@ A31).
 - Bound escalation turns a counterexample at `n+1` or `n+2` instances into a failure only
   when it is a trace of the larger system, and prints the instances per entity (A25).
 - An extended sub-lifecycle past 50,000 states is partitioned from the symbolic engine's
-  set, where the route's cost guard lets it, into the explicit partition's blocks, with other
+  set, where the engine and the refinement finish it (one the cost guard stops runs
+  explicitly up to 4,000,000 states first), into the explicit partition's blocks, with other
   class numbers and representatives; where that partition is an identity past the TLA+ cell
   budget, the two routes can differ in whether the cone is reduced (A30).
 - A safety cone that no other route decides is decided again with each choice of a column
-  only literal atoms read cut to one value per class; the rewritten cone is a strong
+  of finitely many values that only literal writes, deletes and choices with no `.when` set
+  and only literal atoms read cut to one value per class; the rewritten cone is a strong
   bisimulation of the cone, so it has the cone's verdicts, and its line says that its count
   is its own (A31).
 - A covered cone's `ok` is the covering cone's (A27). The memory limit bounds the BFS stores
@@ -125,8 +132,8 @@ A31).
 
 ### Proofs with z3
 
-`--prove` encodes the system for any number of rows and runs Houdini with mined lemmas and
-CTI clauses ([z3.md](./z3.md); claims B1 to B18).
+`verify`, unless `--no-prove`, encodes the system for any number of rows and runs Houdini
+with mined lemmas and CTI clauses ([z3.md](./z3.md); claims B1 to B18).
 
 - The encoding over-approximates the system at every bound in the range the model builds
   at (B1). A `proved` rule holds for any number of rows and every `--int-range-max` in the
@@ -178,9 +185,11 @@ The resolver and `build_model`, which make the `SemanticModel` every engine and 
 reference read ([frontend.md](./frontend.md); claims F1 to F6), are shared the same way.
 
 - The built system does not depend on the layout of the source or the spelling of its names
-  (F1). The front end and the build return on every input (F2).
-- A reference to a name nothing declares is reported (F3), and a column a rule reads has a
-  variable, or a build that reports no error stops (F4).
+  (F1). The front end returns on every input, and the build on every model without an error
+  (F2).
+- A reference to a name nothing declares is reported (F3), and a column a rule, a condition or
+  a property reads has a variable or the build says why, a read with none stopping a build
+  that reports no error (F4).
 - `entity X @per(P)` builds the system of its explicit expansion, in which each parent slot has
   exactly one `X` row from the start (F5, with a Lean proof of the second part), and a bare
   name that several kinds share resolves by the kind of its slot (F6).
@@ -479,8 +488,8 @@ not a bound on what exists.
 - **I1.** The build departs from the definitions in two places the reference does not read
   (it refuses `invokes`): where two API groups of a split use case write one entity, a later
   step binds a fresh row of it beside the run's row, the entity gets a run mark per earlier
-  group, and a later step can bind the run's rows twice under one mark guard, so one run can
-  take its last step once per row (D2, D7, D10); and a direct `creates` or `deletes` of an
+  group, and a later step binds one of the run's rows per such group, under one mark guard and
+  not held distinct, so one run can take its last step once per row (D2, D7, D10); and a direct `creates` or `deletes` of an
   entity an invoked API also writes is dropped without a diagnostic (D4, D8).
   Outside the reference interpreter's subset, or past its 20,000 states, and for the
   verdicts of properties outside the generated models Lean decides, only hand-written expectations such as the corpus headers check
@@ -502,7 +511,7 @@ not a bound on what exists.
   made the copies before it applied the raise, and the other copies raise nothing; one with
   a `Triggered` row of a mark entity of the event it raises sets the latch on that row or
   not, and a restriction to a cone that keeps the latch and drops the row's parameter panics, a tool error with no verdict;
-  and a counted edge it raises is refused (`UncountedTrigger`) or counts, so renaming an
+  and a counted edge whose raiser has such a row is refused (`UncountedTrigger`) or counts, so renaming an
   event or a use case can turn that build error into a verdict. A scope takes
   handlers out of that order, so a scoped run can print an `ok`, or a deadlock, that
   `T_β(M, σ)` does not give where the whole run is right. A scoped build also makes a latch
@@ -529,7 +538,8 @@ not a bound on what exists.
   checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves that a
   step changes only `Wr(a)`.
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
-  a step's action by name and the use case's name with the list it checks. That every caller
+  a step's action by name and the use case's name with the list it checks. That a trace with
+  no free trigger lifts step for step is Corollary A28′'s proof, not a check. That every caller
   that reads `Trace::vouched` annotates the trace first is a reading of the code. No walked
   sample or corpus model has a check whose cone counterexample runs a use case without its
   event.

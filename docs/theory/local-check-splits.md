@@ -59,8 +59,7 @@ built entity, on an enumeration of `k` values; the last step's entity has none, 
 after it reads its mark. The check asks of step `n`'s built action `b_n` its own params first and then one `Earlier`
 param per earlier step, in step order (S5). The build writes the written rows' params, then
 the `Earlier` params, ordered by built entity and then step (`build/actions.rs::usecase_action`),
-then a `parent` param for each key on which a created row takes a parent of an entity the
-action binds no row of (`build/links.rs::owner_bindings`).
+and adds any `parent` param after them (`build/links.rs`, `build/sets.rs`).
 
 **The built system without the run vars.** Let `r0 = |T.vars| - (k - 1)`. `TSk T r0`
 (`LocalS.lean::TSk`) keeps the vars before `r0` and replaces each action `b` by
@@ -317,12 +316,13 @@ Both directions follow; the names agree as `MS M`'s names are distinct (S2, `nam
 (`SCtx.step_n`).
 
 *Proof.* The bindings of `b` on `S0 ++ Rs` are those on `S0` (B1), and its params are its own
-`P` (the first `L`, which are `stripRunK r0 b`'s, `StepOk.params`) followed by the `Earlier`
+`P` (the first `L`, which are `stripRunK r0 b`'s, `LocalSSound.lean::StepOk.params`) followed by the `Earlier`
 ones (S5), so a binding is `bd ++ js` with `bd` a binding of `P` and `js` one of the `Earlier`
-params (`bindings_append`). An `Earlier` param's candidates are every slot of its entity
+params (`LocalSReach.lean::bindings_append`). An `Earlier` param's candidates are every slot of its entity
 (`TS.candidates`), whose number is the entity's row count by `Inv1` of `eraseS s`; so `js`
 ranges over the lists with `j_s` a slot of `e_s` (`mem_bindings_range`). `L > 0`, as the
-stripped action passes `actOk1` and so has its row's param first (`params_head`).
+stripped action passes `actOk2` (S7), hence `actOk1` (`Local2Sound.lean::actOk1_of_actOk2`), and so
+has its row's param first (`LocalSReach.lean::params_head`).
 
 Fix `bd`, `js`. By B3, `t` is a successor iff the run guards hold on `cols(s)` and
 `t = t0 ++ specFold(bd ++ js, …, cols(s))` for a guarded successor `t0` of the stripped action

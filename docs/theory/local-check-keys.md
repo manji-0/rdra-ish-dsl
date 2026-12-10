@@ -316,8 +316,8 @@ of `k :: ps` for `k ∈ Act.slots a s` and `ps` in the product, over `mand(i)` i
 present slots of the parents. On an update or a delete it is `[[k] | k ∈ Act.slots a s]`.
 
 *Proof.* `TS.bindings` is the product of the params' candidates (`bindings_cartesian`). Param 0
-binds `Act.slots a s`: Core₀'s S2 on `enc s` (`bindings_enc`), and the overlay keeps the
-existence vars (`candidates_row`, `candidates_enc1`). A create's param `j + 1` is
+binds `Act.slots a s`: Core₀'s S2 on `enc s` (`LocalSound.lean::bindings_enc`), and the overlay keeps the
+existence vars (`Local1Sound.lean::candidates_row`, `candidates_enc1`). A create's param `j + 1` is
 `⟨ι(π(κ)), parent⟩` for the `j`-th mandatory key `κ` (K6). Its candidates are the slots of
 `ι(π(κ))` whose existence var holds `1`; there are `β.slots π(κ)` of them, as many as the rows
 of `π(κ)` (`Inv1`), and slot `j` holds `1` iff row `j` is present. So they are
@@ -469,8 +469,8 @@ clause 2 links them, so the owners agree (`owners_eq1`). Both rows have no run m
 (`Local1Inj.lean::enc1_inj`.)
 
 *Proof of 3.* A reachable state satisfies `Inv1` (as in part 1) and has one row list per model
-entity: the initial states do (`length_init`), and `put` keeps the length
-(`length_reach1`). E1₁ applies. ∎
+entity: the initial states do (`Local1Init.lean::length_init`), and `put` keeps the length
+(`Local1Inj.lean::length_reach1`). E1₁ applies. ∎
 
 ## The Lean proof
 
