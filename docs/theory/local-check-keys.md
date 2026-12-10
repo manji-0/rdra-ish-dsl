@@ -361,7 +361,7 @@ otherwise. Its owners: on a create `fill(ps)` for `ps` in the product of S2₁, 
 (`fill_getD_mand`); otherwise the row's own, which satisfy clauses 1 and 2 by `Inv1(s)`. Its
 marks: `[]` on a create, the row's own (empty) otherwise. Clause 5: no successor row is
 absent, as a create makes it present, an update keeps a present row present, and a delete
-makes it deleted (`Act.post_shape`). ∎ (`Local1Sound.lean::inv_succ1`.)
+makes it deleted (`Props.lean::Act.post_shape`). ∎ (`Local1Sound.lean::inv_succ1`.)
 
 ## The initial states
 
@@ -506,7 +506,7 @@ entity: the initial states do (`length_init`), and `put` keeps the length
 
 The step lemmas read the check through `Local1Sound.lean::Base1`, which is `Checked1` without
 the lookup of a built action by name: every model action has some built action that
-`actOk1` accepts. `Local2Sound.lean` reuses them for `Core₂ₐ` through that structure.
+`Local1.lean::actOk1` accepts. `Local2Sound.lean` reuses them for `Core₂ₐ` through that structure.
 
 Five things the check tests are not read by the proof: that no key goes from an entity to
 itself (K1), that a built entity's list of owner vars names owner vars of it (`entsOk1`),

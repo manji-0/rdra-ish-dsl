@@ -324,7 +324,7 @@ An expression that would pass the limit is a syntax error at the expression, so 
     and the recoveries keep it with the value they return. `or` is the exception: when its first
     arm succeeds with errors, it also tries the second, and takes the second if that one
     succeeds with fewer errors (chumsky's `combinator.rs`, `Or`).
-- **C2 (stack).** chumsky's `stacker` feature is on; `Cargo.toml` names it so that it stays on.
+- **C2 (stack).** chumsky's `stacker` feature is on; the workspace `Cargo.toml` names it so that it stays on.
   With it, each entry into a `recursive` parser goes through `stacker::maybe_grow(1 MiB, 1 MiB)`,
   which runs the parser on a new 1 MiB heap segment when less than 1 MiB of stack is left. One
   level of the expression parser, from one entry into `recursive` to the next, takes less than
@@ -372,7 +372,7 @@ By well-founded induction on the pair, every call ends. `parse_with_deprecations
 `root_parser` once, and `salvage_parser` at most once. The steps after the parse loop over
 finite lists (the items, `LEGACY_FORMS`) and recurse over expressions as deep as (b) allows.
 `cut_deep_parens` and the formatter loop over finite lists too. The one loop of `format.rs` that
-is not a `for`, in `source_blank_after`, moves its offset forward each turn: past spaces, or to
+is not a `for`, in `source_blank_after`, moves its offset forward each turn: past spaces and tabs, or to
 the end of a non-empty comment that starts there. ∎
 
 Backtracking re-reads tokens, but the work stays finite.
@@ -462,10 +462,10 @@ therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span 
 | `removed.rs::legacy_rule_scope`, `insert(0, …)`, `splice(0..0, …)` | valid at any length |
 | `format.rs::format_ast`, `index - 1` | guarded by `index > 0` |
 | `format.rs::blank_line_between`, `items[prev]`, `[prev + 1]` | `prev + 1 = index < items.len() = ast.items.len()` |
-| `format.rs::source_blank_after`, `src[at..]` and the subtraction | `at` is an item's or a comment's end (span fact) plus ASCII spaces; a trimmed suffix is no longer than the string |
+| `format.rs::source_blank_after`, `src[at..]` and the subtraction | `at` is an item's or a comment's end (span fact) plus ASCII spaces and tabs; a trimmed suffix is no longer than the string |
 | `format.rs::place_comment`, `src[comment.span]`, `src[anchor..start]` | lexer span; called only with `anchor ≤ start`, and each anchor is a token's start, or `instance.span.end - 1`, the start of the closing `}` |
 | `format.rs::place_comment`, `items[item][line]`, `items[item][0]` | `(item, line)` comes from enumerating `items`, and `item` from `position` over `ast.items`, which has as many entries. Every item has a line: an instance has its header, and every other item prints text that does not start with a newline, which `lines_outside_strings` keeps |
-| `format.rs::blank_line_follows`, `rest[..rest.len() - rest.trim_start().len()]` | `trim_start` removes whole chars |
+| `format.rs::blank_line_follows`, `src[end..]`, `rest[..rest.len() - rest.trim_start().len()]` | `end` is a comment's end (lexer span) or the `at` of `source_blank_after`; `trim_start` removes whole chars |
 | `format.rs::instance_lines`, `description[1..]`, `lines[0]`, `lines.len() - 1`, `span.end - 1`, `p.len() + 1`, the sum of the widths | the line starts with two ASCII spaces; the header is line 0; an instance's span holds at least three tokens; each term is the length or the width of a string the call holds |
 | `format.rs::meta_value`, `borrow_mut`, `remove(at)` | the one borrow ends with the call, which borrows nothing else; `at` comes from `position` |
 | recursions over `Expr` | at most 256 deep, by (b) |
@@ -514,7 +514,8 @@ D, the stack: each test of `tests/depth_limit.rs` but the scan of the shipped mo
   It asserts a depth of at most an eighth of the limit; the deepest expression is 3 levels deep and the deepest nesting of parentheses is 3, both in
   `skills/rdra-ish-verify/samples/temporal_along.rdra`.
 - `cli/tests/check_cli.rs::a_chain_past_the_nesting_limit_is_a_syntax_error_not_a_crash` runs
-  `check` and `fmt` on a chain of 4,000. Both exit 1, with the error at the expression.
+  `check` and `fmt` on a chain of 4,000. Both exit 1 with the nesting error, which `check`
+  places at the expression.
 - `cli/tests/check_cli.rs::a_chain_at_the_nesting_limit_is_checked` runs `check` and `verify`
   on a chain of 256. Both exit 0.
 - `cli/tests/check_cli.rs::a_chain_at_the_nesting_limit_is_checked_from_a_one_mib_thread` runs
@@ -573,7 +574,10 @@ nothing was explored"), `refines` before checking, for its own model and for the
 lists the error and exits with a failure; beside the error it still prints its coverage score,
 its stage readiness and the findings it computes on the best-effort model
 (`core-root/lint/mod.rs::lint_issues`). `fmt` stops with the parse errors at the first file
-`format_source` refuses (`cli/src/fmt_cmd.rs::run_fmt`).
+`format_source` refuses (`cli/src/fmt_cmd.rs::run_fmt`). The model a `refines(...)` or
+`overlays(...)` block names is another model, which `verify` loads apart from its own: when it
+has an error, `verify` checks every check of its own model itself and prints that the refined
+model does not load (`cli/src/verify/refined.rs::decide`).
 
 **Evidence.** P-full (above, a reading of the code). R: every run refuses on a syntax error.
 D: `tests/lexer_tiling.rs::every_token_of_an_error_free_parse_is_in_an_item` (every error-free

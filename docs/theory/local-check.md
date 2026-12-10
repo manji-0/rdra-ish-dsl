@@ -60,16 +60,17 @@ of entity `i`'s rows.
 `check M T β = true` gives the following facts (C1–C9).
 
 - **C1 (fragment).** `M` is in `Core₀` and `T` has no clock (`Model.core0`, `T.clock = false`).
-- **C2 (entities).** `M` and `T` have the same number of entities, and `ι` is a bijection that
-  keeps names (`initOk`), and the built entity names are distinct (`namesOk`), as are the model's (by
-  the language, and checked), so `ι` is a bijection and the model entity of a built entity is
-  the one of its name (`LocalSound.lean::ment`).
+- **C2 (entities).** `M` and `T` have the same number of entities, and every model entity has
+  a built entity of its name (`initOk`). The built entity names are distinct (`namesOk`), as are
+  the model's (by the language, and checked), so `ι` is a bijection that keeps names and the
+  model entity of a built entity is the one of its name (`LocalSound.lean::ment`).
 - **C3 (entity vars).** Each built entity's existence var is an existence var of it, and each of
   its columns is a column var of it (`entsOk`); no other var is an existence var of it
   (`namesOk`).
-- **C4 (vars).** Every built var is an existence or a column of a model entity's column
-  (`varsOk`), and at most one built var per (entity, column name) (`namesOk`); a model
-  entity's column names are distinct (`check`); so `ν` is a function and injective.
+- **C4 (vars).** Every built var is the existence var of a built entity whose name a model
+  entity has, or the column var of a column of that model entity (`varsOk`), and at most one
+  built var per (entity, column name) (`namesOk`); a model entity's column names are distinct
+  (`check`); so `ν` is a function and injective.
 - **C5 (initial values).** For every model entity `i`: `ι(i)` has `β.slots i` slots, is
   pre-existing iff no action of `M` creates `i`, and has no owners; every var starts at its base
   (`Start.base`); for every column `c` with a var, `encVal(dom ν(i,c), c.base) = base ν(i,c)`, and the
@@ -140,11 +141,11 @@ var holds a value of its domain; and an absent or deleted row holds the base val
 
 *Proof.* In `Core₀`, `Model.inits M β` is one state: each slot of a pre-existing entity present
 at base values, each slot of a created one absent at base values (`Model.startVals` with no
-variation column, no keys). Base values lie in their domains (`Col.base` of a column with a
-var: its `@default`, else null under `@null`, else the first value). A step replaces one row by
-a row of `Act.post` (Lemma S1); from a row of `V(i)` that row is in `V(i)` by C9, and a deleted
-row holds base values (`Act.post`, `delete`). Absent rows stay at base because a step that does
-not create writes only present rows (`Props.lean::reach_unlive_at_base`). ∎
+variation column, no keys). The base values are the values of a row of `V(i)` (C5), so a
+present row at base values satisfies `Inv`. A step replaces one row by a row of `Act.post`
+(Lemma S1); from a row of `V(i)` that row has no owners and no run marks, holds the values of a
+row of `V(i)` when present, and base values otherwise (C9). Every other row is the one `s` holds, as `State.put`
+changes one row. ∎
 
 Every row of a state satisfying `Inv` that an action can bind lies in `V(i)`: a created row is
 the lowest absent one, at base values; an updated or deleted row is present, with values in
@@ -215,7 +216,7 @@ for each owner choice, of which there is one, `[]`, as `i` has no keys
 (`Act.ownerChoices` is a product over the keys); the rows of `Act.post` with
 `holds = Model.guardHolds s i k none`. Every read of a guard of `a` is at `place = param` with
 no quantifier (C1), and `Model.readHolds` then evaluates the read's body on the row it is
-given, so `Model.guardHolds s i k none x g = rowHolds x g`. The copy reader `parentVal` is
+given, so `Model.guardHolds s i k none x g = rowHolds x g`. The copy reader `Model.parentVal` is
 never called, as every copy reads the step's own row, which `Write.options` reads from the row
 itself (`LocalSound.lean::post_parent_congr`). ∎
 
@@ -311,7 +312,8 @@ a model entity's column names are distinct (C4, for E1).
 - **The dump.** `ts_dump.rs` writes what the built `TransitionSystem` holds; it renames ids to
   indices and drops what the step does not read, among it sites, the reasons of guards, and the
   forms of a choice of numbers and of an addition that do not depend on the bounds
-  (`Choose::numbers`, `Transition::offset`; the step reads their expansions at the bounds).
+  (the `numbers` of a `types.rs::Effect::Choose` and the `offset` of an `Effect::Transition`;
+  the step reads their expansions at the bounds).
 - **Domains.** The value written by a literal assignment or a choice is taken as written: the
   built domain's size is not checked against it. C8 compares the written values with the
   encodings of the model's, which lie in the domains by C9, so an out-of-domain value would make
