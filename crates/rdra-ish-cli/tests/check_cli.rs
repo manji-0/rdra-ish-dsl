@@ -501,13 +501,15 @@ forbidden(B, n == 4)
 "#;
     let deferred = "\n  deferred error[DomainTooLarge_B_n]: B: n takes 257 values";
     for command in ["check", "verify"] {
-        let (code, _, stderr) = run_on_source(
+        // `check` reports on stderr, `verify` on stdout.
+        let (code, stdout, stderr) = run_on_source(
             &format!("deferred-domain-{command}"),
             SRC,
             &[command, "--int-range-max", "255", "--entity", "A"],
         );
-        assert_eq!(code, Some(0), "{command}: {stderr}");
-        assert!(stderr.contains(deferred), "{command}: {stderr}");
+        let both = format!("{stdout}{stderr}");
+        assert_eq!(code, Some(0), "{command}: {both}");
+        assert!(both.contains(deferred), "{command}: {both}");
     }
 }
 
