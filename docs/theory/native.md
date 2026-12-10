@@ -1221,8 +1221,8 @@ each of its variants a fair action whose enabledness reads its mark (event-order
   [assumption τ](#the-fairness-model).
 - **Determinism of memory stops beside other runs** rests on the reruns of N4.
 - **Parts argued only in part.** That `reduce/lift.rs::lift_stop` finds a stop whenever one
-  exists is not argued: past `MAX_WALK` states, or with no stop found, it gives
-  `Spurious::NoLoop`, and the CLI then decides the property on the unreduced cone, so a missed
+  exists is not argued: past `MAX_WALK` states, or when its walk finds neither a stop nor a
+  cycle, it gives `Spurious::NoLoop`, and the CLI then decides the property on the unreduced cone, so a missed
   stop costs time, not soundness. Determinism under `core-root/fasthash.rs` rests on the rule
   quoted in N2 (no table is iterated into the output) being kept by every user of `FastMap`.
   `cli/src/verify/native.rs::native_property_after` is argued only for the order of its runs

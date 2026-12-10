@@ -1229,7 +1229,7 @@ of the tests above, `RISE_ON_A_STUB` among them. Each asserts the cells that the
 (`Reduction::param_cells`) and that none fills a cell the matrix rules out. In every build, `moves_of_into` panics when the
 representative of a class lacks a rise a `T` step needs. Corpus cases
 `cone_triggered_param_on_a_stub` and `cone_rise_param_on_a_stub` hold BFS and TLC to the cone's
-counterexample on both. `::a_param_left_on_a_stub_makes_the_cone_decide_unreduced` drops
+counterexample on both. `core/tests/reduce.rs::a_param_left_on_a_stub_makes_the_cone_decide_unreduced` drops
 `bind_stub_params` on those two cases: the check names `Issue`'s and `Note`'s parameter, and the
 cone is decided unreduced, with the cone's verdicts. `::no_extended_sub_lifecycle_leaves_a_param_on_a_stub`
 builds the top-level `X` of every target and property cone of the samples, the domain samples
@@ -1239,7 +1239,7 @@ and the corpus, with and without inputs, and the check passes on each.
 `Existing` Desk row, which `restrict_to(S_v ∪ inputs)` drops; the split leaves it unfolded with
 Desk's existence an input, the check passes, and `assert_reduction_exact` holds; with the
 unfolding dropped, the check names the key (`Fault::KeyDropped`) and the cone is decided
-unreduced, with the cone's verdicts. `::a_rise_guard_on_a_dropped_new_row_goes_with_the_row`
+unreduced, with the cone's verdicts. `core/tests/reduce.rs::a_rise_guard_on_a_dropped_new_row_goes_with_the_row`
 runs corpus case `cone_rise_names_a_dropped_new_row`, a rise whose condition joins a row of
 `S_v` to the order it creates, which `X` drops with that guard, through
 `assert_reduction_exact` at 1 and 2 instances.
@@ -1618,7 +1618,7 @@ the tests count one cone's cells and keep a cone below the budget, and none make
   counterexample (test `core/tests/reduce.rs::a_lifted_step_that_is_no_move_of_the_cone_is_a_replay_error`).
   `lift`'s look-ups are checked too: an extended sub-lifecycle that does not rebuild to the one the reduction made is `Rebuilt`; a start with no class, or whose class holds no initial `S`
   state, or whose concrete `S` path up to `H` starts elsewhere, is `ReplayError::NotInitial`
-  (test `::a_lift_from_no_initial_state_is_a_replay_error`, a start with no class); a `T`
+  (test `core/tests/reduce.rs::a_lift_from_no_initial_state_is_a_replay_error`, a start with no class); a `T`
   step's rise or a class move's target that the extended sub-lifecycle lacks is `NoMove`, and so
   is an `S` step of the extended sub-lifecycle whose action has no counterpart in the cone; an
   inner lift that returns the wrong number of groups is `Length`. A class move with no silent
