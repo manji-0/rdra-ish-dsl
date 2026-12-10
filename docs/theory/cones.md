@@ -139,7 +139,7 @@ and then `cone`. With `slots = false` it decides an entity cone that leaves a ma
 (`target_cone`, [Safety cones](#safety-cones)) and the last round of `recheck_on` when its
 caller passes `slots = false`, as `targets.rs` and `cli/src/verify/bfs.rs::recheck_cones` do.
 With `slots = true` it is the last round of
-`recheck_on(…, true, …)` from `cli/src/verify/escalate.rs::escalate`, and
+`recheck_on(…, true, …)` from `cli/src/verify/escalate.rs::run_alone` (under `::escalate`), and
 `select.rs::TransitionSystem::select` takes `exact_target_cone(t, true)` to name the entities
 the targets of a scoped run read.
 
@@ -244,7 +244,7 @@ reads `μ` and `R_μ`, in `W` since the mark is exact; a copy guard with `τ ∈
 A `Choose` outside `W` takes any listed value, except as in (iv). Then `π_W(s') = r'`.
 (iv) *A dropped copy guard.* It reads `τ' = source`, with `τ ∉ W`. The builder writes a copy
 target only through a `Choose` over the target's whole domain and rejects a second write of
-the same column in the action (`build/sets.rs`, `prior_write` gives `ConflictingEffects`), and
+the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write` gives `ConflictingEffects`), and
 `core-root/analysis/effect.rs::copyable` admits a copy only between columns with the same values and a
 nullable source only into a nullable target. So the `Choose` on `τ` has a fork equal to the
 source's value in `s'`, which does not depend on `τ`. Take that fork. Every guard of `a` holds at
@@ -1156,7 +1156,7 @@ unfolded `S_a` action drops no parameter (its table above), so its parameters ar
 The one reader of a class move's parameters by the cone action's numbering, the reason
 `cone_params` renumbers them, is the BFS's view bookkeeping, `explore/bfs.rs::Bfs::observe`:
 for each written row of the action outside `S` it compares the row's pattern before and after
-the step (`a_class_move_of_a_folded_action_binds_the_cones_params` is its test). A class move
+the step (`core/tests/reduce.rs::a_class_move_of_a_folded_action_binds_the_cones_params` is its test). A class move
 writes no `T` variable, so at whatever slot a dropped parameter points, that row is present on
 both sides with the same columns or absent on both, and `observe` records nothing for it (a
 `shadow` build asserts the first case, `Twin::UnchangedRow`). In `R` slot 0 is a label on an
@@ -1221,7 +1221,7 @@ on every complete reduced cone of their models, folded or not. It runs both halv
 the rise half: from every reachable state, every `T` step that changes the input bytes is a
 rise of `X` by the same action to the successor's raw inputs, then one flip per bit slot that
 changes (`SilentSteps::rises_through`); the same step with an `S` variable of the successor
-moved must be no rise, which shows the check reads the state it is given. `::stub_and_dropped_rows_bind_where_the_cone_binds_them`
+moved must be no rise, which shows the check reads the state it is given. `core/tests/reduce.rs::stub_and_dropped_rows_bind_where_the_cone_binds_them`
 and `::input_rows_bind_where_the_cone_binds_them` (both main only) run it at 1 instance on models built to fill
 the cells with a row on a stub, a dropped entity, or an input.
 `::the_reduction_models_bind_where_their_cones_bind` (main only) runs it at 1 and 2 instances on the models
@@ -1826,7 +1826,7 @@ holds with no class marked, which is case 4 with `s_cycles` false (`Monotone.lea
 `Monotone.lean::a15_monotone`). The code's unobserved `S` is one class for all input bytes,
 which is not (B1); the reading of its `R` as the reduced cone of the partition by input bytes
 is not written.
-`ExampleFair.eventually_flag` discharges every hypothesis on a cone whose one block holds a
+`proofs/lean/RdraIsh/FairnessExample.lean::ExampleFair.eventually_flag` discharges every hypothesis on a cone whose one block holds a
 silent cycle. R: every build checks that hypothesis, case 1, on each explored run of `X`
 (`reduce/hypotheses.rs::loop_faults`): it peels the silent edges between different states
 inside the unmarked classes, and a state left over lies on or after a cycle of its class. The
@@ -2521,15 +2521,15 @@ Theorem A18 would fail for every `g` moving slot 0. (G5) removes the case. D: co
 `sym_deleted_row_owner`.
 
 **Counterexamples.** The stored path `r₀ → … → r_k` lifts forward: `c₀ = r₀`, `θ₀ = id`; for each stored
-edge recompute the move from `r_i`, take the first successor `t` that canonicalizes to `r_{i+1}` with
+edge recompute the moves from `r_i`, take the first successor `t` of the edge's action and binding that canonicalizes to `r_{i+1}` with
 `σ_i(t) = r_{i+1}`, and set `c_{i+1} = θ_i(t)`, `θ_{i+1} = θ_i ∘ σ_i⁻¹`. By Theorem A18 each concrete step
 is a step of the system, and each `θ_i` fixes the absent slots of `r_i`, so creations replay under the
 lowest-absent-slot rule. `explore/orbit.rs::replays` replays the lifted trace from an initial state
 and returns the `ReplayError` if it does not replay, which the run reports as a tool error
 ([native.md, N16](./native.md#counterexamples-what-is-checked-before-printing)).
 `explore/orbit.rs::lift_path`, which the safety, `always` and deadlock lifts share, returns
-`ReplayError::NoMove` when a stored edge has no move of its source whose successor
-canonicalizes to the stored target. The lasso lift of `explore/orbit/liveness.rs`
+`ReplayError::NoMove` when a stored edge has no move of its source, with the edge's action and
+binding, whose successor canonicalizes to the stored target. The lasso lift of `explore/orbit/liveness.rs`
 (`Product::lift`) returns `ReplayError::NoMove` when an edge is not the move at its place or its
 permutation does not take that move to the stored target, which `lasso` reports as
 `LassoFault::Replay` (test
@@ -2777,7 +2777,7 @@ list, and holds its bytes per state outside the pool. The other passes over a fi
 charged of the engine are not charged, so a run's resident memory can pass the limit. This
 is a statement of scope, not a guarantee, and
 formal-verification.md, "Memory, state caps, and threads", says that runs were measured past the limit.
-Evidence: for the scope, none beyond the reading of `escalate` and the guide. That the
+Evidence: for the scope, none beyond the reading of the code named above and the guide. That the
 deadlock check finds the same deadlocks, traces and states by its sweeps as by the lists:
 `core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors`, and
 in a `shadow` build `Twin::LeaveSweeping`, which runs the sweeps beside the lists on every
