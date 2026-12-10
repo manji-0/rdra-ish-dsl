@@ -476,7 +476,13 @@ not a bound on what exists.
 
 **The build and the language**
 
-- **I1.** Outside the reference interpreter's subset, or past its 20,000 states, and for the
+- **I1.** The build departs from the definitions in two places the reference does not read
+  (it refuses `invokes`): where two API groups of a split use case write one entity, a later
+  step binds a fresh row of it beside the run's row, the entity gets a run mark per earlier
+  group, and a later step can bind the run's rows twice under one mark guard, so one run can
+  take its last step once per row (D2, D7, D10); and a direct `creates` or `deletes` of an
+  entity an invoked API also writes is dropped without a diagnostic (D4, D8).
+  Outside the reference interpreter's subset, or past its 20,000 states, and for the
   verdicts of properties outside the generated models Lean decides, only hand-written expectations such as the corpus headers check
   model to `T`, on the models they name. On the subset a user's run at the whole scope checks the build on the steps from the
   initial states and from up to 64 of their successors, under 4,096 moves, only, and probes nothing past 1,024 initial states, unless

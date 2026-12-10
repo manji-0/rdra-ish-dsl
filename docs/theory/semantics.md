@@ -183,7 +183,8 @@ use case does not set (D8). So the `@default` never pins a live row
 
 <a id="d4"></a>**D4 (Initial states).** An entity is *created* when some use case has
 `creates(UC, E)`, directly or through an API that `invokes(UC, Api)` names, and
-*pre-existing* otherwise. `I_β(M)` is the set of states in which every component is at its
+*pre-existing* otherwise. (The build drops a direct `creates` of an entity an invoked API also
+writes, claim [I1](./claims.md#0-the-build), open.) `I_β(M)` is the set of states in which every component is at its
 base value, except that:
 
 1. every slot of a pre-existing entity is `present`;
@@ -299,7 +300,9 @@ writes has one action per *transaction group* of its writes. The groups, in orde
    APIs never share a group);
 3. each remaining isolated write.
 
-A write to a published entity joins the use case's one internal group.
+A direct line on an entity that an invoked API writes joins that API's group, and the group
+of each such API when several write the entity. A write to a published entity joins the use
+case's one internal group.
 
 An action `a` has:
 
@@ -358,7 +361,7 @@ parameter `p`, applied to the pre-state `s`:
 |---|---|---|
 | `creates(UC, E)` | — | `Exists[p] := present`; every column of `p` stays at base unless a line below writes it |
 | a variation column of a created row that `UC` does not write | — | one successor per value of the variation (a choice) |
-| `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column of `p` returns to base; owners that name `p` keep naming it |
+| `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column of `p` returns to base; `p`'s own owners keep their values, and owners that name `p` keep naming it |
 | `sets(UC, E.c == v)`, `v` a value, a number, `true`, `false`, or `null` | — | `c[p] := v` (a number `k` on a nullable column is `k`, not `⊥`) |
 | `sets(UC, E.c == present)`, `c` of domain `{⊥, present}` | — | `c[p] := present` |
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
@@ -439,7 +442,9 @@ use case that never runs. A delete does not reset the mark, so a run finishes on
 earlier step deleted. A condition applied to the use case guards step 1 only. A condition
 applied to an API guards that API's step, or step 1 when the use case writes nothing through the API.
 
-*Implemented by* `VarKind::Run` and `build/actions.rs` (`run_marks`).
+*Implemented by* `VarKind::Run` and `build/actions.rs` (`run_marks`). The build departs from
+D10 where two API groups write one entity, and the reference does not read that case (claim
+[I1](./claims.md#0-the-build), open).
 
 <a id="d11"></a>**D11 (Triggers).** `raises(UC, Ev)` and `triggers(Ev, UC2)` order the two
 use cases. An event is *tracked* when every `raises` of it names a use case with an action.
@@ -831,7 +836,8 @@ and a slot `k`, a reachable state `s` of the explored system with row `k` presen
 `leave_sweeping`, which finds the same states from the run's own moves where the run's
 memory pool has no room for those lists). A value `x` of `v` is *open* when `@end`
 does not name it and some `transitions` arm of `v` leads from `x` to a value other than `x`
-(`findings.rs::deadlocks`, which keeps a value only when `has_way_on` holds of its `exits`).
+(`findings.rs::open_states`, which `::deadlocks` calls, keeps a value only when `has_way_on`
+holds of its `exits`).
 Every other value is an end state: one `@end` names, one no arm leaves, one whose only arms
 lead back to itself, and one whose only way out is a use case that deletes the row. Such a
 value gets no deadlock finding, even where a state holds it with no path out.
