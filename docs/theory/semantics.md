@@ -77,8 +77,9 @@ notes are pointers, not statements.
 <a id="d1"></a>**D1 (Bounds).** A bound is `β = (n, m)`. `n : Ent → {1, …, 255}` gives the
 slots per entity, and `m ∈ {1, …, 255}` is the top of the integer range `[m+1] = {0, …, m}`.
 `--instance-count` sets `n` uniformly, `--instances E=k` overrides one entity, an
-`instances` table under the command's section of `rdra.toml` gives per-entity counts that
-`--instances` overrides (`cli/src/export.rs::model_bounds`), and `--int-range-max` sets `m`. Every result the tools print names `β` on its `bounds:` line.
+`instances` table of `rdra.toml`, under `[check]` for `check` and `states` and under
+`[verify]` for `verify` and `export`, gives per-entity counts that `--instances` overrides
+(`cli/src/export.rs::model_bounds`), and `--int-range-max` sets `m`. Every result the tools print names `β` on its `bounds:` line.
 Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5` for `verify` and
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
 more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
@@ -110,7 +111,9 @@ the following holds:
   D8);
 - it is compared with an integer literal, with `now`, or by an order comparison (`<`, `<=`,
   `>`, `>=`) in a rule, a `@check`, a condition body that `applies_to` or `.when` uses, an
-  `after` assertion, or a property (which cannot compare with `now`);
+  `after` assertion, or a property (which cannot compare with `now`), except a comparison of
+  a local rule or a `@check` that a `drives` names, which reads its proposition (the
+  `drives` row below);
 - it is compared by `==` or `!=` with, or copied to or from, another Int-like column in a
   `sets` copy, a rule, a `@check`, a condition, an `after` assertion, or a property.
 
@@ -424,7 +427,7 @@ on that row:
 - `UC_1` binds only rows whose mark is `none` and sets the mark to `1`;
 - `UC_i` (`i > 1`) binds each such row whose mark is `i-1`, as `Earlier{j}` for the step `j < i`
   that wrote it, and sets the mark to `i`, or to
-  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing`, at mark `none`, and marks the same way (an entity only the last step writes has no mark);
+  `none` at `i = k`; a row of an entity step `i` writes binds as `Existing` (or `New`), at mark `none`, and marks the same way, also when an earlier step wrote that entity too (the step then binds two rows of it, one per role); an entity only the last step writes has no mark;
 - any action may run between two steps, since each step is its own transaction.
 
 A run never aborts. A step whose guard fails waits forever, which shows as a deadlock or a

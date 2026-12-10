@@ -626,7 +626,7 @@ freedom is lost (the theorem states only the `can_reach` half). A `can_reach` of
 enabled from some point on is taken infinitely often. An instance of `H` enabled at `f(s)` need
 not correspond to any instance of `L` enabled at `s`, and an instance of `L` taken infinitely
 often may map to stutters only. Carrying `Fair_P` needs a relation between the instances of
-the two models, which #683 does not define yet; R13 states what would have to be shown.
+the two models, which `refines` does not define; R13 states what would have to be shown.
 
 **Self-loops of `H`.** R14 needs that no step of `H` from a reachable state leaves the state
 unchanged. Without it, the image of a progressing run of `L` can take infinitely many
@@ -640,7 +640,7 @@ by a step that changes nothing, does not matter.
 
 For variable projections (P1), per model pair:
 
-1. **Initial states.** `π(I_L) ⊆ I_H`. With D4's per-component start sets, this is a check per
+1. **Initial states.** `π(I_L) ⊆ I_H`. With the per-component start sets of D4 (semantics.md), this is a check per
    variable of `H`: its start set in `L` is contained in its start set in `H`.
 2. **Mapped actions.** For each use case `a` of `L` mapped to `b`: condition (a) of
    Definition P on `I`.
@@ -1018,7 +1018,7 @@ the match holds only where the room does: the match admits no step `H` lacks the
 
 *Translation validation.* The lifting stands between two encodings, so its output is held
 to the native semantics (`prove/refine.rs::validate`). On the moves of a search of `L` at the run's
-bounds, up to 20,000 of them (`MOVE_CAP`; 1,000,000, `DEEP_MOVE_CAP`, in a test build or under
+bounds, up to 20,000 of them (`MOVE_CAP`; 1,000,000, `DEEP_MOVE_CAP`, in a test build of `rdra-ish-core` or under
 `RDRA_ISH_CHECK_LEMMAS=1`, which CI's `formal-verify` sets; the output says `(capped)` past it), and on every move
 from every state of `L` at those bounds (reached or not, absent rows at base) where `K` holds,
 when `L` has at most 200,000 such states with or without `K` (`refines.rs::UNIVERSE_TV`; the
@@ -1254,7 +1254,8 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   `.fair` in the deep embedding (Lean decides `H`'s properties under `WF_vars(Next)` alone),
   a property of `H` with a comparison of two entities' columns in the Lean comparison (outside
   the deep fragment, so a pair whose `H` has one is not compared), computed columns, and maps of `H`'s
-  propositions, split use cases and events, and of the clock (a read of `now` in either model is refused). Of the invariant (R6): a condition across
+  propositions, split use cases and events, of a split use case of `L` to a step of `H`, and of
+  the clock (a read of `now` in either model is refused). Of the invariant (R6): a condition across
   two entities; the variant and the side conditions of the liveness transfer checked per action
   on the invariant (Lemma P3 with `I`) rather than on the search, so that liveness, too,
   transfers for any number of rows; the transfer of `H`'s `after` assertions and temporal
@@ -1268,8 +1269,6 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   for any number of rows and z3 proves `H`'s rule.
 
 ## Open questions
-
-These are carried over from #683.
 
 - **How general is `f`?** Projection only, or computed columns, such as "Placed iff an ack was
   received"? R1 to R15 hold for any `f`; only P1 to P3 need a projection. A computed column
@@ -1286,5 +1285,5 @@ These are carried over from #683.
   Definition R. Whether the checker should describe it that way, and share one check, is
   open.
 - **Codegen.** The low-level model could drive conformance tests of the protocol
-  implementation (#590), with `H` as the oracle through `f`: R4 says every trace the tests
+  implementation, with `H` as the oracle through `f`: R4 says every trace the tests
   observe must map to a trace of `H`.
