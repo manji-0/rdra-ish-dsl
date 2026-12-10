@@ -10,7 +10,7 @@ generators, and the language server. So a fault here is a common-mode fault in t
 [README.md, Residual risks](./README.md#residual-risks): the engines would agree on it, and no
 comparison between them would show it. The guarantees below are what stands against that.
 
-This document describes main at `045e7b0c`. Code is cited as `file.rs::symbol`, relative to
+This document describes main at `585c91ab`. Code is cited as `file.rs::symbol`, relative to
 `crates/rdra-ish-syntax/src/` unless the path starts with `tests/` (the crate's
 `crates/rdra-ish-syntax/tests/`), `cli/` (`crates/rdra-ish-cli/`), `lsp/`
 (`crates/rdra-ish-lsp/`) or `core-root/` (`crates/rdra-ish-core/src/`).
@@ -158,8 +158,8 @@ is never tried on an input the earlier one accepts. The choices whose order matt
 each is safe:
 
 - `item`: `property` comes before `instance` and `predicate`. `property` is a keyword, so neither
-  could read it, but the order also keeps `removed` before `predicate`, so a removed word is
-  never read as a predicate name.
+  could read it. A removed word is never read as a predicate name: `parser.rs::predicate_call`
+  takes no word with a migration hint as its name, and `removed` reports the hint.
 - `arg`: a comparison needs an operator after its first operand, a transition needs `->`, a card
   needs `:`, and a mark needs `.in_run(` or `.raised(`. A plain reference is tried only after all
   four fail, and `INT` last, so `1:N` is a card and `1 -> 2` is no argument at all.
@@ -207,7 +207,10 @@ calls, so an empty `in ()` or an `offset` written there, as in
 `property P eventually(...).global(E.c == E.c + 1)`, is a parse error
 (`parser/tests.rs::an_empty_set_names_the_missing_values`, `::an_offset_outside_sets_is_an_error`).
 The grammar conformance test asks for a side-condition error only of an input the parser
-rejects, so these unit tests, not it, hold the side conditions on every place they apply.
+rejects, so these unit tests, not it, hold the two side conditions, on an input or more for each of these places:
+a predicate's arguments and chain arguments, a property's formula and its `.global(...)`, and
+`@check(...)`. Neither has an input for `@derived(...)` or for another chain call of a
+property, which the two functions read as well.
 
 A call in a legacy form that `legacy_predicate` rewrites is rewritten to its current form in the AST as well, so the rest of the
 file is read as meant (claim S6).
@@ -438,7 +441,8 @@ limit reports it. ∎
 **(a), no panic.** These are the sites that `parse` and `format_source` reach where Rust or a
 library can panic, and why none fires. `format.rs` runs only on an AST that `parse(src)` returned
 without an error. Every span in that AST is a lexer span, or the span of a parser that starts
-with a token of its own: an item, a column, a variation value, a reference, a comparison, a
+with a token of its own: an item, a column, a variation value, a reference, a qualified column,
+a comparison, an offset, an arithmetic column expression, a
 mark, a chain call or a select item. By C1 such a span runs from the start of a consumed token
 to the end of a later one; it is never the end-of-input span `len..len + 1`. Its ends are
 therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span fact.
@@ -536,7 +540,7 @@ command on such a thread (`cli/src/lib.rs::on_tool_stack`). The language server 
 requests on one and runs its runtime's workers and blocking threads with the same size
 (`lsp/src/lib.rs::run_stdio`). The workers of exploration, of `verify`'s passes and of the proof
 start through `core-root/stack.rs::spawn_scoped`. The only threads with Rust's default stack read a child
-process's output line by line and walk no expression.
+process's output, line by line or a stream whole, and walk no expression.
 
 Why 256, and why 64 MiB: with the check disabled, an `and` chain overflows an 8 MiB stack in a
 debug build of `check` at between 2,000 and 2,500 operands, at most about 4 KiB per level.
@@ -566,7 +570,9 @@ two through `cli/src/session.rs::Session::load`), which refuses any error diagno
 errors; refusing to continue"). `check` stops before exploring ("the model did not load, so
 nothing was explored"), `refines` before checking, for its own model and for the one it refines
 ("the model did not load, so nothing was checked", `cli/src/refines_cmd.rs::loaded`), and `lint`
-lists the error and exits with a failure. `fmt` stops with the parse errors at the first file
+lists the error and exits with a failure; beside the error it still prints its coverage score,
+its stage readiness and the findings it computes on the best-effort model
+(`core-root/lint/mod.rs::lint_issues`). `fmt` stops with the parse errors at the first file
 `format_source` refuses (`cli/src/fmt_cmd.rs::run_fmt`).
 
 **Evidence.** P-full (above, a reading of the code). R: every run refuses on a syntax error.
@@ -580,6 +586,16 @@ print `ok`.
 **Claim.** For every AST `a` that `parse` returns without an error, `parse(format_ast(a))` returns
 no error and an AST equal to `a` up to source spans and the order of `bare_values`. `format_source`
 is idempotent on every input it accepts.
+
+The code departs from the first sentence on two inputs, which the generator below does not
+draw (it sets no field source, and each slot once, quoted). (1) An `input` or `derived` clause on an instance of a kind other than `field` is kept as
+the field source (`metadata.rs::Metadata::collect`, `Slot::FieldSource`) and printed as
+`source` (`format.rs::format_field_metadata`), which such a kind reads back as a requirement's
+source (`Slot::Source`): `actor A "A"` with `input x` prints `source x`, another AST. (2) A
+slot that holds one value keeps the last clause written for it, while every value written
+without quotes keeps its `bare_values` entry: `requirement R "R"` with `priority a` and then
+`priority b` prints `priority b` alone, whose AST has one `bare_values` entry where the parsed
+one has two.
 
 **Argument.** The printer writes each production in the form the grammar reads, with every
 operand of `and`, `or` and `not` in parentheses, every string between quotes, and each choice
@@ -640,15 +656,22 @@ one call whose second argument keeps an `offset`.
 A planted fault, a trailing comma allowed in `in (...)`, is caught. Points of the grammar the
 test holds this document to: a cardinality side `1` is an integer token, not a word; `in (...)`
 and a column's type arguments take no trailing comma and may be empty; `PATHWORD` admits
-`property`. `::a_side_condition_names_its_rule_when_more_input_follows` holds the side
-conditions that are a `validate` to their own message when more input follows (see "Side
-conditions").
+`property`. `::a_side_condition_names_its_rule_when_more_input_follows` holds seven cases of the
+side conditions that are a `validate` (those of `chain`, `@end`, `Enum` and a quoted `@check`)
+to their own message when more input follows (see "Side conditions").
 
 ### S6: a legacy form is named and read as its current form
 
-**Claim.** A predicate call in a legacy form (`removed.rs::LEGACY_FORMS`) is an error that names
-the call in its current form, and for a form `legacy_predicate` rewrites (a `Detect::Predicate` row) the AST holds the call rewritten to that form (a rule without its entity whose conditions name none is kept as written, since no entity can be filled in), so the rest of
-the file is read as the user meant. At this commit every legacy form is removed. A form marked
+**Claim.** A predicate call in a legacy form `legacy_predicate` rewrites (a `Detect::Predicate`
+row of `removed.rs::LEGACY_FORMS`) is an error that names the call in its current form, and the
+AST holds the call rewritten to that form, so the rest of the file is read as the user meant.
+Such a call is kept as written, with an error that names the form to write, when the rewrite
+has nothing to fill in: a rule without its entity whose conditions name none, and a
+three-argument `maps_field` whose second argument is no reference or whose third names no
+column. A call under a removed predicate name (`uses`, `maps_to`, `writes`: `Detect::Keyword`
+rows) is an error with that word's hint (`removed.rs::migration_hint`) and builds no item, and
+a top-level `when(...)` is an error that names the `invariant` to write
+(`removed.rs::removed_when`) and is dropped from the AST. At this commit every legacy form is removed. A form marked
 deprecated would parse to the same rewritten call with a warning instead of an error, and
 `removed.rs` admits that status only for a form that a rewrite function handles.
 
@@ -690,6 +713,9 @@ warning path has no live case.
   matches the definitions at the top of "The grammar", but it is not verified.
 - **Comment order.** `format_source` keeps every comment, but a comment inside an item printed
   on several lines can move ahead of one that trails the item's first line.
+- **Metadata the print does not give back.** S4 fails on the two inputs its claim names: `input`
+  or `derived` on a kind other than `field`, which `fmt` writes as `source`, and a slot of one
+  value written twice whose overwritten value has no quotes. The generator of S4's test writes neither.
 - **Recovery.** The best-effort AST after an error is not specified. S3 makes it irrelevant to
   verdicts, since no command gives one when there is an error. It matters to the language server
-  only.
+  and to the findings `lint` prints beside the error.

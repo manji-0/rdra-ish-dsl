@@ -3,11 +3,12 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./semantics.md -->
 
-This document proves, in prose, the soundness theorem
-[lean-deep-compile.md](../design/lean-deep-compile.md) states for the local check
-(`proofs/lean/RdraIsh/Deep/Local.lean::check`): when the check accepts a model of the fragment
-`Core₀` and a built system, the built system's transition system is the model's, under an
-encoding of states, at every number of slots. The Lean proof follows it lemma by lemma; each
+This document proves, in prose, the soundness theorem of the local check
+(`proofs/lean/RdraIsh/Deep/Local.lean::check`, `LocalInit.lean::check_sound`), the check
+[lean-deep-compile.md](../design/lean-deep-compile.md) describes: when the check accepts a model of the fragment
+`Core₀` and a built system at a bound `β`, the built system's transition system is the model's
+at `β`, under an encoding of states. The Lean statement is about that one `β`
+(`check M T β = true` is its hypothesis), not about every number of slots. The Lean proof follows it lemma by lemma; each
 lemma names the definitions it reads.
 
 Later chapters extend it, each reducing a larger fragment to an earlier one:
@@ -16,7 +17,9 @@ Later chapters extend it, each reducing a larger fragment to an earlier one:
 [local-check-two-rows.md](./local-check-two-rows.md) (`Core₃ₐ`: steps that write two rows) and
 [local-check-splits.md](./local-check-splits.md) (`Coreₛ`: split use cases).
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. Rust paths are
+relative to `crates/rdra-ish-core/src/lifecycle/`, and a path that starts with `proofs/` is
+from the repository root.
 
 ## Contents
 
@@ -236,9 +239,12 @@ rows. The slots of `ι(i)` are `β.slots i` (C5), the rows of `i` in `s` too (`I
 
 Hence `enc` is an isomorphism between the reachable part of `Model.lts M β` and the reachable
 part of the built transition system, mapping each step's action to the built action of its
-name. The bound's slots enter only through `β.slots`; the check reads none of them beyond C5,
-so a model that passes at one number of slots and an Int range is held at every number of
-slots with that Int range, once C5 is checked at that bound.
+name. The theorem holds at each bound `β` the check accepts: `check M T β = true` is its one
+hypothesis (`LocalInit.lean::check_sound`, `LocalInj.lean::check_iso`). The check reads
+`β.slots` in C5 alone, and compares the rows of slot 0 (`oneRow`); the slots of `T`'s
+entities, which C5 holds to `β.slots`, also give `baseState` its values per var. The theorem is stated at one `β` and relates no
+two bounds: it does not carry a pass at one number of slots to another, where the built
+system is another `T`.
 
 *Proof of 1.* By C5 every var starts at base, so `TS.inits T` is one state: every existence var
 of a pre-existing entity present on each slot, every other existence absent, every column at its

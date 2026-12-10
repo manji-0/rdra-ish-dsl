@@ -5,7 +5,7 @@
 <!-- derived-from ../engine-agreement.md -->
 <!-- derived-from ../formal-verification.md#mapping -->
 
-This document describes main at `045e7b0c`.
+This document describes main at `585c91ab`.
 
 It states what assurance exists that the native verifier and TLC, reading the TLA+ module
 rdra-ish prints, give the same verdicts, and what kind of assurance each piece is. It owns
@@ -69,13 +69,13 @@ Write `dec` for it. The printer and the decoder are built from one
 
 **Print-time checks [runtime].** Every module `print`, `print_bound` and
 `print_state_models` write is checked before it is returned (`emit/tla/mod.rs::certified`),
-whether or not TLC will run it. `names.rs::TlaNames::faults` holds the names to the system:
+whether or not TLC will run it. `emit/tla/names.rs::TlaNames::faults` holds the names to the system:
 each item has a name and an optional one (a `Fair_` operator, a latch, the class var, a
 `Rep_` or `Succ_` table, `Rise`, an `<E>_vars` tuple) is there exactly where the system needs
 it (`Total`); each name is an identifier that is neither reserved nor a binder of the printer,
 and no two items share one (`Distinct`); each printed slot has a key of its own (`Keys`); and
 no two values of a var's domain print as one text (`Values`), so `dec`, which keeps one value
-per text, reads each value back as itself. On a reduced cone, `tables.rs::faults` parses the
+per text, reads each value back as itself. On a reduced cone, `emit/tla/tables.rs::faults` parses the
 class var's `TypeOK` range and `Init` set and each `Rep_`, `Succ_` and `Rise` line back from
 the module text, decodes each cell by its var's domain, and holds it to the `Reduction`
 (`classes`, `initial_classes`, `rep_value`, `class_moves`, `rises_from`). A module that fails
@@ -84,18 +84,18 @@ tool error; `export --kind tla` refuses to write it, and a debug or `shadow` bui
 `verify` prints `error[TlaPrintFault]: <module> [<clause>]: …` for each faulted clause of each module
 it printed (the clause's first fault and how many more), with or without TLC, and ends `tool_error`; under `--with-tlc` it starts no TLC
 run of a job or state model with a faulted module, whose run line says `tool_error (not run:
-…)` (`verify/tlc.rs::run_some`, `verify/state_models.rs::run_state_models`).
+…)` (`cli/src/verify/tlc.rs::run_some`, `cli/src/verify/state_models.rs::run_state_models`).
 
 **Decided [read].** A run is decided when its verdict is `ok` or `counterexample` (D23). TLC
 runs are read in two ways (`cli/src/tlc_output.rs`):
 
-- A cone run (`verify/tlc.rs::run_cfg`) gets `TlcRun::outcome`: `tool_error` when the
+- A cone run (`cli/src/verify/tlc.rs::run_cfg`) gets `TlcRun::outcome`: `tool_error` when the
   trace read-back failed, else `counterexample` when TLC printed any violation (a temporal
   violation counts even without its lasso), else `ok` when TLC exited successfully and
   printed its success line, else `tool_error`. The one exception is a safety cone the native
   checker counted past `TLC_CONE_STATES` (4,294,967,295, `MOST_STATES`), or one checked in
   such a cone: it is `not decided` unless TLC printed a violation first (below).
-- A whole-model run (`verify/tlc.rs::run_whole`) that was killed at the time budget or the
+- A whole-model run (`cli/src/verify/tlc.rs::run_whole`) that was killed at the time budget or the
   state cap gets `TlcRun::verdict` instead: decided when TLC had already printed its success
   line, or violations whose temporal ones all end in a lasso; otherwise `not decided`. A
   whole-model run that was not killed gets `TlcRun::outcome`.
@@ -196,13 +196,13 @@ argument for step 3 needs an invariant of the builder: no action writes one `(va
 with a multi-target `Transition` and also an `Assign` after it or a `Choose` before it
 ([Effects](#per-construct-argument)). The build enforces it: an action that writes one slot
 twice fails with `ConflictingEffects` (`Action::slots_written_twice`, checked by
-`build/mod.rs::Builder::one_write_per_slot`, which `Builder::finish` calls; corpus case
+`core/build/mod.rs::Builder::one_write_per_slot`, which `Builder::finish` calls; corpus case
 `safety_created_set_beside_transitions`). The argument also needs that no two params of one
 action that can bind one slot write the same variable there with values that can differ, and
 the build enforces that too (`ConflictingEffects`,
-`build/syntax.rs::TransitionSystem::shared_slot_writes`; [Effects](#per-construct-argument)). For an addition
+`core/build/syntax.rs::TransitionSystem::shared_slot_writes`; [Effects](#per-construct-argument)). For an addition
 (`sets(UC, E.c == E.c + k)`) the argument needs the guard that keeps the sum in the Int range,
-which the builder puts on the action with the effect (`build/sets.rs::Builder::add_effects`;
+which the builder puts on the action with the effect (`core/build/sets.rs::Builder::add_effects`;
 corpus case `z3_offset_at_the_top`). Steps 1 and 2, and step 3 per binding on unreduced
 cones, are also checked as graph equality on every sample cone that fits the comparison's
 cap, with edges compared with their params ([Sample comparison](#the-sample-comparison));
@@ -213,7 +213,7 @@ action and by verdict comparison only.
 
 **Variables and domains [paper; test].** Each variable of D2 prints as one TLA+ variable,
 a function over `<E>_Ids == 1..n_E` (or a scalar for `now`), and its domain prints through
-`mod.rs::render_value` and `domain_set`. `render_value` is injective on each domain: the
+`emit/tla/mod.rs::render_value` and `domain_set`. `render_value` is injective on each domain: the
 three existence values, Enum values as quoted names, Bool as `TRUE`/`FALSE`, nullable Enum
 and Bool as strings with `"<null>"` first (no Enum value can be spelled `<null>`, since a
 value is an identifier), a `Domain::Nullable` column as `"null"` or `"present"`, nullable Int
@@ -221,35 +221,35 @@ as `-1` then `0..m`, owners as slot `+1` with `0` for an unlinked optional key. 
 bijection on `TypeOK` valuations (step 1).
 `TypeOK` is an `INVARIANT` of every cfg `verify` and the comparison check (all print modes
 but `Explore`, which lists no invariant), so a step of `𝓜` that leaves the domain would
-be reported by TLC [assumed: TLC]. The test `engine_equivalence.rs::tla_names_cover_every_slot`
+be reported by TLC [assumed: TLC]. The test `cli/tests/engine_equivalence.rs::tla_names_cover_every_slot`
 checks the naming; the graph comparison checks `dec` on every reached state [test].
-Slot `s` of a variable is the TLA+ key `name[s + 1]` (`names.rs::TlaNames::canon`, which
+Slot `s` of a variable is the TLA+ key `name[s + 1]` (`emit/tla/names.rs::TlaNames::canon`, which
 the decoder's key table inverts), and `<E>_Ids` is `1..n_E`, so the quantifier
-`\E p \in <E>_Ids` ranges over exactly the slots of D7. (`pred.rs::at` only names a
+`\E p \in <E>_Ids` ranges over exactly the slots of D7. (`emit/tla/pred.rs::at` only names a
 parameter `p<n>` or a bound variable `b<n>`; the `+ 1` lies in the value range `1..n_E`.)
 
-**Init [paper].** `module.rs::init` prints, for each variable outside the reduced part: the
+**Init [paper].** `emit/tla/module.rs::init` prints, for each variable outside the reduced part: the
 class variable's initial classes; `Exists` at `present` on a pre-existing entity and at
 `absent` otherwise; and the base value under `Start::Base`, the whole domain under
-`Start::Any`, the slot itself under `Start::Identity`. `explore/moves.rs::initial_states`
+`Start::Any`, the slot itself under `Start::Identity`. `core/explore/moves.rs::initial_states`
 applies `Start` only on pre-existing entities, while `init` applies it to every entity. The
-two agree because `build/vars.rs` sets `Start::Any` or `Start::Identity` only on a variable
+two agree because `core/build/vars.rs` sets `Start::Any` or `Start::Identity` only on a variable
 of a pre-existing entity (variation columns under `Birth::PreExisting`; owners when
 `child_pre`). That is an invariant of the builder, not a check in the printer. The product
 of independent choices in D4 is the TLA+ function set `[ids -> set]`. Hence step 2.
 
-**Actions and bindings [paper].** `module.rs::action` prints one operator per action with
+**Actions and bindings [paper].** `emit/tla/module.rs::action` prints one operator per action with
 parameters `p0 …`, and `next` prints `\E p0 \in <E>_Ids, … : A(p0, …)`. The parameter
 conjuncts follow D7: `New` is `FirstAbsent(ex, p)`, defined as "`ex[p]` is absent and every
 lower slot is not", which is the lowest absent slot; `Existing`, `Parent` and `Triggered`
 require `present`; `Earlier` has no conjunct, and its run-mark guard selects the slot,
-present or not, as D7 says. Guards print through `pred.rs::Ctx::pred`; guards that read the
+present or not, as D7 says. Guards print through `emit/tla/pred.rs::Ctx::pred`; guards that read the
 successor are printed after the assignments and `UNCHANGED`, which matters only for TLC's
 left-to-right evaluation, not for the meaning of the conjunction.
 
 **Effects [paper; read for the multi-target cases; the effect-order invariant enforced by the build].**
-`module.rs::effects` folds the effects into one `v' = [v EXCEPT …]` per written variable and
-`UNCHANGED` for the rest, and `moves.rs::each_successor` applies them to a copy of the
+`emit/tla/module.rs::effects` folds the effects into one `v' = [v EXCEPT …]` per written variable and
+`UNCHANGED` for the rest, and `core/explore/moves.rs::each_successor` applies them to a copy of the
 pre-state. The fold is per `(var, param)`: the printer writes one
 `v' = [v EXCEPT ![p0] = …, ![p1] = …]` with the params in ascending order, and the native
 step writes by slot in effect order. If two params of one action bound one slot and both
@@ -257,7 +257,7 @@ wrote `v`, TLA+'s `EXCEPT` would keep the higher param's value and the native st
 effect's, and on a delete the printer resets only the deleted param's entries while the
 native step drops every choice keyed by that param. Neither `candidate_slots` nor
 `bindings_for` keeps two params of one entity apart, so the build checks it
-(`build/syntax.rs::TransitionSystem::shared_slot_writes`, called by
+(`core/build/syntax.rs::TransitionSystem::shared_slot_writes`, called by
 `Builder::one_write_per_slot`): an action two of whose params of one entity can bind one slot
 and write one variable there fails with `ConflictingEffects`, unless both writes are one
 literal, which `EXCEPT` and the native step give alike in either order. oidc-auth's
@@ -296,7 +296,7 @@ carries `m = k` with `k` not `m`'s base. Case by case:
   or the pre-state value, since `prev` is the pre-state when the slot held a `Choose`). On a
   state whose current source has two or more targets, all four orders agree. The no-match
   case cannot arise in an action built from `transitions`, whose `TransitionFrom` pre-guard
-  holds the column at a source. The post-guards (`build/transitions.rs::arm_guards`: one guard
+  holds the column at a source. The post-guards (`core/build/transitions.rs::arm_guards`: one guard
   per `Transition` or `Choose` effect that has a `.when` arm or value) filter the successors
   the same way in both engines, so they reconcile the two effect readings only when they leave
   a single value: when both the `Choose` and the `Transition` carry such guards, both engines
@@ -309,7 +309,7 @@ carries `m = k` with `k` not `m`'s base. Case by case:
   `transitions` of one created row's column in one use case) included.
 - `Transition` with an offset (`sets(UC, E.c == E.c + k)`, or `- k`): the effect carries
   `offset: Some(k)` beside its arms, which are `v -> v + k` for each value `v` of the column
-  whose sum the Int range holds (`build/sets.rs::Builder::add_effects`), so every source has
+  whose sum the Int range holds (`core/build/sets.rs::Builder::add_effects`), so every source has
   one target. The native step reads the arms: a matching arm writes `v + k`, and a value
   with no arm would leave the slot. The printer does not print the arms: it writes
   `c' = [c EXCEPT ![p] = c[p] + k]` (`c[p] - j` for `k = -j < 0`), an expression as an
@@ -328,9 +328,9 @@ carries `m = k` with `k` not `m`'s base. Case by case:
   verdicts only [test]. No sample and no `bfs_and_tlc_*` fixture has an offset, so no graph
   comparison sees one.
 - `Delete`: both reset `Exists` to `deleted` and every column of `decl.columns` to base,
-  and keep owners (D8). Both drop a choice on the deleted slot (`moves.rs` retains only
+  and keep owners (D8). Both drop a choice on the deleted slot (`core/explore/moves.rs` retains only
   choices on other params; the printer overwrites the slot with the base value).
-- `Tick`: the action's guard `now < m` is an ordinary guard (`build/vars.rs`), and the
+- `Tick`: the action's guard `now < m` is an ordinary guard (`core/build/vars.rs`), and the
   effect prints `now' = now + 1`.
 
 Hence step 3 for unreduced systems, under the assumption about params stated above. Step 3
@@ -338,14 +338,14 @@ includes self-loops: a step whose successor equals its pre-state satisfies the a
 in both, and `vars' = vars` makes it a stuttering step in TLA+. That matters for fairness and
 `after` (below).
 
-**Predicates and null [paper; test].** `pred.rs` mirrors D5: quantifiers range over present
+**Predicates and null [paper; test].** `emit/tla/pred.rs` mirrors D5: quantifiers range over present
 slots; `Count` is `Cardinality` of the present slots that satisfy the body; `In`/`Not In`
 on a slot is `\in`/`\notin` of rendered values, and otherwise the disjunction of
 equalities. In `numeric`, `null` is `-1`, which lies outside `IntRange`; `=` and `#` compare
 it as a value, so `null` equals only `null` and differs from every number, as D5 says; an
 ordered comparison conjoins `x # -1` for each nullable operand, so `null` is never
 ordered. A slot index read as a number prints as `(p - 1)`, the slot itself, since a TLA+
-index is the slot plus one, as `expr.rs::compare` reads `Operand::Slot`. Non-numeric
+index is the slot plus one, as `core/expr.rs::compare` reads `Operand::Slot`. Non-numeric
 operands compare by rendered value, which is index equality because `render_value` is
 injective. An owner against a slot index is `owner = index`, where an unlinked owner `0`
 equals no index. The native side of these rules has Kani harnesses (`core/expr.rs`:
@@ -374,7 +374,7 @@ rejects.
 
 **Split use cases and run marks [paper; test].** The run mark is a variable like any
 other: `UC_1` guards it at `none` and sets `1`, `UC_i` binds the `Earlier` row by the mark, a row it is the first to write at `none`,
-and sets `i` or `none`, and a delete does not touch it in either engine (`build/vars.rs` puts
+and sets `i` or `none`, and a delete does not touch it in either engine (`core/build/vars.rs` puts
 only column and driven-comparison variables in `decl.columns`, which is what a delete resets).
 Tested by `bfs_and_tlc_agree_on_split_use_cases`, `…_on_a_guard_over_every_group`,
 `…_on_an_interleaving_between_two_steps`, and the corpus case `fair_split_use_case`.
@@ -387,7 +387,7 @@ what that cone's counterexample means is a question for the cone, not for agreem
 ([cones.md](./cones.md#safety-cones)). Tested by the corpus cases `fair_triggered_handler`,
 `fair_counted_exposes_lost_run`, `safety_counted_once_per_raise`, `safety_event_overflow`.
 
-**State rules [paper].** `module.rs::checks` prints each rule as `\A b … : (present …) =>
+**State rules [paper].** `emit/tla/module.rs::checks` prints each rule as `\A b … : (present …) =>
 (body)` (`closed`), the binding-over-present-slots reading of D16. A rule over an entity
 with no present slot holds vacuously in both.
 
@@ -397,7 +397,7 @@ last step of each variant. Because `UC(p)` is a predicate on state pairs, it hol
 the same steps as D17. `[A]_vars` is true on every step with `vars' = vars`, so neither TLC
 nor the native checker checks an `after` on a step whose successor equals its pre-state. The
 native checker skips that check explicitly (`core/explore/bfs.rs::Bfs::take` continues before
-`check_after` on `Probe::Loop`, which `explore/probe.rs::Probes::read` sets for a successor
+`check_after` on `Probe::Loop`, which `core/explore/probe.rs::Probes::read` sets for a successor
 equal to its source in every build, independent of `Probing`). D17 and the language
 reference state the exemption, and a last step that only stutters is reported as vacuous. The
 engines agree.
@@ -423,9 +423,9 @@ three places: outside the temporal operator for `always`, `eventually` and `lead
   reachable or the steps between them (step 5), and `P_seen[b]` at `s_k` equals
   `∃j ≤ k. trig_b(s_j) ∧ p_b(s_j)` by induction on `k`. Hence D19.
 
-`trig` is `present /\ link` (`module.rs::trigger`), D19's `trig_b`.
+`trig` is `present /\ link` (`emit/tla/module.rs::trigger`), D19's `trig_b`.
 
-**Fairness [paper; test].** For a property with `.fair(UC, …)`, `module.rs::fairness`
+**Fairness [paper; test].** For a property with `.fair(UC, …)`, `emit/tla/module.rs::fairness`
 prints, per action `a` of a listed use case, `\A κ : WF_vars(\E new : A_a(κ, new))`, the
 quantifier over the parameters that key a fair instance (`ParamRole::keys_fair_instance`)
 outside and the `New` parameters inside; when a scope keeps no action of the listed use
@@ -452,7 +452,7 @@ fairness quantified over a finite constant set is [assumed: TLC].
 
 **Reduced cones [test; no paper argument; the quotient tables are common-mode].** A cone
 reduced by its sub-lifecycle prints a class variable and tables computed in Rust
-(`module.rs::reduction`, `bits`, `rise_expr`): the observed values of each class's
+(`emit/tla/module.rs::reduction`, `bits`, `rise_expr`): the observed values of each class's
 representative, the class successors per action of the sub-lifecycle, and the `Rise` table
 from inputs and bits to the next class. TLC therefore explores the quotient as the Rust
 code computed it. Every print reads those tables back from the module text and holds them to
@@ -470,7 +470,7 @@ unreduced cone to a step of the printed reduced module. The sample comparison do
 checks with the unreduced cone's, through TLC on both
 ([Sample comparison](#the-sample-comparison)), but only on cones whose unreduced BFS fits
 its cap. TLC never checks a property under `WF_vars(Next)` on a reduced module: the `_WF`
-module is printed from the unreduced cone (`property_cone.rs::PropertyCone::bundle`), while
+module is printed from the unreduced cone (`cli/src/property_cone.rs::PropertyCone::bundle`), while
 the native `WfNext` run may run on the reduced cone, which is compared only through the
 final verdict ([§2](#2-the-agreement-rules)). A reduced safety cone's module does carry
 `WF_vars(Next)` when the cone keeps a liveness property (`emit/tla/mod.rs::print_with` adds it
@@ -489,15 +489,15 @@ invariants of `print_state_models`, which are one-sided by design (T6).
 
 | Step of T1 | Paper argument | Test | Assumed |
 |---|---|---|---|
-| 1, 2, 3 (states, init, steps) on unreduced systems | above; step 3 for multi-target transitions under the builder's effect-order invariant, which the build enforces (`ConflictingEffects`), for an addition under the range guard the builder puts on its action, and for every effect under the builder's rule, which the build enforces too, that no two params of one action that can bind one slot write one variable there with values that can differ | graph equality on every sample cone under 300,000 states, at 1 and 2 instances, edges with their params; the 36 `bfs_and_tlc_*` tests of `engine_equivalence.rs`; at run time under `--with-tlc`, the number of reachable states of each state-model cone TLC counts ([§2](#2-the-agreement-rules)) | TLC's `-dump dot` lists every edge, self-loops included |
+| 1, 2, 3 (states, init, steps) on unreduced systems | above; step 3 for multi-target transitions under the builder's effect-order invariant, which the build enforces (`ConflictingEffects`), for an addition under the range guard the builder puts on its action, and for every effect under the builder's rule, which the build enforces too, that no two params of one action that can bind one slot write one variable there with values that can differ | graph equality on every sample cone under 300,000 states, at 1 and 2 instances, edges with their params; the 36 `bfs_and_tlc_*` tests of `cli/tests/engine_equivalence.rs`; at run time under `--with-tlc`, the number of reachable states of each state-model cone TLC counts ([§2](#2-the-agreement-rules)) | TLC's `-dump dot` lists every edge, self-loops included |
 | 3 on reduced systems | none (not argued here) | graph equality on reduced sample cones, class moves by action alone; the reduced cone's violated set against the unreduced one's; on the 23 reduced corpus cones, every step of the unreduced cone a step of the reduced module or a stutter ([The reduction, step by step](#the-reduction-step-by-step)); at run time under `--with-tlc`, the number of reachable states of each reduced state-model cone TLC counts ([§2](#2-the-agreement-rules)) | the quotient tables (common-mode) outside the corpus |
 | 4, state rules and `after` | above, with D17's stuttering exemption | verdict and violated-set comparison on every compared cone; each TLC trace replayed through the native step relation | TLC |
 | 4, temporal properties and fairness | above | verdicts only: 23 `TEMPORAL_CASES` at 2 instances (under `-lncheck final`, [Batch JVMs](#batch-jvms)) and the corpus at each case's flags | TLC's liveness checking under quantified weak fairness |
-| 5, latch | above | verdicts only: `explored_along` (a `TEMPORAL_CASES` fixture) and the corpus case `safety_precedes_latch`. The graph comparison prints `PrintMode::Safety` modules, which declare no latch (`mod.rs::checked_properties` checks no property in that mode), so it never sees one | |
+| 5, latch | above | verdicts only: `explored_along` and the sample `order_stability.rdra` (both in `TEMPORAL_CASES`) and the corpus case `safety_precedes_latch`. The graph comparison prints `PrintMode::Safety` modules, which declare no latch (`emit/tla/mod.rs::checked_properties` checks no property in that mode), so it never sees one | |
 
 [read] Step 3 is checked per binding: the graph comparison prints the cone with one `Next`
 disjunct per binding (`tla::print_bound`), TLC names each edge after it, and edges compare as
-`(from, to, action, params)` (`engine_equivalence.rs`, `type Move`). A class move of a
+`(from, to, action, params)` (`cli/tests/engine_equivalence.rs`, `type Move`). A class move of a
 reduced cone prints with no params, so its edges compare by action alone.
 
 ## 2. The agreement rules
@@ -510,23 +510,23 @@ reduced cone prints with no params, so its edges compare by action alone.
 
 - a safety cone: the two verdicts, and when both are `counterexample`, the set of checks
   each run violates, TLC's read by replaying each TLC trace (`tlc_replay::explain_violation`);
-- an `Explored` property (`stable`, `unchanged`, `precedes`): the final verdicts, the
+- an `Explored` property (`stable`, `unchanged`, `precedes`; T4): the final verdicts, the
   whole-model run's where a cone left the property open;
 - a property cone: each run in `Native::runs` against the TLC run on the same system
   (`RunOn`: property, graph, fairness), then the final verdicts. For a liveness property
-  whose `Plain` run on a reduced cone finds a counterexample that needs the `_WF` run, `native.rs::Plain::of`
+  whose `Plain` run on a reduced cone finds a counterexample that needs the `_WF` run, `cli/src/verify/native.rs::Plain::of`
   first runs `ComponentRun::decide_liveness_reduced` on the
   reduced cone (every class that can loop taken as a stop; A15), and when that returns
   `Holds` or `Violated`, `native_property_after` records it as the native `WfNext` run.
   TLC's `WfNext` run is always the `_WF` module, which `PropertyCone::bundle(ConeRun::WfNext)`
-  prints with `PrintMode::Property` from the unreduced cone (`verify/jobs.rs`). That native
+  prints with `PrintMode::Property` from the unreduced cone (`cli/src/verify/jobs.rs`). That native
   run, printed `WF_vars(Next) on the reduced cone (native only)`, meets no TLC run and is
   compared only through the final verdict ([Scope](#what-agreement-can-show)).
 
 `differ` treats a pair as a disagreement when both are `Some`, they differ, and neither is
 `ToolError`. Each disagreement prints `error[EngineDisagreement]` and makes the run's
 `result:` `tool_error` (`cli/src/verify/mod.rs`). State models are compared separately
-(`state_models.rs::state_model_disagreements`, one-sided for deadlocks).
+(`cli/src/verify/state_models.rs::state_model_disagreements`, one-sided for deadlocks).
 
 **The size of each state-model graph [runtime; paper].** On each `StateModel_` module,
 `state_model_disagreements` also compares TLC's count of distinct states with BFS's, and a
@@ -548,15 +548,15 @@ to (3) hold, on the reduced step too, `dec` is a bijection between the two reach
 and the counts are equal; a difference shows that T1 fails for this module, that BFS or TLC
 missed or added states, or that a count was misread. Equal counts do not show equal graphs.
 
-**Every TLC trace replays [runtime].** `compare.rs::unreplayed` replays every trace of the TLC run
-each job reports, whatever the native verdict (a safety cone's one-worker run and its reruns; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran), and a job with one that does not replay prints
+**Every TLC trace replays [runtime].** `cli/src/verify/compare.rs::unreplayed` replays every trace of the TLC run
+each cone, property or whole-model job reports, whatever the native verdict (a safety cone's one-worker run and its reruns; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran; a state model's run is read without its traces), and a job with one that does not replay prints
 `error[EngineDisagreement]` and ends `tool_error`.
 
 **Caps are asymmetric [read].** Native cone runs stop at `--max-states` or the memory limit,
-never at the time budget: the cone `Caps` that `verify/mod.rs` builds carry no deadline, and
+never at the time budget: the cone `Caps` that `cli/src/verify/mod.rs` builds carry no deadline, and
 the only `.until(…)` in `verify/` is `WholeRun::caps`, which only whole-model runs use
 (`Native::capped` says "stopped at the state cap (--max-states) or the memory limit"). TLC
-cone runs have no cap of their own: `verify/tlc.rs::run_cfg` runs TLC to the end, and only
+cone runs have no cap of their own: `cli/src/verify/tlc.rs::run_cfg` runs TLC to the end, and only
 whole-model runs (`run_whole`) are killed at the budget or the state cap. So a native cone
 run can stop where TLC's run of the same module decides. The one bound runs the other way: a
 safety cone the native checker counted past `TLC_CONE_STATES`, which only the symbolic engine
@@ -572,13 +572,13 @@ count before TLC's cone runs end (one decided on its value classes, by its havoc
 variable that replaces the limit): not run at 600, `ok` at 601.
 `::tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker` (main only) runs a
 cone of 9,663,774,721 states at the default limit, and patent-ops with the limit at 100,000
-for a cone checked in one past it. `verify/tlc.rs::fault_tests::a_run_stopped_past_the_limit_keeps_the_violation_it_printed`
+for a cone checked in one past it. `cli/src/verify/tlc.rs::fault_tests::a_run_stopped_past_the_limit_keeps_the_violation_it_printed`
 (unix only) kills a stand-in TLC that has printed a violation and reads the run as a
 counterexample.
 
 **Decided against undecided [read].** Rule 1 says `not decided` from either engine is no
 disagreement. The code keeps it for final verdicts, where `Decision` maps `Undecided` to
-`None`, and per run: `verify/native.rs::Answer::outcome` maps `Answer::Stopped` to `None`, so a
+`None`, and per run: `cli/src/verify/native.rs::Answer::outcome` maps `Answer::Stopped` to `None`, so a
 native run stopped at a cap is recorded in `Native::runs` as not decided and compared with
 nothing. This holds for every push into `Native::runs` (the `Plain` and `Full` runs of
 `native_property_after` and its unreduced `WfNext` run, the `Plain` run of
@@ -587,7 +587,7 @@ reduced `WfNext` run records no entry when undecided.
 
 **The corpus harness's own reading [read].** In `cli/tests/engine_corpus.rs::check_case`,
 rule 2 (`rule_2`) fails a native `Cone_` line without TLC's line for the same module when the
-header gives its checks a TLC verdict, and rule 8 (`rule_8`) fails a check the plain run
+header gives its checks a TLC verdict, and rule 8 (`rule_8`, T10) fails a check the plain run
 decides and the symmetric run does not decide the same way, `not decided` included;
 `rule_2_fails_a_tlc_line_the_header_expects_and_the_run_lacks` and
 `rule_8_fails_a_check_symmetry_leaves_undecided` test both on canned output. Rule 1 in the
@@ -669,7 +669,7 @@ than the translator once for all inputs.
 - **Cannot detect.** Temporal properties (not printed in `PrintMode::Safety`); anything at
   3 or more instances; any cone of the 26 at 2 instances.
 
-`a_property_cone_decides_what_the_whole_model_decides` (T3) runs the property ladder on 23
+`a_property_cone_decides_what_the_whole_model_decides` (T3; release jobs) runs the property ladder on 23
 `TEMPORAL_CASES` (7 sample files and 16 inline fixtures), at 2 instances, each run of each
 property against TLC's run of the same module, and the cone's final verdict against the whole
 model's TLC verdict. It compares verdicts, not graphs. Its native `WfNext` run is always
@@ -679,7 +679,10 @@ model's TLC verdict. It compares verdicts, not graphs. Its native `WfNext` run i
 `cap_memory_limit`; the `cone_reduced_*` cases are written for A15). That
 `cone_reduced_no_loop_capped` reaches `decide_liveness_reduced` is held by its header: under
 its `--max-states 300` the case is `ok` only through the reduced `_WF` run, and the corpus
-harness fails it otherwise. No test names the function for this case.
+harness fails it otherwise. No test asserts that `verify` calls the function on this case;
+`cli/tests/engine_corpus.rs::a_reduced_wf_next_run_decides_what_the_unreduced_one_decides` calls it, under
+`Caps::VERIFY`, on every liveness property of a corpus case whose cone reduces, and fails when
+it answers holds or violated and the unreduced cone's `WfNext` run answers otherwise.
 
 ### `verify --with-tlc` on the sample roots
 
@@ -687,7 +690,7 @@ harness fails it otherwise. No test names the function for this case.
 `formal-verify` job runs TLC beside the native checker on the six roots that have a
 `VERIFY_FALLBACK` cone (clinic-ops, patent-ops, food-permit-ops, insurance-claim-ops,
 oidc-auth, microblog-oidc) and on every `verify` header line with flags, at each root's
-header bounds; `engine_equivalence.rs::every_fallback_root_runs_tlc_in_formal_verify` fails
+header bounds; `cli/tests/engine_equivalence.rs::every_fallback_root_runs_tlc_in_formal_verify` fails
 when a root with such a cone is missing from `scripts/tlc-roots.txt`. These roots' temporal
 properties are compared with TLC only here. It is held to the run-time rules of
 [§2](#2-the-agreement-rules).
@@ -704,9 +707,9 @@ TLC on those 13 cones at 2 instances, not even as a verdict comparison.
 
 The other five roots' 13 fallback cones run at the default 2 instances here, but by the code
 only the 5 that are cones of invariants or `after` assertions get a TLC run: `verify` gives
-an entity target no TLC safety job (`verify/jobs.rs::cone_jobs`), and runs an entity cone's
+an entity target no TLC safety job (`cli/src/verify/jobs.rs::cone_jobs`), and runs an entity cone's
 state models under TLC only when its BFS completed within `STATE_MODEL_TLC_STATES`
-(100,000) states (`verify/bfs.rs::state_model_cones`), which a fallback cone, past 300,000
+(100,000) states (`cli/src/verify/bfs.rs::state_model_cones`), which a fallback cone, past 300,000
 states at 2 instances, does not. So the 8 entity cones among the 13 meet TLC at 1 instance
 only, in `engine_equivalence`, unless one has the same variables as an invariant or `after`
 cone of the run, whose TLC job then explores the same module. Which of the 8 do is open; the
@@ -720,18 +723,18 @@ properties, at 2 or 3 instances, and compares `verify --deny-undecided` reduced 
 unreduced. With `--with-tlc` both runs also run TLC, and a seed with
 `error[EngineDisagreement]` is listed as `disagreed`. In CI, a pull request runs the 522 seeds
 of `scripts/reduction-diff-pr-seeds.txt` without TLC, and main runs 45 fixed seeds with TLC,
-some at 3 instances (`ci.yml`, the `formal-verify` job). The runs fail when they compare or
+some at 3 instances (`.github/workflows/ci.yml`, the `formal-verify` job). The runs fail when they compare or
 reduce fewer seeds than a floor (`--min-compared 500 --min-reduced 200` on a pull request,
 `40` and `20` on main); a comment there records 284 and 33 seeds that reduce a cone. TLC
 therefore sees 45 random models per main run, the same 45 each time. The generator draws no
 `Count` predicate (A11), so count predicates get no random coverage. Counted triggers have a
-generator mode, `reduction-diff.py --counted` (`.counted(k)` with `k` of 1 or 2 on every
+generator mode, `scripts/reduction-diff.py --counted` (`.counted(k)` with `k` of 1 or 2 on every
 event's `triggers` line), which no workflow passes.
 
 The first generator rarely draws a param on a stub (claims row
 [A8](./claims.md#a-cones-of-influence-and-reductions)): of the 522 pull-request seeds, one binds a
 fold's `Triggered` param on a stub and none a rise's; of the 45 main seeds, none. A second
-generator, `reduction-diff.py --stubs`, draws cones that reduce with a folded S action's
+generator, `scripts/reduction-diff.py --stubs`, draws cones that reduce with a folded S action's
 `Triggered` param on a stub and a rise's `Parent`, `Existing` or `Triggered` param on one,
 nested reductions among them. A pull request and main both run 95 of its seeds without TLC, and the
 `shadow` job runs 30 of them with S up to `H`. The runs fail when fewer seeds than a floor
@@ -805,7 +808,7 @@ not only by verdict. [read] for the description; what a pass shows is [test].
     operator". So A15's `WF_vars(Next)` argument is not checked here.
   - A cone whose `C` TLC cannot explore. The check runs on the corpus only: not on the
     samples' reduced cones (the 33 `VERIFY_REDUCED_ONLY` cones among them), nor on the
-    `reduction-diff.py` seeds, which run `verify` through the CLI, and the CLI prints no
+    `scripts/reduction-diff.py` seeds, which run `verify` through the CLI, and the CLI prints no
     refinement module.
   - A shape no corpus case has, the limit of [the corpus](#the-corpus).
 
@@ -840,14 +843,14 @@ bears on the test harness only: `verify --with-tlc` does not use batch JVMs.
   `RDRA_TLC_BATCH=twice` compares two process runs the same way, and `RDRA_TLC_BATCH=0` runs
   every job as a process. The `#[ignore]`d `recorded_tlc_runs_are_the_same_in_a_batch_jvm`
   replays recorded `verify` runs the same way, by hand.
-- **In CI.** The main-only `tlc-batch-both` job of `ci.yml` runs `engine_equivalence` under
+- **In CI.** The main-only `tlc-batch-both` job of `.github/workflows/ci.yml` runs `engine_equivalence` under
   `RDRA_TLC_BATCH=both` (scheduled or by hand, never on a pull request).
-  `RDRA_REQUIRE_TLC_BATCH=1` (`engine_equivalence.rs::assert_batch_ran`) fails the test unless
-  some job was answered in a batch JVM and the pool stayed sound (`tlc_batch.rs::Pool::sound`):
+  `RDRA_REQUIRE_TLC_BATCH=1` (`cli/tests/engine_equivalence.rs::assert_batch_ran`) fails the test unless
+  some job was answered in a batch JVM and the pool stayed sound (`cli/src/tlc_batch.rs::Pool::sound`):
   every lost job was one past the time limit, and the pool switched to processes for no other
   reason.
 
-Every TLC run `engine_equivalence.rs::run_tlc_on` starts, batched or a process, passes
+Every TLC run `cli/tests/engine_equivalence.rs::run_tlc_on` starts, batched or a process, passes
 `-lncheck final` (`LIVENESS_AT_THE_END`); that includes every cone, state-model and property
 run of the comparisons. Every replay of `recorded_tlc_runs_are_the_same_in_a_batch_jvm` passes
 it too.
@@ -865,7 +868,7 @@ leaves those runs unchanged is likewise assumed (TLC).
 
 ### Mutation run
 
-`cargo mutants` (T15) runs by hand only (`mutants.yml`, `workflow_dispatch`), in two
+`cargo mutants` (T15) runs by hand only (`.github/workflows/mutants.yml`, `workflow_dispatch`), in two
 configurations; how to start one and read its summary is in
 [engine-agreement.md, "Mutation run"](../engine-agreement.md#mutation-run). The kill rate is
 the caught and timed-out mutants over the viable ones (all but `unviable`).
@@ -884,7 +887,7 @@ the caught and timed-out mutants over the viable ones (all but `unviable`).
   `z3` on `PATH` (`RDRA_REQUIRE_TLC=1`, `RDRA_REQUIRE_Z3=1`) by the corpus, the unit tests of
   the TLC output reader, the comparison and the TLC driver, and the `verify_cli` tests that
   run TLC beside the native checker, as the config's `additional_cargo_test_args` filters
-  name them. `verify/tlc.rs` itself is not mutated, and `rdra-ish-emit`'s own tests are left
+  name them. `cli/src/verify/tlc.rs` itself is not mutated, and `rdra-ish-emit`'s own tests are left
   out: their snapshots fail on any change to the printed text, which says nothing about
   whether agreement catches it. This is the configuration that measures how well agreement
   catches a fault on the TLC side. No run of it has completed, so it has no kill rate.
@@ -897,8 +900,8 @@ of its commit):
 | [45212589802](https://github.com/manji-0/rdra-ish-dsl/actions/runs/45212589802) | `b0f593ba` | 2026-11-23 | 251 | 137 | 2 | 70 | 42 | 139 of 209, 66.5% |
 | [46034352562](https://github.com/manji-0/rdra-ish-dsl/actions/runs/46034352562) | `6f2d29a1` | 2026-11-27 | 298 | 147 | 4 | 89 | 58 | 151 of 240, 62.9% |
 
-The missed mutants by file (`cone.rs`, `explore/liveness.rs`, `verify/native.rs`,
-`property_cone.rs`): 27, 26, 12 and 5 in the first run; 32, 38, 17 and 2 in the second.
+The missed mutants by file (`core/cone.rs`, `core/explore/liveness.rs`, `cli/src/verify/native.rs`,
+`cli/src/property_cone.rs`): 27, 26, 12 and 5 in the first run; 32, 38, 17 and 2 in the second.
 
 Mutation analysis in the sense of DeMillo, Lipton and Sayward (1978) reports the fraction of
 non-equivalent mutants killed; the recorded rates count every viable mutant, equivalent ones
@@ -925,13 +928,13 @@ included, so they are lower bounds on that fraction.
 <!-- derived-from ../engine-agreement.md#kani-harnesses -->
 
 **Kani (T13) [read].** There are 34 `#[kani::proof]` harnesses, all in `core`: two in
-`expr.rs` (the comparison of D5), three in `types.rs` (the value encoding of the domains), five in `explore/store.rs`, three in `explore/segments.rs`,
-four in `explore/packing.rs`, one in `explore/arena.rs`, four in `explore/table.rs`, one in
-`explore/symmetry/mod.rs`, one in `prove/encode.rs` (the z3 encoding of a choice), six in
-`cone.rs` (the read set of a predicate and the cells it reads), four in `reduce/fold.rs` (the fold bit of Lemma 6, a node fold's among them). Bounded model checking (CBMC, as Kani uses it) proves each
-statement for every input up to its bound. For agreement, the two `expr.rs` harnesses
-matter: they fix the native reading of null and ordering that `pred.rs::numeric` must
-mirror. Nothing ties `pred.rs` to them except tests. No harness concerns the printer, the
+`core/expr.rs` (the comparison of D5), three in `core/types.rs` (the value encoding of the domains), five in `core/explore/store.rs`, three in `core/explore/segments.rs`,
+four in `core/explore/packing.rs`, one in `core/explore/arena.rs`, four in `core/explore/table.rs`, one in
+`core/explore/symmetry/mod.rs`, one in `core/prove/encode.rs` (the z3 encoding of a choice), six in
+`core/cone.rs` (the read set of a predicate and the cells it reads), four in `core/reduce/fold.rs` (the fold bit of Lemma 6, a node fold's among them). Bounded model checking (CBMC, as Kani uses it) proves each
+statement for every input up to its bound. For agreement, the two `core/expr.rs` harnesses
+matter: they fix the native reading of null and ordering that `emit/tla/pred.rs::numeric` must
+mirror. Nothing ties `emit/tla/pred.rs` to them except tests. No harness concerns the printer, the
 decoder, the TLC readers, or the comparison.
 
 **Shadow twins (T14) [read].** A `shadow` build runs 57 twins (`crates/rdra-ish-core/src/shadow.rs::TWINS`). Among them are twins of the
@@ -953,30 +956,30 @@ them on samples and corpus cases larger than the TLC comparison covers, below ea
 | Job (`.github/workflows/ci.yml`) | Runs on a pull request | Runs on main | Compares with TLC |
 |---|---|---|---|
 | `engine-equivalence`: `engine_equivalence` and `engine_corpus` with `RDRA_REQUIRE_TLC=1`, and `proof_equivalence` (z3 against BFS, no TLC) | when `changes` says `verify` | yes | yes |
-| `formal-verify`: `verify-samples.sh --with-tlc --tlc-roots`, reduced against unreduced on random models | when `changes` says `verify`; random models without TLC | yes; random models with TLC on 45 seeds | yes |
+| `formal-verify`: `scripts/verify-samples.sh --with-tlc --tlc-roots`, reduced against unreduced on random models | when `changes` says `verify`; random models without TLC | yes; random models with TLC on 45 seeds | yes |
 | `shadow` | when `changes` says `verify` | yes | yes: the corpus on a `shadow` build with `RDRA_REQUIRE_TLC=1` |
 | `tlc-batch-both`: `engine_equivalence` with `RDRA_TLC_BATCH=both` | never | yes | yes: batch JVM against a TLC process |
 | `kani` | when `changes` says `kani` (`scripts/kani-relevant.sh` matches a changed file) | yes | no |
-| `mutants.yml` | never | never; by hand | with `-f config=tlc` |
+| `.github/workflows/mutants.yml` | never | never; by hand | with `-f config=tlc` |
 
 On main, `changes` says yes to every job on a run started by hand and on each scheduled run
 (every 3 hours), except a scheduled run whose commit the last finished run on main checked,
 which skips every job.
 
-Every TLC run in CI is in the flake's devShell. `ci.yml` sets `shell: nix develop --command
+Every TLC run in CI is in the flake's devShell. `.github/workflows/ci.yml` sets `shell: nix develop --command
 bash -eo pipefail {0}` as the default, and only three jobs override it with plain `bash`: the
 `changes` job, the `kani` job (Kani is not in nixpkgs, so that job runs on the runner's
 rustup outside the devShell, as its comment says) and the `lean` job; none of them runs TLC. Of the other
-workflows, `mutants.yml` takes TLC off `PATH` on purpose in its liveness configuration and
-requires it in the TLC one, `portability.yml` runs with no nix and no TLC (its comment), and
-`release.yml`, `publish-pypi.yml` and `verus.yml` do not mention TLC. The devShell's TLC is
+workflows, `.github/workflows/mutants.yml` takes TLC off `PATH` on purpose in its liveness configuration and
+requires it in the TLC one, `.github/workflows/portability.yml` runs with no nix and no TLC (its comment), and
+`.github/workflows/release.yml`, `.github/workflows/publish-pypi.yml` and `.github/workflows/verus.yml` do not mention TLC. The devShell's TLC is
 `flake.nix`'s `tlcFor`: the nixpkgs `tlaplus` package overridden to the 1.8.0 pre-release
 jar (build of 2026-11-19, rev `bc1b506`, by the flake's comment) on JDK 25. The CI evidence
 is about that TLC; the notes also name 1.7.4, which nixpkgs ships.
 
 **No job gates a merge** ([README, Known limitations](./README.md#known-limitations)). Main
-runs on a 3-hour schedule, so a merge reaches the main-only steps (random models with TLC,
-`tlc-batch-both`, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
+runs on a 3-hour schedule, so a merge reaches the main-only steps (among them random models with TLC,
+`tlc-batch-both`, the `check` job's slow tests of `.config/nextest.toml`, which hold the tests marked main only in this document, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
 still.
 
 **The release gate's TLC items.** The release gate of
@@ -984,8 +987,8 @@ still.
 asks in item 2 for `verify --with-tlc` on every root of `samples.txt` with no disagreement.
 CI's `--with-tlc` step (`formal-verify`) covers the six roots of `scripts/tlc-roots.txt` and
 the flagged header lines; the other roots meet TLC only through `engine_equivalence`. Item 3
-(`reduction-diff.py` with TLC on seeds `0:2000` at 2 and 3 instances) runs in no workflow, and
-`release.yml` runs no `verify`.
+(`scripts/reduction-diff.py` with TLC on seeds `0:2000` at 2 and 3 instances) runs in no workflow, and
+`.github/workflows/release.yml` runs no `verify`.
 
 ## Residual risk
 
@@ -1013,7 +1016,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    `TransitionSystem::build`, explores it by brute force on plain values (`i64` integers,
    Enum values by name, no packing, cone, reduction or symmetry), and compares the initial
    states, reachable states, edges, rule names and violated rules with the native run of the
-   whole model and of each target's exact cone; every build on the subset is probed against it and every printed trace held to it ([I1](./claims.md#0-the-build)). Its subset of the language is the one claim
+   whole model and of each target's exact cone; every build at the whole scope on the subset that reports no error carries it: one with at most 1,024 initial states is probed against it (the steps from the initial states and from up to 64 of their successors, while the moves compared stay under 4,096), and every trace an unreduced run of it prints is held to it ([I1](./claims.md#0-the-build)). Its subset of the language is the one claim
    [I1](./claims.md#0-the-build) lists. It runs on the corpus cases and formal-verification samples in the subset at
    three bounds, on 300 random models of the subset and 200 with keys and quantifiers in
    every pull request, beside sweeps of models with variation columns, copies, split use
@@ -1033,30 +1036,39 @@ the sections it cites, and carries the tag of the statements it rests on.
    since it
    compares whole-model runs and exact cones, the choice of the other cones, the ladder, the quotient tables and `TlaNames`.
    Of the cone choice, every run checks what Theorems A1 and A2 need: each cone is closed,
-   holds its seed and is exact where its use needs it, and its restriction drops only what
+   holds its seed and is exact where its use needs it, and the restriction of a cone a verdict
+   reads (`restrict_to`) drops only what
    Definition 2 lists ([claims.md, A1](./claims.md#a-cones-of-influence-and-reductions)); the
+   cones of the rounds of `core/targets.rs::recheck_on` before its exact one come from `cone`
+   directly and meet the restriction check only; the
+   miner's restriction of its cones (`core/prove/mine.rs::mine`, through `restrict_to_mapped`) is
+   not checked so, nor are the restrictions that make the havoc systems (`core/havoc.rs::havoc_part`) and the
+   extended sub-lifecycle (`core/reduce/extended.rs::Extended::build`), which have checks of their
+   own (`havoc_faults`, `lemma6_faults`), and the
    read and write sets that check shares with the choice remain common-mode.
    It shares the parser, `build_model`, the rule names, the key facts `analysis::fk` writes, and D2's reading of which Int-typed
    columns are numbers with the builder. This item and the next are the main residual risks
    of all the theory documents.
-2. **A wrong verdict on any input no test ran [read; runtime].** Every trace the native
+2. **A wrong verdict on any input no test ran [read; runtime].** (T8) Every trace the native
    checker prints, safety or liveness, plain, reduced or symmetric, replays through the step
    relation of the system it is about before it prints, and one that does not is a fault
    (`LiftFault`, `LassoFault`, `TraceFault`) that ends the run `tool_error` (D23). The reduced
    lift checks every lifted step against the cone's steps in every build
-   (`reduce/lift.rs::lift` returns `ReplayError`), and a symmetric path goes through
-   `orbit::replays`. The lifts' own look-ups fault too: `explore/orbit.rs::lift_path` returns `NoMove`, and
-   `reduce/lift.rs::lift` `NoMove`, `NotInitial`, `Length` or `Rebuilt`, and `reduce/lift.rs::lift`
+   (`core/reduce/lift.rs::lift` returns `ReplayError`), and a symmetric path goes through
+   `orbit::replays`. The lifts' own look-ups fault too: `core/explore/orbit.rs::lift_path` returns `NoMove`, and
+   `core/reduce/lift.rs::lift` `NoMove`, `NotInitial`, `Length` or `Rebuilt`, and `core/reduce/lift.rs::lift`
    returns `NoMove` for a class move with no S path behind it
-   (`reduce/partition.rs::Succ::shortest_path` returns `None`). The lasso lift of a run up to
-   symmetry (`explore/orbit/liveness.rs::Product::lift`) returns `NoMove` as well.
-   `explore/properties.rs::ComponentRun::decide_property` checks in every build that its path
+   (`core/reduce/partition.rs::Succ::shortest_path` returns `None`). The lasso lift of a run up to
+   symmetry (`core/explore/orbit/liveness.rs::Product::lift`) returns `NoMove` as well.
+   A lasso of a reduced cone is the exception: one whose lift fails (`core/reduce/lift.rs::lift_cycle`, `::lift_stop`), or whose lifted lasso does not replay through the cone's step relation, does not fail the property, or fails the fairness check (`core/explore/liveness.rs::ComponentRun::decide_liveness_reduced`), is spurious and is not printed, and the property is decided on the
+   unreduced cone with no tool error in a release build (A16).
+   `core/explore/properties.rs::ComponentRun::decide_property` checks in every build that its path
    breaks the property at its last state and, on a reduced system, reads an `always` again on
    the lifted last state (`PropertyVerdict::Fault`).
 
    What remains is narrower. The `expect`s and `panic!`s left on a lift's way (listed with
    [claims.md](./claims.md#c-the-native-verifier), row N16, with the reason each holds or the
-   assumption it rests on: `reduce/lift.rs::lift_stop`, `Product::new`, the searches before a
+   assumption it rests on: `core/reduce/lift.rs::lift_stop`, `Product::new`, the searches before a
    lasso lift, callers' preconditions, the rebuilt extended sub-lifecycle that `lift` explores
    again, which holds if `Extended::rebuild` reproduces the reduction's build (a rebuild whose
    `Extended::digest` differs is `ReplayError::Rebuilt`, and nothing is lifted from it), and two reads of
@@ -1076,8 +1088,8 @@ the sections it cites, and carries the tag of the statements it rests on.
    states. Open issue #202 proposes comparing large cones with TLC at 2 instances by random
    walks. A divergence that needs more rows than the tested bounds is invisible to every
    differential source.
-4. **Predicate shapes no test reaches in a discriminating state [paper; read].** `pred.rs` and
-   `expr.rs` are separate implementations of D5 with no shared harness. A difference on a shape
+4. **Predicate shapes no test reaches in a discriminating state [paper; read].** `emit/tla/pred.rs` and
+   `core/expr.rs` are separate implementations of D5 with no shared harness. A difference on a shape
    (say an ordered comparison of a nullable Int against `now`, or a count inside a
    quantifier on the primed state) shows only if some tested model reaches a state where
    the two readings differ.
@@ -1085,10 +1097,10 @@ the sections it cites, and carries the tag of the statements it rests on.
    on unreduced sample cones, so a step attributed to the wrong binding shows there. A reduced
    cone's class moves compare by action alone, and which fair instance a step counts for is
    checked only through a liveness verdict, on 23 temporal cases and the `fair_*` corpus cases.
-6. **The comparison code itself [read].** `compare.rs`, `tlc_output.rs`, `tlc_replay.rs` and
+6. **The comparison code itself [read].** `cli/src/verify/compare.rs`, `cli/src/tlc_output.rs`, `cli/src/tlc_replay.rs` and
    `TlaNames` have no Kani harness and no shadow twin; of `TlaNames`, every print checks
    that the names are injective and total, and not the decoder's code. The TLC-side mutation run mutates them
-   (`names.rs` for `TlaNames`), but it runs by hand and no run of it has completed. A
+   (`emit/tla/names.rs` for `TlaNames`), but it runs by hand and no run of it has completed. A
    disagreement in violated sets that goes unreported, or a per-run comparison of runs on two
    different systems, would be faults of this kind; `unreplayed` and the pairing by `RunOn`
    exclude both as read ([§2](#2-the-agreement-rules)), and only tests and the hand-run
@@ -1128,11 +1140,11 @@ the sections it cites, and carries the tag of the statements it rests on.
   consistent renaming is invisible (harmless) and a decoder that maps two TLC states to one
   native state would show as a count mismatch, which the comparison checks.
 - **External.** The inputs are 45 sample roots, 99 corpus cases, 23 temporal cases, the 36
-  `bfs_and_tlc_*` tests of `engine_equivalence.rs`, and 45 random models with TLC. The samples
+  `bfs_and_tlc_*` tests of `cli/tests/engine_equivalence.rs`, and 45 random models with TLC. The samples
   were written alongside the tools, so they exercise what the authors thought of. The random
   generator has a fixed shape (no counts, three to five entities).
 - **Conclusion.** The counts are counted from the code at this commit. The measured numbers
-  (the kill rates, and the 284 and 33 reducing seeds of a `ci.yml` comment) are records of
+  (the kill rates, and the 284 and 33 reducing seeds of a `.github/workflows/ci.yml` comment) are records of
   single runs that no test repeats.
 
 ## Related work
