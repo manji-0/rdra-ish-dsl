@@ -659,7 +659,10 @@ not a bound on what exists.
 - **B12.** H4 rests on z3 printing each command's output in the order of the commands.
 - **B13.** No test compares runs on two machines.
 - **B14.** Independence from the solver count is empirical.
-- **B16.** The checks z3 gives up on by itself are counted, not asserted. A wrong `proved`
+- **B16.** "Refuting it changes no other verdict" is argued for one round only: the CTI
+  clauses of a refuted rule's fall, which a run without it lacks, join the next round for
+  every rule, and no argument or test rules out a rule they would prove. The checks z3 gives up
+  on by itself are counted, not asserted. A wrong `proved`
   that is wrong only past one instance per entity, or at one instance where the enumeration of
   K's states did not finish under its cap, turns a cone stopped at the memory limit into a
   wrong `ok` (residual risk 2): the checks of the kept set read the states the miner's runs and

@@ -554,7 +554,7 @@ each cone, property or whole-model job reports, whatever the native verdict (a s
 
 **Caps are asymmetric [read].** Native cone runs stop at `--max-states` or the memory limit,
 never at the time budget: the cone `Caps` that `cli/src/verify/mod.rs` builds carry no deadline, and
-the only `.until(…)` in `verify/` is `WholeRun::caps`, which only whole-model runs use
+the only `.until(…)` in `cli/src/verify/` is `WholeRun::caps`, which only whole-model runs use
 (`Native::capped` says "stopped at the state cap (--max-states) or the memory limit"). TLC
 cone runs have no cap of their own: `cli/src/verify/tlc.rs::run_cfg` runs TLC to the end, and only
 whole-model runs (`run_whole`) are killed at the budget or the state cap. So a native cone
@@ -637,7 +637,7 @@ compares; what the test shows when it passes is [test].
 - **Cannot detect.** A trap no case names. A header written wrong in the same way as the
   code (the header is reasoning by the same people who wrote the code). Deleting a case is
   caught: `every_corpus_header_is_well_formed` compares the cases with
-  `tests/engine_corpus/CASES` both ways.
+  `cli/tests/engine_corpus/CASES` both ways.
 
 ### The sample comparison
 

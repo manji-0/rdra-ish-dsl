@@ -183,7 +183,8 @@ packed bytes, at its own index. A lost row is found nowhere, and a state stored 
 what a look-up that misses a row the table holds gives, is found at its first copy's index.
 Release builds skip it: one hash and one look-up per state cost 0.85% of a default `verify`'s
 instructions on patent-ops and 0.64% on clinic-ops. So in a release build a look-up that misses
-a row the table holds is caught by nothing at run time. Kani covers it for the shared table,
+a row the table holds is caught at run time only on the runs N1's closure check reads, as a
+state stored twice. Kani covers it for the shared table,
 and `Twin::Seen` and `check_rows` cover both tables in CI's runs.
 `explore/tests.rs::a_lost_or_missed_row_of_the_state_table_stops_the_run` plants a growth
 that loses a row and a look-up that once misses one, on both tables, and each is caught. Neither
@@ -316,8 +317,8 @@ within the state). Let `Σ_j` be the reader's state after `m_j`. Claim: `Σ_j` i
    tables) and buffers they clear or overwrite first (`out.reduced`, `scratch`); the
    interior mutability of `reduce/` (the quotient cache of `reduce/cache.rs`, the partition
    dump and the statistics switches) is not on this path, and `Successor::fork`'s thread-local
-   buffer (`explore/successor.rs`) and the binder stack of `expr.rs` (`BOUND`) are written before they are read. The one lazily filled field on the path, `explore/plan.rs::plans`, is a
-   `OnceLock` of a function of the system's actions and vars, which no run changes. Canonicalization (`Canon`) and packing
+   buffer (`explore/successor.rs`) and the binder stack of `expr.rs` (`BOUND`) are written before they are read. The one lazily filled field on the path, the system's `plans`
+   (`explore/plan.rs::Plans`), is a `OnceLock` of a function of the system's actions and vars, which no run changes. Canonicalization (`Canon`) and packing
    carry no state between calls. A worker and the reader call the same functions,
    so the move list read at `m_j` is the same, and so is each move's `Probe::Loop` or
    `Probe::OrbitSelf` flag, packed successor, hash and binding number. Chunk boundaries
@@ -901,7 +902,7 @@ and Emerson–Lei, which is why the design note keeps it out of scope.
 
 *Lean.* `proofs/lean/RdraIsh/Search.lean` states the check on a system whose reachable states
 lie in a list, with a component as mutual reachability by `E_N` and the stop rule as a predicate
-(`True`, `¬ Moves`, or, for `StopRule::Looping`, `LoopingStop`: `¬ Moves` or a looping class), and proves both directions
+(`True`, `¬ Moves`, or, for `StopRule::Looping`, `LoopingStop` of `Fairness.lean`: `¬ Moves` or a looping class), and proves both directions
 (`accepts_iff`): the check accepts iff a behavior that satisfies `F` violates the property.
 `SearchSym.lean` proves the same for the search on (state, binding) pairs of a run up to symmetry
 (`oAccepts_iff`), also with the commutation only on Theorem A18's set `W` (`oAccepts_on_iff`). Neither reads the code: Tarjan's components, the bit sets and N10's cut are
