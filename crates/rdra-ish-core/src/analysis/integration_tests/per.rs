@@ -127,6 +127,64 @@ fn a_per_row_is_never_moved_to_another_parent() {
     assert!(errors(&src).is_empty());
 }
 
+/// An update that `transitions`, `sets`, `chooses`, `drives` or an invoked API implies moves
+/// the row as an explicit `updates` does, when the step that writes the row is the one that
+/// creates the parent or an earlier one (D8; the build's `owner_bindings`). The error points
+/// at the statement that writes the row.
+#[test]
+fn a_per_row_is_never_moved_by_an_implied_update() {
+    const SHOP: &str = "variation Method \"m\" {\n  cash \"c\"\n  card \"d\"\n}\n\
+         entity Shop \"s\" {\n  id: Int @pk\n}\n\
+         entity Permit \"p\" @per(Shop) {\n  id: Int @pk\n  flag: Bool\n  method: Method\n}\n\
+         usecase Open \"o\"\napi Api \"a\"\napi Bpi \"b\"\n";
+    let moved = [
+        (
+            "creates(Open, Shop)\n",
+            "transitions(Open, Permit.status, none -> issued)",
+        ),
+        ("creates(Open, Shop)\n", "sets(Open, Permit.flag == true)"),
+        ("creates(Open, Shop)\n", "chooses(Open, Permit.method, card)"),
+        // The row written through an API, in an earlier step than the create.
+        (
+            "invokes(Open, Api)\ncreates(Open, Shop)\n",
+            "updates(Api, Permit)",
+        ),
+        // Two APIs: the one that writes the row runs first.
+        (
+            "invokes(Open, Api)\ninvokes(Open, Bpi)\ncreates(Bpi, Shop)\n",
+            "updates(Api, Permit)",
+        ),
+    ];
+    for (create, write) in moved {
+        let src = format!("{SHOP}{create}{write}\n");
+        let (_, diags) = built(&src);
+        let found: Vec<&Diagnostic> = diags.iter().filter(|d| !d.is_warning).collect();
+        assert_eq!(found.len(), 1, "{write}: {found:?}");
+        assert!(
+            matches!(&found[0].error, RdraError::PerEntityMoved { entity, created, .. }
+                if entity == "Permit" && created == "Shop"),
+            "{write}: {found:?}"
+        );
+        let at = found[0].location.as_ref().expect("a site").span.clone();
+        assert!(src[at].starts_with(write), "{write}: {found:?}");
+    }
+    // A create in a step before the one that writes the row binds no owner: the row's owner
+    // is only compared with the created parent.
+    for (create, write) in [
+        (
+            "invokes(Open, Api)\ncreates(Api, Shop)\n",
+            "transitions(Open, Permit.status, none -> issued)",
+        ),
+        (
+            "invokes(Open, Bpi)\ninvokes(Open, Api)\ncreates(Bpi, Shop)\n",
+            "updates(Api, Permit)",
+        ),
+    ] {
+        let src = format!("{SHOP}{create}{write}\n");
+        assert!(errors(&src).is_empty(), "{write}: {:?}", errors(&src));
+    }
+}
+
 #[test]
 fn a_relate_that_repeats_the_implied_key_is_an_error() {
     for relate in [
