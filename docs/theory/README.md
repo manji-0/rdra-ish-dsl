@@ -202,7 +202,8 @@ verifies:
   that both decide ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes
   "z3 and cvc5 are not wrong the same way"; users' queries and the meaning of the printed text
   (H2) stay assumed.
-- **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row assumes it; CI runs the
+- **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row that compares with TLC
+  assumes it (T8, T10, T13 and T14 check the native checker alone); CI runs the
   devShell's 1.8.0 pre-release on JDK 25.
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the
   parser, `build_model`, the choice of a cone, the staging of a property cone's runs, the
@@ -483,7 +484,7 @@ not a bound on what exists.
   states; a run under a scope flag carries no reference, so it is neither probed nor compared
   by `--certify`, and its traces are not held to the reference; the traces of a reduced run are not held to the reference. The reference and its
   comparison share the parser, `build_model`, the rule names, the key facts, the transaction
-  groups, which Int
+  groups and their order, which Int
   columns are numbers, and the slots and Int range per entity, and read a native state by
   the vars' names and
   `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
@@ -507,7 +508,8 @@ not a bound on what exists.
   (`E.raised(Ev)`) is the build error `NoSuchMark` under the scope and no error in the whole
   build. The reference reads no model with `triggers`, so
   neither the probe nor `--certify` sees any of this. A scoped build can also report no
-  error where the whole build reports one (it builds no action of a left-out use case); no
+  error where the whole build reports one (an error of a left-out use case's actions, which it
+  does not build, or `UncountedTrigger` for a left-out raiser); no
   `T_β(M, σ)` is defined then, and the run still prints verdicts in the selected scope.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
@@ -518,7 +520,8 @@ not a bound on what exists.
 
 - **A1.** A release build checks each write a step makes against `Wr(a)`, not the whole
   step: that the successor starts as the pre-state and that `Successor` writes only what it
-  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves it.
+  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves that a
+  step changes only `Wr(a)`.
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
   a step's action by name and the use case's name with the list it checks. That every caller
   that reads `Trace::vouched` annotates the trace first is a reading of the code. No walked
@@ -533,7 +536,10 @@ not a bound on what exists.
   and for node folds (A11), and where it is checked the check shares `eval` and the folds'
   reads with the code; for node folds
   the syntactic fields are read too, and the check's tie of `cover` to `X`
-  counts guards rather than matching each one. That the code's actions
+  counts guards rather than matching each one. Over the slot syntax Lean derives the other
+  fields from models of `fold_of`, the folds `split_with` keeps and the conjuncts
+  `restrict_to` keeps; that the code's functions are those models is read, and the model of
+  `fold_of` leaves out copy guards. That the code's actions
   are the slot syntax over which `local_`, `shape` and `new_writes` are proved is checked
   in every build for `WF` and `Built`, and decided by a checker proved sound in Lean on the
   systems of the samples and the corpus, in CI only, through a dump whose renaming into the
@@ -554,7 +560,7 @@ not a bound on what exists.
 - **A10.** Rests on A8 (its nested case and the run up to `H` are sketched; its flat case rests on the facts read
   from the code). That the guards give `Pre` at each step is read from the code; every run
   checks its consequence on the rises it explores (each raw input byte moves along an edge of
-  its write graph) and the order of each input's graph, but not on an unobserved `S`, on the
+  its write graph) and the order of each input's graph, but not on silent steps, on an unobserved `S`, on the
   bits, or for `s_cycles` (A15). The write-graph model of `monotone_vars` is not joined to the
   action model of Lemma 5. On the symbolic route of A30, `rise_faults` does not run.
 - **A11.** The fold equivalence (`Lemma6Hyp.exact`) is checked at run time for every
@@ -572,7 +578,7 @@ not a bound on what exists.
 - **A16.** No test reaches most of the lift's look-up faults (a class with no initial S state,
   an S path up to `H` that starts elsewhere, a rise or a target with no block, an S action
   that is not the cone's, `Rebuilt`, `Length`). The test of the lifted start restates the initial-state
-  definition. A lasso whose lift fails it is spurious, and the property is decided on the
+  definition. A lasso whose lift fails, this check included, is spurious, and the property is decided on the
   unreduced cone with no tool error in a release build. The panics left on a lift's way stop the run.
 - **A18.** No Kani harness proves the canonical form invariant under the group; it rests on an
   exhaustive unit test and the `Canonical` twin. The `core/explore/symmetry/g6.rs` test has no `always` or
@@ -616,7 +622,7 @@ not a bound on what exists.
 - **A28.** No test lifts a trace of a cone that frees slots to the larger bound; the lift is
   the proof's.
 - **A29.** (H5), that an effect's value on `W` reads only its variable, is read from the code.
-  A counterexample of a havoc system is not replayed on the cone, so a check it leaves open
+  A safety `ok` the havoc systems decide has no closure check (T8). A counterexample of a havoc system is not replayed on the cone, so a check it leaves open
   costs its runs on top of the cone's. A vacuity warning of a check the havoc split decides is
   read off the havoc system, so one the cone's run would print can be missing.
 - **A30.** The symbolic partition's stability check is the last round of the refinement's own
@@ -677,7 +683,7 @@ not a bound on what exists.
   first in BFS order rests on the proof alone.
 - **N9.** The Lean proof states the acceptance criterion, not `avoid`'s code, and the
   run-time certificate's argument is on paper; what the certificate shares with the search
-  (the run's graph, the predicates, `fair_steps`, `expanded`) and the choice of binding and
+  (the run's graph, the predicates, `fair_steps`, `expanded`, a reduced run's looping flags) and the choice of binding and
   start are read from the code.
 - **N10.** No Lean theorem covers a stopped graph: the value of `expanded` is read from the
   code.
@@ -728,7 +734,8 @@ not a bound on what exists.
   within 2^20 rows.
   One test holds a cone the engine decides where explicit BFS stops at the memory limit; none
   makes a later cone finish with the engine on where it stops with it off.
-  Under `--with-tlc` a cone past 4,294,967,295 states gets no TLC run (T2), so past that
+  Under `--with-tlc` a safety cone the engine decides past 4,294,967,295 states gets no TLC
+  run (T2), so past that
   count nothing but the certificate and the readers stands behind the engine's verdict.
 - **N23.** The readers' projection diagrams and the memos of a projection, the certificate's
   memos, the refinement's memos other than the loop marks' and its tries, the walks that read
@@ -764,8 +771,8 @@ not a bound on what exists.
 - **T11.** Batch JVMs are never compared with processes on a cone past 5,000 states or on a
   whole-model run, and the comparison is in no required check.
 - **T13.** No Kani harness covers the canonical form, the TLA+ printer or the comparison.
-- **T14.** A call above a shadow twin's cap is not compared, and a twin checks two
-  implementations, not a specification.
+- **T14.** A call above a shadow twin's cap is not compared, nor is a call of a twin whose run
+  stopped, and a twin checks two implementations, not a specification.
 - **T15.** No TLC-side mutation run has completed, so it has no kill rate; the mutation runs
   start only by hand and are no required check.
 
@@ -774,7 +781,8 @@ not a bound on what exists.
 - **S1.** Rests on logos, which the project does not verify; it is compared with a reference
   lexer on generated strings and the samples, not proved. Where a lexer error ends is logos's own.
 - **S2.** The proof is relative to stated contracts of chumsky 0.9 and its `stacker` feature; the
-  stack one parser level takes is measured, not derived.
+  stack one parser level takes, and the stack a walk at the limit takes, are measured, not
+  derived.
 - **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
   ahead of one that trails the item's first line. On two inputs no generator draws the printed
   text parses to another AST: `input` or `derived` on a kind other than `field`, which `fmt`
@@ -782,8 +790,9 @@ not a bound on what exists.
   written twice, where the `bare_values` entry of an overwritten value without quotes is lost.
 - **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar
   block is its own and is not verified, and it cannot see a side condition the parser leaves
-  out: those of `offset` and of an empty `in ()` are held by unit tests, which have no input
-  for `@derived(...)` or for a chain call of a property other than `.global(...)`.
+  out: those of `offset` and of an empty `in ()` are held by unit tests instead, and neither
+  test has an input for `@derived(...)` or for a chain call of a property other than
+  `.global(...)`.
 - **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
   instead of an error has no live case.
 
@@ -802,7 +811,7 @@ not a bound on what exists.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check. It misses one case: an update of `X` written by a statement
   other than `updates` beside a `creates` of a parent of `X` raises no error, and the step
-  moves the row to the created parent.
+  moves the row to the created parent, so a parent slot can own two `X` rows.
 - **F6.** Only actors are renamed onto entities in the corpus; other pairs of kinds that share
   a name are covered by unit tests alone, and no Lean proof covers name resolution.
 
