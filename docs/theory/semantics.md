@@ -111,11 +111,12 @@ the following holds:
   D8);
 - it is compared with an integer literal, with `now`, or by an order comparison (`<`, `<=`,
   `>`, `>=`) in a rule, a `@check`, a condition body that `applies_to` or `.when` uses, an
-  `after` assertion, or a property (which cannot compare with `now`), except a comparison of
-  a local rule or a `@check` that a `drives` names, which reads its proposition (the
-  `drives` row below);
+  `after` assertion, or a property (which cannot compare with `now`);
 - it is compared by `==` or `!=` with, or copied to or from, another Int-like column in a
   `sets` copy, a rule, a `@check`, a condition, an `after` assertion, or a property.
+
+A comparison of a single-entity rule or a `@check` that a `drives` names reads none of its
+columns: it reads its proposition (the `drives` row below).
 
 A column is *named* when any of these, or a `chooses` value with a `.when` guard (which
 reads the column on the successor), mentions it. An unguarded `chooses` does not name it: a
@@ -382,7 +383,8 @@ a pre-state guard fails or every successor is filtered out. A use case leaves on
 column. Two unguarded values, a copy beside a value, an addition beside a value, a copy, or
 another addition, or a `chooses` beside a `sets` of one column is an error
 (`ConflictingEffects`, `ChoosesAndSets`), and so is any step that writes one
-`(variable, parameter)` twice.
+`(variable, parameter)` twice. A column some `transitions` line writes takes no copy, and no
+`sets` value on a row the step does not create (`DoubleModeledEnum`, an error).
 
 An addition reads the value the row holds before the step, so it has no meaning on a row the
 step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own column plus or
@@ -427,7 +429,7 @@ on that row:
 - `UC_1` binds only rows whose mark is `none` and sets the mark to `1`;
 - `UC_i` (`i > 1`) binds each such row whose mark is `i-1`, as `Earlier{j}` for the step `j < i`
   that wrote it, and sets the mark to `i`, or to
-  `none` at `i = k`; a row of an entity step `i` writes binds as `Existing` (or `New`), at mark `none`, and marks the same way, also when an earlier step wrote that entity too (the step then binds two rows of it, one per role); an entity only the last step writes has no mark;
+  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing`, at mark `none`, and marks the same way (an entity only the last step writes has no mark);
 - any action may run between two steps, since each step is its own transaction.
 
 A run never aborts. A step whose guard fails waits forever, which shows as a deadlock or a
