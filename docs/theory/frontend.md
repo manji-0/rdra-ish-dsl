@@ -235,4 +235,8 @@ deep embedding, whose models name entities by index.
   step that moves `Permit#2` to `Shop#1`. Claim F5 does not hold for such a model: the
   premise of `Deep.per_frame` (no step moves a row) is not what the analysis enforces there.
 - **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
-  path is not covered.
+  path is not covered. `build/mod.rs::Builder::finish` calls `unread_columns` on the errors
+  `select` keeps, so under `--entity` an error of an entity outside the scope does not count:
+  with `entity B { n: Int @null }`, `forbidden(B, n == 4)` and a use case that writes only `A`,
+  `check --int-range-max 255 --entity A` stops as a tool error ("a predicate reads B.n, which
+  has no var") where the run without `--entity` reports `DomainTooLarge_B_n`.

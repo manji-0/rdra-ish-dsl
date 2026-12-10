@@ -848,7 +848,8 @@ not a bound on what exists.
   for a name in an argument of a chain call the analysis reads for its presence alone, among
   them `.lemma(...)`, `.apart(...)` and `.optional(...)`: an undeclared name there draws no
   diagnostic, and no corpus case or sample has one.
-- **F4.** Only reads through `read_slot` are checked.
+- **F4.** Only reads through `read_slot` are checked. Under `--entity`, a build whose only
+  error is a `DomainTooLarge` outside the scope stops as a tool error instead of reporting it.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check. It misses updates of `X` a use case writes beside a `creates`
   of a parent of `X` other than as an `updates` from the node that writes the `creates` (by
