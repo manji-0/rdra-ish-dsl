@@ -163,8 +163,8 @@ that names a dropped parameter other than a freed entity's `New` one, and every 
 existence is outside `W`, a `Triggered` parameter whose mark is outside `W` (its guards go with
 it), and a parameter on an entity neither kept nor stubbed. A cone has no stub: by (C4) the
 parent of every owner in `W` has its existence in `W`. The renumbering of the parameters
-(`restrict.rs::drop_params`, `::renumber_by`) takes it that no kept effect names a dropped
-parameter, and panics on one. One built system breaks that: where the build sets a latch on
+(`restrict.rs::drop_params`, `::renumber_by`) takes it that no kept guard or effect names a
+dropped parameter, and panics on one. One built system breaks that: where the build sets a latch on
 a handler's `Triggered` row (a departure from D11,
 [semantics.md](./semantics.md#d11)), a `W` that holds that latch and not the mark the
 parameter reads stops the command as a tool error.
@@ -382,7 +382,8 @@ counts, as counterexample-guided refinement does (Clarke et al. 2000):
   round runs. A round that names nothing new runs the exact cone
   (`cone.rs::TransitionSystem::exact_target_cone`: `keep_writers` to its fixed point, so no
   mark is left out and, with `slots`, no slot is freed). A round without a counterexample
-  decides the check: it holds when the run ended, and is undecided when a cap stopped it.
+  decides the check: it holds when the run ended, and is undecided when a cap or the memory
+  limit stopped it.
   The loop ends because each round keeps more actions or reads more variables, and both sets
   are finite. That the exact cone's counterexample is vouched for follows from
   `exact_target_cone`, and every build checks both: the exact cone reads every mark and,
@@ -495,7 +496,8 @@ of (C2). Both halves are proved.
 **Proposition A27 (covered cones).** `ok (checked in Cone_X)` (D23) is printed for a safety cone
 `C_s = T|W_s` when `cli/src/verify/tlc.rs::Covered::covers` holds against a cone `C_ℓ = T|W_ℓ` that
 passed: the checks of `C_s` are among those of `C_ℓ`, `W_s ⊆ W_ℓ`, `K_s ⊆ K_ℓ`, and every action
-of `C_s` keeps, in `C_ℓ`, as many guards and parameters as in `C_s` (the `steps` field of `ConeSystem`). Then
+of `C_s` keeps, in `C_ℓ`, as many guards and parameters as in `C_s` (the `steps` field of
+`cli/src/verify/jobs.rs::ConeSystem`). Then
 `T ⊨ R` for every check `R` of `C_s`.
 
 *Proof.* `Covered::covers` requires every check of `C_s` to be among the checks of `C_ℓ`'s module,
@@ -1399,8 +1401,8 @@ A30, which is a sketch. P-sketch for a nested reduction (the nested case above) 
 `H`, where `X_n` holds `X`'s states up to `H` and the certificates read the orbit graph
 (A22, a sketch). For Lemma 5:
 `reduce/lemma5.rs::a_planted_split_fails_the_clause_it_breaks` plants a split that breaks
-each clause and the side rule in turn, and the last through the switch `split_sides`, on which a
-reduced cone is decided unreduced; `core/tests/reduce.rs::every_split_passes_its_check` checks
+each clause, (d)'s order and the side rule in turn, the last two through the switches
+`acyclic_cycles` and `split_sides`, on which a reduced cone is decided unreduced; `core/tests/reduce.rs::every_split_passes_its_check` checks
 every top-level split of the samples, the domain samples and the corpus cases, with and without
 inputs. M: `Twin::Partition` (worklist against
 sweeps), `Twin::Stable` (the certificate against `reference::stable`), `Twin::ClassMoves`, `Twin::FoldHolds`, the `shadow_assert!` that a steady action leaves the

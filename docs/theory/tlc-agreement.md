@@ -780,7 +780,7 @@ not only by verdict. [read] for the description; what a pass shows is [test].
   each state with its inner S part replaced by the inner class's representative. Its table
   lists, for each such state, every state whose inner S part is in that inner class, from the
   inner reduction's own table, so the key a cone state has is listed. The test fails
-  unless a nested cone is among those it checked. A sub-lifecycle explored up to `H` (#212 phase 2) is refused
+  unless a nested cone is among those it checked. A sub-lifecycle explored up to `H` is refused
   (`NoClassTable::UpToH`): its run stores one form per orbit, which is not a key of `C`.
   A table past 200,000 states (`CLASS_TABLE_CAP`) is refused too, and so is one whose extended
   sub-lifecycle does not rebuild (`NoClassTable::Rebuilt`). The test pins 23 cones
