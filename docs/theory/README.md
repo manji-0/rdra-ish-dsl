@@ -800,7 +800,9 @@ not a bound on what exists.
   diagnostic, and no corpus case or sample has one.
 - **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
-  errors that only tests check.
+  errors that only tests check. It misses one case: an update of `X` written by a statement
+  other than `updates` beside a `creates` of a parent of `X` raises no error, and the step
+  moves the row to the created parent.
 - **F6.** Only actors are renamed onto entities in the corpus; other pairs of kinds that share
   a name are covered by unit tests alone, and no Lean proof covers name resolution.
 
