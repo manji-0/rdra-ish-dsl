@@ -80,8 +80,8 @@ alternative that succeeds wins, and a later one is tried only after an earlier o
 `(e ("," e)* ","?)?`, a possibly empty list with an optional trailing comma. Terminals are
 written as lexemes (`"("`), or as `IDENT`, `STRING`, `INT`, `KIND` (any kind word),
 `PATHWORD` (an identifier, a kind word, or `property`). A word in single quotes (`'in'`) is an identifier
-token with that text, which the grammar reads as a word only in that position. Each production
-names the function of `parser.rs` (or `metadata.rs`) that implements it.
+token with that text, which the grammar reads as a word only in that position. Where a
+production names a function of `parser.rs` (or `metadata.rs`), that function implements it.
 
 ```
 file         ← item* EOF                                         root_parser
@@ -642,7 +642,8 @@ ahead of one that trails its first line, so their order can change.
 **Claim.** The grammar above, with the side conditions, describes the language that
 `parse_with_deprecations` accepts without an error, production by production.
 
-**Argument.** Each production names the function that implements it, and was written from it.
+**Argument.** Each production was written from the code that implements it; a production with
+a name at its right names the function.
 
 **Evidence.** D, both directions: `tests/grammar_conformance.rs` reads the grammar block of this
 document and runs it as a PEG over the tokens of `lex` (memoized; `removed` always fails), so the

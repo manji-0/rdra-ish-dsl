@@ -1000,8 +1000,10 @@ those would pass both.
 **The lasso.** `ComponentRun::walk` builds the prefix (parent path), the bridge (the
 `toward` pointers), and for a component a loop (`fair_loop`) that repeatedly walks inside
 the component to the nearest state where an uncovered instance is disabled or the nearest
-edge that takes one, and then back to the end it started from. The loop is in `N_b` and
-covers each fair instance, so it is the lasso of the (⇐) proof.
+edge that takes one, and then back to the end it started from. The loop is in `N_b`, takes at
+least one step to another state, and covers each fair instance (takes it, or passes a state
+where it is disabled), so the lasso satisfies `F` and violates the property as the walk of
+the (⇐) proof does, though it need not visit every state of the component.
 
 **Where `ok` comes from.** `Answer::of` maps `PropertyVerdict` to the line;
 `cli/src/verify/native.rs::native_property_after` orders the runs (`Plain` on the reduced

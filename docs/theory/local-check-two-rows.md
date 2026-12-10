@@ -270,11 +270,11 @@ are those of `b^m` from `S`, then of `b^c` from each `t₁`. It remains to compa
 which `b⁻` evaluates on `(S, t)` and the parts on `(S, t₁)` and `(t₁, t)`:
 
 - A parent guard reads on the successor only vars of `V(Π)` (K5). The child effects write none
-  of them, so `t` and `t₁` agree there (B2, or for (D) `getV_delStep_ne`). By B4 and B1 the
+  of them, so `t` and `t₁` agree there (B2). By B4 and B1 the
   guard holds on `(S, t)` under `d` iff its renaming holds on `(S, t₁)` under `[d(pm)]`.
 - A child guard reads no var of `V(Π)` at any slot and quantifies over no slot of `Π` (K5). The
   parent effects write only vars of `V(Π)`, so `S` and `t₁` agree on everything the guard
-  reads. By B4 and B1 it holds on `(S, t)` under `d` iff its renaming holds on `(t₁, t)` under
+  reads (B2, or for (D) `getV_delStep_ne`). By B4 and B1 it holds on `(S, t)` under `d` iff its renaming holds on `(t₁, t)` under
   `d^c`.
 
 The guards of `b⁻` are its parent guards and its child guards (K5 without the links), so the
@@ -345,7 +345,7 @@ of the parent's step alone is its start with one pick of its writes' options whe
 for a created row and on the pre-row otherwise (`Local3Model.lean::mem_post_nc`). `Act.post2`
 takes the product of the two rows' tagged options (`product2_append`, `product2_tag`), and each
 row's values come from the picks of its own tag (`set_tagged`, `set_skip`). The parent's guard
-and its picks' guards read no other row (K1 for the guard, `Core2a (M3 M)` for the choices of
+and its picks' guards read no other row (`mainAct` leaves `G°` out of the guard, `Core2a (M3 M)` for the choices of
 `a^m`) and no `.along` path (`Core2a.noAlong`), so `Model.guardHolds` with or without the other row agrees on them
 (`guardHolds_noOther`). For the child:
 
@@ -371,7 +371,7 @@ is the only mandatory key (`fill_set`). In both, every read of `a^c`'s guard is 
 so `paramAct` keeps it, and `rowHolds` of that guard is `rowHolds` of `G°`
 (`rowHolds_childAct`). ∎
 
-**Lemma N3 (the step splits).** Let `e` be `P`'s entity. A state `t` is a successor of `s` by
+**Lemma N3 (the step splits).** In (A), (U) and (D), let `e` be `P`'s entity. A state `t` is a successor of `s` by
 `Model.succ2 M m s a j o` iff there are a parent slot `x ∈ Act.slots a s`, a row `r₁`, a child
 slot `y ∈ Act.slots (a^c) s` and a row `r₂` with
 
@@ -555,7 +555,8 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 The Lean states each built-side lemma for one binding and one pre-state, and B5 for any `S`;
 only B6, B7, B8's unlink and move facts, and A2 take `S = enc₁(s)`. The Lean's `Inv1 M T` and `enc1 M T` are the split pair's
 by definition (R0), so `Local2Sound.lean::inv_succ2` and `Local3Bind.lean::bind_step2` are applied to `M3 M` and `T3 M T` and read on
-`M` and `T` without a rewriting step.
+`M` and `T` without rewriting `Inv1` or `enc1`; only the built guards' evaluation is rewritten,
+by `Local3Sound.lean::eval_T3` (in `bind_step3`).
 
 ## What the proof assumes
 

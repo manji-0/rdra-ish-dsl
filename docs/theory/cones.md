@@ -118,9 +118,9 @@ with `W`, since its third disjunct quantifies over writers that must be in `A_W`
 `σ` and adds a variable only when some condition requires it for the current set `s`. By
 induction on the iterations, every added variable is in every closed `W ⊇ σ`: if `s ⊆ W`
 then `A_s ⊆ A_W` and `exact_s ⇒ exact_W`, so every variable a condition requires of `s` is
-required of `W` too. The loop stops on a set that violates no condition, since an
-iteration that finds a violation adds a variable. `V` is finite, so it stops, and its result
-is a closed set contained in every closed set: the least one. ∎
+required of `W` too. The loop stops on a set that violates no condition, since an iteration that finds a violation adds a variable;
+one that adds none goes on only after marking a new action taken. `V` and `A` are finite, so it stops,
+and its result is a closed set contained in every closed set: the least one. ∎
 
 **The seeds.** Each kind of check builds its seed and kept set differently.
 
@@ -577,7 +577,7 @@ exact by construction.
    (`R ⊨ P ⇔ C ⊨ P` under `Plain`), then Theorem A4.1, then D21. A8 is proved for a flat
    reduction relative to its hypotheses ((B1)–(B3), which every build certifies on the
    partition the explicit route gives it, and A30 argues on the symbolic route's, and Lemma 6, from the fields of `Lemma6Hyp`), and sketched for a nested
-   one. When nothing reduces, `reduced` is `C` itself and A4.1 alone suffices.
+   one or one run up to `H`. When nothing reduces, `reduced` is `C` itself and A4.1 alone suffices.
 2. `Cone_P_WF` (`WfNext` on `C`) counterexample, `W` exact ⇒ `T ⊭ P` under `WfNext`.
 3. `Cone_P_WF` `ok` and `whole` ⇒ `T ⊨ P` under `WfNext`. On a reduced cone, the first
    `WfNext` run reads `R` (`decide_liveness_reduced`), and its `ok` is `C`'s by Theorem A15,
@@ -760,11 +760,11 @@ the closure, `raw_reads ⊆ Rd`, and the hypothesis that an existence of a monot
 monotone (`FoldData.ex_mono`); `monotone_vars` itself is a parameter, modelled on its own in
 `proofs/lean/RdraIsh/Monotone.lean`, where an existence that only creates and deletes write is
 monotone (`Monotone.lean::existence_monotone`). With the locality of `Rd`
-and `Wr` (`Local`: a guard conjunct depends only on `Rd ∪ Wr`, an effect changes only `Wr`,
+and `Wr` (`Actions.lean::Local`: a guard conjunct depends only on `Rd ∪ Wr`, an effect changes only `Wr`,
 and its value there depends only on `Rd ∪ Wr`), (a) and (b) give the hypothesis `Split` of
-the Lean proof of Theorem A8 (`split_of_lemma5`, `split_computed`), which needs nothing of
+the Lean proof of Theorem A8 (`Split.lean::split_of_lemma5`, `::split_computed`), which needs nothing of
 the folds; the cone system over `T_v × S_v` reaches a pair iff the action-level system reaches
-its valuation (`cone_reach_iff`). The proof does not read
+its valuation (`::cone_reach_iff`). The proof does not read
 the code. `Local` is a theorem for the action model read off the slot-level model of Theorem A18
 (`proofs/lean/RdraIsh/SymActModel.lean::local_`), whose read and write sets are computed from the
 syntax of guards and effects as `action_reads`, `copy_reads` and `effect_writes` compute them,
@@ -962,9 +962,9 @@ Item 1 follows by induction on reachability (`Reduction.lean`, `x_reach`). An in
 to an initial state by the model of `X`'s initial states. An `S_a` step keeps `t` (Lemma 5
 (a)) and is a silent edge (item 2). A `T_a` step keeps `s` (Lemma 5 (b)) and is a sequence of
 rises (item 4). `X` has the shape Definition 4 gives it: a silent edge keeps the input bytes
-and a rise keeps `S` (`extended`). Items 1 to 4 are the hypotheses `Lemma6Fwd`, `Lemma6`,
-`Lemma6By` and `Lemma6Staged` of the Lean proof of Theorem A8 (`lemma6_fwd`, `lemma6`,
-`lemma6_by`, `lemma6_staged`). ∎
+and a rise keeps `S` (`Lemma6.lean::extended`). Items 1 to 4 are the hypotheses `Lemma6Fwd`, `Lemma6`,
+`Lemma6By` and `Lemma6Staged` of the Lean proof of Theorem A8 (`::lemma6_fwd`, `::lemma6`,
+`::lemma6_by`, `::lemma6_staged`). ∎
 
 *The parts of the code the proof does not model.* Each has its own argument, except the nested
 case.
@@ -1058,7 +1058,7 @@ bit says what the dropped guards said. A cell that cannot occur gives the code's
 last column names the test that runs the step checks of the evidence below on a model that
 fills the cell (`core/tests/reduce.rs`, with the use case that fills it); each such test
 asserts that its models fill its cells and none that cannot occur (`Reduction::param_cells`).
-The three tests the tables name, `::the_reduction_models_bind_where_their_cones_bind`,
+The three tests that fill the tables' cells, `::the_reduction_models_bind_where_their_cones_bind`,
 `::input_rows_bind_where_the_cone_binds_them` and
 `::stub_and_dropped_rows_bind_where_the_cone_binds_them`, are main only.
 
@@ -1772,7 +1772,7 @@ its image is taken (`image_step`, `t_step_img`, `takes_fwd`, `enabled_back`).
   enabled would be taken (`Fair_P`) and change `T_v`, so all are disabled. It remains to show that
   `c` can loop. (i) If infinitely many steps change the state of `X_n` (by Lemma 6, via the inner
   canonical form), they form an infinite walk inside `c` in a finite graph whose edges join different
-  states, so they contain a cycle: case 1 (`silentCycle_of_divergence`; or case 3 when the run
+  states, so they contain a cycle: case 1 (`Fairness.lean::silentCycle_of_divergence`; or case 3 when the run
   of `S` was up to `H` and the walk closes on an orbit, which the Lean proof does not model). (ii) Otherwise, from some point every step changes only the inner sub-lifecycle,
   and the same argument one level down gives case 2. (iii) If `obs = ∅`, `X` is not explored; an
   infinite path of silent steps changes some non-input variable infinitely often. Each change of a
@@ -1784,7 +1784,7 @@ its image is taken (`image_step`, `t_step_img`, `takes_fwd`, `enabled_back`).
   `R` from `(t, ρ)` reads only `T_v ∪ obs` and would leave `(t, s)` too (point 2 or 5). A class move into
   `c' ≠ c` would, by (B2) and Lemma 6, be matched by a silent path from `x(t, s)` into `c'`, whose
   first state-changing edge leaves `(t, s)`. So no move leaves `(t, ρ)`, and it may stop
-  (`moves_back`).
+  (`Fairness.lean::moves_back`).
 
 In every case a triggered image state reaches a fair end through goal-free states, which is a
 counterexample of the run. ∎
@@ -1811,7 +1811,7 @@ P-sketch also for case 4 (`obs = ∅`): the proof's (iii) is the step-by-step ar
 for `monotone_vars`, but the code's `R` there has one class for all input bytes, and its
 reading as the reduced cone of the partition by input bytes is not written (below). M: `proofs/lean/RdraIsh/Fairness.lean::a15` proves the theorem in Lean for the
 flat case, from Lemma 5 (a)(b), Lemma 6 both ways, the shape of `X` and (B1)–(B3) as
-hypotheses (as `a8_dbsb` does), finitely many reachable states of `X` and `R`, and the
+hypotheses (as `Reduction.lean::a8_dbsb` does), finitely many reachable states of `X` and `R`, and the
 hypothesis that every block whose silent edges between different states contain a cycle can
 loop (case 1 of Definition 5). The run's verdict is read as "no lasso of `R` that satisfies
 `Fair_P` and stops only where no move leaves or the class can loop violates `P`", and
@@ -2068,7 +2068,7 @@ moved. So the scan can always leave a class out and lose only
 reduction (**A20**, P-full). A *witness*
 shows that a rule is needed. It is a model on which dropping the rule (`explore/symmetry/mod.rs::dropped`,
 set per test or by `RDRA_ISH_DROP_RULE` in a `shadow` build) breaks the bisimulation or the
-verdict. `explore/symmetry/mod.rs::Rule` has eleven variants, and the witnesses are as follows.
+verdict, or fails a check the run makes in every build. `explore/symmetry/mod.rs::Rule` has eleven variants, and the witnesses are as follows.
 
 | Rule | Witness |
 |---|---|
@@ -2134,7 +2134,7 @@ permutation `σ` that took its concrete successor to the stored one, and a bindi
 on the plain restricted cone, and `verify` calls no orbit reader for them (`decide_always` reads
 only `always`). An `always` runs up to symmetry only on a cone the sub-lifecycle reduction
 leaves whole (`cli/src/verify/jobs.rs::PropertyJob::symmetric`: `reduction().is_none()` for
-`LtlKind::Always`); `eventually` and `leads_to` run up to symmetry on any cone whose group moves
+`LtlKind::Always`); under `--symmetry always` (the default is `never`), `eventually` and `leads_to` run up to symmetry on any cone whose group moves
 some rows, unless an earlier plain run decided the property or its reduced cone is a safety cone's system, which one plain run decides for both (`cli/src/verify/shared.rs::Shared::new`). On a reduced cone only the `Plain` run is read up to symmetry: its `ok` decides the property, and its counterexample sends the property to the plain runs (`cli/src/verify/native.rs::liveness_up_to_symmetry`, through `native_property`), so the `WF_vars(Next)` run of Theorem A15 is never read up to symmetry; if the first of those plain runs says `ok`, the verdict is a tool error. A run up to symmetry gathers no view patterns (`run_orbits` runs without views).
 
 **Theorem A23 (liveness up to symmetry).** An *annotated run* of the quotient is a sequence of
@@ -2227,7 +2227,7 @@ stated otherwise.
    and step 3 makes that behaviour satisfy `Fair_P`, stop only where the rule allows, and violate
    the property for `Θ_0⁻¹(b')`. Conversely, step 5 projects a behaviour with those properties for
    `b` to a run the code stores, and step 3 gives it those properties for `Θ_0(b)`.
-7. *Lassos* (`Behaviour.lean::lasso_of_behaviour`, `project_lasso`, `a23`, `a23_on`). Since a
+7. *Lassos* (`Behaviour.lean::lasso_of_behaviour`, `SymmetryLiveness.lean::project_lasso`, `a23`, `SymmetryLiveness.lean::a23_on`). Since a
    lasso is a run, one direction is step 6. For the other, fold a behaviour `c` that satisfies
    `Fair_P`, stops only where the rule allows and violates the property at index `i` into a
    lasso with the same three properties. With finitely many reachable states, some segment
@@ -2357,8 +2357,8 @@ otherwise.
      and the run is thread-fair. It never stutters forever, and it stays in goal-free pairs.
    - The parts form an annotated run (`run_of_parts`). Step 6 of A23 lifts it to a fair violating
      behaviour of `T` (`SymmetryLiveness.lean::a23_lift`).
-4. *(⇒) A fair violating behaviour makes the search accept* (`skipFrame`, `skipFrame_mem`,
-   `oAccepts_of_lasso`, `oAccepts_of_behaviour`). Fold the behaviour into a lasso `c` (A23,
+4. *(⇒) A fair violating behaviour makes the search accept* (`SearchSym.lean::skipFrame`, `skipFrame_mem`,
+   `SearchSym.lean::oAccepts_of_lasso`, `SearchSym.lean::oAccepts_of_behaviour`). Fold the behaviour into a lasso `c` (A23,
    step 7), violating for `b_0`. Take frames that stay put on a stutter: `Θ_0 = π(c_0)`;
    `Θ_{n+1} = Θ_n` when `c_{n+1} = c_n`, else `π(Θ_n(c_{n+1})) Θ_n`. Then `Θ_n ∈ G_{c_n}`, as
    in A23's step 5. The pairs `P_n = (Θ_n(c_n), Θ_n(b_0))` are stored pairs. They are equal

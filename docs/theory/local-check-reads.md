@@ -363,8 +363,9 @@ reads with their quantifiers dropped hold and every quantifier `q` of them has
 *Proof.* `Model.readHolds` of a param read is `φ(x)` and its quantifiers. ∎
 
 **Lemma V2 (what other reads see of the row).** A quantifier not linked up does not read the
-row it counts from: `N_q(k, x) = N_q(k, x')` (`Local2Sound.lean::linkedCount_row`). A read not
-at `param` reads of `x₀` only its owners (`readHolds_owners`).
+row it counts from: `N_q(k, x) = N_q(k, x')` (`Local2Sound.lean::linkedCount_row`). A read
+neither at `param` nor on an `.along(...)` path reads of `x₀` only its owners
+(`readHolds_owners`).
 
 *Proof.* By the definitions in [The objects](#the-objects): the link `down kk` reads the counted
 row's owners and `every` reads nothing; `parent` reads `x₀.owners`, and `child` and `free` read
@@ -402,7 +403,8 @@ labelled with action `j` iff, for `a = M.acts[j]` on entity `i` of `e`, there ar
 `Act.post` for `paramAct(a)` with `rowHolds` from `s.row i k`, with `t = s.put i k r`
 (`Local2Sound.lean::succ_core2a_label`).
 
-*Proof.* `M` has no splits, so `Model.succ` is `Model.succActs`; `a.other = none`, so its steps
+*Proof.* `M` has no splits and no paths (R1), so `Model.succ` is `Model.succActs`
+(`Semantics.lean::Model.succ_pathFree`); `a.other = none`, so its steps
 are the slots, owner choices and rows of `Act.post` with the model's guard, which V4 rewrites.
 The owner choices of `a` and `paramAct(a)` are the same: they differ only when, on a create, an
 `.optional()` key's parent is read (`Semantics.lean::Act.readsParent`, `Act.ownerChoices`); a create reads a

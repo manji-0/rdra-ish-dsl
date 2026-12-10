@@ -270,7 +270,7 @@ is a behaviour of `H`, and the image `(f ∘ ρ, n ↦ ℓ(n) >>= g)` of a run `
 run of `H`.
 
 *Proof.* `f(ρ(0)) ∈ I_H` by (R-init). Every `ρ(n)` is in `Reach(L)` (`Run.reach`,
-`Behaviour.reach`). At index `n`, a stutter `ρ(n+1) = ρ(n)` maps to a stutter. A step
+`LTS.Behaviour.reach` of `Behaviour.lean`). At index `n`, a stutter `ρ(n+1) = ρ(n)` maps to a stutter. A step
 `ρ(n) →a ρ(n+1)` maps by (R-step) to `f(ρ(n)) →_{g a} f(ρ(n+1))`: a step of `H` by `b` when
 `g a = some b`, and a stutter when `g a = none`. ∎
 
@@ -355,13 +355,14 @@ is R13 with `F_L` "changes infinitely often" and `F_H = WF_vars(Next)`. ∎
 
 **Theorem R15 (`WF_vars(Next)` on both sides; `Refinement.lean::leadsTo_map_wfNext`).** Add
 to R14 that `L` deadlocks only where `H` does: for `s ∈ Reach(L)`, if some step leaves `f(s)`
-for another state of `H`, some step leaves `s` for another state of `L` (`Moves`). Then
+for another state of `H`, some step leaves `s` for another state of `L` (`Behaviour.lean::LTS.Moves`). Then
 `H ⊨_{WF} □(p ⇒ ◇q)` gives `L ⊨_{WF} □(p ∘ f ⇒ ◇(q ∘ f))`, each side under its own
 `WF_vars(Next)`.
 
 *Proof.* By R13 it suffices that the image of a behaviour `ρ` of `L` under `WF_vars(Next)`
 meets `WF_vars(Next)` of `H`. If `ρ` changes state infinitely often, this is R14. Otherwise
-`ρ` is constant from some `n` on (`const_of_stutter`), and by `wfNext_iff` on `L`, no step
+`ρ` is constant from some `n` on (`const_of_stutter` of `Behaviour.lean`), and by
+`Behaviour.lean::LTS.wfNext_iff` on `L`, no step
 leaves `ρ(n)`. `ρ(n) ∈ Reach(L)`, so by the deadlock condition no step leaves `f(ρ(n))`. The
 image is constant at `f(ρ(n))` from `n` on, and by `wfNext_iff` on `H` it meets
 `WF_vars(Next)`. ∎
@@ -390,7 +391,7 @@ that changes state infinitely often changes state infinitely often.
 
 *Proof.* Suppose not: from some `N` on, `f(ρ(m+1)) = f(ρ(m))`. Let `u(m) = v(ρ(m))`. For
 `m ≥ N`, either `ρ(m+1) = ρ(m)` and `u(m+1) = u(m)`, or `ρ(m) →a ρ(m+1)` for some `a` with
-`ρ(m) ∈ Reach(L)` (`Behaviour.reach`). In the second case `g a = some b` is impossible, since the
+`ρ(m) ∈ Reach(L)` (`LTS.Behaviour.reach` of `Behaviour.lean`). In the second case `g a = some b` is impossible, since the
 mapped steps move the image and the image stands still; so `g a = none`, and `u(m+1) < u(m)`.
 `ρ` changes state at infinitely many `m ≥ N`, so `u` falls infinitely often and never rises
 from `N` on, against R8. ∎

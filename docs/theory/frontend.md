@@ -152,7 +152,7 @@ theorem: `X` has as many slots as `P`, since another count is the build error
 `lifecycle/tests/reference/per.rs::per_builds_the_system_of_its_explicit_encoding_on_random_models`
 (main only) writes 400 random `@per` models (`lifecycle/tests/reference/gen.rs::per_pair`: a parent created, updated and deleted at
 random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
-`status`) and their expansion by hand, and compares the built systems (`ts_dump`);
+`status`) and their expansion by hand, and compares the built systems (`lifecycle/ts_dump.rs::TransitionSystem::ts_dump`);
 `lifecycle/tests/reference/per.rs::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
 `samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form
 (`lifecycle/tests/microblog_protocol_explicit.rdra`) at the bounds of `check` and `verify`;
@@ -174,7 +174,7 @@ signature, or what a chain method reads) and, for a bare name, looks it up as `k
 each kind the slot takes; one answer is the node, several an ambiguity, none the reading
 without a slot kind. No predicate slot takes both an actor and an entity, and actors are no
 variable, action or rule of the system. The analysis records each resolution by file and span
-(`SemanticModel::resolved_refs`), which the language server reads.
+(`model/mod.rs::SemanticModel::resolved_refs`), which the language server reads.
 
 **Evidence.** D: F1's test has the layout "actors named as entities" (`lifecycle/tests/frontend.rs::clashing`),
 which renames each actor declared once to the name of an entity declared once and declares an
@@ -234,7 +234,7 @@ deep embedding, whose models name entities by index.
   `check --instance-count 2` reports the rule `Unique_Permit_Shop` violated after one `Open`
   step that moves `Permit#2` to `Shop#1`. Claim F5 does not hold for such a model: the
   premise of `Deep.per_frame` (no step moves a row) is not what the analysis enforces there.
-- **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
+- **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
   path is not covered. `lifecycle/build/mod.rs::Builder::finish` calls `unread_columns` on the errors
   `select` keeps, so under `--entity` an error of an entity outside the scope does not count:
   with `entity B { n: Int @null }`, `forbidden(B, n == 4)` and a use case that writes only `A`,
