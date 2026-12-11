@@ -10,7 +10,8 @@ the bound the check accepts. It is the last chapter of the local check's proofs:
 [local-check.md](./local-check.md) proves `Core₀`, [local-check-keys.md](./local-check-keys.md)
 `Core₁`, [local-check-reads.md](./local-check-reads.md) `Core₂ₐ`, and
 [local-check-two-rows.md](./local-check-two-rows.md) `Core₃ₐ`. This one reduces `Coreₛ` to
-`Core₂ₐ` and uses that chapter's theorem and step lemmas as proved.
+`Core₂ₐ` and uses that chapter's unpacking of the check (`check2_parts`), its step lemmas and its
+invariant step as proved.
 
 Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust paths are
 relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proofs/` is from
