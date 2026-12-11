@@ -514,10 +514,29 @@
 
 ### Fixed
 
+- `unchanged(E.col)` of a key column (one a relate's `.key(..)` adopts) was left out of the
+  formula, so `verify` reported `ok` where a `relinks` step moved the row to another parent.
+  It now reads the relate's owner, in BFS and in the TLA+ emission (`Case_owner_Handler'[b0] =
+  Case_owner_Handler[b0]`); a key to a parent with no lifecycle state is
+  `UnsupportedComparison`. The semantic reference's deep model leaves such a property out, as
+  Lean's `unchanged` names columns only.
+- A rule, a condition or a property that compared a key column (one a relate's `.key(..)`
+  adopts) with `null` read a constant: `== null` was false and `!= null` true, with
+  no diagnostic, so `forbidden(Line, Line.order_ref != null)` was violated by a Line no use
+  case links and `forbidden(Line, Line.order_ref == null)` never was. The key's null is now
+  read through the relate's owner, null exactly where an optional key is unlinked. A
+  comparison of a key column with a value (`== 3`, `in (1, 2)`) is the build error
+  `UnsupportedComparison`, since the lifecycle holds only whether the key links.
+- A property that compares a column of a published entity (`exposes(System, E)`), or names
+  one in `unchanged`, stopped `check`, `verify` and `states` with a tool error. It is the build
+  error `UnsupportedComparison`, as the semantics promise: the lifecycle tracks no column of a
+  published entity.
 - `unchanged(E.col)` of a column the lifecycle holds no value of (a `String` without `@null`,
-  or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. It is the build error
-  `UnsupportedComparison`, as a property that compares such a column is, and the semantic
-  reference leaves the property out of its deep model for the same reason.
+  or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. No effect writes such a
+  column, so `unchanged` of it holds; with `.when`, the condition and the other columns are
+  checked as before. A `drives` of a comparison over the column moves its value with no
+  variable to show it, so there it is the build error `UnsupportedComparison`, as a property
+  that compares such a column is. The semantic reference reads it the same way.
 - A scope that left out every raiser of an event (`--without-usecase`, `--without-buc`,
   `--actor`, `--buc`) built the event as free, so its handlers ran with no raise: `verify
   --without-usecase Exec` printed a counterexample `Req; Handle` on a model where only `Exec`

@@ -316,7 +316,9 @@ fn probe_reference(
 }
 
 /// A column a predicate reads has a var (claim F4): a read with none read `False` before, which
-/// every engine and the semantic reference then agreed on. Unless the build has an error,
+/// every engine and the semantic reference then agreed on. A column of `unchanged(..)` is the
+/// one read that may have none: no effect writes such a column, so the property drops it
+/// (`build/preds/temporal.rs`) and takes the read back. Unless the build has an error,
 /// `erred`, kept or deferred by `--entity` (a `DomainTooLarge` column has no var on purpose), it
 /// is a fault of the builder: the build stops as a tool error, and a debug or `shadow` build
 /// panics with `shadow:`.

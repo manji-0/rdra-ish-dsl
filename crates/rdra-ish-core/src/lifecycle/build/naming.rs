@@ -285,6 +285,16 @@ pub(super) fn is_driven(model: &SemanticModel, ek: EntityKey, prop: &ComparisonP
         .any(|pe| pe.entity == ek && pe.prop.axis_key() == key)
 }
 
+/// A `drives(UC, E.cmp, bool)` names a comparison over `column` of `ek`, on either side: its
+/// truth moves with no step writing the column.
+pub(super) fn drives_column(model: &SemanticModel, ek: EntityKey, column: &str) -> bool {
+    (model.proposition_effects.iter()).any(|pe| {
+        pe.entity == ek
+            && (pe.prop.lhs_column == column
+                || matches!(&pe.prop.rhs, CmpRhs::Column(c) if c == column))
+    })
+}
+
 /// Driven proposition keys of an entity, in the order `states` has listed them: constraint
 /// comparisons first, then the remaining `drives(.., cmp, bool)` keys.
 pub(super) fn driven_props(model: &SemanticModel, ek: EntityKey) -> Vec<String> {

@@ -471,7 +471,8 @@ impl RefModel {
     /// equality per hop of the path, on the key the path resolved for it; each atom of an
     /// operand on the binder of its entity. Its `.fair(..)` is left out: Lean decides a
     /// property under `WF_vars(Next)` alone. `Err` names what Lean's fragment does not hold: a
-    /// comparison of two entities' columns, or a column no variable holds.
+    /// comparison of two entities' columns, a comparison of a column no variable holds, or a
+    /// key column in `unchanged`.
     fn prop_json(&self, model: &SemanticModel, p: &TemporalProperty) -> Result<Value, String> {
         let ent = |ek: EntityKey| -> Result<usize, String> {
             let id = &model.entities[ek].id;
@@ -533,12 +534,18 @@ impl RefModel {
                 for c in columns {
                     let e = ent(c.entity)?;
                     let k = bind(&mut binders, e);
-                    // A column no variable holds is outside the fragment, as in a comparison
-                    // (`deep_cond`).
-                    let i = (self.ents[e].cols.iter())
+                    // D2: a plain column no variable holds is one no effect writes (the reader
+                    // refuses `drives`), so no step changes it: it adds nothing. A key column
+                    // has no variable either; the build reads its owner, which Lean's
+                    // `unchanged` (columns only) does not name, so the property is left out.
+                    if model.column_fk(c.entity, &c.column).is_some() {
+                        return Err(format!("a key column {}", c.column));
+                    }
+                    if let Some(i) = (self.ents[e].cols.iter())
                         .position(|x| x.name == c.column && x.ty != Ty::Unread)
-                        .ok_or_else(|| format!("a column {} with no variable", c.column))?;
-                    cols.push(json!([k, i]));
+                    {
+                        cols.push(json!([k, i]));
+                    }
                 }
                 let when = match when {
                     Some(x) => operand(x, &mut binders)?,

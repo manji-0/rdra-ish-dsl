@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::display::cross_display;
 use super::{at_of, cmp_op, collect_vars, columns_cmp, Binding};
 use crate::analysis::{applied_bodies, AppliedBody};
-use crate::lifecycle::build::Builder;
+use crate::lifecycle::build::{naming, Builder};
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{
     ActId, ActionOrigin, AfterAssert, AfterStep, At, CmpOp, Effect, EntId, Guard, GuardWhy, Ltl,
@@ -14,7 +14,7 @@ use crate::lifecycle::types::{
 };
 use crate::model::{
     along_route, ConditionKey, CrossConstraintScope, CrossEntityCondition, EffectValue, EntityKey,
-    FkId, SemanticModel, TemporalExpr, TemporalFormula, TemporalRhs,
+    FkId, SemanticModel, TemporalExpr, TemporalFormula, TemporalProperty, TemporalRhs,
 };
 
 impl Builder<'_> {
@@ -182,6 +182,9 @@ impl Builder<'_> {
         let model = self.model;
         for (i, prop) in model.temporal_properties.iter().enumerate() {
             let site = Site::new(ModelRef::TemporalProperty(i), &prop.site);
+            if self.reads_published_column(prop, &site) {
+                continue;
+            }
             let constraint = format!("property {}", prop.id);
             let Some((mut binding, link)) =
                 self.scope_binding(&prop.scope, &prop.scope_semantics, &constraint, &site)
@@ -223,19 +226,51 @@ impl Builder<'_> {
                     let mut terms = Vec::new();
                     for col in columns {
                         let at = Self::bind(&mut binding, col.entity);
+                        // A key column (a relate's `.key(..)`) has no var: the relate's owner
+                        // var holds the parent row it names, so the key is unchanged exactly
+                        // where the owner is.
+                        if let Some((fk, _)) = model.column_fk(col.entity, &col.column) {
+                            match self.owner_var(fk) {
+                                Some(var) => terms.push(Term::Slot { var, at }),
+                                None => {
+                                    let parent = &model.entities[model.foreign_key(fk).parent].id;
+                                    let diag = StateDiag::UnsupportedComparison {
+                                        comparison: format!(
+                                            "property {}: unchanged({}.{})",
+                                            prop.id, model.entities[col.entity].id, col.column
+                                        ),
+                                        reason: format!(
+                                            "{} is a key to {parent}, which has no lifecycle state",
+                                            col.column
+                                        ),
+                                        site: site.clone(),
+                                    };
+                                    self.diag(vec![col.entity], diag);
+                                }
+                            }
+                            continue;
+                        }
                         let unread = self.unread.len();
                         match self.read_slot(col.entity, &col.column, at, &site) {
                             Some((t, _)) => terms.push(t),
-                            // A column no var holds (a non-null String) has no value to
-                            // compare across a step, as in a comparison of it.
+                            // A plain column no var holds (a non-null String, a number nothing
+                            // writes): no effect writes it, so no step changes it and the
+                            // column adds nothing to the formula. A `drives` of a comparison
+                            // over it moves its value with no var to show it, so `unchanged`
+                            // of it stays undecided, as a comparison of it is.
                             None if self.unread.len() > unread => {
+                                self.unread.truncate(unread);
+                                if !naming::drives_column(model, col.entity, &col.column) {
+                                    continue;
+                                }
+                                let reason = "a `drives` changes the column, which holds no \
+                                              value the lifecycle tracks";
                                 let diag = StateDiag::UnsupportedComparison {
                                     comparison: format!(
                                         "property {}: unchanged({}.{})",
                                         prop.id, model.entities[col.entity].id, col.column
                                     ),
-                                    reason: "the column holds no value the lifecycle tracks"
-                                        .to_string(),
+                                    reason: reason.to_string(),
                                     site: site.clone(),
                                 };
                                 self.diag(vec![col.entity], diag);
@@ -338,6 +373,52 @@ impl Builder<'_> {
             .collect();
         parts.push(goal);
         Pred::And(parts)
+    }
+
+    /// `UnsupportedComparison` for each column of a published entity the property reads: the
+    /// lifecycle has no entity for it, so none of its columns has a var. True when there is
+    /// one, and the property is not built.
+    fn reads_published_column(&mut self, prop: &TemporalProperty, site: &Site) -> bool {
+        fn atoms<'e>(expr: &'e TemporalExpr, out: &mut Vec<(EntityKey, &'e str)>) {
+            match expr {
+                TemporalExpr::Atom(a) => {
+                    out.push((a.entity, &a.column));
+                    if let TemporalRhs::Column { entity, column } = &a.rhs {
+                        out.push((*entity, column));
+                    }
+                }
+                TemporalExpr::Not(e) => atoms(e, out),
+                TemporalExpr::And(a, b) | TemporalExpr::Or(a, b) => {
+                    atoms(a, out);
+                    atoms(b, out);
+                }
+            }
+        }
+        let model = self.model;
+        let mut read = Vec::new();
+        if let TemporalFormula::Unchanged { columns, .. } = &prop.formula {
+            read.extend(columns.iter().map(|c| (c.entity, c.column.as_str())));
+        }
+        for e in prop.formula.exprs() {
+            atoms(e, &mut read);
+        }
+        let mut found = false;
+        for (ek, column) in read {
+            if !model.publication.is_published(ek) {
+                continue;
+            }
+            found = true;
+            let entity = &model.entities[ek].id;
+            let diag = StateDiag::UnsupportedComparison {
+                comparison: format!("property {}: {entity}.{column}", prop.id),
+                reason: format!(
+                    "{entity} is published, so the lifecycle tracks none of its columns"
+                ),
+                site: site.clone(),
+            };
+            self.diag(vec![ek], diag);
+        }
+        found
     }
 
     fn bind(binding: &mut Binding, ek: EntityKey) -> At {

@@ -7,7 +7,7 @@ use crate::lifecycle::build::naming::is_driven;
 use crate::lifecycle::build::Builder;
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, CmpOp, Domain, Pred, Site, Term, Value};
-use crate::model::{CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue, EntityKey};
+use crate::model::{CmpOpModel, CmpRhs, ComparisonProp, DerivedExpr, EffectValue, EntityKey, FkId};
 
 impl<'m> Builder<'m> {
     pub(super) fn slot(&self, ek: EntityKey, column: &str, at: At) -> Option<(Term, Domain)> {
@@ -31,9 +31,11 @@ impl<'m> Builder<'m> {
     }
 
     /// `slot`, after reporting a read of an arithmetic `@derived` column, which has no var. A
-    /// read of any other column of the entity with no var is recorded for `unread_columns`
-    /// (claim F4); a key column is read through its owner var, and a name that is no column
-    /// was reported by the front end.
+    /// read of any other column of the entity with no var, a key column included, is recorded
+    /// for `unread_columns` (claim F4), unless the caller takes it back (`unchanged` of a
+    /// column nothing writes): each caller reports what it cannot read (`eq_atom` reads a
+    /// key's null through its owner var, `key_eq_atom`, and `unchanged` reads a key through
+    /// it before it gets here). A name that is no column was reported by the front end.
     pub(super) fn read_slot(
         &mut self,
         ek: EntityKey,
@@ -52,8 +54,7 @@ impl<'m> Builder<'m> {
         let plain = model.entities[ek]
             .columns
             .iter()
-            .any(|c| c.name == column && c.derived_expr.is_none())
-            && model.column_fk(ek, column).is_none();
+            .any(|c| c.name == column && c.derived_expr.is_none());
         if found.is_none() && plain {
             self.unread
                 .push(format!("{}.{column}", model.entities[ek].id));
@@ -77,6 +78,9 @@ impl<'m> Builder<'m> {
             if !(0..=i64::from(self.bounds.int_max)).contains(n) {
                 self.out_of_bounds(*n, site, ek);
             }
+        }
+        if let Some((fk, _)) = self.model.column_fk(ek, column) {
+            return self.key_eq_atom(ek, at, column, fk, value, site);
         }
         let Some((term, domain)) = self.read_slot(ek, column, at, site) else {
             // Not a state var: a non-null column is always present and never null.
@@ -109,6 +113,53 @@ impl<'m> Builder<'m> {
             }
             _ => Pred::False,
         }
+    }
+
+    /// `column == value` on a key column (one a relate's `.key(..)` adopts), which has no var:
+    /// the relate's owner var holds the link, and the key is null exactly where an optional
+    /// owner is unlinked; a mandatory owner always links. Only null and presence are read
+    /// that way. The key's value is the parent's key, which no var holds, so a comparison
+    /// with a value is `UnsupportedComparison` (claim F4), as is a key whose parent has no
+    /// state.
+    fn key_eq_atom(
+        &mut self,
+        ek: EntityKey,
+        at: At,
+        column: &str,
+        fk: FkId,
+        value: &EffectValue,
+        site: &Site,
+    ) -> Pred {
+        let owner = self.owner_var(fk);
+        if let (EffectValue::Null | EffectValue::Present, Some(var)) = (value, owner) {
+            let unlinked = match self.ts.vars[var.index()].domain {
+                Domain::Instance { optional: true, .. } => {
+                    Pred::Cmp(Term::Slot { var, at }, CmpOp::Eq, Term::Lit(Value::NULL))
+                }
+                _ => Pred::False,
+            };
+            return match (value, unlinked) {
+                (EffectValue::Null, unlinked) => unlinked,
+                (_, Pred::False) => Pred::True,
+                (_, unlinked) => Pred::Not(Box::new(unlinked)),
+            };
+        }
+        let model = self.model;
+        let reason = if owner.is_none() {
+            let parent = &model.entities[model.foreign_key(fk).parent].id;
+            format!("{column} is a key to {parent}, which has no lifecycle state")
+        } else {
+            format!("{column} is a relate's key: compare it with null or present only, or read the parent through the relate")
+        };
+        self.diag(
+            vec![ek],
+            StateDiag::UnsupportedComparison {
+                comparison: format!("{}.{column} == {}", model.entities[ek].id, value.literal()),
+                reason,
+                site: site.clone(),
+            },
+        );
+        Pred::False
     }
 
     pub(super) fn numeric_term(

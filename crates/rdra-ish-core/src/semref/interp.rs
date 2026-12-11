@@ -1935,7 +1935,10 @@ impl Reader<'_> {
         };
         let base = match (&c.default_val, c.is_nullable) {
             _ if ty == Ty::Unread => Val::Null,
-            (Some(d), _) if d == "null" => Val::Null,
+            (Some(d), true) if d == "null" => Val::Null,
+            // D3: a `@default` that is no integer gives the unset value; the front end
+            // refuses `@default(null)` on a non-null Enum and Bool.
+            (Some(d), false) if d == "null" && ty == Ty::Int => Val::Int(0),
             (Some(_), _) if ty == Ty::Opaque => Val::Present,
             (Some(d), _) => self
                 .literal(&ty, c.is_nullable, &parse_default(d))?

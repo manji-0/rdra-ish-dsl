@@ -1352,7 +1352,11 @@ cardinality drives the ER notation and the key graph that transaction inference 
 - **`.key(col, ...)`** adopts columns the child declares instead of generating them, one per
   parent key column in order, of the same type. They keep their names, take the key's
   nullability and (single-column `1:1`) uniqueness, and are the key in every output; in the
-  lifecycle they are the owner, not a state column.
+  lifecycle they are the owner, not a state column. A rule, a condition or a property reads an
+  adopted column as null or present only: null exactly where an optional key is unlinked, and
+  never on a mandatory one. A comparison of it with a value, another
+  column or an Int is `UnsupportedComparison`; `unchanged` of it reads the owner, so a relink
+  changes it.
 - **`.references(col, ...)`** makes the key refer to parent columns other than the primary key:
   `.references(sku)` gives `product_sku`, typed as `sku`. They must be a unique set of the
   parent (its `@pk`, a `@unique(...)`, or one `@unique` column). `.key(...)` then adopts one
@@ -2185,7 +2189,11 @@ property ShippedAfterPaid
   `.when(p)` comes directly after `unchanged(...)`. A logical `@derived` column is rejected;
   name the columns it reads. A column the lifecycle holds no value of (a `String` without
   `@null`, or an `Int`, `Money` or `Decimal` column without `@null` that nothing writes or
-  compares as a number) is `UnsupportedComparison`, as a comparison of it is.
+  compares as a number) is one no use case writes, so it never changes and `unchanged` of it
+  holds. A column a `drives(..)` comparison reads is the exception: the `drives` moves its
+  value, so naming it is `UnsupportedComparison`, as a comparison of it is. A key column a
+  relate's `.key(..)` adopts reads the relate's owner: `unchanged(Case.handler_id)` breaks at a
+  `relinks` step that moves the Case to another Handler.
 - `precedes(p, q)`: where the instance is present and `q` holds, `p` holds now or held earlier,
   possibly in other columns or, with `.along`, other entities. A latch remembers `p`: in TLA+ the
   Boolean `<Property>_seen` per instance (per tuple with several binders), set in `Init` and by
