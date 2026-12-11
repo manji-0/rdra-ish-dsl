@@ -2292,7 +2292,7 @@ is an image `g(s)` of a reachable `s`, which need not be reachable when `g` was 
 of an earlier state on the path to `s` (`SymmetryLivenessExample.lean::reach_only_counterexample`).
 
 *Discharging the hypotheses on the code's runs.* (Sym) is Theorem A18 (`symOn`). (SymLive):
-`Group::apply` moves a binding slot by slot. A fair instance `(a, κ)` restricts a binding to the
+`Group::map_slot` moves a binding slot by slot, the slot of each parameter by its entity's class. A fair instance `(a, κ)` restricts a binding to the
 slots of `a`'s non-`New` parameters (`types.rs::Property::fair_instance`), so when a step's
 binding `p` extends `κ`, `g(p)` extends `g(κ)`. This is read from the code. (LiveEqui): the
 trigger, `present ∧ link`, reads rows that are present. The scan applies (G1) to the predicates
@@ -2521,7 +2521,7 @@ pass's. No theorem states it, and the Lean model has no deadlock pass.
 entity-cone findings, P-sketch. M:
 - The Lean proofs named in each step. `SymmetryLiveness.lean::a23_on` and
   `SearchSym.lean::liveHolds_iff_not_oAccepts_on` take the commutation on `W` only, and
-  `SymActSearch.lean::orbit_verdict` composes them with A18 from (G1)–(G6), so no commutation
+  `SymActSearch.lean::orbit_verdict` applies the second to A18 from (G1)–(G6) (`symOn`), so no commutation
   outside `W` is assumed.
   - `ExampleSymLive` (`SymmetryLivenessExample.lean`) discharges every hypothesis on two
     interchangeable instances. Its quotient cycle has the swap as its composite and closes after
@@ -2530,8 +2530,8 @@ entity-cone findings, P-sketch. M:
     quotient reaches a state its plain run does not.
   - The proofs cover liveness, not the entity-cone findings, and do not read the code.
 - The twins `Twin::OrbitLiveness` and `Twin::OrbitStateModels`. `Twin::OrbitLiveness` compares
-  with the plain run's search, so it checks the quotient, not the fair-component rule, as its
-  description says.
+  with the plain run's `avoid` (`ComponentRun::liveness_reference`), so it tests the quotient
+  against N9's implementation, not N9 itself.
 
 D: corpus rule 8,
 `core/tests/reduce.rs::an_entity_cone_up_to_symmetry_decides_what_its_plain_run_left_open`
@@ -2592,8 +2592,8 @@ samples and the corpus and on their cones, each with its own group, `WF` and (G1
 predicates outside guards that the syntax has a form for (`SymCheck.lean::SymAct.Fits.check_inv`), and `Group::apply` on
 sampled states against the model's `act` (`SymCheck.lean::SymAct.act_tie`);
 `SymDepth.lean::SymAct.Sys.a18_depth` is the least depth. Kani: the harness
-`explore/symmetry/mod.rs::apply_of_a_composition_is_the_composition_of_applies` proves that `apply` is a group
-action on a 2-slot parent and a 2-slot child; it does not call `canonical`, and no Kani harness
+`explore/symmetry/mod.rs::apply_of_a_composition_is_the_composition_of_applies` proves that `apply` respects
+composition (`apply(g∘h) = apply(g)∘apply(h)`) on a 2-slot parent and a 2-slot child; it does not call `canonical`, and no Kani harness
 covers the canonical form: one over a single call on a 2-slot parent and a 1-slot child does
 not finish in minutes. `Twin::Canonical` (when `|G_s| ≤ 1,296`),
 `Twin::OrbitRun`, `Twin::ReducedOrbitRun` (up to 200,000 states). D: corpus `sym_*` cases, rule 8;
@@ -2725,7 +2725,7 @@ has it and else per entity, as `Loan=4 Member=3`.
 *Proof.* The printed counterexample is one the cone that found it vouches for with `slots`: its trace
 runs no use case without its event and creates no more rows of an uncounted entity than `β + k`
 allows (`Trace::vouched(true)`), so it lifts to `T_{β+k}(M)` itself by Corollary A28′. The run reads
-the reduced cone, and Theorem A8.1 says that a valuation of `T_v ∪ obs` breaking the rule is reachable
+the reduced cone, and point 1 of Theorem A8 says that a valuation of `T_v ∪ obs` breaking the rule is reachable
 in `R` iff it is reachable in `C`, so a violation found on `R` is one of `C`. The printed trace is the
 lift of A16, checked step by step against `C` in every build. ∎
 
