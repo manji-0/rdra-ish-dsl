@@ -527,6 +527,10 @@
   read through the relate's owner, null exactly where an optional key is unlinked. A
   comparison of a key column with a value (`== 3`, `in (1, 2)`) is the build error
   `UnsupportedComparison`, since the lifecycle holds only whether the key links.
+- A property that compares a column of a published entity (`exposes(System, E)`), or names
+  one in `unchanged`, stopped `check`, `verify` and `states` with a tool error. It is the build
+  error `UnsupportedComparison`, as the semantics promise: the lifecycle tracks no column of a
+  published entity.
 - `unchanged(E.col)` of a column the lifecycle holds no value of (a `String` without `@null`,
   or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. No effect writes such a
   column, so `unchanged` of it holds; with `.when`, the condition and the other columns are

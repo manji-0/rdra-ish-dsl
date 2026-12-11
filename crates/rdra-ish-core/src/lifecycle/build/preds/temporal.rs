@@ -14,7 +14,7 @@ use crate::lifecycle::types::{
 };
 use crate::model::{
     along_route, ConditionKey, CrossConstraintScope, CrossEntityCondition, EffectValue, EntityKey,
-    FkId, SemanticModel, TemporalExpr, TemporalFormula, TemporalRhs,
+    FkId, SemanticModel, TemporalExpr, TemporalFormula, TemporalProperty, TemporalRhs,
 };
 
 impl Builder<'_> {
@@ -182,6 +182,9 @@ impl Builder<'_> {
         let model = self.model;
         for (i, prop) in model.temporal_properties.iter().enumerate() {
             let site = Site::new(ModelRef::TemporalProperty(i), &prop.site);
+            if self.reads_published_column(prop, &site) {
+                continue;
+            }
             let constraint = format!("property {}", prop.id);
             let Some((mut binding, link)) =
                 self.scope_binding(&prop.scope, &prop.scope_semantics, &constraint, &site)
@@ -370,6 +373,52 @@ impl Builder<'_> {
             .collect();
         parts.push(goal);
         Pred::And(parts)
+    }
+
+    /// `UnsupportedComparison` for each column of a published entity the property reads: the
+    /// lifecycle has no entity for it, so none of its columns has a var. True when there is
+    /// one, and the property is not built.
+    fn reads_published_column(&mut self, prop: &TemporalProperty, site: &Site) -> bool {
+        fn atoms<'e>(expr: &'e TemporalExpr, out: &mut Vec<(EntityKey, &'e str)>) {
+            match expr {
+                TemporalExpr::Atom(a) => {
+                    out.push((a.entity, &a.column));
+                    if let TemporalRhs::Column { entity, column } = &a.rhs {
+                        out.push((*entity, column));
+                    }
+                }
+                TemporalExpr::Not(e) => atoms(e, out),
+                TemporalExpr::And(a, b) | TemporalExpr::Or(a, b) => {
+                    atoms(a, out);
+                    atoms(b, out);
+                }
+            }
+        }
+        let model = self.model;
+        let mut read = Vec::new();
+        if let TemporalFormula::Unchanged { columns, .. } = &prop.formula {
+            read.extend(columns.iter().map(|c| (c.entity, c.column.as_str())));
+        }
+        for e in prop.formula.exprs() {
+            atoms(e, &mut read);
+        }
+        let mut found = false;
+        for (ek, column) in read {
+            if !model.publication.is_published(ek) {
+                continue;
+            }
+            found = true;
+            let entity = &model.entities[ek].id;
+            let diag = StateDiag::UnsupportedComparison {
+                comparison: format!("property {}: {entity}.{column}", prop.id),
+                reason: format!(
+                    "{entity} is published, so the lifecycle tracks none of its columns"
+                ),
+                site: site.clone(),
+            };
+            self.diag(vec![ek], diag);
+        }
+        found
     }
 
     fn bind(binding: &mut Binding, ek: EntityKey) -> At {
