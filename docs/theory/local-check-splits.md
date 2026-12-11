@@ -3,6 +3,8 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
+This document describes main at `9206ab02`.
+
 This document proves, in prose, the soundness of the local check of split use cases
 (`LocalS.lean::checkS`): when the check accepts a model with one split use case and a built
 system, the built system's transition system is the model's, under an encoding of states, at

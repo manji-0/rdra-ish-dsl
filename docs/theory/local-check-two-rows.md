@@ -3,6 +3,8 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
+This document describes main at `9206ab02`.
+
 This document proves, in prose, the soundness of the local check of `Core₃ₐ`
 (`Local3.lean::check3`): when the check accepts a model whose use cases may write a row and one
 child of it in one step, and a built system, the built system's reachable graph is the

@@ -2,6 +2,8 @@
 
 <!-- derived-from ./semantics.md -->
 
+This document describes main at `9206ab02`.
+
 This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
 say about `L`. `rdra-ish refines` checks the refinement of two models under a variable
