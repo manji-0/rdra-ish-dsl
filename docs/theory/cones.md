@@ -2855,8 +2855,8 @@ and one the cap stops is dropped, after which the engine decides `C'` without th
 (`classes.rs::TransitionSystem::from_set_past_cost_cap`), or `C'` runs explicitly as when the
 engine could not count it. A retry that does not decide leaves the cone's verdict and line
 as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the
-`shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap and that
-the rewrite changes, the rewritten run to the same violated checks, the same end and, when the cone's run is
+`shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap, stored its states (was not
+decided from the symbolic set) and that the rewrite changes, the rewritten run to the same violated checks, the same end and, when the cone's run is
 complete and both runs have the same form, at most the cone's states; and the five `classes_*` corpus cases. No test sends a retry past the
 cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code.
 
@@ -2962,7 +2962,8 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   parameters, guards, effects and key are equal (`reduce/extended.rs`). The part of
   `local_`, `shape` and `new_writes` that ties the slot model to the code's actions is read too.
   The nested case of Lemma 6 and Theorem A8 is sketched. Lemma 6's fold half is checked against the cone's step relation on the
-  samples, the corpus and the built models only (`reduce/lemma6.rs::check`); its parameter matrix is checked cell by cell on
+  samples, the corpus, the built models and the random models of `scripts/reduction-diff.py lemma6`
+  (`reduce/lemma6.rs::check`); its parameter matrix is checked cell by cell on
   built models, with three reachable cells that no model fills; and its parameters on a stub
   also on two corpus cases. Among those verdicts are the printed `ok` of a property's `Plain` run (A5.1) and of a
   property on a cone that frees slots or leaves a mark out (A6).

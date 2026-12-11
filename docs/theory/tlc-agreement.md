@@ -971,7 +971,8 @@ them on samples and corpus cases larger than the TLC comparison covers, below ea
 | `.github/workflows/mutants.yml` | never | never; by hand | with `-f config=tlc` |
 
 On main, `changes` says yes to every job on a run started by hand and on each scheduled run
-(every 3 hours), except a scheduled run whose commit the last finished run on main checked,
+(every 3 hours), except a scheduled run whose commit the last run on main that ended in success or failure
+(scheduled or started by hand; a cancelled run does not count) checked,
 which skips every job.
 
 Every TLC run in CI is in the flake's devShell. `.github/workflows/ci.yml` sets `shell: nix develop --command
