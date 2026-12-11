@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `022e1d56`.
+This document describes main at `f2142bad`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -30,7 +30,7 @@ severity error. Examples are `IntLiteralOutOfBounds`, `DomainTooLarge`, `Conflic
 [state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics). Which models are
 well-formed is the language's static semantics. This document does not restate it, and
 there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` leaves out the errors of an entity with no state axes, and its csv format prints none. A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
+with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -220,14 +220,15 @@ has no meaning of its own: `M` means the model `M'` it expands to, before D2 rea
 2. `relate(X, P, 1:1)` is added right after the declaration, in its file.
 
 `M` is an error, and so has no `M'`, when it writes `creates`, `deletes`, `links`,
-`relinks` or `unlinks` of `X` on that key, `updates(UC, X)` beside `creates(UC, Q)` with `Q`
-a parent of `X` (D8 would move the row to the created `Q`; an update of `X` that the use case
-writes another way, such as a `transitions` of `X`, an `updates` through an invoked API, or a
-write in an earlier step of a split use case, is not an error and moves the row the same way, [frontend.md, "Threats to validity"](./frontend.md#threats-to-validity)), another `relate` between `X` and
+`relinks` or `unlinks` of `X` on that key, `updates(N, X)` beside `creates(N, Q)` of the same
+node `N` (the use case or one API) with `Q` a parent of `X`, or another write of `X` in a use
+case that creates such a `Q`, in the step of the create or an earlier one (the update a
+`transitions`, `sets`, `chooses`, `drives` effect, link or invoked API's `updates` implies);
+D8 would move the row to the created `Q` (`PerEntityMoved`), another `relate` between `X` and
 `P`, a `status` that is no Enum, lists `none`, or has `@default` or `@null`, or a `@per` of
 `X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
-of `X` present, at `none`, under parent slot `i` (Identity). Unless a use case writes such an implied update,
-nothing moves a row of `X` out of that: it is never created, deleted or relinked, and an
+of `X` present, at `none`, under parent slot `i` (Identity). Nothing
+moves a row of `X` out of that: it is never created, deleted or relinked, and an
 update keeps its existence and owners (D8). In every reachable state, then, each parent slot `p` has exactly one
 present `X` row that names it, the row of slot `p`: `n_X = n_P`, since another count is the
 build error `IdentityStartSlots` (D1). A use case leaves `none` by

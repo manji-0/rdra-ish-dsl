@@ -121,12 +121,17 @@ the build stops as a tool error, and a debug or `shadow` build panics with `shad
 (`lifecycle/build/naming.rs`, the reading of D2), and each predicate reads a column through
 `lifecycle/build/preds/atoms.rs::read_slot`, which records a read that finds no variable
 for `lifecycle/build/mod.rs::unread_columns`, which stops the build on the first one when the
-build has no error diagnostic. Without the check, a read that `lifecycle/build/naming.rs` did not count
+build has no error diagnostic. `lifecycle/build/mod.rs::Builder::finish` decides that before
+`select` applies a scope, so an error that `--entity` defers, such as a `DomainTooLarge` of an
+entity outside the scope, still counts. Without the check, a read that `lifecycle/build/naming.rs` did not count
 would find no variable and the atom would be `False`, on which the engines and the reference
 would agree. The check makes it a stop.
 
 **Evidence.** R: every build. D: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
-a property that compares two Int columns of which nothing else reads one as a number.
+a property that compares two Int columns of which nothing else reads one as a number;
+`cli/tests/check_cli.rs::an_entity_scope_defers_a_domain_too_large_column_a_rule_reads`, where
+`--entity A` defers the `DomainTooLarge` of a column of `B` a rule reads, and `check` and
+`verify` report the error instead of stopping as a tool error.
 
 ### F5: `@per` builds the system of its explicit expansion
 
@@ -142,8 +147,7 @@ The second sentence, for each parent slot below `X`'s slot count, is a theorem o
 embedding over that model's shape:
 `Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`), from `Deep.per_init` (D4 starts the
 rows present under their own parent slot) and `Deep.per_frame` (no step creates, deletes, moves
-or relinks one, which the errors of `analysis/per.rs::check` rule out but for the implied
-update under [Threats to validity](#threats-to-validity), and an update keeps a
+or relinks one, which the errors of `analysis/per.rs::check` rule out, and an update keeps a
 row's existence and owners, D8). Those are all the parent slots by the build, not by the
 theorem: `X` has as many slots as `P`, since another count is the build error
 `IdentityStartSlots` ([semantics.md, "Entities per parent"](./semantics.md#per)).
@@ -224,19 +228,15 @@ deep embedding, whose models name entities by index.
   `relate(A, B, N:1).optional(X)` with an `X` nothing declares, without a diagnostic, so
   claim F3 does not hold there; no corpus case or sample writes such an argument, so no
   probe meets it.
-- **F5's errors.** `analysis/per.rs::check` rejects an `updates(N, X)` beside a
-  `creates(N, Q)`, with `Q` a parent of `X`, written by the same node `N` (the use case or one
-  API). It does not reject an update of `X` that a use case writes another way: by another
-  statement (`transitions`, `sets`, `chooses`, a `drives` effect or a link), through an invoked
-  API beside a `creates` of `Q` elsewhere in the use case, or in a step of a split use case
-  before the step that creates `Q`. D8 then moves the row to the created `Q`: with `entity Permit @per(Shop)`, `creates(Open, Shop)` and
-  `transitions(Open, Permit.status, none -> issued)`, the model loads without an error and
-  `check --instance-count 2` reports the rule `Unique_Permit_Shop` violated after one `Open`
-  step that moves `Permit#2` to `Shop#1`. Claim F5 does not hold for such a model: the
-  premise of `Deep.per_frame` (no step moves a row) is not what the analysis enforces there.
+- **F5's errors.** `analysis/per.rs::check` rejects a write of `X` in a use case that
+  creates a parent `Q` of `X`: an `updates(N, X)` beside a `creates(N, Q)` of the same node `N`
+  (the use case or one API), and an update that `transitions`, `sets`, `chooses`, a `drives`
+  effect, a link or an invoked API's `updates` implies, in the step that creates `Q` or an
+  earlier one (`PerEntityMoved`). A create in a step before the one that writes the row is
+  accepted: the build compares the row's owner with the created parent there and binds none
+  (`lifecycle/build/links.rs::owner_bindings`). That these errors cover every step that would
+  move a row is read from `owner_bindings` and held by
+  `analysis/integration_tests/per.rs::a_per_row_is_never_moved_by_an_implied_update`, not
+  proved: the premise of `Deep.per_frame` (no step moves a row) rests on them.
 - **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
-  path is not covered. `lifecycle/build/mod.rs::Builder::finish` calls `unread_columns` on the errors
-  `select` keeps, so under `--entity` an error of an entity outside the scope does not count:
-  with `entity B { n: Int @null }`, `forbidden(B, n == 4)` and a use case that writes only `A`,
-  `check --int-range-max 255 --entity A` stops as a tool error ("a predicate reads B.n, which
-  has no var") where the run without `--entity` reports `DomainTooLarge_B_n`.
+  path is not covered.

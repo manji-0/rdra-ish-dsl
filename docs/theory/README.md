@@ -6,7 +6,7 @@ terms before it uses them, states its guarantees as propositions, and says for e
 whether it rests on a proof, a mechanical check, a differential test, a run-time check, or
 an assumption.
 
-This document describes main at `022e1d56`.
+This document describes main at `f2142bad`.
 
 It is the entry point: what the verifier guarantees, engine by engine; what those guarantees
 rest on; what every run checks; the residual risks; the known limitations; and a map of the
@@ -850,14 +850,9 @@ not a bound on what exists.
   for a name in an argument of a chain call the analysis reads for its presence alone, among
   them `.lemma(...)`, `.apart(...)` and `.optional(...)`: an undeclared name there draws no
   diagnostic, and no corpus case or sample has one.
-- **F4.** Only reads through `read_slot` are checked. Under `--entity`, a build whose only
-  error is a `DomainTooLarge` outside the scope stops as a tool error instead of reporting it.
+- **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
-  errors that only tests check. It misses updates of `X` a use case writes beside a `creates`
-  of a parent of `X` other than as an `updates` from the node that writes the `creates` (by
-  another statement, through an invoked API, or in an earlier step of a split use case): they
-  raise no error, and the step moves the row to the created parent, so a parent slot can own
-  two `X` rows.
+  errors that only tests check.
 - **F6.** Only actors are renamed onto entities in the corpus; other pairs of kinds that share
   a name are covered by unit tests alone, and no Lean proof covers name resolution.
 
