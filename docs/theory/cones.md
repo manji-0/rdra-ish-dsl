@@ -1778,7 +1778,9 @@ points 2, 3, 5 of Theorem A8 each step of `σ` is a step of `R` or leaves the im
 is a path of `R`'s graph from an initial state, and it agrees with `σ` on `T_v ∪ obs`, hence on the
 trigger, the cause, the goal, and the enabledness of every fair instance (fair actions are `T_a`
 actions, Lemma 5e). A `T_a` step is the same step on both sides, so a fair instance is taken in `σ` iff
-its image is taken (`image_step`, `t_step_img`, `takes_fwd`, `enabled_back`).
+its image is taken. The Lean proof uses the two directions it needs: one taken in `σ` is taken
+by its image (`image_step`, `t_step_img`, `takes_fwd`), and one enabled at an image state is
+enabled in `σ` (`enabled_back`).
 
 - *The image changes infinitely often.* From some point it stays in one strongly connected component
   `K` of the goal-free subgraph and uses only its edges. A fair instance is taken infinitely often in
