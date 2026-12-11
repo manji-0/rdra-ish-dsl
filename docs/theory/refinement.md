@@ -1054,7 +1054,7 @@ bounds, without a search and without z3`, or `... by the search (R6a) at these b
 for any number of rows at Int 0..m (R2 with the refinement by the invariant and the refined
 model's proof of it)`. By Corollary R2∞ over the slot counts at the run's Int range: the
 refinement holds at each (the queries above), and the rule of `H` at each (z3.md, Theorem 1,
-whose scope holds every slot count). The other transfers stay at the bounds of `H`'s search.
+whose scope holds every slot count at which the model builds). The other transfers stay at the bounds of `H`'s search.
 
 In the sample, `RecvConfirmOk` reads no `paid` and maps to `Confirm`, which needs a paid order,
 so its step maps only on states where a waiting, placed order is paid: the invariant above.
