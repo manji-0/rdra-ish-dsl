@@ -9,13 +9,15 @@ an independent sub-lifecycle, a run up to slot permutations, and a run at more i
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
 This document describes main at `99eefa6a`. Code is cited as in
-[semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
+the [claims inventory](./claims.md#how-to-read-a-row): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
 itself, as in the claims inventory, so `core/tests/reduce.rs` is `tests/reduce.rs` there); `proofs/`, `scripts/` and `samples/` are paths from the repository root. Test marks, such as "(main only)" and
 "(release jobs)", are those of the [claims inventory](./claims.md#how-to-read-a-row). Every
 statement about behavior is a reading of the code, and every measured number is quoted from
-the doc comment or test named beside it.
+the doc comment or test named beside it. A fault's stated reaction (a warning and a fallback, a
+tool error) is a release build's: where the code marks the fault with `shadow_assert!`, a debug
+or `shadow` build panics instead.
 
 Each result has four parts: the statement, its hypotheses with the code that establishes
 each one, the proof (marked **Proof** when every step is given, **Proof sketch** when a step
@@ -156,8 +158,8 @@ restrict_to(W, K)`. `W` has
 `W` is *exact* when it has no freed entity and no left-out mark. A dropped copy does not
 spoil exactness (Lemma 3, case (iv)).
 
-**What `restrict_to` keeps.** `restrict.rs::TransitionSystem::restrict_to_mapped` keeps the
-actions of `A_W` and drops the rest; for a kept action it keeps the effects that write `W`,
+**What `restrict_to` keeps.** `restrict.rs::TransitionSystem::restrict_to_mapped`, with `havoc` on as `restrict_to` calls
+it, keeps the actions of `A_W` and drops the rest; for a kept action it keeps the effects that write `W`,
 every guard whose reads are in `W` except a copy guard whose target is outside `W` and a guard
 that names a dropped parameter other than a freed entity's `New` one, and every parameter except a `New` parameter on an entity whose
 existence is outside `W`, a `Triggered` parameter whose mark is outside `W` (its guards go with
