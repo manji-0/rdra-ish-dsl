@@ -776,7 +776,7 @@ not a bound on what exists.
   agree: that is read from the code too (the second fill is the first plus one modulo the
   cell's domain, and the learner admits no value outside it). That saturation builds the least set, on which the
   exact count rests, is not checked at run time. A cone past 4,294,967,295 states has no twin;
-  one test holds such a count to its closed form. That the code's split of a binding into the ways
+  tests hold such counts to their closed forms (`cli/tests/verify_cli.rs::the_symbolic_engine_decides_a_cone_past_the_states_bfs_numbers`, `::the_symbolic_engine_decides_a_shared_cone_past_the_states_bfs_numbers` (main only), `::the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numbers` (main only), `::tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker` (main only)). That the code's split of a binding into the ways
   its guard holds computes `proofs/lean/RdraIsh/SymLift.lean`'s groups is read from the code,
   and held to the unsplit groups by the `symbolic_groups` twin.
 - **N22.** The readers on the set have no paper or Lean proof; the `shadow` twins and the
