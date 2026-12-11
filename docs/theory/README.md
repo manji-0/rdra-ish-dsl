@@ -762,7 +762,8 @@ not a bound on what exists.
   the mapping reads rests on comparing their variables and entities. The trace `refines`
   prints to a failure is not replayed through the step relation before it prints. The Lean
   comparison covers pairs in the semantic reference's subset of at most 400 states of `L`, but not
-  one whose `H` has a property that compares two entities' columns; that the dumped
+  one whose `H` has a property outside Lean's deep fragment (one that compares two entities'
+  columns, for example); that the dumped
   `Model.props` is the property the model states rests on the translation and `deep-check`,
   and the projection on built states is held to the one on deep states through the decoding
   `deep-check` compares, not by a proof.
