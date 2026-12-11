@@ -146,7 +146,8 @@ the candidates and bindings of params on `S0 ++ Rs` are those on `S0`.
 
 *Proof.* `TS.effects` folds the effects over `(t, del, ch)`, then applies the deletes and one
 pick of the choices. By S4 an effect that is not a run assignment writes a var below `r0`: a
-create or a delete writes the entity's existence and columns, an assignment, transition or
+create writes the entity's existence var, a delete (applied after the fold, `delStep`) its
+existence var and columns, an assignment, transition or
 choice its own var (`lt_of_runFrom`). `setV` of a var below `r0` acts on the prefix `S0` alone
 (`setV_app_lt`), and one of `r0 + i` on the column `Rs[i]` alone (`setV_app_ge`, `setCol`). So
 by induction on the effect list the fold over `S0 ++ Rs` is the fold of `TSk T r0` over `S0`
