@@ -723,6 +723,40 @@ fn a_column_only_a_property_names_has_a_variable() {
     assert_eq!(tally.systems, 2 * cases.len());
 }
 
+/// D3: a `@default` that is no integer gives the unset value, so a non-null number column
+/// with `@default(null)` starts at 0, in the reference as in the build; a nullable one
+/// starts at null. The reference read the non-null one's base as null, and the build's probe
+/// reported the initial states as a tool error.
+#[test]
+fn a_non_null_number_column_with_a_null_default_starts_unset() {
+    let src = |column: &str| {
+        format!(
+            "entity Item \"item\" {{\n  id: Int @pk\n  {column} @default(null)\n  \
+             st: Enum(a, b) @default(a)\n}}\n\
+             usecase Go \"go\"\n\
+             transitions(Go, Item.st, a -> b)\n\
+             forbidden(Item, f > 0)\n"
+        )
+    };
+    let cases = [
+        ("Int", src("f: Int")),
+        ("Money", src("f: Money")),
+        ("nullable Int", src("f: Int @null")),
+    ];
+    let mut tally = Tally::default();
+    for (name, src) in &cases {
+        let model = try_model(src).unwrap_or_else(|| panic!("{name}: the model builds"));
+        let b = bounds(1, 2);
+        let outcome = compare(&model, &b);
+        if let Outcome::Skipped(why) = &outcome {
+            panic!("{name}: skipped: {why}");
+        }
+        tally.add(name, &b, outcome);
+    }
+    tally.report("a null default on a number column");
+    assert_eq!(tally.systems, cases.len());
+}
+
 /// `holds(..).along(..)` (#77) and a path that ends in a brace (#688): the builder links the
 /// hops of the path on the action's rows, the reference reads one row per path entity linked
 /// on each hop's key, and the two agree at one and two instances. The models are those of
