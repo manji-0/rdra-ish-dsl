@@ -536,8 +536,8 @@ impl RefModel {
                     let k = bind(&mut binders, e);
                     // D2: a plain column no variable holds is one no effect writes (the reader
                     // refuses `drives`), so no step changes it: it adds nothing. A key column
-                    // has no variable either, but its owner moves, which the fragment does not
-                    // read here.
+                    // has no variable either; the build reads its owner, which Lean's
+                    // `unchanged` (columns only) does not name, so the property is left out.
                     if model.column_fk(c.entity, &c.column).is_some() {
                         return Err(format!("a key column {}", c.column));
                     }

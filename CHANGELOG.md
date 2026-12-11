@@ -514,6 +514,12 @@
 
 ### Fixed
 
+- `unchanged(E.col)` of a key column (one a relate's `.key(..)` adopts) was left out of the
+  formula, so `verify` reported `ok` where a `relinks` step moved the row to another parent.
+  It now reads the relate's owner, in BFS and in the TLA+ emission (`Case_owner_Handler'[b0] =
+  Case_owner_Handler[b0]`); a key to a parent with no lifecycle state is
+  `UnsupportedComparison`. The semantic reference's deep model leaves such a property out, as
+  Lean's `unchanged` names columns only.
 - `unchanged(E.col)` of a column the lifecycle holds no value of (a `String` without `@null`,
   or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. No effect writes such a
   column, so `unchanged` of it holds; with `.when`, the condition and the other columns are

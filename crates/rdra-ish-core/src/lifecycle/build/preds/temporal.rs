@@ -223,25 +223,45 @@ impl Builder<'_> {
                     let mut terms = Vec::new();
                     for col in columns {
                         let at = Self::bind(&mut binding, col.entity);
+                        // A key column (a relate's `.key(..)`) has no var: the relate's owner
+                        // var holds the parent row it names, so the key is unchanged exactly
+                        // where the owner is.
+                        if let Some((fk, _)) = model.column_fk(col.entity, &col.column) {
+                            match self.owner_var(fk) {
+                                Some(var) => terms.push(Term::Slot { var, at }),
+                                None => {
+                                    let parent = &model.entities[model.foreign_key(fk).parent].id;
+                                    let diag = StateDiag::UnsupportedComparison {
+                                        comparison: format!(
+                                            "property {}: unchanged({}.{})",
+                                            prop.id, model.entities[col.entity].id, col.column
+                                        ),
+                                        reason: format!(
+                                            "{} is a key to {parent}, which has no lifecycle state",
+                                            col.column
+                                        ),
+                                        site: site.clone(),
+                                    };
+                                    self.diag(vec![col.entity], diag);
+                                }
+                            }
+                            continue;
+                        }
                         let unread = self.unread.len();
                         match self.read_slot(col.entity, &col.column, at, &site) {
                             Some((t, _)) => terms.push(t),
                             // A plain column no var holds (a non-null String, a number nothing
                             // writes): no effect writes it, so no step changes it and the
                             // column adds nothing to the formula. A `drives` of a comparison
-                            // over it moves its value with no var to show it, and a key
-                            // column's owner moves it, so `unchanged` of either stays
-                            // undecided, as a comparison of it is.
+                            // over it moves its value with no var to show it, so `unchanged`
+                            // of it stays undecided, as a comparison of it is.
                             None if self.unread.len() > unread => {
                                 self.unread.truncate(unread);
-                                let reason = if model.column_fk(col.entity, &col.column).is_some() {
-                                    "the column is a relate's key, which its owner holds"
-                                } else if naming::drives_column(model, col.entity, &col.column) {
-                                    "a `drives` changes the column, which holds no value the \
-                                     lifecycle tracks"
-                                } else {
+                                if !naming::drives_column(model, col.entity, &col.column) {
                                     continue;
-                                };
+                                }
+                                let reason = "a `drives` changes the column, which holds no \
+                                              value the lifecycle tracks";
                                 let diag = StateDiag::UnsupportedComparison {
                                     comparison: format!(
                                         "property {}: unchanged({}.{})",
