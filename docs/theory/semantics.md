@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `d486ab7e`.
+This document describes main at `99044fcd`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -399,9 +399,8 @@ another addition, or a `chooses` beside a `sets` of one column is an error
 `(variable, parameter)` twice. A delete is not counted among these writes: beside a
 `transitions` line or a `sets` value on the row it deletes, the step still leaves every column
 of that row at base (the deletes apply after the other effects, `explore/moves.rs`), and the
-transition's source still guards the pre-state. A `sets` copy into that row builds too, and its
-copy guard then asks the source to equal the base, which a cone that leaves the target out does
-not ask (an open problem, A1 in [claims.md](./claims.md)). A column some `transitions` line writes takes no copy, and no
+transition's source still guards the pre-state. A `sets` copy into that row is the error
+`ConflictingEffects`. A column some `transitions` line writes takes no copy, and no
 `sets` value on a row the step does not create (`DoubleModeledEnum`, an error).
 
 An addition reads the value the row holds before the step, so it has no meaning on a row the

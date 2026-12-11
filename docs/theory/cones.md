@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `d486ab7e`. Code is cited as in
+This document describes main at `99044fcd`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -249,11 +249,9 @@ the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write
 nullable source only into a nullable target. So the `Choose` on `τ` has a fork equal to the
 source's value the guard reads (in `s` for an updated or earlier row, in `s'` for a row the step
 creates, D8), which does not depend on `τ`. Take that fork. Every guard of `a` holds at
-`(s, s')`, so `s' ∈ Post_a(s, p)`. The one exception is a row the step also deletes: the build
-accepts a copy into it (D8), and the step makes no choice of a deleted row
-and writes its columns their base (`explore/moves.rs`), so the copy guard asks the base to
-equal the source and `T` has no such fork; there the lemma fails, an open problem (A1 in
-[claims.md](./claims.md)). ∎
+`(s, s')`, so `s' ∈ Post_a(s, p)`. The target is on a row the step keeps: the step makes no choice of a row it deletes
+and writes that row's columns their base (`explore/moves.rs`), and a copy into such a row is
+the error `ConflictingEffects` (`build/sets.rs::Builder::copy_effects`). ∎
 
 **Theorem A1 (exact cones).** If `W = cone(σ, K)` is exact then
 

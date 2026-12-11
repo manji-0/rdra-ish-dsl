@@ -240,9 +240,10 @@ deep embedding, whose models name entities by index.
   `analysis/integration_tests/per.rs::a_per_row_is_never_moved_by_an_implied_update`, not
   proved: the premise of `Deep.per_frame` (no step moves a row) rests on them.
 - **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
-  path is not covered. It does not hold for a temporal property that compares two columns one
-  of which has no variable: with `title` and `code` non-null String columns of `Item`,
-  `property P always(Item.title != code)` draws no error, `lifecycle/build/preds/temporal.rs`
-  records the read, and `check` stops as a tool error ("a predicate reads Item.title, which has
-  no var"), where `forbidden(Item, title == code)` is the error `UnsupportedComparison`. `property P
-  unchanged(Item.title)` stops the same way.
+  path is not covered. A temporal property that compares two columns not both Int-typed nor of one
+  domain is the error `UnsupportedComparison`, as a rule's comparison is
+  (`cli/tests/check_cli.rs::a_property_comparing_a_column_with_no_var_reports_unsupported_comparison`).
+  It does not hold for an `unchanged` of a column with no variable: with `title` a non-null
+  String column of `Item`, `property P unchanged(Item.title)` draws no error,
+  `lifecycle/build/preds/temporal.rs` records the read, and `check` stops as a tool error ("a
+  predicate reads Item.title, which has no var").
