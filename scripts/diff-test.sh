@@ -22,7 +22,7 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-# Run in release by engine-equivalence, formal-verify, and engine-corpus; proof_equivalence
+# Run in release by the engine-equivalence, formal-verify and shadow jobs; proof_equivalence
 # runs whole in engine-equivalence (in debug its solver-count test alone took 4 minutes).
 # `test()` matches a part of the name, so a new `bfs_and_tlc_*`, `tlc_alone_*` or
 # `tlc_refinement_*` test is skipped too.

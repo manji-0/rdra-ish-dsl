@@ -1,8 +1,8 @@
 // trap: the top Int value of a nullable column, one value past a byte (claim N2).
 // A nullable Int holds null and 0..m: 257 values at `--int-range-max 255`, one more than a
-// state cell holds. Before #470 the write of 255 wrapped to null, in BFS, TLC and z3 alike, so
-// `forbidden(Item, n == 255)` was `ok` and `proved` though `Top` writes 255, while the same
-// model at 254 was a counterexample. The column is now `DomainTooLarge`, an error, and no
+// state cell holds. A write of 255 would wrap to null, in BFS, TLC and z3 alike, so
+// `forbidden(Item, n == 255)` would be `ok` and `proved` though `Top` writes 255, while the
+// same model at 254 is a counterexample. The column is `DomainTooLarge`, an error, and no
 // engine checks the rule.
 // flags: --int-range-max 255 --instance-count 1
 // expect DomainTooLarge_Item_n: native=counterexample tlc=none

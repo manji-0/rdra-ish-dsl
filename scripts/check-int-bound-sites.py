@@ -4,7 +4,7 @@
 Usage: python3 -I scripts/check-int-bound-sites.py [--list] [repo root]
 
 Lemma U of docs/theory/z3.md argues that the system the build returns depends on the Int
-bound `m` (`Bounds::int_max`) only in five listed ways, from a reading of every place the
+bound `m` (`Bounds::int_max`) only in four listed ways, from a reading of every place the
 bound is read. This script keeps that reading's list of places in step with the code. It
 fails, naming the site, when a site reads the bound that the list does not hold, or when a
 listed site no longer reads it; the author then reads the site, updates Lemma U's proof

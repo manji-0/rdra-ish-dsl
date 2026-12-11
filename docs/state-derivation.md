@@ -299,7 +299,7 @@ per case, and the timer's use case waits with a guard such as `holds(Due, E.due 
 
 Every check reads the instances that exist; a rule over an entity with no instance holds in that
 state. Comparisons with null follow [Null](./language-reference.md#null): two null columns are
-not equal (#360), and a `@null` Enum or Bool column holds null as a value of its own (#367). A
+not equal, and a `@null` Enum or Bool column holds null as a value of its own. A
 logical `@derived` column is neither true nor false while an operand is null, and an operand
 that is itself a logical `@derived` column is null wherever its expression is neither.
 
@@ -387,9 +387,9 @@ assertion) is explored on its cone of influence:
   in the set drops out, and an action keeps only its effects on the set. A copy's guard is read
   only when the cone holds the column it writes. A set that lists every value of its column is
   true when the system is built, so `.none(Child.status in (<every value>))` and `.none(Child)`
-  read the link alone (#71, #73). Only an Enum, Bool, null-or-present, or existence column
+  read the link alone. Only an Enum, Bool, null-or-present, or existence column
   counts: an Int column's values end at `int_max` and the proof of `verify` has no top, so a set
-  that lists `0..int_max` stays a set (#425).
+  that lists `0..int_max` stays a set.
 - **Exact.** The reachable states of the cone are those of the whole system projected onto it,
   with one exception: an action of the cone that creates an entity the cone does not read drops
   that creation and never runs out of its slots, so the cone reaches a superset. The test
@@ -406,18 +406,18 @@ assertion) is explored on its cone of influence:
   holds the handler too.
 - **Shared.** Targets with the same cone are explored once. Two cones that differ but whose
   systems, reduced as `verify` reduces them, are equal, with the same caps and the same checks,
-  are explored once too (#296); each still counts as a cone of its own.
+  are explored once too; each still counts as a cone of its own.
 - **Reduced in `verify`.** `verify` explores a cone reduced by its independent sub-lifecycle
   ([Reduction](./formal-verification.md#reduction-by-an-independent-sub-lifecycle)). `check` and
   `states` explore it unreduced.
 
 BFS starts from every initial state, applies every enabled action, and stops when no new state
 appears or a cap is hit. A cone that answers only invariants and `after` assertions also stops
-once every check has a counterexample (#213); each is the first BFS found, so the shortest. Such
+once every check has a counterexample; each is the first BFS found, so the shortest. Such
 a cone reports no cap and no vacuity, and its `verify` line counts the states reached before it
 stopped. A cone that also answers an entity view, a `can_reach`, or a temporal property runs to
 the end, and so does a safety cone whose system is also an entity or property cone, which is
-explored once for all of them (#209); its line then counts the whole cone. A cone evaluates only the checks something reads from it (#251); a check is always
+explored once for all of them; its line then counts the whole cone. A cone evaluates only the checks something reads from it; a check is always
 reported from its own cone, so this changes no finding.
 
 Two caps and the memory limit stop a cone:

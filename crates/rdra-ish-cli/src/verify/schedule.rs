@@ -302,7 +302,7 @@ pub(super) struct Started {
 }
 
 /// Cores held for work beside the TLC runs, as `--prove`'s z3 processes: the runs that start
-/// while it is held count them as taken (#421).
+/// while it is held count them as taken.
 pub(super) struct Cores<'a> {
     pool: &'a Pool,
     cores: usize,
@@ -969,7 +969,7 @@ mod pick_tests {
 
     /// Cores `--prove`'s z3 processes hold are taken for the runs that start meanwhile: on 6
     /// cores with 4 held, two one-worker runs go at once, not six; the cores come back when the
-    /// hold drops (#421).
+    /// hold drops.
     #[test]
     fn cores_held_beside_the_pool_are_left_free() {
         use std::sync::atomic::{AtomicUsize, Ordering};

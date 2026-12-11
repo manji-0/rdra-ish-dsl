@@ -907,9 +907,9 @@ forbidden(Order, status == requested, done == yes)
 /// it must change nothing a proved rule depends on (claim B2). Approve's guard reads a derived
 /// column the build cannot evaluate and is built as `false`; Approve raises the event that
 /// starts ShipIt, which ships the shipment the rule forbids. The rule's plain cone runs ShipIt
-/// without the mark and reads no Audit var, so the error was deferred and the run printed
-/// `proved:` for the rule, which the same model with the equivalent `Audit.count == 0`
-/// refutes. The error now blocks the run.
+/// without the mark and reads no Audit var, so the error is deferred. Were the deferred error
+/// ignored, the run would print `proved:` for the rule, which the same model with the
+/// equivalent `Audit.count == 0` refutes. The deferred error blocks the run.
 #[test]
 fn a_deferred_error_never_reaches_a_proved_rule() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {

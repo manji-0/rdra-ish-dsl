@@ -67,8 +67,10 @@ plant, only the lines it changed. CI runs it after `check-lean-syntax.sh`.
 The models are every corpus case and formal-verification sample in the reference's subset,
 at one and two slots and `Int 0..5` and two slots and `Int 0..2`, and 100 seeds each of the
 reference harness's random models: plain, keyed (keys and quantifiers), variant (variation
-columns and `chooses`), copy (copies from the row, its parent or the other row) and split (a
-use case split into two steps, D10), 300 seeds of after models (`gen::after_model`: an
+columns and `chooses`), copy (copies from the row, its parent or the other row), split (a
+use case split into two steps, D10), keyed split (a keyed model whose guards read the parent,
+a child or the unjoined entity), split3 (a use case split into three steps), guarded split (a
+guard on the first step of a split use case) and per (`@per` entities), 300 seeds of after models (`gen::after_model`: an
 `after` assertion on the row a guard's `.along` path joins, D17), and 200 seeds of path models
 (`gen::path_model`: a guard along a walk of two to four entities of a tree of keys, at times
 ending in a brace of two or three siblings, at times comparing an entity off the path, some

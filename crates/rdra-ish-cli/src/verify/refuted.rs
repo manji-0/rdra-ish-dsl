@@ -1,4 +1,4 @@
-//! The state rules the safety pass refuted, for `--prove` to leave out (#421).
+//! The state rules the safety pass refuted, for `--prove` to leave out.
 
 use super::bfs::BfsCone;
 use super::jobs::{Job, JobKind};

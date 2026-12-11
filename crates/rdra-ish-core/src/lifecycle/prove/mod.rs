@@ -252,9 +252,9 @@ pub struct ProveOptions {
 /// The limits are set from `examples/prove_rlimit.rs` on every sample and engine-corpus case
 /// under z3 5.1.0, on 1, 2, 3, and 8 solvers: no check that keeps a candidate spent more
 /// than 42,000 units for a rule or 102,000 for a lemma, so the limits left about 480 and 20
-/// times that. With the Houdini rounds run without MBQI (#421), on every sample on 1 and 4
+/// times that. With the Houdini rounds run without MBQI, on every sample on 1 and 4
 /// solvers, no such check spent more than 169,000 and 146,000 units: about 120 and 14 times
-/// below the limits. With the set asserted through activation literals (#421), on every sample
+/// below the limits. With the set asserted through activation literals, on every sample
 /// on 4 solvers, at most 158,000 and 144,000: about 120 and 14 times below. Only such a check
 /// must fit: a lemma check past its limit drops the
 /// lemma, as a step that breaks it does.
@@ -414,9 +414,12 @@ pub fn mining_twin(
 ///
 /// A rule in `refuted` has a reachable violation, found by a bounded engine: no inductive set
 /// that holds in the initial states holds it, so it is no candidate and its verdict is
-/// `Refuted`. Leaving it out proves the same rules, since the set Houdini keeps never had it,
-/// and spares its checks and the pass with the fine lemmas its fall would start; fewer of
-/// those lemmas may then be kept. Its cone is still mined, so the candidates do not change.
+/// `Refuted`. Leaving it out spares its checks and the pass with the fine lemmas its fall would
+/// start. The set Houdini keeps never holds it, so the rules proved are meant to be the same:
+/// this holds when z3's answers are exact and the bounded engine's violation is real, and
+/// `proof_equivalence` compares the kind of each verdict on the samples and the corpus. The
+/// fine lemmas kept, and the CTIs, may differ: fewer of those lemmas may be kept. Its cone is
+/// still mined, so the candidates do not change.
 pub fn prove<S: Solver + Send>(
     ts: &TransitionSystem,
     twin: Option<&TransitionSystem>,
@@ -428,7 +431,7 @@ pub fn prove<S: Solver + Send>(
     prove_offered(ts, twin, rules, refuted, solvers, options, None).map(|c| c.proof)
 }
 
-/// `prove`, offered the certificate an earlier proof left (#421). It is reused when its
+/// `prove`, offered the certificate an earlier proof left. It is reused when its
 /// digest is this proof's, it holds every rule that is a candidate, and one round finds it
 /// inductive: every candidate in it holds in the initial states, and no step from a state
 /// where all of them hold breaks one. Its rules are then proved by that round, not by the
@@ -899,8 +902,8 @@ fn prove_round<S: Solver + Send>(
     // The Houdini rounds run without model-based quantifier instantiation (MBQI). Without
     // it z3 proves an `unsat` check as before, far faster, but answers `unknown` where it
     // would find a model: the candidate falls either way. The CTI stage turns MBQI back on
-    // to find the step that breaks each rule. On every sample on one solver (#421): 150 s to
-    // 68 s of proof, and the same `Proof` (rules proved, CTIs, lemmas kept) on each.
+    // to find the step that breaks each rule. On every sample on one solver: 150 s with MBQI
+    // to 68 s without, and the same `Proof` (rules proved, CTIs, lemmas kept) on each.
     let declarations = enc.declarations();
     let restart = |mbqi: bool| {
         let mut s = Script::from([Command::Reset, Command::SetOption(Opt::Mbqi(mbqi))]);
@@ -909,7 +912,7 @@ fn prove_round<S: Solver + Send>(
     };
     // The literals of the lemmas that wait are declared and asserted only when they join: a
     // proof that never needs them sends z3 the same commands whatever of them the model
-    // offers, so a new kind of them changes no other proof's checks (#428).
+    // offers, so a new kind of them changes no other proof's checks.
     let last = wait.iter().copied().max().unwrap_or(0);
     let members = |t: u8| -> Vec<usize> { (0..cands.len()).filter(|k| wait[*k] == t).collect() };
     let mut houdini = restart(false);
@@ -978,7 +981,7 @@ fn prove_round<S: Solver + Send>(
         //   do not depend on the order of the checks or on how many solvers share them.
         // - Each candidate is asserted once per solver behind an activation literal, and a step
         //   asserts the literals of the set (`activate`): the same `Proof` on every sample as
-        //   asserting the candidates in each step, with about a seventh of the text (#421).
+        //   asserting the candidates in each step, with about a seventh of the text.
         //   The CTI stage starts over without the literals, and asserts the set itself.
         // - `unknown` counts as a fall: the kept set stays inductive, and a rule z3 gave up on is
         //   never proved. Without MBQI every `sat` is `unknown` (see above).

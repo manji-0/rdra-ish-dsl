@@ -533,10 +533,11 @@ fn a_proof_is_the_same_on_any_number_of_solvers() {
 }
 
 /// A rule BFS refutes is not tried (`verify --prove` passes the rules its safety pass
-/// violated), and every other rule keeps its verdict: no inductive set holds a refuted rule,
-/// so leaving it out proves the same rules. Tried anyway, the refuted rule is not proved.
-/// The CTI rows and the fine lemmas kept may differ, so only the kind of each verdict is
-/// compared. The cases: the formal-verification samples, with the rules BFS violates at
+/// violated), and every other rule keeps the kind of its verdict: no inductive set holds a
+/// refuted rule, so the set Houdini keeps never had it, and leaving it out is meant to prove
+/// the same rules. Tried anyway, the refuted rule is not proved. This test checks that on its
+/// cases only. The CTI rows and the fine lemmas kept may differ, so only the kind of each
+/// verdict is compared. The cases: the formal-verification samples, with the rules BFS violates at
 /// `verify`'s bounds, and the engine-corpus cases, with the rules their header says BFS
 /// refutes (`z3=refuted`), some of them only under the case's flags.
 ///

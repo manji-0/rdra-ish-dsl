@@ -333,7 +333,9 @@ jobs:
       - name: Every reduced cone of the random models steps as its cone steps (Lemma 6)
         # The 522 PR seeds, on both events: each seed's reduced cones whose unreduced cone
         # completes, checked step by step against it (core/reduce/lemma6.rs) by the ignored
-        # core test the script drives; about 2 minutes locally, 361 of the seeds reduce a cone.
+        # core test the script drives; about 2 minutes locally. It counts the seeds with a reduced
+        # cone whose unreduced cone completes, which is not the 284 the step above counts (the
+        # seeds whose `verify` run reduced a cone); its floor is 300.
         run: |
           python3 -I scripts/reduction-diff.py lemma6 --profile release --min-reduced 300 \
             --seeds @scripts/reduction-diff-pr-seeds.txt
@@ -361,8 +363,8 @@ jobs:
         # against the Lean deep embedding's `Model.inits`, `Model.succ` and rules
         # (`dump_deep_models`, DeepCheckMain.lean); about 20 s, and its planted faults, each a
         # whole run of the checkers, about 6 min with the split models (#674, #675). Last,
-        # scripts/check-lean-refines.sh: the verdicts of `rdra-ish refines` on about 400 model
-        # pairs against the Lean refinement checker (`dump_refinement_pairs`,
+        # scripts/check-lean-refines.sh: the verdicts of `rdra-ish refines` on each model
+        # pair the dump lists against the Lean refinement checker (`dump_refinement_pairs`,
         # RefinesCheckMain.lean, Deep/Refines.lean; #683); about 10 s. Only elan's
         # wrappers go on PATH: the toolchain's own bin holds a clang and a linker that break
         # cargo's link.
