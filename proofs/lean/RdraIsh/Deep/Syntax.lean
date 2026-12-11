@@ -54,7 +54,7 @@ None of them has a guard along a path (`Model.pathFree`).
 
 Left for later fragments: a step of a split use case that writes two entities, copies from
 the other row a step writes or an earlier step's row, events, `drives`, the clock and
-multi-entity rules. The temporal properties (D18 to D22) are `Model.props`, which nothing that
+multi-entity rules. The temporal properties (D19 to D22) are `Model.props`, which nothing that
 builds the transition system reads; `Deep/Temporal.lean` gives their meaning.
 docs/design/lean-deep-embedding.md gives the order.
 
@@ -411,11 +411,11 @@ structure After where
   reads : List AfterRead
   deriving DecidableEq, Repr
 
-/-! ## Temporal properties (D18 to D22) -/
+/-! ## Temporal properties (D19 to D22) -/
 
-/-- An operand of a property (D18): a formula over the rows its binders bind, each comparison
-on one binder's row. `atom k x` reads `x` (D5) on the row binder `k` binds, whatever its
-existence. -/
+/-- An operand of a property (semantics.md, "Temporal properties"): a formula over the rows its
+binders bind, each comparison on one binder's row. `atom k x` reads `x` (D5) on the row
+binder `k` binds, whatever its existence. -/
 inductive PExpr where
   | atom (binder : Nat) (x : Expr)
   | not (e : PExpr)
@@ -424,8 +424,9 @@ inductive PExpr where
   | tt
   deriving DecidableEq, Repr
 
-/-- One owner equality of a property's `.along(…)` link (D18): the row binder `child` binds
-names the row binder `parent` binds on its key `key`. -/
+/-- One owner equality of a property's `.along(…)` link (semantics.md, "Temporal
+properties"): the row binder `child` binds names the row binder `parent` binds on its key
+`key`. -/
 structure PLink where
   child : Nat
   key : Nat
@@ -444,9 +445,10 @@ inductive PKind where
   | canReach (g : PExpr)
   deriving DecidableEq, Repr
 
-/-- A property (D18): its binders, each an entity by index, the owner equalities of its link
-(none without `.along`), its form, and `.present()` on a goal (D21). Its `.fair(…)` is not
-kept: the deep embedding decides a property under `WF_vars(Next)` alone
+/-- A property (semantics.md, "Temporal properties"): its binders, each an entity by
+index, the owner equalities of its link (none without `.along`), its form, and `.present()`
+on a goal (D21). Its `.fair(…)` is not kept: the deep embedding decides a property under
+`WF_vars(Next)` alone
 (docs/theory/refinement.md, "The liveness transfer"). -/
 structure Property where
   name : String
@@ -470,7 +472,7 @@ structure Model where
   /-- The `.along(…)` paths of the actions' guards (D6). A model with one is outside the
   local-check fragments (`Model.pathFree`). -/
   paths : List GuardPath := []
-  /-- The temporal properties (D18 to D22), read by `Deep/Temporal.lean` and by nothing that
+  /-- The temporal properties (D19 to D22), read by `Deep/Temporal.lean` and by nothing that
   builds the transition system. -/
   props : List Property := []
   deriving DecidableEq, Repr

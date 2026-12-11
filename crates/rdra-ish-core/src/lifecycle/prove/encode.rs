@@ -9,10 +9,12 @@
 //! choice of every value of an Int domain (`sets(.., col == present)`, a copy) takes any
 //! number. Enum domains are finite and keep their values.
 //!
-//! The encoding over-approximates the explorer in two ways: a `New` param takes any absent
-//! slot, not the lowest one, and numbers have no top. Every state and step the explorer
-//! reaches, at any slot count and any Int range, is then a model of the encoding, so a
-//! property proved here holds at every bound.
+//! The encoding over-approximates the explorer in four ways: a `New` param takes any absent
+//! slot, not the lowest one; numbers have no top, so a step leaves out the guards that read
+//! the bound's top (the clock's, an addition's `Room`); a guard the encoding cannot express is
+//! dropped; and a write it cannot state is havocked (`Step::loose` names the last two). Each
+//! only adds steps. Every state and step the explorer reaches, at any slot count and any Int
+//! range, is then a model of the encoding, so a property proved here holds at every bound.
 
 use std::collections::BTreeMap;
 

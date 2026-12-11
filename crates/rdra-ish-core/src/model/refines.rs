@@ -1,5 +1,5 @@
-//! `refines("path").maps(..).stutter(..)`: this model refines another one (#683,
-//! docs/theory/refinement.md). The low-level side of each map is resolved when the model is
+//! `refines("path").maps(..).stutter(..)`: this model refines another one
+//! (docs/theory/refinement.md). The low-level side of each map is resolved when the model is
 //! read; the high-level side names a declaration of the other model, which only
 //! `refines::check` loads, so it is kept as written.
 //!

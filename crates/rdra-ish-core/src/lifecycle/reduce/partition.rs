@@ -392,7 +392,7 @@ impl Classes {
         // the guard stops it, S runs explicitly up to `s_guarded_states()` states, and past
         // them the engine runs again unguarded. When the engine gives up, S runs again without
         // a cap (docs/design/symbolic-engine.md, "Stage 3: the partition"). An S within the
-        // first cap runs as before.
+        // first cap, or any S with the engine off, takes the explicit run alone.
         let stages = [
             (crate::lifecycle::symbolic::s_symbolic_states(), true),
             (crate::lifecycle::symbolic::s_guarded_states(), false),

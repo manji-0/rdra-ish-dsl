@@ -3,7 +3,7 @@ import RdraIsh.Deep.Temporal
 import RdraIsh.Refinement
 
 /-!
-# The refinement check of two deep models (#683)
+# The refinement check of two deep models
 
 A checker for `L ⊑ʳ_{π,g} H` (`Refinement.lean::RefinesReach`) between two models of the deep
 embedding, each as `namedLts` gives it a transition system with steps labelled by use-case
@@ -390,7 +390,7 @@ theorem check_leadsTo_changing {L H : Model} {βL βH : Bounds} {π : State → 
       (fun s => p (π s)) (fun s => q (π s)) :=
   leadsTo_map_ch (check_sound h) (variant_sound h hv) (imageMoves_sound h hm) hH
 
-/-! ## `H`'s properties, decided by Lean (#683, step 4)
+/-! ## `H`'s properties, decided by Lean
 
 `H`'s temporal properties (`Model.props`, `Deep/Temporal.lean`) decided on a graph of
 `namedLts H βH` (`Graph.ok` with `namedNext`), and what each says of `L` with a passing check:

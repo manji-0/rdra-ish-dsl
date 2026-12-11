@@ -1,7 +1,7 @@
 import RdraIsh.RefinementProj
 
 /-!
-# Examples of refinement (#683)
+# Examples of refinement
 
 **The issue's protocol.** `H` has one variable, the order (`false` draft, `true` placed), and
 one action `place`. `L` adds a request flag (`false` idle, `true` waiting) and two actions:

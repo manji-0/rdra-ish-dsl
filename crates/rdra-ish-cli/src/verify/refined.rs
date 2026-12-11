@@ -1,5 +1,5 @@
-//! The checks `verify` leaves to the model's `refines(...)` block (#683,
-//! docs/theory/refinement.md, "Checks verify leaves to the refinement"): a check of this model
+//! The checks `verify` leaves to the model's `refines(...)` block
+//! (docs/theory/refinement.md, "Checks verify leaves to the refinement"): a check of this model
 //! that is, read through the mapping, a check of the refined model (`Pair::same_checks`) is
 //! not explored here when the refinement holds at `verify`'s bounds and the refined model's
 //! own search finds the check holding there (`refined::decided`). Such a check is printed

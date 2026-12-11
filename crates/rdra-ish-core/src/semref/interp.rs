@@ -86,8 +86,11 @@
 //! creates, or whose rows a key joins to another row the step binds; an `after` read that two guards' paths reach along different rows (the
 //! build's error `AmbiguousAfterRead`);
 //! a transaction group of entities no one key joins, a read of a row another step of the
-//! run writes, and a use case that deletes a child beside its parent's write; a guard read
-//! that a key joins to a row the step only reads; `transitions` on a created row; and temporal
+//! run writes, and a use case that deletes a child beside any write of its parent or creates
+//! one beside its parent's delete; two guards that read one row the step does not write, and a
+//! guard read that several keys join to the step's rows or that a key joins to a parent row
+//! the step reads; `sets`, `chooses` or a copy on a deleted row, and an addition or
+//! `transitions` on a created or deleted row; and temporal
 //! properties, which this interpreter does not evaluate (they read no state the subset leaves
 //! out, so a model that has them is still compared on its state graph and rules, and the
 //! columns they mention are named as D2 names them; a property that compares with `now` adds
@@ -2233,7 +2236,7 @@ impl Reader<'_> {
             match (params[child].kind, params[parent].kind) {
                 (Kind::Create, Kind::Create | Kind::Update) => {}
                 (Kind::Update, Kind::Create | Kind::Update | Kind::Delete) => {}
-                _ => return out("a use case that creates or deletes a child beside a delete or create of its parent"),
+                _ => return out("a use case that deletes a child beside a write of its parent, or creates one beside its parent's delete"),
             }
             link = Some(Link { child, key, parent });
         }
@@ -2437,7 +2440,7 @@ impl Reader<'_> {
             let i = param_of(ce.entity).ok_or("a sets of an entity the use case does not write")?;
             let e = params[i].ent;
             if params[i].kind == Kind::Delete {
-                return out("sets on a deleted row");
+                return out("a copy on a deleted row");
             }
             let col = self.col_index(ents, e, &ce.column)?;
             if writes.contains_key(&(i, col)) {
