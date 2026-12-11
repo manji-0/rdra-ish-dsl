@@ -4,7 +4,7 @@
 
 use super::{declare, omitted_linked_kinds, rdra_arrow, render_edges, GraphEdge};
 use crate::diagram_common::{
-    class_defs, contract_id, push_desc, quote, Diagram, Header, NodeScope,
+    class_defs, contract_id, push_desc, quote, reachable_for_scope, Diagram, Header, NodeScope,
 };
 use crate::{collect_object_graph_nodes, EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::{NodeRef, RelKind, SemanticModel};
@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 pub struct FlowMermaidEmitter;
 
 /// The flows of the scope, sorted by id: every one, or those the named BUCs contain.
-fn scoped_flows(model: &SemanticModel, scope: &Scope) -> Vec<NodeRef> {
+fn scoped_flows(model: &SemanticModel, scope: &Scope, reachable: &NodeScope) -> Vec<NodeRef> {
     let contained = match scope {
         Scope::Bucs(ids) => NodeScope::Only(
             model
@@ -29,7 +29,11 @@ fn scoped_flows(model: &SemanticModel, scope: &Scope) -> Vec<NodeRef> {
                 .map(|rel| rel.to.clone())
                 .collect(),
         ),
-        Scope::Whole | Scope::UseCases(_) => NodeScope::All,
+        Scope::Events(_) | Scope::Whole | Scope::UseCases(_) => {
+            return collect_object_graph_nodes(model, &|nr| {
+                matches!(nr, NodeRef::Flow(_)) && reachable.contains(nr)
+            });
+        }
     };
     collect_object_graph_nodes(model, &|nr| {
         matches!(nr, NodeRef::Flow(_)) && contained.contains(nr)
@@ -51,7 +55,12 @@ fn targets<'a>(
 
 impl Emitter for FlowMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
-        let flows = scoped_flows(model, &view.scope);
+        let reachable = match view.scope {
+            Scope::Events(_) => reachable_for_scope(model, &view.scope),
+            Scope::Whole | Scope::UseCases(_) | Scope::Bucs(_) => NodeScope::All,
+        };
+        let flows = scoped_flows(model, &view.scope, &reachable);
+        let visible = |node: &NodeRef| reachable.contains(node);
         // Each step of a drawn flow, and in the whole model each step of no flow.
         let mut steps_of: Vec<(Option<&NodeRef>, Vec<NodeRef>)> = flows
             .iter()
@@ -61,11 +70,11 @@ impl Emitter for FlowMermaidEmitter {
                     .collect();
                 (
                     Some(flow),
-                    collect_object_graph_nodes(model, &|nr| steps.contains(nr)),
+                    collect_object_graph_nodes(model, &|nr| steps.contains(nr) && visible(nr)),
                 )
             })
             .collect();
-        if matches!(view.scope, Scope::Whole | Scope::UseCases(_)) {
+        if !matches!(view.scope, Scope::Bucs(_)) {
             let in_flow: HashSet<&NodeRef> = model
                 .relations
                 .iter()
@@ -73,7 +82,7 @@ impl Emitter for FlowMermaidEmitter {
                 .map(|rel| &rel.to)
                 .collect();
             let loose = collect_object_graph_nodes(model, &|nr| {
-                matches!(nr, NodeRef::Step(_)) && !in_flow.contains(nr)
+                matches!(nr, NodeRef::Step(_)) && !in_flow.contains(nr) && visible(nr)
             });
             if !loose.is_empty() {
                 steps_of.push((None, loose));
@@ -170,7 +179,7 @@ impl Emitter for FlowMermaidEmitter {
                     from,
                     to,
                 ) => steps.contains(from) && steps.contains(to),
-                (RelKind::Covers, step, target) if steps.contains(step) => {
+                (RelKind::Covers, step, target) if steps.contains(step) && visible(target) => {
                     outside.insert(target.clone());
                     true
                 }

@@ -72,6 +72,7 @@ impl NodeScope {
 pub(crate) fn reachable_for_scope(model: &SemanticModel, scope: &Scope) -> NodeScope {
     match scope {
         Scope::Bucs(buc_ids) => NodeScope::Only(rdra_ish_core::reachable_from_bucs(model, buc_ids)),
+        Scope::Events(ids) => NodeScope::Only(rdra_ish_core::reachable_from_events(model, ids)),
         Scope::Whole | Scope::UseCases(_) => NodeScope::All,
     }
 }
@@ -744,6 +745,7 @@ impl Header<'_> {
             Scope::Whole => "whole".to_string(),
             Scope::Bucs(ids) => format!("buc:{}", ids.join(",")),
             Scope::UseCases(ids) => format!("usecase:{}", ids.join(",")),
+            Scope::Events(ids) => format!("event:{}", ids.join(",")),
         };
         let mut out = format!(
             "%% rdra-ish diagram={} scope={scope}",

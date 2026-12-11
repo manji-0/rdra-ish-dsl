@@ -1,7 +1,7 @@
 //! The ER diagram (`--kind er`).
 
 use super::entity_neighbourhood;
-use crate::diagram_common::{col_type_str, Diagram, Header, NodeScope};
+use crate::diagram_common::{col_type_str, reachable_for_scope, Diagram, Header};
 use crate::{is_relate, EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::{NodeRef, SemanticModel};
 
@@ -10,9 +10,7 @@ pub struct ErMermaidEmitter;
 impl Emitter for ErMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
         let reachable = match &view.scope {
-            Scope::Bucs(buc_ids) => {
-                NodeScope::Only(rdra_ish_core::reachable_from_bucs(model, buc_ids))
-            }
+            Scope::Bucs(_) | Scope::Events(_) => reachable_for_scope(model, &view.scope),
             Scope::Whole | Scope::UseCases(_) => entity_neighbourhood(model, &view.state.entities),
         };
 

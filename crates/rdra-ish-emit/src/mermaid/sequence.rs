@@ -2,15 +2,14 @@
 //! the screen, the screen calls each control, the guards decide whether the work runs, each
 //! control reads and writes its entities one transaction at a time, and the events it raises
 //! reach the external systems and the controls of the use cases they trigger.
-//!
-//! A Mermaid file holds one diagram, so the scope names exactly one use case.
 
 use super::omitted_linked_kinds;
 use super::robustness::controls_of;
 use super::usecase::scoped_use_cases;
-use crate::diagram_common::{contract_id, Diagram, Header};
+use crate::diagram_common::{contract_id, reachable_for_scope, Diagram, Header, NodeScope};
 use crate::{EmitError, Emitter, Scope, View};
 use rdra_ish_core::analysis::{applied_bodies, condition_body_display};
+use rdra_ish_core::business_flow::{buc_use_cases, bucs_of_use_case};
 use rdra_ish_core::model::{
     EffectValue, EntityKey, NodeRef, RelKind, SemanticModel, SetValue, UseCaseKey,
 };
@@ -532,6 +531,7 @@ fn raisers_of(model: &SemanticModel, event: &NodeRef) -> Vec<NodeRef> {
 fn play(
     model: &SemanticModel,
     usecase_key: UseCaseKey,
+    event_scope: Option<&NodeScope>,
     participants: &mut Participants,
     script: &mut Script,
 ) -> Option<NodeRef> {
@@ -545,6 +545,7 @@ fn play(
             .relations
             .iter()
             .filter(|rel| rel.kind == RelKind::Triggers && rel.to == *rel_to)
+            .filter(|rel| event_scope.is_none_or(|scope| scope.contains(&rel.from)))
             .map(|rel| rel.from.clone())
             .collect::<Vec<_>>()
     };
@@ -555,17 +556,23 @@ fn play(
         .into_iter()
         .map(NodeRef::Actor)
         .collect();
-    let triggers = if triggered {
+    let mut triggers: Vec<_> = if triggered {
         reaching(&usecase)
     } else {
         Vec::new()
     };
+    if event_scope.is_some() {
+        for buc in bucs_of_use_case(model, usecase_key) {
+            triggers.extend(reaching(&NodeRef::Buc(buc)));
+        }
+    }
     let mut starters: Vec<(NodeRef, NodeRef)> = Vec::new();
     for trigger in &triggers {
         match trigger {
             NodeRef::Event(_) => starters.extend(
                 raisers_of(model, trigger)
                     .into_iter()
+                    .filter(|raiser| event_scope.is_none_or(|scope| scope.contains(raiser)))
                     .map(|raiser| (raiser, trigger.clone())),
             ),
             _ => starters.push((trigger.clone(), trigger.clone())),
@@ -731,12 +738,18 @@ fn play(
                 .relations
                 .iter()
                 .filter(|rel| rel.kind == RelKind::Triggers && rel.from == raise.to)
-                .filter_map(|rel| match &rel.to {
-                    NodeRef::UseCase(target) => {
-                        played_controls(model, *target).0.into_iter().next()
-                    }
-                    target @ NodeRef::ExtSystem(_) => Some(target.clone()),
-                    _ => None,
+                .flat_map(|rel| match &rel.to {
+                    NodeRef::UseCase(target) => played_controls(model, *target)
+                        .0
+                        .into_iter()
+                        .take(1)
+                        .collect(),
+                    NodeRef::Buc(buc) if event_scope.is_some() => buc_use_cases(model, *buc)
+                        .into_iter()
+                        .filter_map(|target| played_controls(model, target).0.into_iter().next())
+                        .collect(),
+                    target @ NodeRef::ExtSystem(_) => vec![target.clone()],
+                    _ => Vec::new(),
                 })
                 .collect();
             if targets.is_empty() {
@@ -834,10 +847,12 @@ fn played(model: &SemanticModel, scope: &Scope) -> Vec<UseCaseKey> {
 impl Emitter for SequenceMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
         let usecases = match &view.scope {
-            Scope::UseCases(_) | Scope::Bucs(_) => played(model, &view.scope),
+            Scope::UseCases(_) | Scope::Bucs(_) | Scope::Events(_) => played(model, &view.scope),
             Scope::Whole => Vec::new(),
         };
         let one = matches!(view.scope, Scope::UseCases(_));
+        let event_scope =
+            matches!(view.scope, Scope::Events(_)).then(|| reachable_for_scope(model, &view.scope));
         if usecases.is_empty() || (one && usecases.len() != 1) {
             return Err(EmitError::NoSequence);
         }
@@ -850,7 +865,13 @@ impl Emitter for SequenceMermaidEmitter {
         for (n, usecase_key) in usecases.iter().enumerate() {
             // Several use cases: each opens with a note that numbers and names it.
             let opened = script.lines.len();
-            let entry = play(model, *usecase_key, &mut participants, &mut script);
+            let entry = play(
+                model,
+                *usecase_key,
+                event_scope.as_ref(),
+                &mut participants,
+                &mut script,
+            );
             if !one {
                 let name = label(model, &NodeRef::UseCase(*usecase_key));
                 if let Some(entry) = entry {

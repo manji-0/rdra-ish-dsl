@@ -6,7 +6,8 @@
 
 use super::{buc_scope, kinds_by_layer, omitted_linked_kinds, render_edges, GraphEdge};
 use crate::diagram_common::{
-    class_defs, contract_id, node_line, push_desc, quote, Diagram, Header, NodeScope,
+    class_defs, contract_id, node_line, push_desc, quote, reachable_for_scope, Diagram, Header,
+    NodeScope,
 };
 use crate::{collect_object_graph_nodes, EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::{Goal, NodeRef, RelKind, SemanticModel};
@@ -63,7 +64,9 @@ impl Emitter for RequirementMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
         let scope = match &view.scope {
             Scope::Bucs(ids) => NodeScope::Only(buc_scope(model, ids)),
-            Scope::Whole | Scope::UseCases(_) => NodeScope::All,
+            Scope::Events(_) | Scope::Whole | Scope::UseCases(_) => {
+                reachable_for_scope(model, &view.scope)
+            }
         };
         let in_scope = |nr: &NodeRef| scope.contains(nr);
 

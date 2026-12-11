@@ -1,7 +1,7 @@
 //! The RDRA overview graph (`--kind rdra`).
 
 use super::{graph_edges, kinds_by_layer, render_edges, render_layered_nodes, GraphEdge};
-use crate::diagram_common::{class_defs, Diagram, Header, NodeScope};
+use crate::diagram_common::{class_defs, reachable_for_scope, Diagram, Header, NodeScope};
 use crate::{
     collect_object_graph_nodes, object_graph_rel_label, view_node_visible, view_relation_visible,
     EmitError, Emitter, Scope, View,
@@ -42,7 +42,9 @@ impl Emitter for RdraMermaidEmitter {
                 set.extend(states);
                 NodeScope::Only(set)
             }
-            Scope::Whole | Scope::UseCases(_) => NodeScope::All,
+            Scope::Events(_) | Scope::Whole | Scope::UseCases(_) => {
+                reachable_for_scope(model, &view.scope)
+            }
         };
         let in_scope = |nr: &NodeRef| reachable.contains(nr);
         let scoped_nodes = collect_object_graph_nodes(model, &in_scope);

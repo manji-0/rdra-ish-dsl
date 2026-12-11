@@ -1,6 +1,3 @@
-//! How `diagram` is narrowed and written: `--actor`, `--entity` beyond the state diagram,
-//! `--all`, `--title`, `--legend`, and what it says on stderr about a diagram Mermaid's
-//! defaults refuse or one that draws nothing.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -303,8 +300,9 @@ fn help_says_what_all_and_sequence_take() {
         .collect::<Vec<_>>()
         .join(" ");
     for said in [
-        "--kind is not read. Not together with --buc, --usecase, --entity, --actor, --node-kind, or --edge-kind",
+        "--kind is not read. Not together with --buc, --usecase, --entity, --actor, --event, --node-kind, or --edge-kind",
         "Takes one --usecase, or --buc for the BUC's use cases one after another",
+        "or --event for an event chain in causal order",
     ] {
         assert!(help.contains(said), "{said}\n{help}");
     }
@@ -347,4 +345,202 @@ fn help_says_what_all_and_sequence_take() {
         ],
     );
     assert!(!two.status.success());
+}
+
+const DELIVERY: &str = r#"
+buc BucDelivery "Delivery"
+buc BucAudit "Audit"
+belongs(BucDelivery, Sales)
+contains(BucAudit, Audit)
+usecase Deliver "Deliver parcel"
+usecase Confirm "Confirm delivery"
+flow DeliveryFlow "Delivery flow"
+step DeliveryStep "Delivery step"
+contains(BucDelivery, DeliveryFlow)
+contains(DeliveryFlow, DeliveryStep)
+covers(DeliveryStep, Deliver)
+event Delivered "Delivered"
+event Audited "Audited"
+extsystem Carrier "Carrier"
+extsystem Auditor "Auditor"
+timer Reminder "Reminder"
+triggers(Shipped, BucDelivery)
+raises(Deliver, Delivered)
+raises(Audit, Delivered)
+raises(Auditor, Audited)
+triggers(Audited, Confirm)
+triggers(Delivered, Confirm)
+triggers(Delivered, Carrier)
+triggers(Reminder, Confirm)
+screen Shipping "Shipping"
+screen Tracking "Tracking"
+screen Administration "Administration"
+displays(Ship, Shipping)
+displays(Deliver, Tracking)
+displays(Audit, Administration)
+entity Parcel "Parcel" {
+  id: Int @pk
+  status: Enum(packed, delivered) @default(packed)
+}
+creates(Deliver, Parcel)
+reads(Confirm, Parcel)
+updates(Confirm, Parcel)
+transitions(Confirm, Parcel.status, packed -> delivered)
+variation Method "Method" { pickup delivery }
+condition CanShip "Can ship"
+combines(CanShip, Method)
+applies_to(CanShip, ShipApi)
+requirement DeliverOrders "Deliver orders"
+requirement AuditCustomers "Audit customers"
+motivates(DeliverOrders, BucDelivery)
+motivates(AuditCustomers, BucAudit)
+"#;
+
+#[test]
+fn event_scope_draws_the_transitive_chain_in_every_kind() {
+    let (_, shop) = model("diagram_scope_event");
+    std::fs::write(&shop, format!("{SHOP}{DELIVERY}")).unwrap();
+    for (kind, expected) in [
+        (
+            "event",
+            vec![
+                "usecase__Ship -.-> event__Shipped",
+                "buc__BucDelivery",
+                "%% derived event__Shipped -> usecase__Deliver via buc__BucDelivery",
+                "event__Delivered",
+                "usecase__Confirm",
+                "extsystem__Carrier",
+                "timer__Reminder",
+            ],
+        ),
+        (
+            "rdra",
+            vec![
+                "usecase__Ship",
+                "event__Shipped",
+                "usecase__Deliver",
+                "event__Delivered",
+                "usecase__Confirm",
+                "screen__Tracking",
+                "api__ShipApi",
+                "state__Order_shipped",
+            ],
+        ),
+        (
+            "usecase",
+            vec!["usecase__Ship", "usecase__Deliver", "usecase__Confirm"],
+        ),
+        (
+            "robustness",
+            vec!["api__ShipApi", "usecase__Deliver", "usecase__Confirm"],
+        ),
+        (
+            "sequence",
+            vec!["1. Ship order", "2. Deliver parcel", "3. Confirm delivery"],
+        ),
+        (
+            "state",
+            vec![
+                "statemodel__Order_status",
+                "%% transition usecase__Ship",
+                "statemodel__Parcel_status",
+                "%% transition usecase__Confirm",
+            ],
+        ),
+        ("er", vec!["  Order {", "  Parcel {"]),
+        ("information", vec!["entity__Order", "entity__Parcel"]),
+        ("screen", vec!["screen__Shipping", "screen__Tracking"]),
+        (
+            "condition",
+            vec!["condition__CanShip", "variation__Method", "api__ShipApi"],
+        ),
+        ("context", vec!["actor__Clerk", "extsystem__Carrier"]),
+        (
+            "business",
+            vec![
+                "business__Sales",
+                "buc__BucOrder",
+                "buc__BucDelivery",
+                "via event__Shipped",
+            ],
+        ),
+        (
+            "flow",
+            vec![
+                "flow__DeliveryFlow",
+                "step__DeliveryStep",
+                "usecase__Deliver",
+            ],
+        ),
+        (
+            "requirement",
+            vec!["requirement__DeliverOrders", "buc__BucDelivery"],
+        ),
+    ] {
+        let text = stdout(&diagram(&shop, &["--kind", kind, "--event", "Shipped"]));
+        assert!(
+            text.starts_with(&format!("%% rdra-ish diagram={kind} scope=event:Shipped ")),
+            "{text}"
+        );
+        for token in expected {
+            assert!(text.contains(token), "{kind} misses {token}: {text}");
+        }
+        for token in [
+            "event__Audited",
+            "extsystem__Auditor",
+            "usecase__Audit",
+            "Audit customers",
+            "buc__BucAudit",
+            "requirement__AuditCustomers",
+            "entity__Customer",
+            "  Customer {",
+            "screen__Administration",
+        ] {
+            assert!(!text.contains(token), "{kind} leaks {token}: {text}");
+        }
+        if kind == "sequence" {
+            assert!(text.find("1. Ship order") < text.find("2. Deliver parcel"));
+            assert!(text.find("2. Deliver parcel") < text.find("3. Confirm delivery"));
+        }
+    }
+
+    let text = stdout(&diagram(
+        &shop,
+        &[
+            "--kind", "event", "--event", "Shipped", "--event", "Audited", "--title",
+        ],
+    ));
+    assert!(text.starts_with("---\ntitle: \"システム間連携: Shipped、Audited\"\n---\n%% rdra-ish diagram=event scope=event:Shipped,Audited "), "{text}");
+    assert!(
+        text.contains("event__Audited") && text.contains("event__Delivered"),
+        "{text}"
+    );
+}
+
+#[test]
+fn event_scope_rejects_unknown_ids_and_other_scopes() {
+    let (_, shop) = model("diagram_scope_event_errors");
+    let output = diagram(&shop, &["--event", "Missing"]);
+    assert!(!output.status.success());
+    assert!(stderr(&output).contains("unknown event `Missing`"));
+    for conflicting in [
+        &["--all"][..],
+        &["--buc", "BucOrder"],
+        &["--usecase", "Ship"],
+        &["--entity", "Order"],
+        &["--actor", "Clerk"],
+    ] {
+        let mut args = vec!["--kind", "sequence", "--event", "Shipped"];
+        args.extend_from_slice(conflicting);
+        let output = diagram(&shop, &args);
+        assert!(!output.status.success(), "{args:?}");
+        let error = stderr(&output);
+        assert!(
+            error.contains(&format!(
+                "{} and --event cannot be combined; pass one of them",
+                conflicting[0]
+            )),
+            "{error}"
+        );
+    }
 }

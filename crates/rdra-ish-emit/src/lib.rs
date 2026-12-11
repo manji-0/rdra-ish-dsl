@@ -36,7 +36,7 @@ pub enum EmitError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
     /// A sequence diagram's scope names no use case, or `--usecase` names more than one.
-    #[error("a sequence diagram draws one use case, or the use cases of a BUC")]
+    #[error("a sequence diagram draws one use case, or the use cases of a BUC or event chain")]
     NoSequence,
 }
 
@@ -48,6 +48,8 @@ pub enum Scope {
     Bucs(Vec<String>),
     /// 特定UseCase群（usecase_id 文字列のリスト、和集合で絞り込む）
     UseCases(Vec<String>),
+    /// The union of the causal chains starting at the named events.
+    Events(Vec<String>),
 }
 
 /// 出力フィルタ

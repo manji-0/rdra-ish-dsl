@@ -3,7 +3,7 @@
 
 use super::{omitted_linked_kinds, render_edges, GraphEdge};
 use crate::diagram_common::{
-    class_defs, contract_id, node_line, push_desc, quote, Diagram, Header, NodeScope,
+    class_defs, contract_id, node_line, push_desc, quote, reachable_for_scope, Diagram, Header,
 };
 use crate::{is_relate, object_graph_rel_label, EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::{ColumnType, NodeRef, SemanticModel};
@@ -15,9 +15,7 @@ impl Emitter for InformationMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
         // The entities `diagram --kind er` draws for the same scope.
         let reachable = match &view.scope {
-            Scope::Bucs(buc_ids) => {
-                NodeScope::Only(rdra_ish_core::reachable_from_bucs(model, buc_ids))
-            }
+            Scope::Bucs(_) | Scope::Events(_) => reachable_for_scope(model, &view.scope),
             Scope::Whole | Scope::UseCases(_) => {
                 super::entity_neighbourhood(model, &view.state.entities)
             }

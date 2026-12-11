@@ -30,9 +30,9 @@ impl StatesEmitter for StateMermaidEmitter {
         view: &View,
         explored: &Explored,
     ) -> Result<String, EmitError> {
-        // A BUC scope draws each state model one of its use cases moves, whole.
         let in_scope: HashSet<NodeRef> = match &view.scope {
             Scope::Bucs(buc_ids) => rdra_ish_core::reachable_from_bucs(model, buc_ids),
+            Scope::Events(ids) => rdra_ish_core::reachable_from_events(model, ids),
             Scope::Whole | Scope::UseCases(_) => model
                 .use_cases
                 .keys()
