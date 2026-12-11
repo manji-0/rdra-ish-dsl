@@ -1,0 +1,29 @@
+// Planted: Jump writes `confirmed`, a value Place does not write, and Back leaves it for
+// `placed`, so the trace to the failing step of Back passes through the failing step of Jump.
+entity Order "Order" {
+  id: Int @pk
+  status: Enum(draft, placed, confirmed) @default(draft)
+}
+
+usecase Open "Open an order"
+usecase Jump "Jump to confirmed"
+usecase Back "Back to placed"
+
+buc BucLow "Low"
+contains(BucLow, Open)
+contains(BucLow, Jump)
+contains(BucLow, Back)
+
+creates(Open, Order)
+updates(Jump, Order)
+updates(Back, Order)
+
+transitions(Jump, Order.status, draft -> confirmed)
+transitions(Back, Order.status, confirmed -> placed)
+
+refines("order.rdra")
+  .maps(Order, Order)
+  .maps(Order.status, Order.status)
+  .maps(Open, Open)
+  .maps(Jump, Place)
+  .maps(Back, Confirm)

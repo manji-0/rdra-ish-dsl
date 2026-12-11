@@ -772,14 +772,22 @@ fn failure_text(program: &ResolvedProgram, model: &SemanticModel, f: &Failure) -
         &f.trace,
         "",
     ));
-    let before = match f.image_trace.is_empty() {
-        true => "an initial state".to_string(),
-        false => f.image_trace.join(", "),
-    };
-    out.push_str(&format!(
-        "\n  image in the refined model of the trace before the step: {before}, reaching {}",
-        f.image
-    ));
+    match &f.through {
+        Some((n, action)) => out.push_str(&format!(
+            "\n  the trace before the step passes through step {n}, a failing step of {action}, so it has no image in the refined model; the image of the step's source: {}",
+            f.image
+        )),
+        None => {
+            let before = match f.image_trace.is_empty() {
+                true => "an initial state".to_string(),
+                false => f.image_trace.join(", "),
+            };
+            out.push_str(&format!(
+                "\n  image in the refined model of the trace before the step: {before}, reaching {}",
+                f.image
+            ));
+        }
+    }
     match &f.kind {
         FailureKind::Step { high } => {
             out.push_str(&format!(
