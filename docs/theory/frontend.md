@@ -27,7 +27,7 @@ or `lsp/` (`crates/rdra-ish-lsp/`), or is a path from the repository's root (`pr
 
 ## What the front end does
 
-`project.rs::load_project` collects the `.rdra` files of the inputs in path order, resolves their
+`project.rs::load_project` collects the `.rdra` files of the inputs in their order (a directory's in path order), resolves their
 `import`s (`resolver.rs`), and passes every item, each with its file, to
 `analysis/mod.rs::build_model_layered` (`build_model` and `build_model_items_with_scopes` are
 that function with no column of an overlay). It expands each `@per` (`analysis/per.rs::expand`,
@@ -74,8 +74,8 @@ sample that builds without an error at two rows per entity and `Int 0..3`, has n
 has at most 600 states (`MOST_STATES`), and each of its five layouts (the four of this claim
 and F6's), explore each system naively,
 and compare them by names. `::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus`
-(main only) asserts that more than 80 models are compared. A planted fault, which clears the
-unique sets of the first declared entity, is caught as a difference between the layouts. The
+(main only) asserts that more than 80 models are compared. A fault planted by hand, which clears
+the unique sets of the first declared entity, is caught as a difference between the layouts. The
 renamed layout is what holds the `UnknownColumn` of a key set over a column that does not
 exist ([below](#three-readings-the-tests-hold)).
 
@@ -88,7 +88,7 @@ without an error.
 **Argument.** The language server builds the model of every keystroke's best-effort AST, so a
 panic there loses that analysis (`lsp/src/catch_panic.rs` keeps the server up). No proof is offered; the test below is the evidence.
 
-**Evidence.** D: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
+**Evidence.** U: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
 to `_shard_5`, the files in shards by path, run both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
 a 20-second watchdog. `RDRA_F2_ROUNDS=15` ran 15 rounds (two inputs per file and round) by hand without a
 panic or a hang.
@@ -101,7 +101,7 @@ its own declaration by a name nothing declares makes `build_model` report an err
 **Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). Other chain calls are read for their presence alone and refuse no argument, among them `.lemma()` on a rule (`analysis/constraint/guards.rs::mark_lemma`), `.apart()` on a write (`analysis/predicate_process/mod.rs::process_predicate`) and `.optional()` on a `relate` (`analysis/fk.rs::relation_options`): a name written there is not looked up, an undeclared one draws no diagnostic, and the claim does not hold for it (Threats to validity). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
-**Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
+**Evidence.** U: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
 to `_shard_11`, the models in shards by path, probe every corpus case and formal-verification
 sample, one probe per name and the kinds of the tokens around it.
 `::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus` (main only)
@@ -113,18 +113,26 @@ asserts more than 1,000 probes. The probes are what hold the
 
 **Claim.** Every column a rule, a condition or a property of a built system reads has a variable
 in the system, or the build reports why not (`DerivedColumnRead` for an arithmetic `@derived`
-column). A read with no variable is a fault of the builder: the build stops as a tool error, and
-a debug or `shadow` build panics with `shadow:`.
+column, or another error of the build, such as `DomainTooLarge`, whose column has no variable on
+purpose). In a build that reports no error, a read with no variable is a fault of the builder:
+the build stops as a tool error, and a debug or `shadow` build panics with `shadow:`.
 
 **Argument.** Which columns get a variable is decided before the predicates are built
-(`lifecycle/build/naming.rs`, the reading of D2), and each predicate reads a column through
-`lifecycle/build/preds/atoms.rs::read_slot`, which records a read that finds no variable
-(`lifecycle/build/mod.rs::unread_columns`). Without the check, a read that `lifecycle/build/naming.rs` did not count
-would find no variable and the atom would be `False`, on which the engines and the reference
-would agree. The check makes it a stop.
+(`lifecycle/build/naming.rs`, the reading of D2), and an atom reads a column through
+`lifecycle/build/preds/atoms.rs::read_slot` (the reads by other paths are under
+[Threats to validity](#threats-to-validity)), which records a read that finds no variable
+for `lifecycle/build/mod.rs::unread_columns`, which stops the build on the first one when the
+build has no error diagnostic. `lifecycle/build/mod.rs::Builder::finish` decides that before
+`select` applies a scope, so an error that `--entity` defers, such as a `DomainTooLarge` of an
+entity outside the scope, still counts. Without the check, a read that `lifecycle/build/naming.rs` did not count
+would find no variable and the atom would be a constant (`False`, or `True` for `== present`),
+on which the engines and the reference would agree. The check makes it a stop.
 
-**Evidence.** R: every build. D: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
-a property that compares two Int columns of which nothing else reads one as a number.
+**Evidence.** R: every build. U: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
+a property that compares two Int columns of which nothing else reads one as a number;
+`cli/tests/check_cli.rs::an_entity_scope_defers_a_domain_too_large_column_a_rule_reads`, where
+`--entity A` defers the `DomainTooLarge` of a column of `B` a rule reads, and `check` and
+`verify` report the error instead of stopping as a tool error.
 
 ### F5: `@per` builds the system of its explicit expansion
 
@@ -149,14 +157,14 @@ theorem: `X` has as many slots as `P`, since another count is the build error
 `lifecycle/tests/reference/per.rs::per_builds_the_system_of_its_explicit_encoding_on_random_models`
 (main only) writes 400 random `@per` models (`lifecycle/tests/reference/gen.rs::per_pair`: a parent created, updated and deleted at
 random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
-`status`) and their expansion by hand, and compares the built systems (`ts_dump`);
-`::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
+`status`) and their expansion by hand, and compares the built systems (`lifecycle/ts_dump.rs::TransitionSystem::ts_dump`);
+`lifecycle/tests/reference/per.rs::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
 `samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form
 (`lifecycle/tests/microblog_protocol_explicit.rdra`) at the bounds of `check` and `verify`;
 and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
 reference interpreter on 200 of them, which checks on its own reading that each `@per` entity
 starts as the claim says (`semref/interp.rs::per_start`), and refuses, failing the sweep, one
-that does not. A planted `N:1` in place of `1:1` fails the first two and the third.
+that does not. An `N:1` planted by hand in place of `1:1` fails the first two and the third.
 
 ### F6: a bare name resolves by the kind of its slot
 
@@ -171,14 +179,14 @@ signature, or what a chain method reads) and, for a bare name, looks it up as `k
 each kind the slot takes; one answer is the node, several an ambiguity, none the reading
 without a slot kind. No predicate slot takes both an actor and an entity, and actors are no
 variable, action or rule of the system. The analysis records each resolution by file and span
-(`SemanticModel::resolved_refs`), which the language server reads.
+(`model/mod.rs::SemanticModel::resolved_refs`), which the language server reads.
 
 **Evidence.** D: F1's test has the layout "actors named as entities" (`lifecycle/tests/frontend.rs::clashing`),
 which renames each actor declared once to the name of an entity declared once and declares an
-actor for each entity left, and builds the same system on every compared model; without the
-slot rule every one of them fails. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
+actor for each entity left, and builds the same system on every compared model; with the
+slot rule removed by hand, every one of them fails. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
 names `samples/microblog-oidc`'s `MemberAccount` `Member` beside its actor `Member` and
-compares the systems. The language server's tests
+compares the systems. U: the language server's tests
 (`lsp/src/refs.rs::an_actor_and_an_entity_of_one_name_are_told_apart`) tell the two
 apart in references and go to definition. No Lean proof: name resolution is not part of the
 deep embedding, whose models name entities by index.
@@ -193,11 +201,11 @@ deep embedding, whose models name entities by index.
   without a word. Held by F1's renamed layout.
 - **A property that compares two Int columns with `==` or `!=` reads both as numbers.**
   `lifecycle/build/naming.rs` counts a property's `a == b` between columns as a rule's (`typed`), so an
-  Int column that nothing else reads as a number has a variable. Read with no variable, the
-  atom is `False`: `always(Item.qty != lim)` is violated where it holds, and
-  `always(not (Item.qty == lim))` holds where it is violated. The semantic reference has the
+  Int column that nothing else reads as a number has a variable. Read with no variable,
+  `always(Item.qty != lim)` would be refused as `UnsupportedComparison`, as a comparison of a
+  column with no variable is (Threats to validity, F4). The semantic reference has the
   same reading written again (`semref/interp.rs::numbers`), so its probe of every build cannot
-  show a fault here; F4's check and
+  show a fault here; that error and
   `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both` do.
 - **A bare right-hand name of a property that is no column is an error.**
   `always(Item.qty != limm)` is `UnknownColumn` (`analysis/property.rs::lower_atom`). Held by
@@ -221,5 +229,25 @@ deep embedding, whose models name entities by index.
   `relate(A, B, N:1).optional(X)` with an `X` nothing declares, without a diagnostic, so
   claim F3 does not hold there; no corpus case or sample writes such an argument, so no
   probe meets it.
-- **F4.** It holds for the reads that go through `read_slot`; a read of a variable by another
-  path is not covered.
+- **F5's errors.** `analysis/per.rs::check` rejects a write of `X` in a use case that
+  creates a parent `Q` of `X`: an `updates(N, X)` beside a `creates(N, Q)` of the same node `N`
+  (the use case or one API), and an update that `transitions`, `sets`, `chooses`, a `drives`
+  effect, a link or an invoked API's `updates` implies, in the step that creates `Q` or an
+  earlier one (`PerEntityMoved`). A create in a step before the one that writes the row is
+  accepted: the build compares the row's owner with the created parent there and binds none
+  (`lifecycle/build/links.rs::owner_bindings`). That these errors cover every step that would
+  move a row is read from `owner_bindings` and held by
+  `analysis/integration_tests/per.rs::a_per_row_is_never_moved_by_an_implied_update`, not
+  proved: the premise of `Deep.per_frame` (no step moves a row) rests on them. The Lean model
+  has no link writes, while `check` rejects a `links`, `relinks` or `unlinks` of `X` only on the
+  `@per` key; that such a write on another key leaves the `@per` key's owner alone is read from
+  `lifecycle/build/links.rs::Builder::link_effects`.
+- **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
+  path is not covered. A temporal property that compares a column with no variable, or two
+  columns not both Int-typed nor of one domain, is the error `UnsupportedComparison`, as a
+  rule's comparison is
+  (`cli/tests/check_cli.rs::a_property_comparing_a_column_with_no_var_reports_unsupported_comparison`).
+  So is an `unchanged` of a column with no variable, `.when` or not
+  (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_reports_unsupported_comparison`),
+  and the semantic reference refuses the same properties
+  (`lifecycle/tests/reference/deep.rs::a_property_on_a_column_with_no_variable_is_refused_by_both_sides`).

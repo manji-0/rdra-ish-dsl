@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `585c91ab`. Code is cited as in
+This document describes main at `99eefa6a`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -118,9 +118,9 @@ with `W`, since its third disjunct quantifies over writers that must be in `A_W`
 `σ` and adds a variable only when some condition requires it for the current set `s`. By
 induction on the iterations, every added variable is in every closed `W ⊇ σ`: if `s ⊆ W`
 then `A_s ⊆ A_W` and `exact_s ⇒ exact_W`, so every variable a condition requires of `s` is
-required of `W` too. The loop stops on a set that violates no condition, since an
-iteration that finds a violation adds a variable. `V` is finite, so it stops, and its result
-is a closed set contained in every closed set: the least one. ∎
+required of `W` too. The loop stops on a set that violates no condition, since an iteration that finds a violation adds a variable;
+one that adds none goes on only after marking a new action taken. `V` and `A` are finite, so it stops,
+and its result is a closed set contained in every closed set: the least one. ∎
 
 **The seeds.** Each kind of check builds its seed and kept set differently.
 
@@ -139,7 +139,7 @@ and then `cone`. With `slots = false` it decides an entity cone that leaves a ma
 (`target_cone`, [Safety cones](#safety-cones)) and the last round of `recheck_on` when its
 caller passes `slots = false`, as `targets.rs` and `cli/src/verify/bfs.rs::recheck_cones` do.
 With `slots = true` it is the last round of
-`recheck_on(…, true, …)` from `cli/src/verify/escalate.rs::escalate`, and
+`recheck_on(…, true, …)` from `cli/src/verify/escalate.rs::run_alone` (under `::escalate`), and
 `select.rs::TransitionSystem::select` takes `exact_target_cone(t, true)` to name the entities
 the targets of a scoped run read.
 
@@ -163,8 +163,8 @@ that names a dropped parameter other than a freed entity's `New` one, and every 
 existence is outside `W`, a `Triggered` parameter whose mark is outside `W` (its guards go with
 it), and a parameter on an entity neither kept nor stubbed. A cone has no stub: by (C4) the
 parent of every owner in `W` has its existence in `W`. The renumbering of the parameters
-(`restrict.rs::drop_params`, `::renumber_by`) takes it that no kept effect names a dropped
-parameter, and panics on one. One built system breaks that: where the build sets a latch on
+(`restrict.rs::drop_params`, `::renumber_by`) takes it that no kept guard or effect names a
+dropped parameter, and panics on one. One built system breaks that: where the build sets a latch on
 a handler's `Triggered` row (a departure from D11,
 [semantics.md](./semantics.md#d11)), a `W` that holds that latch and not the mark the
 parameter reads stops the command as a tool error.
@@ -177,7 +177,7 @@ and a `can_reach`'s, no left-out mark (and no freed entity for a `can_reach`'s).
 the cone `V` with the same `K`, which is closed
 and exact, with a warning. An exact cone's exactness is checked by
 `vouch.rs::TransitionSystem::certified_exact`: no left-out mark and, with `slots`, no freed
-entity; a fault there gives the cone `V` with every action kept, with a warning. `::restriction_faults` checks every `restrict_to` against the
+entity; a fault there gives the cone `V` with every action kept, with a warning. `cone_check.rs::TransitionSystem::restriction_faults` checks every `restrict_to` against the
 paragraph above (`prove/mine.rs::mine` restricts its cones through `restrict_to_mapped` itself, which this check does not meet): the kept actions are `A_W`, each keeps as many effects as it has on `W` and as many guards as
 the rule keeps (counts, where the parameters are compared one by one), so that the
 only guards and parameters it drops are a copy guard with `τ ∉ W`, a left-out mark's guards
@@ -241,14 +241,21 @@ reads `μ` and `R_μ`, in `W` since the mark is exact; a copy guard with `τ ∈
 `R_τ ⊆ W` by (C3). Each of these guards is a guard of `a|W` and holds on the `W`-part.
 (iii) *Effects.* Build `s'` from `s` by applying every effect of `a`. On `W` take the forks
 `r'` took. A `Transition` writes a variable it reads, so every `Transition` of `a` is on `W`.
-A `Choose` outside `W` takes any listed value, except as in (iv). Then `π_W(s') = r'`.
+A `Choose` outside `W` takes any listed value, except as in (iv). A step writes no column of a
+row it deletes except through the delete, which writes that row's columns their base and makes
+no choice of it (`explore/moves.rs`): any other write of such a column is the error
+`ConflictingEffects` (`build/actions.rs::Builder::writes_of_deleted_rows`, and
+`build/sets.rs::Builder::copy_effects` for a copy). So every other effect, and every copy
+target, is on a row the step keeps. Then `π_W(s') = r'`.
 (iv) *A dropped copy guard.* It reads `τ' = source`, with `τ ∉ W`. The builder writes a copy
 target only through a `Choose` over the target's whole domain and rejects a second write of
-the same column in the action (`build/sets.rs`, `prior_write` gives `ConflictingEffects`), and
+the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write` gives `ConflictingEffects`), and
 `core-root/analysis/effect.rs::copyable` admits a copy only between columns with the same values and a
 nullable source only into a nullable target. So the `Choose` on `τ` has a fork equal to the
-source's value in `s'`, which does not depend on `τ`. Take that fork. Every guard of `a` holds at
-`(s, s')`, so `s' ∈ Post_a(s, p)`. ∎
+source's value the guard reads (in `s` for an updated or earlier row, in `s'` for a row the step
+creates, D8), which does not depend on `τ`. Take that fork. Every guard of `a` holds at
+`(s, s')`, so `s' ∈ Post_a(s, p)`. The target is on a row the step keeps, by (iii), so the
+fork is taken. ∎
 
 **Theorem A1 (exact cones).** If `W = cone(σ, K)` is exact then
 
@@ -261,7 +268,7 @@ source's value in `s'`, which does not depend on `τ`. Take that fork. Every gua
 So for every check whose reads are in `W` (`restrict_to` keeps exactly those), the verdict on
 `C` is the verdict on `T`.
 
-*Proof.* `⊆` of (1) and the second half of (3) are Lemma 2. For `⊇` and (2), induct on a trace
+*Proof.* `⊇` of (1) and the second half of (3) are Lemma 2. For `⊆` and (2), induct on a trace
 `r₀ … r_k` of `C`: `r₀ ∈ I_C = π_W(I_T)` gives `s₀ ∈ I_T` with `π_W(s₀) = r₀`, and Lemma 3 lifts
 each step from the current `s_i`, whatever `s_i` is. The first half of (3) is the same
 construction continued forever. For a state rule, an `always`, or `can_reach`'s trigger, the
@@ -274,17 +281,18 @@ cone. Per trace, `trace.rs::TransitionSystem::annotate` records the freed entiti
 creates past the bound (`over_bound`) and the left-out marks it runs without
 (`free_triggers`), and `trace.rs::Trace::vouched` holds when the second is empty and, for a check that needs
 the slots, the first too (Corollary A28′
-below). The builder facts of (iv): `build/sets.rs` and `core-root/analysis/effect.rs::copyable`.
+below). The builder facts of (iii) and (iv): `build/actions.rs::Builder::writes_of_deleted_rows`,
+`build/sets.rs` and `core-root/analysis/effect.rs::copyable`.
 
 *Evidence.* P-full (this section). R: the run-time write check and the cone certificate above. M: the `shadow` comparison above. D: `core/tests/cone.rs::cone_exploration_equals_the_projection_of_the_whole_system`
-compares the cone's reachable set with the projection of the whole system's;
-`::a_parent_existence_joins_the_cone_without_its_columns` checks (C4). The comparison
+compares the cone's reachable set with the projection of the whole system's. The comparison
 (`core/tests/cone.rs::assert_cones_exact`) asserts equality of the reachable set with the
 projection only on cones with neither deviation. On a cone that frees slots or leaves a mark
 out it asserts the inclusion `π_W(Reach(T)) ⊆ Reach(C)` of Theorem A2, and it asserts that no
 entity cone that frees no slots leaves a mark out ([Safety cones](#safety-cones)).
 `::a_cone_that_leaves_a_mark_out_keeps_the_whole_systems_verdict_and_view` runs it on a cone
-with a left-out mark, so the exactness condition is tested against a cone that has one.
+with a left-out mark, so the exactness condition is tested against a cone that has one. U:
+`core/tests/cone.rs::a_parent_existence_joins_the_cone_without_its_columns` checks (C4).
 
 ---
 
@@ -341,7 +349,7 @@ other step of the proof of Lemma 3 reads `F`. ∎
 allows`. So a safety counterexample with an empty `over_bound` is a reachable violation of
 `T_β(M)`, and one with a non-empty `over_bound` is one of `T_{β'}(M)`.
 
-*Evidence.* P-full (this section). D:
+*Evidence.* P-full (this section). U:
 `core/tests/trace.rs::a_trace_that_takes_more_slots_than_a_freed_cone_counts_is_marked` (a
 forbidden's cone that does not count Payment's slots finds a trace that creates a second
 Payment at one instance, and its `over_bound` is `["Payment"]`), and
@@ -382,7 +390,8 @@ counts, as counterexample-guided refinement does (Clarke et al. 2000):
   round runs. A round that names nothing new runs the exact cone
   (`cone.rs::TransitionSystem::exact_target_cone`: `keep_writers` to its fixed point, so no
   mark is left out and, with `slots`, no slot is freed). A round without a counterexample
-  decides the check: it holds when the run ended, and is undecided when a cap stopped it.
+  decides the check: it holds when the run ended, and is undecided when a cap or the memory
+  limit stopped it.
   The loop ends because each round keeps more actions or reads more variables, and both sets
   are finite. That the exact cone's counterexample is vouched for follows from
   `exact_target_cone`, and every build checks both: the exact cone reads every mark and,
@@ -490,12 +499,13 @@ So `count_up` always adds the effect. `count_down` also adds a `Transition` on `
 mark has `κ ∈ Rd(a)`, and no counter can be left out, even without the `is_counted` disjunct
 of (C2). Both halves are proved.
 
-*Evidence.* P-full (by reading `count_up`, `count_down`, and `plain_reads`); R: every split a reduction uses is checked to keep each counted mark in `T` and out of the inputs, and every action that writes one, its raisers and its handler, in `T_a` (`reduce/lemma5.rs::split_faults`, `Clause::Counter`), or the cone is decided unreduced; D: `core/tests/reduce.rs::a_counted_mark_keeps_its_raiser_and_handler_out_of_the_sub_lifecycle`, which checks the reduction's split of an entity's cone (the counter, its raiser and its handler stay in `T`), not the cone: that a cone holding `κ` holds every raiser and the handler, and that a mark guard on `κ` is exact, rest on the reading above.
+*Evidence.* P-full (by reading `count_up`, `count_down`, and `plain_reads`); R: every split a reduction uses is checked to keep each counted mark in `T` and out of the inputs, and every action that writes one, its raisers and its handler, in `T_a` (`reduce/lemma5.rs::split_faults`, `Clause::Counter`), or the cone is decided unreduced; U: `core/tests/reduce.rs::a_counted_mark_keeps_its_raiser_and_handler_out_of_the_sub_lifecycle`, which checks the reduction's split of an entity's cone (the counter, its raiser and its handler stay in `T`), not the cone: that a cone holding `κ` holds every raiser and the handler, and that a mark guard on `κ` is exact, rest on the reading above.
 
 **Proposition A27 (covered cones).** `ok (checked in Cone_X)` (D23) is printed for a safety cone
 `C_s = T|W_s` when `cli/src/verify/tlc.rs::Covered::covers` holds against a cone `C_ℓ = T|W_ℓ` that
 passed: the checks of `C_s` are among those of `C_ℓ`, `W_s ⊆ W_ℓ`, `K_s ⊆ K_ℓ`, and every action
-of `C_s` keeps, in `C_ℓ`, as many guards and parameters as in `C_s` (the `steps` field of `ConeSystem`). Then
+of `C_s` keeps, in `C_ℓ`, as many guards and parameters as in `C_s` (the `steps` field of
+`cli/src/verify/jobs.rs::ConeSystem`). Then
 `T ⊨ R` for every check `R` of `C_s`.
 
 *Proof.* `Covered::covers` requires every check of `C_s` to be among the checks of `C_ℓ`'s module,
@@ -519,7 +529,7 @@ A2. `cone_jobs` reduces `C_ℓ` (`reduced_cone_in`), and when it is reduced its 
 Theorem A8, as every reduced cone's verdict does: proved for a flat reduction relative to its
 hypotheses, and sketched for a nested one or one run up to `H`. Under `--havoc-split` a
 covering cone its havoc systems decide passes with no run of `C_ℓ`, and its `ok` then rests on
-Theorem A29. D: `cli/tests/verify_cli.rs::a_cone_another_cone_covers_runs_only_when_that_cone_fails`.
+Theorem A29. U: `cli/tests/verify_cli.rs::a_cone_another_cone_covers_runs_only_when_that_cone_fails`.
 
 ---
 
@@ -575,7 +585,7 @@ exact by construction.
    (`R ⊨ P ⇔ C ⊨ P` under `Plain`), then Theorem A4.1, then D21. A8 is proved for a flat
    reduction relative to its hypotheses ((B1)–(B3), which every build certifies on the
    partition the explicit route gives it, and A30 argues on the symbolic route's, and Lemma 6, from the fields of `Lemma6Hyp`), and sketched for a nested
-   one. When nothing reduces, `reduced` is `C` itself and A4.1 alone suffices.
+   one or one run up to `H`. When nothing reduces, `reduced` is `C` itself and A4.1 alone suffices.
 2. `Cone_P_WF` (`WfNext` on `C`) counterexample, `W` exact ⇒ `T ⊭ P` under `WfNext`.
 3. `Cone_P_WF` `ok` and `whole` ⇒ `T ⊨ P` under `WfNext`. On a reduced cone, the first
    `WfNext` run reads `R` (`decide_liveness_reduced`), and its `ok` is `C`'s by Theorem A15,
@@ -628,7 +638,7 @@ rests on Theorems A8 and A15, so P-full for a flat reduction, relative to their 
 P-sketch for a nested one or one run up to `H`.
 A5.2: P-full. D:
 `cli/tests/engine_equivalence.rs::a_property_cone_decides_what_the_whole_model_decides` (release jobs); corpus rules 1
-to 3 (`cli/tests/engine_corpus.rs`); `core/tests/explored.rs::a_cone_that_frees_slots_decides_a_violation_on_the_whole_model`;
+to 3 (`cli/tests/engine_corpus.rs`). U: `core/tests/explored.rs::a_cone_that_frees_slots_decides_a_violation_on_the_whole_model`;
 the unit tests in `cli/src/property_cone.rs`.
 
 ---
@@ -653,7 +663,8 @@ reduced cone keeps no `can_reach`: `reduce/mod.rs::TransitionSystem::drop_unread
 clears them (its comment: the reduction "says nothing of `AG EF`"). Whether Theorem A8 would
 in fact preserve D22's `E[pres U (pres ∧ g)]` is not needed, since no reduced run decides one. ∎
 
-*Evidence.* P-full. D: `core/tests/reach.rs`.
+*Evidence.* P-full. D: `core/tests/reach.rs::the_cone_decides_what_the_whole_system_decides`; U:
+the other tests of `core/tests/reach.rs`.
 
 ---
 
@@ -756,15 +767,16 @@ of `obs`. (c) follows from the hypothesis `FoldData.cover`: every `T_v` read of 
 is a raw read (`raw_reads`), an existence of one, or a read its fold covers. (d) follows from
 the closure, `raw_reads ⊆ Rd`, and the hypothesis that an existence of a monotone variable is
 monotone (`FoldData.ex_mono`); `monotone_vars` itself is a parameter, modelled on its own in
-`proofs/lean/RdraIsh/Monotone.lean`, where an existence that only creates and deletes write is
-monotone (`Monotone.lean::existence_monotone`). With the locality of `Rd`
-and `Wr` (`Local`: a guard conjunct depends only on `Rd ∪ Wr`, an effect changes only `Wr`,
+`proofs/lean/RdraIsh/Monotone.lean`, where an existence that only creates and deletes write, and
+that is no counter and no column or owner of a deleted entity, is monotone
+(`Monotone.lean::existence_monotone`). With the locality of `Rd`
+and `Wr` (`Actions.lean::Local`: a guard conjunct depends only on `Rd ∪ Wr`, an effect changes only `Wr`,
 and its value there depends only on `Rd ∪ Wr`), (a) and (b) give the hypothesis `Split` of
-the Lean proof of Theorem A8 (`split_of_lemma5`, `split_computed`), which needs nothing of
+the Lean proof of Theorem A8 (`Split.lean::split_of_lemma5`, `::split_computed`), which needs nothing of
 the folds; the cone system over `T_v × S_v` reaches a pair iff the action-level system reaches
-its valuation (`cone_reach_iff`). The proof does not read
+its valuation (`::cone_reach_iff`). The proof does not read
 the code. `Local` is a theorem for the action model read off the slot-level model of Theorem A18
-(`proofs/lean/RdraIsh/SymActModel.lean::local_`), whose read and write sets are computed from the
+(`proofs/lean/RdraIsh/SymActModel.lean::local_`, under `Built`), whose read and write sets are computed from the
 syntax of guards and effects as `action_reads`, `copy_reads` and `effect_writes` compute them,
 except that a `Triggered` parameter's existence always counts as read; that the code's actions
 are that syntax is read from the code. That `raw_reads` and the folds
@@ -804,7 +816,7 @@ not bind where the cone binds it. `Extended::build` therefore binds every such p
 slot (`reduce/extended.rs::bind_stub_params`, which gives it the role `Earlier { step: 0 }` with
 no run guard). Only two kinds of action of `X` keep such a parameter: a folded `S_a` action,
 where it is one of the fold's `T` parameters, and a rise.
-Every build checks the built `X` against this definition (`extended.rs::StubCheck`): no
+Every build checks the built `X` against this definition (`reduce/extended.rs::StubCheck`): no
 parameter of any action of `X` (folded and unfolded `S_a` actions, rises, and the bits' flips)
 on a stub needs a present row, `bind_stub_params` binds no parameter of an unfolded `S_a`
 action, nor a folded one's outside its fold, and `restrict_to` keeps every fold's key. On a
@@ -825,10 +837,10 @@ the actions outside `T_a` that write nothing. For every `(t, s) ∈ Reach(C)`:
    `Reduction::stages(inp(t), inp(t'))`, from `x(t, s)` to `x(t', s)`. A step that keeps the
    input bytes has no stage.
 
-`C` and `C°` reach the same states. A step of an action that writes nothing changes nothing,
-since an effect leaves every variable outside `Wr(a)` as it is (`Local`). `X` holds no such
-action, since `restrict_to` drops an action whose effects write nothing in `S_v ∪ inputs`
-(`Lemma6.lean::coneW_reach_iff`). Items 2 and 3 with `C` for `C°` differ only by those
+`C` and `C°` reach the same states (`Lemma6.lean::coneW_reach_iff`). A step of an action that
+writes nothing changes nothing, since an effect leaves every variable outside `Wr(a)` as it is
+(`Local`). `X` holds no such action, since `restrict_to` drops an action whose effects write
+nothing in `S_v ∪ inputs`. Items 2 and 3 with `C` for `C°` differ only by those
 stutters.
 
 *Hypotheses.* The proof is for a flat reduction (no inner reduction of `X`, and `X` not run up
@@ -852,8 +864,9 @@ as `proofs/lean/RdraIsh/Restrict.lean` models them:
 It takes these facts of every action `a`, the sixteen fields of `Restrict.lean::Lemma6Hyp`. The
 last column says how the code meets each one: R and M as in the claims inventory, and "read"
 for a reading of the code that this section gives and nothing checks. The R of `reduce/lemma6hyp.rs::lemma6_faults` is for `FoldKey::Param`
-folds, in a group that shares a bit or not; for node folds the fold fields are
-the readings below, and a group's bit is held to the disjunction of its folds' `holds` on the initial states. That check reads the actions' syntax afresh (what a guard or an effect
+folds, in a group that shares a bit or not, and for node folds (`FoldKey::Linked`) in `kept_rd`,
+`cover`, `folded_og` and `eff_s`; for node folds the fold fields (`folded_names`,
+`other_names`, `eff_names`) are the readings below, and a group's bit is held to the disjunction of its folds' `holds` on the initial states. That check reads the actions' syntax afresh (what a guard or an effect
 names, the `T` parameters, which parameters and guards `restrict_to` keeps), not `fold_of`'s
 or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states.
 
@@ -865,7 +878,7 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 | `shape` | `a`'s guard is its role conjuncts followed by its other conjuncts `og` | M: proved for the slot model (`SymActModel.lean::shape`); R: every build checks that each role binds what `Rows.cand` says (`ParamRole::binds_exists`, `build/syntax.rs`); that `candidate_slots` applies it before the guards is read |
 | `new_writes` | a `New` parameter's entity's existence is in `Wr(a)` | M: proved for the slot model under `Built` (`SymActModel.lean::new_writes`); R: every build checks that each `New` parameter of the built system has its `Create` (`build/syntax.rs`), and a restriction keeps a `New` parameter only with its entity's existence, so with its `Create` |
 | `kept_rd` | a conjunct `X` keeps reads only `S_v ∪ inputs` | R: every guard of every action of `X` but the guard its fold puts in (a `Param` fold's bit guard, a `Linked` fold's guard with the node replaced) and a flip's reads only `X`'s first variables, `S_v ∪ inputs` (`reduce/lemma6hyp.rs::lemma6_faults`); `restrict_to` keeps a guard only when it reads `S_v ∪ inputs` (P2) |
-| `cover` | every conjunct in `og` of an `S_a` action is kept or folded | R: every guard of an `S_a` action outside its fold reads only `S_v ∪ inputs` and names only parameters `restrict_to` keeps (`keepsP`), so the restriction's rule keeps it, and each cone action's action of `X` has as many parameters and guards as that rule keeps, plus the guard its fold puts in and, for a node fold, one parameter (`reduce/lemma6hyp.rs::lemma6_faults`); `split_faults` checks the reads too, through `raw_reads`. The tie to `X` is a count: a guard `X` reads in place of another can only add steps, which the replay of every counterexample rejects (N16) |
+| `cover` | every conjunct in `og` of an `S_a` action is kept or folded | R: every guard of an `S_a` action outside its fold reads only `S_v ∪ inputs` and names only parameters `restrict_to` keeps (`keepsP`), so the restriction's rule keeps it, and each cone action's action of `X` has as many parameters and guards as that rule keeps, plus the guard its fold puts in and, for a node fold, one parameter (`reduce/lemma6hyp.rs::lemma6_faults`; an action merged into the first of its bit group has no action of `X` of its own and is not counted, see Threats to validity); `split_faults` checks the reads too, through `raw_reads`. The tie to `X` is a count: a guard `X` reads in place of another can only add steps, which the replay of every counterexample rejects (N16) |
 | `rise_eff` | a `T_a` action's value on an input depends only on `S_v ∪ inputs` | R: a transition's source, a tick's clock and a copy's reads, for every effect or copy onto an input, lie in `S_v ∪ inputs` (`reduce/lemma6hyp.rs::lemma6_faults`); step (c) below says why the other effects read nothing |
 | `fold_sa` | a fold is of an `S_a` action | R: `split_faults` |
 | `folded_og` | a fold's folded guards are guards of its action | R: each is an index into its action's guards (`reduce/lemma6hyp.rs::lemma6_faults`) |
@@ -874,9 +887,9 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 | `other_names` | no other guard depends on a free `T` parameter's slot | R: no other guard of a folded action names a `T` parameter but the key (`reduce/lemma6hyp.rs::lemma6_faults`); `fold_of` gives up on any other guard that names a `T` parameter, unless it is the link `v[k] = Index(p)`, and then `p` is the key |
 | `eff_names` | no effect depends on a free `T` parameter's slot | R: no effect of a folded action names a `T` parameter but the key (`reduce/lemma6hyp.rs::lemma6_faults`, after `effPs`) |
 | `eff_s` | a folded action's effect on `Wr(a)` depends only on `S_v ∪ inputs` | R: a transition's source, a tick's clock and a copy's reads lie in `S_v ∪ inputs` (`reduce/lemma6hyp.rs::lemma6_faults`); its other effects write a literal, a slot or a listed choice, the forms of step (c) |
-| `bind` | `bind_stub_params` runs | R: `extended.rs::StubCheck` checks the built `X` against it |
+| `bind` | `bind_stub_params` runs | R: `reduce/extended.rs::StubCheck` checks the built `X` against it |
 
-D for all of them at once: `reduce/lemma6.rs::check` and `lemma6_steps_hold` check the lemma
+D for all of them at once: `reduce/lemma6.rs::check` and `core/tests/reduce.rs::lemma6_steps_hold` check the lemma
 itself on the tested cones (Evidence below).
 
 *Proof.* Steps 1 to 10, each with the Lean theorem it corresponds to
@@ -960,9 +973,9 @@ Item 1 follows by induction on reachability (`Reduction.lean`, `x_reach`). An in
 to an initial state by the model of `X`'s initial states. An `S_a` step keeps `t` (Lemma 5
 (a)) and is a silent edge (item 2). A `T_a` step keeps `s` (Lemma 5 (b)) and is a sequence of
 rises (item 4). `X` has the shape Definition 4 gives it: a silent edge keeps the input bytes
-and a rise keeps `S` (`extended`). Items 1 to 4 are the hypotheses `Lemma6Fwd`, `Lemma6`,
-`Lemma6By` and `Lemma6Staged` of the Lean proof of Theorem A8 (`lemma6_fwd`, `lemma6`,
-`lemma6_by`, `lemma6_staged`). ∎
+and a rise keeps `S` (`Lemma6.lean::extended`). Items 1 to 4 are the hypotheses `Lemma6Fwd`, `Lemma6`,
+`Lemma6By` and `Lemma6Staged` of the Lean proof of Theorem A8 (`::lemma6_fwd`, `::lemma6`,
+`::lemma6_by`, `::lemma6_staged`). ∎
 
 *The parts of the code the proof does not model.* Each has its own argument, except the nested
 case.
@@ -979,11 +992,13 @@ case.
   value true, which is `push_bits`' disjunction at every initial state. So each `x(t₀, s₀)` is
   initial in `X`.
 - *Groups of folds sharing a bit.* A group's bit is the disjunction of its folds' `holds`, and
-  its folds share their restricted parameters, guards, effects and key (`Signature::Param`,
+  the `Param` folds of a group share their restricted parameters, guards, effects and key (`Signature::Param`,
   step (a), point 4). In step 6 the fold of the cone's action makes its own `holds` true, so
   the group's bit. In step 9 a true group bit makes some fold's `holds` true, and that fold's
   action gives the cone's step. `X` runs the group's first action, which has the same guards
-  and effects, and `SilentStep::acts` reads back the variant it stands for.
+  and effects, and `SilentStep::acts` reads back the variant it stands for. The node folds of
+  a group share their entity, link variable and body (`Signature::Linked`), so each fold's
+  `holds` is the group's bit, and each keeps its own action in `X` (`fold_linked` merges none).
 - *Node folds* (`FoldKey::Linked`). Step (a)'s last paragraph and the node rows of the folded
   table: `X` reads `link = q ∧ bit[q]`, which holds for the one `q` the link names when that
   row is present and the body holds there, which is the cone's `∃ e. link = e ∧ body(e)`.
@@ -1056,7 +1071,7 @@ bit says what the dropped guards said. A cell that cannot occur gives the code's
 last column names the test that runs the step checks of the evidence below on a model that
 fills the cell (`core/tests/reduce.rs`, with the use case that fills it); each such test
 asserts that its models fill its cells and none that cannot occur (`Reduction::param_cells`).
-The three tests the tables name, `::the_reduction_models_bind_where_their_cones_bind`,
+The three tests that fill the tables' cells, `::the_reduction_models_bind_where_their_cones_bind`,
 `::input_rows_bind_where_the_cone_binds_them` and
 `::stub_and_dropped_rows_bind_where_the_cone_binds_them`, are main only.
 
@@ -1087,7 +1102,7 @@ bound on candidate slots so that every folded guard holds; by step (a) that is t
 | `S` | any | kept with its role | (P1) | `::the_reduction_models_bind_where_their_cones_bind`, all five roles |
 | input | `Existing`, `Parent`, `Triggered` | kept with its role; its guards are raw reads, so in `S_v ∪ inputs`, and kept | (P2), with no guard dropped | `Existing`, `Parent`: `::input_rows_bind_where_the_cone_binds_them` (`GrantNoted`, `Grant`); `Triggered`: `::stub_and_dropped_rows_bind_where_the_cone_binds_them` (`RingNote`, in another target's cone) |
 | input | `New`, `Earlier` | cannot occur | as for a folded action | — |
-| stub, dropped | any | cannot occur | `raw_reads` holds the existence of every `Existing` and `Parent` row and the reads of every guard; a `Triggered` row's `GuardWhy::Raised` guard reads its mark, whose `existences` hold the entity's existence; `split_with` makes them inputs. Every build checks it for a stub (`extended.rs::StubCheck`) | — |
+| stub, dropped | any | cannot occur | `raw_reads` holds the existence of every `Existing` and `Parent` row and the reads of every guard; a `Triggered` row's `GuardWhy::Raised` guard reads its mark, whose `existences` hold the entity's existence; `split_with` makes them inputs. Every build checks it for a stub (`reduce/extended.rs::StubCheck`) | — |
 
 *Rise.* `X` evaluates the rise at `x(t, s)`, which holds `s`; step (c) shows what it writes.
 
@@ -1154,7 +1169,7 @@ unfolded `S_a` action drops no parameter (its table above), so its parameters ar
 The one reader of a class move's parameters by the cone action's numbering, the reason
 `cone_params` renumbers them, is the BFS's view bookkeeping, `explore/bfs.rs::Bfs::observe`:
 for each written row of the action outside `S` it compares the row's pattern before and after
-the step (`a_class_move_of_a_folded_action_binds_the_cones_params` is its test). A class move
+the step (`core/tests/reduce.rs::a_class_move_of_a_folded_action_binds_the_cones_params` is its test). A class move
 writes no `T` variable, so at whatever slot a dropped parameter points, that row is present on
 both sides with the same columns or absent on both, and `observe` records nothing for it (a
 `shadow` build asserts the first case, `Twin::UnchangedRow`). In `R` slot 0 is a label on an
@@ -1219,7 +1234,7 @@ on every complete reduced cone of their models, folded or not. It runs both halv
 the rise half: from every reachable state, every `T` step that changes the input bytes is a
 rise of `X` by the same action to the successor's raw inputs, then one flip per bit slot that
 changes (`SilentSteps::rises_through`); the same step with an `S` variable of the successor
-moved must be no rise, which shows the check reads the state it is given. `::stub_and_dropped_rows_bind_where_the_cone_binds_them`
+moved must be no rise, which shows the check reads the state it is given. `core/tests/reduce.rs::stub_and_dropped_rows_bind_where_the_cone_binds_them`
 and `::input_rows_bind_where_the_cone_binds_them` (both main only) run it at 1 instance on models built to fill
 the cells with a row on a stub, a dropped entity, or an input.
 `::the_reduction_models_bind_where_their_cones_bind` (main only) runs it at 1 and 2 instances on the models
@@ -1227,7 +1242,7 @@ of the tests above, `RISE_ON_A_STUB` among them. Each asserts the cells that the
 (`Reduction::param_cells`) and that none fills a cell the matrix rules out. In every build, `moves_of_into` panics when the
 representative of a class lacks a rise a `T` step needs. Corpus cases
 `cone_triggered_param_on_a_stub` and `cone_rise_param_on_a_stub` hold BFS and TLC to the cone's
-counterexample on both. `::a_param_left_on_a_stub_makes_the_cone_decide_unreduced` drops
+counterexample on both. `core/tests/reduce.rs::a_param_left_on_a_stub_makes_the_cone_decide_unreduced` drops
 `bind_stub_params` on those two cases: the check names `Issue`'s and `Note`'s parameter, and the
 cone is decided unreduced, with the cone's verdicts. `::no_extended_sub_lifecycle_leaves_a_param_on_a_stub`
 builds the top-level `X` of every target and property cone of the samples, the domain samples
@@ -1237,7 +1252,7 @@ and the corpus, with and without inputs, and the check passes on each.
 `Existing` Desk row, which `restrict_to(S_v ∪ inputs)` drops; the split leaves it unfolded with
 Desk's existence an input, the check passes, and `assert_reduction_exact` holds; with the
 unfolding dropped, the check names the key (`Fault::KeyDropped`) and the cone is decided
-unreduced, with the cone's verdicts. `::a_rise_guard_on_a_dropped_new_row_goes_with_the_row`
+unreduced, with the cone's verdicts. `core/tests/reduce.rs::a_rise_guard_on_a_dropped_new_row_goes_with_the_row`
 runs corpus case `cone_rise_names_a_dropped_new_row`, a rise whose condition joins a row of
 `S_v` to the order it creates, which `X` drops with that guard, through
 `assert_reduction_exact` at 1 and 2 instances.
@@ -1266,7 +1281,8 @@ cones whose unreduced cone does not complete under 200,000 states are counted an
 builds: the first then fails on an `Issue` step that has no silent edge in `X`, and the second on
 a `Note` step that has no rise. `::a_removed_class_move_fails_the_class_level` removes the class moves of one class the
 reduced run reaches, and the class level fails. `scripts/reduction-diff.py lemma6` runs the
-check on random models: CI runs it on the 522 PR seeds, of which 361 reduce a cone. The check
+check on random models: CI runs it on the 522 PR seeds and requires at least 300 of them to
+have a reduced cone whose unreduced cone completes (`--min-reduced 300`). The check
 shares `Reduction::key` (and so `Fold::holds`), `Extended::build` and the step relation with the
 code it checks.
 
@@ -1399,8 +1415,8 @@ A30, which is a sketch. P-sketch for a nested reduction (the nested case above) 
 `H`, where `X_n` holds `X`'s states up to `H` and the certificates read the orbit graph
 (A22, a sketch). For Lemma 5:
 `reduce/lemma5.rs::a_planted_split_fails_the_clause_it_breaks` plants a split that breaks
-each clause and the side rule in turn, and the last through the switch `split_sides`, on which a
-reduced cone is decided unreduced; `core/tests/reduce.rs::every_split_passes_its_check` checks
+each clause, (d)'s order and the side rule in turn, the last two through the switches
+`acyclic_cycles` and `split_sides`, on which a reduced cone is decided unreduced; `core/tests/reduce.rs::every_split_passes_its_check` checks
 every top-level split of the samples, the domain samples and the corpus cases, with and without
 inputs. M: `Twin::Partition` (worklist against
 sweeps), `Twin::Stable` (the certificate against `reference::stable`), `Twin::ClassMoves`, `Twin::FoldHolds`, the `shadow_assert!` that a steady action leaves the
@@ -1511,7 +1527,7 @@ block. ∎
 A `Stable` partition passes the check when the labels are exactly the values of `obs` and the
 input bytes (`Sweep.lean::cert_of_stable`).
 `Sweep.lean::check_sound` proves a Boolean checker over the run's lists sound for the same
-check. Read from the code and not proved: that the marking of `certificate.rs::stable` computes
+check. Read from the code and not proved: that the marking of `reduce/partition/certificate.rs::stable` computes
 the marked set, for the worklist's partition (the fallback is certified by
 `marking_splits_nothing` too, and `reference::check` holds every worklist partition to it in a
 test build, and those of at most 2,500,000 states in a `shadow` build), and that the run is
@@ -1555,16 +1571,17 @@ random-graph test below, which also holds every worklist partition it builds to 
 
   That the guards give `Pre` at each step is read from the code, and the write-graph model is
   not joined to the action model of Lemma 5, so `ex_mono` stays a hypothesis there; an
-  existence that only creates and deletes write is monotone in the write-graph model
+  existence that only creates and deletes write, and that is no counter and no column or
+  owner of a deleted entity, is monotone in the write-graph model
   (`Monotone.lean::existence_monotone`). The three properties the claim names of
   `monotone_vars` (a column cyclic when a delete resets it, owners cyclic though a delete keeps
   them, the starting values listed through the checked `narrow::id8`) are read from it.
 
   *Run-time certificate.* Every build checks both steps on what the reduction uses. For step
-  2, `split_faults` holds the topological order `split.rs::acyclic` finds for each input's
-  write graph to `split.rs::respects`: the order names each value once and every edge but a
+  2, `split_faults` holds the topological order `reduce/split.rs::acyclic` finds for each input's
+  write graph to `reduce/split.rs::respects`: the order names each value once and every edge but a
   self-loop goes forward in it, which no graph with a cycle allows (`Clause::Order`). For
-  step 1, `hypotheses.rs::rise_faults` walks every rise edge of the explored run of `X`, not
+  step 1, `reduce/hypotheses.rs::rise_faults` walks every rise edge of the explored run of `X`, not
   the representatives' alone, and checks that each raw input byte the rise changes moves
   along an edge of that input's write graph in the cone (`Extended::input_graphs`, built by
   `write_graphs`, the graph `monotone_vars` tests): the conclusion of `succ_covers` on each
@@ -1584,7 +1601,7 @@ random-graph test below, which also holds every worklist partition it builds to 
   And/Or of them), and `strip_links` returns `None` on a `Pred::Count` in its body.
 - **A12** (counters on `T`): `split_at` seeds `T_v` with every counter, and `monotone_vars` marks
   counters cyclic, so no counter is an input. P-full by reading. R: `split_faults` reports a counted mark in `S` or among the
-  inputs, or written outside `T_a` (`Clause::Counter`, A3). D:
+  inputs, or written outside `T_a` (`Clause::Counter`, A3). U:
   `core/tests/reduce.rs::a_counted_mark_is_not_monotone_without_its_handler`. M: Lean,
   `proofs/lean/RdraIsh/Split.lean::no_counter_input` (every input is monotone, so a counter that
   `monotone_vars` marks non-monotone is none).
@@ -1616,7 +1633,7 @@ the tests count one cone's cells and keep a cone below the budget, and none make
   counterexample (test `core/tests/reduce.rs::a_lifted_step_that_is_no_move_of_the_cone_is_a_replay_error`).
   `lift`'s look-ups are checked too: an extended sub-lifecycle that does not rebuild to the one the reduction made is `Rebuilt`; a start with no class, or whose class holds no initial `S`
   state, or whose concrete `S` path up to `H` starts elsewhere, is `ReplayError::NotInitial`
-  (test `::a_lift_from_no_initial_state_is_a_replay_error`, a start with no class); a `T`
+  (test `core/tests/reduce.rs::a_lift_from_no_initial_state_is_a_replay_error`, a start with no class); a `T`
   step's rise or a class move's target that the extended sub-lifecycle lacks is `NoMove`, and so
   is an `S` step of the extended sub-lifecycle whose action has no counterpart in the cone; an
   inner lift that returns the wrong number of groups is `Length`. A class move with no silent
@@ -1630,9 +1647,9 @@ the tests count one cone's cells and keep a cone below the budget, and none make
   [claims inventory](./claims.md#panics-left-on-a-lifts-way).
 - **A17** (the cache): the cached quotient is keyed by the extended system, the caps, and the group;
   `Twin::CacheHit` recomputes every hit in a `shadow` build. M. D:
-  `core/reduce/cache.rs::an_equal_sub_lifecycle_takes_the_stored_quotient`,
-  `::a_sub_lifecycle_that_differs_in_one_input_computes_its_own` and
-  `core/tests/reduce.rs::reduced_cones_through_a_shared_cache_are_fresh_ones`.
+  `core/reduce/cache.rs::an_equal_sub_lifecycle_takes_the_stored_quotient` and
+  `core/tests/reduce.rs::reduced_cones_through_a_shared_cache_are_fresh_ones`. U:
+  `core/reduce/cache.rs::a_sub_lifecycle_that_differs_in_one_input_computes_its_own`.
 
 ### The partition read off the symbolic set
 
@@ -1677,7 +1694,7 @@ and the inputs, numbered), and each round numbers anew each distinct triple of a
 block, and `R(s)`, the blocks it enters by one rise. The rounds stop at the first round that
 splits no block. A partition no round splits refines the labels and is divergence-blind
 stuttering stable under the silent moves and strongly stable under the rises, (B1) to (B3); a
-round splits only blocks that some stable partition refining the labels also separates, so
+round separates only states that every stable partition refining the labels also separates, so
 the result is the coarsest such partition. That partition is unique, so it is the explicit
 route's, whose worklist computes the same definition (A9). The set is `X`'s reachable set by
 N21 ([native.md](./native.md#cones-decided-from-a-symbolic-set)). ∎ Not derived: that the code
@@ -1770,7 +1787,7 @@ its image is taken (`image_step`, `t_step_img`, `takes_fwd`, `enabled_back`).
   enabled would be taken (`Fair_P`) and change `T_v`, so all are disabled. It remains to show that
   `c` can loop. (i) If infinitely many steps change the state of `X_n` (by Lemma 6, via the inner
   canonical form), they form an infinite walk inside `c` in a finite graph whose edges join different
-  states, so they contain a cycle: case 1 (`silentCycle_of_divergence`; or case 3 when the run
+  states, so they contain a cycle: case 1 (`Fairness.lean::silentCycle_of_divergence`; or case 3 when the run
   of `S` was up to `H` and the walk closes on an orbit, which the Lean proof does not model). (ii) Otherwise, from some point every step changes only the inner sub-lifecycle,
   and the same argument one level down gives case 2. (iii) If `obs = ∅`, `X` is not explored; an
   infinite path of silent steps changes some non-input variable infinitely often. Each change of a
@@ -1782,7 +1799,7 @@ its image is taken (`image_step`, `t_step_img`, `takes_fwd`, `enabled_back`).
   `R` from `(t, ρ)` reads only `T_v ∪ obs` and would leave `(t, s)` too (point 2 or 5). A class move into
   `c' ≠ c` would, by (B2) and Lemma 6, be matched by a silent path from `x(t, s)` into `c'`, whose
   first state-changing edge leaves `(t, s)`. So no move leaves `(t, ρ)`, and it may stop
-  (`moves_back`).
+  (`Fairness.lean::moves_back`).
 
 In every case a triggered image state reaches a fair end through goal-free states, which is a
 counterexample of the run. ∎
@@ -1809,7 +1826,7 @@ P-sketch also for case 4 (`obs = ∅`): the proof's (iii) is the step-by-step ar
 for `monotone_vars`, but the code's `R` there has one class for all input bytes, and its
 reading as the reduced cone of the partition by input bytes is not written (below). M: `proofs/lean/RdraIsh/Fairness.lean::a15` proves the theorem in Lean for the
 flat case, from Lemma 5 (a)(b), Lemma 6 both ways, the shape of `X` and (B1)–(B3) as
-hypotheses (as `a8_dbsb` does), finitely many reachable states of `X` and `R`, and the
+hypotheses (as `Reduction.lean::a8_dbsb` does), finitely many reachable states of `X` and `R`, and the
 hypothesis that every block whose silent edges between different states contain a cycle can
 loop (case 1 of Definition 5). The run's verdict is read as "no lasso of `R` that satisfies
 `Fair_P` and stops only where no move leaves or the class can loop violates `P`", and
@@ -1824,7 +1841,7 @@ holds with no class marked, which is case 4 with `s_cycles` false (`Monotone.lea
 `Monotone.lean::a15_monotone`). The code's unobserved `S` is one class for all input bytes,
 which is not (B1); the reading of its `R` as the reduced cone of the partition by input bytes
 is not written.
-`ExampleFair.eventually_flag` discharges every hypothesis on a cone whose one block holds a
+`proofs/lean/RdraIsh/FairnessExample.lean::ExampleFair.eventually_flag` discharges every hypothesis on a cone whose one block holds a
 silent cycle. R: every build checks that hypothesis, case 1, on each explored run of `X`
 (`reduce/hypotheses.rs::loop_faults`): it peels the silent edges between different states
 inside the unmarked classes, and a state left over lies on or after a cycle of its class. The
@@ -1836,12 +1853,12 @@ the cone is decided unreduced, with a warning; a debug or `shadow` build panics.
 not run up to `H` this is case 1 literally; otherwise the check reads the stored graph, and
 cases 2 and 3 stay argued. An unobserved `S` is not explored in a release build. There,
 `s_cycles` is checked only in a test build, on a plain run of `X` under the test's own caps; a
-run past them is skipped (`partition.rs::unobserved_loops`).
+run past them is skipped (`reduce/partition.rs::unobserved_loops`).
 `reduce/hypotheses.rs::tests::a_planted_loop_mark_fails_its_check` and
 `::a_planted_fault_makes_a_reduced_cone_decide_unreduced` (a back edge that marks nothing, and
 `s_cycles` false) plant the fault. R also: lift, replay, and fairness check of each candidate. D: corpus cases `cone_reduced_class_loops`, `cone_reduced_inner_class_loops`,
 `cone_reduced_loop_fair_enabled`, `cone_reduced_loop_unreached`, `cone_reduced_no_loop_capped`;
-`cli/tests/engine_corpus.rs::a_reduced_wf_next_run_decides_what_the_unreduced_one_decides`;
+`cli/tests/engine_corpus.rs::a_reduced_wf_next_run_decides_what_the_unreduced_one_decides`. U:
 `reduce/partition.rs::an_unobserved_sub_lifecycle_can_loop_unless_every_var_only_rises`.
 
 ---
@@ -1887,7 +1904,7 @@ binding `p` to `g(p)`.
   applies that rule to action guards only. Within a guard it is the one way to reach an absent
   row: `Forall`, `Exists` and `Count` range over present slots, `Existing`, `Parent` and
   `Triggered` bind present slots, and `Earlier` binds a slot by its run mark, which only a
-  created row holds. The predicates outside guards (invariants, `after` assertions,
+  present or deleted row holds. The predicates outside guards (invariants, `after` assertions,
   properties, `can_reach` goals) need no rule: every read of them that a verdict depends on is
   gated by presence, whatever the predicate reads. An invariant binds present slots
   (`expr.rs::TransitionSystem::find_violation`) and quantifies over present slots; an `after`
@@ -2048,7 +2065,7 @@ the slot model, where (G1)–(G6), `WF` and `Built` are the hypotheses above; st
    at most `d` steps, since `≈` maps each step to one step in both directions
    (`SymDepth.lean::quotient_covers_in`, `SymDepth.lean::quotient_sound_in`); so a search that
    stores the quotient layer by layer stores each class first at its least depth. That
-   `bfs.rs` stores it so is read from the code. ∎
+   `explore/bfs.rs` stores it so is read from the code. ∎
 
 **Leaving a class out (A20).** Let `G'_s ⊆ G_s` be the group when the scan leaves out more
 classes: the permutations of the slots not absent in `s` of the classes it keeps. `G'_s` is
@@ -2066,7 +2083,7 @@ moved. So the scan can always leave a class out and lose only
 reduction (**A20**, P-full). A *witness*
 shows that a rule is needed. It is a model on which dropping the rule (`explore/symmetry/mod.rs::dropped`,
 set per test or by `RDRA_ISH_DROP_RULE` in a `shadow` build) breaks the bisimulation or the
-verdict. `explore/symmetry/mod.rs::Rule` has eleven variants, and the witnesses are as follows.
+verdict, or fails a check the run makes in every build. `explore/symmetry/mod.rs::Rule` has eleven variants, and the witnesses are as follows.
 
 | Rule | Witness |
 |---|---|
@@ -2106,7 +2123,7 @@ gives liveness past the cap, P-full relative to A23's hypotheses. Deadlocks are 
 findings, which A23 covers only by a sketch, so their soundness past the cap is P-sketch.
 R: every call checks, from the state and the group alone, that the permutation it reports
 is an element of `G_s`: a permutation of each class's slots that fixes the classes the group
-leaves out and every absent row (`canon.rs::perm_fault`). The form is `apply` of that
+leaves out and every absent row (`explore/symmetry/canon.rs::perm_fault`). The form is `apply` of that
 permutation, the last thing the search writes, and a debug or `shadow` build checks that too
 (`::member_fault`). So every stored state is a member of its orbit, which is all A18 needs,
 on every run and past the cap too. A fault stores the state as itself, which is a member,
@@ -2116,7 +2133,8 @@ and counts it as cut, so a safety cone's note marks the count an upper bound; it
 M: `Twin::Canonical` compares the canonical form with the least layout over every element of
 `G_s` when `|G_s| ≤ 6^4 = 1,296`. The other half of (Canon), that the member is a function of
 the state though `Canon` keeps its scratch between calls, is read from the code; the
-exhaustive tests reuse one `Canon` over every state of their layouts. D: `explore/symmetry/tests.rs::past_the_branch_cap_a_state_is_cut_and_stays_in_its_orbit`,
+exhaustive tests reuse one `Canon` over every state of their layouts. D: those tests hold each form to
+`explore/symmetry/reference.rs::canonical`. U: `explore/symmetry/tests.rs::past_the_branch_cap_a_state_is_cut_and_stays_in_its_orbit`,
 `explore/symmetry/witnesses.rs::past_the_branch_cap_the_verdict_stands` (release jobs: `formal-verify`).
 
 **Which checks read a run up to symmetry soundly.** A check whose value on a state is invariant under
@@ -2132,7 +2150,7 @@ permutation `σ` that took its concrete successor to the stored one, and a bindi
 on the plain restricted cone, and `verify` calls no orbit reader for them (`decide_always` reads
 only `always`). An `always` runs up to symmetry only on a cone the sub-lifecycle reduction
 leaves whole (`cli/src/verify/jobs.rs::PropertyJob::symmetric`: `reduction().is_none()` for
-`LtlKind::Always`); `eventually` and `leads_to` run up to symmetry on any cone whose group moves
+`LtlKind::Always`); under `--symmetry always` (the default is `never`), `eventually` and `leads_to` run up to symmetry on any cone whose group moves
 some rows, unless an earlier plain run decided the property or its reduced cone is a safety cone's system, which one plain run decides for both (`cli/src/verify/shared.rs::Shared::new`). On a reduced cone only the `Plain` run is read up to symmetry: its `ok` decides the property, and its counterexample sends the property to the plain runs (`cli/src/verify/native.rs::liveness_up_to_symmetry`, through `native_property`), so the `WF_vars(Next)` run of Theorem A15 is never read up to symmetry; if the first of those plain runs says `ok`, the verdict is a tool error. A run up to symmetry gathers no view patterns (`run_orbits` runs without views).
 
 **Theorem A23 (liveness up to symmetry).** An *annotated run* of the quotient is a sequence of
@@ -2165,7 +2183,8 @@ Hypotheses, each named by the Lean structure that states it:
   `after(b)` that holds wherever the trigger of `b` holds and that every step keeps. The stop
   rule reads the same on `s` and `g(s)`.
 - (Canon) `can(s) = π(s)(s)` with `π(s) ∈ G_s`: any member of the orbit, as a function of `s`
-  (`SearchSym.lean::Canon`).
+  (`SearchSym.lean::Canon`; the theorems of `SymmetryLiveness.lean` take its fields `can`, `π`,
+  `hcan`, `hπ` as arguments).
 - (Finite) The reachable states lie in a finite list, and every `G_s` is finite
   (`FiniteGroups`).
 
@@ -2224,7 +2243,7 @@ stated otherwise.
    and step 3 makes that behaviour satisfy `Fair_P`, stop only where the rule allows, and violate
    the property for `Θ_0⁻¹(b')`. Conversely, step 5 projects a behaviour with those properties for
    `b` to a run the code stores, and step 3 gives it those properties for `Θ_0(b)`.
-7. *Lassos* (`Behaviour.lean::lasso_of_behaviour`, `project_lasso`, `a23`, `a23_on`). Since a
+7. *Lassos* (`Behaviour.lean::lasso_of_behaviour`, `SymmetryLiveness.lean::project_lasso`, `a23`, `SymmetryLiveness.lean::a23_on`). Since a
    lasso is a run, one direction is step 6. For the other, fold a behaviour `c` that satisfies
    `Fair_P`, stops only where the rule allows and violates the property at index `i` into a
    lasso with the same three properties. With finitely many reachable states, some segment
@@ -2354,8 +2373,8 @@ otherwise.
      and the run is thread-fair. It never stutters forever, and it stays in goal-free pairs.
    - The parts form an annotated run (`run_of_parts`). Step 6 of A23 lifts it to a fair violating
      behaviour of `T` (`SymmetryLiveness.lean::a23_lift`).
-4. *(⇒) A fair violating behaviour makes the search accept* (`skipFrame`, `skipFrame_mem`,
-   `oAccepts_of_lasso`, `oAccepts_of_behaviour`). Fold the behaviour into a lasso `c` (A23,
+4. *(⇒) A fair violating behaviour makes the search accept* (`SearchSym.lean::skipFrame`, `skipFrame_mem`,
+   `SearchSym.lean::oAccepts_of_lasso`, `SearchSym.lean::oAccepts_of_behaviour`). Fold the behaviour into a lasso `c` (A23,
    step 7), violating for `b_0`. Take frames that stay put on a stutter: `Θ_0 = π(c_0)`;
    `Θ_{n+1} = Θ_n` when `c_{n+1} = c_n`, else `π(Θ_n(c_{n+1})) Θ_n`. Then `Θ_n ∈ G_{c_n}`, as
    in A23's step 5. The pairs `P_n = (Θ_n(c_n), Θ_n(b_0))` are stored pairs. They are equal
@@ -2518,15 +2537,15 @@ Theorem A18 would fail for every `g` moving slot 0. (G5) removes the case. D: co
 `sym_deleted_row_owner`.
 
 **Counterexamples.** The stored path `r₀ → … → r_k` lifts forward: `c₀ = r₀`, `θ₀ = id`; for each stored
-edge recompute the move from `r_i`, take the first successor `t` that canonicalizes to `r_{i+1}` with
+edge recompute the moves from `r_i`, take the first successor `t` of the edge's action and binding that canonicalizes to `r_{i+1}` with
 `σ_i(t) = r_{i+1}`, and set `c_{i+1} = θ_i(t)`, `θ_{i+1} = θ_i ∘ σ_i⁻¹`. By Theorem A18 each concrete step
 is a step of the system, and each `θ_i` fixes the absent slots of `r_i`, so creations replay under the
 lowest-absent-slot rule. `explore/orbit.rs::replays` replays the lifted trace from an initial state
 and returns the `ReplayError` if it does not replay, which the run reports as a tool error
 ([native.md, N16](./native.md#counterexamples-what-is-checked-before-printing)).
 `explore/orbit.rs::lift_path`, which the safety, `always` and deadlock lifts share, returns
-`ReplayError::NoMove` when a stored edge has no move of its source whose successor
-canonicalizes to the stored target. The lasso lift of `explore/orbit/liveness.rs`
+`ReplayError::NoMove` when a stored edge has no move of its source, with the edge's action and
+binding, whose successor canonicalizes to the stored target. The lasso lift of `explore/orbit/liveness.rs`
 (`Product::lift`) returns `ReplayError::NoMove` when an edge is not the move at its place or its
 permutation does not take that move to the stored target, which `lasso` reports as
 `LassoFault::Replay` (test
@@ -2541,19 +2560,19 @@ representative and the class tables' keys, so Theorem A18 applies to `R` as a sy
 so `quotient_blocks` on the orbit graph yields unions of orbits with the same blocks. A silent orbit
 self-edge stands for a concrete cycle inside its class and marks it (Definition 5, case 3). P-sketch; R:
 `assert!` that `H` moves no read variable; M: `Twin::SUpToH`, `Twin::ReducedOrbitRun`; D:
-`core/tests/reduce.rs::reduced_cones_up_to_h_decide_what_the_cones_decide`,
+`core/tests/reduce.rs::reduced_cones_up_to_h_decide_what_the_cones_decide`; U:
 `cli/tests/engine_corpus.rs::each_h_reason_a_case_shows_has_a_witness` (shadow builds only).
 
-*Evidence for A18.* P-full given (G1)–(G6) in the form `breaks.rs::scan` states them, `WF`,
+*Evidence for A18.* P-full given (G1)–(G6) in the form `explore/symmetry/breaks.rs::scan` states them, `WF`,
 and the two facts of the builder (`Built`), by the proof above. One of its parts is paper
 only: a guard's read of a `New` row's owner whose parent's class does not move. (G6) outside
 guards rests on the evaluators' presence gates, read from the code, and the least depth on
-the search storing the quotient by depth, read from `bfs.rs`. R: every group is held once,
+the search storing the quotient by depth, read from `explore/bfs.rs`. R: every group is held once,
 in every build, to (G1)–(G4) and (G6) as stated above (`explore/symmetry/spec.rs::faults`).
 M: the Lean proof
 `proofs/lean/RdraIsh/SymActions.lean::step_comm` derives the commutation on `W` over a slot-level
 model of the cone system. In that model (G1)–(G4) and (G6) are conditions on the syntax of guards
-and effects, as `breaks.rs::scan` states them, (G5) is the semantics of a delete, and `WF` and
+and effects, as `explore/symmetry/breaks.rs::scan` states them, (G5) is the semantics of a delete, and `WF` and
 the two facts of the builder are hypotheses. `symOn` gives the `SymOn` that A23 assumes, and
 `a18_holds_iff` the verdict of an invariant `G_s` preserves on the canonical quotient. The same
 model, read as an action model (`proofs/lean/RdraIsh/SymActModel.lean::model`), meets the
@@ -2569,7 +2588,7 @@ sampled states against the model's `act` (`SymCheck.lean::SymAct.act_tie`);
 `explore/symmetry/mod.rs::apply_of_a_composition_is_the_composition_of_applies` proves that `apply` is a group
 action on a 2-slot parent and a 2-slot child; it does not call `canonical`, and no Kani harness
 covers the canonical form: one over a single call on a 2-slot parent and a 1-slot child does
-not finish in minutes. `Twin::Canonical`,
+not finish in minutes. `Twin::Canonical` (when `|G_s| ≤ 1,296`),
 `Twin::OrbitRun`, `Twin::ReducedOrbitRun` (up to 200,000 states). D: corpus `sym_*` cases, rule 8;
 for (G6) outside guards, `explore/symmetry/g6.rs::reads_outside_guards_meet_no_absent_owner`.
 
@@ -2579,7 +2598,7 @@ for (G6) outside guards, `explore/symmetry/g6.rs::reads_outside_guards_meet_no_a
 
 <!-- derived-from ../cli-reference.md#verify -->
 
-`verify --havoc-split` (#682) decides a safety cone first on smaller systems that keep the side
+`verify --havoc-split` decides a safety cone first on smaller systems that keep the side
 a check reads whole and reduce the rest of the cone to its writes of what that side reads. Two
 sides that read each other's state that is not monotone fail Lemma 5, so the reduction leaves
 such a cone whole; the havoc split needs no hypothesis on the dropped side.
@@ -2599,7 +2618,7 @@ and `ρ` one of its invariants or after-assertions, with seed `σ_ρ` and kept s
   and the parameters on entities outside `W` with the guards that name them; every other action
   goes.
 
-The anchors are the variables of each party's entities in `C` (#686) and each single variable
+The anchors are the variables of each party's entities in `C` and each single variable
 of `σ_ρ`, as `mutual_split`'s `T` grows from one; `ρ` takes the anchor with the smallest `W`, a
 party's on a tie. A cone is split only when every check's `W` misses some variable of `C`. Checks
 with the same `K` and `W` share one `H` (`HavocGroup`).
@@ -2636,9 +2655,9 @@ and its projection violates the post-condition in `H`, as in Theorem A2. ∎
 The theorem needs nothing of the dropped side but (H4) and (H5). `K` closed under writers is
 what makes (H3) hold for the actions that write `K`, so that `ρ`'s own variables move only by
 exact steps; any larger `W` with the same `K` meets (H1)–(H4) too, which the refinement below
-uses. Theorem A29 is the restricted form of the issue's havoc, in which the dropped side sets the
-interface to any values: `H` lies between `C` and that free havoc (`Havoc.lean::havoc_le_free`,
-when no dropped action writes `K`).
+uses. Theorem A29 is a restricted form of the free havoc (`Havoc.lean::free`), which keeps
+`K`'s actions whole and sets the interface to any values in one step: `H` lies between `C` and
+the free havoc (`Havoc.lean::havoc_le_free`, when no dropped action writes `K`).
 
 **What `verify` does with it.** `cli/src/verify/bfs.rs::havoc_first` runs each `H` of a cone,
 reduced by Lemma 5 for its group's checks, before the cone's own explicit run (`bfs_cones`, its `explicit` path: not on a cone that a complete explicit run the entity pass or a property shares already decided; a cone with a havoc split is never decided from its symbolic set). The run evaluates every check `H`
@@ -2649,7 +2668,8 @@ outside `A_K` whose name the trace runs (`HavocSplit::refine`, the variables the
 up to `HAVOC_REFINEMENTS` (4) per cone; a trace that leaves `W` as it is, or a `W` that would be
 all of `C`, ends the split, and the cone's own run decides every check, with the note `the havoc
 split did not decide it`. A counterexample of `H` is never printed: it is not replayed on `C`.
-`H` that stops at a cap also leaves the cone to its own run. The vacuity of a check
+`H` that stops at a cap or the memory limit, or whose trace does not lift (a tool bug), also
+leaves the cone to its own run. The vacuity of a check
 (`VacuousRule`) is read off its `H`: a premise no state of `H` meets is met by no state of `C`,
 so every warning printed is one the cone's run would print, but a premise met only in `H` hides
 one. Temporal properties, `can_reach`, and the entity cones never use the split.
@@ -2685,14 +2705,15 @@ bound planned the same system in the same room, without a deadline, and found no
 check: the rule then takes that run's end (`Clean::taken`), which prints what its own run would. A counterexample its
 cone cannot vouch for with `slots` (a free trigger, or more rows of an entity than the cone counts) is
 decided again by `recheck_on(…, true, …)`, the refinement loop of [Safety cones](#safety-cones). It
-prints `ok at n`, `counterexample at n`, `not decided at n`, or, when the exact cone's
-counterexample is not one it vouches for (A2), `tool error at n` with `error[TraceFault]` on
+prints `ok at n instances`, `counterexample at n instances`, `not decided at n instances`, or,
+when the exact cone's counterexample is not one it vouches for (A2), `tool error at n instances`
+with `error[TraceFault]` on
 stderr (`cli/src/verify/escalate.rs`, `Recheck::Fault`), where `n = cone_instances` is
 `cli/src/state_findings.rs::Instances::of(restrict_to(cone))`, the slot count of each entity of the cone that
 decided (the rule's cone, or the last cone of the recheck), printed as one number when every entity
 has it and else per entity, as `Loan=4 Member=3`.
 
-**Proposition A25.** A `counterexample at n` is a reachable violation of `T_{β+k}(M)`.
+**Proposition A25.** A `counterexample at n instances` is a reachable violation of `T_{β+k}(M)`.
 
 *Proof.* The printed counterexample is one the cone that found it vouches for with `slots`: its trace
 runs no use case without its event and creates no more rows of an uncounted entity than `β + k`
@@ -2715,7 +2736,7 @@ for `MemoryCapReached`); the partition and the lift are outside it. The factor 2
 instance more multiplied the store by 0.4 to 17.9 and two more by 3.5 to 248, since the store at `β` keeps its packed
 edges and the runs past it mostly keep none (`cli/src/verify/escalate.rs::GROWTH`'s doc).
 The runs go one at a time after every other BFS run and the TLC cone runs, and before TLC's whole-model and state-model runs start, so their stops do not depend on the
-schedule. P: none (the statement is a description of the code); D: one unit test of `grown`,
+schedule. P: none (the statement is a description of the code); U: one unit test of `grown`,
 `cli/src/verify/escalate.rs::tests::a_rule_takes_the_clean_run_of_an_earlier_rule_on_its_cone` and
 `::a_run_that_found_a_violation_is_not_taken`, and `cli/tests/prove_cli.rs::escalation_reports_no_counterexample_past_the_bound_it_prints` and
 `::escalation_names_each_entitys_instances_under_per_entity_bounds` (both with z3).
@@ -2750,11 +2771,11 @@ comparison with TLC is theme (d)'s (claim T2). D: `cli/tests/engine_corpus.rs::a
 runs the whole model of every corpus case under every cap below 64 and at each twelfth of its
 size, and decides each
 `always`, `eventually` and `leads_to` there, never a state rule or `after` assertion, so
-it tests the claim for properties only. For safety cones,
+it tests the claim for properties only. U, for safety cones:
 `cli/tests/prove_cli.rs::a_proof_leaves_an_after_assert_and_a_state_cap_undecided` (with z3)
 shows (2): a cone stopped by the memory limit and one stopped by a state cap print
 `not decided`, though z3 proves their rules. (1) for a safety cone stopped at a cap rests on
-the code path alone; `cli/tests/verify_cli.rs::a_safety_cone_stops_once_every_check_on_it_has_failed` (with TLC)
+the code path alone; D: `cli/tests/verify_cli.rs::a_safety_cone_stops_once_every_check_on_it_has_failed` (with TLC)
 (main only) checks a counterexample from a run that stopped early, once every check on it
 failed, against TLC's whole run, which is a stop of another kind.
 
@@ -2772,7 +2793,7 @@ list, and holds its bytes per state outside the pool. The other passes over a fi
 charged of the engine are not charged, so a run's resident memory can pass the limit. This
 is a statement of scope, not a guarantee, and
 formal-verification.md, "Memory, state caps, and threads", says that runs were measured past the limit.
-Evidence: for the scope, none beyond the reading of `escalate` and the guide. That the
+Evidence: for the scope, none beyond the reading of the code named above and the guide. That the
 deadlock check finds the same deadlocks, traces and states by its sweeps as by the lists:
 `core/tests/deadlock.rs::a_full_pool_reads_the_same_deadlocks_without_the_predecessors`, and
 in a `shadow` build `Twin::LeaveSweeping`, which runs the sweeps beside the lists on every
@@ -2900,8 +2921,7 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
 ## Threats to validity
 
 - **Proofs about a reading of the code.** Every lemma models a Rust function by its doc comment
-  and body. A function read only through its doc (named in its proof: `Fold::holds` for Lemma 6)
-  may differ from it. A function can behave differently through a callee that its proof does
+  and body. A function a proof reads only through its doc may differ from it. A function can behave differently through a callee that its proof does
   not name. The proofs rest on that reading; the tests and twins named with each result are
   the only check of it against the running code.
 - **Syntactic over-approximations.** `Wr` lists a deleted entity's owners although D8 keeps them.
@@ -2920,13 +2940,18 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   sketch of A30, with no certificate, on a partition read off the symbolic engine's set, the
   route of an `X` past 50,000 states (that the check gives (B1)–(B3) is proved in
   Lean over a model of it, `proofs/lean/RdraIsh/Sweep.lean::stable_of_cert`, given that the
-  run is `X`'s reachable graph and that `certificate.rs::stable` marks what the model marks, which a
+  run is `X`'s reachable graph and that `reduce/partition/certificate.rs::stable` marks what the model marks, which a
   second marking checks on the fallback partition); and on Lemma 6, proved step by step and in
-  Lean from the sixteen fields of `Lemma6Hyp`, of which `exact` is checked in every build for
+  Lean from the sixteen fields of `Lemma6Hyp`. Of these, `exact` is checked in every build for
   each `FoldKey::Param` fold whose read projection has at most 2^16 points
-  (`reduce/exact.rs::exact_faults`) and read from the code for a larger one and for node
-  folds, the syntactic fields are checked in every build for `FoldKey::Param` folds
-  (`reduce/lemma6hyp.rs::lemma6_faults`) and read for node folds and bit groups, and the part of
+  (`reduce/exact.rs::exact_faults`), and read from the code for a larger one and for node
+  folds. The syntactic fields are checked in every build (`reduce/lemma6hyp.rs::lemma6_faults`)
+  for `FoldKey::Param` folds, a group's folds that share a bit included, and for node folds
+  but for their fold fields (`folded_names`, `other_names`, `eff_names`), which are read. For
+  an action merged into the first of its bit group, the check reads the action's own guards
+  and effects but ties no action of `X` to it by count: that the first's action of `X` is its
+  restriction too is read from the merge, which joins only actions whose restricted
+  parameters, guards, effects and key are equal (`reduce/extended.rs`). The part of
   `local_`, `shape` and `new_writes` that ties the slot model to the code's actions is read too.
   The nested case of Lemma 6 and Theorem A8 is sketched. Lemma 6's fold half is checked against the cone's step relation on the
   samples, the corpus and the built models only (`reduce/lemma6.rs::check`); its parameter matrix is checked cell by cell on
@@ -2964,5 +2989,5 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   ([native.md, N16](./native.md#counterexamples-what-is-checked-before-printing)). What still
   panics in a release build on a lift's way, and the reason or assumption each panic rests on,
   is listed in the [claims inventory](./claims.md#panics-left-on-a-lifts-way).
-- **Bounded results.** Everything here, escalation included, is a statement at a bound. `ok at n`
-  at `β + 1` and `β + 2` adds two bounded results; it is not an induction.
+- **Bounded results.** Everything here, escalation included, is a statement at a bound.
+  `ok at n instances` at `β + 1` and `β + 2` adds two bounded results; it is not an induction.

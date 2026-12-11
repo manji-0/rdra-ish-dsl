@@ -2,8 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document states and proves, in prose, the theory behind layered models
-([#683](https://github.com/manji-0/rdra-ish-dsl/issues/683)): a protocol-level model `L`
+This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
 say about `L`. `rdra-ish refines` checks the refinement of two models under a variable
 projection, items 1 to 4 of [What an implementation must check](#what-an-implementation-must-check)
@@ -23,7 +22,7 @@ can cite them whatever the shape of its states.
 Every result is proved in Lean 4, in `proofs/lean/RdraIsh/Refinement.lean` (the general
 theory), `proofs/lean/RdraIsh/RefinementProj.lean` (the projection instance),
 `proofs/lean/RdraIsh/RefinementOverlay.lean` (the overlay instance),
-`proofs/lean/RdraIsh/RefinementExample.lean` (the issue's example and a counter-example) and
+`proofs/lean/RdraIsh/RefinementExample.lean` (the `Place` example and a counter-example) and
 `proofs/lean/RdraIsh/RefinementOverlayExample.lean` (an overlay that checks at the wrong
 step), and each is listed in `proofs/lean/CheckAxioms.lean`. Code is cited as File.lean::name,
 relative to `proofs/lean/RdraIsh/`; a name cited without a file is in the namespace
@@ -98,16 +97,16 @@ index where its state changes (`Refinement.lean::run_of_behaviour`).
 `H` is the use-case-level model: `Order: Draft → Placed` is one step of the use case `Place`.
 `L` is the protocol model that implements it: a request, a wait, an acknowledgement. `f`
 reads `H`'s columns off `L`'s rows, and `g` names, for each use case of `L`, the use case of
-`H` it completes, or `stutter`. In the issue's picture `send req` and `send commit` are
+`H` it completes, or `stutter`. For the order, `send req` and `send commit` are
 stutters, `recv ack` maps to `Place` and `recv ok` to `Confirm`.
 
 The point of the split is to check each level once. `verify` decides `H`'s rules on the small
-model (the issue's (A)); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
+model (A); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
 variant (C). The theorems below turn (A), (B) and (C) into verdicts about `L`, so `L` need not
 be explored against `H`'s rules again.
 
-Two existing results are instances. The local check (`Deep/Local3Sound.lean::check3_sound`,
-`Deep/LocalSReach.lean::checkS_sound`;
+Two existing results are instances. The local check (`Deep/Local3Sound.lean::check3_iso`,
+`Deep/LocalSReach.lean::checkS_iso`;
 [local-check-two-rows.md](./local-check-two-rows.md), [local-check-splits.md](./local-check-splits.md)) relates a built system to its model step for step under
 an encoding: a refinement with an injective `f` and no stutters. A cone (Lemma 2 of
 [cones.md](./cones.md)) maps the steps outside the cone to stutters under the projection
@@ -130,7 +129,7 @@ state predicate `P` holds on `Reach(H)`, then `P ∘ f` holds on `Reach(L)`.
 
 *Proof.* For `s ∈ Reach(L)`, `f(s) ∈ Reach(H)` by R1, so `P(f(s))`. ∎
 
-So every state rule of `H` (D16) holds of `L` read through `f`: `L ⊨ P ∘ f`, the issue's
+So every state rule of `H` (D16) holds of `L` read through `f`: `L ⊨ P ∘ f`, written
 `L ⊨ f⁻¹(P)`.
 
 **Theorem R3 (step predicates; `Refinement.lean::stepHolds_map`,
@@ -271,7 +270,7 @@ is a behaviour of `H`, and the image `(f ∘ ρ, n ↦ ℓ(n) >>= g)` of a run `
 run of `H`.
 
 *Proof.* `f(ρ(0)) ∈ I_H` by (R-init). Every `ρ(n)` is in `Reach(L)` (`Run.reach`,
-`Behaviour.reach`). At index `n`, a stutter `ρ(n+1) = ρ(n)` maps to a stutter. A step
+`LTS.Behaviour.reach` of `Behaviour.lean`). At index `n`, a stutter `ρ(n+1) = ρ(n)` maps to a stutter. A step
 `ρ(n) →a ρ(n+1)` maps by (R-step) to `f(ρ(n)) →_{g a} f(ρ(n+1))`: a step of `H` by `b` when
 `g a = some b`, and a stutter when `g a = none`. ∎
 
@@ -356,19 +355,20 @@ is R13 with `F_L` "changes infinitely often" and `F_H = WF_vars(Next)`. ∎
 
 **Theorem R15 (`WF_vars(Next)` on both sides; `Refinement.lean::leadsTo_map_wfNext`).** Add
 to R14 that `L` deadlocks only where `H` does: for `s ∈ Reach(L)`, if some step leaves `f(s)`
-for another state of `H`, some step leaves `s` for another state of `L` (`Moves`). Then
+for another state of `H`, some step leaves `s` for another state of `L` (`Behaviour.lean::LTS.Moves`). Then
 `H ⊨_{WF} □(p ⇒ ◇q)` gives `L ⊨_{WF} □(p ∘ f ⇒ ◇(q ∘ f))`, each side under its own
 `WF_vars(Next)`.
 
 *Proof.* By R13 it suffices that the image of a behaviour `ρ` of `L` under `WF_vars(Next)`
 meets `WF_vars(Next)` of `H`. If `ρ` changes state infinitely often, this is R14. Otherwise
-`ρ` is constant from some `n` on (`const_of_stutter`), and by `wfNext_iff` on `L`, no step
+`ρ` is constant from some `n` on (`const_of_stutter` of `Behaviour.lean`), and by
+`Behaviour.lean::LTS.wfNext_iff` on `L`, no step
 leaves `ρ(n)`. `ρ(n) ∈ Reach(L)`, so by the deadlock condition no step leaves `f(ρ(n))`. The
 image is constant at `f(ρ(n))` from `n` on, and by `wfNext_iff` on `H` it meets
 `WF_vars(Next)`. ∎
 
 R14 and R15 read a behaviour, a sequence of states, so a step of `L` that changes nothing
-plays no part in them: `run_of_behaviour` labels only the indices where the state changes. Their
+plays no part in them: a behaviour reads it as a stutter, `ρ(n+1) = ρ(n)`. Their
 hypotheses can therefore be asked of the steps that change `L`'s state only, which is the form a
 search of `L` decides without a search of `H`.
 
@@ -391,7 +391,7 @@ that changes state infinitely often changes state infinitely often.
 
 *Proof.* Suppose not: from some `N` on, `f(ρ(m+1)) = f(ρ(m))`. Let `u(m) = v(ρ(m))`. For
 `m ≥ N`, either `ρ(m+1) = ρ(m)` and `u(m+1) = u(m)`, or `ρ(m) →a ρ(m+1)` for some `a` with
-`ρ(m) ∈ Reach(L)` (`Behaviour.reach`). In the second case `g a = some b` is impossible, since the
+`ρ(m) ∈ Reach(L)` (`LTS.Behaviour.reach` of `Behaviour.lean`). In the second case `g a = some b` is impossible, since the
 mapped steps move the image and the image stands still; so `g a = none`, and `u(m+1) < u(m)`.
 `ρ` changes state at infinitely many `m ≥ N`, so `u` falls infinitely often and never rises
 from `N` on, against R8. ∎
@@ -626,7 +626,7 @@ freedom is lost (the theorem states only the `can_reach` half). A `can_reach` of
 enabled from some point on is taken infinitely often. An instance of `H` enabled at `f(s)` need
 not correspond to any instance of `L` enabled at `s`, and an instance of `L` taken infinitely
 often may map to stutters only. Carrying `Fair_P` needs a relation between the instances of
-the two models, which #683 does not define yet; R13 states what would have to be shown.
+the two models, which `refines` does not define; R13 states what would have to be shown.
 
 **Self-loops of `H`.** R14 needs that no step of `H` from a reachable state leaves the state
 unchanged. Without it, the image of a progressing run of `L` can take infinitely many
@@ -640,7 +640,7 @@ by a step that changes nothing, does not matter.
 
 For variable projections (P1), per model pair:
 
-1. **Initial states.** `π(I_L) ⊆ I_H`. With D4's per-component start sets, this is a check per
+1. **Initial states.** `π(I_L) ⊆ I_H`. With the per-component start sets of D4 (semantics.md), this is a check per
    variable of `H`: its start set in `L` is contained in its start set in `H`.
 2. **Mapped actions.** For each use case `a` of `L` mapped to `b`: condition (a) of
    Definition P on `I`.
@@ -657,9 +657,10 @@ For variable projections (P1), per model pair:
    the image; and, for R15 and R15′, that `L` can move wherever the image of its state can
    move in `H`.
 
-On failure, (2) or (3) has a step `s →a t` from a state of `I`, and R4 gives the trace of `H`
-it should have been: the image of a trace of `L` to `s`, followed by `π(s) →b π(t)` or by
-nothing.
+On failure, (2) or (3) has a step `s →a t` from a state of `I`. When `s ∈ Reach(L)`, as on a
+search, R4 gives the trace of `H` it should have been: the image of a trace of `L` to `s`,
+followed by `π(s) →b π(t)` or by nothing. A state of a given `I` outside `Reach(L)` has no
+trace of `L` to it.
 
 ## The implementation
 
@@ -1018,7 +1019,7 @@ the match holds only where the room does: the match admits no step `H` lacks the
 
 *Translation validation.* The lifting stands between two encodings, so its output is held
 to the native semantics (`prove/refine.rs::validate`). On the moves of a search of `L` at the run's
-bounds, up to 20,000 of them (`MOVE_CAP`; 1,000,000, `DEEP_MOVE_CAP`, in a test build or under
+bounds, up to 20,000 of them (`MOVE_CAP`; 1,000,000, `DEEP_MOVE_CAP`, in a test build of `rdra-ish-core` or under
 `RDRA_ISH_CHECK_LEMMAS=1`, which CI's `formal-verify` sets; the output says `(capped)` past it), and on every move
 from every state of `L` at those bounds (reached or not, absent rows at base) where `K` holds,
 when `L` has at most 200,000 such states with or without `K` (`refines.rs::UNIVERSE_TV`; the
@@ -1039,7 +1040,7 @@ search, then transfer nothing.
 state of `L` that meets `I` and whose absent rows hold base values, enumerated without a search
 (`refines.rs::Pair::check_bounded`; deleted rows keep base columns and any key): that is R6
 with that set at those bounds, and the output says so. When `L` has more than two million
-states with absent rows at base, meeting `I` or not (`BOUNDED_CAP`), it decides nothing
+states with absent rows at base, meeting `I` or not (`cli/src/refines_cmd.rs::BOUNDED_CAP`), it decides nothing
 (`RefinesUndecided`).
 
 The output names how the refinement was established: `refinement: established by the
@@ -1223,7 +1224,7 @@ Lean's on every dumped property (`deep-check`), not on a proof.
 
 ## The example
 
-`RefinementExample.lean` writes the issue's `Place` protocol in the action model. `H` has one
+`RefinementExample.lean` writes the `Place` protocol in the action model. `H` has one
 variable, the order (`false` draft, `true` placed), and the action `place`. `L` adds a request
 flag (`false` idle, `true` waiting) and two actions: `send` (idle and draft to waiting), mapped
 to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
@@ -1254,7 +1255,8 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   `.fair` in the deep embedding (Lean decides `H`'s properties under `WF_vars(Next)` alone),
   a property of `H` with a comparison of two entities' columns in the Lean comparison (outside
   the deep fragment, so a pair whose `H` has one is not compared), computed columns, and maps of `H`'s
-  propositions, split use cases and events, and of the clock (a read of `now` in either model is refused). Of the invariant (R6): a condition across
+  propositions, split use cases and events, of a split use case of `L` to a step of `H`, and of
+  the clock (a read of `now` in either model is refused). Of the invariant (R6): a condition across
   two entities; the variant and the side conditions of the liveness transfer checked per action
   on the invariant (Lemma P3 with `I`) rather than on the search, so that liveness, too,
   transfers for any number of rows; the transfer of `H`'s `after` assertions and temporal
@@ -1268,8 +1270,6 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   for any number of rows and z3 proves `H`'s rule.
 
 ## Open questions
-
-These are carried over from #683.
 
 - **How general is `f`?** Projection only, or computed columns, such as "Placed iff an ack was
   received"? R1 to R15 hold for any `f`; only P1 to P3 need a projection. A computed column
@@ -1286,5 +1286,5 @@ These are carried over from #683.
   Definition R. Whether the checker should describe it that way, and share one check, is
   open.
 - **Codegen.** The low-level model could drive conformance tests of the protocol
-  implementation (#590), with `H` as the oracle through `f`: R4 says every trace the tests
+  implementation, with `H` as the oracle through `f`: R4 says every trace the tests
   observe must map to a trace of `H`.

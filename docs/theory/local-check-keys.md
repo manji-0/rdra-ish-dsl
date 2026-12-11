@@ -12,7 +12,8 @@ on a create (D7), owners kept by an update or a delete (D8), and the delete guar
 citation such as "Core₀'s L3" names a lemma of local-check.md. The Lean proof follows this one
 lemma by lemma.
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; a path that starts
+with `proofs/` is from the repository root.
 
 ## Contents
 
@@ -150,7 +151,7 @@ row list for `i` with `β.slots i` rows, and each row `r` of it
 
 Clauses 3 and 4 are Core₀'s `Inv`. Clause 2 makes O1 apply to every owner var. Clause 5 is
 what a create reads of the row it fills: the owners of an optional key it leaves alone.
-I1₁ below shows that `Inv1` holds on every reachable state.
+I0 and I1₁ below show that `Inv1` holds on every reachable state.
 
 ## The steps of the model
 
@@ -316,11 +317,11 @@ of `k :: ps` for `k ∈ Act.slots a s` and `ps` in the product, over `mand(i)` i
 present slots of the parents. On an update or a delete it is `[[k] | k ∈ Act.slots a s]`.
 
 *Proof.* `TS.bindings` is the product of the params' candidates (`bindings_cartesian`). Param 0
-binds `Act.slots a s`: Core₀'s S2 on `enc s` (`bindings_enc`), and the overlay keeps the
-existence vars (`candidates_row`, `candidates_enc1`). A create's param `j + 1` is
+binds `Act.slots a s`: Core₀'s S2 on `enc s` (`LocalSound.lean::bindings_enc`), and the overlay keeps the
+existence vars (`Local1Sound.lean::candidates_row`, `candidates_enc1`). A create's param `j + 1` is
 `⟨ι(π(κ)), parent⟩` for the `j`-th mandatory key `κ` (K6). Its candidates are the slots of
-`ι(π(κ))` whose existence var holds `1`; there are `β.slots π(κ)` of them, as many as the rows
-of `π(κ)` (`Inv1`), and slot `j` holds `1` iff row `j` is present. So they are
+`ι(π(κ))` whose existence var holds `1`; that entity has `β.slots π(κ)` slots, as many as the
+rows of `π(κ)` (`Inv1`), and slot `j` holds `1` iff row `j` is present. So they are
 `presentSlots(π(κ))` (`candidates_parent`). An update or a delete has one param (K7). ∎
 
 **Lemma A1 (one binding).** Let `Inv1(s)`, `k ∈ Act.slots a s`, and `ps` with `|ps| = |mand(i)|`
@@ -361,7 +362,7 @@ otherwise. Its owners: on a create `fill(ps)` for `ps` in the product of S2₁, 
 (`fill_getD_mand`); otherwise the row's own, which satisfy clauses 1 and 2 by `Inv1(s)`. Its
 marks: `[]` on a create, the row's own (empty) otherwise. Clause 5: no successor row is
 absent, as a create makes it present, an update keeps a present row present, and a delete
-makes it deleted (`Act.post_shape`). ∎ (`Local1Sound.lean::inv_succ1`.)
+makes it deleted (`Props.lean::Act.post_shape`). ∎ (`Local1Sound.lean::inv_succ1`.)
 
 ## The initial states
 
@@ -469,8 +470,8 @@ clause 2 links them, so the owners agree (`owners_eq1`). Both rows have no run m
 (`Local1Inj.lean::enc1_inj`.)
 
 *Proof of 3.* A reachable state satisfies `Inv1` (as in part 1) and has one row list per model
-entity: the initial states do (`length_init`), and `put` keeps the length
-(`length_reach1`). E1₁ applies. ∎
+entity: the initial states do (`Local1Init.lean::length_init`), and `put` keeps the length
+(`Local1Inj.lean::length_reach1`). E1₁ applies. ∎
 
 ## The Lean proof
 
@@ -505,13 +506,16 @@ entity: the initial states do (`length_init`), and `put` keeps the length
 | The theorem, 3 | `Local1Inj.lean::check1_iso`, `length_reach1` |
 
 The step lemmas read the check through `Local1Sound.lean::Base1`, which is `Checked1` without
-the lookup of a built action by name: every model action has some built action that
-`actOk1` accepts. `Local2Sound.lean` reuses them for `Core₂ₐ` through that structure.
+the fact that every built action has a model action of its name and without the lookup of a
+built action by name (the built action names are still distinct, by `namesOk`): every model
+action has some built action that
+`Local1.lean::actOk1` accepts. `Local2Sound.lean` reuses them for `Core₂ₐ` through that structure.
 
-Five things the check tests are not read by the proof: that no key goes from an entity to
+Six things the check tests are not read by the proof: that no key goes from an entity to
 itself (K1), that a built entity's list of owner vars names owner vars of it (`entsOk1`),
-that its length is the number of keys (`initOk1`), that `T` has no clock (K1), and that the
-model and the built system have as many actions. `TS.succ` and `TS.inits` do not read a built
+that its length is the number of keys (`initOk1`), that `T` has no clock (K1), that the
+model and the built system have as many entities (`initOk1`), and that they have as many
+actions. `TS.succ` and `TS.inits` do not read a built
 entity's owner list. They are kept as checks of the dump's shape.
 
 ## What the proof assumes

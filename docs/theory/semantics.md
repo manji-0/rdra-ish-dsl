@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `585c91ab`.
+This document describes main at `99eefa6a`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -30,7 +30,7 @@ severity error. Examples are `IntLiteralOutOfBounds`, `DomainTooLarge`, `Conflic
 [state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics). Which models are
 well-formed is the language's static semantics. This document does not restate it, and
 there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`. A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
+with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -77,8 +77,10 @@ notes are pointers, not statements.
 <a id="d1"></a>**D1 (Bounds).** A bound is `β = (n, m)`. `n : Ent → {1, …, 255}` gives the
 slots per entity, and `m ∈ {1, …, 255}` is the top of the integer range `[m+1] = {0, …, m}`.
 `--instance-count` sets `n` uniformly, `--instances E=k` overrides one entity, an
-`instances` table under the command's section of `rdra.toml` gives per-entity counts that
-`--instances` overrides (`cli/src/export.rs::model_bounds`), and `--int-range-max` sets `m`. Every result the tools print names `β` on its `bounds:` line.
+`instances` table of `rdra.toml`, under `[check]` for `check` and `states` and under
+`[verify]` for `verify` and `export`, gives per-entity counts that `--instances` overrides
+(`cli/src/export.rs::model_bounds`), and `--int-range-max` sets `m`. The reports of `check`, `states` and `verify` name `β` on their `bounds:` line; a TLA+
+export names it in the module's header.
 Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5` for `verify` and
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
 more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
@@ -114,6 +116,9 @@ the following holds:
 - it is compared by `==` or `!=` with, or copied to or from, another Int-like column in a
   `sets` copy, a rule, a `@check`, a condition, an `after` assertion, or a property.
 
+A comparison of a single-entity rule or a `@check` that a `drives` names reads none of its
+columns: it reads its proposition (the `drives` row below).
+
 A column is *named* when any of these, or a `chooses` value with a `.when` guard (which
 reads the column on the successor), mentions it. An unguarded `chooses` does not name it: a
 variation column only such lines mention is read by nothing, and has no variable.
@@ -137,10 +142,12 @@ variation column only such lines mention is read by nothing, and has no variable
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number,
 a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
-published entity. A predicate that reads a Bool `@derived` column reads its defining
+published entity. A property that compares such a column, or names it in `unchanged`, is the
+build error `UnsupportedComparison`, as a rule's comparison of it is. A predicate that reads a Bool `@derived` column reads its defining
 expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
 
-*Choice.* Two points follow the code (`build/naming.rs::Named`), because the notes say only
+*Choice.* Two points follow the code (`build/naming.rs::Named` and
+`build/vars.rs::Builder::column_var`), because the notes say only
 that such a column "exists when something names it". First, which columns are read as a
 number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. An
 `==` or `!=` between two Int-like columns in a temporal property reads both as numbers, as
@@ -179,7 +186,8 @@ use case does not set (D8). So the `@default` never pins a live row
 
 <a id="d4"></a>**D4 (Initial states).** An entity is *created* when some use case has
 `creates(UC, E)`, directly or through an API that `invokes(UC, Api)` names, and
-*pre-existing* otherwise. `I_β(M)` is the set of states in which every component is at its
+*pre-existing* otherwise. (The build drops a direct `creates` of an entity an invoked API also
+writes, claim [I1](./claims.md#0-the-build), open.) `I_β(M)` is the set of states in which every component is at its
 base value, except that:
 
 1. every slot of a pre-existing entity is `present`;
@@ -215,13 +223,16 @@ has no meaning of its own: `M` means the model `M'` it expands to, before D2 rea
 2. `relate(X, P, 1:1)` is added right after the declaration, in its file.
 
 `M` is an error, and so has no `M'`, when it writes `creates`, `deletes`, `links`,
-`relinks` or `unlinks` of `X` on that key, `updates(UC, X)` beside `creates(UC, Q)` with `Q`
-a parent of `X` (D8 would move the row to the created `Q`), another `relate` between `X` and
+`relinks` or `unlinks` of `X` on that key, `updates(N, X)` beside `creates(N, Q)` of the same
+node `N` (the use case or one API) with `Q` a parent of `X`, or another write of `X` in a use
+case that creates such a `Q`, in the step of the create or an earlier one (the update a
+`transitions`, `sets`, `chooses`, `drives` effect, link or invoked API's `updates` implies);
+D8 would move the row to the created `Q` (`PerEntityMoved`), another `relate` between `X` and
 `P`, a `status` that is no Enum, lists `none`, or has `@default` or `@null`, or a `@per` of
 `X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
-of `X` present, at `none`, under parent slot `i` (Identity). Nothing moves a row of `X` out
-of that: it is never created, deleted or relinked, and an update keeps its existence and
-owners (D8). In every reachable state, then, each parent slot `p` has exactly one
+of `X` present, at `none`, under parent slot `i` (Identity). Nothing
+moves a row of `X` out of that: it is never created, deleted or relinked, and an
+update keeps its existence and its owner on that key (D8). In every reachable state, then, each parent slot `p` has exactly one
 present `X` row that names it, the row of slot `p`: `n_X = n_P`, since another count is the
 build error `IdentityStartSlots` (D1). A use case leaves `none` by
 a `transitions` arm, which is the `creates` of a row that exists per parent.
@@ -234,8 +245,9 @@ that form builds.
 expansion, written out by hand, builds the same `ts_dump` on random models and on
 `samples/microblog-oidc` (`tests/reference/per.rs`); the reference interpreter
 checks the start on its own reading of the model (`semref::interp::per_start`); and
-`Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves the invariant above from
-the expansion over `Model.lts`.
+`Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves the invariant above over
+`Model.lts`, for every model of the expansion's shape that makes none of the writes the errors
+above rule out (`Deep.PerKey`).
 
 ## Predicates
 
@@ -293,7 +305,11 @@ writes has one action per *transaction group* of its writes. The groups, in orde
    APIs never share a group);
 3. each remaining isolated write.
 
-A write to a published entity joins the use case's one internal group.
+A direct write of an entity that an invoked API writes makes no group of its own: the entity
+is in that API's group. A direct `creates` or `deletes` there, and an entity two APIs of one
+use case write, are where the build departs from D4, D8 and D10 (claim
+[I1](./claims.md#0-the-build), open). A write to a published entity joins the use
+case's one internal group.
 
 An action `a` has:
 
@@ -316,9 +332,11 @@ through that API, or the first step when the use case writes nothing through it,
 With `.along(A, B, …)`, each path entity the step does not bind is such a row, linked by each
 hop's join key. `.has` and `.none` quantify over the related rows present in the pre-state
 ([state-derivation.md, "Conditions as guards"](../state-derivation.md#actions)). Without
-`.along`, a quantifier counts from the row the body's comparisons read, which are all on one
-entity: the rows the join key between the two links to that row, or every present row when no
-key joins them, the compared row itself included when the two are one entity.
+`.along`, a quantifier counts the rows of its entity that the join key links to each row the
+body reads or compares, where a key joins the two entities, or every present row when no key
+joins any of them. The body reads one row of each entity the step binds, as the atoms above
+do: none of a parent the step binds on two keys when no `.role` on the `holds` names one. A
+row of the quantifier's entity that the step binds or the body compares is counted too.
 `applies_to(Cond, System)` adds no guard.
 
 *Implemented by* `lifecycle::types::Action` (`ActionOrigin::UseCase`, `Action::guards`,
@@ -352,7 +370,7 @@ parameter `p`, applied to the pre-state `s`:
 |---|---|---|
 | `creates(UC, E)` | — | `Exists[p] := present`; every column of `p` stays at base unless a line below writes it |
 | a variation column of a created row that `UC` does not write | — | one successor per value of the variation (a choice) |
-| `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column of `p` returns to base; owners that name `p` keep naming it |
+| `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column and every `drives` proposition of `p` returns to base; `p`'s own owners keep their values, and owners that name `p` keep naming it |
 | `sets(UC, E.c == v)`, `v` a value, a number, `true`, `false`, or `null` | — | `c[p] := v` (a number `k` on a nullable column is `k`, not `⊥`) |
 | `sets(UC, E.c == present)`, `c` of domain `{⊥, present}` | — | `c[p] := present` |
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
@@ -379,7 +397,14 @@ a pre-state guard fails or every successor is filtered out. A use case leaves on
 column. Two unguarded values, a copy beside a value, an addition beside a value, a copy, or
 another addition, or a `chooses` beside a `sets` of one column is an error
 (`ConflictingEffects`, `ChoosesAndSets`), and so is any step that writes one
-`(variable, parameter)` twice.
+`(variable, parameter)` twice. So is a write of a column of a row the step deletes, by a
+`transitions` arm, a `sets` of any form, a `chooses` of a column with a variable, or a
+`drives` of a comparison on the row (`ConflictingEffects`,
+`build/actions.rs::Builder::writes_of_deleted_rows`, and `build/sets.rs::Builder::copy_effects`
+for a copy): a delete leaves every column of its row at base. An unguarded `chooses` of a
+column nothing reads is not flagged; the column has no variable (D2), so the line writes
+nothing. A column some `transitions` line writes takes no copy, and no
+`sets` value on a row the step does not create (`DoubleModeledEnum`, an error).
 
 An addition reads the value the row holds before the step, so it has no meaning on a row the
 step creates (`OffsetOnCreatedRow`, an error). Every form but the row's own column plus or
@@ -424,7 +449,7 @@ on that row:
 - `UC_1` binds only rows whose mark is `none` and sets the mark to `1`;
 - `UC_i` (`i > 1`) binds each such row whose mark is `i-1`, as `Earlier{j}` for the step `j < i`
   that wrote it, and sets the mark to `i`, or to
-  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing`, at mark `none`, and marks the same way (an entity only the last step writes has no mark);
+  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing` at mark `none` (as `New` when it creates the row, D7), and marks the same way (an entity only the last step writes has no mark);
 - any action may run between two steps, since each step is its own transaction.
 
 A run never aborts. A step whose guard fails waits forever, which shows as a deadlock or a
@@ -432,11 +457,13 @@ use case that never runs. A delete does not reset the mark, so a run finishes on
 earlier step deleted. A condition applied to the use case guards step 1 only. A condition
 applied to an API guards that API's step, or step 1 when the use case writes nothing through the API.
 
-*Implemented by* `VarKind::Run` and `build/actions.rs` (`run_marks`).
+*Implemented by* `VarKind::Run` and `build/actions.rs` (`run_marks`). The build departs from
+D10 where two API groups write one entity, and the reference does not read that case (claim
+[I1](./claims.md#0-the-build), open).
 
 <a id="d11"></a>**D11 (Triggers).** `raises(UC, Ev)` and `triggers(Ev, UC2)` order the two
 use cases. An event is *tracked* when every `raises` of it names a use case with an action.
-It is *free* otherwise: it has no `raises`, an external system or a timer raises it, or a
+It is *free* otherwise: it has no `raises`, an external system raises it, or a
 raiser writes nothing. The *candidates* of a tracked event are the entities that the last
 step of every raiser binds. Its *mark entities* are the candidates some handler reads.
 
@@ -552,7 +579,11 @@ stuttering (D20).
 
 *Implemented by* `TransitionSystem::build`. BFS (`check`, `states`, `verify`), the TLA+
 printer (`export --kind tla`, `verify --with-tlc`), and the z3 encoding (`verify --prove`)
-all read the one value it returns. None of them reads the model a second time. So the
+all read the one value it returns. None of them derives the system from the model on its
+own: where `verify` reads the model again, it builds it through `TransitionSystem::build` at
+other bounds (`cli/src/prove.rs::int_range`, `prove/mod.rs::mining_twin`), or reads which
+rules are marked `.lemma()` (`prove/mod.rs::lemma_invariants`) and what its report prints
+beside a verdict. So the
 engines share any departure of that value from `T_β(M)`, and agreement between them cannot
 show one. That the value is `T_β(M, σ)` is claim [I1](./claims.md#0-the-build).
 
@@ -598,7 +629,8 @@ itself is *terminal*, and a behavior may stop there under every fairness assumpt
 
 <a id="d15"></a>**D15 (Cone).** Let `W ⊆ V` be a set of variables closed under the reads of
 the actions that write it (`cone.rs`). `T|W` is the system restricted to `W`: actions that
-write nothing in `W` and that the cone does not keep by name (an `after` assertion's steps) are dropped, the others keep their effects on `W` and their guards that read `W`, and states are
+write nothing in `W` and that the cone does not keep by name (among them an `after` assertion's steps, theme (a)'s
+seeds) are dropped, the others keep their effects on `W` and their guards that read `W`, and states are
 projected to `W` (`TransitionSystem::restrict_to`). Theme (a) defines the closure. It states
 when `Reach(T|W) = π_W(Reach(T))` holds and when only `⊇` holds. This document needs only
 the definition, because every verdict below is defined on `T_β(M)` itself.
@@ -610,8 +642,8 @@ the definition, because every verdict below is defined on `T_β(M)` itself.
 <a id="d16"></a>**D16 (State rule).** A state rule has binders `E₁ … E_k` and a body `φ`. It
 holds in `s` iff `φ_b(s)` holds for every binding `b` of present slots. `T` satisfies it iff
 it holds in every `s ∈ Reach(T)`. A rule over an entity with no present slot holds. Every
-rule form denotes one: `forbidden`, `invariant`, `required`, `exclusive` (local and
-multi-entity, where `.along` adds owner equalities to the body's guard), quantifier rules,
+rule form denotes one: `forbidden` and `invariant` (local and multi-entity, where `.along`
+adds owner equalities to the body's guard), `required`, `exclusive`, quantifier rules,
 `@check`, `@unique` and N:M `.via` (`Unique_*`), 1:1 keys (`Unique_<Child>_<role>`),
 cardinality ranges (`MinCard_*`, `MaxCard_*`), restricting keys of a deleted parent
 (`DanglingKey_*`), and counted triggers (`EventOverflow_*`)
@@ -707,7 +739,9 @@ holds for every binding. *Implemented by* `lifecycle::types::Property` and
 | `unchanged(c₁…c_r).when(p)` | for every step `s → s'` with `s ∈ Reach(T)`: `trig_b(s) ∧ p_b(s) ∧ pres_b(s') ⇒ ∀j. c_j(s') = c_j(s)` | `TransitionSystem::step_breaks` |
 | `precedes(p, q)` | for every finite trace `s₀ … s_k`: `trig_b(s_k) ∧ q_b(s_k) ⇒ ∃j ≤ k. trig_b(s_j) ∧ p_b(s_j)` | `ComponentRun::unlatched_state` |
 
-`stable` and `unchanged` read the link before the step only. Steps with `s' = s` break
+An `unchanged` (with or without `.when`) of a column with no variable (D2) is the build error
+`UnsupportedComparison` (`build/preds/temporal.rs`). `stable` and `unchanged` read the link
+before the step only. Steps with `s' = s` break
 neither form. `precedes` is the safety property "`q` not before `p`" per binding, and its
 TLA+ form is a latch `P_seen` per binding.
 
@@ -788,7 +822,16 @@ may also loop forever. *Implemented by* `lifecycle::types::Reach`.
 
 A verdict is a statement about `T_β(M, σ)` and one property or rule. For `proved`, it is a
 statement about every `T_{β'}(M, σ)` in the proof's scope. Below, "within `β`" means "of
-`T_β(M, σ)`". Every word the tools print for a check is one of these. A verdict means what
+`T_β(M, σ)`". Every word the tools print for a check is one of these, but for
+the `transferred:` and `not transferred:` lines of `rdra-ish refines` and the `transferred:`
+line of `verify`, which [refinement.md](./refinement.md) defines (`cli/src/refines_cmd.rs`,
+`cli/src/verify/refined.rs`). `verify --format json`
+prints them as the values of one JSON report on stdout (`cli/src/verify/json.rs`): each
+check's `verdict`, the proof's statuses, `result` and `tlc_result`, in snake case
+(`not_decided`, `out_of_scope`), with a check's `counterexample` as `violated` and a check
+`verify` leaves to the refinement (refinement.md, `cli/src/verify/refined.rs`) as
+`transferred`; of the
+`escalated` verdicts it keeps only a counterexample (a check with `escalated_instances`). A verdict means what
 this table says only as far as the build returns `T_β(M, σ)` (claim
 [I1](./claims.md#0-the-build)). The tools' own output says nothing about that claim.
 `verify --prove` names the proof, which `verify` runs unless `--no-prove` is given; the flag
@@ -824,7 +867,8 @@ and a slot `k`, a reachable state `s` of the explored system with row `k` presen
 `leave_sweeping`, which finds the same states from the run's own moves where the run's
 memory pool has no room for those lists). A value `x` of `v` is *open* when `@end`
 does not name it and some `transitions` arm of `v` leads from `x` to a value other than `x`
-(`findings.rs::deadlocks`, which keeps a value only when `has_way_on` holds of its `exits`).
+(`findings.rs::open_states`, which `::deadlocks` calls, keeps a value only when `has_way_on`
+holds of its `exits`).
 Every other value is an end state: one `@end` names, one no arm leaves, one whose only arms
 lead back to itself, and one whose only way out is a use case that deletes the row. Such a
 value gets no deadlock finding, even where a state holds it with no path out.
@@ -837,8 +881,10 @@ on purpose. It is the reading the cone reduction keeps, since a divergence-blind
 bisimulation keeps whether a path reaches an edge that changes `T_v` ([cones.md, A8,
 consequence 3](./cones.md#the-reduction-by-an-independent-sub-lifecycle)) and does not keep
 whether a state has a successor. TLC's
-deadlock is the other reading: a state with no successor at all. The two differ on a silent
-cycle, and `cli/tests/engine_equivalence.rs::tlc_alone_misses_a_deadlock_while_its_cone_cycles` holds such a case.
+deadlock, the `Deadlock_<E>_<v>_<x>` invariant of the exported `StateModel_` module
+(`crates/rdra-ish-emit/src/tla/module.rs::state_checks`), is the other reading: a state with no
+step left that changes a variable of the column's cone. The two differ on a silent
+cycle whose steps change the column's cone, and `cli/tests/engine_equivalence.rs::tlc_alone_misses_a_deadlock_while_its_cone_cycles` holds such a case.
 
 ---
 
@@ -875,4 +921,5 @@ covers it. None of these rows is a soundness problem by itself.
   raise", which `.counted(k)` states.
 - **The definitions are parametric in `β`.** `n` enters D2 (key domains, and one component per slot), D4 (Identity
   starts, and the parent slots of an Any start), D5 and D16 to D22 (a binder ranges over the slots), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
-  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U uses this.
+  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U₀ lists those of D1 to D12, and Lemma U
+rests on U₀.

@@ -3,10 +3,10 @@
 This directory states what rdra-ish's verification tools decide, under which assumptions,
 and on what evidence, for a reader trained in formal methods. Each document defines its
 terms before it uses them, states its guarantees as propositions, and says for each one
-whether it rests on a proof, a mechanical check, a differential test, a run-time check, or
-an assumption.
+whether it rests on a proof, a mechanical check, a differential test, a targeted test, a
+run-time check, or an assumption.
 
-This document describes main at `585c91ab`.
+This document describes main at `99eefa6a`.
 
 It is the entry point: what the verifier guarantees, engine by engine; what those guarantees
 rest on; what every run checks; the residual risks; the known limitations; and a map of the
@@ -14,14 +14,15 @@ documents. Each statement points at the row of the [claims inventory](./claims.m
 states it with its evidence and tests. Code is cited by path and symbol, with the
 abbreviations of the [claims inventory](./claims.md#how-to-read-a-row): `core/` is
 `crates/rdra-ish-core/src/lifecycle/`, `cli/` is `crates/rdra-ish-cli/`, and `emit/` is
-`crates/rdra-ish-emit/src/`.
+`crates/rdra-ish-emit/src/`. Any other path (`proofs/`, `scripts/`, `.github/`) is from the
+repository root.
 
 ## What the verifier guarantees
 
 A model `M` at bounds `β` denotes a transition system `T_β(M)`, defined from the model's
 text in [semantics.md](./semantics.md) (D1 to D13; D24 under a scope). `verify`
-decides its rules and properties and prints one verdict per line, a cone's line for the checks the cone holds and a property's line for the property (`check` reports a broken rule as an error with its counterexample, prints no line for a rule that holds, and decides no temporal property: it prints a note that names `verify`): `ok`, `counterexample` (`violated` on the lines BFS alone decides),
-`not decided`, or, on the lines of `verify --prove`, `proved`, `unproved`, `out of scope`, `refuted` or `escalated`; a fault of the tool itself is `tool_error`
+decides its rules and properties and prints one verdict per line (under `--format json`, one JSON report of them, [semantics.md, D23](./semantics.md#d23)), a cone's line for the checks the cone holds and a property's line for the property (`check` reports a broken rule as an error with its counterexample, prints no line for a rule that holds, and decides no temporal property: it prints a note that names `verify`): `ok`, `counterexample` (`violated` on the lines BFS alone decides),
+`not decided`, or, on the lines of the proof (`verify` proves unless `--no-prove`), `proved`, `unproved`, `out of scope`, `refuted` or `escalated`; a fault of the tool itself is `tool_error`
 ([semantics.md, D23](./semantics.md#d23)). Every engine reads the one system the build
 returns, so every guarantee below is about that system, and is about `T_β(M)` exactly when
 the build implements the definition (claim [I1](./claims.md#0-the-build)).
@@ -35,8 +36,9 @@ the build implements the definition (claim [I1](./claims.md#0-the-build)).
   (`StateTooWide`), and an action that writes one `(var, param)` twice
   (`ConflictingEffects`). Evidence: per-construct readings, the hand-written corpus headers,
   and a reference interpreter that rebuilds the system from the `SemanticModel` without the
-  builder on a subset of the language, against which every run on that subset also probes
-  the built system and its printed traces, and `verify --certify` the whole graph.
+  builder on a subset of the language, against which a run at the whole scope on that subset
+  also probes the built system and holds the traces it prints of an unreduced system, and
+  `verify --certify` compares the whole graph.
 - **Readings a modeler should know.** Each is a decision, stated in the language reference
   and pinned by a test, under which every verdict is right for the model as written:
   - null in a comparison is two-valued, so `x != 3` holds on a null `x`; a lint flags
@@ -44,7 +46,8 @@ the build implements the definition (claim [I1](./claims.md#0-the-build)).
   - verification executes no referential action: `.on_delete(cascade)`, `set_null` and
     `set_default` delete the one row and leave the children, with a warning (I3);
   - a liveness goal is read on a slot whatever its existence, so deleting a row can meet a
-    goal its base values satisfy; `.present()` asks for a present row (N9);
+    goal its base values satisfy; `.present()` conjoins the presence of every row the
+    property binds with the goal (N9);
   - an `after` assertion does not check a step that changes nothing, as in TLA+ (N5, N18);
   - one raise runs a handler any number of times unless `.counted(k)` says otherwise
     ([semantics.md, D11](./semantics.md#d11)).
@@ -73,12 +76,15 @@ to N23).
   prints; one that does not is a tool error, never a counterexample (N11, N13, N16, A16).
 - The symbolic engine, on unless `RDRA_ISH_SYMBOLIC=0`, decides a plain or reduced cone from
   its reachable set when it finishes the set within its budget and memory, the set passes its
-  run-time certificate, no reader finds anything or gives up, the count is within
-  `--max-states`, and no later pass reads the cone's graph, unless the cone is past the
-  4,294,967,295 states one BFS run numbers (the full list is row N22); every other cone runs BFS. The
+  run-time certificate, no reader finds anything or gives up, and the count is within
+  `--max-states`: `verify`'s entity cones and the cones of state rules and `after` assertions
+  that `check`, `states` and the bound escalation run, at any count; a cone a later pass reads
+  and a safety cone of `verify`'s safety pass only past the 4,294,967,295 states one BFS run
+  numbers, or, for the latter, once the engine's cost guard stopped it and its explicit run
+  passes 8,000,000 states (row N22 has the full list); every other cone runs BFS. The
   certificate and the Lean theorems of `proofs/lean/RdraIsh/SymbolicCert.lean` give that the set holds every
-  reachable state, given that a step's moves depend only on the cells its group reads, which
-  the certificate does not check; the set equals the reachable set because saturation builds
+  reachable state, given that a step's moves depend only on the cells its group reads and the
+  theorems' hypothesis `hfill` on the two fills, neither of which the certificate checks; the set equals the reachable set because saturation builds
   the least closed set, so its count is exact, past the 4,294,967,295 states one BFS run
   numbers too (N21). Its `ok` verdicts need only the inclusion; that it misses no warning
   needs the equality, and a finding always goes to BFS, so the engine prints no trace (N22).
@@ -113,11 +119,13 @@ A31).
 - Bound escalation turns a counterexample at `n+1` or `n+2` instances into a failure only
   when it is a trace of the larger system, and prints the instances per entity (A25).
 - An extended sub-lifecycle past 50,000 states is partitioned from the symbolic engine's
-  set, where the route's cost guard lets it, into the explicit partition's blocks, with other
+  set, where the engine and the refinement finish it (one the cost guard stops runs
+  explicitly up to 4,000,000 states first), into the explicit partition's blocks, with other
   class numbers and representatives; where that partition is an identity past the TLA+ cell
   budget, the two routes can differ in whether the cone is reduced (A30).
 - A safety cone that no other route decides is decided again with each choice of a column
-  only literal atoms read cut to one value per class; the rewritten cone is a strong
+  of an enumeration, a Bool or a nullable marker that starts at base and that only literal writes, deletes and
+  choices with no `.when` set and only literal atoms read cut to one value per class; the rewritten cone is a strong
   bisimulation of the cone, so it has the cone's verdicts, and its line says that its count
   is its own (A31).
 - A covered cone's `ok` is the covering cone's (A27). The memory limit bounds the BFS stores
@@ -125,8 +133,8 @@ A31).
 
 ### Proofs with z3
 
-`--prove` encodes the system for any number of rows and runs Houdini with mined lemmas and
-CTI clauses ([z3.md](./z3.md); claims B1 to B18).
+`verify`, unless `--no-prove`, encodes the system for any number of rows and runs Houdini
+with mined lemmas and CTI clauses ([z3.md](./z3.md); claims B1 to B18).
 
 - The encoding over-approximates the system at every bound in the range the model builds
   at (B1). A `proved` rule holds for any number of rows and every `--int-range-max` in the
@@ -134,7 +142,8 @@ CTI clauses ([z3.md](./z3.md); claims B1 to B18).
   premise z3 answers `unsat` for (B2).
 - Initiation and consecution are checked on every candidate; `unknown` never becomes
   `proved`; mined lemmas, CTI clauses and `.lemma()` rules add nothing to the trust base
-  (B4, B5, B9 to B12, B17).
+  (B4, B5, B9 to B12); a CTI is a step from a state where the rule and everything proved or
+  kept hold, not necessarily a reachable one (B17).
 - A cached certificate is used only after it re-checks (B15). The verdicts do not depend on
   the number of solvers (B14).
 - A rule BFS refutes is not tried, and refuting it changes no other verdict; a proof can
@@ -178,9 +187,11 @@ The resolver and `build_model`, which make the `SemanticModel` every engine and 
 reference read ([frontend.md](./frontend.md); claims F1 to F6), are shared the same way.
 
 - The built system does not depend on the layout of the source or the spelling of its names
-  (F1). The front end and the build return on every input (F2).
-- A reference to a name nothing declares is reported (F3), and a column a rule reads has a
-  variable, or the build stops (F4).
+  (F1). The front end returns on every input, and the build on every model without an error
+  (F2).
+- A reference to a name nothing declares is reported (F3), and a column a rule, a condition or
+  a property reads has a variable or the build says why, a read with none stopping a build
+  that reports no error (F4).
 - `entity X @per(P)` builds the system of its explicit expansion, in which each parent slot has
   exactly one `X` row from the start (F5, with a Lean proof of the second part), and a bare
   name that several kinds share resolves by the kind of its slot (F6).
@@ -202,7 +213,8 @@ verifies:
   that both decide ([z3.md](./z3.md#a-second-solver-in-ci)), so on those queries H1 becomes
   "z3 and cvc5 are not wrong the same way"; users' queries and the meaning of the printed text
   (H2) stay assumed.
-- **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row assumes it; CI runs the
+- **TLC** (1.7.4, 1.8.0) and the JVM are correct. Every (d) row that compares with TLC
+  assumes it (T8, T10, T13 and T14 check the native checker alone); CI runs the
   devShell's 1.8.0 pre-release on JDK 25.
 - **The build** returns `T_β(M)` (I1). It is shared by every engine, together with the
   parser, `build_model`, the choice of a cone, the staging of a property cone's runs, the
@@ -213,7 +225,7 @@ verifies:
   the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
   [summary by evidence class](./claims.md#summary-by-evidence-class).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
-  M evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
+  evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
 - **Kani** and the Rust compiler. Every build, release included, compiles with overflow
   checks (the `release` profile of the workspace `Cargo.toml`), so a fixed-width integer that
   wraps panics instead.
@@ -231,7 +243,7 @@ Every run, in every build:
   release build (A16); the trace `refines` prints to a failure is not a counterexample in this
   sense and is not replayed (N19);
 - refuses, at build time, a column domain past a byte (`DomainTooLarge`), a state past the
-  packed width (`StateTooWide`), and an action that writes one slot twice or has two params
+  packed width (`StateTooWide`), and an action that writes one slot twice, or writes a column of a row it deletes (D8), or has two params
   that can bind one slot and write one var there with values that can differ
   (`ConflictingEffects`) (I1, N2, T1);
 - checks, at build time, that every action is in the slot syntax the Lean proofs take
@@ -245,7 +257,7 @@ Every run, in every build:
   trace and lasso a run of an unreduced system prints, on a cone after projection, to the
   reference's initial states, steps and rules, a trace that fails being a tool error
   (`core/refcheck.rs`, I1, N11). `verify --certify` compares the whole graph of the system and
-  of each cone of an entity, a state rule or an `after` assertion (`target_cone`) that is exact, up to 20,000 states, at about twice the cost of those runs (I1);
+  of each cone of an entity, a state rule or an `after` assertion (`target_cone`) that is exact, when the whole model's graph has at most 20,000 states, at about twice the cost of those runs (I1);
 - checks every cone `target_cone`, `property_cone` and `exact_target_cone` return against
   what Theorems A1 and A2 need (closed, holding its seed, and exact where its use needs it)
   and decides on the whole system when one fails, and checks every restriction to a cone a verdict reads (`restrict_to`)
@@ -305,7 +317,8 @@ Every run, in every build:
   decided takes this certificate in place of the closure check below (`ClosureSkip::Set`);
 - under `verify`, holds every complete run a safety cone's verdict is read from (`BfsCone::of`: the cone's
   run, or the run of its value-classes rewrite, A31), plain or reduced and not up to symmetry, of at
-  most 2^20 states and 2^24 moves, to a closure check on its stored states alone: every
+  most 2^20 states and 2^24 moves and with no violation that failed to lift (a tool error), to a
+  closure check on its stored states alone: every
   initial state is stored, every successor of every stored state, computed again (on an
   unreduced system from the bindings and guards as D13 states them, not the guard plans), is
   stored, no state is stored twice, and no stored state or move from one breaks a rule or
@@ -395,7 +408,7 @@ documents arrive at them from their own side.
    printed trace and
    lasso to it and, with at most 1,024
    initial states, probes the built system against it on the steps from them and from up to 64 of their successors, under 4,096 moves, and `verify --certify` compares the whole graph of the system and of each
-   cone of an entity, a state rule or an `after` assertion that is exact, up to 20,000 states. Under `--certify`, on the subset and up to 20,000 states,
+   cone of an entity, a state rule or an `after` assertion that is exact, when the whole model's graph has at most 20,000 states. Under `--certify`, on the subset and within that cap,
    the builder and the cone's restriction are held to a second reading of the model; the
    parser, `build_model`, the rule names, the key facts `analysis::fk` writes, the transaction
    groups of `crates/rdra-ish-core/src/tx.rs`, which Int
@@ -475,7 +488,13 @@ not a bound on what exists.
 
 **The build and the language**
 
-- **I1.** Outside the reference interpreter's subset, or past its 20,000 states, and for the
+- **I1.** The build departs from the definitions in two places the reference does not read
+  (it refuses `invokes`): where two API groups of a split use case write one entity, a later
+  step binds a fresh row of it beside the run's row, the entity gets a run mark per earlier
+  group, and a later step binds one of the run's rows per such group, under one mark guard and
+  not held distinct, so one run can take its last step once per row (D2, D7, D10); and a direct `creates` or `deletes` of an
+  entity an invoked API also writes is dropped without a diagnostic (D4, D8).
+  Outside the reference interpreter's subset, or past its 20,000 states, and for the
   verdicts of properties outside the generated models Lean decides, only hand-written expectations such as the corpus headers check
   model to `T`, on the models they name. On the subset a user's run at the whole scope checks the build on the steps from the
   initial states and from up to 64 of their successors, under 4,096 moves, only, and probes nothing past 1,024 initial states, unless
@@ -483,7 +502,7 @@ not a bound on what exists.
   states; a run under a scope flag carries no reference, so it is neither probed nor compared
   by `--certify`, and its traces are not held to the reference; the traces of a reduced run are not held to the reference. The reference and its
   comparison share the parser, `build_model`, the rule names, the key facts, the transaction
-  groups, which Int
+  groups and their order, which Int
   columns are numbers, and the slots and Int range per entity, and read a native state by
   the vars' names and
   `Domain`'s encoding. semantics.md takes which models are well-formed from the code's list
@@ -495,7 +514,7 @@ not a bound on what exists.
   made the copies before it applied the raise, and the other copies raise nothing; one with
   a `Triggered` row of a mark entity of the event it raises sets the latch on that row or
   not, and a restriction to a cone that keeps the latch and drops the row's parameter panics, a tool error with no verdict;
-  and a counted edge it raises is refused (`UncountedTrigger`) or counts, so renaming an
+  and a counted edge whose raiser has such a row is refused (`UncountedTrigger`) or counts, so renaming an
   event or a use case can turn that build error into a verdict. A scope takes
   handlers out of that order, so a scoped run can print an `ok`, or a deadlock, that
   `T_β(M, σ)` does not give where the whole run is right. A scoped build also makes a latch
@@ -507,7 +526,8 @@ not a bound on what exists.
   (`E.raised(Ev)`) is the build error `NoSuchMark` under the scope and no error in the whole
   build. The reference reads no model with `triggers`, so
   neither the probe nor `--certify` sees any of this. A scoped build can also report no
-  error where the whole build reports one (it builds no action of a left-out use case); no
+  error where the whole build reports one (an error of a left-out use case's actions, which it
+  does not build, or `UncountedTrigger` for a left-out raiser); no
   `T_β(M, σ)` is defined then, and the run still prints verdicts in the selected scope.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
@@ -518,9 +538,11 @@ not a bound on what exists.
 
 - **A1.** A release build checks each write a step makes against `Wr(a)`, not the whole
   step: that the successor starts as the pre-state and that `Successor` writes only what it
-  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves it.
+  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves that a
+  step changes only `Wr(a)`.
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
-  a step's action by name and the use case's name with the list it checks. That every caller
+  a step's action by name and the use case's name with the list it checks. That a trace with
+  no free trigger lifts step for step is Corollary A28′'s proof, not a check. That every caller
   that reads `Trace::vouched` annotates the trace first is a reading of the code. No walked
   sample or corpus model has a check whose cone counterexample runs a use case without its
   event.
@@ -532,8 +554,12 @@ not a bound on what exists.
   `exact`, is read from the code for a `Param` fold whose read projection is past 2^16 points
   and for node folds (A11), and where it is checked the check shares `eval` and the folds'
   reads with the code; for node folds
-  the syntactic fields are read too, and the check's tie of `cover` to `X`
-  counts guards rather than matching each one. That the code's actions
+  `folded_names`, `other_names` and `eff_names` are read too, and the check's tie of `cover` to `X`
+  counts guards rather than matching each one, and ties an action merged into the first of
+  its bit group to no action of `X`, which is read from the merge. Over the slot syntax Lean derives the other
+  fields from models of `fold_of`, the folds `split_with` keeps and the conjuncts
+  `restrict_to` keeps; that the code's functions are those models is read, and the model of
+  `fold_of` leaves out copy guards and which folds `fold_initial` keeps. That the code's actions
   are the slot syntax over which `local_`, `shape` and `new_writes` are proved is checked
   in every build for `WF` and `Built`, and decided by a checker proved sound in Lean on the
   systems of the samples and the corpus, in CI only, through a dump whose renaming into the
@@ -547,14 +573,15 @@ not a bound on what exists.
   with code the check shares. TLC checks the reduction step by step on the corpus's reduced
   cones only, one way (`C ⇒ R`), without fairness. Of the locality Lemma 5 and 6 assume
   (`Local`), Kani proves only that a predicate reads its `pred_reads`, for shapes of depth 1;
-  that a step writes only `Wr(a)` and writes a function of `Rd(a) ∪ Wr(a)` has no harness.
+  the split of an action's guards between `plain_reads`, `mark_reads` and `copy_reads`, and
+  that a step writes only `Wr(a)` and writes a function of `Rd(a) ∪ Wr(a)`, have no harness.
   A cone reduced by a partition the symbolic route reads off the engine's set (A30) has neither
   the stability certificate nor `rise_faults`: it rests on A30's argument, a sketch, and where
   the route itself gives the classes the twin `symbolic_partition` compares nothing.
 - **A10.** Rests on A8 (its nested case and the run up to `H` are sketched; its flat case rests on the facts read
   from the code). That the guards give `Pre` at each step is read from the code; every run
   checks its consequence on the rises it explores (each raw input byte moves along an edge of
-  its write graph) and the order of each input's graph, but not on an unobserved `S`, on the
+  its write graph) and the order of each input's graph, but not on silent steps, on an unobserved `S`, on the
   bits, or for `s_cycles` (A15). The write-graph model of `monotone_vars` is not joined to the
   action model of Lemma 5. On the symbolic route of A30, `rise_faults` does not run.
 - **A11.** The fold equivalence (`Lemma6Hyp.exact`) is checked at run time for every
@@ -569,17 +596,18 @@ not a bound on what exists.
 - **A15.** Relative to A8's hypotheses (A8 lists the facts of `Lemma6Hyp` read from the
   code). The nested case and the run up to `H` (Definition 5's cases 2 and 3) and case 4's reading of the one
   unobserved class as the partition by input bytes are sketched.
-- **A16.** No test reaches most of the lift's look-up faults (a class with no initial S state,
+- **A16.** No test reaches these look-up faults of the lift (a class with no initial S state,
   an S path up to `H` that starts elsewhere, a rise or a target with no block, an S action
   that is not the cone's, `Rebuilt`, `Length`). The test of the lifted start restates the initial-state
-  definition. A lasso whose lift fails it is spurious, and the property is decided on the
+  definition. A lasso whose lift fails, this check included, is spurious, and the property is decided on the
   unreduced cone with no tool error in a release build. The panics left on a lift's way stop the run.
 - **A18.** No Kani harness proves the canonical form invariant under the group; it rests on an
   exhaustive unit test and the `Canonical` twin. The `core/explore/symmetry/g6.rs` test has no `always` or
   `unchanged`. The build checks `WF` and the builder's two facts on the whole system, and a
   cone keeps them by the restriction's check (A1), not by a check of its own. A checker proved
   sound in Lean decides `WF`, `Built` and `Hyp` on the systems of the samples and the corpus
-  and on their cones, each with its own group, in CI only; on users' models every group is
+  and on their cones, each with its own group (not `G_T` or `H`), in CI only, and leaves out
+  the predicates that read an existence as a slot term; on users' models every group is
   held to (G1)–(G4) and (G6) by a run-time check written from their statement
   (`core/explore/symmetry/spec.rs`), which is a second reading, not a proof. The extended sub-lifecycle's
   `Earlier { step: 0 }` parameters carry no run-mark conjunct. The Lean model's steps have
@@ -616,7 +644,7 @@ not a bound on what exists.
 - **A28.** No test lifts a trace of a cone that frees slots to the larger bound; the lift is
   the proof's.
 - **A29.** (H5), that an effect's value on `W` reads only its variable, is read from the code.
-  A counterexample of a havoc system is not replayed on the cone, so a check it leaves open
+  A safety `ok` the havoc systems decide has no closure check (T8). A counterexample of a havoc system is not replayed on the cone, so a check it leaves open
   costs its runs on top of the cone's. A vacuity warning of a check the havoc split decides is
   read off the havoc system, so one the cone's run would print can be missing.
 - **A30.** The symbolic partition's stability check is the last round of the refinement's own
@@ -634,7 +662,10 @@ not a bound on what exists.
 
 - **B1.** Every proof that proves a rule or keeps a lemma checks `Enc::compare` against `core/expr.rs::compare` at the run's bounds
   only, and, where it has an unreduced system at one instance to read, the rest of the encoding against the native step there on up to
-  20,000 moves only, which leave some actions without a move; elsewhere it is tied to the
+  20,000 moves only on users' runs (1,000,000 in a test build or under
+  `RDRA_ISH_CHECK_LEMMAS=1`, which CI's sample step sets), which leave some
+  actions without a move; the step check shares `value_term`, the twin's build and the native
+  step with what it checks. Elsewhere the encoding is tied to the
   native step by reading and differential tests, under `core/prove/` only `Enc::one_of` has a
   Kani harness, and only the miner's sets have a twin (`mined_seen`), not the encoding.
   `proof_equivalence` skips 135 comparisons on the samples. The header of
@@ -642,8 +673,11 @@ not a bound on what exists.
   test runs.
 - **B2.** A proof compares with its own system only the builds its printed `--int-range-max`
   range was found by, the two ends among them; between them Lemma U is a reading of the code,
-  checked by the reference interpreter on its subset. The premise check catches only a premise
-  z3 answers `unsat` for; an unsatisfiable one it answers `unknown` for passes.
+  checked by the reference interpreter on its subset, and the comparator is trusted code
+  written from Lemma U's statement. The premise check catches only a premise z3 answers
+  `unsat` for; an unsatisfiable one it answers `unknown` for passes. The cvc5 replay covers
+  CI's queries, not users' runs, and a printer fault that changes the text's meaning (H2)
+  passes it.
 - **B6.** Step pruning has no test; that a step changes only `Wr(a)` is checked write by
   write on the native step in every build (A1), and read on the encoding.
 - **B7.** No test checks that an unstateable rule is `out of scope`, that a guard is dropped,
@@ -653,12 +687,17 @@ not a bound on what exists.
 - **B12.** H4 rests on z3 printing each command's output in the order of the commands.
 - **B13.** No test compares runs on two machines.
 - **B14.** Independence from the solver count is empirical.
-- **B16.** The checks z3 gives up on by itself are counted, not asserted. A wrong `proved`
+- **B16.** "Refuting it changes no other verdict" is argued for one round only: the CTI
+  clauses of a rule that falls join the next round for every rule, so with the refuted rule
+  tried another rule could be proved that is not without it, and no argument or test rules
+  that out. The checks z3 gives up on by itself are counted, not asserted. A wrong `proved`
   that is wrong only past one instance per entity, or at one instance where the enumeration of
   K's states did not finish under its cap, turns a cone stopped at the memory limit into a
   wrong `ok` (residual risk 2): the checks of the kept set read the states the miner's runs and
   the one-instance step check reached, and every state of K at one instance only where every
-  slice finishes.
+  slice finishes with no move escaping; the slices rest on the reads `pred_reads` and
+  `action_reads` compute. The checks share the built system with the run, the native one
+  `eval`, the other two `eval_in`, the encoding's text and the native step.
 - **B18.** No test asserts that `proved` covers state rules only.
 
 **The native verifier**
@@ -677,7 +716,7 @@ not a bound on what exists.
   first in BFS order rests on the proof alone.
 - **N9.** The Lean proof states the acceptance criterion, not `avoid`'s code, and the
   run-time certificate's argument is on paper; what the certificate shares with the search
-  (the run's graph, the predicates, `fair_steps`, `expanded`) and the choice of binding and
+  (the run's graph, the predicates, `fair_steps`, `expanded`, a reduced run's looping flags) and the choice of binding and
   start are read from the code.
 - **N10.** No Lean theorem covers a stopped graph: the value of `expanded` is read from the
   code.
@@ -688,7 +727,9 @@ not a bound on what exists.
 - **N13.** The second half of `a_path_that_does_not_replay_is_a_fault` never runs.
 - **N14.** No test asserts by name that a value whose only way out is a delete is no deadlock;
   one corpus case has such a value and expects `ok`. TLC's deadlock is another reading (T6).
-- **N16.** No test drives `trace_violations` with a stored path that fails to replay. The
+- **N16.** No test drives `trace_violations` with a stored path that fails to replay through
+  the run's own step relation (the plants of I1 drive it only with one the reference does not
+  take). The
   internal invariants of [Panics left on a lift's way](./claims.md#panics-left-on-a-lifts-way)
   are unchecked, but for two: a lift and a class table hold `Extended::rebuild` to a digest
   of the build the reduction made, and every restriction asserts that it keeps `now` with a
@@ -700,16 +741,24 @@ not a bound on what exists.
   proposition, split use case or event, and with no read of `now` in either model. `can_reach` goals and a liveness verdict that
   needs its `.fair` do not transfer, and the variant is a sum of counts of rows. The transfer
   holds at the bounds both searches ran at, but for a state rule z3 proves when the invariant
-  establishes the refinement with z3, and that at the run's Int range only. `verify` leaves to
-  the refinement only the forms `same_checks` compares, and reads no vacuity of a check it
-  leaves. The trace `refines` prints to a failure is not replayed through the step relation
-  before it prints. The Lean comparison covers pairs in the
-  semantic reference's subset of at most 400 states, and the projection on built states is
-  held to the one on deep states through the decoding `deep-check` compares, not by a proof.
+  establishes the refinement with z3, and that at the run's Int range only, where Lemma U is
+  not checked for the two builds; liveness transfers at the bounds only, and the binding of
+  `H`'s params to `L`'s makes R6 incomplete beyond a weak invariant's incompleteness. `verify`
+  leaves to the refinement only the forms `same_checks` compares, reads no vacuity of a check
+  it leaves, and still runs the proof on it; that the system `verify` builds of `L` is the one
+  the mapping reads rests on comparing their variables and entities. The trace `refines`
+  prints to a failure is not replayed through the step relation before it prints. The Lean
+  comparison covers pairs in the semantic reference's subset of at most 400 states of `L`, but not
+  one whose `H` has a property that compares two entities' columns; that the dumped
+  `Model.props` is the property the model states rests on the translation and `deep-check`,
+  and the projection on built states is held to the one on deep states through the decoding
+  `deep-check` compares, not by a proof.
 - **N20.** The overlay theorem is over abstract action systems and reads no Rust code, and the
   verdict of `refines` does not rest on it: the checker compares every step of the elaborated
   model with the steps of the app model, so a failure is found at any step. The elaboration
-  does not guarantee the role conditions (D4 is a syntactic check over nine predicate names, and
+  does not guarantee the role conditions (decision D4 of
+  [layered-lifecycles.md](../design/layered-lifecycles.md#decisions) is a syntactic check over
+  nine predicate names, and
   a use case the app model never takes a step of is a stutter); the theorem explains why only
   commit steps can fail.
 - **N21.** The certificate does not check that a step's moves depend only on its group's read
@@ -721,14 +770,16 @@ not a bound on what exists.
   cell's domain, and the learner admits no value outside it). That saturation builds the least set, on which the
   exact count rests, is not checked at run time. A cone past 4,294,967,295 states has no twin;
   one test holds such a count to its closed form. That the code's split of a binding into the ways
-  its guard holds computes `proofs/lean/RdraIsh/SymLift.lean`'s groups is read from the code.
+  its guard holds computes `proofs/lean/RdraIsh/SymLift.lean`'s groups is read from the code,
+  and held to the unsplit groups by the `symbolic_groups` twin.
 - **N22.** The readers on the set have no paper or Lean proof; the `shadow` twins and the
   engine-off comparison are their evidence, and past 4,294,967,295 states they have no twin
   but `symbolic_invariants` and `symbolic_vacuity`, which read a rule's whole projection only
   within 2^20 rows.
   One test holds a cone the engine decides where explicit BFS stops at the memory limit; none
   makes a later cone finish with the engine on where it stops with it off.
-  Under `--with-tlc` a cone past 4,294,967,295 states gets no TLC run (T2), so past that
+  Under `--with-tlc` a safety cone the engine decides past 4,294,967,295 states gets no TLC
+  run (T2), so past that
   count nothing but the certificate and the readers stands behind the engine's verdict.
 - **N23.** The readers' projection diagrams and the memos of a projection, the certificate's
   memos, the refinement's memos other than the loop marks' and its tries, the walks that read
@@ -764,8 +815,8 @@ not a bound on what exists.
 - **T11.** Batch JVMs are never compared with processes on a cone past 5,000 states or on a
   whole-model run, and the comparison is in no required check.
 - **T13.** No Kani harness covers the canonical form, the TLA+ printer or the comparison.
-- **T14.** A call above a shadow twin's cap is not compared, and a twin checks two
-  implementations, not a specification.
+- **T14.** A call above a shadow twin's cap is not compared, nor is a call of a twin whose run
+  stopped, and a twin checks two implementations, not a specification.
 - **T15.** No TLC-side mutation run has completed, so it has no kill rate; the mutation runs
   start only by hand and are no required check.
 
@@ -774,7 +825,8 @@ not a bound on what exists.
 - **S1.** Rests on logos, which the project does not verify; it is compared with a reference
   lexer on generated strings and the samples, not proved. Where a lexer error ends is logos's own.
 - **S2.** The proof is relative to stated contracts of chumsky 0.9 and its `stacker` feature; the
-  stack one parser level takes is measured, not derived.
+  stack one parser level takes, and the stack a walk at the limit takes, are measured, not
+  derived.
 - **S4.** The generators draw from finite pools; `fmt` can move a comment inside a multi-line item
   ahead of one that trails the item's first line. On two inputs no generator draws the printed
   text parses to another AST: `input` or `derived` on a kind other than `field`, which `fmt`
@@ -782,8 +834,9 @@ not a bound on what exists.
   written twice, where the `bare_values` entry of an overwritten value without quotes is lost.
 - **S5.** The inputs are finite and mutated by one token; the test's PEG reading of the grammar
   block is its own and is not verified, and it cannot see a side condition the parser leaves
-  out: those of `offset` and of an empty `in ()` are held by unit tests, which have no input
-  for `@derived(...)` or for a chain call of a property other than `.global(...)`.
+  out: those of `offset` and of an empty `in ()` are held by unit tests instead, and neither
+  test has an input for `@derived(...)` or for a chain call of a property other than
+  `.global(...)`.
 - **S6.** No legacy form is deprecated at this commit, so the path that rewrites with a warning
   instead of an error has no live case.
 
@@ -800,7 +853,8 @@ not a bound on what exists.
   diagnostic, and no corpus case or sample has one.
 - **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
-  errors that only tests check.
+  errors that only tests check. The Lean model has no link writes; that a link write of the
+  expanded entity on another key leaves the `@per` key alone is read from the code.
 - **F6.** Only actors are renamed onto entities in the corpus; other pairs of kinds that share
   a name are covered by unit tests alone, and no Lean proof covers name resolution.
 
