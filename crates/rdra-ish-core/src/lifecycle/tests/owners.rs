@@ -857,3 +857,91 @@ fn an_unlinks_on_a_min_card_key_leaves_the_minimum_to_the_rule() {
         d.diags
     );
 }
+
+/// A key column (one a relate's `.key(..)` adopts) has no var: the relate's owner var holds
+/// it, null exactly where the owner is unlinked. A rule reads its null through the owner
+/// (claim F4 of docs/theory/claims.md).
+fn keyed_line(relate: &str, rest: &str) -> Derived {
+    derive_src(&format!(
+        r#"
+entity Order "注文" {{ id: Int @pk }}
+entity Line "明細" {{ id: Int @pk  order_ref: Int @null }}
+usecase Add "追加"
+creates(Add, Line)
+{relate}
+{rest}
+"#
+    ))
+}
+
+fn violated_rule(d: &Derived, rule: &str) -> bool {
+    d.diags
+        .iter()
+        .any(|x| matches!(&x.diag, StateDiag::ConstraintViolated { name, .. } if name == rule))
+}
+
+fn unsupported_key(d: &Derived) -> bool {
+    d.has("Line", |x| {
+        matches!(x, StateDiag::UnsupportedComparison { comparison, .. } if comparison.contains("order_ref"))
+    })
+}
+
+#[test]
+fn a_rule_reads_an_unlinked_key_as_null() {
+    // `Add` creates a Line no use case links: its key stays null.
+    let d = keyed_line(
+        "relate(Line, Order, N:1).optional().key(order_ref)",
+        "forbidden(Line, Line.order_ref == null)\nforbidden(Line, Line.order_ref != null)",
+    );
+    assert!(!unsupported_key(&d), "{:?}", d.diags);
+    assert!(violated_rule(&d, "Forbidden_Line_0"), "{:?}", d.diags);
+    assert!(!violated_rule(&d, "Forbidden_Line_1"), "{:?}", d.diags);
+}
+
+#[test]
+fn a_rule_reads_a_linked_key_as_present() {
+    // A mandatory relate links every Line it creates: its key is never null.
+    let d = keyed_line(
+        "relate(Line, Order, N:1).key(order_ref)\nusecase Place \"注文\"\ncreates(Place, Order)",
+        "forbidden(Line, Line.order_ref == null)\nforbidden(Line, Line.order_ref != null)",
+    );
+    assert!(!unsupported_key(&d), "{:?}", d.diags);
+    assert!(!violated_rule(&d, "Forbidden_Line_0"), "{:?}", d.diags);
+    assert!(violated_rule(&d, "Forbidden_Line_1"), "{:?}", d.diags);
+}
+
+#[test]
+fn a_rule_reads_an_optional_key_through_its_owner() {
+    // `Add` creates an unlinked Line, `Attach` links it: the key is null, then present.
+    let d = keyed_line(
+        "relate(Line, Order, N:1).optional().key(order_ref)\nusecase Place \"注文\"\n\
+         usecase Attach \"紐付け\"\ncreates(Place, Order)\nlinks(Attach, Line, Order)",
+        "forbidden(Line, Line.order_ref == null)\nforbidden(Line, Line.order_ref != null)",
+    );
+    assert!(!unsupported_key(&d), "{:?}", d.diags);
+    assert!(violated_rule(&d, "Forbidden_Line_0"), "{:?}", d.diags);
+    assert!(violated_rule(&d, "Forbidden_Line_1"), "{:?}", d.diags);
+}
+
+#[test]
+fn a_key_compared_with_a_value_is_unsupported() {
+    for rule in [
+        "forbidden(Line, Line.order_ref == 1)",
+        "forbidden(Line, Line.order_ref in (1, 2))",
+        "forbidden(Line, Line.order_ref < 3)",
+        "forbidden(Line, Line.order_ref == Line.id)",
+        "property KeyLow always(Line.order_ref == 2)",
+    ] {
+        let d = keyed_line("relate(Line, Order, N:1).optional().key(order_ref)", rule);
+        assert!(unsupported_key(&d), "{rule}: {:?}", d.diags);
+    }
+}
+
+#[test]
+fn a_property_reads_a_key_columns_null() {
+    let d = keyed_line(
+        "relate(Line, Order, N:1).optional().key(order_ref)",
+        "property Unlinked always(Line.order_ref == null)",
+    );
+    assert!(!unsupported_key(&d), "{:?}", d.diags);
+}

@@ -1352,7 +1352,11 @@ cardinality drives the ER notation and the key graph that transaction inference 
 - **`.key(col, ...)`** adopts columns the child declares instead of generating them, one per
   parent key column in order, of the same type. They keep their names, take the key's
   nullability and (single-column `1:1`) uniqueness, and are the key in every output; in the
-  lifecycle they are the owner, not a state column.
+  lifecycle they are the owner, not a state column. A rule, a condition or a property reads an
+  adopted column as null or present only: null exactly where an optional key is unlinked, and
+  never on a mandatory one. A comparison of it with a value, another
+  column or an Int is `UnsupportedComparison`; `unchanged` of it reads the owner, so a relink
+  changes it.
 - **`.references(col, ...)`** makes the key refer to parent columns other than the primary key:
   `.references(sku)` gives `product_sku`, typed as `sku`. They must be a unique set of the
   parent (its `@pk`, a `@unique(...)`, or one `@unique` column). `.key(...)` then adopts one
