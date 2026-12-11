@@ -133,7 +133,7 @@ variation column only such lines mention is read by nothing, and has no variable
 | a column of any other type under `@null` (String, Uuid, …) | the column | `{⊥, present}` | always |
 | a column typed by a `variation` | the column | the variation's values | it is named |
 | `drives(UC, E.c op r, b)` on a comparison `c op r` | the proposition | `{false, true}` | some `drives` names it |
-| `relate(Child, Parent, …)` of shape N:1, 1:N, or 1:1 | the owner of `Child` | `[n_Parent]`, plus `⊥` under `.optional()` | always |
+| a `relate` of shape N:1, 1:N, or 1:1 (its child is the left entity of `N:1` and `1:1` and the right of `1:N`) | the owner of the child | `[n_Parent]`, plus `⊥` under `.optional()` | always |
 | a use case split into `k ≥ 2` transaction groups (D10) | the run mark `E._run_UC` | `{none, 1, …, k-1}` | a step before the last writes `E` |
 | a tracked event `Ev` (D11) | the latch `E._raised_Ev` | `{false, true}` | `E` is a mark entity of `Ev` that a handler without `.counted` on its `triggers(Ev, …)` reads |
 | `triggers(Ev, UC).counted(k)` (D11) | the counter `E._pending_Ev_UC` | `{0, …, k, over}` | `E` is a mark entity of `Ev` that `UC` reads |
@@ -351,7 +351,7 @@ to a slot. The role of a parameter comes from the line that introduces it:
 |---|---|---|
 | `creates(UC, E)` | `New` | the lowest slot of `E` whose `Exists` is `absent`; none if there is none |
 | `updates`, `deletes`, `sets`, `transitions`, `chooses`, `drives`, `links`/`relinks`/`unlinks` on an `E` the use case does not create | `Existing` | any `present` slot (in a split use case, one whose run mark is `none`, D10) |
-| a mandatory `relate` from a created child, a copy source that is the target's parent, a condition atom on the parent of an `.optional()` key of a created child, a `links` or `relinks` to a parent the step does not write | `Parent{key}` | any `present` parent slot, with the guard that the child's owner on `key` names it, or for a created child, that the child is created under it |
+| a mandatory `relate` from a created child, a copy source that is the target's parent, a condition atom on the parent of an `.optional()` key of a created child, a `links` or `relinks` to a parent the step does not write and no earlier step of its run wrote | `Parent{key}` | any `present` parent slot, with the guard that the child's owner on `key` names it, or for a created child, that the child is created under it; for a `links` or `relinks`, the slot the step links the child to (D8) |
 | a row of `E` that an earlier step of a split use case wrote (D10) | `Earlier{i}`, `i` the step that wrote the row | the slot whose run mark is the number of the step before this one, present or not |
 | the first step of a handler of an event with a candidate that on no candidate has exactly one row that can be the raiser's (D11) | `Triggered` | a `present` slot of a mark entity whose latch or counter admits the handler |
 
@@ -427,7 +427,7 @@ addition is a `Transition` whose arms are `v -> v + k` over the values of `[m+1]
 stays in it, with `k` kept beside them (`offset`), behind the guard `Room` (`+ k`) or `Floor`
 (`- k`) (`build/sets.rs::Builder::add_effects`; `tests/offsets.rs`).
 
-<a id="d9"></a>**D9 (Delete guards).** For each `relate(Child, E, …)` whose `.on_delete` is
+<a id="d9"></a>**D9 (Delete guards).** For each `relate` whose child is `Child` and whose parent is `E`, with `.on_delete`
 unset, `restrict`, or `no_action`, a `deletes(UC, E)` is guarded by: no present child names
 the slot, apart from a child the same step deletes, unlinks, or relinks. The lifecycle does
 not execute `cascade`, `set_null`, or `set_default`. The children of such a key stay present
