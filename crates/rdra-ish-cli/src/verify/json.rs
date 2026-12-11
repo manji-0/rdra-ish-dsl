@@ -89,6 +89,8 @@ struct Proof {
     refuted: usize,
     out_of_scope: usize,
     rules: Vec<RuleResult>,
+    /// The lemmas the proof left unproved that no cone of the run checks (`lemmas.rs`).
+    unchecked_lemmas: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -216,7 +218,13 @@ impl VerifyJsonReport {
         }
     }
 
-    pub(super) fn set_proof(&mut self, run: &ProofRun, whole_model: bool) {
+    pub(super) fn set_proof(
+        &mut self,
+        run: &ProofRun,
+        whole_model: bool,
+        ts: &TransitionSystem,
+        unchecked_lemmas: &[(usize, ProofStatus)],
+    ) {
         let count = |status| {
             run.rule_results
                 .values()
@@ -239,7 +247,19 @@ impl VerifyJsonReport {
             refuted: count(ProofStatus::Refuted),
             out_of_scope: count(ProofStatus::OutOfScope),
             rules: run.rule_results.values().cloned().collect(),
+            unchecked_lemmas: (unchecked_lemmas.iter())
+                .map(|(i, _)| ts.invariants()[*i].name.clone())
+                .collect(),
         });
+    }
+
+    /// A lemma the proof left unproved and no cone checked (`lemmas.rs`): a `not_decided`
+    /// check with no cone, and a line of `undecided`.
+    pub(super) fn unchecked_lemma(&mut self, name: &str, status: ProofStatus) {
+        let mut check = Check::new(name, CheckKind::Invariant, None, None, None);
+        check.proof = Some(status);
+        self.checks.push(check);
+        self.undecided.push(super::lemmas::line(name));
     }
 
     pub(super) fn safety_checks(

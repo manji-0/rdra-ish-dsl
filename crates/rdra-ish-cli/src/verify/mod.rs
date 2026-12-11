@@ -34,6 +34,7 @@ mod end;
 mod escalate;
 mod jobs;
 mod json;
+mod lemmas;
 mod native;
 mod plan;
 mod refined;
@@ -527,6 +528,12 @@ fn run_checks(
     });
     rdra_ish_core::perf::pass("report");
     let proof = if text { Ok(proof?) } else { proof };
+    // A lemma the proof left open that no cone checks is decided by nothing in the run: it
+    // is not decided, as a check a cap left open is (`lemmas.rs`).
+    let unchecked = match &proof {
+        Ok(Some(run)) => lemmas::unchecked(&ts, &jobs, &run.lemmas_not_proved),
+        _ => Vec::new(),
+    };
     // A cone BFS left open at the memory limit is decided by the rules the proof proved.
     if let Ok(Some(run)) = &proof {
         natives.safety = decide_by_proof(
@@ -552,7 +559,7 @@ fn run_checks(
     if let Some(report) = json.as_deref_mut() {
         let run = proof.as_ref().ok().and_then(Option::as_ref);
         if let Some(run) = run {
-            report.set_proof(run, scope.is_whole());
+            report.set_proof(run, scope.is_whole(), &ts, &unchecked);
         }
         report.safety_checks(&ts, &jobs, &natives.safety, run);
         report.temporal_checks(&ts, &jobs, &natives, &whole_modules);
@@ -587,6 +594,7 @@ fn run_checks(
         proof: proof.map(|run| run.tally),
         escalated,
         print_faults: 0,
+        unchecked_lemmas: unchecked.len(),
     };
     // Every module the run printed, with or without TLC, that the print-time checks fault
     // (C35, C36): reported before `result:`, and TLC runs none of them.
@@ -616,6 +624,7 @@ fn run_checks(
         && end.explored.checked == 0
         && ts.reach_properties().is_empty()
         && transferred == 0
+        && unchecked.is_empty()
     {
         textln!(text, "nothing to check");
     }
@@ -632,6 +641,16 @@ fn run_checks(
     if text {
         if let Some(r) = &refined {
             r.print_checks();
+        }
+    }
+    for (i, status) in &unchecked {
+        let name = &ts.invariants()[*i].name;
+        match json.as_deref_mut() {
+            Some(report) => report.unchecked_lemma(name, *status),
+            None => {
+                println!("{}", lemmas::line(name));
+                println!("{}", lemmas::note());
+            }
         }
     }
     let undecided = natives.undecided_lines(&names);
