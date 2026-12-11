@@ -387,8 +387,8 @@ Every row in this section that compares with TLC rests on an assumption no test 
 **TLC (1.7.4, 1.8.0) is correct**; T8, T10, T13 and T14 check the native checker alone. The TLA+ printer (`emit/tla/mod.rs::print`, `emit/tla/module.rs`,
 `emit/tla/pred.rs`) prints from the same `TransitionSystem` value BFS explores, so agreement
 with TLC tests BFS against a second reading of `T`. It cannot test the step from the model
-to `T` (claim I1), which only the hand-written corpus headers check, and the reference
-interpreter on its subset. [tlc-agreement.md](./tlc-agreement.md) states T1 as a
+to `T` (claim I1), which only hand-written expectations check (the corpus headers and
+targeted tests such as I2's and I3's), and the reference interpreter on its subset. [tlc-agreement.md](./tlc-agreement.md) states T1 as a
 proposition, describes the evidence of the other rows and tags it; its CI evidence is about the devShell's TLC, which
 `flake.nix` pins to the 1.8.0 pre-release on JDK 25.
 
