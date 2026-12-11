@@ -53,7 +53,8 @@ stands in for one. Each row also says what is open about it today, if anything. 
   - **none**: no evidence found.
 - **Code** and **Tests** cite `crate/src/path::symbol`; `core` is
   `crates/rdra-ish-core/src/lifecycle` (in the (f) rows `crates/rdra-ish-core/src`, so `core/lifecycle/` and `core/analysis/` there), `cli` is `crates/rdra-ish-cli`, `emit` is
-  `crates/rdra-ish-emit/src`, `core-root` is `crates/rdra-ish-core/src`, `syntax` is `crates/rdra-ish-syntax` and `lsp` is `crates/rdra-ish-lsp`. Code is cited by path and symbol, never by line. A `::name`
+  `crates/rdra-ish-emit/src`, `core-root` is `crates/rdra-ish-core/src`, `syntax` is `crates/rdra-ish-syntax` and `lsp` is `crates/rdra-ish-lsp`. Code is cited by path and symbol, never by line. Any other path
+  (`proofs/`, `scripts/`, `.github/`, `.config/`) is from the repository root. A `::name`
   after a citation in the same cell or paragraph names a sibling of that citation's last item:
   an item of the same file, or of the same type or module when the citation names one
   (`core/explore/bfs.rs::Bfs::take`, `::resolve` names `Bfs::resolve` in that file).

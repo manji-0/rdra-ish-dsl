@@ -569,8 +569,9 @@ error into an error diagnostic (`RdraError::SyntaxError`). `verify`, `states`, `
 `csv`, `next`, `diagram` and `list` load the model with `cli/src/load.rs::load_clean` (the last
 two through `cli/src/session.rs::Session::load`), which refuses any error diagnostic ("model has
 errors; refusing to continue"). `check` stops before exploring ("the model did not load, so
-nothing was explored"), `refines` before checking, for its own model and for the one it refines
-("the model did not load, so nothing was checked", `cli/src/refines_cmd.rs::loaded`), and `lint`
+nothing was explored"), `refines` before checking, for its own model ("the model did not load, so nothing was
+checked") and for the one it refines ("the refined model <path> did not load"), both through
+`cli/src/refines_cmd.rs::loaded`, and `lint`
 lists the error and exits with a failure; beside the error it still prints its coverage score,
 its stage readiness and the findings it computes on the best-effort model
 (`core-root/lint/mod.rs::lint_issues`). `fmt` stops with the parse errors at the first file

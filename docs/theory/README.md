@@ -14,7 +14,8 @@ documents. Each statement points at the row of the [claims inventory](./claims.m
 states it with its evidence and tests. Code is cited by path and symbol, with the
 abbreviations of the [claims inventory](./claims.md#how-to-read-a-row): `core/` is
 `crates/rdra-ish-core/src/lifecycle/`, `cli/` is `crates/rdra-ish-cli/`, and `emit/` is
-`crates/rdra-ish-emit/src/`.
+`crates/rdra-ish-emit/src/`. Any other path (`proofs/`, `scripts/`, `.github/`) is from the
+repository root.
 
 ## What the verifier guarantees
 
