@@ -2176,7 +2176,8 @@ property ShippedAfterPaid
   holds, into one where it is present, leaves each column as it is. Columns are `Entity.column`
   or a bare column one entity owns. Without `.when`, the columns never change while present.
   `.when(p)` comes directly after `unchanged(...)`. A logical `@derived` column is rejected;
-  name the columns it reads.
+  name the columns it reads. A column the lifecycle holds no value of (a `String` without
+  `@null`) is `UnsupportedComparison`, as a comparison of it is.
 - `precedes(p, q)`: where the instance is present and `q` holds, `p` holds now or held earlier,
   possibly in other columns or, with `.along`, other entities. A latch remembers `p`: in TLA+ the
   Boolean `<Property>_seen` per instance (per tuple with several binders), set in `Init` and by

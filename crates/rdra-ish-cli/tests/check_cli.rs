@@ -536,6 +536,32 @@ property P always(Item.title != code)
     }
 }
 
+/// `unchanged` of a column with no var (a non-null String) is the same build error as a
+/// comparison of it, not a tool error.
+#[test]
+fn unchanged_of_a_column_with_no_var_reports_unsupported_comparison() {
+    const SRC: &str = r#"entity Item "i" {
+  id: Int @pk
+  title: String
+  st: Enum(a, b) @default(a)
+}
+usecase Add "a"
+usecase Go "g"
+creates(Add, Item)
+transitions(Go, Item.st, a -> b)
+property P unchanged(Item.title, Item.st).when(Item.st == b)
+"#;
+    for command in ["check", "verify"] {
+        let (code, stdout, stderr) =
+            run_on_source(&format!("unchanged-no-var-{command}"), SRC, &[command]);
+        let both = format!("{stdout}{stderr}");
+        assert_eq!(code, Some(1), "{command}: {both}");
+        assert!(both.contains("UnsupportedComparison"), "{command}: {both}");
+        assert!(both.contains("Item.title"), "{command}: {both}");
+        assert!(!both.contains("tool error"), "{command}: {both}");
+    }
+}
+
 /// `--buc` drops use cases, so whether a state is reached, a use case runs, or an instance
 /// gets stuck is not decided: the whole run's errors become `not checked:` lines.
 #[test]
