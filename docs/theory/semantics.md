@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -478,7 +478,7 @@ raiser writes nothing. The *candidates* of a tracked event are the entities that
 step of every raiser binds. Its *mark entities* are the candidates some handler reads.
 
 - **Latch.** The last step of every raiser sets `E._raised_Ev := true` on each of its
-  parameters on a mark entity `E`. It never waits for the handler.
+  parameters on a mark entity `E` other than a `Triggered` one. It never waits for the handler.
 - **Guard.** The first step of a handler `triggers(Ev, UC2)` is guarded by the latch on its
   own row of `E` when it has exactly one row of `E` that can be the raiser's. When it has
   such a row on no candidate, it binds one `Triggered` parameter (D7), on a candidate that
@@ -508,7 +508,7 @@ more, `::trigger_variants`). Then it takes the handler's edges in the list's ord
 each edge the entities the handler reads the mark on: for each it applies the event's raise
 on that entity to the last step of each raiser the scope keeps, as that step is at that
 moment, and gives the handler's step of that edge its guard and, where D11 asks for one, its
-`Triggered` parameter. Three things depend on that order (the open gap of claim
+`Triggered` parameter. One thing depends on that order (the open gap of claim
 [I1](./claims.md#0-the-build)):
 
 - **Copies.** Where a raiser's only step has copies and the build made
@@ -517,32 +517,12 @@ moment, and gives the handler's step of that edge its guard and, where D11 asks 
   entity only when some handler of the raised event that reads the mark on that entity comes
   before the raiser in that order, and every copy moves a counter only when the counted
   edge's own handler does.
-- **A `Triggered` row.** Where a raiser's only step (its last copy, when it has copies) has a
-  `Triggered` parameter on a mark entity of the event it raises, `::raise` sets the latch on
-  that parameter's row too when some handler of the raised event that reads the mark on that
-  entity comes after the raiser in that order, and on the step's other rows of the entity
-  alone when none does. A restriction that then keeps the raised
-  event's mark and drops the `Triggered` parameter, because the mark the parameter reads is
-  outside it ([cones.md](./cones.md#the-cone-of-a-seed)), panics
-  (`restrict.rs::renumber_by`): the command stops as a tool error and prints no verdict.
-- **Whether a counted edge counts.** The build refuses a counter for a counted edge, with
-  the error `UncountedTrigger`, when the edge's handler raises the event itself, or when the
-  last step of a raiser of the event has two parameters or more on an entity the edge's
-  handler reads the mark on (`build/events.rs::countable`). It reads that step when it
-  reaches the counted edge, as the step is at that moment, so a
-  raiser's `Triggered` parameter on the entity is among them when the handler comes after the
-  raiser in that order and not when it comes before. That order, and so the ids of the
-  events and of the use cases, then decides whether the model has that error, and so whether
-  `T_β(M)` is defined for it.
 
 A scope takes handlers out of that order and never reorders those it keeps: whether an event
 is tracked, its raisers, its candidates, and the candidates a kept handler reads the mark on
 are read on the whole model (D24). So a scope that leaves out
 the one handler that came before a raiser makes the scoped build depart where the whole build
-does not. For a raiser the scope leaves out, `build/events.rs::countable` reads the last step
-of the whole model's build without any
-`Triggered` parameter (`build/actions.rs::left_out_raisers_last`), so a scoped build can make
-the counter where the whole build reports `UncountedTrigger`. The scoped build also makes a
+does not. The scoped build also makes a
 latch or a counter only for an edge, and so only for a handler the scope keeps: a latch
 `E._raised_Ev` that only left-out handlers read is not in it, and a left-out
 handler's counted edge has no counter and no `EventOverflow` rule, where `T_β(M, σ)` has
@@ -617,8 +597,7 @@ the build departs from D11 (the paragraph after D11's clauses), a scope can make
 where the whole build does not: the scoped system then has other steps than `T_β(M, σ)`, and
 both an `ok` that `T_β(M, σ)` does not give and a finding it does not have are possible.
 Second, a scoped build reports no error of a left-out use case's actions, since it does not
-build them (`build/actions.rs::usecase_actions`), and can make a counter where the whole
-build reports `UncountedTrigger` (D11); so a scoped build can report no error where the
+build them (`build/actions.rs::usecase_actions`); so a scoped build can report no error where the
 whole build reports one. This document defines no `T_β(M, σ)` then, and nothing refuses the
 run: it prints verdicts, `in the selected scope`, of the system it built. Third, a scoped
 build has no counter and no `EventOverflow` rule for a counted edge whose handler is left out

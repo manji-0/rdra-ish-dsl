@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document proves, in prose, the soundness theorem of the local check
 (`proofs/lean/RdraIsh/Deep/Local.lean::check`, `LocalInit.lean::check_sound`), the check

@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₂ₐ`
 (`proofs/lean/RdraIsh/Deep/Local2.lean::check2`): when the check accepts a model of `Core₂ₐ` and

@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₁`
 (`Local1.lean::check1`), which [lean-deep-compile.md](../design/lean-deep-compile.md) states in

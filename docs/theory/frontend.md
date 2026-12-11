@@ -3,7 +3,7 @@
 <!-- derived-from ../language-reference.md -->
 <!-- derived-from ./claims.md#f-the-front-end -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document states what the front end guarantees, for rows F1 to F6 of the
 [claims inventory](./claims.md#f-the-front-end). The front end is what runs between the parser

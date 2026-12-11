@@ -6,7 +6,7 @@ terms before it uses them, states its guarantees as propositions, and says for e
 whether it rests on a proof, a mechanical check, a differential test, a targeted test, a
 run-time check, or an assumption.
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 It is the entry point: what the guarantees rest on; the residual risks; the known
 limitations; and a map of the documents. The guarantees, with their evidence and tests, are

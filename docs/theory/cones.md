@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `9206ab02`. In code citations,
+This document describes main at `fdbaca80`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -146,10 +146,7 @@ existence is outside `W`, a `Triggered` parameter whose mark is outside `W` (its
 it), and a parameter on an entity neither kept nor stubbed. A cone has no stub: by (C4) the
 parent of every owner in `W` has its existence in `W`. The renumbering of the parameters
 (`restrict.rs::drop_params`, `::renumber_by`) takes it that no kept guard or effect names a
-dropped parameter, and panics on one. One built system breaks that: where the build sets a latch on
-a handler's `Triggered` row (a departure from D11,
-[semantics.md](./semantics.md#d11)), a `W` that holds that latch and not the mark the
-parameter reads stops the command as a tool error.
+dropped parameter, and panics on one.
 
 **What every run checks of a cone.** `cone_check.rs::TransitionSystem::cone_faults` checks
 each cone `target_cone`, `property_cone` and `exact_target_cone` return: `σ ⊆ W`, (C1)–(C4)
