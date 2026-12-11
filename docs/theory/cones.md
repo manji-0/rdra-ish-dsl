@@ -1550,7 +1550,7 @@ random-graph test below, which also holds every worklist partition it builds to 
 
 **A9 to A14 and A16, A17.**
 
-- **A9** (worklist = sweeps): M (`Twin::Partition`, skipped above 2,500,000 states) and the test
+- **A9** (worklist = sweeps): M (`Twin::Partition`, in a `shadow` build skipped above 2,500,000 states) and the test
   `reduce/partition.rs::the_worklist_partition_is_the_partition_of_repeated_sweeps` on random graphs.
   No verdict rests on it: the certificate above checks the partition the worklist returns,
   so a worklist that returned another stable partition would cost states, not soundness, and an
