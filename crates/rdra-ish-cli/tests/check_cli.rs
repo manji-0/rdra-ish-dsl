@@ -604,6 +604,55 @@ transitions(Go, Item.st, a -> b)
     }
 }
 
+/// `unchanged` of a key column (one a relate's `.key(..)` adopts) reads the relate's owner
+/// var: `relinks` moves a Case to another Handler, which breaks it.
+#[test]
+fn unchanged_of_a_key_column_reads_its_owner() {
+    const MODEL: &str = r#"entity Handler "h" {
+  id: Int @pk
+  busy: Bool @default(false)
+}
+entity Case "c" {
+  id: Int @pk
+  handler_id: Int
+  status: Enum(new, assigned) @default(new)
+}
+relate(Case, Handler, N:1).key(handler_id)
+usecase MkH "mh"
+usecase OpenCase "o"
+usecase Reassign "r"
+creates(MkH, Handler)
+creates(OpenCase, Case)
+updates(Reassign, Handler)
+sets(Reassign, Handler.busy == true)
+"#;
+    let moved =
+        format!("{MODEL}relinks(Reassign, Case, Handler)\nproperty P unchanged(Case.handler_id)\n");
+    let (code, stdout, stderr) = run_on_source(
+        "unchanged-key-moved",
+        &moved,
+        &["verify", "--instance-count", "2"],
+    );
+    let both = format!("{stdout}{stderr}");
+    assert_eq!(code, Some(1), "{both}");
+    assert!(
+        both.contains("property P (BFS on its cone): violated"),
+        "{both}"
+    );
+    assert!(both.contains("Reassign"), "{both}");
+
+    // Without `relinks` nothing moves the Case.
+    let kept = format!("{MODEL}property P unchanged(Case.handler_id)\n");
+    let (code, stdout, stderr) = run_on_source(
+        "unchanged-key-kept",
+        &kept,
+        &["verify", "--instance-count", "2"],
+    );
+    let both = format!("{stdout}{stderr}");
+    assert_eq!(code, Some(0), "{both}");
+    assert!(both.contains("property P (BFS on its cone): ok"), "{both}");
+}
+
 /// `--buc` drops use cases, so whether a state is reached, a use case runs, or an instance
 /// gets stuck is not decided: the whole run's errors become `not checked:` lines.
 #[test]

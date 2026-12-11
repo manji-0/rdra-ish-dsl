@@ -314,3 +314,31 @@ fn a_property_on_a_column_with_no_variable_reads_alike_on_both_sides() {
         assert_eq!(line["propHolds"], json!(["P"]), "{formula}: {line}");
     }
 }
+
+/// `unchanged` of a key column: the build reads the relate's owner var, with no error, and the
+/// reference leaves the property out, since Lean's `unchanged` names columns only. (The
+/// reference refuses `relinks`, so the model moves no key; `check_cli` checks a move breaks it.)
+#[test]
+fn unchanged_of_a_key_column_is_left_out_of_the_deep_model() {
+    let src = "entity Handler \"h\" {\n  id: Int @pk\n}\n\
+               entity Case \"c\" {\n  id: Int @pk\n  handler_id: Int\n}\n\
+               relate(Case, Handler, N:1).key(handler_id)\n\
+               usecase MkH \"mh\"\nusecase Open \"o\"\n\
+               creates(MkH, Handler)\ncreates(Open, Case)\n\
+               property P unchanged(Case.handler_id)\n";
+    let model = try_model(src).expect("the model builds");
+    let b = bounds(2, 1);
+    let built = TransitionSystem::build(&model, b.clone(), &Scope::ALL);
+    assert!(
+        !(built.diags.iter()).any(|d| d.diag.severity() == Severity::Error),
+        "{:?}",
+        built.diags
+    );
+    let slots = |id: &str| usize::from(b.of(id).get());
+    let r = RefModel::read(&model, slots, i64::from(b.int_max)).expect("in the subset");
+    let out = r.props_left_out(&model);
+    assert!(
+        matches!(out.as_slice(), [(name, why)] if name == "P" && why.contains("key column")),
+        "{out:?}"
+    );
+}

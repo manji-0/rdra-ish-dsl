@@ -2187,7 +2187,9 @@ property ShippedAfterPaid
   `@null`, or an `Int`, `Money` or `Decimal` column without `@null` that nothing writes or
   compares as a number) is one no use case writes, so it never changes and `unchanged` of it
   holds. A column a `drives(..)` comparison reads is the exception: the `drives` moves its
-  value, so naming it is `UnsupportedComparison`, as a comparison of it is.
+  value, so naming it is `UnsupportedComparison`, as a comparison of it is. A key column a
+  relate's `.key(..)` adopts reads the relate's owner: `unchanged(Case.handler_id)` breaks at a
+  `relinks` step that moves the Case to another Handler.
 - `precedes(p, q)`: where the instance is present and `q` holds, `p` holds now or held earlier,
   possibly in other columns or, with `.along`, other entities. A latch remembers `p`: in TLA+ the
   Boolean `<Property>_seen` per instance (per tuple with several binders), set in `Init` and by
