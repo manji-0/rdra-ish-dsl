@@ -480,6 +480,39 @@ fn an_entity_scope_defers_an_error_outside_its_cones() {
     assert!(String::from_utf8_lossy(&states.stdout).starts_with("Entity: Order "));
 }
 
+/// A column past a byte has no var, and its `DomainTooLarge` error says why (claim F4). Under
+/// `--entity A` that error is outside A's cones and deferred: it still counts as the build's
+/// error, so the read of B.n with no var is not a tool error.
+#[test]
+fn an_entity_scope_defers_a_domain_too_large_column_a_rule_reads() {
+    const SRC: &str = r#"actor Clerk "Clerk"
+entity A "A" {
+  id: Int @pk
+  status: Enum(open "Open", done "Done")
+}
+entity B "B" {
+  id: Int @pk
+  n: Int @null
+}
+usecase Close "Close"
+performs(Clerk, Close)
+transitions(Close, A.status, open -> done)
+forbidden(B, n == 4)
+"#;
+    let deferred = "\n  deferred error[DomainTooLarge_B_n]: B: n takes 257 values";
+    for command in ["check", "verify"] {
+        // `check` reports on stderr, `verify` on stdout.
+        let (code, stdout, stderr) = run_on_source(
+            &format!("deferred-domain-{command}"),
+            SRC,
+            &[command, "--int-range-max", "255", "--entity", "A"],
+        );
+        let both = format!("{stdout}{stderr}");
+        assert_eq!(code, Some(0), "{command}: {both}");
+        assert!(both.contains(deferred), "{command}: {both}");
+    }
+}
+
 /// `--buc` drops use cases, so whether a state is reached, a use case runs, or an instance
 /// gets stuck is not decided: the whole run's errors become `not checked:` lines.
 #[test]
