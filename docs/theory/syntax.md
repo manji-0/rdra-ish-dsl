@@ -172,7 +172,8 @@ each is safe:
 - `formula`: the formula words are identifiers, distinct from each other, and each is followed by
   `(`.
 - `unchanged`'s own `.when(...)` is read before a property's chain, so a property `unchanged(..)`
-  followed by `.when(p)` is the formula's condition, never a chain call.
+  followed by `.when(p)`, with `p` a logical expression, is the formula's condition, never a
+  chain call; a `.when(...)` whose argument is no logical expression is read as a chain call.
 
 Claim S4's test checks the order mechanically: a production that an earlier alternative shadowed
 would print to text that parses back to another AST.
@@ -325,7 +326,8 @@ An expression that would pass the limit is a syntax error at the expression, so 
   - An error a `validate` emits travels with its output: `then`, `repeated`, `or_not`, `choice`
     and the recoveries keep it with the value they return. `or` is the exception: when its first
     arm succeeds with errors, it also tries the second, and takes the second if that one
-    succeeds with fewer errors, or with as many and its last error further along (chumsky's
+    succeeds with fewer errors, or with as many and its last error further along, or, those
+    being equal, with its furthest expected alternative further along (chumsky's
     `combinator.rs`, `Or`).
 - **C2 (stack).** chumsky's `stacker` feature is on; the workspace `Cargo.toml` names it so that it stays on.
   With it, each entry into a `recursive` parser goes through `stacker::maybe_grow(1 MiB, 1 MiB)`,
