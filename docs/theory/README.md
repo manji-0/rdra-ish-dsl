@@ -6,7 +6,7 @@ terms before it uses them, states its guarantees as propositions, and says for e
 whether it rests on a proof, a mechanical check, a differential test, a run-time check, or
 an assumption.
 
-This document describes main at `f2142bad`.
+This document describes main at `d486ab7e`.
 
 It is the entry point: what the verifier guarantees, engine by engine; what those guarantees
 rest on; what every run checks; the residual risks; the known limitations; and a map of the

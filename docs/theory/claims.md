@@ -2,7 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `f2142bad`.
+This document describes main at `d486ab7e`.
 
 The table lists every guarantee the verification tools make or the notes in `docs/` claim,
 one per row. It is the skeleton of the theme documents: each row names the theme that owns
