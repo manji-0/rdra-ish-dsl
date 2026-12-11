@@ -581,7 +581,7 @@ pub(crate) struct DiagramArgs {
     /// business, information, condition, er, screen, event, and state index diagrams, each
     /// BUC's usecase, robustness, flow, and sequence diagrams, and each entity's state
     /// models, as `<kind>.mmd` and `<kind>__<id>.mmd`. A diagram with nothing to draw is
-    /// left out. --kind is not read. Not together with --buc, --usecase, --entity, --actor,
+    /// left out. --kind is not read. Not together with --buc, --usecase, --entity, --actor, --event,
     /// --node-kind, or --edge-kind.
     #[arg(long)]
     pub(crate) all: bool,
@@ -593,9 +593,13 @@ pub(crate) struct DiagramArgs {
     /// Applies to all diagram kinds.
     #[arg(long)]
     pub(crate) buc: Vec<String>,
+    /// Draw the event chains starting at these event IDs, including downstream triggers.
+    /// Repeatable. Applies to all diagram kinds.
+    #[arg(long)]
+    pub(crate) event: Vec<String>,
     /// Draw only these use cases (by id); repeatable. Applies to --kind usecase, robustness, and
-    /// sequence (which takes exactly one, or --buc for a BUC's use cases in order). One of
-    /// --buc, --usecase, --entity, and --actor at a time.
+    /// sequence (which takes exactly one, or --buc or --event for a chain of use cases).
+    /// One of --buc, --event, --usecase, --entity, and --actor at a time.
     #[arg(long)]
     pub(crate) usecase: Vec<String>,
     /// Draw by entity (by id); repeatable. --kind state: these entities' state models, every
@@ -763,7 +767,7 @@ pub(crate) enum DiagramKind {
     Robustness,
     /// シーケンス図: one use case in order, from the starter through the guards, the entity
     /// writes, and the events it raises. Takes one --usecase, or --buc for the BUC's use
-    /// cases one after another
+    /// cases one after another, or --event for an event chain in causal order
     Sequence,
     /// 業務フロー: each flow with its steps in order, their branches, exceptions, and
     /// repeats, what each step covers, and a lane per actor when steps are performed

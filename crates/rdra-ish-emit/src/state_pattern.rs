@@ -1,6 +1,7 @@
 //! 状態パターン出力エミッタ（table / CSV / JSON）。
 
 use crate::{EmitError, Emitter, Scope, View};
+use rdra_ish_core::model::NodeRef;
 use rdra_ish_core::{
     lifecycle::{
         derive_states, label_prefix, ActionOrigin, AxisKind, Caps, Change, EntityStateResult,
@@ -15,6 +16,21 @@ use rdra_ish_core::{
 fn derive_views(model: &SemanticModel, view: &View, caps: Caps) -> Vec<EntityStateResult> {
     let scope = match &view.scope {
         Scope::Bucs(ids) => SystemScope::from_bucs(ids),
+        Scope::Events(ids) => {
+            let reachable = rdra_ish_core::reachable_from_events(model, ids);
+            let entities: Vec<_> = model
+                .entities
+                .keys()
+                .filter(|key| reachable.contains(&NodeRef::Entity(*key)))
+                .collect();
+            if entities.is_empty() {
+                return Vec::new();
+            }
+            SystemScope {
+                entities,
+                ..SystemScope::ALL
+            }
+        }
         Scope::Whole | Scope::UseCases(_) => SystemScope::ALL,
     };
     derive_states(model, &scope, caps).views

@@ -5,7 +5,8 @@
 
 use super::{omitted_linked_kinds, render_edges, GraphEdge};
 use crate::diagram_common::{
-    class_defs, contract_id, edge_label, node_line, push_desc, quote, Diagram, Header,
+    class_defs, contract_id, edge_label, node_line, push_desc, quote, reachable_for_scope, Diagram,
+    Header,
 };
 use crate::{EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::{NodeRef, RelKind, SemanticModel};
@@ -17,33 +18,75 @@ pub struct ScreenMermaidEmitter;
 /// The label of a dashed edge: the order of the work, not a move the UI offers.
 const BUSINESS_ORDER: &str = "業務上の順番";
 
-/// The screens and steps `--buc` keeps: the screens the BUCs' use cases display and the steps
-/// of their flows. `None` keeps everything.
-fn scoped(model: &SemanticModel, scope: &Scope) -> Option<(HashSet<NodeRef>, HashSet<NodeRef>)> {
-    let Scope::Bucs(ids) = scope else {
-        return None;
-    };
-    let bucs: Vec<NodeRef> = model
-        .bucs
-        .iter()
-        .filter(|(_, buc)| ids.contains(&buc.id))
-        .map(|(key, _)| NodeRef::Buc(key))
-        .collect();
-    let (usecases, steps) = buc_members(model, &bucs);
-    let screens = model
-        .relations
-        .iter()
-        .filter(|rel| rel.kind == RelKind::Displays && usecases.contains(&rel.from))
-        .map(|rel| rel.to.clone())
-        .collect();
-    Some((screens, steps.into_iter().collect()))
+struct ScreenScope {
+    screens: HashSet<NodeRef>,
+    steps: HashSet<NodeRef>,
+    usecases: Option<HashSet<NodeRef>>,
+}
+
+fn scoped(model: &SemanticModel, scope: &Scope) -> Option<ScreenScope> {
+    match scope {
+        Scope::Bucs(ids) => {
+            let bucs: Vec<NodeRef> = model
+                .bucs
+                .iter()
+                .filter(|(_, buc)| ids.contains(&buc.id))
+                .map(|(key, _)| NodeRef::Buc(key))
+                .collect();
+            let (usecases, steps) = buc_members(model, &bucs);
+            let screens = model
+                .relations
+                .iter()
+                .filter(|rel| rel.kind == RelKind::Displays && usecases.contains(&rel.from))
+                .map(|rel| rel.to.clone())
+                .collect();
+            Some(ScreenScope {
+                screens,
+                steps: steps.into_iter().collect(),
+                usecases: None,
+            })
+        }
+        Scope::Events(_) => {
+            let reachable = reachable_for_scope(model, scope);
+            let screens = model
+                .screens
+                .keys()
+                .map(NodeRef::Screen)
+                .filter(|node| reachable.contains(node))
+                .collect();
+            let steps = model
+                .steps
+                .keys()
+                .map(NodeRef::Step)
+                .filter(|node| reachable.contains(node))
+                .collect();
+            let usecases = model
+                .use_cases
+                .keys()
+                .map(NodeRef::UseCase)
+                .filter(|node| reachable.contains(node))
+                .collect();
+            Some(ScreenScope {
+                screens,
+                steps,
+                usecases: Some(usecases),
+            })
+        }
+        Scope::Whole | Scope::UseCases(_) => None,
+    }
 }
 
 impl Emitter for ScreenMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
         let scope = scoped(model, &view.scope);
-        let visible = |node: &NodeRef| scope.as_ref().is_none_or(|(s, _)| s.contains(node));
-        let step_kept = |node: &NodeRef| scope.as_ref().is_none_or(|(_, s)| s.contains(node));
+        let visible = |node: &NodeRef| scope.as_ref().is_none_or(|s| s.screens.contains(node));
+        let step_kept = |node: &NodeRef| scope.as_ref().is_none_or(|s| s.steps.contains(node));
+        let via_kept = |node: &NodeRef| {
+            scope
+                .as_ref()
+                .and_then(|s| s.usecases.as_ref())
+                .is_none_or(|ucs| ucs.contains(node))
+        };
 
         let mut screens: Vec<(String, NodeRef)> = model
             .screens
@@ -69,14 +112,14 @@ impl Emitter for ScreenMermaidEmitter {
                 NodeRef::Screen(navigation.from),
                 NodeRef::Screen(navigation.to),
             );
-            if !visible(&from) || !visible(&to) {
+            let via = navigation.via.map(NodeRef::UseCase);
+            if !visible(&from) || !visible(&to) || via.as_ref().is_some_and(|uc| !via_kept(uc)) {
                 continue;
             }
             let (Some(from), Some(to)) = (contract_id(model, &from), contract_id(model, &to))
             else {
                 continue;
             };
-            let via = navigation.via.map(NodeRef::UseCase);
             let label = match via.as_ref().and_then(|uc| model.node_label(uc)) {
                 Some(label) => edge_label(label),
                 None => "navigates".to_string(),

@@ -4,9 +4,11 @@
 
 use super::{declare, kinds_by_layer, omitted_linked_kinds, render_edges, GraphEdge};
 use crate::diagram_common::{
-    class_defs, contract_id, edge_label, push_desc, quote, Diagram, Header,
+    class_defs, contract_id, edge_label, push_desc, quote, reachable_for_scope, Diagram, Header,
+    NodeScope,
 };
 use crate::{collect_object_graph_nodes, EmitError, Emitter, Scope, View};
+use rdra_ish_core::business_flow::buc_use_cases;
 use rdra_ish_core::model::{NodeRef, RelKind, SemanticModel};
 use rdra_ish_core::{buc_handoffs, buc_members};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -14,13 +16,14 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 pub struct BusinessMermaidEmitter;
 
 /// The BUCs of the scope, sorted by id: every one, or the named ones.
-fn scoped_bucs(model: &SemanticModel, scope: &Scope) -> Vec<NodeRef> {
+fn scoped_bucs(model: &SemanticModel, scope: &Scope, reachable: &NodeScope) -> Vec<NodeRef> {
     collect_object_graph_nodes(model, &|node| {
         matches!(node, NodeRef::Buc(_))
             && match scope {
                 Scope::Bucs(ids) => model
                     .node_id(node)
                     .is_some_and(|id| ids.iter().any(|w| w == id)),
+                Scope::Events(_) => reachable.contains(node),
                 Scope::Whole | Scope::UseCases(_) => true,
             }
     })
@@ -38,16 +41,32 @@ fn businesses_of(model: &SemanticModel, buc: &NodeRef) -> Vec<NodeRef> {
 
 impl Emitter for BusinessMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
-        let named = scoped_bucs(model, &view.scope);
+        let reachable = match view.scope {
+            Scope::Events(_) => reachable_for_scope(model, &view.scope),
+            Scope::Whole | Scope::UseCases(_) | Scope::Bucs(_) => NodeScope::All,
+        };
+        let named = scoped_bucs(model, &view.scope, &reachable);
         let handoffs: Vec<_> = buc_handoffs(model)
             .into_iter()
-            .filter(|h| {
-                matches!(view.scope, Scope::Whole | Scope::UseCases(_))
-                    || named.contains(&NodeRef::Buc(h.from))
-                    || named.contains(&NodeRef::Buc(h.to))
+            .filter(|h| match view.scope {
+                Scope::Whole | Scope::UseCases(_) => true,
+                Scope::Bucs(_) => {
+                    named.contains(&NodeRef::Buc(h.from)) || named.contains(&NodeRef::Buc(h.to))
+                }
+                Scope::Events(_) => {
+                    reachable.contains(&NodeRef::Event(h.event))
+                        && named.contains(&NodeRef::Buc(h.from))
+                        && named.contains(&NodeRef::Buc(h.to))
+                        && model.relations.iter().any(|rel| {
+                            rel.kind == RelKind::Raises
+                                && rel.to == NodeRef::Event(h.event)
+                                && reachable.contains(&rel.from)
+                                && matches!(rel.from, NodeRef::UseCase(key)
+                                if buc_use_cases(model, h.from).contains(&key))
+                        })
+                }
             })
             .collect();
-        // A scope draws the named BUCs and the BUCs they hand off to or from.
         let neighbours: Vec<NodeRef> = handoffs
             .iter()
             .flat_map(|h| [NodeRef::Buc(h.from), NodeRef::Buc(h.to)])

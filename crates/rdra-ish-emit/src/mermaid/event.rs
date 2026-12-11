@@ -5,6 +5,7 @@ use crate::diagram_common::{
     Header, NodeScope,
 };
 use crate::{EmitError, Emitter, Scope, View};
+use rdra_ish_core::business_flow::buc_use_cases;
 use rdra_ish_core::model::{
     BucKey, EventKey, ExtSystemKey, NodeRef, Raiser, SemanticModel, TimerKey, UseCaseKey,
 };
@@ -77,6 +78,9 @@ pub(super) fn render_event_flows(
     let mut declared = Declared::default();
     for flow in &rdra_ish_core::collect_event_flows(model) {
         render_event_flow(out, &mut declared, model, &reachable, flow);
+        if matches!(scope, Scope::Events(_)) && reachable.contains(&NodeRef::Event(flow.event)) {
+            render_buc_members(out, &mut declared, model, flow);
+        }
     }
     for timer_flow in rdra_ish_core::collect_timer_flows(model) {
         render_timer_flow(out, &mut declared, model, &reachable, &timer_flow);
@@ -89,6 +93,35 @@ fn by_id<K: Copy>(keys: &[K], id: impl Fn(K) -> Option<String>) -> Vec<K> {
     let mut keys = keys.to_vec();
     keys.sort_by_key(|&key| id(key).unwrap_or_default());
     keys
+}
+
+fn render_buc_members(
+    out: &mut String,
+    declared: &mut Declared,
+    model: &SemanticModel,
+    flow: &EventFlow,
+) {
+    let Some(event) = contract_id(model, &NodeRef::Event(flow.event)) else {
+        return;
+    };
+    let mut drawn: HashSet<_> = flow.triggers_ucs.iter().copied().collect();
+    for buc in by_id(&flow.triggers_bucs, |k| {
+        contract_id(model, &NodeRef::Buc(k))
+    }) {
+        let Some(via) = contract_id(model, &NodeRef::Buc(buc)) else {
+            continue;
+        };
+        let use_cases = buc_use_cases(model, buc);
+        for uc in by_id(&use_cases, |k| contract_id(model, &NodeRef::UseCase(k))) {
+            if !drawn.insert(uc) {
+                continue;
+            }
+            if let Some(target) = declare_flow_node(out, declared, model, FlowNode::UseCase(uc)) {
+                out.push_str(&association(&event, "triggers", &target));
+                out.push_str(&format!("  %% derived {event} -> {target} via {via}\n"));
+            }
+        }
+    }
 }
 
 pub(super) fn render_event_flow(

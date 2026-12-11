@@ -1313,8 +1313,9 @@ form, so `fmt --write` migrates it; a removed form is a parse error. The layout:
 Write one RDRA diagram as Mermaid text (`.mmd`).
 
 ```
-rdra-ish diagram <INPUTS...> [--kind <KIND>] [--buc <ID>]... [--usecase <ID>]... [--entity <ID>]...
-                 [--actor <ID>]... [--node-kind <KIND>]... [--edge-kind <KIND>]...
+rdra-ish diagram <INPUTS...> [--kind <KIND>] [--buc <ID>]... [--event <ID>]...
+                 [--usecase <ID>]... [--entity <ID>]... [--actor <ID>]...
+                 [--node-kind <KIND>]... [--edge-kind <KIND>]...
                  [--title] [--legend] [--format mermaid] [-o <OUT>]
 rdra-ish diagram <INPUTS...> --all [--title] [--legend] -o <DIR>
 ```
@@ -1329,7 +1330,8 @@ direction mean nothing beyond the tag.
 |---|---|---|
 | `--kind <KIND>` | `rdra` | One of the [kinds](#kinds). |
 | `--buc <ID>` | whole model | Draw what the BUCs reach, the union over every id; repeatable; every kind. The [kinds](#kinds) table says what each keeps. |
-| `--usecase <ID>` | whole model | Draw these use cases; repeatable. `usecase`, `robustness`, and `sequence` (which needs exactly one, or `--buc`). |
+| `--event <ID>` | whole model | Draw the causal chains starting at the named events; repeatable; every kind. |
+| `--usecase <ID>` | whole model | Draw these use cases; repeatable. `usecase`, `robustness`, and `sequence` (which needs exactly one, `--buc`, or `--event`). |
 | `--entity <ID>` | whole model | Repeatable. `state`: these entities' state models, every lifecycle column, whole (an entity with none is an error). `er`, `information`: these entities and those a `relate` joins to them. `usecase`, `robustness`: the use cases that read or write them, through an API included. |
 | `--actor <ID>` | whole model | The use cases the actors perform, directly or through a BUC; repeatable. `usecase` and `robustness`; an actor that performs no use case is an error. |
 | `--node-kind <KIND>` | all | `rdra` only: draw only these node kinds (`actor`, `buc`, `usecase`, `entity`, ...); repeatable. Alias `--kind-filter`. |
@@ -1340,9 +1342,17 @@ direction mean nothing beyond the tag.
 | `--format` | `mermaid` | The only format. Render with `mmdc` or any Mermaid tool for an image. |
 | `-o`, `--out <OUT>` | stdout | The output file. The extension is always `.mmd`: `-o out` writes `out.mmd`, `-o x.foo` writes `x.mmd`, `-o d.tar.gz` writes `d.tar.mmd`. With `--all`, the directory. |
 
-`--usecase`, `--entity`, `--actor`, and `--buc` go one at a time, except where the table
-pairs them. An unknown id is an error. `--node-kind` and `--edge-kind` hide nodes and the
-edges whose ends are hidden; the `omitted:` line names what they hid.
+Use only one of `--buc`, `--event`, `--usecase`, `--entity`, and `--actor` at a time.
+Do not combine a scope with `--all`. An unknown id is an error. `--node-kind` and `--edge-kind`
+hide nodes and the edges whose ends are hidden; the `omitted:` line names what they hid.
+
+An event scope includes the direct raisers of the selected events. It follows each event's
+`triggers`, including the use cases of a triggered BUC, then follows the events those use
+cases raise. A BUC that only contains a reached use case provides context without adding its
+other use cases. `er` and `information` draw the entities the chain touches without
+following `relate` links to other entities. `sequence` numbers the seed raisers first, then
+the triggered use cases in successive waves, sorted by id within each wave. `state` draws each
+state model a use case in the chain moves, with all its transitions.
 
 **Removed values** fail (exit 2) with the replacement: `--kind boundaryless-graph`,
 `business-area`, `technical-area`, `diff`, `event-flow`; `--format puml`, `svg`, `png`.
@@ -1378,7 +1388,7 @@ Each kind is one RDRA 3.0 diagram, or `rdra`, the base graph of every element an
 | `screen` | 画面遷移図 | Each screen; a solid edge per `navigates`, labelled with its `.via` use case; where none is declared, a dashed `業務上の順番` edge between the screens of consecutive steps in one actor's lane | Use cases, fields, entities as nodes | The screens the BUCs' use cases display, and the order of the BUCs' flows |
 | `information` | 情報モデル | Entities with their `relate` links, state models, and the variations their columns take | Columns (`er`), use cases | The entities `er` draws for the BUCs |
 | `condition` | バリエーション・条件 | Each condition with the variations and state models it combines and what it applies to; each variation with its values | Entities (a state model stands for its column) | The conditions on the BUCs' use cases and their APIs, and what they combine |
-| `state` | 状態モデル | Without a scope, an index of state models. With `--entity` or `--buc`, each state model whole, coloured by the lifecycle check | `Enum` columns no `transitions` drive (`omitted:`) | Each state model one of the BUCs' use cases moves |
+| `state` | 状態モデル | Without a scope, an index of state models. With `--entity`, `--buc`, or `--event`, each state model whole, coloured by the lifecycle check | `Enum` columns no `transitions` drive (`omitted:`) | Each state model one of the BUCs' use cases moves |
 | `event` | システム間連携（イベント） | `raises` and `triggers` between use cases, BUCs, external systems, events, and timers | States and transitions | The events reachable from the BUCs and their links |
 | `er` | (RDRASpec logical data model) | Entities with columns and `relate` cardinality, as an `erDiagram` | Variation values and state models (column types only) | The entities reachable from the BUCs |
 
@@ -1500,7 +1510,8 @@ Each kind is one RDRA 3.0 diagram, or `rdra`, the base graph of every element an
 - **`event`.** Node ids `event__`, `usecase__`, `buc__`, `extsystem__`, `timer__`. Prints the
   event-integrity warnings (never raised, raised but never consumed, triggers a use case in no
   BUC); `outbox(Event)` silences the second. `%% omitted: state transitions` says a drawn use
-  case drives one.
+  case drives one. With `--event`, a trigger to a BUC also draws derived trigger edges to
+  the BUC's use cases. A `%% derived` line names the BUC.
 - **`er`.** The header only, then the `erDiagram`, whose entity names stay the DSL ids.
   `export --kind mermaid-er` writes the same text without `model=` in the header.
 
@@ -1539,7 +1550,7 @@ flowchart LR
   classDef actor fill:#ffe3e3,stroke:#c92a2a,color:#000;
 ```
 
-- **Header.** `scope` is `whole`, `buc:<id>[,<id>]`, `usecase:<id>[,<id>]` (also what
+- **Header.** `scope` is `whole`, `buc:<id>[,<id>]`, `event:<id>[,<id>]`, `usecase:<id>[,<id>]` (also what
   `--entity` or `--actor` keeps in `usecase` and `robustness`), or `entity:<id>[,<id>]`
   (`--entity` in `state`, `er`, `information`). `model` is the inputs as given. `layers:` (in
   `rdra` and `usecase`) and `kinds:` list only what the body draws. `omitted:` names the node

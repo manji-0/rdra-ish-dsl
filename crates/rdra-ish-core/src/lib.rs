@@ -89,7 +89,8 @@ pub use project::{
 };
 pub use publication::publication_diagnostics;
 pub use resolver::{
-    build_merged_model, reachable_from_bucs, resolve, resolve_overlaid, ResolvedProgram,
+    build_merged_model, event_chain_use_case_keys, event_chain_use_cases, reachable_from_bucs,
+    reachable_from_event_keys, reachable_from_events, resolve, resolve_overlaid, ResolvedProgram,
 };
 pub use rules::{business_rules, BusinessRule};
 pub use screen_flow::{business_order, screen_navigations, BusinessOrder, Navigation};
