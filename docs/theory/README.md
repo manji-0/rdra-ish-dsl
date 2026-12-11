@@ -103,7 +103,8 @@ A31).
 
 - An exact cone decides what the whole system decides, and a trace lifts (A1). A cone that
   frees slots or leaves a raised mark out over-approximates: its `ok` is sound, and its
-  counterexample counts only once a refined or exact cone vouches for it (A2, A6, A28).
+  counterexample counts only once a refined or exact cone vouches for it, or, for a property,
+  once the whole model decides it (A2, A6, A28).
   `can_reach` cones are exact, and entity cones are exact for marks and can still free slots
   (A2, A7). An entity cone that frees slots reads the system in which the freed entity never runs
   out of slots, so a finding `T_β(M)` has only because that entity has no slot left, such as
@@ -428,20 +429,21 @@ documents arrive at them from their own side.
    checks of their own (`havoc_faults`, A29; `lemma6_faults`, A11). The check of the cones shares the actions' read and write sets
    (`plain_reads`, `mark_reads`, `copy_reads`, `action_writes`, `pred_reads`) with the
    choice, so a fault in those is still common-mode. Outside the interpreter's subset, and
-   for those sets, the property-cone ladder, the `Reduction`, and that shared renaming, only
-   hand-written expectations, such as the engine corpus's `expect` lines, see such a fault,
-   and only on the models they name (T7).
+   for those sets, the property-cone ladder and that shared renaming, only hand-written
+   expectations, such as the engine corpus's `expect` lines, see such a fault, and only on the
+   models they name (T7); a wrong `Reduction` is also seen by the random models run reduced
+   against unreduced (T9) and by the run-time checks of the split and the partition (A8 to A12).
 2. **No run-time check of an `ok` or a `proved` as such.** A counterexample is checked
    before it prints (N16); a `proved` and a safety `ok` only in part. A `proved` is held to
    the states in hand: every formula of the kept set K (the proved rules and the kept lemmas)
    must hold on the states the miner's runs stored, natively, and, as encoded, by `eval_in`
    on every state the one-instance step check reaches; and only a proof whose every formula of K was read on
    some state decides a cone stopped at the memory limit (`core/prove/explored.rs`,
-   `core/prove/encode/step_tv.rs`, B16). That shows no formula of K false on a state the explorer
-   reached. At one instance per entity K is also held inductive on every state where it holds,
-   reached or not, where the enumeration of `core/prove/encode/inductive_tv.rs` finishes under its
-   cap. Past one instance it does not show K inductive: a `proved` that is wrong only at more
-   rows than one instance, or at one instance where the enumeration did not finish, still rests on z3's
+   `core/prove/encode/step_tv.rs`, B16). That shows no formula of K false on a state those checks read,
+   under their caps. At one instance per entity K is also held inductive on every state where it holds,
+   reached or not, where the enumeration of `core/prove/encode/inductive_tv.rs` runs (an unreduced system of at
+   most 2^16 initial states), finishes under its cap and finds no move that escapes the encoding. Past one instance it does not show K inductive: a `proved` that is wrong only at more
+   rows than one instance, or at one instance where the enumeration did not run or finish or met an escape, still rests on z3's
    `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
    read from a complete run of a safety cone or of its value-classes rewrite, plain or reduced and not up to symmetry, of at most 2^20 states and
    2^24 moves, is: every such run of `verify` holds its stored states to a closure check that reads neither
@@ -467,7 +469,8 @@ documents arrive at them from their own side.
    causes of a wrong one that
    are known are refused or checked in every run (see
    [What every run checks](#what-every-run-checks)). A fault of another kind that gives a
-   wrong `ok` or `proved` passes unnoticed in the run, but for a `proved` that rests on an
+   wrong `ok` or `proved` passes unnoticed in the run, but for a `proved` that a state the kept-set checks read
+   shows false, that the enumeration at one instance shows not inductive, or that rests on an
    encoding that loses a native step at one instance on the moves the proof's step check
    reaches. The evidence against it is offline:
    the corpus, the reference interpreter, and the differential tests, which run with overflow
