@@ -70,7 +70,9 @@ to N23).
 - Liveness under weak fairness by fair strongly connected components (N9); on a stopped
   graph only a counterexample decides (N10); up to symmetry, the same verdict as the plain
   run (N12).
-- A cap or the budget gives `not decided`, never `ok` (N15, A24). A vacuity warning never
+- A run a cap or the budget stops gives `not decided` for the checks it leaves open, never
+  `ok`; a proof (B16) or the value classes (A31) may still decide its cone, and the cone's
+  line says which (N15, A24). A vacuity warning never
   changes a verdict (N18).
 - Every printed counterexample replays through the step relation of its run before it
   prints; one that does not is a tool error, never a counterexample (N11, N13, N16, A16).
