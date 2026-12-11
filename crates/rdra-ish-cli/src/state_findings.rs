@@ -1054,7 +1054,7 @@ pub(crate) fn state_diag_message(diag: &StateDiag) -> String {
             column, variant
         ),
         StateDiag::ConflictingEffects { usecase, column, .. } => format!(
-            "usecase '{}' assigns conflicting effects to column '{}'; a `sets` is not a choice: keep one value, or split the use case per value (for an Enum lifecycle column, several `transitions` arms from one state are a choice)",
+            "usecase '{}' assigns conflicting effects to column '{}'; a `sets` is not a choice: keep one value, or split the use case per value (for an Enum lifecycle column, several `transitions` arms from one state are a choice); a use case that deletes a row writes none of its columns, since the delete resets them to base: drop the write, or guard the delete with a condition (`applies_to`) instead of a `transitions` arm",
             usecase, column
         ),
         StateDiag::DoubleModeledEnum { column, .. } => format!(

@@ -243,7 +243,10 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 - A parent with a `@soft_delete` column draws neither warning: it is marked, so no SQL action
   fires.
 - **A deleted row keeps its keys.** Its columns reset to their base values and each key still
-  names its parent. Only a later step that binds the deleted row reads the key: a step of a
+  names its parent. A use case that deletes a row writes none of its columns: a `sets`,
+  `transitions` arm, `chooses`, or `drives` of the deleted row is `ConflictingEffects`. To delete only
+  from some state, guard the use case with a condition (`holds(C, Item.st == closed)`,
+  `applies_to(C, UC)`). Only a later step that binds the deleted row reads the key: a step of a
   split use case whose earlier step deleted it (see [Runs of a split use case](./state-derivation.md#runs)).
   The native checker, z3, and the TLA+ export read it the same way.
 
@@ -1677,7 +1680,8 @@ stored. The origin is a use case; an event is `TypeMismatch`, naming `scripts/mi
 - A comparison (`Stock.stock < selling`, `Order.status != paid`) or a bare column (`status ==
   paid`) sets nothing: `SetsNoEffect`, whose hint names `drives`. A set membership is
   `EffectMembership`: a use case leaves one value.
-- A use case leaves one value per column: two values are `ConflictingEffects`. A `sets` of a
+- A use case leaves one value per column: two values are `ConflictingEffects`, and so is a
+  `sets` of a row the use case deletes (its columns reset to base). A `sets` of a
   lifecycle column by a use case that does not create the entity is `DoubleModeledEnum`; the
   creating use case's `sets` is the start state.
 
@@ -1701,7 +1705,7 @@ step already binds for `F`, read as a `holds` atom on `F` is ([Actions](./state-
 | `UnboundCopySource` | Any other source: an entity the use case does not write that is not the target's parent; a child of the target; an entity written in a later group (order the `invokes` lines); the parent of a child created unlinked. The copy is not applied. |
 | `SetsCopyMismatch` | The two columns are not one `Enum` (same values), one variation, two `Bool`, two of `Int` / `Money` / `Decimal`, two of `Date` / `DateTime`, or two `@null` `String`; a nullable source with a non-null target; a `@derived` source. |
 | `SetsNoEffect` | `!=`, or a bare right-hand side (`E.qty == limit`). |
-| `ConflictingEffects` | A copy and a literal of one column, two copies from different columns, or a copy into a row the use case deletes. |
+| `ConflictingEffects` | A copy and a literal of one column, two copies from different columns, or a copy into a row the use case deletes ([A deleted row keeps its keys](#deleting-a-parent)). |
 | `ChoosesAndSets` | A copy and a `chooses` of one column. |
 | `DoubleModeledEnum` | A copy into a lifecycle column, on the creating use case too. |
 | `EffectOnNonStateColumn` | A key column as source or target. |
