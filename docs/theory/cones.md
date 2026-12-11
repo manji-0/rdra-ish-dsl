@@ -2610,7 +2610,7 @@ for (G6) outside guards, `explore/symmetry/g6.rs::reads_outside_guards_meet_no_a
 `verify --havoc-split` decides a safety cone first on smaller systems that keep the side
 a check reads whole and reduce the rest of the cone to its writes of what that side reads. Two
 sides that read each other's state that is not monotone fail Lemma 5, so the reduction leaves
-such a cone whole; the havoc split needs no hypothesis on the dropped side.
+such a cone whole; the havoc split needs nothing of the dropped side but (H4) and (H5) below.
 
 **Definition 7 (havoc split).** Let `C` be a cone system with variables `V_C` and actions `A_C`,
 and `ρ` one of its invariants or after-assertions, with seed `σ_ρ` and kept set `K_ρ`
