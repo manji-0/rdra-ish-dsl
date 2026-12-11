@@ -2739,7 +2739,9 @@ entities
 arm without a pool (`_ => caps`) does not occur under `verify`. The bound is on the run's BFS state stores, a child pool of
 BFS's share: the reduction's run of `S` draws on the same child pool
 (`reduce/partition.rs` runs it under the caps it is given, with `without_views`, and checks it
-for `MemoryCapReached`); the partition and the lift are outside it. The factor 20 is measured: on the engine corpus's escalated cases one
+for `MemoryCapReached`); the explicit route's partition and the lift are outside it, and on the
+symbolic route of A30 the engine's set and the refinement that give the partition are charged to
+it too. The factor 20 is measured: on the engine corpus's escalated cases one
 instance more multiplied the store by 0.4 to 17.9 and two more by 3.5 to 248, since the store at `β` keeps its packed
 edges and the runs past it mostly keep none (`cli/src/verify/escalate.rs::GROWTH`'s doc).
 The runs go one at a time after every other BFS run and the TLC cone runs, and before TLC's whole-model and state-model runs start, so their stops do not depend on the
