@@ -669,8 +669,9 @@ not a bound on what exists.
   only, and, where it has an unreduced system at one instance to read, the rest of the encoding against the native step there on up to
   20,000 moves only on users' runs (1,000,000 in a test build or under
   `RDRA_ISH_CHECK_LEMMAS=1`, which CI's sample step sets), which leave some
-  actions without a move; the step check shares `value_term`, the twin's build and the native
-  step with what it checks. Elsewhere the encoding is tied to the
+  actions without a move; the step check shares the reading of a value as its domain index
+  (`value_term` in the encoding, `core/prove/encode/compare_tv.rs::ground` in the check), the twin's build and the
+  native step with what it checks. Elsewhere the encoding is tied to the
   native step by reading and differential tests, under `core/prove/` only `Enc::one_of` has a
   Kani harness, and only the miner's sets have a twin (`mined_seen`), not the encoding.
   `proof_equivalence` skips 135 comparisons on the samples. The header of
