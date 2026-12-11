@@ -3468,3 +3468,78 @@ forbidden(Item, Item.state == used)
     assert_eq!(json["result"], "counterexample", "{json}");
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// The line and note of `MultiForbidden_Order_0` of `LATCH_LEMMA` when the proof did not run.
+const LATCH_LINE_NO_PROOF: &str = "\nlemma MultiForbidden_Order_0: not decided (no cone of a selected rule reads everything it reads, and the proof did not run)\nnote: run `check` to check it, drop .lemma() to give it a cone of its own, or let the proof try it (z3 on PATH, without --no-prove)\n";
+
+/// Runs `verify` on `LATCH_LEMMA` at two instances with `args` and no z3 or TLC on PATH, and
+/// checks that the lemma, which no cone holds and no proof tried, leaves the run not decided.
+fn latch_lemma_without_the_proof(test: &str, args: &[&str]) {
+    let tmp = scratch(test);
+    let model = tmp.join("m.rdra");
+    std::fs::write(&model, LATCH_LEMMA).unwrap();
+    let model = model.to_str().unwrap();
+    let empty = tmp.join("no-tools");
+    std::fs::create_dir_all(&empty).unwrap();
+    let run = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+            .current_dir(repo())
+            .env("PATH", &empty)
+            .env_remove("RDRA_Z3")
+            .env_remove("RDRA_TLC_JAR")
+            .arg("verify")
+            .args(args)
+            .args(["--instance-count", "2", model])
+            .args(extra)
+            .output()
+            .expect("rdra-ish runs")
+    };
+    let out = run(&[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(!stdout.contains("proof:"), "{stdout}");
+    assert!(stdout.contains(LATCH_LINE_NO_PROOF), "{stdout}");
+    assert!(!stdout.contains("nothing to check"), "{stdout}");
+    assert!(stderr.contains("result: not decided\n"), "{stderr}");
+    assert!(
+        stderr.contains("warning: 1 lemma no cone checked and the proof left undecided;"),
+        "{stderr}"
+    );
+    assert_eq!(run(&["--deny-undecided"]).status.code(), Some(1));
+
+    let out = run(&["--format", "json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["result"], "not_decided", "{json}");
+    assert_eq!(json["proof"], serde_json::Value::Null, "{json}");
+    assert_eq!(
+        json["checks"],
+        serde_json::json!([{
+            "name": "MultiForbidden_Order_0",
+            "kind": "invariant",
+            "verdict": "not_decided",
+            "cone": null,
+            "states": null,
+            "proof": null,
+            "transferred_from": null,
+        }])
+    );
+    assert_eq!(
+        json["undecided"],
+        serde_json::json!([LATCH_LINE_NO_PROOF.lines().nth(1).unwrap()])
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Under `--no-prove` a lemma no cone holds is decided by nothing: not decided.
+#[test]
+fn a_lemma_no_cone_holds_is_not_decided_under_no_prove() {
+    latch_lemma_without_the_proof("verify_cli_unchecked_lemma_no_prove", &["--no-prove"]);
+}
+
+/// Without z3 the proof is skipped with a note; a lemma no cone holds is then not decided.
+#[test]
+fn a_lemma_no_cone_holds_is_not_decided_without_z3() {
+    latch_lemma_without_the_proof("verify_cli_unchecked_lemma_no_z3", &[]);
+}
