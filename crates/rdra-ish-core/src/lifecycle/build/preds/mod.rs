@@ -9,6 +9,8 @@ mod entity_rules;
 mod guards;
 mod temporal;
 
+pub(in crate::lifecycle) use display::holds_formula;
+
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{At, CmpOp, Domain, Pred, Premise, Site, Term, Value, VarId};
 use crate::model::{CmpOpModel, CrossCmpRhs, CrossEntityCondition, EntityKey, FkId};

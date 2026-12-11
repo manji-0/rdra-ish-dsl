@@ -210,7 +210,7 @@ impl Held {
     }
 }
 
-impl Bfs<'_> {
+impl Bfs<'_, '_> {
     /// What the run holds now, `bytes` being what its store would take with one more state.
     pub(super) fn held(&self, bytes: u64) -> Held {
         let bound = self

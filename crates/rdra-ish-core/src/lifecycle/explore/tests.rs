@@ -125,7 +125,7 @@ fn a_run_up_to_symmetry_is_the_same_on(shard: usize, of: usize) {
     let caps = Caps::VERIFY.without_views();
     let run = |threads| {
         ts.clone()
-            .bfs_on(caps, Checks::All, threads, Some(&group), true)
+            .bfs_on(caps, Checks::All, threads, Some(&group), true, None)
     };
     let (one, _, one_parts) = run(Threads::Fixed(0));
     // Enough states that the workers take most of them.

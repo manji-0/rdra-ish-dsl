@@ -15,6 +15,7 @@ pub mod json_schema;
 pub mod markdown;
 pub mod mermaid;
 pub mod openapi;
+pub mod screen_state;
 pub mod sql;
 pub mod state_pattern;
 pub mod tla;
