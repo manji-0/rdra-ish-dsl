@@ -36,24 +36,6 @@ start with `cli/` (`crates/rdra-ish-cli/`), `core-root/` (`crates/rdra-ish-core/
 alone is in `crates/rdra-ish-cli/tests/fixtures/refines/`. Each result has a statement, its hypotheses, a proof (P-full: every
 step is given), and its evidence.
 
-## Contents
-
-1. [The objects](#the-objects)
-2. [What it means for rdra-ish](#what-it-means-for-rdra-ish)
-3. [Reachability and safety](#reachability-and-safety)
-4. [Traces](#traces)
-5. [Transitivity](#transitivity)
-6. [The local check](#the-local-check)
-7. [Liveness under a variant](#liveness-under-a-variant)
-8. [The projection instance](#the-projection-instance)
-9. [The overlay instance](#the-overlay-instance)
-10. [What transfers and what does not](#what-transfers-and-what-does-not)
-11. [What an implementation must check](#what-an-implementation-must-check)
-12. [The implementation](#the-implementation)
-13. [The example](#the-example)
-14. [Not proved, and future work](#not-proved-and-future-work)
-15. [Open questions](#open-questions)
-
 ## The objects
 
 **Systems.** A labelled transition system `M = (S, I, →)` has states `S`, initial states
@@ -710,8 +692,7 @@ nothing by itself: with no invariant that establishes the refinement (below) it 
 **Lemma P2 in the code.** A stutter whose write set (`action_writes`) holds no variable `π`
 reads meets condition (b) on every state, and its moves are not compared; the summary names
 these use cases and counts their steps. The write set is P2's frame: the successor is held to
-it as it writes (claims A1 and B6). In the sample, sending each request writes only the
-request column, which `π` drops, so both sends are discharged.
+it as it writes (claims A1 and B6).
 
 **A failure (R4).** For the first failing move of each action of `L`, `refines` prints the
 trace of `L` from an initial state to the move's source and the move, the image of that trace
@@ -838,15 +819,6 @@ run is then the run of a model without the block, its output byte for byte.
 - *Models without the block.* `verify` reads the block only when there is one, so a model
   without it is explored whole.
 
-In the sample, the protocol model states `H`'s rule
-`forbidden(Order, Order.status == draft, Order.paid == true)` and its
-`leads_to(Order.status == placed, Order.status == confirmed)` itself. `verify` on it leaves both
-to the refinement (`// expect verify: ok; transferred: Forbidden_Order_0 PlacedConfirmed`), and
-`verify --no-refines-skip` explores them, `ok` too. The fixture `swap.rdra` maps its two Bool
-columns crosswise: it states `H`'s rule on the column that is `H`'s `paid` through the mapping,
-which `verify` leaves to the refinement, and the same text on its own `paid`, which is another
-rule of `L`, which `L` breaks, and which `verify` checks and fails on.
-
 **The variant (item 5).** The block may declare one variant, a list of conditions on the rows
 of `L`'s entities:
 
@@ -864,13 +836,7 @@ read on a row as a property's operand is (the build reads it as the operand of a
 `always(cond)` of a copy of `L`, `refines.rs::with_conditions`, and takes it back out of the
 built system, `refines.rs::conditioned`). A count is a natural number, so
 the variant never goes below zero: Definition V's `v : S_L → ℕ` holds by construction, and a
-variant that could go negative cannot be written. This is the smallest form P3 licenses that
-the language's predicate arguments express. Not chosen: a conjunction of comparisons per term,
-which predicate arguments do not parse; an Int column summed, which would need the domain's
-lower bound in the argument; a lexicographic tuple, which Definition V does not cover (a
-bounded tuple can be encoded in ℕ, but the variant would then have to be written as that
-encoding); and a variant per stutter use case, which no theorem licenses, since one measure
-has to fall on the stutters of every use case together.
+variant that could go negative cannot be written.
 
 On the search of `L` that checks the refinement, `refines` checks, on every step of `L` from a
 reached state that changes the state:
@@ -901,21 +867,6 @@ columns the layer adds of `rank(r.c)`, `rank(x)` is the length of the longest pa
 is one more than the weight of a new row of `R`. Each count of `left(e) ≥ k` and of `rank(r.c) ≥ j` is one condition, and `w` copies
 of a condition count it `w` times, so `v` is a sum of counts and a natural number.
 
-Why the check then passes, when it does: a send creates a row of `R`, which adds `w - 1`, and
-moves the counter of its row up one, which takes `w` off, so `v` falls by one; any other stutter
-that moves one row along an arm `x → y` of a graph with no cycle has
-`rank(y) < rank(x)`, since a longest path from `x` can start with that arm. This is an argument
-about when the derived `v` is a variant, not a premise of the transfer: R14′ and R15′ need a
-variant, and the search decides that this one is. A stutter that writes neither the request nor
-the counter, a retry that moves a row of `R` back along a cycle (the elaboration ranks a cycle
-as if its closing arm were not there), or a send that is not counted fails it with
-`RefinesVariant` and its trace, and nothing of `H`'s liveness transfers.
-
-The bound caps the requests sent. A stutter that loses a request for good is a stutter like
-another and lowers `v`. Once every try of a row is lost, that row stays where `H` can still
-commit `u`; a state where nothing else can move then fails the deadlock condition of R15′
-(`RefinesStuck`), and the variant has no part in it.
-
 **The liveness transfer (R14′, R15′).** `H`'s search for the transfer decides each of its
 `eventually` and `leads_to` properties under `WF_vars(Next)` alone
 (`ComponentRun::decide_liveness` with `Fairness::WfNext` on a copy of `H` with every `.fair`
@@ -945,19 +896,6 @@ transfers `H`'s. The bounds are those of the transfer of the rules: the refineme
 conditions at the bounds the `bounds:` line names, `H`'s verdict at the bounds it was built at
 for it; so a transferred property holds of `L` at those bounds.
 
-In the sample, `H`'s `forbidden(Order, Order.status == draft, Order.paid == true)` transfers:
-no reachable state of the protocol model has a draft order that is paid (the protocol model
-states the same rule itself, which `verify` leaves to the refinement, above); and `after(Confirm).assert(Order.status == confirmed)` transfers
-to the steps of `RecvConfirmOk`. So do `H`'s `stable(Order.paid == true)`, on every step of
-the protocol model, the sends included, and
-`precedes(Order.paid == true, Order.status == confirmed)`, on its every trace. With the
-variant `Order.request == idle`, the orders with no request out, which each send lowers
-from 1 to 0, `H`'s `leads_to(Order.status == placed, Order.status == confirmed)` and
-`eventually(Order.status == confirmed)` transfer under the protocol model's `WF_vars(Next)`:
-every placed order of the protocol model is confirmed in the end. The protocol model states the
-`leads_to` itself and not the `eventually`, which `verify` on it would need written there to
-decide.
-
 **The invariant (item 4 in its local form, R6).** The block may declare an invariant of `L`:
 
 ```rdra
@@ -970,15 +908,9 @@ refines("refines_order.rdra")
 Each `.invariant(r, ...)`, with the `.when(g, ...)` that may follow it, is one condition: every
 present row of the entity they read that meets every `g` meets every `r`, the reading of the
 rule `invariant(E).when(g...).then(r...)` (D16). `I` is the set of states of `L` that meet every
-condition. This is the smallest form that states the invariants the projection instance needs,
-an implication between the columns of a row, in operands the language already has: a chain
-method takes comparisons only, not `or` or `not`, and a `.when` after an `.invariant` is the
-rule's own `.when ... .then`. A condition is built as the property `always(not (g...) or
+condition. A condition is built as the property `always(not (g...) or
 (r...))` over its entity (`refines.rs::with_conditions`), read as the variant's conditions
-are, and then held as a rule of `L` (`refines.rs::conditioned`). Not chosen: a condition
-across two entities (`.along`), which the property form reads but a one-binder rule of the
-prover does not; a list of `forbidden` combinations, which states the same per row but reads
-backwards; a `.variant`-style list of single comparisons, which cannot state an implication.
+are, and then held as a rule of `L` (`refines.rs::conditioned`).
 
 `refines` then checks the refinement by R6 with `I`, action by action, with no search
 (`prove/refine.rs::prove_refinement`), over the encoding `prove` uses (z3.md), whose states
@@ -1059,15 +991,6 @@ model's proof of it)`. By Corollary R2∞ over the slot counts at the run's Int 
 refinement holds at each (the queries above), and the rule of `H` at each (z3.md, Theorem 1,
 whose scope holds every slot count at which the model builds). The other transfers stay at the bounds of `H`'s search.
 
-In the sample, `RecvConfirmOk` reads no `paid` and maps to `Confirm`, which needs a paid order,
-so its step maps only on states where a waiting, placed order is paid: the invariant above.
-z3 proves it inductive and every query unsatisfiable, so the refinement holds for any number of
-rows, and `H`'s `forbidden(Order, Order.status == draft, Order.paid == true)`, which z3 proves on
-`H`, holds of every reachable state of the protocol model for any number of orders. The fixture
-`inv_weak.rdra` declares instead that a waiting order is not confirmed: inductive, but it keeps
-the waiting, placed, unpaid order no search reaches, from which `RecvConfirmOk` confirms where
-`Confirm` cannot; R6 fails there with that state, and the search (R6a) passes.
-
 **The Lean checker.** `proofs/lean/RdraIsh/Deep/Refines.lean` writes the same check over two
 models of the deep embedding: `Refines.Proj` is the projection, and `Refines.check` asks
 (R-init), that a list `I` of states holds the initial states of `L` and is closed under
@@ -1083,9 +1006,7 @@ assertion of `H` that holds after every step from `J` (`Refines.afterOn`, the re
 `Model.afterBroken`) holds after every step of `H` of its use case from `π(s)` to `π(t)`, for
 every step `s →a t` of `L` from a reachable state mapped to some `b` that changes the image,
 and that a step of `H` by `b` goes from `π(s)` to `π(t)`. `scripts/check-lean-refines.sh`, in CI's
-`formal-verify` job, dumps 721 pairs (`dump_refinement_pairs`; `refines-check` prints this count and the dump's
-other counts below in its summary line, `proofs/lean/RefinesCheckMain.lean`, and no test
-asserts them): the pairs of
+`formal-verify` job, dumps pairs (`dump_refinement_pairs`): the pairs of
 `crates/rdra-ish-cli/tests/fixtures/refines`, the sample, and pairs drawn from the random
 models of the reference harness, each extended by a column and a stutter that moves it, with
 a mapped arm or `sets` changed to write another value, or the stutter made to write a mapped
@@ -1101,8 +1022,8 @@ search of `H` finds holding and broken, and those `refines` reports transferred;
 explores `H` by `Model.explore`, decides each check by `Refines.ruleOn` and `Refines.afterOn`,
 and requires both lists and the transferred ones (all that hold when the pair refines, none
 otherwise) to be Rust's. As a check of `check_rule` and `check_after` on data, it also reads
-each transferred check directly on the explored states of `L`. On the dump's 721
-pairs, 1,486 checks transfer and 973 are broken on `H`, and no line differs. Four faults
+each transferred check directly on the explored states of `L`. On the dump's
+pairs, no line differs. Four faults
 planted in the dump's lines (a transfer of a rule `H` breaks, planted in the transferred list, which both the comparison of the lists and the
 direct reading reject; a transfer for a pair that does not refine; a dropped transfer; a check of `H`
 reported broken that holds) are each reported. Planted in the Rust code by hand, a transfer that
@@ -1169,21 +1090,17 @@ be Lean's (all that hold transfer when the pair refines, none otherwise), and de
 transferred one directly on the image of `L`'s graph. A pair whose `H` has a property outside
 the deep fragment (a comparison of two entities' columns, or a column no variable holds) is left out of the dump, as is a pair whose `L` has more than 400 states (`MOST_PAIR_STATES`), whose search of `L` or of `H` stops, or whose mapping is refused. The drawn
 pairs include those of `gen::prop_model`, keyed models with one to four properties of random
-forms, `.present()` and `.along(B, A)` at times. Of the dump's 721 pairs 705
-have a variant, 68 fail it, 1 has a mapped step that leaves the image, 41 stop where `H` moves;
-Lean decides 166 liveness properties of `H`, 79 transfer, and 162 `always`, `stable`,
-`unchanged` or `precedes` properties transfer; no line differs. Faults planted in the lines
+forms, `.present()` and `.along(B, A)` at times. No line differs. Faults planted in the lines
 are each reported: Rust accepting a variant a step does not lower; a variant Rust reads
 otherwise than Lean; a missed mapped step that leaves the image; a missed stop; a liveness
 transfer after a failed variant; a transfer under `WF_vars(Next)` of one licensed only for the
 behaviours that never stop; a liveness property of `H` reported broken that holds; a safety
 property reported broken that holds, one `H` breaks transferred, and one dropped from the
 transfer; and `.present()` read on every goal the other way round, with Rust's verdicts kept.
-Planted in the Rust code by hand, a variant check that skipped the stutters P2 discharges made 50
-lines differ, a deadlock check that counted `H`'s self-loops as moves 204, and a transfer that
-ignored a failed variant 1 (on the dump of 2026-12-02), and a transfer of the safety
-properties that ignored the refinement's verdict 43 (on the dump of 2026-12-03); each count is
-of the lines `refines-check` reported as differing on that dump.
+Planted in the Rust code by hand, a variant check that skipped the stutters P2 discharges, a
+deadlock check that counted `H`'s self-loops as moves, a transfer that ignored a failed variant,
+and a transfer of the safety properties that ignored the refinement's verdict each made lines of
+the dump differ.
 
 The invariant is held to Lean the same way. `Refines.checkInv` is Theorem R6 on two deep models
 with a Boolean invariant of `L` (`Refines.Inv`, per condition an entity and a row predicate)
@@ -1206,10 +1123,7 @@ state of `L` at the bounds whose absent rows hold base values (`Refines.wfStates
 variable in Rust), up to 3,000 and for an `L` without split use cases, reads each part on them, requires each to be Rust's and a
 passing one to pass `checkInv`; where z3 proves the invariant inductive it requires every state
 of its own search of `L` to meet it, and where z3 establishes the refinement it requires its
-own search (R6a) to agree. Of the dump's 721 pairs 702 have an invariant, the
-bounded check is compared on 394 (155 refine by it), z3 runs on 162 and establishes 80 for any
-number of rows, 2 with an inductive invariant too weak where the search passes; no line
-differs. Six faults planted in the lines are each reported: Rust's bounded check accepting an
+own search (R6a) to agree. No line differs. Six faults planted in the lines are each reported: Rust's bounded check accepting an
 invariant a step leaves, missing an initial state outside it, missing the step of the weak
 invariant that fails, the invariant read negated, z3 establishing a refinement the search
 refutes, and z3 proving inductive an invariant a reachable state breaks. Planted in the Rust
@@ -1225,6 +1139,27 @@ the dumped models only, each graph checked by `Graph.ok` against `Model.succ`; t
 dump's `Model.props` is the property the model states rests on the translation in
 `core-root/semref/interp/deep.rs`, read apart from the build, and on the engine's verdicts agreeing with
 Lean's on every dumped property (`deep-check`), not on a proof.
+
+### Measurements (not claims)
+
+Counts of one dump, which `scripts/check-lean-refines.sh` reproduces: `refines-check` prints
+them in its summary line (`proofs/lean/RefinesCheckMain.lean`), and no test asserts them. The
+last row's counts are those
+`core/tests/reference/refines.rs::checks_verify_leaves_to_the_refinement_hold_of_the_model`
+prints (main only), on the hand-written pairs and drawn ones of 24 seeds per kind; it asserts
+only floors below them.
+
+| Measurement | Count |
+|---|---|
+| pairs dumped | 721 |
+| checks of `H` transferred; broken on `H` | 1,486; 973 |
+| pairs with a variant; failing it; with a mapped step that leaves the image; stopping where `H` moves | 705; 68; 1; 41 |
+| liveness properties of `H` Lean decides; transferred | 166; 79 |
+| `always`, `stable`, `unchanged` or `precedes` properties transferred | 162 |
+| pairs with an invariant; bounded check compared; refining by it | 702; 394; 155 |
+| pairs z3 runs on; refinement established for any number of rows; inductive invariant too weak where the search passes | 162; 80; 2 |
+| checks found the same; left to the refinement; more pairs of checks Lean's renaming makes equal, of forms Rust does not compare | 2,565; 1,269; 137 |
+| differential: pairs; rules; `always`; `stable` or `unchanged`; `precedes`; `eventually` or `leads_to`, each holding | 128; 202; 6; 22; 6; 8 |
 
 ## The example
 
@@ -1245,9 +1180,7 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
 
 - **The deep instance.** `Deep/Refines.lean` relates two deep models by a column projection
   through a computed check on the reachable states (above), not by a syntactic condition on
-  the use cases under which `Model.succ` of `L` maps onto that of `H`. With such a condition
-  each use case of `Core₅` would be an `ActSys` action per binding, P1 would apply without a
-  search, and the check would be local per action. This is future work.
+  the use cases under which `Model.succ` of `L` maps onto that of `H`.
 - **Computed columns.** P1 covers `f` a projection only. R6 covers any `f`, but the per-step
   condition is then not local per action.
 - **The relation to the code.** The theorems do not read the Rust code. `refines` is held to
@@ -1272,23 +1205,3 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   entities, which `same_checks` does not compare yet; and the proof of a rule left to the
   refinement, which Corollary R2∞ would replace when the invariant establishes the refinement
   for any number of rows and z3 proves `H`'s rule.
-
-## Open questions
-
-- **How general is `f`?** Projection only, or computed columns, such as "Placed iff an ack was
-  received"? R1 to R15 hold for any `f`; only P1 to P3 need a projection. A computed column
-  loses the per-action locality of (B).
-- **Many-to-many steps.** One step of `L` may complete two steps of `H` (batched acks), and one
-  step of `H` may be split across actors. Definition R maps a step to at most one step. A step
-  of `L` that maps to a path of `H` would need `g : A_L → List(A_H)` and a trace version of
-  (R-step); R1, R2 and R4 extend to it directly, R14 does not without a condition on the
-  intermediate states.
-- **Relation to split use cases.** D10 (`Coreₛ`) runs one use case as `k` steps with run marks.
-  Take for `f` the map that reads a row with a pending run as it was before the run, and for
-  `g` the map that sends the last step to the use case and the others to `stutter`. That this
-  `f` meets (R-step) is not proved here; if it does, a split use case is an instance of
-  Definition R. Whether the checker should describe it that way, and share one check, is
-  open.
-- **Codegen.** The low-level model could drive conformance tests of the protocol
-  implementation, with `H` as the oracle through `f`: R4 says every trace the tests
-  observe must map to a trace of `H`.
