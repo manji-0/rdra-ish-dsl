@@ -8,10 +8,12 @@ rdra-ish diagram src/ --kind sequence --usecase PlaceOrder --format mermaid
 rdra-ish diagram src/ --kind usecase --actor Customer --format mermaid
 rdra-ish diagram src/ --kind flow --buc BucOrder --format mermaid
 rdra-ish diagram src/ --kind screen --buc BucOrder --format mermaid
+rdra-ish diagram src/ --kind sequence --event EvPaymentAuthorized --format mermaid
 ```
 
-`usecase` and `robustness` take one scope: `--buc`, `--usecase` (repeatable), `--actor`
-(the use cases the actor performs), or `--entity` (the use cases that read or write it).
+`usecase` and `robustness` take one scope: `--buc`, `--event`, `--usecase` (repeatable),
+`--actor` (the use cases the actor performs), or `--entity` (the use cases that read or
+write it).
 
 ## Robustness (`robustness`)
 
@@ -29,7 +31,8 @@ The main structural view of a BUC.
 
 ## Sequence (`sequence`)
 
-- Takes exactly one `--usecase`, or `--buc` for the BUC's use cases one after another.
+- Takes exactly one `--usecase`, `--buc` for the BUC's use cases one after another, or
+  `--event` for an event chain in order ([Event chains](#event-chains---event)).
 - Participants: the starter (actor, external system, timer, or triggering use case), the
   screens, the controls, the entities, and the systems an event reaches.
 - Screens: a use case with `navigates(A, B).via(UC)` edges walks them, one `A ->> B`
@@ -85,5 +88,31 @@ The main structural view of a BUC.
 - A screen with no edge is `lint` `screen-no-transition`.
 - `--buc` keeps the BUC's screens and flows; a `navigates` to another BUC's screen shows
   only without `--buc`.
+
+## Event chains (`--event`)
+
+<!-- derived-from ../../../docs/cli-reference.md#diagram -->
+
+`--event <EventId>` draws the causal chain that starts at the event, in every kind. Repeat it
+for several events. The diagram draws the union of their chains.
+
+- The chain starts at the use cases that raise the event. It follows each event's
+  `triggers`, including every use case of a triggered BUC, then the events those use cases
+  raise, and so on until nothing new is reached.
+- A BUC that only contains a reached use case is drawn for context. Its other use cases
+  stay out.
+- `sequence` numbers the use cases that raise the selected events first, then each wave of
+  triggered use cases, sorted by id within a wave.
+- `er` and `information` draw the entities the chain touches, without following `relate` to
+  other entities. `state` draws each state model a use case in the chain moves, whole.
+- `event` also draws a derived trigger edge from an event to each use case of a BUC it
+  triggers, with a `%% derived` line that names the BUC.
+- The header reads `scope=event:<id>[,<id>]`.
+
+`--event` is one scope. `diagram` refuses it together with `--buc`, `--usecase`,
+`--entity`, `--actor`, or `--all`, and refuses an unknown event id.
+
+`codegen --format json --event <EventId>` slices the use case contracts by the same chain
+(`../../rdra-ish-implement/references/contracts.md#the-json-contract`).
 
 For CRUD coverage use `rdra-ish csv src/ --kind matrix`, not a diagram.

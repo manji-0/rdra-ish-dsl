@@ -15,8 +15,8 @@ read it. Also use it to lay out the diagrams and tables of a PRD or design docum
 1. Name the question, then pick its kind in the table below.
 2. Run `rdra-ish check src/` and fix model errors first. Paste its `bounds:` line and
    last line exactly as printed when you report.
-3. Generate the kind, scoped with `--buc <BucId>` when the question is about one BUC.
-   Whole-model `rdra` and `usecase` diagrams of a large model pass Mermaid's limits
+3. Generate the kind, scoped with `--buc <BucId>` when the question is about one BUC, or
+   with `--event <EventId>` when it is about what an event sets off. Whole-model `rdra` and `usecase` diagrams of a large model pass Mermaid's limits
    (50,000 characters, 500 edges) and do not render; `diagram` warns on stderr.
 4. Read the `%%` header first, then the body, with the kind's reference.
 5. Read matrices and audits from `csv` or `list`, not from a diagram.
@@ -42,6 +42,7 @@ drops the `%%` header.
 | What columns, keys, and cardinalities does the data have? | `diagram --kind er` (or `--entity <EntityId>`) | `references/information-and-data.md` |
 | What states exist, and which use case moves each? | `diagram --kind state --entity <EntityId>`; `list --kind transition --format markdown` | `references/lifecycle-and-events.md` |
 | Which events and timers start other work? | `diagram --kind event` | `references/lifecycle-and-events.md` |
+| What does one event set off, use case by use case, and what does that chain touch? | `diagram --kind sequence --event <EventId>` (any kind takes `--event`) | `references/usecase-and-flow.md` |
 | A relation no other kind draws (permissions, media, DTOs, API paths) | `diagram --kind rdra` with `--node-kind` / `--edge-kind` | `references/rdra-graph.md` |
 | How do I read a header, an id, or a `%%` line, or redraw a diagram? | any | `references/reading-diagrams.md` |
 | Which output goes into a PRD or design document? | the base structure, unless the user has their own | `references/documents.md` |
@@ -57,7 +58,8 @@ Diagrams draw declared facts. For lifecycle findings (`Witness_*`, `Deadlock_*`)
   `%%` lines, and how to redraw.
 - `references/context-requirement-business.md`: `context`, `requirement`, `business`, and
   the role table.
-- `references/usecase-and-flow.md`: `usecase`, `robustness`, `sequence`, `flow`, `screen`.
+- `references/usecase-and-flow.md`: `usecase`, `robustness`, `sequence`, `flow`, `screen`,
+  and the `--event` scope.
 - `references/information-and-data.md`: `information`, `condition`, `er`.
 - `references/lifecycle-and-events.md`: `state`, the transition table, `event`.
 - `references/rdra-graph.md`: `rdra`, its filters, and API and access questions.
