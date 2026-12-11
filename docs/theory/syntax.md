@@ -671,7 +671,8 @@ warning path has no live case.
   mutations change one token. A disagreement that needs two distant changes, or a word no pool
   holds, can go unseen. The PEG reading of the grammar block is the test's own; it is short and
   matches the definitions at the top of "The grammar", but it is not verified.
-- See [S4](#s4-the-printer-is-a-right-inverse-of-the-parser).
+- **Comment order and metadata the print does not give back.** See
+  [S4](#s4-the-printer-is-a-right-inverse-of-the-parser).
 - **Recovery.** The best-effort AST after an error is not specified. S3 makes it irrelevant to
   verdicts, since no command gives one when there is an error. It matters to the language server
   and to the findings `lint` prints beside the error.

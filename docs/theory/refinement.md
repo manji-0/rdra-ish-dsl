@@ -1106,7 +1106,8 @@ otherwise than Lean; a missed mapped step that leaves the image; a missed stop; 
 transfer after a failed variant; a transfer under `WF_vars(Next)` of one licensed only for the
 behaviours that never stop; a liveness property of `H` reported broken that holds; a safety
 property reported broken that holds, one `H` breaks transferred, and one dropped from the
-transfer; and `.present()` read on every goal the other way round, with Rust's verdicts kept.
+transfer. `.present()` read the other way round on every `eventually` and `leads_to` of `H`,
+with Rust's verdicts kept, is reported on some of the lines it changes (the script requires one).
 Planted in the Rust code by hand, a variant check that skipped the stutters P2 discharges, a
 deadlock check that counted `H`'s self-loops as moves, a transfer that ignored a failed variant,
 and a transfer of the safety properties that ignored the refinement's verdict each made lines of

@@ -154,9 +154,10 @@ recomputed from `plain_reads`, `mark_reads`, `copy_reads`, `action_writes` and `
 (closure, not minimality: Lemma 2 needs only that `W` is closed), and, for an entity's cone
 and a `can_reach`'s, no left-out mark (and no freed entity for a `can_reach`'s). A fault gives
 the cone `V` with the same `K`, which is closed
-and exact, with a warning. An exact cone's exactness is checked by
+and exact, with a warning (a debug or `shadow` build panics). An exact cone's exactness is checked by
 `vouch.rs::TransitionSystem::certified_exact`: no left-out mark and, with `slots`, no freed
-entity; a fault there gives the cone `V` with every action kept, with a warning. `cone_check.rs::TransitionSystem::restriction_faults` checks every `restrict_to` against the
+entity; a fault there gives the cone `V` with every action kept, with a warning (a debug or
+`shadow` build panics). `cone_check.rs::TransitionSystem::restriction_faults` checks every `restrict_to` against the
 paragraph above (`prove/mine.rs::mine` restricts its cones through `restrict_to_mapped` itself, which this check does not meet): the kept actions are `A_W`, each keeps as many effects as it has on `W` and as many guards as
 the rule keeps (counts, where the parameters are compared one by one), so that the
 only guards and parameters it drops are a copy guard with `τ ∉ W`, a left-out mark's guards
@@ -2846,7 +2847,7 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
 - **Syntactic over-approximations.** `Wr` lists a deleted entity's owners although D8 keeps them.
   This only adds actions and variables to cones and makes owners non-monotone; every proof above
   tolerates it, and a change that made `Wr` an under-approximation would break Lemma 2. Every
-  build holds each write a step makes to it: `each_successor` writes the successor only through
+  build holds each write a step's effects make to it: `each_successor` writes the successor only through
   `explore/successor.rs::Successor`, which stops the run as a tool error on a write to a byte of a
   variable `action_writes` leaves out. A debug or `shadow` build also holds every whole step BFS takes
   (`explore/moves.rs::TransitionSystem::step_at_with`; not the successors of the closure check and

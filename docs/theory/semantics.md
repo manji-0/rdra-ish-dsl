@@ -821,7 +821,8 @@ check's `verdict`, the proof's statuses, `result` and `tlc_result`, in snake cas
 (`not_decided`, `out_of_scope`), with a check's `counterexample` as `violated` and a check
 `verify` leaves to the refinement (refinement.md, `cli/src/verify/refined.rs`) as
 `transferred`; of the
-`escalated` verdicts it keeps only a counterexample (a check with `escalated_instances`). A verdict means what
+`escalated` verdicts it keeps only a counterexample (a check with `escalated_instances`). `check` decides
+no temporal property: it prints a note that names `verify` (`cli/src/lib.rs`). A verdict means what
 this table says only as far as the build returns `T_β(M, σ)` (claim
 [I1](./claims.md#0-the-build)). The tools' own output says nothing about that claim.
 `verify --prove` names the proof, which `verify` runs unless `--no-prove` is given; the flag
