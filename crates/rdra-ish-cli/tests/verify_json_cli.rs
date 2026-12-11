@@ -1,8 +1,13 @@
+#[path = "common/scratch.rs"]
+mod scratch;
+
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const ORDER: &str = "samples/formal-verification/order.rdra";
+const SPLIT: &str = "samples/formal-verification/cross_order_payment_split.rdra";
+const SPLIT_RULE: &str = "MultiForbidden_Order_0";
 
 fn repo() -> PathBuf {
     dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
@@ -50,6 +55,15 @@ fn check<'a>(json: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{name} missing from {}", json["checks"]))
 }
 
+fn violation<'a>(json: &'a Value, name: &str) -> &'a Value {
+    json["violations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == name)
+        .unwrap_or_else(|| panic!("{name} missing from {}", json["violations"]))
+}
+
 #[test]
 fn whole_model_has_a_fingerprint_checks_and_proof() {
     let json = report(&[ORDER, "--instances", "Order=2"], 0);
@@ -86,7 +100,10 @@ fn whole_model_has_a_fingerprint_checks_and_proof() {
         check(&json, "AfterAssert_DeliverOrder_0")["kind"],
         "after_assert"
     );
-    assert_eq!(check(&json, "PaidLeadsToShipped")["verdict"], "ok");
+    let fallback = check(&json, "PaidLeadsToShipped");
+    assert_eq!(fallback["verdict"], "ok");
+    assert_eq!(fallback["cone"], "RdraSpec_PaidLeadsToShipped");
+    assert_eq!(fallback["states"], 31);
     assert_eq!(json["violations"], serde_json::json!([]));
     if have_tool("z3") {
         assert!(json["proof"]["solver"].as_str().unwrap().contains("Z3"));
@@ -98,24 +115,12 @@ fn whole_model_has_a_fingerprint_checks_and_proof() {
 
 #[test]
 fn counterexample_still_writes_json_on_exit_one() {
-    let json = report(
-        &[
-            "samples/formal-verification/cross_order_payment_split.rdra",
-            "--no-prove",
-        ],
-        1,
-    );
+    let json = report(&[SPLIT, "--no-prove"], 1);
     assert_eq!(json["result"], "counterexample");
     assert!(json["proof"].is_null());
-    let name = "MultiForbidden_Order_0";
-    assert_eq!(check(&json, name)["kind"], "invariant");
-    assert_eq!(check(&json, name)["verdict"], "violated");
-    let failure = json["violations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["name"] == name)
-        .unwrap();
+    assert_eq!(check(&json, SPLIT_RULE)["kind"], "invariant");
+    assert_eq!(check(&json, SPLIT_RULE)["verdict"], "violated");
+    let failure = violation(&json, SPLIT_RULE);
     assert_eq!(failure["severity"], "error");
     assert!(failure["site"]
         .as_str()
@@ -126,6 +131,28 @@ fn counterexample_still_writes_json_on_exit_one() {
         .unwrap()
         .iter()
         .any(|line| { line.as_str().unwrap().contains("3. Cancel [Order#1]") }));
+    let steps = failure["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[1]["action"], "Pay_1");
+    assert_eq!(steps[1]["usecase"], "Pay");
+    let cancel = &steps[2];
+    assert_eq!(cancel["action"], "Cancel");
+    assert_eq!(cancel["usecase"], "Cancel");
+    assert_eq!(cancel["bound"], serde_json::json!(["Order#1"]));
+    assert!(cancel["site"]
+        .as_str()
+        .unwrap()
+        .ends_with("cross_order_payment_split.rdra:19:1"));
+    let change = &cancel["changes"][0];
+    assert_eq!(change["kind"], "set");
+    assert_eq!(change["at"], "Order#1");
+    assert_eq!(change["field"], "status");
+    assert_eq!(change["from"], "pending");
+    assert_eq!(change["to"], "cancelled");
+    assert!(change["site"]
+        .as_str()
+        .unwrap()
+        .contains("cross_order_payment_split.rdra:38:"));
 }
 
 #[test]
@@ -236,9 +263,54 @@ fn property_and_state_model_failures_keep_their_own_findings() {
     );
     assert_eq!(state["result"], "counterexample");
     assert!(state["state_models"]["errors"].as_u64().unwrap() > 0);
-    assert!(state["violations"].as_array().unwrap().iter().any(|v| {
-        v["name"] == "Witness_Order_status_refunded" && v["trace"] == serde_json::json!([])
-    }));
+    let witness = violation(&state, "Witness_Order_status_refunded");
+    assert_eq!(witness["trace"], serde_json::json!([]));
+    assert!(witness.get("steps").is_none());
+}
+
+#[test]
+fn escalated_counterexample_keeps_the_base_check_ok() {
+    if !have_tool("z3") {
+        assert_ne!(
+            std::env::var("RDRA_REQUIRE_Z3").as_deref(),
+            Ok("1"),
+            "RDRA_REQUIRE_Z3=1 but z3 is not on PATH"
+        );
+        return;
+    }
+    let json = report(
+        &[
+            "crates/rdra-ish-cli/tests/engine_corpus/z3_two_ok_three_fails.rdra",
+            "--prove",
+        ],
+        1,
+    );
+    let name = "Forbidden_Order_0";
+    assert_eq!(json["result"], "counterexample");
+    assert_eq!(json["bounds"]["instance_count"], 2);
+    let checks: Vec<_> = json["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == name)
+        .collect();
+    assert_eq!(checks.len(), 2);
+    let base = check(&json, name);
+    assert!(base.get("escalated_instances").is_none());
+    assert_eq!(base["verdict"], "ok");
+    assert_eq!(base["cone"], "Cone_Forbidden_Order_0");
+    assert_eq!(base["proof"], "unproved");
+    assert!(base["states"].as_u64().unwrap() > 0);
+    let escalated = checks
+        .iter()
+        .find(|c| c["escalated_instances"] == "3")
+        .unwrap();
+    assert_eq!(escalated["kind"], "invariant");
+    assert_eq!(escalated["verdict"], "violated");
+    assert!(escalated["cone"].is_null());
+    assert!(escalated["states"].is_null());
+    let steps = violation(&json, name)["steps"].as_array().unwrap();
+    assert_eq!(steps.last().unwrap()["action"], "Top");
 }
 
 #[test]
@@ -267,4 +339,39 @@ fn tlc_verdict_is_reported_without_progress_on_stdout() {
     let json = report(&[ORDER, "--no-prove", "--with-tlc"], 0);
     assert_eq!(json["result"], "ok");
     assert_eq!(json["tlc_result"], "ok");
+}
+
+#[test]
+fn tlc_only_counterexample_keeps_its_text_without_steps() {
+    if !have_tool("tlc") && !have_tool("tlc2") {
+        assert_ne!(
+            std::env::var("RDRA_REQUIRE_TLC").as_deref(),
+            Ok("1"),
+            "RDRA_REQUIRE_TLC=1 but neither tlc nor tlc2 is on PATH"
+        );
+        return;
+    }
+    let out = scratch::scratch("verify_json_tlc_only");
+    let json = report(
+        &[
+            SPLIT,
+            "--no-prove",
+            "--with-tlc",
+            "--max-states",
+            "1",
+            "--deny-undecided",
+            "-o",
+            out.to_str().unwrap(),
+        ],
+        1,
+    );
+    assert_eq!(check(&json, SPLIT_RULE)["verdict"], "not_decided");
+    assert_eq!(json["tlc_result"], "counterexample");
+    let failure = violation(&json, SPLIT_RULE);
+    assert!(failure.get("steps").is_none());
+    assert!(failure["trace"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|line| line.as_str().unwrap().contains("from TLC")));
 }

@@ -1994,9 +1994,21 @@ exit codes. Usage errors and models that fail to load or build have no report.
 | `tlc_result` | `null` without `--with-tlc`. With it, the same four values apply to TLC. A skipped or unfinished TLC check can leave `tlc_result` as `not_decided` without changing the exit status. |
 | `state_models` | Counts for `entity_cones`, `state_models`, `states_witnessed`, `deadlocks`, `never_run`, and `errors`. |
 | `proof` | `null` without a completed proof run. Otherwise `solver`, `whole_model`, counts for `proved`, `unproved`, `refuted`, and `out_of_scope`, and `rules`. Each rule has a `name`, one of those four values as `status`, and a nullable `detail`. Lemmas are not counted as rules. |
-| `checks` | One entry per item the native checker checks or transfers. Each has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. |
+| `checks` | Each entry has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. See below for whole-model and escalated runs. |
 | `undecided` | Descriptions of undecided findings. Scope exclusions do not trigger `--deny-undecided`. |
-| `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). |
+| `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). A native BFS trace also has a `steps` array. |
+
+When a temporal check falls back to the whole model, `cone` names the whole-model module
+and `states` counts its states. When an unproved invariant fails at a larger instance bound,
+`checks` keeps the base entry and appends a `violated` entry with the same `name`.
+Only the latter has `escalated_instances`, a string such as `"3"` or `"Loan=4 Member=3"`.
+Its `cone` and `states` are `null`.
+
+Each structured step matches an entry in `witness.steps` from `states --format json`.
+It has `action`, nullable `usecase`, `bound` instance labels, `changes`, and nullable `site`.
+The change kinds are `create`, `delete`, `set`, and `tick`. A trace can have zero steps
+if the initial state violates the check. Reports omit `steps` for TLC findings and for
+findings without a trace.
 
 ### Value classes
 

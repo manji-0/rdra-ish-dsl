@@ -125,7 +125,9 @@ pub(super) fn state_models(
     let mut report = |verdicts: &[Diag]| {
         let (mut errors, mut faults) = (0, 0);
         for d in verdicts {
-            if let Some(finding) = Finding::rendered(program, model, &d.diag, TraceSource::Bfs) {
+            if let Some(finding) =
+                Finding::rendered(program, model, &d.diag, TraceSource::Bfs, json.is_some())
+            {
                 eprintln!("{finding}");
                 match &d.diag {
                     StateDiag::TraceFault { .. } => faults += 1,
@@ -378,8 +380,9 @@ pub(super) fn explored_properties(
                 out.faults += 1;
             }
             PropertyVerdict::Violated(diag) => {
-                let finding = Finding::rendered(program, model, &diag, TraceSource::Bfs)
-                    .expect("a property violation renders");
+                let finding =
+                    Finding::rendered(program, model, &diag, TraceSource::Bfs, json.is_some())
+                        .expect("a property violation renders");
                 eprintln!("{finding}");
                 if let Some(json) = json.as_deref_mut() {
                     json.violation(finding);
@@ -1524,8 +1527,9 @@ pub(super) fn report_bfs_cones(
             .violations()
             .filter(|d| reported.insert(d.diag.name(&[])))
         {
-            let finding = Finding::rendered(program, model, &d.diag, TraceSource::Bfs)
-                .expect("a violation renders");
+            let finding =
+                Finding::rendered(program, model, &d.diag, TraceSource::Bfs, json.is_some())
+                    .expect("a violation renders");
             eprintln!("{finding}");
             if let Some(json) = json.as_deref_mut() {
                 let kind = match d.diag {

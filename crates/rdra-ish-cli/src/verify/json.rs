@@ -5,13 +5,14 @@ use super::native::Natives;
 use super::refined::Refined;
 use super::Budget;
 use crate::prove::{ProofRun, ProofStatus, RuleResult};
-use crate::state_findings::Finding;
+use crate::state_findings::{Finding, Instances};
 use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
     refined::Form, Bounds, Scope, Severity, Tally, Target, TransitionSystem,
 };
 use rdra_ish_core::{fingerprint, ResolvedProgram, SemanticModel};
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::PathBuf;
@@ -99,6 +100,8 @@ pub(super) struct Check {
     states: Option<u64>,
     proof: Option<ProofStatus>,
     transferred_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    escalated_instances: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
@@ -142,6 +145,7 @@ impl Check {
             states,
             proof: None,
             transferred_from: None,
+            escalated_instances: None,
         }
     }
 }
@@ -153,8 +157,10 @@ struct Violation {
     message: String,
     site: Option<String>,
     trace: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    steps: Option<Vec<Value>>,
     #[serde(skip)]
-    safety: Option<CheckKind>,
+    base_safety: Option<CheckKind>,
 }
 
 impl VerifyJsonReport {
@@ -283,22 +289,26 @@ impl VerifyJsonReport {
         ts: &TransitionSystem,
         jobs: &[Job],
         natives: &Natives,
+        whole_modules: &[String],
     ) {
         for (job, cone) in jobs.iter().zip(&natives.properties) {
             let (JobKind::PropertyCone(property), Some(cone)) = (&job.kind, cone) else {
                 continue;
             };
             let name = &ts.properties()[property.index].name;
-            let native = natives.whole(property.index).unwrap_or(cone);
+            let (native, module) = match natives.whole(property.index) {
+                Some(whole) => (whole, &whole_modules[property.index]),
+                None => (cone, &job.module),
+            };
             if native.cone_capped {
                 self.undecided
-                    .push(format!("{name}: not decided on {}", job.module));
+                    .push(format!("{name}: not decided on {module}"));
             }
             self.checks.push(Check::new(
                 name,
                 CheckKind::Temporal,
                 native.decision.verdict(),
-                Some(&job.module),
+                Some(module),
                 native.states,
             ));
         }
@@ -329,7 +339,20 @@ impl VerifyJsonReport {
         self.add_violation(finding, Some(kind));
     }
 
-    fn add_violation(&mut self, finding: Finding, safety: Option<CheckKind>) {
+    pub(super) fn escalated_violation(&mut self, finding: Finding, instances: &Instances) {
+        let mut check = Check::new(
+            &finding.name,
+            CheckKind::Invariant,
+            Some(Outcome::Counterexample),
+            None,
+            None,
+        );
+        check.escalated_instances = Some(instances.to_string());
+        self.checks.push(check);
+        self.violation(finding);
+    }
+
+    fn add_violation(&mut self, finding: Finding, base_safety: Option<CheckKind>) {
         if finding.severity != Severity::Error {
             return;
         }
@@ -337,10 +360,11 @@ impl VerifyJsonReport {
         self.violations.push(Violation {
             message: message.trim_end().to_string(),
             trace: trace.lines().map(str::to_string).collect(),
+            steps: finding.steps,
             name: finding.name,
             severity: "error",
             site: finding.site,
-            safety,
+            base_safety,
         });
     }
 
@@ -360,7 +384,7 @@ impl VerifyJsonReport {
                 && self
                     .violations
                     .iter()
-                    .any(|v| v.safety == Some(check.kind) && v.name == check.name)
+                    .any(|v| v.base_safety == Some(check.kind) && v.name == check.name)
             {
                 check.verdict = Verdict::Violated;
             }
