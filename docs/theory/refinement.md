@@ -721,7 +721,7 @@ reports which of them hold of `L` (`core/refines.rs::Pair::transfer`; `--no-tran
 it). A search of `H` at the bounds it was built at, the bounds above with each entity at the
 slots of the entity of `L` it maps from, under the same caps, evaluates every state rule and
 `after` assertion of `H`, as `verify` does on their cones (a cone's verdict is the whole
-model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
+model's: Theorems A1 and A2 of [cones.md](./cones.md)). Then, per check:
 
 - a state rule `P` (D16) that holds on `Reach(H)` is printed
   `transferred: <name>: holds on every reachable state of this model, read through the mapping (R2)`:
