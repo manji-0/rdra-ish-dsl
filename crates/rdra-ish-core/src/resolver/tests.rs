@@ -901,6 +901,7 @@ event EvPacked "Packed"
 event EvOther "Audited"
 event EvReport "Reported"
 raises(Place, EvPlaced)
+raises(Place, EvOther)
 raises(Storefront, EvPlaced)
 triggers(EvPlaced, Fulfillment)
 triggers(EvPlaced, Notify)
@@ -910,6 +911,7 @@ triggers(EvPacked, Carrier)
 raises(Dispatch, EvPacked)
 raises(Audit, EvPacked)
 raises(Audit, EvOther)
+triggers(EvOther, Report)
 raises(Report, EvReport)
 raises(Carrier, EvReport)
 entity Customer "Customer" { id: Int @pk }
@@ -918,11 +920,22 @@ entity Parcel "Parcel" {
   id: Int @pk
   status: Enum(ready, sent) @default(ready)
 }
+entity ShipmentNote "Shipment note" { id: Int @pk  ready: Bool @default(false) }
+entity ParcelLabel "Parcel label" { id: Int @pk  method: Method }
+entity DeliveryLink "Delivery link" { id: Int @pk }
+entity Stock "Stock" { id: Int @pk  stock: Int  selling: Int }
+entity AuditLog "Audit log" { id: Int @pk  checked: Bool @default(false) }
 relate(Order, Customer, N:1)
+relate(DeliveryLink, Customer, N:1).optional()
 reads(Audit, Customer)
 reads(Report, Order)
 creates(Place, Order)
 creates(Pack, Parcel)
+sets(Place, ShipmentNote.ready == true)
+chooses(Pack, ParcelLabel.method)
+links(Notify, DeliveryLink, Customer)
+drives(Notify, Stock.stock < selling, true)
+sets(Audit, AuditLog.checked == true)
 screen Cart "Cart"
 screen Packed "Packed"
 screen Receipt "Receipt"
@@ -946,8 +959,8 @@ holds(CanShip, Parcel.status == ready)
 transitions(Dispatch, Parcel.status, ready -> sent).when(CanShip)
 "#;
 
-fn event_chain_model() -> SemanticModel {
-    let (ast, errors) = rdra_ish_syntax::parse(EVENT_CHAIN);
+fn event_chain_model(src: &str) -> SemanticModel {
+    let (ast, errors) = rdra_ish_syntax::parse(src);
     assert!(errors.is_empty(), "{errors:?}");
     let (model, diagnostics) = crate::build_model(&ast);
     assert!(diagnostics.iter().all(|d| d.is_warning), "{diagnostics:?}");
@@ -956,7 +969,7 @@ fn event_chain_model() -> SemanticModel {
 
 #[test]
 fn event_scope_expands_triggered_bucs_but_only_keeps_raiser_bucs_as_context() {
-    let model = event_chain_model();
+    let model = event_chain_model(EVENT_CHAIN);
     let reached = reachable_from_events(&model, &["EvPlaced".into()]);
     for (id, expected) in [
         ("EvPlaced", true),
@@ -979,6 +992,10 @@ fn event_scope_expands_triggered_bucs_but_only_keeps_raiser_bucs_as_context() {
         ("Receipt", true),
         ("Order", true),
         ("Parcel", true),
+        ("ShipmentNote", true),
+        ("ParcelLabel", true),
+        ("DeliveryLink", true),
+        ("Stock", true),
         ("ShipApi", true),
         ("Tracking", true),
         ("Ready", true),
@@ -986,6 +1003,7 @@ fn event_scope_expands_triggered_bucs_but_only_keeps_raiser_bucs_as_context() {
         ("Method", true),
         ("Admin", false),
         ("Audit", false),
+        ("AuditLog", false),
         ("EvOther", false),
         ("Customer", false),
         ("Auditor", false),
@@ -1015,7 +1033,7 @@ fn event_scope_expands_triggered_bucs_but_only_keeps_raiser_bucs_as_context() {
 
 #[test]
 fn event_chain_orders_seed_raisers_before_trigger_waves_and_deduplicates_cycles() {
-    let model = event_chain_model();
+    let model = event_chain_model(EVENT_CHAIN);
     assert_eq!(
         event_chain_use_cases(&model, &["EvPlaced".into()]),
         ["Place", "Notify", "Pack", "Dispatch"],
@@ -1029,4 +1047,16 @@ fn event_chain_orders_seed_raisers_before_trigger_waves_and_deduplicates_cycles(
     );
     assert!(reachable_from_events(&model, &["Missing".into()]).is_empty());
     assert!(event_chain_use_cases(&model, &[]).is_empty());
+}
+
+#[test]
+fn event_chain_expands_a_seed_raiser_when_a_later_event_triggers_it() {
+    let model = event_chain_model(&format!("{EVENT_CHAIN}\ntriggers(EvPacked, Place)"));
+    let seeds = ["EvPlaced".into()];
+    assert_eq!(
+        event_chain_use_cases(&model, &seeds),
+        ["Place", "Notify", "Pack", "Dispatch", "Report"],
+    );
+    let reached = reachable_from_events(&model, &seeds);
+    assert!(reached.contains(model.symbols.get("EvOther").unwrap()));
 }

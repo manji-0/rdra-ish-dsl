@@ -518,6 +518,67 @@ fn event_scope_draws_the_transitive_chain_in_every_kind() {
 }
 
 #[test]
+fn event_scope_excludes_seed_siblings_and_keeps_implicit_writes() {
+    let path = scratch("diagram_scope_event_effects").join("dispatch.rdra");
+    std::fs::write(
+        &path,
+        r#"
+variation Route "Route" { mail online }
+entity DispatchFlag "Dispatch flag" { id: Int @pk  ready: Bool @default(false) }
+entity RoutePlan "Route plan" { id: Int @pk  route: Route }
+entity AuditLog "Audit log" { id: Int @pk  checked: Bool @default(false) }
+usecase Prepare "Prepare"
+usecase Start "Start"
+usecase PickRoute "Pick route"
+usecase Audit "Audit"
+creates(Prepare, DispatchFlag)
+creates(Prepare, RoutePlan)
+creates(Prepare, AuditLog)
+sets(Start, DispatchFlag.ready == true)
+chooses(PickRoute, RoutePlan.route)
+sets(Audit, AuditLog.checked == true)
+event Started "Started"
+event AuditRequested "Audit requested"
+raises(Start, Started)
+raises(Start, AuditRequested)
+triggers(Started, PickRoute)
+triggers(AuditRequested, Audit)
+"#,
+    )
+    .unwrap();
+
+    let events = stdout(&diagram(&path, &["--kind", "event", "--event", "Started"]));
+    assert!(events.contains("usecase__PickRoute"), "{events}");
+    assert!(!events.contains("event__AuditRequested"), "{events}");
+    assert!(!events.contains("usecase__Audit"), "{events}");
+
+    let er = stdout(&diagram(&path, &["--kind", "er", "--event", "Started"]));
+    let output = Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(repo())
+        .arg("codegen")
+        .arg(&path)
+        .args(["--format", "json", "--event", "Started"])
+        .output()
+        .expect("rdra-ish runs");
+    let contract: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let types = contract["types"].as_array().unwrap();
+    for (id, expected) in [
+        ("DispatchFlag", true),
+        ("RoutePlan", true),
+        ("AuditLog", false),
+    ] {
+        assert_eq!(er.contains(&format!("  {id} {{")), expected, "{er}");
+        assert_eq!(
+            types
+                .iter()
+                .any(|ty| ty["kind"] == "entity" && ty["id"] == id),
+            expected,
+            "{contract}"
+        );
+    }
+}
+
+#[test]
 fn event_scope_rejects_unknown_ids_and_other_scopes() {
     let (_, shop) = model("diagram_scope_event_errors");
     let output = diagram(&shop, &["--event", "Missing"]);

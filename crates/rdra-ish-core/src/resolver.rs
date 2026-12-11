@@ -576,11 +576,10 @@ impl<'a> EventChainGraph<'a> {
         let mut events: HashSet<_> = events.into_iter().map(NodeRef::Event).collect();
         let mut nodes = HashSet::new();
         let mut ordered = Vec::new();
-        let mut wave = Vec::new();
         for event in &events {
             for rel in self.incoming(event).filter(|r| r.kind == RelKind::Raises) {
                 match rel.from {
-                    NodeRef::UseCase(key) => wave.push(key),
+                    NodeRef::UseCase(key) if nodes.insert(rel.from.clone()) => ordered.push(key),
                     NodeRef::ExtSystem(_) => {
                         nodes.insert(rel.from.clone());
                     }
@@ -588,19 +587,11 @@ impl<'a> EventChainGraph<'a> {
                 }
             }
         }
-        loop {
-            wave.sort_unstable_by_key(|key| &self.model.use_cases[*key].id);
-            for key in wave.drain(..) {
-                let uc = NodeRef::UseCase(key);
-                if nodes.insert(uc.clone()) {
-                    ordered.push(key);
-                    events.extend(
-                        self.outgoing(&uc)
-                            .filter(|rel| rel.kind == RelKind::Raises)
-                            .map(|rel| rel.to.clone()),
-                    );
-                }
-            }
+        ordered.sort_unstable_by_key(|key| &self.model.use_cases[*key].id);
+
+        let mut triggered = HashSet::new();
+        let mut wave = Vec::new();
+        while !events.is_empty() {
             for event in events.drain() {
                 if !nodes.insert(event.clone()) {
                     continue;
@@ -621,8 +612,20 @@ impl<'a> EventChainGraph<'a> {
                     }
                 }
             }
-            if wave.is_empty() {
-                break;
+            wave.sort_unstable_by_key(|key| &self.model.use_cases[*key].id);
+            for key in wave.drain(..) {
+                if !triggered.insert(key) {
+                    continue;
+                }
+                let uc = NodeRef::UseCase(key);
+                events.extend(
+                    self.outgoing(&uc)
+                        .filter(|rel| rel.kind == RelKind::Raises)
+                        .map(|rel| rel.to.clone()),
+                );
+                if nodes.insert(uc) {
+                    ordered.push(key);
+                }
             }
         }
         (nodes, ordered)
@@ -719,6 +722,25 @@ impl<'a> EventChainGraph<'a> {
             }
         }
         nodes.extend(ancestors);
+
+        let model = self.model;
+        let implicit_writes = model
+            .column_effects
+            .iter()
+            .map(|e| (e.origin, e.entity))
+            .chain(model.column_choices.iter().map(|c| (c.origin, c.entity)))
+            .chain(model.links.iter().map(|l| (l.origin, l.child)))
+            .chain(
+                model
+                    .proposition_effects
+                    .iter()
+                    .map(|e| (e.origin, e.entity)),
+            );
+        for (origin, entity) in implicit_writes {
+            if nodes.contains(&NodeRef::UseCase(origin)) {
+                nodes.insert(NodeRef::Entity(entity));
+            }
+        }
 
         for transition in &self.model.state_transitions {
             if nodes.contains(&NodeRef::UseCase(transition.usecase)) {
