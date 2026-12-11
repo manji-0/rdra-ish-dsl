@@ -513,6 +513,29 @@ forbidden(B, n == 4)
     }
 }
 
+/// A property that compares a column with no var (a non-null String) is a build error, as
+/// the same comparison in a rule is, not a tool error.
+#[test]
+fn a_property_comparing_a_column_with_no_var_reports_unsupported_comparison() {
+    const SRC: &str = r#"entity Item "i" {
+  id: Int @pk
+  title: String
+  code: String
+}
+usecase Add "a"
+creates(Add, Item)
+property P always(Item.title != code)
+"#;
+    for command in ["check", "verify"] {
+        let (code, stdout, stderr) =
+            run_on_source(&format!("property-no-var-{command}"), SRC, &[command]);
+        let both = format!("{stdout}{stderr}");
+        assert_eq!(code, Some(1), "{command}: {both}");
+        assert!(both.contains("UnsupportedComparison"), "{command}: {both}");
+        assert!(!both.contains("tool error"), "{command}: {both}");
+    }
+}
+
 /// `--buc` drops use cases, so whether a state is reached, a use case runs, or an instance
 /// gets stuck is not decided: the whole run's errors become `not checked:` lines.
 #[test]
