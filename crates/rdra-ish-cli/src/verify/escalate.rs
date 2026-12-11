@@ -1,4 +1,4 @@
-//! `verify --prove`'s bound escalation (#421): a state rule the proof left unproved and BFS
+//! `verify --prove`'s bound escalation: a state rule the proof left unproved and BFS
 //! passed at the run's instances is checked again on its own cone at one and two instances
 //! more per entity. A counterexample there is an error, printed with its trace and the
 //! instances it needed, once it is a run of the system at those bounds: one its cone cannot
@@ -6,7 +6,7 @@
 //! decided again on the rule's exact cone (`TransitionSystem::recheck`).
 //!
 //! Each run may hold `GROWTH` times the store the rule's cone held at the run's bounds, and
-//! never more than BFS's pool has left (owner decision, #421: managed by memory, with no state
+//! never more than BFS's pool has left (owner decision: managed by memory, with no state
 //! count). A run stopped there, by the memory limit, or by the state cap decides nothing.
 //!
 //! The runs go one at a time, after every other BFS run and the TLC cone runs, so what stops

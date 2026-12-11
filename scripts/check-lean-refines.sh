@@ -24,9 +24,11 @@
 #    With a variant (the fixtures' `.variant(...)`, and `A.rf == r0` on the drawn pairs, or
 #    `A.rf == r1`, which `RfStep` raises, in some), each line also carries the side conditions of
 #    the liveness transfer, which Lean recomputes (`Refines.variantOk`, `Refines.imageMovesOk`,
-#    `Refines.deadlockOk`), and the liveness properties transferred, which must be what
-#    `Refines.check_leadsTo` and `Refines.check_leadsTo_changing` license of Rust's verdicts on
-#    the high-level model (taken as given: the deep embedding has no temporal properties).
+#    `Refines.deadlockOk`), and the liveness properties transferred, which must be exactly
+#    what `Refines.check_prop_leadsTo` and `Refines.check_prop_leadsTo_changing` license of
+#    Lean's own verdicts on the high-level model's graph; each transferred under
+#    `WF_vars(Next)` is also decided directly on the low-level model's graph, read through
+#    `π`.
 #    With an invariant (`refines(..).invariant(..)`: the fixtures inv_*.rdra and the sample, and
 #    on the drawn pairs one every state meets, or `A.rf == r0`, which `RfStep` breaks, in
 #    some), each line carries Rust's check by it at the bounds (`Pair::check_bounded`) and, on

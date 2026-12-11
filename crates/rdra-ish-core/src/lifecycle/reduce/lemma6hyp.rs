@@ -47,10 +47,13 @@
 //! - `X` holds the clock when it keeps a tick (`Field::Clock`), so its step relation has the
 //!   var a tick writes.
 //!
-//! Node folds (`FoldKey::Linked`) and the groups of folds that share a bit are left to the
-//! check of the bit itself (C2 of docs/design/certificate-plan.md): for a linked fold this
-//! check reads only `cover`, `eff_s` and the count of `X`'s guards, and skips the guard the
-//! fold puts in place of its node.
+//! Node folds (`FoldKey::Linked`) are left to the check of the bit itself (C2 of
+//! docs/design/certificate-plan.md): for a linked fold this check reads only `cover`, `eff_s`
+//! and the count of `X`'s guards, and skips the guard the fold puts in place of its node. A
+//! group of folds that shares a bit is read in two places: each folded action's guard reads
+//! the bit at the key's place (`FoldData`), and each bit of an initial state is the
+//! disjunction of its group's `Fold::holds` (`Initial`). What a group's bit means at other
+//! states is left to the check of the bit.
 
 use std::collections::HashSet;
 use std::fmt;

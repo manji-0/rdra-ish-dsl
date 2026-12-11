@@ -133,7 +133,7 @@ fn deleting_the_children_first_lets_the_parent_go() {
 /// `cascade`, `set_null`, and `set_default` keep the step they had before #199: the delete
 /// removes the one row with no guard, and the children stay. The lifecycle does not run
 /// those actions yet, so the key gets no `DanglingKey_*` and nothing fails; `cascade` keeps
-/// the info `DeleteLeavesChildren`. Deleting the lines in another use case changes nothing.
+/// the warning `DeleteLeavesChildren`. Deleting the lines in another use case changes nothing.
 #[test]
 fn a_cascade_set_null_or_set_default_delete_keeps_its_one_row_step() {
     // An optional line starts unlinked, so Attach links it before the Order goes.

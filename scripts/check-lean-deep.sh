@@ -48,8 +48,8 @@ check=./.lake/build/bin/deep-check
 echo "dump: $(wc -l <"$dump" | tr -d ' ') models, $(wc -c <"$dump" | tr -d ' ') bytes"
 "$check" "$dump"
 # The built systems themselves: each replayed by the Lean model of the explorer's step, and
-# each model of Core₀ or Core₁ held to it by the local check (Deep/Local.lean, Deep/Local1.lean),
-# with no exploration.
+# each model of one of the fragments Core₀, Core₁, Core₂ₐ, Core₃ₐ or Coreₛ held to it by that
+# fragment's local check (Deep/Local.lean, Local1, Local2, Local3, LocalS), with no exploration.
 compile=./.lake/build/bin/deep-compile-check
 "$compile" "$dump"
 

@@ -4,7 +4,7 @@
 // line it binds, which the Order's key names, as orphaned in the same step, so the line is
 // left present and orphaned after Open, AddLine, CancelDraft, and Forbidden_OrderLine_0
 // fails. The key gets no DanglingKey_* rule: the engine does not run the cascade, so a
-// counterexample there would describe the engine, not the model. The info
+// counterexample there would describe the engine, not the model. The warning
 // DeleteLeavesChildren names the use case. An engine that put the restrict guard on a
 // cascade key would never run CancelDraft while the line names the Order and would answer
 // ok. BFS refutes the rule, so the proof does not try it; proof_equivalence checks that z3

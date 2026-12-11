@@ -10,9 +10,9 @@ reads and writes one row: the slot it binds. So the built system has the model's
 when (1) the two have the same initial states, (2) each action binds as the model's does, and
 (3) on every value of that one row, the built action's guards and effects leave the rows the
 model's `Act.post` leaves. `check` decides all three without exploring any state: (3) ranges
-over the values of one row, whatever the slots per entity, so a model that passes is held to
-its semantics at every number of slots and the bound's Int range
-(docs/design/lean-deep-compile.md).
+over the values of one row, so its cost does not grow with the slots per entity. A model that
+passes is held to its semantics at the one bound β the built system was built at, not at
+every number of slots or every Int range (docs/design/lean-deep-compile.md).
 
 The map between the two: entity `i` of the model is entity `i` of the built system, with the
 same name; a column is the built var of its entity and name, and a column with no var holds its

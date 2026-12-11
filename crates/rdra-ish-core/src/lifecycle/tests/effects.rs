@@ -338,7 +338,7 @@ transitions(CloseBill, Bill.status, issued -> closed)
 }
 
 /// A `deletes` removes one row; a child under an `.on_delete(cascade)` key stays, so every
-/// rule still sees it (#85). The use case that deletes such a parent draws the info
+/// rule still sees it (#85). The use case that deletes such a parent draws the warning
 /// `DeleteLeavesChildren`, once per key; a key with no cascade, or a use case that deletes
 /// the child too, draws nothing.
 #[test]

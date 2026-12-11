@@ -5,7 +5,7 @@
 //! side, the kind of operand `Enc::term` makes (a var of a domain, a literal value, an integer,
 //! `now`, or a row of an entity). For each shape the check builds the term `Enc::compare`
 //! writes over fresh symbols, then, for every value of each side at the run's bounds (null
-//! included, at most 257 per side), evaluates that term with the ground evaluator
+//! included, at most 256 per side), evaluates that term with the ground evaluator
 //! `smt/eval.rs` and requires the native comparison of the same values to agree. A literal is
 //! written as `Enc::value_term` writes it, and the check holds that term to the value it
 //! stands for too. A value is read as the encoding reads it: a var's function gives the

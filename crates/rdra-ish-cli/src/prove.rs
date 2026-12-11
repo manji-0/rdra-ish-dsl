@@ -532,7 +532,7 @@ fn print_verdict(
     }
 }
 
-/// Where the proof keeps its certificate between runs (`prove::Certificate`, #421): one file
+/// Where the proof keeps its certificate between runs (`prove::Certificate`): one file
 /// per model and rule selection, under the user's cache directory, never in the project. A
 /// missing, damaged, or stale file only costs the round that re-checks it; the proof's lines
 /// are the same with it or without. `RDRA_ISH_NO_PROOF_CACHE` set turns it off.

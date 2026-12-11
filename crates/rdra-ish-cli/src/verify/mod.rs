@@ -382,7 +382,7 @@ pub fn run(
         pool.learn(counted(&safety_ran, &shared, &[]));
         // The proof needs only the rules the safety pass refuted, so it starts here, beside
         // the property and whole-model passes, its z3 processes on cores the TLC runs leave
-        // (#421). Its lines print where they always have.
+        // idle. Its lines print where they always have.
         let proof = match (&prove, z3) {
             (Some(Prove { deny_unproved, .. }), Some(z3)) => {
                 let refuted = refuted::refuted(&ts, &jobs, &safety);
@@ -499,7 +499,7 @@ pub fn run(
         }
     }
     // A rule the proof left unproved and BFS passed is checked again at more instances, on
-    // its own cone (#421); a counterexample there is an error.
+    // its own cone; a counterexample there is an error.
     let (escalated, escalated_faults) = match &proof {
         Some(run) => escalate::escalate(
             (program, model),
