@@ -10,8 +10,8 @@ in their search form ([The implementation](#the-implementation)), and then repor
 `H`'s state rules, `after` assertions and `always`, `stable`, `unchanged` and `precedes`
 properties hold of `L` by R2, R3, R3a and R4a. With a variant it also checks items 5 and 6 and
 reports which of `H`'s `eventually` and `leads_to` properties hold of `L` by R14′ and R15′.
-With an invariant it checks item 4 in its local form (R6), with z3 for any number of rows, and
-reports which of `H`'s rules, proved by z3 for any number of rows too, hold of `L` for any
+With an invariant it checks item 4 in its local form (R6), with z3 for any number of rows (without
+z3, or with `--bounded`, on the invariant's states at the bounds only), and with z3 reports which of `H`'s rules, proved by z3 for any number of rows too, hold of `L` for any
 number of rows (Corollary R2∞). `verify` on `L` leaves to the refinement the checks of `L` that
 are, as built, checks of `H` read through the projection, when the refinement holds at its
 bounds and `H`'s search finds them holding ([Checks verify leaves to the refinement](#the-implementation),
@@ -97,8 +97,8 @@ index where its state changes (`Refinement.lean::run_of_behaviour`).
 `H` is the use-case-level model: `Order: Draft → Placed` is one step of the use case `Place`.
 `L` is the protocol model that implements it: a request, a wait, an acknowledgement. `f`
 reads `H`'s columns off `L`'s rows, and `g` names, for each use case of `L`, the use case of
-`H` it completes, or `stutter`. For the order, `send req` and `send commit` are
-stutters, `recv ack` maps to `Place` and `recv ok` to `Confirm`.
+`H` it completes, or `stutter`. For the order, `SendPlace` and `SendConfirm` are
+stutters, `RecvPlaceAck` maps to `Place` and `RecvConfirmOk` to `Confirm`.
 
 The point of the split is to check each level once. `verify` decides `H`'s rules on the small
 model (A); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
@@ -614,13 +614,14 @@ In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15′ |
 | `□(p ⇒ ◇q)` under `Fair_P` | not without an argument that `f` carries `L`'s fairness to `H`'s | `L ⊑` and that argument | R13 |
 | `can_reach(g)` (D22) | **no** | | `RefinementExample.lean::lost_canReach` |
-| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves |
+| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves, against that `H` given a step `true → false` (by reading) |
 
 **`can_reach` does not transfer** (`RefinementExample.lean::lost_canReach`). Let `L` have one
 state and no steps, and `H` two states `false → true`, `f` constant `false`. `L ⊑_{f,g} H`
 holds, every reachable state of `H` can reach `true`, and no state of `L` reaches a state that
 maps to `true`. The reason is general: refinement maps `L`'s paths into `H`'s, so it preserves
-properties of the form "every path …", never "some path …". The same `L` is stuck at a state whose image `false` moves in `H`, which is how deadlock
+properties of the form "every path …", never "some path …". The same `L` is stuck at a state whose image `false` moves in `H`; give `H` a step `true → false`
+as well and `H` has no deadlock, `L` still refines it, and `L` deadlocks, which is how deadlock
 freedom is lost (the theorem states only the `can_reach` half). A `can_reach` of `L` has to be decided on `L`.
 
 **Why `Fair_P` does not transfer.** `Fair_P` (D20) asks, per fair instance, that an instance
