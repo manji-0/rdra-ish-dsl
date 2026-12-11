@@ -674,7 +674,7 @@ the two calls the generator's by `SymCert.decode_upd`). By (1), (2) and inductio
 of a path, every reachable state of `C` is in `R` (`SymCert.covers`,
 `SymCert.certificate_covers`). A group per binding meets `Local` on `step_cells`
 (`SymRefine.lean`, `SymAct.Sys.Bound.local`), and the groups per binding together have the
-cone's relation (`SymAct.Refine.reach_eq`); a group per way a guard holds is covered by
+cone's relation (`SymAct.Refine.next_eq`); a group per way a guard holds is covered by
 `SymLift.lean`. For equality, saturation builds `R` from the initial states by adding images
 under `L` only, so `R` is the least set that holds them and is closed under `L`; its states
 are `L`-reachable, and the `L` steps from `R` are steps of `C`, so `R = Reach(C)`

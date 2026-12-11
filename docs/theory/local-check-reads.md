@@ -533,8 +533,8 @@ the initial ones (`Local1Init.lean::length_init`), and `State.put` keeps the len
 
 `Base1` (`Local1Sound.lean::Base1`) is what `Core₁`'s step lemmas read of `check1`: `check1`'s
 facts without the lookup of the built action by name. The reduction rests on it: `Core₂ₐ`
-proves no row step of its own, and every lemma of `Core₁` it calls
-(`bind_step1`, `candidates_row`, `inv_succ1`, `Local1Init.lean::inits_enc1_of`,
+proves no row step of its own, and every lemma of `Core₁` it calls that reads `Base1`
+(among them `bind_step1`, `candidates_row`, `inv_succ1`, `Local1Init.lean::inits_enc1_of`,
 `Local1Inj.lean::enc1_inj`) is called on `M₂`.
 
 ## What the proof assumes
@@ -553,7 +553,7 @@ proves no row step of its own, and every lemma of `Core₁` it calls
   owner var of the named key, and do not check that the key's parent is the entity of the row
   the read is linked to. Both sides compare the same owner with the same slot number (Lemmas
   O, RC, Q2), so they agree whatever that parent is; the front end makes the key name the
-  step's entity (D6), and the proof does not need it.
+  entity of that row (D6), and the proof does not need it.
 - **Reads on the pre-state.** Every read of another row and every count is evaluated on the
   pre-state, as the model's semantics gives it (D6) and as `TS.eval` reads quantifier bodies
   that read only bound slots (`Built.Pred.boundAt`). A guard that compared another row with

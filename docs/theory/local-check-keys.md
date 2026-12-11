@@ -510,10 +510,11 @@ the fact that every built action has a model action of its name and without the 
 built action by name: every model action has some built action that
 `Local1.lean::actOk1` accepts. `Local2Sound.lean` reuses them for `Core₂ₐ` through that structure.
 
-Five things the check tests are not read by the proof: that no key goes from an entity to
+Six things the check tests are not read by the proof: that no key goes from an entity to
 itself (K1), that a built entity's list of owner vars names owner vars of it (`entsOk1`),
-that its length is the number of keys (`initOk1`), that `T` has no clock (K1), and that the
-model and the built system have as many actions. `TS.succ` and `TS.inits` do not read a built
+that its length is the number of keys (`initOk1`), that `T` has no clock (K1), that the
+model and the built system have as many entities (`initOk1`), and that they have as many
+actions. `TS.succ` and `TS.inits` do not read a built
 entity's owner list. They are kept as checks of the dump's shape.
 
 ## What the proof assumes

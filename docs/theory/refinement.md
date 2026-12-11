@@ -368,7 +368,7 @@ image is constant at `f(ρ(n))` from `n` on, and by `wfNext_iff` on `H` it meets
 `WF_vars(Next)`. ∎
 
 R14 and R15 read a behaviour, a sequence of states, so a step of `L` that changes nothing
-plays no part in them: `run_of_behaviour` labels only the indices where the state changes. Their
+plays no part in them: a behaviour reads it as a stutter, `ρ(n+1) = ρ(n)`. Their
 hypotheses can therefore be asked of the steps that change `L`'s state only, which is the form a
 search of `L` decides without a search of `H`.
 
