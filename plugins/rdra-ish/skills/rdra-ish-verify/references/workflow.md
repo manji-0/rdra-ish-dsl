@@ -11,6 +11,7 @@ rdra-ish check samples/order.rdra
 rdra-ish verify samples/order.rdra
 rdra-ish verify samples/order.rdra --with-tlc
 rdra-ish verify samples/order.rdra -o /tmp/rdra-cones
+rdra-ish verify samples/order.rdra --format json > verify.json
 rdra-ish export samples/order.rdra --kind tla -o /tmp/rdra-tla
 ```
 
@@ -20,6 +21,7 @@ rdra-ish export samples/order.rdra --kind tla -o /tmp/rdra-tla
 | `verify` | BFS on each entity's cone at two instances, then the native checker on one cone of influence per group of checks and per temporal property |
 | `verify --with-tlc` | The same, with TLC on each cone beside it; a check the two decide differently fails the run |
 | `verify -o DIR` | Also writes each cone's `.tla` / `.cfg` pair and `cones.txt`, for a TLC run by hand |
+| `verify --format json` | The same run, reported as one JSON object on stdout ([JSON report](#json-report)) |
 | `export --kind tla` | The whole-model `RdraSpec.tla` and `.cfg` (or `X.tla` for `-o X.tla`), and a `StateModel_<E>` spec per entity cone |
 
 `--instance-count N` and `--int-range-max N` change the bounds. `--instances E=n`
@@ -98,6 +100,53 @@ result: counterexample
 `error[EngineDisagreement]`, `error[LassoFault]`, `error[TlaPrintFault]`, and `TLC step <n>
 ... matches no move of the cone` are bugs in rdra-ish, not model defects (`result: tool_error`). Report them with
 the output and, under `--with-tlc`, the specs directory the run names.
+
+## JSON report
+
+<!-- derived-from ../../../docs/cli-reference.md#json-output -->
+
+`--format json` prints one pretty-printed object on stdout. It prints the object also when
+the verdict exits 1, so read the exit code and the object together. Diagnostics stay on
+stderr, and the exit codes do not change. A usage error, or a model that fails to load or
+build, prints no object.
+
+| Key | Holds |
+|---|---|
+| `format` | `rdra-ish verify json 1`. Refuse any other value. |
+| `model` | `inputs`, the input paths joined by spaces, and `hash`, the 16-digit hexadecimal model fingerprint. `codegen --format json` prints the same value as `model_hash`. |
+| `result` | `ok`, `not_decided`, `counterexample`, or `tool_error`. These are the values of the `result:` line, with an underscore for the space. |
+| `tlc_result` | `null` without `--with-tlc`, else TLC's verdict in the same four values. |
+| `checks` | One entry per check: `name`, `kind` (`invariant`, `after_assert`, `temporal`, `order_stability`, `can_reach`), `verdict` (`ok`, `violated`, `not_decided`, `transferred`, `tool_error`), and `cone`, `states`, `proof`, `transferred_from`, each `null` when absent. |
+| `violations` | One entry per `error[...]` a violated check or a state-model finding prints: `name`, `severity`, `message`, `site`, and `trace`, the counterexample as the text lines it prints (empty without one). |
+| `undecided` | The open findings. `not_decided` lists them here. |
+| `bounds`, `scope`, `state_models`, `proof` | The `bounds:` line as fields, the scope flags (`null` for the whole model), the state-model counts, and the proof's per-rule status (`null` without a proof run). |
+
+A failing `after.assert` reads like this, trimmed:
+
+```json
+{
+  "format": "rdra-ish verify json 1",
+  "model": { "inputs": "samples/after_assert_unmet.rdra", "hash": "<16 hex digits>" },
+  "result": "counterexample",
+  "checks": [
+    { "name": "AfterAssert_DeliverOrder_0", "kind": "after_assert", "verdict": "violated", "cone": "Cone_AfterAssert_DeliverOrder_0", "states": 31, "proof": null, "transferred_from": null }
+  ],
+  "violations": [
+    {
+      "name": "AfterAssert_DeliverOrder_0",
+      "severity": "error",
+      "message": "temporal assertion violated after 'DeliverOrder': ...",
+      "site": "samples/after_assert_unmet.rdra:38:1",
+      "trace": ["  counterexample (4 steps):", "    1. PlaceOrder [Order#1]   samples/after_assert_unmet.rdra:14:1", "..."]
+    }
+  ]
+}
+```
+
+Report a JSON run as you report a text run: each entry of `violations` by its `name`, with its
+`trace`. A `result` of `not_decided` is open, not passed. To check that a generated contract
+was built from the model this run judged, compare `model.hash` with the contract's
+`model_hash` (`../../rdra-ish-implement/references/contracts.md#join-the-outputs-on-one-model`).
 
 ## Scoped runs
 

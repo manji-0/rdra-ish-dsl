@@ -3,7 +3,7 @@ name: rdra-ish-verify
 description: >-
   Formal-verify RDRA-ish models with rdra-ish verify (native, no JVM; TLC as a
   second opinion). Use when the user asks about export --kind tla, verify,
-  verify --with-tlc, temporal property / always / eventually / leads_to /
+  verify --with-tlc, verify --format json, temporal property / always / eventually / leads_to /
   stable / unchanged / precedes / can_reach, after.assert,
   invariant(E).when().none/has, Int/Money/Decimal/now arithmetic, multi-entity
   forbidden/invariant with .along, whether verify should complement rdra-ish
@@ -37,6 +37,9 @@ directory fails on duplicate declarations.
    with its counterexample. Paste the `bounds:` line, the `result:` line, and the last line
    exactly as printed, in a code block. `result: not decided` is open, not passed.
 
+When a tool or a CI job reads the run, add `--format json`. It prints one object on stdout,
+also when the verdict exits 1, and keeps the exit code.
+
 A passing run names its bounds first and last:
 
 ```text
@@ -67,6 +70,7 @@ OK: no errors within 2 instances per entity, Int 0..5; 2 of 2 rules proved for a
 | Is `check` enough, or do I need `verify`? | `references/when-to-use.md` |
 | How do I write a `property`, `after.assert`, quantifier, or `.along` rule? | `references/dsl-surface.md` |
 | What does this output mean? Which rules does a guard protect? | `references/workflow.md` |
+| How does a script read the verdict and counterexamples? | `references/workflow.md` |
 | Does a rule hold for any number of rows? What is this CTI? | `references/prove.md` |
 | What do the bounds leave out? Which sample shows X? | `references/limits-and-samples.md` |
 | Does a protocol model refine the use-case model it implements? | `references/refines.md` |
@@ -76,8 +80,8 @@ OK: no errors within 2 instances per entity, Int 0..5; 2 of 2 rules proved for a
 - `references/when-to-use.md`: `check` and `states` against `verify`, by concern.
 - `references/dsl-surface.md`: `property` forms, `after.assert`, quantifiers, multi-entity
   rules, and their TLA+ forms.
-- `references/workflow.md`: the commands, the spec files, reading a run, scoped runs, the
-  memory limit, and `check --guards`.
+- `references/workflow.md`: the commands, the spec files, reading a run, the JSON report,
+  scoped runs, the memory limit, and `check --guards`.
 - `references/prove.md`: the proof `verify` runs, reading a CTI, and writing a `.lemma()`.
 - `references/limits-and-samples.md`: what the bounds approximate, and the bundled samples
   with their expected results.

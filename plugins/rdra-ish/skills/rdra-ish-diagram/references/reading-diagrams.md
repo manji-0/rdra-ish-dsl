@@ -34,9 +34,10 @@ is the full statement.
 flowchart LR
 ```
 
-- `diagram=` is the kind. `scope=` is `whole`, `buc:<ids>`, `usecase:<ids>` (also what
-  `--actor` and `--entity` resolve to on `usecase` and `robustness`), or `entity:<ids>`.
-  `model=` is the input paths.
+- `diagram=` is the kind. `scope=` is `whole`, `buc:<ids>`, `event:<ids>` (the chains
+  `--event` starts, in every kind), `usecase:<ids>` (also what `--actor` and `--entity`
+  resolve to on `usecase` and `robustness`), or `entity:<ids>`. The ids are joined by
+  commas, in the order given. `model=` is the input paths.
 - `layers:` appears on the layered kinds (`rdra`, `usecase`) and names each
   `subgraph layer_<token>`.
 - `kinds:` lists the node kinds drawn. `(none)` is an empty diagram, a finding (a BUC
