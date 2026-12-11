@@ -244,7 +244,8 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
   fires.
 - **A deleted row keeps its keys.** Its columns reset to their base values and each key still
   names its parent. A use case that deletes a row writes none of its columns: a `sets`,
-  `transitions` arm, `chooses`, or `drives` of the deleted row is `ConflictingEffects`. To delete only
+  `transitions` arm, `chooses`, or `drives` of the deleted row is `ConflictingEffects` (a
+  `chooses` of a column nothing reads adds no successor, so it is not a write). To delete only
   from some state, guard the use case with a condition (`holds(C, Item.st == closed)`,
   `applies_to(C, UC)`). Only a later step that binds the deleted row reads the key: a step of a
   split use case whose earlier step deleted it (see [Runs of a split use case](./state-derivation.md#runs)).

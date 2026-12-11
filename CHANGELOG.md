@@ -324,8 +324,8 @@
 ### Changed
 
 - A use case that deletes a row and also writes a column of that row, by a `sets` (a value,
-  `present`, a guarded value, an addition or a copy), a `transitions` arm, a `chooses`, or a
-  `drives` of a comparison on it, is `ConflictingEffects`. The delete resets every column of
+  `present`, a guarded value, an addition or a copy), a `transitions` arm, a `chooses` (of a column
+  something reads), or a `drives` of a comparison on it, is `ConflictingEffects`. The delete resets every column of
   the row to base, so the write had no effect, and a `transitions` arm beside the delete
   acted only as a guard on the source state. To delete only from some state, guard the use
   case with a condition (`holds(C, Item.st == closed)`, `applies_to(C, UC)`)
