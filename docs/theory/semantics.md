@@ -142,8 +142,10 @@ variation column only such lines mention is read by nothing, and has no variable
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number,
 a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
-published entity. A property that compares such a column, or names it in `unchanged`, is the
-build error `UnsupportedComparison`, as a rule's comparison of it is. A predicate that reads a Bool `@derived` column reads its defining
+published entity. A property that compares such a column, or names it in `unchanged`, is a
+build error, as a rule's comparison of it is: `UnsupportedComparison`, or `DerivedColumnRead`
+for an arithmetic `@derived` column (an `unchanged` of a `@derived` column is refused when the
+model loads). A predicate that reads a Bool `@derived` column reads its defining
 expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
 
 *Choice.* Two points follow the code (`build/naming.rs::Named` and
@@ -349,7 +351,7 @@ to a slot. The role of a parameter comes from the line that introduces it:
 |---|---|---|
 | `creates(UC, E)` | `New` | the lowest slot of `E` whose `Exists` is `absent`; none if there is none |
 | `updates`, `deletes`, `sets`, `transitions`, `chooses`, `drives`, `links`/`relinks`/`unlinks` on an `E` the use case does not create | `Existing` | any `present` slot (in a split use case, one whose run mark is `none`, D10) |
-| a mandatory `relate` from a created child, a copy source that is the target's parent, a condition atom on a parent | `Parent{key}` | any `present` parent slot, with the guard that the child's owner on `key` names it, or for a created child, that the child is created under it |
+| a mandatory `relate` from a created child, a copy source that is the target's parent, a condition atom on the parent of an `.optional()` key of a created child, a `links` or `relinks` to a parent the step does not write | `Parent{key}` | any `present` parent slot, with the guard that the child's owner on `key` names it, or for a created child, that the child is created under it |
 | a row of `E` that an earlier step of a split use case wrote (D10) | `Earlier{i}`, `i` the step that wrote the row | the slot whose run mark is the number of the step before this one, present or not |
 | the first step of a handler of an event with a candidate that on no candidate has exactly one row that can be the raiser's (D11) | `Triggered` | a `present` slot of a mark entity whose latch or counter admits the handler |
 
