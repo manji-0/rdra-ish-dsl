@@ -465,15 +465,3 @@ this table from the Classes cells.
 | A | 0 | 0 | 5 | 0 | 1 | 2 | 0 | 8 |
 | none written (true by construction, no argument in a note) | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 4 |
 | none | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-
-The one paper proof in the existing notes that a reader can check step by step is A15 (`_WF`
-on a reduced cone, cone-soundness.md). The nine (b) rows marked `P-full` (B3, B4, B5, B6, B8,
-B9, B10, B12, B15) rest on proofs in [z3.md](./z3.md), not in a note. [native.md](./native.md)
-proves N5 to N10 and N14 (`P-full`), each given N1 and N2's preconditions (enforced by the
-build errors of N2), and [refinement.md](./refinement.md) N19 and N20; N1, N4, N15, N18, N21 and N22 are `P-sketch`; N23 rests on tests alone. [syntax.md](./syntax.md) proves S1 to S3
-(`P-full`), relative to stated contracts of logos and chumsky.
-[tlc-agreement.md](./tlc-agreement.md) gives T1 and T16 a per-construct `P-sketch`, and T12's `P-sketch` is the prose of tlc-scheduling.md; no (d) row
-is `P-full`. The row with no evidence at all is A26 (a scope statement). A14 (dropped checks
-go to their own cone) has the argument of [cones.md](./cones.md), the run-time check of the
-Lemma 5e it rests on, and no test of the drop itself. B6 (step pruning) is proved from the code in [z3.md](./z3.md#step-pruning) and has
-no test of the pruning itself.
