@@ -347,6 +347,29 @@ error[RefinesStep]: a step of RecvPlaceAck maps to Place, but no step of Place i
     assert!(stderr.contains(&expected), "{stderr}");
 }
 
+/// A failing step whose trace passes through an earlier failing step: that trace has no
+/// image in the refined model (R4 maps a trace only when each of its steps meets the step
+/// condition), so the failure names the earlier step instead of printing an image trace.
+#[test]
+fn a_trace_through_an_earlier_failing_step_has_no_image() {
+    let (code, _, stderr) = refines(&fixture("step_after_failing"), &[]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(errors(&stderr), ["RefinesStep", "RefinesStep"]);
+    let (_, back) = stderr
+        .split_once("error[RefinesStep]: a step of Back")
+        .expect("Back fails");
+    assert!(
+        back.contains(
+            "  the trace before the step passes through step 2, a failing step of Jump, so it has no image in the refined model; the image of the step's source: Order#1 {status=confirmed}\n"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        !back.contains("image in the refined model of the trace"),
+        "{stderr}"
+    );
+}
+
 /// A stutter that changes a mapped column, which Lemma P2 does not discharge: its step is
 /// compared and fails. The mapped step after it then finds its use case disabled.
 #[test]
