@@ -240,6 +240,10 @@ class TheoryChecker:
             for dirpath, dirnames, filenames in os.walk(base):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "__pycache__"]
                 for f in filenames:
+                    # Not this script or check-lean-refs.py: their own lists would vouch for
+                    # the names they list.
+                    if f in ("check-theory-refs.py", "check-lean-refs.py"):
+                        continue
                     if f.endswith((".py", ".sh", ".yml", ".toml", ".lean", ".txt", ".tsv")):
                         words.update(WORD.findall(open(os.path.join(dirpath, f), encoding="utf-8").read()))
         return words
