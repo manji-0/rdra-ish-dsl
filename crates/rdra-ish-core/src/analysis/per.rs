@@ -13,8 +13,9 @@
 //! No `creates` or `deletes` of `X` is allowed, so `X` is pre-existing and D4 starts slot `i`
 //! of `X` present, at `status == none`, under parent slot `i` (Identity). `check` rejects what
 //! would break that (`Deep.per_one_child` proves the rest): a `creates`, `deletes`, `links`,
-//! `relinks` or `unlinks` of `X` on the key, an `updates` of `X` beside a `creates` of a parent
-//! of it (D8 moves the row to the created parent), a `relate` between `X` and the parent beside
+//! `relinks` or `unlinks` of `X` on the key, an `updates` of `X`, written or implied by
+//! `transitions`, `sets`, `chooses`, `drives`, `links` or an invoked API, in the step of a
+//! `creates` of a parent of it or a step before (D8 moves the row to the created parent), a `relate` between `X` and the parent beside
 //! the implied one, a declared `status` that is no Enum, lists `none`, or has `@default` or
 //! `@null`, and `@per` of itself or in a cycle.
 
@@ -25,8 +26,9 @@ use rdra_ish_syntax::ast::*;
 
 use crate::analysis_diag::push_error;
 use crate::diagnostics::*;
-use crate::location::{DiagCtxt, SourceId};
+use crate::location::{DiagCtxt, LocatedSpan, SourceId};
 use crate::model::*;
+use crate::tx::{infer_usecase_transactions, TxGroup, WriteKind};
 
 /// The status column `@per` gives its entity, and the value it starts at.
 pub const PER_COLUMN: &str = "status";
@@ -224,9 +226,14 @@ fn add_status(decl: &mut InstanceDecl) -> Result<(), (String, String)> {
     Ok(())
 }
 
-/// The checks on the built model: no `creates` or `deletes` of a `@per` entity. Records each
-/// expanded key in `model.per_keys`.
+/// The checks on the built model: no `creates` or `deletes` of a `@per` entity, no `links` on
+/// its key, and no write of it, explicit or implied, beside a create of a parent of it that
+/// moves it. Records each expanded key in `model.per_keys`.
 pub(crate) fn check(model: &mut SemanticModel, sites: &[PerSite], diags: &mut Vec<Diagnostic>) {
+    if sites.is_empty() {
+        return;
+    }
+    let txs = infer_usecase_transactions(model);
     for site in sites {
         let Some((fk, key)) = model.foreign_keys().find(|(_, fk)| {
             fk.site
@@ -274,6 +281,7 @@ pub(crate) fn check(model: &mut SemanticModel, sites: &[PerSite], diags: &mut Ve
             .filter(|(_, k)| k.child == entity)
             .map(|(_, k)| k.parent)
             .collect();
+        let mut reported: Vec<NodeRef> = Vec::new();
         for rel in (model.relations.iter()).filter(|r| r.kind == RelKind::Updates) {
             if rel.to != NodeRef::Entity(entity) {
                 continue;
@@ -295,8 +303,82 @@ pub(crate) fn check(model: &mut SemanticModel, sites: &[PerSite], diags: &mut Ve
                 created: model.entities[created].id.clone(),
             };
             push_error(DiagCtxt::new(at.source_id), diags, at.span.clone(), err);
+            reported.push(rel.from.clone());
+        }
+        // The same move by an update the use case's steps imply: `transitions`, `sets`,
+        // `chooses`, `drives`, a `links` on another key, or an invoked API's `updates`. The
+        // build binds the row's owner to a created parent when the step that creates the
+        // parent writes the row, or reads it as the row an earlier step of the run wrote
+        // (`owner_bindings`), so a write in the step of a create of a parent, or in a step
+        // before it, moves the row. A create in an earlier step only guards the owner.
+        for utx in &txs {
+            let uc = utx.usecase;
+            let steps: Vec<&TxGroup> = utx.groups().collect();
+            let Some((step, write)) = (steps.iter().enumerate()).find_map(|(i, g)| {
+                (g.ordered_writes.iter())
+                    .find(|w| w.entity == entity)
+                    .map(|w| (i, w))
+            }) else {
+                continue;
+            };
+            let writer = write.via_api.map_or(NodeRef::UseCase(uc), NodeRef::Api);
+            if reported.contains(&writer) || reported.contains(&NodeRef::UseCase(uc)) {
+                continue;
+            }
+            let created = steps[step..].iter().find_map(|g| {
+                g.ordered_writes.iter().find_map(|w| {
+                    (w.kind == WriteKind::Creates && parents.contains(&w.entity))
+                        .then_some(w.entity)
+                })
+            });
+            let (Some(created), Some(at)) = (created, write_site(model, uc, &writer, entity))
+            else {
+                continue;
+            };
+            let err = RdraError::PerEntityMoved {
+                writer: model.use_cases[uc].id.clone(),
+                entity: model.entities[entity].id.clone(),
+                created: model.entities[created].id.clone(),
+            };
+            push_error(DiagCtxt::new(at.source_id), diags, at.span.clone(), err);
         }
     }
+}
+
+/// The statement by which `writer` (the use case `uc`, or an API it invokes) writes `entity`:
+/// its `updates`, else the first `transitions`, `sets`, `chooses`, `drives` or `links` of `uc`
+/// on it.
+fn write_site<'a>(
+    model: &'a SemanticModel,
+    uc: UseCaseKey,
+    writer: &NodeRef,
+    entity: EntityKey,
+) -> Option<&'a LocatedSpan> {
+    let updates = (model.relations.iter())
+        .filter(|r| r.kind == RelKind::Updates && r.from == *writer)
+        .find(|r| r.to == NodeRef::Entity(entity))
+        .and_then(|r| r.site.as_ref());
+    let transitions = (model.state_transitions.iter())
+        .filter(|t| t.usecase == uc && t.entity == entity)
+        .filter_map(|t| t.site.as_ref());
+    let sets = (model.column_effects.iter())
+        .filter(|e| e.origin == uc && e.entity == entity)
+        .filter_map(|e| e.site.as_ref());
+    let chooses = (model.column_choices.iter())
+        .filter(|c| c.origin == uc && c.entity == entity)
+        .filter_map(|c| c.site.as_ref());
+    let drives = (model.proposition_effects.iter())
+        .filter(|e| e.origin == uc && e.entity == entity)
+        .filter_map(|e| e.site.as_ref());
+    let links = (model.links.iter())
+        .filter(|l| l.origin == uc && l.child == entity)
+        .filter_map(|l| l.site.as_ref());
+    let mut implied: Vec<&LocatedSpan> = (transitions.chain(sets).chain(chooses))
+        .chain(drives)
+        .chain(links)
+        .collect();
+    implied.sort_by_key(|s| (s.source_id, s.span.start));
+    updates.or(implied.first().copied())
 }
 
 fn node_id(model: &SemanticModel, node: &NodeRef) -> String {

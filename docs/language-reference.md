@@ -976,8 +976,10 @@ relate(AccessToken, Grant, 1:1)
   `--instance-count` override changes one of them.
 - `@per` nests (`entity RefreshFamily @per(AccessToken)`) and siblings share a parent.
 - Errors: `creates`, `deletes`, `links`, `relinks` or `unlinks` of the entity
-  (`PerEntityWritten`); `updates` of it beside `creates` of one of its parents in one use case,
-  which would move the row to the created parent (`PerEntityMoved`); another `relate` between
+  (`PerEntityWritten`); a write of it (`updates`, or the update `transitions`, `sets`,
+  `chooses`, `drives` or an invoked API's `updates` implies) beside `creates` of one of its
+  parents in one use case, in the step of the create or a step before it, which would move the
+  row to the created parent (`PerEntityMoved`); another `relate` between
   the entity and the parent (`PerRelateRepeated`); a `status` that is no Enum, lists `none`, or
   has `@default` or `@null` (`PerStatusColumn`); `@per` of the entity itself (`PerOfItself`) or
   a chain of `@per` that closes (`PerCycle`); `@per` on another kind (a parse error). A parent
