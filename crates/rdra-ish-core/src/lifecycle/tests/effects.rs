@@ -950,3 +950,39 @@ forbidden(Order, status == cancelled)
         built.diags
     );
 }
+
+/// A use case that deletes a row and copies a value into a column of that row writes the
+/// column twice: the delete resets every column to base, and the copy writes it again
+/// (D8 of docs/theory/semantics.md). The explorer drops the deleted row's choice, so the
+/// copy's guard would ask base == source and `Drop` could never run in the full system,
+/// while a cone that leaves the copy out lets it run. The build fails the model instead.
+#[test]
+fn a_copy_into_a_row_the_step_deletes_conflicts() {
+    let built = built_from(
+        r#"
+entity Parent "親" { id: Int @pk  v: Enum(a, b) @default(b) }
+entity Child "子" { id: Int @pk  w: Enum(a, b) @default(a) }
+entity Log "記録" { id: Int @pk  s: Enum(x, y) @default(x) }
+usecase MakeP "親作成"
+usecase MakeC "子作成"
+usecase Drop "削除"
+relate(Child, Parent, N:1)
+creates(MakeP, Parent)
+creates(MakeC, Child)
+deletes(Drop, Child)
+creates(Drop, Log)
+sets(Drop, Child.w == Parent.v)
+forbidden(Log, s == x)
+"#,
+        Bounds::VERIFY,
+    );
+    assert!(
+        built.diags.iter().any(|d| matches!(
+            &d.diag,
+            StateDiag::ConflictingEffects { usecase, column, .. }
+                if usecase.starts_with("Drop") && column == "w"
+        )),
+        "{:?}",
+        built.diags
+    );
+}

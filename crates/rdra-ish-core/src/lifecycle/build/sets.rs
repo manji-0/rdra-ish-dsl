@@ -375,6 +375,22 @@ impl<'m> Builder<'m> {
             if a.guards.iter().any(|g| g.pred == copy) {
                 continue;
             }
+            // A delete resets every column of its row to base (D8), so a copy into a row the
+            // step deletes is a second write of the slot. The step keeps base, the copy's
+            // guard would then pin base to the source, and a cone without the column would
+            // drop that guard and run the step where the full system cannot.
+            if a.effects.contains(&Effect::Delete { param: p }) {
+                let column = self.ts.var_name(var);
+                self.diag(
+                    vec![ce.entity],
+                    StateDiag::ConflictingEffects {
+                        usecase: model.use_cases[uc].id.clone(),
+                        column,
+                        sites: vec![site],
+                    },
+                );
+                continue;
+            }
             if let Some(old) = prior_write(a, var, p) {
                 let column = self.ts.var_name(var);
                 self.diag(
