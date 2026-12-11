@@ -2463,9 +2463,15 @@ of its steps in the first state that reached the pattern.
   have no rows. The columns are `screen_id`, `screen_label`, `pattern_idx`, `usecase_id`,
   `state_summary`, `is_initial`, `is_terminal`, `enabled`, `active_steps`, `navigates_to`,
   `blocked_by`, and `witness`. Diagnostics go to stderr.
-- `json` prints an object with `format: "rdra-ish screen-states json 1"` and `screens` sorted by
-  screen ID. Each screen contains `screen_id`, `screen_label`, `entities`, `fields`, `navigations`,
-  `axes`, `states`, `truncated`, and `diagnostics` (`code`, `severity`, `message`).
+- `json` prints one object with the following keys.
+
+| Key | What it holds |
+|---|---|
+| `format`, `generator` | Schema identifier `rdra-ish screen-states json 1` and version `rdra-ish <VERSION>`. |
+| `model` | `inputs`, the input paths relative to the working directory, joined by spaces. `hash` is the 16-digit hexadecimal program fingerprint used by `verify` and `codegen`. |
+| `bounds` | `instance_count`, `instances` (per-entity overrides, including the manifest), `int_range_max`, `max_states` (`null` with no state cap), `max_patterns` (the effective pattern cap), and `text` (the bounds and scope lines from stderr). |
+| `scope` | `null` for `--screens` without lifecycle filters. Otherwise `screens` lists IDs passed with `--screen` and is empty for `--screens`. `bucs` lists IDs passed with `--buc`. `without_flags` lists the `--without-*` and `--actor` filters with their values. |
+| `screens` | Screen projections sorted by `screen_id`. Each contains `screen_id`, `screen_label`, `entities`, `fields`, `navigations`, `axes`, `states`, `truncated`, and `diagnostics` (`code`, `severity`, `message`). |
 
 JSON `fields` contain `id`, `label`, `access`, `required`, `source`, `mapped_entity`, and
 `mapped_column`. `navigations` contain `to_screen`, `to_label`, and `via_usecase`.
@@ -2774,28 +2780,28 @@ invoke, and the types those declarations reference. A named event without a gene
 type still appears in `scope.events`. The slice keeps obligations about its entities or run
 marks and, when it has functions, the applicable global obligations.
 
-`codegen` checks and builds the whole model before slicing. State variants retain the same
-fields and nullability as in the full contract, and `check` and `model_hash` still describe
-the whole model.
+`codegen` checks and builds the whole model before slicing. The `types`, `states`, `events`,
+`usecases`, `functions`, and `obligations` arrays keep entries from the full contract in order,
+without changing them. `check` and `model_hash` still describe the whole model.
 
 | Key | What it holds |
 |---|---|
 | `format` | `"rdra-ish codegen json 1"`; a reader refuses another. |
-| `generator`, `model`, `check` | The rdra-ish version, the inputs, and whether `check` passed (`passed`, and `bounds` or `errors`). |
+| `generator`, `model`, `check` | The rdra-ish version, the input paths as a single string, and whether `check` passed (`passed`, and `bounds` or `errors`). |
 | `model_hash` | The whole-model fingerprint, identical to `model=<hash>` in generated code (16 hexadecimal digits). |
-| `scope` | The requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. Omitted for the whole-model contract. |
+| `scope` | `null` for the whole-model contract. Otherwise the requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. |
 | `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity` and `repr`), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). |
 | `states` | Each state type: `name`, `entity`, `site`, `row`, `tag`, and `variants` with their `fields` and `always_null` columns. |
-| `events` | Each event type a use case raises: `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
+| `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
 | `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
 | `functions` | Each function: `name`, `usecase`, `action`, `step`, `rows`, `marks`, `event`, `inputs`, `conditions`, `result`, `writes`, `raises`. |
 | `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), and `parent` (the entity a key names, or `null`). |
 
 Keys are only added under one `format`: a reader of format 1 ignores a key it does not know.
-In a slice, `types` also declares the generated `mark`, `result`, `error`, and `expected-source`
-types named by the selected functions and use cases. Each `event` entry in `types` names its
-payload declaration in `events`. Field `type` strings in `mark` and `result` declarations
-refer to names in `types` or `states`.
+Both the full contract and a slice declare generated `mark`, `result`, `error`, and
+`expected-source` types for their functions and use cases. Each `event` entry in `types`
+names its payload declaration in `events`. Field `type` strings in `mark` and `result`
+declarations refer to names in `types` or `states`.
 
 Sites are `path:line:col` relative to the working directory, or to `rdra.toml`'s directory under
 `--code`.

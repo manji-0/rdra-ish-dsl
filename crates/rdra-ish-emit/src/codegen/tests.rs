@@ -287,7 +287,7 @@ fn json_snapshot() {
         lang: Lang::Rust,
         package: "domain".to_string(),
         model_path: "order.rdra".to_string(),
-        model_hash: None,
+        model_hash: Some("0123456789abcdef".to_string()),
         slice: None,
         version: "x.y.z".to_string(),
         check: CheckStatus::Passed {

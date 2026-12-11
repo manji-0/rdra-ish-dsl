@@ -84,7 +84,7 @@ pub(super) struct Projection<'a> {
     pub(super) events: BTreeSet<&'a str>,
     pub(super) names: BTreeSet<&'a str>,
     entities: BTreeSet<&'a str>,
-    pub(super) has_functions: bool,
+    has_functions: bool,
 }
 
 impl<'a> Projection<'a> {

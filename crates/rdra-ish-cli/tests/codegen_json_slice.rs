@@ -54,7 +54,29 @@ fn json_hash_matches_the_generated_code_fingerprint() {
     let (model, _) = hashes.split_once(' ').unwrap();
     assert_eq!(model.len(), 16);
     assert!(model.bytes().all(|c| c.is_ascii_hexdigit()));
-    assert_eq!(contract("ec-site", &[])["model_hash"], model);
+    let whole = contract("ec-site", &[]);
+    assert_eq!(whole["model"], "samples/ec-site");
+    assert_eq!(whole["model_hash"], model);
+    assert_eq!(whole.get("scope"), Some(&Value::Null));
+}
+
+fn assert_subset(whole: &Value, slice: &Value) {
+    for key in ["format", "generator", "model", "model_hash", "check"] {
+        assert_eq!(slice[key], whole[key], "{key}");
+    }
+    for key in [
+        "types",
+        "states",
+        "events",
+        "usecases",
+        "functions",
+        "obligations",
+    ] {
+        let mut full = items(&whole[key]).iter();
+        for item in items(&slice[key]) {
+            assert!(full.any(|entry| entry == item), "{key}: {item}");
+        }
+    }
 }
 
 fn assert_closed(contract: &Value) {
@@ -126,15 +148,13 @@ fn clinic_slices_are_small_closed_and_preserve_whole_model_states() {
             .map(|uc| items(&uc["actions"]).len())
             .sum::<usize>()
     };
-    assert!(whole.get("scope").is_none());
     for (flag, axis, root) in [
         ("--buc", "bucs", "BucVisitPayment"),
         ("--event", "events", "EvBillCalculated"),
     ] {
         let slice = contract("clinic-ops", &[flag, root]);
         assert_eq!(slice["scope"][axis], json!([root]));
-        assert_eq!(slice["model_hash"], whole["model_hash"]);
-        assert_eq!(slice["check"], whole["check"]);
+        assert_subset(&whole, &slice);
         assert!(usecases(&slice).contains("CalculateVisitBill"));
         assert!(usecases(&slice).contains("CallPatientForPayment"));
         if flag == "--event" {
@@ -158,15 +178,6 @@ fn clinic_slices_are_small_closed_and_preserve_whole_model_states() {
         assert!(items(&completed["fields"])
             .iter()
             .any(|f| f["name"] == "completed_at" && f["nullable"] == false));
-        for state in items(&slice["states"]) {
-            assert!(items(&whole["states"]).contains(state), "{state}");
-        }
-        for obligation in items(&slice["obligations"]) {
-            assert!(
-                items(&whole["obligations"]).contains(obligation),
-                "{obligation}"
-            );
-        }
         assert!(items(&slice["obligations"])
             .iter()
             .any(|o| o["name"] == "OneTransaction"));
@@ -236,11 +247,14 @@ fn entity_roots_follow_invoked_apis_and_keep_their_dtos() {
 
 #[test]
 fn split_usecase_keeps_run_marks_and_transitive_id_types() {
-    let slice = contract_at(
-        "crates/rdra-ish-cli/tests/fixtures/codegen/commit.rdra",
-        &["--usecase", "Ship"],
-    );
+    let input = "crates/rdra-ish-cli/tests/fixtures/codegen/commit.rdra";
+    let whole = contract_at(input, &[]);
+    let slice = contract_at(input, &["--usecase", "Ship"]);
+    assert_subset(&whole, &slice);
     assert_eq!(usecases(&slice), BTreeSet::from(["Ship"]));
+    assert!(items(&slice["events"])
+        .iter()
+        .any(|event| event["id"] == "EvShipped" && event["name"] == "EvShipped"));
     assert!(items(&slice["functions"])
         .iter()
         .any(|f| !items(&f["marks"]).is_empty()));
@@ -251,6 +265,12 @@ fn split_usecase_keeps_run_marks_and_transitive_id_types() {
         assert!(items(&slice["types"])
             .iter()
             .any(|ty| ty["name"] == name && ty["kind"] == kind));
+    }
+    for kind in ["event", "mark", "expected-source", "result", "error"] {
+        assert!(
+            items(&slice["types"]).iter().any(|ty| ty["kind"] == kind),
+            "{kind}"
+        );
     }
     assert_closed(&slice);
 }
