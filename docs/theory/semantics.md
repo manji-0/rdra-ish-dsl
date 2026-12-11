@@ -30,7 +30,7 @@ severity error. Examples are `IntLiteralOutOfBounds`, `DomainTooLarge`, `Conflic
 [state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics). Which models are
 well-formed is the language's static semantics. This document does not restate it, and
 there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
+with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -231,7 +231,7 @@ D8 would move the row to the created `Q` (`PerEntityMoved`), another `relate` be
 `X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
 of `X` present, at `none`, under parent slot `i` (Identity). Nothing
 moves a row of `X` out of that: it is never created, deleted or relinked, and an
-update keeps its existence and owners (D8). In every reachable state, then, each parent slot `p` has exactly one
+update keeps its existence and its owner on that key (D8). In every reachable state, then, each parent slot `p` has exactly one
 present `X` row that names it, the row of slot `p`: `n_X = n_P`, since another count is the
 build error `IdentityStartSlots` (D1). A use case leaves `none` by
 a `transitions` arm, which is the `creates` of a row that exists per parent.
@@ -369,7 +369,7 @@ parameter `p`, applied to the pre-state `s`:
 |---|---|---|
 | `creates(UC, E)` | — | `Exists[p] := present`; every column of `p` stays at base unless a line below writes it |
 | a variation column of a created row that `UC` does not write | — | one successor per value of the variation (a choice) |
-| `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column of `p` returns to base; `p`'s own owners keep their values, and owners that name `p` keep naming it |
+| `deletes(UC, E)` | D9 | `Exists[p] := deleted`; every column and every `drives` proposition of `p` returns to base; `p`'s own owners keep their values, and owners that name `p` keep naming it |
 | `sets(UC, E.c == v)`, `v` a value, a number, `true`, `false`, or `null` | — | `c[p] := v` (a number `k` on a nullable column is `k`, not `⊥`) |
 | `sets(UC, E.c == present)`, `c` of domain `{⊥, present}` | — | `c[p] := present` |
 | `sets(UC, E.c == present)`, `c` a nullable Enum, Bool, or number column | — | one successor per non-null value of `c`'s domain, which for a number column is `[m+1]` (a choice) |
@@ -817,7 +817,16 @@ may also loop forever. *Implemented by* `lifecycle::types::Reach`.
 
 A verdict is a statement about `T_β(M, σ)` and one property or rule. For `proved`, it is a
 statement about every `T_{β'}(M, σ)` in the proof's scope. Below, "within `β`" means "of
-`T_β(M, σ)`". Every word the tools print for a check is one of these. A verdict means what
+`T_β(M, σ)`". Every word the tools print for a check is one of these, but for
+the `transferred:` and `not transferred:` lines of `rdra-ish refines` and the `transferred:`
+line of `verify`, which [refinement.md](./refinement.md) defines (`cli/src/refines_cmd.rs`,
+`cli/src/verify/refined.rs`). `verify --format json`
+prints them as the values of one JSON report on stdout (`cli/src/verify/json.rs`): each
+check's `verdict`, the proof's statuses, `result` and `tlc_result`, in snake case
+(`not_decided`, `out_of_scope`), with a check's `counterexample` as `violated` and a check
+`verify` leaves to the refinement (refinement.md, `cli/src/verify/refined.rs`) as
+`transferred`; of the
+`escalated` verdicts it keeps only a counterexample (a check with `escalated_instances`). A verdict means what
 this table says only as far as the build returns `T_β(M, σ)` (claim
 [I1](./claims.md#0-the-build)). The tools' own output says nothing about that claim.
 `verify --prove` names the proof, which `verify` runs unless `--no-prove` is given; the flag

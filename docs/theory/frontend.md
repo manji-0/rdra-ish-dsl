@@ -88,7 +88,7 @@ without an error.
 **Argument.** The language server builds the model of every keystroke's best-effort AST, so a
 panic there loses that analysis (`lsp/src/catch_panic.rs` keeps the server up). No proof is offered; the test below is the evidence.
 
-**Evidence.** D: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
+**Evidence.** U: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
 to `_shard_5`, the files in shards by path, run both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
 a 20-second watchdog. `RDRA_F2_ROUNDS=15` ran 15 rounds (two inputs per file and round) by hand without a
 panic or a hang.
@@ -101,7 +101,7 @@ its own declaration by a name nothing declares makes `build_model` report an err
 **Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). Other chain calls are read for their presence alone and refuse no argument, among them `.lemma()` on a rule (`analysis/constraint/guards.rs::mark_lemma`), `.apart()` on a write (`analysis/predicate_process/mod.rs::process_predicate`) and `.optional()` on a `relate` (`analysis/fk.rs::relation_options`): a name written there is not looked up, an undeclared one draws no diagnostic, and the claim does not hold for it (Threats to validity). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
-**Evidence.** D: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
+**Evidence.** U: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
 to `_shard_11`, the models in shards by path, probe every corpus case and formal-verification
 sample, one probe per name and the kinds of the tokens around it.
 `::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus` (main only)
@@ -128,7 +128,7 @@ entity outside the scope, still counts. Without the check, a read that `lifecycl
 would find no variable and the atom would be a constant (`False`, or `True` for `== present`),
 on which the engines and the reference would agree. The check makes it a stop.
 
-**Evidence.** R: every build. D: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
+**Evidence.** R: every build. U: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
 a property that compares two Int columns of which nothing else reads one as a number;
 `cli/tests/check_cli.rs::an_entity_scope_defers_a_domain_too_large_column_a_rule_reads`, where
 `--entity A` defers the `DomainTooLarge` of a column of `B` a rule reads, and `check` and
@@ -186,7 +186,7 @@ which renames each actor declared once to the name of an entity declared once an
 actor for each entity left, and builds the same system on every compared model; with the
 slot rule removed by hand, every one of them fails. `lifecycle/tests/reference/per.rs::microblog_oidc_builds_the_same_system_with_its_entity_named_as_its_actor`
 names `samples/microblog-oidc`'s `MemberAccount` `Member` beside its actor `Member` and
-compares the systems. The language server's tests
+compares the systems. U: the language server's tests
 (`lsp/src/refs.rs::an_actor_and_an_entity_of_one_name_are_told_apart`) tell the two
 apart in references and go to definition. No Lean proof: name resolution is not part of the
 deep embedding, whose models name entities by index.
@@ -238,7 +238,10 @@ deep embedding, whose models name entities by index.
   (`lifecycle/build/links.rs::owner_bindings`). That these errors cover every step that would
   move a row is read from `owner_bindings` and held by
   `analysis/integration_tests/per.rs::a_per_row_is_never_moved_by_an_implied_update`, not
-  proved: the premise of `Deep.per_frame` (no step moves a row) rests on them.
+  proved: the premise of `Deep.per_frame` (no step moves a row) rests on them. The Lean model
+  has no link writes, while `check` rejects a `links`, `relinks` or `unlinks` of `X` only on the
+  `@per` key; that such a write on another key leaves the `@per` key's owner alone is read from
+  `lifecycle/build/links.rs::Builder::link_effects`.
 - **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
   path is not covered. A temporal property that compares two columns not both Int-typed nor of one
   domain is the error `UnsupportedComparison`, as a rule's comparison is

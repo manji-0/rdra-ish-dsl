@@ -271,12 +271,12 @@ panic. ∎
 An unclosed string or block comment is no token: by L2 what logos read of it is an error. Where
 such an error ends is logos's own, and the claim does not depend on it.
 
-**Evidence.** P-full (above), relative to L1 to L3. D:
+**Evidence.** P-full (above), relative to L1 to L3. U:
 `tests/lexer_tiling.rs::every_byte_is_whitespace_or_in_one_token_comment_or_error` checks the
 property on 20,000 strings. They are built from pieces of every token class, both comment forms,
 unclosed strings and comments, characters no token matches, and multi-byte text.
 `::every_sample_file_tiles` checks it on every `.rdra` file of the samples and the engine corpus.
-`::logos_agrees_with_a_reference_lexer_of_the_declarations` checks L2. It compares logos with a
+D: `::logos_agrees_with_a_reference_lexer_of_the_declarations` checks L2. It compares logos with a
 lexer that reads the literal tokens from the `#[token]` attributes of `token.rs` and implements
 its patterns by hand. The comparison runs on 20,000 generated strings, on every one- and
 two-character string of printable ASCII, and on every sample file. On an input logos lexes
@@ -487,7 +487,7 @@ methods that can panic, which the lints do not flag. Two more lint sites, in
 
 **Evidence.** P-full (above), relative to L1 to L3, C1 and C2.
 
-D, termination and panics: `tests/totality.rs::token_soup_terminates_without_panicking` runs
+U, termination and panics: `tests/totality.rs::token_soup_terminates_without_panicking` runs
 1,500 sequences of fewer than 40 grammar words and junk tokens.
 `::truncated_and_mutated_samples_terminate_without_panicking_shard_0` to `_shard_5`, the files
 in shards by path, run a prefix and a mutation of every sample and corpus file under 20 KB, where
@@ -496,7 +496,7 @@ a mutation deletes, duplicates or replaces a run of bytes.
 prefixes and three mutations of every file of 20 KB or more. Each call runs under a 20-second
 watchdog, so a hang fails the test.
 
-D, the stack: each test of `tests/depth_limit.rs` but the scan of the shipped models runs on an 8 MiB thread and parses and drops the AST, and prints it where the input is within the limit.
+U, the stack: each test of `tests/depth_limit.rs` but the scan of the shipped models runs on an 8 MiB thread and parses and drops the AST, and prints it where the input is within the limit.
 
 - `::an_and_chain_at_the_limit_parses_and_one_past_it_is_an_error` and
   `::an_or_chain_at_the_limit_parses_and_one_past_it_is_an_error` test chains of 256 and 257.
@@ -584,7 +584,7 @@ has an error, `verify` checks every check of its own model itself and prints tha
 model does not load (`cli/src/verify/refined.rs::decide`).
 
 **Evidence.** P-full (above, a reading of the code). R: every run refuses on a syntax error.
-D: `tests/lexer_tiling.rs::every_token_of_an_error_free_parse_is_in_an_item` (every error-free
+U: `tests/lexer_tiling.rs::every_token_of_an_error_free_parse_is_in_an_item` (every error-free
 sample and corpus file); `cli/tests/verify_cli.rs::a_syntax_error_refuses_the_run_and_prints_no_verdict`,
 a model whose one rule lacks its closing parenthesis, where a run that dropped the rule would
 print `ok`.
@@ -688,7 +688,7 @@ deprecated would parse to the same rewritten call with a warning instead of an e
 the call is written in, and `parse_with_deprecations` replaces the call with the result and adds
 the error (or, for a deprecated form, the warning).
 
-**Evidence.** D: the unit tests of `removed.rs` (`transitions_with_the_column_first_names_the_rewrite`,
+**Evidence.** U: the unit tests of `removed.rs` (`transitions_with_the_column_first_names_the_rewrite`,
 `sets_with_an_entity_argument_names_the_rewrite`, `a_call_in_two_removed_forms_names_both_and_the_line_that_loads`,
 `by_that_picks_a_key_names_the_role_to_write`, `a_legacy_predicate_is_kept_in_its_rewritten_form`,
 `only_a_predicate_rewrite_can_be_deprecated`). Since no form is deprecated at this commit, the

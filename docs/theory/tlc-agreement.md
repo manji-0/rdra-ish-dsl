@@ -194,8 +194,8 @@ Status [read]: **not proved**. The argument below is a paper argument per constr
 the native step relation in `core/explore/moves.rs` and the evaluator `core/expr.rs`. The
 argument for step 3 needs an invariant of the builder: no action writes one `(var, param)`
 with a multi-target `Transition` and also an `Assign` after it or a `Choose` before it
-([Effects](#per-construct-argument)). The build enforces it: an action that writes one slot
-twice fails with `ConflictingEffects` (`core/types.rs::Action::slots_written_twice`, checked by
+([Effects](#per-construct-argument)). The build enforces it: an action two of whose `Assign`,
+`Transition` or `Choose` effects write one slot fails with `ConflictingEffects` (`core/types.rs::Action::slots_written_twice`, checked by
 `core/build/mod.rs::Builder::one_write_per_slot`, which `Builder::finish` calls; corpus case
 `safety_created_set_beside_transitions`). The argument also needs that no two params of one
 action that can bind one slot write the same variable there with values that can differ, and
@@ -304,8 +304,8 @@ carries `m = k` with `k` not `m`'s base. Case by case:
   `Transition`'s arms carry no `.when`, the native step keeps every enabled `Choose` value and
   the printed step keeps only `t`. So step 3 holds for multi-target transitions only under a
   builder invariant: no action has an `Assign` after, or a `Choose` before, such a
-  `Transition` on the same `(var, param)`. The build enforces it: an action that writes one
-  slot twice fails with `ConflictingEffects`, the created-row shape (a guarded `sets` and a
+  `Transition` on the same `(var, param)`. The build enforces it: an action two of whose
+  `Assign`, `Transition` or `Choose` effects write one slot fails with `ConflictingEffects`, the created-row shape (a guarded `sets` and a
   `transitions` of one created row's column in one use case) included.
 - `Transition` with an offset (`sets(UC, E.c == E.c + k)`, or `- k`): the effect carries
   `offset: Some(k)` beside its arms, which are `v -> v + k` for each value `v` of the column
@@ -1110,8 +1110,9 @@ the sections it cites, and carries the tag of the statements it rests on.
    exclude both as read ([§2](#2-the-agreement-rules)), and only tests and the hand-run
    mutation run check that reading.
 7. **Effect orders the builder may not exclude [paper; read].** Step 3 of T1 for multi-target
-   transitions rests on a builder invariant, and the build rejects any action that writes one
-   slot twice (`ConflictingEffects`; corpus case `safety_created_set_beside_transitions`,
+   transitions rests on a builder invariant, and the build rejects any action two of whose
+   effects other than a delete write one slot (`ConflictingEffects`; a delete, which both
+   engines apply after the other effects, is not counted, [semantics.md, D8](./semantics.md#d8); corpus case `safety_created_set_beside_transitions`,
    whose two effect readings differ). The check lives in the builder, not in the printer, so
    the printer's reading is right only for the actions the builder lets through. The build
    also rejects two params of one action that can bind one slot and write one variable there

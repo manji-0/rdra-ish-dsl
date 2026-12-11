@@ -3,8 +3,8 @@
 This directory states what rdra-ish's verification tools decide, under which assumptions,
 and on what evidence, for a reader trained in formal methods. Each document defines its
 terms before it uses them, states its guarantees as propositions, and says for each one
-whether it rests on a proof, a mechanical check, a differential test, a run-time check, or
-an assumption.
+whether it rests on a proof, a mechanical check, a differential test, a targeted test, a
+run-time check, or an assumption.
 
 This document describes main at `99044fcd`.
 
@@ -21,7 +21,7 @@ repository root.
 
 A model `M` at bounds `β` denotes a transition system `T_β(M)`, defined from the model's
 text in [semantics.md](./semantics.md) (D1 to D13; D24 under a scope). `verify`
-decides its rules and properties and prints one verdict per line, a cone's line for the checks the cone holds and a property's line for the property (`check` reports a broken rule as an error with its counterexample, prints no line for a rule that holds, and decides no temporal property: it prints a note that names `verify`): `ok`, `counterexample` (`violated` on the lines BFS alone decides),
+decides its rules and properties and prints one verdict per line (under `--format json`, one JSON report of them, [semantics.md, D23](./semantics.md#d23)), a cone's line for the checks the cone holds and a property's line for the property (`check` reports a broken rule as an error with its counterexample, prints no line for a rule that holds, and decides no temporal property: it prints a note that names `verify`): `ok`, `counterexample` (`violated` on the lines BFS alone decides),
 `not decided`, or, on the lines of the proof (`verify` proves unless `--no-prove`), `proved`, `unproved`, `out of scope`, `refuted` or `escalated`; a fault of the tool itself is `tool_error`
 ([semantics.md, D23](./semantics.md#d23)). Every engine reads the one system the build
 returns, so every guarantee below is about that system, and is about `T_β(M)` exactly when
@@ -243,7 +243,7 @@ Every run, in every build:
   release build (A16); the trace `refines` prints to a failure is not a counterexample in this
   sense and is not replayed (N19);
 - refuses, at build time, a column domain past a byte (`DomainTooLarge`), a state past the
-  packed width (`StateTooWide`), and an action that writes one slot twice or has two params
+  packed width (`StateTooWide`), and an action that writes one slot twice (a delete aside, D8) or has two params
   that can bind one slot and write one var there with values that can differ
   (`ConflictingEffects`) (I1, N2, T1);
 - checks, at build time, that every action is in the slot syntax the Lean proofs take
@@ -853,7 +853,8 @@ not a bound on what exists.
 - **F4.** Only reads through `read_slot` are checked. An `unchanged` of a column with no variable draws
   no error, and the build stops as a tool error.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
-  errors that only tests check.
+  errors that only tests check. The Lean model has no link writes; that a link write of the
+  expanded entity on another key leaves the `@per` key alone is read from the code.
 - **F6.** Only actors are renamed onto entities in the corpus; other pairs of kinds that share
   a name are covered by unit tests alone, and no Lean proof covers name resolution.
 

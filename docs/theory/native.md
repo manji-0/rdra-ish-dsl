@@ -43,7 +43,7 @@ Terms used below:
 - `idx(s)` is the number of state `s`; **BFS order** is the order of `idx`.
 - A run is **complete** when no cap stopped it (`ComponentRun::complete`), else
   **stopped**. Stops: the state cap, the memory limit, the time budget, the pattern cap
-  (views only), and, for a safety cone run with `Caps::until_all_violated`, the point where
+  (views, and the screen projection of `states --screen`, `TransitionSystem::run_projecting`), and, for a safety cone run with `Caps::until_all_violated`, the point where
   every check it evaluates has failed.
 - `expanded(G)` is `|S_G|` on a complete graph and, on a stopped one, the source of the last
   recorded edge (`ComponentRun::expanded`). States below it had every move recorded.
