@@ -480,6 +480,39 @@ fn an_entity_scope_defers_an_error_outside_its_cones() {
     assert!(String::from_utf8_lossy(&states.stdout).starts_with("Entity: Order "));
 }
 
+/// A column past a byte has no var, and its `DomainTooLarge` error says why (claim F4). Under
+/// `--entity A` that error is outside A's cones and deferred: it still counts as the build's
+/// error, so the read of B.n with no var is not a tool error.
+#[test]
+fn an_entity_scope_defers_a_domain_too_large_column_a_rule_reads() {
+    const SRC: &str = r#"actor Clerk "Clerk"
+entity A "A" {
+  id: Int @pk
+  status: Enum(open "Open", done "Done")
+}
+entity B "B" {
+  id: Int @pk
+  n: Int @null
+}
+usecase Close "Close"
+performs(Clerk, Close)
+transitions(Close, A.status, open -> done)
+forbidden(B, n == 4)
+"#;
+    let deferred = "\n  deferred error[DomainTooLarge_B_n]: B: n takes 257 values";
+    for command in ["check", "verify"] {
+        // `check` reports on stderr, `verify` on stdout.
+        let (code, stdout, stderr) = run_on_source(
+            &format!("deferred-domain-{command}"),
+            SRC,
+            &[command, "--int-range-max", "255", "--entity", "A"],
+        );
+        let both = format!("{stdout}{stderr}");
+        assert_eq!(code, Some(0), "{command}: {both}");
+        assert!(both.contains(deferred), "{command}: {both}");
+    }
+}
+
 /// `--buc` drops use cases, so whether a state is reached, a use case runs, or an instance
 /// gets stuck is not decided: the whole run's errors become `not checked:` lines.
 #[test]
@@ -704,6 +737,33 @@ fn max_states_sets_the_cap_and_the_cap_names_what_grows() {
     assert!(run(&["check", "--max-states", "4096", sample])
         .status
         .success());
+}
+
+/// `states` prints an entity's build error whether or not the entity has state axes, in the
+/// table (under `diagnostics:`) and in csv (on stderr, as `check` prints it, so stdout stays
+/// CSV), and exits 1.
+#[test]
+fn states_prints_the_build_error_of_an_entity_with_no_state_axes() {
+    let model = "crates/rdra-ish-cli/tests/engine_corpus/width_nullable_int_top.rdra";
+    let flags = ["--int-range-max", "255", "--instance-count", "1"];
+    let table = run(&[&["states", model][..], &flags].concat());
+    let stdout = String::from_utf8_lossy(&table.stdout);
+    assert_eq!(table.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("(no state axes)"), "{stdout}");
+    assert!(
+        stdout.contains("  diagnostics:\n    [error][DomainTooLarge_Item_n] "),
+        "{stdout}"
+    );
+    let csv = run(&[&["states", model, "--format", "csv"][..], &flags].concat());
+    let stderr = String::from_utf8_lossy(&csv.stderr);
+    assert_eq!(csv.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("\nerror[DomainTooLarge_Item_n]: state derivation for entity 'Item': "),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&csv.stdout);
+    assert!(stdout.starts_with("entity_id,"), "{stdout}");
+    assert!(!stdout.contains("DomainTooLarge"), "{stdout}");
 }
 
 /// Use cases no selected entity's cone keeps are one `not checked:` line, not one line each.

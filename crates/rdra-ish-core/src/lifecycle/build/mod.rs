@@ -116,7 +116,7 @@ impl<'m> Builder<'m> {
             .filter(|uc| !self.uc_actions.contains_key(uc) && !scope.without.contains(uc))
             .collect();
         inactive.sort_by(|a, b| model.use_cases[*a].id.cmp(&model.use_cases[*b].id));
-        let diags = self
+        let diags: Vec<(Diag, Vec<EntityKey>)> = self
             .diags
             .into_iter()
             .map(|(d, mut involves)| {
@@ -129,9 +129,13 @@ impl<'m> Builder<'m> {
             })
             .collect();
         let unread = std::mem::take(&mut self.unread);
+        // Before `select`: an error it defers under `--entity` is still the build's.
+        let erred = diags
+            .iter()
+            .any(|(d, _)| d.diag.severity() == super::diag::Severity::Error);
         let (diags, selection) = self.ts.select(scope, diags, inactive);
         let mut ts = self.ts;
-        unread_columns(&diags, &unread);
+        unread_columns(erred, &unread);
         probe_reference(model, scope, &diags, &mut ts);
         Built {
             ts,
@@ -311,12 +315,11 @@ fn probe_reference(
 }
 
 /// A column a predicate reads has a var (claim F4): a read with none read `False` before, which
-/// every engine and the semantic reference then agreed on. Unless the build has an error (a
-/// `DomainTooLarge` column has no var on purpose), it is a fault of the builder: the build stops
-/// as a tool error, and a debug or `shadow` build panics with `shadow:`.
-fn unread_columns(diags: &[Diag], unread: &[String]) {
-    use super::diag::Severity;
-    let erred = diags.iter().any(|d| d.diag.severity() == Severity::Error);
+/// every engine and the semantic reference then agreed on. Unless the build has an error,
+/// `erred`, kept or deferred by `--entity` (a `DomainTooLarge` column has no var on purpose), it
+/// is a fault of the builder: the build stops as a tool error, and a debug or `shadow` build
+/// panics with `shadow:`.
+fn unread_columns(erred: bool, unread: &[String]) {
     let Some(first) = unread.first().filter(|_| !erred) else {
         return;
     };
