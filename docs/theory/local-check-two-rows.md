@@ -413,8 +413,9 @@ entity of `M` (`Local3Sound.lean::Inv3`).
 *Proof.* By induction on the path. The initial states are those of `M3 M` (R0), which satisfy
 both (`Local1Init.lean::inv_init1`, `length_init`). A step by a one-row action is one of `M3 M`, whose action list
 holds it (`Local3Model.lean::oneAct_mem`, `Local3Sound.lean::branch_one`: its successors do not read its index). A step by a
-two-row action is two steps of `M3 M` (N3, N4), and in (R) and (O) then the move of the child's owner
-(N6). A step of `M3 M` keeps both, as `M3 M` is in `Core₂ₐ` (K7; `Inv3.step`), and so does the
+two-row action is two steps of `M3 M` (N3, N4; in (R) and (O) N6 and
+`Local3Sound.lean::main_step_M3R`, `child_step_M3R`, `main_step_M3O`, `child_step_M3O`), and in
+(R) and (O) then the move of the child's owner (N6). A step of `M3 M` keeps both, as `M3 M` is in `Core₂ₐ` (K7; `Inv3.step`), and so does the
 move (`Inv3.move`). So every reachable state keeps them (`reach_inv3`; `inv_reach3`). In (R) and (O) a
 path of `M` is not one of `M3 M`: no action of `M3 M` changes an owner. ∎
 

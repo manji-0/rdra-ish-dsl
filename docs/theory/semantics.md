@@ -328,9 +328,10 @@ through that API, or the first step when the use case writes nothing through it,
 With `.along(A, B, …)`, each path entity the step does not bind is such a row, linked by each
 hop's join key. `.has` and `.none` quantify over the related rows present in the pre-state
 ([state-derivation.md, "Conditions as guards"](../state-derivation.md#actions)). Without
-`.along`, a quantifier counts from the row the body's comparisons read, which are all on one
-entity: the rows the join key between the two links to that row, or every present row when no
-key joins them, the compared row itself included when the two are one entity.
+`.along`, a quantifier counts the rows of its entity that the join key links to each row the
+step binds or the body compares, where a key joins the two entities, or every present row when
+no key joins any of them; a row of that entity the step binds or the body compares is counted
+too.
 `applies_to(Cond, System)` adds no guard.
 
 *Implemented by* `lifecycle::types::Action` (`ActionOrigin::UseCase`, `Action::guards`,
@@ -437,7 +438,7 @@ on that row:
 - `UC_1` binds only rows whose mark is `none` and sets the mark to `1`;
 - `UC_i` (`i > 1`) binds each such row whose mark is `i-1`, as `Earlier{j}` for the step `j < i`
   that wrote it, and sets the mark to `i`, or to
-  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing`, at mark `none`, and marks the same way (an entity only the last step writes has no mark);
+  `none` at `i = k`; a row step `i` is the first to write it binds as `Existing` at mark `none` (as `New` when it creates the row, D7), and marks the same way (an entity only the last step writes has no mark);
 - any action may run between two steps, since each step is its own transaction.
 
 A run never aborts. A step whose guard fails waits forever, which shows as a deadlock or a
@@ -451,7 +452,7 @@ D10 where two API groups write one entity, and the reference does not read that 
 
 <a id="d11"></a>**D11 (Triggers).** `raises(UC, Ev)` and `triggers(Ev, UC2)` order the two
 use cases. An event is *tracked* when every `raises` of it names a use case with an action.
-It is *free* otherwise: it has no `raises`, an external system or a timer raises it, or a
+It is *free* otherwise: it has no `raises`, an external system raises it, or a
 raiser writes nothing. The *candidates* of a tracked event are the entities that the last
 step of every raiser binds. Its *mark entities* are the candidates some handler reads.
 
@@ -567,7 +568,11 @@ stuttering (D20).
 
 *Implemented by* `TransitionSystem::build`. BFS (`check`, `states`, `verify`), the TLA+
 printer (`export --kind tla`, `verify --with-tlc`), and the z3 encoding (`verify --prove`)
-all read the one value it returns. None of them reads the model a second time. So the
+all read the one value it returns. None of them derives the system from the model on its
+own: where `verify` reads the model again, it builds it through `TransitionSystem::build` at
+other bounds (`cli/src/prove.rs::int_range`, `prove/mod.rs::mining_twin`), or reads which
+rules are marked `.lemma()` (`prove/mod.rs::lemma_invariants`) and what its report prints
+beside a verdict. So the
 engines share any departure of that value from `T_β(M)`, and agreement between them cannot
 show one. That the value is `T_β(M, σ)` is claim [I1](./claims.md#0-the-build).
 
@@ -625,8 +630,8 @@ the definition, because every verdict below is defined on `T_β(M)` itself.
 <a id="d16"></a>**D16 (State rule).** A state rule has binders `E₁ … E_k` and a body `φ`. It
 holds in `s` iff `φ_b(s)` holds for every binding `b` of present slots. `T` satisfies it iff
 it holds in every `s ∈ Reach(T)`. A rule over an entity with no present slot holds. Every
-rule form denotes one: `forbidden`, `invariant`, `required`, `exclusive` (local and
-multi-entity, where `.along` adds owner equalities to the body's guard), quantifier rules,
+rule form denotes one: `forbidden` and `invariant` (local and multi-entity, where `.along`
+adds owner equalities to the body's guard), `required`, `exclusive`, quantifier rules,
 `@check`, `@unique` and N:M `.via` (`Unique_*`), 1:1 keys (`Unique_<Child>_<role>`),
 cardinality ranges (`MinCard_*`, `MaxCard_*`), restricting keys of a deleted parent
 (`DanglingKey_*`), and counted triggers (`EventOverflow_*`)

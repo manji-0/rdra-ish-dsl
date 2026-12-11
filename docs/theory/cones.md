@@ -261,7 +261,7 @@ source's value in `s'`, which does not depend on `τ`. Take that fork. Every gua
 So for every check whose reads are in `W` (`restrict_to` keeps exactly those), the verdict on
 `C` is the verdict on `T`.
 
-*Proof.* `⊆` of (1) and the second half of (3) are Lemma 2. For `⊇` and (2), induct on a trace
+*Proof.* `⊇` of (1) and the second half of (3) are Lemma 2. For `⊆` and (2), induct on a trace
 `r₀ … r_k` of `C`: `r₀ ∈ I_C = π_W(I_T)` gives `s₀ ∈ I_T` with `π_W(s₀) = r₀`, and Lemma 3 lifts
 each step from the current `s_i`, whatever `s_i` is. The first half of (3) is the same
 construction continued forever. For a state rule, an `always`, or `can_reach`'s trigger, the

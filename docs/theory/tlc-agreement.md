@@ -125,7 +125,7 @@ Fix a check `c` and a system `T'`. Let `v_N` be the native verdict, `v_L` TLC's 
 then `v_L = v*`. Hence `v_N ≠ v_L` implies that the native verifier is wrong on `c`, or T1
 fails for this module, or TLC is wrong, or the comparison code misread a verdict.
 
-*Proof.* T1 (1) to (3) make `dec` a bijection between the reachable `X`-valuations of
+*Proof.* T1 (1) to (4) make `dec` a bijection between the reachable `X`-valuations of
 `𝓜(T')` and the reachable states of `T'` that preserves initial states, labelled steps, and
 the truth of each check's state and step predicates. A module with no `precedes` latch has
 no other variable, so its reachable states are those valuations. A module that checks

@@ -306,7 +306,7 @@ A: logos meets L1 to L3. The tests check L2 and what L1 and L3 imply, on the inp
   `removed.rs`, and the derived
   `Drop`, `Clone`, `Debug` and `PartialEq` of `Expr`.
 - **(c)** The parser's own recursion goes at most 513 levels deep. Each level starts with at
-  least 1 MiB of stack left, either on the thread's stack or on a segment allocated on the heap.
+  least 1 MiB of stack left, either on the thread's stack or on a segment stacker maps for it.
 
 An expression that would pass the limit is a syntax error at the expression, so claim S3 applies:
 `check`, `verify` and `fmt` refuse the model.
@@ -323,10 +323,12 @@ An expression that would pass the limit is a syntax error at the expression, so 
   - An error a `validate` emits travels with its output: `then`, `repeated`, `or_not`, `choice`
     and the recoveries keep it with the value they return. `or` is the exception: when its first
     arm succeeds with errors, it also tries the second, and takes the second if that one
-    succeeds with fewer errors (chumsky's `combinator.rs`, `Or`).
+    succeeds with fewer errors, or with as many and its last error further along (chumsky's
+    `combinator.rs`, `Or`).
 - **C2 (stack).** chumsky's `stacker` feature is on; the workspace `Cargo.toml` names it so that it stays on.
   With it, each entry into a `recursive` parser goes through `stacker::maybe_grow(1 MiB, 1 MiB)`,
-  which runs the parser on a new 1 MiB heap segment when less than 1 MiB of stack is left. One
+  which runs the parser on a newly mapped 1 MiB segment when less than 1 MiB of stack is left or
+  the amount left is unknown. One
   level of the expression parser, from one entry into `recursive` to the next, takes less than
   1 MiB: about 50 to 66 KiB in a debug build (50,000 levels held 3.3 GB, 1,000,000 held 51 GB).
 
@@ -550,7 +552,7 @@ decides an `or` chain is 759 KiB up to 160 operands, where a part of the run tha
 depend on the chain is the deepest. From there it grows by 3.5 to 4 KiB per operand, to
 1,079 KiB at 256. `verify --no-prove` takes 1,095 KiB at 256, and `fmt` 759 KiB. So the deepest
 walk at the limit takes about 1.1 MiB in a debug build: a sixteenth of `STACK_SIZE` holds it.
-Every model in the repository stays at depth 3 or less, far below the limit.
+Every sample, skill and corpus model stays at depth 3 or less, far below the limit.
 
 A: L1 to L3, C1 and C2.
 
