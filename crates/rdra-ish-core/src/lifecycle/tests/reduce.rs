@@ -1874,7 +1874,7 @@ fn impossible_cell(cell: &ParamCell) -> bool {
     (s_action && side != "S" && matches!(role, "New" | "Earlier"))
         || (kind == "unfolded" && matches!(side, "stub" | "dropped"))
         || (kind == "folded" && side == "dropped" && key)
-        || (kind == "folded" && side == "S" && role == "node row")
+        || (kind == "folded" && matches!(side, "S" | "dropped") && role == "node row")
         || (role == "New" && key)
         || (kind == "rise" && side == "S" && matches!(role, "New" | "Earlier"))
 }
