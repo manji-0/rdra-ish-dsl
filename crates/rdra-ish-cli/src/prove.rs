@@ -440,6 +440,11 @@ pub(crate) fn run_proof(
         unproved: unproved_rules,
         unchecked,
         text,
+        solver: version,
+        rule_results: rules
+            .into_iter()
+            .map(|r| (r.inv, RuleResult::of(ts, r, refuted)))
+            .collect(),
     })
 }
 
@@ -470,6 +475,46 @@ pub(crate) struct ProofRun {
     pub unchecked: Option<String>,
     /// The lines to print.
     pub text: String,
+    pub solver: String,
+    pub rule_results: BTreeMap<usize, RuleResult>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ProofStatus {
+    Proved,
+    Unproved,
+    Refuted,
+    OutOfScope,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub(crate) struct RuleResult {
+    pub name: String,
+    pub status: ProofStatus,
+    detail: Option<String>,
+}
+
+impl RuleResult {
+    fn of(ts: &TransitionSystem, rule: &RuleProof, refuted: &BTreeMap<usize, Instances>) -> Self {
+        let (status, detail) = match &rule.verdict {
+            Verdict::Proved => (ProofStatus::Proved, None),
+            Verdict::Refuted => (
+                ProofStatus::Refuted,
+                Some(format!(
+                    "BFS counterexample at {}",
+                    refuted[&rule.inv].noun()
+                )),
+            ),
+            Verdict::Unproved(why) => (ProofStatus::Unproved, Some(unproved_detail(why))),
+            Verdict::OutOfScope(why) => (ProofStatus::OutOfScope, Some(why.to_string())),
+        };
+        Self {
+            name: ts.invariants()[rule.inv].name.clone(),
+            status,
+            detail,
+        }
+    }
 }
 
 /// One rule's line, and the CTI under an unproved one, onto `text`. A lemma the model marks reads
@@ -504,31 +549,27 @@ fn print_verdict(
             let n = refuted[&r.inv].noun();
             out!(text, "refuted: {name} (BFS counterexample at {n})")
         }
-        Verdict::Unproved(Unproved::Initial) => {
-            out!(text, "unproved: {name}: an initial state violates it")
-        }
-        Verdict::Unproved(Unproved::Premise(why)) => {
-            out!(text, "unproved: {name}: {why}")
-        }
-        Verdict::Unproved(Unproved::Uncertified(_)) => {
-            out!(
-                text,
-                "unproved: {name}: a check of the proof failed (see the fault line)"
-            )
-        }
-        Verdict::Unproved(Unproved::Unknown { action }) => {
-            out!(text, "unproved: {name}: z3 gave up on {action}")
-        }
-        Verdict::Unproved(Unproved::NotInductive(cti)) => {
-            out!(
-            text,
-                "unproved: {name}: not inductive; {} breaks it from a state where it, every proved rule, and every kept lemma hold (not necessarily reachable)",
-                cti.step
-            );
-            for row in &cti.rows {
-                out!(text, "  {row}");
+        Verdict::Unproved(why) => {
+            out!(text, "unproved: {name}: {}", unproved_detail(why));
+            if let Unproved::NotInductive(cti) = why {
+                for row in &cti.rows {
+                    out!(text, "  {row}");
+                }
             }
         }
+    }
+}
+
+fn unproved_detail(why: &Unproved) -> String {
+    match why {
+        Unproved::Initial => "an initial state violates it".to_string(),
+        Unproved::Premise(why) => why.to_string(),
+        Unproved::Uncertified(_) => "a check of the proof failed (see the fault line)".to_string(),
+        Unproved::Unknown { action } => format!("z3 gave up on {action}"),
+        Unproved::NotInductive(cti) => format!(
+            "not inductive; {} breaks it from a state where it, every proved rule, and every kept lemma hold (not necessarily reachable)",
+            cti.step
+        ),
     }
 }
 

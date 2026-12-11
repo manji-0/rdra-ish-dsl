@@ -1,10 +1,9 @@
 use super::bfs::STATE_MODEL_TLC_STATES;
 use super::jobs::Job;
+use super::json::VerifyJsonReport;
 use super::native::{Native, Natives};
-use crate::state_findings::{render_violation, Finding, TraceSource};
-use rdra_ish_core::lifecycle::{
-    Bounds, BoundsLine, Caps, Scope, Selection, Target, TransitionSystem,
-};
+use crate::state_findings::{Finding, TraceSource};
+use rdra_ish_core::lifecycle::{BoundsLine, Scope, Selection, Target, TransitionSystem};
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use std::time::Duration;
 
@@ -29,18 +28,13 @@ pub(super) fn run_line(
     format!("{module} [{}]: {verdict}{inside}", checks.join(", "))
 }
 
-/// The header of a run: the bounds line, the cone and property counts, and the fairness
-/// assumptions. Returns the bounds line for the closing summary.
 pub(super) fn print_plan(
-    model: &SemanticModel,
-    ts: &TransitionSystem,
-    scope: &Scope,
-    selection: &Selection,
-    (bounds, caps): (Bounds, Caps),
+    line: &BoundsLine,
+    (model, ts): (&SemanticModel, &TransitionSystem),
+    (scope, selection): (&Scope, &Selection),
     (cones, temporal, with_tlc): (usize, bool, bool),
     budget: Duration,
-) -> BoundsLine {
-    let line = BoundsLine::verify(bounds, Some(caps)).with_scope(scope.line(model, selection));
+) {
     println!("{line}");
     let checked = |pick: fn(&Target) -> bool| selection.targets.iter().filter(|t| pick(t)).count();
     println!(
@@ -100,7 +94,6 @@ pub(super) fn print_plan(
             ucs.join(", ")
         );
     }
-    line
 }
 
 /// What the native checker decided of the `always`, `eventually`, and `leads_to` properties.
@@ -122,14 +115,18 @@ pub(super) fn report_properties(
     jobs: &[Job],
     natives: &Natives,
     whole_modules: &[String],
+    mut json: Option<&mut VerifyJsonReport>,
 ) -> Temporal {
     let mut out = Temporal::default();
     let mut report = |module: &str, checks: &[String], native: &Native| {
-        println!("{}", native.line(module, checks));
+        textln!(json.is_none(), "{}", native.line(module, checks));
         if let Some(diag) = &native.found {
-            let text = render_violation(program, model, diag, TraceSource::Bfs)
+            let finding = Finding::rendered(program, model, diag, TraceSource::Bfs)
                 .expect("a property violation renders");
-            eprintln!("{}", Finding::new(diag, &[], text));
+            eprintln!("{finding}");
+            if let Some(json) = json.as_deref_mut() {
+                json.violation(finding);
+            }
             out.violated += 1;
         }
         if let Some(fault) = &native.fault {

@@ -27,7 +27,7 @@ pub mod tlc_env;
 pub mod tlc_output;
 pub mod tlc_replay;
 mod verify;
-use cli::{Cli, Commands, ListFormat, ListKind};
+use cli::{Cli, Commands, ListFormat, ListKind, VerifyFormat};
 use csv_cmd::run_csv;
 use diagram::run_diagram;
 use export::run_export;
@@ -467,6 +467,7 @@ where
 
         Commands::Verify {
             inputs,
+            format,
             with_tlc,
             // The removed `--backend` parses to no value: every use is a usage error.
             backend: _,
@@ -493,6 +494,15 @@ where
             symmetry,
             scope,
         } => {
+            if format == VerifyFormat::Json && plan.is_some() {
+                use clap::CommandFactory;
+                Cli::command()
+                    .error(
+                        clap::error::ErrorKind::ArgumentConflict,
+                        "--format json cannot be combined with --plan",
+                    )
+                    .exit();
+            }
             if tlc_jar.is_some() && !with_tlc {
                 eprintln!(
                     "warning: --tlc-jar applies only with --with-tlc; this run starts no TLC"
@@ -531,8 +541,7 @@ where
                 &model,
             )?;
             verify::run(
-                &program,
-                &model,
+                (&program, &model),
                 out,
                 bounds,
                 &scope,
@@ -558,6 +567,7 @@ where
                     workers: tlc_workers,
                     plan,
                 }),
+                (format, &inputs),
             )?;
         }
     }

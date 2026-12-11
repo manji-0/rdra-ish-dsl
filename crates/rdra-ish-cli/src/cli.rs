@@ -448,6 +448,9 @@ pub(crate) enum Commands {
     Verify {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
+        /// Output format: text or json. JSON reports cannot be combined with --plan
+        #[arg(long, value_enum, default_value = "text")]
+        format: VerifyFormat,
         /// Also run TLC on the same cones beside the native checker; a check the two decide
         /// differently fails the run (exit 1). Needs `tlc` on PATH or --tlc-jar
         #[arg(long)]
@@ -797,6 +800,12 @@ pub(crate) enum OutputFormat {
 pub(crate) enum StatesFormat {
     Table,
     Csv,
+    Json,
+}
+
+#[derive(ValueEnum, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VerifyFormat {
+    Text,
     Json,
 }
 

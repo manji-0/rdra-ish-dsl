@@ -8,9 +8,17 @@ use rdra_ish_core::SemanticModel;
 use std::collections::BTreeMap;
 
 /// Runs the comparison and prints what it found; the systems that differ.
-pub(super) fn certify(model: &SemanticModel, ts: &TransitionSystem, scope: &Scope) -> usize {
+pub(super) fn certify(
+    model: &SemanticModel,
+    ts: &TransitionSystem,
+    scope: &Scope,
+    text: bool,
+) -> usize {
     if let Some(why) = ts.unreferenced(model, scope) {
-        println!("certify: not compared with the semantic reference: {why}");
+        textln!(
+            text,
+            "certify: not compared with the semantic reference: {why}"
+        );
         return 0;
     }
     let (mut compared, mut states, mut edges, mut faults) = (0, 0, 0, 0);
@@ -46,7 +54,8 @@ pub(super) fn certify(model: &SemanticModel, ts: &TransitionSystem, scope: &Scop
             format!("; not compared: {}", why.join(", "))
         }
     };
-    println!(
+    textln!(
+        text,
         "certify: {compared} of {systems} systems (the whole system and its cones) equal the semantic reference ({states} states, {edges} edges){skipped}"
     );
     faults
