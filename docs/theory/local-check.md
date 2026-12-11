@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document proves, in prose, the soundness theorem of the local check
 (`proofs/lean/RdraIsh/Deep/Local.lean::check`, `LocalInit.lean::check_sound`), the check
@@ -22,18 +22,6 @@ Later chapters extend it, each reducing a larger fragment to an earlier one:
 Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. Rust paths are
 relative to `crates/rdra-ish-core/src/lifecycle/`, and a path that starts with `proofs/` is
 from the repository root.
-
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The encoding](#the-encoding)
-4. [The invariant](#the-invariant)
-5. [Locality of a row-local action](#locality-of-a-row-local-action)
-6. [The steps of the model](#the-steps-of-the-model)
-7. [The theorem](#the-theorem)
-8. [The Lean proof](#the-lean-proof)
-9. [What the proof assumes](#what-the-proof-assumes)
 
 ## The objects
 
@@ -297,13 +285,6 @@ The Lean `Inv` (`LocalSound.lean::Inv`) asks of every row that it has an encodin
 (`LocalInj.lean::row_eq`). E1 also reads that a model entity's
 column names are distinct, which the check tests (C4), and that a reachable state has one row
 list per model entity (`length_reach`).
-
-Beside the comparison of rows, the check tests these facts: the built entity
-names, the column vars per (entity, name), the existence vars per entity and the built action
-names are each distinct (`namesOk`), the model entity names too, every built action has a model
-action of its name, a create is checked on the base row (C8), the base values are a row of
-`V(i)` (C5), a row `Act.post` leaves stays in `V(i)`, rows not present at base (C9), and
-a model entity's column names are distinct (C4, for E1).
 
 ## What the proof assumes
 

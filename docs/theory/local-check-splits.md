@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document proves, in prose, the soundness of the local check of split use cases
 (`LocalS.lean::checkS`): when the check accepts a model with one split use case and a built
@@ -19,19 +19,6 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust 
 relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proofs/` is from
 the repository root. The Lean proof
 follows the lemmas below one for one (the table at the end).
-
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The encoding](#the-encoding)
-4. [The built side](#the-built-side)
-5. [The model side](#the-model-side)
-6. [The run marks](#the-run-marks)
-7. [The steps](#the-steps)
-8. [The theorem](#the-theorem)
-9. [The Lean proof](#the-lean-proof)
-10. [What the proof assumes](#what-the-proof-assumes)
 
 ## The objects
 

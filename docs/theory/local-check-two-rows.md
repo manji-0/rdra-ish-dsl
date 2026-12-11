@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document proves, in prose, the soundness of the local check of `Core₃ₐ`
 (`Local3.lean::check3`): when the check accepts a model whose use cases may write a row and one
@@ -19,20 +19,6 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust 
 relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proofs/` is from
 the repository root. The Lean proof
 follows the lemmas below one for one (the table at the end).
-
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The split](#the-split)
-4. [The encoding and the invariant](#the-encoding-and-the-invariant)
-5. [The built side: one binding](#the-built-side-one-binding)
-6. [The model side: one two-row step](#the-model-side-one-two-row-step)
-7. [Each part at one binding](#each-part-at-one-binding)
-8. [The steps of one action](#the-steps-of-one-action)
-9. [The theorem](#the-theorem)
-10. [The Lean proof](#the-lean-proof)
-11. [What the proof assumes](#what-the-proof-assumes)
 
 ## The objects
 

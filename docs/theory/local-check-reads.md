@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `9206ab02`.
+This document describes main at `fdbaca80`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₂ₐ`
 (`proofs/lean/RdraIsh/Deep/Local2.lean::check2`): when the check accepts a model of `Core₂ₐ` and
@@ -18,21 +18,6 @@ Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; a pat
 with `proofs/` is from the repository root. The structure follows
 [local-check.md](./local-check.md), the proof for `Core₀`. The results of `Core₁` are proved in
 [local-check-keys.md](./local-check-keys.md) and cited here by their Lean names.
-
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The reduction](#the-reduction)
-4. [The encoding and the invariant](#the-encoding-and-the-invariant)
-5. [One row of another entity](#one-row-of-another-entity)
-6. [Quantifiers](#quantifiers)
-7. [Reads of other rows](#reads-of-other-rows)
-8. [The steps of the model](#the-steps-of-the-model)
-9. [One action](#one-action)
-10. [The theorem](#the-theorem)
-11. [The Lean proof](#the-lean-proof)
-12. [What the proof assumes](#what-the-proof-assumes)
 
 ## The objects
 

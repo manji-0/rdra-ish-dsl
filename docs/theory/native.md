@@ -10,7 +10,7 @@ of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the 
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
 
-This document describes main at `9206ab02`. In code citations,
+This document describes main at `fdbaca80`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
 for `crates/rdra-ish-core/src/`); a path that starts with `proofs/` is from the repository
@@ -49,11 +49,6 @@ Terms used below:
   recorded edge (`ComponentRun::expanded`). States below it had every move recorded.
 - A **shortest trace** to a state or step is a finite trace (D14) of least length among
   those that end there.
-
-The questions the readers ask fall into four kinds, as in the design note: a reachable
-state (`always`, state rules, `precedes`), a reachable step (`after`, `stable`,
-`unchanged`), a reachable fair end (`eventually`, `leads_to`), and a backward closure
-(`can_reach`, deadlocks).
 
 ## Explicit-state exploration
 
@@ -183,8 +178,7 @@ growth has just written. A debug or `shadow` build also holds the table to its s
 last state is admitted (`Seen::check_rows`): each stored row is found, under the hash of its
 packed bytes, at its own index. A lost row is found nowhere, and a state stored twice, which is
 what a look-up that misses a row the table holds gives, is found at its first copy's index.
-Release builds skip it: one hash and one look-up per state cost 0.85% of a default `verify`'s
-instructions on patent-ops and 0.64% on clinic-ops. So in a release build a look-up that misses
+Release builds skip it. So in a release build a look-up that misses
 a row the table holds is caught at run time only on the runs N1's closure check reads, as a
 state stored twice. Kani covers it for the shared table,
 and `Twin::Seen` and `check_rows` cover both tables in CI's runs.
@@ -953,13 +947,7 @@ reduced cone with looping classes (`decide_liveness_reduced`) is checked the sam
 counterexample is checked by N11, not by this certificate. The run up to symmetry
 (`OrbitRun::decide_liveness`) holds its search on (stored state, binding) pairs to a
 certificate of the same shape with two more clauses, `Moved` and `Strong`
-([cones.md](./cones.md#instance-symmetry), Theorem A23 for the search, "Certificate"). The cost
-is one evaluation of `goal_b` per
-state, `trig_b` and `cause_b` only where `toward ≠ NONE`, one pass over the edges, and
-per-component arrays of the size `avoid` allocates, which are freed before the next binding.
-At `RDRA_JOBS=1` it retires 0.5% to 0.6% of the instructions of `verify` on patent-ops and
-insurance-claim-ops, the samples whose liveness cones are largest
-([certificate-plan.md](../design/certificate-plan.md#3-phases)).
+([cones.md](./cones.md#instance-symmetry), Theorem A23 for the search, "Certificate").
 
 **N10 (Stopped graph).** On a stopped `G`, a state at or after `expanded(G)` is never a
 stop, and a component that holds one is never fair (`avoid`'s `open` and the `s < expanded`
@@ -1142,59 +1130,10 @@ each of its variants a fair action whose enabledness reads its mark (event-order
 
 ## Related work
 
-- **Explicit-state model checking.** The store, BFS and per-state checks follow SPIN
-  (Holzmann, "The model checker SPIN", IEEE TSE 23(5), 1997) and TLC (Yu, Manolios,
-  Lamport, "Model checking TLA+ specifications", CHARME 1999). Like TLC and unlike SPIN's
-  default, exploration is breadth-first, which gives shortest safety traces; unlike TLC, which stores 64-bit fingerprints and accepts a small probability of merging
-  two states, and unlike SPIN's bitstate mode, rdra-ish stores each state exactly and
-  compares full packed rows, so a hash collision costs time, not soundness; what the store
-  rests on is the encoding (N2), not hashing.
-- **Fair cycle detection.** Deciding a liveness property under weak fairness by strongly
-  connected components of the graph restricted to the goal's complement goes back to
-  Lichtenstein and Pnueli ("Checking that finite state concurrent programs satisfy their
-  linear specification", POPL 1985) and Emerson and Lei ("Modalities for model checking:
-  branching time logic strikes back", Science of Computer Programming 8, 1987), whose fair-
-  SCC computation for Fair CTL is the shape of N9 (fair components, then a backward
-  closure). On-the-fly alternatives are nested depth-first search (Courcoubetis, Vardi,
-  Wolper, Yannakakis, "Memory-efficient algorithms for the verification of temporal
-  properties", FMSD 1, 1992) and SCC-based emptiness checks (Couvreur, "On-the-fly
-  verification of linear temporal logic", FM 1999). rdra-ish is not on-the-fly: it decides
-  liveness after the graph is built, which needs the whole graph in memory but lets the
-  same graph answer every property of the cone and gives deterministic lassos.
-- **Parallel and distributed state-space search.** Stern and Dill ("Parallelizing the Murφ
-  verifier", CAV 1997, LNCS 1254) distribute Murφ's reachability over a distributed-memory
-  machine or a network of workstations by message passing.
-  Barnat, Brim and Chaloupka ("Parallel breadth-first search LTL model-checking", ASE 2003)
-  detect accepting cycles of an LTL product with a distributed, level-synchronized BFS over
-  an MPI cluster, through back-level edges; their subject is the cycle check, not only the
-  parallel BFS. Holzmann and Bošnački ("The design of a multicore extension of the SPIN
-  model checker", IEEE TSE 33(10), 2007) extend SPIN to shared-memory multicores. Laarman,
-  van de Pol and Weber ("Boosting multi-core reachability performance with shared hash
-  tables", FMCAD 2010) replace static partitioning with one lockless shared hash table that
-  all workers probe; rdra-ish's shared table (`explore/table.rs`: control bytes and indices
-  in `AtomicU64` and `AtomicU32` arrays, written only by the reader) is of that kind, but
-  release builds turn probing off (N4, step 3). rdra-ish parallelizes only expansion: one reader
-  commits every state in sequential order, which gives up scaling of the commit step in
-  exchange for the exact one-thread run (N4), shortest traces included. TLC's workers take
-  states from a shared queue without such a reader. An issue reports that with several
-  workers the diameter TLC prints varies between runs, a collaborator explains it by a state
-  being discovered first along a longer path, and a maintainer answers that a deterministic
-  diameter would need synchronization that limits scaling
-  ([tlaplus/tlaplus#883](https://github.com/tlaplus/tlaplus/issues/883)). That TLC's traces
-  with several workers can then also differ between runs and not be shortest is our
-  reading, not a statement from TLC's documentation.
-- **Symmetric counterexamples.** Ip and Dill ("Better verification through symmetry",
-  FMSD 9(1/2), 1996) and Emerson and Sistla ("Symmetry and model checking", FMSD 9(1/2),
-  1996) explore the quotient by a symmetry group and relate paths of the quotient to paths
-  of the original system, which is what `explore/orbit.rs::lift_path` does when it carries the
-  accumulated permutation along a stored path (N12, N13). rdra-ish then replays the lifted
-  trace on `T` rather than relying on that correspondence alone.
-- **TLA+ fairness.** `WF_vars(A)` and stuttering steps are Lamport's ("The temporal logic of
-  actions", ACM TOPLAS 16(3), 1994; *Specifying Systems*, 2002). D20's per-instance weak
-  fairness is the conjunction of `WF_vars` over instances that the TLA+ printer emits; the
-  exemption of stuttering steps from action properties (`[][A]_vars`) is D17's reading of
-  `after`, and the same exemption in `WF_vars(A)`, which only `⟨A⟩_vars` steps satisfy, is
-  [assumption τ](#the-fairness-model).
+- Lichtenstein and Pnueli, "Checking that finite state concurrent programs satisfy their
+  linear specification", POPL 1985.
+- Emerson and Lei, "Modalities for model checking: branching time logic strikes back",
+  Science of Computer Programming 8, 1987.
 
 ## Threats to validity
 

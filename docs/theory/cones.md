@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `9206ab02`. In code citations,
+This document describes main at `fdbaca80`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -25,26 +25,6 @@ is named but not derived), and the evidence that checks it. A step that does not
 or a guarantee the code does not give, is named where it arises. The evidence classes and
 open gaps of each claim are in the rows of the
 [claims inventory, section (a)](./claims.md#a-cones-of-influence-and-reductions).
-
----
-
-## Contents
-
-1. [Notation added here](#notation-added-here)
-2. [The cone of a seed](#the-cone-of-a-seed)
-3. [Projection and lifting](#projection-and-lifting)
-4. [Safety cones](#safety-cones)
-5. [Property cones and fairness](#property-cones-and-fairness)
-6. [`can_reach` cones](#can_reach-cones)
-7. [The reduction by an independent sub-lifecycle](#the-reduction-by-an-independent-sub-lifecycle)
-8. [`WF_vars(Next)` on a reduced cone](#wf_varsnext-on-a-reduced-cone)
-9. [Instance symmetry](#instance-symmetry)
-10. [The havoc split](#the-havoc-split)
-11. [Bound escalation](#bound-escalation)
-12. [Caps, the memory limit, and `not decided`](#caps-the-memory-limit-and-not-decided)
-13. [Value classes of an undecided safety cone](#value-classes-of-an-undecided-safety-cone)
-14. [Related work](#related-work)
-15. [Threats to validity](#threats-to-validity)
 
 ---
 
@@ -166,10 +146,7 @@ existence is outside `W`, a `Triggered` parameter whose mark is outside `W` (its
 it), and a parameter on an entity neither kept nor stubbed. A cone has no stub: by (C4) the
 parent of every owner in `W` has its existence in `W`. The renumbering of the parameters
 (`restrict.rs::drop_params`, `::renumber_by`) takes it that no kept guard or effect names a
-dropped parameter, and panics on one. One built system breaks that: where the build sets a latch on
-a handler's `Triggered` row (a departure from D11,
-[semantics.md](./semantics.md#d11)), a `W` that holds that latch and not the mark the
-parameter reads stops the command as a tool error.
+dropped parameter, and panics on one.
 
 **What every run checks of a cone.** `cone_check.rs::TransitionSystem::cone_faults` checks
 each cone `target_cone`, `property_cone` and `exact_target_cone` return: `σ ⊆ W`, (C1)–(C4)
@@ -451,26 +428,15 @@ entity whose own cone would leave a mark out, so every cone that feeds the state
 and `RunsSoFar` has no left-out mark, and Theorem A1 or A8 applies to it when it frees no
 slot (the paragraph on a freed entity, below, says what one that frees slots reads). `core/tests/cone.rs::assert_cones_exact` asserts that no entity cone that frees no slots
 leaves a mark out, on every sample it runs; `target_cone` makes every entity cone exact for
-marks, freed slots or not. The model below, a handler the cone takes while its raiser
-starts from a state never reached, is the engine-corpus case
+marks, freed slots or not. A model of a handler the cone takes while its raiser
+starts from a state never reached is the engine-corpus case
 `cli/tests/engine_corpus/cone_entity_mark_left_out.rdra`, whose `expect` lines hold both
 engines to Order's deadlock at `placed` and the missing witness of `shipped`.
 `core/tests/cone.rs::a_cone_that_leaves_a_mark_out_keeps_the_whole_systems_verdict_and_view`
 is a smaller model of the same shape (Doc, Note, `Review` raising the event `Finalize`
 handles, and `Close` reading `Doc.status == final`): it asserts that Note's own cone leaves
 the mark out, that `target_cone` gives Note a cone that does not, and runs
-`assert_cones_exact` on the model. The corpus model: Order's exit `ShipOrder`
-reads `Payment.status == paid`. `ConfirmPayment`, triggered by `EvPaid`, writes `Payment.status`.
-The raiser `ReadNotice` writes only `Notice.status` and the `EvPaid` mark, and it leaves
-`received`, a value no use case reaches. Order's cone takes `ConfirmPayment`, because it writes the Payment status that
-`ShipOrder` reads. `ConfirmPayment` is not in `K`, since it writes no Order parameter. `A_W`
-does not hold `ReadNotice`, since it writes nothing in `W`. So the mark `EvPaid` is not exact
-by (C2) and is left out.
-On that cone, Payment would reach `paid`, and Order's deadlock and the `NoWitness` of
-`shipped` would disappear. Payment's own cone may still report its `NoWitness`, so the run as a
-whole could stay red, but the verdict on Order would be wrong. `target_cone` gives Order its
-exact cone, which keeps every action that writes into it and so `ReadNotice`, the writer of the
-mark `ConfirmPayment` reads.
+`assert_cones_exact` on the model.
 
 A freed entity gives a weaker version of the problem, which remains: the cone's findings are
 those of the system in which the freed entity never runs out of slots (the bounds line of a run
@@ -768,9 +734,7 @@ is not kept. A pass of all conditions at once, repeated `|V| + |A| + 1` times, c
 (`computed_iff`), and any closed pair whose members the conditions derive, in whatever order,
 is that least set (`mem_eq_of_sound`). Lemma 5 (a)–(e) holds of every closed pair, with `obs`
 and `inputs` as defined above (`lemma5_of_closed`), so of the split of every anchor and of the
-one `split_with` picks. (a), (b) and (e) follow from the closure conditions and the definition
-of `obs`. (c) follows from the hypothesis `FoldData.cover`: every `T_v` read of an `S_a` action
-is a raw read (`raw_reads`), an existence of one, or a read its fold covers. (d) follows from
+one `split_with` picks. (d) follows from
 the closure, `raw_reads ⊆ Rd`, and the hypothesis that an existence of a monotone variable is
 monotone (`FoldData.ex_mono`); `monotone_vars` itself is a parameter, modelled on its own in
 `proofs/lean/RdraIsh/Monotone.lean`, where an existence that only creates and deletes write, and
@@ -1224,7 +1188,7 @@ to the same state, by an action the step stands for, with the params it binds ou
 `T` params, so a true bit adds no step. Both run on the domain samples' 71 folds at 1 and 2
 instances, about 3,100 moves each, none of which binds a key past slot 0;
 `::case_fold_bits_hold_exactly_where_their_actions_run_past_slot_0` (release jobs) runs both on the case fold at 2
-and 3 instances, where about 1,700 of 2,800 moves bind slot 1 or 2. A bit planted false at slot 1
+and 3 instances. A bit planted false at slot 1
 fails the first, and one planted true at a present row 1 fails the second.
 `::a_triggered_param_on_a_stub_binds_in_the_extended_sub_lifecycle` (main only) runs both halves on a fold
 with a `Triggered` parameter beside its key on a stub, at 1 and 2 instances, and checks that the
@@ -2466,13 +2430,7 @@ not checked here: it needs the successor, so a second expansion of every stored 
 checks at canonicalization that the permutation lies in `G_t` (A21), the lasso lift checks
 each edge of a counterexample, and `Twin::OrbitLiveness` checks every edge in a `shadow`
 build when the plain run completes within 200,000 states. A fault is `LassoFault::Search`: the CLI reports a tool error for the property, prints
-no verdict, and a debug or `shadow` build panics with a message that starts `shadow:`. The
-cost is one evaluation of the goal per pair, the trigger and the cause only where
-`toward ≠ NONE`, one pass over the real edges times the bindings, and, per component with a
-cycle, its inner edges and threads, which are freed before the next component. At
-`RDRA_JOBS=1` it retires about 0.3% of the instructions of `verify --symmetry always` on
-patent-ops, the sample whose orbit search is largest
-([certificate-plan.md](../design/certificate-plan.md#3-phases)).
+no verdict, and a debug or `shadow` build panics with a message that starts `shadow:`.
 
 *(LiveEqui) on the run.* `OrbitRun::decide_liveness` also checks part of (LiveEqui), in every
 build (`Product::initial_faults`, `Product::lasso_faults`). On every initial state `c`, with
@@ -2743,9 +2701,7 @@ BFS's share: the reduction's run of `S` draws on the same child pool
 (`reduce/partition.rs` runs it under the caps it is given, with `without_views`, and checks it
 for `MemoryCapReached`); the explicit route's partition and the lift are outside it, and on the
 symbolic route of A30 the engine's set and the refinement that give the partition are charged to
-it too. The factor 20 is measured: on the engine corpus's escalated cases one
-instance more multiplied the store by 0.4 to 17.9 and two more by 3.5 to 248, since the store at `β` keeps its packed
-edges and the runs past it mostly keep none (`cli/src/verify/escalate.rs::GROWTH`'s doc).
+it too.
 The runs go one at a time after every other BFS run and the TLC cone runs, and before TLC's whole-model and state-model runs start, so their stops do not depend on the
 schedule. P: none (the statement is a description of the code); U: one unit test of `grown`,
 `cli/src/verify/escalate.rs::tests::a_rule_takes_the_clean_run_of_an_earlier_rule_on_its_cone` and
@@ -2868,64 +2824,16 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
 
 ## Related work
 
-- **Cone of influence.** The reduction of a model to the variables a property transitively depends on is
-  standard (Clarke, Grumberg and Peled 1999, chapter on abstraction and the cone of influence; Kurshan
-  1994 describes the related localization reduction). Theorem A1 is that construction for guarded actions with
-  parameters, where the "dependency" relation must also cover slot allocation (freed entities) and event
-  marks. Over-approximating cones (A2) are an existential abstraction in the sense of Clarke, Grumberg and
-  Long 1994: they preserve universal safety, and their counterexamples need a check against the concrete
-  system, as in counterexample-guided refinement (Clarke et al. 2000); A28 is such a check for freed slots,
-  and `recheck_on` is a refinement loop for left-out marks.
-- **Stuttering equivalence.** Browne, Clarke and Grumberg 1988 show that stuttering-equivalent finite
-  structures satisfy the same CTL\* formulas without next; De Nicola and Vaandrager 1995 relate the
-  divergence-blind and divergence-sensitive variants and their logics; Groote and Vaandrager 1990 give the
-  partition refinement that `quotient_blocks` follows. The reduction of A8 quotients only one component
-  (`S`) of a product and keeps the other (`T`) concrete, closer to compositional minimization than to
-  minimizing the whole state graph; the `_WF` treatment (A15) is a direct answer to divergence blindness
-  under a fairness assumption that is not stutter-invariant on the quotient.
-- **Symmetry.** Emerson and Sistla 1996 and Ip and Dill 1996 reduce a state graph by a group of
-  permutations of process indices, store one representative per orbit, and lift counterexamples; Emerson and
-  Sistla 1997 treat fairness under symmetry, which is the setting of A23's annotated quotient. A18 differs in
-  that the group depends on the state (`G_s` fixes absent slots, to respect lowest-slot creation) and acts on
-  foreign keys by relabelling.
-- **Partial-order reduction.** Godefroid 1996 and Peled 1993 reduce interleavings of independent
-  transitions. The sub-lifecycle reduction targets the same product blow-up (`T` interleaved with an
-  independent `S`), but by quotienting `S`'s states rather than pruning interleavings, which is why its
-  correctness argument is a bisimulation and not an ample-set condition.
-- **Fairness.** Weak fairness per action instance and `WF_vars(Next)` are those of TLA (Lamport 1994,
-  2002); A4 and A5 use that `WF_vars(A)` restricts to a cone when `A` and everything it reads are inside,
-  and that `WF_vars(Next)` does not. Machine closure (Abadi and Lamport 1991) gives the extension of a
-  finite prefix used for `always` in A4.
-
-**References.**
-
 - M. Abadi, L. Lamport. The existence of refinement mappings. *Theoretical Computer Science* 82(2):253–284,
   1991.
 - M. C. Browne, E. M. Clarke, O. Grumberg. Characterizing finite Kripke structures in propositional
   temporal logic. *Theoretical Computer Science* 59(1–2):115–131, 1988.
-- E. M. Clarke, O. Grumberg, D. E. Long. Model checking and abstraction. *ACM TOPLAS* 16(5):1512–1542,
-  1994.
 - E. M. Clarke, O. Grumberg, S. Jha, Y. Lu, H. Veith. Counterexample-guided abstraction refinement. *CAV
   2000*, LNCS 1855, 154–169.
-- E. M. Clarke, O. Grumberg, D. Peled. *Model Checking*. MIT Press, 1999.
 - R. De Nicola, F. Vaandrager. Three logics for branching bisimulation. *Journal of the ACM*
   42(2):458–487, 1995.
-- E. A. Emerson, A. P. Sistla. Symmetry and model checking. *Formal Methods in System Design*
-  9(1–2):105–131, 1996.
-- E. A. Emerson, A. P. Sistla. Utilizing symmetry when model-checking under fairness assumptions: an
-  automata-theoretic approach. *ACM TOPLAS* 19(4):617–638, 1997.
-- P. Godefroid. *Partial-Order Methods for the Verification of Concurrent Systems*. LNCS 1032, Springer,
-  1996.
 - J. F. Groote, F. Vaandrager. An efficient algorithm for branching bisimulation and stuttering
   equivalence. *ICALP 1990*, LNCS 443, 626–638.
-- C. N. Ip, D. L. Dill. Better verification through symmetry. *Formal Methods in System Design*
-  9(1–2):41–75, 1996.
-- R. P. Kurshan. *Computer-Aided Verification of Coordinating Processes*. Princeton University Press,
-  1994.
-- L. Lamport. The temporal logic of actions. *ACM TOPLAS* 16(3):872–923, 1994.
-- L. Lamport. *Specifying Systems*. Addison-Wesley, 2002.
-- D. Peled. All from one, one for all: on model checking using representatives. *CAV 1993*, LNCS 697,
-  409–423.
 
 ---
 
@@ -2947,30 +2855,7 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   compare `Wr` with the steps they take. In a release build, that the successor starts as the
   pre-state and that `Successor` writes only what it checks is read, and a step no run takes is
   not checked.
-- **Partition and Lemma 6.** A8, A15, and every reduced cone's verdict rest on (B1)–(B3), which
-  every build certifies on the partition the explicit route gives it, and which rest on the
-  sketch of A30, with no certificate, on a partition read off the symbolic engine's set, the
-  route of an `X` past 50,000 states (that the check gives (B1)–(B3) is proved in
-  Lean over a model of it, `proofs/lean/RdraIsh/Sweep.lean::stable_of_cert`, given that the
-  run is `X`'s reachable graph and that `reduce/partition/certificate.rs::stable` marks what the model marks, which a
-  second marking checks on the fallback partition); and on Lemma 6, proved step by step and in
-  Lean from the sixteen fields of `Lemma6Hyp`. Of these, `exact` is checked in every build for
-  each `FoldKey::Param` fold whose read projection has at most 2^16 points
-  (`reduce/exact.rs::exact_faults`), and read from the code for a larger one and for node
-  folds. The syntactic fields are checked in every build (`reduce/lemma6hyp.rs::lemma6_faults`)
-  for `FoldKey::Param` folds, a group's folds that share a bit included, and for node folds
-  but for their fold fields (`folded_names`, `other_names`, `eff_names`), which are read. For
-  an action merged into the first of its bit group, the check reads the action's own guards
-  and effects but ties no action of `X` to it by count: that the first's action of `X` is its
-  restriction too is read from the merge, which joins only actions whose restricted
-  parameters, guards, effects and key are equal (`reduce/extended.rs`). The part of
-  `local_`, `shape` and `new_writes` that ties the slot model to the code's actions is read too.
-  The nested case of Lemma 6 and Theorem A8 is sketched. Lemma 6's fold half is checked against the cone's step relation on the
-  samples, the corpus and the random models of `scripts/reduction-diff.py lemma6`
-  (`reduce/lemma6.rs::check`), and on the built models (`core/tests/reduce.rs`); its parameter matrix is checked cell by cell on
-  built models, with three reachable cells that no model fills; and its parameters on a stub
-  also on two corpus cases. Among those verdicts are the printed `ok` of a property's `Plain` run (A5.1) and of a
-  property on a cone that frees slots or leaves a mark out (A6).
+- **Partition and Lemma 6.** See [claims inventory, A8](./claims.md#a-cones-of-influence-and-reductions).
 - **Differential evidence compares implementations, not specifications.** The shadow twins
   compare two implementations of one definition and skip large inputs; a `shadow` build reports
   every skipped call, and the corpus harness fails a case on one except where
@@ -2983,13 +2868,7 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   the havoc tests of A29 and the value-classes twin of A31
   compare a reduced or restricted system with a less reduced one; none of them compares with a
   module TLC reads independently of the reduction.
-- **Hypotheses checked per trace and per cone.** A check's cone may leave a mark out: its `ok`
-  is sound by Theorem A2, and its counterexample counts only once vouched for (Corollary A28′),
-  after the refinement of `recheck_on` where needed. Every build checks that `free_triggers`
-  lists every step that runs an action reading a mark outside the cone, against the steps'
-  guards, and that the exact cone's counterexample is vouched for (`vouch.rs`). A finding a cone
-  fails to report has no trace, so a per-trace check never sees it; entity cones are exact for
-  marks per cone instead.
+- **Hypotheses checked per trace and per cone.** See [Safety cones](#safety-cones).
 - **Symmetry hypothesis (G6).** `Rule::AbsentOwner` enforces it for a guard's pre-state read
   through a `New` parameter, the one way a guard reaches an absent row; no sample or corpus cone
   fires the rule. For invariants, `after` assertions, properties and `can_reach` goals, which
