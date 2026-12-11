@@ -862,11 +862,14 @@ a violation at different points. `verify --with-tlc` passes no `-lncheck`
 (`cli/src/verify/tlc.rs`). The harness's TLC evidence on temporal properties (T3) and the
 batch comparison (T11) are therefore under end-only liveness checking, which a user's
 `--with-tlc` run does not use; that TLC's liveness verdict on a finished search does not
-depend on when it checks is assumed (TLC), not tested. The safety and state-model runs of the
-graph comparison (T5) pass the flag as well. Their cfg (`emit/tla/mod.rs::cfg_without` in
+depend on when it checks is assumed (TLC), not tested. The safety runs of the graph
+comparison (T5) and the state-model runs of
+`cli/tests/engine_equivalence.rs::a_tlc_alone_finds_the_deadlocks_and_missing_witnesses_bfs_finds`
+(T6) pass the flag as well. The safety runs' cfg (`emit/tla/mod.rs::cfg_without` in
 `PrintMode::Safety`) lists invariants and, as `PROPERTY` lines, the `after` assertions, whose
-form `[][…]_vars` TLC checks on each step rather than in its liveness check; that the flag
-leaves those runs unchanged is likewise assumed (TLC).
+form `[][…]_vars` TLC checks on each step rather than in its liveness check; the state-model
+runs' cfg (`::state_cfg`, in `PrintMode::Deadlocks` and `Witnesses`) lists invariants only.
+That the flag leaves those runs unchanged is likewise assumed (TLC).
 
 ### Mutation run
 
@@ -878,10 +881,13 @@ the caught and timed-out mutants over the viable ones (all but `unviable`).
 - **The liveness ladder** (`.cargo/mutants.toml`): mutants of `cli/src/property_cone.rs`,
   `cli/src/verify/native.rs`, `core/cone.rs` and `core/explore/liveness.rs`
   (`cargo mutants --list` counts them), killed by the whole `engine_corpus` test with `tlc` and `z3` off
-  `PATH` (the workflow checks that they are gone). A mutant is caught only when a test of that binary fails, a stated
-  verdict, the capped-graph test or the comparison of the reduced `_WF` decision with the unreduced one: the check that sees a wrong `ok` the native checker
-  and TLC share through the cone ladder. It measures how well the corpus headers alone catch
-  faults in the cone ladder and the liveness search, not agreement with TLC.
+  `PATH` (the workflow checks that they are gone). A mutant is caught only when a test of that binary fails: a stated
+  verdict, a native check the corpus test makes without TLC (rule 3, a counterexample that fails
+  its own check; rule 8, the plain run against the run up to symmetry), the capped-graph test, or
+  the comparison of the reduced `_WF` decision with the unreduced one. The stated verdicts are the
+  check that sees a wrong `ok` the native checker and TLC share through the cone ladder. The run
+  measures how well the corpus catches faults in the cone ladder and the liveness search without
+  TLC, not agreement with TLC.
 - **The TLC side** (`-f config=tlc`, `.cargo/mutants-tlc.toml`): the mutants
   (`cargo mutants --config .cargo/mutants-tlc.toml --list` counts them) of the TLA+ printer
   (`emit/tla/{mod,module,names,pred}.rs`), the comparison (`cli/src/verify/compare.rs`), and
