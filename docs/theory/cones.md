@@ -245,8 +245,11 @@ A `Choose` outside `W` takes any listed value, except as in (iv). A step writes 
 row it deletes except through the delete, which writes that row's columns their base and makes
 no choice of it (`explore/moves.rs`): any other write of such a column is the error
 `ConflictingEffects` (`build/actions.rs::Builder::writes_of_deleted_rows`, and
-`build/sets.rs::Builder::copy_effects` for a copy). So every other effect, and every copy
-target, is on a row the step keeps. Then `π_W(s') = r'`.
+`build/sets.rs::Builder::copy_effects` for a copy). So every other write of a column, every
+choice, and every copy target is on a row the step keeps. A step may still write a variable of
+a deleted row that is not a column, such as the latch `build/events.rs::raise` sets on each row
+of the mark entity (D11); that write makes no choice, and `a|W` makes the same write when it
+writes `W`. Then `π_W(s') = r'`.
 (iv) *A dropped copy guard.* It reads `τ' = source`, with `τ ∉ W`. The builder writes a copy
 target only through a `Choose` over the target's whole domain and rejects a second write of
 the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write` gives `ConflictingEffects`), and
@@ -346,8 +349,9 @@ other step of the proof of Lemma 3 reads `F`. ∎
 
 `trace.rs::TransitionSystem::over_bound` lists exactly the `E ∈ F` with `c_E > n_E`, and
 `cli/src/state_findings.rs` prints `note: … creates more E instances than the instance bound
-allows`. So a safety counterexample with an empty `over_bound` is a reachable violation of
-`T_β(M)`, and one with a non-empty `over_bound` is one of `T_{β'}(M)`.
+allows`. So a safety counterexample with empty `free_triggers` and an empty `over_bound` is a
+reachable violation of `T_β(M)`, and one with empty `free_triggers` and a non-empty
+`over_bound` is one of `T_{β'}(M)` (Corollary A28′).
 
 *Evidence.* P-full (this section). U:
 `core/tests/trace.rs::a_trace_that_takes_more_slots_than_a_freed_cone_counts_is_marked` (a
@@ -374,8 +378,8 @@ code. Every build checks it on each counterexample (`vouch.rs::free_trigger_faul
 marks each step's action reads are read again off its guards (`pred_reads`), without
 `mark_reads`, and a trace whose two lists differ lists both, so it stays a candidate.
 
-**Left-out marks: candidates and refinement.** A cone leaves `μ` out when some writer of `μ`
-is not taken; then `restrict_to` drops the handler's guard on `μ` and its `Triggered`
+**Left-out marks: candidates and refinement.** A cone leaves `μ` out when the handler is not kept, `μ`
+is no counter, and some writer of `μ` is not taken (Definition 1, (C2)); then `restrict_to` drops the handler's guard on `μ` and its `Triggered`
 parameter, and `C` runs the handler without the event. Nothing bounds the bound at which `T`
 would allow it: the event order (D11) can forbid the run at every `β`. A counterexample that
 runs such a handler is a candidate only. The code decides every candidate again before it
@@ -484,8 +488,8 @@ edge `triggers(Ev, UC).counted(k)`, then every raiser and the handler of that ed
 moves `i` to `i-1`), so they are in `A_W` once `κ ∈ W`. A mark guard on `κ` is exact by the
 `is_counted` disjunct of (C2). ∎
 
-The claim's second half says that a cone that holds a raiser holds the counter. This needs a
-raise to read `κ`. `build/events.rs::count_up` builds the raise as an `Effect::Transition { var:
+The claim's second half says that a cone that holds a raiser holds the handler. By
+Proposition A3 it is enough that such a cone holds the counter. This needs a raise to read `κ`. `build/events.rs::count_up` builds the raise as an `Effect::Transition { var:
 κ, … }` on the last action of the raiser. Its arms `0..=k` map `i` to `i+1`, and no arm leaves
 `over`. `count_down` builds the handler's decrement as a `Transition` on `κ` on its first action
 in the same way. A `Transition`'s source is in `plain_reads` (Notation: "every transition
