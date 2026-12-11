@@ -32,8 +32,9 @@ impl<'m> Builder<'m> {
 
     /// `slot`, after reporting a read of an arithmetic `@derived` column, which has no var. A
     /// read of any other column of the entity with no var is recorded for `unread_columns`
-    /// (claim F4); a key column is read through its owner var, and a name that is no column
-    /// was reported by the front end.
+    /// (claim F4), unless the caller takes it back (`unchanged` of a column nothing writes); a
+    /// key column is read through its owner var, and a name that is no column was reported by
+    /// the front end.
     pub(super) fn read_slot(
         &mut self,
         ek: EntityKey,

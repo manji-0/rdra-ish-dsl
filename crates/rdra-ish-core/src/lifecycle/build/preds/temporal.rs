@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use super::display::cross_display;
 use super::{at_of, cmp_op, collect_vars, columns_cmp, Binding};
 use crate::analysis::{applied_bodies, AppliedBody};
-use crate::lifecycle::build::Builder;
+use crate::lifecycle::build::{naming, Builder};
 use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{
     ActId, ActionOrigin, AfterAssert, AfterStep, At, CmpOp, Effect, EntId, Guard, GuardWhy, Ltl,
@@ -226,16 +226,28 @@ impl Builder<'_> {
                         let unread = self.unread.len();
                         match self.read_slot(col.entity, &col.column, at, &site) {
                             Some((t, _)) => terms.push(t),
-                            // A column no var holds (a non-null String) has no value to
-                            // compare across a step, as in a comparison of it.
+                            // A plain column no var holds (a non-null String, a number nothing
+                            // writes): no effect writes it, so no step changes it and the
+                            // column adds nothing to the formula. A `drives` of a comparison
+                            // over it moves its value with no var to show it, and a key
+                            // column's owner moves it, so `unchanged` of either stays
+                            // undecided, as a comparison of it is.
                             None if self.unread.len() > unread => {
+                                self.unread.truncate(unread);
+                                let reason = if model.column_fk(col.entity, &col.column).is_some() {
+                                    "the column is a relate's key, which its owner holds"
+                                } else if naming::drives_column(model, col.entity, &col.column) {
+                                    "a `drives` changes the column, which holds no value the \
+                                     lifecycle tracks"
+                                } else {
+                                    continue;
+                                };
                                 let diag = StateDiag::UnsupportedComparison {
                                     comparison: format!(
                                         "property {}: unchanged({}.{})",
                                         prop.id, model.entities[col.entity].id, col.column
                                     ),
-                                    reason: "the column holds no value the lifecycle tracks"
-                                        .to_string(),
+                                    reason: reason.to_string(),
                                     site: site.clone(),
                                 };
                                 self.diag(vec![col.entity], diag);
