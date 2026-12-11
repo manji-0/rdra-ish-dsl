@@ -1000,7 +1000,8 @@ case.
   step (a), point 4). In step 6 the fold of the cone's action makes its own `holds` true, so
   the group's bit. In step 9 a true group bit makes some fold's `holds` true, and that fold's
   action gives the cone's step. `X` runs the group's first action, which has the same guards
-  and effects, and `SilentStep::acts` reads back the variant it stands for. The node folds of
+  and effects, and the lift reads back the variant it stands for (`reduce/mod.rs::Reduction::stands_for`,
+  over `Reduction::variants`; the step checks read it through `SilentStep::acts`). The node folds of
   a group share their entity, link variable and body (`Signature::Linked`), so each fold's
   `holds` is the group's bit, and each keeps its own action in `X` (`fold_linked` merges none).
 - *Node folds* (`FoldKey::Linked`). Step (a)'s last paragraph and the node rows of the folded
