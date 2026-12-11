@@ -270,3 +270,39 @@ fn dump_deep_models() {
         "{other_parent} models with a path through the other row's parent, {other_binds} of them on an optional key of a created row, {on_write} with a write's guard along a path"
     );
 }
+
+/// A property that reads a column no variable holds (a non-null String), by a comparison or
+/// by `unchanged`, is outside both readings alike: the build refuses it with
+/// `UnsupportedComparison`, and the reference leaves it out of the deep model, naming the
+/// column.
+#[test]
+fn a_property_on_a_column_with_no_variable_is_refused_by_both_sides() {
+    for formula in [
+        "always(Item.title != code)",
+        "unchanged(Item.title)",
+        "unchanged(Item.title, Item.st).when(Item.st == b)",
+    ] {
+        let src = format!(
+            "entity Item \"i\" {{\n  id: Int @pk\n  title: String\n  code: String\n  \
+             st: Enum(a, b) @default(a)\n}}\n\
+             usecase Add \"a\"\nusecase Go \"g\"\ncreates(Add, Item)\n\
+             transitions(Go, Item.st, a -> b)\nproperty P {formula}\n"
+        );
+        let model = try_model(&src).unwrap_or_else(|| panic!("{formula}: the model builds"));
+        let b = bounds(1, 1);
+        let built = TransitionSystem::build(&model, b.clone(), &Scope::ALL);
+        assert!(
+            (built.diags.iter()).any(|d| d.diag.severity() == Severity::Error
+                && d.diag.name(&[]).starts_with("UnsupportedComparison")),
+            "{formula}: {:?}",
+            built.diags
+        );
+        let slots = |id: &str| usize::from(b.of(id).get());
+        let r = RefModel::read(&model, slots, i64::from(b.int_max)).expect("in the subset");
+        let out = r.props_left_out(&model);
+        assert!(
+            matches!(out.as_slice(), [(name, why)] if name == "P" && why.contains("title")),
+            "{formula}: {out:?}"
+        );
+    }
+}
