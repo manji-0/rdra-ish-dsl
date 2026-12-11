@@ -1956,8 +1956,10 @@ entity's (`Forbidden_Order_0`); a rule of several, or with `.along`, is cross-en
   is `GlobalWithAlong`, and with an argument `GlobalRequiresNoArguments`.
 - `.lemma()` on a `forbidden` or `invariant` marks a fact that helps the proof of `verify`. `check`
   checks it; the proof lists it apart and uses it once proved; `verify` runs no cone of its own
-  for it, but a cone of another rule that reads what it reads checks it there, and a
-  violation fails the run
+  for it, but a cone of another selected rule that reads everything it reads checks it there,
+  and a violation fails the run. A lemma the proof leaves unproved and no such cone reads is
+  decided by nothing in `verify`: it prints `lemma <name>: not decided (...)`, and the run's
+  result is `not decided`, never `ok`
   ([Proofs for any number of rows](./formal-verification.md#proofs-for-any-number-of-rows)).
 
 <a id="marks-in-a-lemma"></a>**Marks in a lemma.** A `.lemma()` rule can also read a row's

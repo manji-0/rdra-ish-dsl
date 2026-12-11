@@ -18,7 +18,8 @@ pub(super) struct TlcEnd {
 #[serde(rename_all = "snake_case")]
 pub(super) enum RunResult {
     Ok,
-    /// Nothing failed, but a cap, the budget, or `--deny-unproved` left something undecided.
+    /// Nothing failed, but a cap, the budget, `--deny-unproved`, or a lemma neither proved nor
+    /// checked by a cone left something undecided.
     NotDecided,
     Counterexample,
     ToolError,
@@ -61,13 +62,16 @@ pub(super) struct End {
     /// Modules the print-time checks fault (`report::PrintFaults`): a tool bug, whether or
     /// not TLC was to run them.
     pub(super) print_faults: usize,
+    /// Lemmas the proof left unproved that no cone of the run checks (`lemmas.rs`): not
+    /// decided.
+    pub(super) unchecked_lemmas: usize,
 }
 
 impl End {
     /// The verdict the `result:` line states for the whole run, so that `ok` means exit 0 with
     /// nothing undecided: a tool error first, then a failure (a violation, or a state-model or
-    /// `can_reach` error of BFS), then anything a cap, the budget, or `--deny-unproved` left
-    /// undecided.
+    /// `can_reach` error of BFS), then anything a cap, the budget, `--deny-unproved`, or a
+    /// lemma neither proved nor checked by a cone left undecided.
     pub(super) fn result(&self, undecided: usize) -> RunResult {
         let count = |tool: bool| -> usize {
             (self.failures().iter())
@@ -76,7 +80,7 @@ impl End {
                 .sum()
         };
         let (tool, failed) = (count(true), count(false));
-        let open = self.capped() + undecided + self.unproved_denied();
+        let open = self.capped() + undecided + self.unproved_denied() + self.unchecked_lemmas;
         match (tool, failed, open) {
             (0, 0, 0) => RunResult::Ok,
             (0, 0, _) => RunResult::NotDecided,
@@ -194,6 +198,11 @@ impl End {
                 "temporal property the budget left",
                 "temporal properties the budget left",
             ),
+            (
+                self.unchecked_lemmas,
+                "lemma no cone checked and the proof left",
+                "lemmas no cone checked and the proof left",
+            ),
         ]
         .iter()
         .filter(|(n, ..)| *n > 0)
@@ -237,6 +246,7 @@ mod tests {
             proof: None,
             escalated: 0,
             print_faults: 0,
+            unchecked_lemmas: 0,
         }
     }
 
@@ -279,6 +289,17 @@ mod tests {
         let mut failed = end();
         failed.bfs.errors = 1;
         assert_eq!(failed.result(0), RunResult::Counterexample);
+    }
+
+    /// A lemma neither the proof nor a cone decided leaves the run `not decided`, and a
+    /// failure elsewhere still comes first.
+    #[test]
+    fn an_unchecked_lemma_is_not_decided_below_a_failure() {
+        let mut open = end();
+        open.unchecked_lemmas = 1;
+        assert_eq!(open.result(0), RunResult::NotDecided);
+        open.safety.violated = 1;
+        assert_eq!(open.result(0), RunResult::Counterexample);
     }
 
     /// A check of the proof's own output that fails (a wrong comparison, a build outside

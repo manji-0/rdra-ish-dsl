@@ -5,10 +5,15 @@
 //!
 //! Without `tlc` on PATH each `--with-tlc` test is skipped with a printed reason;
 //! `RDRA_REQUIRE_TLC=1` turns the skip into a failure. Every run here passes `--no-prove`, so
-//! it prints the same with z3 on PATH or not; `prove_cli` tests the proof.
+//! it prints the same with z3 on PATH or not, except the runs of `verify_proving`, which
+//! read what the proof leaves to BFS and are skipped without z3 (`RDRA_REQUIRE_Z3=1` turns
+//! that skip into a failure); `prove_cli` tests the proof.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+#[path = "common/tools.rs"]
+mod tools;
 
 fn repo() -> PathBuf {
     dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).expect("repo root")
@@ -3218,4 +3223,248 @@ fn the_symbolic_engine_decides_a_standalone_safety_cone_past_the_states_bfs_numb
         cone_line(&stdout).contains("[Forbidden_Panel_0, Forbidden_Panel_1]: not decided ("),
         "{stdout}"
     );
+}
+
+/// Runs `verify` with the proof, z3 from the caller's PATH, no certificate cache and no TLC jar.
+fn verify_proving(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_rdra-ish"))
+        .current_dir(repo())
+        .env_remove("RDRA_Z3")
+        .env_remove("RDRA_TLC_JAR")
+        .env("RDRA_ISH_NO_PROOF_CACHE", "1")
+        .arg("verify")
+        .args(args)
+        .output()
+        .expect("rdra-ish runs")
+}
+
+/// `verify --format json` on `args`, with the exit code it should end with.
+fn verify_proving_json(args: &[&str], code: i32) -> serde_json::Value {
+    let out = verify_proving(&[args, &["--format", "json"]].concat());
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)))
+}
+
+/// A model whose only rule is a `.lemma()` that reads a raised mark: z3 leaves it unproved
+/// (not inductive) and at two instances it is false, but `verify` runs no cone for it.
+const LATCH_LEMMA: &str = r#"entity Order "注文" { id: Int @pk  status: Enum(new, paid, done, closed) @default(new) }
+usecase Place "注文"
+usecase Pay "支払"
+usecase Handle "処理"
+usecase Final "完了"
+event EvA "支払済"
+event EvB "処理済"
+creates(Place, Order)
+transitions(Pay, Order.status, new -> paid)
+raises(Pay, EvA)
+triggers(EvA, Handle)
+creates(Handle, Order)
+sets(Handle, Order.status == done)
+raises(Handle, EvB)
+triggers(EvB, Final)
+transitions(Final, Order.status, done -> closed)
+forbidden(Order, Order.raised(EvB)).lemma()
+"#;
+
+const LATCH_LINE: &str = "\nlemma MultiForbidden_Order_0: not decided (no cone of a selected rule reads everything it reads, and the proof left it unproved)\nnote: run `check` to check it, drop .lemma() to give it a cone of its own, or add the lemma the proof needs to prove it\n";
+
+/// A lemma the proof leaves unproved and no cone of the run holds is decided by nothing in
+/// `verify`: its line says `not decided`, and so does the run's result, in text and in JSON;
+/// `--deny-undecided` fails the run.
+#[test]
+fn a_lemma_neither_proved_nor_in_a_cone_is_not_decided() {
+    if !tools::tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let tmp = scratch("verify_cli_unchecked_lemma");
+    let model = tmp.join("m.rdra");
+    std::fs::write(&model, LATCH_LEMMA).unwrap();
+    let model = model.to_str().unwrap();
+    let out = verify_proving(&["--instance-count", "2", model]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout}{stderr}");
+    assert!(stdout.contains("\ncones: 0 for 1 invariant(s)"), "{stdout}");
+    assert!(
+        stdout.contains("proof: your lemmas: 0 proved, 1 unproved, 0 out of scope\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(LATCH_LINE), "{stdout}");
+    assert!(!stdout.contains("nothing to check"), "{stdout}");
+    assert!(!stdout.contains("result: ok"), "{stdout}");
+    assert!(stderr.contains("result: not decided\n"), "{stderr}");
+    assert!(
+        stderr.contains("warning: 1 lemma no cone checked and the proof left undecided;"),
+        "{stderr}"
+    );
+
+    let denied = verify_proving(&["--instance-count", "2", "--deny-undecided", model]);
+    assert_eq!(denied.status.code(), Some(1));
+
+    let json = verify_proving_json(&["--instance-count", "2", model], 0);
+    assert_eq!(json["result"], "not_decided", "{json}");
+    assert_eq!(
+        json["checks"],
+        serde_json::json!([{
+            "name": "MultiForbidden_Order_0",
+            "kind": "invariant",
+            "verdict": "not_decided",
+            "cone": null,
+            "states": null,
+            "proof": "unproved",
+            "transferred_from": null,
+        }])
+    );
+    assert_eq!(
+        json["proof"]["unchecked_lemmas"],
+        serde_json::json!(["MultiForbidden_Order_0"])
+    );
+    assert_eq!(
+        json["undecided"],
+        serde_json::json!([LATCH_LINE.lines().nth(1).unwrap()])
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// A lemma z3 proves needs no BFS: the run is `ok`.
+#[test]
+fn a_proved_lemma_without_a_cone_leaves_the_run_ok() {
+    if !tools::tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let tmp = scratch("verify_cli_proved_lemma");
+    let model = tmp.join("m.rdra");
+    std::fs::write(
+        &model,
+        r#"entity Order "注文" { id: Int @pk  status: Enum(new, paid, closed) @default(new) }
+usecase Place "注文"
+usecase Pay "支払"
+creates(Place, Order)
+transitions(Pay, Order.status, new -> paid)
+forbidden(Order, Order.status == closed).lemma()
+"#,
+    )
+    .unwrap();
+    let model = model.to_str().unwrap();
+    let out = verify_proving(&[model]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        stdout.contains("proof: your lemmas: 1 proved, 0 unproved, 0 out of scope\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(": not decided"), "{stdout}");
+    assert!(stdout.contains("\nresult: ok\n"), "{stdout}");
+    let json = verify_proving_json(&[model], 0);
+    assert_eq!(json["result"], "ok", "{json}");
+    assert_eq!(json["checks"], serde_json::json!([]));
+    assert_eq!(json["proof"]["unchecked_lemmas"], serde_json::json!([]));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// A lemma the proof leaves unproved is checked by the cone of another selected rule that
+/// reads everything it reads: it takes that cone's verdict, here `not decided` at
+/// `--max-states` and `counterexample` without it, and adds no line of its own.
+#[test]
+fn an_unproved_lemma_another_cone_holds_takes_that_cones_verdict() {
+    if !tools::tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let tmp = scratch("verify_cli_lemma_in_a_cone");
+    let case = std::fs::read_to_string(
+        repo().join("crates/rdra-ish-cli/tests/engine_corpus/z3_lemma.rdra"),
+    )
+    .unwrap();
+    let true_lemma =
+        "forbidden(Light, Door, Light.state == off, Door.state == ajar).global().lemma()";
+    assert!(case.contains(true_lemma));
+    let model = tmp.join("m.rdra");
+    std::fs::write(
+        &model,
+        case.replace(true_lemma, "forbidden(Door, Door.state == ajar).lemma()"),
+    )
+    .unwrap();
+    let model = model.to_str().unwrap();
+    let cone = "Cone_MultiForbidden_Light_0 [Forbidden_Door_0, MultiForbidden_Light_0]: ";
+
+    let out = verify_proving(&["--max-states", "2", model]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stdout.contains("proof: your lemmas: 0 proved, 1 unproved, 0 out of scope\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "\n{cone}not decided (2 states, stopped at the state cap"
+        )),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("lemma Forbidden_Door_0: not decided"),
+        "{stdout}"
+    );
+    assert!(!stderr.contains("no cone checked"), "{stderr}");
+    let json = verify_proving_json(&["--max-states", "2", model], 0);
+    assert_eq!(json["result"], "not_decided", "{json}");
+    assert_eq!(json["proof"]["unchecked_lemmas"], serde_json::json!([]));
+    // `checks` lists a cone's own rules; a lemma the cone holds is not one of them.
+    let lemma =
+        (json["checks"].as_array().unwrap().iter()).any(|c| c["name"] == "Forbidden_Door_0");
+    assert!(!lemma, "{json}");
+    let undecided = json["undecided"].to_string();
+    assert!(!undecided.contains("Forbidden_Door_0"), "{json}");
+
+    let out = verify_proving(&[model]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains(&format!("\n{cone}counterexample (")),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("lemma Forbidden_Door_0: not decided"),
+        "{stdout}"
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// A lemma nothing in the run decides does not hide a violation found elsewhere: the run is
+/// `counterexample`.
+#[test]
+fn an_unchecked_lemma_beside_a_violated_rule_is_a_counterexample() {
+    if !tools::tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let tmp = scratch("verify_cli_unchecked_lemma_violated");
+    let model = tmp.join("m.rdra");
+    std::fs::write(
+        &model,
+        format!(
+            r#"{LATCH_LEMMA}entity Item "品目" {{ id: Int @pk  state: Enum(fresh, used) @default(fresh) }}
+usecase Stock "入荷"
+usecase Use "使用"
+creates(Stock, Item)
+transitions(Use, Item.state, fresh -> used)
+forbidden(Item, Item.state == used)
+"#
+        ),
+    )
+    .unwrap();
+    let model = model.to_str().unwrap();
+    let out = verify_proving(&["--instance-count", "2", model]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains(LATCH_LINE), "{stdout}");
+    assert!(stderr.contains("result: counterexample\n"), "{stderr}");
+    let json = verify_proving_json(&["--instance-count", "2", model], 1);
+    assert_eq!(json["result"], "counterexample", "{json}");
+    let _ = std::fs::remove_dir_all(&tmp);
 }

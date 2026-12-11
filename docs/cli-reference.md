@@ -1877,7 +1877,13 @@ rdra-ish verify <INPUTS...> [--format text|json]
 - Each invariant and `after(..).assert` is checked on its own **cone of influence**, a
   restriction of the system whose reachable states are the whole model's projected onto it (a
   superset where a cone action creates an entity the cone does not read). Cones run side by
-  side. A `.lemma()` rule gets no cone: `check` checks it, and the proof uses it once proved.
+  side. A `.lemma()` rule gets no cone: `check` checks it, the proof uses it once proved, and
+  a cone of another selected rule whose vars include every var the lemma reads checks it. A
+  lemma the proof leaves unproved (or out of scope) that no such cone checks is not decided:
+  `verify` prints `lemma <name>: not decided (no cone of a selected rule reads everything it
+  reads, and the proof left it unproved)` and a `note:` with what to do (run `check`, drop
+  `.lemma()` to give it a cone of its own, or add the lemma the proof needs), and the run ends
+  `result: not decided`. Without the proof (`--no-prove`, or no z3) no lemma is reported.
 - Each `always`, `eventually`, and `leads_to` is checked on a cone of what it reads and of the
   use cases its `.fair` lists: one run (`Cone_<P>`) or two (`Cone_<P>_WF` adds `WF_vars(Next)`).
   When neither decides it, the whole model decides it (`RdraSpec_<P>`) after the cones, under
@@ -1972,7 +1978,7 @@ nothing undecided, otherwise on stderr.
 | Result | Meaning | Exit |
 |---|---|---|
 | `ok` | Every check holds and nothing is undecided. | `0` |
-| `not decided` | Nothing failed, but a cap, the budget, or `--deny-unproved` left something open. stderr: `warning: <what> undecided; the OK line holds only for what was decided (--deny-undecided fails the run)`. | `0`; `1` under `--deny-undecided` or `--deny-unproved` |
+| `not decided` | Nothing failed, but a cap, the budget, `--deny-unproved`, or a `.lemma()` neither the proof nor a cone decided left something open. stderr: `warning: <what> undecided; the OK line holds only for what was decided (--deny-undecided fails the run)`. | `0`; `1` under `--deny-undecided` or `--deny-unproved` |
 | `counterexample` | A check or property is violated, or a state-model finding fails (a deadlock, a state with no witness, a `can_reach` error). Ends `Error: verification failed: <n> invariant or after-assert violation(s)` and/or `<n> property violation(s)`. | `1` |
 | `tool_error` | A native counterexample failed its own check, a complete safety run failed its closure check (`ClosureFault`), a TLA+ module failed its print-time checks, `--certify` found a system that differs from the semantic reference, the engines disagree, or a TLC run failed without a model violation. | `1` |
 
@@ -1993,13 +1999,15 @@ exit codes. Usage errors and models that fail to load or build have no report.
 | `result` | `ok`, `not_decided`, `counterexample`, or `tool_error`. See the result table above. |
 | `tlc_result` | `null` without `--with-tlc`. With it, the same four values apply to TLC. A skipped or unfinished TLC check can leave `tlc_result` as `not_decided` without changing the exit status. |
 | `state_models` | Counts for `entity_cones`, `state_models`, `states_witnessed`, `deadlocks`, `never_run`, and `errors`. |
-| `proof` | `null` without a completed proof run. Otherwise `solver`, `whole_model`, counts for `proved`, `unproved`, `refuted`, and `out_of_scope`, and `rules`. Each rule has a `name`, one of those four values as `status`, and a nullable `detail`. Lemmas are not counted as rules. |
+| `proof` | `null` without a completed proof run. Otherwise `solver`, `whole_model`, counts for `proved`, `unproved`, `refuted`, and `out_of_scope`, and `rules`. Each rule has a `name`, one of those four values as `status`, and a nullable `detail`. Lemmas are not counted as rules. `unchecked_lemmas` names each `.lemma()` the proof left unproved that no cone checked. |
 | `checks` | Each entry has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. See below for whole-model and escalated runs. |
 | `undecided` | Descriptions of undecided findings. Scope exclusions do not trigger `--deny-undecided`. |
 | `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). A native BFS trace also has a `steps` array. |
 
 When a temporal check falls back to the whole model, `cone` names the whole-model module
-and `states` counts its states. When an unproved invariant fails at a larger instance bound,
+and `states` counts its states. A `.lemma()` neither the proof nor a cone decided is a
+`checks` entry with `verdict` `not_decided`, `cone` and `states` `null`, and `proof` `unproved`
+or `out_of_scope`, and its line is in `undecided`. When an unproved invariant fails at a larger instance bound,
 `checks` keeps the base entry and appends a `violated` entry with the same `name`.
 Only the latter has `escalated_instances`, a string such as `"3"` or `"Loan=4 Member=3"`.
 Its `cone` and `states` are `null`.

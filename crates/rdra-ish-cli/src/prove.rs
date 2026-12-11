@@ -434,10 +434,19 @@ pub(crate) fn run_proof(
         .into_iter()
         .filter(|i| !lemmas.contains(i))
         .collect();
+    let lemmas_not_proved = (proof.rules.iter())
+        .filter(|r| lemmas.contains(&r.inv))
+        .filter_map(|r| match r.verdict {
+            Verdict::Unproved(_) => Some((r.inv, ProofStatus::Unproved)),
+            Verdict::OutOfScope(_) => Some((r.inv, ProofStatus::OutOfScope)),
+            Verdict::Proved | Verdict::Refuted => None,
+        })
+        .collect();
     Ok(ProofRun {
         tally,
         proved: with(proved),
         unproved: unproved_rules,
+        lemmas_not_proved,
         unchecked,
         text,
         solver: version,
@@ -470,6 +479,10 @@ pub(crate) struct ProofRun {
     pub proved: BTreeSet<usize>,
     /// The rules left unproved, lemmas left out, by index into `ts.invariants()`.
     pub unproved: BTreeSet<usize>,
+    /// The lemmas the model marks that the proof tried and did not prove, with their status
+    /// (`Unproved` or `OutOfScope`), by index into `ts.invariants()`. Apart from `unproved`,
+    /// which `escalate` reads: a lemma is never escalated.
+    pub lemmas_not_proved: BTreeMap<usize, ProofStatus>,
     /// Why the proof's kept set was not held to explored states (`unchecked`), so that it
     /// decides no cone BFS left open (`verify/bfs.rs::decide_by_proof`); `None` when it was.
     pub unchecked: Option<String>,
