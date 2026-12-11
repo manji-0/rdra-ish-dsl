@@ -208,7 +208,7 @@ protocol, transport) can be checked one link at a time.
 
 (R-step) quantifies over `Reach(L)`. An implementation can compute it by a search of `L`, or
 replace it by a user-given inductive invariant, which makes the check local per action in the
-style of `check2`.
+style of `Deep/Local2.lean::check2`.
 
 **Theorem R6 (local check; `Refinement.lean::refinesReach_of_inv`).** Let `I ⊆ S_L` with
 
@@ -390,8 +390,9 @@ changing steps and the mapped steps move the image, the image `f ∘ ρ` of a be
 that changes state infinitely often changes state infinitely often.
 
 *Proof.* Suppose not: from some `N` on, `f(ρ(m+1)) = f(ρ(m))`. Let `u(m) = v(ρ(m))`. For
-`m ≥ N`, either `ρ(m+1) = ρ(m)` and `u(m+1) = u(m)`, or `ρ(m) →a ρ(m+1)` for some `a` with
-`ρ(m) ∈ Reach(L)` (`LTS.Behaviour.reach` of `Behaviour.lean`). In the second case `g a = some b` is impossible, since the
+`m ≥ N`, either `ρ(m+1) = ρ(m)` and `u(m+1) = u(m)`, or `ρ(m+1) ≠ ρ(m)` and `ρ(m) →a ρ(m+1)`
+for some `a` with `ρ(m) ∈ Reach(L)` (`LTS.Behaviour.reach` of `Behaviour.lean`). In the second case, a
+step that changes the state, `g a = some b` is impossible, since the
 mapped steps move the image and the image stands still; so `g a = none`, and `u(m+1) < u(m)`.
 `ρ` changes state at infinitely many `m ≥ N`, so `u` falls infinitely often and never rises
 from `N` on, against R8. ∎
@@ -612,8 +613,8 @@ In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | on every behaviour of `L` that changes state infinitely often | `L ⊑`, variant on the changing steps, the mapped steps move the image | R14′ |
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15′ |
 | `□(p ⇒ ◇q)` under `Fair_P` | not without an argument that `f` carries `L`'s fairness to `H`'s | `L ⊑` and that argument | R13 |
-| `can_reach(g)` (D22) | **no** | | `lost_canReach` |
-| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `lost_canReach`, stuck where its image moves |
+| `can_reach(g)` (D22) | **no** | | `RefinementExample.lean::lost_canReach` |
+| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves |
 
 **`can_reach` does not transfer** (`RefinementExample.lean::lost_canReach`). Let `L` have one
 state and no steps, and `H` two states `false → true`, `f` constant `false`. `L ⊑_{f,g} H`
@@ -746,7 +747,7 @@ model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
   transferred` with `H`'s counterexample, as a broken rule is.
 - `H`'s `eventually` and `leads_to` properties transfer under a variant, as the next part
   says. Its `can_reach` goals are printed `not transferred`: `can_reach` never transfers
-  (`lost_canReach`), and is decided on `L` by `verify`.
+  (`RefinementExample.lean::lost_canReach`), and is decided on `L` by `verify`.
 
 A search of `H` that stops at a cap transfers nothing (a check it found broken is printed as
 broken, the others `not transferred` as undecided on the refined model; an `eventually` or
