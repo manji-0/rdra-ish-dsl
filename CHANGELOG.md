@@ -520,6 +520,13 @@
   Case_owner_Handler[b0]`); a key to a parent with no lifecycle state is
   `UnsupportedComparison`. The semantic reference's deep model leaves such a property out, as
   Lean's `unchanged` names columns only.
+- A rule, a condition or a property that compared a key column (one a relate's `.key(..)`
+  adopts) with `null` read a constant: `== null` was false and `!= null` true, with
+  no diagnostic, so `forbidden(Line, Line.order_ref != null)` was violated by a Line no use
+  case links and `forbidden(Line, Line.order_ref == null)` never was. The key's null is now
+  read through the relate's owner, null exactly where an optional key is unlinked. A
+  comparison of a key column with a value (`== 3`, `in (1, 2)`) is the build error
+  `UnsupportedComparison`, since the lifecycle holds only whether the key links.
 - `unchanged(E.col)` of a column the lifecycle holds no value of (a `String` without `@null`,
   or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. No effect writes such a
   column, so `unchanged` of it holds; with `.when`, the condition and the other columns are
