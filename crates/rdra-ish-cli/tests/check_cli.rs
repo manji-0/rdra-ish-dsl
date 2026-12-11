@@ -653,6 +653,47 @@ sets(Reassign, Handler.busy == true)
     assert!(both.contains("property P (BFS on its cone): ok"), "{both}");
 }
 
+/// The lifecycle binds no row of a published entity, so a property that compares one of its
+/// columns, names one in `unchanged`, or compares two of them is `UnsupportedComparison`,
+/// not a tool error.
+#[test]
+fn a_property_reading_a_published_column_reports_unsupported_comparison() {
+    const HEAD: &str = r#"entity Order "o" { id: Int @pk }
+entity Line "l" {
+  id: Int @pk
+  amt: Int @default(1)
+  qty: Int @default(1)
+}
+system Store "s"
+exposes(Store, Line).append()
+usecase Add "a"
+creates(Add, Order)
+creates(Add, Line)
+"#;
+    let props = [
+        ("cmp", "property P always(Line.amt == 1)"),
+        ("unchanged", "property P unchanged(Line.amt)"),
+        ("columns", "property P always(Line.amt <= Line.qty)"),
+    ];
+    for (name, prop) in props {
+        for command in ["check", "verify", "states"] {
+            let (code, stdout, stderr) = run_on_source(
+                &format!("published-column-{name}-{command}"),
+                &format!("{HEAD}{prop}\n"),
+                &[command],
+            );
+            let both = format!("{stdout}{stderr}");
+            assert!(!both.contains("tool error"), "{name} {command}: {both}");
+            assert_eq!(code, Some(1), "{name} {command}: {both}");
+            assert!(
+                both.contains("UnsupportedComparison"),
+                "{name} {command}: {both}"
+            );
+            assert!(both.contains("Line.amt"), "{name} {command}: {both}");
+        }
+    }
+}
+
 /// `--buc` drops use cases, so whether a state is reached, a use case runs, or an instance
 /// gets stuck is not decided: the whole run's errors become `not checked:` lines.
 #[test]
