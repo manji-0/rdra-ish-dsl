@@ -44,7 +44,9 @@ stands in for one. Each row also says what is open about it today, if anything. 
   - **D** differentially tested: a test compares two implementations, engines or runs, such
     as the engine corpus, the sample comparison, the random-model sweep, the reference
     interpreter, a cone's run against the whole system's, a reduced run against the unreduced
-    one, or the mutation run. Each names its test.
+    one, or the mutation run. Two runs of one engine that must agree, under different settings
+    (threads, solvers, a cache) or on inputs that must give the same result (layouts, a print
+    and re-parse), are two runs. Each names its test.
   - **U** targeted test: a test written for the claim that checks it on the models or inputs
     it names against a hand-written expectation, not against a second implementation. Each
     names its test.

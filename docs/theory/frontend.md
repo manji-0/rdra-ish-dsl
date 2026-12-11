@@ -165,11 +165,13 @@ and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the bui
 reference interpreter on 200 of them, which checks on its own reading that each `@per` entity
 starts as the claim says (`semref/interp.rs::per_start`), and refuses, failing the sweep, one
 that does not. An `N:1` planted by hand in place of `1:1` fails the first two and the third. U:
-the tests of `analysis/integration_tests/per.rs` hold the expansion's `none` value and `1:1`
-key (`::per_adds_none_to_the_declared_status_and_a_one_to_one_key`), the errors of `analysis/per.rs::check`
-(`::a_per_entity_is_neither_created_nor_deleted`, `::a_per_row_is_never_moved_to_another_parent`),
-and the same error for an update that a `transitions`, `sets`, `chooses`, `drives` or an invoked
-API implies (`::a_per_row_is_never_moved_by_an_implied_update`).
+the tests of `analysis/integration_tests/per.rs` hold, against hand-written expectations, the
+errors of `analysis/per.rs::check` (a create or delete of the `@per` entity, a row moved to
+another parent, the same move implied by a `transitions`, `sets`, `chooses`, `drives` or an
+invoked API) and the expansion's `none` value and `1:1` key:
+`analysis/integration_tests/per.rs::a_per_entity_is_neither_created_nor_deleted`,
+`::a_per_row_is_never_moved_to_another_parent`, `::a_per_row_is_never_moved_by_an_implied_update`
+and `::per_adds_none_to_the_declared_status_and_a_one_to_one_key`.
 
 ### F6: a bare name resolves by the kind of its slot
 
