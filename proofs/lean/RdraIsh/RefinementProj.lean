@@ -1,7 +1,7 @@
 import RdraIsh.Refinement
 
 /-!
-# Refinement by a projection of variables (#683, the first form)
+# Refinement by a projection of variables
 
 docs/theory/refinement.md, "The projection instance". Both systems are given by their actions
 over valuations, in the style of `Actions.lean` but self-contained: a state is a valuation

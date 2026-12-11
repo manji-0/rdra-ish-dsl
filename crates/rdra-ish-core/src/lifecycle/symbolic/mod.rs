@@ -376,8 +376,7 @@ pub(crate) fn s_partition_within(
 const S_SYMBOLIC_STATES: u128 = 50_000;
 
 /// The most states of an S the cost guard holds. An S the guard stops runs explicitly up to
-/// this many states, and past them takes the symbolic route unguarded, as every S past them
-/// did before the guard was added (`Classes::of`).
+/// this many states, and past them takes the symbolic route unguarded (`Classes::of`).
 const S_GUARDED_STATES: u128 = 4_000_000;
 
 /// `S_GUARDED_STATES`, or at least the threshold `s_symbolic_states()` reads.

@@ -1,7 +1,7 @@
 import RdraIsh.Behaviour
 
 /-!
-# Stuttering refinement of one transition system by another (#683)
+# Stuttering refinement of one transition system by another
 
 The theory of docs/theory/refinement.md. A low-level system `L` refines a high-level system
 `H` under a state map `f` and a label map `g` when `f` sends `L`'s initial states to `H`'s and

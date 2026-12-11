@@ -1,5 +1,5 @@
 //! The checks of a model `L` that its refinement of `H` decides, so that `verify` on `L` need
-//! not check them itself (#683, docs/theory/refinement.md, "Checks verify leaves to the
+//! not check them itself (docs/theory/refinement.md, "Checks verify leaves to the
 //! refinement").
 //!
 //! A check of `L` is *the same* as a check of `H` when it is, as built, `H`'s check with each

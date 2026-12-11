@@ -1,5 +1,5 @@
-//! `rdra-ish refines`: the refinement check of a model pair (#683,
-//! docs/theory/refinement.md). The pairs are in tests/fixtures/refines: `order.rdra` is the
+//! `rdra-ish refines`: the refinement check of a model pair
+//! (docs/theory/refinement.md). The pairs are in tests/fixtures/refines: `order.rdra` is the
 //! use-case level, each other file a protocol level that refines it or a fault planted in one.
 
 mod common;

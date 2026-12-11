@@ -1211,8 +1211,9 @@ applies_to(SettlementSigned, CompleteClaim)
 **Branching paths.** A path may end in a brace of sibling entities: `.along(A, B, {C, D})`
 follows `A` to `B` once, then joins `C` and `D` each from that `B` row. Each path entity is one
 row, so a body that compares `C` and `D` reads two siblings of the same parent. Two conditions
-with paths `.along(A, B, C)` and `.along(A, B, D)` read the same `B` only when `A` is a row the
-use case binds; from an entity it does not bind, each condition finds its own `B`.
+with paths `.along(A, B, C)` and `.along(A, B, D)` read the same `B` when the use case binds
+`B` (it writes the row, or binds it as the parent of a row it writes), or binds `A` and `B` is
+`A`'s parent on the hop's key; otherwise each condition finds its own `B`.
 
 ```rdra
 // The microblog starts a refresh only for a grant whose access token expired and whose
@@ -1237,8 +1238,9 @@ applies_to(CanRefresh, StartRefresh)
 
 **Quantified bodies.** A body may end in `.has(Related.col == v)` or `.none(Related.col == v)`:
 some, or no, related row matches. A bare entity, `.has(Related)` / `.none(Related)`, reads only
-the link. The rows are the present rows of the related entity the relate links to the bound
-row (every row when no relate joins them), read before the use case runs: a row it creates is
+the link. The rows are the present rows of the related entity that a relate links to each
+row the condition binds or compares (every row when no relate joins them), read before the use
+case runs: a row it creates is
 not among them, and a row it updates is read as it was. The counted row is its own instance,
 even when the body also reads its entity. `.none(Related.status in (<every value>))` is
 `.none(Related)`; write the latter. When two keys join, `.role(role)` names one.

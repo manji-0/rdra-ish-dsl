@@ -2,12 +2,9 @@
 
 <!-- constrained-by ../state-derivation.md#exploration-by-cone-of-influence -->
 
-Status (2026-11-26): describes the code on `main`. The text moved here from
-[formal-verification.md](../formal-verification.md) when that guide was cut down for the
-next major release. Only its cross-references changed, and the definition of the classes
-that can loop stayed in the guide, which keeps what a modeler needs and links here for the
-arguments. The reduction landed in #74 and gained monotone inputs and folds in #112; the
-`_WF` run on a reduced cone landed with the native checker
+Describes the code on `main`. The definition of the classes that can loop is in
+[formal-verification.md](../formal-verification.md), which keeps what a modeler needs and
+links here for the arguments. The `_WF` run on a reduced cone is the native checker's
 ([native temporal verification](./native-temporal-verification.md)).
 
 ## A property's cone decides under its own fairness
@@ -19,17 +16,19 @@ guards with the `applies_to` conditions and the
 quantifier reads inside them, the existence of each instance it binds, the source of each
 transition, the clock when it ticks, the columns it assigns, transitions, or chooses, and the
 existence of each entity it creates or deletes. Closed means what it means for an invariant's
-cone: every action that writes a var of the cone reads only vars of the cone, with two
+cone: every action that writes a var of the cone reads only vars of the cone, with three
 exceptions. A copy guard (`sets(UC, Child.col == Parent.col)`) whose target column is
-outside the cone is dropped with the column, and a creation of an entity outside the cone
-is dropped with its slot (the case `TransitionSystem::cone_frees_slots` detects and
+outside the cone is dropped with the column; a raised mark whose raiser is not in the cone
+by its own writes stays out, and its guards and `Triggered` param are dropped with it (the
+case `TransitionSystem::cone_leaves_marks` detects and `property_cone.rs` reports as
+`Why::LeavesMarks`); and a creation of an entity outside the cone is dropped with its slot (the case `TransitionSystem::cone_frees_slots` detects and
 `property_cone.rs` reports as `Why::FreesSlots`; see the guide's
 [Temporal properties on a cone](../formal-verification.md#temporal-properties-on-a-cone)). The cone decides the property's
 verdict under the property's own fairness because, for a fair action `A`, whether `A(p)` is
 enabled in the whole model is a function of the cone's vars, every step of `A(p)` that
 changes any var changes a var of the cone, and so `WF_vars(A(p))` on the cone's `vars` is
 `WF_vars(A(p))` on the whole model's; every other action either writes into the cone, and
-then reads only the cone apart from those two exceptions, or leaves the cone unchanged,
+then reads only the cone apart from those three exceptions, or leaves the cone unchanged,
 which is a stuttering step of the cone's `[Next]_vars`. Every behavior of the whole model
 that satisfies `Fair_P` therefore projects onto a behavior of the cone that satisfies
 `Fair_P`. A behavior of the cone lifts to one of the whole model on three facts:
@@ -48,8 +47,9 @@ that satisfies `Fair_P` therefore projects onto a behavior of the cone that sati
   extends to a behavior that satisfies both, and an `always` is violated by the prefix
   alone.
 
-The lift needs the cone to count the slots of every entity its actions create; a cone that
-frees slots (`cone_frees_slots`) is the one where it does not.
+The lift needs the cone to count the slots of every entity its actions create and to read
+every mark its actions read; a cone that frees slots (`cone_frees_slots`) or leaves a mark
+out (`cone_leaves_marks`) is one where it does not, and only its `ok` counts.
 
 What does not restrict to a cone is the `WF_vars(Next)` that `Spec` adds for any `eventually`
 or `leads_to`: a step outside the cone satisfies it, so the cone with `WF_vars(Next)` of its
@@ -70,10 +70,11 @@ guide lists the runs.
 A cone often holds a second lifecycle that its targets never write and read only in part: the
 claim's cone in insurance-claim-ops holds the case's settlement, the charge's cone in
 clinic-ops holds the appointment and the encounter. Every state of that lifecycle interleaves
-with every state of the target's, and an exact cone cannot be smaller than that product. Since
-#74 `verify` explores and prints each cone reduced by such a sub-lifecycle
-(`TransitionSystem::reduced`), and the reduced cone decides what the cone decides. `check`
-and `states` explore the cone unreduced.
+with every state of the target's, and an exact cone cannot be smaller than that product.
+`verify` explores and prints each cone reduced by such a sub-lifecycle
+(`TransitionSystem::reduced`), and the reduced cone decides what the cone decides, except a
+cone that decides a `can_reach`, which stays whole: stuttering equivalence says nothing of
+`AG EF`. `check` and `states` explore the cone unreduced.
 
 The cone's vars split into a target side T and the rest S:
 
@@ -86,7 +87,7 @@ The cone's vars split into a target side T and the rest S:
   targets' checks read (guards, transition sources, copy sources, the formula of a property).
   A check that reads S outside `obs`, an `after` assertion on an S action, and a property
   whose `.fair` names an S action are dropped from the reduced cone and decided on their own
-  cones, where what they read is T or `obs`.
+  cones, where what they read is T or `obs`; every `can_reach` is dropped too.
 - S is explored on its own, as a cone with the same reduction applied to it, so a reduction
   nests, and its reachable states are quotiented by divergence-blind stuttering equivalence
   with respect to `obs`: the coarsest partition in which two states agree on `obs`, and
@@ -98,16 +99,16 @@ The cone's vars split into a target side T and the rest S:
   the var's name reads, and a `Succ_<A>` table per S action (the snapshot
   `a_reduced_cone_prints_its_sub_lifecycle_as_classes` in `crates/rdra-ish-emit/src/tla/tests.rs`).
   Each table is one tuple literal with a cell per class, which TLC evaluates cell by cell
-  whatever the class count; a chain of `@@` entries nests once per entry, and a sub-lifecycle
-  of a thousand classes overflowed the JVM's stack. An unobserved S (`obs` empty) is one
+  whatever the class count; a chain of `@@` entries would nest once per entry and overflow
+  the JVM's stack at about a thousand classes. An unobserved S (`obs` empty) is one
   class with no moves. When every state of S is a class of its own and S was not reduced
-  inside, the quotient is the identity and would reduce nothing, so the cone stays unreduced
-  (#101): it keeps all its checks, its module has no `S_class`, and a property's
+  inside, the quotient is the identity and would reduce nothing, so the cone stays unreduced:
+  it keeps all its checks, its module has no `S_class`, and a property's
   counterexample needs no `_Full` run. A nested reduction still counts: an S whose own
   reduction shrank it is reduced, even when its classes are its states. An identity inner
   reduction does not count (`Reduction::shrinks`), and a split whose S is wholly in `obs` is
   not explored, since its quotient is the identity whatever the inputs do.
-- Since #112 an S action may read T vars that only rise, its *inputs*. A var is monotone
+- An S action may read T vars that only rise, its *inputs*. A var is monotone
   when the cone's writes, taken as edges between its values, form no cycle
   (`TransitionSystem::monotone_vars`): a create and a delete move an existence forward, a
   delete resets the entity's columns (which makes them cyclic; the row keeps its owners, but
@@ -120,15 +121,14 @@ The cone's vars split into a target side T and the rest S:
   the cone holds, and the split puts every counter in T, with its raisers and its handler,
   which write it: a counted edge is never reduced across. Every action that reads a counter
   also writes it, so a counter in S could only be internal to S, which the argument below
-  allows; T is the simpler rule, and the one #220 asked for
-  ([design](./counted-events.md#the-reduction)). The quotient is
+  allows; T is the simpler rule ([design](./counted-events.md#the-reduction)). The quotient is
   then computed on S *extended* with its inputs (`restrict_to` of S and the inputs, without
   the havoc of a `Triggered` parameter): the S actions are silent, and every T action that
   writes an input is a *rise*, kept with the guards it has on S and the inputs. The
   partition is stuttering-stable under the silent steps and strongly stable under the
-  rises, so two states of a class rise into the same class. The reduced cone looks a rise up
-  in a table, per class and new input bytes (`Reduction::rises`), whenever a T step changes
-  the inputs, and the lift replays the same rise on the extended run.
+  rises, so two states of a class rise into the same class. The reduced cone looks the class
+  up in its rise table, stage by stage over the change of the input bytes
+  (`Reduction::recanon`, `Reduction::stages`), whenever a T step changes the inputs, and the lift replays the same rise on the extended run.
 - A read of T through a handler's `Triggered` row, or through a quantifier over a T entity
   linked to an S row, is *folded* into one Boolean per slot of its key, so the extended
   system sees a bit where it would see every input's history. The param fold
@@ -150,11 +150,11 @@ The cone's vars split into a target side T and the rest S:
   classes times observed vars. Measured with TLC's 1 GB cone heap, a cone of 2,428
   classes prints 72,840 cells and runs, the insurance-claim-ops `ClaimCase` view's 4,368
   classes print 104,832 at a peak of 912 MB, and a random model's 24,000 classes printed
-  326,400 and ran out of heap. The budget was 200,000 until #284 raised it to take
+  326,400 and ran out of heap. The budget is set to take
   food-permit-ops' `AfterAssert_SuspendBusiness_0` cone at 3 instances: 28,928 classes,
   520,704 cells (a 7.6 MB module), 7,167,444 states, which TLC checks in 98 s at `-Xmx4g`
   and runs out of heap on at `-Xmx1g` and `-Xmx2g`. Under `--with-tlc` a cone's heap
-  follows its module, 512 MiB per MiB of module text (#309), so that cone gets `-Xmx4g`
+  follows its module, 512 MiB per MiB of module text, so that cone gets `-Xmx4g`
   at the default `--memory`; a module that needs more than TLC's share of the memory limit
   is a tool error with the hint to raise `--memory` or set `RDRA_TLC_HEAP`.
 
@@ -193,7 +193,9 @@ bisimulation that preserves T and `obs`:
 Points 2, 3 and 5 also use a step they do not state: every reachable state of C has an `S`
 part, inputs and bits that form a reachable state of the extended system, and a silent edge
 of the extended system from there is a step of C. The theory notes call it Lemma 6 of the
-cones theme; it is argued there, not proved, and folds rest on `Fold::holds` matching the
+cones theme and prove it from the fields of `Lemma6Hyp`; every build checks those
+syntactic hypotheses (`lemma6hyp.rs`) before the reduction is used and decides the cone
+unreduced on a fault. Folds also rest on `Fold::holds` matching the
 folded guard, which the `fold_holds` twin compares with a second implementation, and which
 `reduced_domain_cones_hold_each_fold_bit_where_its_action_runs` and
 `reduced_domain_cones_step_by_a_true_fold_bit_only_where_the_cone_steps` check against the cone's
@@ -242,12 +244,12 @@ taken as a place where a behavior may stand still forever. This section proves t
 of that run is the `ok` of `Cone_<P>_WF` on C. A counterexample of that run is only a
 candidate, and the last paragraph says how it is checked.
 
-The mark costs one strongly connected component pass over the in-class silent edges of `X`,
-which `Quotient::of` already holds. It reads nothing outside the sub-lifecycle.
+The mark costs one depth-first pass over the in-class silent edges of `X` (`divergence` in
+`partition.rs`), and none when no S var can cycle (`s_cycles`). It reads nothing outside the sub-lifecycle.
 
 **The run.** On R, under `Fair_P` and the property's goal as before, a state `r = (t, c)` of
 `N` may stop when no fair instance is enabled at `r` and either no move leaves `r` or `c`
-can loop. A component of `N` admits a fair cycle by the rule it has today. Every stop of
+can loop. A component of `N` admits a fair cycle by the same rule as in the `Cone_<P>` run. Every stop of
 this run is a stop of the `Cone_<P>` run on R, so the run lies between that run and the
 blind `WF_vars(Next)` run on R.
 
@@ -305,4 +307,4 @@ ends at, followed by a walk from `x` of S steps of C that keep T and `obs` as th
 `x`, to a state with no move or around a cycle. The lifted lasso must replay through the
 moves of C, fail the property there, and pass the fairness check under `WF_vars(Next)`. A
 lasso that fails a check, or a walk that finds neither, is dropped unprinted, and `verify`
-runs `Cone_<P>_Full` and `Cone_<P>_WF` on C as it did before.
+then runs `Cone_<P>_Full` and `Cone_<P>_WF` on C.
