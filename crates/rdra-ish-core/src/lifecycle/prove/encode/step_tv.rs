@@ -604,7 +604,8 @@ mod tests {
     /// Every clause the check holds the encoding to, each reached at one instance: a
     /// pre-existing `Box` whose variation starts at any value; an `Item` created with a choice
     /// of its kind, chosen again (`Pick`), given any number (`Bump`), moved by two arms from one
-    /// state (`Move`), and moved and deleted by one step (`Drop`).
+    /// state (`Move`), and deleted (`Drop`). A step that also writes the row it deletes is
+    /// `ConflictingEffects` in a model, so `drop_writing` builds one by hand.
     const ALL: &str = r#"
 variation Kind "種別" { a "A"  b "B"  c "C" }
 entity Box "箱" { id: Int @pk  tag: Kind }
@@ -621,7 +622,6 @@ chooses(Pick, Item.kind)
 sets(Bump, Item.n == present)
 transitions(Move, Item.state, open -> mid)
 transitions(Move, Item.state, open -> done)
-transitions(Drop, Item.state, mid -> done)
 deletes(Drop, Item)
 updates(Look, Box)
 condition Tagged "印"
@@ -643,6 +643,35 @@ applies_to(Small, Drop)
         (ts.actions().iter())
             .position(|a| a.name == name)
             .unwrap_or_else(|| panic!("no action {name}"))
+    }
+
+    /// `ALL` at one instance with `Drop` also setting `Item.state` to `done`: a write beside a
+    /// delete of its row, which the native step resets to base after the other effects.
+    fn drop_writing() -> TransitionSystem {
+        let mut ts = system_from(ALL, one());
+        let item = ts
+            .entity_ids()
+            .find(|e| ts.entity(*e).id == "Item")
+            .unwrap();
+        let state = *(ts.entity(item).columns.iter())
+            .find(|v| ts.var_name(**v) == "state")
+            .unwrap();
+        let done = ts.vars[state.index()].domain.of_name("done").unwrap();
+        let drop = act(&ts, "Drop");
+        let param = (ts.actions[drop].params.iter())
+            .position(|p| p.entity == item)
+            .unwrap();
+        ts.actions[drop].effects.push(Effect::Assign {
+            var: state,
+            param: u8::try_from(param).unwrap(),
+            rhs: Rhs::Lit(done),
+            site: Site {
+                fact: ModelRef::ColumnEffect(0),
+                span: None,
+            },
+        });
+        ts.plans = Default::default();
+        ts
     }
 
     #[test]
@@ -674,7 +703,6 @@ applies_to(Small, Drop)
             ("prove_domain", "no model of `Enc::declarations`"),
             ("prove_initial", "no model of `Enc::initial`"),
             ("prove_delete", "the step Drop"),
-            ("prove_order", "the step Drop"),
             ("prove_fork", "the step Move"),
             ("prove_one_of", "the step "),
         ] {
@@ -686,6 +714,18 @@ applies_to(Small, Drop)
                 check.faults
             );
         }
+        // Deletes applied before the other effects: only a write of the deleted row tells.
+        let ts = drop_writing();
+        let check = step_faults(&ts, &ts, MOVE_CAP, &[]);
+        assert!(check.faults.is_empty(), "{:?}", check.faults);
+        assert!(check.moves[act(&ts, "Drop")] > 0);
+        let check = dropping("prove_order", || step_faults(&ts, &ts, MOVE_CAP, &[]));
+        assert_eq!(check.faults.len(), 1, "prove_order: {:?}", check.faults);
+        assert!(
+            check.faults[0].contains("the step Drop"),
+            "prove_order: {:?}",
+            check.faults
+        );
         // The numbers of a choice alone: `Bump` is the only choice of every number, and the
         // other choices are dropped.
         let mut bump = ts.clone();
