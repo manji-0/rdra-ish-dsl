@@ -40,11 +40,12 @@ resolve as a diagnostic; `cli/src/load.rs::load_clean` refuses a model with an e
 ## What the order of the items decides
 
 The language reference says a file holds, in any order, declarations, entity bodies, predicate
-calls and rules. Two things do follow the order of the statements, and both are documented:
+calls and rules. Two things do follow the order of the statements:
 
 - a split use case runs its groups in `invokes` order (language-reference.md, "Transactions");
 - the `<n>` of a rule's name (`Forbidden_<E>_<n>`, `Inv_<E>_<n>`, ...) counts the rules of its
-  kind, of every entity, in statement order.
+  kind, of every entity, in statement order (`lifecycle/build/preds/entity_rules.rs::push_invariant`;
+  the language reference gives only the name pattern).
 
 So F1 moves the declarations among the statements and keeps the statements in their order. Moving
 a statement can rename a rule or reorder a use case's groups, which is a different model.
@@ -75,15 +76,17 @@ has at most 600 states (`MOST_STATES`), and each of its five layouts (the four o
 and F6's), explore each system naively,
 and compare them by names. `::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus`
 (main only) asserts that more than 80 models are compared. A fault planted by hand, which clears
-the unique sets of the first declared entity, is caught as a difference between the layouts. The
-renamed layout is what holds the `UnknownColumn` of a key set over a column that does not
-exist ([below](#three-readings-the-tests-hold)).
+the unique sets of the first declared entity, is caught as a difference between the layouts. F3's
+probes are what hold the `UnknownColumn` of a key set over a column that does not exist
+([below](#three-readings-the-tests-hold)): the renamed layout renames a key column with its
+parent, so its key sets name columns that exist.
 
 ### F2: the front end and the build return on every input
 
 **Claim.** `build_model` returns without panicking on every AST `parse` returns, the best-effort
 AST of an input with errors included, and `TransitionSystem::build` returns on every model
-without an error.
+without an error. One model breaks the second half: a property that reads a column of a
+published entity panics in the build ([Threats](#threats-to-validity)).
 
 **Argument.** The language server builds the model of every keystroke's best-effort AST, so a
 panic there loses that analysis (`lsp/src/catch_panic.rs` keeps the server up). No proof is offered; the test below is the evidence.
@@ -205,7 +208,7 @@ deep embedding, whose models name entities by index.
   (`analysis/fk.rs::check_key_column_sets`). The builder leaves out a set whose columns it
   does not hold (`lifecycle/build/preds/entity_rules.rs::unique_columns`), and renaming a parent renames
   its key column `<parent>_id`, so without the error a `@unique(room_id, slot)` loses its rule
-  without a word. Held by F1's renamed layout.
+  without a word. Held by F3's probes (a `@unique` column replaced by an unknown name).
 - **A property that compares two Int columns with `==` or `!=` reads both as numbers.**
   `lifecycle/build/naming.rs` counts a property's `a == b` between columns as a rule's (`typed`), so an
   Int column that nothing else reads as a number has a variable. Read with no variable,

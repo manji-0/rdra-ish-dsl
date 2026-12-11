@@ -853,7 +853,7 @@ not a bound on what exists.
 
 - **F1.** Single-file models only, without a clock, systems up to 600 states at two rows per entity; moving a
   statement is not covered, as it can rename a rule or reorder a split use case's groups.
-- **F2.** No argument; the inputs are finite.
+- **F2.** No argument; the inputs are finite. One model breaks the build half: a property that reads a column of a published entity panics in the build (F4's gap; the fix is open as #839).
 - **F3.** One probe per name and context; a reference replaced by another declared name, which
   resolves wrongly, is not probed, nor is a name of the refined model in a
   `refines(..).maps(low, high)`, which `rdra-ish refines` resolves. The claim does not hold
