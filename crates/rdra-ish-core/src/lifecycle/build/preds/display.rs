@@ -36,6 +36,46 @@ pub(super) fn cross_display(
     cross_displays(model, conds).join(" AND ")
 }
 
+pub(in crate::lifecycle) fn holds_formula(
+    model: &crate::model::SemanticModel,
+    body: &crate::model::HoldsBody,
+) -> String {
+    let mut formula = cross_display(model, &body.conds);
+    for role in &body.by {
+        formula.push_str(&format!(".role({role})"));
+    }
+    if let crate::model::CrossConstraintScope::RelationPath {
+        path, branches, by, ..
+    } = &body.along
+    {
+        let split = path.len() - branches;
+        let mut path_text = entity_list(model, &path[..split]);
+        if *branches > 0 {
+            path_text.push_str(&format!(", {{{}}}", entity_list(model, &path[split..])));
+        }
+        formula.push_str(&format!(".along({path_text})"));
+        for role in by {
+            formula.push_str(&format!(".role({role})"));
+        }
+    }
+    for q in &body.quantifiers {
+        let predicates = if q.conditions.is_empty() {
+            model.entities[q.related].id.clone()
+        } else {
+            cross_display(model, &q.conditions)
+        };
+        formula.push_str(&format!(
+            ".{}({}{predicates})",
+            q.kind.method(),
+            q.kind.count_arg()
+        ));
+        for role in &q.by {
+            formula.push_str(&format!(".role({role})"));
+        }
+    }
+    formula
+}
+
 /// Each condition as written, in the order `Builder::cross_all` builds their predicates.
 pub(super) fn cross_displays(
     model: &crate::model::SemanticModel,

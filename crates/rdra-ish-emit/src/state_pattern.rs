@@ -53,7 +53,7 @@ fn format_via(provenance: &Provenance) -> String {
 }
 
 /// The values an axis takes, as the JSON `domain` lists them.
-fn axis_domain(kind: &AxisKind) -> Vec<String> {
+pub(crate) fn axis_domain(kind: &AxisKind) -> Vec<String> {
     let ints = |max: u8| (0..=max).map(|n| n.to_string());
     match kind {
         AxisKind::Enum(v) => v.clone(),
@@ -533,7 +533,7 @@ pub fn render_json(
 }
 
 /// A witness path: the instances the initial state holds, then one object per step.
-fn trace_to_json(
+pub(crate) fn trace_to_json(
     trace: &Trace,
     model: &SemanticModel,
     locate: &dyn Fn(&Site) -> Option<String>,

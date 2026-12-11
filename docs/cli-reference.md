@@ -2407,6 +2407,7 @@ Derive each entity's reachable state patterns, across BUCs. See
 
 ```
 rdra-ish states <INPUTS...> [--format table|csv|json]
+                [--screen <ID> ... | --screens]
                 [--max-patterns <N>] [--max-states <N>] [--memory <SIZE>]
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
                 [--buc <ID>]... [--entity <ID>]... [--without-usecase <ID>]...
@@ -2416,7 +2417,9 @@ rdra-ish states <INPUTS...> [--format table|csv|json]
 | Flag | Default | Meaning |
 |---|---|---|
 | `--format` | `table` | `table`, `csv`, or `json` ([Output formats](./state-derivation.md#output-formats)). `typescript` / `type-script` were removed: exit 2, naming [`codegen --lang ts`](#codegen). |
-| `--max-patterns <N>` | as `check` | As [`check`](#check). Past it, the result is `truncated` and `PatternCapReached` is an error. Only entities the target reads are bounded. |
+| `--screen <ID>` | none | Project the lifecycle onto this screen. Repeat for more screens. An unknown ID is an error. |
+| `--screens` | off | Project the lifecycle onto every declared screen. A model without screens is an error. |
+| `--max-patterns <N>` | as `check` | As [`check`](#check) for entity views, or a cap per screen in screen mode. Past it, the result is `truncated` and `PatternCapReached` is an error. |
 | `--max-states <N>` | none | As `check`. Past it, `truncated` and `StateCapReached`, which names what the states vary in ([example](./state-derivation.md#exploration-by-cone-of-influence)). |
 | `--memory <SIZE>` | `memory` under `[check]`, else `6GiB` | As `check`. |
 | `--instance-count <N>` | `1` | As `check`. |
@@ -2424,14 +2427,69 @@ rdra-ish states <INPUTS...> [--format table|csv|json]
 | `--int-range-max <N>` | `5` | As `check`. |
 | `--buc`, `--entity`, `--without-usecase`, `--without-buc`, `--actor` `<ID>` | whole model | See [Partial runs](#partial-runs). Under `--entity`, every format holds only those views. |
 
-The views go to stdout. In the table each entity opens with an `axes:` line, the domain of each
-axis, and a `labels:` line when an inline `Enum` has labelled values
+Without a screen flag, entity views go to stdout. In the table each entity opens with an
+`axes:` line, the domain of each axis, and a `labels:` line when an inline `Enum` has labelled values
 (`status[pending=受付前|paid=支払済]`). With `--format json`, each pattern carries a `witness`:
 a shortest path to its first state, as `start` and `steps` with sites. stderr carries the
 `bounds:` line, diagnostics that name no entity, and the `not checked:` block.
 
+### Screen states and actions
+
+Screen mode shows the entities in `shows` and fields with `maps_field`. If neither names an
+entity, it uses the entities the bound use cases read or write, including through invoked APIs.
+A use case is bound by `displays(UC, Screen)` or by `.via(UC)` on a navigation out of the
+screen. Screen mode can use the BUC, actor and `--without-*` scopes, but cannot be combined with
+`--entity`. It projects reachable states; use `check` to verify model constraints.
+
+Each screen gets an independent exploration at the given bounds. Patterns use the displayed
+state columns, the existence of each displayed slot, and run marks and tracked events read or
+written by bound use cases. A pattern is initial if it occurs in an initial lifecycle state.
+It is terminal if no reached state with that pattern can leave it by a transition or navigate
+to another screen, or if all displayed slots have reached their declared ends or have been
+deleted and no displayed run is pending or navigation can leave. In truncated results, the
+absence of an outgoing transition does not establish that a state is terminal.
+
+A use case is enabled if it has a valid move in any reached state with that pattern.
+`active_steps` names the actions that can make those moves, including individual steps of a
+split use case.
+A read-only use case has no lifecycle action. It is enabled if any entity it reads is present
+in a reached state with that pattern, or if it reads no modeled entity. Enabled use cases have
+no blockers. For a disabled use case, the blockers explain the failed preconditions and guards
+of its steps in the first state that reached the pattern.
+
+- `table` prints the axes and a row per pattern with enabled steps, blocked use cases, and
+  the witness's action sequence.
+- `csv` prints one row per screen, pattern, and bound use case. Screens without bound use cases
+  have no rows. The columns are `screen_id`, `screen_label`, `pattern_idx`, `usecase_id`,
+  `state_summary`, `is_initial`, `is_terminal`, `enabled`, `active_steps`, `navigates_to`,
+  `blocked_by`, and `witness`. Diagnostics go to stderr.
+- `json` prints an object with `format: "rdra-ish screen-states json 1"` and `screens` sorted by
+  screen ID. Each screen contains `screen_id`, `screen_label`, `entities`, `fields`, `navigations`,
+  `axes`, `states`, `truncated`, and `diagnostics` (`code`, `severity`, `message`).
+
+JSON `fields` contain `id`, `label`, `access`, `required`, `source`, `mapped_entity`, and
+`mapped_column`. `navigations` contain `to_screen`, `to_label`, and `via_usecase`.
+`axes` contain `key`, `entity`, `slot` (one-based), `source` (`existence`, `column`, `run_mark`,
+or `event`), `kind`, and `domain`. The source's details are in `column`, `mark` (`usecase`,
+`step`), or `event` (`id`, `handler` for counted triggers). Unset details are `null`.
+
+Each state contains `idx`, `values`, `is_initial`, `is_terminal`, `witness`, and `actions`.
+`values` are keyed by `Entity.column`, `Entity.@exists`, `run_mark:UseCase:step` (a Boolean),
+or `event:Event`. Multiple slots use `Entity[n]`; repeated mark or event keys add
+`@Entity[n]` (or `@Entity`) and, for counted events, `:Handler`. Columns on absent or deleted
+slots are `null`. The witness uses the same `start`, `steps`, `over_bound`, and `free_triggers`
+keys as entity states.
+
+An action contains `usecase_id`, `usecase_label`, `actors`, `read_only`, `enabled`,
+`active_steps`, `navigates_to`, and `blocked_by`. Each blocker has a `kind` and these details:
+`entity_absent` and `target_bound_reached` have `entity`; `state_mismatch` has `entity`,
+`column`, `expected`, and `actual`; `condition_failed` has `condition`, `label`, and `formula`;
+`missing_trigger` has `event`; `in_flight_mark` has `step` and `detail`; `guard_failed` has
+`detail`.
+
 **Exit codes.** By structured severity, in every format: `1` when an error finding is present
-(the report still prints), else `0`.
+(a capped exploration still prints its partial report), else `0`. Screen selection errors
+also exit `1`; conflicting flags exit `2`.
 
 ---
 

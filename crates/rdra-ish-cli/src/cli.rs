@@ -441,13 +441,15 @@ pub(crate) enum Commands {
         #[arg(long)]
         print_elaborated: bool,
     },
-    /// Derive reachable state patterns per entity (aggregated across BUCs)
+    /// Derive reachable state patterns per entity or screen (aggregated across BUCs)
     States {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Output format: table, csv, or json
         #[arg(long, default_value = "table", value_parser = WithRemoved::<StatesFormat>::new(REMOVED_STATES_FORMATS))]
         format: StatesFormat,
+        #[command(flatten)]
+        screen: ScreenStatesArgs,
         #[command(flatten)]
         caps: CapArgs,
         #[command(flatten)]
@@ -823,6 +825,16 @@ pub(crate) enum StatesFormat {
 pub(crate) enum VerifyFormat {
     Text,
     Json,
+}
+
+#[derive(Args, Clone, Debug, Default)]
+pub(crate) struct ScreenStatesArgs {
+    /// Project reachable states and actions for this screen ID; repeatable
+    #[arg(long, value_name = "ID", conflicts_with_all = ["screens", "entity"])]
+    pub(crate) screen: Vec<String>,
+    /// Project reachable states and actions for all declared screens
+    #[arg(long, conflicts_with = "entity")]
+    pub(crate) screens: bool,
 }
 
 /// How far `check --code` goes (docs/design/code-check.md).

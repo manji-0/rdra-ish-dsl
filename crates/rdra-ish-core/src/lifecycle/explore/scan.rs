@@ -1,12 +1,61 @@
 //! Scans a set of states for the guard checks that hold in none of them.
 
 use crate::lifecycle::expr::{Env, StateSlice};
-use crate::lifecycle::types::{ActId, Action, ParamRole, Value};
+use crate::lifecycle::types::{ActId, Action, Guard, ParamRole, Value};
 use crate::lifecycle::TransitionSystem;
 
 use super::Scan;
 
+pub(crate) enum FailedAction<'a> {
+    Unbound(Vec<usize>),
+    Guards(Vec<(&'a Guard, Vec<u8>)>),
+    NoSuccessor,
+}
+
 impl TransitionSystem {
+    pub(crate) fn failed_checks<'a>(&'a self, act: ActId, s: &StateSlice) -> FailedAction<'a> {
+        let action = &self.actions[act.index()];
+        let unbound: Vec<usize> = action
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| self.candidate_slots(p, s).next().is_none().then_some(i))
+            .collect();
+        if !unbound.is_empty() {
+            return FailedAction::Unbound(unbound);
+        }
+
+        let mut guards = Vec::new();
+        for binding in self.bindings(action, s) {
+            let mut passes = true;
+            let mut env = Env::new(&binding);
+            for guard in action.guards.iter().filter(|g| !g.reads_successor()) {
+                if !self.eval(&guard.pred, s, &mut env) {
+                    guards.push((guard, binding.clone()));
+                    passes = false;
+                }
+            }
+            if passes {
+                for next in self.successors(act, &binding, s) {
+                    let mut env = Env {
+                        next: Some(&next),
+                        ..Env::new(&binding)
+                    };
+                    for guard in action.guards.iter().filter(|g| g.reads_successor()) {
+                        if !self.eval(&guard.pred, s, &mut env) {
+                            guards.push((guard, binding.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        if guards.is_empty() {
+            FailedAction::NoSuccessor
+        } else {
+            FailedAction::Guards(guards)
+        }
+    }
+
     /// Which of `act`'s checks in `moves` hold in no state of `states`. With `pin = (p, k)`,
     /// only the bindings that put param `p` on slot `k` count.
     pub(crate) fn scan_guards(

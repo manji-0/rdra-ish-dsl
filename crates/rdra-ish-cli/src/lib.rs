@@ -470,10 +470,11 @@ where
         Commands::States {
             inputs,
             format,
+            screen,
             caps,
             bounds,
             scope,
-        } => run_states(&inputs, format, &bounds, &caps, &scope)?,
+        } => run_states(&inputs, format, &bounds, &caps, &scope, &screen)?,
 
         Commands::Verify {
             inputs,

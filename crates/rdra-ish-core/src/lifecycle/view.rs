@@ -183,7 +183,7 @@ pub(crate) fn describe_slot(
     }
 }
 
-fn axis(ts: &TransitionSystem, var: super::types::VarId) -> StateAxis {
+pub(super) fn axis(ts: &TransitionSystem, var: super::types::VarId) -> StateAxis {
     let decl = ts.var(var);
     let max = ts.bounds.int_max;
     let kind = match (&decl.kind, &decl.domain) {
