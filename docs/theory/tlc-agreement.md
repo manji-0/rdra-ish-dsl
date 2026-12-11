@@ -5,7 +5,7 @@
 <!-- derived-from ../engine-agreement.md -->
 <!-- derived-from ../formal-verification.md#mapping -->
 
-This document describes main at `99044fcd`.
+This document describes main at `99eefa6a`.
 
 It states what assurance exists that the native verifier and TLC, reading the TLA+ module
 rdra-ish prints, give the same verdicts, and what kind of assurance each piece is. It owns
@@ -1111,8 +1111,8 @@ the sections it cites, and carries the tag of the statements it rests on.
    mutation run check that reading.
 7. **Effect orders the builder may not exclude [paper; read].** Step 3 of T1 for multi-target
    transitions rests on a builder invariant, and the build rejects any action two of whose
-   effects other than a delete write one slot (`ConflictingEffects`; a delete, which both
-   engines apply after the other effects, is not counted, [semantics.md, D8](./semantics.md#d8); corpus case `safety_created_set_beside_transitions`,
+   effects write one slot, a delete's reset of its row's columns included (`ConflictingEffects`,
+   [semantics.md, D8](./semantics.md#d8); corpus case `safety_created_set_beside_transitions`,
    whose two effect readings differ). The check lives in the builder, not in the printer, so
    the printer's reading is right only for the actions the builder lets through. The build
    also rejects two params of one action that can bind one slot and write one variable there

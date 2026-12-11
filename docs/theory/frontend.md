@@ -246,7 +246,7 @@ deep embedding, whose models name entities by index.
   path is not covered. A temporal property that compares two columns not both Int-typed nor of one
   domain is the error `UnsupportedComparison`, as a rule's comparison is
   (`cli/tests/check_cli.rs::a_property_comparing_a_column_with_no_var_reports_unsupported_comparison`).
-  It does not hold for an `unchanged` of a column with no variable: with `title` a non-null
-  String column of `Item`, `property P unchanged(Item.title)` draws no error,
-  `lifecycle/build/preds/temporal.rs` records the read, and `check` stops as a tool error ("a
-  predicate reads Item.title, which has no var").
+  So is an `unchanged` of a column with no variable, `.when` or not
+  (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_reports_unsupported_comparison`),
+  and the semantic reference refuses the same properties
+  (`lifecycle/tests/reference/deep.rs::a_property_on_a_column_with_no_variable_is_refused_by_both_sides`).

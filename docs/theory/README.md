@@ -6,7 +6,7 @@ terms before it uses them, states its guarantees as propositions, and says for e
 whether it rests on a proof, a mechanical check, a differential test, a targeted test, a
 run-time check, or an assumption.
 
-This document describes main at `99044fcd`.
+This document describes main at `99eefa6a`.
 
 It is the entry point: what the verifier guarantees, engine by engine; what those guarantees
 rest on; what every run checks; the residual risks; the known limitations; and a map of the
@@ -243,7 +243,7 @@ Every run, in every build:
   release build (A16); the trace `refines` prints to a failure is not a counterexample in this
   sense and is not replayed (N19);
 - refuses, at build time, a column domain past a byte (`DomainTooLarge`), a state past the
-  packed width (`StateTooWide`), and an action that writes one slot twice (a delete aside, D8) or has two params
+  packed width (`StateTooWide`), and an action that writes one slot twice, or writes a column of a row it deletes (D8), or has two params
   that can bind one slot and write one var there with values that can differ
   (`ConflictingEffects`) (I1, N2, T1);
 - checks, at build time, that every action is in the slot syntax the Lean proofs take
@@ -850,8 +850,7 @@ not a bound on what exists.
   for a name in an argument of a chain call the analysis reads for its presence alone, among
   them `.lemma(...)`, `.apart(...)` and `.optional(...)`: an undeclared name there draws no
   diagnostic, and no corpus case or sample has one.
-- **F4.** Only reads through `read_slot` are checked. An `unchanged` of a column with no variable draws
-  no error, and the build stops as a tool error.
+- **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check. The Lean model has no link writes; that a link write of the
   expanded entity on another key leaves the `@per` key alone is read from the code.

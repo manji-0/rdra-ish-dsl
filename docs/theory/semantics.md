@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `99044fcd`.
+This document describes main at `99eefa6a`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -142,7 +142,8 @@ variation column only such lines mention is read by nothing, and has no variable
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number,
 a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
-published entity. A predicate that reads a Bool `@derived` column reads its defining
+published entity. A property that compares such a column, or names it in `unchanged`, is the
+build error `UnsupportedComparison`, as a rule's comparison of it is. A predicate that reads a Bool `@derived` column reads its defining
 expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
 
 *Choice.* Two points follow the code (`build/naming.rs::Named` and
@@ -396,11 +397,13 @@ a pre-state guard fails or every successor is filtered out. A use case leaves on
 column. Two unguarded values, a copy beside a value, an addition beside a value, a copy, or
 another addition, or a `chooses` beside a `sets` of one column is an error
 (`ConflictingEffects`, `ChoosesAndSets`), and so is any step that writes one
-`(variable, parameter)` twice. A delete is not counted among these writes: beside a
-`transitions` line or a `sets` value on the row it deletes, the step still leaves every column
-of that row at base (the deletes apply after the other effects, `explore/moves.rs`), and the
-transition's source still guards the pre-state. A `sets` copy into that row is the error
-`ConflictingEffects`. A column some `transitions` line writes takes no copy, and no
+`(variable, parameter)` twice. So is a write of a column of a row the step deletes, by a
+`transitions` arm, a `sets` of any form, a `chooses` of a column with a variable, or a
+`drives` of a comparison on the row (`ConflictingEffects`,
+`build/actions.rs::Builder::writes_of_deleted_rows`, and `build/sets.rs::Builder::copy_effects`
+for a copy): a delete leaves every column of its row at base. An unguarded `chooses` of a
+column nothing reads is not flagged; the column has no variable (D2), so the line writes
+nothing. A column some `transitions` line writes takes no copy, and no
 `sets` value on a row the step does not create (`DoubleModeledEnum`, an error).
 
 An addition reads the value the row holds before the step, so it has no meaning on a row the
@@ -736,7 +739,9 @@ holds for every binding. *Implemented by* `lifecycle::types::Property` and
 | `unchanged(c₁…c_r).when(p)` | for every step `s → s'` with `s ∈ Reach(T)`: `trig_b(s) ∧ p_b(s) ∧ pres_b(s') ⇒ ∀j. c_j(s') = c_j(s)` | `TransitionSystem::step_breaks` |
 | `precedes(p, q)` | for every finite trace `s₀ … s_k`: `trig_b(s_k) ∧ q_b(s_k) ⇒ ∃j ≤ k. trig_b(s_j) ∧ p_b(s_j)` | `ComponentRun::unlatched_state` |
 
-`stable` and `unchanged` read the link before the step only. Steps with `s' = s` break
+An `unchanged` (with or without `.when`) of a column with no variable (D2) is the build error
+`UnsupportedComparison` (`build/preds/temporal.rs`). `stable` and `unchanged` read the link
+before the step only. Steps with `s' = s` break
 neither form. `precedes` is the safety property "`q` not before `p`" per binding, and its
 TLA+ form is a latch `P_seen` per binding.
 

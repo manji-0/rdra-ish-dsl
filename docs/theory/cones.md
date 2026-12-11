@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `99044fcd`. Code is cited as in
+This document describes main at `99eefa6a`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -241,7 +241,12 @@ reads `μ` and `R_μ`, in `W` since the mark is exact; a copy guard with `τ ∈
 `R_τ ⊆ W` by (C3). Each of these guards is a guard of `a|W` and holds on the `W`-part.
 (iii) *Effects.* Build `s'` from `s` by applying every effect of `a`. On `W` take the forks
 `r'` took. A `Transition` writes a variable it reads, so every `Transition` of `a` is on `W`.
-A `Choose` outside `W` takes any listed value, except as in (iv). Then `π_W(s') = r'`.
+A `Choose` outside `W` takes any listed value, except as in (iv). A step writes no column of a
+row it deletes except through the delete, which writes that row's columns their base and makes
+no choice of it (`explore/moves.rs`): any other write of such a column is the error
+`ConflictingEffects` (`build/actions.rs::Builder::writes_of_deleted_rows`, and
+`build/sets.rs::Builder::copy_effects` for a copy). So every other effect, and every copy
+target, is on a row the step keeps. Then `π_W(s') = r'`.
 (iv) *A dropped copy guard.* It reads `τ' = source`, with `τ ∉ W`. The builder writes a copy
 target only through a `Choose` over the target's whole domain and rejects a second write of
 the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write` gives `ConflictingEffects`), and
@@ -249,9 +254,8 @@ the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write
 nullable source only into a nullable target. So the `Choose` on `τ` has a fork equal to the
 source's value the guard reads (in `s` for an updated or earlier row, in `s'` for a row the step
 creates, D8), which does not depend on `τ`. Take that fork. Every guard of `a` holds at
-`(s, s')`, so `s' ∈ Post_a(s, p)`. The target is on a row the step keeps: the step makes no choice of a row it deletes
-and writes that row's columns their base (`explore/moves.rs`), and a copy into such a row is
-the error `ConflictingEffects` (`build/sets.rs::Builder::copy_effects`). ∎
+`(s, s')`, so `s' ∈ Post_a(s, p)`. The target is on a row the step keeps, by (iii), so the
+fork is taken. ∎
 
 **Theorem A1 (exact cones).** If `W = cone(σ, K)` is exact then
 
@@ -277,7 +281,8 @@ cone. Per trace, `trace.rs::TransitionSystem::annotate` records the freed entiti
 creates past the bound (`over_bound`) and the left-out marks it runs without
 (`free_triggers`), and `trace.rs::Trace::vouched` holds when the second is empty and, for a check that needs
 the slots, the first too (Corollary A28′
-below). The builder facts of (iv): `build/sets.rs` and `core-root/analysis/effect.rs::copyable`.
+below). The builder facts of (iii) and (iv): `build/actions.rs::Builder::writes_of_deleted_rows`,
+`build/sets.rs` and `core-root/analysis/effect.rs::copyable`.
 
 *Evidence.* P-full (this section). R: the run-time write check and the cone certificate above. M: the `shadow` comparison above. D: `core/tests/cone.rs::cone_exploration_equals_the_projection_of_the_whole_system`
 compares the cone's reachable set with the projection of the whole system's. The comparison
