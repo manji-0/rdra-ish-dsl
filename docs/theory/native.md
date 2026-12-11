@@ -10,8 +10,8 @@ of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the 
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
 
-This document describes main at `99eefa6a`. Code is cited as in
-[semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
+This document describes main at `9206ab02`. In code citations,
+paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
 for `crates/rdra-ish-core/src/`); a path that starts with `proofs/` is from the repository
 root. Test marks, such as "(main only)" and "(release jobs)", are those of the
@@ -695,8 +695,9 @@ count passes `MOST_STATES` (4,294,967,295, the most states one explicit run numb
 assertions alone of `check`, `states`, the guard mutants and the escalation, at any count, and the cones
 named below only past `MOST_STATES` states or as said there. A cone it decides prints what a complete explicit
 run of it would print: `ok` on each invariant and `after` assertion, no deadlock (N14), none of the
-warnings of the readers (`NoWitness`, `NeverRuns`, `ArmNeverTaken`, `ValueNeverChosen`,
-`VacuousRule`), and its count. The engine prints no counterexample and no warning.
+findings of the readers (the error `NoWitness` and the warnings `NeverRuns`, `ArmNeverTaken`,
+`ValueNeverChosen`, `VacuousRule`), and its count. The engine prints no counterexample and no
+finding.
 
 *Proof sketch.* Each reader runs its own code on the distinct projections of `R` onto the
 cells it reads (`symbolic/read.rs`); the invariant reader reads each binding of a rule's
@@ -704,11 +705,12 @@ binders on its own projection, onto the binders' existence at their slots and th
 body reads with the binders fixed there (`pred_cells_bound`), and a state breaks a rule
 exactly when its body fails at some binding of present slots; the vacuity reader reads each
 premise of a rule the same way, as `TransitionSystem::meets` asks for some binding of the rows
-it reads. A reader of moves (the `after` assertions, the arms, whether an action runs) reads an
+it reads. A reader of steps (the `after` assertions and the arms) reads an
 action's moves group by group and, within a group, per set of cells the moves write
 (`symbolic/read.rs::View::each_move`): on the projection of `R` onto the cells the group reads,
 the cells those moves write and the reader's own, each row stepped by the moves learned for its projection
-onto the group's reads. A successor differs from its source only on the cells its move
+onto the group's reads. Whether an action runs is whether some move of it was learned
+(`View::runs`), on the projections of `R` that the certificate's clause (3) shows were all asked. A successor differs from its source only on the cells its move
 writes, so the cells outside that projection change nothing the reader reads. The deadlock reader is a
 backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`). A finding sends the cone to explicit
 BFS (`symbolic/decide.rs::Fallback`), which prints it with its trace, so the engine prints
@@ -1051,7 +1053,7 @@ for a deadlock or `can_reach`.
 | State rule, `after` | replayed (`explore/mod.rs::ComponentRun::trace_violations`, `trace_of`; `LiftFault` carrying `LassoFault::Replay` on failure); not re-evaluated by the explorer: the violation was evaluated at admission on the same states; on a system that carries the semantic reference the reference's own rule is read on the last state (`reference_violation`, `ReplayError::Reference` otherwise) | replayed on the reduced system, then lifted step by step (`LiftFault` on failure); re-evaluated on the lifted last state, and a lifted state that no longer violates is `LiftFault` carrying `LassoFault::Satisfies` | lifted (`lift_path`), replayed on the system the run explored, lifted through the reduction when that system is reduced (`explore/orbit.rs`, `LiftFault` on either failure); re-evaluated on the lifted last state (`LassoFault::Satisfies` as in the reduced column) |
 | `always` | re-evaluated on the stored path, failing at its last state, in every build (`explore/properties.rs::ComponentRun::decide_property`, `property_failure`; `PropertyVerdict::Fault` with `LassoFault::Satisfies` otherwise), then replayed (`trace_along_to`; `LassoFault::Replay` on failure) | re-evaluated on the reduced path as in the plain column, replayed on the reduced system and lifted step by step (`trace_along_to`), then re-evaluated on the lifted last state (`LassoFault::Satisfies` if it no longer fails); under `verify` that trace is not printed: a counterexample on a reduced cone reruns the unreduced cone, whose trace prints as in the plain column (`cli/src/verify/native.rs::native_property_after`; `not decided` if the rerun stops, a tool error if it is `ok`) | only on a cone the reduction leaves whole (`cli/src/verify/jobs.rs::PropertyJob::symmetric`), so no lift through a reduction is needed: lifted, replayed (`LassoFault::Replay`) and re-evaluated on the lifted path (`OrbitRun::decide_always`, `LassoFault::Satisfies`) |
 | `stable`, `unchanged`, `precedes` | as `always`, plain | never reduced (`decide_property` restricts without reduction) | not run up to symmetry |
-| `eventually`, `leads_to` | replayed, formula re-evaluated, fairness re-checked (N11; `LassoFault` on failure) | the reduced lasso is never printed; what prints is either the `WfNext` lasso lifted to the unreduced cone and replayed, re-evaluated and fairness-checked there (`decide_liveness_reduced`; `Spurious` otherwise, `Spurious::Fails` for a lift that fails its step checks, and a tool error, `ReducedVerdict::Fault`, for a lifted lasso the semantic reference does not run), or the lasso of the rerun on the unreduced cone (`Cone_P_Full`); if that rerun stops, the property is `not decided` | run up to symmetry on any cone, but on a reduced cone a counterexample of that run is decided again by the plain runs and never printed (`cli/src/verify/native.rs::liveness_up_to_symmetry`); on a cone the reduction leaves whole, replayed, re-evaluated and fairness-checked after lifting (`explore/orbit/liveness.rs`, `LassoFault` on failure, `LassoFault::Unclosed` past 10,000 copies), and each lifted state from the start reads the property as the stored pair it stands for (`LassoFault::Equivariance` otherwise) |
+| `eventually`, `leads_to` | replayed, formula re-evaluated, fairness re-checked (N11; `LassoFault` on failure) | the reduced lasso is never printed; what prints is either the `WfNext` lasso lifted to the unreduced cone and replayed, re-evaluated and fairness-checked there (`decide_liveness_reduced`; `Spurious` otherwise, `Spurious::Fails` for a lift that fails its step checks, and a tool error, `ReducedVerdict::Fault`, for a lifted lasso the semantic reference does not run), or a lasso of the reruns on the unreduced cone (`Cone_P_Full`, then `Cone_P_WF`, which every liveness counterexample of `Cone_P_Full` asks for (`cli/src/property_cone.rs::after_plain`)); if a rerun stops, the property is `not decided` | run up to symmetry on any cone, but on a reduced cone a counterexample of that run is decided again by the plain runs and never printed (`cli/src/verify/native.rs::liveness_up_to_symmetry`); on a cone the reduction leaves whole, replayed, re-evaluated and fairness-checked after lifting (`explore/orbit/liveness.rs`, `LassoFault` on failure, `LassoFault::Unclosed` past 10,000 copies), and each lifted state from the start reads the property as the stored pair it stands for (`LassoFault::Equivariance` otherwise) |
 | `can_reach` | replayed (`targets.rs::TransitionSystem::verdict`, `trace_to`; `TraceFault` on failure); the finding is not decided again on the trace | never reduced (`targets.rs::TransitionSystem::plan_cone` keeps a `can_reach` cone whole) | not run up to symmetry |
 | Deadlock | replayed (`targets.rs::read_entity`, `trace_to`; `TraceFault` in the deadlock's place on failure); not decided again on the trace | `verify` reduces entity cones (`explore_targets_reduced_in`), `check` does not: replayed on the reduced system and lifted step by step (`TraceFault`); the finding is decided on the reduced graph (cones.md, Theorem A8, consequence 3) | lifted (`lift_path`), replayed, and lifted through the reduction when the cone is reduced (`explore/orbit/findings.rs::trace_to_slot`, `TraceFault` on failure) |
 
@@ -1080,7 +1082,7 @@ Three consequences.
   lift of `explore/orbit/liveness.rs` checks that an edge is the move at its place and that
   its permutation takes the move to the stored target: `Product::lift` returns
   `ReplayError::NoMove` otherwise, which `lasso` reports as `LassoFault::Replay` (test
-  `explore/orbit/liveness.rs::an_edge_its_permutation_does_not_explain_is_a_replay_error`).
+  `explore/orbit/liveness.rs::tests::an_edge_its_permutation_does_not_explain_is_a_replay_error`).
 
 ### The lift's mechanics
 
@@ -1088,7 +1090,8 @@ The soundness of each reduction is theme (a) (`cones.md`); this section states
 only what the lift computes.
 
 - **Reduced, finite path** (`lift`). The S part of the start becomes an initial S state of
-  its class; each T step is kept and the S rises it causes are inserted; each class move
+  its class; each T step is kept, and the S rises it causes are followed on the S side and carried by
+  that T step rather than inserted; each class move
   becomes a shortest S path (`Succ::shortest_path`) from the current concrete S state into
   the target class, or, when there is none, the `NoMove` of that step. The S path is lifted again under an inner reduction, and, when S was
   explored up to its group `H`, first lifted to concrete S states (`OrbitRun::lift_path`).
@@ -1207,8 +1210,8 @@ each of its variants a fair action whose enabledness reads its mark (event-order
 - **Bounded mechanical evidence.** The Kani harnesses cover widths far below 65,536 bits and no
   domain of more than 256 values; the store's bounds are pinned by the tests named in N2, not by
   Kani. `Twin::Packed` and `Twin::Seen` would detect a wrong offset but no `shadow` input is that
-  wide; other shadow twins skip runs above 200,000 or 2,500,000 states, and a `shadow` build
-  reports each skip. The probe twins run in one CI job, on code release builds do not run.
+  wide; other shadow twins skip a call past their own caps (states, group elements or rows) or
+  on a run that a limit stopped, and a `shadow` build reports each skip. The probe twins run in one CI job, on code release builds do not run.
 - **Readers share code with the checks they certify.** `unfair_loop` and `avoid` both use
   the step relation (`moves`, and the edges the run stored) and `Property::fair_instance`; `explain_property` and `liveness_search` both use
   `holds_bound` and `triggers` (N11). Self-certification catches a fault in the search, not in
@@ -1216,7 +1219,9 @@ each of its variants a fair action whose enabledness reads its mark (event-order
 - **Fixed-width integers.** A value that wrapped would give a wrong verdict within the
   documented bounds, which is why the value encoding, the bit offsets of the packing, and the
   edge index are checked (N2). The narrowing casts of the lifecycle code go through the
-  checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap, or carry an `#[allow]` whose comment argues the bound. Every build, the
+  checked `id8` and `id32` (`narrow.rs`), which panic rather than wrap, or carry an `#[allow]` whose comment argues the bound, often a
+  bound in the cast's own expression (a shift, `.min`, or `%`); `clippy::cast_possible_truncation`
+  is denied in the lifecycle code outside tests (`mod.rs`), so clippy enforces this. Every build, the
   `release` profile users run included, compiles with `overflow-checks` (workspace
   `Cargo.toml`), so an arithmetic overflow panics rather than wraps. The panic prints under the
   tool-bug label `tool error: rdra-ish <version> panicked at ...` and exits 101

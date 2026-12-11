@@ -3,6 +3,8 @@
 <!-- derived-from ../language-reference.md -->
 <!-- derived-from ./claims.md#f-the-front-end -->
 
+This document describes main at `9206ab02`.
+
 This document states what the front end guarantees, for rows F1 to F6 of the
 [claims inventory](./claims.md#f-the-front-end). The front end is what runs between the parser
 ([syntax.md](./syntax.md)) and the builder: the resolver, which loads the files and their
@@ -40,11 +42,12 @@ resolve as a diagnostic; `cli/src/load.rs::load_clean` refuses a model with an e
 ## What the order of the items decides
 
 The language reference says a file holds, in any order, declarations, entity bodies, predicate
-calls and rules. Two things do follow the order of the statements, and both are documented:
+calls and rules. Two things do follow the order of the statements:
 
 - a split use case runs its groups in `invokes` order (language-reference.md, "Transactions");
 - the `<n>` of a rule's name (`Forbidden_<E>_<n>`, `Inv_<E>_<n>`, ...) counts the rules of its
-  kind, of every entity, in statement order.
+  kind, of every entity, in statement order (`lifecycle/build/preds/entity_rules.rs::push_invariant`;
+  the language reference gives only the name pattern).
 
 So F1 moves the declarations among the statements and keeps the statements in their order. Moving
 a statement can rename a rule or reorder a use case's groups, which is a different model.
@@ -75,9 +78,10 @@ has at most 600 states (`MOST_STATES`), and each of its five layouts (the four o
 and F6's), explore each system naively,
 and compare them by names. `::layout_and_names_do_not_change_the_built_system_on_the_whole_corpus`
 (main only) asserts that more than 80 models are compared. A fault planted by hand, which clears
-the unique sets of the first declared entity, is caught as a difference between the layouts. The
-renamed layout is what holds the `UnknownColumn` of a key set over a column that does not
-exist ([below](#three-readings-the-tests-hold)).
+the unique sets of the first declared entity, is caught as a difference between the layouts. F3's
+probes are what hold the `UnknownColumn` of a key set over a column that does not exist
+([below](#three-readings-the-tests-hold)): the renamed layout renames a key column with its
+parent, so its key sets name columns that exist.
 
 ### F2: the front end and the build return on every input
 
@@ -155,16 +159,23 @@ theorem: `X` has as many slots as `P`, since another count is the build error
 
 **Evidence.** M: the Lean theorems, checked by `scripts/check-lean-proofs.sh`. D:
 `lifecycle/tests/reference/per.rs::per_builds_the_system_of_its_explicit_encoding_on_random_models`
-(main only) writes 400 random `@per` models (`lifecycle/tests/reference/gen.rs::per_pair`: a parent created, updated and deleted at
-random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
+(main only) writes 400 random `@per` models (`lifecycle/tests/reference/gen.rs::per_pair`: a parent always updated, and at
+random created and deleted, `B @per(A)`, at times a nested or a sibling `@per`, with and without a declared
 `status`) and their expansion by hand, and compares the built systems (`lifecycle/ts_dump.rs::TransitionSystem::ts_dump`);
 `lifecycle/tests/reference/per.rs::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
 `samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form
 (`lifecycle/tests/microblog_protocol_explicit.rdra`) at the bounds of `check` and `verify`;
-and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
+and `lifecycle/tests/reference/per.rs::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
 reference interpreter on 200 of them, which checks on its own reading that each `@per` entity
 starts as the claim says (`semref/interp.rs::per_start`), and refuses, failing the sweep, one
-that does not. An `N:1` planted by hand in place of `1:1` fails the first two and the third.
+that does not. An `N:1` planted by hand in place of `1:1` fails the first two and the third. U:
+the tests of `analysis/integration_tests/per.rs` hold, against hand-written expectations, the
+errors of `analysis/per.rs::check` (a create or delete of the `@per` entity, a row moved to
+another parent, the same move implied by a `transitions`, `sets`, `chooses` or an invoked API;
+`check` rejects a `drives` the same way, which no test writes) and the expansion's `none` value and `1:1` key:
+`analysis/integration_tests/per.rs::a_per_entity_is_neither_created_nor_deleted`,
+`::a_per_row_is_never_moved_to_another_parent`, `::a_per_row_is_never_moved_by_an_implied_update`
+and `::per_adds_none_to_the_declared_status_and_a_one_to_one_key`.
 
 ### F6: a bare name resolves by the kind of its slot
 
@@ -198,7 +209,7 @@ deep embedding, whose models name entities by index.
   (`analysis/fk.rs::check_key_column_sets`). The builder leaves out a set whose columns it
   does not hold (`lifecycle/build/preds/entity_rules.rs::unique_columns`), and renaming a parent renames
   its key column `<parent>_id`, so without the error a `@unique(room_id, slot)` loses its rule
-  without a word. Held by F1's renamed layout.
+  without a word. Held by F3's probes (a `@unique` column replaced by an unknown name).
 - **A property that compares two Int columns with `==` or `!=` reads both as numbers.**
   `lifecycle/build/naming.rs` counts a property's `a == b` between columns as a rule's (`typed`), so an
   Int column that nothing else reads as a number has a variable. Read with no variable,
@@ -247,7 +258,17 @@ deep embedding, whose models name entities by index.
   columns not both Int-typed nor of one domain, is the error `UnsupportedComparison`, as a
   rule's comparison is
   (`cli/tests/check_cli.rs::a_property_comparing_a_column_with_no_var_reports_unsupported_comparison`).
-  So is an `unchanged` of a column with no variable, `.when` or not
-  (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_reports_unsupported_comparison`),
-  and the semantic reference refuses the same properties
-  (`lifecycle/tests/reference/deep.rs::a_property_on_a_column_with_no_variable_is_refused_by_both_sides`).
+  An `unchanged` of a String or Int-like column with no variable, `.when` or not, reads no
+  variable for it and holds, since no step writes the column, except where a `drives`
+  comparison reads the column, where it is `UnsupportedComparison`
+  (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_holds`); the semantic reference
+  reads these properties the same way
+  (`lifecycle/tests/reference/deep.rs::a_property_on_a_column_with_no_variable_reads_alike_on_both_sides`).
+  A column a `relate(..).key(..)` adopts is read through the relate's owner: a comparison with
+  `null` or `present` reads whether the owner links it, a comparison with a value is
+  `UnsupportedComparison` (`lifecycle/tests/owners.rs::a_rule_reads_an_optional_key_through_its_owner`,
+  `::a_key_compared_with_a_value_is_unsupported`), and `unchanged` of it reads the owner
+  (`cli/tests/check_cli.rs::unchanged_of_a_key_column_reads_its_owner`). A property that reads
+  a column of a published entity is `UnsupportedComparison`, as
+  [semantics.md, D2](./semantics.md#d2) states
+  (`cli/tests/check_cli.rs::a_property_reading_a_published_column_reports_unsupported_comparison`).

@@ -258,7 +258,8 @@ impl Named {
                             self.number(*rk, column);
                         } else {
                             // As a rule's `==` between columns: an Int column is a number.
-                            // `name` alone made no var for one, so the atom read `False`.
+                            // `name` alone makes no var for one, and a comparison of a
+                            // column with no var is `UnsupportedComparison`.
                             self.typed(model, ek, &atom.column);
                             self.typed(model, *rk, column);
                         }

@@ -3,6 +3,8 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
+This document describes main at `9206ab02`.
+
 This document proves, in prose, the soundness of the local check of split use cases
 (`LocalS.lean::checkS`): when the check accepts a model with one split use case and a built
 system, the built system's transition system is the model's, under an encoding of states, at
@@ -10,7 +12,8 @@ the bound the check accepts. It is the last chapter of the local check's proofs:
 [local-check.md](./local-check.md) proves `Core₀`, [local-check-keys.md](./local-check-keys.md)
 `Core₁`, [local-check-reads.md](./local-check-reads.md) `Core₂ₐ`, and
 [local-check-two-rows.md](./local-check-two-rows.md) `Core₃ₐ`. This one reduces `Coreₛ` to
-`Core₂ₐ` and uses that chapter's theorem and step lemmas as proved.
+`Core₂ₐ` and uses that chapter's unpacking of the check (`check2_parts`), its step lemmas and its
+invariant step as proved.
 
 Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust paths are
 relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proofs/` is from
@@ -145,7 +148,8 @@ the candidates and bindings of params on `S0 ++ Rs` are those on `S0`.
 
 *Proof.* `TS.effects` folds the effects over `(t, del, ch)`, then applies the deletes and one
 pick of the choices. By S4 an effect that is not a run assignment writes a var below `r0`: a
-create or a delete writes the entity's existence and columns, an assignment, transition or
+create writes the entity's existence var, a delete (applied after the fold, `delStep`) its
+existence var and columns, an assignment, transition or
 choice its own var (`lt_of_runFrom`). `setV` of a var below `r0` acts on the prefix `S0` alone
 (`setV_app_lt`), and one of `r0 + i` on the column `Rs[i]` alone (`setV_app_ge`, `setCol`). So
 by induction on the effect list the fold over `S0 ++ Rs` is the fold of `TSk T r0` over `S0`

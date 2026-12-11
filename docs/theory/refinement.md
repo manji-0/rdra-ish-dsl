@@ -2,6 +2,8 @@
 
 <!-- derived-from ./semantics.md -->
 
+This document describes main at `9206ab02`.
+
 This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
 say about `L`. `rdra-ish refines` checks the refinement of two models under a variable
@@ -10,8 +12,8 @@ in their search form ([The implementation](#the-implementation)), and then repor
 `H`'s state rules, `after` assertions and `always`, `stable`, `unchanged` and `precedes`
 properties hold of `L` by R2, R3, R3a and R4a. With a variant it also checks items 5 and 6 and
 reports which of `H`'s `eventually` and `leads_to` properties hold of `L` by R14′ and R15′.
-With an invariant it checks item 4 in its local form (R6), with z3 for any number of rows, and
-reports which of `H`'s rules, proved by z3 for any number of rows too, hold of `L` for any
+With an invariant it checks item 4 in its local form (R6), with z3 for any number of rows (without
+z3, or with `--bounded`, on the invariant's states at the bounds only), and with z3 reports which of `H`'s rules, proved by z3 for any number of rows too, hold of `L` for any
 number of rows (Corollary R2∞). `verify` on `L` leaves to the refinement the checks of `L` that
 are, as built, checks of `H` read through the projection, when the refinement holds at its
 bounds and `H`'s search finds them holding ([Checks verify leaves to the refinement](#the-implementation),
@@ -57,7 +59,7 @@ step is given), and its evidence.
 **Systems.** A labelled transition system `M = (S, I, →)` has states `S`, initial states
 `I ⊆ S` and steps `s →a t` labelled by actions (`LTS.lean::LTS`, D13 of
 [semantics.md](./semantics.md)). `Reach(M)` is the set of states at the end of a finite trace
-from `I` (`LTS.Reach`, D14). The deep embedding gives each model `M` at bounds `β` such a
+from `I` (`LTS.lean::LTS.Reach`, D14). The deep embedding gives each model `M` at bounds `β` such a
 system, `Deep/LocalSound.lean::namedLts`, with states `Deep.State` and steps labelled by use-case
 name, so every theorem below applies to two deep models.
 
@@ -90,15 +92,15 @@ index where its state changes (`Refinement.lean::run_of_behaviour`).
 **Leads-to.** `ρ` violates `□(p ⇒ ◇q)` when some `i` has `p(ρ(i))` and no `j ≥ i` has
 `q(ρ(j))` (`Behaviour.lean::Violates`, D21 at a fixed binding). Under a fairness condition
 `F` on behaviours, `M ⊨_F □(p ⇒ ◇q)` when no behaviour of `M` that meets `F` violates it
-(`LTS.LiveHolds`).
+(`Behaviour.lean::LTS.LiveHolds`).
 
 ## What it means for rdra-ish
 
 `H` is the use-case-level model: `Order: Draft → Placed` is one step of the use case `Place`.
 `L` is the protocol model that implements it: a request, a wait, an acknowledgement. `f`
 reads `H`'s columns off `L`'s rows, and `g` names, for each use case of `L`, the use case of
-`H` it completes, or `stutter`. For the order, `send req` and `send commit` are
-stutters, `recv ack` maps to `Place` and `recv ok` to `Confirm`.
+`H` it completes, or `stutter`. For the order, `SendPlace` and `SendConfirm` are
+stutters, `RecvPlaceAck` maps to `Place` and `RecvConfirmOk` to `Confirm`.
 
 The point of the split is to check each level once. `verify` decides `H`'s rules on the small
 model (A); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
@@ -208,7 +210,7 @@ protocol, transport) can be checked one link at a time.
 
 (R-step) quantifies over `Reach(L)`. An implementation can compute it by a search of `L`, or
 replace it by a user-given inductive invariant, which makes the check local per action in the
-style of `check2`.
+style of `Deep/Local2.lean::check2`.
 
 **Theorem R6 (local check; `Refinement.lean::refinesReach_of_inv`).** Let `I ⊆ S_L` with
 
@@ -390,8 +392,9 @@ changing steps and the mapped steps move the image, the image `f ∘ ρ` of a be
 that changes state infinitely often changes state infinitely often.
 
 *Proof.* Suppose not: from some `N` on, `f(ρ(m+1)) = f(ρ(m))`. Let `u(m) = v(ρ(m))`. For
-`m ≥ N`, either `ρ(m+1) = ρ(m)` and `u(m+1) = u(m)`, or `ρ(m) →a ρ(m+1)` for some `a` with
-`ρ(m) ∈ Reach(L)` (`LTS.Behaviour.reach` of `Behaviour.lean`). In the second case `g a = some b` is impossible, since the
+`m ≥ N`, either `ρ(m+1) = ρ(m)` and `u(m+1) = u(m)`, or `ρ(m+1) ≠ ρ(m)` and `ρ(m) →a ρ(m+1)`
+for some `a` with `ρ(m) ∈ Reach(L)` (`LTS.Behaviour.reach` of `Behaviour.lean`). In the second case, a
+step that changes the state, `g a = some b` is impossible, since the
 mapped steps move the image and the image stands still; so `g a = none`, and `u(m+1) < u(m)`.
 `ρ` changes state at infinitely many `m ≥ N`, so `u` falls infinitely often and never rises
 from `N` on, against R8. ∎
@@ -571,9 +574,9 @@ Let `L` add a request flag and the actions `send` (a stutter, enabled while sign
 sets the flag) and `handle` (a commit of `publish`, enabled while the flag is set, that
 publishes). Every action meets Definition O, and the effect of `handle` is `publish`'s. The
 session can end between the two steps (`signIn`, `send`, `signOut`, `handle`), so `handle` is
-enabled where `publish` is not, and `toctou_not_refines` shows `L` does not refine `H`: a check
+enabled where `publish` is not, and `RefinementOverlayExample.lean::toctou_not_refines` shows `L` does not refine `H`: a check
 made at the send and not at the commit does not carry. With the session read again in
-`handle`, (C) holds on every state and `good_refines` gives `L ⊑ H`.
+`handle`, (C) holds on every state and `RefinementOverlayExample.lean::good_refines` gives `L ⊑ H`.
 
 **Hiding.** In `L` the only actions that stand for `u` are its commits: `L` does not keep the
 atomic use case `u` that the commit implements (D2). This is a property of how `L` is built,
@@ -612,14 +615,15 @@ In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | on every behaviour of `L` that changes state infinitely often | `L ⊑`, variant on the changing steps, the mapped steps move the image | R14′ |
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15′ |
 | `□(p ⇒ ◇q)` under `Fair_P` | not without an argument that `f` carries `L`'s fairness to `H`'s | `L ⊑` and that argument | R13 |
-| `can_reach(g)` (D22) | **no** | | `lost_canReach` |
-| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `lost_canReach`, stuck where its image moves |
+| `can_reach(g)` (D22) | **no** | | `RefinementExample.lean::lost_canReach` |
+| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves, against that `H` given a step `true → false` (by reading) |
 
 **`can_reach` does not transfer** (`RefinementExample.lean::lost_canReach`). Let `L` have one
 state and no steps, and `H` two states `false → true`, `f` constant `false`. `L ⊑_{f,g} H`
 holds, every reachable state of `H` can reach `true`, and no state of `L` reaches a state that
 maps to `true`. The reason is general: refinement maps `L`'s paths into `H`'s, so it preserves
-properties of the form "every path …", never "some path …". The same `L` is stuck at a state whose image `false` moves in `H`, which is how deadlock
+properties of the form "every path …", never "some path …". The same `L` is stuck at a state whose image `false` moves in `H`; give `H` a step `true → false`
+as well and `H` has no deadlock, `L` still refines it, and `L` deadlocks, which is how deadlock
 freedom is lost (the theorem states only the `can_reach` half). A `can_reach` of `L` has to be decided on `L`.
 
 **Why `Fair_P` does not transfer.** `Fair_P` (D20) asks, per fair instance, that an instance
@@ -720,7 +724,7 @@ reports which of them hold of `L` (`core/refines.rs::Pair::transfer`; `--no-tran
 it). A search of `H` at the bounds it was built at, the bounds above with each entity at the
 slots of the entity of `L` it maps from, under the same caps, evaluates every state rule and
 `after` assertion of `H`, as `verify` does on their cones (a cone's verdict is the whole
-model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
+model's: Theorems A1 and A2 of [cones.md](./cones.md)). Then, per check:
 
 - a state rule `P` (D16) that holds on `Reach(H)` is printed
   `transferred: <name>: holds on every reachable state of this model, read through the mapping (R2)`:
@@ -746,7 +750,7 @@ model's: Lemma 2 of [cones.md](./cones.md)). Then, per check:
   transferred` with `H`'s counterexample, as a broken rule is.
 - `H`'s `eventually` and `leads_to` properties transfer under a variant, as the next part
   says. Its `can_reach` goals are printed `not transferred`: `can_reach` never transfers
-  (`lost_canReach`), and is decided on `L` by `verify`.
+  (`RefinementExample.lean::lost_canReach`), and is decided on `L` by `verify`.
 
 A search of `H` that stops at a cap transfers nothing (a check it found broken is printed as
 broken, the others `not transferred` as undecided on the refined model; an `eventually` or
@@ -1053,7 +1057,7 @@ bounds, without a search and without z3`, or `... by the search (R6a) at these b
 for any number of rows at Int 0..m (R2 with the refinement by the invariant and the refined
 model's proof of it)`. By Corollary R2∞ over the slot counts at the run's Int range: the
 refinement holds at each (the queries above), and the rule of `H` at each (z3.md, Theorem 1,
-whose scope holds every slot count). The other transfers stay at the bounds of `H`'s search.
+whose scope holds every slot count at which the model builds). The other transfers stay at the bounds of `H`'s search.
 
 In the sample, `RecvConfirmOk` reads no `paid` and maps to `Confirm`, which needs a paid order,
 so its step maps only on states where a waiting, placed order is paid: the invariant above.
@@ -1099,8 +1103,8 @@ and requires both lists and the transferred ones (all that hold when the pair re
 otherwise) to be Rust's. As a check of `check_rule` and `check_after` on data, it also reads
 each transferred check directly on the explored states of `L`. On the dump's 721
 pairs, 1,486 checks transfer and 973 are broken on `H`, and no line differs. Four faults
-planted in the dump's lines (a transfer of a rule `H` breaks, planted in the transferred list and in the direct reading, each of which
-rejects it; a transfer for a pair that does not refine; a dropped transfer; a check of `H`
+planted in the dump's lines (a transfer of a rule `H` breaks, planted in the transferred list, which both the comparison of the lists and the
+direct reading reject; a transfer for a pair that does not refine; a dropped transfer; a check of `H`
 reported broken that holds) are each reported. Planted in the Rust code by hand, a transfer that
 ignored the refinement's verdict made lines of the dump differ, and a search of `H` blind to broken
 `after` assertions made the 2 lines of the fixture `transfer.rdra` differ, in the `H` verdict,

@@ -3,6 +3,8 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
+This document describes main at `9206ab02`.
+
 This document proves, in prose, the soundness of the local check of the fragment `Core₂ₐ`
 (`proofs/lean/RdraIsh/Deep/Local2.lean::check2`): when the check accepts a model of `Core₂ₐ` and
 a built system, the built system's reachable graph is the model's under the encoding of
@@ -534,8 +536,8 @@ the initial ones (`Local1Init.lean::length_init`), and `State.put` keeps the len
 | The theorem, 3 | `Local2Inj.lean::check2_iso`, `length_reach2`, with `Local1Inj.lean::enc1_inj` |
 
 `Base1` (`Local1Sound.lean::Base1`) is what `Core₁`'s step lemmas read of `check1`: `check1`'s
-facts without the lookup of the built action by name and without a model action of each built
-action's name. The reduction rests on it: `Core₂ₐ`
+facts without the lookup of the built action by name, without a model action of each built
+action's name, and without the facts that `T` has no clock and as many actions as `M`. The reduction rests on it: `Core₂ₐ`
 proves no row step of its own, and every lemma of `Core₁` it calls that reads `Base1`
 (among them `bind_step1`, `candidates_row`, `inv_succ1`, `Local1Init.lean::inits_enc1_of`,
 `Local1Inj.lean::enc1_inj`) is called on `M₂`.

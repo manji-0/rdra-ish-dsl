@@ -3,6 +3,8 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./semantics.md -->
 
+This document describes main at `9206ab02`.
+
 This document proves, in prose, the soundness theorem of the local check
 (`proofs/lean/RdraIsh/Deep/Local.lean::check`, `LocalInit.lean::check_sound`), the check
 [lean-deep-compile.md](../design/lean-deep-compile.md) describes: when the check accepts a model of the fragment
@@ -277,7 +279,7 @@ steps by the action of a name are the encodings of the model's steps by the acti
 | Prose | Lean |
 |---|---|
 | C1–C9 | `LocalSound.lean::Checked.of` (the Booleans of `check`), `entsOk_spec`, `mem_vars_of_ok`, `ment_of_bent`, `rowLocal_of_local`, `actOk_row` |
-| E2 | `LocalSound.lean::enc_put` |
+| E2 | `LocalSound.lean::enc_put` (off slot `k`), `getV_enc` (at slot `k`) |
 | I1 | `LocalInit.lean::inits_inv` (initial states), `LocalSound.lean::inv_succ` (steps), `inv_reach` |
 | L1 | `LocalSound.lean::eval_local` |
 | L2 | `LocalSound.lean::effects_agree`, `effects_touch` |
@@ -317,6 +319,7 @@ a model entity's column names are distinct (C4, for E1).
 - **Domains.** The value written by a literal assignment or a choice is taken as written: the
   built domain's size is not checked against it. C8 compares the written values with the
   encodings of the model's, which lie in the domains by C9, so an out-of-domain value would make
-  C8 fail.
+  C8 fail. For an Int column this reads the built Int range as `0..β.intMax`: the check does
+  not compare `T.intMax` with `β.intMax`, and the dump writes both from the run's one bound.
 - **Order and multiplicity.** Successors are compared as sets (`sameSet` in `actOk`), and edges
   by the action's name, not its index or binding.
