@@ -171,7 +171,12 @@ impl<'m> Builder<'m> {
         for raiser in raisers {
             let last = self.raiser_last(*raiser);
             for (entity, _) in reads {
-                if last.iter().filter(|p| p.entity == *entity).count() > 1 {
+                // A `Triggered` row is not a row the raise is on (`raise`).
+                let rows = last
+                    .iter()
+                    .filter(|p| p.entity == *entity && p.role != ParamRole::Triggered)
+                    .count();
+                if rows > 1 {
                     return Err(format!(
                         "{} binds two rows of {}, so a raise has no one row to count on",
                         model.use_cases[*raiser].id,
@@ -328,7 +333,11 @@ impl<'m> Builder<'m> {
             .expect("a raiser has an action")
             .index();
         let a = &mut self.ts.actions[last];
-        let Some(p) = a.params.iter().position(|q| q.entity == entity) else {
+        let Some(p) = a
+            .params
+            .iter()
+            .position(|q| q.entity == entity && q.role != ParamRole::Triggered)
+        else {
             return;
         };
         a.effects.push(Effect::Transition {
@@ -557,7 +566,10 @@ impl<'m> Builder<'m> {
         )
     }
 
-    /// The last step of `raiser` sets `var` on each of its params on `entity`, once.
+    /// The last step of `raiser` sets `var` on each of its params on `entity`, once, but a
+    /// `Triggered` one: when that step is also a handler's first step, the row its own event
+    /// was raised on is not a row it raises on (D11 of docs/theory/semantics.md), whether or
+    /// not the build gave it that param before this raise.
     fn raise(&mut self, raiser: UseCaseKey, event: EventKey, entity: EntId, var: VarId) {
         let site = self.relation_site(
             RelKind::Raises,
@@ -570,7 +582,8 @@ impl<'m> Builder<'m> {
             .index();
         let a = &mut self.ts.actions[last];
         for p in 0..id8(a.params.len()) {
-            if a.params[usize::from(p)].entity != entity {
+            let param = a.params[usize::from(p)];
+            if param.entity != entity || param.role == ParamRole::Triggered {
                 continue;
             }
             let set = a.effects.iter().any(|eff| {

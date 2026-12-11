@@ -514,6 +514,15 @@
 
 ### Fixed
 
+- A use case whose only step is both a handler's first step, with an extra `Triggered` row
+  (`needs: an existing <E> its event was raised on`), and the last step of a raiser of another
+  tracked event on `<E>` set that event's latch on the `Triggered` row too, or not, by the ids
+  of the events and use cases: renaming an event could change a verdict, and a cone that
+  kept the second latch and left out the first panicked in `restrict.rs` (a tool error with
+  no verdict). A raise now sets the latch, and a counted edge's counter, on the step's own
+  rows alone, never on a `Triggered` one, and a counted edge counts those rows alone when it
+  decides `UncountedTrigger`. A model where the raised event's handler came after the raiser
+  in that order (by event id, then use case id) can change verdict.
 - `unchanged(E.col)` of a key column (one a relate's `.key(..)` adopts) was left out of the
   formula, so `verify` reported `ok` where a `relinks` step moved the row to another parent.
   It now reads the relate's owner, in BFS and in the TLA+ emission (`Case_owner_Handler'[b0] =

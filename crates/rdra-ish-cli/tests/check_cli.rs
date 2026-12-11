@@ -1913,3 +1913,76 @@ fn verify_bounds_a_chain_of_derived_columns_that_ask_for_null() {
         "{stderr}"
     );
 }
+
+/// `Handle`, the one-step handler of the event `ev`, binds a `Triggered` Order row (the only
+/// Order it binds otherwise is the one it creates) and raises `EvB`, whose mark entity is
+/// Order too.
+fn latch_through_a_handler(ev: &str, rule: &str) -> String {
+    format!(
+        "entity Order \"注文\" {{ id: Int @pk  status: Enum(new, paid, done, closed) @default(new) }}
+usecase Place \"注文\"
+usecase Pay \"支払\"
+usecase Handle \"処理\"
+usecase Final \"完了\"
+event {ev} \"支払済\"
+event EvB \"処理済\"
+creates(Place, Order)
+transitions(Pay, Order.status, new -> paid)
+raises(Pay, {ev})
+triggers({ev}, Handle)
+creates(Handle, Order)
+sets(Handle, Order.status == done)
+raises(Handle, EvB)
+triggers(EvB, Final)
+transitions(Final, Order.status, done -> closed)
+{rule}
+"
+    )
+}
+
+/// A lemma's cone that keeps `EvB`'s latch and leaves out the mark `Handle`'s `Triggered` row
+/// reads restricts the system without a tool error, whichever event has the lesser id. When
+/// the raise set `EvB`'s latch on that row too, the restriction dropped the row under the
+/// effect and panicked (`restrict.rs::renumber_by`). The lemma breaks on the row `Handle`
+/// creates.
+#[test]
+fn a_cone_of_a_latch_a_handler_raises_restricts_without_a_tool_error() {
+    for ev in ["EvA", "EvZ"] {
+        let src = latch_through_a_handler(ev, "forbidden(Order, Order.raised(EvB)).lemma()");
+        let (code, _, stderr) = run_on_source(
+            &format!("latch-triggered-{ev}"),
+            &src,
+            &["check", "--instance-count", "2"],
+        );
+        assert!(!stderr.contains("tool error"), "{ev}: {stderr}");
+        assert_eq!(code, Some(1), "{ev}: {stderr}");
+        assert!(
+            stderr.contains(
+                "error[MultiForbidden_Order_0]: invariant MultiForbidden_Order_0 is violated: multi-entity forbidden state is reachable across [Order]: Order.raised(EvB) witnessed by Order[2](status=done)"
+            ),
+            "{ev}: {stderr}"
+        );
+    }
+}
+
+/// A raise sets the latch on the raiser's own rows and never on its `Triggered` row (D11 of
+/// docs/theory/semantics.md): the row the first event was raised on is paid and `Handle`
+/// creates a done row, so no paid row carries `EvB`'s latch, whichever event has the lesser
+/// id. When the build's order decided it, `EvA` broke the lemma and `EvZ` held it.
+#[test]
+fn a_raise_never_latches_the_raiser_s_triggered_row() {
+    for ev in ["EvA", "EvZ"] {
+        let src = latch_through_a_handler(
+            ev,
+            "forbidden(Order, Order.raised(EvB), Order.status == paid).lemma()",
+        );
+        for command in [
+            &["check", "--instance-count", "2"][..],
+            &["verify", "--instance-count", "2"],
+        ] {
+            let (code, stdout, stderr) = run_on_source(&format!("latch-order-{ev}"), &src, command);
+            assert_eq!(code, Some(0), "{ev} {command:?}: {stdout}{stderr}");
+            assert!(!stderr.contains("error["), "{ev} {command:?}: {stderr}");
+        }
+    }
+}
