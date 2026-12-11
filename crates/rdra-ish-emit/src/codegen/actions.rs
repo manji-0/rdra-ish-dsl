@@ -646,6 +646,7 @@ fn event_decl(
 ) -> EventDecl {
     EventDecl {
         name,
+        id: id.to_string(),
         doc: model
             .events
             .values()

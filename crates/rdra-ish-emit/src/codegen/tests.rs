@@ -62,6 +62,8 @@ fn generated_from(src: &str, path: &str, lang: Lang) -> String {
         lang,
         package: "domain".to_string(),
         model_path: path.to_string(),
+        model_hash: None,
+        slice: None,
         version: "x.y.z".to_string(),
         check: CheckStatus::Passed {
             bounds: "1 instance per entity, Int 0..5".to_string(),
@@ -285,6 +287,8 @@ fn json_snapshot() {
         lang: Lang::Rust,
         package: "domain".to_string(),
         model_path: "order.rdra".to_string(),
+        model_hash: None,
+        slice: None,
         version: "x.y.z".to_string(),
         check: CheckStatus::Passed {
             bounds: "1 instance per entity, Int 0..5".to_string(),

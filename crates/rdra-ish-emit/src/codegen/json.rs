@@ -13,6 +13,7 @@ use super::ir::{
     DomainModel, EnumDecl, Field, FieldType, FnDecl, InputType, RecordKind, UseCaseKind,
     VariantDecl,
 };
+use super::slice::{result_fields, Projection};
 use super::{CheckStatus, Options};
 
 /// The value of the `format` key; a consumer refuses another.
@@ -25,8 +26,15 @@ pub fn print(
     options: &Options,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> String {
+    let slice = options
+        .slice
+        .as_ref()
+        .map(|roots| Projection::new(model, domain, roots));
+    let keeps_type = |name: &str| slice.as_ref().is_none_or(|s| s.names.contains(name));
+    let keeps_usecase = |id: &str| slice.as_ref().is_none_or(|s| s.usecases.contains(id));
+    let keeps_event = |name: &str| slice.as_ref().is_none_or(|s| s.events.contains(name));
     let at = |kind: Kind, id: &str| model.decl_sites.located(kind, id).as_ref().and_then(site);
-    let value = json!({
+    let mut value = json!({
         "format": JSON_FORMAT,
         "generator": format!("rdra-ish {}", options.version),
         "model": options.model_path,
@@ -34,8 +42,8 @@ pub fn print(
             CheckStatus::Passed { bounds, .. } => json!({ "passed": true, "bounds": bounds }),
             CheckStatus::Failed { errors } => json!({ "passed": false, "errors": errors }),
         },
-        "types": types(model, domain, &at),
-        "states": domain.sums.iter().map(|s| json!({
+        "types": types(model, domain, slice.as_ref(), &at),
+        "states": domain.sums.iter().filter(|s| keeps_type(&s.name)).map(|s| json!({
             "name": s.name,
             "entity": s.entity,
             "site": at(Kind::Entity, &s.entity),
@@ -44,7 +52,7 @@ pub fn print(
             "tag": field(&s.tag),
             "variants": s.variants.iter().map(variant).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "events": domain.events.iter().map(|e| json!({
+        "events": domain.events.iter().filter(|e| keeps_event(&e.name)).map(|e| json!({
             "name": e.name,
             "doc": e.doc,
             "fields": e.fields.iter().map(|f| json!({
@@ -53,7 +61,7 @@ pub fn print(
                 "type": f.id_ty,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "usecases": domain.usecases.iter().map(|uc| json!({
+        "usecases": domain.usecases.iter().filter(|uc| keeps_usecase(&uc.id)).map(|uc| json!({
             "id": uc.id,
             "label": uc.label,
             "site": uc.site,
@@ -74,8 +82,8 @@ pub fn print(
                 })
             }).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "functions": domain.fns.iter().map(function).collect::<Vec<_>>(),
-        "obligations": domain.obligations.iter().map(|o| json!({
+        "functions": domain.fns.iter().filter(|f| keeps_usecase(&f.usecase)).map(function).collect::<Vec<_>>(),
+        "obligations": domain.obligations.iter().filter(|o| slice.as_ref().is_none_or(|s| s.keeps_obligation(o))).map(|o| json!({
             "name": o.name,
             "checked": o.checked,
             "text": o.text,
@@ -86,6 +94,17 @@ pub fn print(
             "parent": o.subject.parent,
         })).collect::<Vec<_>>(),
     });
+    if let Some(hash) = &options.model_hash {
+        value["model_hash"] = json!(hash);
+    }
+    if let Some(roots) = &options.slice {
+        value["scope"] = json!({
+            "bucs": roots.bucs,
+            "usecases": roots.usecases,
+            "entities": roots.entities,
+            "events": roots.events,
+        });
+    }
     serde_json::to_string_pretty(&value).expect("a JSON value prints")
 }
 
@@ -104,10 +123,12 @@ fn actors(model: &SemanticModel, id: &str) -> Vec<String> {
 fn types(
     model: &SemanticModel,
     domain: &DomainModel,
+    slice: Option<&Projection<'_>>,
     at: &dyn Fn(Kind, &str) -> Option<String>,
 ) -> Value {
+    let keep = |name: &str| slice.is_none_or(|s| s.names.contains(name));
     let mut out: Vec<Value> = Vec::new();
-    for e in &domain.enums {
+    for e in domain.enums.iter().filter(|e| keep(&e.name)) {
         let variation = model
             .variations
             .values()
@@ -117,7 +138,7 @@ fn types(
         decl["site"] = json!(variation.and_then(|v| at(Kind::Variation, &v.id)));
         out.push(decl);
     }
-    for id in &domain.ids {
+    for id in domain.ids.iter().filter(|id| keep(&id.name)) {
         out.push(json!({
             "kind": "id",
             "name": id.name,
@@ -125,7 +146,7 @@ fn types(
             "repr": id.repr.name(),
         }));
     }
-    for r in &domain.records {
+    for r in domain.records.iter().filter(|r| keep(&r.name)) {
         // An entity's columns say whether they are its key and whether `@unique` holds them.
         let entity = (r.kind == RecordKind::Entity)
             .then(|| model.entities.values().find(|e| e.id == r.id))
@@ -152,7 +173,65 @@ fn types(
             "fields": fields,
         }));
     }
+    if let Some(slice) = slice {
+        slice_types(domain, slice, &mut out);
+    }
     Value::Array(out)
+}
+
+fn slice_types(domain: &DomainModel, slice: &Projection<'_>, out: &mut Vec<Value>) {
+    for event in domain
+        .events
+        .iter()
+        .filter(|e| slice.events.contains(e.name.as_str()))
+    {
+        out.push(json!({ "kind": "event", "name": event.name }));
+    }
+    for mark in domain
+        .marks
+        .iter()
+        .filter(|m| slice.usecases.contains(m.usecase.as_str()))
+    {
+        out.push(json!({
+            "kind": "mark",
+            "name": mark.name,
+            "usecase": mark.usecase,
+            "entity": mark.entity,
+            "step": mark.step,
+            "fields": [{ "name": "id", "type": mark.id_ty }],
+        }));
+    }
+    if slice.has_functions && slice.names.contains("ExpectedSource") {
+        out.push(json!({
+            "kind": "expected-source",
+            "name": "ExpectedSource",
+            "variants": ["Absent", "In", "Present"],
+        }));
+    }
+    for f in domain
+        .fns
+        .iter()
+        .filter(|f| slice.usecases.contains(f.usecase.as_str()))
+    {
+        out.push(json!({
+            "kind": "result",
+            "name": f.result,
+            "fields": result_fields(f).map(|(name, ty)| json!({ "name": name, "type": ty })).collect::<Vec<_>>(),
+        }));
+    }
+    for e in domain
+        .errors
+        .iter()
+        .filter(|e| slice.usecases.contains(e.usecase.as_str()))
+    {
+        out.push(json!({
+            "kind": "error",
+            "name": e.name,
+            "usecase": e.usecase,
+            "rejects": e.rejects,
+            "invalid_argument": e.invalid_argument,
+        }));
+    }
 }
 
 fn enum_decl(e: &EnumDecl) -> Value {

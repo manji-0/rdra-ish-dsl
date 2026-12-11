@@ -1408,6 +1408,8 @@ fn printed(model: &SemanticModel, lang: Lang, package: &str) -> String {
         lang,
         package: package.to_string(),
         model_path: "sample".to_string(),
+        model_hash: None,
+        slice: None,
         version: "test".to_string(),
         conformance: None,
         seal: false,
