@@ -277,7 +277,7 @@ steps by the action of a name are the encodings of the model's steps by the acti
 | Prose | Lean |
 |---|---|
 | C1–C9 | `LocalSound.lean::Checked.of` (the Booleans of `check`), `entsOk_spec`, `mem_vars_of_ok`, `ment_of_bent`, `rowLocal_of_local`, `actOk_row` |
-| E2 | `LocalSound.lean::enc_put` |
+| E2 | `LocalSound.lean::enc_put` (off slot `k`), `getV_enc` (at slot `k`) |
 | I1 | `LocalInit.lean::inits_inv` (initial states), `LocalSound.lean::inv_succ` (steps), `inv_reach` |
 | L1 | `LocalSound.lean::eval_local` |
 | L2 | `LocalSound.lean::effects_agree`, `effects_touch` |
