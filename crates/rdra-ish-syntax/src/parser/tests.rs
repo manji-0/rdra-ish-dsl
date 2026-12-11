@@ -1179,6 +1179,43 @@ property ShippedAfterPaid precedes(Order.paid == true, Order.status == shipped)
     assert!(matches!(formulas[3], AstTemporalFormula::Precedes { .. }));
 }
 
+/// A trailing comma in `.when(p,)` leaves it `unchanged`'s clause, as in any argument list, so
+/// the printer's `.when(p)` parses back to the same AST (S4). Two arguments stay a chain call.
+#[test]
+fn unchanged_when_with_a_trailing_comma_is_the_same_clause() {
+    let property = |src: &str| match parse_ok(src).items.into_iter().next() {
+        Some(Item::Property(prop)) => prop,
+        other => panic!("expected Property, got {other:?}"),
+    };
+    let comma = property("property P unchanged(E.x).when(E.x == 1,)\n");
+    assert!(
+        matches!(
+            comma.formula,
+            AstTemporalFormula::Unchanged { when: Some(_), .. }
+        ),
+        "{:?}",
+        comma.formula
+    );
+    assert!(comma.chain.is_empty(), "{:?}", comma.chain);
+    let printed =
+        crate::format::format_source("property P unchanged(E.x).when(E.x == 1,)\n").unwrap();
+    assert_eq!(printed, "property P\n  unchanged(E.x).when(E.x == 1)\n");
+    let reparsed = property(&printed);
+    assert!(matches!(
+        reparsed.formula,
+        AstTemporalFormula::Unchanged { when: Some(_), .. }
+    ));
+    assert!(reparsed.chain.is_empty());
+
+    let two = property("property P unchanged(E.x).when(E.x == 1, E.x == 2)\n");
+    assert!(matches!(
+        two.formula,
+        AstTemporalFormula::Unchanged { when: None, .. }
+    ));
+    assert_eq!(two.chain.len(), 1);
+    assert_eq!(two.chain[0].name, "when");
+}
+
 #[test]
 fn test_parse_property_always_with_or() {
     let ast = parse_ok(
