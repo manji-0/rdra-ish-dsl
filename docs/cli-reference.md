@@ -1879,11 +1879,13 @@ rdra-ish verify <INPUTS...> [--format text|json]
   superset where a cone action creates an entity the cone does not read). Cones run side by
   side. A `.lemma()` rule gets no cone: `check` checks it, the proof uses it once proved, and
   a cone of another selected rule whose vars include every var the lemma reads checks it. A
-  lemma the proof leaves unproved (or out of scope) that no such cone checks is not decided:
-  `verify` prints `lemma <name>: not decided (no cone of a selected rule reads everything it
-  reads, and the proof left it unproved)` and a `note:` with what to do (run `check`, drop
-  `.lemma()` to give it a cone of its own, or add the lemma the proof needs), and the run ends
-  `result: not decided`. Without the proof (`--no-prove`, or no z3) no lemma is reported.
+  lemma no such cone checks is not decided when the proof leaves it unproved (or out of
+  scope), or when no proof runs (`--no-prove`, or no z3): `verify` prints `lemma <name>: not
+  decided (no cone of a selected rule reads everything it reads, and the proof left it
+  unproved)`, or `... and the proof did not run)`, and a `note:` with what to do (run `check`,
+  drop `.lemma()` to give it a cone of its own, and either add the lemma the proof needs or
+  let the proof try it: z3 on PATH, without `--no-prove`), and the run ends `result: not
+  decided`.
 - Each `always`, `eventually`, and `leads_to` is checked on a cone of what it reads and of the
   use cases its `.fair` lists: one run (`Cone_<P>`) or two (`Cone_<P>_WF` adds `WF_vars(Next)`).
   When neither decides it, the whole model decides it (`RdraSpec_<P>`) after the cones, under
@@ -2006,8 +2008,8 @@ exit codes. Usage errors and models that fail to load or build have no report.
 
 When a temporal check falls back to the whole model, `cone` names the whole-model module
 and `states` counts its states. A `.lemma()` neither the proof nor a cone decided is a
-`checks` entry with `verdict` `not_decided`, `cone` and `states` `null`, and `proof` `unproved`
-or `out_of_scope`, and its line is in `undecided`. When an unproved invariant fails at a larger instance bound,
+`checks` entry with `verdict` `not_decided`, `cone` and `states` `null`, and `proof` `unproved`,
+`out_of_scope`, or `null` when no proof ran, and its line is in `undecided`. When an unproved invariant fails at a larger instance bound,
 `checks` keeps the base entry and appends a `violated` entry with the same `name`.
 Only the latter has `escalated_instances`, a string such as `"3"` or `"Loan=4 Member=3"`.
 Its `cone` and `states` are `null`.

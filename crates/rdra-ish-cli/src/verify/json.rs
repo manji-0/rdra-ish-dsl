@@ -223,7 +223,7 @@ impl VerifyJsonReport {
         run: &ProofRun,
         whole_model: bool,
         ts: &TransitionSystem,
-        unchecked_lemmas: &[(usize, ProofStatus)],
+        unchecked_lemmas: &[(usize, Option<ProofStatus>)],
     ) {
         let count = |status| {
             run.rule_results
@@ -253,13 +253,13 @@ impl VerifyJsonReport {
         });
     }
 
-    /// A lemma the proof left unproved and no cone checked (`lemmas.rs`): a `not_decided`
-    /// check with no cone, and a line of `undecided`.
-    pub(super) fn unchecked_lemma(&mut self, name: &str, status: ProofStatus) {
+    /// A lemma the proof left unproved or did not try that no cone checked (`lemmas.rs`): a
+    /// `not_decided` check with no cone, and a line of `undecided`.
+    pub(super) fn unchecked_lemma(&mut self, name: &str, status: Option<ProofStatus>) {
         let mut check = Check::new(name, CheckKind::Invariant, None, None, None);
-        check.proof = Some(status);
+        check.proof = status;
         self.checks.push(check);
-        self.undecided.push(super::lemmas::line(name));
+        self.undecided.push(super::lemmas::line(name, status));
     }
 
     pub(super) fn safety_checks(

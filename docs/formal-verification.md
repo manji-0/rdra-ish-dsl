@@ -722,9 +722,9 @@ fact as a rule with `.lemma()`. `check` checks it like any rule, so a wrong lemm
 trace. `verify` runs no cone of its own for it, and the proof keeps it only when it proves it.
 A lemma whose reads lie in another selected rule's cone is checked by that cone, so there a
 false lemma is `refuted: lemma <name>` with a counterexample and fails the run, as in `check`.
-A lemma the proof leaves unproved and no such cone reads is decided by nothing in the run: it
-prints `lemma <name>: not decided (...)` with a `note:`, and the run ends `result: not
-decided`, never `ok`.
+A lemma no such cone reads that the proof leaves unproved, or that no proof tried
+(`--no-prove`, or no z3), is decided by nothing in the run: it prints `lemma <name>: not
+decided (...)` with a `note:`, and the run ends `result: not decided`, never `ok`.
 It prints as `proved: lemma <name>`, `unproved: lemma <name>` or `refuted: lemma <name>`, the `proof: your lemmas: ...` line counts
 it, and it never counts toward the `n of m rules` of the `OK:` line. A lemma, and no other
 rule, can read a row's marks ([Marks in a lemma](./language-reference.md#marks-in-a-lemma)):

@@ -67,7 +67,7 @@ use self::tlc_tool::Tlc;
 use crate::cli::VerifyFormat;
 use crate::export::{checked_system, Modules};
 use crate::memory::{Budgeted, VerifySplit};
-use crate::prove::{find_z3, run_proof, Claim, Marks, Z3Tool};
+use crate::prove::{find_z3, run_proof, Claim, Marks, ProofStatus, Z3Tool};
 use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use anyhow::Result;
@@ -77,6 +77,7 @@ use rdra_ish_core::memory::MemoryPool;
 use rdra_ish_core::stack::spawn_scoped;
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
 use rdra_ish_emit::tla::{self, PrintMode, TlaNames};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -528,12 +529,22 @@ fn run_checks(
     });
     rdra_ish_core::perf::pass("report");
     let proof = if text { Ok(proof?) } else { proof };
-    // A lemma the proof left open that no cone checks is decided by nothing in the run: it
-    // is not decided, as a check a cap left open is (`lemmas.rs`).
-    let unchecked = match &proof {
-        Ok(Some(run)) => lemmas::unchecked(&ts, &jobs, &run.lemmas_not_proved),
-        _ => Vec::new(),
+    // A lemma the proof left open, or every selected lemma when no proof ran, that no cone
+    // checks is decided by nothing in the run: it is not decided, as a check a cap left open
+    // is (`lemmas.rs`).
+    let not_proved: BTreeMap<usize, Option<ProofStatus>> = match &proof {
+        Ok(Some(run)) => (run.lemmas_not_proved.iter())
+            .map(|(i, s)| (*i, Some(*s)))
+            .collect(),
+        Ok(None) => (proof_selection.targets.iter())
+            .filter_map(|t| match t {
+                Target::Invariant(i) if lemmas.contains(i) => Some((*i, None)),
+                _ => None,
+            })
+            .collect(),
+        Err(_) => BTreeMap::new(),
     };
+    let unchecked = lemmas::unchecked(&ts, &jobs, &not_proved);
     // A cone BFS left open at the memory limit is decided by the rules the proof proved.
     if let Ok(Some(run)) = &proof {
         natives.safety = decide_by_proof(
@@ -648,8 +659,8 @@ fn run_checks(
         match json.as_deref_mut() {
             Some(report) => report.unchecked_lemma(name, *status),
             None => {
-                println!("{}", lemmas::line(name));
-                println!("{}", lemmas::note());
+                println!("{}", lemmas::line(name, *status));
+                println!("{}", lemmas::note(*status));
             }
         }
     }
