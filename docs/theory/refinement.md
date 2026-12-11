@@ -867,6 +867,16 @@ columns the layer adds of `rank(r.c)`, `rank(x)` is the length of the longest pa
 is one more than the weight of a new row of `R`. Each count of `left(e) ≥ k` and of `rank(r.c) ≥ j` is one condition, and `w` copies
 of a condition count it `w` times, so `v` is a sum of counts and a natural number.
 
+A stutter that writes neither the request nor
+the counter, a retry that moves a row of `R` back along a cycle (the elaboration ranks a cycle
+as if its closing arm were not there), or a send that is not counted fails the check with
+`RefinesVariant` and its trace, and nothing of `H`'s liveness transfers.
+
+The bound caps the requests sent. A stutter that loses a request for good is a stutter like
+another and lowers `v`. Once every try of a row is lost, that row stays where `H` can still
+commit `u`; a state where nothing else can move then fails the deadlock condition of R15′
+(`RefinesStuck`), and the variant has no part in it.
+
 **The liveness transfer (R14′, R15′).** `H`'s search for the transfer decides each of its
 `eventually` and `leads_to` properties under `WF_vars(Next)` alone
 (`ComponentRun::decide_liveness` with `Fairness::WfNext` on a copy of `H` with every `.fair`

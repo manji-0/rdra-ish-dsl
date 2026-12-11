@@ -910,6 +910,22 @@ Mutation analysis in the sense of DeMillo, Lipton and Sayward (1978) reports the
 non-equivalent mutants killed; the recorded rates count every viable mutant, equivalent ones
 included, so they are lower bounds on that fraction.
 
+### What each source can and cannot detect
+
+[read] The table restates the subsections above.
+
+| Source | Native fault | Printer fault | TLC fault | Common-mode fault | Bounds and inputs |
+|---|---|---|---|---|---|
+| Corpus headers | yes, on the trap | yes, on the trap | yes, on the trap | yes, on the trap | 99 corpus cases, TLC at each case's flags and at the `bfs=` counts |
+| Corpus rules 1 to 3 | where TLC differs | where native differs | where native differs | no | as above |
+| Sample graph comparison | states, edges with params, initial states, safety verdicts | same | same | no | 45 roots, 1 and 2 instances, cones under 300,000 states |
+| Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
+| `verify --with-tlc` in CI | verdicts | verdicts | verdicts | no | the 6 roots of `scripts/tlc-roots.txt` and flagged header lines, header bounds |
+| Random models with TLC | verdicts | verdicts | verdicts | no | 45 fixed seeds, main only |
+| Refinement of reduced cones | the reduced step and its tables, step by step | the reduced module's tables | where TLC on the two modules differs | the extended sub-lifecycle, on the corpus traps | 23 reduced corpus cones, header bounds, safety steps only |
+| Mutation run, liveness | cone ladder and liveness only, through the `engine_corpus` tests | no | no | ladder only | corpus, by hand, rates in [Mutation run](#mutation-run) |
+| Mutation run, TLC side | no | printer, comparison, TLC readers | no | no | corpus and CLI tests with TLC, by hand, no completed run |
+
 ## 4. Mechanised evidence
 
 <!-- derived-from ../engine-agreement.md#kani-harnesses -->
@@ -970,12 +986,21 @@ runs on a 3-hour schedule, so a merge reaches the main-only steps (among them ra
 `tlc-batch-both`, the `check` job's slow tests of `.config/nextest.toml`, which hold the tests marked main only in this document, and `kani` when no changed file selected it on the pull request) hours later or, if GitHub drops a scheduled run, later
 still.
 
+**The release gate's TLC items.** The release gate of
+[native-temporal-verification.md, "Migration"](../design/native-temporal-verification.md#migration)
+asks in item 2 for `verify --with-tlc` on every root of `samples.txt` with no disagreement.
+CI's `--with-tlc` step (`formal-verify`) covers the six roots of `scripts/tlc-roots.txt` and
+the flagged header lines; the other roots meet TLC through `engine_equivalence`, and a few formal-verification roots also
+through the `verify --with-tlc` runs of `cli/tests/verify_cli.rs` and `cli/tests/verify_json_cli.rs`. Item 3
+(`scripts/reduction-diff.py` with TLC on seeds `0:2000` at 2 and 3 instances) runs in no workflow, and
+`.github/workflows/release.yml` runs no `verify`.
+
 ## Residual risk
 
 <!-- derived-from #what-agreement-can-show -->
 <!-- derived-from #status-of-t1 -->
 <!-- derived-from ./claims.md#0-the-build -->
-<!-- derived-from #3-differential-evidence -->
+<!-- derived-from #what-each-source-can-and-cannot-detect -->
 
 Classes of divergence between `T_β(M)` and what the engines decide that the current
 evidence would not catch, most consequential first. Each item is an assessment drawn from
