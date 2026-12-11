@@ -24,7 +24,7 @@ stands in for one. Each row also says what is open about it today, if anything. 
   `⊨` is "the verdict is `ok`", `⊭` "the verdict is `counterexample`".
 - **Where** is the note and section that states the claim.
 - **Classes** lists the evidence classes of the row, the strongest first. **Evidence** says
-  what each one is. The classes:
+  what each one is, or links to the section of the theme document that does. The classes:
   - **P** paper proof. `P-full` is an argument a reader can check step by step; `P-sketch`
     names the facts it rests on without deriving them.
   - **M** mechanically checked: a Kani harness (bounded model checking of a Rust function
@@ -442,7 +442,7 @@ the semantic reference read that model, so its faults are common-mode faults as 
 Classes cell lists, so the columns add up to more than 103; a row whose parts carry different
 classes (I1, A2, A5, A6, A8, A10, A11, A15, A21, A23, B11) counts in each. A row lists both
 D and U when some of its tests compare two implementations and others check a hand-written
-expectation; its Evidence says which test is which. Every (b) row also assumes z3 (H1), the printer
+expectation; its Evidence, or the theme section it links, says which test is which. Every (b) row also assumes z3 (H1), the printer
 (H2) and the order of z3's output, which H4 rests on past the answer reader's run-time check, and every (d) row that compares with TLC assumes TLC; the **A** column counts only
 rows whose own evidence names an assumption. A test in `cli/tests/export_gate.rs` recounts
 this table from the Classes cells.

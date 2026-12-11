@@ -23,7 +23,7 @@ text in [semantics.md](./semantics.md) (D1 to D13; D24 under a scope). Every eng
 returns, so every guarantee is about that system, and is about `T_β(M)` exactly when
 the build implements the definition (claim [I1](./claims.md#0-the-build)). The verdicts
 are those of [semantics.md, D23](./semantics.md#d23). The guarantees are the rows of the
-[claims inventory](./claims.md), one theme per document ([Documents](#documents)).
+[claims inventory](./claims.md); the [Documents](#documents) table maps the themes to their documents.
 
 ## Trust base and assumptions
 
@@ -64,8 +64,9 @@ verifies:
 <a id="run-time-checks"></a>
 
 Every run, in every build, makes the checks that the rows of the
-[claims inventory](./claims.md) give as class **R** evidence, each in the row of the claim it
-holds ([How to read a row](./claims.md#how-to-read-a-row)).
+[claims inventory](./claims.md) give as class **R** evidence
+([How to read a row](./claims.md#how-to-read-a-row)); a row's Evidence cell, or the theme
+document section it links, states each.
 
 The internal invariants left as `expect`s and `panic!`s on a lift's way stop the run and
 print no wrong trace; they are listed, with the reason each holds, in

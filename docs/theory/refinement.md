@@ -1140,7 +1140,7 @@ refutes, and z3 proving inductive an invariant a reachable state breaks. Planted
 code (`RDRA_LEAN_REFINES_PLANT=refines_inv_open`, `refines.rs::planted_open`), a bounded check
 that skipped its closure made lines of the dump differ, each in the steps that
 leave the invariant; a lifting of `H`'s step that dropped its guards is caught by the
-translation validation on `inv_guard` and `inv_weak` (`core/tests/refines_inv.rs`), the second
+translation validation on `inv_guard` and `inv_weak` (`core/tests/refines_inv.rs`, with z3), the second
 only on a state no search reaches.
 
 *What remains.* Lean decides `H`'s properties under `WF_vars(Next)` alone: a `.fair(...)` is
