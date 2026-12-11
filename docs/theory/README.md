@@ -238,7 +238,10 @@ verifies:
 
 <a id="run-time-checks"></a>
 
-Every run, in every build:
+Every run, in every build, makes the checks below. The reactions stated are a release
+build's: where the code marks a fault with `shadow_assert!` (the TLA+ print, the split, the
+extended sub-lifecycle, the partition and a cone's restriction among them), a debug or
+`shadow` build panics instead.
 
 - replays every printed counterexample through the step relation of the system it is about,
   and reports one that does not replay as a tool error (N16); the lifts' own look-ups are
