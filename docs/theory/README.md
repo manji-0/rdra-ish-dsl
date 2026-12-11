@@ -568,7 +568,7 @@ not a bound on what exists.
   are the slot syntax over which `local_`, `shape` and `new_writes` are proved is checked
   in every build for `WF` and `Built`, and decided by a checker proved sound in Lean on the
   systems of the samples and the corpus, in CI only, through a dump whose renaming into the
-  Lean syntax is read (`scripts/check-lean-syntax.sh`); that `candidate_slots` filters by role before
+  Lean syntax (`core/build/syntax_dump.rs`, run by `scripts/check-lean-syntax.sh`) is read; that `candidate_slots` filters by role before
   any guard, and takes the lowest absent slot for `New`, and that `each_successor` executes
   the syntax as the Lean semantics does, are read.
   The Lean model has one bit per fold, no node fold, and the cone's parameter positions;
@@ -714,7 +714,8 @@ not a bound on what exists.
   wrong state count, not a skipped state.
 - **N4.** The loom model and the test jitter of native-bfs-parallel.md are not
   built, and no workflow runs Miri.
-- **N5.** No test checks an `always` trace against an expected one. Past the closure check's
+- **N5.** No test checks an `always` trace that `ComponentRun::decide_property` found against an
+  expected one (`core/tests/lasso.rs` checks `explain_property`'s on hand-built lassos). Past the closure check's
   cap, or on a run the check does not read (N1), the admission check's skip of a rule rests on its proof and the `rule_skip` twin alone.
 - **N8.** TLC cannot state `can_reach`. The naive oracle shares the step relation and the
   evaluator, and does not cover entity cones up to symmetry. That the reported state is the
