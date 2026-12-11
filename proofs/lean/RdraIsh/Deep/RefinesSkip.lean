@@ -1,7 +1,7 @@
 import RdraIsh.Deep.Refines
 
 /-!
-# Checks `verify` leaves to a refinement (#683)
+# Checks `verify` leaves to a refinement
 
 `verify` on a model `L` with a `refines(...)` block does not explore a check of `L` that is, as
 written, a check of `H` with each name of `H` replaced by the name of `L` the projection reads

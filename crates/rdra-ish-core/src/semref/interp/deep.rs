@@ -533,12 +533,12 @@ impl RefModel {
                 for c in columns {
                     let e = ent(c.entity)?;
                     let k = bind(&mut binders, e);
-                    // A column no variable holds never changes.
-                    if let Some(i) = (self.ents[e].cols.iter())
+                    // A column no variable holds is outside the fragment, as in a comparison
+                    // (`deep_cond`).
+                    let i = (self.ents[e].cols.iter())
                         .position(|x| x.name == c.column && x.ty != Ty::Unread)
-                    {
-                        cols.push(json!([k, i]));
-                    }
+                        .ok_or_else(|| format!("a column {} with no variable", c.column))?;
+                    cols.push(json!([k, i]));
                 }
                 let when = match when {
                     Some(x) => operand(x, &mut binders)?,

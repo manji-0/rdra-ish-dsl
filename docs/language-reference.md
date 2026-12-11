@@ -243,7 +243,11 @@ Predicates connect declared instances by id (kind-qualified when ambiguous).
 - A parent with a `@soft_delete` column draws neither warning: it is marked, so no SQL action
   fires.
 - **A deleted row keeps its keys.** Its columns reset to their base values and each key still
-  names its parent. Only a later step that binds the deleted row reads the key: a step of a
+  names its parent. A use case that deletes a row writes none of its columns: a `sets`,
+  `transitions` arm, `chooses`, or `drives` of the deleted row is `ConflictingEffects` (a
+  `chooses` of a column nothing reads adds no successor, so it is not a write). To delete only
+  from some state, guard the use case with a condition (`holds(C, Item.st == closed)`,
+  `applies_to(C, UC)`). Only a later step that binds the deleted row reads the key: a step of a
   split use case whose earlier step deleted it (see [Runs of a split use case](./state-derivation.md#runs)).
   The native checker, z3, and the TLA+ export read it the same way.
 
@@ -1211,8 +1215,9 @@ applies_to(SettlementSigned, CompleteClaim)
 **Branching paths.** A path may end in a brace of sibling entities: `.along(A, B, {C, D})`
 follows `A` to `B` once, then joins `C` and `D` each from that `B` row. Each path entity is one
 row, so a body that compares `C` and `D` reads two siblings of the same parent. Two conditions
-with paths `.along(A, B, C)` and `.along(A, B, D)` read the same `B` only when `A` is a row the
-use case binds; from an entity it does not bind, each condition finds its own `B`.
+with paths `.along(A, B, C)` and `.along(A, B, D)` read the same `B` when the use case binds
+`B` (it writes the row, or binds it as the parent of a row it writes), or binds `A` and `B` is
+`A`'s parent on the hop's key; otherwise each condition finds its own `B`.
 
 ```rdra
 // The microblog starts a refresh only for a grant whose access token expired and whose
@@ -1237,8 +1242,9 @@ applies_to(CanRefresh, StartRefresh)
 
 **Quantified bodies.** A body may end in `.has(Related.col == v)` or `.none(Related.col == v)`:
 some, or no, related row matches. A bare entity, `.has(Related)` / `.none(Related)`, reads only
-the link. The rows are the present rows of the related entity the relate links to the bound
-row (every row when no relate joins them), read before the use case runs: a row it creates is
+the link. The rows are the present rows of the related entity that a relate links to each
+row the condition binds or compares (every row when no relate joins them), read before the use
+case runs: a row it creates is
 not among them, and a row it updates is read as it was. The counted row is its own instance,
 even when the body also reads its entity. `.none(Related.status in (<every value>))` is
 `.none(Related)`; write the latter. When two keys join, `.role(role)` names one.
@@ -1677,7 +1683,8 @@ stored. The origin is a use case; an event is `TypeMismatch`, naming `scripts/mi
 - A comparison (`Stock.stock < selling`, `Order.status != paid`) or a bare column (`status ==
   paid`) sets nothing: `SetsNoEffect`, whose hint names `drives`. A set membership is
   `EffectMembership`: a use case leaves one value.
-- A use case leaves one value per column: two values are `ConflictingEffects`. A `sets` of a
+- A use case leaves one value per column: two values are `ConflictingEffects`, and so is a
+  `sets` of a row the use case deletes (its columns reset to base). A `sets` of a
   lifecycle column by a use case that does not create the entity is `DoubleModeledEnum`; the
   creating use case's `sets` is the start state.
 
@@ -1701,7 +1708,7 @@ step already binds for `F`, read as a `holds` atom on `F` is ([Actions](./state-
 | `UnboundCopySource` | Any other source: an entity the use case does not write that is not the target's parent; a child of the target; an entity written in a later group (order the `invokes` lines); the parent of a child created unlinked. The copy is not applied. |
 | `SetsCopyMismatch` | The two columns are not one `Enum` (same values), one variation, two `Bool`, two of `Int` / `Money` / `Decimal`, two of `Date` / `DateTime`, or two `@null` `String`; a nullable source with a non-null target; a `@derived` source. |
 | `SetsNoEffect` | `!=`, or a bare right-hand side (`E.qty == limit`). |
-| `ConflictingEffects` | A copy and a literal of one column, two copies from different columns, or a copy into a row the use case deletes. |
+| `ConflictingEffects` | A copy and a literal of one column, two copies from different columns, or a copy into a row the use case deletes ([A deleted row keeps its keys](#deleting-a-parent)). |
 | `ChoosesAndSets` | A copy and a `chooses` of one column. |
 | `DoubleModeledEnum` | A copy into a lifecycle column, on the creating use case too. |
 | `EffectOnNonStateColumn` | A key column as source or target. |
@@ -2176,7 +2183,9 @@ property ShippedAfterPaid
   holds, into one where it is present, leaves each column as it is. Columns are `Entity.column`
   or a bare column one entity owns. Without `.when`, the columns never change while present.
   `.when(p)` comes directly after `unchanged(...)`. A logical `@derived` column is rejected;
-  name the columns it reads.
+  name the columns it reads. A column the lifecycle holds no value of (a `String` without
+  `@null`, or an `Int`, `Money` or `Decimal` column without `@null` that nothing writes or
+  compares as a number) is `UnsupportedComparison`, as a comparison of it is.
 - `precedes(p, q)`: where the instance is present and `q` holds, `p` holds now or held earlier,
   possibly in other columns or, with `.along`, other entities. A latch remembers `p`: in TLA+ the
   Boolean `<Property>_seen` per instance (per tuple with several binders), set in `Init` and by

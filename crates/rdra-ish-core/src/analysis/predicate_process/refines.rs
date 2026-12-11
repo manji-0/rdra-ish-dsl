@@ -1,4 +1,4 @@
-//! `refines("path").maps(low, high).stutter(UseCase, ...)` (#683): the low-level side of each
+//! `refines("path").maps(low, high).stutter(UseCase, ...)`: the low-level side of each
 //! pair is resolved here, in this model; the high-level side is kept as written, for
 //! `refines::check`, which loads the other model.
 //!

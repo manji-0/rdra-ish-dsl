@@ -207,7 +207,7 @@ pub enum RdraError {
         parent: String,
     },
 
-    #[error("updates({writer}, {entity}) beside creates({writer}, {created}) moves the @per row of '{entity}' to the created '{created}' row\n  hint: a @per row stays with its parent; write the two in separate use cases")]
+    #[error("{writer} updates '{entity}' beside a create of its parent '{created}', which moves the @per row of '{entity}' to the created '{created}' row\n  hint: a @per row stays with its parent; write the two in separate use cases")]
     PerEntityMoved {
         writer: String,
         entity: String,

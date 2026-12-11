@@ -323,6 +323,13 @@
 
 ### Changed
 
+- A use case that deletes a row and also writes a column of that row, by a `sets` (a value,
+  `present`, a guarded value, an addition or a copy), a `transitions` arm, a `chooses` (of a column
+  something reads), or a `drives` of a comparison on it, is `ConflictingEffects`. The delete resets every column of
+  the row to base, so the write had no effect, and a `transitions` arm beside the delete
+  acted only as a guard on the source state. To delete only from some state, guard the use
+  case with a condition (`holds(C, Item.st == closed)`, `applies_to(C, UC)`)
+  ([Deleting a parent](docs/language-reference.md#deleting-a-parent)).
 - Under `--with-tlc`, a safety cone the native checker counts past 4,294,967,295 states
   (`u32::MAX`, the most one explicit BFS run numbers), which only the symbolic engine decides,
   gets no TLC run: its line reads `tlc: <module> [<checks>]: not decided (not run: the native
@@ -507,6 +514,10 @@
 
 ### Fixed
 
+- `unchanged(E.col)` of a column the lifecycle holds no value of (a `String` without `@null`,
+  or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. It is the build error
+  `UnsupportedComparison`, as a property that compares such a column is, and the semantic
+  reference leaves the property out of its deep model for the same reason.
 - A scope that left out every raiser of an event (`--without-usecase`, `--without-buc`,
   `--actor`, `--buc`) built the event as free, so its handlers ran with no raise: `verify
   --without-usecase Exec` printed a counterexample `Req; Handle` on a model where only `Exec`

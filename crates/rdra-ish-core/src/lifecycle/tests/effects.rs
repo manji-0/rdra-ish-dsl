@@ -986,3 +986,72 @@ forbidden(Log, s == x)
         built.diags
     );
 }
+
+/// A use case that deletes a row and writes a column of that row by any other line, a
+/// `transitions` arm, a literal or guarded `sets`, an addition, `present`, a `chooses`, or a
+/// `drives` of a comparison on it, writes the column twice as well: the delete resets every column to base. The build fails
+/// the model, as it does a copy into the row.
+#[test]
+fn a_write_of_a_row_the_step_deletes_conflicts() {
+    for (write, column) in [
+        ("transitions(Drop, Item.state, open -> done)", "state"),
+        ("sets(Drop, Item.kind == b)", "kind"),
+        ("sets(Drop, Item.kind == b).when(Big)", "kind"),
+        ("sets(Drop, Item.n == Item.n + 1)", "n"),
+        ("sets(Drop, Item.m == present)", "m"),
+        ("chooses(Drop, Item.kind)", "kind"),
+        ("drives(Drop, Item.n < k, true)", "n<k"),
+    ] {
+        let built = built_from(
+            &format!(
+                r#"
+variation Kind "種別" {{ a "A"  b "B" }}
+entity Item "品" {{ id: Int @pk  state: Enum(open, done) @default(open)  kind: Kind  n: Int  k: Int  m: Int @null }}
+usecase Add "追加"
+usecase Drop "削除"
+creates(Add, Item)
+deletes(Drop, Item)
+condition Big "大"
+holds(Big, Item.n > 0)
+forbidden(Item, kind == b)
+{write}
+"#
+            ),
+            Bounds::VERIFY,
+        );
+        assert!(
+            built.diags.iter().any(|d| matches!(
+                &d.diag,
+                StateDiag::ConflictingEffects { usecase, column: c, .. }
+                    if usecase.starts_with("Drop") && c.ends_with(column)
+            )),
+            "{write}: {:?}",
+            built.diags
+        );
+    }
+}
+
+/// A delete beside a write of another row is a step: only the deleted row's columns
+/// conflict.
+#[test]
+fn a_write_of_another_row_beside_a_delete_does_not_conflict() {
+    let built = built_from(
+        r#"
+entity Item "品" { id: Int @pk  state: Enum(open, done) @default(open) }
+entity Log "記録" { id: Int @pk  s: Enum(x, y) @default(x) }
+usecase Add "追加"
+usecase MakeLog "記録作成"
+usecase Drop "削除"
+creates(Add, Item)
+creates(MakeLog, Log)
+deletes(Drop, Item)
+transitions(Drop, Log.s, x -> y)
+"#,
+        Bounds::VERIFY,
+    );
+    assert!(
+        !(built.diags.iter()).any(|d| matches!(&d.diag, StateDiag::ConflictingEffects { .. })),
+        "{:?}",
+        built.diags
+    );
+}

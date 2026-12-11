@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use super::{first_buc, ActionDraft, Builder};
 use crate::analysis::{applied_bodies, AppliedBody};
 use crate::event_flow::collect_event_flows;
+use crate::lifecycle::diag::StateDiag;
 use crate::lifecycle::types::{
     Action, ActionOrigin, At, CmpOp, Domain, Effect, EntId, Guard, GuardWhy, ModelRef, Param,
     ParamRole, Pred, Rhs, Site, Term, Value, VarKind,
@@ -315,6 +316,7 @@ impl<'m> Builder<'m> {
         self.add_effects(uc, &mut a);
         self.chosen_columns(uc, &mut a);
         self.transition_effects(uc, &mut a);
+        self.writes_of_deleted_rows(uc, &a);
         self.creation_choices(&mut a);
         self.owner_bindings(uc, bodies, &mut a);
         self.link_effects(uc, &mut a);
@@ -342,6 +344,49 @@ impl<'m> Builder<'m> {
             params: a.params,
             guards: a.guards,
             effects: a.effects,
+        }
+    }
+
+    /// `ConflictingEffects` for each column of a row the use case deletes that a line of it
+    /// also writes: a `transitions` arm, a `sets`, a `chooses`, or a `drives` (whose
+    /// proposition is a column of the row). The delete resets every column of the row to base,
+    /// so the line is a second write of the slot. A copy into the row is refused where it is
+    /// built (`copy_effects`).
+    fn writes_of_deleted_rows(&mut self, uc: UseCaseKey, a: &ActionDraft) {
+        for eff in &a.effects {
+            let (var, p, sites): (_, _, Vec<Site>) = match eff {
+                Effect::Assign {
+                    var, param, site, ..
+                } => (*var, *param, vec![site.clone()]),
+                Effect::Transition {
+                    var, param, arms, ..
+                } => (
+                    *var,
+                    *param,
+                    (arms.iter()).map(|x| x.site.clone()).collect(),
+                ),
+                Effect::Choose {
+                    var, param, values, ..
+                } => (
+                    *var,
+                    *param,
+                    (values.iter()).filter_map(|x| x.site.clone()).collect(),
+                ),
+                Effect::Create { .. } | Effect::Delete { .. } | Effect::Tick => continue,
+            };
+            let entity = a.params[usize::from(p)].entity;
+            let decl = &self.ts.entities[entity.index()];
+            if !a.effects.contains(&Effect::Delete { param: p }) || !decl.columns.contains(&var) {
+                continue;
+            }
+            let mut sites = sites;
+            sites.dedup();
+            let diag = StateDiag::ConflictingEffects {
+                usecase: self.model.use_cases[uc].id.clone(),
+                column: self.ts.var_name(var),
+                sites,
+            };
+            self.diag(vec![decl.key], diag);
         }
     }
 

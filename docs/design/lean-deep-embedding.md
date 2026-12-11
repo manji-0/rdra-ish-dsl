@@ -36,7 +36,7 @@ theorems that then become possible.
 | `After` | `after(UC).assert`: on a row the use case's last step binds, on the row a guard's `.along` path joins to one (existentially, in the state after the step), or on every present row | D6 `.along`, D17 | `proofs/lean/RdraIsh/Deep/`; `guard_protects_after` |
 | Path guards | guards along `.along` paths of any length, plain or ending in a brace `.along(A, B, {C, D})`: `Model.paths`, each a list of nodes (a row the step binds, the other row's parent among them, or a witness, its atoms, and the earlier node it hangs off with the hop's key), read by `State.nodesHold`; `Model.succ` keeps a step of `Model.succBase` and `Model.succBound` when its action's paths hold (`Model.pathsOk`). A write's `.when` along a path is a read `At.along i` of a path marked `onWrite`. The local-check fragments `Core₀` to `Coreₛ` require `Model.pathFree`, so their theorems read `succBase` (`Model.succ_pathFree`) | D6 `.along`, D8 | `proofs/lean/RdraIsh/Deep/`; `nodesHold_brace`, `sibling_chain`, `nodesHold_key`, `Model.readHolds_along`, `Model.pathBound_otherParent`, `Model.mem_succ_otherBinds` |
 | `Core₆` | events and counted triggers, `drives`, the clock, split steps over two entities | D11, D12 | next |
-| Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, `.present()`, `.along` links: `Model.props`, their meaning per binding over any transition system of deep states (`Property.HoldsAt`, the liveness forms under `WF_vars(Next)`), and their decision on an explored graph (`Property.decide`, `GraphCheck.lean`) | D18 to D22 | `proofs/lean/RdraIsh/Deep/Temporal.lean`; `Property.decide_sound`, `Model.prop_sound`. `.fair` (`Fair_P`, D20) is not modelled |
+| Temporal | `always`, `eventually`, `leads_to`, `can_reach`, `stable`, `unchanged`, `precedes`, `.present()`, `.along` links: `Model.props`, their meaning per binding over any transition system of deep states (`Property.HoldsAt`, the liveness forms under `WF_vars(Next)`), and their decision on an explored graph (`Property.decide`, `GraphCheck.lean`) | D19 to D22 | `proofs/lean/RdraIsh/Deep/Temporal.lean`; `Property.decide_sound`, `Model.prop_sound`. `.fair` (`Fair_P`, D20) is not modelled |
 
 Each fragment keeps the shapes of `semref/interp.rs::RefModel` where it has them, so that a
 model can be carried from Rust to Lean without a second reading of the `SemanticModel`.
@@ -97,7 +97,7 @@ system's (`Graph.ok`: its initial states `Model.inits` and each state's successo
 `Model.succ`, in order), decides each property on it (`Property.decide`), and requires the two
 lists to be the engine's. By `Model.prop_sound` each property Lean finds holding holds of the
 model's transition system at every binding, so an agreement is a check of the engine's verdict
-and of its reading of the property's bindings (D18, D21) against a proved one. Besides the
+and of its reading of the property's bindings (semantics.md, "Temporal properties", and D21) against a proved one. Besides the
 corpus's properties, 100 seeds of `gen::prop_model` (a keyed model with one to four properties
 of random forms over one entity, or over the parent and the child, linked by `.along(B, A)` or
 not, with `.present()` at times) give properties of every form; `dump_deep_models` asserts at

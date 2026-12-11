@@ -1,5 +1,5 @@
 //! `rdra-ish refines`: the refinement check of a model and the model its `refines(...)` block
-//! names (#683, docs/theory/refinement.md). The check itself is
+//! names (docs/theory/refinement.md). The check itself is
 //! `rdra_ish_core::lifecycle::refines`; this prints what it found.
 
 use std::path::{Path, PathBuf};

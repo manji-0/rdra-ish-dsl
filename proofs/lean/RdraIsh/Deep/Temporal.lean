@@ -2,16 +2,16 @@ import RdraIsh.GraphCheck
 import RdraIsh.Deep.Semantics
 
 /-!
-# Temporal properties of the deep embedding (D18 to D22)
+# Temporal properties of the deep embedding (D19 to D22)
 
 What a property of a model (`Model.props`, `Deep/Syntax.lean`) says of a transition system over
 the deep embedding's states, and its decision on an explored graph (`GraphCheck.lean`), with
 soundness.
 
-**Bindings (D18).** A binding `b` gives each binder `k` of the property a slot, `b[k]`, of the
-binder's entity. `Property.rows` reads the row it binds; `pres` asks every bound row to be
-present, `linked` every owner equality of the link to hold, and the trigger `trig` is both. An
-operand (`PExpr`) is read by D5 on the bound rows whatever their existence. The property holds
+**Bindings (semantics.md, "Temporal properties").** A binding `b` gives each binder `k`
+of the property a slot, `b[k]`, of the binder's entity. `Property.rows` reads the row it
+binds; `pres` asks every bound row to be present, `linked` every owner equality of the link
+to hold, and the trigger `trig` is both. An operand (`PExpr`) is read by D5 on the bound rows whatever their existence. The property holds
 when it holds for every binding (`Property.Holds`).
 
 **The forms (`Property.HoldsAt`, per binding).**
@@ -56,7 +56,7 @@ def PExpr.eval (rows : Nat → Row) : PExpr → Bool
   | .or x y => x.eval rows || y.eval rows
   | .tt => true
 
-/-- `pres_b`: every bound row is present (D18). -/
+/-- `pres_b`: every bound row is present (semantics.md, "Temporal properties"). -/
 def Property.pres (P : Property) (s : State) (b : List Nat) : Bool :=
   (List.range P.binders.length).all fun k => (P.rows s b k).ex == .present
 
@@ -64,7 +64,7 @@ def Property.pres (P : Property) (s : State) (b : List Nat) : Bool :=
 def Property.linked (P : Property) (s : State) (b : List Nat) : Bool :=
   P.links.all fun l => (P.rows s b l.child).owners.getD l.key none == some (b.getD l.parent 0)
 
-/-- `trig_b` (D18). -/
+/-- `trig_b` (semantics.md, "Temporal properties"). -/
 def Property.trig (P : Property) (s : State) (b : List Nat) : Bool :=
   P.pres s b && P.linked s b
 
@@ -178,7 +178,7 @@ theorem mem_cartesian_of {α : Type} :
     refine ⟨x, hm 0 (by simp), l, mem_cartesian_of h fun j hj => ?_, rfl⟩
     exact hm (j + 1) (by simp [hj])
 
-/-- A binding whose bound rows are never all present: the form holds of it. -/
+/-- A binding whose bound rows are all present in no reachable state: the form holds of it. -/
 theorem holdsAt_of_noTrig {α : Type} {P : Property} {M : LTS State α} {b : List Nat}
     (h : ∀ s, M.Reach s → P.pres s b = false) : P.HoldsAt M b := by
   have ht : ∀ s, M.Reach s → P.trig s b = false := fun s hs => by simp [Property.trig, h s hs]

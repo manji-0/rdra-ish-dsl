@@ -108,8 +108,9 @@ fn a_per_row_is_never_moved_to_another_parent() {
     let found = errors(&src);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(
-        found.iter().any(|e| e
-            .starts_with("updates(Grab, Token) beside creates(Grab, Grant) moves the @per row")),
+        found.iter().any(|e| e.starts_with(
+            "Grab updates 'Token' beside a create of its parent 'Grant', which moves the @per row"
+        )),
         "{found:?}"
     );
     assert!(

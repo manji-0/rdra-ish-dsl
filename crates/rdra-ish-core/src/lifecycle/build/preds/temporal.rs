@@ -223,9 +223,26 @@ impl Builder<'_> {
                     let mut terms = Vec::new();
                     for col in columns {
                         let at = Self::bind(&mut binding, col.entity);
-                        // A column no var holds never changes.
-                        if let Some((t, _)) = self.read_slot(col.entity, &col.column, at, &site) {
-                            terms.push(t);
+                        let unread = self.unread.len();
+                        match self.read_slot(col.entity, &col.column, at, &site) {
+                            Some((t, _)) => terms.push(t),
+                            // A column no var holds (a non-null String) has no value to
+                            // compare across a step, as in a comparison of it.
+                            None if self.unread.len() > unread => {
+                                let diag = StateDiag::UnsupportedComparison {
+                                    comparison: format!(
+                                        "property {}: unchanged({}.{})",
+                                        prop.id, model.entities[col.entity].id, col.column
+                                    ),
+                                    reason: "the column holds no value the lifecycle tracks"
+                                        .to_string(),
+                                    site: site.clone(),
+                                };
+                                self.diag(vec![col.entity], diag);
+                            }
+                            // Not a plain column (a key, `@derived`): `read_slot` reports what
+                            // it refuses.
+                            None => {}
                         }
                     }
                     let when = match when {

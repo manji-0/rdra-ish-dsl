@@ -367,7 +367,7 @@ pub struct SemanticModel {
     pub lemma_rules: Vec<RuleRef>,
     /// `property Id "..." leads_to/always/eventually(...)` 時相プロパティ
     pub temporal_properties: Vec<TemporalProperty>,
-    /// `refines("path").maps(..).stutter(..)`: the model this one refines (#683).
+    /// `refines("path").maps(..).stutter(..)`: the model this one refines.
     pub refines: Option<RefinesDecl>,
     /// What `exposes` and `shares` publish to other models.
     pub publication: Publication,

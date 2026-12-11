@@ -1,4 +1,4 @@
-//! The refinement check of a model pair (#683, docs/theory/refinement.md, "What an
+//! The refinement check of a model pair (docs/theory/refinement.md, "What an
 //! implementation must check", items 1 to 4 in their search form).
 //!
 //! `L` (the model with the `refines(...)` block) and `H` (the model it names) are built at the
