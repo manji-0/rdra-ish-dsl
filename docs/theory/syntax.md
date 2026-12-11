@@ -17,36 +17,10 @@ This document describes main at `9206ab02`. Code is cited as `file.rs::symbol`, 
 item of the file cited last before it in the same paragraph, or, in a list, in the sentence that
 introduces the list.
 
-## Contents
-
-1. [What the crate does](#what-the-crate-does)
-2. [The tokens](#the-tokens)
-3. [The grammar](#the-grammar)
-4. [Side conditions](#side-conditions)
-5. [Claims S1 to S6](#claims-s1-to-s6)
-6. [Related work](#related-work)
-7. [Threats to validity](#threats-to-validity)
-
 ## What the crate does
 
 `parser.rs::parse_with_deprecations(src)` returns an `Ast` (the items, the comments, and the
-source), a list of errors, and a list of deprecation warnings. It runs four stages.
-
-1. **Lexing** (`parser.rs::lex`). The logos lexer of `token.rs::Token` splits `src` into tokens,
-   comments, and the spans of characters that no token matches.
-2. **Parsing** (`parser.rs::root_parser`). Parentheses nested more than 512 deep are cut off
-   first, with an error (`parser.rs::cut_deep_parens`). A chumsky 0.9 parser reads the token stream as a
-   sequence of items, followed by the end of input. On an error it recovers: it skips tokens
-   and retries an item a token later (`skip_then_retry_until`). An unfinished last item, as while
-   a file is typed, is dropped and the items before it are kept (`parser.rs::salvage_parser`).
-3. **Post-parse checks.** A removed top-level `when(...)` is an error (`removed.rs::removed_when`).
-   A call in a legacy form is rewritten to its current form, with a warning for a deprecated
-   form or an error for a removed one (`removed.rs::legacy_predicate`). An empty `in ()` is an
-   error (`parser.rs::empty_sets`), and so is a `+ k` or `- k` after a comparison outside the
-   second argument of `sets` (`parser.rs::misplaced_offsets`). Each lexer error becomes a
-   parse error.
-4. **Result.** The AST is best-effort: on an error it holds what recovery kept. The errors are
-   what callers must act on, and claim S3 says what they do.
+source), a list of errors, and a list of deprecation warnings.
 
 `format.rs::format_ast` prints an AST back to canonical source, and `format.rs::format_source`
 parses and prints.
@@ -215,9 +189,6 @@ a predicate's arguments and chain arguments, a property's formula and its `.glob
 `@check(...)`. Neither has an input for `@derived(...)` or for another chain call of a
 property, which the two functions read as well.
 
-A call in a legacy form that `legacy_predicate` rewrites is rewritten to its current form in the AST as well, so the rest of the
-file is read as meant (claim S6).
-
 ## Claims S1 to S6
 
 ### S1: the lexer tiles its input
@@ -290,10 +261,7 @@ where that reading meets a byte no lexeme matches.
 changes.
 
 The block comment is a callback that scans to the first `*/`, not a pattern
-(`tests/lexer_tiling.rs::a_block_comment_ends_at_its_first_star_slash`). The pattern `/\*([^*]|\*[^/])*\*/` reads
-`**/` as `*`, `*` and a body `/`, so under it a comment written `/** note **/` runs on to the
-next `*/` and swallows the declarations between them, with no error; and logos 0.14 rejects
-`/* a * b */` under the pattern `/\*([^*]|\*+[^*/])*\*+/`.
+(`tests/lexer_tiling.rs::a_block_comment_ends_at_its_first_star_slash`).
 
 A: logos meets L1 to L3. The tests check L2 and what L1 and L3 imply, on the inputs they draw.
 
@@ -539,8 +507,7 @@ Three planted faults, run by hand, are caught:
 
 - `fold_chain` building past the limit: the chain tests fail, and so does the CLI's test of the
   chain of 4,000: `check` and `fmt` exit 0 on it, where the test wants the syntax error.
-- No `cut_deep_parens`: the million-parentheses test fails after 19 s, where it passes in 0.2 s.
-  Unbounded, the parse held 51 GB.
+- No `cut_deep_parens`: the million-parentheses test fails.
 - chumsky without `stacker`: 256 nested pairs overflow the 8 MiB thread in a debug build.
 
 The stack the walks run on: every thread that works on a model has
@@ -551,15 +518,6 @@ requests on one and runs its runtime's workers and blocking threads with the sam
 (`lsp/src/lib.rs::run_stdio`). The workers of exploration, of `verify`'s passes and of the proof
 start through `core-root/stack.rs::spawn_scoped`. The only threads with Rust's default stack read a child
 process's output, line by line or a stream whole, and walk no expression.
-
-Why 256, and why 64 MiB: with the check disabled, an `and` chain overflows an 8 MiB stack in a
-debug build of `check` at between 2,000 and 2,500 operands, at most about 4 KiB per level.
-Measured on the limit itself, in a debug build on macOS arm64, the least stack on which `check`
-decides an `or` chain is 759 KiB up to 160 operands, where a part of the run that does not
-depend on the chain is the deepest. From there it grows to
-1,079 KiB at 256, about 3.3 KiB per operand on average. `verify --no-prove` takes 1,095 KiB at 256, and `fmt` 759 KiB. So the deepest
-walk at the limit takes about 1.1 MiB in a debug build: a sixteenth of `STACK_SIZE` holds it.
-Every sample, skill and corpus model stays at depth 3 or less, far below the limit.
 
 A: L1 to L3, C1 and C2.
 
@@ -700,37 +658,20 @@ the error (or, for a deprecated form, the warning).
 `only_a_predicate_rewrite_can_be_deprecated`). Since no form is deprecated at this commit, the
 warning path has no live case.
 
-## Related work
-
-- **Parsing expression grammars.** Ford (2004) defines PEGs, where ordered choice makes every
-  grammar unambiguous by construction: an input has at most one parse. The shadowing of a later
-  alternative by an earlier one is the price, and is what S4's test looks for.
-- **Verified parsers.** Jourdan, Pottier and Leroy (2012) validate an LR(1) automaton against its
-  grammar in Coq for CompCert. Koprowski and Binsztok (2011) verify a PEG interpreter, TRX, in Coq.
-  The CakeML compiler has a verified parser. rdra-ish has no verified parser: S1 to S3 are proved
-  on paper, relative to stated contracts of logos and chumsky; S4 to S6 are tested. Nothing here is
-  machine-checked.
-- **Round-trip and grammar-based testing.** Checking `parse ∘ print = id` on generated trees is a
-  standard property test for printers. Grammar-based fuzzing (Holler, Herzig and Zeller 2012,
-  LangFuzz; Godefroid, Kiezun and Levin 2008) generates inputs from the grammar to reach deep
-  into a parser. S4 combines the two, with a coverage check over the productions.
-
 ## Threats to validity
 
 - **Assumed libraries.** S1 and S2 rest on the contracts L1 to L3 (logos) and C1 and C2
   (chumsky and stacker) stated there. A fault in either library would be a common-mode fault of
-  every engine. C2's frame size is measured, not derived.
+  every engine. C2's frame size is measured, not derived. rdra-ish has no verified parser: S1 to S3 are proved
+  on paper, relative to stated contracts of logos and chumsky; S4 to S6 are tested. Nothing here is
+  machine-checked.
 - **Memory.** S2 bounds the stack. The heap a parse takes grows with the input, and an allocation
   that fails aborts the process, as it does in any Rust program.
 - **The generators' domain.** The generators draw from finite pools and bounded depths, and the
   mutations change one token. A disagreement that needs two distant changes, or a word no pool
   holds, can go unseen. The PEG reading of the grammar block is the test's own; it is short and
   matches the definitions at the top of "The grammar", but it is not verified.
-- **Comment order.** `format_source` keeps every comment, but a comment inside an item printed
-  on several lines can move ahead of one that trails the item's first line.
-- **Metadata the print does not give back.** S4 fails on the two inputs its claim names: `input`
-  or `derived` on a kind other than `field`, which `fmt` writes as `source`, and a slot of one
-  value written twice whose overwritten value has no quotes. The generator of S4's test writes neither.
+- See [S4](#s4-the-printer-is-a-right-inverse-of-the-parser).
 - **Recovery.** The best-effort AST after an error is not specified. S3 makes it irrelevant to
   verdicts, since no command gives one when there is an error. It matters to the language server
   and to the findings `lint` prints beside the error.

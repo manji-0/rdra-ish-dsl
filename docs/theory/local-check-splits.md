@@ -20,19 +20,6 @@ relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proo
 the repository root. The Lean proof
 follows the lemmas below one for one (the table at the end).
 
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The encoding](#the-encoding)
-4. [The built side](#the-built-side)
-5. [The model side](#the-model-side)
-6. [The run marks](#the-run-marks)
-7. [The steps](#the-steps)
-8. [The theorem](#the-theorem)
-9. [The Lean proof](#the-lean-proof)
-10. [What the proof assumes](#what-the-proof-assumes)
-
 ## The objects
 
 **The split use case (D10).** A use case whose writes form `k ≥ 2` transaction groups is `k`

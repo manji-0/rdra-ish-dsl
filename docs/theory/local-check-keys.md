@@ -17,22 +17,6 @@ lemma by lemma.
 Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; a path that starts
 with `proofs/` is from the repository root.
 
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The encoding](#the-encoding)
-4. [The invariant](#the-invariant)
-5. [The steps of the model](#the-steps-of-the-model)
-6. [An action and its row part](#an-action-and-its-row-part)
-7. [The delete guard](#the-delete-guard)
-8. [The owners after a step](#the-owners-after-a-step)
-9. [One binding, one action](#one-binding-one-action)
-10. [The initial states](#the-initial-states)
-11. [The theorem](#the-theorem)
-12. [The Lean proof](#the-lean-proof)
-13. [What the proof assumes](#what-the-proof-assumes)
-
 ## The objects
 
 The model `M`, the bound `β`, the built system `T`, its states, `getV` and `setV`, and the

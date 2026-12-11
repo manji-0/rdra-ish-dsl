@@ -19,26 +19,6 @@ with `core-root/` (the same crate, for symmetry with syntax.md), `cli/` (`crates
 or `lsp/` (`crates/rdra-ish-lsp/`), or is a path from the repository's root (`proofs/`,
 `scripts/`, `samples/`).
 
-## Contents
-
-1. [What the front end does](#what-the-front-end-does)
-2. [What the order of the items decides](#what-the-order-of-the-items-decides)
-3. [Claims F1 to F6](#claims-f1-to-f6)
-4. [Three readings the tests hold](#three-readings-the-tests-hold)
-5. [Threats to validity](#threats-to-validity)
-
-## What the front end does
-
-`project.rs::load_project` collects the `.rdra` files of the inputs in their order (a directory's in path order), resolves their
-`import`s (`resolver.rs`), and passes every item, each with its file, to
-`analysis/mod.rs::build_model_layered` (`build_model` and `build_model_items_with_scopes` are
-that function with no column of an overlay). It expands each `@per` (`analysis/per.rs::expand`,
-claim F5), registers the variations, then the other declarations, then reads the statements
-(predicate calls, rules and properties) in order, and finally resolves what spans several
-statements: lifecycle states, condition links, rule guards, keys
-(`analysis/fk.rs::resolve_foreign_keys`), queries and joins. Each step reports what it cannot
-resolve as a diagnostic; `cli/src/load.rs::load_clean` refuses a model with an error (claim S3).
-
 ## What the order of the items decides
 
 The language reference says a file holds, in any order, declarations, entity bodies, predicate
@@ -94,8 +74,7 @@ panic there loses that analysis (`lsp/src/catch_panic.rs` keeps the server up). 
 
 **Evidence.** U: `lifecycle/tests/frontend.rs::the_model_and_the_build_return_on_truncated_and_mutated_samples_shard_0`
 to `_shard_5`, the files in shards by path, run both on a prefix and a mutation of every sample and corpus file under 20 KB, each call under
-a 20-second watchdog. `RDRA_F2_ROUNDS=15` ran 15 rounds (two inputs per file and round) by hand without a
-panic or a hang.
+a 20-second watchdog.
 
 ### F3: no reference is ignored without a word
 
@@ -109,9 +88,7 @@ claim is what the test probes; the argument is a reading of the lookups it exerc
 to `_shard_11`, the models in shards by path, probe every corpus case and formal-verification
 sample, one probe per name and the kinds of the tokens around it.
 `::an_unknown_name_in_place_of_any_reference_is_reported_on_the_whole_corpus` (main only)
-asserts more than 1,000 probes. The probes are what hold the
-`UnknownColumn` of a bare right-hand name in a property
-([below](#three-readings-the-tests-hold)).
+asserts more than 1,000 probes.
 
 ### F4: a column a rule reads has a variable
 
@@ -128,9 +105,7 @@ the build stops as a tool error, and a debug or `shadow` build panics with `shad
 for `lifecycle/build/mod.rs::unread_columns`, which stops the build on the first one when the
 build has no error diagnostic. `lifecycle/build/mod.rs::Builder::finish` decides that before
 `select` applies a scope, so an error that `--entity` defers, such as a `DomainTooLarge` of an
-entity outside the scope, still counts. Without the check, a read that `lifecycle/build/naming.rs` did not count
-would find no variable and the atom would be a constant (`False`, or `True` for `== present`),
-on which the engines and the reference would agree. The check makes it a stop.
+entity outside the scope, still counts.
 
 **Evidence.** R: every build. U: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
 a property that compares two Int columns of which nothing else reads one as a number;
