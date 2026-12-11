@@ -619,8 +619,9 @@ not a bound on what exists.
   and on their cones, each with its own group (not `G_T` or `H`), in CI only, and leaves out
   the predicates that read an existence as a slot term; on users' models every group is
   held to (G1)–(G4) and (G6) by a run-time check written from their statement
-  (`core/explore/symmetry/spec.rs`), which is a second reading, not a proof. The extended sub-lifecycle's
-  `Earlier { step: 0 }` parameters carry no run-mark conjunct. The Lean model's steps have
+  (`core/explore/symmetry/spec.rs`), which is a second reading, not a proof. Some of the extended sub-lifecycle's
+  `Earlier { step: 0 }` parameters carry no run-mark conjunct (a stub parameter, a linked
+  fold's row, a bit's rise), so the extended sub-lifecycle is outside `Built`. The Lean model's steps have
   action guards only; a predicate outside guards keeps its value under `G_s` where its rows
   are not absent (`check_inv`), and that the evaluators read it only there is read from the
   code. `a18_holds_iff` takes the invariant's invariance as a hypothesis. The model reads effects in list order, where
