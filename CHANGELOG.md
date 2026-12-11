@@ -323,6 +323,16 @@
 
 ### Changed
 
+- `verify` no longer ends `result: ok` when a `.lemma()` rule was decided by nothing: the
+  proof left it unproved (or out of scope) and no safety cone of a selected rule holds it (a
+  cone holds a rule when its vars include every var the rule reads). Such a lemma prints
+  `lemma <name>: not decided (...)` with a `note:` that says how to check it (`check`, drop
+  `.lemma()` to give it a cone, or add the lemma the proof needs), the run ends `result: not
+  decided` with a `warning: ... undecided` line (exit 0; 1 under `--deny-undecided`), and
+  `--format json` lists it under `checks` (`verdict: not_decided`, `cone: null`), `undecided`
+  and `proof.unchecked_lemmas`. Before, such a lemma, false or not, left `result: ok`. A
+  violation elsewhere still makes the run `counterexample`; a lemma the proof proves or a cone
+  checks changes nothing ([`.lemma()`](docs/language-reference.md#cross-entity-constraints)).
 - A use case that deletes a row and also writes a column of that row, by a `sets` (a value,
   `present`, a guarded value, an addition or a copy), a `transitions` arm, a `chooses` (of a column
   something reads), or a `drives` of a comparison on it, is `ConflictingEffects`. The delete resets every column of
