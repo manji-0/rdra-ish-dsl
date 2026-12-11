@@ -536,28 +536,70 @@ property P always(Item.title != code)
     }
 }
 
-/// `unchanged` of a column with no var (a non-null String) is the same build error as a
-/// comparison of it, not a tool error.
+/// `unchanged` of a column with no var (a non-null String, an Int nothing writes) holds: no
+/// effect writes such a column. With `.when`, the condition still decides when the other
+/// columns are kept. A column a `sets` writes has a var and is checked as before, and a
+/// column a `drives` moves stays `UnsupportedComparison`.
 #[test]
-fn unchanged_of_a_column_with_no_var_reports_unsupported_comparison() {
-    const SRC: &str = r#"entity Item "i" {
+fn unchanged_of_a_column_with_no_var_holds() {
+    const MODEL: &str = r#"entity Item "i" {
   id: Int @pk
   title: String
+  amount: Int @default(0)
   st: Enum(a, b) @default(a)
 }
 usecase Add "a"
 usecase Go "g"
 creates(Add, Item)
 transitions(Go, Item.st, a -> b)
-property P unchanged(Item.title, Item.st).when(Item.st == b)
 "#;
+    let holds = format!(
+        "{MODEL}property P unchanged(Item.title)\n\
+         property Q unchanged(Item.title, Item.amount).when(Item.st == a)\n\
+         property R unchanged(Item.title, Item.st).when(Item.st == b)\n"
+    );
     for command in ["check", "verify"] {
         let (code, stdout, stderr) =
-            run_on_source(&format!("unchanged-no-var-{command}"), SRC, &[command]);
+            run_on_source(&format!("unchanged-no-var-{command}"), &holds, &[command]);
+        let both = format!("{stdout}{stderr}");
+        assert_eq!(code, Some(0), "{command}: {both}");
+        assert!(!both.contains("UnsupportedComparison"), "{command}: {both}");
+    }
+    let (_, stdout, stderr) = run_on_source("unchanged-no-var-lines", &holds, &["verify"]);
+    let both = format!("{stdout}{stderr}");
+    for p in ["P", "Q", "R"] {
+        assert!(
+            both.contains(&format!("property {p} (BFS on its cone): ok")),
+            "{p}: {both}"
+        );
+    }
+
+    // `sets` gives `amount` a var, so `Go` breaks the same property.
+    let written = format!(
+        "{MODEL}sets(Go, Item.amount == 3)\n\
+         property Q unchanged(Item.title, Item.amount).when(Item.st == a)\n"
+    );
+    let (code, stdout, stderr) = run_on_source("unchanged-written", &written, &["verify"]);
+    let both = format!("{stdout}{stderr}");
+    assert_eq!(code, Some(1), "{both}");
+    assert!(
+        both.contains("property Q (BFS on its cone): violated"),
+        "{both}"
+    );
+    assert!(both.contains("Item#1.amount: 0 -> 3"), "{both}");
+
+    // A `drives` moves `amount > 0` with no var for `amount`.
+    let driven = format!(
+        "{MODEL}drives(Go, Item.amount > 0, true)\n\
+         property Q unchanged(Item.amount).when(Item.st == a)\n"
+    );
+    for command in ["check", "verify"] {
+        let (code, stdout, stderr) =
+            run_on_source(&format!("unchanged-driven-{command}"), &driven, &[command]);
         let both = format!("{stdout}{stderr}");
         assert_eq!(code, Some(1), "{command}: {both}");
         assert!(both.contains("UnsupportedComparison"), "{command}: {both}");
-        assert!(both.contains("Item.title"), "{command}: {both}");
+        assert!(both.contains("unchanged(Item.amount)"), "{command}: {both}");
         assert!(!both.contains("tool error"), "{command}: {both}");
     }
 }

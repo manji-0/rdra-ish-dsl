@@ -2185,7 +2185,9 @@ property ShippedAfterPaid
   `.when(p)` comes directly after `unchanged(...)`. A logical `@derived` column is rejected;
   name the columns it reads. A column the lifecycle holds no value of (a `String` without
   `@null`, or an `Int`, `Money` or `Decimal` column without `@null` that nothing writes or
-  compares as a number) is `UnsupportedComparison`, as a comparison of it is.
+  compares as a number) is one no use case writes, so it never changes and `unchanged` of it
+  holds. A column a `drives(..)` comparison reads is the exception: the `drives` moves its
+  value, so naming it is `UnsupportedComparison`, as a comparison of it is.
 - `precedes(p, q)`: where the instance is present and `q` holds, `p` holds now or held earlier,
   possibly in other columns or, with `.along`, other entities. A latch remembers `p`: in TLA+ the
   Boolean `<Property>_seen` per instance (per tuple with several binders), set in `Init` and by

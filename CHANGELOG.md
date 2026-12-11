@@ -515,9 +515,11 @@
 ### Fixed
 
 - `unchanged(E.col)` of a column the lifecycle holds no value of (a `String` without `@null`,
-  or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. It is the build error
-  `UnsupportedComparison`, as a property that compares such a column is, and the semantic
-  reference leaves the property out of its deep model for the same reason.
+  or a number column without `@null` that nothing writes or compares as a number) stopped `check` and `verify` with a tool error. No effect writes such a
+  column, so `unchanged` of it holds; with `.when`, the condition and the other columns are
+  checked as before. A `drives` of a comparison over the column moves its value with no
+  variable to show it, so there it is the build error `UnsupportedComparison`, as a property
+  that compares such a column is. The semantic reference reads it the same way.
 - A scope that left out every raiser of an event (`--without-usecase`, `--without-buc`,
   `--actor`, `--buc`) built the event as free, so its handlers ran with no raise: `verify
   --without-usecase Exec` printed a counterexample `Req; Handle` on a model where only `Exec`
