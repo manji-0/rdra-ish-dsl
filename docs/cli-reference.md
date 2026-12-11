@@ -2445,6 +2445,7 @@ rdra-ish codegen <INPUTS...> --lang ts|rust|go [-o <FILE> | --check <FILE>] [--p
                  [--allow-failing] [--conformance <FILE> [--conformance-states <N>] [--adapter]]
                  [--seal] [--verus <DIR>] [--pbt <FILE>]
 rdra-ish codegen <INPUTS...> --format json [-o <FILE>] [--allow-failing]
+                 [--buc <ID>]... [--usecase <ID>]... [--entity <ID>]... [--event <ID>]...
 rdra-ish codegen <INPUTS...> --code
 rdra-ish codegen <INPUTS...> --probe
 rdra-ish codegen <INPUTS...> --replay <CASE>
@@ -2464,6 +2465,10 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 |---|---|---|
 | `--lang` | none | `ts` (alias `typescript`), `rust`, or `go`. Required, except with `--format json`, `--code`, or `--probe`. |
 | `--format` | `code` | `json` prints the contract as data; see [The JSON contract](#the-json-contract). Not with `--conformance` or `--check`. |
+| `--buc <ID>` | none | JSON only. Keep the use cases reachable from this BUC. Repeatable. |
+| `--usecase <ID>` | none | JSON only. Keep this use case. Repeatable. |
+| `--entity <ID>` | none | JSON only. Keep this entity and use cases that read or write it, including via an invoked API. Repeatable. |
+| `--event <ID>` | none | JSON only. Keep use cases that raise this event and follow its downstream triggers. Repeatable. |
 | `--code` | off | Write every file the [`[code.<lang>]` tables](#the-code-tables) name (domain code, traces, probe), paths and sites relative to `rdra.toml`. Not with other flags. |
 | `--probe` | off | Write only the probe of each table that names one. Not with other flags. |
 | `-o`, `--out <FILE>` | stdout | Write to this file. |
@@ -2700,18 +2705,39 @@ it.
 that generates another language or checks code against the model. Experimental. `--lang` does
 not change it.
 
+With any scope flag, the output contains the union of the selected use cases. An event root
+selects its raisers and the use cases it triggers, including the members of any BUC it triggers.
+The search continues from events those triggered use cases raise. An explicit `--usecase` or
+`--entity` alone does not follow event triggers. An unknown ID is an error.
+
+The slice keeps the selected functions, generated events they raise or read, and generated
+events named by `--event`. It keeps the entities their contracts need, DTOs of APIs they
+invoke, and the types those declarations reference. A named event without a generated event
+type still appears in `scope.events`. The slice keeps obligations about its entities or run
+marks and, when it has functions, the applicable global obligations.
+
+`codegen` checks and builds the whole model before slicing. State variants retain the same
+fields and nullability as in the full contract, and `check` and `model_hash` still describe
+the whole model.
+
 | Key | What it holds |
 |---|---|
 | `format` | `"rdra-ish codegen json 1"`; a reader refuses another. |
 | `generator`, `model`, `check` | The rdra-ish version, the inputs, and whether `check` passed (`passed`, and `bounds` or `errors`). |
+| `model_hash` | The whole-model fingerprint, identical to `model=<hash>` in generated code (16 hexadecimal digits). |
+| `scope` | The requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. Omitted for the whole-model contract. |
 | `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity` and `repr`), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). |
 | `states` | Each state type: `name`, `entity`, `site`, `row`, `tag`, and `variants` with their `fields` and `always_null` columns. |
 | `events` | Each event type a use case raises: `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
-| `usecases` | Every use case in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
+| `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
 | `functions` | Each function: `name`, `usecase`, `action`, `step`, `rows`, `marks`, `event`, `inputs`, `conditions`, `result`, `writes`, `raises`. |
 | `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), and `parent` (the entity a key names, or `null`). |
 
 Keys are only added under one `format`: a reader of format 1 ignores a key it does not know.
+In a slice, `types` also declares the generated `mark`, `result`, `error`, and `expected-source`
+types named by the selected functions and use cases. Each `event` entry in `types` names its
+payload declaration in `events`. Field `type` strings in `mark` and `result` declarations
+refer to names in `types` or `states`.
 
 Sites are `path:line:col` relative to the working directory, or to `rdra.toml`'s directory under
 `--code`.

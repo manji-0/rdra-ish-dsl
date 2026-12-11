@@ -320,13 +320,25 @@ pub(crate) enum Commands {
         /// functions, and obligations with their model locations)
         #[arg(long, default_value = "code")]
         format: CodegenFormat,
+        /// With --format json: keep use cases reachable from this BUC; repeatable
+        #[arg(long, value_name = "ID")]
+        buc: Vec<String>,
+        /// With --format json: keep this use case; repeatable
+        #[arg(long, value_name = "ID")]
+        usecase: Vec<String>,
+        /// With --format json: keep this entity and the use cases that access it; repeatable
+        #[arg(long, value_name = "ID")]
+        entity: Vec<String>,
+        /// With --format json: keep this event's raisers and downstream use cases; repeatable
+        #[arg(long, value_name = "ID")]
+        event: Vec<String>,
         /// Write every file `[code.<lang>]` in rdra.toml names (the domain code, its
         /// traces, and the probe), with paths and sites relative to rdra.toml's directory
-        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing"])]
+        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing", "buc", "usecase", "entity", "event"])]
         code: bool,
         /// Write only the probe of each `[code.<lang>]` table that names one: the file that
         /// states the service implements every use case's contract (`check --code=build`)
-        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing", "code"])]
+        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing", "code", "buc", "usecase", "entity", "event"])]
         probe: bool,
         /// Write to this file instead of stdout
         #[arg(short, long)]
@@ -385,7 +397,7 @@ pub(crate) enum Commands {
         /// service (the model agrees with every step; exit 0), the generated core or the model
         /// port's store (the model disagrees with a step; exit 1), or neither (the case is
         /// outside the model; exit 1). The last line is `verdict: service|core|outside`
-        #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "verus", "adapter", "pbt", "allow_failing"])]
+        #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "verus", "adapter", "pbt", "allow_failing", "buc", "usecase", "entity", "event"])]
         replay: Option<PathBuf>,
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial
