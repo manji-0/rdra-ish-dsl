@@ -248,8 +248,8 @@ successor are printed after the assignments and `UNCHANGED`, which matters only 
 left-to-right evaluation, not for the meaning of the conjunction.
 
 **Effects [paper; read for the multi-target cases; the effect-order invariant enforced by the build].**
-`emit/tla/module.rs::effects` folds the effects into one `v' = [v EXCEPT …]` per written variable and
-`UNCHANGED` for the rest, and `core/explore/moves.rs::each_successor` applies them to a copy of the
+`emit/tla/module.rs::effects` folds the effects into one `v' = [v EXCEPT …]` per written variable, and
+`action` prints `UNCHANGED` for the rest, and `core/explore/moves.rs::each_successor` applies them to a copy of the
 pre-state. The fold is per `(var, param)`: the printer writes one
 `v' = [v EXCEPT ![p0] = …, ![p1] = …]` with the params in ascending order, and the native
 step writes by slot in effect order. If two params of one action bound one slot and both
@@ -276,8 +276,8 @@ carries `m = k` with `k` not `m`'s base. Case by case:
   (`CASE … OTHER -> prev` against "no change" to the copy). The printer's shortcut for one
   target under a `transitions` guard (`from_guarded`) writes the target unconditionally,
   which is equal because the guard holds the column at a source.
-- `Choose`: applied after every other effect in both (`\E v \in {...}` against forking
-  `choices` after the loop); a plain assignment does not override it in either, and a
+- `Choose`: applied after every other effect in both (`\E v \in {...}` against the forks
+  `Successor::fork` makes after the loop); a plain assignment does not override it in either, and a
   later `Choose` of the same slot replaces an earlier one in both.
 - `Transition` with some source that has two or more targets. The engines decide when to
   make a choice differently. Natively the choice depends on the *current* source: two or
