@@ -317,6 +317,7 @@ a model entity's column names are distinct (C4, for E1).
 - **Domains.** The value written by a literal assignment or a choice is taken as written: the
   built domain's size is not checked against it. C8 compares the written values with the
   encodings of the model's, which lie in the domains by C9, so an out-of-domain value would make
-  C8 fail.
+  C8 fail. For an Int column this reads the built Int range as `0..β.intMax`: the check does
+  not compare `T.intMax` with `β.intMax`, and the dump writes both from the run's one bound.
 - **Order and multiplicity.** Successors are compared as sets (`sameSet` in `actOk`), and edges
   by the action's name, not its index or binding.
