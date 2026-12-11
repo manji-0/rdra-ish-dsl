@@ -343,8 +343,10 @@ impl<'m> Builder<'m> {
     /// An action that writes one slot twice fails the build with `ConflictingEffects`
     /// (`Action::slots_written_twice`): the engines would not agree on its step. So does one
     /// whose two params can bind one slot and write one var there
-    /// (`TransitionSystem::shared_slot_writes`, Proposition T1's aliasing assumption). No
-    /// builder path makes either today; this keeps a future one from reaching the engines.
+    /// (`TransitionSystem::shared_slot_writes`, Proposition T1's aliasing assumption). A
+    /// model can reach the first: the corpus case `safety_created_set_beside_transitions`
+    /// writes one created slot by a guarded `sets` and by `transitions`. This check turns
+    /// either into an error before an engine runs.
     fn one_write_per_slot(&mut self) {
         let ts = &self.ts;
         let found: Vec<(String, VarId, Site, Vec<EntityKey>)> = (ts.actions.iter())

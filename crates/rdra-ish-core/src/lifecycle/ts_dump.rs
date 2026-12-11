@@ -2,9 +2,9 @@
 //! start, every entity's slots and vars, and every action's params, guards and effects as
 //! `lifecycle/types.rs` holds them. The JSON is the one Lean's derived `FromJson` reads for
 //! the model of the built system in `proofs/lean/RdraIsh/Deep/Built.lean`, which
-//! `lake exe deep-compile-check` compares with what `Deep/Compile.lean` compiles from the
-//! model (docs/design/lean-deep-compile.md). Ids are indices: an entity by `EntId::index`, a
-//! var by `VarId::index`, an action by its index.
+//! `lake exe deep-compile-check` replays by the Lean model of the explorer's step and holds to
+//! the model by the local checks of `Deep/Local*.lean` (docs/design/lean-deep-compile.md). Ids are indices:
+//! an entity by `EntId::index`, a var by `VarId::index`, an action by its index.
 
 use serde_json::{json, Value as Json};
 

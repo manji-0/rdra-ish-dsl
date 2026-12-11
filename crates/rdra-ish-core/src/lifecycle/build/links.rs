@@ -53,8 +53,8 @@ impl<'m> Builder<'m> {
     /// param, so a child created under two keys to one parent the action does not write may
     /// point at two rows. A parent the action writes binds only the keys
     /// [`Self::written_parent_key`] gives it; every other key is bound as if the action did
-    /// not write the parent, and several keys none of which a `.by` names are
-    /// `AmbiguousOwnerLink`.
+    /// not write the parent, and several keys none of which a `.by` or a `links` of the use case
+    /// names are `AmbiguousOwnerLink`.
     pub(super) fn owner_bindings(
         &mut self,
         uc: UseCaseKey,
@@ -211,13 +211,13 @@ impl<'m> Builder<'m> {
         }
     }
 
-    /// Which key joins a row of `fk`'s parent that the use case writes to a child it writes
-    /// (#76): `Join::Key(fk)` for the one key from that child to that parent, or, among
+    /// Which key joins a row of `fk`'s parent that the use case writes to a child it writes:
+    /// `Join::Key(fk)` for the one key from that child to that parent, or, among
     /// several, when a `.by` of the use case's `holds` guards (the body's or an `.along` hop's)
     /// or of its copies names `fk`, or a `links` of the use case follows it, so `.by` names the
-    /// same row as elsewhere; `Join::Key` of another key when a `.by` names only others;
-    /// `Join::Ambiguous` when no `.by` names any of them, which is `AmbiguousOwnerLink` as for
-    /// any other join.
+    /// same row as elsewhere; `Join::Key` of another key when only others are named that way;
+    /// `Join::Ambiguous` when none of them is, which is `AmbiguousOwnerLink` as for any other
+    /// join.
     fn written_parent_key(&self, uc: UseCaseKey, fk: FkId) -> Join {
         let model = self.model;
         let key = model.foreign_key(fk);
@@ -267,7 +267,7 @@ impl<'m> Builder<'m> {
     }
 
     /// `AmbiguousOwnerLink` for a parent the use case writes that several keys join to a
-    /// child it writes, none of which a `.by` of the use case names. The statement is the
+    /// child it writes, none of which a `.by` or a `links` of the use case names. The statement is the
     /// first `holds` body applied to the use case that compares the parent, else its first
     /// copy from the parent, with `.role(<first role>)` as the rewrite; a use case with neither
     /// is told where a `.by` can go.

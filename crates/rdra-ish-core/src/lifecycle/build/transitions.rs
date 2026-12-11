@@ -86,7 +86,8 @@ impl Builder<'_> {
         }
     }
 
-    /// One successor guard per column with a `.when(Cond)` arm or chosen value: the step takes
+    /// One successor guard per `Transition` or `Choose` effect (a column of one param) with a
+    /// `.when(Cond)` arm or chosen value: the step takes
     /// an arm whose guard held on the pre-state, `\/ (col = from /\ col' = to /\ guard)` over
     /// the `transitions` arms, `\/ (col' = v /\ guard)` over the `chooses` values (an unguarded
     /// arm's or value's guard is true). It filters the choice the `Transition` or `Choose`

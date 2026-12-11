@@ -937,7 +937,8 @@ fn format_source_keeps(shard: usize, of: usize) {
     };
     // As a multiset: a comment inside an item that prints on several lines goes above the
     // item, ahead of one that trails its first line (`format.rs::place_comment`), so the order
-    // of the two can change. `tests/fmt_samples.rs` checks the order on the sample files.
+    // of the two can change. `tests/fmt_samples.rs` compares the sample files' comments sorted too,
+    // so no test here or there checks their order.
     let comments_of = |ast: &Ast| -> Vec<String> {
         let mut texts: Vec<String> = ast
             .comments

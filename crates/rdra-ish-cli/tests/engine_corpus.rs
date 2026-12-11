@@ -1481,8 +1481,8 @@ const REFUSED: usize = 0;
 
 /// Every reduced cone of the corpus refines its reduction under TLC: each reached state of
 /// the cone unreduced maps to a class, its key being a state the extended sub-lifecycle
-/// reaches, and each step to a step of the reduced cone or a stutter of it (claims A8 and
-/// T19 of docs/theory/claims.md). TLC explores the unreduced cone with its own semantics,
+/// reaches, and each step to a step of the reduced cone or a stutter of it (claim A8
+/// of docs/theory/claims.md). TLC explores the unreduced cone with its own semantics,
 /// so the check shares no code with the reducer but the class table. A cone the table
 /// cannot list is refused with its reason, and the counts are pinned so the test cannot go
 /// empty. The prefix keeps it out of the debug `test` step (scripts/diff-test.sh).

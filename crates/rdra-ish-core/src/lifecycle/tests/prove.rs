@@ -39,7 +39,7 @@ forbidden(Door, state == open)
 /// `Door` the base value `present`, which the encoding gives the `nil` row too, while the
 /// declarations say `nil` is never a row. The explorer starts every pre-existing row present
 /// whatever the base, so it runs as before; the prover's initial states are empty. Then no
-/// rule is proved, and the verdict says why. On main the false rule was `proved`.
+/// rule is proved, and the verdict says why.
 #[test]
 fn a_contradictory_premise_proves_no_rule() {
     let Some(z3) = z3() else { return };

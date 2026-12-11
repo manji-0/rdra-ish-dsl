@@ -4,8 +4,9 @@ import RdraIsh.Reduction
 # The stability certificate of the partition (cones.md, "On (B1)–(B3)")
 
 `Classes::of_graph` certifies the partition of a run of `X` before the reduction uses it,
-with `partition/reference.rs::stable`. This file models that check as the code computes it
-and proves that a partition that passes it is `Stable` (Reduction.lean), with the
+with `partition/certificate.rs::stable`, whose verdict a test or `shadow` build holds to that of
+its twin `partition/reference.rs::stable`. This file models the check as the twin computes it
+(one sweep of `stuttering_blocks`) and proves that a partition that passes it is `Stable` (Reduction.lean), with the
 representative `of_graph` takes: the first state of each block. The converse holds too: a
 partition `Stable` on a complete run passes the check.
 
@@ -86,7 +87,8 @@ inductive Marked (E : List (Nat × Nat)) (blk : Nat → Nat) (sp : Nat) : Nat �
 def first (blk : Nat → Nat) (n b : Nat) : Nat :=
   ((List.range n).find? (fun i => blk i == b)).getD 0
 
-/-- `partition/reference.rs::stable`, the certificate of the partition `blk`. -/
+/-- The certificate of the partition `blk`, as `partition/reference.rs::stable` computes it
+(`partition/certificate.rs::stable` gives its verdict). -/
 structure Cert (R : ExplRun S I L) (blk : Nat → Nat) : Prop where
   /-- (B1): a block lies inside one label. -/
   b1 : ∀ {i j}, i < R.n → j < R.n → blk i = blk j → R.initial i = R.initial j
@@ -178,7 +180,7 @@ theorem marked_iff (hC : Complete X obs R) {x : S × I} (hx : X.Reach x) (sp : N
     exact marked_of_path hC hne hzn hz hp hx
 
 /-- **The certificate gives (B1)–(B3).** On a complete run of `X`, a partition that passes
-`partition/reference.rs::stable` is `Stable`, with the first state of each block as its
+the certificate (`partition/reference.rs::stable`, which `partition/certificate.rs::stable` agrees with) is `Stable`, with the first state of each block as its
 representative. -/
 theorem stable_of_cert (hC : Complete X obs R) (hc : Cert R blk) :
     Stable X obs (blockOf R blk) (repOf R blk) where
