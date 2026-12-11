@@ -20,20 +20,6 @@ relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proo
 the repository root. The Lean proof
 follows the lemmas below one for one (the table at the end).
 
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The split](#the-split)
-4. [The encoding and the invariant](#the-encoding-and-the-invariant)
-5. [The built side: one binding](#the-built-side-one-binding)
-6. [The model side: one two-row step](#the-model-side-one-two-row-step)
-7. [Each part at one binding](#each-part-at-one-binding)
-8. [The steps of one action](#the-steps-of-one-action)
-9. [The theorem](#the-theorem)
-10. [The Lean proof](#the-lean-proof)
-11. [What the proof assumes](#what-the-proof-assumes)
-
 ## The objects
 
 **The model.** `M : Model` and the bound `β` are as in `Core₀`; `m = β.intMax`. An action `a`

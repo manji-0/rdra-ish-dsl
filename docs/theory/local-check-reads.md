@@ -19,21 +19,6 @@ with `proofs/` is from the repository root. The structure follows
 [local-check.md](./local-check.md), the proof for `Core₀`. The results of `Core₁` are proved in
 [local-check-keys.md](./local-check-keys.md) and cited here by their Lean names.
 
-## Contents
-
-1. [The objects](#the-objects)
-2. [What the check establishes](#what-the-check-establishes)
-3. [The reduction](#the-reduction)
-4. [The encoding and the invariant](#the-encoding-and-the-invariant)
-5. [One row of another entity](#one-row-of-another-entity)
-6. [Quantifiers](#quantifiers)
-7. [Reads of other rows](#reads-of-other-rows)
-8. [The steps of the model](#the-steps-of-the-model)
-9. [One action](#one-action)
-10. [The theorem](#the-theorem)
-11. [The Lean proof](#the-lean-proof)
-12. [What the proof assumes](#what-the-proof-assumes)
-
 ## The objects
 
 **The model and the built system.** `M`, `β`, `m = β.intMax`, `T`, `ι`, `ν`, `getV` and the

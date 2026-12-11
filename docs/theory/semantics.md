@@ -162,10 +162,7 @@ expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)
 *Choice.* Two points follow the code (`build/naming.rs::Named` and
 `build/vars.rs::Builder::column_var`), because the notes say only
 that such a column "exists when something names it". First, which columns are read as a
-number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. An
-`==` or `!=` between two Int-like columns in a temporal property reads both as numbers, as
-in a rule (`tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`, under claim
-F4 of [frontend.md](./frontend.md#f4-a-column-a-rule-reads-has-a-variable)). The reference interpreter (`crates/rdra-ish-core/src/semref/`) shares this
+number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. The reference interpreter (`crates/rdra-ish-core/src/semref/`) shares this
 reading with the build, so claim I1 has no independent evidence for it.
 
 *Implemented by* `lifecycle::types::VarKind`, `Domain`, `Domain::size`, and
@@ -816,9 +813,7 @@ the symmetry scan reads no row id in it.
 The verdict a property is meant to have is the one under `WfNext`. The exported `Spec`
 conjoins `WF_vars(Next)` whenever the model has an `eventually` or `leads_to`, and `P` is
 printed as `Fair_P ⇒ (…)`. `Plain` is a stronger requirement (more behaviors). So `ok` under
-`Plain` implies `ok` under `WfNext`, and a counterexample under `WfNext` is one under `Plain`.
-`formal-verification.md`, "Temporal properties on a cone", uses exactly these two
-implications to order its three runs. Theme (c) states how the native checker decides each
+`Plain` implies `ok` under `WfNext`, and a counterexample under `WfNext` is one under `Plain`. Theme (c) states how the native checker decides each
 run (`ComponentRun::decide_liveness`).
 
 <a id="d22"></a>**D22 (Recoverability).** `can_reach(g)` holds iff
@@ -904,30 +899,8 @@ cycle whose steps change the column's cone, and `cli/tests/engine_equivalence.rs
 
 ---
 
-## Prose that differs from the definitions
-
-Each row is a place where modeler-facing prose or a code comment differs from D1 to D25, with
-how the two relate. In each case the definition follows the code. A departure of
-the code from the definitions is a different matter: claim [I1](./claims.md#0-the-build)
-covers it. None of these rows is a soundness problem by itself.
-
-| # | Prose | Definition and code | Status |
-|---|---|---|---|
-| S1 | The doc comments of `crates/rdra-ish-core/src/model/constraints.rs::TemporalFormula::Eventually` and `::LeadsTo` give `<>expr` and `p ~> q`. | D21: `□(present ∧ link ⇒ ◇x)` per binding (`lasso.rs::fails_at`, `explore/liveness.rs::liveness_search`). | `language-reference.md`, "Temporal path properties", and `formal-verification.md`, "Mapping", state the code's form: `eventually(expr)` is `[](present => <>expr)` and `leads_to(p, q)` is `(present /\ p) ~> q`. |
-| S2 | `state-derivation.md`, "Variables": Int columns range over `0..5`. | D2: `[m+1]`, with `m` from `--int-range-max`; 5 is only the default. | The language reference and state-derivation.md, "Bounds", mention `--int-range-max`. Listed so that theme writers quote `m`, not 5. |
-
 ## Remarks on the definitions
 
-- **Operands on absent rows.** D21 reads `goal` on a slot whatever its existence (D22 does
-  not: its path, goal state included, keeps the row present), and D8 resets a deleted slot's
-  columns to base. So `eventually(Order.status == draft)`, with `draft` the base value, is met
-  by deleting the order. TLC reads the TLA+ formula the same way (`[](present => <>x)`), so
-  the engines agree. language-reference.md, "Temporal path properties", says so, with an
-  example each way and how to state a goal a delete does not meet. `.present()` (D21) states
-  such a goal per property.
-- **Initial states are not assumed to satisfy anything.** D4 makes the initial set a product.
-  That includes N:1 owners of pre-existing children under a created parent that is still
-  absent (`PreExistingChildOfCreatedParent`).
 - **Lowest-slot creation is a symmetry choice.** D7 creates in index order. The TLA+ module
   does the same (`FirstAbsent`). The z3 encoding lets a creation take any absent row
   (`formal-verification.md`, "Proofs for any number of rows"), which only adds steps.
