@@ -995,7 +995,8 @@ still.
 [native-temporal-verification.md, "Migration"](../design/native-temporal-verification.md#migration)
 asks in item 2 for `verify --with-tlc` on every root of `samples.txt` with no disagreement.
 CI's `--with-tlc` step (`formal-verify`) covers the six roots of `scripts/tlc-roots.txt` and
-the flagged header lines; the other roots meet TLC only through `engine_equivalence`. Item 3
+the flagged header lines; the other roots meet TLC through `engine_equivalence`, and a few formal-verification roots also
+through the `verify --with-tlc` runs of `cli/tests/verify_cli.rs` and `cli/tests/verify_json_cli.rs`. Item 3
 (`scripts/reduction-diff.py` with TLC on seeds `0:2000` at 2 and 3 instances) runs in no workflow, and
 `.github/workflows/release.yml` runs no `verify`.
 

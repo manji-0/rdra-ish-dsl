@@ -2964,8 +2964,8 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   parameters, guards, effects and key are equal (`reduce/extended.rs`). The part of
   `local_`, `shape` and `new_writes` that ties the slot model to the code's actions is read too.
   The nested case of Lemma 6 and Theorem A8 is sketched. Lemma 6's fold half is checked against the cone's step relation on the
-  samples, the corpus, the built models and the random models of `scripts/reduction-diff.py lemma6`
-  (`reduce/lemma6.rs::check`); its parameter matrix is checked cell by cell on
+  samples, the corpus and the random models of `scripts/reduction-diff.py lemma6`
+  (`reduce/lemma6.rs::check`), and on the built models (`core/tests/reduce.rs`); its parameter matrix is checked cell by cell on
   built models, with three reachable cells that no model fills; and its parameters on a stub
   also on two corpus cases. Among those verdicts are the printed `ok` of a property's `Plain` run (A5.1) and of a
   property on a cone that frees slots or leaves a mark out (A6).
