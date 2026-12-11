@@ -83,6 +83,15 @@ entity Order "Order" {
   paid: Bool @default(false)
 }
 
+usecase Approve "Approve"
+usecase Reprice "Reprice"
+transitions(Approve, Order.status, draft -> approved)
+sets(Reprice, Order.amount == 3)
+
+condition Draft "Draft"
+holds(Draft, Order.status == draft)
+applies_to(Draft, Reprice)
+
 property CancelledStaysCancelled
   stable(Order.status == cancelled)
 
@@ -96,6 +105,9 @@ property ShippedAfterPaid
 - `stable` and `unchanged` fail at a step, `precedes` at a state; the trace has no loop.
 - `after(UC).assert` reads only the steps of `UC`. `stable` and `unchanged` read every
   step, so they catch another use case that rewrites the column.
+- An `unchanged` column needs a value the lifecycle tracks: an `Int` column that nothing
+  writes or compares as a number is `UnsupportedComparison`. Here the `Draft` guard keeps `Reprice` off an approved order;
+  without it, `AmountKeptOnceApproved` fails at the step that reprices one.
 - `unchanged` without `.when` means the columns never change while the row is present.
   `.when` anywhere else in the chain is `UnknownChainMethod`.
 
