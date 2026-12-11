@@ -142,8 +142,12 @@ variation column only such lines mention is read by nothing, and has no variable
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number,
 a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
-published entity. A rule, a condition or a property that compares such a column is a build
-error: `UnsupportedComparison`, or `DerivedColumnRead` for an arithmetic `@derived` column. A
+published entity. A rule, a condition or a property that compares a String or Int-like
+column with no variable is the build error `UnsupportedComparison`, and one that reads an
+arithmetic `@derived` column is `DerivedColumnRead`. A rule (`forbidden`, `invariant`,
+`required`, `exclusive`), a `holds` or an `after` that reads a published entity does not load
+(`PublishedEntityReadByOwner`), a property that reads one is `UnsupportedComparison`, and a copy
+from one is `UnboundCopySource`. A
 foreign-key column is read through its relate's owner instead: a comparison of it with `null`
 or `present` reads whether the owner links it (null exactly where an optional owner is
 unlinked), a comparison with a value is `UnsupportedComparison`, and `unchanged` of it reads
@@ -151,7 +155,7 @@ the owner, so a relink changes it; a key to a parent with no lifecycle state is
 `UnsupportedComparison` in all three. `unchanged` of a String or Int-like column with no
 variable holds, since no step writes it, except where a `drives` comparison reads the column,
 which is `UnsupportedComparison`; `unchanged` of a column of a published entity is
-`UnsupportedComparison`, as any read of it is; and an `unchanged` of a `@derived` column is
+`UnsupportedComparison`, as any property's read of it is; and an `unchanged` of a `@derived` column is
 refused when the model loads. A predicate that reads a Bool `@derived` column reads its defining
 expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
 
