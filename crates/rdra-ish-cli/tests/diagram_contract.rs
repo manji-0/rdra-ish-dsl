@@ -1267,6 +1267,27 @@ fn a_sequence_diagram_of_a_buc_plays_its_use_cases_in_one_diagram() {
     assert!(played > 10, "only {played} use cases played");
 }
 
+#[test]
+fn event_and_sequence_diagrams_keep_the_event_scope_contract() {
+    let root = "samples/clinic-ops";
+    let args = ["--event", "EvBillCalculated"];
+    let event = diagram_with(root, "event", &args);
+    parse_flowchart("event", &event).unwrap_or_else(|why| panic!("{why}\n{event}"));
+    assert!(event.starts_with("%% rdra-ish diagram=event scope=event:EvBillCalculated "));
+
+    let sequence = diagram_with(root, "sequence", &args);
+    let participants = parse_sequence(&sequence, "event:EvBillCalculated")
+        .unwrap_or_else(|why| panic!("{why}\n{sequence}"));
+    let graph = diagram_with(root, "rdra", &args);
+    let graph = parse_flowchart("rdra", &graph).unwrap();
+    for participant in participants {
+        assert!(
+            graph.nodes.contains_key(&participant),
+            "{participant}\n{sequence}"
+        );
+    }
+}
+
 /// One use case that moves through three screens (a store-restock model, built as in the
 /// incremental-order walkthrough).
 const NAVIGATING: &str = r#"

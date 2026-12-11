@@ -374,12 +374,35 @@ impl Builder<'_> {
                     TemporalRhs::Column { entity: rk, column } => {
                         let rk = *rk;
                         let rat = Self::bind(binding, rk);
+                        let ordered = !matches!(op, CmpOp::Eq | CmpOp::Ne);
                         match (
                             self.read_slot(ek, &atom.column, at, site),
                             self.read_slot(rk, column, rat, site),
                         ) {
-                            (Some(l), Some(r)) => columns_cmp(l, op, r),
-                            _ => Pred::False,
+                            (Some(l), Some(r))
+                                if (l.1.is_numeric() && r.1.is_numeric())
+                                    || (!ordered && l.1.compares_with(&r.1)) =>
+                            {
+                                columns_cmp(l, op, r)
+                            }
+                            _ => {
+                                self.diag(
+                                    vec![ek, rk],
+                                    StateDiag::UnsupportedComparison {
+                                        comparison: format!(
+                                            "property {property}: {}.{} {} {}.{column}",
+                                            self.model.entities[ek].id,
+                                            atom.column,
+                                            atom.op.as_str(),
+                                            self.model.entities[rk].id,
+                                        ),
+                                        reason: "operands are not both Int-typed or of one domain"
+                                            .to_string(),
+                                        site: site.clone(),
+                                    },
+                                );
+                                Pred::False
+                            }
                         }
                     }
                     TemporalRhs::Value(_) => Pred::False,

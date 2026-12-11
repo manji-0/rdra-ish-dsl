@@ -19,6 +19,8 @@ rdra-ish check src/ --entity <EntityId>
 rdra-ish check src/ --actor <ActorId>
 rdra-ish states src/ --entity <EntityId>
 rdra-ish states src/ --format json --entity <EntityId>
+rdra-ish states src/ --screen <ScreenId>
+rdra-ish states src/ --screens --format json
 rdra-ish diagram src/ --kind state --format mermaid --buc <BucId>
 ```
 
@@ -53,6 +55,70 @@ Entity: Order (注文)
 `TERMINAL`: a use case deletes the row there, or nothing moves it. `VIA`: the
 `BUC/use case` pairs on some path to it. A missing combination is a design question, not a
 defect. `--format json` adds a shortest witness path per pattern.
+
+## Screen states and actions
+
+<!-- derived-from ../../../docs/cli-reference.md#screen-states-and-actions -->
+
+`states --screen <ScreenId>` (repeatable) or `--screens` (every screen) projects the
+lifecycle onto a screen. It answers what the screen can show and which of its actions a user
+can take in each reachable state. It projects reachable states and verifies nothing: use
+`check` for the model's rules.
+
+- The screen shows the entities in its `shows` and `maps_field`. When neither names an
+  entity, it shows the entities its bound use cases read or write, through an invoked API
+  too. A use case is bound by `displays(UC, Screen)` or by `.via(UC)` on a navigation out of
+  the screen.
+- A pattern is one combination of the displayed state columns, the existence of each
+  displayed row (`Entity.@exists` is `absent`, `present`, or `deleted`), and the run marks
+  and tracked events the bound use cases read or write. Each screen is explored on its own,
+  within the `bounds:` line.
+- A bound use case is enabled in a pattern when it has a move in some reached state with
+  that pattern. `active_steps` names the steps that move, one per step of a split use case.
+  A read-only use case is enabled when an entity it reads is present, or when it reads no
+  modeled entity.
+- A disabled use case lists its blockers, the failed preconditions and guards in the first
+  state that reached the pattern: `entity_absent` (entity), `target_bound_reached` (entity),
+  `state_mismatch` (entity, column, expected, actual), `condition_failed` (condition, label,
+  formula), `missing_trigger` (event), `in_flight_mark` (step, detail), or `guard_failed`
+  (detail).
+- Each pattern has a witness, a shortest path of use cases to its first state.
+- A pattern is terminal when no state with it can leave by a transition or navigate to
+  another screen. In a truncated result, a pattern without a way out is not proven
+  terminal.
+
+`--screen` and `--entity` are refused together. The BUC, actor, and `--without-*` scopes
+apply. An unknown screen, or `--screens` on a model without screens, exits 1. Two rows of a
+payment result screen, trimmed to the columns that change:
+
+```text
+  # | State | Initial | Terminal | Enabled | Blocked | Witness
+  3 | Order.status=awaiting_capture, Payment.status=pending | false | false | AuthorizePayment [AuthorizePayment]; Capture [Capture]; RefundPayment [RefundPayment] |  | PlaceOrder -> InputPaymentInfo
+  4 | Order.status=cancelled, Payment.status=pending | false | false | AuthorizePayment [AuthorizePayment]; RefundPayment [RefundPayment] | Capture [state_mismatch: Order.status is cancelled, expected awaiting_capture] | PlaceOrder -> InputPaymentInfo -> Cancel
+```
+
+Row 4 says `Capture` is blocked once the order is cancelled, and names the column and the
+value that block it. Compare each blocked action with what the business expects the screen
+to offer in that state.
+
+| Format | Shape |
+|---|---|
+| `table` | The axes, then one row per pattern: enabled use cases with their steps, blocked use cases with their blockers, and the witness. |
+| `csv` | One row per screen, pattern, and bound use case: `screen_id`, `screen_label`, `pattern_idx`, `usecase_id`, `state_summary`, `is_initial`, `is_terminal`, `enabled`, `active_steps`, `navigates_to`, `blocked_by`, `witness`. |
+| `json` | `format` is "rdra-ish screen-states json 1", with `generator`, `model` (`inputs`, `hash`), `bounds`, `scope` (`null` when unscoped), and `screens` sorted by screen id. |
+
+In JSON, each screen holds `screen_id`, `screen_label`, `entities`, `fields`, `navigations`,
+`axes`, `states`, `truncated`, and `diagnostics`. Each state holds `idx`, `values` (keyed
+`Entity.column`, `Entity.@exists`, `run_mark:<UseCase>:<step>`, or `event:<Event>`),
+`is_initial`, `is_terminal`, `witness` (`start` and `steps`, as the entity view's witness),
+and `actions`. Each action holds `usecase_id`, `usecase_label`, `actors`, `read_only`,
+`enabled`, `active_steps`, `navigates_to`, and `blocked_by`, each blocker a `kind` with the
+details listed above. The top-level `model.hash` matches `verify --format json`'s
+`model.hash` and `codegen --format json`'s `model_hash`.
+
+The exit code is 1 when an error finding is present, in every format. A capped run still
+prints its partial report, marked `truncated`, with `PatternCapReached` or
+`StateCapReached`.
 
 ## Reading findings
 

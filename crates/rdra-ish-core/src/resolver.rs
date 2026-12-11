@@ -1,6 +1,8 @@
 use crate::diagnostics::{Diagnostic, RdraError};
 use crate::location::{LocatedSpan, SourceId};
-use crate::model::SemanticModel;
+use crate::model::{
+    CombinesTarget, EventKey, NodeRef, RelKind, Relation, SemanticModel, UseCaseKey,
+};
 use crate::parallel::{in_parallel, jobs};
 use petgraph::algo::tarjan_scc;
 use petgraph::graph::{DiGraph, NodeIndex};
@@ -483,6 +485,305 @@ fn name_missing_imports(model: &SemanticModel, diags: &mut [Diagnostic]) {
         if hinted.insert((at.source_id, module.to_string())) {
             *import = Some(module.to_string());
         }
+    }
+}
+
+/// Return the union of the causal chains starting at the named events, with the
+/// model elements those chains touch. Unknown ids add nothing.
+pub fn reachable_from_events(model: &SemanticModel, event_ids: &[String]) -> HashSet<NodeRef> {
+    reachable_from_event_keys(model, event_keys(model, event_ids))
+}
+
+/// Return the causal chains starting at `events`, with their diagram context.
+/// A BUC reached as context does not start its other use cases, and `relate`
+/// edges do not expand the chain.
+pub fn reachable_from_event_keys(
+    model: &SemanticModel,
+    events: impl IntoIterator<Item = EventKey>,
+) -> HashSet<NodeRef> {
+    let graph = EventChainGraph::new(model);
+    let (mut nodes, use_cases) = graph.walk(events);
+    graph.add_context(&mut nodes, &use_cases);
+    nodes
+}
+
+/// The use case keys of the named event chains: direct raisers first, then each
+/// trigger wave, sorted by id within a wave. Each use case appears once.
+pub fn event_chain_use_case_keys(model: &SemanticModel, event_ids: &[String]) -> Vec<UseCaseKey> {
+    EventChainGraph::new(model)
+        .walk(event_keys(model, event_ids))
+        .1
+}
+
+/// The use case ids of the named event chains: direct raisers first, then each
+/// trigger wave, sorted by id within a wave. Each use case appears once.
+pub fn event_chain_use_cases(model: &SemanticModel, event_ids: &[String]) -> Vec<String> {
+    event_chain_use_case_keys(model, event_ids)
+        .into_iter()
+        .map(|key| model.use_cases[key].id.clone())
+        .collect()
+}
+
+fn event_keys<'a>(
+    model: &'a SemanticModel,
+    ids: &'a [String],
+) -> impl Iterator<Item = EventKey> + 'a {
+    ids.iter().filter_map(|id| {
+        let NodeRef::Event(key) = model.symbols.lookup_qualified(&Kind::Event, id)? else {
+            return None;
+        };
+        Some(*key)
+    })
+}
+
+struct EventChainGraph<'a> {
+    model: &'a SemanticModel,
+    outgoing: HashMap<&'a NodeRef, Vec<&'a Relation>>,
+    incoming: HashMap<&'a NodeRef, Vec<&'a Relation>>,
+    navigation: HashMap<UseCaseKey, Vec<&'a Relation>>,
+}
+
+impl<'a> EventChainGraph<'a> {
+    fn new(model: &'a SemanticModel) -> Self {
+        let mut graph = Self {
+            model,
+            outgoing: HashMap::new(),
+            incoming: HashMap::new(),
+            navigation: HashMap::new(),
+        };
+        for rel in &model.relations {
+            graph.outgoing.entry(&rel.from).or_default().push(rel);
+            graph.incoming.entry(&rel.to).or_default().push(rel);
+            if let (RelKind::Navigates, Some(NodeRef::UseCase(key))) = (&rel.kind, &rel.via) {
+                graph.navigation.entry(*key).or_default().push(rel);
+            }
+        }
+        graph
+    }
+
+    fn outgoing(&self, node: &NodeRef) -> impl Iterator<Item = &'a Relation> + '_ {
+        self.outgoing.get(node).into_iter().flatten().copied()
+    }
+
+    fn incoming(&self, node: &NodeRef) -> impl Iterator<Item = &'a Relation> + '_ {
+        self.incoming.get(node).into_iter().flatten().copied()
+    }
+
+    fn walk(
+        &self,
+        events: impl IntoIterator<Item = EventKey>,
+    ) -> (HashSet<NodeRef>, Vec<UseCaseKey>) {
+        let mut events: HashSet<_> = events.into_iter().map(NodeRef::Event).collect();
+        let mut nodes = HashSet::new();
+        let mut ordered = Vec::new();
+        for event in &events {
+            for rel in self.incoming(event).filter(|r| r.kind == RelKind::Raises) {
+                match rel.from {
+                    NodeRef::UseCase(key) if nodes.insert(rel.from.clone()) => ordered.push(key),
+                    NodeRef::ExtSystem(_) => {
+                        nodes.insert(rel.from.clone());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ordered.sort_unstable_by_key(|key| &self.model.use_cases[*key].id);
+
+        let mut triggered = HashSet::new();
+        let mut wave = Vec::new();
+        while !events.is_empty() {
+            for event in events.drain() {
+                if !nodes.insert(event.clone()) {
+                    continue;
+                }
+                for rel in self
+                    .outgoing(&event)
+                    .filter(|r| r.kind == RelKind::Triggers)
+                {
+                    match rel.to {
+                        NodeRef::UseCase(key) => wave.push(key),
+                        NodeRef::Buc(_) => {
+                            self.expand_triggered_buc(&rel.to, &mut nodes, &mut wave)
+                        }
+                        NodeRef::ExtSystem(_) => {
+                            nodes.insert(rel.to.clone());
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            wave.sort_unstable_by_key(|key| &self.model.use_cases[*key].id);
+            for key in wave.drain(..) {
+                if !triggered.insert(key) {
+                    continue;
+                }
+                let uc = NodeRef::UseCase(key);
+                events.extend(
+                    self.outgoing(&uc)
+                        .filter(|rel| rel.kind == RelKind::Raises)
+                        .map(|rel| rel.to.clone()),
+                );
+                if nodes.insert(uc) {
+                    ordered.push(key);
+                }
+            }
+        }
+        (nodes, ordered)
+    }
+
+    fn expand_triggered_buc(
+        &self,
+        buc: &NodeRef,
+        nodes: &mut HashSet<NodeRef>,
+        wave: &mut Vec<UseCaseKey>,
+    ) {
+        let mut pending = vec![buc.clone()];
+        while let Some(parent) = pending.pop() {
+            if !nodes.insert(parent.clone()) {
+                continue;
+            }
+            for rel in self.outgoing(&parent) {
+                match (&parent, &rel.kind, &rel.to) {
+                    (NodeRef::Buc(_), RelKind::Contains, NodeRef::Flow(_))
+                    | (NodeRef::Flow(_), RelKind::Contains, NodeRef::Step(_)) => {
+                        pending.push(rel.to.clone());
+                    }
+                    (NodeRef::Buc(_), RelKind::Contains, NodeRef::UseCase(key))
+                    | (NodeRef::Step(_), RelKind::Covers, NodeRef::UseCase(key)) => wave.push(*key),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn add_context(&self, nodes: &mut HashSet<NodeRef>, use_cases: &[UseCaseKey]) {
+        let mut pending: Vec<_> = nodes.iter().cloned().collect();
+        for key in use_cases {
+            for rel in self.navigation.get(key).into_iter().flatten() {
+                pending.extend(
+                    [rel.from.clone(), rel.to.clone()]
+                        .into_iter()
+                        .filter(|n| nodes.insert(n.clone())),
+                );
+            }
+        }
+        while let Some(node) = pending.pop() {
+            for rel in self.outgoing(&node) {
+                if matches!(
+                    (&rel.kind, &node),
+                    (
+                        RelKind::Reads
+                            | RelKind::Creates
+                            | RelKind::Updates
+                            | RelKind::Deletes
+                            | RelKind::RequiresMedium
+                            | RelKind::RequiresPermission,
+                        NodeRef::UseCase(_) | NodeRef::Api(_)
+                    ) | (RelKind::Displays | RelKind::Invokes, NodeRef::UseCase(_))
+                        | (RelKind::Contains | RelKind::Shows, NodeRef::Screen(_))
+                        | (RelKind::MapsField, NodeRef::Field(_))
+                        | (
+                            RelKind::Request | RelKind::Response | RelKind::ErrorResponse,
+                            NodeRef::Api(_)
+                        )
+                ) && nodes.insert(rel.to.clone())
+                {
+                    pending.push(rel.to.clone());
+                }
+            }
+        }
+
+        let mut upward: Vec<_> = use_cases.iter().copied().map(NodeRef::UseCase).collect();
+        let mut ancestors = HashSet::new();
+        while let Some(member) = upward.pop() {
+            for rel in self.incoming(&member) {
+                let is_container = matches!(
+                    (&rel.from, &rel.kind, &member),
+                    (
+                        NodeRef::Buc(_),
+                        RelKind::Contains,
+                        NodeRef::UseCase(_) | NodeRef::Flow(_)
+                    ) | (NodeRef::Flow(_), RelKind::Contains, NodeRef::Step(_))
+                        | (NodeRef::Step(_), RelKind::Covers, NodeRef::UseCase(_))
+                );
+                if is_container && ancestors.insert(rel.from.clone()) {
+                    upward.push(rel.from.clone());
+                }
+            }
+        }
+        for ancestor in &ancestors {
+            if matches!(ancestor, NodeRef::Buc(_)) {
+                for rel in self
+                    .outgoing(ancestor)
+                    .filter(|r| r.kind == RelKind::Belongs)
+                {
+                    nodes.insert(rel.to.clone());
+                }
+            }
+        }
+        nodes.extend(ancestors);
+
+        let model = self.model;
+        let implicit_writes = model
+            .column_effects
+            .iter()
+            .map(|e| (e.origin, e.entity))
+            .chain(model.column_choices.iter().map(|c| (c.origin, c.entity)))
+            .chain(model.links.iter().map(|l| (l.origin, l.child)))
+            .chain(
+                model
+                    .proposition_effects
+                    .iter()
+                    .map(|e| (e.origin, e.entity)),
+            );
+        for (origin, entity) in implicit_writes {
+            if nodes.contains(&NodeRef::UseCase(origin)) {
+                nodes.insert(NodeRef::Entity(entity));
+            }
+        }
+
+        for transition in &self.model.state_transitions {
+            if nodes.contains(&NodeRef::UseCase(transition.usecase)) {
+                nodes.insert(NodeRef::Entity(transition.entity));
+                nodes.extend(
+                    [&transition.from, &transition.to]
+                        .into_iter()
+                        .filter_map(|value| {
+                            crate::state_key(
+                                self.model,
+                                transition.entity,
+                                &transition.column,
+                                value,
+                            )
+                        })
+                        .map(NodeRef::State),
+                );
+            }
+        }
+        let mut boundaries = HashSet::new();
+        for rel in &self.model.relations {
+            if !nodes.contains(&rel.to) {
+                continue;
+            }
+            match (&rel.kind, &rel.from) {
+                (RelKind::Performs, NodeRef::Actor(_)) | (RelKind::Triggers, NodeRef::Timer(_)) => {
+                    boundaries.insert(rel.from.clone());
+                }
+                (RelKind::AppliesTo | RelKind::Guards, NodeRef::Condition(key)) => {
+                    boundaries.insert(rel.from.clone());
+                    boundaries.extend(
+                        crate::analysis::condition_edges(self.model, *key)
+                            .into_iter()
+                            .filter_map(|edge| match edge {
+                                CombinesTarget::Variation(key) => Some(NodeRef::Variation(key)),
+                                CombinesTarget::StateModel { .. } => None,
+                            }),
+                    );
+                }
+                _ => {}
+            }
+        }
+        nodes.extend(boundaries);
     }
 }
 

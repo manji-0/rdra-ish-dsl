@@ -22,8 +22,9 @@ use rdra_ish_emit::codegen::conformance::replay::{Replayed, Verdict};
 use rdra_ish_emit::codegen::conformance::{Traces, DEFAULT_STATES};
 use rdra_ish_emit::codegen::ir::DomainModel;
 use rdra_ish_emit::codegen::{
-    generate_all, generate_json, Ceilings, CheckStatus, CodegenError, Lang, Options,
+    generate_all, generate_json, Ceilings, CheckStatus, CodegenError, JsonSlice, Lang, Options,
 };
+use rdra_ish_syntax::ast::Kind;
 
 use crate::cli::CodegenLang;
 use crate::generated_file::{check_code, check_traces, stamp, stamp_traces, COMMAND_LINE};
@@ -37,6 +38,7 @@ use crate::state_findings::state_findings;
 pub(crate) struct Request {
     pub lang: Lang,
     pub json: bool,
+    pub slice: Option<JsonSlice>,
     pub package: String,
     pub allow_failing: bool,
     /// The states the BFS behind the traces explores at most, when the harness is asked for.
@@ -89,6 +91,7 @@ pub(crate) struct CodegenArgs<'a> {
     pub inputs: &'a [PathBuf],
     pub lang: Option<CodegenLang>,
     pub json: bool,
+    pub scope: JsonSlice,
     pub out: Option<&'a Path>,
     pub package: &'a str,
     pub allow_failing: bool,
@@ -114,9 +117,8 @@ pub(crate) fn lang_of(lang: CodegenLang) -> Lang {
 }
 
 pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
-    let loaded = Loaded::load(args.inputs)?;
-    if args.code || args.probe {
-        return write_configured(&loaded, args.inputs, args.probe);
+    if !args.scope.is_empty() && !args.json {
+        bail!("--buc, --usecase, --entity and --event apply only to --format json");
     }
     if args.json && (args.conformance.is_some() || args.check_file.is_some()) {
         bail!("--format json takes neither --conformance nor --check");
@@ -124,6 +126,16 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
     if args.json && args.adapter {
         bail!("--format json does not take --adapter");
     }
+    let loaded = Loaded::load(args.inputs)?;
+    if args.code || args.probe {
+        return write_configured(&loaded, args.inputs, args.probe);
+    }
+    let slice = if args.scope.is_empty() {
+        None
+    } else {
+        validate_scope(&loaded.model, &args.scope)?;
+        Some(args.scope)
+    };
     let lang = match (args.lang, args.json) {
         (Some(lang), _) => lang_of(lang),
         (None, true) => Lang::TypeScript,
@@ -138,6 +150,7 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
     let request = Request {
         lang,
         json: args.json,
+        slice,
         package: args.package.to_string(),
         allow_failing: args.allow_failing,
         conformance: args.conformance.map(|(_, states)| states),
@@ -189,6 +202,22 @@ pub fn run_codegen(args: CodegenArgs<'_>) -> Result<()> {
             write_go_pbt(path, out, args.package, generated.domain.as_ref(), &replay)?;
         } else {
             write_pbt(path, out, lang, generated.domain.as_ref(), &replay)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_scope(model: &SemanticModel, scope: &JsonSlice) -> Result<()> {
+    for (kind, ids) in [
+        (Kind::Buc, &scope.bucs),
+        (Kind::UseCase, &scope.usecases),
+        (Kind::Entity, &scope.entities),
+        (Kind::Event, &scope.events),
+    ] {
+        for id in ids {
+            if model.symbols.lookup_qualified(&kind, id).is_none() {
+                bail!("unknown {} `{id}`", kind.name());
+            }
         }
     }
     Ok(())
@@ -421,6 +450,8 @@ pub(crate) fn generate(loaded: &Loaded, request: &Request) -> Result<Generated> 
         lang: request.lang,
         package: request.package.clone(),
         model_path: request.model_path.clone(),
+        model_hash: request.json.then(|| model_hash.clone()),
+        slice: request.slice.clone(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         check,
         conformance: request.conformance,
@@ -538,6 +569,8 @@ pub(crate) fn replay(loaded: &Loaded, text: &str) -> Result<Replayed> {
         lang: Lang::TypeScript,
         package: "domain".to_string(),
         model_path: String::new(),
+        model_hash: None,
+        slice: None,
         version: env!("CARGO_PKG_VERSION").to_string(),
         check,
         conformance: None,
@@ -620,6 +653,7 @@ pub(crate) fn configured_request(
     Request {
         lang,
         json: false,
+        slice: None,
         package: target
             .package
             .clone()

@@ -21,7 +21,8 @@ use std::num::NonZeroU8;
 
 use super::bfs::BfsCone;
 use super::jobs::{Job, JobKind};
-use crate::state_findings::{render_violation, Finding, Instances, TraceSource};
+use super::json::VerifyJsonReport;
+use crate::state_findings::{Finding, Instances, TraceSource};
 use rdra_ish_core::lifecycle::{
     has_errors, label_prefix, Bounds, Caps, Cone, Diag, Invariant, Recheck, RunEnd, Scope,
     StateDiag, Target, TransitionSystem,
@@ -55,6 +56,7 @@ pub(super) fn escalate(
     (jobs, cones): (&[Job], &[Option<BfsCone>]),
     unproved: &BTreeSet<usize>,
     caps: Caps,
+    mut json: Option<&mut VerifyJsonReport>,
 ) -> (usize, usize) {
     let passed: Vec<(usize, (Instances, u64))> = unproved
         .iter()
@@ -84,9 +86,18 @@ pub(super) fn escalate(
             match decided {
                 Recheck::Violated(d) => {
                     said.push(format!("counterexample at {n} instances"));
-                    let text = render_violation(program, model, &d.diag, TraceSource::BfsAt(&n))
-                        .expect("a violation renders");
-                    eprintln!("{}", Finding::new(&d.diag, &[], text));
+                    let finding = Finding::rendered(
+                        program,
+                        model,
+                        &d.diag,
+                        TraceSource::BfsAt(&n),
+                        json.is_some(),
+                    )
+                    .expect("a violation renders");
+                    eprintln!("{finding}");
+                    if let Some(json) = json.as_deref_mut() {
+                        json.escalated_violation(finding, &n);
+                    }
                     broken += 1;
                     break;
                 }
@@ -108,7 +119,8 @@ pub(super) fn escalate(
         if said.is_empty() {
             continue;
         }
-        println!(
+        textln!(
+            json.is_none(),
             "escalated: {}{}: {} (BFS on its cone; ok at {at})",
             label_prefix(&inv.label),
             inv.name,

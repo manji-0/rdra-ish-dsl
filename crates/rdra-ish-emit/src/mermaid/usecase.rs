@@ -6,7 +6,7 @@ use super::{
     buc_members, guard_edge, kinds_by_layer, omitted_linked_kinds, render_edges,
     render_layered_nodes, state_key, EdgeSet,
 };
-use crate::diagram_common::{class_defs, Diagram, Header};
+use crate::diagram_common::{class_defs, reachable_for_scope, Diagram, Header};
 use crate::{collect_object_graph_nodes, object_graph_rel_label, EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::{NodeRef, RelKind, Relation, SemanticModel, UseCaseKey};
 use std::collections::HashSet;
@@ -41,8 +41,6 @@ pub(super) fn is_crud(kind: &RelKind) -> bool {
     )
 }
 
-/// The use cases of the scope, sorted by id: every one, the named ones, or those a BUC
-/// contains, directly or through a step of one of its flows.
 pub(super) fn scoped_use_cases(model: &SemanticModel, scope: &Scope) -> Vec<UseCaseKey> {
     let named = |ids: &[String], node: &NodeRef| {
         model
@@ -66,6 +64,7 @@ pub(super) fn scoped_use_cases(model: &SemanticModel, scope: &Scope) -> Vec<UseC
                 .collect();
             buc_members(model, &bucs).0
         }
+        Scope::Events(ids) => return rdra_ish_core::event_chain_use_case_keys(model, ids),
     };
     let mut keys: Vec<UseCaseKey> = selected
         .into_iter()
@@ -210,9 +209,17 @@ impl Emitter for UsecaseMermaidEmitter {
             .map(NodeRef::UseCase)
             .collect();
         let (facts, left) = facts(model, &usecases);
+        let event_scope =
+            matches!(view.scope, Scope::Events(_)).then(|| reachable_for_scope(model, &view.scope));
 
         let mut edges = EdgeSet::default();
         for fact in facts {
+            if event_scope
+                .as_ref()
+                .is_some_and(|scope| !scope.contains(&fact.from) || !scope.contains(&fact.to))
+            {
+                continue;
+            }
             edges.add(
                 model,
                 (&fact.from, &fact.kind, fact.label, &fact.to),

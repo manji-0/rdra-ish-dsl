@@ -11,6 +11,7 @@ use rdra_ish_core::lifecycle::{
 use rdra_ish_core::memory::MemorySize;
 use rdra_ish_core::model::{LinkKind, SetValue};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
+use serde_json::{json, Value};
 
 /// A lifecycle finding as `check`, `states`, `verify`, and the generator gates print it:
 /// `error[<name>]: <message>`, with `warning` or `info` for the other severities.
@@ -22,6 +23,9 @@ pub(crate) struct Finding {
     pub(crate) message: String,
     /// The finding is a `StateDiag::Deadlock`.
     pub(crate) is_deadlock: bool,
+    pub(crate) site: Option<String>,
+    pub(crate) steps: Option<Vec<Value>>,
+    trace_start: Option<usize>,
 }
 
 impl Finding {
@@ -32,7 +36,38 @@ impl Finding {
             name: diag.name(entities),
             message,
             is_deadlock: matches!(diag, StateDiag::Deadlock { .. }),
+            site: None,
+            steps: None,
+            trace_start: None,
         }
+    }
+
+    pub(crate) fn rendered(
+        program: &ResolvedProgram,
+        model: &SemanticModel,
+        diag: &StateDiag,
+        source: TraceSource<'_>,
+        with_steps: bool,
+    ) -> Option<Self> {
+        let mut evidence = Evidence::default();
+        let message = render_with_evidence(program, model, diag, source, &mut evidence)?;
+        let steps = if with_steps && source != TraceSource::Tlc {
+            diag.trace()
+                .map(|trace| steps_to_json(program, model, trace))
+        } else {
+            None
+        };
+        Some(Self {
+            site: evidence.site,
+            steps,
+            trace_start: evidence.trace_start,
+            ..Self::new(diag, &[], message)
+        })
+    }
+
+    pub(crate) fn message_and_trace(&self) -> (&str, &str) {
+        self.message
+            .split_at(self.trace_start.unwrap_or(self.message.len()))
     }
 }
 
@@ -283,6 +318,7 @@ fn render_deadlock(
     program: &ResolvedProgram,
     model: &SemanticModel,
     diag: &StateDiag,
+    evidence: &mut Evidence,
 ) -> Option<String> {
     let StateDiag::Deadlock {
         entity,
@@ -313,6 +349,7 @@ fn render_deadlock(
         }
     }
     let mut out = format!("{diag}{}", aligned(rows));
+    evidence.trace_start = Some(out.len() + 1);
     out.push_str(&trace_block(
         program,
         model,
@@ -530,6 +567,12 @@ pub(crate) enum TraceSource<'a> {
     BfsAt(&'a Instances),
 }
 
+#[derive(Default)]
+struct Evidence {
+    site: Option<String>,
+    trace_start: Option<usize>,
+}
+
 /// A violation, the rule's site, and its counterexample: one step per line with its use case
 /// site, and under it each changed value with the site of the effect that wrote it. An
 /// unwitnessed state prints with the arms that would enter it, and a never-run action with
@@ -540,10 +583,20 @@ pub(crate) fn render_violation(
     diag: &StateDiag,
     source: TraceSource<'_>,
 ) -> Option<String> {
+    render_with_evidence(program, model, diag, source, &mut Evidence::default())
+}
+
+fn render_with_evidence(
+    program: &ResolvedProgram,
+    model: &SemanticModel,
+    diag: &StateDiag,
+    source: TraceSource<'_>,
+    evidence: &mut Evidence,
+) -> Option<String> {
     if let Some(text) = render_never_runs(program, model, diag) {
         return Some(text);
     }
-    if let Some(text) = render_deadlock(program, model, diag) {
+    if let Some(text) = render_deadlock(program, model, diag, evidence) {
         return Some(text);
     }
     if let StateDiag::VacuousRule { site, .. } = diag {
@@ -609,7 +662,8 @@ pub(crate) fn render_violation(
         _ => return None,
     };
     let mut out = head;
-    if let Some(at) = location(program, site) {
+    evidence.site = location(program, site);
+    if let Some(at) = &evidence.site {
         out.push_str(&format!("\n  rule: {at}"));
     }
     let from = match source {
@@ -617,6 +671,7 @@ pub(crate) fn render_violation(
         TraceSource::Tlc => ", from TLC".to_string(),
         TraceSource::BfsAt(n) => format!(", at {}", n.noun()),
     };
+    evidence.trace_start = Some(out.len() + 1);
     out.push_str(&trace_block(
         program,
         model,
@@ -727,6 +782,69 @@ fn step_text(model: &SemanticModel, step: &TraceStep) -> String {
         text.push_str(&format!(" [{}]", bound.join(", ")));
     }
     text
+}
+
+// Match the witness steps in rdra_ish_emit::state_pattern::trace_to_json.
+fn steps_to_json(program: &ResolvedProgram, model: &SemanticModel, trace: &Trace) -> Vec<Value> {
+    trace
+        .steps
+        .iter()
+        .map(|step| {
+            let usecase = match &step.origin {
+                ActionOrigin::UseCase { uc, .. } => Some(model.use_cases[*uc].id.as_str()),
+                ActionOrigin::Clock => None,
+            };
+            let changes: Vec<_> = step
+                .changes
+                .iter()
+                .map(|change| change_to_json(program, change))
+                .collect();
+            json!({
+                "action": step.action,
+                "usecase": usecase,
+                "bound": step.bound.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "changes": changes,
+                "site": location(program, &step.site),
+            })
+        })
+        .collect()
+}
+
+fn change_to_json(program: &ResolvedProgram, change: &Change) -> Value {
+    match change {
+        Change::Create { at, values } => {
+            let values: serde_json::Map<_, _> =
+                values.iter().map(|(f, v)| (f.clone(), json!(v))).collect();
+            json!({
+                "kind": "create",
+                "at": at.to_string(),
+                "values": values,
+            })
+        }
+        Change::Delete { at } => json!({
+            "kind": "delete",
+            "at": at.to_string(),
+        }),
+        Change::Set {
+            at,
+            field,
+            from,
+            to,
+            cause,
+        } => json!({
+            "kind": "set",
+            "at": at.to_string(),
+            "field": field,
+            "from": from,
+            "to": to,
+            "site": cause.as_ref().and_then(|site| location(program, site)),
+        }),
+        Change::Tick { from, to } => json!({
+            "kind": "tick",
+            "from": from,
+            "to": to,
+        }),
+    }
 }
 
 pub(crate) fn change_row(program: &ResolvedProgram, change: &Change) -> (String, Option<String>) {

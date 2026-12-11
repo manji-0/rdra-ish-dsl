@@ -45,6 +45,8 @@ condition labels, and `actors` perform the use case. `site` is the `transitions`
   `raises` (from a use case or external system). Edges out of an event or a timer are
   `triggers` (to a use case, BUC, or external system).
 - `%% omitted: state transitions` says a drawn use case moves a state; `state` draws it.
+- `--event <EventId>` keeps one event's chain and adds a derived trigger edge to each use
+  case of a triggered BUC ([Event chains](usecase-and-flow.md#event-chains---event)).
 - Read the warnings on stderr (an event never raised or never consumed) before trusting
   the diagram as complete.
 - For the event contract, run `rdra-ish export src/ --kind asyncapi --out out/asyncapi.json`.

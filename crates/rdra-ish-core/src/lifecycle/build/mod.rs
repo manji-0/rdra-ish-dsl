@@ -7,6 +7,7 @@ mod events;
 mod links;
 mod naming;
 mod preds;
+pub(super) use preds::holds_formula;
 mod sets;
 pub(super) mod syntax;
 #[cfg(test)]

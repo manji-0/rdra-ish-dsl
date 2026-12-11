@@ -1,6 +1,6 @@
 ---
 name: rdra-ish-buc-analyze
-description: Choose the right RDRA-ish BUC or whole-model analysis path for refinement readiness, coverage gaps, business flow, requirement/NFR traceability, screen field mappings, API contracts, access, system boundaries, exports, and state patterns
+description: Choose the right RDRA-ish BUC or whole-model analysis path for refinement readiness, coverage gaps, business flow, requirement/NFR traceability, screen field mappings, API contracts, access, system boundaries, exports, state patterns, and screen states and actions
 license: MIT
 ---
 
@@ -29,6 +29,7 @@ a verdict over every area, use skill `rdra-ish-review`.
 | Are permissions and media right? | `references/access-permissions.md` |
 | Are API and system boundaries sound? | `references/api-system-boundaries.md` |
 | Which states are reachable? What do `Witness_*`, `Deadlock_*`, `Runs_*` mean? | `references/state-patterns.md` |
+| What can a user see and do on a screen, and why is an action blocked there? | `references/state-patterns.md` (`states --screen <ScreenId>`) |
 | Do temporal properties or two-row rules hold? | skill `rdra-ish-verify` |
 
 ## References
@@ -38,5 +39,6 @@ a verdict over every area, use skill `rdra-ish-review`.
   fields, and requirements.
 - `references/access-permissions.md`: the three access CSVs.
 - `references/api-system-boundaries.md`: API ownership and cross-system coordination.
-- `references/state-patterns.md`: `states`, and every lifecycle finding of `check`.
+- `references/state-patterns.md`: `states`, screen states and actions, and every lifecycle
+  finding of `check`.
 - `../rdra-ish-review/references/output-format.md`: the template and evidence rules.

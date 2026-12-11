@@ -7,7 +7,8 @@ description: >-
   write the service against those contracts, and hold it to the model with
   rdra-ish check --code (fresh, build, run) and the obligation ledger. Use when
   the user asks to implement, scaffold, or generate service code from a .rdra
-  model, about codegen output or its obligations, about a CodeMissingUseCase,
+  model, about codegen output or its obligations, about the codegen --format json
+  contract, its model_hash, or a slice of it, about a CodeMissingUseCase,
   CodeConformance, or CodeObligationUnowned finding, or about keeping code in
   sync with a changed model.
 license: MIT
@@ -50,7 +51,9 @@ equivalence). `codegen` and
    enforces), the **candidate rules**, and the use cases it printed no function for.
    `rdra-ish codegen model --format json` gives the same contract as data, with the
    events, each use case's actors, `@unique` columns, and each obligation's kind, entity
-   and columns for a database mapper.
+   and columns for a database mapper. Its `model_hash` names the model it came from.
+   `--buc`, `--usecase`, `--entity`, and `--event` slice it to the use cases one part of the
+   model needs, checked against the whole model (`references/contracts.md`).
 5. Write the service against the contracts (`references/contracts.md`): implement each
    `<UseCase>UseCase` and the `ConformancePort`, load rows through `fromRow`, call the
    dispatcher, and store each row in one transaction only where it still is what the
@@ -80,7 +83,8 @@ Error: --code needs an rdra.toml with a [code.rust], [code.go] or [code.ts] tabl
 ## References
 
 - `references/contracts.md`: the `[code.<lang>]` keys, the generated shapes per language,
-  and how a service implements a use case.
+  how a service implements a use case, the JSON contract and its slices, and how to join
+  the JSON of `verify`, `states`, and `codegen` with `diagram --event` on one model.
 - `references/code-check.md`: the levels of `check --code`, its findings, and the
   obligation ledger.
 - `../rdra-ish-verify/SKILL.md`: verify the model before building on it.

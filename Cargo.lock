@@ -888,6 +888,7 @@ dependencies = [
  "rdra-ish-emit",
  "rdra-ish-lsp",
  "rdra-ish-syntax",
+ "serde",
  "serde_json",
 ]
 

@@ -198,6 +198,7 @@ impl TransitionSystem {
             Threads::Shared,
             Some(&group),
             annotate,
+            None,
         );
         crate::shadow_assert!(
             !run.gathered_views() && run.views.iter().all(|v| v.patterns.is_empty()),

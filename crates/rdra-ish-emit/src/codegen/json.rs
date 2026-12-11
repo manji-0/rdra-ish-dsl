@@ -13,6 +13,7 @@ use super::ir::{
     DomainModel, EnumDecl, Field, FieldType, FnDecl, InputType, RecordKind, UseCaseKind,
     VariantDecl,
 };
+use super::slice::{result_fields, Projection};
 use super::{CheckStatus, Options};
 
 /// The value of the `format` key; a consumer refuses another.
@@ -25,17 +26,33 @@ pub fn print(
     options: &Options,
     site: &dyn Fn(&LocatedSpan) -> Option<String>,
 ) -> String {
+    let slice = options
+        .slice
+        .as_ref()
+        .map(|roots| Projection::new(model, domain, roots));
+    let keeps_type = |name: &str| slice.as_ref().is_none_or(|s| s.names.contains(name));
+    let keeps_usecase = |id: &str| slice.as_ref().is_none_or(|s| s.usecases.contains(id));
+    let keeps_event = |name: &str| slice.as_ref().is_none_or(|s| s.events.contains(name));
     let at = |kind: Kind, id: &str| model.decl_sites.located(kind, id).as_ref().and_then(site);
-    let value = json!({
+    let scope = options.slice.as_ref().map(|roots| {
+        json!({
+            "bucs": roots.bucs,
+            "usecases": roots.usecases,
+            "entities": roots.entities,
+            "events": roots.events,
+        })
+    });
+    let mut value = json!({
         "format": JSON_FORMAT,
         "generator": format!("rdra-ish {}", options.version),
         "model": options.model_path,
+        "scope": scope,
         "check": match &options.check {
             CheckStatus::Passed { bounds, .. } => json!({ "passed": true, "bounds": bounds }),
             CheckStatus::Failed { errors } => json!({ "passed": false, "errors": errors }),
         },
-        "types": types(model, domain, &at),
-        "states": domain.sums.iter().map(|s| json!({
+        "types": types(model, domain, slice.as_ref(), &at),
+        "states": domain.sums.iter().filter(|s| keeps_type(&s.name)).map(|s| json!({
             "name": s.name,
             "entity": s.entity,
             "site": at(Kind::Entity, &s.entity),
@@ -44,8 +61,9 @@ pub fn print(
             "tag": field(&s.tag),
             "variants": s.variants.iter().map(variant).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "events": domain.events.iter().map(|e| json!({
+        "events": domain.events.iter().filter(|e| keeps_event(&e.name)).map(|e| json!({
             "name": e.name,
+            "id": e.id,
             "doc": e.doc,
             "fields": e.fields.iter().map(|f| json!({
                 "name": f.name,
@@ -53,7 +71,7 @@ pub fn print(
                 "type": f.id_ty,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "usecases": domain.usecases.iter().map(|uc| json!({
+        "usecases": domain.usecases.iter().filter(|uc| keeps_usecase(&uc.id)).map(|uc| json!({
             "id": uc.id,
             "label": uc.label,
             "site": uc.site,
@@ -74,8 +92,8 @@ pub fn print(
                 })
             }).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "functions": domain.fns.iter().map(function).collect::<Vec<_>>(),
-        "obligations": domain.obligations.iter().map(|o| json!({
+        "functions": domain.fns.iter().filter(|f| keeps_usecase(&f.usecase)).map(function).collect::<Vec<_>>(),
+        "obligations": domain.obligations.iter().filter(|o| slice.as_ref().is_none_or(|s| s.keeps_obligation(o))).map(|o| json!({
             "name": o.name,
             "checked": o.checked,
             "text": o.text,
@@ -86,6 +104,9 @@ pub fn print(
             "parent": o.subject.parent,
         })).collect::<Vec<_>>(),
     });
+    if let Some(hash) = &options.model_hash {
+        value["model_hash"] = json!(hash);
+    }
     serde_json::to_string_pretty(&value).expect("a JSON value prints")
 }
 
@@ -104,10 +125,13 @@ fn actors(model: &SemanticModel, id: &str) -> Vec<String> {
 fn types(
     model: &SemanticModel,
     domain: &DomainModel,
+    slice: Option<&Projection<'_>>,
     at: &dyn Fn(Kind, &str) -> Option<String>,
 ) -> Value {
+    let keep = |name: &str| slice.is_none_or(|s| s.names.contains(name));
+    let keep_usecase = |id: &str| slice.is_none_or(|s| s.usecases.contains(id));
     let mut out: Vec<Value> = Vec::new();
-    for e in &domain.enums {
+    for e in domain.enums.iter().filter(|e| keep(&e.name)) {
         let variation = model
             .variations
             .values()
@@ -117,7 +141,7 @@ fn types(
         decl["site"] = json!(variation.and_then(|v| at(Kind::Variation, &v.id)));
         out.push(decl);
     }
-    for id in &domain.ids {
+    for id in domain.ids.iter().filter(|id| keep(&id.name)) {
         out.push(json!({
             "kind": "id",
             "name": id.name,
@@ -125,7 +149,7 @@ fn types(
             "repr": id.repr.name(),
         }));
     }
-    for r in &domain.records {
+    for r in domain.records.iter().filter(|r| keep(&r.name)) {
         // An entity's columns say whether they are its key and whether `@unique` holds them.
         let entity = (r.kind == RecordKind::Entity)
             .then(|| model.entities.values().find(|e| e.id == r.id))
@@ -150,6 +174,47 @@ fn types(
             "id": r.id,
             "site": at(match r.kind { RecordKind::Entity => Kind::Entity, RecordKind::Dto => Kind::Dto }, &r.id),
             "fields": fields,
+        }));
+    }
+    for event in domain
+        .events
+        .iter()
+        .filter(|e| slice.is_none_or(|s| s.events.contains(e.name.as_str())))
+    {
+        out.push(json!({ "kind": "event", "name": event.name }));
+    }
+    for mark in domain.marks.iter().filter(|m| keep_usecase(&m.usecase)) {
+        out.push(json!({
+            "kind": "mark",
+            "name": mark.name,
+            "usecase": mark.usecase,
+            "entity": mark.entity,
+            "step": mark.step,
+            "fields": [{ "name": "id", "type": mark.id_ty }],
+        }));
+    }
+    let functions = domain.fns.iter().filter(|f| keep_usecase(&f.usecase));
+    if functions.clone().any(|f| !f.outputs.is_empty()) {
+        out.push(json!({
+            "kind": "expected-source",
+            "name": "ExpectedSource",
+            "variants": ["Absent", "In", "Present"],
+        }));
+    }
+    for f in functions {
+        out.push(json!({
+            "kind": "result",
+            "name": f.result,
+            "fields": result_fields(f).map(|(name, ty)| json!({ "name": name, "type": ty })).collect::<Vec<_>>(),
+        }));
+    }
+    for e in domain.errors.iter().filter(|e| keep_usecase(&e.usecase)) {
+        out.push(json!({
+            "kind": "error",
+            "name": e.name,
+            "usecase": e.usecase,
+            "rejects": e.rejects,
+            "invalid_argument": e.invalid_argument,
         }));
     }
     Value::Array(out)

@@ -1,6 +1,7 @@
 //! 状態パターン出力エミッタ（table / CSV / JSON）。
 
 use crate::{EmitError, Emitter, Scope, View};
+use rdra_ish_core::model::NodeRef;
 use rdra_ish_core::{
     lifecycle::{
         derive_states, label_prefix, ActionOrigin, AxisKind, Caps, Change, EntityStateResult,
@@ -15,6 +16,21 @@ use rdra_ish_core::{
 fn derive_views(model: &SemanticModel, view: &View, caps: Caps) -> Vec<EntityStateResult> {
     let scope = match &view.scope {
         Scope::Bucs(ids) => SystemScope::from_bucs(ids),
+        Scope::Events(ids) => {
+            let reachable = rdra_ish_core::reachable_from_events(model, ids);
+            let entities: Vec<_> = model
+                .entities
+                .keys()
+                .filter(|key| reachable.contains(&NodeRef::Entity(*key)))
+                .collect();
+            if entities.is_empty() {
+                return Vec::new();
+            }
+            SystemScope {
+                entities,
+                ..SystemScope::ALL
+            }
+        }
         Scope::Whole | Scope::UseCases(_) => SystemScope::ALL,
     };
     derive_states(model, &scope, caps).views
@@ -37,7 +53,7 @@ fn format_via(provenance: &Provenance) -> String {
 }
 
 /// The values an axis takes, as the JSON `domain` lists them.
-fn axis_domain(kind: &AxisKind) -> Vec<String> {
+pub(crate) fn axis_domain(kind: &AxisKind) -> Vec<String> {
     let ints = |max: u8| (0..=max).map(|n| n.to_string());
     match kind {
         AxisKind::Enum(v) => v.clone(),
@@ -517,7 +533,7 @@ pub fn render_json(
 }
 
 /// A witness path: the instances the initial state holds, then one object per step.
-fn trace_to_json(
+pub(crate) fn trace_to_json(
     trace: &Trace,
     model: &SemanticModel,
     locate: &dyn Fn(&Site) -> Option<String>,

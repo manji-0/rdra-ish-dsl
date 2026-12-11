@@ -5,7 +5,7 @@ use super::{
     buc_members, buc_scope, declare, kinds_by_layer, omitted_linked_kinds, render_edges, GraphEdge,
 };
 use crate::diagram_common::{
-    class_defs, contract_id, edge_label, node_line, Diagram, Header, NodeScope,
+    class_defs, contract_id, edge_label, node_line, reachable_for_scope, Diagram, Header, NodeScope,
 };
 use crate::{
     collect_object_graph_nodes, object_graph_layer, EmitError, Emitter, ObjectGraphLayer, Scope,
@@ -119,9 +119,12 @@ impl Emitter for ContextMermaidEmitter {
     fn emit(&self, model: &SemanticModel, view: &View) -> Result<String, EmitError> {
         let scope = match &view.scope {
             Scope::Bucs(ids) => NodeScope::Only(buc_scope(model, ids)),
-            Scope::Whole | Scope::UseCases(_) => NodeScope::All,
+            Scope::Events(_) | Scope::Whole | Scope::UseCases(_) => {
+                reachable_for_scope(model, &view.scope)
+            }
         };
         let in_scope = |nr: &NodeRef| scope.contains(nr);
+        let event_scope = matches!(view.scope, Scope::Events(_));
         let systems = collect_object_graph_nodes(model, &|nr| matches!(nr, NodeRef::System(_)));
         let via_of = |node: &NodeRef| -> Option<(String, String)> {
             Some((
@@ -149,9 +152,15 @@ impl Emitter for ContextMermaidEmitter {
                     } else {
                         bucs.iter().filter_map(&via_of).collect()
                     };
-                    (actor, vias, usecases_of(model, target), false)
+                    let mut usecases = usecases_of(model, target);
+                    if event_scope {
+                        usecases.retain(&in_scope);
+                    }
+                    (actor, vias, usecases, false)
                 }
-                (RelKind::Raises, extsystem @ NodeRef::ExtSystem(_), event) => {
+                (RelKind::Raises, extsystem @ NodeRef::ExtSystem(_), event)
+                    if !event_scope || (in_scope(extsystem) && in_scope(event)) =>
+                {
                     let usecases: Vec<NodeRef> = targets(model, event, RelKind::Triggers)
                         .iter()
                         .flat_map(|target| usecases_of(model, target))
@@ -167,7 +176,9 @@ impl Emitter for ContextMermaidEmitter {
                         false,
                     )
                 }
-                (RelKind::Triggers, event, extsystem @ NodeRef::ExtSystem(_)) => {
+                (RelKind::Triggers, event, extsystem @ NodeRef::ExtSystem(_))
+                    if !event_scope || in_scope(event) =>
+                {
                     let usecases: Vec<NodeRef> = model
                         .relations
                         .iter()

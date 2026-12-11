@@ -10,8 +10,10 @@
 
 use super::usecase::{is_crud, scoped_use_cases};
 use super::{kinds_by_layer, omitted_linked_kinds, render_edges, GraphEdge};
-use crate::diagram_common::{class_defs, contract_id, node_line, quote, Diagram, Header};
-use crate::{object_graph_rel_label, EmitError, Emitter, View};
+use crate::diagram_common::{
+    class_defs, contract_id, node_line, quote, reachable_for_scope, Diagram, Header,
+};
+use crate::{object_graph_rel_label, EmitError, Emitter, Scope, View};
 use rdra_ish_core::model::{NodeRef, RelKind, SemanticModel};
 use std::collections::{BTreeMap, HashSet};
 
@@ -69,6 +71,13 @@ impl Emitter for RobustnessMermaidEmitter {
             .map(NodeRef::UseCase)
             .collect();
         let in_scope: HashSet<NodeRef> = usecases.iter().cloned().collect();
+        let event_scope =
+            matches!(view.scope, Scope::Events(_)).then(|| reachable_for_scope(model, &view.scope));
+        let reachable = |node: &NodeRef| {
+            event_scope
+                .as_ref()
+                .is_none_or(|scope| scope.contains(node))
+        };
         let controls = controls_of(model, &usecases);
         let controls_for = |usecase: &NodeRef| -> Vec<NodeRef> {
             controls
@@ -81,6 +90,9 @@ impl Emitter for RobustnessMermaidEmitter {
         let id = |node: &NodeRef| contract_id(model, node);
         let mut edges = Vec::new();
         let mut nodes: HashSet<NodeRef> = HashSet::new();
+        if event_scope.is_some() {
+            nodes.extend(controls.iter().flat_map(|(_, own)| own.iter().cloned()));
+        }
         let mut connect = |from: &NodeRef, label: String, to: &NodeRef, arrow: &'static str| {
             if let (Some(from_id), Some(to_id)) = (id(from), id(to)) {
                 nodes.insert(from.clone());
@@ -145,7 +157,7 @@ impl Emitter for RobustnessMermaidEmitter {
         // An event reaches a control from the control of the use case that raises it or from
         // the external system that does; a timer reaches it as the event does.
         for rel in &model.relations {
-            if rel.kind != RelKind::Triggers {
+            if rel.kind != RelKind::Triggers || !reachable(&rel.from) || !reachable(&rel.to) {
                 continue;
             }
             // A timer edge is the one relation from a timer, so its label is left off.
@@ -155,6 +167,13 @@ impl Emitter for RobustnessMermaidEmitter {
             };
             let receivers = match &rel.to {
                 target @ NodeRef::UseCase(_) if in_scope.contains(target) => controls_for(target),
+                target @ NodeRef::Buc(_) if event_scope.is_some() => {
+                    rdra_ish_core::buc_members(model, std::slice::from_ref(target))
+                        .0
+                        .iter()
+                        .flat_map(controls_for)
+                        .collect()
+                }
                 target @ NodeRef::ExtSystem(_) => vec![target.clone()],
                 _ => continue,
             };
@@ -163,7 +182,11 @@ impl Emitter for RobustnessMermaidEmitter {
                 event @ NodeRef::Event(_) => model
                     .relations
                     .iter()
-                    .filter(|raise| raise.kind == RelKind::Raises && raise.to == *event)
+                    .filter(|raise| {
+                        raise.kind == RelKind::Raises
+                            && raise.to == *event
+                            && reachable(&raise.from)
+                    })
                     .flat_map(|raise| match &raise.from {
                         usecase @ NodeRef::UseCase(_) if in_scope.contains(usecase) => {
                             controls_for(usecase)

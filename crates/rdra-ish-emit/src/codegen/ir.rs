@@ -879,6 +879,8 @@ pub enum Lit {
 #[derive(Clone, Debug)]
 pub struct EventDecl {
     pub name: String,
+    /// The event's model ID, before conversion to a type name.
+    pub id: String,
     pub doc: Vec<String>,
     /// The ids of the rows the raise marks: a use case the event triggers runs only on them.
     pub fields: Vec<EventField>,

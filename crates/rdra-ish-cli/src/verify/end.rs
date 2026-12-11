@@ -14,7 +14,8 @@ pub(super) struct TlcEnd {
 }
 
 /// What the `result:` line says of the whole run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum RunResult {
     Ok,
     /// Nothing failed, but a cap, the budget, or `--deny-unproved` left something undecided.
@@ -162,11 +163,8 @@ impl End {
             .map_or(0, |p| p.unproved)
     }
 
-    /// A violation, an error of BFS, or a tool error fails the run. A temporal property the
-    /// budget left undecided is listed, as the BFS cap lists the findings it leaves; what the
-    /// bounds left undecided is a warning, and an error under `--deny-undecided`.
-    pub(super) fn finish(&self, line: &BoundsLine, undecided: &[String]) -> Result<()> {
-        if !undecided.is_empty() {
+    pub(super) fn finish(&self, line: &BoundsLine, undecided: &[String], text: bool) -> Result<()> {
+        if text && !undecided.is_empty() {
             println!(
                 "not checked: {} not decided",
                 match undecided.len() {
@@ -217,8 +215,8 @@ impl End {
                     p.claim.as_str()
                 );
             }
-            Some(p) => println!("{}; {}", line.ok(), p.clause()),
-            None => println!("{}", line.ok()),
+            Some(p) => textln!(text, "{}; {}", line.ok(), p.clause()),
+            None => textln!(text, "{}", line.ok()),
         }
         Ok(())
     }
@@ -253,6 +251,7 @@ mod tests {
             .finish(
                 &BoundsLine::verify(rdra_ish_core::lifecycle::Bounds::VERIFY, None),
                 &[],
+                true,
             )
             .expect_err("the run fails");
         assert!(

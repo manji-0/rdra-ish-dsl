@@ -1701,7 +1701,7 @@ step already binds for `F`, read as a `holds` atom on `F` is ([Actions](./state-
 | `UnboundCopySource` | Any other source: an entity the use case does not write that is not the target's parent; a child of the target; an entity written in a later group (order the `invokes` lines); the parent of a child created unlinked. The copy is not applied. |
 | `SetsCopyMismatch` | The two columns are not one `Enum` (same values), one variation, two `Bool`, two of `Int` / `Money` / `Decimal`, two of `Date` / `DateTime`, or two `@null` `String`; a nullable source with a non-null target; a `@derived` source. |
 | `SetsNoEffect` | `!=`, or a bare right-hand side (`E.qty == limit`). |
-| `ConflictingEffects` | A copy and a literal of one column, or two copies from different columns. |
+| `ConflictingEffects` | A copy and a literal of one column, two copies from different columns, or a copy into a row the use case deletes. |
 | `ChoosesAndSets` | A copy and a `chooses` of one column. |
 | `DoubleModeledEnum` | A copy into a lifecycle column, on the creating use case too. |
 | `EffectOnNonStateColumn` | A key column as source or target. |

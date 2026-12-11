@@ -867,3 +867,196 @@ contains(buc::Order, PlaceOrder)
     assert!(reachable_from_bucs(&model, &["Order".to_string()]).contains(&place_order));
     assert!(reachable_from_buc_keys(&model, model.bucs.keys()).contains(&place_order));
 }
+
+const EVENT_CHAIN: &str = r#"
+business Sales "Sales"
+buc Ordering "Ordering"
+buc Fulfillment "Fulfillment"
+buc Reporting "Reporting"
+belongs(Ordering, Sales)
+usecase Place "Place order"
+usecase Pack "Pack order"
+usecase Dispatch "Dispatch order"
+usecase Notify "Notify buyer"
+usecase Audit "Audit customers"
+usecase Report "Report on orders"
+flow Packing "Packing"
+step PackStep "Pack"
+contains(Ordering, Place)
+contains(Ordering, Audit)
+contains(Fulfillment, Packing)
+contains(Packing, PackStep)
+covers(PackStep, Pack)
+contains(Reporting, Report)
+actor Buyer "Buyer"
+actor Auditor "Auditor"
+performs(Buyer, Ordering)
+performs(Auditor, Audit)
+extsystem Carrier "Carrier"
+extsystem Storefront "Storefront"
+timer Cutoff "Cutoff"
+triggers(Cutoff, Dispatch)
+event EvPlaced "Placed"
+event EvPacked "Packed"
+event EvOther "Audited"
+event EvReport "Reported"
+raises(Place, EvPlaced)
+raises(Place, EvOther)
+raises(Storefront, EvPlaced)
+triggers(EvPlaced, Fulfillment)
+triggers(EvPlaced, Notify)
+raises(Pack, EvPacked)
+triggers(EvPacked, Dispatch)
+triggers(EvPacked, Carrier)
+raises(Dispatch, EvPacked)
+raises(Audit, EvPacked)
+raises(Audit, EvOther)
+triggers(EvOther, Report)
+raises(Report, EvReport)
+raises(Carrier, EvReport)
+entity Customer "Customer" { id: Int @pk }
+entity Order "Order" { id: Int @pk }
+entity Parcel "Parcel" {
+  id: Int @pk
+  status: Enum(ready, sent) @default(ready)
+}
+entity ShipmentNote "Shipment note" { id: Int @pk  ready: Bool @default(false) }
+entity ParcelLabel "Parcel label" { id: Int @pk  method: Method }
+entity DeliveryLink "Delivery link" { id: Int @pk }
+entity Stock "Stock" { id: Int @pk  stock: Int  selling: Int }
+entity AuditLog "Audit log" { id: Int @pk  checked: Bool @default(false) }
+relate(Order, Customer, N:1)
+relate(DeliveryLink, Customer, N:1).optional()
+reads(Audit, Customer)
+reads(Report, Order)
+creates(Place, Order)
+creates(Pack, Parcel)
+sets(Place, ShipmentNote.ready == true)
+chooses(Pack, ParcelLabel.method)
+links(Notify, DeliveryLink, Customer)
+drives(Notify, Stock.stock < selling, true)
+sets(Audit, AuditLog.checked == true)
+screen Cart "Cart"
+screen Packed "Packed"
+screen Receipt "Receipt"
+screen Admin "Admin"
+displays(Place, Cart)
+displays(Pack, Packed)
+navigates(Cart, Receipt).via(Place)
+navigates(Cart, Admin).via(Audit)
+shows(Cart, Order)
+api ShipApi "Ship API"
+dto Tracking "Tracking" { code: String }
+response(ShipApi, Tracking)
+invokes(Dispatch, ShipApi)
+updates(ShipApi, Parcel)
+variation Method "Method" { cash card }
+condition Ready "Ready"
+combines(Ready, Method)
+applies_to(Ready, ShipApi)
+condition CanShip "Can ship"
+holds(CanShip, Parcel.status == ready)
+transitions(Dispatch, Parcel.status, ready -> sent).when(CanShip)
+"#;
+
+fn event_chain_model(src: &str) -> SemanticModel {
+    let (ast, errors) = rdra_ish_syntax::parse(src);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (model, diagnostics) = crate::build_model(&ast);
+    assert!(diagnostics.iter().all(|d| d.is_warning), "{diagnostics:?}");
+    model
+}
+
+#[test]
+fn event_scope_expands_triggered_bucs_but_only_keeps_raiser_bucs_as_context() {
+    let model = event_chain_model(EVENT_CHAIN);
+    let reached = reachable_from_events(&model, &["EvPlaced".into()]);
+    for (id, expected) in [
+        ("EvPlaced", true),
+        ("EvPacked", true),
+        ("Place", true),
+        ("Pack", true),
+        ("Notify", true),
+        ("Dispatch", true),
+        ("Carrier", true),
+        ("Storefront", true),
+        ("Cutoff", true),
+        ("Ordering", true),
+        ("Fulfillment", true),
+        ("Packing", true),
+        ("PackStep", true),
+        ("Sales", true),
+        ("Buyer", true),
+        ("Cart", true),
+        ("Packed", true),
+        ("Receipt", true),
+        ("Order", true),
+        ("Parcel", true),
+        ("ShipmentNote", true),
+        ("ParcelLabel", true),
+        ("DeliveryLink", true),
+        ("Stock", true),
+        ("ShipApi", true),
+        ("Tracking", true),
+        ("Ready", true),
+        ("CanShip", true),
+        ("Method", true),
+        ("Admin", false),
+        ("Audit", false),
+        ("AuditLog", false),
+        ("EvOther", false),
+        ("Customer", false),
+        ("Auditor", false),
+        ("Report", false),
+        ("Reporting", false),
+        ("EvReport", false),
+    ] {
+        assert_eq!(
+            reached.contains(model.symbols.get(id).unwrap()),
+            expected,
+            "{id}"
+        );
+    }
+    let NodeRef::Entity(parcel) = *model.symbols.get("Parcel").unwrap() else {
+        panic!("Parcel is an entity")
+    };
+    for value in ["ready", "sent"] {
+        assert!(reached.contains(&NodeRef::State(
+            crate::state_key(&model, parcel, "status", value).unwrap()
+        )));
+    }
+    let NodeRef::Event(placed) = *model.symbols.get("EvPlaced").unwrap() else {
+        panic!("EvPlaced is an event")
+    };
+    assert_eq!(reached, reachable_from_event_keys(&model, [placed, placed]));
+}
+
+#[test]
+fn event_chain_orders_seed_raisers_before_trigger_waves_and_deduplicates_cycles() {
+    let model = event_chain_model(EVENT_CHAIN);
+    assert_eq!(
+        event_chain_use_cases(&model, &["EvPlaced".into()]),
+        ["Place", "Notify", "Pack", "Dispatch"],
+    );
+    assert_eq!(
+        event_chain_use_cases(
+            &model,
+            &["EvPacked".into(), "EvPlaced".into(), "EvPacked".into()]
+        ),
+        ["Audit", "Dispatch", "Pack", "Place", "Notify"],
+    );
+    assert!(reachable_from_events(&model, &["Missing".into()]).is_empty());
+    assert!(event_chain_use_cases(&model, &[]).is_empty());
+}
+
+#[test]
+fn event_chain_expands_a_seed_raiser_when_a_later_event_triggers_it() {
+    let model = event_chain_model(&format!("{EVENT_CHAIN}\ntriggers(EvPacked, Place)"));
+    let seeds = ["EvPlaced".into()];
+    assert_eq!(
+        event_chain_use_cases(&model, &seeds),
+        ["Place", "Notify", "Pack", "Dispatch", "Report"],
+    );
+    let reached = reachable_from_events(&model, &seeds);
+    assert!(reached.contains(model.symbols.get("EvOther").unwrap()));
+}

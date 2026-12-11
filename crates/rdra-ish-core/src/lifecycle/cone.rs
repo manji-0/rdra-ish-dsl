@@ -724,6 +724,27 @@ impl TransitionSystem {
         self.certified_exact(target, slots, cone)
     }
 
+    pub(crate) fn screen_cone(&self, mut seed: VarSet, mut keep: BTreeSet<ActId>) -> Cone {
+        for &act in &keep {
+            let action = &self.actions[act.index()];
+            seed.extend(self.step_reads(action));
+            seed.extend(self.action_writes(action));
+        }
+        keep.extend(self.keep_writers(&mut seed, true));
+        let cone = Cone {
+            vars: self.cone(&seed, &keep),
+            keep,
+        };
+        self.certified(
+            &seed,
+            cone,
+            Exactness {
+                marks: true,
+                slots: true,
+            },
+        )
+    }
+
     /// The targets `check` and `states` explore: views and safety checks. A `can_reach` is a
     /// temporal property, which only `verify` decides (`reach_targets`).
     pub fn targets(&self) -> Vec<Target> {

@@ -23,6 +23,7 @@ mod probe;
 mod properties;
 mod reach;
 mod scan;
+pub(crate) use scan::FailedAction;
 mod segments;
 mod step_cache;
 mod store;
@@ -771,9 +772,12 @@ struct Bindings {
     bytes: u64,
 }
 
-struct Bfs<'t> {
+type ProjectionCap<'a> = dyn FnMut(&StateSlice) -> Option<StateDiag> + 'a;
+
+struct Bfs<'t, 'p> {
     ts: &'t TransitionSystem,
     caps: Caps,
+    projection_cap: Option<&'p mut ProjectionCap<'p>>,
     /// The invariants the run evaluates, by index, in order.
     invariants: Vec<usize>,
     /// Per entry of `invariants`: the bits of a packed state it reads, so that a successor
@@ -848,23 +852,44 @@ impl TransitionSystem {
         self.run_on(caps, checks, Threads::Shared)
     }
 
+    pub(crate) fn run_projecting<'p>(
+        self,
+        caps: Caps,
+        cap: &'p mut ProjectionCap<'p>,
+    ) -> ComponentRun {
+        let caps = Caps {
+            stop_when_all_violated: false,
+            ..caps.without_views()
+        };
+        self.bfs_on(
+            caps,
+            Checks::none(),
+            Threads::Shared,
+            None,
+            false,
+            Some(cap),
+        )
+        .0
+    }
+
     /// `run_checking` with `threads` workers. The run does not depend on the number: the
     /// states, the edges, and the findings come out in the order one thread finds them.
     fn run_on(self, caps: Caps, checks: Checks, threads: Threads) -> ComponentRun {
-        let (mut run, violations, _) = self.bfs_on(caps, checks, threads, None, false);
+        let (mut run, violations, _) = self.bfs_on(caps, checks, threads, None, false, None);
         run.trace_violations(&violations);
         run
     }
 
     /// The BFS of `run_on`, up to the symmetry of `group` when there is one, with where each
     /// violation was seen; the violations' traces are not filled in.
-    fn bfs_on(
+    fn bfs_on<'p>(
         self,
         caps: Caps,
         checks: Checks,
         threads: Threads,
         group: Option<&symmetry::Group>,
         annotate: bool,
+        projection_cap: Option<&'p mut ProjectionCap<'p>>,
     ) -> (ComponentRun, Vec<(usize, Reach)>, OrbitParts) {
         crate::shadow_assert!(
             !caps.stop_when_all_violated || checks == Checks::All,
@@ -873,6 +898,7 @@ impl TransitionSystem {
         #[cfg(feature = "perf")]
         let clock = perf::Clock::start();
         let mut bfs = Bfs::new(&self, caps, &checks, group);
+        bfs.projection_cap = projection_cap;
         if annotate {
             let g = group.expect("only a run up to symmetry keeps edge permutations");
             bfs.perms = Some(orbit::EdgePerms::new(g));

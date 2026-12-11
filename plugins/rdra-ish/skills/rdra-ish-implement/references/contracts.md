@@ -216,3 +216,64 @@ impl PayUseCase for Conform {
 
 Do not wrap the async service in a mutex behind the synchronous contracts for production:
 that serialises every request.
+
+## The JSON contract
+
+<!-- derived-from ../../../docs/cli-reference.md#the-json-contract -->
+
+`codegen --format json` prints the contract as one object for a tool that generates another
+language or checks code against the model. It is experimental. `--lang` does not change it.
+`format` is `rdra-ish codegen json 1`. Refuse another value, and ignore a key you do not know.
+`model_hash` is the whole model's fingerprint, 16 hexadecimal digits, the same value as
+`model=<hash>` in a generated file's fingerprint line.
+
+A scope flag slices the contract. Each flag is repeatable, they combine as a union, and an
+unknown id is an error. They apply only with `--format json`.
+
+| Flag | Selects |
+|---|---|
+| `--buc <BucId>` | The use cases reachable from the BUC |
+| `--usecase <UcId>` | That use case, without following event triggers |
+| `--entity <EntityId>` | The entity and the use cases that read or write it, through an invoked API too, without following event triggers |
+| `--event <EventId>` | The use cases that raise the event, the use cases it triggers (every use case of a triggered BUC too), then the same for the events those raise |
+
+A slice is sound against the whole model. `codegen` checks and builds the whole model before
+it slices, so a state variant keeps the fields and nullability it has in the full contract,
+and `check` and `model_hash` still describe the whole model. The slice keeps the selected
+functions, the events they raise or read, the entities their contracts need, the DTOs of the
+APIs they invoke, and the types those reference. It keeps the obligations about its entities
+and run marks and, when it holds a function, the global ones. `scope` lists the requested ids
+as `bucs`, `usecases`, `entities`, and `events`, and is `null` on a whole-model contract.
+
+## Join the outputs on one model
+
+Four commands describe one part of the model from four sides: `verify` judges it, `states`
+shows what each screen offers, `codegen` gives the contracts, and `diagram` draws it. Run
+them from one directory on the same input paths, and join them on the model hash and the
+ids:
+
+```sh
+rdra-ish verify model --format json > verify.json
+rdra-ish states model --screens --format json > screens.json
+rdra-ish codegen model --format json --event EvPaymentAuthorized > contract.json
+rdra-ish diagram model --kind sequence --event EvPaymentAuthorized -o payment-chain
+jq -r .result verify.json
+jq -r .model.hash verify.json
+jq -r .model.hash screens.json
+jq -r .model_hash contract.json
+```
+
+1. Build only on `verify`'s `result` of `ok`. On `counterexample`, read each entry of
+   `violations` and fix the model first. `not_decided` exits 0 and is still open.
+2. Compare `model.hash` in `verify.json` and `screens.json` with `model_hash` in
+   `contract.json`. Equal values mean all three artifacts describe the same model `verify`
+   judged. A generated file joins the same way through its `model=<hash>` line.
+3. Pass the same event ids to `codegen --event` and `diagram --event`. Both follow the same
+   chain, so the sequence diagram draws the use cases the slice holds, and its header reads
+   `scope=event:EvPaymentAuthorized`.
+4. Join `screens.json` to the contract by use case id: an action's `usecase_id` is a
+   `usecases[].id` of the contract. A `state_mismatch` blocker is a call the contract refuses
+   with `NotEnabled`, and a `condition_failed` blocker one it refuses with `Rejected`.
+
+The `.mmd` file carries no model hash. Make it in the same step as `verify.json`, so it
+reads the model the hash names. `jq` is a JSON tool outside rdra-ish.

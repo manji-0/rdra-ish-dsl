@@ -320,13 +320,25 @@ pub(crate) enum Commands {
         /// functions, and obligations with their model locations)
         #[arg(long, default_value = "code")]
         format: CodegenFormat,
+        /// With --format json: keep use cases reachable from this BUC; repeatable
+        #[arg(long, value_name = "ID")]
+        buc: Vec<String>,
+        /// With --format json: keep this use case; repeatable
+        #[arg(long, value_name = "ID")]
+        usecase: Vec<String>,
+        /// With --format json: keep this entity and the use cases that access it; repeatable
+        #[arg(long, value_name = "ID")]
+        entity: Vec<String>,
+        /// With --format json: keep this event's raisers and downstream use cases; repeatable
+        #[arg(long, value_name = "ID")]
+        event: Vec<String>,
         /// Write every file `[code.<lang>]` in rdra.toml names (the domain code, its
         /// traces, and the probe), with paths and sites relative to rdra.toml's directory
-        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing"])]
+        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing", "buc", "usecase", "entity", "event"])]
         code: bool,
         /// Write only the probe of each `[code.<lang>]` table that names one: the file that
         /// states the service implements every use case's contract (`check --code=build`)
-        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing", "code"])]
+        #[arg(long, conflicts_with_all = ["lang", "out", "check", "conformance", "format", "package", "allow_failing", "code", "buc", "usecase", "entity", "event"])]
         probe: bool,
         /// Write to this file instead of stdout
         #[arg(short, long)]
@@ -385,7 +397,7 @@ pub(crate) enum Commands {
         /// service (the model agrees with every step; exit 0), the generated core or the model
         /// port's store (the model disagrees with a step; exit 1), or neither (the case is
         /// outside the model; exit 1). The last line is `verdict: service|core|outside`
-        #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "verus", "adapter", "pbt", "allow_failing"])]
+        #[arg(long, value_name = "CASE", conflicts_with_all = ["lang", "code", "probe", "out", "check", "conformance", "seal", "verus", "adapter", "pbt", "allow_failing", "buc", "usecase", "entity", "event"])]
         replay: Option<PathBuf>,
     },
     /// Check that the model refines the model its `refines(...)` block names: every initial
@@ -429,13 +441,15 @@ pub(crate) enum Commands {
         #[arg(long)]
         print_elaborated: bool,
     },
-    /// Derive reachable state patterns per entity (aggregated across BUCs)
+    /// Derive reachable state patterns per entity or screen (aggregated across BUCs)
     States {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
         /// Output format: table, csv, or json
         #[arg(long, default_value = "table", value_parser = WithRemoved::<StatesFormat>::new(REMOVED_STATES_FORMATS))]
         format: StatesFormat,
+        #[command(flatten)]
+        screen: ScreenStatesArgs,
         #[command(flatten)]
         caps: CapArgs,
         #[command(flatten)]
@@ -448,6 +462,9 @@ pub(crate) enum Commands {
     Verify {
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
+        /// Output format: text or json. JSON reports cannot be combined with --plan
+        #[arg(long, value_enum, default_value = "text")]
+        format: VerifyFormat,
         /// Also run TLC on the same cones beside the native checker; a check the two decide
         /// differently fails the run (exit 1). Needs `tlc` on PATH or --tlc-jar
         #[arg(long)]
@@ -581,7 +598,7 @@ pub(crate) struct DiagramArgs {
     /// business, information, condition, er, screen, event, and state index diagrams, each
     /// BUC's usecase, robustness, flow, and sequence diagrams, and each entity's state
     /// models, as `<kind>.mmd` and `<kind>__<id>.mmd`. A diagram with nothing to draw is
-    /// left out. --kind is not read. Not together with --buc, --usecase, --entity, --actor,
+    /// left out. --kind is not read. Not together with --buc, --usecase, --entity, --actor, --event,
     /// --node-kind, or --edge-kind.
     #[arg(long)]
     pub(crate) all: bool,
@@ -593,9 +610,13 @@ pub(crate) struct DiagramArgs {
     /// Applies to all diagram kinds.
     #[arg(long)]
     pub(crate) buc: Vec<String>,
+    /// Draw the event chains starting at these event IDs, including downstream triggers.
+    /// Repeatable. Applies to all diagram kinds.
+    #[arg(long)]
+    pub(crate) event: Vec<String>,
     /// Draw only these use cases (by id); repeatable. Applies to --kind usecase, robustness, and
-    /// sequence (which takes exactly one, or --buc for a BUC's use cases in order). One of
-    /// --buc, --usecase, --entity, and --actor at a time.
+    /// sequence (which takes exactly one, or --buc or --event for a chain of use cases).
+    /// One of --buc, --event, --usecase, --entity, and --actor at a time.
     #[arg(long)]
     pub(crate) usecase: Vec<String>,
     /// Draw by entity (by id); repeatable. --kind state: these entities' state models, every
@@ -763,7 +784,7 @@ pub(crate) enum DiagramKind {
     Robustness,
     /// シーケンス図: one use case in order, from the starter through the guards, the entity
     /// writes, and the events it raises. Takes one --usecase, or --buc for the BUC's use
-    /// cases one after another
+    /// cases one after another, or --event for an event chain in causal order
     Sequence,
     /// 業務フロー: each flow with its steps in order, their branches, exceptions, and
     /// repeats, what each step covers, and a lane per actor when steps are performed
@@ -798,6 +819,22 @@ pub(crate) enum StatesFormat {
     Table,
     Csv,
     Json,
+}
+
+#[derive(ValueEnum, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VerifyFormat {
+    Text,
+    Json,
+}
+
+#[derive(Args, Clone, Debug, Default)]
+pub(crate) struct ScreenStatesArgs {
+    /// Project reachable states and actions for this screen ID; repeatable
+    #[arg(long, value_name = "ID", conflicts_with_all = ["screens", "entity"])]
+    pub(crate) screen: Vec<String>,
+    /// Project reachable states and actions for all declared screens
+    #[arg(long, conflicts_with = "entity")]
+    pub(crate) screens: bool,
 }
 
 /// How far `check --code` goes (docs/design/code-check.md).

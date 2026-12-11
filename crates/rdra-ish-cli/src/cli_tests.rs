@@ -982,6 +982,7 @@ fn usecase_scope_errors_say_what_to_pass() {
         kind,
         format: OutputFormat::Mermaid,
         buc: buc.iter().map(|id| id.to_string()).collect(),
+        event: Vec::new(),
         usecase: usecase.iter().map(|id| id.to_string()).collect(),
         entity: Vec::new(),
         all: false,
@@ -1003,11 +1004,11 @@ fn usecase_scope_errors_say_what_to_pass() {
         ),
         (
             request(DiagramKind::Sequence, &[], &[]),
-            "--kind sequence needs exactly one --usecase <id>, or --buc <id> for the use cases of a BUC in order",
+            "--kind sequence needs exactly one --usecase <id>, --buc <id> for a BUC, or --event <id> for an event chain",
         ),
         (
             request(DiagramKind::Sequence, &[], &["Capture", "Refund"]),
-            "--kind sequence needs exactly one --usecase <id>, or --buc <id> for the use cases of a BUC in order",
+            "--kind sequence needs exactly one --usecase <id>, --buc <id> for a BUC, or --event <id> for an event chain",
         ),
         (
             request(DiagramKind::Usecase, &[], &["NoSuchUc"]),
@@ -1030,6 +1031,7 @@ fn entity_scope_errors_say_what_to_pass() {
         kind,
         format: OutputFormat::Mermaid,
         buc: buc.iter().map(|id| id.to_string()).collect(),
+        event: Vec::new(),
         usecase: Vec::new(),
         entity: entity.iter().map(|id| id.to_string()).collect(),
         all: false,
@@ -1074,6 +1076,7 @@ fn a_deadlocked_model_still_draws_its_state_diagram_with_the_deadlock_coloured()
         kind: DiagramKind::State,
         format: OutputFormat::Mermaid,
         buc: Vec::new(),
+        event: Vec::new(),
         usecase: Vec::new(),
         entity: vec!["Order".to_string()],
         all: false,

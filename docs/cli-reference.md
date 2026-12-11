@@ -1313,8 +1313,9 @@ form, so `fmt --write` migrates it; a removed form is a parse error. The layout:
 Write one RDRA diagram as Mermaid text (`.mmd`).
 
 ```
-rdra-ish diagram <INPUTS...> [--kind <KIND>] [--buc <ID>]... [--usecase <ID>]... [--entity <ID>]...
-                 [--actor <ID>]... [--node-kind <KIND>]... [--edge-kind <KIND>]...
+rdra-ish diagram <INPUTS...> [--kind <KIND>] [--buc <ID>]... [--event <ID>]...
+                 [--usecase <ID>]... [--entity <ID>]... [--actor <ID>]...
+                 [--node-kind <KIND>]... [--edge-kind <KIND>]...
                  [--title] [--legend] [--format mermaid] [-o <OUT>]
 rdra-ish diagram <INPUTS...> --all [--title] [--legend] -o <DIR>
 ```
@@ -1329,7 +1330,8 @@ direction mean nothing beyond the tag.
 |---|---|---|
 | `--kind <KIND>` | `rdra` | One of the [kinds](#kinds). |
 | `--buc <ID>` | whole model | Draw what the BUCs reach, the union over every id; repeatable; every kind. The [kinds](#kinds) table says what each keeps. |
-| `--usecase <ID>` | whole model | Draw these use cases; repeatable. `usecase`, `robustness`, and `sequence` (which needs exactly one, or `--buc`). |
+| `--event <ID>` | whole model | Draw the causal chains starting at the named events; repeatable; every kind. |
+| `--usecase <ID>` | whole model | Draw these use cases; repeatable. `usecase`, `robustness`, and `sequence` (which needs exactly one, `--buc`, or `--event`). |
 | `--entity <ID>` | whole model | Repeatable. `state`: these entities' state models, every lifecycle column, whole (an entity with none is an error). `er`, `information`: these entities and those a `relate` joins to them. `usecase`, `robustness`: the use cases that read or write them, through an API included. |
 | `--actor <ID>` | whole model | The use cases the actors perform, directly or through a BUC; repeatable. `usecase` and `robustness`; an actor that performs no use case is an error. |
 | `--node-kind <KIND>` | all | `rdra` only: draw only these node kinds (`actor`, `buc`, `usecase`, `entity`, ...); repeatable. Alias `--kind-filter`. |
@@ -1340,9 +1342,17 @@ direction mean nothing beyond the tag.
 | `--format` | `mermaid` | The only format. Render with `mmdc` or any Mermaid tool for an image. |
 | `-o`, `--out <OUT>` | stdout | The output file. The extension is always `.mmd`: `-o out` writes `out.mmd`, `-o x.foo` writes `x.mmd`, `-o d.tar.gz` writes `d.tar.mmd`. With `--all`, the directory. |
 
-`--usecase`, `--entity`, `--actor`, and `--buc` go one at a time, except where the table
-pairs them. An unknown id is an error. `--node-kind` and `--edge-kind` hide nodes and the
-edges whose ends are hidden; the `omitted:` line names what they hid.
+Use only one of `--buc`, `--event`, `--usecase`, `--entity`, and `--actor` at a time.
+Do not combine a scope with `--all`. An unknown id is an error. `--node-kind` and `--edge-kind`
+hide nodes and the edges whose ends are hidden; the `omitted:` line names what they hid.
+
+An event scope includes the direct raisers of the selected events. It follows each event's
+`triggers`, including the use cases of a triggered BUC, then follows the events those use
+cases raise. A BUC that only contains a reached use case provides context without adding its
+other use cases. `er` and `information` draw the entities the chain touches without
+following `relate` links to other entities. `sequence` numbers the seed raisers first, then
+the triggered use cases in successive waves, sorted by id within each wave. `state` draws each
+state model a use case in the chain moves, with all its transitions.
 
 **Removed values** fail (exit 2) with the replacement: `--kind boundaryless-graph`,
 `business-area`, `technical-area`, `diff`, `event-flow`; `--format puml`, `svg`, `png`.
@@ -1378,7 +1388,7 @@ Each kind is one RDRA 3.0 diagram, or `rdra`, the base graph of every element an
 | `screen` | 画面遷移図 | Each screen; a solid edge per `navigates`, labelled with its `.via` use case; where none is declared, a dashed `業務上の順番` edge between the screens of consecutive steps in one actor's lane | Use cases, fields, entities as nodes | The screens the BUCs' use cases display, and the order of the BUCs' flows |
 | `information` | 情報モデル | Entities with their `relate` links, state models, and the variations their columns take | Columns (`er`), use cases | The entities `er` draws for the BUCs |
 | `condition` | バリエーション・条件 | Each condition with the variations and state models it combines and what it applies to; each variation with its values | Entities (a state model stands for its column) | The conditions on the BUCs' use cases and their APIs, and what they combine |
-| `state` | 状態モデル | Without a scope, an index of state models. With `--entity` or `--buc`, each state model whole, coloured by the lifecycle check | `Enum` columns no `transitions` drive (`omitted:`) | Each state model one of the BUCs' use cases moves |
+| `state` | 状態モデル | Without a scope, an index of state models. With `--entity`, `--buc`, or `--event`, each state model whole, coloured by the lifecycle check | `Enum` columns no `transitions` drive (`omitted:`) | Each state model one of the BUCs' use cases moves |
 | `event` | システム間連携（イベント） | `raises` and `triggers` between use cases, BUCs, external systems, events, and timers | States and transitions | The events reachable from the BUCs and their links |
 | `er` | (RDRASpec logical data model) | Entities with columns and `relate` cardinality, as an `erDiagram` | Variation values and state models (column types only) | The entities reachable from the BUCs |
 
@@ -1500,7 +1510,8 @@ Each kind is one RDRA 3.0 diagram, or `rdra`, the base graph of every element an
 - **`event`.** Node ids `event__`, `usecase__`, `buc__`, `extsystem__`, `timer__`. Prints the
   event-integrity warnings (never raised, raised but never consumed, triggers a use case in no
   BUC); `outbox(Event)` silences the second. `%% omitted: state transitions` says a drawn use
-  case drives one.
+  case drives one. With `--event`, a trigger to a BUC also draws derived trigger edges to
+  the BUC's use cases. A `%% derived` line names the BUC.
 - **`er`.** The header only, then the `erDiagram`, whose entity names stay the DSL ids.
   `export --kind mermaid-er` writes the same text without `model=` in the header.
 
@@ -1539,7 +1550,7 @@ flowchart LR
   classDef actor fill:#ffe3e3,stroke:#c92a2a,color:#000;
 ```
 
-- **Header.** `scope` is `whole`, `buc:<id>[,<id>]`, `usecase:<id>[,<id>]` (also what
+- **Header.** `scope` is `whole`, `buc:<id>[,<id>]`, `event:<id>[,<id>]`, `usecase:<id>[,<id>]` (also what
   `--entity` or `--actor` keeps in `usecase` and `robustness`), or `entity:<id>[,<id>]`
   (`--entity` in `state`, `er`, `information`). `model` is the inputs as given. `layers:` (in
   `rdra` and `usecase`) and `kinds:` list only what the body draws. `omitted:` names the node
@@ -1822,7 +1833,8 @@ unless `--with-tlc` is given; no z3 starts under `--no-prove`. See
 [formal-verification.md](./formal-verification.md).
 
 ```
-rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--tlc-workers <N>]
+rdra-ish verify <INPUTS...> [--format text|json]
+                [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--tlc-workers <N>]
                 [--plan <FILE>]] [-o <DIR>]
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
                 [--max-states <N>] [--max-patterns <N>] [--memory <SIZE>] [--symmetry never|always]
@@ -1834,6 +1846,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `--format text\|json` | `text` | Print the detailed text output or one JSON report. `--format json` conflicts with `--plan`. |
 | `--with-tlc` | off | Also run TLC on every cone and property run, on each `stable`, `unchanged`, and `precedes` cone, and on the state models of each entity cone BFS finished, up to 100,000 states. Fails (exit 1) when the engines decide a check differently. `can_reach` has no TLC run. A safety cone the symbolic engine decides past 4,294,967,295 states gets no TLC run, which would not end: its `tlc:` line says `not decided (not run: the native checker counted <n> states, over TLC's limit of 4294967295 for a cone)`. Needs TLC ([Getting TLC](#getting-tlc)). |
 | `-o`, `--out <DIR>` | none; a temp dir under `--with-tlc` | Write the specs for a TLC run by hand; see [Specs](#with-tlc). The native checker reads none of them. |
 | `--instance-count <N>` | `2` | Slots per entity, `1..=255`; `1` warns. |
@@ -1964,6 +1977,38 @@ nothing undecided, otherwise on stderr.
 | `tool_error` | A native counterexample failed its own check, a complete safety run failed its closure check (`ClosureFault`), a TLA+ module failed its print-time checks, `--certify` found a system that differs from the semantic reference, the engines disagree, or a TLC run failed without a model violation. | `1` |
 
 Usage errors exit 2.
+
+### JSON output
+
+`--format json` writes one pretty-printed object and a newline to stdout, including when a
+verification verdict exits 1. Diagnostics still go to stderr. The format does not change
+exit codes. Usage errors and models that fail to load or build have no report.
+
+| Key | Value |
+|---|---|
+| `format`, `generator` | Schema identifier `rdra-ish verify json 1` and CLI version `rdra-ish <VERSION>`. |
+| `model` | `inputs`, the input paths relative to the working directory, joined by spaces; `hash`, the 16-digit hexadecimal program fingerprint used by codegen. |
+| `bounds` | `instance_count`, `instances` (per-entity overrides, including the manifest), `int_range_max`, `max_states` (`null` without a cap flag), `temporal_budget_secs`, and `text` (the bounds and scope lines). |
+| `scope` | `null` for a whole-model run. Otherwise `flags`, `bucs`, `entities`, and `without_flags`. |
+| `result` | `ok`, `not_decided`, `counterexample`, or `tool_error`. See the result table above. |
+| `tlc_result` | `null` without `--with-tlc`. With it, the same four values apply to TLC. A skipped or unfinished TLC check can leave `tlc_result` as `not_decided` without changing the exit status. |
+| `state_models` | Counts for `entity_cones`, `state_models`, `states_witnessed`, `deadlocks`, `never_run`, and `errors`. |
+| `proof` | `null` without a completed proof run. Otherwise `solver`, `whole_model`, counts for `proved`, `unproved`, `refuted`, and `out_of_scope`, and `rules`. Each rule has a `name`, one of those four values as `status`, and a nullable `detail`. Lemmas are not counted as rules. |
+| `checks` | Each entry has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. See below for whole-model and escalated runs. |
+| `undecided` | Descriptions of undecided findings. Scope exclusions do not trigger `--deny-undecided`. |
+| `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). A native BFS trace also has a `steps` array. |
+
+When a temporal check falls back to the whole model, `cone` names the whole-model module
+and `states` counts its states. When an unproved invariant fails at a larger instance bound,
+`checks` keeps the base entry and appends a `violated` entry with the same `name`.
+Only the latter has `escalated_instances`, a string such as `"3"` or `"Loan=4 Member=3"`.
+Its `cone` and `states` are `null`.
+
+Each structured step matches an entry in `witness.steps` from `states --format json`.
+It has `action`, nullable `usecase`, `bound` instance labels, `changes`, and nullable `site`.
+The change kinds are `create`, `delete`, `set`, and `tick`. A trace can have zero steps
+if the initial state violates the check. Reports omit `steps` for TLC findings and for
+findings without a trace.
 
 ### Value classes
 
@@ -2374,6 +2419,7 @@ Derive each entity's reachable state patterns, across BUCs. See
 
 ```
 rdra-ish states <INPUTS...> [--format table|csv|json]
+                [--screen <ID> ... | --screens]
                 [--max-patterns <N>] [--max-states <N>] [--memory <SIZE>]
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
                 [--buc <ID>]... [--entity <ID>]... [--without-usecase <ID>]...
@@ -2383,7 +2429,9 @@ rdra-ish states <INPUTS...> [--format table|csv|json]
 | Flag | Default | Meaning |
 |---|---|---|
 | `--format` | `table` | `table`, `csv`, or `json` ([Output formats](./state-derivation.md#output-formats)). `typescript` / `type-script` were removed: exit 2, naming [`codegen --lang ts`](#codegen). |
-| `--max-patterns <N>` | as `check` | As [`check`](#check). Past it, the result is `truncated` and `PatternCapReached` is an error. Only entities the target reads are bounded. |
+| `--screen <ID>` | none | Project the lifecycle onto this screen. Repeat for more screens. An unknown ID is an error. |
+| `--screens` | off | Project the lifecycle onto every declared screen. A model without screens is an error. |
+| `--max-patterns <N>` | as `check` | As [`check`](#check) for entity views, or a cap per screen in screen mode. Past it, the result is `truncated` and `PatternCapReached` is an error. |
 | `--max-states <N>` | none | As `check`. Past it, `truncated` and `StateCapReached`, which names what the states vary in ([example](./state-derivation.md#exploration-by-cone-of-influence)). |
 | `--memory <SIZE>` | `memory` under `[check]`, else `6GiB` | As `check`. |
 | `--instance-count <N>` | `1` | As `check`. |
@@ -2391,14 +2439,75 @@ rdra-ish states <INPUTS...> [--format table|csv|json]
 | `--int-range-max <N>` | `5` | As `check`. |
 | `--buc`, `--entity`, `--without-usecase`, `--without-buc`, `--actor` `<ID>` | whole model | See [Partial runs](#partial-runs). Under `--entity`, every format holds only those views. |
 
-The views go to stdout. In the table each entity opens with an `axes:` line, the domain of each
-axis, and a `labels:` line when an inline `Enum` has labelled values
+Without a screen flag, entity views go to stdout. In the table each entity opens with an
+`axes:` line, the domain of each axis, and a `labels:` line when an inline `Enum` has labelled values
 (`status[pending=受付前|paid=支払済]`). With `--format json`, each pattern carries a `witness`:
 a shortest path to its first state, as `start` and `steps` with sites. stderr carries the
 `bounds:` line, diagnostics that name no entity, and the `not checked:` block.
 
+### Screen states and actions
+
+Screen mode shows the entities in `shows` and fields with `maps_field`. If neither names an
+entity, it uses the entities the bound use cases read or write, including through invoked APIs.
+A use case is bound by `displays(UC, Screen)` or by `.via(UC)` on a navigation out of the
+screen. Screen mode can use the BUC, actor and `--without-*` scopes, but cannot be combined with
+`--entity`. It projects reachable states; use `check` to verify model constraints.
+
+Each screen gets an independent exploration at the given bounds. Patterns use the displayed
+state columns, the existence of each displayed slot, and run marks and tracked events read or
+written by bound use cases. A pattern is initial if it occurs in an initial lifecycle state.
+It is terminal if no reached state with that pattern can leave it by a transition or navigate
+to another screen, or if all displayed slots have reached their declared ends or have been
+deleted and no displayed run is pending or navigation can leave. In truncated results, the
+absence of an outgoing transition does not establish that a state is terminal.
+
+A use case is enabled if it has a valid move in any reached state with that pattern.
+`active_steps` names the actions that can make those moves, including individual steps of a
+split use case.
+A read-only use case has no lifecycle action. It is enabled if any entity it reads is present
+in a reached state with that pattern, or if it reads no modeled entity. Enabled use cases have
+no blockers. For a disabled use case, the blockers explain the failed preconditions and guards
+of its steps in the first state that reached the pattern.
+
+- `table` prints the axes and a row per pattern with enabled steps, blocked use cases, and
+  the witness's action sequence.
+- `csv` prints one row per screen, pattern, and bound use case. Screens without bound use cases
+  have no rows. The columns are `screen_id`, `screen_label`, `pattern_idx`, `usecase_id`,
+  `state_summary`, `is_initial`, `is_terminal`, `enabled`, `active_steps`, `navigates_to`,
+  `blocked_by`, and `witness`. Diagnostics go to stderr.
+- `json` prints one object with the following keys.
+
+| Key | What it holds |
+|---|---|
+| `format`, `generator` | Schema identifier `rdra-ish screen-states json 1` and version `rdra-ish <VERSION>`. |
+| `model` | `inputs`, the input paths relative to the working directory, joined by spaces. `hash` is the 16-digit hexadecimal program fingerprint used by `verify` and `codegen`. |
+| `bounds` | `instance_count`, `instances` (per-entity overrides, including the manifest), `int_range_max`, `max_states` (`null` with no state cap), `max_patterns` (the effective pattern cap), and `text` (the bounds and scope lines from stderr). |
+| `scope` | `null` for `--screens` without lifecycle filters. Otherwise `screens` lists IDs passed with `--screen` and is empty for `--screens`. `bucs` lists IDs passed with `--buc`. `without_flags` lists the `--without-*` and `--actor` filters with their values. |
+| `screens` | Screen projections sorted by `screen_id`. Each contains `screen_id`, `screen_label`, `entities`, `fields`, `navigations`, `axes`, `states`, `truncated`, and `diagnostics` (`code`, `severity`, `message`). |
+
+JSON `fields` contain `id`, `label`, `access`, `required`, `source`, `mapped_entity`, and
+`mapped_column`. `navigations` contain `to_screen`, `to_label`, and `via_usecase`.
+`axes` contain `key`, `entity`, `slot` (one-based), `source` (`existence`, `column`, `run_mark`,
+or `event`), `kind`, and `domain`. The source's details are in `column`, `mark` (`usecase`,
+`step`), or `event` (`id`, `handler` for counted triggers). Unset details are `null`.
+
+Each state contains `idx`, `values`, `is_initial`, `is_terminal`, `witness`, and `actions`.
+`values` are keyed by `Entity.column`, `Entity.@exists`, `run_mark:UseCase:step` (a Boolean),
+or `event:Event`. Multiple slots use `Entity[n]`; repeated mark or event keys add
+`@Entity[n]` (or `@Entity`) and, for counted events, `:Handler`. Columns on absent or deleted
+slots are `null`. The witness uses the same `start`, `steps`, `over_bound`, and `free_triggers`
+keys as entity states.
+
+An action contains `usecase_id`, `usecase_label`, `actors`, `read_only`, `enabled`,
+`active_steps`, `navigates_to`, and `blocked_by`. Each blocker has a `kind` and these details:
+`entity_absent` and `target_bound_reached` have `entity`; `state_mismatch` has `entity`,
+`column`, `expected`, and `actual`; `condition_failed` has `condition`, `label`, and `formula`;
+`missing_trigger` has `event`; `in_flight_mark` has `step` and `detail`; `guard_failed` has
+`detail`.
+
 **Exit codes.** By structured severity, in every format: `1` when an error finding is present
-(the report still prints), else `0`.
+(a capped exploration still prints its partial report), else `0`. Screen selection errors
+also exit `1`; conflicting flags exit `2`.
 
 ---
 
@@ -2412,6 +2521,7 @@ rdra-ish codegen <INPUTS...> --lang ts|rust|go [-o <FILE> | --check <FILE>] [--p
                  [--allow-failing] [--conformance <FILE> [--conformance-states <N>] [--adapter]]
                  [--seal] [--verus <DIR>] [--pbt <FILE>]
 rdra-ish codegen <INPUTS...> --format json [-o <FILE>] [--allow-failing]
+                 [--buc <ID>]... [--usecase <ID>]... [--entity <ID>]... [--event <ID>]...
 rdra-ish codegen <INPUTS...> --code
 rdra-ish codegen <INPUTS...> --probe
 rdra-ish codegen <INPUTS...> --replay <CASE>
@@ -2431,6 +2541,10 @@ going, and [Generated code style](./design/algebraic-codegen.md#generated-code-s
 |---|---|---|
 | `--lang` | none | `ts` (alias `typescript`), `rust`, or `go`. Required, except with `--format json`, `--code`, or `--probe`. |
 | `--format` | `code` | `json` prints the contract as data; see [The JSON contract](#the-json-contract). Not with `--conformance` or `--check`. |
+| `--buc <ID>` | none | JSON only. Keep the use cases reachable from this BUC. Repeatable. |
+| `--usecase <ID>` | none | JSON only. Keep this use case. Repeatable. |
+| `--entity <ID>` | none | JSON only. Keep this entity and use cases that read or write it, including via an invoked API. Repeatable. |
+| `--event <ID>` | none | JSON only. Keep use cases that raise this event and follow its downstream triggers. Repeatable. |
 | `--code` | off | Write every file the [`[code.<lang>]` tables](#the-code-tables) name (domain code, traces, probe), paths and sites relative to `rdra.toml`. Not with other flags. |
 | `--probe` | off | Write only the probe of each table that names one. Not with other flags. |
 | `-o`, `--out <FILE>` | stdout | Write to this file. |
@@ -2667,18 +2781,39 @@ it.
 that generates another language or checks code against the model. Experimental. `--lang` does
 not change it.
 
+With any scope flag, the output contains the union of the selected use cases. An event root
+selects its raisers and the use cases it triggers, including the members of any BUC it triggers.
+The search continues from events those triggered use cases raise. An explicit `--usecase` or
+`--entity` alone does not follow event triggers. An unknown ID is an error.
+
+The slice keeps the selected functions, generated events they raise or read, and generated
+events named by `--event`. It keeps the entities their contracts need, DTOs of APIs they
+invoke, and the types those declarations reference. A named event without a generated event
+type still appears in `scope.events`. The slice keeps obligations about its entities or run
+marks and, when it has functions, the applicable global obligations.
+
+`codegen` checks and builds the whole model before slicing. The `types`, `states`, `events`,
+`usecases`, `functions`, and `obligations` arrays keep entries from the full contract in order,
+without changing them. `check` and `model_hash` still describe the whole model.
+
 | Key | What it holds |
 |---|---|
 | `format` | `"rdra-ish codegen json 1"`; a reader refuses another. |
-| `generator`, `model`, `check` | The rdra-ish version, the inputs, and whether `check` passed (`passed`, and `bounds` or `errors`). |
+| `generator`, `model`, `check` | The rdra-ish version, the input paths as a single string, and whether `check` passed (`passed`, and `bounds` or `errors`). |
+| `model_hash` | The whole-model fingerprint, identical to `model=<hash>` in generated code (16 hexadecimal digits). |
+| `scope` | `null` for the whole-model contract. Otherwise the requested IDs as four arrays: `bucs`, `usecases`, `entities`, and `events`. |
 | `types` | Value sets (`kind: "enum"`, with `variation` and `site` for a variation), id types (`"id"`, with `entity` and `repr`), records (`"entity"` or `"dto"`, with `id`, `site`, `fields`). A field has `name` (the column as the model and the row spell it), `domain_name` (the field's name in the generated state and record types, from which each language derives its own spelling; today the same as `name`), `ident` (PascalCase), `type` (`{"kind": "scalar" \| "enum" \| "id" \| "rows", "name"}`), and `nullable`. A field of an entity record also has `primary_key` and `unique` (`@unique` on the column; a key spanning several columns is a `unique` obligation). |
 | `states` | Each state type: `name`, `entity`, `site`, `row`, `tag`, and `variants` with their `fields` and `always_null` columns. |
-| `events` | Each event type a use case raises: `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
-| `usecases` | Every use case in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
+| `events` | Each generated event type: `id` (the DSL event ID), `name`, `doc`, and `fields`, the id of each row the raise marks (`name`, `entity`, `type`). |
+| `usecases` | The selected use cases in model order: `id`, `label`, `site`, `kind` (`functions`, `unprinted`, or `read-only`), `actors` (the ids of the actors that perform it, whose capabilities its `Caller` takes; empty for one an event or a timer starts), and `actions`, each with its `functions`, `dispatcher`, and why it is `unprinted`. |
 | `functions` | Each function: `name`, `usecase`, `action`, `step`, `rows`, `marks`, `event`, `inputs`, `conditions`, `result`, `writes`, `raises`. |
 | `obligations` | Each obligation: `name`, `checked`, `text`, `site`, and what it is about: `kind` (`reference`, `unique`, `min-children`, `max-children`, `on-delete`, `on-update`, `check`, `derived`, `invariant`, `rule-checks`, `transaction`, `run-marks`, `complete-rows`, or `not-met`), `entity` (or `null`), `columns` (the key, the unique set, or the column a check or a derivation is on; `[]` when none), and `parent` (the entity a key names, or `null`). |
 
 Keys are only added under one `format`: a reader of format 1 ignores a key it does not know.
+Both the full contract and a slice declare generated `mark`, `result`, `error`, and
+`expected-source` types for their functions and use cases. Each `event` entry in `types`
+names its payload declaration in `events`. Field `type` strings in `mark` and `result`
+declarations refer to names in `types` or `states`.
 
 Sites are `path:line:col` relative to the working directory, or to `rdra.toml`'s directory under
 `--code`.

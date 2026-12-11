@@ -14,6 +14,7 @@ use rdra_ish_emit::{
     },
     unknown_diagram_filter_kinds, EmitError, Filter, Scope, StateView, View,
 };
+use rdra_ish_syntax::ast::Kind;
 use std::fs;
 
 use crate::cli::{DiagramArgs, DiagramKind};
@@ -48,6 +49,7 @@ pub(crate) fn draw(session: &Session, args: DiagramArgs) -> Result<Option<String
         kind,
         all,
         buc,
+        event,
         usecase,
         entity,
         actor,
@@ -63,6 +65,9 @@ pub(crate) fn draw(session: &Session, args: DiagramArgs) -> Result<Option<String
     let dress = Dress { title, legend };
 
     if all {
+        if !event.is_empty() {
+            anyhow::bail!("--all and --event cannot be combined; pass one of them");
+        }
         let scoped = !buc.is_empty() || !usecase.is_empty() || !entity.is_empty();
         if scoped || !actor.is_empty() || !node_kind.is_empty() || !edge_kind.is_empty() {
             anyhow::bail!(
@@ -76,13 +81,24 @@ pub(crate) fn draw(session: &Session, args: DiagramArgs) -> Result<Option<String
         return Ok(None);
     }
 
-    if matches!(kind, DiagramKind::Sequence) {
-        if !entity.is_empty() || !actor.is_empty() {
-            anyhow::bail!("--kind sequence takes one --usecase <id>, or --buc <id> for the use cases of a BUC in order");
-        }
-        if buc.is_empty() && usecase.len() != 1 {
-            anyhow::bail!("--kind sequence needs exactly one --usecase <id>, or --buc <id> for the use cases of a BUC in order");
-        }
+    let named: Vec<_> = [
+        ("--buc", &buc),
+        ("--usecase", &usecase),
+        ("--entity", &entity),
+        ("--actor", &actor),
+        ("--event", &event),
+    ]
+    .into_iter()
+    .filter_map(|(flag, ids)| (!ids.is_empty()).then_some(flag))
+    .collect();
+    if let [first, second, ..] = named[..] {
+        anyhow::bail!("{first} and {second} cannot be combined; pass one of them");
+    }
+
+    if matches!(kind, DiagramKind::Sequence)
+        && (buc.is_empty() && event.is_empty() && usecase.len() != 1)
+    {
+        anyhow::bail!("--kind sequence needs exactly one --usecase <id>, --buc <id> for a BUC, or --event <id> for an event chain");
     }
     for buc_id in &buc {
         if !model.bucs.values().any(|b| b.id == *buc_id) {
@@ -104,19 +120,10 @@ pub(crate) fn draw(session: &Session, args: DiagramArgs) -> Result<Option<String
             anyhow::bail!("unknown actor `{actor_id}`");
         }
     }
-    let given = [
-        ("--buc", !buc.is_empty()),
-        ("--usecase", !usecase.is_empty()),
-        ("--entity", !entity.is_empty()),
-        ("--actor", !actor.is_empty()),
-    ];
-    let named: Vec<&str> = given
-        .iter()
-        .filter(|(_, on)| *on)
-        .map(|(f, _)| *f)
-        .collect();
-    if let [first, second, ..] = named[..] {
-        anyhow::bail!("{first} and {second} cannot be combined; pass one of them");
+    for event_id in &event {
+        if event_node(model, event_id).is_none() {
+            anyhow::bail!("unknown event `{event_id}`");
+        }
     }
 
     let by_usecase = matches!(kind, DiagramKind::Usecase | DiagramKind::Robustness);
@@ -175,6 +182,13 @@ pub(crate) fn draw(session: &Session, args: DiagramArgs) -> Result<Option<String
         labels(model, &usecase, usecase_label)
     } else if !buc.is_empty() {
         labels(model, &buc, buc_label)
+    } else if !event.is_empty() {
+        labels(model, &event, |model, id| {
+            event_node(model, id)
+                .and_then(|node| model.node_label(node))
+                .unwrap_or(id)
+                .to_string()
+        })
     } else {
         String::new()
     };
@@ -187,6 +201,11 @@ pub(crate) fn draw(session: &Session, args: DiagramArgs) -> Result<Option<String
     } else if !buc.is_empty() {
         Shot {
             scope: Scope::Bucs(buc),
+            entities: Vec::new(),
+        }
+    } else if !event.is_empty() {
+        Shot {
+            scope: Scope::Events(event),
             entities: Vec::new(),
         }
     } else if !actor.is_empty() {
@@ -495,6 +514,10 @@ fn buc_label(model: &SemanticModel, id: &str) -> String {
         .values()
         .find(|b| b.id == id)
         .map_or_else(|| id.to_string(), |b| b.label.clone())
+}
+
+fn event_node<'a>(model: &'a SemanticModel, id: &str) -> Option<&'a NodeRef> {
+    model.symbols.lookup_qualified(&Kind::Event, id)
 }
 
 fn usecase_label(model: &SemanticModel, id: &str) -> String {

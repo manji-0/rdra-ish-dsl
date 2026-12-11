@@ -1,4 +1,5 @@
 use super::jobs::{ConeSystem, Job, JobKind};
+use super::json::{Check, CheckKind, StateModels as StateModelsJson, VerifyJsonReport};
 use super::native::Plain;
 use super::report::run_line;
 use super::shared::Shared;
@@ -8,8 +9,8 @@ use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
     Alone, Caps, Checks, Closure, ClosureSkip, ComponentRun, Diag, EntId, HavocCut, NotChecked,
     OrbitRun, PropertyVerdict, QuotientCache, Recheck, RunEnd, Scope, Selection, Severity,
-    StateDiag, StoredRun, Target, TargetExploration, TransitionSystem, Undecided, CLOSURE_MOVES,
-    CLOSURE_STATES, MOST_STATES,
+    StateDiag, StoredRun, Subject, Target, TargetExploration, TransitionSystem, Undecided,
+    CLOSURE_MOVES, CLOSURE_STATES, MOST_STATES,
 };
 use rdra_ish_core::{in_parallel, ResolvedProgram, SemanticModel};
 use std::collections::BTreeSet;
@@ -75,7 +76,9 @@ pub(super) fn state_models(
     quotients: QuotientCache,
     every_check: &[&TransitionSystem],
     mut on_cone: impl FnMut(&ComponentRun),
+    mut json: Option<&mut VerifyJsonReport>,
 ) -> Bfs {
+    let text = json.is_none();
     let pick = |want: fn(&Target) -> bool| -> Vec<Target> {
         selection.targets.iter().copied().filter(want).collect()
     };
@@ -116,18 +119,22 @@ pub(super) fn state_models(
         undecided: &undecided,
         temporal: ts.properties().len() + ts.reach_properties().len(),
     };
-    if !not_checked.is_empty() {
+    if text && !not_checked.is_empty() {
         println!("{not_checked}");
     }
-    let report = |verdicts: &[Diag]| {
+    let mut report = |verdicts: &[Diag]| {
         let (mut errors, mut faults) = (0, 0);
         for d in verdicts {
-            if let Some(text) = render_violation(program, model, &d.diag, TraceSource::Bfs) {
-                let finding = Finding::new(&d.diag, &[], text);
+            if let Some(finding) =
+                Finding::rendered(program, model, &d.diag, TraceSource::Bfs, json.is_some())
+            {
                 eprintln!("{finding}");
                 match &d.diag {
                     StateDiag::TraceFault { .. } => faults += 1,
                     _ => errors += usize::from(finding.severity == Severity::Error),
+                }
+                if let Some(json) = json.as_deref_mut() {
+                    json.violation(finding);
                 }
             }
         }
@@ -142,7 +149,8 @@ pub(super) fn state_models(
     let t = run.tally();
     let plural =
         |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    println!(
+    textln!(
+        text,
         "state models (BFS on {}): {}, {} witnessed, {}, {}",
         plural(t.entity_cones, "entity cone", "entity cones"),
         plural(t.state_models, "state model", "state models"),
@@ -160,7 +168,8 @@ pub(super) fn state_models(
             0 => String::new(),
             n => format!(", {n} not decided"),
         };
-        println!(
+        textln!(
+            text,
             "can_reach (BFS on {cones} cone{}): {} checked, {} violated{open}",
             if cones == 1 { "" } else { "s" },
             reach.len(),
@@ -169,6 +178,42 @@ pub(super) fn state_models(
                 .filter(|d| matches!(d.diag, StateDiag::GoalUnreachable { .. }))
                 .count()
         );
+    }
+    if let Some(json) = json {
+        json.state_models = StateModelsJson::new(&t, errors);
+        json.undecided
+            .extend(undecided.iter().map(ToString::to_string));
+        if let Some(r) = &reach_run {
+            for target in reach {
+                let Target::Reach(i) = target else {
+                    unreachable!("only reach targets run in this pass");
+                };
+                let name = &ts.reach_properties()[i].name;
+                let cone = r.cone_of(target);
+                let verdict = if r.verdicts().iter().any(|d| {
+                    matches!(&d.diag, StateDiag::TraceFault { name: at, .. } if at == name)
+                }) {
+                    Some(Outcome::ToolError)
+                } else if r.verdicts().iter().any(|d| {
+                    matches!(&d.diag, StateDiag::GoalUnreachable { name: at, .. } if at == name)
+                }) {
+                    Some(Outcome::Counterexample)
+                } else if reach_undecided.iter().any(|u| {
+                    matches!(&u.subject, Subject::Reach { name: at } if at == name)
+                }) {
+                    None
+                } else {
+                    Some(Outcome::Ok)
+                };
+                json.checks.push(Check::new(
+                    name,
+                    CheckKind::CanReach,
+                    verdict,
+                    Some(name),
+                    Some(cone.run.state_count() as u64),
+                ));
+            }
+        }
     }
     Bfs {
         errors,
@@ -277,6 +322,7 @@ pub(super) fn explored_properties(
     ts: &TransitionSystem,
     caps: Caps,
     budget: WholeRun,
+    mut json: Option<&mut VerifyJsonReport>,
 ) -> Explored {
     let mut out = Explored::default();
     for (i, p) in ts.properties().iter().enumerate() {
@@ -299,16 +345,30 @@ pub(super) fn explored_properties(
             }
             PropertyVerdict::Fault(_) => "tool_error",
         };
-        println!("property {} (BFS on its cone): {said}", p.name);
-        out.verdicts.push((
-            i,
-            match &verdict {
-                PropertyVerdict::Holds => Some(Outcome::Ok),
-                PropertyVerdict::Violated(_) => Some(Outcome::Counterexample),
-                PropertyVerdict::Undecided => None,
-                PropertyVerdict::Fault(_) => Some(Outcome::ToolError),
-            },
-        ));
+        textln!(
+            json.is_none(),
+            "property {} (BFS on its cone): {said}",
+            p.name
+        );
+        let outcome = match &verdict {
+            PropertyVerdict::Holds => Some(Outcome::Ok),
+            PropertyVerdict::Violated(_) => Some(Outcome::Counterexample),
+            PropertyVerdict::Undecided => None,
+            PropertyVerdict::Fault(_) => Some(Outcome::ToolError),
+        };
+        out.verdicts.push((i, outcome));
+        if let Some(json) = json.as_deref_mut() {
+            json.checks.push(Check::new(
+                &p.name,
+                CheckKind::OrderStability,
+                outcome,
+                None,
+                None,
+            ));
+            if outcome.is_none() {
+                json.undecided.push(format!("{}: {said}", p.name));
+            }
+        }
         match verdict {
             PropertyVerdict::Holds => {}
             PropertyVerdict::Undecided => out.capped += 1,
@@ -320,9 +380,13 @@ pub(super) fn explored_properties(
                 out.faults += 1;
             }
             PropertyVerdict::Violated(diag) => {
-                let text = render_violation(program, model, &diag, TraceSource::Bfs)
-                    .expect("a property violation renders");
-                eprintln!("{}", Finding::new(&diag, &[], text));
+                let finding =
+                    Finding::rendered(program, model, &diag, TraceSource::Bfs, json.is_some())
+                        .expect("a property violation renders");
+                eprintln!("{finding}");
+                if let Some(json) = json.as_deref_mut() {
+                    json.violation(finding);
+                }
                 out.violated += 1;
             }
         }
@@ -426,6 +490,57 @@ pub(super) fn about(n: u128) -> String {
 }
 
 impl BfsCone {
+    pub(super) fn states(&self) -> Option<u64> {
+        match self {
+            Self::Ran {
+                states,
+                orbits: None,
+                ..
+            }
+            | Self::Classes { states, .. }
+            | Self::Havoc { states, .. }
+            | Self::Proved { states } => Some(*states as u64),
+            Self::Covered(_)
+            | Self::Ran {
+                orbits: Some(_), ..
+            } => None,
+        }
+    }
+
+    pub(super) fn check_verdict(&self, name: &str) -> Option<Outcome> {
+        match self {
+            Self::Classes { run: Some(run), .. } => run.check_verdict(name),
+            Self::Ran {
+                found,
+                rechecks,
+                end,
+                closure,
+                faults,
+                ..
+            } => {
+                if !faults.is_empty() || matches!(closure, Closure::Faults(_)) {
+                    return Some(Outcome::ToolError);
+                }
+                if let Some((_, verdict)) = rechecks.iter().find(|(at, _)| at == name) {
+                    return match verdict {
+                        Recheck::Holds => Some(Outcome::Ok),
+                        Recheck::Violated(_) => Some(Outcome::Counterexample),
+                        Recheck::Undecided(_) => None,
+                        Recheck::Fault(_) => Some(Outcome::ToolError),
+                    };
+                }
+                if found.iter().any(|d| d.diag.name(&[]) == name && vouched(d)) {
+                    Some(Outcome::Counterexample)
+                } else if *end == RunEnd::Complete {
+                    Some(Outcome::Ok)
+                } else {
+                    None
+                }
+            }
+            _ => self.verdict(),
+        }
+    }
+
     /// The verdict of `run`, a run of `cone`'s system up to instance symmetry.
     pub(super) fn of_orbits(ts: &TransitionSystem, cone: &ConeSystem, run: &OrbitRun) -> BfsCone {
         let mut out = Self::of_parts(ts, cone, run.checks(), run.diags(), run.end());
@@ -1366,6 +1481,7 @@ pub(super) fn report_bfs_cones(
     model: &SemanticModel,
     jobs: &[Job],
     cones: &[Option<BfsCone>],
+    mut json: Option<&mut VerifyJsonReport>,
 ) -> Safety {
     let mut out = Safety::default();
     let mut reported = BTreeSet::new();
@@ -1373,7 +1489,11 @@ pub(super) fn report_bfs_cones(
         let Some(cone) = cone else {
             continue;
         };
-        println!("{}", cone.line(&job.module, &job.checks, jobs));
+        textln!(
+            json.is_none(),
+            "{}",
+            cone.line(&job.module, &job.checks, jobs)
+        );
         if let BfsCone::Ran { faults, .. } = cone {
             // As a liveness lasso that fails its own check (`report.rs`): one `LassoFault`
             // line, counted with those.
@@ -1407,9 +1527,18 @@ pub(super) fn report_bfs_cones(
             .violations()
             .filter(|d| reported.insert(d.diag.name(&[])))
         {
-            let text = render_violation(program, model, &d.diag, TraceSource::Bfs)
-                .expect("a violation renders");
-            eprintln!("{}", Finding::new(&d.diag, &[], text));
+            let finding =
+                Finding::rendered(program, model, &d.diag, TraceSource::Bfs, json.is_some())
+                    .expect("a violation renders");
+            eprintln!("{finding}");
+            if let Some(json) = json.as_deref_mut() {
+                let kind = match d.diag {
+                    StateDiag::ConstraintViolated { .. } => CheckKind::Invariant,
+                    StateDiag::AfterAssertViolated { .. } => CheckKind::AfterAssert,
+                    _ => unreachable!("a safety cone reports only invariant or assert violations"),
+                };
+                json.safety_violation(finding, kind);
+            }
         }
         out.capped += usize::from(cone.verdict().is_none());
     }

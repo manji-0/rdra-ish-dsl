@@ -22,6 +22,8 @@ pub mod probe;
 mod rust;
 pub mod rust_pbt;
 mod rust_port;
+mod slice;
+pub use slice::JsonSlice;
 mod states;
 mod ts;
 pub mod ts_pbt;
@@ -57,6 +59,10 @@ pub struct Options {
     pub package: String,
     /// The input paths as the user gave them, for the header.
     pub model_path: String,
+    /// The whole-model fingerprint, when available for JSON output.
+    pub model_hash: Option<String>,
+    /// The roots to project into JSON after building the whole domain.
+    pub slice: Option<JsonSlice>,
     /// The rdra-ish version, for the header.
     pub version: String,
     /// What `check` said of the model: the state sums refine only a model it passed.

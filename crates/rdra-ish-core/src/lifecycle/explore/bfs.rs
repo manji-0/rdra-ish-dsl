@@ -593,7 +593,7 @@ impl Recent {
     }
 }
 
-impl<'t> Bfs<'t> {
+impl<'t> Bfs<'t, '_> {
     pub(super) fn new(
         ts: &'t TransitionSystem,
         caps: Caps,
@@ -612,6 +612,7 @@ impl<'t> Bfs<'t> {
         Bfs {
             ts,
             caps,
+            projection_cap: None,
             invariants,
             rule_reads,
             changed: Vec::new(),
@@ -1064,6 +1065,14 @@ impl<'t> Bfs<'t> {
                 });
                 return false;
             }
+        }
+        if let Some(diag) = self.projection_cap.as_mut().and_then(|limit| limit(s)) {
+            self.complete = false;
+            self.diags.push(Diag {
+                entities: Vec::new(),
+                diag,
+            });
+            return false;
         }
         self.check_invariants(s, packed, parent.map(|(p, _)| p), id32(self.states.len()));
         self.orbits.admit(found);
