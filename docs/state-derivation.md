@@ -122,7 +122,9 @@ cases: `UC2` runs only after `UC` ran, on the rows `UC` ran on (the design is in
   candidates, and the candidates some triggered use case reads are its *mark entities*. Each
   gets a raised mark per slot, `<E>._raised_<Ev>`: `false` at the start, `true` once a raiser
   ran on the row, and never `false` again. The last step of each raiser sets it on every
-  parameter it has on `E` and never waits. Raisers that bind no entity in common make the event
+  parameter it has on `E` and never waits, but on a `Triggered` one (below): when that step
+  is also a triggered use case's first step, the row its own event was raised on gets no
+  mark from it. Raisers that bind no entity in common make the event
   free, and the info `UnanchoredTrigger` says so.
 - **The guard.** The first step of a triggered use case reads the mark on each parameter that
   is the raiser's row: the step's only parameter on `E`, either its own row of `E` or a
