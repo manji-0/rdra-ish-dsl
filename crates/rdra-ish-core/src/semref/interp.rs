@@ -89,8 +89,9 @@
 //! run writes, and a use case that deletes a child beside its parent's write; a guard read
 //! that a key joins to a row the step only reads; `transitions` on a created row; and temporal
 //! properties, which this interpreter does not evaluate (they read no state the subset leaves
-//! out, so a model that has them is still compared on its state graph and rules; a property
-//! that compares with `now` adds the clock, and the harness skips the model).
+//! out, so a model that has them is still compared on its state graph and rules, and the
+//! columns they mention are named as D2 names them; a property that compares with `now` adds
+//! the clock, and the harness skips the model).
 //!
 //! Readings it shares with the builder, so a fault there is not one this interpreter sees:
 //! which Int-typed columns are numbers (`numbers` restates `build/naming.rs`'s rule from the
@@ -109,7 +110,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use crate::model::{
     CheckExpr, CmpOpModel, CmpRhs, ColumnType, ComparisonProp, ConditionKey, CrossCmpRhs,
     CrossConstraintScope, CrossEntityCondition, EffectValue, EntityCondition, EntityKey, Max, Min,
-    NodeRef, RelKind, RuleRef, SemanticModel, SetValue, TemporalExpr, TemporalRhs, UseCaseKey,
+    NodeRef, RelKind, RuleRef, SemanticModel, SetValue, TemporalExpr, TemporalFormula, TemporalRhs,
+    UseCaseKey,
 };
 
 /// One value of a column.
@@ -1514,7 +1516,15 @@ impl Reader<'_> {
         let mut rules = self.rules(&ents)?;
         self.key_rules(&ents, &created, &deleted, &mut rules);
         let afters = self.afters(&ents, &acts, &writes)?;
-        // D2: a variation column no construct names has no variable; it holds its base.
+        // D2: a variation column no construct names has no variable; it holds its base. A
+        // temporal property names each column it mentions, though this interpreter does not
+        // evaluate it.
+        for (k, col) in property_columns(m) {
+            let e = self.ent_of[&k];
+            if let Some(c) = ents[e].cols.iter().position(|x| x.name == col) {
+                self.named.borrow_mut().insert((e, c));
+            }
+        }
         let named = self.named.borrow();
         for (e, ent) in ents.iter_mut().enumerate() {
             for (c, col) in ent.cols.iter_mut().enumerate() {
@@ -2992,6 +3002,35 @@ fn parse_default(d: &str) -> EffectValue {
             Err(_) => EffectValue::EnumVariant(d.to_string()),
         },
     }
+}
+
+/// The columns the temporal properties mention: each atom's column and the column on its
+/// right, and the columns of `unchanged`. D2 names every one of them. The reading is
+/// `build/naming.rs`'s, written again here from the model; the reference does not call it.
+fn property_columns(m: &SemanticModel) -> Vec<(EntityKey, &str)> {
+    let mut out = Vec::new();
+    for p in &m.temporal_properties {
+        if let TemporalFormula::Unchanged { columns, .. } = &p.formula {
+            out.extend(columns.iter().map(|c| (c.entity, c.column.as_str())));
+        }
+        let mut stack: Vec<&TemporalExpr> = p.formula.exprs();
+        while let Some(x) = stack.pop() {
+            match x {
+                TemporalExpr::Atom(a) => {
+                    out.push((a.entity, a.column.as_str()));
+                    if let TemporalRhs::Column { entity, column } = &a.rhs {
+                        out.push((*entity, column.as_str()));
+                    }
+                }
+                TemporalExpr::Not(y) => stack.push(y),
+                TemporalExpr::And(y, z) | TemporalExpr::Or(y, z) => {
+                    stack.push(y);
+                    stack.push(z);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The Int-typed columns something reads or writes as a number: an Int literal written or

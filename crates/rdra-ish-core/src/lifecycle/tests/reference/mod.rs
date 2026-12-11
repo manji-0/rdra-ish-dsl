@@ -687,6 +687,42 @@ fn a_value_past_a_byte_is_not_wrapped() {
     tally.report("a value past a byte");
 }
 
+/// D2: a variation column that only a temporal property names has a variable, in the
+/// reference as in the build (`build/naming.rs` reads every property). The reference named a
+/// column only where a comparison or a write read it, so it held such a column at its base
+/// where the build moved it, and the build's probe reported the difference as a tool error.
+#[test]
+fn a_column_only_a_property_names_has_a_variable() {
+    let src = |property: &str| {
+        format!(
+            "variation Channel \"channel\" {{\n  web\n  mail\n}}\n\
+             entity Request \"request\" {{\n  id: Int @pk\n  channel: Channel\n  \
+             done: Bool @default(false)\n}}\n\
+             usecase Submit \"submit\"\nusecase Close \"close\"\n\
+             creates(Submit, Request)\nsets(Close, Request.done == true)\n\
+             property P {property}\n"
+        )
+    };
+    let cases = [
+        ("always", src("always(Request.channel == web)")),
+        ("unchanged", src("unchanged(Request.channel)")),
+    ];
+    let mut tally = Tally::default();
+    for (name, src) in &cases {
+        let model = try_model(src).unwrap_or_else(|| panic!("{name}: the model builds"));
+        for n in [1, 2] {
+            let b = bounds(n, 1);
+            let outcome = compare(&model, &b);
+            if let Outcome::Skipped(why) = &outcome {
+                panic!("{name} at {n}: skipped: {why}");
+            }
+            tally.add(name, &b, outcome);
+        }
+    }
+    tally.report("a column only a property names");
+    assert_eq!(tally.systems, 2 * cases.len());
+}
+
 /// `holds(..).along(..)` (#77) and a path that ends in a brace (#688): the builder links the
 /// hops of the path on the action's rows, the reference reads one row per path entity linked
 /// on each hop's key, and the two agree at one and two instances. The models are those of
