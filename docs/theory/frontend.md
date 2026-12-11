@@ -161,14 +161,14 @@ random, `B @per(A)`, at times a nested or a sibling `@per`, with and without a d
 `lifecycle/tests/reference/per.rs::microblog_oidc_with_per_builds_the_system_of_its_explicit_form` compares
 `samples/microblog-oidc`, whose tokens are `@per(Grant)`, with its explicit form
 (`lifecycle/tests/microblog_protocol_explicit.rdra`) at the bounds of `check` and `verify`;
-and `::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
+and `lifecycle/tests/reference/per.rs::the_builder_agrees_with_the_reference_on_random_per_models` holds the builder to the
 reference interpreter on 200 of them, which checks on its own reading that each `@per` entity
 starts as the claim says (`semref/interp.rs::per_start`), and refuses, failing the sweep, one
 that does not. An `N:1` planted by hand in place of `1:1` fails the first two and the third. U:
 the tests of `analysis/integration_tests/per.rs` hold, against hand-written expectations, the
 errors of `analysis/per.rs::check` (a create or delete of the `@per` entity, a row moved to
-another parent, the same move implied by a `transitions`, `sets`, `chooses`, `drives` or an
-invoked API) and the expansion's `none` value and `1:1` key:
+another parent, the same move implied by a `transitions`, `sets`, `chooses` or an invoked API;
+`check` rejects a `drives` the same way, which no test writes) and the expansion's `none` value and `1:1` key:
 `analysis/integration_tests/per.rs::a_per_entity_is_neither_created_nor_deleted`,
 `::a_per_row_is_never_moved_to_another_parent`, `::a_per_row_is_never_moved_by_an_implied_update`
 and `::per_adds_none_to_the_declared_status_and_a_one_to_one_key`.
@@ -258,3 +258,6 @@ deep embedding, whose models name entities by index.
   (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_reports_unsupported_comparison`),
   and the semantic reference refuses the same properties
   (`lifecycle/tests/reference/deep.rs::a_property_on_a_column_with_no_variable_is_refused_by_both_sides`).
+  A column a `relate(..).key(..)` adopts has no variable, and `read_slot` does not record its
+  read: a rule or condition that compares it reads a constant, with no error, which F4 does not
+  allow (reproduced; the fix is open as #837).

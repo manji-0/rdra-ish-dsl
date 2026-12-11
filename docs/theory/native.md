@@ -1089,7 +1089,8 @@ The soundness of each reduction is theme (a) (`cones.md`); this section states
 only what the lift computes.
 
 - **Reduced, finite path** (`lift`). The S part of the start becomes an initial S state of
-  its class; each T step is kept and the S rises it causes are inserted; each class move
+  its class; each T step is kept, and the S rises it causes are followed on the S side and carried by
+  that T step rather than inserted; each class move
   becomes a shortest S path (`Succ::shortest_path`) from the current concrete S state into
   the target class, or, when there is none, the `NoMove` of that step. The S path is lifted again under an inner reduction, and, when S was
   explored up to its group `H`, first lifted to concrete S states (`OrbitRun::lift_path`).
@@ -1208,8 +1209,8 @@ each of its variants a fair action whose enabledness reads its mark (event-order
 - **Bounded mechanical evidence.** The Kani harnesses cover widths far below 65,536 bits and no
   domain of more than 256 values; the store's bounds are pinned by the tests named in N2, not by
   Kani. `Twin::Packed` and `Twin::Seen` would detect a wrong offset but no `shadow` input is that
-  wide; other shadow twins skip runs above 200,000 or 2,500,000 states, and a `shadow` build
-  reports each skip. The probe twins run in one CI job, on code release builds do not run.
+  wide; other shadow twins skip a call past their own caps (states, group elements or rows) or
+  on a run that a limit stopped, and a `shadow` build reports each skip. The probe twins run in one CI job, on code release builds do not run.
 - **Readers share code with the checks they certify.** `unfair_loop` and `avoid` both use
   the step relation (`moves`, and the edges the run stored) and `Property::fair_instance`; `explain_property` and `liveness_search` both use
   `holds_bound` and `triggers` (N11). Self-certification catches a fault in the search, not in

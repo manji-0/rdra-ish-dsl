@@ -857,7 +857,9 @@ not a bound on what exists.
   for a name in an argument of a chain call the analysis reads for its presence alone, among
   them `.lemma(...)`, `.apart(...)` and `.optional(...)`: an undeclared name there draws no
   diagnostic, and no corpus case or sample has one.
-- **F4.** Only reads through `read_slot` are checked.
+- **F4.** Only reads through `read_slot` are checked. A column a `relate(..).key(..)` adopts has
+  no variable, and `read_slot` does not record its read: a rule or condition that compares it
+  reads a constant, with no error (reproduced; the fix is open as #837).
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check. The Lean model has no link writes; that a link write of the
   expanded entity on another key leaves the `@per` key alone is read from the code.
