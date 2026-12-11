@@ -13,7 +13,8 @@ the bound the check accepts. It is the last chapter of the local check's proofs:
 `Core₂ₐ` and uses that chapter's theorem and step lemmas as proved.
 
 Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust paths are
-relative to `crates/rdra-ish-core/src/lifecycle/`. The Lean proof
+relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proofs/` is from
+the repository root. The Lean proof
 follows the lemmas below one for one (the table at the end).
 
 ## Contents

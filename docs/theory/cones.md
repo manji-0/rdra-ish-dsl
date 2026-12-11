@@ -758,15 +758,16 @@ of `obs`. (c) follows from the hypothesis `FoldData.cover`: every `T_v` read of 
 is a raw read (`raw_reads`), an existence of one, or a read its fold covers. (d) follows from
 the closure, `raw_reads ⊆ Rd`, and the hypothesis that an existence of a monotone variable is
 monotone (`FoldData.ex_mono`); `monotone_vars` itself is a parameter, modelled on its own in
-`proofs/lean/RdraIsh/Monotone.lean`, where an existence that only creates and deletes write is
-monotone (`Monotone.lean::existence_monotone`). With the locality of `Rd`
+`proofs/lean/RdraIsh/Monotone.lean`, where an existence that only creates and deletes write, and
+that is no counter and no column or owner of a deleted entity, is monotone
+(`Monotone.lean::existence_monotone`). With the locality of `Rd`
 and `Wr` (`Actions.lean::Local`: a guard conjunct depends only on `Rd ∪ Wr`, an effect changes only `Wr`,
 and its value there depends only on `Rd ∪ Wr`), (a) and (b) give the hypothesis `Split` of
 the Lean proof of Theorem A8 (`Split.lean::split_of_lemma5`, `::split_computed`), which needs nothing of
 the folds; the cone system over `T_v × S_v` reaches a pair iff the action-level system reaches
 its valuation (`::cone_reach_iff`). The proof does not read
 the code. `Local` is a theorem for the action model read off the slot-level model of Theorem A18
-(`proofs/lean/RdraIsh/SymActModel.lean::local_`), whose read and write sets are computed from the
+(`proofs/lean/RdraIsh/SymActModel.lean::local_`, under `Built`), whose read and write sets are computed from the
 syntax of guards and effects as `action_reads`, `copy_reads` and `effect_writes` compute them,
 except that a `Triggered` parameter's existence always counts as read; that the code's actions
 are that syntax is read from the code. That `raw_reads` and the folds
@@ -1557,7 +1558,8 @@ random-graph test below, which also holds every worklist partition it builds to 
 
   That the guards give `Pre` at each step is read from the code, and the write-graph model is
   not joined to the action model of Lemma 5, so `ex_mono` stays a hypothesis there; an
-  existence that only creates and deletes write is monotone in the write-graph model
+  existence that only creates and deletes write, and that is no counter and no column or
+  owner of a deleted entity, is monotone in the write-graph model
   (`Monotone.lean::existence_monotone`). The three properties the claim names of
   `monotone_vars` (a column cyclic when a delete resets it, owners cyclic though a delete keeps
   them, the starting values listed through the checked `narrow::id8`) are read from it.

@@ -12,7 +12,8 @@ on a create (D7), owners kept by an update or a delete (D8), and the delete guar
 citation such as "Core₀'s L3" names a lemma of local-check.md. The Lean proof follows this one
 lemma by lemma.
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`.
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; a path that starts
+with `proofs/` is from the repository root.
 
 ## Contents
 
@@ -319,8 +320,8 @@ present slots of the parents. On an update or a delete it is `[[k] | k ∈ Act.s
 binds `Act.slots a s`: Core₀'s S2 on `enc s` (`LocalSound.lean::bindings_enc`), and the overlay keeps the
 existence vars (`Local1Sound.lean::candidates_row`, `candidates_enc1`). A create's param `j + 1` is
 `⟨ι(π(κ)), parent⟩` for the `j`-th mandatory key `κ` (K6). Its candidates are the slots of
-`ι(π(κ))` whose existence var holds `1`; there are `β.slots π(κ)` of them, as many as the rows
-of `π(κ)` (`Inv1`), and slot `j` holds `1` iff row `j` is present. So they are
+`ι(π(κ))` whose existence var holds `1`; that entity has `β.slots π(κ)` slots, as many as the
+rows of `π(κ)` (`Inv1`), and slot `j` holds `1` iff row `j` is present. So they are
 `presentSlots(π(κ))` (`candidates_parent`). An update or a delete has one param (K7). ∎
 
 **Lemma A1 (one binding).** Let `Inv1(s)`, `k ∈ Act.slots a s`, and `ps` with `|ps| = |mand(i)|`

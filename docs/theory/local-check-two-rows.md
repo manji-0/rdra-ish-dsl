@@ -14,7 +14,8 @@ built system alike, and asks the split pair to pass `Core₂ₐ`'s check. The re
 by their Lean names. [local-check.md](./local-check.md) proves `Core₀` and fixes the notation.
 
 Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; Rust paths are
-relative to `crates/rdra-ish-core/src/lifecycle/`. The Lean proof
+relative to `crates/rdra-ish-core/src/lifecycle/`; a path that starts with `proofs/` is from
+the repository root. The Lean proof
 follows the lemmas below one for one (the table at the end).
 
 ## Contents

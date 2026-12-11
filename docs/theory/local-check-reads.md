@@ -12,7 +12,8 @@ quantifiers that count rows linked down to a row or every row. The proof reduces
 `Core₁`: it removes those reads from both sides, shows that what remains passes what `Core₁`'s
 step lemmas read of the check, and shows that the removed reads hold on the two sides alike.
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. The structure follows
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; a path that starts
+with `proofs/` is from the repository root. The structure follows
 [local-check.md](./local-check.md), the proof for `Core₀`. The results of `Core₁` are proved in
 [local-check-keys.md](./local-check-keys.md) and cited here by their Lean names.
 

@@ -13,8 +13,9 @@ of any proof here.
 This document describes main at `022e1d56`. Code is cited as in
 [semantics.md](./semantics.md): paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
-for `crates/rdra-ish-core/src/`). Test marks, such as "(main only)" and "(release jobs)", are
-those of the [claims inventory](./claims.md#how-to-read-a-row).
+for `crates/rdra-ish-core/src/`); a path that starts with `proofs/` is from the repository
+root. Test marks, such as "(main only)" and "(release jobs)", are those of the
+[claims inventory](./claims.md#how-to-read-a-row).
 
 ---
 

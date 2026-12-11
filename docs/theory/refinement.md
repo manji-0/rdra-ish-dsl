@@ -657,9 +657,10 @@ For variable projections (P1), per model pair:
    the image; and, for R15 and R15′, that `L` can move wherever the image of its state can
    move in `H`.
 
-On failure, (2) or (3) has a step `s →a t` from a state of `I`, and R4 gives the trace of `H`
-it should have been: the image of a trace of `L` to `s`, followed by `π(s) →b π(t)` or by
-nothing.
+On failure, (2) or (3) has a step `s →a t` from a state of `I`. When `s ∈ Reach(L)`, as on a
+search, R4 gives the trace of `H` it should have been: the image of a trace of `L` to `s`,
+followed by `π(s) →b π(t)` or by nothing. A state of a given `I` outside `Reach(L)` has no
+trace of `L` to it.
 
 ## The implementation
 
