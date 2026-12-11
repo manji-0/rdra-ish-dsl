@@ -904,7 +904,7 @@ itself on the tested cones (Evidence below).
 2. *Guards* (`role_of_guard`, `og_of_guard`, `guard_of`; `shape`). `a`'s guard holds at a
    binding iff each parameter's slot is a candidate of its role at the value of its entity's
    existence, and every conjunct of `og` holds.
-3. *Kept conjuncts* (`kept_iff`; `kept_rd`, `local_`). A conjunct `X` keeps reads only
+3. *Kept conjuncts* (`kept_iff`; `shape`, `kept_rd`, `local_`). A conjunct `X` keeps reads only
    `S_v ∪ inputs` and depends only on what it reads, so by step 1 it has the same value at
    `(t, s)` and at `x(t, s)`, at every binding.
 4. *Sides of an unfolded action* (`unfolded_side`; `shape`, `local_`, `reads`, `lemma5`). A
@@ -939,7 +939,7 @@ itself on the tested cones (Evidence below).
    guard at `x(t, s)` and `b` (step 6). `X`'s successor holds the same `S_v` values (step 7)
    and the same input bytes, by the definition of a silent edge. `a` writes no `T_v`
    (Lemma 5 (a)), so the cone's successor is `(t, s')` and `X`'s is `x(t, s')`.
-9. *Item 3* (`s_back`; `cover`, `exact`, `new_writes`, `folded_names`, `other_names`). Let
+9. *Item 3* (`s_back`; `cover`, `exact`, `new_writes`, `folded_names`, `other_names`, `lemma5`, `local_`). Let
    `X`'s guard hold at `b'` and `x(t, s)`. A binding `b` at which `a`'s guard holds at `(t, s)`
    is built as follows.
    - *Unfolded `a`.* Take `b = b'`. A role that reads no row admits every slot. A parameter
@@ -962,7 +962,7 @@ itself on the tested cones (Evidence below).
    `X` wrote, by both points of step 7, and keeps `t`, since `a` writes no `T_v` (Lemma 5 (a)).
    `b` equals `b'` outside the free `T` parameters, which is the relation `stands` of
    "Parameters".
-10. *Item 4* (`rise_fwd`, `flips_end`; `rise_eff`, `bind`). Let a `T_a` action `a` step from
+10. *Item 4* (`rise_fwd`, `flips_end`; `rise_eff`, `bind`, `local_`). Let a `T_a` action `a` step from
     `(t, s)` to `(t', s)` at `b`. The stages are the raw inputs of `t'` with the bits of `t`,
     when the raw inputs change, then one flip per bit that differs, in the order of `keys`. If
     the raw inputs change, some input `v` changes, so `v ∈ Wr(a)` (`Local`) and `a` is a rise.
