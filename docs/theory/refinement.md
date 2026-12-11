@@ -1100,8 +1100,8 @@ and requires both lists and the transferred ones (all that hold when the pair re
 otherwise) to be Rust's. As a check of `check_rule` and `check_after` on data, it also reads
 each transferred check directly on the explored states of `L`. On the dump's 721
 pairs, 1,486 checks transfer and 973 are broken on `H`, and no line differs. Four faults
-planted in the dump's lines (a transfer of a rule `H` breaks, planted in the transferred list and in the direct reading, each of which
-rejects it; a transfer for a pair that does not refine; a dropped transfer; a check of `H`
+planted in the dump's lines (a transfer of a rule `H` breaks, planted in the transferred list, which both the comparison of the lists and the
+direct reading reject; a transfer for a pair that does not refine; a dropped transfer; a check of `H`
 reported broken that holds) are each reported. Planted in the Rust code by hand, a transfer that
 ignored the refinement's verdict made lines of the dump differ, and a search of `H` blind to broken
 `after` assertions made the 2 lines of the fixture `transfer.rdra` differ, in the `H` verdict,
