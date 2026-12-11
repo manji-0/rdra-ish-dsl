@@ -132,8 +132,12 @@ pub struct Failure {
     /// `Init`).
     pub trace: Trace,
     /// The labels of `H` the trace before the failing step maps to (R4): the use cases of its
-    /// mapped steps, in order.
+    /// mapped steps, in order. Empty when `through` is set.
     pub image_trace: Vec<String>,
+    /// The first step of the trace before the failing step that itself fails the check, as
+    /// its number in the trace (from 1) and its action: R4 maps no trace through it, so the
+    /// trace has no image in `H`.
+    pub through: Option<(usize, String)>,
     /// The image of the failing step's source (of the initial state, for `Init`), as rows.
     pub image: String,
     /// What the failing step changes in the image, in `H`'s terms.
@@ -1367,6 +1371,7 @@ impl Pair {
                 action: String::new(),
                 trace: l.trace_from(s, &[]),
                 image_trace: Vec::new(),
+                through: None,
                 image: self.show_high(&self.project(s)),
                 image_change: Vec::new(),
                 offered: Vec::new(),
@@ -1555,12 +1560,34 @@ impl Pair {
                 (a, p.into(), run.states.at(e.to as usize).into())
             })
             .collect();
-        let image_trace = (steps.iter())
-            .filter_map(|(a, ..)| match &self.labels[a.index()] {
-                Label::Step { name, .. } => Some(name.clone()),
-                Label::Stutter { .. } => None,
-            })
-            .collect();
+        // R4 maps a trace to `H` only when each of its steps meets the step condition.
+        let through = path.iter().position(|e| {
+            let (a, _) = run.step(e);
+            let ps = self.project(&run.states.at(e.from as usize));
+            let pt = self.project(&run.states.at(e.to as usize));
+            match &self.labels[a.index()] {
+                Label::Stutter { discharged: true } => false,
+                Label::Stutter { .. } => ps != pt,
+                Label::Step { high, .. } => {
+                    !(h.moves(&ps)).any(|m| self.high_acts[high].contains(&m.act) && m.next == pt)
+                }
+            }
+        });
+        let through = through.map(|i| {
+            (
+                i + 1,
+                l.actions()[run.step(&path[i]).0.index()].name.clone(),
+            )
+        });
+        let image_trace = match through {
+            Some(_) => Vec::new(),
+            None => (steps.iter())
+                .filter_map(|(a, ..)| match &self.labels[a.index()] {
+                    Label::Step { name, .. } => Some(name.clone()),
+                    Label::Stutter { .. } => None,
+                })
+                .collect(),
+        };
         steps.push((act, params.into(), t));
         let start: State = run.states.at(first as usize).into();
         Failure {
@@ -1568,6 +1595,7 @@ impl Pair {
             action: l.actions()[act.index()].name.clone(),
             trace: l.trace_from(&start, &steps),
             image_trace,
+            through,
             image: self.show_high(&ps),
             image_change: h.changes(&ps, &pt, |_, _| None),
             offered,
