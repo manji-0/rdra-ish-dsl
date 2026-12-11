@@ -142,10 +142,17 @@ variation column only such lines mention is read by nothing, and has no variable
 A state is an assignment `s` of a domain value to every component. Some columns have no
 variable: a String column with no `@null`, a non-null Int-like column not read as a number,
 a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
-published entity. A property that compares such a column, or names it in `unchanged`, is a
-build error, as a rule's comparison of it is: `UnsupportedComparison`, or `DerivedColumnRead`
-for an arithmetic `@derived` column (an `unchanged` of a `@derived` column is refused when the
-model loads). A predicate that reads a Bool `@derived` column reads its defining
+published entity. A rule, a condition or a property that compares such a column is a build
+error: `UnsupportedComparison`, or `DerivedColumnRead` for an arithmetic `@derived` column. A
+foreign-key column is read through its relate's owner instead: a comparison of it with `null`
+or `present` reads whether the owner links it (null exactly where an optional owner is
+unlinked), a comparison with a value is `UnsupportedComparison`, and `unchanged` of it reads
+the owner, so a relink changes it; a key to a parent with no lifecycle state is
+`UnsupportedComparison` in all three. `unchanged` of a String or Int-like column with no
+variable holds, since no step writes it, except where a `drives` comparison reads the column,
+which is `UnsupportedComparison`; `unchanged` of a column of a published entity is
+`UnsupportedComparison`, as any read of it is; and an `unchanged` of a `@derived` column is
+refused when the model loads. A predicate that reads a Bool `@derived` column reads its defining
 expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
 
 *Choice.* Two points follow the code (`build/naming.rs::Named` and
@@ -741,8 +748,11 @@ holds for every binding. *Implemented by* `lifecycle::types::Property` and
 | `unchanged(c₁…c_r).when(p)` | for every step `s → s'` with `s ∈ Reach(T)`: `trig_b(s) ∧ p_b(s) ∧ pres_b(s') ⇒ ∀j. c_j(s') = c_j(s)` | `TransitionSystem::step_breaks` |
 | `precedes(p, q)` | for every finite trace `s₀ … s_k`: `trig_b(s_k) ∧ q_b(s_k) ⇒ ∃j ≤ k. trig_b(s_j) ∧ p_b(s_j)` | `ComponentRun::unlatched_state` |
 
-An `unchanged` (with or without `.when`) of a column with no variable (D2) is the build error
-`UnsupportedComparison` (`build/preds/temporal.rs`). `stable` and `unchanged` read the link
+An `unchanged` (with or without `.when`) of a String or Int-like column with no variable (D2)
+holds on every step, since no step writes it; `.when` and the other columns it names are read
+as in any `unchanged`. A key column reads its relate's owner, and a column a `drives`
+comparison reads or a column of a published entity is the build error `UnsupportedComparison`
+(D2, `build/preds/temporal.rs`). `stable` and `unchanged` read the link
 before the step only. Steps with `s' = s` break
 neither form. `precedes` is the safety property "`q` not before `p`" per binding, and its
 TLA+ form is a latch `P_seen` per binding.

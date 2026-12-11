@@ -85,8 +85,7 @@ parent, so its key sets name columns that exist.
 
 **Claim.** `build_model` returns without panicking on every AST `parse` returns, the best-effort
 AST of an input with errors included, and `TransitionSystem::build` returns on every model
-without an error. One model breaks the second half: a property that reads a column of a
-published entity panics in the build ([Threats](#threats-to-validity)).
+without an error.
 
 **Argument.** The language server builds the model of every keystroke's best-effort AST, so a
 panic there loses that analysis (`lsp/src/catch_panic.rs` keeps the server up). No proof is offered; the test below is the evidence.
@@ -257,13 +256,17 @@ deep embedding, whose models name entities by index.
   columns not both Int-typed nor of one domain, is the error `UnsupportedComparison`, as a
   rule's comparison is
   (`cli/tests/check_cli.rs::a_property_comparing_a_column_with_no_var_reports_unsupported_comparison`).
-  So is an `unchanged` of a column with no variable, `.when` or not
-  (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_reports_unsupported_comparison`),
-  and the semantic reference refuses the same properties
-  (`lifecycle/tests/reference/deep.rs::a_property_on_a_column_with_no_variable_is_refused_by_both_sides`).
-  A column a `relate(..).key(..)` adopts has no variable, and `read_slot` does not record its
-  read: a rule or condition that compares it reads a constant, with no error, which F4 does not
-  allow (reproduced; the fix is open as #837).
-  A property that reads a column of a published entity stops the build with a panic, a tool
-  error, not the `UnsupportedComparison` of [semantics.md, D2](./semantics.md#d2) (reproduced; the
-  fix is open as #839).
+  An `unchanged` of a String or Int-like column with no variable, `.when` or not, reads no
+  variable for it and holds, since no step writes the column, except where a `drives`
+  comparison reads the column, where it is `UnsupportedComparison`
+  (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_holds`); the semantic reference
+  reads these properties the same way
+  (`lifecycle/tests/reference/deep.rs::a_property_on_a_column_with_no_variable_reads_alike_on_both_sides`).
+  A column a `relate(..).key(..)` adopts is read through the relate's owner: a comparison with
+  `null` or `present` reads whether the owner links it, a comparison with a value is
+  `UnsupportedComparison` (`lifecycle/tests/owners.rs::a_rule_reads_an_optional_key_through_its_owner`,
+  `::a_key_compared_with_a_value_is_unsupported`), and `unchanged` of it reads the owner
+  (`cli/tests/check_cli.rs::unchanged_of_a_key_column_reads_its_owner`). A property that reads
+  a column of a published entity is `UnsupportedComparison`, as
+  [semantics.md, D2](./semantics.md#d2) states
+  (`cli/tests/check_cli.rs::a_property_reading_a_published_column_reports_unsupported_comparison`).

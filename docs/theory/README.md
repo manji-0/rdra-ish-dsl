@@ -853,18 +853,14 @@ not a bound on what exists.
 
 - **F1.** Single-file models only, without a clock, systems up to 600 states at two rows per entity; moving a
   statement is not covered, as it can rename a rule or reorder a split use case's groups.
-- **F2.** No argument; the inputs are finite. One model breaks the build half: a property that reads a column of a published entity panics in the build (F4's gap; the fix is open as #839).
+- **F2.** No argument; the inputs are finite.
 - **F3.** One probe per name and context; a reference replaced by another declared name, which
   resolves wrongly, is not probed, nor is a name of the refined model in a
   `refines(..).maps(low, high)`, which `rdra-ish refines` resolves. The claim does not hold
   for a name in an argument of a chain call the analysis reads for its presence alone, among
   them `.lemma(...)`, `.apart(...)` and `.optional(...)`: an undeclared name there draws no
   diagnostic, and no corpus case or sample has one.
-- **F4.** Only reads through `read_slot` are checked. A column a `relate(..).key(..)` adopts has
-  no variable, and `read_slot` does not record its read: a rule or condition that compares it
-  reads a constant, with no error (reproduced; the fix is open as #837).
-  A property that reads a column of a published entity stops the build with a panic, a tool
-  error, not the `UnsupportedComparison` D2 states (reproduced; the fix is open as #839).
+- **F4.** Only reads through `read_slot` are checked.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check. The Lean model has no link writes; that a link write of the
   expanded entity on another key leaves the `@per` key alone is read from the code.
