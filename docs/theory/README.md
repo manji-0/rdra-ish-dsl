@@ -860,6 +860,8 @@ not a bound on what exists.
 - **F4.** Only reads through `read_slot` are checked. A column a `relate(..).key(..)` adopts has
   no variable, and `read_slot` does not record its read: a rule or condition that compares it
   reads a constant, with no error (reproduced; the fix is open as #837).
+  A property that reads a column of a published entity stops the build with a panic, a tool
+  error, not the `UnsupportedComparison` D2 states (reproduced; the fix is open as #839).
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check. The Lean model has no link writes; that a link write of the
   expanded entity on another key leaves the `@per` key alone is read from the code.

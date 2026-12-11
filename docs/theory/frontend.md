@@ -261,3 +261,6 @@ deep embedding, whose models name entities by index.
   A column a `relate(..).key(..)` adopts has no variable, and `read_slot` does not record its
   read: a rule or condition that compares it reads a constant, with no error, which F4 does not
   allow (reproduced; the fix is open as #837).
+  A property that reads a column of a published entity stops the build with a panic, a tool
+  error, not the `UnsupportedComparison` of [semantics.md, D2](./semantics.md#d2) (reproduced; the
+  fix is open as #839).
