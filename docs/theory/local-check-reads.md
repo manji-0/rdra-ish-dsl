@@ -81,8 +81,8 @@ term `index q` names:
 - a child read: `any cb (and (ov@bound 0 == [param 0] :: rest))`, or with `next 0` in place of
   `param 0` on a create, which names the same slot;
 - a free read: `any fb (and rest)`, of neither shape above;
-- a parent read of a create: a guard with a term `slot v (param q)`, `q ≥ 1`
-  (`Built.Pred.readsParam1`), which reads the parent the create binds at that param.
+- a parent read of a create: a guard with a term `slot v (param q)`, `q ≥ 1`, outside its
+  quantifiers (`Built.Pred.readsParam1`), which reads the parent the create binds at that param.
 
 A guard of any of these four kinds is an *other-row guard* (`Local2.lean::isOtherRead`). A
 quantifier is a built predicate `any`, `all` or `count` (`Local2.lean::isQuantPred`). A param
@@ -244,9 +244,9 @@ and `c op n` for `count op n` (`Local2Quant.lean::quantShape_eval`).
 
 *Proof.* By the six shapes. `any qb (and [L, and rest])` holds iff some present slot satisfies
 `L` and `rest`, i.e. `c ≥ 1`. `all qb (not (and rest))` and
-`all qb (or [not (and [L]), not (and rest)])` hold iff no present slot satisfies the link and
+`all qb (or [not L, not (and rest)])` hold iff no present slot satisfies the link and
 `rest`, i.e. `c = 0`. `count qb (and [L, and rest]) op n` compares exactly that number with `n`
-(`TS.eval`). The link `L` is `tt` for every row. ∎
+(`TS.eval`). The link `L` is `tt` for every row and `and [ov@bound d == [tgt]]` otherwise. ∎
 
 **Lemma Q2 (one quantifier).** Let `Inv₁(s)`, `readsQuantAs(d, tgt, q, g)`, binders `B` of
 length `d`, and `k` the slot `tgt` names under `P` and `B ++ [j]` for every `j`. Then for every
@@ -534,7 +534,8 @@ the initial ones (`Local1Init.lean::length_init`), and `State.put` keeps the len
 | The theorem, 3 | `Local2Inj.lean::check2_iso`, `length_reach2`, with `Local1Inj.lean::enc1_inj` |
 
 `Base1` (`Local1Sound.lean::Base1`) is what `Core₁`'s step lemmas read of `check1`: `check1`'s
-facts without the lookup of the built action by name. The reduction rests on it: `Core₂ₐ`
+facts without the lookup of the built action by name and without a model action of each built
+action's name. The reduction rests on it: `Core₂ₐ`
 proves no row step of its own, and every lemma of `Core₁` it calls that reads `Base1`
 (among them `bind_step1`, `candidates_row`, `inv_succ1`, `Local1Init.lean::inits_enc1_of`,
 `Local1Inj.lean::enc1_inj`) is called on `M₂`.

@@ -201,11 +201,11 @@ deep embedding, whose models name entities by index.
   without a word. Held by F1's renamed layout.
 - **A property that compares two Int columns with `==` or `!=` reads both as numbers.**
   `lifecycle/build/naming.rs` counts a property's `a == b` between columns as a rule's (`typed`), so an
-  Int column that nothing else reads as a number has a variable. Read with no variable, the
-  atom is `False`: `always(Item.qty != lim)` is violated where it holds, and
-  `always(not (Item.qty == lim))` holds where it is violated. The semantic reference has the
+  Int column that nothing else reads as a number has a variable. Read with no variable,
+  `always(Item.qty != lim)` would be refused as `UnsupportedComparison`, as a comparison of a
+  column with no variable is (Threats to validity, F4). The semantic reference has the
   same reading written again (`semref/interp.rs::numbers`), so its probe of every build cannot
-  show a fault here; F4's check and
+  show a fault here; that error and
   `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both` do.
 - **A bare right-hand name of a property that is no column is an error.**
   `always(Item.qty != limm)` is `UnknownColumn` (`analysis/property.rs::lower_atom`). Held by
@@ -243,8 +243,9 @@ deep embedding, whose models name entities by index.
   `@per` key; that such a write on another key leaves the `@per` key's owner alone is read from
   `lifecycle/build/links.rs::Builder::link_effects`.
 - **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
-  path is not covered. A temporal property that compares two columns not both Int-typed nor of one
-  domain is the error `UnsupportedComparison`, as a rule's comparison is
+  path is not covered. A temporal property that compares a column with no variable, or two
+  columns not both Int-typed nor of one domain, is the error `UnsupportedComparison`, as a
+  rule's comparison is
   (`cli/tests/check_cli.rs::a_property_comparing_a_column_with_no_var_reports_unsupported_comparison`).
   So is an `unchanged` of a column with no variable, `.when` or not
   (`cli/tests/check_cli.rs::unchanged_of_a_column_with_no_var_reports_unsupported_comparison`),

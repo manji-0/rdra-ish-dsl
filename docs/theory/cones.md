@@ -878,7 +878,7 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 | `shape` | `a`'s guard is its role conjuncts followed by its other conjuncts `og` | M: proved for the slot model (`SymActModel.lean::shape`); R: every build checks that each role binds what `Rows.cand` says (`ParamRole::binds_exists`, `build/syntax.rs`); that `candidate_slots` applies it before the guards is read |
 | `new_writes` | a `New` parameter's entity's existence is in `Wr(a)` | M: proved for the slot model under `Built` (`SymActModel.lean::new_writes`); R: every build checks that each `New` parameter of the built system has its `Create` (`build/syntax.rs`), and a restriction keeps a `New` parameter only with its entity's existence, so with its `Create` |
 | `kept_rd` | a conjunct `X` keeps reads only `S_v ∪ inputs` | R: every guard of every action of `X` but the guard its fold puts in (a `Param` fold's bit guard, a `Linked` fold's guard with the node replaced) and a flip's reads only `X`'s first variables, `S_v ∪ inputs` (`reduce/lemma6hyp.rs::lemma6_faults`); `restrict_to` keeps a guard only when it reads `S_v ∪ inputs` (P2) |
-| `cover` | every conjunct in `og` of an `S_a` action is kept or folded | R: every guard of an `S_a` action outside its fold reads only `S_v ∪ inputs` and names only parameters `restrict_to` keeps (`keepsP`), so the restriction's rule keeps it, and each cone action's action of `X` has as many parameters and guards as that rule keeps, plus the guard its fold puts in and, for a node fold, one parameter (`reduce/lemma6hyp.rs::lemma6_faults`); `split_faults` checks the reads too, through `raw_reads`. The tie to `X` is a count: a guard `X` reads in place of another can only add steps, which the replay of every counterexample rejects (N16) |
+| `cover` | every conjunct in `og` of an `S_a` action is kept or folded | R: every guard of an `S_a` action outside its fold reads only `S_v ∪ inputs` and names only parameters `restrict_to` keeps (`keepsP`), so the restriction's rule keeps it, and each cone action's action of `X` has as many parameters and guards as that rule keeps, plus the guard its fold puts in and, for a node fold, one parameter (`reduce/lemma6hyp.rs::lemma6_faults`; an action merged into the first of its bit group has no action of `X` of its own and is not counted, see Threats to validity); `split_faults` checks the reads too, through `raw_reads`. The tie to `X` is a count: a guard `X` reads in place of another can only add steps, which the replay of every counterexample rejects (N16) |
 | `rise_eff` | a `T_a` action's value on an input depends only on `S_v ∪ inputs` | R: a transition's source, a tick's clock and a copy's reads, for every effect or copy onto an input, lie in `S_v ∪ inputs` (`reduce/lemma6hyp.rs::lemma6_faults`); step (c) below says why the other effects read nothing |
 | `fold_sa` | a fold is of an `S_a` action | R: `split_faults` |
 | `folded_og` | a fold's folded guards are guards of its action | R: each is an index into its action's guards (`reduce/lemma6hyp.rs::lemma6_faults`) |
@@ -1694,7 +1694,7 @@ and the inputs, numbered), and each round numbers anew each distinct triple of a
 block, and `R(s)`, the blocks it enters by one rise. The rounds stop at the first round that
 splits no block. A partition no round splits refines the labels and is divergence-blind
 stuttering stable under the silent moves and strongly stable under the rises, (B1) to (B3); a
-round splits only blocks that some stable partition refining the labels also separates, so
+round separates only states that every stable partition refining the labels also separates, so
 the result is the coarsest such partition. That partition is unique, so it is the explicit
 route's, whose worklist computes the same definition (A9). The set is `X`'s reachable set by
 N21 ([native.md](./native.md#cones-decided-from-a-symbolic-set)). ∎ Not derived: that the code
@@ -2560,7 +2560,7 @@ representative and the class tables' keys, so Theorem A18 applies to `R` as a sy
 so `quotient_blocks` on the orbit graph yields unions of orbits with the same blocks. A silent orbit
 self-edge stands for a concrete cycle inside its class and marks it (Definition 5, case 3). P-sketch; R:
 `assert!` that `H` moves no read variable; M: `Twin::SUpToH`, `Twin::ReducedOrbitRun`; D:
-`core/tests/reduce.rs::reduced_cones_up_to_h_decide_what_the_cones_decide`,
+`core/tests/reduce.rs::reduced_cones_up_to_h_decide_what_the_cones_decide`; U:
 `cli/tests/engine_corpus.rs::each_h_reason_a_case_shows_has_a_witness` (shadow builds only).
 
 *Evidence for A18.* P-full given (G1)–(G6) in the form `explore/symmetry/breaks.rs::scan` states them, `WF`,
@@ -2942,13 +2942,16 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   Lean over a model of it, `proofs/lean/RdraIsh/Sweep.lean::stable_of_cert`, given that the
   run is `X`'s reachable graph and that `reduce/partition/certificate.rs::stable` marks what the model marks, which a
   second marking checks on the fallback partition); and on Lemma 6, proved step by step and in
-  Lean from the sixteen fields of `Lemma6Hyp`, of which `exact` is checked in every build for
+  Lean from the sixteen fields of `Lemma6Hyp`. Of these, `exact` is checked in every build for
   each `FoldKey::Param` fold whose read projection has at most 2^16 points
-  (`reduce/exact.rs::exact_faults`) and read from the code for a larger one and for node
-  folds, the syntactic fields are checked in every build for `FoldKey::Param` folds
-  (`reduce/lemma6hyp.rs::lemma6_faults`), a group's folds that share a bit included, and for
-  node folds but for their fold fields (`folded_names`, `other_names`, `eff_names`), which are
-  read, as the syntactic fields are for the action of `X` a merged variant stands for, and the part of
+  (`reduce/exact.rs::exact_faults`), and read from the code for a larger one and for node
+  folds. The syntactic fields are checked in every build (`reduce/lemma6hyp.rs::lemma6_faults`)
+  for `FoldKey::Param` folds, a group's folds that share a bit included, and for node folds
+  but for their fold fields (`folded_names`, `other_names`, `eff_names`), which are read. For
+  an action merged into the first of its bit group, the check reads the action's own guards
+  and effects but ties no action of `X` to it by count: that the first's action of `X` is its
+  restriction too is read from the merge, which joins only actions whose restricted
+  parameters, guards, effects and key are equal (`reduce/extended.rs`). The part of
   `local_`, `shape` and `new_writes` that ties the slot model to the code's actions is read too.
   The nested case of Lemma 6 and Theorem A8 is sketched. Lemma 6's fold half is checked against the cone's step relation on the
   samples, the corpus and the built models only (`reduce/lemma6.rs::check`); its parameter matrix is checked cell by cell on

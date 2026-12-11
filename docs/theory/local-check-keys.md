@@ -507,7 +507,8 @@ entity: the initial states do (`Local1Init.lean::length_init`), and `put` keeps 
 
 The step lemmas read the check through `Local1Sound.lean::Base1`, which is `Checked1` without
 the fact that every built action has a model action of its name and without the lookup of a
-built action by name: every model action has some built action that
+built action by name (the built action names are still distinct, by `namesOk`): every model
+action has some built action that
 `Local1.lean::actOk1` accepts. `Local2Sound.lean` reuses them for `Core₂ₐ` through that structure.
 
 Six things the check tests are not read by the proof: that no key goes from an entity to

@@ -13,7 +13,9 @@ comparison between them would show it. The guarantees below are what stands agai
 This document describes main at `99eefa6a`. Code is cited as `file.rs::symbol`, relative to
 `crates/rdra-ish-syntax/src/` unless the path starts with `tests/` (the crate's
 `crates/rdra-ish-syntax/tests/`), `cli/` (`crates/rdra-ish-cli/`), `lsp/`
-(`crates/rdra-ish-lsp/`) or `core-root/` (`crates/rdra-ish-core/src/`).
+(`crates/rdra-ish-lsp/`) or `core-root/` (`crates/rdra-ish-core/src/`). A `::name` names an
+item of the file cited last before it in the same paragraph, or, in a list, in the sentence that
+introduces the list.
 
 ## Contents
 
@@ -287,7 +289,7 @@ where that reading meets a byte no lexeme matches.
 changes.
 
 The block comment is a callback that scans to the first `*/`, not a pattern
-(`::a_block_comment_ends_at_its_first_star_slash`). The pattern `/\*([^*]|\*[^/])*\*/` reads
+(`tests/lexer_tiling.rs::a_block_comment_ends_at_its_first_star_slash`). The pattern `/\*([^*]|\*[^/])*\*/` reads
 `**/` as `*`, `*` and a body `/`, so under it a comment written `/** note **/` runs on to the
 next `*/` and swallows the declarations between them, with no error; and logos 0.14 rejects
 `/* a * b */` under the pattern `/\*([^*]|\*+[^*/])*\*+/`.
@@ -442,12 +444,14 @@ limit reports it. ∎
 **(a), termination.** Lemma 2, with L1 for the lexer.
 
 **(a), no panic.** These are the sites that `parse` and `format_source` reach where Rust or a
-library can panic, and why none fires. `format.rs` runs only on an AST that `parse(src)` returned
-without an error. Every span in that AST is a lexer span, or the span of a parser that starts
+library can panic, and why none fires. `format.rs` reads spans and the source only in
+`format_ast`, which `format_source` runs only on an AST that `parse(src)` returned without an
+error; the `format_predicate` that `removed.rs` calls during the parse reads neither. Every span
+in that AST is a lexer span, or the span of a parser that starts
 with a token of its own: an item, a column, a variation value, a reference, a qualified column,
 a comparison, an offset, an arithmetic column expression, a
-mark, a chain call or a select item. By C1 such a span runs from the start of a consumed token
-to the end of a later one; it is never the end-of-input span `len..len + 1`. Its ends are
+mark, a chain call or a select item. By C1 such a span runs from the start of the first token
+the parser consumed to the end of the last one; it is never the end-of-input span `len..len + 1`. Its ends are
 therefore char boundaries of `src` (L3) and at most `|src|`. Call this the span fact.
 
 | Site | Why it cannot panic |
@@ -630,7 +634,7 @@ every sample and skill file. The generator draws a third of its identifiers at r
 `sets(Visit, Counter.n == Counter.n + 1)` and `sets(Visit, Counter.n == Counter.n - 12)` as
 written.
 
-`::format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_0` to `_shard_5` add
+`tests/roundtrip_generated.rs::format_source_keeps_bare_values_and_comments_and_is_idempotent_shard_0` to `_shard_5` add
 what `format_ast` never writes from a generated AST: they print 1,500 generated programs, unquote
 metadata values that are a word or a number, and put block and line comments in the whitespace
 between tokens; then each shard takes every sixth program, on which `format_source` must keep the declarations and the comments, and be idempotent. Two

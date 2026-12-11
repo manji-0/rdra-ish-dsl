@@ -124,7 +124,7 @@ A31).
   class numbers and representatives; where that partition is an identity past the TLA+ cell
   budget, the two routes can differ in whether the cone is reduced (A30).
 - A safety cone that no other route decides is decided again with each choice of a column
-  of an enumeration, a Bool or a nullable marker that only literal writes, deletes and
+  of an enumeration, a Bool or a nullable marker that starts at base and that only literal writes, deletes and
   choices with no `.when` set and only literal atoms read cut to one value per class; the rewritten cone is a strong
   bisimulation of the cone, so it has the cone's verdicts, and its line says that its count
   is its own (A31).
@@ -225,7 +225,7 @@ verifies:
   the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
   [summary by evidence class](./claims.md#summary-by-evidence-class).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
-  M evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
+  evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
 - **Kani** and the Rust compiler. Every build, release included, compiles with overflow
   checks (the `release` profile of the workspace `Cargo.toml`), so a fixed-width integer that
   wraps panics instead.
@@ -555,7 +555,8 @@ not a bound on what exists.
   and for node folds (A11), and where it is checked the check shares `eval` and the folds'
   reads with the code; for node folds
   `folded_names`, `other_names` and `eff_names` are read too, and the check's tie of `cover` to `X`
-  counts guards rather than matching each one. Over the slot syntax Lean derives the other
+  counts guards rather than matching each one, and ties an action merged into the first of
+  its bit group to no action of `X`, which is read from the merge. Over the slot syntax Lean derives the other
   fields from models of `fold_of`, the folds `split_with` keeps and the conjuncts
   `restrict_to` keeps; that the code's functions are those models is read, and the model of
   `fold_of` leaves out copy guards and which folds `fold_initial` keeps. That the code's actions
