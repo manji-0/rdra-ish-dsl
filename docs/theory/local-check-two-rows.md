@@ -67,11 +67,11 @@ slot `x ∈ Act.slots a s` of the parent and each slot `y` of the child that `o.
   the deletes applied (`TS.delStep`), then one successor per pick of the choices whose param was
   not deleted (`TS.applyPick`);
 - `Step(b, d, S)` for the states `t ∈ Eff(b, d, S)` on which every guard `g` of `b` holds,
-  `TS.eval S t d [] g`;
+  `TS.eval T S t d [] g`;
 - `d(p)` for the slot `d` gives param `p`.
 
 The built system's successors by `b` from `S` are `Step(b, d, S)` summed over the bindings
-`d ∈ TS.bindings S b.params` (`Local3Sound.lean::stepOf`).
+`d ∈ TS.bindings T S b.params` (`Local3Sound.lean::stepOf`).
 
 **Notation.** `ι`, `ν`, `E(i)` and `put` are as in `Core₀`. For a built entity `Π`, `V(Π)` is
 the set of vars that are the existence or a column of `Π` (`Local3.lean::varEntOf` gives `Π`);
@@ -156,7 +156,7 @@ built actions `splitB`: the built action `b` of a two-row `a` as
 
 - `b^m = mainB a b pm`: the parent guards and effects, with `pm` renamed to param 0
   (`renMain`), its one param `pm`'s;
-- `b^c = childB a b pm pc`: the child guards and effects, with `pc` renamed to 0 and `pm` to 1
+- `b^c = childB M a b pm pc`: the child guards and effects, with `pc` renamed to 0 and `pm` to 1
   (`renChild`); its params are `pc`'s and, in (A), `pm`'s with role `parent`.
 
 Neither part has the links. `b⁻ = restB M a b pm pc` is `b` without its links
@@ -492,8 +492,8 @@ where the step moves, the move is B8's on the built side and N6's on the model's
 `two_act_stepR`, `two_act_stepO`. ∎
 
 The order matters in (A): the child's part binds the parent's slot as a present parent, and a
-parent the same step creates is present only in `s₁`. The built action reads the child's guards
-on `t₁` for the same reason; B5 shows that `t₁` and `S` agree on what they read.
+parent the same step creates is present only in `s₁`. The child's part `b^c` likewise reads the child's
+guards on `t₁`, where `b` reads them on `S`; B5 shows that `t₁` and `S` agree on what they read.
 
 ## The theorem
 
