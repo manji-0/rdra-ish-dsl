@@ -105,8 +105,8 @@ model (A); a refinement check decides `L ⊑ʳ_{f,g} H` (B), and for liveness a
 variant (C). The theorems below turn (A), (B) and (C) into verdicts about `L`, so `L` need not
 be explored against `H`'s rules again.
 
-Two existing results are instances. The local check (`Deep/Local3Sound.lean::check3_sound`,
-`Deep/LocalSReach.lean::checkS_sound`;
+Two existing results are instances. The local check (`Deep/Local3Sound.lean::check3_iso`,
+`Deep/LocalSReach.lean::checkS_iso`;
 [local-check-two-rows.md](./local-check-two-rows.md), [local-check-splits.md](./local-check-splits.md)) relates a built system to its model step for step under
 an encoding: a refinement with an injective `f` and no stutters. A cone (Lemma 2 of
 [cones.md](./cones.md)) maps the steps outside the cone to stutters under the projection
