@@ -79,7 +79,8 @@ slots per entity, and `m ∈ {1, …, 255}` is the top of the integer range `[m+
 `--instance-count` sets `n` uniformly, `--instances E=k` overrides one entity, an
 `instances` table of `rdra.toml`, under `[check]` for `check` and `states` and under
 `[verify]` for `verify` and `export`, gives per-entity counts that `--instances` overrides
-(`cli/src/export.rs::model_bounds`), and `--int-range-max` sets `m`. Every result the tools print names `β` on its `bounds:` line.
+(`cli/src/export.rs::model_bounds`), and `--int-range-max` sets `m`. The reports of `check`, `states` and `verify` name `β` on their `bounds:` line; a TLA+
+export names it in the module's header.
 Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5` for `verify` and
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
 more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
@@ -144,7 +145,8 @@ a `@derived` column, a foreign-key column (the owner stands for it), and every c
 published entity. A predicate that reads a Bool `@derived` column reads its defining
 expression ([state-derivation.md, "Variables"](../state-derivation.md#variables)).
 
-*Choice.* Two points follow the code (`build/naming.rs::Named`), because the notes say only
+*Choice.* Two points follow the code (`build/naming.rs::Named` and
+`build/vars.rs::Builder::column_var`), because the notes say only
 that such a column "exists when something names it". First, which columns are read as a
 number. Second, that an Int-like `@null` column not read as a number is `{⊥, present}`. An
 `==` or `!=` between two Int-like columns in a temporal property reads both as numbers, as
@@ -242,8 +244,9 @@ that form builds.
 expansion, written out by hand, builds the same `ts_dump` on random models and on
 `samples/microblog-oidc` (`tests/reference/per.rs`); the reference interpreter
 checks the start on its own reading of the model (`semref::interp::per_start`); and
-`Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves the invariant above from
-the expansion over `Model.lts`.
+`Deep.per_one_child` (`proofs/lean/RdraIsh/Deep/Per.lean`) proves the invariant above over
+`Model.lts`, for every model of the expansion's shape that makes none of the writes the errors
+above rule out (`Deep.PerKey`).
 
 ## Predicates
 
@@ -896,4 +899,5 @@ covers it. None of these rows is a soundness problem by itself.
   raise", which `.counted(k)` states.
 - **The definitions are parametric in `β`.** `n` enters D2 (key domains, and one component per slot), D4 (Identity
   starts, and the parent slots of an Any start), D5 and D16 to D22 (a binder ranges over the slots), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
-  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U uses this.
+  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U₀ lists these places, and Lemma U
+rests on U₀.

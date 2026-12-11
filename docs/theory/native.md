@@ -735,7 +735,7 @@ cost guard, the memory pool, a diagram past `NODE_CAP` = 4,000,000 nodes, a coun
 `u128::MAX`, moves the two-fill check rejects, a value outside its cell's domain, a class the
 reduction's tables do not hold), and a failed certificate, which a `shadow` build turns into a
 panic. A set or a reader's diagram that passes its node cap or its pool in the bindings' order,
-or a reader that gives up as too wide (`Fallback::Wide`),
+or a reader that gives up as too wide (`Fallback::Wide`) in that order,
 is decided once more in the actions' order before the cone is left to explicit BFS
 (`symbolic/decide.rs::decide`). A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
 the engine decides it again without the guard (`targets.rs::ConePlan::run`, and for the safety

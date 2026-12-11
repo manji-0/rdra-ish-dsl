@@ -463,8 +463,8 @@ QG, which is `parentCond(a, k, owners(a, e, ps))`. `M₂`'s `deleteOk` is `M`'s.
    to some `t₀` with `t = enc₁ t₀`;
 3. `enc₁` is injective on the reachable states of `Model.lts M β`.
 
-Points 1 and 2 are `Local2Sound.lean::check2_sound`, stated over `builtLts T` and
-`namedLts M β` (each step labelled by its action's name); point 3 completes
+Points 1 and 2 are `Local2Sound.lean::check2_sound`, stated over `builtLts T`, `Model.lts M β`
+(reachability) and `namedLts M β` (each step labelled by its action's name); point 3 completes
 `Local2Inj.lean::check2_iso`. So the reachable graphs are isomorphic under `enc₁`, actions
 matched by name, at the bound's number of slots and Int range.
 

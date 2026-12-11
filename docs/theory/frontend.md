@@ -118,8 +118,9 @@ purpose). In a build that reports no error, a read with no variable is a fault o
 the build stops as a tool error, and a debug or `shadow` build panics with `shadow:`.
 
 **Argument.** Which columns get a variable is decided before the predicates are built
-(`lifecycle/build/naming.rs`, the reading of D2), and each predicate reads a column through
-`lifecycle/build/preds/atoms.rs::read_slot`, which records a read that finds no variable
+(`lifecycle/build/naming.rs`, the reading of D2), and an atom reads a column through
+`lifecycle/build/preds/atoms.rs::read_slot` (the reads by other paths are under
+[Threats to validity](#threats-to-validity)), which records a read that finds no variable
 for `lifecycle/build/mod.rs::unread_columns`, which stops the build on the first one when the
 build has no error diagnostic. `lifecycle/build/mod.rs::Builder::finish` decides that before
 `select` applies a scope, so an error that `--entity` defers, such as a `DomainTooLarge` of an

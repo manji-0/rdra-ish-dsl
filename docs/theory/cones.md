@@ -1269,7 +1269,8 @@ cones whose unreduced cone does not complete under 200,000 states are counted an
 builds: the first then fails on an `Issue` step that has no silent edge in `X`, and the second on
 a `Note` step that has no rise. `::a_removed_class_move_fails_the_class_level` removes the class moves of one class the
 reduced run reaches, and the class level fails. `scripts/reduction-diff.py lemma6` runs the
-check on random models: CI runs it on the 522 PR seeds, of which 361 reduce a cone. The check
+check on random models: CI runs it on the 522 PR seeds and requires at least 300 of them to
+have a reduced cone whose unreduced cone completes (`--min-reduced 300`). The check
 shares `Reduction::key` (and so `Fold::holds`), `Extended::build` and the step relation with the
 code it checks.
 
