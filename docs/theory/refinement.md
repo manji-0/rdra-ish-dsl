@@ -57,7 +57,7 @@ step is given), and its evidence.
 **Systems.** A labelled transition system `M = (S, I, →)` has states `S`, initial states
 `I ⊆ S` and steps `s →a t` labelled by actions (`LTS.lean::LTS`, D13 of
 [semantics.md](./semantics.md)). `Reach(M)` is the set of states at the end of a finite trace
-from `I` (`LTS.Reach`, D14). The deep embedding gives each model `M` at bounds `β` such a
+from `I` (`LTS.lean::LTS.Reach`, D14). The deep embedding gives each model `M` at bounds `β` such a
 system, `Deep/LocalSound.lean::namedLts`, with states `Deep.State` and steps labelled by use-case
 name, so every theorem below applies to two deep models.
 
@@ -90,7 +90,7 @@ index where its state changes (`Refinement.lean::run_of_behaviour`).
 **Leads-to.** `ρ` violates `□(p ⇒ ◇q)` when some `i` has `p(ρ(i))` and no `j ≥ i` has
 `q(ρ(j))` (`Behaviour.lean::Violates`, D21 at a fixed binding). Under a fairness condition
 `F` on behaviours, `M ⊨_F □(p ⇒ ◇q)` when no behaviour of `M` that meets `F` violates it
-(`LTS.LiveHolds`).
+(`Behaviour.lean::LTS.LiveHolds`).
 
 ## What it means for rdra-ish
 
@@ -572,9 +572,9 @@ Let `L` add a request flag and the actions `send` (a stutter, enabled while sign
 sets the flag) and `handle` (a commit of `publish`, enabled while the flag is set, that
 publishes). Every action meets Definition O, and the effect of `handle` is `publish`'s. The
 session can end between the two steps (`signIn`, `send`, `signOut`, `handle`), so `handle` is
-enabled where `publish` is not, and `toctou_not_refines` shows `L` does not refine `H`: a check
+enabled where `publish` is not, and `RefinementOverlayExample.lean::toctou_not_refines` shows `L` does not refine `H`: a check
 made at the send and not at the commit does not carry. With the session read again in
-`handle`, (C) holds on every state and `good_refines` gives `L ⊑ H`.
+`handle`, (C) holds on every state and `RefinementOverlayExample.lean::good_refines` gives `L ⊑ H`.
 
 **Hiding.** In `L` the only actions that stand for `u` are its commits: `L` does not keep the
 atomic use case `u` that the commit implements (D2). This is a property of how `L` is built,
