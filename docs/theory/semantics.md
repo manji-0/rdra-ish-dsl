@@ -754,8 +754,8 @@ holds for every binding. *Implemented by* `lifecycle::types::Property` and
 
 An `unchanged` (with or without `.when`) of a String or Int-like column with no variable (D2)
 holds on every step, since no step writes it; `.when` and the other columns it names are read
-as in any `unchanged`. A key column reads its relate's owner, and a column a `drives`
-comparison reads or a column of a published entity is the build error `UnsupportedComparison`
+as in any `unchanged`. A key column reads its relate's owner. A column with no variable that a `drives`
+comparison reads, and a column of a published entity, is the build error `UnsupportedComparison`
 (D2, `build/preds/temporal.rs`). `stable` and `unchanged` read the link
 before the step only. Steps with `s' = s` break
 neither form. `precedes` is the safety property "`q` not before `p`" per binding, and its

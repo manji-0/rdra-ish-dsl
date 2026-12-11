@@ -556,8 +556,8 @@ Why 256, and why 64 MiB: with the check disabled, an `and` chain overflows an 8 
 debug build of `check` at between 2,000 and 2,500 operands, at most about 4 KiB per level.
 Measured on the limit itself, in a debug build on macOS arm64, the least stack on which `check`
 decides an `or` chain is 759 KiB up to 160 operands, where a part of the run that does not
-depend on the chain is the deepest. From there it grows by 3.5 to 4 KiB per operand, to
-1,079 KiB at 256. `verify --no-prove` takes 1,095 KiB at 256, and `fmt` 759 KiB. So the deepest
+depend on the chain is the deepest. From there it grows to
+1,079 KiB at 256, about 3.3 KiB per operand on average. `verify --no-prove` takes 1,095 KiB at 256, and `fmt` 759 KiB. So the deepest
 walk at the limit takes about 1.1 MiB in a debug build: a sixteenth of `STACK_SIZE` holds it.
 Every sample, skill and corpus model stays at depth 3 or less, far below the limit.
 
