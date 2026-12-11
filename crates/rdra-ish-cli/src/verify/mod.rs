@@ -549,6 +549,17 @@ fn run_checks(
             }
         }
     }
+    if let Some(report) = json.as_deref_mut() {
+        let run = proof.as_ref().ok().and_then(Option::as_ref);
+        if let Some(run) = run {
+            report.set_proof(run, scope.is_whole());
+        }
+        report.safety_checks(&ts, &jobs, &natives.safety, run);
+        report.temporal_checks(&ts, &jobs, &natives, &whole_modules);
+        if let Some(r) = &refined {
+            report.transfer(r, run);
+        }
+    }
     // A rule the proof left unproved and BFS passed is checked again at more instances, on
     // its own cone; a counterexample there is an error.
     let (escalated, escalated_faults) = match &proof {
@@ -562,17 +573,6 @@ fn run_checks(
         ),
         _ => (0, 0),
     };
-    if let Some(report) = json.as_deref_mut() {
-        let run = proof.as_ref().ok().and_then(Option::as_ref);
-        if let Some(run) = run {
-            report.set_proof(run, scope.is_whole());
-        }
-        report.safety_checks(&ts, &jobs, &natives.safety, run);
-        report.temporal_checks(&ts, &jobs, &natives);
-        if let Some(r) = &refined {
-            report.transfer(r, run);
-        }
-    }
     let (proof, proof_error) = match proof {
         Ok(proof) => (proof, None),
         Err(e) => (None, Some(e)),

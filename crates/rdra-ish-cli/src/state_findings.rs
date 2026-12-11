@@ -11,6 +11,7 @@ use rdra_ish_core::lifecycle::{
 use rdra_ish_core::memory::MemorySize;
 use rdra_ish_core::model::{LinkKind, SetValue};
 use rdra_ish_core::{format_location, ResolvedProgram, SemanticModel};
+use serde_json::{json, Value};
 
 /// A lifecycle finding as `check`, `states`, `verify`, and the generator gates print it:
 /// `error[<name>]: <message>`, with `warning` or `info` for the other severities.
@@ -23,6 +24,7 @@ pub(crate) struct Finding {
     /// The finding is a `StateDiag::Deadlock`.
     pub(crate) is_deadlock: bool,
     pub(crate) site: Option<String>,
+    pub(crate) steps: Option<Vec<Value>>,
     trace_start: Option<usize>,
 }
 
@@ -35,6 +37,7 @@ impl Finding {
             message,
             is_deadlock: matches!(diag, StateDiag::Deadlock { .. }),
             site: None,
+            steps: None,
             trace_start: None,
         }
     }
@@ -44,11 +47,19 @@ impl Finding {
         model: &SemanticModel,
         diag: &StateDiag,
         source: TraceSource<'_>,
+        with_steps: bool,
     ) -> Option<Self> {
         let mut evidence = Evidence::default();
         let message = render_with_evidence(program, model, diag, source, &mut evidence)?;
+        let steps = if with_steps && source != TraceSource::Tlc {
+            diag.trace()
+                .map(|trace| steps_to_json(program, model, trace))
+        } else {
+            None
+        };
         Some(Self {
             site: evidence.site,
+            steps,
             trace_start: evidence.trace_start,
             ..Self::new(diag, &[], message)
         })
@@ -771,6 +782,69 @@ fn step_text(model: &SemanticModel, step: &TraceStep) -> String {
         text.push_str(&format!(" [{}]", bound.join(", ")));
     }
     text
+}
+
+// Match the witness steps in rdra_ish_emit::state_pattern::trace_to_json.
+fn steps_to_json(program: &ResolvedProgram, model: &SemanticModel, trace: &Trace) -> Vec<Value> {
+    trace
+        .steps
+        .iter()
+        .map(|step| {
+            let usecase = match &step.origin {
+                ActionOrigin::UseCase { uc, .. } => Some(model.use_cases[*uc].id.as_str()),
+                ActionOrigin::Clock => None,
+            };
+            let changes: Vec<_> = step
+                .changes
+                .iter()
+                .map(|change| change_to_json(program, change))
+                .collect();
+            json!({
+                "action": step.action,
+                "usecase": usecase,
+                "bound": step.bound.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "changes": changes,
+                "site": location(program, &step.site),
+            })
+        })
+        .collect()
+}
+
+fn change_to_json(program: &ResolvedProgram, change: &Change) -> Value {
+    match change {
+        Change::Create { at, values } => {
+            let values: serde_json::Map<_, _> =
+                values.iter().map(|(f, v)| (f.clone(), json!(v))).collect();
+            json!({
+                "kind": "create",
+                "at": at.to_string(),
+                "values": values,
+            })
+        }
+        Change::Delete { at } => json!({
+            "kind": "delete",
+            "at": at.to_string(),
+        }),
+        Change::Set {
+            at,
+            field,
+            from,
+            to,
+            cause,
+        } => json!({
+            "kind": "set",
+            "at": at.to_string(),
+            "field": field,
+            "from": from,
+            "to": to,
+            "site": cause.as_ref().and_then(|site| location(program, site)),
+        }),
+        Change::Tick { from, to } => json!({
+            "kind": "tick",
+            "from": from,
+            "to": to,
+        }),
+    }
 }
 
 pub(crate) fn change_row(program: &ResolvedProgram, change: &Change) -> (String, Option<String>) {

@@ -121,7 +121,7 @@ pub(super) fn report_properties(
     let mut report = |module: &str, checks: &[String], native: &Native| {
         textln!(json.is_none(), "{}", native.line(module, checks));
         if let Some(diag) = &native.found {
-            let finding = Finding::rendered(program, model, diag, TraceSource::Bfs)
+            let finding = Finding::rendered(program, model, diag, TraceSource::Bfs, json.is_some())
                 .expect("a property violation renders");
             eprintln!("{finding}");
             if let Some(json) = json.as_deref_mut() {

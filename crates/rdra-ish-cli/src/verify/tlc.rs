@@ -946,7 +946,7 @@ fn model_traces(
         .into_iter()
         .map(|explained| match explained {
             Ok(diag) => {
-                let finding = Finding::rendered(program, model, &diag, TraceSource::Tlc)
+                let finding = Finding::rendered(program, model, &diag, TraceSource::Tlc, false)
                     .expect("explain returns a violation");
                 let message = finding.to_string();
                 if let Some(json) = json.as_deref_mut() {

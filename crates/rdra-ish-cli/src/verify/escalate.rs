@@ -21,7 +21,7 @@ use std::num::NonZeroU8;
 
 use super::bfs::BfsCone;
 use super::jobs::{Job, JobKind};
-use super::json::{CheckKind, VerifyJsonReport};
+use super::json::VerifyJsonReport;
 use crate::state_findings::{Finding, Instances, TraceSource};
 use rdra_ish_core::lifecycle::{
     has_errors, label_prefix, Bounds, Caps, Cone, Diag, Invariant, Recheck, RunEnd, Scope,
@@ -86,12 +86,17 @@ pub(super) fn escalate(
             match decided {
                 Recheck::Violated(d) => {
                     said.push(format!("counterexample at {n} instances"));
-                    let finding =
-                        Finding::rendered(program, model, &d.diag, TraceSource::BfsAt(&n))
-                            .expect("a violation renders");
+                    let finding = Finding::rendered(
+                        program,
+                        model,
+                        &d.diag,
+                        TraceSource::BfsAt(&n),
+                        json.is_some(),
+                    )
+                    .expect("a violation renders");
                     eprintln!("{finding}");
                     if let Some(json) = json.as_deref_mut() {
-                        json.safety_violation(finding, CheckKind::Invariant);
+                        json.escalated_violation(finding, &n);
                     }
                     broken += 1;
                     break;
