@@ -564,9 +564,11 @@ decides, is not started, or is killed once the count comes (`run_cfg` polls it),
 checked in it (`covering`) does not run; either is `not decided (not run: ...)`. A TLC run that
 ended before the count came is read the same way at the end of the run
 (`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed before
-the kill stands, as a counterexample the comparison reads. A cone the native checker gives no
+the kill stands, as a counterexample the comparison reads. A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
-`--memory`, at `--max-states` or once every check failed, one run up to symmetry, a property cone, a `stable`, `unchanged` or `precedes` run) has no bound.
+`--memory`, at `--max-states` or once every check failed, one run up to symmetry) has no bound,
+and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
+native checker counted of it: `run_cones` holds only safety cones to the limit.
 `cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` runs a
 601-state cone with the limit set to 600 and to 601 (`RDRA_TLC_CONE_STATES`, an undocumented
 variable that replaces the limit): not run at 600, `ok` at 601.

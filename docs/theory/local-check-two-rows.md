@@ -196,7 +196,8 @@ Two results of the earlier chapters are used as proved:
 
 Fix a two-row action `a` with built action `b`, params `pm`, `pc` (K3), a binding `d` of `b`
 and a built state `S`. This section shows that `b` steps under `d` as its parent's part, then
-its child's part from the parent's successor. B1–B5 read K3–K6 only; B6–B8 read also the links
+its child's part from the parent's successor. B1–B5 read K3–K6 and, in B3 and B5, C3 of `Core₀`
+(from K7); B6–B8 read also the links
 and move clauses of `twoBOk` (K2, K4) and, at `S = enc₁(s)`, `Inv₁` and K7.
 
 **Lemma B1 (renaming).** Let `σ` be an injective renaming of params, `b'` an action whose

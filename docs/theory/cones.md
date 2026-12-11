@@ -247,8 +247,13 @@ target only through a `Choose` over the target's whole domain and rejects a seco
 the same column in the action (`build/sets.rs`, where `build/mod.rs::prior_write` gives `ConflictingEffects`), and
 `core-root/analysis/effect.rs::copyable` admits a copy only between columns with the same values and a
 nullable source only into a nullable target. So the `Choose` on `τ` has a fork equal to the
-source's value in `s'`, which does not depend on `τ`. Take that fork. Every guard of `a` holds at
-`(s, s')`, so `s' ∈ Post_a(s, p)`. ∎
+source's value the guard reads (in `s` for an updated or earlier row, in `s'` for a row the step
+creates, D8), which does not depend on `τ`. Take that fork. Every guard of `a` holds at
+`(s, s')`, so `s' ∈ Post_a(s, p)`. The one exception is a row the step also deletes: the build
+accepts a copy into it (D8), and the step makes no choice of a deleted row
+and writes its columns their base (`explore/moves.rs`), so the copy guard asks the base to
+equal the source and `T` has no such fork; there the lemma fails, an open problem (A1 in
+[claims.md](./claims.md)). ∎
 
 **Theorem A1 (exact cones).** If `W = cone(σ, K)` is exact then
 
@@ -2933,8 +2938,9 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   each `FoldKey::Param` fold whose read projection has at most 2^16 points
   (`reduce/exact.rs::exact_faults`) and read from the code for a larger one and for node
   folds, the syntactic fields are checked in every build for `FoldKey::Param` folds
-  (`reduce/lemma6hyp.rs::lemma6_faults`), a group's folds that share a bit included, and read for
-  node folds and for the action of `X` a merged variant stands for, and the part of
+  (`reduce/lemma6hyp.rs::lemma6_faults`), a group's folds that share a bit included, and for
+  node folds but for their fold fields (`folded_names`, `other_names`, `eff_names`), which are
+  read, as the syntactic fields are for the action of `X` a merged variant stands for, and the part of
   `local_`, `shape` and `new_writes` that ties the slot model to the code's actions is read too.
   The nested case of Lemma 6 and Theorem A8 is sketched. Lemma 6's fold half is checked against the cone's step relation on the
   samples, the corpus and the built models only (`reduce/lemma6.rs::check`); its parameter matrix is checked cell by cell on

@@ -332,9 +332,10 @@ With `.along(A, B, …)`, each path entity the step does not bind is such a row,
 hop's join key. `.has` and `.none` quantify over the related rows present in the pre-state
 ([state-derivation.md, "Conditions as guards"](../state-derivation.md#actions)). Without
 `.along`, a quantifier counts the rows of its entity that the join key links to each row the
-step binds or the body compares, where a key joins the two entities, or every present row when
-no key joins any of them; a row of that entity the step binds or the body compares is counted
-too.
+body reads or compares, where a key joins the two entities, or every present row when no key
+joins any of them. The body reads one row of each entity the step binds, as the atoms above
+do: none of a parent the step binds on two keys when no `.role` on the `holds` names one. A
+row of the quantifier's entity that the step binds or the body compares is counted too.
 `applies_to(Cond, System)` adds no guard.
 
 *Implemented by* `lifecycle::types::Action` (`ActionOrigin::UseCase`, `Action::guards`,
@@ -395,7 +396,12 @@ a pre-state guard fails or every successor is filtered out. A use case leaves on
 column. Two unguarded values, a copy beside a value, an addition beside a value, a copy, or
 another addition, or a `chooses` beside a `sets` of one column is an error
 (`ConflictingEffects`, `ChoosesAndSets`), and so is any step that writes one
-`(variable, parameter)` twice. A column some `transitions` line writes takes no copy, and no
+`(variable, parameter)` twice. A delete is not counted among these writes: beside a
+`transitions` line or a `sets` value on the row it deletes, the step still leaves every column
+of that row at base (the deletes apply after the other effects, `explore/moves.rs`), and the
+transition's source still guards the pre-state. A `sets` copy into that row builds too, and its
+copy guard then asks the source to equal the base, which a cone that leaves the target out does
+not ask (an open problem, A1 in [claims.md](./claims.md)). A column some `transitions` line writes takes no copy, and no
 `sets` value on a row the step does not create (`DoubleModeledEnum`, an error).
 
 An addition reads the value the row holds before the step, so it has no meaning on a row the
@@ -621,7 +627,8 @@ itself is *terminal*, and a behavior may stop there under every fairness assumpt
 
 <a id="d15"></a>**D15 (Cone).** Let `W ⊆ V` be a set of variables closed under the reads of
 the actions that write it (`cone.rs`). `T|W` is the system restricted to `W`: actions that
-write nothing in `W` and that the cone does not keep by name (an `after` assertion's steps) are dropped, the others keep their effects on `W` and their guards that read `W`, and states are
+write nothing in `W` and that the cone does not keep by name (among them an `after` assertion's steps, theme (a)'s
+seeds) are dropped, the others keep their effects on `W` and their guards that read `W`, and states are
 projected to `W` (`TransitionSystem::restrict_to`). Theme (a) defines the closure. It states
 when `Reach(T|W) = π_W(Reach(T))` holds and when only `⊇` holds. This document needs only
 the definition, because every verdict below is defined on `T_β(M)` itself.
@@ -861,8 +868,10 @@ on purpose. It is the reading the cone reduction keeps, since a divergence-blind
 bisimulation keeps whether a path reaches an edge that changes `T_v` ([cones.md, A8,
 consequence 3](./cones.md#the-reduction-by-an-independent-sub-lifecycle)) and does not keep
 whether a state has a successor. TLC's
-deadlock is the other reading: a state with no successor at all. The two differ on a silent
-cycle, and `cli/tests/engine_equivalence.rs::tlc_alone_misses_a_deadlock_while_its_cone_cycles` holds such a case.
+deadlock, the `Deadlock_<E>_<v>_<x>` invariant of the exported `StateModel_` module
+(`crates/rdra-ish-emit/src/tla/module.rs::state_checks`), is the other reading: a state with no
+step left that changes a variable of the column's cone. The two differ on a silent
+cycle whose steps change the column's cone, and `cli/tests/engine_equivalence.rs::tlc_alone_misses_a_deadlock_while_its_cone_cycles` holds such a case.
 
 ---
 
@@ -899,5 +908,5 @@ covers it. None of these rows is a soundness problem by itself.
   raise", which `.counted(k)` states.
 - **The definitions are parametric in `β`.** `n` enters D2 (key domains, and one component per slot), D4 (Identity
   starts, and the parent slots of an Any start), D5 and D16 to D22 (a binder ranges over the slots), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
-  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U₀ lists these places, and Lemma U
+  guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U₀ lists those of D1 to D12, and Lemma U
 rests on U₀.

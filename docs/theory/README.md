@@ -528,7 +528,10 @@ not a bound on what exists.
   neither the probe nor `--certify` sees any of this. A scoped build can also report no
   error where the whole build reports one (an error of a left-out use case's actions, which it
   does not build, or `UncountedTrigger` for a left-out raiser); no
-  `T_β(M, σ)` is defined then, and the run still prints verdicts in the selected scope.
+  `T_β(M, σ)` is defined then, and the run still prints verdicts in the selected scope. A
+  variation column that only a temporal property names has a variable in the build and none in
+  the semantic reference, so the reference probe stops `check` and `verify` with a tool error
+  and no verdict on such a model.
 - **I2.** No sample or corpus model draws the `negated-order-admits-null` warning.
 - **I3.** Verification executes no referential action, while the SQL export writes
   `ON DELETE CASCADE` / `SET NULL` / `SET DEFAULT`, so a rule over the children can be `ok`
@@ -539,7 +542,9 @@ not a bound on what exists.
 - **A1.** A release build checks each write a step makes against `Wr(a)`, not the whole
   step: that the successor starts as the pre-state and that `Successor` writes only what it
   checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves that a
-  step changes only `Wr(a)`.
+  step changes only `Wr(a)`. The build accepts a step that deletes a row and copies into a
+  column of it, and an exact cone that leaves the copy target out
+  then reports a counterexample through a step `T` never takes (Lemma 3 (iv) fails there).
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
   a step's action by name and the use case's name with the list it checks. That a trace with
   no free trigger lifts step for step is Corollary A28′'s proof, not a check. That every caller
@@ -554,7 +559,7 @@ not a bound on what exists.
   `exact`, is read from the code for a `Param` fold whose read projection is past 2^16 points
   and for node folds (A11), and where it is checked the check shares `eval` and the folds'
   reads with the code; for node folds
-  the syntactic fields are read too, and the check's tie of `cover` to `X`
+  `folded_names`, `other_names` and `eff_names` are read too, and the check's tie of `cover` to `X`
   counts guards rather than matching each one. Over the slot syntax Lean derives the other
   fields from models of `fold_of`, the folds `split_with` keeps and the conjuncts
   `restrict_to` keeps; that the code's functions are those models is read, and the model of
@@ -850,7 +855,9 @@ not a bound on what exists.
   for a name in an argument of a chain call the analysis reads for its presence alone, among
   them `.lemma(...)`, `.apart(...)` and `.optional(...)`: an undeclared name there draws no
   diagnostic, and no corpus case or sample has one.
-- **F4.** Only reads through `read_slot` are checked.
+- **F4.** Only reads through `read_slot` are checked. A temporal property that compares two
+  columns one of which has no variable, or an `unchanged` of such a column, draws no error,
+  and the build stops as a tool error.
 - **F5.** The Lean theorem assumes the expansion's shape, which the analysis enforces with
   errors that only tests check.
 - **F6.** Only actors are renamed onto entities in the corpus; other pairs of kinds that share

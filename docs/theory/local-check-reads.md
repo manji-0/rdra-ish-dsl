@@ -70,10 +70,12 @@ a create reads a parent only on a mandatory key; no quantifier is linked up; eve
 reads only `param`, with no quantifier; every copy reads a column of the step's own row; and
 no guard reads an `.along(...)` path (`Semantics.lean::Model.pathFree`).
 
-**The built guards.** The build writes each read of another row as one built guard
-(`Local2.lean::isParentRead`, `isChildRead`, `isFreeRead`), over the present slots of the other
-entity, through `TS.eval`'s `any`. Write `ov` for an owner var, `rest` for a list of built
-predicates, and `[q]` for the slot the term `index q` names:
+**The built guards.** The build writes each read of another row as one built guard: a read of
+the parent of an update's or a delete's row, of a child or of a row no key joins over the
+present slots of the other entity, through `TS.eval`'s `any` (`Local2.lean::isParentRead`,
+`isChildRead`, `isFreeRead`), and a create's parent read on the param that binds the parent.
+Write `ov` for an owner var, `rest` for a list of built predicates, and `[q]` for the slot the
+term `index q` names:
 
 - a parent read of an update or a delete: `any pb (and (ov@param 0 == [bound 0] :: rest))`;
 - a child read: `any cb (and (ov@bound 0 == [param 0] :: rest))`, or with `next 0` in place of

@@ -27,7 +27,7 @@ or `lsp/` (`crates/rdra-ish-lsp/`), or is a path from the repository's root (`pr
 
 ## What the front end does
 
-`project.rs::load_project` collects the `.rdra` files of the inputs in path order, resolves their
+`project.rs::load_project` collects the `.rdra` files of the inputs in their order (a directory's in path order), resolves their
 `import`s (`resolver.rs`), and passes every item, each with its file, to
 `analysis/mod.rs::build_model_layered` (`build_model` and `build_model_items_with_scopes` are
 that function with no column of an overlay). It expands each `@per` (`analysis/per.rs::expand`,
@@ -125,8 +125,8 @@ for `lifecycle/build/mod.rs::unread_columns`, which stops the build on the first
 build has no error diagnostic. `lifecycle/build/mod.rs::Builder::finish` decides that before
 `select` applies a scope, so an error that `--entity` defers, such as a `DomainTooLarge` of an
 entity outside the scope, still counts. Without the check, a read that `lifecycle/build/naming.rs` did not count
-would find no variable and the atom would be `False`, on which the engines and the reference
-would agree. The check makes it a stop.
+would find no variable and the atom would be a constant (`False`, or `True` for `== present`),
+on which the engines and the reference would agree. The check makes it a stop.
 
 **Evidence.** R: every build. D: `lifecycle/tests/frontend.rs::a_property_comparing_two_int_columns_reads_both`,
 a property that compares two Int columns of which nothing else reads one as a number;
@@ -240,4 +240,9 @@ deep embedding, whose models name entities by index.
   `analysis/integration_tests/per.rs::a_per_row_is_never_moved_by_an_implied_update`, not
   proved: the premise of `Deep.per_frame` (no step moves a row) rests on them.
 - **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
-  path is not covered.
+  path is not covered. It does not hold for a temporal property that compares two columns one
+  of which has no variable: with `title` and `code` non-null String columns of `Item`,
+  `property P always(Item.title != code)` draws no error, `lifecycle/build/preds/temporal.rs`
+  records the read, and `check` stops as a tool error ("a predicate reads Item.title, which has
+  no var"), where `forbidden(Item, title == code)` is the error `UnsupportedComparison`. `property P
+  unchanged(Item.title)` stops the same way.

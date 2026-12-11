@@ -305,8 +305,8 @@ A: logos meets L1 to L3. The tests check L2 and what L1 and L3 imply, on the inp
   `format.rs::format_expr`, `parser.rs::empty_sets` and `misplaced_offsets`, the walks of
   `removed.rs`, and the derived
   `Drop`, `Clone`, `Debug` and `PartialEq` of `Expr`.
-- **(c)** The parser's own recursion goes at most 513 levels deep. Each level starts with at
-  least 1 MiB of stack left, either on the thread's stack or on a segment stacker maps for it.
+- **(c)** The parser's own recursion goes at most 513 levels deep. Each level starts either
+  with at least 1 MiB of the thread's stack left or on a fresh 1 MiB segment stacker maps for it.
 
 An expression that would pass the limit is a syntax error at the expression, so claim S3 applies:
 `check`, `verify` and `fmt` refuse the model.
@@ -430,8 +430,9 @@ most 512 pairs.
 An active call of `nested_expr` within another one is entered through a `(` whose `)` the outer
 call has not yet read. So at most `1 + 512` calls of the one recursion are active at once.
 Every other recursion in the parser is through the finite combinator tree. By C2 each level
-starts with 1 MiB of stack left, so the parse does not overflow a thread that holds the frames
-below its first entry plus 1 MiB. The heap segments hold at most 513 levels.
+starts with at least 1 MiB of the thread's stack left or on a fresh 1 MiB segment, and takes
+less than 1 MiB, so the parse does not overflow a thread that holds the frames below its first
+entry plus 1 MiB. The mapped segments hold at most 513 levels.
 
 The cut loses no valid input. Outside an expression's own parentheses the grammar nests at most
 two pairs: a call around the expression and an `in (...)` list in it, or `@default(now())`. So a
