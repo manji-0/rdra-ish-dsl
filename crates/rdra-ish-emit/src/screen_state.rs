@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 
 use rdra_ish_core::lifecycle::{
-    AbstractValue, ActionBlocker, AxisKind, ReachableScreenState, ScreenActionState, ScreenAxis,
-    ScreenAxisSource, ScreenStateView, Site,
+    AbstractValue, ActionBlocker, AxisKind, BoundsLine, ReachableScreenState, Scope,
+    ScreenActionState, ScreenAxis, ScreenAxisSource, ScreenStateView, Site,
 };
 use rdra_ish_core::SemanticModel;
 use serde_json::{json, Value};
@@ -119,10 +119,19 @@ pub fn render_csv(screens: &[ScreenStateView]) -> Result<String, EmitError> {
     String::from_utf8(bytes).map_err(|e| std::io::Error::other(e).into())
 }
 
+pub struct JsonContext<'a> {
+    pub inputs: &'a str,
+    pub model_hash: &'a str,
+    pub bounds_line: &'a BoundsLine,
+    pub scope: &'a Scope,
+    pub screens: &'a [String],
+}
+
 pub fn render_json(
     screens: &[ScreenStateView],
     model: &SemanticModel,
     locate: &dyn Fn(&Site) -> Option<String>,
+    context: &JsonContext<'_>,
 ) -> Result<String, EmitError> {
     let screens: Vec<_> = screens.iter().map(|screen| {
         json!({
@@ -153,9 +162,35 @@ pub fn render_json(
             })).collect::<Vec<_>>(),
         })
     }).collect();
-    let report = json!({"format": "rdra-ish screen-states json 1", "screens": screens});
+    let scope = (!context.screens.is_empty() || !context.scope.is_whole()).then(|| {
+        json!({
+            "screens": context.screens,
+            "bucs": context.scope.bucs,
+            "without_flags": context.scope.without_flags,
+        })
+    });
+    let report = json!({
+        "format": "rdra-ish screen-states json 1",
+        "generator": concat!("rdra-ish ", env!("CARGO_PKG_VERSION")),
+        "model": {"inputs": context.inputs, "hash": context.model_hash},
+        "bounds": bounds_json(context.bounds_line),
+        "scope": scope,
+        "screens": screens,
+    });
     let output = serde_json::to_string_pretty(&report).map_err(std::io::Error::other)?;
     Ok(output + "\n")
+}
+
+fn bounds_json(line: &BoundsLine) -> Value {
+    let bounds = &line.bounds;
+    json!({
+        "instance_count": bounds.instances.get(),
+        "instances": bounds.per_entity,
+        "int_range_max": bounds.int_max,
+        "max_states": line.caps.and_then(|caps| (caps.states != usize::MAX).then_some(caps.states)),
+        "max_patterns": line.caps.map(|caps| caps.patterns),
+        "text": line.to_string(),
+    })
 }
 
 fn axis_json(axis: &ScreenAxis) -> Value {

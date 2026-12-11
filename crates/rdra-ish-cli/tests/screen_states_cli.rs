@@ -114,6 +114,10 @@ fn workflow_states_report_steps_witnesses_and_blockers_in_all_formats() {
     ));
     let report: Value = serde_json::from_str(&output).unwrap();
     assert_eq!(report["format"], "rdra-ish screen-states json 1");
+    assert_eq!(
+        report["scope"],
+        json!({"screens": ["Receipt", "Desk"], "bucs": [], "without_flags": []})
+    );
     let screen = &report["screens"][0];
     assert_eq!(screen["screen_id"], "Desk");
     assert_eq!(screen["entities"], json!(["Order", "Slip"]));
@@ -332,11 +336,85 @@ fn screen_states_work_on_public_samples() {
         &["--screens", "--format", "json"],
     )))
     .unwrap();
+    assert_eq!(
+        shop["generator"],
+        concat!("rdra-ish ", env!("CARGO_PKG_VERSION"))
+    );
+    let project =
+        rdra_ish_core::load_project(&[samples::repo().join("samples/ec-site")], None).unwrap();
+    assert_eq!(
+        shop["model"],
+        json!({
+            "inputs": "samples/ec-site",
+            "hash": rdra_ish_core::fingerprint::program_hash(&project.program)
+        })
+    );
+    assert_eq!(shop.get("scope"), Some(&Value::Null));
+    assert_eq!(shop["bounds"]["max_patterns"], 1024);
+    assert_eq!(shop["bounds"].get("max_states"), Some(&Value::Null));
     let screens = shop["screens"].as_array().unwrap();
     assert!(screens.len() > 1);
     assert!(screens
         .iter()
         .all(|s| !s["states"].as_array().unwrap().is_empty()));
+}
+
+#[test]
+fn screen_json_reports_effective_bounds_and_lifecycle_scope() {
+    let path = scratch::scratch("screen-json-scope").join("order.rdra");
+    std::fs::write(
+        &path,
+        r#"
+entity Order "Order" { id: Int @pk }
+buc ManageOrders "Manage orders"
+usecase ReadOrder "Read order"
+contains(ManageOrders, ReadOrder)
+reads(ReadOrder, Order)
+screen Desk "Order desk"
+displays(ReadOrder, Desk)
+shows(Desk, Order)
+"#,
+    )
+    .unwrap();
+    let output = states(
+        path.to_str().unwrap(),
+        &[
+            "--screens",
+            "--format",
+            "json",
+            "--buc",
+            "ManageOrders",
+            "--without-usecase",
+            "ReadOrder",
+            "--instances",
+            "Order=2",
+            "--int-range-max",
+            "3",
+            "--max-states",
+            "100",
+            "--max-patterns",
+            "50",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let report: Value = serde_json::from_str(&succeeded(output)).unwrap();
+    let bounds = stderr.lines().find(|s| s.starts_with("bounds: ")).unwrap();
+    let scope = stderr.lines().find(|s| s.starts_with("scope: ")).unwrap();
+    assert_eq!(
+        report["bounds"],
+        json!({
+            "instance_count": 1,
+            "instances": {"Order": 2},
+            "int_range_max": 3,
+            "max_states": 100,
+            "max_patterns": 50,
+            "text": format!("{bounds}\n{scope}"),
+        })
+    );
+    assert_eq!(
+        report["scope"],
+        json!({"screens": [], "bucs": ["ManageOrders"], "without_flags": ["--without-usecase ReadOrder"]})
+    );
 }
 
 #[test]

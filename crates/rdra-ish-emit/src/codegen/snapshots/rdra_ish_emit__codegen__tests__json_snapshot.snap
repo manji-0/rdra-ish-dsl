@@ -114,6 +114,7 @@ expression: "generate_json(&model, &options, &|_| None).expect(\"generates\")"
   ],
   "generator": "rdra-ish x.y.z",
   "model": "order.rdra",
+  "model_hash": "0123456789abcdef",
   "obligations": [
     {
       "checked": false,
@@ -186,6 +187,7 @@ expression: "generate_json(&model, &options, &|_| None).expect(\"generates\")"
       "text": "each function runs in one transaction with the reads of its rows, marks, and events: `check` and `verify` explore every use case, and every step of a split one, as one atomic action, and a run of another use case between the read and the write is a state they never explored. Hold what the function read until the write commits (SELECT .. FOR UPDATE, or serializable isolation), and write each row only where it still is what the result's `<row>_expected` (`<Row>Expected` in Go) names (UPDATE .. WHERE id = ? AND <tag> = ?; INSERT a created row only where none has its id; DELETE likewise); when a write matches no row, roll the transaction back and treat the call as NotEnabled. The condition catches a row another call created, deleted, or moved to another state; it does not catch a change to another column a condition read, to a row the function reads and does not write, or to a run mark or event it consumes, which only the held reads keep."
     }
   ],
+  "scope": null,
   "states": [
     {
       "entity": "Order",
@@ -593,6 +595,78 @@ expression: "generate_json(&model, &options, &|_| None).expect(\"generates\")"
       "kind": "dto",
       "name": "CreateOrderRequest",
       "site": null
+    },
+    {
+      "kind": "expected-source",
+      "name": "ExpectedSource",
+      "variants": [
+        "Absent",
+        "In",
+        "Present"
+      ]
+    },
+    {
+      "fields": [
+        {
+          "name": "order",
+          "type": "OrderPaid"
+        },
+        {
+          "name": "order_expected",
+          "type": "ExpectedSource"
+        }
+      ],
+      "kind": "result",
+      "name": "PayResult"
+    },
+    {
+      "fields": [
+        {
+          "name": "order",
+          "type": "OrderCancelled"
+        },
+        {
+          "name": "order_expected",
+          "type": "ExpectedSource"
+        }
+      ],
+      "kind": "result",
+      "name": "CancelOrderResult"
+    },
+    {
+      "fields": [
+        {
+          "name": "order",
+          "type": "OrderPending"
+        },
+        {
+          "name": "order_expected",
+          "type": "ExpectedSource"
+        }
+      ],
+      "kind": "result",
+      "name": "PlaceResult"
+    },
+    {
+      "invalid_argument": false,
+      "kind": "error",
+      "name": "PayError",
+      "rejects": false,
+      "usecase": "Pay"
+    },
+    {
+      "invalid_argument": false,
+      "kind": "error",
+      "name": "CancelOrderError",
+      "rejects": false,
+      "usecase": "CancelOrder"
+    },
+    {
+      "invalid_argument": false,
+      "kind": "error",
+      "name": "PlaceError",
+      "rejects": false,
+      "usecase": "Place"
     }
   ],
   "usecases": [

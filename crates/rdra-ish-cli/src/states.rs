@@ -7,7 +7,7 @@ use rdra_ish_core::lifecycle::{
     derive_screen_states, derive_states_built, has_errors, Bounds, BoundsLine, Caps, Scope,
     Severity, Site, TransitionSystem, UnknownId,
 };
-use rdra_ish_core::{format_location, SemanticModel};
+use rdra_ish_core::{fingerprint, format_location, ResolvedProgram, SemanticModel};
 use rdra_ish_emit::screen_state;
 use rdra_ish_emit::state_pattern::{render_csv, render_json, render_table};
 
@@ -33,10 +33,18 @@ pub fn run_states(
         Budgeted::Check,
     );
     let scope = scope.resolve(&model)?;
-    let locate = |site: &Site| format_location(&program, site.span.as_ref()?);
     if screen.screens || !screen.screen.is_empty() {
-        return run_screens(&model, bounds, caps, &scope, screen, format, &locate);
+        return run_screens(
+            (inputs, &program),
+            &model,
+            bounds,
+            caps,
+            &scope,
+            screen,
+            format,
+        );
     }
+    let locate = |site: &Site| format_location(&program, site.span.as_ref()?);
 
     // Exit on structured severity (not string scan) so csv and json also fail-closed.
     let (report, ts) = derive_states_built(&model, &scope, bounds, caps);
@@ -83,13 +91,13 @@ pub fn run_states(
 }
 
 fn run_screens(
+    (inputs, program): (&[PathBuf], &ResolvedProgram),
     model: &SemanticModel,
     bounds: Bounds,
     caps: Caps,
     scope: &Scope,
     screen: &ScreenStatesArgs,
     format: StatesFormat,
-    locate: &dyn Fn(&Site) -> Option<String>,
 ) -> Result<()> {
     let mut keys = Vec::new();
     if screen.screens {
@@ -113,15 +121,13 @@ fn run_screens(
     keys.sort_by_key(|key| &model.screens[*key].id);
     keys.dedup();
     let built = TransitionSystem::build(model, bounds.clone(), scope);
-    eprintln!(
-        "{}",
-        BoundsLine {
-            bounds,
-            caps: Some(caps),
-            tla: false,
-            scope: scope.line(model, &built.selection),
-        }
-    );
+    let bounds_line = BoundsLine {
+        bounds,
+        caps: Some(caps),
+        tla: false,
+        scope: scope.line(model, &built.selection),
+    };
+    eprintln!("{bounds_line}");
     for d in &built.diags {
         let ids: Vec<_> = d
             .entities
@@ -148,7 +154,26 @@ fn run_screens(
     let output = match format {
         StatesFormat::Table => screen_state::render_table(&views),
         StatesFormat::Csv => screen_state::render_csv(&views)?,
-        StatesFormat::Json => screen_state::render_json(&views, model, locate)?,
+        StatesFormat::Json => {
+            let inputs = inputs
+                .iter()
+                .map(|path| crate::paths::shown(path))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let model_hash = fingerprint::program_hash(program);
+            screen_state::render_json(
+                &views,
+                model,
+                &|site| format_location(program, site.span.as_ref()?),
+                &screen_state::JsonContext {
+                    inputs: &inputs,
+                    model_hash: &model_hash,
+                    bounds_line: &bounds_line,
+                    scope,
+                    screens: &screen.screen,
+                },
+            )?
+        }
     };
     print!("{output}");
     if views.iter().any(|v| {
