@@ -2556,7 +2556,7 @@ binding, whose successor canonicalizes to the stored target. The lasso lift of `
 (`Product::lift`) returns `ReplayError::NoMove` when an edge is not the move at its place or its
 permutation does not take that move to the stored target, which `lasso` reports as
 `LassoFault::Replay` (test
-`explore/orbit/liveness.rs::an_edge_its_permutation_does_not_explain_is_a_replay_error`).
+`explore/orbit/liveness.rs::tests::an_edge_its_permutation_does_not_explain_is_a_replay_error`).
 
 **Composition with the reduction (A22).** On a reduced cone, `R` runs up to `G_T`, which leaves out every
 entity `Reduction::fixed_why` names (each `S` entity, each entity holding an `S` variable, an input, or a bit
