@@ -385,7 +385,7 @@ The last identity holds case by case (`enc_decOwner`). ∎ (`Local1Init.lean::st
 
 On a created entity `i`, `Model.starts` gives every key its base owner, `encOwner` of which is
 `0` (`some 0` on a mandatory key, `none` on an optional one), and `TS.inits` gives every var
-of `ι(i)` its base value at every slot, which K3 makes `0` for an owner var.
+of `ι(i)` other than its existence var its base value at every slot, which K3 makes `0` for an owner var.
 
 **Lemma V1 (column starts).** For a column `c` of `i` with var `v`, `encVal(dom v, ·)` maps the
 column's starts (`Model.colStarts`: the variation's values on a pre-existing entity, `c.base`
