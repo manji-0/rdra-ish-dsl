@@ -1,4 +1,5 @@
 use super::jobs::{whole_job, ConeSystem, Job, JobKind};
+use super::json::VerifyJsonReport;
 use super::report::run_line;
 use super::schedule::{Machine, Pool, Rank, Slot};
 use super::specs::write_whole_specs;
@@ -8,7 +9,7 @@ use super::{WholeRun, WHOLE_MODEL_STATE_CAP};
 use crate::export::Modules;
 use crate::memory::TlcHeap;
 use crate::property_cone::{AfterPlain, ConeRun, Verdict};
-use crate::state_findings::{render_violation, Finding, TraceSource};
+use crate::state_findings::{Finding, TraceSource};
 use crate::tlc_env::{current_user_heap, heap_from_states, tlc_env_sized, xmx, Heap, Jit};
 use crate::tlc_output::{out_of_memory, progress, summarize, Banner, Outcome, TlcRun};
 use crate::tlc_replay::{explain_property, explain_violation};
@@ -574,6 +575,7 @@ fn run_whole(
     job: &Job,
     (workers, heap): (&str, u64),
     whole: WholeRun,
+    text: bool,
 ) -> Result<Ran> {
     let tla = format!("{}.tla", job.module);
     let cfg = format!("{}.cfg", job.module);
@@ -621,7 +623,8 @@ fn run_whole(
             // TLC prints a last progress line with an empty queue when it finishes; the run
             // line reports that.
             if let Some(p) = progress(&line).filter(|p| p.queued > 0) {
-                println!(
+                textln!(
+                    text,
                     "  {}: {} distinct states, {} queued, {} s",
                     job.module,
                     p.distinct,
@@ -845,6 +848,7 @@ fn run_wholes(
     jobs: &[Job],
     (budget, share): (WholeRun, u64),
     machine: Machine,
+    text: bool,
 ) -> Result<Vec<Ran>> {
     let set = current_user_heap();
     let heap =
@@ -856,7 +860,7 @@ fn run_wholes(
     let pool = Pool::new(machine, share, jobs.len(), true);
     let all: Vec<usize> = (0..jobs.len()).collect();
     run_some((jobs, &all), &pool, &heap, |_, job, jvm| {
-        run_whole(tlc, dir, job, jvm, budget)
+        run_whole(tlc, dir, job, jvm, budget, text)
     })
 }
 
@@ -906,6 +910,7 @@ fn model_traces(
     (ts, names): (&TransitionSystem, &TlaNames),
     job: &JobKind,
     run: &TlcRun,
+    mut json: Option<&mut VerifyJsonReport>,
 ) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let explained: Vec<Result<StateDiag, String>> = match job {
@@ -941,9 +946,13 @@ fn model_traces(
         .into_iter()
         .map(|explained| match explained {
             Ok(diag) => {
-                let message = render_violation(program, model, &diag, TraceSource::Tlc)
+                let finding = Finding::rendered(program, model, &diag, TraceSource::Tlc)
                     .expect("explain returns a violation");
-                Finding::new(&diag, &[], message).to_string()
+                let message = finding.to_string();
+                if let Some(json) = json.as_deref_mut() {
+                    json.tlc_violation(finding);
+                }
+                message
             }
             Err(why) => {
                 format!("error: {why}; BFS and TLC disagree (a tool bug). Raw TLC trace follows.")
@@ -961,6 +970,7 @@ pub(super) fn run_tlc_wholes(
     (budget, share, machine): (WholeRun, u64, Machine),
     (jobs, ran): (&[Job], &[Ran]),
     index: (&mut String, &Path),
+    text: bool,
 ) -> Result<(Vec<Job>, Vec<Ran>)> {
     let open: Vec<usize> = jobs
         .iter()
@@ -982,9 +992,9 @@ pub(super) fn run_tlc_wholes(
         .iter()
         .map(|&i| whole_job(ts, names, &whole_modules[i], i))
         .collect();
-    let more = run_wholes(tlc, dir, &wholes, (budget, share), machine)?;
+    let more = run_wholes(tlc, dir, &wholes, (budget, share), machine, text)?;
     for (job, r) in wholes.iter().zip(&more) {
-        println!("tlc: {}", r.line(&job.module, &job.checks));
+        textln!(text, "tlc: {}", r.line(&job.module, &job.checks));
     }
     Ok((wholes, more))
 }
@@ -997,6 +1007,7 @@ pub(super) fn tlc_failures(
     (ts, names): (&TransitionSystem, &TlaNames),
     dir: &Path,
     (jobs, ran): (&[&Job], &[&Ran]),
+    mut json: Option<&mut VerifyJsonReport>,
 ) {
     for (job, r) in jobs.iter().zip(ran) {
         if r.decision.outcome() == Outcome::Ok {
@@ -1008,7 +1019,14 @@ pub(super) fn tlc_failures(
             dir.join(format!("{}.tla", job.module)).display()
         );
         if r.decision.outcome() == Outcome::Counterexample {
-            for block in model_traces(program, model, (ts, names), &job.kind, &r.run) {
+            for block in model_traces(
+                program,
+                model,
+                (ts, names),
+                &job.kind,
+                &r.run,
+                json.as_deref_mut(),
+            ) {
                 body.push_str(&block);
                 body.push('\n');
             }

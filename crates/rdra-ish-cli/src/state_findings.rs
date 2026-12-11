@@ -22,6 +22,8 @@ pub(crate) struct Finding {
     pub(crate) message: String,
     /// The finding is a `StateDiag::Deadlock`.
     pub(crate) is_deadlock: bool,
+    pub(crate) site: Option<String>,
+    trace_start: Option<usize>,
 }
 
 impl Finding {
@@ -32,7 +34,29 @@ impl Finding {
             name: diag.name(entities),
             message,
             is_deadlock: matches!(diag, StateDiag::Deadlock { .. }),
+            site: None,
+            trace_start: None,
         }
+    }
+
+    pub(crate) fn rendered(
+        program: &ResolvedProgram,
+        model: &SemanticModel,
+        diag: &StateDiag,
+        source: TraceSource<'_>,
+    ) -> Option<Self> {
+        let mut evidence = Evidence::default();
+        let message = render_with_evidence(program, model, diag, source, &mut evidence)?;
+        Some(Self {
+            site: evidence.site,
+            trace_start: evidence.trace_start,
+            ..Self::new(diag, &[], message)
+        })
+    }
+
+    pub(crate) fn message_and_trace(&self) -> (&str, &str) {
+        self.message
+            .split_at(self.trace_start.unwrap_or(self.message.len()))
     }
 }
 
@@ -283,6 +307,7 @@ fn render_deadlock(
     program: &ResolvedProgram,
     model: &SemanticModel,
     diag: &StateDiag,
+    evidence: &mut Evidence,
 ) -> Option<String> {
     let StateDiag::Deadlock {
         entity,
@@ -313,6 +338,7 @@ fn render_deadlock(
         }
     }
     let mut out = format!("{diag}{}", aligned(rows));
+    evidence.trace_start = Some(out.len() + 1);
     out.push_str(&trace_block(
         program,
         model,
@@ -530,6 +556,12 @@ pub(crate) enum TraceSource<'a> {
     BfsAt(&'a Instances),
 }
 
+#[derive(Default)]
+struct Evidence {
+    site: Option<String>,
+    trace_start: Option<usize>,
+}
+
 /// A violation, the rule's site, and its counterexample: one step per line with its use case
 /// site, and under it each changed value with the site of the effect that wrote it. An
 /// unwitnessed state prints with the arms that would enter it, and a never-run action with
@@ -540,10 +572,20 @@ pub(crate) fn render_violation(
     diag: &StateDiag,
     source: TraceSource<'_>,
 ) -> Option<String> {
+    render_with_evidence(program, model, diag, source, &mut Evidence::default())
+}
+
+fn render_with_evidence(
+    program: &ResolvedProgram,
+    model: &SemanticModel,
+    diag: &StateDiag,
+    source: TraceSource<'_>,
+    evidence: &mut Evidence,
+) -> Option<String> {
     if let Some(text) = render_never_runs(program, model, diag) {
         return Some(text);
     }
-    if let Some(text) = render_deadlock(program, model, diag) {
+    if let Some(text) = render_deadlock(program, model, diag, evidence) {
         return Some(text);
     }
     if let StateDiag::VacuousRule { site, .. } = diag {
@@ -609,7 +651,8 @@ pub(crate) fn render_violation(
         _ => return None,
     };
     let mut out = head;
-    if let Some(at) = location(program, site) {
+    evidence.site = location(program, site);
+    if let Some(at) = &evidence.site {
         out.push_str(&format!("\n  rule: {at}"));
     }
     let from = match source {
@@ -617,6 +660,7 @@ pub(crate) fn render_violation(
         TraceSource::Tlc => ", from TLC".to_string(),
         TraceSource::BfsAt(n) => format!(", at {}", n.noun()),
     };
+    evidence.trace_start = Some(out.len() + 1);
     out.push_str(&trace_block(
         program,
         model,

@@ -1822,7 +1822,8 @@ unless `--with-tlc` is given; no z3 starts under `--no-prove`. See
 [formal-verification.md](./formal-verification.md).
 
 ```
-rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--tlc-workers <N>]
+rdra-ish verify <INPUTS...> [--format text|json]
+                [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--tlc-workers <N>]
                 [--plan <FILE>]] [-o <DIR>]
                 [--instance-count <N>] [--instances <ENTITY=N>]... [--int-range-max <N>]
                 [--max-states <N>] [--max-patterns <N>] [--memory <SIZE>] [--symmetry never|always]
@@ -1834,6 +1835,7 @@ rdra-ish verify <INPUTS...> [--with-tlc [--tlc-jar <PATH>] [--tlc-jobs <N>] [--t
 
 | Flag | Default | Meaning |
 |---|---|---|
+| `--format text\|json` | `text` | Print the detailed text output or one JSON report. `--format json` conflicts with `--plan`. |
 | `--with-tlc` | off | Also run TLC on every cone and property run, on each `stable`, `unchanged`, and `precedes` cone, and on the state models of each entity cone BFS finished, up to 100,000 states. Fails (exit 1) when the engines decide a check differently. `can_reach` has no TLC run. A safety cone the symbolic engine decides past 4,294,967,295 states gets no TLC run, which would not end: its `tlc:` line says `not decided (not run: the native checker counted <n> states, over TLC's limit of 4294967295 for a cone)`. Needs TLC ([Getting TLC](#getting-tlc)). |
 | `-o`, `--out <DIR>` | none; a temp dir under `--with-tlc` | Write the specs for a TLC run by hand; see [Specs](#with-tlc). The native checker reads none of them. |
 | `--instance-count <N>` | `2` | Slots per entity, `1..=255`; `1` warns. |
@@ -1964,6 +1966,26 @@ nothing undecided, otherwise on stderr.
 | `tool_error` | A native counterexample failed its own check, a complete safety run failed its closure check (`ClosureFault`), a TLA+ module failed its print-time checks, `--certify` found a system that differs from the semantic reference, the engines disagree, or a TLC run failed without a model violation. | `1` |
 
 Usage errors exit 2.
+
+### JSON output
+
+`--format json` writes one pretty-printed object and a newline to stdout, including when a
+verification verdict exits 1. Diagnostics still go to stderr. The format does not change
+exit codes. Usage errors and models that fail to load or build have no report.
+
+| Key | Value |
+|---|---|
+| `format`, `generator` | Schema identifier `rdra-ish verify json 1` and CLI version `rdra-ish <VERSION>`. |
+| `model` | `inputs`, the input paths relative to the working directory, joined by spaces; `hash`, the 16-digit hexadecimal program fingerprint used by codegen. |
+| `bounds` | `instance_count`, `instances` (per-entity overrides, including the manifest), `int_range_max`, `max_states` (`null` without a cap flag), `temporal_budget_secs`, and `text` (the bounds and scope lines). |
+| `scope` | `null` for a whole-model run. Otherwise `flags`, `bucs`, `entities`, and `without_flags`. |
+| `result` | `ok`, `not_decided`, `counterexample`, or `tool_error`. See the result table above. |
+| `tlc_result` | `null` without `--with-tlc`. With it, the same four values apply to TLC. A skipped or unfinished TLC check can leave `tlc_result` as `not_decided` without changing the exit status. |
+| `state_models` | Counts for `entity_cones`, `state_models`, `states_witnessed`, `deadlocks`, `never_run`, and `errors`. |
+| `proof` | `null` without a completed proof run. Otherwise `solver`, `whole_model`, counts for `proved`, `unproved`, `refuted`, and `out_of_scope`, and `rules`. Each rule has a `name`, one of those four values as `status`, and a nullable `detail`. Lemmas are not counted as rules. |
+| `checks` | One entry per item the native checker checks or transfers. Each has a `name`; a `kind` of `invariant`, `after_assert`, `temporal`, `order_stability`, or `can_reach`; and a `verdict` of `ok`, `violated`, `not_decided`, `transferred`, or `tool_error`. `cone`, `states`, `proof` (rule proof status), and `transferred_from` (`<check> on <model>`) are `null` when unavailable. |
+| `undecided` | Descriptions of undecided findings. Scope exclusions do not trigger `--deny-undecided`. |
+| `violations` | Errors from violated checks or state-model findings. Each entry has `name`, `severity` (`error`), `message`, nullable `site`, and a `trace` array of rendered lines (empty when there is no trace). |
 
 ### Value classes
 

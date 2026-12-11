@@ -27,6 +27,7 @@ rdra-ish-lsp    = { path = "../rdra-ish-lsp" }
 clap        = { workspace = true }
 anyhow      = { workspace = true }
 miette      = { workspace = true, features = ["fancy"] }
+serde       = { workspace = true }
 serde_json  = { workspace = true }
 dunce       = { workspace = true }
 

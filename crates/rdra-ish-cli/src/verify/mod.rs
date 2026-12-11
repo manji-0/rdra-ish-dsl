@@ -17,12 +17,14 @@
 //! does not say which property its lasso violates. A check the two engines decide
 //! differently is a tool bug (`disagreements`): the run fails and keeps its specs. A check
 //! one engine leaves undecided is no disagreement.
-//!
-//! This file holds the entry point `run` and its options. The rest is one file per seam:
-//! `jobs` builds the cones and property runs, `bfs` explores the safety cones and the
-//! `explored` properties, `native` decides the lasso properties, `tlc` and `tlc_tool` run
-//! TLC, `specs` writes the modules for `-o`, `compare` finds where the engines differ, and
-//! `report` and `end` print the plan, the property lines, and the closing tally.
+
+macro_rules! textln {
+    ($text:expr, $($args:tt)*) => {
+        if $text {
+            println!($($args)*);
+        }
+    };
+}
 
 mod bfs;
 mod certify;
@@ -31,6 +33,7 @@ mod compare;
 mod end;
 mod escalate;
 mod jobs;
+mod json;
 mod native;
 mod plan;
 mod refined;
@@ -48,8 +51,9 @@ use self::bfs::{
     BfsCone, Explored, Safety, STATE_MODEL_TLC_STATES,
 };
 use self::compare::{disagreements, unreplayed};
-use self::end::{End, TlcEnd};
+use self::end::{End, RunResult, TlcEnd};
 use self::jobs::{cone_jobs, explored_jobs, property_jobs, Job, JobKind};
+use self::json::VerifyJsonReport;
 use self::native::{native_properties, native_wholes, Native, Natives};
 use self::report::{print_plan, report_properties, PrintFaults, Temporal};
 use self::schedule::{Machine, Pool};
@@ -59,6 +63,7 @@ use self::state_models::{run_state_models, state_model_disagreements, state_mode
 use self::tlc::{covering, run_cones, run_tlc_wholes, tlc_failures, Ran};
 pub(crate) use self::tlc_tool::find_on_path;
 use self::tlc_tool::Tlc;
+use crate::cli::VerifyFormat;
 use crate::export::{checked_system, Modules};
 use crate::memory::{Budgeted, VerifySplit};
 use crate::prove::{find_z3, run_proof, Claim, Marks, Z3Tool};
@@ -66,7 +71,7 @@ use crate::state_findings::{render_violation, Finding, TraceSource};
 use crate::tlc_output::Outcome;
 use anyhow::Result;
 use rdra_ish_core::lifecycle::prove::{unverified_z3_note, Z3};
-use rdra_ish_core::lifecycle::{Caps, QuotientCache, Scope, Symmetry, Target};
+use rdra_ish_core::lifecycle::{Built, Caps, QuotientCache, Scope, Symmetry, Target};
 use rdra_ish_core::memory::MemoryPool;
 use rdra_ish_core::stack::spawn_scoped;
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
@@ -149,13 +154,48 @@ pub struct Prove {
     pub required: bool,
 }
 
-/// Runs `verify` at `bounds` (`export::verify_bounds`); `with_tlc` is
-/// `--with-tlc` and its `--tlc-jar`.
-pub fn run(
-    program: &ResolvedProgram,
-    model: &SemanticModel,
+pub(super) fn run(
+    (program, model): (&ResolvedProgram, &SemanticModel),
     out: Option<PathBuf>,
     bounds: rdra_ish_core::lifecycle::Bounds,
+    scope: &Scope,
+    budget: Budget,
+    with_tlc: Option<WithTlc>,
+    (format, inputs): (VerifyFormat, &[PathBuf]),
+) -> Result<()> {
+    rdra_ish_core::perf::pass("build_ts");
+    let built = checked_system(model, bounds.clone(), scope)?;
+    let mut report = match format {
+        VerifyFormat::Text => None,
+        VerifyFormat::Json => Some(VerifyJsonReport::new(
+            program,
+            model,
+            inputs,
+            scope,
+            &bounds,
+            &budget,
+            with_tlc.is_some(),
+        )),
+    };
+    let result = run_checks(
+        (program, model),
+        out,
+        (built, bounds),
+        scope,
+        budget,
+        with_tlc,
+        report.as_mut(),
+    );
+    if let Some(report) = report {
+        report.write()?;
+    }
+    result
+}
+
+fn run_checks(
+    (program, model): (&ResolvedProgram, &SemanticModel),
+    out: Option<PathBuf>,
+    (built, bounds): (Built, rdra_ish_core::lifecycle::Bounds),
     scope: &Scope,
     Budget {
         temporal: whole_time,
@@ -170,9 +210,9 @@ pub fn run(
         refines_skip,
     }: Budget,
     with_tlc: Option<WithTlc>,
+    mut json: Option<&mut VerifyJsonReport>,
 ) -> Result<()> {
-    rdra_ish_core::perf::pass("build_ts");
-    let built = checked_system(model, bounds.clone(), scope)?;
+    let text = json.is_none();
     let (mut ts, selection) = (built.ts, built.selection);
     #[cfg(feature = "perf")]
     ts.perf_guards_line();
@@ -270,24 +310,32 @@ pub fn run(
         parties.as_ref(),
     );
     let cones = jobs.len();
-    let line = print_plan(
-        model,
-        &ts,
-        scope,
-        &selection,
-        (bounds, caps),
-        (cones, temporal, with_tlc.is_some()),
-        budget.budget,
-    );
-    if let Some(r) = &refined {
-        r.print_plan();
+    let line = rdra_ish_core::lifecycle::BoundsLine::verify(bounds, Some(caps))
+        .with_scope(scope.line(model, &selection));
+    if let Some(report) = json.as_deref_mut() {
+        report.bounds.text = line.to_string();
+    } else {
+        print_plan(
+            &line,
+            (model, &ts),
+            (scope, &selection),
+            (cones, temporal, with_tlc.is_some()),
+            budget.budget,
+        );
+        if let Some(r) = &refined {
+            r.print_plan();
+        }
     }
     // `--certify` runs before BFS, so its line follows the plan's. A system that differs from
     // the reference is what every verdict would be read from: the run stops before any.
     if certify {
-        let faults = self::certify::certify(model, &ts, scope);
+        let faults = self::certify::certify(model, &ts, scope, text);
         if faults > 0 {
-            eprintln!("result: tool_error");
+            if let Some(report) = json {
+                report.result = self::end::RunResult::ToolError;
+            } else {
+                eprintln!("result: tool_error");
+            }
             anyhow::bail!(
                 "verification failed: {faults} system(s) --certify finds different from the semantic reference (a tool bug, not a finding about the model); no check was decided"
             );
@@ -368,6 +416,7 @@ pub fn run(
             quotients,
             &wanted,
             |run| shared.decide_on(&ts, &jobs, &covers, run),
+            json.as_deref_mut(),
         );
         let shared_safety: Vec<Option<&BfsCone>> = (shared.safety.iter())
             .map(|s| s.as_ref().map(|(c, _)| c))
@@ -434,7 +483,7 @@ pub fn run(
         }
         rdra_ish_core::perf::pass("explored_props");
         let explored = match temporal {
-            true => explored_properties(program, model, &ts, caps, budget),
+            true => explored_properties(program, model, &ts, caps, budget, json.as_deref_mut()),
             false => Explored::default(),
         };
         let open: Vec<usize> = jobs
@@ -456,7 +505,9 @@ pub fn run(
                     eprintln!("{note}");
                 }
                 ran.map(|run| {
-                    print!("{}", run.text);
+                    if text {
+                        print!("{}", run.text);
+                    }
                     Some(run)
                 })
             }
@@ -475,9 +526,9 @@ pub fn run(
         (bfs, natives, explored, proof, cones_ran)
     });
     rdra_ish_core::perf::pass("report");
-    let proof = proof?;
+    let proof = if text { Ok(proof?) } else { proof };
     // A cone BFS left open at the memory limit is decided by the rules the proof proved.
-    if let Some(run) = &proof {
+    if let Ok(Some(run)) = &proof {
         natives.safety = decide_by_proof(
             &ts,
             &jobs,
@@ -501,14 +552,30 @@ pub fn run(
     // A rule the proof left unproved and BFS passed is checked again at more instances, on
     // its own cone; a counterexample there is an error.
     let (escalated, escalated_faults) = match &proof {
-        Some(run) => escalate::escalate(
+        Ok(Some(run)) => escalate::escalate(
             (program, model),
             (&ts, &ts.bounds, scope),
             (&jobs, &natives.safety),
             &run.unproved,
             caps,
+            json.as_deref_mut(),
         ),
-        None => (0, 0),
+        _ => (0, 0),
+    };
+    if let Some(report) = json.as_deref_mut() {
+        let run = proof.as_ref().ok().and_then(Option::as_ref);
+        if let Some(run) = run {
+            report.set_proof(run, scope.is_whole());
+        }
+        report.safety_checks(&ts, &jobs, &natives.safety, run);
+        report.temporal_checks(&ts, &jobs, &natives);
+        if let Some(r) = &refined {
+            report.transfer(r, run);
+        }
+    }
+    let (proof, proof_error) = match proof {
+        Ok(proof) => (proof, None),
+        Err(e) => (None, Some(e)),
     };
     let mut end = End {
         bfs,
@@ -537,7 +604,8 @@ pub fn run(
         None => None,
     };
     if let (true, Some((_, index_path))) = (keep, &index) {
-        println!(
+        textln!(
+            text,
             "wrote {} specs and {}",
             jobs.len() + usize::from(whole.is_some()),
             index_path.display()
@@ -549,14 +617,32 @@ pub fn run(
         && ts.reach_properties().is_empty()
         && transferred == 0
     {
-        println!("nothing to check");
+        textln!(text, "nothing to check");
     }
-    end.safety = report_bfs_cones(program, model, &jobs, &natives.safety);
-    end.temporal = report_properties(program, model, &ts, &jobs, &natives, &whole_modules);
-    if let Some(r) = &refined {
-        r.print_checks();
+    end.safety = report_bfs_cones(program, model, &jobs, &natives.safety, json.as_deref_mut());
+    end.temporal = report_properties(
+        program,
+        model,
+        &ts,
+        &jobs,
+        &natives,
+        &whole_modules,
+        json.as_deref_mut(),
+    );
+    if text {
+        if let Some(r) = &refined {
+            r.print_checks();
+        }
     }
     let undecided = natives.undecided_lines(&names);
+    if let Some(report) = json.as_deref_mut() {
+        report
+            .undecided
+            .extend(undecided.iter().map(|line| line.trim_start().to_string()));
+    }
+    if let Some(e) = proof_error {
+        return Err(e);
+    }
     // Under `-o` the whole-model module of each property its cone leaves undecided is
     // written, for a run by hand, as TLC's whole-model run writes it.
     if let (true, Some(dir), Some((index, index_path))) = (keep, &dir, &mut index) {
@@ -579,7 +665,11 @@ pub fn run(
             (&natives, &end.explored),
             (machine, memory.cones),
         )?;
-        println!("plan: {} ({n} TLC launches; no TLC ran)", path.display());
+        textln!(
+            text,
+            "plan: {} ({n} TLC launches; no TLC ran)",
+            path.display()
+        );
     }
     let mut disagreed = Vec::new();
     let mut tlc_outcome = None;
@@ -603,7 +693,7 @@ pub fn run(
             })
             .collect();
         for (job, r) in jobs.iter().zip(&ran) {
-            println!("tlc: {}", r.line(&job.module, &job.checks));
+            textln!(text, "tlc: {}", r.line(&job.module, &job.checks));
         }
         let (wholes, whole_ran) = run_tlc_wholes(
             (&tlc, dir),
@@ -612,6 +702,7 @@ pub fn run(
             (budget, memory.wholes, machine),
             (&jobs, &ran),
             (index, index_path.as_path()),
+            text,
         )?;
         // The state models of the entity cones BFS explored to the end, after the cone runs,
         // whose memory share they take.
@@ -620,10 +711,11 @@ pub fn run(
         print_faults.add((model_jobs.iter()).map(|j| (j.module.as_str(), j.faults.as_slice())));
         let model_ran = run_state_models(&tlc, dir, &modules, &model_jobs, memory.cones)?;
         for (job, r) in model_jobs.iter().zip(&model_ran) {
-            println!("tlc: {}", r.line(job));
+            textln!(text, "tlc: {}", r.line(job));
         }
         for (module, states) in &models.skipped {
-            println!(
+            textln!(
+                text,
                 "tlc: {module} ({states} states by BFS): not run, over the limit of {STATE_MODEL_TLC_STATES} states"
             );
         }
@@ -654,7 +746,14 @@ pub fn run(
             .filter(|o| *o == Outcome::ToolError)
             .count();
         if outcome != Outcome::Ok {
-            tlc_failures(program, model, (&ts, &names), dir, (&all_jobs, &all_ran));
+            tlc_failures(
+                program,
+                model,
+                (&ts, &names),
+                dir,
+                (&all_jobs, &all_ran),
+                json.as_deref_mut(),
+            );
         }
         for (job, r) in model_jobs.iter().zip(&model_ran) {
             if let Some(why) = &r.error {
@@ -666,6 +765,20 @@ pub fn run(
             }
         }
         tlc_outcome = Some(outcome);
+        if let Some(report) = json.as_deref_mut() {
+            let undecided = all_jobs.iter().zip(&all_ran).any(|(job, ran)| {
+                ran.decision.verdict().is_none()
+                    && !wholes.iter().zip(&whole_ran).any(|(whole, ran)| {
+                        whole.checks == job.checks && ran.decision.verdict().is_some()
+                    })
+            }) || !models.skipped.is_empty();
+            report.tlc_result = Some(match (disagreed.is_empty(), outcome, undecided) {
+                (false, _, _) | (_, Outcome::ToolError, _) => RunResult::ToolError,
+                (_, Outcome::Counterexample, _) => RunResult::Counterexample,
+                (_, Outcome::Ok, true) => RunResult::NotDecided,
+                (_, Outcome::Ok, false) => RunResult::Ok,
+            });
+        }
     }
     for line in print_faults.lines() {
         eprintln!("{line}");
@@ -683,8 +796,12 @@ pub fn run(
         "ok" => println!("{label}: ok"),
         other => eprintln!("{label}: {other}"),
     };
-    say("result", result.as_str());
-    if let Some(outcome) = tlc_outcome {
+    if let Some(report) = json {
+        report.result = result;
+    } else {
+        say("result", result.as_str());
+    }
+    if let (true, Some(outcome)) = (text, tlc_outcome) {
         say(
             "tlc_result",
             match disagreed.is_empty() {
@@ -710,7 +827,7 @@ pub fn run(
             }
         }
     }
-    end.finish(&line, &undecided)
+    end.finish(&line, &undecided, text)
 }
 
 /// The states BFS counted of each safety and property cone job (`BfsCone::counted`,

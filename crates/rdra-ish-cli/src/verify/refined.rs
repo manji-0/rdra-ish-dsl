@@ -23,7 +23,7 @@ const BOUNDED_CAP: usize = 2_000_000;
 /// What the block decided for this run.
 pub(super) struct Refined {
     /// The refined model's path, as the block writes it.
-    high: String,
+    pub(super) high: String,
     /// The plan's line about it.
     line: String,
     /// The checks of this model it decides.
