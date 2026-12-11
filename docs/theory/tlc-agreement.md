@@ -818,7 +818,7 @@ not only by verdict. [read] for the description; what a pass shows is [test].
 
 Most of `engine_equivalence`'s TLC runs take milliseconds inside a JVM that takes far longer
 to start. The flake's `tlc-batch` (`nix/tlc-batch/RdraTlcBatch.java`) keeps a JVM up and runs
-one TLC job after another in it; `cli/src/tlc_batch.rs` pools one JVM per test thread. This
+one TLC job after another in it; `cli/src/tlc_batch.rs::Pool` lends its JVMs to the test threads: a thread takes an idle JVM, starts one, or waits for one. This
 bears on the test harness only: `verify --with-tlc` does not use batch JVMs.
 
 - **Isolation.** Each job loads TLC through a class loader of its own and runs in a thread of
