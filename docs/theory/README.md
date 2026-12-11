@@ -539,8 +539,9 @@ not a bound on what exists.
 
 - **A1.** A release build checks each write a step makes against `Wr(a)`, not the whole
   step: that the successor starts as the pre-state and that `Successor` writes only what it
-  checks is read; debug and `shadow` builds compare whole steps. No Kani harness proves that a
-  step changes only `Wr(a)`.
+  checks is read; debug and `shadow` builds compare whole steps on BFS's move path only, and no
+  build compares whole the successors the closure check and the scan make. No Kani harness
+  proves that a step changes only `Wr(a)`.
 - **A2.** The check of a counterexample's free triggers shares `pred_reads`, the look-up of
   a step's action by name and the use case's name with the list it checks. That a trace with
   no free trigger lifts step for step is Corollary A28′'s proof, not a check. That every caller

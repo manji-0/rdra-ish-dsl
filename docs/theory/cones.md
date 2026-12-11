@@ -2934,8 +2934,9 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
   tolerates it, and a change that made `Wr` an under-approximation would break Lemma 2. Every
   build holds each write a step makes to it: `each_successor` writes the successor only through
   `explore/successor.rs::Successor`, which stops the run as a tool error on a write to a byte of a
-  variable `action_writes` leaves out. A debug or `shadow` build also holds every whole step to
-  it: `TransitionSystem::check_writes` panics when a step changes such a byte, so every debug
+  variable `action_writes` leaves out. A debug or `shadow` build also holds every whole step BFS takes
+  (`explore/moves.rs::TransitionSystem::step_at_with`; not the successors of the closure check and
+  the scan, `::successors`) to it: `TransitionSystem::check_writes` panics when a step changes such a byte, so every debug
   test that explores and CI's shadow job (the `writes` twin, on the samples and the corpus)
   compare `Wr` with the steps they take. In a release build, that the successor starts as the
   pre-state and that `Successor` writes only what it checks is read, and a step no run takes is
