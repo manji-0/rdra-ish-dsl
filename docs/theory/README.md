@@ -81,7 +81,8 @@ to N23).
   that `check`, `states` and the bound escalation run, at any count; a cone a later pass reads
   and a safety cone of `verify`'s safety pass only past the 4,294,967,295 states one BFS run
   numbers, or, for the latter, once the engine's cost guard stopped it and its explicit run
-  passes 8,000,000 states (row N22 has the full list); every other cone runs BFS. The
+  passes 8,000,000 states; and the rewritten cone of value classes (A31) (row N22 has the full
+  list); every other cone runs BFS. The
   certificate and the Lean theorems of `proofs/lean/RdraIsh/SymbolicCert.lean` give that the set holds every
   reachable state, given that a step's moves depend only on the cells its group reads and the
   theorems' hypothesis `hfill` on the two fills, neither of which the certificate checks; the set equals the reachable set because saturation builds
