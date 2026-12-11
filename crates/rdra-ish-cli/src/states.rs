@@ -44,6 +44,21 @@ pub fn run_states(
         eprintln!("{not_checked}");
     }
 
+    // The table prints each entity's diagnostics under it; csv has no place for them, so they
+    // go to stderr as `check` prints them.
+    if matches!(format, StatesFormat::Csv) {
+        for r in &report.views {
+            for d in &r.diagnostics {
+                let message = format!(
+                    "state derivation for entity '{}': {}",
+                    r.entity_id,
+                    state_diag_message(d)
+                );
+                eprintln!("{}", Finding::new(d, &[&r.entity_id], message));
+            }
+        }
+    }
+
     let output = match format {
         StatesFormat::Table => render_table(&report.views, &model),
         StatesFormat::Csv => render_csv(&report.views)?,

@@ -706,6 +706,33 @@ fn max_states_sets_the_cap_and_the_cap_names_what_grows() {
         .success());
 }
 
+/// `states` prints an entity's build error whether or not the entity has state axes, in the
+/// table (under `diagnostics:`) and in csv (on stderr, as `check` prints it, so stdout stays
+/// CSV), and exits 1.
+#[test]
+fn states_prints_the_build_error_of_an_entity_with_no_state_axes() {
+    let model = "crates/rdra-ish-cli/tests/engine_corpus/width_nullable_int_top.rdra";
+    let flags = ["--int-range-max", "255", "--instance-count", "1"];
+    let table = run(&[&["states", model][..], &flags].concat());
+    let stdout = String::from_utf8_lossy(&table.stdout);
+    assert_eq!(table.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("(no state axes)"), "{stdout}");
+    assert!(
+        stdout.contains("  diagnostics:\n    [error][DomainTooLarge_Item_n] "),
+        "{stdout}"
+    );
+    let csv = run(&[&["states", model, "--format", "csv"][..], &flags].concat());
+    let stderr = String::from_utf8_lossy(&csv.stderr);
+    assert_eq!(csv.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("\nerror[DomainTooLarge_Item_n]: state derivation for entity 'Item': "),
+        "{stderr}"
+    );
+    let stdout = String::from_utf8_lossy(&csv.stdout);
+    assert!(stdout.starts_with("entity_id,"), "{stdout}");
+    assert!(!stdout.contains("DomainTooLarge"), "{stdout}");
+}
+
 /// Use cases no selected entity's cone keeps are one `not checked:` line, not one line each.
 #[test]
 fn an_entity_scope_groups_the_use_cases_it_leaves_undecided() {

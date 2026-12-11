@@ -280,7 +280,9 @@ pub fn render_table(results: &[EntityStateResult], model: &SemanticModel) -> Str
 
         if r.axes.is_empty() {
             out.push_str("  (no state axes)\n");
-            out.push_str(&format!("  reachable: {} / bound: 1\n\n", r.patterns.len()));
+            out.push_str(&format!("  reachable: {} / bound: 1\n", r.patterns.len()));
+            push_diagnostics(&mut out, r);
+            out.push('\n');
             continue;
         }
 
@@ -395,17 +397,22 @@ pub fn render_table(results: &[EntityStateResult], model: &SemanticModel) -> Str
             r.bound()
         ));
 
-        if !r.diagnostics.is_empty() {
-            out.push_str("  diagnostics:\n");
-            for d in &r.diagnostics {
-                out.push_str(&format!("    {}\n", diag_message(d, &r.entity_id)));
-            }
-        }
-
+        push_diagnostics(&mut out, r);
         out.push('\n');
     }
 
     out
+}
+
+/// The `diagnostics:` block of an entity, if it has any.
+fn push_diagnostics(out: &mut String, r: &EntityStateResult) {
+    if r.diagnostics.is_empty() {
+        return;
+    }
+    out.push_str("  diagnostics:\n");
+    for d in &r.diagnostics {
+        out.push_str(&format!("    {}\n", diag_message(d, &r.entity_id)));
+    }
 }
 
 // ── CSV エミッタ（long-form） ─────────────────────────────────────────────────
