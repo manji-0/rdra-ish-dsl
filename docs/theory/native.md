@@ -704,11 +704,12 @@ binders on its own projection, onto the binders' existence at their slots and th
 body reads with the binders fixed there (`pred_cells_bound`), and a state breaks a rule
 exactly when its body fails at some binding of present slots; the vacuity reader reads each
 premise of a rule the same way, as `TransitionSystem::meets` asks for some binding of the rows
-it reads. A reader of moves (the `after` assertions, the arms, whether an action runs) reads an
+it reads. A reader of steps (the `after` assertions and the arms) reads an
 action's moves group by group and, within a group, per set of cells the moves write
 (`symbolic/read.rs::View::each_move`): on the projection of `R` onto the cells the group reads,
 the cells those moves write and the reader's own, each row stepped by the moves learned for its projection
-onto the group's reads. A successor differs from its source only on the cells its move
+onto the group's reads. Whether an action runs is whether some move of it was learned
+(`View::runs`), on the projections of `R` that the certificate's clause (3) shows were all asked. A successor differs from its source only on the cells its move
 writes, so the cells outside that projection change nothing the reader reads. The deadlock reader is a
 backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`). A finding sends the cone to explicit
 BFS (`symbolic/decide.rs::Fallback`), which prints it with its trace, so the engine prints
