@@ -1054,7 +1054,8 @@ the sections it cites, and carries the tag of the statements it rests on.
    extended sub-lifecycle (`core/reduce/extended.rs::Extended::build`), which have checks of their
    own (`core/havoc.rs::TransitionSystem::havoc_faults`, `core/reduce/lemma6hyp.rs::TransitionSystem::lemma6_faults`), and the
    read and write sets that check shares with the choice remain common-mode.
-   It shares the parser, `build_model`, the rule names, the key facts `analysis::fk` writes, and D2's reading of which Int-typed
+   It shares the parser, `build_model`, the rule names, the transaction groups
+`crates/rdra-ish-core/src/tx.rs::infer_usecase_transactions` infers, the key facts `analysis::fk` writes, and D2's reading of which Int-typed
    columns are numbers with the builder. This item and the next are the main residual risks
    of all the theory documents.
 2. **A wrong verdict on any input no test ran [read; runtime].** (T8) Every trace the native
@@ -1085,7 +1086,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    (the closure check, the liveness certificates, the symbolic set's certificate). TLC sees a
    wrong `ok` only where a test or a user runs `--with-tlc`.
 3. **Bounds [read].** In CI, TLC runs at 3 or more instances only on the corpus (the three
-   cases with per-entity flags, and the `bfs=` runs of 42 cases, at 1 and 3 instances and, for
+   cases whose per-entity flags raise a count to 3 or more, and the `bfs=` runs of 42 cases, at 1 and 3 instances and, for
    `safety_at_most_bound` alone, at 4), on the three sample header lines that raise a count,
    `verify --instances Loan=4` of `samples/formal-verification/counting_rules.rdra` and
    `verify --instances PayRequest=6` and `verify --no-refines-skip --instances PayRequest=6`
