@@ -36,8 +36,7 @@ jobs, which no repository rule requires to pass
   A number taken from a note or code comment rather than counted in the code says where it
   comes from.
 
-The [read] tag is there because most of sections 2 to 5 is neither an argument nor a test
-result but a description of what the evidence is. The tagging unit is a paragraph with a bold
+The tagging unit is a paragraph with a bold
 lead, a list item, a table, or a subsection: a tag at the start of a subsection or on the
 sentence that introduces a list or table covers it until the next tag. Tags combine with `;`
 (`[paper; test]` means both kinds of support), and a tag may carry a qualifier after a colon
@@ -727,7 +726,7 @@ unreduced. With `--with-tlc` both runs also run TLC, and a seed with
 of `scripts/reduction-diff-pr-seeds.txt` without TLC, and main runs 45 fixed seeds with TLC,
 some at 3 instances (`.github/workflows/ci.yml`, the `formal-verify` job). The runs fail when they compare or
 reduce fewer seeds than a floor (`--min-compared 500 --min-reduced 200` on a pull request,
-`40` and `20` on main); a comment there records 284 and 33 seeds that reduce a cone. TLC
+`40` and `20` on main). TLC
 therefore sees 45 random models per main run, the same 45 each time. The generator draws no
 `Count` predicate (A11), so count predicates get no random coverage. Counted triggers have a
 generator mode, `scripts/reduction-diff.py --counted` (`.counted(k)` with `k` of 1 or 2 on every
@@ -829,9 +828,6 @@ bears on the test harness only: `verify --with-tlc` does not use batch JVMs.
   whose size is not known up front (fixtures among them), and a property cone's `Cone_P`,
   `Cone_P_Full` and `Cone_P_WF` runs. A larger cone and a property's whole-model run are
   processes from the start (`Route::Process`, `check_cone`).
-- **Memory.** A batch JVM gets 512 MiB of heap, and the pool has at most as many JVMs as the
-  test has workers. The JVM needs `-XX:SoftRefLRUPolicyMSPerMB=0`, because the RMI runtime
-  keeps the classes of every exported object behind a soft reference.
 - **Fallback.** A job with no answer runs again as a process: the driver did not start, the JVM
   ended under the job, or the job took over 300 s (`BATCH_LIMIT`). After three lost jobs in a
   row every later job is a process. A JVM is replaced after 400 jobs, or when its jobs have
@@ -900,6 +896,8 @@ the caught and timed-out mutants over the viable ones (all but `unviable`).
   whether agreement catches it. This is the configuration that measures how well agreement
   catches a fault on the TLC side. No run of it has completed, so it has no kill rate.
 
+#### Measurements (not claims)
+
 The completed full runs, all of the liveness configuration (each row's mutant count is that
 of its commit):
 
@@ -907,9 +905,6 @@ of its commit):
 |---|---|---|---|---|---|---|---|---|
 | [45212589802](https://github.com/manji-0/rdra-ish-dsl/actions/runs/45212589802) | `b0f593ba` | 2026-11-23 | 251 | 137 | 2 | 70 | 42 | 139 of 209, 66.5% |
 | [46034352562](https://github.com/manji-0/rdra-ish-dsl/actions/runs/46034352562) | `6f2d29a1` | 2026-11-27 | 298 | 147 | 4 | 89 | 58 | 151 of 240, 62.9% |
-
-The missed mutants by file (`core/cone.rs`, `core/explore/liveness.rs`, `cli/src/verify/native.rs`,
-`cli/src/property_cone.rs`): 27, 26, 12 and 5 in the first run; 32, 38, 17 and 2 in the second.
 
 Mutation analysis in the sense of DeMillo, Lipton and Sayward (1978) reports the fraction of
 non-equivalent mutants killed; the recorded rates count every viable mutant, equivalent ones
@@ -1098,8 +1093,7 @@ the sections it cites, and carries the tag of the statements it rests on.
    `verify --with-tlc` runs 5 of them at 2 instances, verdicts only; the 13 of oidc-auth never
    meet TLC at 2 instances, and whether any of the other 8, entity cones, does is open ([the sample roots](#verify---with-tlc-on-the-sample-roots), T5).
    TLC never runs as a graph comparison on unreduced cones above 300,000
-   states. Open issue #202 proposes comparing large cones with TLC at 2 instances by random
-   walks. A divergence that needs more rows than the tested bounds is invisible to every
+   states. A divergence that needs more rows than the tested bounds is invisible to every
    differential source.
 4. **Predicate shapes no test reaches in a discriminating state [paper; read].** `emit/tla/pred.rs` and
    `core/expr.rs` are separate implementations of D5 with no shared harness. A difference on a shape
@@ -1163,15 +1157,9 @@ the sections it cites, and carries the tag of the statements it rests on.
 
 ## Related work
 
-- **TLA+ and TLC.** Lamport, *Specifying Systems* (2002), for `WF`, stuttering, `~>`, and
-  machine closure (§8.9: weak fairness of a subaction of `Next` conjoined to
-  `Init /\ [][Next]_vars` is machine closed); Yu, Manolios and Lamport, "Model checking TLA+
-  specifications" (CHARME 1999), for TLC. Abadi and Lamport, "The existence of refinement
-  mappings" (TCS 1991), for history variables and the definition of machine closure.
-- **Translation validation.** Pnueli, Siegel and Singerman, "Translation validation"
-  (TACAS 1998): check each translation's output against its input instead of verifying the
-  translator. The sample comparison does this on the reachable fragment, for safety only.
-- **Differential testing.** McKeeman, "Differential testing for software" (Digital
-  Technical Journal, 1998).
-- **Mutation analysis.** DeMillo, Lipton and Sayward, "Hints on test data selection" (IEEE
-  Computer, 1978); the mutation score is the measure the mutation run does not record.
+- Abadi and Lamport, "The existence of refinement mappings", Theoretical Computer Science, 1991.
+- DeMillo, Lipton and Sayward, "Hints on test data selection", IEEE Computer, 1978.
+- Lamport, *Specifying Systems*, 2002.
+- McKeeman, "Differential testing for software", Digital Technical Journal, 1998.
+- Pnueli, Siegel and Singerman, "Translation validation", TACAS, 1998.
+- Yu, Manolios and Lamport, "Model checking TLA+ specifications", CHARME, 1999.
