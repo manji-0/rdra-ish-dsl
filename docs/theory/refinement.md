@@ -645,7 +645,8 @@ For variable projections (P1), per model pair:
 
 On failure, (2) or (3) has a step `s →a t` from a state of `I`. When a trace of `L` to `s`
 has only steps that meet (2) and (3), as on a search where `s` is reached before any failing
-step, R4 on that trace gives the trace of `H` it should have been: its image, followed by
+step, the induction of R4's proof, run on that trace (it uses (R-init) and (R-step) only on the
+trace's states and steps), gives the trace of `H` it should have been: its image, followed by
 `π(s) →b π(t)` or by nothing. A state reached only through a failing step, or a state of a
 given `I` outside `Reach(L)`, has no such trace.
 

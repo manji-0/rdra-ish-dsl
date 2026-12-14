@@ -1671,8 +1671,7 @@ the result is the coarsest such partition. That partition is unique, so it is th
 route's, whose worklist computes the same definition (A9). The set is the one the engine learns for
 N21 ([native.md](./native.md#cones-decided-from-a-symbolic-set)). ∎ Not derived: that the code
 of a round computes `W` and `R` from the learned relations, and that the set is `X`'s reachable set:
-this route runs no certificate of it (`symbolic/certify.rs::certify` runs only where the engine
-decides a cone). The `shadow` twin
+this route runs no certificate of it (`symbolic/certify.rs::certify` runs only on a cone's set: where the engine decides a cone, and in a `shadow` build beside a cone's explicit run). The `shadow` twin
 `symbolic_partition` runs where `Classes::of` reads the classes off an explicit run of `X` of
 at most 2,500,000 states (an `X` within the first cap, one the route gave up on, and every
 `X` with the engine off): it refines the engine's set of that `X` too, without the guard, and
