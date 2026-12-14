@@ -5,7 +5,7 @@
 <!-- derived-from ../engine-agreement.md -->
 <!-- derived-from ../formal-verification.md#mapping -->
 
-This document describes main at `fdbaca80`.
+This document describes main at `4a651f3d`.
 
 It states what assurance exists that the native verifier and TLC, reading the TLA+ module
 rdra-ish prints, give the same verdicts, and what kind of assurance each piece is. It owns
@@ -568,7 +568,7 @@ count before TLC's cone runs end (one decided on its value classes, by its havoc
 `--memory`, at `--max-states` or once every check failed, one run up to symmetry) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
 native checker counted of it: `run_cones` holds only safety cones to the limit.
-`cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` runs a
+`cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` (main only) runs a
 601-state cone with the limit set to 600 and to 601 (`RDRA_TLC_CONE_STATES`, an undocumented
 variable that replaces the limit): not run at 600, `ok` at 601.
 `::tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker` (main only) runs a

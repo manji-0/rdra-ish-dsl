@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `fdbaca80`. In code citations,
+This document describes main at `4a651f3d`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -1438,7 +1438,7 @@ The checks recompute what they check from the run's edges, the state bytes and t
 sets. They do not show that a `T_a` step of `C` has rises through every stage it lists: a
 missing stage is a `recanon` miss in `moves_of_into`, which panics in every build.
 `reduce/hypotheses.rs::tests::a_planted_stage_or_rise_table_fails_its_check` plants faulty stages
-and tables. `::a_planted_fault_makes_a_reduced_cone_decide_unreduced` plants each fault in
+and tables. `::a_planted_fault_makes_a_reduced_cone_decide_unreduced` (main only) plants each fault in
 `of_graph` and `Classes::of` and sees the cone decided unreduced.
 `core/tests/reduce.rs::every_quotient_passes_the_checks_of_its_hypotheses` (main only) reduces every cone
 of the samples, the domain samples and the corpus cases at `Bounds::STATES`, rises and nested
@@ -1831,8 +1831,7 @@ cases 2 and 3 stay argued. An unobserved `S` is not explored in a release build.
 `s_cycles` is checked only in a test build, on a plain run of `X` under the test's own caps; a
 run past them is skipped (`reduce/partition.rs::unobserved_loops`).
 `reduce/hypotheses.rs::tests::a_planted_loop_mark_fails_its_check` and
-`::a_planted_fault_makes_a_reduced_cone_decide_unreduced` (a back edge that marks nothing, and
-`s_cycles` false) plant the fault. R also: lift, replay, and fairness check of each candidate. D: corpus cases `cone_reduced_class_loops`, `cone_reduced_inner_class_loops`,
+`::a_planted_fault_makes_a_reduced_cone_decide_unreduced` (main only; a back edge that marks nothing, and `s_cycles` false) plant the fault. R also: lift, replay, and fairness check of each candidate. D: corpus cases `cone_reduced_class_loops`, `cone_reduced_inner_class_loops`,
 `cone_reduced_loop_fair_enabled`, `cone_reduced_loop_unreached`, `cone_reduced_no_loop_capped`;
 `cli/tests/engine_corpus.rs::a_reduced_wf_next_run_decides_what_the_unreduced_one_decides`. U:
 `reduce/partition.rs::an_unobserved_sub_lifecycle_can_loop_unless_every_var_only_rises`.
