@@ -775,7 +775,10 @@ not only by verdict. [read] for the description; what a pass shows is [test].
 - **Independence.** TLC explores `C` from `C`'s module, whose agreement with the cone is T1
   for unreduced systems, and computes `R`'s steps from `R`'s module. The check shares with the
   reducer the extended sub-lifecycle and its partition, through the table. It shares no
-  class move, `core/reduce/mod.rs::Reduction::recanon`, `core/reduce/mod.rs::TransitionSystem::plain_moves` or lift. A step the extended sub-lifecycle
+  class move or `core/reduce/mod.rs::Reduction::recanon` of the reduction under check, no
+  `core/reduce/mod.rs::TransitionSystem::plain_moves` and no lift; on a nested cone the table's run
+  of the extended sub-lifecycle steps by the inner reduction's class moves and `recanon`
+  (`core/reduce/table.rs::TransitionSystem::class_table`). A step the extended sub-lifecycle
   drops leaves its successor's key out of the table, which `RefReached` reports.
 - **Nested reductions.** The run of an extended sub-lifecycle that is itself reduced holds
   each state with its inner S part replaced by the inner class's representative. Its table
@@ -922,7 +925,7 @@ included, so they are lower bounds on that fraction.
 | Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
 | `verify --with-tlc` in CI | verdicts | verdicts | verdicts | no | the 6 roots of `scripts/tlc-roots.txt` and flagged header lines, header bounds |
 | Random models with TLC | verdicts | verdicts | verdicts | no | 45 fixed seeds, main only |
-| Refinement of reduced cones | the reduced step and its tables, step by step | the reduced module's tables | where TLC on the two modules differs | the extended sub-lifecycle, on the corpus traps | 23 reduced corpus cones, header bounds, safety steps only |
+| Refinement of reduced cones | the reduced step and its tables, step by step | the reduced module's tables | where TLC on the two modules differs | the extended sub-lifecycle (and, on a nested cone, the inner reduction's class moves), on the corpus traps | 23 reduced corpus cones, header bounds, safety steps only |
 | Mutation run, liveness | cone ladder and liveness only, through the `engine_corpus` tests | no | no | ladder only | corpus, by hand, rates in [Mutation run](#mutation-run) |
 | Mutation run, TLC side | no | printer, comparison, TLC readers | no | no | corpus and CLI tests with TLC, by hand, no completed run |
 

@@ -60,7 +60,10 @@ no guard reads an `.along(...)` path (`Semantics.lean::Model.pathFree`).
 **The built guards.** The build writes each read of another row as one built guard: a read of
 the parent of an update's or a delete's row, of a child or of a row no key joins over the
 present slots of the other entity, through `TS.eval`'s `any` (`Local2.lean::isParentRead`,
-`isChildRead`, `isFreeRead`), and a create's parent read on the param that binds the parent.
+`isChildRead`, `isFreeRead`), and a create's parent read on the param that binds the parent. A
+`holds` body is one built guard (`build/preds/guards.rs::condition_guards`), with every atom of
+the body under its quantifiers, so a body that reads the step's row and another row, or two
+other rows, is one guard, not one per read.
 Write `ov` for an owner var, `rest` for a list of built predicates, and `[q]` for the slot the
 term `index q` names:
 

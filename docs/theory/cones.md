@@ -778,8 +778,8 @@ replaced by class moves (`Classes::moves`).
 
 For a state `(t, s)` of `C` write `x(t, s) = (s, inp(t), bits(t))`, the extended state it
 corresponds to, where `bits(t)` is `Reduction::push_bits`. `X` may also hold *stubs*: a parent in
-`T` of an owner variable in `S_v` whose existence is not in `S_v ∪ inputs` is kept by `restrict_to`
-as an entity of its existence alone, which no action of `X` writes. `x(t, s)` gives each stub the
+`T` of an owner variable in `S_v ∪ inputs` whose existence is not in `S_v ∪ inputs` is kept by
+`restrict_to` as an entity of its existence alone, which no action of `X` writes. `x(t, s)` gives each stub the
 value of `X`'s first initial state (`Reduction::key` appends that tail), so a stub reads nothing of
 `t`. A stub's existence is constant in `X`, absent when a use case creates the parent, so a kept
 parameter on a stub whose role needs a present row (`Existing`, `Parent`, `Triggered`) would
@@ -1043,7 +1043,7 @@ bit says what the dropped guards said. A cell that cannot occur gives the code's
 last column names the test that runs the step checks of the evidence below on a model that
 fills the cell (`core/tests/reduce.rs`, with the use case that fills it); each such test
 asserts that its models fill its cells and none that cannot occur (`Reduction::param_cells`).
-The three tests that fill the tables' cells, `::the_reduction_models_bind_where_their_cones_bind`,
+The three tests that fill the tables' cells, `core/tests/reduce.rs::the_reduction_models_bind_where_their_cones_bind`,
 `::input_rows_bind_where_the_cone_binds_them` and
 `::stub_and_dropped_rows_bind_where_the_cone_binds_them`, are main only.
 
@@ -1668,9 +1668,11 @@ splits no block. A partition no round splits refines the labels and is divergenc
 stuttering stable under the silent moves and strongly stable under the rises, (B1) to (B3); a
 round separates only states that every stable partition refining the labels also separates, so
 the result is the coarsest such partition. That partition is unique, so it is the explicit
-route's, whose worklist computes the same definition (A9). The set is `X`'s reachable set by
+route's, whose worklist computes the same definition (A9). The set is the one the engine learns for
 N21 ([native.md](./native.md#cones-decided-from-a-symbolic-set)). ∎ Not derived: that the code
-of a round computes `W` and `R` from the learned relations. The `shadow` twin
+of a round computes `W` and `R` from the learned relations, and that the set is `X`'s reachable set:
+this route runs no certificate of it (`symbolic/certify.rs::certify` runs only where the engine
+decides a cone). The `shadow` twin
 `symbolic_partition` runs where `Classes::of` reads the classes off an explicit run of `X` of
 at most 2,500,000 states (an `X` within the first cap, one the route gave up on, and every
 `X` with the engine off): it refines the engine's set of that `X` too, without the guard, and
@@ -1704,7 +1706,7 @@ a stop is used (`symbolic/tests.rs::the_loop_marks_stop_when_the_pool_refuses_th
 `::the_loop_marks_stop_when_the_pool_refuses_their_memos`;
 `::the_partition_stops_at_its_cost_guard` for the refinement's guard). The stability of the result is the last
 round of the refinement, which is the same code that refined, so it is not an independent
-check; `certificate::stable`, `rise_faults`, `loop_faults` and the Lean-checked partition
+check; the set's certificate, `certificate::stable`, `rise_faults`, `loop_faults` and the Lean-checked partition
 checker, which read the explicit run's edges, do not run on this route (row A30's open gap).
 
 ---
@@ -2654,7 +2656,7 @@ every split safety cone of at most 30,000 states of the cone test's samples to t
 `::a_havoc_without_the_dropped_sides_writes_fails_its_certificate_and_its_verdict` plants the
 fault (H4) rules out (`dropped("havoc_writers")`) and shows both the certificate and the
 comparison catch it; `cli/tests/verify_havoc.rs` runs `verify` with and without the flag on
-small models, and on microblog-oidc, clinic-ops, patent-ops and the engine corpus (main only), and
+small models, and (main only) on microblog-oidc, clinic-ops, patent-ops and the engine corpus, and
 compares every verdict.
 
 ---
