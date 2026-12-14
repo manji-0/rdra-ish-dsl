@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `fdbaca80`.
+This document describes main at `4a651f3d`.
 
 This document proves, in prose, the soundness theorem of the local check
 (`proofs/lean/RdraIsh/Deep/Local.lean::check`, `LocalInit.lean::check_sound`), the check
@@ -64,7 +64,7 @@ of entity `i`'s rows.
 - **C5 (initial values).** For every model entity `i`: `ι(i)` has `β.slots i` slots, is
   pre-existing iff no action of `M` creates `i`, and has no owners; every var starts at its base
   (`Start.base`); for every column `c` with a var, `encVal(dom ν(i,c), c.base) = base ν(i,c)`, and the
-  base values are a row of `V(i)` (`initOk`).
+  base values are a row of `rowVals` (below) (`initOk`).
 - **C6 (actions).** `M` and `T` have the same number of actions, every action of `M` has a
   built action of its name and every built action a model action of its name (`check`), and
   the built action names are distinct (`namesOk`; the
@@ -82,13 +82,13 @@ of entity `i`'s rows.
   built state `oneRow(x)`, whose every slot is at base but slot 0 of `ι(i)`, which holds the
   encoding of `x` (`actOk`).
 - **C9 (closure).** Every row `Act.post` leaves from a row of `V(i)` has no owners and no run
-  marks, holds values of `V(i)`'s columns when present, and base values otherwise
+  marks, holds the values of a row of `rowVals` when present, and base values otherwise
   (`actOk`).
 
-Here `V(i)` is the set of rows of entity `i` the check ranges over (`rowVals`): for an action
-that creates, the absent row at base values; otherwise present rows whose column `c` holds a
-value of `Col.domain m c` when `c` has a var, and `c.base` when it has none, with no owners
-and no run marks.
+Here `V(i)` is the set of rows of entity `i` the check ranges over: for an action that
+creates, the absent row at base values; otherwise present rows, with no owners and no run
+marks, whose values are a row of `rowVals`: column `c` holds a value of `Col.domain m c` when
+`c` has a var, and `c.base` when it has none.
 
 ## The encoding
 
@@ -131,10 +131,10 @@ var holds a value of its domain; and an absent or deleted row holds the base val
 
 *Proof.* In `Core₀`, `Model.inits M β` is one state: each slot of a pre-existing entity present
 at base values, each slot of a created one absent at base values (`Model.startVals` with no
-variation column, no keys). The base values are the values of a row of `V(i)` (C5), so a
+variation column, no keys). The base values are a row of `rowVals` (C5), so a
 present row at base values satisfies `Inv`. A step replaces one row by a row of `Act.post`
 (Lemma S1); from a row of `V(i)` that row has no owners and no run marks, holds the values of a
-row of `V(i)` when present, and base values otherwise (C9). Every other row is the one `s` holds, as `State.put`
+row of `rowVals` when present, and base values otherwise (C9). Every other row is the one `s` holds, as `State.put`
 changes one row. ∎
 
 Every row of a state satisfying `Inv` that an action can bind lies in `V(i)`: a created row is

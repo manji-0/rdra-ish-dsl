@@ -2,7 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `fdbaca80`.
+This document describes main at `4a651f3d`.
 
 This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
@@ -348,7 +348,7 @@ meets `WF_vars(Next)` of `H`. If `ρ` changes state infinitely often, this is R1
 `ρ` is constant from some `n` on (`const_of_stutter` of `Behaviour.lean`), and by
 `Behaviour.lean::LTS.wfNext_iff` on `L`, no step
 leaves `ρ(n)`. `ρ(n) ∈ Reach(L)`, so by the deadlock condition no step leaves `f(ρ(n))`. The
-image is constant at `f(ρ(n))` from `n` on, and by `wfNext_iff` on `H` it meets
+image is constant at `f(ρ(n))` from `n` on, and by `Behaviour.lean::LTS.wfNext_iff` on `H` it meets
 `WF_vars(Next)`. ∎
 
 R14 and R15 read a behaviour, a sequence of states, so a step of `L` that changes nothing
@@ -643,10 +643,12 @@ For variable projections (P1), per model pair:
    the image; and, for R15 and R15′, that `L` can move wherever the image of its state can
    move in `H`.
 
-On failure, (2) or (3) has a step `s →a t` from a state of `I`. When `s ∈ Reach(L)`, as on a
-search, R4 gives the trace of `H` it should have been: the image of a trace of `L` to `s`,
-followed by `π(s) →b π(t)` or by nothing. A state of a given `I` outside `Reach(L)` has no
-trace of `L` to it.
+On failure, (2) or (3) has a step `s →a t` from a state of `I`. When a trace of `L` to `s`
+has only steps that meet (2) and (3), as on a search where `s` is reached before any failing
+step, the induction of R4's proof, run on that trace (it uses (R-init) and (R-step) only on the
+trace's states and steps), gives the trace of `H` it should have been: its image, followed by
+`π(s) →b π(t)` or by nothing. A state reached only through a failing step, or a state of a
+given `I` outside `Reach(L)`, has no such trace.
 
 ## The implementation
 
@@ -867,8 +869,8 @@ columns the layer adds of `rank(r.c)`, `rank(x)` is the length of the longest pa
 is one more than the weight of a new row of `R`. Each count of `left(e) ≥ k` and of `rank(r.c) ≥ j` is one condition, and `w` copies
 of a condition count it `w` times, so `v` is a sum of counts and a natural number.
 
-A stutter that writes neither the request nor
-the counter, a retry that moves a row of `R` back along a cycle (the elaboration ranks a cycle
+A stutter that changes the state without moving the counter or
+an `Enum` column the layer adds along its arms, a retry that moves a row of `R` back along a cycle (the elaboration ranks a cycle
 as if its closing arm were not there), or a send that is not counted fails the check with
 `RefinesVariant` and its trace, and nothing of `H`'s liveness transfers.
 
@@ -1106,7 +1108,8 @@ otherwise than Lean; a missed mapped step that leaves the image; a missed stop; 
 transfer after a failed variant; a transfer under `WF_vars(Next)` of one licensed only for the
 behaviours that never stop; a liveness property of `H` reported broken that holds; a safety
 property reported broken that holds, one `H` breaks transferred, and one dropped from the
-transfer; and `.present()` read on every goal the other way round, with Rust's verdicts kept.
+transfer. `.present()` read the other way round on every `eventually` and `leads_to` of `H`,
+with Rust's verdicts kept, is reported on some of the lines it changes (the script requires one).
 Planted in the Rust code by hand, a variant check that skipped the stutters P2 discharges, a
 deadlock check that counted `H`'s self-loops as moves, a transfer that ignored a failed variant,
 and a transfer of the safety properties that ignored the refinement's verdict each made lines of

@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `fdbaca80`. In code citations,
+This document describes main at `4a651f3d`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -154,9 +154,10 @@ recomputed from `plain_reads`, `mark_reads`, `copy_reads`, `action_writes` and `
 (closure, not minimality: Lemma 2 needs only that `W` is closed), and, for an entity's cone
 and a `can_reach`'s, no left-out mark (and no freed entity for a `can_reach`'s). A fault gives
 the cone `V` with the same `K`, which is closed
-and exact, with a warning. An exact cone's exactness is checked by
+and exact, with a warning (a debug or `shadow` build panics). An exact cone's exactness is checked by
 `vouch.rs::TransitionSystem::certified_exact`: no left-out mark and, with `slots`, no freed
-entity; a fault there gives the cone `V` with every action kept, with a warning. `cone_check.rs::TransitionSystem::restriction_faults` checks every `restrict_to` against the
+entity; a fault there gives the cone `V` with every action kept, with a warning (a debug or
+`shadow` build panics). `cone_check.rs::TransitionSystem::restriction_faults` checks every `restrict_to` against the
 paragraph above (`prove/mine.rs::mine` restricts its cones through `restrict_to_mapped` itself, which this check does not meet): the kept actions are `A_W`, each keeps as many effects as it has on `W` and as many guards as
 the rule keeps (counts, where the parameters are compared one by one), so that the
 only guards and parameters it drops are a copy guard with `τ ∉ W`, a left-out mark's guards
@@ -777,8 +778,8 @@ replaced by class moves (`Classes::moves`).
 
 For a state `(t, s)` of `C` write `x(t, s) = (s, inp(t), bits(t))`, the extended state it
 corresponds to, where `bits(t)` is `Reduction::push_bits`. `X` may also hold *stubs*: a parent in
-`T` of an owner variable in `S_v` whose existence is not in `S_v ∪ inputs` is kept by `restrict_to`
-as an entity of its existence alone, which no action of `X` writes. `x(t, s)` gives each stub the
+`T` of an owner variable in `S_v ∪ inputs` whose existence is not in `S_v ∪ inputs` is kept by
+`restrict_to` as an entity of its existence alone, which no action of `X` writes. `x(t, s)` gives each stub the
 value of `X`'s first initial state (`Reduction::key` appends that tail), so a stub reads nothing of
 `t`. A stub's existence is constant in `X`, absent when a use case creates the parent, so a kept
 parameter on a stub whose role needs a present row (`Existing`, `Parent`, `Triggered`) would
@@ -1042,7 +1043,7 @@ bit says what the dropped guards said. A cell that cannot occur gives the code's
 last column names the test that runs the step checks of the evidence below on a model that
 fills the cell (`core/tests/reduce.rs`, with the use case that fills it); each such test
 asserts that its models fill its cells and none that cannot occur (`Reduction::param_cells`).
-The three tests that fill the tables' cells, `::the_reduction_models_bind_where_their_cones_bind`,
+The three tests that fill the tables' cells, `core/tests/reduce.rs::the_reduction_models_bind_where_their_cones_bind`,
 `::input_rows_bind_where_the_cone_binds_them` and
 `::stub_and_dropped_rows_bind_where_the_cone_binds_them`, are main only.
 
@@ -1437,7 +1438,7 @@ The checks recompute what they check from the run's edges, the state bytes and t
 sets. They do not show that a `T_a` step of `C` has rises through every stage it lists: a
 missing stage is a `recanon` miss in `moves_of_into`, which panics in every build.
 `reduce/hypotheses.rs::tests::a_planted_stage_or_rise_table_fails_its_check` plants faulty stages
-and tables. `::a_planted_fault_makes_a_reduced_cone_decide_unreduced` plants each fault in
+and tables. `::a_planted_fault_makes_a_reduced_cone_decide_unreduced` (main only) plants each fault in
 `of_graph` and `Classes::of` and sees the cone decided unreduced.
 `core/tests/reduce.rs::every_quotient_passes_the_checks_of_its_hypotheses` (main only) reduces every cone
 of the samples, the domain samples and the corpus cases at `Bounds::STATES`, rises and nested
@@ -1667,9 +1668,10 @@ splits no block. A partition no round splits refines the labels and is divergenc
 stuttering stable under the silent moves and strongly stable under the rises, (B1) to (B3); a
 round separates only states that every stable partition refining the labels also separates, so
 the result is the coarsest such partition. That partition is unique, so it is the explicit
-route's, whose worklist computes the same definition (A9). The set is `X`'s reachable set by
+route's, whose worklist computes the same definition (A9). The set is the one the engine learns for
 N21 ([native.md](./native.md#cones-decided-from-a-symbolic-set)). ∎ Not derived: that the code
-of a round computes `W` and `R` from the learned relations. The `shadow` twin
+of a round computes `W` and `R` from the learned relations, and that the set is `X`'s reachable set:
+this route runs no certificate of it (`symbolic/certify.rs::certify` runs only on a cone's set: where the engine decides a cone, and in a `shadow` build beside a cone's explicit run). The `shadow` twin
 `symbolic_partition` runs where `Classes::of` reads the classes off an explicit run of `X` of
 at most 2,500,000 states (an `X` within the first cap, one the route gave up on, and every
 `X` with the engine off): it refines the engine's set of that `X` too, without the guard, and
@@ -1703,7 +1705,7 @@ a stop is used (`symbolic/tests.rs::the_loop_marks_stop_when_the_pool_refuses_th
 `::the_loop_marks_stop_when_the_pool_refuses_their_memos`;
 `::the_partition_stops_at_its_cost_guard` for the refinement's guard). The stability of the result is the last
 round of the refinement, which is the same code that refined, so it is not an independent
-check; `certificate::stable`, `rise_faults`, `loop_faults` and the Lean-checked partition
+check; the set's certificate, `certificate::stable`, `rise_faults`, `loop_faults` and the Lean-checked partition
 checker, which read the explicit run's edges, do not run on this route (row A30's open gap).
 
 ---
@@ -1828,8 +1830,7 @@ cases 2 and 3 stay argued. An unobserved `S` is not explored in a release build.
 `s_cycles` is checked only in a test build, on a plain run of `X` under the test's own caps; a
 run past them is skipped (`reduce/partition.rs::unobserved_loops`).
 `reduce/hypotheses.rs::tests::a_planted_loop_mark_fails_its_check` and
-`::a_planted_fault_makes_a_reduced_cone_decide_unreduced` (a back edge that marks nothing, and
-`s_cycles` false) plant the fault. R also: lift, replay, and fairness check of each candidate. D: corpus cases `cone_reduced_class_loops`, `cone_reduced_inner_class_loops`,
+`::a_planted_fault_makes_a_reduced_cone_decide_unreduced` (main only; a back edge that marks nothing, and `s_cycles` false) plant the fault. R also: lift, replay, and fairness check of each candidate. D: corpus cases `cone_reduced_class_loops`, `cone_reduced_inner_class_loops`,
 `cone_reduced_loop_fair_enabled`, `cone_reduced_loop_unreached`, `cone_reduced_no_loop_capped`;
 `cli/tests/engine_corpus.rs::a_reduced_wf_next_run_decides_what_the_unreduced_one_decides`. U:
 `reduce/partition.rs::an_unobserved_sub_lifecycle_can_loop_unless_every_var_only_rises`.
@@ -2653,7 +2654,7 @@ every split safety cone of at most 30,000 states of the cone test's samples to t
 `::a_havoc_without_the_dropped_sides_writes_fails_its_certificate_and_its_verdict` plants the
 fault (H4) rules out (`dropped("havoc_writers")`) and shows both the certificate and the
 comparison catch it; `cli/tests/verify_havoc.rs` runs `verify` with and without the flag on
-small models, and on microblog-oidc, clinic-ops, patent-ops and the engine corpus (main only), and
+small models, and (main only) on microblog-oidc, clinic-ops, patent-ops and the engine corpus, and
 compares every verdict.
 
 ---
@@ -2846,7 +2847,7 @@ cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code
 - **Syntactic over-approximations.** `Wr` lists a deleted entity's owners although D8 keeps them.
   This only adds actions and variables to cones and makes owners non-monotone; every proof above
   tolerates it, and a change that made `Wr` an under-approximation would break Lemma 2. Every
-  build holds each write a step makes to it: `each_successor` writes the successor only through
+  build holds each write a step's effects make to it: `each_successor` writes the successor only through
   `explore/successor.rs::Successor`, which stops the run as a tool error on a write to a byte of a
   variable `action_writes` leaves out. A debug or `shadow` build also holds every whole step BFS takes
   (`explore/moves.rs::TransitionSystem::step_at_with`; not the successors of the closure check and

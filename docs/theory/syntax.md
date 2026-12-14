@@ -10,7 +10,7 @@ generators, and the language server. So a fault here is a common-mode fault in t
 [README.md, Residual risks](./README.md#residual-risks): the engines would agree on it, and no
 comparison between them would show it. The guarantees below are what stands against that.
 
-This document describes main at `fdbaca80`. Code is cited as `file.rs::symbol`, relative to
+This document describes main at `4a651f3d`. Code is cited as `file.rs::symbol`, relative to
 `crates/rdra-ish-syntax/src/` unless the path starts with `tests/` (the crate's
 `crates/rdra-ish-syntax/tests/`), `cli/` (`crates/rdra-ish-cli/`), `lsp/`
 (`crates/rdra-ish-lsp/`) or `core-root/` (`crates/rdra-ish-core/src/`). A `::name` names an
@@ -671,7 +671,8 @@ warning path has no live case.
   mutations change one token. A disagreement that needs two distant changes, or a word no pool
   holds, can go unseen. The PEG reading of the grammar block is the test's own; it is short and
   matches the definitions at the top of "The grammar", but it is not verified.
-- See [S4](#s4-the-printer-is-a-right-inverse-of-the-parser).
+- **Comment order and metadata the print does not give back.** See
+  [S4](#s4-the-printer-is-a-right-inverse-of-the-parser).
 - **Recovery.** The best-effort AST after an error is not specified. S3 makes it irrelevant to
   verdicts, since no command gives one when there is an error. It matters to the language server
   and to the findings `lint` prints beside the error.

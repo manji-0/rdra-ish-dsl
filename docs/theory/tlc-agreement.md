@@ -5,7 +5,7 @@
 <!-- derived-from ../engine-agreement.md -->
 <!-- derived-from ../formal-verification.md#mapping -->
 
-This document describes main at `fdbaca80`.
+This document describes main at `4a651f3d`.
 
 It states what assurance exists that the native verifier and TLC, reading the TLA+ module
 rdra-ish prints, give the same verdicts, and what kind of assurance each piece is. It owns
@@ -568,7 +568,7 @@ count before TLC's cone runs end (one decided on its value classes, by its havoc
 `--memory`, at `--max-states` or once every check failed, one run up to symmetry) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
 native checker counted of it: `run_cones` holds only safety cones to the limit.
-`cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` runs a
+`cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_its_limit_to_the_native_checker` (main only) runs a
 601-state cone with the limit set to 600 and to 601 (`RDRA_TLC_CONE_STATES`, an undocumented
 variable that replaces the limit): not run at 600, `ok` at 601.
 `::tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker` (main only) runs a
@@ -775,7 +775,10 @@ not only by verdict. [read] for the description; what a pass shows is [test].
 - **Independence.** TLC explores `C` from `C`'s module, whose agreement with the cone is T1
   for unreduced systems, and computes `R`'s steps from `R`'s module. The check shares with the
   reducer the extended sub-lifecycle and its partition, through the table. It shares no
-  class move, `core/reduce/mod.rs::Reduction::recanon`, `core/reduce/mod.rs::TransitionSystem::plain_moves` or lift. A step the extended sub-lifecycle
+  class move or `core/reduce/mod.rs::Reduction::recanon` of the reduction under check, no
+  `core/reduce/mod.rs::TransitionSystem::plain_moves` and no lift; on a nested cone the table's run
+  of the extended sub-lifecycle steps by the inner reduction's class moves and `recanon`
+  (`core/reduce/table.rs::TransitionSystem::class_table`). A step the extended sub-lifecycle
   drops leaves its successor's key out of the table, which `RefReached` reports.
 - **Nested reductions.** The run of an extended sub-lifecycle that is itself reduced holds
   each state with its inner S part replaced by the inner class's representative. Its table
@@ -922,7 +925,7 @@ included, so they are lower bounds on that fraction.
 | Temporal cone comparison | liveness and ladder verdicts | same | same | no | 23 cases, 2 instances |
 | `verify --with-tlc` in CI | verdicts | verdicts | verdicts | no | the 6 roots of `scripts/tlc-roots.txt` and flagged header lines, header bounds |
 | Random models with TLC | verdicts | verdicts | verdicts | no | 45 fixed seeds, main only |
-| Refinement of reduced cones | the reduced step and its tables, step by step | the reduced module's tables | where TLC on the two modules differs | the extended sub-lifecycle, on the corpus traps | 23 reduced corpus cones, header bounds, safety steps only |
+| Refinement of reduced cones | the reduced step and its tables, step by step | the reduced module's tables | where TLC on the two modules differs | the extended sub-lifecycle (and, on a nested cone, the inner reduction's class moves), on the corpus traps | 23 reduced corpus cones, header bounds, safety steps only |
 | Mutation run, liveness | cone ladder and liveness only, through the `engine_corpus` tests | no | no | ladder only | corpus, by hand, rates in [Mutation run](#mutation-run) |
 | Mutation run, TLC side | no | printer, comparison, TLC readers | no | no | corpus and CLI tests with TLC, by hand, no completed run |
 

@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `fdbaca80`.
+This document describes main at `4a651f3d`.
 
 This document proves, in prose, the soundness of the local check of `Core₃ₐ`
 (`Local3.lean::check3`): when the check accepts a model whose use cases may write a row and one
@@ -406,7 +406,7 @@ two-row action is two steps of `M3 M` (N3, N4; in (R) and (O) N6 and
 `Local3Sound.lean::main_step_M3R`, `child_step_M3R`, `main_step_M3O`, `child_step_M3O`), and in
 (R) and (O) then the move of the child's owner (N6). A step of `M3 M` keeps both, as `M3 M` is in `Core₂ₐ` (K7; `Inv3.step`), and so does the
 move (`Inv3.move`). So every reachable state keeps them (`reach_inv3`; `inv_reach3`). In (R) and (O) a
-path of `M` is not one of `M3 M`: no action of `M3 M` changes an owner. ∎
+path of `M` is not one of `M3 M`: no action of `M3 M` changes the owner of a row that exists. ∎
 
 **Lemma N6 (a move).** In (R) and (O), for `e`, `x`, `r₁`, `y`, `r₂` as in N3, a state `t` is a
 successor of `s` by `Model.succ2` iff `t = (s.put P x r₁).put C y (moveRow r₂ k x)`, where
@@ -544,7 +544,7 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 | The theorem, 3 | `Local3Sound.lean::check3_iso` |
 
 The Lean states each built-side lemma for one binding and one pre-state, and B5 for any `S`;
-only B6, B7, B8's unlink and move facts, and A2 take `S = enc₁(s)`. The Lean's `Inv1 M T` and `enc1 M T` are the split pair's
+only B6, B7, B8's unlink and move facts, P1, A1 and A2 take `S = enc₁(s)`. The Lean's `Inv1 M T` and `enc1 M T` are the split pair's
 by definition (R0), so `Local2Sound.lean::inv_succ2` and `Local3Bind.lean::bind_step2` are applied to `M3 M` and `T3 M T` and read on
 `M` and `T` without rewriting `Inv1` or `enc1`; only the built guards' evaluation is rewritten,
 by `Local3Sound.lean::eval_T3` (in `bind_step3`).

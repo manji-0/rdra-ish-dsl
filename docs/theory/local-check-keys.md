@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `fdbaca80`.
+This document describes main at `4a651f3d`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₁`
 (`Local1.lean::check1`), which [lean-deep-compile.md](../design/lean-deep-compile.md) states in
@@ -59,7 +59,7 @@ unpacks them.
   a column of the step's own row; no guard reads an `.along(...)` path (`Model.pathFree`). No key
   goes from an entity to itself, every key's parent is an entity, and an entity has at most one
   key to a given parent. `T` has no clock.
-- **K2 (names and vars).** `namesOk` holds as in Core₀'s C2–C6, and there is at most one owner
+- **K2 (names and vars).** `namesOk` and `entsOk` hold as in Core₀'s C2–C6, and there is at most one owner
   var per pair (child, parent) (`namesOk1`). The model's entity names and each entity's column
   names are distinct. Every built var is an existence var or a column var as in Core₀'s C4,
   or an owner var `owner c p` whose child's model entity has a key whose parent has `p`'s name
@@ -113,7 +113,7 @@ if `κ` is mandatory. Then `slotOf(encOwner_κ(o)) = some j` iff `o = some j`.
 as slot 0, which is why the invariant asks a mandatory owner to be linked.)
 
 **States.** For a model state `s`, `enc1(s)` (`Local1Sound.lean::enc1`) is `enc(s)` (Core₀'s
-`enc`, which gives every owner var its base value) with each owner var replaced, at each
+`enc`, which gives an owner var the one-entry list `[base]`) with each owner var replaced, at each
 slot `k` of its child, by the owner of that row: `ω(i, q)` at slot `k` holds
 `encOwner_{κ_q}((s.row i k).ow[q])` (`ownerAt`). An owner var whose child has no key to its
 parent keeps its base value; K2 leaves none. Write `Ov_s` for this overlay
@@ -248,7 +248,7 @@ whose parent is `i` and that restricts, of the condition G1 reads. Those pairs a
 `a` deletes. By K8 the D9 guards of `b` are, as a set, the guards `D9(ι(c), ω(c, q))` for
 `(c, q) ∈ R(a)`, so their conjunction is the conjunction of G1's right sides over `R(a)`.
 Matching a guard to its pair needs the key of `c` whose owner var is `ω(c, q)`: it is `κ_q`,
-as `c` has one key to `i` (K1) and that key one owner var (K2) (`keyIdx_of`). When `a` does not
+as `c` has one key to `i` (K1) and the model's entity names are distinct (K2) (`keyIdx_of`). When `a` does not
 delete, `R(a)` is empty and `b` has no guard of the D9 shape. ∎ (`Local1Sound.lean::d9_iff`.)
 
 **Lemma G3 (guards split).** Let `Inv1(s)`, `t₀` a built state and `t` a built state that
