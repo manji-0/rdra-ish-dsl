@@ -96,7 +96,7 @@ property     ← "property" IDENT STRING? formula chain*           property_decl
 formula      ← 'leads_to' "(" logical "," logical ")"
                / 'always' "(" logical ")" / 'eventually' "(" logical ")"
                / 'can_reach' "(" logical ")" / 'stable' "(" logical ")"
-               / 'unchanged' "(" operand ("," operand)* ")" ("." 'when' "(" logical ")")?
+               / 'unchanged' "(" operand ("," operand)* ")" ("." 'when' "(" logical ","? ")")?
                / 'precedes' "(" logical "," logical ")"
 
 predicate    ← IDENT "(" sep(arg, ",") ")" chain*                predicate_call
@@ -146,8 +146,8 @@ each is safe:
 - `formula`: the formula words are identifiers, distinct from each other, and each is followed by
   `(`.
 - `unchanged`'s own `.when(...)` is read before a property's chain, so a property `unchanged(..)`
-  followed by `.when(p)`, with `p` a logical expression, is the formula's condition, never a
-  chain call; a `.when(...)` whose argument is no logical expression is read as a chain call.
+  followed by `.when(p)` or `.when(p,)`, with `p` a logical expression, is the formula's
+  condition, never a chain call; a `.when(...)` whose argument is no logical expression is read as a chain call.
 
 Claim S4's test checks the order mechanically: a production that an earlier alternative shadowed
 would print to text that parses back to another AST.
