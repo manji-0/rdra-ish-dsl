@@ -101,6 +101,7 @@ not (
       | test(=the_symbolic_engine_decides_a_cone_past_its_cost_cap_without_the_guard)
       | test(=the_symbolic_engine_decides_a_standalone_safety_cone_past_its_cost_cap_without_the_guard)
       | test(=tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker)
+      | test(=tlc_leaves_a_cone_past_its_limit_to_the_native_checker)
       | test(=a_wf_run_on_the_reduced_cone_is_named_native_only)))
   | (binary_id(rdra-ish-cli::engine_corpus) & test(=a_capped_graph_decides_nothing_the_full_graph_contradicts))
   | (binary_id(rdra-ish-cli::verify_havoc) & (
@@ -112,10 +113,18 @@ not (
       | test(=a_tlc_the_batch_driver_cannot_call_runs_as_a_process)))
   | (binary_id(rdra-ish-cli::key_facts) & test(=key_facts_hold_on_every_sample))
   | (binary_id(rdra-ish-lsp::manifest_error) & test(=a_burst_of_edits_ends_on_the_diagnostics_of_the_last_text))
-  | (binary_id(rdra-ish-lsp::lifecycle_check) & test(=a_burst_of_edits_ends_on_the_findings_of_the_last_text))
+  | (binary_id(rdra-ish-lsp::lifecycle_check) & (
+        test(=a_burst_of_edits_ends_on_the_findings_of_the_last_text)
+      | test(=a_broken_guard_shows_the_rule_it_breaks_with_its_lens)))
+  | (binary_id(rdra-ish-cli::codegen_pbt) & test(=check_code_run_pbt_attributes_a_fault_the_traces_miss))
+  | (binary_id(rdra-ish-cli::codegen_json_slice) & (
+        test(=clinic_slices_are_small_closed_and_preserve_whole_model_states)
+      | test(=repeatable_roots_form_a_union_and_events_follow_buc_handoffs)))
+  | (binary_id(rdra-ish-cli::verify_json_cli) & test(=tlc_verdict_is_reported_without_progress_on_stdout))
   | (binary_id(rdra-ish-syntax::fmt_samples) & test(=fmt_keeps_every_sample_the_same_model_and_is_idempotent))
   | (binary_id(rdra-ish-core) & (
         test(=lifecycle::explore::tests::a_run_is_the_same_on_any_number_of_threads)
+      | test(=lifecycle::reduce::hypotheses::tests::a_planted_fault_makes_a_reduced_cone_decide_unreduced)
       | test(=lifecycle::explore::tests::a_run_stops_at_the_memory_limit_at_the_same_state_on_any_number_of_threads)
       | test(=lifecycle::explore::tests::a_run_stops_once_every_check_has_failed)
       | test(=lifecycle::explore::tests::store_bytes_models_the_store_a_run_counts)
