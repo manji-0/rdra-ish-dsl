@@ -1109,11 +1109,13 @@ fn property_decl() -> impl Parser<Token, PropertyDecl, Error = Simple<Token>> + 
         .map(AstTemporalFormula::Stable);
 
     // `.when(p)` belongs to the form: its argument is a logical expression, which no chain
-    // method takes.
+    // method takes. A trailing comma, which every chain call's argument list allows, keeps it
+    // the form's: else the printer, which drops the comma, would turn a chain call into it.
     let when = just(Token::Dot)
         .ignore_then(just(Token::Ident("when".to_string())))
         .ignore_then(just(Token::LParen))
         .ignore_then(logical_expr())
+        .then_ignore(just(Token::Comma).or_not())
         .then_ignore(just(Token::RParen));
     let unchanged = just(Token::Ident("unchanged".to_string()))
         .ignore_then(just(Token::LParen))
