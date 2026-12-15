@@ -100,8 +100,10 @@ runs are read in two ways (`cli/src/tlc_output.rs`):
   whole-model run that was not killed gets `TlcRun::outcome`.
 
 **Agreement [read].** Two engines agree on a check when both decided it and the verdicts are equal.
-A check one engine leaves undecided, or on which TLC failed as a tool, is no disagreement
-([agreement rules](../engine-agreement.md#agreement-rules), rule 1).
+A check one engine leaves undecided is no disagreement
+([agreement rules](../engine-agreement.md#agreement-rules), rule 1), and neither is a check on
+which either engine failed as a tool (`cli/src/verify/compare.rs::disagreements`, whose `differ`
+skips a `ToolError` on either side).
 
 **Common-mode code [read].** Code both engines read, so that a fault in it moves both verdicts at
 once: `TransitionSystem::build` (model to `T`, whose agreement with D13 is claim
