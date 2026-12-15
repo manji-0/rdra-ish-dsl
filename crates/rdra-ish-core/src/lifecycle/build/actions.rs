@@ -391,25 +391,26 @@ impl<'m> Builder<'m> {
         }
     }
 
-    /// `ConflictingEffects` for each entity of the step's group that the use case directly
-    /// both `creates` and `deletes`: both lines act on one parameter (D7), and each writes its
-    /// `Exists` (D8). `infer_usecase_transactions` keeps one kind per entity, so the step holds
-    /// only the create; this reads the lines instead. A write through an API is left alone
-    /// (the API-versus-direct gap of D6).
+    /// `ConflictingEffects` for each entity of the step's group that the use case, or one API
+    /// it invokes, both `creates` and `deletes`: both lines act on one parameter (D7), and each
+    /// writes its `Exists` (D8). `infer_usecase_transactions` keeps one kind per entity, so the
+    /// step holds only the create; this reads the lines of the write's origin instead. A
+    /// direct line beside an API's write of the entity is left alone (the API-versus-direct
+    /// gap of D6).
     fn created_and_deleted(&mut self, uc: UseCaseKey, writes: &[UcWrite]) {
         let model = self.model;
-        let line = |kind: RelKind, ek: EntityKey| {
-            (model.relations.iter().enumerate()).find(|(_, r)| {
-                r.from == NodeRef::UseCase(uc) && r.kind == kind && r.to == NodeRef::Entity(ek)
-            })
+        let line = |from: NodeRef, kind: RelKind, ek: EntityKey| {
+            (model.relations.iter().enumerate())
+                .find(|(_, r)| r.from == from && r.kind == kind && r.to == NodeRef::Entity(ek))
         };
         for w in writes {
-            if w.kind != WriteKind::Creates || w.via_api.is_some() {
+            if w.kind != WriteKind::Creates {
                 continue;
             }
+            let from = w.via_api.map_or(NodeRef::UseCase(uc), NodeRef::Api);
             let (Some((i, created)), Some((j, deleted))) = (
-                line(RelKind::Creates, w.entity),
-                line(RelKind::Deletes, w.entity),
+                line(from.clone(), RelKind::Creates, w.entity),
+                line(from, RelKind::Deletes, w.entity),
             ) else {
                 continue;
             };
