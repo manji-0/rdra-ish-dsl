@@ -289,8 +289,9 @@ minor release.
 - **`RDRA_TLC_HEAP=states`.** Experimental: how it sizes a TLC run's heap from the states
   BFS counted may change or go away in any release.
 - **Diagram layout.** Where a renderer places the nodes, as above.
-- **`refines` and `rdra-ish refines`.** Experimental (#683): the block's form, the command's
-  flags and output, and which constructs it maps may change in any release.
+- **`refines`, `overlays` and `rdra-ish refines`.** Experimental (#683): the blocks' form,
+  `.retries`, the command's flags and output, and which constructs it maps may change in any
+  release.
 - **The rest of `codegen`, and `check --code`.** All of `codegen` except
   [its TypeScript types](#the-typescript-types-of-codegen) is experimental: its other flags,
   its Rust and Go output, the parts of the TypeScript output that the section excludes, and
@@ -310,6 +311,8 @@ minor release.
   is compared, may change in any release. A difference stays a `tool_error`.
 - **`verify --plan`.** Experimental: the flag, the JSON it writes, and which launches it
   lists may change or go away in any release.
+- **`verify --havoc-split`.** Experimental: the flag, which cones it splits, and what
+  `RDRA_ISH_HAVOC_STATS` prints may change or go away in any release.
 - **`verify --symmetry`.** Experimental. Which cones run up to symmetry, and the
   `(about <m> states)` they print, may change. The verdicts follow [Bounds](#bounds) as any
   other run's do.
