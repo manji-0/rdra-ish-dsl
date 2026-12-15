@@ -10,6 +10,28 @@ pub(crate) fn push_error(ctx: DiagCtxt, diags: &mut Vec<Diagnostic>, span: Span,
     diags.push(Diagnostic::error_at(err, ctx.locate(span)));
 }
 
+/// `TypeMismatch` for `arg`, written where `pred` takes a condition, which is no comparison:
+/// nothing reads it, so a name in it would otherwise go unresolved.
+pub(crate) fn push_not_a_condition(
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+    pred: &str,
+    arg: &PredicateArg,
+) {
+    let actual = match arg {
+        PredicateArg::Ref(_) => "name",
+        PredicateArg::Lit(_) => "string",
+        _ => "argument",
+    };
+    let err = RdraError::TypeMismatch {
+        pred: pred.to_string(),
+        id: rdra_ish_syntax::format::format_predicate_arg(arg),
+        actual: actual.to_string(),
+        expected: "comparison such as `Entity.column == value`".to_string(),
+    };
+    push_error(ctx, diags, arg_span(arg), err);
+}
+
 /// Reports `err` unless an error was pushed since `before`, the `diags.len()` taken when the
 /// predicate started: a rule that records nothing says why, once.
 pub(crate) fn push_error_unless_reported(

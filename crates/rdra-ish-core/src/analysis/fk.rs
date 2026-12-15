@@ -9,8 +9,10 @@ use crate::model::*;
 use rdra_ish_syntax::ast::PredicateCall;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// `.role(..)`, `.key(..)`, `.optional()`, `.on_delete(..)` and `.on_update(..)` of a relate
-/// chain.
+/// `.role(..)`, `.key(..)`, `.references(..)`, `.optional()`, `.on_delete(..)` and
+/// `.on_update(..)` of a relate chain. `.role`, `.on_delete` and `.on_update` take one name and
+/// `.key` and `.references` one or more; any other argument list is `RelateOptionArguments`
+/// and leaves the option unset, so no argument goes unread.
 pub(crate) fn relation_options(
     pred: &PredicateCall,
     ctx: DiagCtxt,
@@ -18,41 +20,43 @@ pub(crate) fn relation_options(
 ) -> RelationOptions {
     let mut options = RelationOptions::default();
     for cc in &pred.chain {
-        let slot = match cc.name.as_str() {
-            "role" => {
-                options.role = cc.args.first().and_then(arg_as_str);
-                continue;
-            }
-            "key" => {
-                options.key = cc.args.iter().filter_map(arg_as_str).collect();
-                continue;
-            }
-            "references" => {
-                options.references = cc.args.iter().filter_map(arg_as_str).collect();
-                continue;
-            }
-            "optional" => {
+        let one = matches!(cc.name.as_str(), "role" | "on_delete" | "on_update");
+        if !one && !matches!(cc.name.as_str(), "key" | "references") {
+            if cc.name == "optional" {
                 options.optional = true;
+            }
+            continue;
+        }
+        let names: Option<Vec<String>> = cc.args.iter().map(arg_as_str).collect();
+        let mut names = match names {
+            Some(names) if !names.is_empty() && (!one || names.len() == 1) => names,
+            _ => {
+                let err = RdraError::RelateOptionArguments {
+                    method: cc.name.clone(),
+                };
+                push_error(ctx, diags, cc.span.clone(), err);
                 continue;
             }
-            "on_delete" => &mut options.on_delete,
-            "on_update" => &mut options.on_update,
-            _ => continue,
         };
-        let Some(text) = cc.args.first().and_then(arg_as_str) else {
-            continue;
-        };
-        match RefAction::parse(&text) {
-            Some(action) => *slot = Some(action),
-            None => push_error(
-                ctx,
-                diags,
-                cc.span.clone(),
-                RdraError::UnknownRefAction {
-                    method: cc.name.clone(),
-                    got: text,
-                },
-            ),
+        match cc.name.as_str() {
+            "role" => options.role = names.pop(),
+            "key" => options.key = names,
+            "references" => options.references = names,
+            method => {
+                let text = names.pop().unwrap_or_default();
+                let Some(action) = RefAction::parse(&text) else {
+                    let err = RdraError::UnknownRefAction {
+                        method: method.to_string(),
+                        got: text,
+                    };
+                    push_error(ctx, diags, cc.span.clone(), err);
+                    continue;
+                };
+                match method {
+                    "on_delete" => options.on_delete = Some(action),
+                    _ => options.on_update = Some(action),
+                }
+            }
         }
     }
     options

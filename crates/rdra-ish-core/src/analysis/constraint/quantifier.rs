@@ -115,15 +115,29 @@ fn related_quantifier(
             (related, &args[1..])
         }
         _ => {
+            // The preview finds the related entity; the pass over its scope below reads the
+            // same arguments again and reports what is wrong with them, so the preview's own
+            // diagnostics are kept only when no entity is found.
             let mut related_scope = Vec::new();
-            let preview =
-                collect_cross_chain_conditions(model, &related_scope, &cc.name, args, ctx, diags);
+            let mut preview_diags = Vec::new();
+            let preview = collect_cross_chain_conditions(
+                model,
+                &related_scope,
+                &cc.name,
+                args,
+                ctx,
+                &mut preview_diags,
+            );
             add_condition_entities_to_scope(&mut related_scope, &preview);
-            let related = related_scope
+            let found = related_scope
                 .iter()
                 .copied()
                 .find(|e| *e != anchor)
-                .or_else(|| related_scope.first().copied())?;
+                .or_else(|| related_scope.first().copied());
+            let Some(related) = found else {
+                diags.extend(preview_diags);
+                return None;
+            };
             (related, args)
         }
     };

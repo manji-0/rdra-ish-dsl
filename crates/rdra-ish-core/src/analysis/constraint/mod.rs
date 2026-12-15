@@ -65,6 +65,25 @@ pub(crate) fn selectors(chain: &[ChainCall], owner: Option<usize>) -> Vec<String
         .collect()
 }
 
+/// `RoleArguments` for each `.role(..)` of `chain` that picks a key (on any statement but a
+/// `relate`) with no argument or one that is not a name: [`selectors`] reads names alone, so
+/// a name inside an expression would otherwise go unresolved.
+pub(crate) fn role_arguments(
+    pred: &str,
+    chain: &[ChainCall],
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for cc in chain.iter().filter(|cc| cc.name == "role") {
+        if cc.args.is_empty() || !cc.args.iter().all(|a| arg_as_str(a).is_some()) {
+            let err = RdraError::RoleArguments {
+                pred: pred.to_string(),
+            };
+            push_error(ctx, diags, cc.span.clone(), err);
+        }
+    }
+}
+
 /// The `.role(..)` calls that follow no `.along`, `.has` or `.none`, on a statement that has
 /// no key of its own to select.
 pub(crate) fn report_leading_by(chain: &[ChainCall], ctx: DiagCtxt, diags: &mut Vec<Diagnostic>) {

@@ -115,6 +115,8 @@ fn collect_temporal_assert_conditions(
                 }
                 Err(()) => {}
             }
+        } else {
+            push_not_a_condition(ctx, diags, pred, arg);
         }
     }
     conditions

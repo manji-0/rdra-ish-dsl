@@ -78,6 +78,7 @@ pub(crate) fn resolve_entity_equals_from_comparison(
 }
 
 pub(crate) fn collect_entity_conditions(
+    pred: &str,
     variations: &SlotMap<VariationKey, Variation>,
     entity_cols: &[ModelColumn],
     entity_id: &str,
@@ -108,6 +109,8 @@ pub(crate) fn collect_entity_conditions(
                 }
                 Err(()) => return None,
             }
+        } else {
+            push_not_a_condition(ctx, diags, pred, arg);
         }
     }
     Some(conditions)
