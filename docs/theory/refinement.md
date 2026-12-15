@@ -598,7 +598,7 @@ In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15′ |
 | `□(p ⇒ ◇q)` under `Fair_P` | not without an argument that `f` carries `L`'s fairness to `H`'s | `L ⊑` and that argument | R13 |
 | `can_reach(g)` (D22) | **no** | | `RefinementExample.lean::lost_canReach` |
-| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves, against that `H` given a step `true → false` (by reading) |
+| deadlock freedom (no reachable state without a step to another state, as in R15; not D25's deadlock finding) | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves, against that `H` given a step `true → false` (by reading) |
 
 **`can_reach` does not transfer** (`RefinementExample.lean::lost_canReach`). Let `L` have one
 state and no steps, and `H` two states `false → true`, `f` constant `false`. `L ⊑_{f,g} H`
@@ -697,10 +697,12 @@ these use cases and counts their steps. The write set is P2's frame: the success
 it as it writes (claims A1 and B6).
 
 **A failure (R4).** For the first failing move of each action of `L`, `refines` prints the
-trace of `L` from an initial state to the move's source and the move, the image of that trace
-in `H` (its mapped use cases with the stutters removed, the trace of Theorem R4) and the state
-it reaches, what the move does to the image, and what the use case of `H` does from there, or
-that it is not enabled there.
+trace of `L` from an initial state to the move's source and the move. When no step of that
+trace fails, it prints the image of the trace in `H` (its mapped use cases with the stutters
+removed, the trace of Theorem R4) and the state it reaches; when one does, it names the first
+failing step, says the trace has no image in `H`, and prints the image of the move's source
+alone. Then it prints what the move does to the image, and what the use case of `H` does from
+there, or that it is not enabled there.
 
 **The transfer (R2, R3a).** After a passing check, `refines` decides `H`'s own checks and
 reports which of them hold of `L` (`core/refines.rs::Pair::transfer`; `--no-transfer` skips

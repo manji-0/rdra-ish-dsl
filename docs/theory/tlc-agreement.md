@@ -734,7 +734,8 @@ event's `triggers` line), which no workflow passes.
 
 The first generator rarely draws a param on a stub (claims row
 [A8](./claims.md#a-cones-of-influence-and-reductions)): of the 522 pull-request seeds, one binds a
-fold's `Triggered` param on a stub and none a rise's; of the 45 main seeds, none. A second
+fold's `Triggered` param on a stub and none a rise's (a count recorded in the comment of the
+`--stubs` step of `.github/workflows/ci.yml`; no test asserts it). A second
 generator, `scripts/reduction-diff.py --stubs`, draws cones that reduce with a folded S action's
 `Triggered` param on a stub and a rise's `Parent`, `Existing` or `Triggered` param on one,
 nested reductions among them. A pull request and main both run 95 of its seeds without TLC, and the
@@ -941,7 +942,7 @@ four in `core/explore/packing.rs`, one in `core/explore/arena.rs`, four in `core
 statement for every input up to its bound. For agreement, the two `core/expr.rs` harnesses
 matter: they fix the native reading of null and ordering that `emit/tla/pred.rs::numeric` must
 mirror. Nothing ties `emit/tla/pred.rs` to them except tests. No harness concerns the printer, the
-decoder, the TLC readers, or the comparison.
+decoder, the TLC readers, or the comparison of the engines' verdicts.
 
 **Shadow twins (T14) [read].** A `shadow` build runs 57 twins (`crates/rdra-ish-core/src/shadow.rs::TWINS`). Among them are twins of the
 step relation whose graph TLC's is compared with edge by edge: of the moves from a state (`EnableMask`, `EachEnabled`, `StepCache`, `Fork`, and

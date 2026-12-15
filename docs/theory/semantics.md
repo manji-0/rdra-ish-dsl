@@ -288,7 +288,8 @@ does not commute with the SQL reading of a comparison. The language reference
 ([Null](../language-reference.md#null)) gives the full table: every comparison operator with
 `⊥` on the left, the right, or both, and under `not`. The lint warning
 `negated-order-admits-null` flags `not` over an ordering with a nullable operand in a
-`@check` or a `property`, the only forms that take `not` (claim I2). A logical `@derived` column
+`@check` or a `property`, the only forms that take `not`, unless the expression names that
+column's null (claim I2). A logical `@derived` column
 is not a predicate under this definition: it reads its comparison as SQL does and is `⊥`
 while an operand is `⊥`, under `not` too. An operand that is another logical `@derived`
 column is `⊥` exactly where that column's expression is, so a chain of them reads as its
@@ -319,9 +320,10 @@ write. The groups, in order, are:
 A direct write of an entity that an invoked API writes makes no group of its own: the entity
 is in that API's group. A direct `creates` or `deletes` there, where the build departs from D4
 and D8, and an entity two APIs of one use case write, where it departs from D2, D7 and D10, are
-open gaps of claim [I1](./claims.md#0-the-build). A write to a published entity joins the use
-case's group when the use case has exactly one, and otherwise is a group of its own, which has
-no action.
+open gaps of claim [I1](./claims.md#0-the-build). A direct write to a published entity joins the use
+case's group when the use case has exactly one; with none or several it would be a group of its
+own, and a group of published writes alone, an API's included, is the error
+`PublishedNotInSourceTx`. A write through an API stays in that API's group.
 
 An action `a` has:
 
@@ -834,7 +836,7 @@ this table says only as far as the build returns `T_β(M, σ)` (claim
 
 | Printed | Where | Meaning |
 |---|---|---|
-| `ok` | a cone or property line of `verify` (`cli/src/tlc_output.rs::Outcome::Ok`) | The checks of the line hold on `T_β(M)` (D16, D17, D19, D21 under the fairness of D20, D22). For a line of a cone the verdict is derived from the cone, and theme (a) owns the step from cone to model; a safety cone that BFS stopped at the memory limit prints `ok (…, decided by proof: …)` when z3 proved every check of it, which rests on theme (b) (claim B16). |
+| `ok` | a cone or property line of `verify` (`cli/src/tlc_output.rs::Outcome::Ok`) | The checks of the line hold on `T_β(M)` (D16, D17, D19, D21 under the fairness of D20, D22). For a line of a cone the verdict is derived from the cone, and theme (a) owns the step from cone to model; a safety cone that BFS stopped at the memory limit prints `ok (…, decided by proof: …)` when z3 proved every check of it and the proof's kept set was held to explored states (z3.md, Corollary 6), which rests on theme (b) (claim B16). |
 | `ok (checked in Cone_X)` | a covered safety cone (`cli/src/verify/bfs.rs`) | `ok`, decided by the run of a cone `Cone_X` that holds every check, variable and kept action of this one and gives each of its actions the same guards and parameters (cones.md, Proposition A27). |
 | `counterexample` | a line, or `result:` (`RunResult::Counterexample`) | A finite trace (safety) or a lasso (liveness) of the explored system that breaks a check. It is a behavior of `T_β(M)` except where theme (a) says otherwise: a counterexample of a cone that frees slots or leaves a raised mark out counts, for a state rule or `after`, only once a refined or exact cone vouches for its trace (claim A2), and for a property only once the whole model decides it (claim A6). Every printed trace replays through the step relation of the system it is about before it prints; one that does not is a `tool_error` (claim N16). |
 | `violated` | `property P (BFS on its cone): violated`; `can_reach (BFS on N cones): k checked, m violated` (`cli/src/verify/bfs.rs`) | `counterexample`, in the lines of the forms the native checker decides by BFS alone (`stable`, `unchanged`, `precedes`, `can_reach`; under `--with-tlc` TLC runs the first three too). |

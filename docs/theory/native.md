@@ -760,7 +760,7 @@ set-decided cone of at most 2^20 states prints no `closure not checked` note, wh
 explicit run would past 2^24 moves: the set does not count moves
 (`cli/src/verify/bfs.rs::closure_note`). These are the only outputs that differ from the
 engine-off run. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
-retry (A31) still counts its rewritten cone with the engine (`classes.rs::TransitionSystem::from_set`).
+retry (A31) still counts with the engine its rewritten cone (`classes.rs::TransitionSystem::from_set`), which decides whether the retry runs, and the cone before the rewrite, whose count its line prints (`N before value classes`).
 
 **N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,
 the pool a BFS store charges (`symbolic/meter.rs`): the diagram, the memos and the scratch tables set their share from their lengths and

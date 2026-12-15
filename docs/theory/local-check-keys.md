@@ -67,7 +67,7 @@ unpacks them.
   its pair. As an entity has at most one key per parent (K1), distinct keys of `i` have
   distinct owner vars.
 - **K3 (initial values).** For every entity `i`: `ι(i)` has `β.slots i` slots and is
-  pre-existing iff no action creates `i`; the base values of `i` are a row of `V(i)`; and the
+  pre-existing iff no action creates `i`; the base values of `i` are a row of `rowVals`; and the
   columns are as Core₀'s C5, except that a variation column may lack a var only on a created
   entity (`initOk1`). For each key `κ_q` (`ownerStartOk`), `ω(i, q)` exists, has domain
   `inst ι(π(κ_q)) κ_q.optional`, and starts
@@ -132,7 +132,7 @@ row list for `i` with `β.slots i` rows, and each row `r` of it
 1. has no run marks and one owner per key;
 2. has a linked owner `r.ow[q]` on every mandatory key `κ_q`;
 3. has an encoding (Core₀'s `encRow`, which reads the existence and the values);
-4. holds values of `V(i)` when present, and the base values when not present;
+4. holds the values of a row of `rowVals` when present, and the base values when not present;
 5. holds the base owners `baseOw(i)` when absent.
 
 Clauses 3 and 4 are Core₀'s `Inv`. Clause 2 makes O1 apply to every owner var. Clause 5 is
@@ -342,7 +342,7 @@ choice, with `ps = []`, otherwise). Every `ps` of the product has length `|mand(
 *Proof.* By S1₁, `t = s.put i k r` with `r` from `Act.post … os (s.row i k)`, and by R1 `r` is a
 row `r₀` of `Act.post … [] ⟨ex, vals⟩` with owners and marks fixed (`fixRow`). Rows other than
 `(i, k)` are unchanged, and `put` keeps the lengths. For the new row: Core₀'s C9 on `b°` (K5)
-gives that `r₀` has no run marks, an encoding, values in `V(i)` when present and base values
+gives that `r₀` has no run marks, an encoding, the values of a row of `rowVals` when present and base values
 otherwise. Its owners: on a create `fill(ps)` for `ps` in the product of S2₁, of length
 `|mand(i)|`, which has one entry per key (`fillOwners_length`) and links every mandatory key
 (`fill_getD_mand`); otherwise the row's own, which satisfy clauses 1 and 2 by `Inv1(s)`. Its
@@ -405,7 +405,7 @@ the values `decodeVal` reads from `t` and the owners `decOwner` reads from each 
 `Inv1` on an initial state (`inv_init1`): each entity has `β.slots i` rows of one owner per key
 and no marks; a mandatory key's start is always linked (Base `some 0`, Identity `some k`, Any
 `some p`; `starts_mand`); the values are a product of starts, each in its column's domain, so a
-row of `V(i)` (`startVals_rowVals`, using K3's base row), and they have an encoding; a row not
+row of `rowVals` (`startVals_rowVals`, using K3's base row), and they have an encoding; a row not
 present belongs to a created entity, whose values and owners are at base. ∎
 (`Local1Init.lean::inits_enc1`, `inits_inv1`.)
 

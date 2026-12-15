@@ -150,7 +150,9 @@ each is safe:
   condition, never a chain call; a `.when(...)` whose argument is no logical expression is read as a chain call.
 
 Claim S4's test checks the order mechanically: a production that an earlier alternative shadowed
-would print to text that parses back to another AST.
+would print to text that parses back to another AST. Its generator writes no chain call named `when`
+after `unchanged`, so the order of that choice is held by
+`parser/tests.rs::unchanged_when_with_a_trailing_comma_is_the_same_clause` instead.
 
 ## Side conditions
 
