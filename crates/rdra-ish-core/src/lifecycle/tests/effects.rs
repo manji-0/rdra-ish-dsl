@@ -1062,6 +1062,38 @@ forbidden(A, s == y)
     );
 }
 
+/// An API that both creates and deletes one entity writes `Exists` of one parameter twice in
+/// the step of every use case that invokes it, as a direct pair does.
+#[test]
+fn an_api_that_creates_and_deletes_one_entity_conflicts() {
+    let built = built_from(
+        r#"
+entity A "A" {
+  id: Int @pk
+  s: Enum(x, y) @default(x)
+}
+api Svc "Svc"
+usecase Mk "Mk"
+invokes(Mk, Svc)
+creates(Svc, A)
+deletes(Svc, A)
+usecase Go "Go"
+transitions(Go, A.s, x -> y)
+forbidden(A, s == y)
+"#,
+        Bounds::VERIFY,
+    );
+    assert!(
+        built.diags.iter().any(|d| matches!(
+            &d.diag,
+            StateDiag::ConflictingEffects { usecase, column, sites }
+                if usecase == "Mk" && column == "A._exists" && sites.len() == 2
+        )),
+        "{:?}",
+        built.diags
+    );
+}
+
 /// A delete beside a write of another row is a step: only the deleted row's columns
 /// conflict.
 #[test]
