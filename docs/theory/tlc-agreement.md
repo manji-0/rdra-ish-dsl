@@ -5,7 +5,7 @@
 <!-- derived-from ../engine-agreement.md -->
 <!-- derived-from ../formal-verification.md#mapping -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `6ed755a0`.
 
 It states what assurance exists that the native verifier and TLC, reading the TLA+ module
 rdra-ish prints, give the same verdicts, and what kind of assurance each piece is. It owns
@@ -564,7 +564,7 @@ safety cone the native checker counted past `TLC_CONE_STATES`, which only the sy
 decides, is not started, or is killed once the count comes (`run_cfg` polls it), and a cone
 checked in it (`covering`) does not run; either is `not decided (not run: ...)`. A TLC run that
 ended before the count came is read the same way at the end of the run
-(`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed, before the kill or in a run that ended, stands, as a counterexample the comparison reads. A safety cone the native checker gives no
+(`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed, before the kill or in a run that ended, stands, as a counterexample the comparison reads, except in a run that ended and then failed to read the trace back (`readback_failed`, a `tool_error`), which on such a cone is `not decided`. A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
 `--memory`, at `--max-states` or once every check failed, one run up to symmetry) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
@@ -694,7 +694,9 @@ it answers holds or violated and the unreduced cone's `WfNext` run answers other
 oidc-auth, microblog-oidc) and on every `verify` header line with flags, at each root's
 header bounds; `cli/tests/engine_equivalence.rs::every_fallback_root_runs_tlc_in_formal_verify` fails
 when a root with such a cone is missing from `scripts/tlc-roots.txt`. These roots' temporal
-properties are compared with TLC only here. It is held to the run-time rules of
+properties are compared with TLC here, and patent-ops's also at the default bounds in
+`cli/tests/verify_cli.rs::tlc_leaves_a_cone_past_the_states_bfs_numbers_to_the_native_checker`
+(main only). It is held to the run-time rules of
 [§2](#2-the-agreement-rules).
 
 For oidc-auth the header bounds do not reach the 13 `VERIFY_FALLBACK` cones at 2 instances.

@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `4a651f3d`.
+This document describes main at `6ed755a0`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -26,11 +26,14 @@ the code computes `T_β(M)` is a claim with evidence, not a definition: claim
 
 The definitions apply to a model `M` that loads and builds at `β` with no diagnostic of
 severity error. Examples are `IntLiteralOutOfBounds`, `DomainTooLarge`, `ConflictingEffects`,
-`UnboundCopySource`, and `AmbiguousOwnerLink`; the whole list is
-[state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics). Which models are
-well-formed is the language's static semantics. This document does not restate it, and
-there it relies on the code's list (`lifecycle::diag::StateDiag`). For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only (D24).
+`UnboundCopySource`, and `AmbiguousOwnerLink`. The build's diagnostics are
+`lifecycle::diag::StateDiag` ([state-derivation.md, "Diagnostics"](../state-derivation.md#diagnostics)
+describes them); the errors found while the model loads, such as `ChoosesAndSets`,
+`SetsOffsetUnsupported`, `PerEntityMoved` and `PublishedNotInSourceTx`, are
+`crates/rdra-ish-core/src/diagnostics.rs::RdraError`. Which models are well-formed is the
+language's static semantics. This document does not restate it, and there it relies on those
+two lists in the code. For a pair `(M, β)`
+with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only, and a run under `--entity` defers an error no selected target's exact cone reads (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -234,14 +237,15 @@ has no meaning of its own: `M` means the model `M'` it expands to, before D2 rea
    `status: Enum(none "Not issued", issued "Issued") @default(none)`, after its other columns.
 2. `relate(X, P, 1:1)` is added right after the declaration, in its file.
 
-`M` is an error, and so has no `M'`, when it writes `creates`, `deletes`, `links`,
-`relinks` or `unlinks` of `X` on that key, `updates(N, X)` beside `creates(N, Q)` of the same
-node `N` (the use case or one API) with `Q` a parent of `X`, or another write of `X` in a use
-case that creates such a `Q`, in the step of the create or an earlier one (the update a
-`transitions`, `sets`, `chooses`, `drives` effect, link or invoked API's `updates` implies);
-D8 would move the row to the created `Q` (`PerEntityMoved`), another `relate` between `X` and
-`P`, a `status` that is no Enum, lists `none`, or has `@default` or `@null`, or a `@per` of
-`X` itself or a chain of `@per` that closes. So `X` is pre-existing, and D4 starts slot `i`
+`M` is an error, and so has no `M'`, when it has any of these: a `creates` or `deletes` of
+`X`, or a `links`, `relinks` or `unlinks` of `X` on that key; an `updates(N, X)` beside a
+`creates(N, Q)` of the same node `N` (the use case or one API) with `Q` a parent of `X`, or
+another write of `X` in a use case that creates such a `Q`, in the step of the create or an
+earlier one (the update that a `transitions`, `sets`, `chooses` or `drives` effect, a link,
+or an invoked API's `updates` implies), which D8 would move to the created `Q`
+(`PerEntityMoved`); another `relate` between `X` and `P`; a `status` that is no Enum, lists
+`none`, or has `@default` or `@null`; or a `@per` of `X` itself or a chain of `@per` that
+closes. So `X` is pre-existing, and D4 starts slot `i`
 of `X` present, at `none`, under parent slot `i` (Identity). Nothing
 moves a row of `X` out of that: it is never created, deleted or relinked, and an
 update keeps its existence and its owner on that key (D8). In every reachable state, then, each parent slot `p` has exactly one
@@ -322,7 +326,7 @@ write. The groups, in order, are:
 A direct write of an entity that an invoked API writes makes no group of its own: the entity
 is in that API's group. A direct `creates` or `deletes` there, where the build departs from D4
 and D8, an entity two APIs of one use case write, where it departs from D2, D7 and D10, and a
-use case that directly both creates and deletes one entity, where `tx.rs::dedup_writes` keeps
+use case, or an API it invokes, that both creates and deletes one entity, where `crates/rdra-ish-core/src/tx.rs::dedup_writes` keeps
 the create and drops the delete with no diagnostic, so the build departs from D7 and D8, are open gaps of claim [I1](./claims.md#0-the-build). A direct write to a published entity joins the use
 case's group when the use case has exactly one; with none or several it would be a group of its
 own, and a group of published writes alone, an API's included, is the error
@@ -444,7 +448,10 @@ stays in it, with `k` kept beside them (`offset`), behind the guard `Room` (`+ k
 
 <a id="d9"></a>**D9 (Delete guards).** For each `relate` whose child is `Child` and whose parent is `E`, with `.on_delete`
 unset, `restrict`, or `no_action`, a `deletes(UC, E)` is guarded by: no present child names
-the slot, apart from a child the same step deletes, unlinks, or relinks. The lifecycle does
+the slot, apart from a child the same step deletes, unlinks, or relinks. The build departs
+from this where the step relinks the child to the parent it deletes: it exempts a relinked
+child only when the relink moves it to another row (`build/preds/entity_rules.rs::restrict_guards`),
+so that step waits on the child, an open gap of claim [I1](./claims.md#0-the-build). The lifecycle does
 not execute `cascade`, `set_null`, or `set_default`. The children of such a key stay present
 and name a deleted parent, and the key gets no `DanglingKey_*`. The SQL export does write
 `ON DELETE CASCADE`, `SET NULL`, or `SET DEFAULT`, so a database built from it removes the
@@ -601,7 +608,7 @@ says `in the selected scope`. The definitions below are stated for `T_β(M)` and
 
 That a counterexample of a scoped run is a behaviour of `T_β(M)`, and that every verdict of
 a scoped run is one of `T_β(M, σ)`, hold as far as the scoped build returns
-`T_β(M, σ)` (claim [I1](./claims.md#0-the-build)), and so with three exceptions. First, where
+`T_β(M, σ)` (claim [I1](./claims.md#0-the-build)), and so with four exceptions. First, where
 the build departs from D11 (the paragraph after D11's clauses), a scope can make it depart
 where the whole build does not: the scoped system then has other steps than `T_β(M, σ)`, and
 both an `ok` that `T_β(M, σ)` does not give and a finding it does not have are possible.
@@ -610,7 +617,12 @@ build them (`build/actions.rs::usecase_actions`); so a scoped build can report n
 whole build reports one. This document defines no `T_β(M, σ)` then, and nothing refuses the
 run: it prints verdicts, `in the selected scope`, of the system it built. Third, a scoped
 build has no counter and no `EventOverflow` rule for a counted edge whose handler is left out
-(D11), so the run's `OK:` line does not cover that rule, which `T_β(M, σ)` can break. The range of
+(D11), so the run's `OK:` line does not cover that rule, which `T_β(M, σ)` can break. Fourth,
+under `--entity` a build error whose entities no selected target's exact cone reads is deferred,
+not reported as an error (`select.rs::select`, claim [B2](./claims.md#b-theorem-proving-with-z3)): the run
+prints verdicts, `in the selected scope`, although the whole build at `β` reports that error and
+this document defines no `T_β(M)`; claim B2 argues that such an error alters no action those
+cones keep. The range of
 `--int-range-max` a proof under a scope prints is likewise that of the scoped build's errors
 (`cli/src/prove.rs::int_range` builds at the run's scope), so it can hold a bound at which
 the whole model does not build.
@@ -644,8 +656,8 @@ rule form denotes one: `forbidden` and `invariant` (local and multi-entity, wher
 adds owner equalities to the body's guard), `required`, `exclusive`, quantifier rules,
 `@check`, `@unique` and N:M `.via` (`Unique_*`), 1:1 keys (`Unique_<Child>_<role>`),
 cardinality ranges (`MinCard_*`, `MaxCard_*`), restricting keys of a deleted parent
-(`DanglingKey_*`), and counted triggers (`EventOverflow_*`)
-([state-derivation.md, "Checks"](../state-derivation.md#checks)).
+(`DanglingKey_*`) ([state-derivation.md, "Checks"](../state-derivation.md#checks)), and counted triggers
+(`EventOverflow_*`, D11; [state-derivation.md, "Actions"](../state-derivation.md#actions)).
 
 The bodies of the written forms, with conditions `c₁ … c_r` read by D5 and every binder
 ranging over present slots
@@ -850,7 +862,7 @@ this table says only as far as the build returns `T_β(M, σ)` (claim
 | `result: ok` | last lines | Every check of the run is `ok`, with no tool error, nothing undecided (a lemma no cone holds and no proof proved included), and, under `--deny-unproved`, nothing unproved (`cli/src/verify/end.rs::End::result`). A trace that fails to replay counts as a tool error there. |
 | `result: not decided` | last lines | No failure and no tool error, but some finding a cap or budget left open, a lemma no cone holds and no proof proved, or an unproved rule under `--deny-unproved`. The exit status is 0 unless `--deny-undecided` is given, or the run left a rule unproved under `--deny-unproved`. The `OK:` line then holds only for what was decided. |
 | `MemoryCapReached_*`, `StateCapReached_*`, `PatternCapReached_*` | `check`, `states` | An error: the cone stopped, so its rules are not checked. `check` does not report it as a pass. |
-| `proved: R` | `verify --prove` (`prove/mod.rs::Verdict::Proved`) | `R` belongs to a set of formulas that is inductive for the z3 encoding of the built system. That encoding widens D13: any absent row for `New`, and Int terms and `now` over all non-negative integers, so that `Tick` and an addition `+ k` (D8) run with no top. Hence, if z3 is sound and the hypotheses of [z3.md, Theorem 1](./z3.md#the-soundness-theorem) hold, `T_{β'}(M, σ) ⊨ R` for every `β'` in the proof's scope `Sc(M, β)` ([z3.md, Definition 3](./z3.md#the-soundness-theorem)). That scope contains `β` whenever the run builds, and it is every bound at which the model builds; its conditions are owned by z3.md (claim B2). The `proved:` line, like every line that claims a proof, prints that scope: `for any number of rows and every --int-range-max from L to M` (`for any number of rows` alone when the system has no Int-valued variable), where `L` and `M` are the least and the greatest `m'` at which the build reports no error (`cli/src/prove.rs::Claim::of`). Under any scope flag (D24, `--entity` included) the encoded system is `T_β(M, σ)` and the claim ends `in the selected scope: <flags>`; with none it ends `in the whole model`. |
+| `proved: R` | `verify --prove` (`prove/mod.rs::Verdict::Proved`) | `R` belongs to a set of formulas that is inductive for the z3 encoding of the built system. That encoding widens D13: any absent row for `New`, and Int terms and `now` over all non-negative integers, so that `Tick` and an addition `+ k` (D8) run with no top. Hence, if z3 is sound and the hypotheses of [z3.md, Theorem 1](./z3.md#the-soundness-theorem) hold, `T_{β'}(M, σ) ⊨ R` for every `β'` in the proof's scope `Sc(M, β)` ([z3.md, Definition 3](./z3.md#the-soundness-theorem)). That scope contains `β` whenever the run builds without error and no Int literal D1 holds to the range is past `m` (a scoped build can miss one, in a left-out use case or in an error `--entity` defers); its conditions are owned by z3.md (claim B2). The `proved:` line, like every line that claims a proof, prints that scope: `for any number of rows and every --int-range-max from L to M` (`for any number of rows` alone when the system has no Int-valued variable), where `L` and `M` are the least and the greatest `m'` at which the run's build, scoped as the run is, reports no error (`cli/src/prove.rs::Claim::of`); under a scope that leaves out a use case with a larger literal, `L` can lie below `Sc(M, β)` (D24). Under any scope flag (D24, `--entity` included) the encoded system is the scoped build's, `T_β(M, σ)` where D24 defines it, and the claim ends `in the selected scope: <flags>`; with none it ends `in the whole model`. |
 | `unproved: R: not inductive; …` / `unproved: R: z3 gave up on A` / `unproved: R: an initial state violates it` / `unproved: R: <why>` / `unproved: R: a check of the proof failed (see the fault line)` | `verify --prove` (`Verdict::Unproved`, printed by `cli/src/prove.rs`) | Not proved. `NotInductive`: a counterexample to induction exists from a state where `R` and every kept candidate hold, not necessarily reachable; the printed line says so ("it, every proved rule, and every kept lemma hold"). `Unknown`: the prover could not settle the rule: no CTI check on the step of action `A` was `sat` (z3 answered `unknown` or ran out of its resource limit, among other cases), or the initial states did not encode, or their check asked again was not `sat` (`the initial states`); [z3.md, "Verdicts other than proved"](./z3.md#verdicts-other-than-proved) lists the cases. `Initial`: an initial state of the encoding, possibly with more rows or larger Int values than `β`, breaks `R`. `Premise`: the premise every check assumes, the declarations and the initial states, is inconsistent, so no rule is proved, and `<why>` says so. `Uncertified`: a check of the proof's own output failed, a tool error printed on its fault line. None of these says anything about the bounded verdict. |
 | `out of scope: R: why` | `verify --prove` (`Verdict::OutOfScope`) | The encoding cannot state `R`. No claim. |
 | `refuted: R (BFS counterexample at k instances)` | `verify --prove` (`Verdict::Refuted`) | A safety cone of the same run reached a state that breaks `R`, so the prover did not try it (`cli/src/verify/refuted.rs`). The violation is BFS's error, not an unproved rule. Only a violation the cone vouches for, or one a rerun found again (`recheck_cones`, the refinement loop of claim A2), refutes a rule. `k` is the count of every entity of the cone when they share it; when the counts differ (under `--instances E=k`, or because the trace creates more rows of an entity the cone does not count than the bound), each is printed, as `Order=1 Payment=2 instances` (`cli/src/state_findings.rs::Instances`). |
@@ -898,6 +910,6 @@ cycle whose steps change the column's cone, and `cli/tests/engine_equivalence.rs
   delivery. It can hide only a liveness or reachability finding that needs "one run per
   raise", which `.counted(k)` states.
 - **The definitions are parametric in `β`.** `n` enters D2 (key domains, and one component per slot), D4 (Identity
-  starts, and the parent slots of an Any start), D5 and D16 to D22 (a binder ranges over the slots), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
+  starts, and the parent slots of an Any start), D5, D16 to D22 and D25 (a binder or a slot ranges over the slots), and D7 (slots). `m` enters D2 (Int domains), D8 (`present` on a number, and the
   guard `c[p] + k ≤ m` of an addition), and D12 (`Tick`). Nothing else depends on `β` but D1's own conditions on it. Theme (b)'s Lemma U₀ lists those of D1 to D12, and Lemma U
 rests on U₀.

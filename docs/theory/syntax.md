@@ -10,7 +10,7 @@ generators, and the language server. So a fault here is a common-mode fault in t
 [README.md, Residual risks](./README.md#residual-risks): the engines would agree on it, and no
 comparison between them would show it. The guarantees below are what stands against that.
 
-This document describes main at `4a651f3d`. Code is cited as `file.rs::symbol`, relative to
+This document describes main at `6ed755a0`. Code is cited as `file.rs::symbol`, relative to
 `crates/rdra-ish-syntax/src/` unless the path starts with `tests/` (the crate's
 `crates/rdra-ish-syntax/tests/`), `cli/` (`crates/rdra-ish-cli/`), `lsp/`
 (`crates/rdra-ish-lsp/`) or `core-root/` (`crates/rdra-ish-core/src/`). A `::name` names an
@@ -394,7 +394,8 @@ expression starts:
 
 At the limit no node is held back and no error is reported.
 
-The printer writes an expression of depth `d` inside at most `d - 1` nested parentheses, so its
+The printer writes an expression of depth `d` inside at most `d - 1` nested grouping
+parentheses (the parentheses of an `in (...)` list, which the limit does not count, come on top), so its
 output is within the limit whenever its input is (claim S4). ∎
 
 **Lemma 4 (the parser's recursion, c).** Before parsing, `cut_deep_parens` drops every token from
@@ -574,8 +575,8 @@ one has two.
 
 **Argument.** The printer writes each production in the form the grammar reads, with every
 operand of `and`, `or` and `not` in parentheses, every string between quotes, and each choice
-written so that the alternative the parser tries first is the one meant. An expression of depth
-`d` prints inside at most `d - 1` nested parentheses, so the printed expression is within the
+written so that the alternative the parser tries first is the one meant. An expression of depth `d` prints inside at most `d - 1` nested grouping parentheses (an
+`in (...)` list adds one pair, which the limit does not count), so the printed expression is within the
 nesting limit of S2 whenever the parsed one was. This is a reading; the evidence below checks it.
 
 **Evidence.** D: `tests/roundtrip_generated.rs::every_generated_ast_prints_to_text_that_parses_back_to_it`

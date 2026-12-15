@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `6ed755a0`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₁`
 (`Local1.lean::check1`), which [lean-deep-compile.md](../design/lean-deep-compile.md) states in
@@ -161,8 +161,8 @@ deletes, an owner choice `os ∈ Act.ownerChoices a e s`, and a row
 
 *Proof.* As Core₀'s S1: no splits and no other row (K1), so only `Model.succActs` contributes;
 a read of a guard is at `place = param` with no quantifier, so `Model.guardHolds` is
-`rowHolds`; the copy reader is never called. What changes is that `deleteOk` and the owner
-choices are no longer trivial; they are kept as they are. ∎
+`rowHolds`; the copy reader is never called. Unlike in `Core₀`, `deleteOk` and the owner
+choices are not trivial here; they are kept as they are. ∎
 (`Local1Sound.lean::succ_core1_label`.)
 
 **Lemma S2₁ (owner choices).** For a create, `Act.ownerChoices a e s` is the list of

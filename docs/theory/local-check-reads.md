@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `6ed755a0`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₂ₐ`
 (`proofs/lean/RdraIsh/Deep/Local2.lean::check2`): when the check accepts a model of `Core₂ₐ` and
@@ -50,21 +50,22 @@ reads `ρ` as follows ([semantics.md, D5 and D6](./semantics.md#d5)):
 
 Every row and every count other than `x₀` is read on the pre-state `s`.
 
-**The fragment.** `M` is in `Core₂ₐ` (`Local2.lean::Model.core2a`, unpacked as
-`Local2Sound.lean::Core2a`): no splits; every action writes one row (`other = none`); no key of
+**The fragment.** `M` is in `Core₂ₐ` (`Local2.lean::Model.core2a`; `Local2Sound.lean::Core2a` unpacks all
+but its key clauses, which reach the proof as `Core₁` of `M₂`, `Local2Rows.lean::core1_M2`): no splits; every action writes one row (`other = none`); no key of
 an entity names the entity itself, every key's parent is an entity, and an entity's keys name
 distinct parents; every read of an action's guard is at `param`, `parent`, `child` or `free`;
 a create reads a parent only on a mandatory key; no quantifier is linked up; every choice guard
 reads only `param`, with no quantifier; every copy reads a column of the step's own row; and
 no guard reads an `.along(...)` path (`Semantics.lean::Model.pathFree`).
 
-**The built guards.** The build writes each read of another row as one built guard: a read of
-the parent of an update's or a delete's row, of a child or of a row no key joins over the
-present slots of the other entity, through `TS.eval`'s `any` (`Local2.lean::isParentRead`,
-`isChildRead`, `isFreeRead`), and a create's parent read on the param that binds the parent. A
-`holds` body is one built guard (`build/preds/guards.rs::condition_guards`), with every atom of
-the body inside one `any` per other row the body reads, so a body that reads the step's row and another row, or two
-other rows, is one guard, not one per read.
+**The built guards.** The build writes each `holds` body as one built guard
+(`build/preds/guards.rs::condition_guards`). It puts every atom of the body inside one `any`
+per row the body reads that the action does not bind, so a body that reads the step's row and
+another row, or two other rows, is one guard, not one per read. A body that reads only one
+other row gives one of these guards: a read of the parent of an update's or a delete's row, of
+a child, or of a row no key joins, over the present slots of the other entity, through
+`TS.eval`'s `any` (`Local2.lean::isParentRead`, `isChildRead`, `isFreeRead`); or a create's
+parent read on the param that binds the parent.
 Write `ov` for an owner var, `rest` for a list of built predicates, and `[q]` for the slot the
 term `index q` names:
 

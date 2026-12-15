@@ -10,7 +10,7 @@ of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the 
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
 
-This document describes main at `4a651f3d`. In code citations,
+This document describes main at `6ed755a0`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
 for `crates/rdra-ish-core/src/`); a path that starts with `proofs/` is from the repository
@@ -217,7 +217,8 @@ The bounds are pinned by tests, not by Kani:
   builder's tables.
 - Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back` (main only),
   `offsets.rs::tests::starts_past_u32_widen`, and the core tests under the `wide-edges`
-  feature (main only), which hold every edge number and start as a `u64` from the first.
+  feature, which the `check` job's `wide-edges` step runs on main only, holding every edge
+  number and start as a `u64` from the first.
 
 ## Memory accounting and the stop rule
 
@@ -737,7 +738,9 @@ is decided once more in the actions' order before the cone is left to explicit B
 (`symbolic/decide.rs::decide`). A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
 the engine decides it again without the guard (`targets.rs::ConePlan::run`, and for the safety
 pass and the value-classes retry `TransitionSystem::decide_past_cost_cap` and
-`classes.rs::TransitionSystem::from_set_past_cost_cap`); a run that ends within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
+`classes.rs::TransitionSystem::from_set_past_cost_cap`); a run that ends within the cap, or stops there for another reason such as the memory limit, is
+the cone's run, as it is with the engine off; so a cone the guard stops prints what explicit
+BFS prints, unless its run passes the cap. A cone whose graph a later pass reads (`every_check`) runs explicitly within
 `MOST_STATES` states; past them, where explicit BFS cannot end, the engine decides it, and
 `Shared::decide_on` decides the safety cone on that system from the set, with every check
 holding and none vacuous and the set's certificate in place of the closure check
@@ -763,9 +766,10 @@ explicit run would past 2^24 moves: the set does not count moves
 The partition of a sub-lifecycle (A30, [cones.md](./cones.md#the-partition-read-off-the-symbolic-set))
 also takes another route with the engine off, so a cone it reduces can print another count:
 an identity partition past the cell budget ends the attempt on the explicit route but stops as
-`TooLarge` on the symbolic one, after which the split without inputs is tried
-(`reduce/mod.rs::TransitionSystem::reduced_with`), and an `S` whose explicit run stops at the memory limit
-reduces nothing with the engine off, where the engine may partition it. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
+`TooLarge` on the symbolic one, after which the split without inputs is tried when the split
+had inputs or folds
+(`reduce/mod.rs::TransitionSystem::reduced_with`), and an `S` whose explicit run stops at the memory limit reduces nothing with the engine off
+(unless `--symmetry always` runs it again up to `H`), where the engine may partition it. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
 retry (A31) still counts with the engine its rewritten cone (`classes.rs::TransitionSystem::from_set`), which decides whether the retry runs, and the cone before the rewrite, whose count its line prints (`N before value classes`).
 
 **N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,
@@ -1040,7 +1044,8 @@ that is not one; *symmetric* a run up to slot permutations, lifted by
 `trace_along_to`): it replays the stored path on the system the run explored, then lifts it. A
 failure is a fault, a tool error that the run counts as such and prints without a trace:
 `LiftFault` for a state rule or `after` assertion, `LassoFault` for a property, `TraceFault`
-for a deadlock or `can_reach`.
+for a deadlock or `can_reach`. The exception is the `WfNext` lasso of a reduced cone, which is
+spurious, not a fault, when its lift or replay fails (the table's reduced `eventually` row).
 
 | Check | Plain | Reduced | Symmetric |
 |---|---|---|---|

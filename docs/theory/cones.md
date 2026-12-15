@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `4a651f3d`. In code citations,
+This document describes main at `6ed755a0`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -45,7 +45,7 @@ action `a`:
   raised mark `μ` that `a` reads (D11), with `R_μ` the existence of the `Triggered` parameter
   `μ` selects and the other variables its guards read.
 - `Cp(a)` is `cone.rs::TransitionSystem::copy_reads`: a list of pairs `(τ, R_τ)`, one per copy
-  guard (`GuardWhy::Copy`, the guard of `sets(UC, Child.col == Parent.col)`), with `τ` the
+  guard (`GuardWhy::Copy`, the guard of a copy `sets(UC, E.c == F.d)`, D8), with `τ` the
   column it pins in the successor and `R_τ` what it reads.
 - `Wr(a)` is `cone.rs::TransitionSystem::action_writes`, the union of `effect_writes` over the
   effects: the existence for `Create`; the existence, every column, and every owner of the
@@ -852,7 +852,10 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 
 | Field | Fact | How the code meets it |
 |---|---|---|
-| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); a debug or `shadow` build holds every step to `Wr(a)` (A1). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error). M also: `scripts/check-lean-syntax.sh` dumps every system the samples, the domain samples and the corpus build and decides `WF`, `Built` and `Hyp` on each with a checker proved sound in Lean (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `::SymAct.Fits.local_of_check`), in CI's `formal-verify`; that the dump renames the built system into the Lean syntax faithfully, and that `each_successor` executes the syntax as the Lean semantics does, are read |
+| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); every build holds each write a step makes through `Successor` to
+`Wr(a)`, and a debug or `shadow` build also compares each whole step on BFS's move path with
+it (A1); the `S` part a reduced cone's rise or class move writes is held to neither (A1's
+open gap). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error). M also: `scripts/check-lean-syntax.sh` dumps every system the samples, the domain samples and the corpus build and decides `WF`, `Built` and `Hyp` on each with a checker proved sound in Lean (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `::SymAct.Fits.local_of_check`), in CI's `formal-verify`; that the dump renames the built system into the Lean syntax faithfully, and that `each_successor` executes the syntax as the Lean semantics does, are read |
 | `lemma5` | Lemma 5 (a)(b) | R: `split_faults`; the proof of Lemma 5 above |
 | `reads` | Lemma 5 (c), with a fold's reads those of `Fold::reads` | R: `split_faults` checks (c) with `Fold::reads` |
 | `shape` | `a`'s guard is its role conjuncts followed by its other conjuncts `og` | M: proved for the slot model (`SymActModel.lean::shape`); R: every build checks that each role binds what `Rows.cand` says (`ParamRole::binds_exists`, `build/syntax.rs`); that `candidate_slots` applies it before the guards is read |
@@ -1923,9 +1926,9 @@ Two facts of the builder enter the theorem besides (G1)–(G6), and the scan che
 the run-mark conjunct `mark = k` of `run_marks`, with `k ≥ 1` and the mark's base `none`.
 `restrict_to` keeps both. A run-mark guard is a plain read (`cone.rs::plain_reads`), so its mark is
 in the cone of every action the cone keeps, and a `New` parameter stays only with its existence, and
-so with its `Create`. The
-`Earlier { step: 0 }` parameters of the extended sub-lifecycle (`reduce/extended.rs`) do not carry
-such a conjunct; they bind entities that `H` leaves out (A22).
+so with its `Create`. Some `Earlier { step: 0 }` parameters of the extended sub-lifecycle (`reduce/extended.rs`)
+carry no such conjunct (a stub parameter `bind_stub_params` rebinds, a linked fold's row, a
+bit's rise); they bind entities that `H` leaves out (A22).
 
 Let `W` be the states in which every absent row holds the base value of each of its variables, its
 owners among them. `W` holds the initial states, since a created row starts absent at its base
@@ -2032,9 +2035,10 @@ the slot model, where (G1)–(G6), `WF` and `Built` are the hypotheses above; st
    `Symmetry.lean::a18_dbsb`). Steps 3 to 5 give `g(s) →_{a,g(p)} g(t)`, and step 1 gives
    `g ∈ G_t`. The converse is the same statement for `g⁻¹ ∈ G_{g(s)}` at `g(s) ∈ W` (step 2). So
    `≈` maps each step from a state of `W` to one step and back. `symOn` packages steps 1, 2 and
-   6 as a `SymOn` on `W`, whose `SymOn.toSym` is a `Sym` of the system restricted to `W`: its fields `step` and `mem_step`
-map each step to one step and back, and `a18_dbsb` proves from them that `≈` is a
-divergence-blind stuttering bisimulation of that system, which has `T`'s steps from every state of `W`.
+   6 as a `SymOn` on `W`, whose `SymOn.toSym` is a `Sym` of the system restricted to `W`: its fields `step`
+   and `mem_step` map each step forward, and `a18_dbsb` proves from them, with `inv`, that `≈`
+   is a divergence-blind stuttering bisimulation of that system, which has `T`'s steps from
+   every state of `W`.
 7. *The quotient* (`Symmetry.lean::quotient_covers`, `Symmetry.lean::quotient_sound`,
    `SymActions.lean::SymOn.quotient_reach_iff`). Let the run store `can(t) = π(t)(t)`,
    `π(t) ∈ G_t`, for each initial state and each successor `t` of a stored state. By induction
@@ -2098,9 +2102,9 @@ that is missing, not one without a witness. Whether each rule and reason is need
 **Canonical forms (A21).** `explore/symmetry/canon.rs::Canon::canonical` returns the least layout over
 `G_s` while it branches on at most `BRANCH_CAP` (4,096) tied orders, and some member of the class past
 that. Theorem A18 needs only "some member": the run reaches every class, and a class stored twice
-under two forms only inflates the printed count, which a note under a safety cone's line then marks as an upper bound (the count of a safety cone or a property run up to symmetry reads `about` in any case, and a property's line has no such note). The
-argument is P-full given A18 for the checks whose value on a state is invariant under `G_s`.
-Those are the first group of the next paragraph: state rules, `always`, `after` assertions, and `NeverRuns`. For invariants, `proofs/lean/RdraIsh/Symmetry.lean::quotient_holds_iff`
+under two forms only inflates the printed count, which a note under a safety cone's line then marks as an upper bound (the count of a safety cone or a property run up to symmetry reads `about` in any case, and a property's line has no such note). The argument is P-full given A18 for the checks the first group of the next paragraph names:
+state rules and `always`, whose value on a state is invariant under `G_s`, `after` assertions,
+which read the concrete step, and `NeverRuns`, which reads edge labels. For invariants, `proofs/lean/RdraIsh/Symmetry.lean::quotient_holds_iff`
 proves it for any `can(s) = π(s)(s)`, `π(s) ∈ G_s`, from A18's commutation, and
 `proofs/lean/RdraIsh/SymActions.lean::a18_holds_iff` from A18's hypotheses. The checks that read
 the annotated quotient (deadlocks, liveness) follow a binding or a slot through the stored
@@ -2178,8 +2182,8 @@ Hypotheses, each named by the Lean structure that states it:
 Then a property holds for every binding under `Fair_P` and the stop rule iff no annotated lasso
 of the canonical quotient violates it for any binding while it is thread-fair and stops only
 where the rule allows (`SymmetryLiveness.lean::a23_on`; `SymmetryLiveness.lean::a23` with (Sym) on
-every state). Without (Finite) the same holds with annotated runs in place of lassos
-(`SymmetryLiveness.lean::a23_iff`). The stop rule of `Plain` is `True`, and that of `WfNext`,
+every state). Without (Finite) the same holds with annotated runs in place of lassos, with (Sym) on every state
+(`SymmetryLiveness.lean::a23_iff`; with (Sym) on `W`, through step 1's restriction). The stop rule of `Plain` is `True`, and that of `WfNext`,
 `¬Moves`, is one the group preserves (`stop_moves_equi`).
 
 *Proof.* The theorems named are those of `proofs/lean/RdraIsh/SymmetryLiveness.lean` unless
@@ -2453,8 +2457,7 @@ for every binding `b`, and so do the cause and the goal where the trigger holds,
 in `after(b)`. On a counterexample, every state of the lifted lasso from its start on is
 `τ_j(r_j)` for the stored state `r_j` of its pair and the permutation `τ_j` the lift carries.
 The trigger and the goal read the same on `(r_j, b_j)` and `(τ_j(r_j), τ_j(b_j))`, the cause
-where the trigger holds, and `τ_j(b_j)` is one binding for every `j`, as step 3 of the proof
-above has it. The goal is compared at every such state, since each lies in `after(b)` once the
+where the trigger holds, and `τ_j(b_j)` is one binding for every `j`, as step 3 of Theorem A23's proof has it. The goal is compared at every such state, since each lies in `after(b)` once the
 trigger held at the start. A fault is `LassoFault::Equivariance`: a tool error, no verdict,
 and a panic in a debug or `shadow` build. This is (LiveEqui) on those states only. On the
 other stored states, and for the other elements of `G_s`, it rests on the discharge above.
@@ -2736,7 +2739,8 @@ memory limit, or a time budget.
 1. A state BFS admitted is a reachable state of `U`: BFS admits only initial states and successors of
    admitted states. So a safety violation found before the stop is a counterexample of `U`, with the
    same meaning (Theorems A1, A2, A28) as on a complete run.
-2. The stopped run yields no `ok` (a proof, B16, or the value classes, A31, may still decide the cone, and its line then says which): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
+2. The stopped run yields no `ok` (a proof, B16, at the memory limit, or the value classes, A31, may still decide the
+cone, and its line then says which): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
    the whole system (`BfsCone::violations`) to `None` (`not decided`), and `decide_liveness` and `decide_liveness_reduced` return `Undecided` when the
    graph is incomplete and no counterexample was found.
 3. A liveness lasso on an incomplete graph is built from expanded states only
@@ -2813,7 +2817,10 @@ reduced by its independent sub-lifecycle (`::value_classes_cone`), whose verdict
 related states the same value (`Lump.atom_congr`, `Lump.eval_congr`, under `Classes.Reads`,
 which is (R)); from related states a step of an action is matched by a step of the same action
 of the cut system and the other way, to related successors (`Lump.step_congr`, under
-`Eff.Lumps`, which is (W), and `Cut`, one kept value per offered class); hence (1)
+`Act.Lumps`, which is (R) on the guard and (W) as `Eff.Lumps`, and `Cut`, one kept value per
+offered class; Lean's action reads its guard on the pre-state only, and that a guard atom on the
+successor, an arm condition or a condition on a created row, is an (R) atom related successors
+satisfy alike is read from the code); hence (1)
 (`Lump.bisim`), (2) (`Lump.sub`, `Lump.reach_sub`), and, for an invariant read as (R) asks,
 (3) (`Lump.holds_iff`), which Lean states for invariants. For an `after` assertion the step is
 on paper: it reads its step's action and ends, related steps have the same action, and an

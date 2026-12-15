@@ -2,7 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `6ed755a0`.
 
 This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
@@ -545,9 +545,8 @@ every action of `L` meets Definition O, then `L ⊑ʳ_{π,g} H` if and only if `
 *Proof.* O4 gives (C) for `Reach(L)`. Conversely `Reach(L)` is closed under every action and
 holds `I_L`, so O2 applies with it. ∎
 
-So (C) on an inductive `I` that holds `I_L` is sufficient, and on `Reach(L)` it is exact: for an
-overlay whose initial states project into `H`'s, the
-refinement holds exactly when the commits' guards imply the guards of the use cases they
+So, for an overlay whose initial states project into `H`'s, (C) on an inductive `I` that holds
+`I_L` is sufficient, and on `Reach(L)` it is exact: the refinement holds exactly when the commits' guards imply the guards of the use cases they
 commit, on the reachable states. A checker needs one implication of guards per commit, on the
 states of an invariant it can establish.
 
@@ -808,8 +807,10 @@ run is then the run of a model without the block, its output byte for byte.
   the form `verify` decides it.
 - *What `verify` prints.* The plan says what the block decided:
   `refines: <H>: the refinement is established by the search (R6a) at these bounds; <n> of the
-  <m> checks of this model that are its checks read through the mapping hold there, ...`, or,
-  when it decides nothing, `refines: <H>: <why>, so each check of this model is checked here`.
+  <m> checks of this model that are its checks read through the mapping hold there, ...`, or, when it establishes no refinement or no check of this model is one of `H`'s read
+  through the mapping, `refines: <H>: <why>, so each check of this model is checked here` (with
+  a refinement established and none of the compared checks holding on `H`, the first form with
+  `0 of the <m>`).
   Each check it decides is printed, before `result:`, as
   `transferred: <name>: ok (by refinement: <check of H> on <H>, R2)` (or `R3`, `R4a`, `R15′`).
 - *TLC and the engine comparison.* A check left to the refinement leaves the run before its
@@ -971,10 +972,10 @@ the match holds only where the room does: the match admits no step `H` lacks the
 *Translation validation.* The lifting stands between two encodings, so its output is held
 to the native semantics (`prove/refine.rs::validate`). On the moves of a search of `L` at the run's
 bounds, up to 20,000 of them (`MOVE_CAP`; 1,000,000, `DEEP_MOVE_CAP`, in a test build of `rdra-ish-core` or under
-`RDRA_ISH_CHECK_LEMMAS=1`, which CI's `formal-verify` sets; the output says `(capped)` past it), and on every move
-from every state of `L` at those bounds (reached or not, absent rows at base) where `K` holds,
-when `L` has at most 200,000 such states with or without `K` (`refines.rs::UNIVERSE_TV`; the
-output says when they are too many to read), read by the encoding's ground evaluator: where the lifted match of a
+`RDRA_ISH_CHECK_LEMMAS=1`, which CI's `formal-verify` sets; the output says `(capped)` past it), and, once the invariant is proved inductive, on every move from every state of `L` at those
+bounds (reached or not, absent rows at base) where `K` holds, when `L` has at most 200,000 such
+states with or without `K` (`refines.rs::UNIVERSE_TV`; otherwise the output says those states
+were not read), read by the encoding's ground evaluator: where the lifted match of a
 mapped action holds, `H`'s own successor function must have the step from `π(s)` to `π(t)`;
 the lifted "image unchanged" of a stutter must agree with `π(t) = π(s)`; where `H`'s lifted
 initial facts hold on an initial state of `L`, its image must be initial in `H`. `H`'s own
@@ -999,7 +1000,8 @@ invariant (R6), with z3, for any number of rows at Int 0..m`, `... on its states
 bounds, without a search and without z3`, or `... by the search (R6a) at these bounds`.
 
 *For any number of rows.* With the refinement by the invariant and z3, `refines` also asks
-`prove` for `H`'s state rules, and a rule it proves (for any number of rows) is printed
+`prove` for `H`'s state rules, passing those `H`'s search does not find holding as refuted
+(`cli/src/refines_cmd.rs`), so only a rule the search finds holding can be proved; a rule it proves (for any number of rows) is printed
 `transferred: <name>: holds on every reachable state of this model, read through the mapping,
 for any number of rows at Int 0..m (R2 with the refinement by the invariant and the refined
 model's proof of it)`. By Corollary R2∞ over the slot counts at the run's Int range: the

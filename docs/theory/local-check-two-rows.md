@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `6ed755a0`.
 
 This document proves, in prose, the soundness of the local check of `Core₃ₐ`
 (`Local3.lean::check3`): when the check accepts a model whose use cases may write a row and one
@@ -27,7 +27,8 @@ of `M` writes one row of entity `a.ent` (its *main row*), and, when `a.other = o
 of entity `o.ent` (its *other row*), of kind `o.kind`, with writes `o.writes`, joined to the
 main row by `o.link` (D6, D7). In `Core₃ₐ` the link is `parentOf k`: key `k` of `o.ent` names
 `a.ent`, so the other row is a *child* of the main row, its *parent*. Write `P = a.ent` and
-`C = o.ent` for a fixed two-row action.
+`C = o.ent` for a fixed two-row action, and `e`, `eo` for their entities (`M.ents[P]`,
+`M.ents[C]`).
 
 The model's steps by `a` are `Model.succ2 M m s a j o` (`Semantics.lean`, D7 to D9). For each
 slot `x ∈ Act.slots a s` of the parent and each slot `y` of the child that `o.kind` admits
@@ -204,9 +205,10 @@ delete of the same param on both sides. The guard is the same induction on `g`
 `renMain pm` and `renChild pm pc` are injective (`Local3Step.lean::renMain_inj`,
 `renChild_inj`, the latter as `pm ≠ pc`). `[d(pm)]` gives `renMain pm pm = 0` the slot `d(pm)`,
 and `d^c` gives `renChild pm pc pc = 0` the slot `d(pc)` and, in (A), `1 = renChild pm pc pm` the
-slot `d(pm)`. By K6 a parent effect reads `pm` alone and a child effect `pc`, and in (A) also
-`pm`. So B1 gives: `Eff(b^m, [d(pm)], S')` is `Eff` of the parent effects under `d`, and
-`Eff(b^c, d^c, S')` that of the child effects, from any `S'`.
+slot `d(pm)`. By K6 a parent effect of `b⁻` reads `pm` alone and a child effect `pc`, and in (A) also
+`pm` (the move of (R) and (O), which also reads `pm`, is not in `b⁻`). So B1 gives:
+`Eff(b^m, [d(pm)], S')` is `Eff` of the parent effects under `d`, and `Eff(b^c, d^c, S')` that
+of the child effects of `b⁻`, from any `S'`.
 
 **Lemma B2 (canonical form).** If no effect of `b` deletes, `Eff(b, d, S)` is `S` with the
 immediate writes `W` of the effects applied (read on `S`), then one pick of their choices `L`.
@@ -361,7 +363,7 @@ is the only mandatory key (`fill_set`). In both, every read of `a^c`'s guard is 
 so `paramAct` keeps it, and `rowHolds` of that guard is `rowHolds` of `G°`
 (`rowHolds_childAct`). ∎
 
-**Lemma N3 (the step splits).** In (A), (U) and (D), let `e` be `P`'s entity. A state `t` is a successor of `s` by
+**Lemma N3 (the step splits).** In (A), (U) and (D), a state `t` is a successor of `s` by
 `Model.succ2 M m s a j o` iff there are a parent slot `x ∈ Act.slots a s`, a row `r₁`, a child
 slot `y ∈ Act.slots (a^c) s` and a row `r₂` with
 
@@ -428,7 +430,7 @@ owners are its base owners, as its keys are `.optional()` (`main_ownersR`). ∎
 `Core₂ₐ`'s step lemma sums over all bindings. The two parts of a two-row step take their
 bindings from the whole's, so the proof needs the step at one binding.
 
-**Lemma P1 (one binding of `Core₂ₐ`).** Let `a'` be an action of a `Core₂ₐ` model on entity `i`
+**Lemma P1 (one binding of `Core₂ₐ`).** Let `a'` be an action of a `Core₂ₐ` model on entity `i`, with `e = M.ents[i]`
 with built action `b'` (`actOk2`), `s` a state with `Inv₁(s)`, `x ∈ Act.slots a' s`, and `ps`
 the slots of the parents a create binds (`ps ∈ parentChoices e s` when `a'` creates, `ps = []`
 otherwise). Then `t ∈ Step(b', x :: ps, enc₁(s))` iff `Cond(a', s, x, ownersOf a' e ps)`, the
