@@ -65,8 +65,8 @@ page describes `main`, so it changes in the same change as the behavior it descr
   misses a failure; `counterexample` means a check or a state-model error of the entity
   cones failed the run; `not decided` means nothing failed but a cap, the budget,
   `--deny-unproved`, or a `.lemma()` neither the proof nor a cone decided left something
-  open (exit 0, or 1 under `--deny-undecided`); `tool_error` means a tool bug or a failed TLC run. `tlc_result:` has the form
-  `ok|counterexample|tool_error`, gives TLC's verdict, and prints only under `--with-tlc`.
+  open (exit 0, or 1 under `--deny-undecided`); `tool_error` means a tool bug or a failed
+  TLC run. `tlc_result:` has the form `ok|counterexample|tool_error`, gives TLC's verdict, and prints only under `--with-tlc`.
 
 ### The Mermaid diagrams
 
