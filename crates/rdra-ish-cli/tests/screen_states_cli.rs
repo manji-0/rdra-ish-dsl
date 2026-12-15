@@ -345,7 +345,7 @@ fn screen_states_work_on_public_samples() {
     assert_eq!(
         shop["model"],
         json!({
-            "inputs": "samples/ec-site",
+            "inputs": std::path::Path::new("samples").join("ec-site").display().to_string(),
             "hash": rdra_ish_core::fingerprint::program_hash(&project.program)
         })
     );

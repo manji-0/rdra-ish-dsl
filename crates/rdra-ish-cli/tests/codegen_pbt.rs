@@ -761,7 +761,7 @@ fn check_code_run_pbt_attributes_a_fault_the_traces_miss() {
 /// finding, after the traces pass; with `--no-pbt` the run does not need it.
 #[test]
 fn check_code_run_pbt_without_fast_check_is_named() {
-    if !tools(&["node"], REQUIRE) {
+    if !tools(&["node", "tsc"], REQUIRE) {
         return;
     }
     let dir = code_project("check-pbt-no-fast-check", None);
