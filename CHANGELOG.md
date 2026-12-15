@@ -574,6 +574,18 @@
   `LemmaRequiresNoArguments`, `ApartRequiresNoArguments` and `OptionalRequiresNoArguments`.
   The argument was ignored, so `forbidden(E, s == b).lemma(Nope)`, `creates(U, E).apart(Nope)`
   and `relate(A, B, N:1).optional(Nope)` passed `check` with a name nothing declares.
+- An argument the analysis did not read is an error, so a name nothing declares there no longer
+  passes `check`. A `relate`'s `.role`, `.on_delete` and `.on_update` take exactly one name and
+  its `.key` and `.references` one or more (`RelateOptionArguments`): `.role(r, X)`,
+  `.on_delete(cascade, X)` and `.key(X.s == b)` read the first argument or the bare names
+  alone. A `.role(...)` that picks a key takes names (`RoleArguments`): `.role(X.s == b)` and
+  `.role()` were dropped. A name or a string where a condition goes is `TypeMismatch`: a
+  rule's trailing `X` in `forbidden(E, E.s == b, X)`, `required` or `exclusive`, an `X` in
+  `.when(...)`, `.then(...)`, a quantifier or `.assert(...)`, and one after the pair in
+  `invariant(E).when(s, b, X)` were left out of the rule. An expression in
+  `belongs(Buc, Business).by(...)`, which takes media and quoted strings, is `TypeMismatch`.
+- An error in the conditions of a `.has(...)`, `.none(...)` or count that names its entity
+  in them (`.none(Loan.status == open, Loan.nope == open)`) is reported once, not twice.
 - An `offset` (`E.n == E.n + 1`) or an empty `in ()` in the arguments of a property's chain
   call, such as `.global(...)`, is a parse error, as it is everywhere else outside `sets`.
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the

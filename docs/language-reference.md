@@ -425,7 +425,7 @@ belongs(BucAppointmentScheduling, ClinicOps).by(FrontDeskTerminal).by("tablet")
 ```
 
 `.by(...)` records the medium, device, or terminal: a string or a `medium` reference
-(`.by(medium::...)`). Several `.by` clauses are alternatives. `.when(...)` was removed with
+(`.by(medium::...)`); a reference to another kind or an expression is `TypeMismatch`. Several `.by` clauses are alternatives. `.when(...)` was removed with
 `timing`; a schedule is a [`timer`](#timers).
 
 ### Timers
@@ -1376,6 +1376,7 @@ cardinality drives the ER notation and the key graph that transaction inference 
 | `UnknownRefAction` | An unknown `.on_delete` / `.on_update` action. |
 | `ReferencesNotUnique` | `.references(...)` names columns that are not the primary key or a unique set. |
 | `OptionalRequiresNoArguments` | `.optional(...)` with arguments. |
+| `RelateOptionArguments` | `.role`, `.on_delete` or `.on_update` without exactly one name, or `.key` or `.references` without one or more: a second argument, an expression (`X.s == b`), a dotted name or an empty call. |
 
 #### Which key a join follows
 
@@ -1433,6 +1434,7 @@ forbidden(BusinessPermit, PermitApplication, BusinessPermit.business_type != Per
 | `UnjoinedGuardRead` (warning) | See [Conditions](#conditions). |
 | `UnjoinedWrite` (warning) | A use case writes two entities related only through entities it does not write or bind. `check` at one instance cannot show it; `verify` at two can. |
 | `RoleWithoutJoin` | `.role` on a `forbidden` or `invariant` with no `.along`, `.has`, or `.none`, or on a `sets` that copies nothing. |
+| `RoleArguments` | `.role(...)` that picks a key with an argument that is not a name (an expression, a dotted name) or with none. |
 | `QuantifierAlongShape` | An `invariant` quantifier's `.along` does not run from the anchor to the counted entity, each once. The hint writes the shortest key path. |
 
 In the LSP a role is a symbol: go to definition on `.role(renews)` opens the `relate` that
@@ -1838,6 +1840,7 @@ A condition is `column == value` or a [comparison expression](#comparison-expres
 | `InvariantWithoutWhen` | `.then(...)` without `.when(...)`. |
 | `AfterWithoutAssert` | `after(UseCase)` without `.assert(...)`. |
 | `LemmaRequiresNoArguments` | `.lemma(...)` with arguments on a `forbidden` or `invariant`. |
+| `TypeMismatch` | A name or a string where a condition goes: among a rule's conditions, in `.when(...)`, `.then(...)`, `.has(...)`, `.none(...)`, `.at_most(...)`, `.at_least(...)`, `.exactly(...)` or `.assert(...)`, or after the column and value of an `invariant(E)`'s `.when(column, value)`. A `.when(Cond)` naming a condition is the one place a name stands for one. |
 | `Vacuous_<name>` (warning) | The rule holds and says nothing: no reachable state has the rows it ranges over, its `.when` guards never hold, or one condition of a several-condition `forbidden` is never met; an `after` whose use case never runs; a `property` whose rows never exist or whose `leads_to` trigger never holds. A `forbidden` whose state is unreachable draws none: that is its claim ([Rules that hold vacuously](./state-derivation.md#rules-that-hold-vacuously)). |
 
 ### Labelling a rule

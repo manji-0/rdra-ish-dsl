@@ -233,7 +233,10 @@ pub(crate) fn resolve_cross_condition(
                 Err(()) => None,
             }
         }
-        _ => None,
+        _ => {
+            push_not_a_condition(ctx, diags, pred, arg);
+            None
+        }
     }
 }
 

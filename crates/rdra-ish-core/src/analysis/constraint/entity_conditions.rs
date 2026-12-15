@@ -78,6 +78,7 @@ pub(crate) fn resolve_entity_equals_from_comparison(
 }
 
 pub(crate) fn collect_entity_conditions(
+    pred: &str,
     variations: &SlotMap<VariationKey, Variation>,
     entity_cols: &[ModelColumn],
     entity_id: &str,
@@ -108,6 +109,8 @@ pub(crate) fn collect_entity_conditions(
                 }
                 Err(()) => return None,
             }
+        } else {
+            push_not_a_condition(ctx, diags, pred, arg);
         }
     }
     Some(conditions)
@@ -141,11 +144,21 @@ pub(crate) fn context_value_from_arg(
             }
             Some(BusinessMappingContextValue::Ref(node))
         }
+        // Nothing reads another argument, so a name in it would otherwise go unresolved.
         PredicateArg::Transition { .. }
         | PredicateArg::Card(_)
         | PredicateArg::Int(_)
         | PredicateArg::Branches(_)
-        | PredicateArg::Expr(_) => None,
+        | PredicateArg::Expr(_) => {
+            let err = RdraError::TypeMismatch {
+                pred: "belongs context".to_string(),
+                id: rdra_ish_syntax::format::format_predicate_arg(arg),
+                actual: "expression".to_string(),
+                expected: expected_kind.to_string(),
+            };
+            push_error(ctx, diags, arg_span(arg), err);
+            None
+        }
     }
 }
 

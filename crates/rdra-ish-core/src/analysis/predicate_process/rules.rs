@@ -28,6 +28,7 @@ pub(super) fn process_forbidden_predicate(
     let entity_id = model.entities[entity_key].id.clone();
     let entity_cols = model.entities[entity_key].columns.clone();
     let Some(conditions) = collect_entity_conditions(
+        &pred.name,
         &model.variations,
         &entity_cols,
         &entity_id,
@@ -75,6 +76,7 @@ pub(super) fn process_required_predicate(
     let entity_id = model.entities[entity_key].id.clone();
     let entity_cols = model.entities[entity_key].columns.clone();
     let Some(conditions) = collect_entity_conditions(
+        &pred.name,
         &model.variations,
         &entity_cols,
         &entity_id,
@@ -116,6 +118,7 @@ pub(super) fn process_exclusive_predicate(
     let entity_id = model.entities[entity_key].id.clone();
     let entity_cols = model.entities[entity_key].columns.clone();
     let Some(conditions) = collect_entity_conditions(
+        &pred.name,
         &model.variations,
         &entity_cols,
         &entity_id,
@@ -177,14 +180,57 @@ pub(super) fn process_invariant_predicate(
             }
         }
 
-        let mut processed_eq = false;
-        for arg in &cc.args {
-            if processed_eq {
-                break;
+        let target = if is_guard {
+            &mut guards
+        } else {
+            &mut requireds
+        };
+        // `.when(status, lost)`: a column and a value, the first two arguments.
+        let pair = matches!(cc.args.as_slice(), [col, val, ..]
+            if arg_as_str(col).is_some() && arg_as_str(val).is_some());
+        if pair {
+            let col_str = arg_as_str(&cc.args[0]).unwrap_or_default();
+            let val_str = arg_as_str(&cc.args[1]).unwrap_or_default();
+            let col = entity_cols.iter().find(|c| c.name == col_str).cloned();
+            let Some(col) = col else {
+                push_error(
+                    ctx,
+                    diags,
+                    arg_span(&cc.args[0]),
+                    RdraError::UnknownColumn {
+                        entity: entity_id.clone(),
+                        col: col_str,
+                    },
+                );
+                return;
+            };
+            match parse_effect_value(&model.variations, &col, &val_str) {
+                Ok(value) => target.push(EntityCondition::Equals {
+                    column: col_str,
+                    value,
+                }),
+                Err(e) => {
+                    push_error_parse_effect(ctx, diags, &cc.args[1], e);
+                    return;
+                }
             }
-            match arg {
-                PredicateArg::Expr(Expr::Cmp(cmp)) => {
-                    match resolve_entity_equals_from_comparison(
+        }
+        for arg in &cc.args[if pair { 2 } else { 0 }..] {
+            let PredicateArg::Expr(Expr::Cmp(cmp)) = arg else {
+                push_not_a_condition(ctx, diags, &pred.name, arg);
+                continue;
+            };
+            match resolve_entity_equals_from_comparison(
+                &model.variations,
+                &entity_cols,
+                &entity_id,
+                cmp,
+                ctx,
+                diags,
+            ) {
+                Ok(Some((column, value))) => target.push(EntityCondition::Equals { column, value }),
+                Ok(None) => {
+                    if let Some(prop) = resolve_comparison(
                         &model.variations,
                         &entity_cols,
                         &entity_id,
@@ -192,76 +238,10 @@ pub(super) fn process_invariant_predicate(
                         ctx,
                         diags,
                     ) {
-                        Ok(Some((column, value))) => {
-                            let cond = EntityCondition::Equals { column, value };
-                            if is_guard {
-                                guards.push(cond);
-                            } else {
-                                requireds.push(cond);
-                            }
-                        }
-                        Ok(None) => {
-                            if let Some(prop) = resolve_comparison(
-                                &model.variations,
-                                &entity_cols,
-                                &entity_id,
-                                cmp,
-                                ctx,
-                                diags,
-                            ) {
-                                let cond = EntityCondition::Comparison(prop);
-                                if is_guard {
-                                    guards.push(cond);
-                                } else {
-                                    requireds.push(cond);
-                                }
-                            }
-                        }
-                        Err(()) => return,
+                        target.push(EntityCondition::Comparison(prop));
                     }
                 }
-                _ => {
-                    if cc.args.len() < 2 {
-                        break;
-                    }
-                    let Some(col_str) = arg_as_str(&cc.args[0]) else {
-                        break;
-                    };
-                    let Some(val_str) = arg_as_str(&cc.args[1]) else {
-                        break;
-                    };
-                    let col = entity_cols.iter().find(|c| c.name == col_str).cloned();
-                    let Some(col) = col else {
-                        push_error(
-                            ctx,
-                            diags,
-                            arg_span(&cc.args[0]),
-                            RdraError::UnknownColumn {
-                                entity: entity_id.clone(),
-                                col: col_str,
-                            },
-                        );
-                        return;
-                    };
-                    match parse_effect_value(&model.variations, &col, &val_str) {
-                        Ok(value) => {
-                            let cond = EntityCondition::Equals {
-                                column: col_str,
-                                value,
-                            };
-                            if is_guard {
-                                guards.push(cond);
-                            } else {
-                                requireds.push(cond);
-                            }
-                        }
-                        Err(e) => {
-                            push_error_parse_effect(ctx, diags, &cc.args[1], e);
-                            return;
-                        }
-                    }
-                    processed_eq = true;
-                }
+                Err(()) => return,
             }
         }
     }

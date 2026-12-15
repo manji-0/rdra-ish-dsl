@@ -394,6 +394,16 @@ pub enum RdraError {
     #[error("`.optional()` on `relate` takes no arguments\n  hint: write `.optional()`; it makes the key nullable, and nothing reads an argument to it")]
     OptionalRequiresNoArguments,
 
+    #[error(
+        "`.{method}(...)` on `relate` takes {}\n  hint: {}",
+        relate_option_takes(method),
+        relate_option_hint(method)
+    )]
+    RelateOptionArguments { method: String },
+
+    #[error("`.role(...)` on `{pred}` takes the names of keys\n  hint: write `.role(ship_to)`: a key's role, or its parent id when it has none; an expression, a dotted name or an empty `.role()` names no key")]
+    RoleArguments { pred: String },
+
     #[error("`@end` on column '{col}' of '{entity}': only an `Enum` or variation column has states to end at\n  hint: delete `@end`, or type the column as `Enum(...)`")]
     EndOnNonEnumColumn { entity: String, col: String },
 
@@ -903,6 +913,26 @@ fn arity_hint(name: &str) -> &'static str {
     match name {
         "holds" => "holds(C, ...) needs a comparison after the condition, on an entity the guarded use case writes; `.none(...)` and `.has(...)` count the rows linked to that entity's row, so they cannot stand alone: write `holds(C, Order.status == pending).none(Line)`",
         _ => "check the predicate signature in the language reference",
+    }
+}
+
+/// What a `relate` option takes, for `RelateOptionArguments`.
+fn relate_option_takes(method: &str) -> &'static str {
+    match method {
+        "key" => "one or more names of the child's columns",
+        "references" => "one or more names of the parent's columns",
+        "on_delete" | "on_update" => "one action",
+        _ => "one name",
+    }
+}
+
+/// How to write a `relate` option, for `RelateOptionArguments`.
+fn relate_option_hint(method: &str) -> &'static str {
+    match method {
+        "key" => "write `.key(order_ref)`: one child column per parent key column, in order; nothing reads an expression or a dotted name there",
+        "references" => "write `.references(sku)`: a unique set of the parent's columns; nothing reads an expression or a dotted name there",
+        "on_delete" | "on_update" => "write one of cascade, restrict, set_null, set_default, no_action, as in `.on_delete(cascade)`; nothing reads a second argument",
+        _ => "write `.role(ship_to)`: the key's role, which names its columns `ship_to_id`; nothing reads a second argument, an expression or a dotted name",
     }
 }
 

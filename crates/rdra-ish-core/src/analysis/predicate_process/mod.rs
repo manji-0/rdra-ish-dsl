@@ -97,6 +97,10 @@ pub(crate) fn process_predicate(
     }
     crate::analysis::constraint::global_arguments(&pred.name, &pred.chain, ctx, diags);
     presence_arguments(pred, allowed, ctx, diags);
+    // A `relate`'s `.role(..)` names its key, and `relation_options` checks it.
+    if p != Predicate::Relate && allowed.contains(&"role") {
+        crate::analysis::constraint::role_arguments(&pred.name, &pred.chain, ctx, diags);
+    }
 
     if let Some(err) = arity_error(p, pred) {
         push_error(ctx, diags, pred.span.clone(), err);
