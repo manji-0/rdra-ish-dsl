@@ -676,6 +676,89 @@ fn global_with_an_argument_is_an_error() {
     assert!(errors.is_empty(), "{errors:?}");
 }
 
+/// `.lemma()` takes no argument: an argument, which nothing reads, is
+/// `LemmaRequiresNoArguments`, so a name nothing declares there is reported.
+#[test]
+fn lemma_with_an_argument_is_an_error() {
+    for (rule, pred) in [
+        ("forbidden(Loan, status == open).lemma(Nope3)", "forbidden"),
+        ("forbidden(Loan, status == open).lemma(Loan)", "forbidden"),
+        (
+            "invariant(Loan).when(status == open).then(status == open).lemma(Nope3)",
+            "invariant",
+        ),
+    ] {
+        let (_, errors) = library_rule(rule);
+        assert!(
+            matches!(errors.as_slice(), [RdraError::LemmaRequiresNoArguments { pred: p }] if p == pred),
+            "{rule}: {errors:?}"
+        );
+    }
+    let (model, errors) = library_rule("forbidden(Loan, status == open).lemma()");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(model.lemma_rules.len(), 1);
+}
+
+/// `.apart()` takes no argument: an argument, which nothing reads, is
+/// `ApartRequiresNoArguments`, so a name nothing declares there is reported.
+#[test]
+fn apart_with_an_argument_is_an_error() {
+    for (write, pred) in [
+        ("creates(Lend, Loan).apart(Nope2)", "creates"),
+        ("updates(Lend, Loan).apart(Card)", "updates"),
+        ("deletes(Lend, Loan).apart(Nope2)", "deletes"),
+    ] {
+        let (_, errors) = library_rule(&format!("usecase Lend \"l\"\n{write}"));
+        assert!(
+            matches!(errors.as_slice(), [RdraError::ApartRequiresNoArguments { pred: p }] if p == pred),
+            "{write}: {errors:?}"
+        );
+    }
+    let (model, errors) = library_rule("usecase Lend \"l\"\ncreates(Lend, Loan).apart()");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(model.apart_writes.len(), 1);
+}
+
+/// `.optional()` takes no argument: an argument, which nothing reads, is
+/// `OptionalRequiresNoArguments`, so a name nothing declares there is reported.
+#[test]
+fn optional_with_an_argument_is_an_error() {
+    for relate in [
+        "relate(Fine, Member, N:1).optional(Nope1)",
+        "relate(Fine, Member, N:1).optional(Card)",
+    ] {
+        let (_, errors) = library_rule(relate);
+        assert!(
+            matches!(errors.as_slice(), [RdraError::OptionalRequiresNoArguments]),
+            "{relate}: {errors:?}"
+        );
+    }
+    let (model, errors) = library_rule("relate(Fine, Member, N:1).optional()");
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(
+        model.relations.iter().any(|r| r.options.optional),
+        "{:?}",
+        model.relations
+    );
+}
+
+/// The no-argument check is for the predicates that take the call: elsewhere the call is
+/// `UnknownChainMethod` alone, and a property takes none of the three.
+#[test]
+fn a_presence_call_where_it_is_not_taken_is_only_an_unknown_method() {
+    for rule in [
+        "usecase Lend \"l\"\ncreates(Lend, Loan).lemma(Nope3)",
+        "forbidden(Loan, status == open).apart(Nope2)",
+        "property P always(Loan.status == open).lemma(Nope3)",
+    ] {
+        let (_, errors) = library_rule(rule);
+        assert!(
+            matches!(errors.as_slice(), [RdraError::UnknownChainMethod { .. }]),
+            "{rule}: {errors:?}"
+        );
+    }
+}
+
 /// The `.along` of a `.has`/`.none` invariant is kept on the rule with its hops' keys (#90), and
 /// the rule table prints it.
 #[test]

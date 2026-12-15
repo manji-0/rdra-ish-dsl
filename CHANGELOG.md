@@ -569,6 +569,11 @@
 - `.global(...)` with an argument, on a property or a rule, is the error
   `GlobalRequiresNoArguments`. The argument was ignored, so `property P
   eventually(E.s == b).global(Zq9.s == b)` passed `check` with a name nothing declares.
+- `.lemma(...)` on a `forbidden` or `invariant`, `.apart(...)` on a `creates`, `updates` or
+  `deletes`, and `.optional(...)` on a `relate` with an argument are the errors
+  `LemmaRequiresNoArguments`, `ApartRequiresNoArguments` and `OptionalRequiresNoArguments`.
+  The argument was ignored, so `forbidden(E, s == b).lemma(Nope)`, `creates(U, E).apart(Nope)`
+  and `relate(A, B, N:1).optional(Nope)` passed `check` with a name nothing declares.
 - An `offset` (`E.n == E.n + 1`) or an empty `in ()` in the arguments of a property's chain
   call, such as `.global(...)`, is a parse error, as it is everywhere else outside `sets`.
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the
