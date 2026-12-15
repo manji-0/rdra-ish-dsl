@@ -592,7 +592,7 @@ impl TransitionSystem {
     fn reach_seed(&self, i: usize) -> Seed {
         let r = &self.reach[i];
         let mut seed = self.check_reads(&r.binders, r.preds());
-        let keep = self.keep_writers(&mut seed, true);
+        let keep = self.keep_writers(&mut seed, BTreeSet::new(), true);
         (seed, keep)
     }
 
@@ -605,14 +605,20 @@ impl TransitionSystem {
     /// of the set, then enables a handler's step that does (#261).
     pub fn closed_cone(&self, seed: &VarSet) -> VarSet {
         let mut seed = seed.clone();
-        let keep = self.keep_writers(&mut seed, false);
+        let keep = self.keep_writers(&mut seed, BTreeSet::new(), false);
         self.cone(&seed, &keep)
     }
 
-    /// Every action that writes into the cone of `seed` with them kept; with `new_slots`,
-    /// `seed` also grows by the existence of each entity such an action creates.
-    fn keep_writers(&self, seed: &mut VarSet, new_slots: bool) -> BTreeSet<ActId> {
-        let mut keep = BTreeSet::new();
+    /// `keep` and every action that writes into the cone of `seed` with them kept; with
+    /// `new_slots`, `seed` also grows by the existence of each entity such an action creates.
+    /// The actions of `keep` take part from the start: a var only their guards read brings
+    /// in its writers too.
+    fn keep_writers(
+        &self,
+        seed: &mut VarSet,
+        mut keep: BTreeSet<ActId>,
+        new_slots: bool,
+    ) -> BTreeSet<ActId> {
         loop {
             let vars = self.cone(seed, &keep);
             let mut grew = false;
@@ -712,8 +718,8 @@ impl TransitionSystem {
     /// (`cone_frees_slots`). A check whose cone counterexample the cone cannot vouch for is
     /// decided again on it (`recheck`).
     pub fn exact_target_cone(&self, target: Target, slots: bool) -> Cone {
-        let (mut seed, mut keep) = self.target_seed(target);
-        keep.extend(self.keep_writers(&mut seed, slots));
+        let (mut seed, keep) = self.target_seed(target);
+        let keep = self.keep_writers(&mut seed, keep, slots);
         let cone = Cone {
             vars: self.cone(&seed, &keep),
             keep,
@@ -724,13 +730,13 @@ impl TransitionSystem {
         self.certified_exact(target, slots, cone)
     }
 
-    pub(crate) fn screen_cone(&self, mut seed: VarSet, mut keep: BTreeSet<ActId>) -> Cone {
+    pub(crate) fn screen_cone(&self, mut seed: VarSet, keep: BTreeSet<ActId>) -> Cone {
         for &act in &keep {
             let action = &self.actions[act.index()];
             seed.extend(self.step_reads(action));
             seed.extend(self.action_writes(action));
         }
-        keep.extend(self.keep_writers(&mut seed, true));
+        let keep = self.keep_writers(&mut seed, keep, true);
         let cone = Cone {
             vars: self.cone(&seed, &keep),
             keep,

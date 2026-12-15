@@ -5,7 +5,7 @@
 use super::reduce::{walked_models, GATE};
 use super::*;
 use crate::lifecycle::explore::symmetry::witnesses::dropping;
-use crate::lifecycle::{LassoFault, Recheck, ReplayError, Target, Trace};
+use crate::lifecycle::{Cone, LassoFault, Recheck, ReplayError, Target, Trace};
 use crate::model::SemanticModel;
 
 /// A handler `Finalize` whose event `Review` raises: the rule's own cone leaves the mark out,
@@ -105,6 +105,62 @@ fn a_planted_exact_cone_that_leaves_a_mark_out_falls_back_to_the_whole_system() 
         assert_eq!(planted.vars.len(), ts.var_ids().count(), "the whole system");
         assert_eq!(planted.keep.len(), ts.action_ids().count());
         assert!(!ts.cone_leaves_marks(&planted) && !ts.cone_frees_slots(&planted));
+    }
+}
+
+/// `Touch` updates a `Note` under a guard on `Doc.status`, which only the handler `Finalize`
+/// writes. `Touch` is in `Note`'s cone because it touches the entity, not by its writes, so
+/// the exact cone must still keep `Finalize`, and with it the mark `Review` raises. `Tag`
+/// stays out of it: a fallback to the whole system would bring it in.
+const TOUCH: &str = r#"
+entity Doc "文書" { id: Int @pk  status: Enum(draft, final) @default(draft)  phase: Enum(a, b, c) @default(a) }
+entity Note "メモ" { id: Int @pk  status: Enum(open, done) @default(open) }
+entity Tag "タグ" { id: Int @pk }
+usecase Write "作成"
+usecase Jot "メモ"
+usecase Review "確認"
+usecase Finalize "確定"
+usecase Touch "参照"
+usecase Label "ラベル"
+event EvReviewed "確認済"
+creates(Write, Doc)
+creates(Jot, Note)
+creates(Label, Tag)
+transitions(Review, Doc.phase, b -> c)
+raises(Review, EvReviewed)
+triggers(EvReviewed, Finalize)
+transitions(Finalize, Doc.status, draft -> final)
+updates(Touch, Note)
+condition Final "確定後"
+holds(Final, Doc.status == final)
+applies_to(Final, Touch)
+"#;
+
+/// The exact cone of an entity keeps every action that writes into it, the handlers whose
+/// columns only a kept action's guard reads included: it reads every mark, so no build falls
+/// back to the whole system.
+#[test]
+fn the_exact_cone_keeps_a_handler_a_kept_actions_guard_reads() {
+    let ts = TransitionSystem::build(&model_from(TOUCH), Bounds::STATES, &Scope::ALL).ts;
+    let note = Target::Entity(EntId::at(1));
+    let names = |cone: &Cone| -> Vec<String> {
+        cone.keep
+            .iter()
+            .map(|a| ts.actions[a.index()].name.clone())
+            .collect()
+    };
+    for slots in [false, true] {
+        let exact = ts.exact_target_cone(note, slots);
+        assert!(!ts.cone_leaves_marks(&exact));
+        assert!(names(&exact).iter().any(|n| n == "Finalize"), "{slots}");
+        assert!(
+            !names(&exact).iter().any(|n| n == "Label"),
+            "{slots}: no fallback"
+        );
+        assert!(
+            exact.vars.len() < ts.var_ids().count(),
+            "{slots}: no fallback"
+        );
     }
 }
 
