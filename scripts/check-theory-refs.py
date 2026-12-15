@@ -23,8 +23,9 @@ What it checks, by the form of the text (outside code fences):
   `::item` names a file under crates/ and a definition in it. `::item` is the sibling of
   the last citation's last item in the same paragraph or table cell, and only that:
   `x.rs::A::a`, `::b` is `x.rs::A::b`; `A::a`, `::b` is `A::b`; `x.rs`, `::b` is
-  `x.rs::b`; `File.lean::a`, `::b` is `File.lean::b`. An item of a list continues the
-  paragraph that introduces the list. A `::item` with no citation before it fails. Files
+  `x.rs::b`; `File.lean::a`, `::b` is `File.lean::b`. In a document whose convention
+  says so (LIST_CONTINUES), an item of a list continues the paragraph that introduces the
+  list. A `::item` with no citation before it fails. Files
   and definitions are read as check-lean-refs.py reads them, with the
   abbreviations of claims.md, "How to read a row": `core/` is the core crate (its
   `lifecycle/` directories may be left out), `core-root/` its `src/`, `cli/`, `emit/`,
@@ -106,6 +107,10 @@ EXTERNAL = {
     "kind::Name": "the placeholder of a lookup key in frontend.md",
     "::name": "the placeholder of the citation convention",
 }
+
+# The documents whose citation convention says a `::name` in a list item continues the
+# sentence that introduces the list.
+LIST_CONTINUES = {"syntax.md"}
 
 # Labels a paper proof gives its own steps, which read like claim IDs.
 LOCAL_LABELS = {
@@ -456,7 +461,7 @@ class TheoryChecker:
                             self.check_token(f"{rel}:{n}", tok, ctx, tests)
                     prev, in_list = {}, False
                     continue
-                if LIST_ITEM.match(first):
+                if LIST_ITEM.match(first) and doc in LIST_CONTINUES:
                     if not in_list:
                         intro, in_list = prev, True
                 else:
@@ -464,7 +469,8 @@ class TheoryChecker:
                 ctx = {}
                 for n, line in para:
                     if LIST_ITEM.match(line):
-                        ctx = dict(intro)
+                        # Each item is its own paragraph.
+                        ctx = dict(intro) if doc in LIST_CONTINUES else {}
                     for tok in lr.TICK.findall(line):
                         self.check_token(f"{rel}:{n}", tok, ctx)
                 prev = ctx
