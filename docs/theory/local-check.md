@@ -203,7 +203,8 @@ action `a` on entity `i` (index `j`) and each slot `k` in `Act.slots a s`, the s
 `Model.succActs`, `a.other = none`, so the action's successors are, for `k ∈ a.slots s`: none
 when `a` deletes and `Model.deleteOk s i k` fails, which never happens as no entity has a key;
 for each owner choice, of which there is one, `[]`, as `i` has no keys
-(`Act.ownerChoices` is a product over the keys); the rows of `Act.post` with
+(`Act.ownerChoices` is a product over the keys for a create, and the base owners, one per
+key, otherwise); the rows of `Act.post` with
 `holds = Model.guardHolds s i k none`. Every read of a guard of `a` is at `place = param` with
 no quantifier (C1), and `Model.readHolds` then evaluates the read's body on the row it is
 given, so `Model.guardHolds s i k none x g = rowHolds x g`. The copy reader `Model.parentVal` is

@@ -461,7 +461,7 @@ variables and the delta's, and each of its actions is inherited from `H`, commit
 `H`, or writes only the delta (D2 to D4 and D11 of the
 [layered-lifecycles design](../design/layered-lifecycles.md#decisions)). This section proves that an
 `L` whose actions have those roles refines `H` under the projection onto `H`'s variables when
-one condition holds: on the reachable states, a commit step is enabled only where the use case
+its initial states project into `H`'s and one condition on the steps holds: on the reachable states, a commit step is enabled only where the use case
 it commits is. The roles (Definition O) are hypotheses of the theorems, and the Rust code does
 not guarantee them. D4 is a syntactic check over the nine predicates that write a column or a
 row, and a use case of `H` that `H` has no action for is a stutter of `L`, whatever it writes
@@ -545,7 +545,8 @@ every action of `L` meets Definition O, then `L ⊑ʳ_{π,g} H` if and only if `
 *Proof.* O4 gives (C) for `Reach(L)`. Conversely `Reach(L)` is closed under every action and
 holds `I_L`, so O2 applies with it. ∎
 
-So (C) on an inductive `I` is sufficient, and on `Reach(L)` it is exact: for an overlay, the
+So (C) on an inductive `I` that holds `I_L` is sufficient, and on `Reach(L)` it is exact: for an
+overlay whose initial states project into `H`'s, the
 refinement holds exactly when the commits' guards imply the guards of the use cases they
 commit, on the reachable states. A checker needs one implication of guards per commit, on the
 states of an invariant it can establish.

@@ -318,7 +318,8 @@ on a create and `ps = []` otherwise. Then `t` is a successor of `b` under `k :: 
 
 *Proof.* By B1 and B2 the successors are `set_O(Ov_s(t₀))` for `t₀` a successor of `b°` from
 `enc s` under `[k]`. By G3 such a successor's guards hold iff `b°`'s hold on `(enc s, t₀)` and
-the delete condition holds. The row of `s` at `k` lies in `V(i)`: absent at base values on a
+the delete condition holds. The row `⟨ex, vals⟩` of `s` at `k`, its existence and values without its owners, lies in
+`V(i)`: absent at base values on a
 create, and present with values in `rowVals` otherwise (`Inv1`). So Core₀'s `slot_step`
 (Core₀'s L3 with its C8 and E2, applied to `b°`, which K5 makes pass Core₀'s check) gives:
 `t₀` is such a successor iff `t₀ = enc(s.put i k r₀)` for `r₀` in

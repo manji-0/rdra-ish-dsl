@@ -14,8 +14,9 @@ quantifiers that count rows linked down to a row or every row. The proof reduces
 `Core₁`: it removes those reads from both sides, shows that what remains passes what `Core₁`'s
 step lemmas read of the check, and shows that the removed reads hold on the two sides alike.
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; a path that starts
-with `proofs/` is from the repository root. The structure follows
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. Rust paths are relative to
+`crates/rdra-ish-core/src/lifecycle/`, and a path that starts with `proofs/` is from the
+repository root. The structure follows
 [local-check.md](./local-check.md), the proof for `Core₀`. The results of `Core₁` are proved in
 [local-check-keys.md](./local-check-keys.md) and cited here by their Lean names.
 
@@ -62,7 +63,7 @@ the parent of an update's or a delete's row, of a child or of a row no key joins
 present slots of the other entity, through `TS.eval`'s `any` (`Local2.lean::isParentRead`,
 `isChildRead`, `isFreeRead`), and a create's parent read on the param that binds the parent. A
 `holds` body is one built guard (`build/preds/guards.rs::condition_guards`), with every atom of
-the body under its quantifiers, so a body that reads the step's row and another row, or two
+the body inside one `any` per other row the body reads, so a body that reads the step's row and another row, or two
 other rows, is one guard, not one per read.
 Write `ov` for an owner var, `rest` for a list of built predicates, and `[q]` for the slot the
 term `index q` names:

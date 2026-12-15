@@ -26,8 +26,8 @@ root. Test marks, such as "(main only)" and "(release jobs)", are those of the
 The native verifier is the BFS of `explore/` together with the readers that decide checks
 on the graph it stores, and the symbolic engine of `symbolic/` with the readers that decide
 checks on its set ([Cones decided from a symbolic set](#cones-decided-from-a-symbolic-set)).
-It decides every check `verify`, `check` and `states` print except `proved`, the TLC side
-of `--with-tlc`, and a check `verify` leaves to a refinement (`transferred:`, N19), which
+It decides every check `verify`, `check` and `states` print except `proved`, a cone line
+`decided by proof` (claim B16, a z3 proof read once BFS stopped), the TLC side of `--with-tlc`, and a check `verify` leaves to a refinement (`transferred:`, N19), which
 neither engine runs. Except in that section, a run is a BFS run. Which system it explores (a cone, a reduced
 cone, a quotient by slot permutations) is theme (a); this document takes the explored
 system `T` as given and asks what the readers decide about `T`.
@@ -261,8 +261,9 @@ contents depend on which chunks a thread expanded, so charging it would make the
 function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
-result is `not decided` unless a violation was found in the part explored, and a
-counterexample found there is one of `T`.
+result is `not decided` unless a violation was found in the part explored (a proof, B16, at
+the memory limit, or the value classes, A31, may still decide the cone, and its line then says
+which), and a counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
 finding open) on a stopped graph unless it found a violation in the part explored: N5 and the
@@ -758,8 +759,13 @@ stops at the limit with the engine off may finish with it on. A cone past `MOST_
 that the engine decides from its set is `not decided` with the engine off at any limit. A
 set-decided cone of at most 2^20 states prints no `closure not checked` note, where its
 explicit run would past 2^24 moves: the set does not count moves
-(`cli/src/verify/bfs.rs::closure_note`). These are the only outputs that differ from the
-engine-off run. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
+(`cli/src/verify/bfs.rs::closure_note`). These are the only outputs of a cone the engine decides that differ from the engine-off run.
+The partition of a sub-lifecycle (A30, [cones.md](./cones.md#the-partition-read-off-the-symbolic-set))
+also takes another route with the engine off, so a cone it reduces can print another count:
+an identity partition past the cell budget ends the attempt on the explicit route but stops as
+`TooLarge` on the symbolic one, after which the split without inputs is tried
+(`reduce/mod.rs::TransitionSystem::reduced_with`), and an `S` whose explicit run stops at the memory limit
+reduces nothing with the engine off, where the engine may partition it. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
 retry (A31) still counts with the engine its rewritten cone (`classes.rs::TransitionSystem::from_set`), which decides whether the retry runs, and the cone before the rewrite, whose count its line prints (`N before value classes`).
 
 **N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,

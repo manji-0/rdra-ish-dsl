@@ -207,7 +207,8 @@ byte of `src` outside them is whitespace (`[ \t\r\n]`). `lex` does not panic.
   end of `src`, the call returns `None`, and so does every later call. Otherwise it yields one
   item with span `p..q`, where `p < q`, and sets `p` to `q`.
 - **L2 (item).** The item is `Ok(t)` when a declaration of `token.rs` matches a non-empty prefix
-  of `src[p..]`. `q` is then the end of the longest match, and a literal wins a
+  of `src[p..]`, where the `/*` of `Comment` matches only when its callback `block_comment`
+  finds a `*/` and returns `true`. `q` is then the end of the longest match, and a literal wins a
   tie against `Ident`, the only tie there is. For the `/*` of `Comment`, `q` is where the callback `block_comment` leaves the lexer.
   The item is `Err(())` otherwise.
 - **L3 (boundaries).** Both ends of every span are char boundaries of `src`. logos checks this

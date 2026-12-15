@@ -1654,11 +1654,11 @@ finishes `X` and the refinement finishes, its classes are read off the engine's 
 `symbolic/mod.rs::s_guarded_states()` states (`S_GUARDED_STATES`, or the first cap when that is larger): within the cap it is partitioned from that run, and one that
 reaches it takes the route again without the guard, unless `--max-states` is at or below that cap, when the explicit run is the run's own. An `X` the route gives up on for another
 reason, other than the two of the next sentence (among them a limit of the engine or the
-refinement on a set of at most `MOST_STATES` states, a refusal of the run's memory pool, and
-a store that stops while the loop marks are read, below), runs again explicitly under the
+refinement, or a store that stops at its node cap while the loop marks are read, below, on a set of at most
+`MOST_STATES` states, and a refusal of the run's memory pool), runs again explicitly under the
 run's own caps. The rule reads counts alone, so it takes the same route on every machine, in
-a pool of the same room. An `X` the engine or the refinement gives up on at a limit after its
-set passed `MOST_STATES` states (unless the caps let `S` run up to `H`, `Caps::s_up_to_h`,
+a pool of the same room. An `X` the engine or the refinement gives up on at a limit, or whose loop marks' store stops at its
+node cap, after its set passed `MOST_STATES` states (unless the caps let `S` run up to `H`, `Caps::s_up_to_h`,
 A22: that `X` runs explicitly, since its run up to `H` may end), or whose set passes the
 run's state cap, reduces nothing, as its explicit run would stop there; an `X` the engine
 finishes past `MOST_STATES` states within the state cap takes the route. On the explicit route the
@@ -2032,8 +2032,9 @@ the slot model, where (G1)–(G6), `WF` and `Built` are the hypotheses above; st
    `Symmetry.lean::a18_dbsb`). Steps 3 to 5 give `g(s) →_{a,g(p)} g(t)`, and step 1 gives
    `g ∈ G_t`. The converse is the same statement for `g⁻¹ ∈ G_{g(s)}` at `g(s) ∈ W` (step 2). So
    `≈` maps each step from a state of `W` to one step and back. `symOn` packages steps 1, 2 and
-   6 as a `SymOn` on `W`, and `a18_dbsb` proves that `≈` is then a bisimulation of the system
-   restricted to `W`, which has `T`'s steps from every state of `W`.
+   6 as a `SymOn` on `W`, whose `SymOn.toSym` is a `Sym` of the system restricted to `W`: its fields `step` and `mem_step`
+map each step to one step and back, and `a18_dbsb` proves from them that `≈` is a
+divergence-blind stuttering bisimulation of that system, which has `T`'s steps from every state of `W`.
 7. *The quotient* (`Symmetry.lean::quotient_covers`, `Symmetry.lean::quotient_sound`,
    `SymActions.lean::SymOn.quotient_reach_iff`). Let the run store `can(t) = π(t)(t)`,
    `π(t) ∈ G_t`, for each initial state and each successor `t` of a stored state. By induction

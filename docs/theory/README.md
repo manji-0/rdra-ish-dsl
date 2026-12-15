@@ -156,7 +156,9 @@ documents arrive at them from their own side.
    fair instances with the search, so a fault in those still passes it. Up to instance
    symmetry the run holds the search on (stored state, binding) pairs to the criterion of
    Theorem A23 for the search the same way. That check also shares the permutation stored per
-   edge, whose image of the edge's successor no release run checks off a counterexample, and
+   edge, whose image of the edge's successor a build without the `shadow` feature checks only on a
+   counterexample (a `shadow` build checks every edge when the plain run completes within
+   200,000 states, `Twin::OrbitLiveness`), and
    (LiveEqui), which the run checks only on the initial states and a lasso's states. The
    causes of a wrong one that
    are known are refused or checked in every run (see
