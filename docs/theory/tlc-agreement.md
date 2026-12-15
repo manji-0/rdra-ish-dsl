@@ -564,8 +564,7 @@ safety cone the native checker counted past `TLC_CONE_STATES`, which only the sy
 decides, is not started, or is killed once the count comes (`run_cfg` polls it), and a cone
 checked in it (`covering`) does not run; either is `not decided (not run: ...)`. A TLC run that
 ended before the count came is read the same way at the end of the run
-(`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed before
-the kill stands, as a counterexample the comparison reads. A safety cone the native checker gives no
+(`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed, before the kill or in a run that ended, stands, as a counterexample the comparison reads. A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
 `--memory`, at `--max-states` or once every check failed, one run up to symmetry) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
