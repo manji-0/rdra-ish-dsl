@@ -582,9 +582,10 @@
   `.role()` were dropped. A name or a string where a condition goes is `TypeMismatch`: a
   rule's trailing `X` in `forbidden(E, E.s == b, X)`, `required` or `exclusive`, an `X` in
   `.when(...)`, `.then(...)`, a quantifier or `.assert(...)`, and one after the pair in
-  `invariant(E).when(s, b, X)` were left out of the rule.
+  `invariant(E).when(s, b, X)` were left out of the rule. An expression in
+  `belongs(Buc, Business).by(...)`, which takes media and quoted strings, is `TypeMismatch`.
 - An error in the conditions of a `.has(...)`, `.none(...)` or count that names its entity
-  in them (`.none(Loan.nope == open)` beside another condition) is reported once, not twice.
+  in them (`.none(Loan.status == open, Loan.nope == open)`) is reported once, not twice.
 - An `offset` (`E.n == E.n + 1`) or an empty `in ()` in the arguments of a property's chain
   call, such as `.global(...)`, is a parse error, as it is everywhere else outside `sets`.
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the

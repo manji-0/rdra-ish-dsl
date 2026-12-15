@@ -109,42 +109,47 @@ fn related_quantifier(
     };
     // `.none(Permit)` and `.none(Permit, Permit.status == x)` name the related entity first;
     // `.none(Permit.status == x)` names it in the conditions.
+    // The diagnostics the preview pushed, which the second pass does not push again.
+    let mut previewed = 0..0;
     let (related, related_args) = match args.first() {
         Some(PredicateArg::Ref(_)) => {
             let related = resolve_entity_scope_arg(model, &cc.name, &args[0], ctx, diags)?;
             (related, &args[1..])
         }
         _ => {
-            // The preview finds the related entity; the pass over its scope below reads the
-            // same arguments again and reports what is wrong with them, so the preview's own
-            // diagnostics are kept only when no entity is found.
+            // The preview finds the related entity, and the pass over its scope below reads
+            // the same arguments again.
             let mut related_scope = Vec::new();
-            let mut preview_diags = Vec::new();
-            let preview = collect_cross_chain_conditions(
-                model,
-                &related_scope,
-                &cc.name,
-                args,
-                ctx,
-                &mut preview_diags,
-            );
+            let before = diags.len();
+            let preview =
+                collect_cross_chain_conditions(model, &related_scope, &cc.name, args, ctx, diags);
+            previewed = before..diags.len();
             add_condition_entities_to_scope(&mut related_scope, &preview);
-            let found = related_scope
+            let related = related_scope
                 .iter()
                 .copied()
                 .find(|e| *e != anchor)
-                .or_else(|| related_scope.first().copied());
-            let Some(related) = found else {
-                diags.extend(preview_diags);
-                return None;
-            };
+                .or_else(|| related_scope.first().copied())?;
             (related, args)
         }
     };
 
     let related_scope = vec![related];
-    let related_conditions =
-        collect_cross_chain_conditions(model, &related_scope, &cc.name, related_args, ctx, diags);
+    let mut again = Vec::new();
+    let related_conditions = collect_cross_chain_conditions(
+        model,
+        &related_scope,
+        &cc.name,
+        related_args,
+        ctx,
+        &mut again,
+    );
+    let seen: Vec<String> = diags[previewed].iter().map(|d| format!("{d:?}")).collect();
+    diags.extend(
+        again
+            .into_iter()
+            .filter(|d| !seen.contains(&format!("{d:?}"))),
+    );
     if related_conditions.is_empty() && !related_args.is_empty() {
         return None;
     }

@@ -198,3 +198,27 @@ fn rules_whose_arguments_are_all_conditions_still_pass() {
     assert_eq!(model.entity_invariants.len(), 1);
     assert_eq!(model.entity_invariants[0].guards.len(), 1);
 }
+
+const BUSINESS: &str = r#"
+business Clinic "Clinic"
+buc Booking "Booking"
+medium Desk "Desk"
+"#;
+
+/// `belongs(Buc, Business).by(...)` takes media and quoted strings: an expression there is
+/// `TypeMismatch`, not dropped, and the valid forms are still recorded.
+#[test]
+fn belongs_by_takes_media_and_strings_only() {
+    let (_, errors) = build(&format!(
+        "{BUSINESS}belongs(Booking, Clinic).by(X.s == b)\n"
+    ));
+    assert!(
+        matches!(errors.as_slice(), [RdraError::TypeMismatch { pred, .. }] if pred == "belongs context"),
+        "{errors:?}"
+    );
+    let (model, errors) = build(&format!(
+        "{BUSINESS}belongs(Booking, Clinic).by(Desk).by(\"tablet\")\n"
+    ));
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(model.business_mapping_contexts[0].bys.len(), 2);
+}

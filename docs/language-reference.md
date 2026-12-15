@@ -425,7 +425,7 @@ belongs(BucAppointmentScheduling, ClinicOps).by(FrontDeskTerminal).by("tablet")
 ```
 
 `.by(...)` records the medium, device, or terminal: a string or a `medium` reference
-(`.by(medium::...)`). Several `.by` clauses are alternatives. `.when(...)` was removed with
+(`.by(medium::...)`); a reference to another kind or an expression is `TypeMismatch`. Several `.by` clauses are alternatives. `.when(...)` was removed with
 `timing`; a schedule is a [`timer`](#timers).
 
 ### Timers
