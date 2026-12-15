@@ -55,13 +55,15 @@ No sample, skill or corpus model is affected.
 | A use case that deletes a row and also writes a column of it: a `sets` (a value, `present`, a guarded value, an addition or a copy), a `transitions` arm, a `chooses` of a column something reads, or a `drives` of a comparison on it | `ConflictingEffects` (the delete resets the row, so the write had no effect; a `transitions` arm acted only as a guard on its source state) | Drop the write. To delete only from some state, guard the use case: `holds(C, Item.st == closed)`, `applies_to(C, UC)` |
 | A key column (one a relate's `.key(..)` adopts) compared with a value (`== 3`, `in (1, 2)`), or compared with `null` or named in `unchanged` when its parent has no lifecycle state | `UnsupportedComparison` (the comparison read a constant; `unchanged` left the column out) | Compare the key with `null` only; the lifecycle holds only whether it links |
 | A property that compares a column of a published entity (`exposes(System, E)`), or names one in `unchanged` | `UnsupportedComparison` (`check`, `verify` and `states` stopped with a tool error) | Drop it: the lifecycle tracks no column of a published entity |
-| A property that compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or a `drives` of a comparison over such a column | `UnsupportedComparison` (a tool error) | Compare a column the lifecycle tracks, or make the column `@null` |
+| A property that compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or names one in `unchanged` that a `drives` comparison reads | `UnsupportedComparison` (`check` and `verify` stopped with a tool error) | Compare a column the lifecycle tracks, or make the column `@null` |
 | An `after(UC).assert(...)` atom on an entity that two `holds(...).along(...)` guards of `UC` reach through different keys | `AmbiguousAfterRead` | Keep one guard path to the entity |
 | An empty `in ()` in the arguments of a property's chain call | A parse error, as everywhere else | Drop it |
 
-Some models that stopped with a tool error now load: `unchanged(E.col)` of a column the
-lifecycle holds no value of holds; `.when(p,)` with a trailing comma is `unchanged`'s `when`
-clause; a number column without `@null` whose `@default` is `null` starts at 0.
+Some models now load. `unchanged(E.col)` of a column the lifecycle holds no value of, which
+stopped `check` and `verify` with a tool error, holds unless a `drives` comparison reads the
+column. A number column without `@null` whose `@default` is `null`, on which the build's probe
+failed, starts at 0. `unchanged(E.x).when(p,)`, which `check` rejected, reads the trailing
+comma as part of the `when` clause.
 
 **Verdicts that can change**
 
@@ -95,9 +97,10 @@ No sample changes verdict at the flags of its `// expect` headers.
 
 **Generated code and `check --code`** (experimental)
 
-- The domain code and the traces (format 5) of a model that loaded in v4.0.0 do not change,
-  but each generated file names the version that wrote it: `check --code=fresh` reports
-  `generator changed` until `codegen --code` writes the files again.
+- Generate the code, the traces and the probe again: each generated file names the version
+  that wrote it, so `check --code=fresh` reports `generator changed` until `codegen --code`
+  writes them. The traces stay format 5. The domain code gains ceiling constants and checks
+  only for a column a `sets` adds to, which no v4.0.0 model has.
 - `codegen --format json` keeps format `rdra-ish codegen json 1` and adds keys: `scope`
   (`null` for the whole model), `model_hash`, an `id` on each `events` entry, and in `types`
   the `event`, `mark`, `result`, `error` and `expected-source` entries of the whole contract.
@@ -161,8 +164,8 @@ No sample changes verdict at the flags of its `// expect` headers.
   fails as `CodePbtLibraryMissing`. The Rust test's `enabled` step takes the newest calls
   first, one action at a time, as the TypeScript one does: on clinic-ops all 90 actions run in
   each seed of 300 cases ([design](docs/design/pbt-conformance.md#the-rust-port)). The four
-  faults the traces miss pass Rust's `check --code=run`, mutant self-check included, and
-  `--pbt` finds each.
+  faults the traces miss pass Rust's `check --code=run --no-pbt`, mutant self-check
+  included, and the property test finds each.
 - The Go `--pbt` test runs 200 cases by default (`PbtOptions{}`, without `RDRA_PBT_RUNS`),
   as the TypeScript and Rust tests do, not rapid's own 100.
 - `check --code=run` runs the Go property test too: `pbt = "<file>_test.go"` in

@@ -63,9 +63,9 @@ page describes `main`, so it changes in the same change as the behavior it descr
   `ok`, `not decided`, `counterexample`, or `tool_error`: the verdict of the whole run.
   `ok` means exit 0 with nothing undecided, so a script that reads only this line never
   misses a failure; `counterexample` means a check or a state-model error of the entity
-  cones failed the run; `not decided` means nothing failed but a cap, the budget, or
-  `--deny-unproved` left something open (exit 0, or 1 under `--deny-undecided`);
-  `tool_error` means a tool bug or a failed TLC run. `tlc_result:` has the form
+  cones failed the run; `not decided` means nothing failed but a cap, the budget,
+  `--deny-unproved`, or a `.lemma()` neither the proof nor a cone decided left something
+  open (exit 0, or 1 under `--deny-undecided`); `tool_error` means a tool bug or a failed TLC run. `tlc_result:` has the form
   `ok|counterexample|tool_error`, gives TLC's verdict, and prints only under `--with-tlc`.
 
 ### The Mermaid diagrams
@@ -302,8 +302,9 @@ minor release.
   prints is experimental: the `proved:` / `unproved:` / `lemma:` lines, which rules prove,
   and the clause the `OK:` line gains may change in any release. So is the
   `.lemma()` marker: `check` checks a lemma like any rule, but `verify` runs no cone of its
-  own for one, so a lemma that only fails at two instances can pass `verify`. Do not mark a
-  rule the model must keep as a lemma. With z3 found, the proof also bears on the verdict:
+  own for one. A lemma no cone holds and the proof leaves unproved is `not decided`, but one
+  a cone holds and that only fails at two instances can pass `verify`. Do not mark a rule the
+  model must keep as a lemma. With z3 found, the proof also bears on the verdict:
   it decides a cone the memory limit stopped (`decided by proof`), and an unproved rule's
   escalation can fail the run with a counterexample at more instances than the `bounds:`
   line prints. `--no-prove` gives the verdict of the printed bounds alone.
