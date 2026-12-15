@@ -226,3 +226,14 @@ fn a_child_the_step_unlinks_does_not_hold_the_delete() {
     assert!(reaches(&run, Value::DELETED, Value::PRESENT));
     assert!(!dangling_violated(&src));
 }
+
+/// A step that relinks a line and deletes its Order does not wait on that line either
+/// (semantics D9). The relink here names the Order the step deletes, so the line is left
+/// naming a gone row, and `DanglingKey_OrderLine_Order` reports it at one instance.
+#[test]
+fn a_child_the_step_relinks_does_not_hold_the_delete() {
+    let src = order("", "relinks(CancelDraft, OrderLine, Order)");
+    let run = explore(&src, Bounds::STATES);
+    assert!(reaches(&run, Value::DELETED, Value::PRESENT));
+    assert!(dangling_violated(&src));
+}
