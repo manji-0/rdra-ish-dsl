@@ -1282,6 +1282,7 @@ applies_to(NoOpenLoan, Withdraw)
 (`Account` and `Store` through `Device`) is the warning `UnjoinedWrite`: one run may write rows
 of different `Device` rows. Write the entity between (`updates(Register, Device)`), or mark a
 write meant as a row of its own with `.apart()`: `updates(Register, Store).apart()`.
+`.apart()` takes no argument: with one it is `ApartRequiresNoArguments`.
 
 ### RDRA lint rules
 
@@ -1374,6 +1375,7 @@ cardinality drives the ER notation and the key graph that transaction inference 
 | `KeyOptionOnManyToMany` | `.role` or `.key` on `N:M`; write the junction's keys as two `N:1` relates. |
 | `UnknownRefAction` | An unknown `.on_delete` / `.on_update` action. |
 | `ReferencesNotUnique` | `.references(...)` names columns that are not the primary key or a unique set. |
+| `OptionalRequiresNoArguments` | `.optional(...)` with arguments. |
 
 #### Which key a join follows
 
@@ -1835,6 +1837,7 @@ A condition is `column == value` or a [comparison expression](#comparison-expres
 | `InvariantWithoutConsequence` | An `invariant` with neither `.then(...)` nor a quantifier. |
 | `InvariantWithoutWhen` | `.then(...)` without `.when(...)`. |
 | `AfterWithoutAssert` | `after(UseCase)` without `.assert(...)`. |
+| `LemmaRequiresNoArguments` | `.lemma(...)` with arguments on a `forbidden` or `invariant`. |
 | `Vacuous_<name>` (warning) | The rule holds and says nothing: no reachable state has the rows it ranges over, its `.when` guards never hold, or one condition of a several-condition `forbidden` is never met; an `after` whose use case never runs; a `property` whose rows never exist or whose `leads_to` trigger never holds. A `forbidden` whose state is unreachable draws none: that is its claim ([Rules that hold vacuously](./state-derivation.md#rules-that-hold-vacuously)). |
 
 ### Labelling a rule
@@ -1961,6 +1964,7 @@ entity's (`Forbidden_Order_0`); a rule of several, or with `.along`, is cross-en
   or that no proof tried (`--no-prove`, or no z3), is decided by nothing in `verify`: it
   prints `lemma <name>: not decided (...)`, and the run's result is `not decided`, never `ok`
   ([Proofs for any number of rows](./formal-verification.md#proofs-for-any-number-of-rows)).
+  `.lemma()` takes no argument: with one it is `LemmaRequiresNoArguments`.
 
 <a id="marks-in-a-lemma"></a>**Marks in a lemma.** A `.lemma()` rule can also read a row's
 marks, which no other rule reads, so a fact the proof needs about a run in flight or a raised

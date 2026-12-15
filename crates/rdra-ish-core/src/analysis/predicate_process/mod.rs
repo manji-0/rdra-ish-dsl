@@ -96,6 +96,7 @@ pub(crate) fn process_predicate(
         }
     }
     crate::analysis::constraint::global_arguments(&pred.name, &pred.chain, ctx, diags);
+    presence_arguments(pred, allowed, ctx, diags);
 
     if let Some(err) = arity_error(p, pred) {
         push_error(ctx, diags, pred.span.clone(), err);
@@ -216,6 +217,31 @@ pub(crate) fn process_predicate(
     }
     if p == Triggers {
         process_counted(model, pred, &resolved, ctx, diags);
+    }
+}
+
+/// An error for each `.lemma(...)`, `.apart(...)` or `.optional(...)` of `pred` with an
+/// argument, where `allowed` (the predicate's chain methods) takes the call: nothing reads one,
+/// so a name in it would otherwise go unresolved.
+fn presence_arguments(
+    pred: &PredicateCall,
+    allowed: &[&str],
+    ctx: DiagCtxt,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for cc in pred
+        .chain
+        .iter()
+        .filter(|cc| !cc.args.is_empty() && allowed.contains(&cc.name.as_str()))
+    {
+        let name = pred.name.clone();
+        let err = match cc.name.as_str() {
+            "lemma" => RdraError::LemmaRequiresNoArguments { pred: name },
+            "apart" => RdraError::ApartRequiresNoArguments { pred: name },
+            "optional" => RdraError::OptionalRequiresNoArguments,
+            _ => continue,
+        };
+        push_error(ctx, diags, cc.span.clone(), err);
     }
 }
 

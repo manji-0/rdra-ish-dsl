@@ -81,7 +81,7 @@ a 20-second watchdog.
 **Claim.** In an error-free model, replacing any occurrence of a declared name or column outside
 its own declaration by a name nothing declares makes `build_model` report an error or a warning.
 
-**Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`). Other chain calls are read for their presence alone and refuse no argument, among them `.lemma()` on a rule (`analysis/constraint/guards.rs::mark_lemma`), `.apart()` on a write (`analysis/predicate_process/mod.rs::process_predicate`) and `.optional()` on a `relate` (`analysis/fk.rs::relation_options`): a name written there is not looked up, an undeclared one draws no diagnostic, and the claim does not hold for it (Threats to validity). The
+**Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), and so do `.lemma()` on a rule (`LemmaRequiresNoArguments`), `.apart()` on a write (`ApartRequiresNoArguments`) and `.optional()` on a `relate` (`OptionalRequiresNoArguments`), which the analysis reads for their presence alone (`analysis/predicate_process/mod.rs::presence_arguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`, `::lemma_with_an_argument_is_an_error`, `::apart_with_an_argument_is_an_error`, `::optional_with_an_argument_is_an_error`). A `relate`'s `.role(...)`, `.on_delete(...)` and `.on_update(...)` read their first argument alone, and its `.key(...)` and `.references(...)` their bare names alone (`analysis/fk.rs::relation_options`), and ignore the rest: a name there is not looked up, and the claim does not hold for it (Threats to validity). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
 **Evidence.** U: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
@@ -209,12 +209,12 @@ deep embedding, whose models name entities by index.
   `refines(..).maps(low, high)` is not probed: it names the refined model, which the front end
   does not read and `rdra-ish refines` resolves (`RefinesUnknownName`). A name replaced by one nothing declares is the only
   mutation; a name replaced by another declared name (a wrong reference that resolves) is not
-  probed. A name in an argument of a chain call the analysis reads for its presence alone,
-  among them `.lemma(...)`, `.apart(...)` and `.optional(...)`, is not looked up: `check`
-  accepts `forbidden(...).lemma(X)`, `creates(UC, E).apart(X)` and
-  `relate(A, B, N:1).optional(X)` with an `X` nothing declares, without a diagnostic, so
-  claim F3 does not hold there; no corpus case or sample writes such an argument, so no
-  probe meets it.
+  probed. A name in an argument of a `relate` option that `analysis/fk.rs::relation_options`
+  does not read, past the first of `.role(...)`, `.on_delete(...)` or `.on_update(...)`, or
+  inside an expression in any of them or in `.key(...)` or `.references(...)`, is not looked
+  up: `check` accepts `relate(A, B, N:1).role(r, X)`, `.on_delete(cascade, X)` and
+  `.key(X.s == b)` with an `X` nothing declares, without a diagnostic, so claim F3 does not
+  hold there; no corpus case or sample writes such an argument, so no probe meets it.
 - **F5's errors.** `analysis/per.rs::check` rejects a write of `X` in a use case that
   creates a parent `Q` of `X`: an `updates(N, X)` beside a `creates(N, Q)` of the same node `N`
   (the use case or one API), and an update that `transitions`, `sets`, `chooses`, a `drives`

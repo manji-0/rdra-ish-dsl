@@ -385,6 +385,15 @@ pub enum RdraError {
     #[error("`.global()` on `{pred}` takes no arguments\n  hint: write `.global()`; it says the rule is meant for every combination of rows, and nothing reads an argument to it")]
     GlobalRequiresNoArguments { pred: String },
 
+    #[error("`.lemma()` on `{pred}` takes no arguments\n  hint: write `.lemma()`; it marks the rule as a fact for the proof, and nothing reads an argument to it")]
+    LemmaRequiresNoArguments { pred: String },
+
+    #[error("`.apart()` on `{pred}` takes no arguments\n  hint: write `.apart()`; it says the written row need not be joined to the other rows of the use case, and nothing reads an argument to it")]
+    ApartRequiresNoArguments { pred: String },
+
+    #[error("`.optional()` on `relate` takes no arguments\n  hint: write `.optional()`; it makes the key nullable, and nothing reads an argument to it")]
+    OptionalRequiresNoArguments,
+
     #[error("`@end` on column '{col}' of '{entity}': only an `Enum` or variation column has states to end at\n  hint: delete `@end`, or type the column as `Enum(...)`")]
     EndOnNonEnumColumn { entity: String, col: String },
 
