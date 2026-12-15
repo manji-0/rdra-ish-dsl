@@ -604,6 +604,9 @@ Every line that says a rule or lemma is proved, the `proof (...)` header, and th
   greatest is 255, or 254 with a nullable Int column, which past that holds more values than
   a state does (`DomainTooLarge`). Inside the encoding an Int column has no top, and `now`
   none either, so the proof holds at each of them. A model with no Int column names no range.
+  Under `--entity` a literal past the run's range in an entity the scope leaves out is a
+  deferred error, and the use case that holds it is built without it: the range then holds
+  only the bounds that leave that literal out too, those below it.
 - **Scope**: `in the whole model`, or `in the selected scope: <flags>` under `--buc`,
   `--entity`, `--without-usecase`, `--without-buc`, or `--actor`. The prover then encodes the
   system the scope leaves, which lacks the use cases it drops, so a rule proved there may

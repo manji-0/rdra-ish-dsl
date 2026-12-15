@@ -454,7 +454,7 @@ fn run_checks(
                             binary: &z3,
                             version: &version,
                         };
-                        let claim = Claim::of(model, scope, ts);
+                        let claim = Claim::of(model, scope, ts, &selection.deferred);
                         run_proof(
                             ts,
                             twin.as_ref(),

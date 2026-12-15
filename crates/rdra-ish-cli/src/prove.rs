@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use rdra_ish_core::lifecycle::prove::{self, ProveOptions, RuleProof, Unproved, Verdict, Z3};
 use rdra_ish_core::lifecycle::{
-    has_errors, label_prefix, Bounds, Scope, Selection, StateDiag, Target, TransitionSystem,
+    has_errors, label_prefix, Bounds, Diag, Scope, Selection, StateDiag, Target, TransitionSystem,
 };
 use rdra_ish_core::SemanticModel;
 
@@ -54,11 +54,14 @@ impl ProofTally {
 /// says each proved rule holds, and the scope `σ` the system was built under.
 ///
 /// - Rows: the encoding has no bound on them.
-/// - Int: every `--int-range-max` at which the build reports no error. The build errors that
-///   depend on it each hold on one side of the run's own: below the least one an Int literal
-///   of the model is past the range (`IntLiteralOutOfBounds`), above the greatest a column
-///   holds more values than a state does (`DomainTooLarge`, past 254 with a nullable Int).
-///   A model with no Int column has no range to name.
+/// - Int: every `--int-range-max` at which the build reports no error and the scope defers the
+///   errors the run's build deferred, no more and no fewer. The build errors that depend on it
+///   each hold on one side of the run's own: below the least one an Int literal of the model
+///   is past the range (`IntLiteralOutOfBounds`), above the greatest a column holds more values
+///   than a state does (`DomainTooLarge`, past 254 with a nullable Int). Under `--entity` such
+///   an error outside every selected cone is deferred, and the action it alters is built
+///   without what it altered: a bound that defers another set of errors builds another system,
+///   so it is outside the range. A model with no Int column has no range to name.
 /// - Scope: a scope flag drops use cases from the system the prover encodes, so a proof there
 ///   holds in that system, not in the whole model. A counterexample or a CTI under a scope is
 ///   one of the whole model too, so those lines name no scope.
@@ -71,9 +74,15 @@ impl ProofTally {
 pub(crate) struct Claim(String, Vec<String>);
 
 impl Claim {
-    pub(crate) fn of(model: &SemanticModel, scope: &Scope, ts: &TransitionSystem) -> Claim {
+    /// `deferred`: the errors the run's build deferred (`Selection::deferred`).
+    pub(crate) fn of(
+        model: &SemanticModel,
+        scope: &Scope,
+        ts: &TransitionSystem,
+        deferred: &[Diag],
+    ) -> Claim {
         let mut faults = Vec::new();
-        let ints = match int_range(model, scope, ts, &mut faults) {
+        let ints = match int_range(model, scope, ts, deferred, &mut faults) {
             Some((least, most)) => {
                 format!(" and every --int-range-max from {least} to {most}")
             }
@@ -108,21 +117,34 @@ impl Claim {
 }
 
 /// The least and the greatest `--int-range-max` at which the model builds under `scope`, on
-/// each side of the run's own, at which it built. `None` when the system has no Int-valued
-/// var. Each is first guessed, the least from the literals a build at 0 reports past its
-/// range and the greatest as 255 or 254, and the guess is confirmed by a build on each side
-/// of it; bisection decides only when a guess fails. So a proof costs about five builds more.
-/// Each build without an error is compared with `ts` (`prove::same_up_to_bound`), and each
-/// difference goes to `faults`; the system is dropped once compared.
+/// each side of the run's own, at which it built. A build that defers other errors than the
+/// run's `deferred` counts as one with an error: the actions they alter differ. `None` when
+/// the system has no Int-valued var. Each is first guessed, the least from the literals a
+/// build at 0 reports past its range and the greatest as 255 or 254, and the guess is
+/// confirmed by a build on each side of it; bisection decides only when a guess fails. So a
+/// proof costs about five builds more. Each build without an error is compared with `ts`
+/// (`prove::same_up_to_bound`), and each difference goes to `faults`; the system is dropped
+/// once compared.
 fn int_range(
     model: &SemanticModel,
     scope: &Scope,
     ts: &TransitionSystem,
+    deferred: &[Diag],
     faults: &mut Vec<String>,
 ) -> Option<(u8, u8)> {
     if !ts.vars().iter().any(|v| v.domain.is_numeric()) {
         return None;
     }
+    // A deferred error as the bound leaves it out: `IntLiteralOutOfBounds` holds the bound.
+    let names = |ds: &[Diag]| {
+        let mut names: Vec<_> = ds
+            .iter()
+            .map(|d| (d.entities.clone(), d.diag.name(&[])))
+            .collect();
+        names.sort();
+        names
+    };
+    let run_deferred = names(deferred);
     let faults = std::cell::RefCell::new(faults);
     let build = |int_max: u8| {
         let bounds = Bounds {
@@ -130,7 +152,13 @@ fn int_range(
             ..ts.bounds.clone()
         };
         let built = TransitionSystem::build(model, bounds, scope);
-        if !has_errors(&built.diags) {
+        let mut diags = built.diags;
+        let same = names(&built.selection.deferred) == run_deferred;
+        if !same {
+            diags.extend(built.selection.deferred);
+        }
+        let ok = same && !has_errors(&diags);
+        if ok {
             if let Err(why) = prove::same_up_to_bound(ts, &built.ts) {
                 let fault = format!(
                     "the build at --int-range-max {int_max} is not the run's system at {} up to Lemma U: {why}",
@@ -140,11 +168,12 @@ fn int_range(
                 faults.borrow_mut().push(fault);
             }
         }
-        built.diags
+        (diags, ok)
     };
-    let builds = |int_max: u8| !has_errors(&build(int_max));
+    let builds = |int_max: u8| build(int_max).1;
     let m = ts.bounds.int_max;
     let past = build(0)
+        .0
         .iter()
         .filter_map(|d| match d.diag {
             StateDiag::IntLiteralOutOfBounds { value, .. } => u8::try_from(value).ok(),
