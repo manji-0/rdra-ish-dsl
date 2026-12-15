@@ -20,8 +20,12 @@ What it checks, by the form of the text (outside code fences):
   (`docs/theory/x.md#slug` anywhere in docs/, proofs/, crates/, scripts/, skills/,
   README.md) resolve the same way, so cutting a section another file points at fails.
 - Rust items. A backticked `path.rs`, `path.rs::a::b`, `Type::item`, `module::item`, or
-  `::item` (a sibling of the last citation in the same paragraph or table cell) names a
-  file under crates/ and a definition in it, as check-lean-refs.py reads them, with the
+  `::item` names a file under crates/ and a definition in it. `::item` is the sibling of
+  the last citation's last item in the same paragraph or table cell, and only that:
+  `x.rs::A::a`, `::b` is `x.rs::A::b`; `A::a`, `::b` is `A::b`; `x.rs`, `::b` is
+  `x.rs::b`; `File.lean::a`, `::b` is `File.lean::b`. An item of a list continues the
+  paragraph that introduces the list. A `::item` with no citation before it fails. Files
+  and definitions are read as check-lean-refs.py reads them, with the
   abbreviations of claims.md, "How to read a row": `core/` is the core crate (its
   `lifecycle/` directories may be left out), `core-root/` its `src/`, `cli/`, `emit/`,
   `syntax/`, `lsp/` the other crates. Test functions a `shards!(...)` invocation names
@@ -141,6 +145,7 @@ LINK = re.compile(r"\]\(([^)\s]+)\)")
 DIRECTIVE = re.compile(r"<!--\s*(\S+)\s+(\S+)\s*-->")
 INBOUND = re.compile(r"((?:\.\./)*(?:docs/)?theory/[a-z0-9-]+\.md)#([\w-]+)")
 WORD = re.compile(r"[A-Za-z_]\w*")
+LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+\.)\s")
 TEST_FN = re.compile(r"#\[(?:\w+::)?test\b[^\]]*\]\s*(?:#\[[^\]]*\]\s*|///[^\n]*\n\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)")
 
 
@@ -377,6 +382,8 @@ class TheoryChecker:
                 self.fail(where, f"`{tok}`: no Lean file {file}")
             elif name and not self.lean.resolve(name, base):
                 self.fail(where, f"`{tok}`: no Lean declaration `{name}` in {base}")
+            ctx.clear()
+            ctx.update(last=tok, lean=base, file=None, parent=[])
             return
         if m := lr.QUALIFIED.match(call):
             self.counts["lean"] += 1
@@ -387,22 +394,33 @@ class TheoryChecker:
             if m.group("file"):
                 file = m.group("file")
                 chain = m.group("a").split("::") if m.group("a") else []
-                ctx["file"], ctx["parent"] = file, chain[:-1]
+                ctx.pop("lean", None)
+                ctx["file"], ctx["parent"], ctx["last"] = file, chain[:-1], tok
+                ctx["rs"] = file
             elif m.group("c"):
-                if not ctx.get("file") and not ctx.get("parent"):
-                    return  # `::name` with nothing before it: not a path
-                chain = m.group("c").split("::")
-                file = ctx.get("file")
-                if file is None:
-                    chain = ctx["parent"] + chain
+                # `::b` after `x.rs::A::a` is `x.rs::A::b`; after `A::a` (no file) it is
+                # `A::b`, wherever `A` is; after `x.rs` it is `x.rs::b`. It names the
+                # sibling of the last citation's last item and nothing else: not an item of
+                # some earlier file, and not one of another type.
+                if "last" not in ctx:
+                    self.counts["rust"] += 1
+                    self.fail(where, f"`{tok}`: a `::` continuation with no citation before it in its cell or paragraph")
+                    return
+                if ctx.get("lean"):
+                    # `File.lean::a`, `::b`: `File.lean::b`.
+                    self.counts["lean"] += 1
+                    if not self.lean.resolve(m.group("c").replace("::", "."), ctx["lean"]):
+                        self.fail(where, f"`{tok}` continues `{ctx['last']}`, so it names `{ctx['lean']}::{m.group('c')}`: no such Lean declaration")
+                    return
+                file, chain = ctx["file"], ctx["parent"] + m.group("c").split("::")
             else:
                 file, chain = None, m.group("b").split("::")
-                ctx["parent"] = chain[:-1]
+                ctx.pop("lean", None)
+                ctx["file"], ctx["parent"], ctx["last"] = None, chain[:-1], tok
             self.counts["rust"] += 1
             err = self.rust_resolves(file, chain)
-            if err and m.group("c") and ctx.get("parent"):
-                # `Type::a`, `::b`: `Type::b`, wherever the impl lives.
-                err = self.rust_resolves(None, ctx["parent"] + chain) and err
+            if err and m.group("c"):
+                err = f"`{tok}` continues `{ctx['last']}`, so it names `{'::'.join(([file] if file else []) + chain)}`: {err}"
             if err:
                 self.fail(where, err)
             return
@@ -417,13 +435,16 @@ class TheoryChecker:
             if tok not in self.words and tok not in self.rdra:
                 self.fail(where, f"`{tok}`: no such name in the code, scripts, CI or proofs, and no such .rdra file")
                 return
-            if tests_cell and ctx.get("file") and tok in self.tests and tok not in self.rdra:
-                if self.rust_resolves(ctx["file"], [tok]):
-                    self.fail(where, f"`{tok}`: a test, but not in `{ctx['file']}`, the file cited before it")
+            if tests_cell and ctx.get("rs") and tok in self.tests and tok not in self.rdra:
+                if self.rust_resolves(ctx["rs"], [tok]):
+                    self.fail(where, f"`{tok}`: a test, but not in `{ctx['rs']}`, the file cited before it")
 
     def check_code(self):
         for doc in self.docs:
             rel = f"{THEORY}/{doc}"
+            # `prev`: the citations at the end of the last paragraph; `intro`: those of the
+            # sentence that introduces the list being read, which each item continues.
+            prev, intro, in_list = {}, {}, False
             for para in lr.paragraphs(self.text[doc]):
                 n, first = para[0]
                 if first.startswith("|"):
@@ -433,11 +454,20 @@ class TheoryChecker:
                         tests = doc == "claims.md" and k == 6 and len(cells) == 8
                         for tok in lr.TICK.findall(cell):
                             self.check_token(f"{rel}:{n}", tok, ctx, tests)
+                    prev, in_list = {}, False
                     continue
+                if LIST_ITEM.match(first):
+                    if not in_list:
+                        intro, in_list = prev, True
+                else:
+                    intro, in_list = {}, False
                 ctx = {}
                 for n, line in para:
+                    if LIST_ITEM.match(line):
+                        ctx = dict(intro)
                     for tok in lr.TICK.findall(line):
                         self.check_token(f"{rel}:{n}", tok, ctx)
+                prev = ctx
 
     # --- claim IDs, definitions, stamp ---------------------------------------------------
 

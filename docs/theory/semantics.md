@@ -514,7 +514,7 @@ moment, and gives the handler's step of that edge its guard and, where D11 asks 
 [I1](./claims.md#0-the-build)):
 
 - **Copies.** Where a raiser's only step has copies and the build made
-  the copies before it applied a raise, `::raise` and `::count_up` put the raise on the last
+  the copies before it applied a raise, `build/events.rs::raise` and `::count_up` put the raise on the last
   copy alone, and the other copies raise nothing. So every copy sets the latch on a mark
   entity only when some handler of the raised event that reads the mark on that entity comes
   before the raiser in that order, and every copy moves a counter only when the counted

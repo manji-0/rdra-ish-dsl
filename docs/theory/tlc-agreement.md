@@ -867,7 +867,7 @@ comparison (T5) and the state-model runs of
 (T6) pass the flag as well. The safety runs' cfg (`emit/tla/mod.rs::cfg_without` in
 `PrintMode::Safety`) lists invariants and, as `PROPERTY` lines, the `after` assertions, whose
 form `[][…]_vars` TLC checks on each step rather than in its liveness check; the state-model
-runs' cfg (`::state_cfg`, in `PrintMode::Deadlocks` and `Witnesses`) lists invariants only.
+runs' cfg (`emit/tla/mod.rs::state_cfg`, in `PrintMode::Deadlocks` and `Witnesses`) lists invariants only.
 That the flag leaves those runs unchanged is likewise assumed (TLC).
 
 ### Mutation run
