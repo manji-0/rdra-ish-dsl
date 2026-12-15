@@ -2,6 +2,129 @@
 
 ## Unreleased
 
+## v5.0.0 - 2026-12-15
+
+This is a major release. `verify` runs a symbolic engine by default, which decides from a
+reachable set the cones explicit BFS cannot finish, past 4,294,967,295 states, and a safety
+cone every other route leaves undecided gets one more try on its value classes.
+`check --code=run` runs a model-based property test of the service in TypeScript, Rust and Go
+(experimental). A model can state that it refines another (`refines(...)`, `rdra-ish
+refines`), and an overlay writes a protocol layer over an app model, with bounded retry by
+`.retries(n)`. `sets` can add a constant to a column. Several soundness fixes change
+verdicts: a key column compared with `null` or named in `unchanged`, a scoped run that leaves
+out an event's raiser, the latch of a raise, an `after` atom on an unbound entity, and a
+`.lemma()` nothing decided. Arguments the analysis used to ignore, and writes beside a delete
+of the same row, now fail to load. The upgrade guide lists what to change.
+
+### Upgrading from v4.0.0
+
+**A lemma nothing decided is `not decided`**
+
+- A `.lemma()` rule gets no cone of its own. When no safety cone of a selected rule holds it
+  and the proof did not prove it (unproved, out of scope, or no proof ran: `--no-prove`, or no
+  z3), `verify` used to end `result: ok`, false lemma or not. It now prints `lemma <name>: not
+  decided (...)` with a `note:` on how to check it, a `warning: ... undecided` line, and
+  `result: not decided`.
+- The exit code stays 0. A CI job that must fail on anything left undecided passes
+  `--deny-undecided`, which makes such a run exit 1. To decide the lemma instead, run
+  `check`, drop `.lemma()` to give the rule a cone, or add the lemma the proof needs.
+
+**`verify` runs the symbolic engine**
+
+- A cone whose reachable set the engine computes within its budget, with every check
+  holding, is decided from that set without explicit BFS. The output of a cone explicit BFS
+  decided does not change. `RDRA_ISH_SYMBOLIC=0` turns the engine off.
+- The engine's memory counts toward `--memory`. A cone the engine decides past 4,294,967,295
+  states prints its whole count, and `--max-states` above that number bounds those cones.
+- The default memory limits rise: `check`, `states` and the generators run within `6GiB`
+  (was `4GiB`), `verify` within `20GiB` (was `16GiB`; BFS takes `10GiB` of it under
+  `--with-tlc`). On a machine with less memory, set `--memory` or `memory` under `[check]` or
+  `[verify]` in `rdra.toml`.
+
+**Models that no longer load**
+
+No sample, skill or corpus model is affected.
+
+| Model | Now | Fix |
+|---|---|---|
+| `.global(...)` with an argument, on a property or a rule | `GlobalRequiresNoArguments` (the argument was ignored) | Write `.global()` |
+| `.lemma(...)` on a `forbidden` or `invariant`, `.apart(...)` on a `creates`, `updates` or `deletes`, `.optional(...)` on a `relate`, with an argument | `LemmaRequiresNoArguments`, `ApartRequiresNoArguments`, `OptionalRequiresNoArguments` (the argument was ignored) | Drop the argument |
+| A `relate`'s `.role`, `.on_delete` or `.on_update` with other than one name, or `.key` or `.references` with no name or with an expression (`.role(r, X)`, `.on_delete(cascade, X)`, `.key(X.s == b)`) | `RelateOptionArguments` (the first argument, or the bare names, were read alone) | One name in `.role`, `.on_delete` and `.on_update`; names alone in `.key` and `.references` |
+| A `.role(...)` that picks a key, on any statement but a `relate`, given an expression or nothing (`.role(X.s == b)`, `.role()`) | `RoleArguments` (the `.role` was dropped) | Name the key's role, `.role(ship_to)`, or its parent id when it has none |
+| A bare name or a string where a condition goes: the trailing `X` of `forbidden(E, E.s == b, X)`, `required` or `exclusive`; an `X` in `.when(...)`, `.then(...)`, a quantifier or `.assert(...)`; one after the pair in `invariant(E).when(s, b, X)`. An expression in `belongs(Buc, Business).by(...)` | `TypeMismatch` (it was left out of the rule) | Write the condition, or drop the name |
+| A use case that deletes a row and also writes a column of it: a `sets` (a value, `present`, a guarded value, an addition or a copy), a `transitions` arm, a `chooses` of a column something reads, or a `drives` of a comparison on it | `ConflictingEffects` (the delete resets the row, so the write had no effect; a `transitions` arm acted only as a guard on its source state) | Drop the write. To delete only from some state, guard the use case: `holds(C, Item.st == closed)`, `applies_to(C, UC)` |
+| A key column (one a relate's `.key(..)` adopts) compared with a value (`== 3`, `in (1, 2)`), or compared with `null` or named in `unchanged` when its parent has no lifecycle state | `UnsupportedComparison` (the comparison read a constant; `unchanged` left the column out) | Compare the key with `null` only; the lifecycle holds only whether it links |
+| A property that compares a column of a published entity (`exposes(System, E)`), or names one in `unchanged` | `UnsupportedComparison` (`check`, `verify` and `states` stopped with a tool error) | Drop it: the lifecycle tracks no column of a published entity |
+| A property that compares a column the lifecycle holds no value of (a `String` without `@null`, or a number column without `@null` that nothing writes or compares as a number), or names one in `unchanged` that a `drives` comparison reads | `UnsupportedComparison` (`check` and `verify` stopped with a tool error) | Compare a column the lifecycle tracks, or make the column `@null` |
+| An `after(UC).assert(...)` atom on an entity that two `holds(...).along(...)` guards of `UC` reach through different keys | `AmbiguousAfterRead` | Keep one guard path to the entity |
+| An empty `in ()` in the arguments of a property's chain call | A parse error, as everywhere else | Drop it |
+
+Some models now load. `unchanged(E.col)` of a column the lifecycle holds no value of, which
+stopped `check` and `verify` with a tool error, holds unless a `drives` comparison reads the
+column. A number column without `@null` whose `@default` is `null`, on which the build's probe
+failed, starts at 0. `unchanged(E.x).when(p,)`, which `check` rejected, reads the trailing
+comma as part of the `when` clause.
+
+**Verdicts that can change**
+
+No sample changes verdict at the flags of its `// expect` headers.
+
+| Change | Affects | Migrate |
+|---|---|---|
+| A `.lemma()` that no cone holds and the proof did not prove is `not decided` (#846, #847) | `result: ok` becomes `result: not decided`; the exit code stays 0 | `--deny-undecided` to fail the run; see above |
+| A key column compared with `null` reads the relate's owner (#837) | It read a constant: `forbidden(Line, Line.order_ref != null)` was violated by a Line no use case links, and `== null` never was. It is now null exactly where an optional key is unlinked | None |
+| `unchanged(E.col)` of a key column reads the relate's owner (#843) | It was left out of the formula: `ok` where a `relinks` moved the row to another parent, now a counterexample | None |
+| A scope that leaves out every raiser of an event (`--without-usecase`, `--without-buc`, `--actor`, `--buc`) keeps the event tracked | Its handlers ran with no raise, so the run could print a counterexample no run of the model has. They now never run (`Runs_<UseCase>`), and the rule holds natively and by proof | None |
+| A raise sets its latch, and a counted edge's counter, on the step's own rows, never on a `Triggered` row (#844) | A use case whose only step is a handler's first step with a `Triggered` row and the last step of another tracked event's raiser on that entity: the verdict depended on the order of event and use case ids, and can change where the handler came after the raiser | None |
+| An `after(UC).assert(...)` atom on an entity no step binds reads the row a `holds(...).along(...)` guard of `UC` joins (#687) | It read every present row: it held when no row was present and failed on any unjoined row. It now fails when the path joins no row and ignores unjoined rows | None. Without such a guard the atom reads every row, as before, with `UnboundAfterRead` |
+| The symbolic engine and the value-classes retry decide cones that stopped at the state cap or the memory limit | A cone that printed `not decided` can print `ok (<n> states)`, or, decided on its value classes, `ok` or a counterexample (exit 1) | `RDRA_ISH_SYMBOLIC=0` leaves cones to explicit BFS; the value-classes retry has no switch |
+
+**Exit codes and output**
+
+- The lines a script may match: a cone decided on its value classes prints `ok (13 states,
+  133 before value classes)` or `ok (13 states, after value classes)`; an undecided lemma
+  prints `lemma <name>: not decided (...)`.
+- A cone that stops at 4,294,967,295 states, the most one explicit BFS run numbers, says so:
+  `StateCapReached` and the undecided lines name that limit and advise `--instances`,
+  `--entity` or `--buc` instead of `--max-states`.
+- Under `--with-tlc`, a cone the native checker counted past 4,294,967,295 states gets no
+  TLC run: `tlc: <module> [<checks>]: not decided (not run: ...)`.
+- A `system` with no API is a party: its `owns` no longer warn
+  `OwnedEntityWithoutApiOperation`, a `relate` with it no longer warns
+  `CrossSystemEntityRelation`, and a use case that writes the entities of two parties
+  without `coordinates` warns `UseCaseWritesAcrossParties`. The exit code does not change.
+- `states --format csv` prints each view's diagnostics on stderr.
+
+**Generated code and `check --code`** (experimental)
+
+- Generate the code, the traces and the probe again: each generated file names the version
+  that wrote it, so `check --code=fresh` reports `generator changed` until `codegen --code`
+  writes them. The traces stay format 5. The domain code gains ceiling constants and checks
+  only for a column a `sets` adds to, which no v4.0.0 model has.
+- `codegen --format json` keeps format `rdra-ish codegen json 1` and adds keys: `scope`
+  (`null` for the whole model), `model_hash`, an `id` on each `events` entry, and in `types`
+  the `event`, `mark`, `result`, `error` and `expected-source` entries of the whole contract.
+  A reader that switches on a `types` entry's `kind` must skip the kinds it does not know.
+- A `[code.*]` table without `pbt` runs as before. One with `pbt` runs the property test after
+  the traces; `--no-pbt` skips it.
+
+### Breaking
+
+- A `.lemma()` that no cone holds and the proof did not prove leaves the run `not decided`
+  (exit 0; 1 under `--deny-undecided`) where it was `ok` (#846, #847).
+- Verdicts change for a key column compared with `null` (#837) or named in `unchanged`
+  (#843), a scope that leaves out an event's raisers (#807), a raise from a handler's first
+  step with a `Triggered` row (#844), and an `after` atom on an entity a guard's path joins
+  (#687). The symbolic engine and the value-classes retry decide cones that were `not
+  decided`.
+- Models fail to load that passed with an argument or a write ignored:
+  `GlobalRequiresNoArguments`, `LemmaRequiresNoArguments`, `ApartRequiresNoArguments`,
+  `OptionalRequiresNoArguments`, `RelateOptionArguments`, `RoleArguments`, `TypeMismatch`
+  in a condition slot (#807, #854, #855), `ConflictingEffects` on a write beside a delete of
+  its row (#817, #835), `UnsupportedComparison` on a key column, a published column or a
+  column with no value (#815, #836, #837, #839, #843), and `AmbiguousAfterRead` (#687).
+- The default memory limits rise to `6GiB` and `20GiB` (#728).
+
 ### Added
 
 - `sets(UC, E.col == E.col + k)` and `- k` add a constant to a column of the row the use
@@ -41,19 +164,8 @@
   fails as `CodePbtLibraryMissing`. The Rust test's `enabled` step takes the newest calls
   first, one action at a time, as the TypeScript one does: on clinic-ops all 90 actions run in
   each seed of 300 cases ([design](docs/design/pbt-conformance.md#the-rust-port)). The four
-  faults the traces miss pass Rust's `check --code=run`, mutant self-check included, and
-  `--pbt` finds each.
-- `check --code=run --pbt[=N]` (experimental, TypeScript) runs the model-based property test
-  after the traces and the self-check pass: `N` generated cases (default 200) at two rows per
-  entity, at the seed `--pbt-seed` gives (default 0), printed on a `pbt:` line of the
-  statement. `pbt = "<file>"` in `[code.ts]` names the file, which `codegen --code` writes
-  with a runner and `check --code=fresh` compares. A failing case is replayed through the
-  model's step relation in the same process, printed on stderr with the `codegen --replay -`
-  command that reproduces it, and fails the run as `CodePbtService` (the service is wrong),
-  `CodePbtCore` or `CodePbtOutside` (a bug of rdra-ish's generator). A project without
-  fast-check fails with `CodePbtLibraryMissing`. Without `--pbt`, `--code=run` is unchanged
-  ([The property test](docs/cli-reference.md#the-property-test---pbt),
-  [In `check --code=run`](docs/design/pbt-conformance.md#in-check---coderun)).
+  faults the traces miss pass Rust's `check --code=run --no-pbt`, mutant self-check
+  included, and the property test finds each.
 - The Go `--pbt` test runs 200 cases by default (`PbtOptions{}`, without `RDRA_PBT_RUNS`),
   as the TypeScript and Rust tests do, not rapid's own 100.
 - `check --code=run` runs the Go property test too: `pbt = "<file>_test.go"` in
@@ -65,8 +177,6 @@
   pgregory.net/rapid@v1.3.0`. The four faults of the reference service that `--code=run` and
   its mutant self-check pass (with `--no-pbt`) each fail the property as `CodePbtService`
   ([design](docs/design/pbt-conformance.md#in-check---coderun-for-go)).
-  faults the traces miss pass Rust's `check --code=run --no-pbt`, mutant self-check
-  included, and the property test finds each.
 - The `enabled` step of the experimental TypeScript `--pbt` test takes, among the calls of the actions a
   case has run least, the calls enabled last, and picks an action before one of its calls. On
   clinic-ops, cases now run all 90 actions over seeds 11 to 16, against 87: they reach
@@ -320,6 +430,24 @@
   yet, so `to_deep_json` refuses such a model with its reason.
   `samples/microblog-oidc` guards `StartRefresh` with `CanRefresh`, which reads the session's
   access token and refresh token on one grant.
+- `verify --format json` (#822) prints the run as one JSON object on stdout: the bounds, the
+  `result:` and `tlc_result:` verdicts, the proof, one entry per check with its cone, states
+  and verdict, the undecided findings, and the violations with their traces. A native trace
+  also has structured `steps`, as `states --format json` prints a witness. A check that
+  escalation fails at more instances gets a second `violated` entry with
+  `escalated_instances` (#827) ([JSON output](docs/cli-reference.md#json-output)).
+- `diagram --event <ID>` (#819) draws the causal chain that starts at the named events: the
+  use cases that raise them and the use cases they trigger, transitively. Every kind takes
+  it, one scope flag at a time.
+- `states --screen <ID>` and `--screens` (#820) project the lifecycle onto screens: per
+  screen, the state patterns of the entities it shows, which use cases are enabled there, and
+  where it navigates, as a table, CSV or JSON (`rdra-ish screen-states json 1`)
+  ([Screen states and actions](docs/cli-reference.md#screen-states-and-actions)).
+- `codegen --format json` gains `model_hash`, the whole model's fingerprint that generated code
+  carries, and slices the contract by `--buc`, `--usecase`, `--entity` and `--event` (#821,
+  #828). The slice keeps the entries of the full contract it needs, unchanged and in order, and
+  names what was asked for under `scope`
+  ([The JSON contract](docs/cli-reference.md#the-json-contract)).
 
 ### Changed
 
@@ -383,7 +511,6 @@
   the rewritten cone of the value-classes retry. clinic-ops' `--entity Encounter --instance-count 3` now prints `result: ok` in 68 s, where it
   printed nothing in 300 s, and `--entity Appointment` prints the same lines in 33 s instead
   of 68 s. A reduction whose sub-lifecycle the engine counts past that limit without
-  prints `result: ok` in 14 s, where it printed nothing in 95 s. A reduction whose sub-lifecycle the engine counts past that limit without
   classifying it leaves the cone unreduced at once, instead of running the sub-lifecycle
   explicitly until it stops there. A cone up to that count prints what it printed before.
 - `verify`'s symbolic engine counts its own memory in `--memory`, in the pool explicit BFS
@@ -588,6 +715,20 @@
   in them (`.none(Loan.status == open, Loan.nope == open)`) is reported once, not twice.
 - An `offset` (`E.n == E.n + 1`) or an empty `in ()` in the arguments of a property's chain
   call, such as `.global(...)`, is a parse error, as it is everywhere else outside `sets`.
+- A property that compares a column the lifecycle holds no value of, such as
+  `always(Item.title != code)` over two String columns without `@null`, stopped `check` and
+  `verify` with a tool error (#815). It is the build error `UnsupportedComparison`, as the same
+  comparison in a rule is.
+- `unchanged(E.x).when(E.x == 1,)`, with a trailing comma, read the `.when(...)` as a chain
+  call of its own, which `check` rejected, while `fmt` printed it without the comma as the
+  `when` clause (#850). The clause takes an optional trailing comma, as every argument list does.
+- The semantic reference read a number column without `@null` whose `@default` is `null` as
+  null, where the builder starts it at its unset value, so the build's probe failed on every
+  whole-scope build of such a model (#841). It now starts the column at 0.
+- A build error that `--entity` defers outside the selected cones, such as `DomainTooLarge`
+  on a column a selected rule reads, no longer panics (#812).
+- `states` prints the build error of an entity with no state axes; it exited 1 with no error
+  line. `--format csv` prints each view's diagnostics on stderr and keeps stdout CSV (#811).
 - The experimental `--pbt` test no longer writes an interleaving (`I`) whose first call the
   model refuses even alone, such as a create of an id in use; it writes that call's refusal.
   Its model port checked a triggered use case's raise before the core, while the traces and

@@ -147,8 +147,9 @@ release keeps: a model that loads keeps loading, and `check` and `verify` give i
 verdict within the same printed bounds. `main` gets each change first and may break those
 promises between releases; the `Unreleased` section of the [changelog](./CHANGELOG.md)
 lists what changed, and each major release has an upgrade guide there
-([v4.0.0](./CHANGELOG.md#upgrading-from-v300)). A model written for 0.4.x upgrades with
-`python3 scripts/migrate-syntax-v3.py <model dir>` ([v1.0.0 notes](./CHANGELOG.md#v100---2026-11-03)).
+([v5.0.0](./CHANGELOG.md#upgrading-from-v400), [v4.0.0](./CHANGELOG.md#upgrading-from-v300)).
+A model written for 0.4.x upgrades with `python3 scripts/migrate-syntax-v3.py <model dir>`
+([v1.0.0 notes](./CHANGELOG.md#v100---2026-11-03)).
 
 ## Development
 
