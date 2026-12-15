@@ -519,7 +519,8 @@ fn report_bounded(pair: &Pair, b: &Bounded) -> usize {
 }
 
 /// The refined model's state rules z3 proves for any number of rows, by name; each one the
-/// refined model's search does not break.
+/// refined model's search does not break. A rule that search left undecided, at a cap, is no
+/// violation, so it is not passed to `prove` as refuted.
 fn any_rows(pair: &Pair, t: &Transfer, binary: &Path) -> Result<Vec<String>> {
     let h = &pair.high;
     let rules: Vec<usize> = (0..h.invariants().len()).collect();
@@ -527,7 +528,7 @@ fn any_rows(pair: &Pair, t: &Transfer, binary: &Path) -> Result<Vec<String>> {
         .filter(|(_, inv)| {
             t.checks
                 .iter()
-                .any(|c| c.name == inv.name && c.verdict != HighVerdict::Holds)
+                .any(|c| c.name == inv.name && matches!(c.verdict, HighVerdict::Broken(_)))
         })
         .map(|(i, _)| i)
         .collect();
@@ -590,7 +591,7 @@ fn report_transfer(
             plural(t.states, "state")
         ),
         false => eprintln!(
-            "transfer: the search of the refined model stopped after {}, so a check it did not find broken is undecided there and transfers nothing; raise --max-states or --memory",
+            "transfer: the search of the refined model stopped after {}, so a check it did not find broken is undecided there and transfers nothing at these bounds; raise --max-states or --memory",
             plural(t.states, "state")
         ),
     }
@@ -613,6 +614,11 @@ fn report_transfer(
         };
         match &c.verdict {
             HighVerdict::Holds => println!("transferred: {}: {what}", c.name),
+            // z3's proof does not read the search: Corollary R2∞ transfers the rule though
+            // the search stopped at a cap.
+            HighVerdict::Undecided if c.after.is_none() && any_rows.contains(&c.name) => {
+                println!("transferred: {}: {what}", c.name)
+            }
             HighVerdict::Undecided => println!(
                 "not transferred: {}: undecided on the refined model, whose search stopped at a cap",
                 c.name

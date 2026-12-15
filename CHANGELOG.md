@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- `refines` with an invariant established with z3 transfers a state rule of the refined model
+  that z3 proves for any number of rows when the refined model's search stopped at a cap. It
+  passed every rule that search did not find holding to the proof as refuted, an undecided one
+  included, and printed `not transferred: <name>: undecided on the refined model`.
+
 ## v5.0.0 - 2026-12-15
 
 This is a major release. `verify` runs a symbolic engine by default, which decides from a
