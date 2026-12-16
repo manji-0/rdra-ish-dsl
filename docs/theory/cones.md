@@ -2754,9 +2754,10 @@ memory limit, or a time budget.
 cone, and its line then says which): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
    the whole system (`BfsCone::violations`) to `None` (`not decided`), and `decide_liveness` and `decide_liveness_reduced` return `Undecided` when the
    graph is incomplete and no counterexample was found.
-3. A liveness lasso on an incomplete graph is built from expanded states only
-   (`ComponentRun::expanded`: on an incomplete run, the states before the source of the last edge), whose
-   successor sets are complete; it is replayed before it prints.
+3. A liveness lasso on an incomplete graph takes only recorded edges and ends in expanded
+   states (`ComponentRun::expanded`: on an incomplete run, the states before the source of the
+   last edge), whose successor sets are complete: its loop, or the state where it stops; its
+   stem may pass the source of the last edge. It is replayed before it prints.
 
 *Proof sketch.* (1) and (2) are the code paths named. (3) needs that every state with index below the last
 edge's source was fully expanded, which holds for the one-thread BFS order; for the parallel BFS it is
@@ -2787,7 +2788,8 @@ has that much left (`findings.rs::TransitionSystem::backward_bytes`,
 state to the first until a sweep marks no state (`findings.rs::leave_sweeping`), builds no
 list, and holds its bytes per state outside the pool. The other passes over a finished graph
 (liveness, `can_reach`, the deadlock pass of a run up to symmetry with the predecessor lists
-`explore/orbit/findings.rs` builds, the explicit partition), the lift, z3, and what N23 lists as not
+`explore/orbit/findings.rs` builds, the explicit partition, and the closure check's unpacked copy
+of the stored states, `explore/closure.rs`), the lift, z3, and what N23 lists as not
 charged of the engine are not charged, so a run's resident memory can pass the limit. This
 is a statement of scope, not a guarantee, and
 formal-verification.md, "Memory, state caps, and threads", says that runs were measured past the limit.
