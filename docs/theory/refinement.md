@@ -676,8 +676,11 @@ an entity's existence its entity's existence, a column the column `.maps` names,
 between the two entities `L`'s rows are read from, with the same role. That is Definition P's
 `ι` and `π(s) = s ∘ ι` (`Pair::project`); `L`'s other variables are dropped. A column of `H`
 with no variable (one nothing reads or writes) holds its base value in every state of `H`,
-and needs no map. A variable of `H` nothing maps, two columns of different domains, a use case
-of `L` with a step and no map, and a name `H` does not have are errors before any state is
+and needs no map. Either model's lifecycle not building, a variable of `H` nothing maps or that
+two names map, a column of `L` mapped into an entity of `H` that another entity maps, two
+columns of different domains or defaults (or a column of `L` with no variable for one of `H`
+with one), a key `.optional()` on one side only, a key of `H` with no matching key of `L` or
+several, a use case of `L` with a step and no map, and a name `H` does not have are errors before any state is
 explored, and so are the constructs the projection does not cover: a `drives` proposition,
 a split use case or an event in `H`, a read of `now` in either model, a mapped entity of `L`
 outside its lifecycle (one published to other models), a split use case of `L` mapped to a
