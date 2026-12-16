@@ -783,8 +783,8 @@ run is then the run of a model without the block, its output byte for byte.
   Nothing else is the same as anything: an `after` assertion reads the rows its step binds,
   and the refinement matches a step of `L` with a step of `H` by its image, not by those rows
   (and R3a says nothing of a step of `L` that leaves the image unchanged, where D17 checks
-  `L`'s); a rule the keys add, a rule over two entities, a quantifier and a `@check` are not
-  compared yet; and a `can_reach` does not transfer.
+  `L`'s); a rule the keys or a `@unique` add, a rule over two entities, a quantifier, a `@check`
+  and a counted event's overflow rule are not compared yet; and a `can_reach` does not transfer.
 - *When the refinement decides it.* The run is a whole one (no `--entity`, `--buc`, `--without-usecase`, `--without-buc` or `--actor`), the
   block's mapping builds at `verify`'s bounds, with `H` built at the bounds `refines` builds it
   at for them (each entity at the slots of the entity of `L` it is read from), and the
@@ -992,7 +992,7 @@ search, then transfer nothing.
 
 *Without z3*, or with `--bounded`, the same conditions are checked at the bounds on every
 state of `L` that meets `I` and whose absent rows hold base values, enumerated without a search
-(`refines.rs::Pair::check_bounded`; deleted rows keep base columns and any key): that is R6
+(`refines.rs::Pair::check_bounded`; deleted rows keep base columns, and their keys and marks take any value): that is R6
 with that set at those bounds, and the output says so. When `L` has more than two million
 states with absent rows at base, meeting `I` or not (`cli/src/refines_cmd.rs::BOUNDED_CAP`), it decides nothing
 (`RefinesUndecided`).
@@ -1108,7 +1108,7 @@ The dump writes the ones `H`'s search finds holding and broken (`ComponentRun::d
 and those `refines` transfers; `refines-check` decides each itself, requires the three lists to
 be Lean's (all that hold transfer when the pair refines, none otherwise), and decides each
 transferred one directly on the image of `L`'s graph. A pair whose `H` has a property outside
-the deep fragment (among them a comparison of two entities' columns, a comparison of a column no variable holds, a key column in `unchanged`, a hop no key joins and a value outside its column; `core-root/semref/interp/deep.rs::prop_json`) is left out of the dump, as is a pair whose `L` has more than 400 states (`MOST_PAIR_STATES`), whose search of `L` or of `H` stops, or whose mapping is refused. The drawn
+the deep fragment (among them a comparison of two entities' columns, a comparison of a column no variable holds, a key column in `unchanged`, a hop no key joins and a value outside its column; `core-root/semref/interp/deep.rs::prop_json`) is left out of the dump, as is a pair outside the semantic reference's subset (`RefModel::read`, `to_deep_json`), one whose variant or invariant the deep model cannot read, one whose checks `same_checks` does not compare, one whose `L` has more than 400 states (`MOST_PAIR_STATES`), one whose search of `L` or of `H` stops, and one whose mapping is refused. The drawn
 pairs include those of `gen::prop_model`, keyed models with one to four properties of random
 forms, `.present()` and `.along(B, A)` at times. No line differs. Faults planted in the lines
 are each reported: Rust accepting a variant a step does not lower; a variant Rust reads
@@ -1222,7 +1222,7 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   range, which needs Lemma U of z3.md held for both builds. Of the checks `verify` leaves to
   the refinement: an `after` assertion (it needs the rows a step of `L` binds to be the rows
   the matched step of `H` binds, and, for D17's steps that leave the image unchanged,
-  `ImageMoves`), the rules the keys add, quantifiers, `@check` rules and rules over two
-  entities, which `same_checks` does not compare yet; and the proof of a rule left to the
+  `ImageMoves`), the rules the keys or a `@unique` add, quantifiers, `@check` rules, counted events'
+  overflow rules and rules over two entities, which `same_checks` does not compare yet; and the proof of a rule left to the
   refinement, which Corollary R2∞ would replace when the invariant establishes the refinement
   for any number of rows and z3 proves `H`'s rule.
