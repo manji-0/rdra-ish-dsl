@@ -1629,7 +1629,8 @@ the tests count one cone's cells and keep a cone below the budget, and none make
   state, or whose concrete `S` path up to `H` starts elsewhere, is `ReplayError::NotInitial`
   (test `core/tests/reduce.rs::a_lift_from_no_initial_state_is_a_replay_error`, a start with no class); a `T`
   step's rise or a class move's target that the extended sub-lifecycle lacks is `NoMove`, and so
-  is an `S` step of the extended sub-lifecycle whose action has no counterpart in the cone; an
+  is an `S` step of the extended sub-lifecycle whose action has no counterpart in the cone, or a folded or merged `S` step none of whose
+  cone variants reaches the same state; an
   inner lift that returns the wrong number of groups is `Length`. A class move with no silent
   path behind it is `NoMove` too: `reduce/partition.rs::Succ::shortest_path` returns `None` (test
   `core/tests/reduce.rs::a_class_move_with_no_s_path_is_a_replay_error`, which forges a move
@@ -2750,7 +2751,7 @@ memory limit, or a time budget.
    admitted states. So a safety violation found before the stop is a counterexample of `U`, with the
    same meaning (Theorems A1, A2, A28) as on a complete run.
 2. The stopped run yields no `ok` (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the
-cone, and its line then says which): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
+cone, and its line then says which; a cone whose explicit run the symbolic engine's cost cap stopped is decided from the engine's set without the guard, N22, and its line reads as a complete run's): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
    the whole system (`BfsCone::violations`) to `None` (`not decided`), and `decide_liveness` and `decide_liveness_reduced` return `Undecided` when the
    graph is incomplete and no counterexample was found.
 3. A liveness lasso on an incomplete graph takes only recorded edges and ends in expanded

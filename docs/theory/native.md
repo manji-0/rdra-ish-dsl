@@ -265,7 +265,7 @@ function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
 result is `not decided` unless a violation was found in the part explored (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the cone, and its line then says
-which), and a counterexample found there is one of `T`.
+which; a cone whose explicit run the symbolic engine's cost cap stopped is decided from the engine's set without the guard, N22, and its line reads as a complete run's), and a counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
 finding open) on a stopped graph unless it found a violation in the part explored: N5 and the
