@@ -135,7 +135,8 @@ row list for `i` with `β.slots i` rows, and each row `r` of it
 4. holds the values of a row of `rowVals` when present, and the base values when not present;
 5. holds the base owners `baseOw(i)` when absent.
 
-Clauses 3 and 4 are Core₀'s `Inv`. Clause 2 makes O1 apply to every owner var. Clause 5 is
+Clauses 3 and 4, and clause 1's "no run marks", come from Core₀'s `Inv`; clause 1's one owner
+per key replaces its "no owners". Clause 2 makes O1 apply to every owner var. Clause 5 is
 what a create reads of the row it fills: the owners of an optional key it leaves alone.
 I0 and I1₁ below show that `Inv1` holds on every reachable state.
 
