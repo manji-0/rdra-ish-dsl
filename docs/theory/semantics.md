@@ -581,7 +581,7 @@ stuttering (D20).
 printer (`export --kind tla`, `verify --with-tlc`), and the z3 encoding (`verify --prove`)
 all read the one value it returns. None of them derives the system from the model on its
 own: where `verify` reads the model again, it builds it through `TransitionSystem::build`: at
-other bounds (`cli/src/prove.rs::int_range`, `prove/mod.rs::mining_twin`), or, for a
+other bounds (`cli/src/prove.rs::int_range`, `prove/mod.rs::mining_twin`, `cli/src/verify/escalate.rs::same_system`), or, for a
 `refines(...)` block, at the run's bounds with the block's conditions (`core/refines.rs::Pair::build`,
 compared with the run's system by `core/refined.rs::Pair::same_checks`); or it reads which
 rules are marked `.lemma()` (`prove/mod.rs::lemma_invariants`) and what its report prints
