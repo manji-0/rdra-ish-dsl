@@ -143,6 +143,13 @@ each is safe:
   not a column followed by a stray `.`.
 - `colexpr`: `arithop` before `logical`; an arithmetic expression has `+`, `-` or `*` after its
   first operand, which no comparison does.
+- `annotation`'s `@default`: `call` before `IDENT`, so `@default(uuid())` is a call; a call needs
+  `(` after its word, which a plain `@default(x)` lacks.
+- `side`: the range `INT ".." …` before `"1"`, so `1..*` is a range; a bare `1` is not
+  followed by `..`.
+- `chain`: `arg` before the bare `actor` / `system`, so `actor::X` is a typed reference; a bare
+  kind word is followed by `,` or `)`, never `::`.
+
 - `formula`: the formula words are identifiers, distinct from each other, and each is followed by
   `(`.
 - `unchanged`'s own `.when(...)` is read before a property's chain, so a property `unchanged(..)`
@@ -560,7 +567,9 @@ print `ok`.
 ### S4: the printer is a right inverse of the parser
 
 **Claim.** For every AST `a` that `parse` returns without an error, `parse(format_ast(a))` returns
-no error and an AST equal to `a` up to source spans and the order of `bare_values`. `format_source`
+no error and an AST whose items equal `a`'s up to source spans and the order of
+`bare_values`; its comments are not compared here (the second sentence's test compares them
+sorted). `format_source`
 is idempotent on every input it accepts.
 
 The code departs from the first sentence on two inputs, which the generator below does not
@@ -582,11 +591,11 @@ nesting limit of S2 whenever the parsed one was. This is a reading; the evidence
 **Evidence.** D: `tests/roundtrip_generated.rs::every_generated_ast_prints_to_text_that_parses_back_to_it`
 (main only) generates 3,000 programs from a seeded generator, prints each with `format_ast`, parses it, and
 compares the ASTs. The test asserts that the generator reached every production in the list it
-checks: every item kind, both declaration bodies, `@per`, the enum and named column types, every annotation (`@soft_delete`, `@history`, `@tenant` and `@version` counted as one), both
+checks: every item kind, both declaration bodies, metadata clauses, `@per`, the enum and named column types, every annotation (`@soft_delete`, `@history`, `@tenant` and `@version` counted as one), both
 column-expression forms, every operand, every comparison operator and both memberships, `not`,
 `and` and `or`, both marks, every predicate-argument form, typed, dotted and plain references,
 chain calls with bare kind words, braces of one and of several entities ending an `.along`,
-kind words used as names, and all seven temporal formulas.
+kind words used as names, a randomly drawn identifier, and all seven temporal formulas.
 Two planted faults, run by hand, are caught: the printer writing `a or b` without parentheses
 (an AST that parses back as another one) and `predicate_arg` trying a plain reference before a
 transition (a printed transition that no longer parses). `tests/fmt_samples.rs::fmt_keeps_every_sample_the_same_model_and_is_idempotent`
