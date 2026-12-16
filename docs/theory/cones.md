@@ -1608,7 +1608,8 @@ the tests count one cone's cells and keep a cone below the budget, and none make
   the lifted last state (`LiftFault` when it no longer violates). Every lifted step, a `T` step and
   an `S` step alike, is checked against the unreduced cone's moves in every build (`is_move` over
   `plain_moves`), and a step that is not one is a `ReplayError`, reported as a fault, not a
-  counterexample (test `core/tests/reduce.rs::a_lifted_step_that_is_no_move_of_the_cone_is_a_replay_error`).
+  counterexample, except in the lift of a lasso from the `WF_vars(Next)` run on a reduced cone,
+  where it makes the candidate spurious (`Spurious::Fails`, A15) (test `core/tests/reduce.rs::a_lifted_step_that_is_no_move_of_the_cone_is_a_replay_error`).
   `lift`'s look-ups are checked too: an extended sub-lifecycle that does not rebuild to the one the reduction made is `Rebuilt`; a start with no class, or whose class holds no initial `S`
   state, or whose concrete `S` path up to `H` starts elsewhere, is `ReplayError::NotInitial`
   (test `core/tests/reduce.rs::a_lift_from_no_initial_state_is_a_replay_error`, a start with no class); a `T`
