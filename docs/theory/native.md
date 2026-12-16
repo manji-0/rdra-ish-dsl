@@ -746,7 +746,7 @@ BFS prints, unless its run passes the cap. A cone whose graph a later pass reads
 `Shared::decide_on` decides the safety cone on that system from the set, with every check
 holding and none vacuous and the set's certificate in place of the closure check
 (`ClosureSkip::Set`). A safety cone that no entity cone shares is decided the same way past
-`MOST_STATES` (`TransitionSystem::decide_past_bfs`), and at any count once its explicit run
+`MOST_STATES` (`TransitionSystem::decide_past_bfs`), and, when the engine's cost guard stopped it, at any count once its explicit run
 passes `COST_CAP`, as its own run, which reads the vacuity of its checks and of the cones it
 covers; within `MOST_STATES` and past 1,048,576 states its line prints the closure note an
 explicit run's line prints. A safety cone that may run up to symmetry
