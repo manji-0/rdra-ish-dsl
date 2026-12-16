@@ -20,7 +20,8 @@ The definitions follow [language-reference.md](../language-reference.md),
 [event-order.md](../design/event-order.md) and [counted-events.md](../design/counted-events.md).
 Where those notes leave a point open, the definition makes a choice, and a remark under the
 definition marks it. No definition is stated in terms of what a function of the code
-computes. Code appears only in **Implemented by** notes, which say where to look. Whether
+computes. Code is cited only as a pointer: in **Implemented by** notes, which say where to look, and
+beside sentences that say where the build enforces a definition or departs from it. Whether
 the code computes `T_β(M)` is a claim with evidence, not a definition: claim
 [I1](./claims.md#0-the-build) says that `TransitionSystem::build` returns `T_β(M, σ)`.
 
@@ -33,7 +34,7 @@ describes them); the errors found while the model loads, such as `ChoosesAndSets
 `crates/rdra-ish-core/src/diagnostics.rs::RdraError`. Which models are well-formed is the
 language's static semantics. This document does not restate it, and there it relies on those
 two lists in the code. For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. On an error found while the model loads, `check`, `states`, `verify` and `export` print it and stop before the build. On a build error, `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only, and a run under `--entity` defers an error no selected target's exact cone reads (D24).
+with an error, `T_β(M)` is undefined. On an error found while the model loads, `check`, `states`, `verify` and `export` print it and stop before the build. On a build error, `verify` and `export --kind tla` print the error and give no verdict (the other export kinds do not build `T_β(M)`); `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only, and a run under `--entity` defers an error no selected target's exact cone reads (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -46,8 +47,8 @@ derived from it (a cone, a reduced cone, a quotient), and they cite code where a
 printed.
 
 Code is cited by Rust path (`lifecycle::types::Bounds`) or as `file.rs::symbol`, with file
-paths relative to `crates/rdra-ish-core/src/lifecycle/` unless they start with `cli/`
-(`crates/rdra-ish-cli/`), as in the [claims inventory](./claims.md), or are paths from the
+paths relative to `crates/rdra-ish-core/src/lifecycle/` unless they start with `cli/` (`crates/rdra-ish-cli/`) or `core/`
+(`crates/rdra-ish-core/src/lifecycle/`), as in the [claims inventory](./claims.md), or are paths from the
 repository's root (`crates/`, `proofs/`). **Implemented by**
 notes are pointers, not statements.
 
@@ -143,8 +144,7 @@ variation column only such lines mention is read by nothing, and has no variable
 | a predicate reads `now` | `now`, one global component | `[m+1]` | always |
 
 A state is an assignment `s` of a domain value to every component. Some columns have no
-variable: a String column with no `@null`, a non-null Int-like column not read as a number,
-a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
+variable: a String column with no `@null`, a non-null Int-like column not read as a number, a variation column nothing names, a `@derived` column, a foreign-key column (the owner stands for it), and every column of a
 published entity. A rule, a condition or a property that compares a String or Int-like
 column with no variable is the build error `UnsupportedComparison`, and one that reads an
 arithmetic `@derived` column is `DerivedColumnRead`. A rule (`forbidden`, `invariant`,
