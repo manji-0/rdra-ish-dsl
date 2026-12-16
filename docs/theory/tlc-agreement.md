@@ -93,7 +93,7 @@ runs are read in two ways (`cli/src/tlc_output.rs`):
   violation counts even without its lasso), else `ok` when TLC exited successfully and
   printed its success line, else `tool_error`. The one exception is a safety cone the native
   checker counted past `TLC_CONE_STATES` (4,294,967,295, `MOST_STATES`), or one checked in
-  such a cone: it is `not decided` unless TLC printed a violation first and, in a run that ended, read its trace back (below).
+  such a cone: it is `not decided` unless TLC printed a violation first and, in a run that ended, read its trace back, and was not a several-worker run the count cuts the rerun of (below).
 - A whole-model run (`cli/src/verify/tlc.rs::run_whole`) that was killed at the time budget or the
   state cap gets `cli/src/tlc_output.rs::TlcRun::verdict` instead: decided when TLC had already printed its success
   line, or violations whose temporal ones all end in a lasso; otherwise `not decided`. A
@@ -564,7 +564,9 @@ safety cone the native checker counted past `TLC_CONE_STATES`, which only the sy
 decides, is not started, or is killed once the count comes (`run_cfg` polls it), and a cone
 checked in it (`covering`) does not run; either is `not decided (not run: ...)`. A TLC run that
 ended before the count came is read the same way at the end of the run
-(`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed, before the kill or in a run that ended, stands, as a counterexample the comparison reads, except in a run that ended and then failed to read the trace back (`readback_failed`, a `tool_error`), which on such a cone is `not decided`. A safety cone the native checker gives no
+(`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed, before the kill or in a run that ended, stands, as a counterexample the comparison reads, except in a run that ended and then failed to read the trace back (`readback_failed`, a `tool_error`), which on such a cone is `not decided`, and except a several-worker run's violation, whose
+one-worker rerun (`run_job`) the count can stop first: that cone is then `not decided` and the
+violation is lost (an open gap of claim T2). A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
 `--memory`, at `--max-states` or once every check failed, one run up to symmetry) has no bound,
 and neither has a property cone or a `stable`, `unchanged` or `precedes` run, whatever the
