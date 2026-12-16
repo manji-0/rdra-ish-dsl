@@ -842,7 +842,8 @@ bears on the test harness only: `verify --with-tlc` does not use batch JVMs.
   `Cone_P_Full` and `Cone_P_WF` runs. A larger cone and a property's whole-model run are
   processes from the start (`Route::Process`, `check_cone`).
 - **Fallback.** A job with no answer runs again as a process: the driver did not start, the JVM
-  ended under the job, or the job took over 300 s (`BATCH_LIMIT`). After three lost jobs in a
+  ended under the job, the driver reported that the job threw or gave an answer the caller does
+  not read (`Lost::Failed`), or the job took over 300 s (`BATCH_LIMIT`). After three lost jobs in a
   row every later job is a process. A JVM is replaced after 400 jobs, or when its jobs have
   left 8 threads behind (TLC 1.7.4 never shuts down the executor of a liveness
   counterexample).
@@ -890,7 +891,7 @@ the caught and timed-out mutants over the viable ones (all but `unviable`).
 - **The liveness ladder** (`.cargo/mutants.toml`): mutants of `cli/src/property_cone.rs`,
   `cli/src/verify/native.rs`, `core/cone.rs` and `core/explore/liveness.rs`
   (`cargo mutants --list` counts them), killed by the whole `engine_corpus` test with `tlc` and `z3` off
-  `PATH` (the workflow checks that they are gone). A mutant is caught only when a test of that binary fails: a stated
+  `PATH` (the workflow checks that they are gone). A mutant is caught only when a test of that binary fails, among them a stated
   verdict, a native check the corpus test makes without TLC (rule 3, a counterexample that fails
   its own check; rule 8, the plain run against the run up to symmetry), the capped-graph test, or
   the comparison of the reduced `_WF` decision with the unreduced one. The stated verdicts are the
@@ -1065,8 +1066,9 @@ the sections it cites, and carries the tag of the statements it rests on.
    own (`core/havoc.rs::TransitionSystem::havoc_faults`, `core/reduce/lemma6hyp.rs::TransitionSystem::lemma6_faults`), and the
    read and write sets that check shares with the choice remain common-mode.
    It shares the parser, `build_model`, the rule names, the transaction groups
-`crates/rdra-ish-core/src/tx.rs::infer_usecase_transactions` infers, the key facts `analysis::fk` writes, and D2's reading of which Int-typed
-   columns are numbers with the builder. This item and the next are the main residual risks
+`crates/rdra-ish-core/src/tx.rs::infer_usecase_transactions` infers, the key facts `analysis::fk` writes, D2's reading of which Int-typed
+   columns are numbers, and the slots and Int range per entity with the builder, and its
+   comparison reads a native state by its vars' names and `Domain`'s encoding. This item and the next are the main residual risks
    of all the theory documents.
 2. **A wrong verdict on any input no test ran [read; runtime].** (T8) Every trace the native
    checker prints, safety or liveness, plain, reduced or symmetric, replays through the step
