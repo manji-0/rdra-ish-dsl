@@ -361,9 +361,11 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
 (`ConePlan`: its system, reduced as the caller asked, its caps and its checks, compared with `==`)
 equals an earlier cone's takes that cone's run when that run was complete, taken side by side and
 not decided from the symbolic engine's set; the run is a function of the plan, so the cone gets
-the run its own would be (twin `Twin::SharedCone`). The quotients
+the run its own would be (twin `Twin::SharedCone`). The safety and property cones' quotients
   are reduced one at a time in target order (`cli/src/verify/jobs.rs`), so what the quotient
-  cache holds is the same on any job count. native-bfs-parallel.md, "The memory pool",
+  cache holds there is the same on any job count; the entity pass reduces side by side, but
+  there a run's result is the one it has alone in its room in cone order, which a cache hit or
+  an entry held beside it does not change (`reduce/cache.rs`). native-bfs-parallel.md, "The memory pool",
   argues the same for that rerun. The CLI's safety and property passes
   (`cli/src/verify/bfs.rs::bfs_cones`, the `crowded` flag of `Native` in
   `cli/src/verify/native.rs`) use the other test: `cli/src/verify/bfs.rs::crowded` is
