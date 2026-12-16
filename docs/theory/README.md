@@ -51,8 +51,9 @@ verifies:
   libraries it rests on (logos, chumsky), are S1 to S6 of [syntax.md](./syntax.md); the front
   end's are F1 to F6 of [frontend.md](./frontend.md).
 - **Paper arguments** that are sketches, not proofs: the nested case of the reduction (A8),
-  the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
-  [summary by evidence class](./claims.md#summary-by-evidence-class).
+  the per-construct argument for the TLA+ printer (T1), and every row whose Classes cell lists `P-sketch`
+  in the [claims inventory](./claims.md) (27 rows, counted in its
+  [summary by evidence class](./claims.md#summary-by-evidence-class)).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
   evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
 - **Kani** and the Rust compiler. Every build, release included, compiles with overflow

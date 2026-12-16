@@ -223,8 +223,9 @@ deep embedding, whose models name entities by index.
   move a row is read from `owner_bindings` and held by
   `analysis/integration_tests/per.rs::a_per_row_is_never_moved_by_an_implied_update`, not
   proved: the premise of `Deep.per_frame` (no step moves a row) rests on them. The Lean model
-  has no link writes, while `check` rejects a `links`, `relinks` or `unlinks` of `X` only on the
-  `@per` key; that such a write on another key leaves the `@per` key's owner alone is read from
+  has no link writes, while `check` rejects a `links`, `relinks` or `unlinks` of `X`
+  outright only on the `@per` key (on another key only in the step that creates a parent of `X`
+  or an earlier one, as `PerEntityMoved`); that such a write on another key leaves the `@per` key's owner alone is read from
   `lifecycle/build/links.rs::Builder::link_effects`.
 - **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
   path is not covered. A temporal property that compares a column with no variable, or two
