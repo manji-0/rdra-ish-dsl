@@ -207,8 +207,9 @@ which the builder puts on the action with the effect (`core/build/sets.rs::Build
 corpus case `z3_offset_at_the_top`). Steps 1 and 2, and step 3 per binding on unreduced
 cones, are also checked as graph equality on every sample cone that fits the comparison's
 cap, with edges compared with their params ([Sample comparison](#the-sample-comparison));
-step 3 on a reduced cone's class moves, which print no params, and step 4 are checked by
-action and by verdict comparison only.
+step 3 on a reduced cone's class moves, which print no params, and step 4 are not compared as
+graphs with params: they are checked by action and by verdict comparison, and by the checks of
+[The reduction, step by step](#the-reduction-step-by-step).
 
 ### Per-construct argument
 
@@ -550,7 +551,7 @@ and the counts are equal; a difference shows that T1 fails for this module, that
 missed or added states, or that a count was misread. Equal counts do not show equal graphs.
 
 **Every TLC trace replays [runtime].** `cli/src/verify/compare.rs::unreplayed` replays every trace of the TLC run
-each cone, property or whole-model job reports, whatever the native verdict (a safety cone's one-worker run and its reruns, or its several-worker run when the count stops the one-worker run; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran; a state model's run is read without its traces), and a job with one that does not replay prints
+each cone, property or whole-model job reports, whatever the native verdict (a safety cone's one-worker run and its reruns, or its several-worker run when that run is not run again on one worker or the count stops the one-worker run; of a property cone's runs the last, so not the cone's trace once `_Full` or `_WF` ran; a state model's run is read without its traces), and a job with one that does not replay prints
 `error[EngineDisagreement]` and ends `tool_error`.
 
 **Caps are asymmetric [read].** Native cone runs stop at `--max-states` or the memory limit,
@@ -565,7 +566,9 @@ decides, is not started, or is killed once the count comes (`run_cfg` polls it),
 checked in it (`covering`) does not run; either is `not decided (not run: ...)`. A TLC run that
 ended before the count came is read the same way at the end of the run
 (`Ran::past_cone_limit`), so the line does not depend on timing; a violation TLC printed, before the kill or in a run that ended, stands, as a counterexample the comparison reads, except in a run that ended and then failed to read the trace back (`readback_failed`, a `tool_error`), which on such a cone is `not decided`. A safety cone whose
-several-worker run printed a violation and ended is run again on one worker (`run_job`); when the
+several-worker run printed a violation and ended is run again on one worker (`run_job`), unless
+that run ran out of memory or the count had already come, when the several-worker run stands, read
+as above; when the
 count stops that rerun before it prints a violation, the several-worker run stands, its violation
 with it, and its line notes that the rerun stopped. A safety cone the native checker gives no
 count before TLC's cone runs end (one decided on its value classes, by its havoc systems, by a proof or by a covering cone, one stopped at
