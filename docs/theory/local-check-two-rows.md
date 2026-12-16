@@ -167,7 +167,7 @@ and vars, not the action list (`Local3Sound.lean::eval_T3`, `stepOf_T3`). ∎
 
 The encoding is `Core₁`'s `enc₁ = Local1Sound.lean::enc1`: `Core₀`'s `enc`, with each owner var
 at its row's encoded owner. The invariant is `Inv₁ = Local1Sound.lean::Inv1`: `Core₀`'s `Inv`,
-with one owner per key and every mandatory owner linked. Both read the model's entities and the
+with one owner per key, every mandatory owner linked, and the base owners on an absent row. Both read the model's entities and the
 built entities and vars only, so by R0 they are the same functions for `(M, T)` and for
 `(M3 M, T3 M T)`. In Lean the two are equal by definition; every lemma below that cites
 `Core₂ₐ` applies it to the split pair and reads the result on `(M, T)`.

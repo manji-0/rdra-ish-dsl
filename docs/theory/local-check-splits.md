@@ -410,7 +410,7 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
   earlier entities' built ids are not in step order, or that adds a param after them) fails the
   check, and is not passed wrongly.
 - **A created row carries no mark.** The model starts a created row without marks (D8,
-  `startRow`) before a step sets its own; the built `create` effect writes the existence var
+  `Semantics.lean::Act.post`) before a step sets its own; the built `create` effect writes the existence var
   alone (`Built.lean::TS.effStep`) and resets no run var, and a step that creates its row
   assigns that row its mark with no run guard on it (S5; `build/actions.rs`, `run_marks`). They agree because a create binds an
   absent slot and an absent row carries no mark (R1, `RunInvK`): a row with a mark has been
