@@ -682,8 +682,7 @@ columns of different domains or defaults (or a column of `L` with no variable fo
 with one), a key `.optional()` on one side only, a key of `H` with no matching key of `L` or
 several, a use case of `L` with a step and no map, and a name `H` does not have are errors before any state is
 explored, and so are the constructs the projection does not cover: a `drives` proposition,
-a split use case or an event in `H`, a read of `now` in either model, a mapped entity of `L`
-outside its lifecycle (one published to other models), a split use case of `L` mapped to a
+a split use case or an event in `H`, a read of `now` in either model, a mapped entity of `L` or of `H` outside its lifecycle (one published to other models), a split use case of `L` mapped to a
 step, a step mapped to a use case of `H` that writes no state, and a `.variant` or `.invariant`
 condition that reads no entity of `L`'s lifecycle.
 
