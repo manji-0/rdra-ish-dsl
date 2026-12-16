@@ -558,7 +558,8 @@ by `Local3Sound.lean::eval_T3` (in `bind_step3`).
   are used as proved there. The comparison of rows happens there: this chapter only shows that
   each two-row step is its two parts, on both sides.
 - **The model of the step, the dump, domains, order.** As in `Core₀`: the theorem is about
-  `TS.succ`, the Lean model of the explorer's step, not the Rust function; `ts_dump.rs` writes
+  `TS.succ` and `TS.inits`, the Lean model of the explorer's step and initial states, not the
+  Rust functions; `ts_dump.rs` writes
   what the built system holds; successors are compared as sets, and steps by action name,
   not by label (the label's second slot, `Label.slot2`, is not compared).
 - **The order of a two-row step.** The split puts the parent's part first. The built action
