@@ -729,8 +729,8 @@ gap is claims row [T5](./claims.md#d-agreement-with-tlc).
 
 `scripts/reduction-diff.py` (T9) generates models of three to five entities with chains,
 quantified guards, `.along`, a split use case, `chooses`, a timer, `after` assertions and
-properties, at 2 or 3 instances, and compares `verify --deny-undecided` reduced against
-unreduced. With `--with-tlc` both runs also run TLC, and a seed with
+properties, at 2 or 3 instances, and compares `verify --no-prove --deny-undecided` reduced against
+unreduced (no proof, so z3 does not decide a cone on either side). With `--with-tlc` both runs also run TLC, and a seed with
 `error[EngineDisagreement]` is listed as `disagreed`. In CI, a pull request runs the 522 seeds
 of `scripts/reduction-diff-pr-seeds.txt` without TLC, and main runs 45 fixed seeds with TLC,
 some at 3 instances (`.github/workflows/ci.yml`, the `formal-verify` job). The runs fail when they compare or
