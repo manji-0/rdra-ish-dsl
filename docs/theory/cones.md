@@ -2738,7 +2738,7 @@ memory limit, or a time budget.
 1. A state BFS admitted is a reachable state of `U`: BFS admits only initial states and successors of
    admitted states. So a safety violation found before the stop is a counterexample of `U`, with the
    same meaning (Theorems A1, A2, A28) as on a complete run.
-2. The stopped run yields no `ok` (a proof, B16, at the memory limit, or the value classes, A31, may still decide the
+2. The stopped run yields no `ok` (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the
 cone, and its line then says which): `cli/src/verify/bfs.rs::BfsCone::verdict` maps a `Capped` run with no violation of
    the whole system (`BfsCone::violations`) to `None` (`not decided`), and `decide_liveness` and `decide_liveness_reduced` return `Undecided` when the
    graph is incomplete and no counterexample was found.
@@ -2839,8 +2839,7 @@ and one the cap stops is dropped, after which the engine decides `C'` without th
 (`classes.rs::TransitionSystem::from_set_past_cost_cap`), or `C'` runs explicitly as when the
 engine could not count it. A retry that does not decide leaves the cone's verdict and line
 as they were. The TLA+ module of the cone stays the cone's own. Evidence beyond the proof: the
-`shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap, stored its states (was not
-decided from the symbolic set) and that the rewrite changes, the rewritten run to the same violated checks, the same end and, when the cone's run is
+`shadow` twin `value_classes` holds, on each cone whose plain run ended before a cap, stored its states (was not decided from the symbolic set), was not run to the end for a property on its system (`cli/src/verify/bfs.rs::bfs_cones`'s `partnered` run, which calls no twin) and that the rewrite changes, the rewritten run to the same violated checks, the same end and, when the cone's run is
 complete and both runs have the same form, at most the cone's states; and the five `classes_*` corpus cases. No test sends a retry past the
 cost cap: `FromSet::CostCap` and `from_set_past_cost_cap` are read from the code.
 
