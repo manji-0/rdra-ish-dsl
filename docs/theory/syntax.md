@@ -290,7 +290,7 @@ An expression that would pass the limit is a syntax error at the expression, so 
 - **C1 (combinators).** Each combinator the crate uses computes what its documentation says:
   `just`, `select!`, `then`, `ignore_then`, `then_ignore`, `or`, `choice`, `or_not`, `repeated`,
   `at_least`, `separated_by`, `allow_trailing`, `delimited_by`, `map`, `map_with_span`, `to`,
-  `try_map`, `validate`, `end`, `recursive`, and the recoveries `skip_then_retry_until` and
+  `try_map`, `validate`, `end`, `recursive`, `recover_with`, and the recoveries `skip_then_retry_until` and
   `skip_until`. Each panics only at the sites listed under (a) below.
   - The span handed to `map_with_span`, `try_map` or `validate` runs from the start of the first
     token the parser consumed to the end of the last one (chumsky's `Stream::span_since`).
@@ -656,7 +656,7 @@ deprecated would parse to the same rewritten call with a warning instead of an e
 the call is written in, and `parse_with_deprecations` replaces the call with the result and adds
 the error (or, for a deprecated form, the warning).
 
-**Evidence.** U: the unit tests of `removed.rs` (`transitions_with_the_column_first_names_the_rewrite`,
+**Evidence.** U: the unit tests of `removed.rs` (among them `transitions_with_the_column_first_names_the_rewrite`,
 `sets_with_an_entity_argument_names_the_rewrite`, `a_call_in_two_removed_forms_names_both_and_the_line_that_loads`,
 `by_that_picks_a_key_names_the_role_to_write`, `a_legacy_predicate_is_kept_in_its_rewritten_form`,
 `only_a_predicate_rewrite_can_be_deprecated`). Since no form is deprecated at this commit, the
