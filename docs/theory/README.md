@@ -134,8 +134,8 @@ documents arrive at them from their own side.
    `core/prove/encode/step_tv.rs`, B16). That shows no formula of K false on a state those checks read,
    under their caps. At one instance per entity K is also held inductive on every state where it holds,
    reached or not, where the enumeration of `core/prove/encode/inductive_tv.rs` runs (an unreduced system of at
-   most 2^16 initial states), finishes under its cap and finds no move that escapes the encoding. Past one instance it does not show K inductive: a `proved` that is wrong only at more
-   rows than one instance, or at one instance where the enumeration did not run or finish or met an escape, still rests on z3's
+   most 2^16 initial states), finishes under its cap, and finds no move that escapes the encoding and no candidate it leaves open (`Inductive::closed`). Past one instance it does not show K inductive: a `proved` that is wrong only at more
+   rows than one instance, or at one instance where the enumeration did not run or finish, met an escape or left a candidate open, still rests on z3's
    `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
    read from a complete run of a safety cone or of its value-classes rewrite, plain or reduced and not up to symmetry, of at most 2^20 states and
    2^24 moves, is: every such run of `verify` holds its stored states to a closure check that reads neither

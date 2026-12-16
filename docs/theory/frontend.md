@@ -117,7 +117,7 @@ a property that compares two Int columns of which nothing else reads one as a nu
 
 **Claim.** An error-free model with `entity X @per(P)` builds the system of the model that
 spells out its expansion ([semantics.md, "Entities per parent"](./semantics.md#per)): the
-`none "Not issued"` value and `@default(none)` on `status`, and `relate(X, P, 1:1)` after the
+`none "Not issued"` value in front of `status`'s values with `@default(none)` (or, when `X` declares no `status`, `status: Enum(none "Not issued", issued "Issued") @default(none)`), and `relate(X, P, 1:1)` after the
 declaration. In every reachable state of it each parent slot `p` has exactly one present
 `X` row that names it, the row of slot `p`.
 
@@ -147,7 +147,7 @@ that does not. An `N:1` planted by hand in place of `1:1` fails the first two an
 the tests of `analysis/integration_tests/per.rs` hold, against hand-written expectations, the
 errors of `analysis/per.rs::check` (a create or delete of the `@per` entity, a row moved to
 another parent, the same move implied by a `transitions`, `sets`, `chooses` or an invoked API;
-`check` rejects a `drives` the same way, which no test writes) and the expansion's `none` value and `1:1` key:
+`check` rejects a `drives`, and a link on another key, the same way, which no test writes) and the expansion's `none` value and `1:1` key:
 `analysis/integration_tests/per.rs::a_per_entity_is_neither_created_nor_deleted`,
 `::a_per_row_is_never_moved_to_another_parent`, `::a_per_row_is_never_moved_by_an_implied_update`
 and `::per_adds_none_to_the_declared_status_and_a_one_to_one_key`.
