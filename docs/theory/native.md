@@ -99,7 +99,8 @@ on an unreduced system, from D13's definition (the bindings `bindings` lists, wa
 each parameter's `candidate_slots`, `pre_guards_hold`, `successors`)
 rather than the guard plans; an initial state or a successor the run does not hold, or a state
 stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry, no
-cone decided from a symbolic set, and no other run: not the rounds of `targets.rs::recheck_on`,
+cone decided from a symbolic set, and no other run: not the runs of a cone's havoc systems
+under `--havoc-split`, the rounds of `targets.rs::recheck_on`,
 a run made for a property, or the bound escalation's runs. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is held in as many bits as it needs,
@@ -173,7 +174,8 @@ past a full group. hashbrown's table, the one release builds keep (`Index::Local
 harness. Every growth of either table, in every build, holds the table it built to the
 indices it was to refile (`explore/table.rs::check_grown`, called from `Writer::insert` and
 `explore/arena.rs::grown_in_store_order`): it must hold `len` indices summing to that of `0..len`, so
-an index left out stops the run as a tool error at that growth. It is one pass over buckets the
+a growth that leaves an index out stops the run as a tool error there, unless it also files
+others twice with the same count and sum. It is one pass over buckets the
 growth has just written. A debug or `shadow` build also holds the table to its store once a run's
 last state is admitted (`Seen::check_rows`): each stored row is found, under the hash of its
 packed bytes, at its own index. A lost row is found nowhere, and a state stored twice, which is
@@ -272,7 +274,8 @@ finding open) on a stopped graph unless it found a violation in the part explore
 no violation and the run is not complete, N8 by the `complete` guard of `answer_targets`, N14 by
 `Progress::NotDecided`, N9 by N10. The CLI maps that to `not decided`
 (`cli/src/verify/end.rs::End::result`: with no failure and no tool error, a capped,
-undecided or denied-unproved finding makes the result `RunResult::NotDecided`). A stopped
+undecided or denied-unproved finding, or a lemma no cone checked and the proof left unproved,
+makes the result `RunResult::NotDecided`). A stopped
 run's safety counterexamples are paths of `G`, hence traces of `T`, and its liveness
 counterexamples are those of `T` by N10. ∎ The step not derived is that every reader takes
 one of those paths, which is read from the code. The time budget (`Caps::deadline`, read
