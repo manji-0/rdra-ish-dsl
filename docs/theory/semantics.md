@@ -33,7 +33,7 @@ describes them); the errors found while the model loads, such as `ChoosesAndSets
 `crates/rdra-ish-core/src/diagnostics.rs::RdraError`. Which models are well-formed is the
 language's static semantics. This document does not restate it, and there it relies on those
 two lists in the code. For a pair `(M, β)`
-with an error, `T_β(M)` is undefined. `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only, and a run under `--entity` defers an error no selected target's exact cone reads (D24).
+with an error, `T_β(M)` is undefined. On an error found while the model loads, `check`, `states`, `verify` and `export` print it and stop before the build. On a build error, `verify` and `export` print the error and give no verdict; `check` and `states` print it and still report what they find on the system the build returned, which is no `T_β(M)`; `states` prints an entity's errors under it in its table and on stderr in its csv format, and exits with a failure. `states --screen` and `--screens` print the build's errors on stderr and exit with a failure before they project anything (`cli/src/states.rs::run_screens`). A run under a scope that leaves use cases out sees the errors of the scoped build only, and a run under `--entity` defers an error no selected target's exact cone reads (D24).
 
 A `refines(...)` block contributes nothing to `T_β(M)`: it relates `M` to another model, and
 [refinement.md](./refinement.md#the-implementation) gives it its meaning, a projection of
@@ -619,7 +619,8 @@ not reported as an error (`select.rs::select`, claim [B2](./claims.md#b-theorem-
 prints verdicts, `in the selected scope`, although the whole build at `β` reports that error and
 this document defines no `T_β(M)`; claim B2 argues that such an error alters no action those
 cones keep. The range of
-`--int-range-max` a proof under a scope prints is likewise that of the scoped build's errors
+`--int-range-max` a proof under a scope prints is likewise that of the scoped build's errors, and holds
+only bounds whose build defers the errors the run's defers
 (`cli/src/prove.rs::int_range` builds at the run's scope), so it can hold a bound at which
 the whole model does not build.
 
