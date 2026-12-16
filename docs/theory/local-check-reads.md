@@ -36,10 +36,13 @@ update or a delete, the created row for a create. For a row `x` at slot `j`, wri
 
 where `N_q(j, x)` is `State.linkedCount s q j x` (`Semantics.lean::State.linkedCount`): the
 number of present rows `y` of entity `q.ent` in `s` with `q.body(y)` that are linked, which is
-`y.owners[kk] = some j` for `q.linked = down kk` and always for `q.linked = every`. `Count.ok`
+`y.owners[kk] = some j` for `q.linked = down kk` and always for `q.linked = every`
+(`State.linkedCount` also has `up kk`, which compares the reading row's owner with `y`'s slot;
+R1 leaves it out of `Core₂ₐ`). `Count.ok`
 (`Semantics.lean::Count.ok`) tests at least one (`has`), zero (`none`), or a bound
 (`atLeast n`, `atMost n`, `exactly n`). `Model.readHolds` (`Semantics.lean::Model.readHolds`)
-reads `ρ` as follows ([semantics.md, D5 and D6](./semantics.md#d5)):
+reads `ρ` at the places `Core₂ₐ` admits as follows (it also reads `other` and `.along(...)`,
+which R1 leaves out) ([semantics.md, D5 and D6](./semantics.md#d5)):
 
 - `param`: `ok_ρ(k, x₀)`;
 - `parent kk`: the owner `o = x₀.owners[kk]`; false if `o = none`; if `o = some p`, the row
@@ -364,7 +367,7 @@ neither at `param` nor on an `.along(...)` path reads of `x₀` only its owners
 
 *Proof.* By the definitions in [The objects](#the-objects): the link `down kk` reads the counted
 row's owners and `every` reads nothing; `parent` reads `x₀.owners`, `child` reads the slot `k` and
-rows of `s`, and `free` reads rows of `s` only. ∎
+rows of `s`, `free` reads rows of `s` only, and `other` reads only the other row it is given. ∎
 
 **Lemma V3 (post split).** For an action `a` of `M` on an entity `e`, a slot `k`, owners `os`,
 and any copy reader: the rows `Act.post` leaves for `a` from `s.row i k`, with `holds` the
