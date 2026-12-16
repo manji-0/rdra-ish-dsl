@@ -363,8 +363,8 @@ neither at `param` nor on an `.along(...)` path reads of `x₀` only its owners
 (`readHolds_owners`).
 
 *Proof.* By the definitions in [The objects](#the-objects): the link `down kk` reads the counted
-row's owners and `every` reads nothing; `parent` reads `x₀.owners`, and `child` and `free` read
-the slot `k` and rows of `s`. ∎
+row's owners and `every` reads nothing; `parent` reads `x₀.owners`, `child` reads the slot `k` and
+rows of `s`, and `free` reads rows of `s` only. ∎
 
 **Lemma V3 (post split).** For an action `a` of `M` on an entity `e`, a slot `k`, owners `os`,
 and any copy reader: the rows `Act.post` leaves for `a` from `s.row i k`, with `holds` the
