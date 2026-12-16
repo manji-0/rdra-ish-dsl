@@ -635,8 +635,8 @@ compares; what the test shows when it passes is [test].
   `sym_lift_compose`, `sym_relink_loop`);
   `--int-range-max` in five cases (5, 6 or 7 in four `z3_` cases, 255 in
   `width_nullable_int_top`). The `bfs=` runs at 1, 3 and 4 instances run TLC beside BFS too.
-- **Compares.** Each engine against the hand-written header, rules 1 to 3 against TLC,
-  rule 8 against the symmetric native run.
+- **Compares.** Each engine against the hand-written header, rules 1 to 3 against TLC, rules 4,
+  5 and 9 z3 against BFS, and rule 8 against the symmetric native run.
 - **Detects.** The header is the only check of common-mode code outside the reference
   interpreter's subset: the planted-bug table of
   [What the corpus catches](../engine-agreement.md#what-the-corpus-catches) records two
@@ -728,7 +728,7 @@ gap is claims row [T5](./claims.md#d-agreement-with-tlc).
 ### Random models
 
 `scripts/reduction-diff.py` (T9) generates models of three to five entities with chains,
-quantified guards, `.along`, a split use case, `chooses`, a timer, `after` assertions and
+quantified guards, `.along`, a split use case, `chooses`, a timer, events (`raises` and `triggers`), `after` assertions and
 properties, at 2 or 3 instances, and compares `verify --no-prove --deny-undecided` reduced against
 unreduced (no proof, so z3 does not decide a cone on either side). With `--with-tlc` both runs also run TLC, and a seed with
 `error[EngineDisagreement]` is listed as `disagreed`. In CI, a pull request runs the 522 seeds
@@ -850,8 +850,8 @@ bears on the test harness only: `verify --with-tlc` does not use batch JVMs.
 - **Comparison (T11).** `RDRA_TLC_BATCH=both` runs each batch-routed job in a batch JVM and
   then as a process with the fingerprint and seed the first run drew (`-fp`, `-seed`), and
   fails on any difference in exit status, log, parsed run, invariant scan, or dumped graph
-  (`assert_same_run`), apart from timestamps, timings, process ids, temp paths, timer output,
-  and the heap size. A job routed to a process from the start is never compared this way.
+  (`assert_same_run`), apart from the JVM's own first line (`Picked up JAVA_TOOL_OPTIONS:`), timestamps, timings,
+  process ids, temp paths, timer output, and the heap size. A job routed to a process from the start is never compared this way.
   `RDRA_TLC_BATCH=twice` compares two process runs the same way, and `RDRA_TLC_BATCH=0` runs
   every job as a process. The `#[ignore]`d `recorded_tlc_runs_are_the_same_in_a_batch_jvm`
   replays recorded `verify` runs the same way, by hand.
@@ -1044,7 +1044,10 @@ the sections it cites, and carries the tag of the statements it rests on.
    per pull request and 200 random models on main.
 
    Its discrimination is tested: `core/tests/reference/plants.rs` plants builder faults
-   (an initial value, a dropped guard, a count off by one, a negated or renamed rule) and
+   (an initial value, a guard dropped within two steps or past them, a dropped delete guard, an
+   owner started at its own index, a created child under the wrong parent, a step on a child of
+   another parent, a count off by one, a quantifier over unlinked rows, and a rule negated, made
+   true or renamed) and
    requires the probe or `certify` to report each.
 
    What it leaves to the `expect` lines: every construct outside the subset
