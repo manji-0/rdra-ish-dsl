@@ -319,12 +319,27 @@ fn run_job(
             {
                 return Ok(ran);
             }
-            ("1", ran.cost)
+            ("1", Some(ran))
         }
-        _ => (workers, Cost::default()),
+        _ => (workers, None),
     };
     let mut ran = run_cfg(tlc, dir, &job.module, heap, &cfg, workers, safety, over)?;
-    ran.cost = first.then(ran.cost);
+    if let Some(mut first) = first {
+        // The native count came past the limit before the rerun printed a violation: the
+        // violation the first run printed, in a run that ended, stands.
+        let cut = (ran.decision.verdict() != Some(Outcome::Counterexample))
+            .then(over)
+            .flatten();
+        if let (Some(states), Some(Outcome::Counterexample)) = (cut, first.decision.verdict()) {
+            first.notes.push(format!(
+                "the rerun on 1 worker stopped once the native checker counted {states} states, over TLC's limit of {} for a cone",
+                cone_states_limit()
+            ));
+            first.cost = first.cost.then(ran.cost);
+            return Ok(first);
+        }
+        ran.cost = first.cost.then(ran.cost);
+    }
     match &job.kind {
         JobKind::Cone(cs) => {
             let mut reruns = 0;
@@ -1167,6 +1182,86 @@ mod fault_tests {
                 cone_states_limit(),
                 ran.cost.secs
             )
+        );
+    }
+
+    /// A safety cone's run on several workers that ended with a violation keeps it when the
+    /// native count comes past the limit during the rerun on one worker, before that rerun
+    /// printed one: a violation of a run that ended stands, whenever the count comes. The
+    /// stand-in TLC prints a violation and exits on several workers; on one it marks that it
+    /// started and waits, and the count comes once the mark is there.
+    #[cfg(unix)]
+    #[test]
+    fn a_violation_of_an_ended_run_stands_when_the_limit_cuts_the_rerun() {
+        use super::super::jobs::ConeSystem;
+        use rdra_ish_core::lifecycle::{Bounds, Scope, Target};
+        use rdra_ish_core::load_project;
+        use std::collections::BTreeMap;
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let model = load_project(
+            &[root.join("samples/formal-verification/check_met.rdra")],
+            None,
+        )
+        .expect("load check_met")
+        .model;
+        let ts = TransitionSystem::build(&model, Bounds::VERIFY, &Scope::ALL).ts;
+        let cone = ConeSystem {
+            cone: ts.target_cone(Target::Invariant(0)),
+            targets: vec![Target::Invariant(0)],
+            names: tla::print(&ts, PrintMode::Safety, "Cone_P").names,
+            system: ts.clone(),
+            steps: BTreeMap::new(),
+            havoc: None,
+        };
+        let job = Job {
+            module: "Cone_P".to_string(),
+            tla: String::new(),
+            cfg: String::new(),
+            checks: vec!["Inv".to_string()],
+            kind: JobKind::Cone(Box::new(cone)),
+            faults: Vec::new(),
+        };
+        let dir = std::env::temp_dir().join(format!("rdra-ish-cut-rerun-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("a temp dir");
+        let fake = dir.join("tlc");
+        fs::write(
+            &fake,
+            "#!/bin/sh\n\
+             if [ \"$2\" = 1 ]; then touch rerun; exec sleep 60; fi\n\
+             echo 'Error: Invariant Inv is violated.'\n\
+             echo 'Error: The behavior up to this point is:'\n\
+             echo 'State 1: <Initial predicate>'\n\
+             echo '/\\ x = 1'\n\
+             echo ''\n\
+             exit 12\n",
+        )
+        .expect("a stand-in tlc");
+        fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).expect("executable");
+        let tlc = Tlc::launcher(fake);
+        let mark = dir.join("rerun");
+        let over = || mark.exists().then_some(500);
+        let start = Instant::now();
+        let ran = run_job(&tlc, &dir, &Modules::default(), &job, ("4", 1 << 30), &over)
+            .expect("the stand-in starts");
+        let rerun = mark.exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(rerun, "the cone was not rerun on one worker");
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "the rerun was not killed"
+        );
+        let ran = ran.past_cone_limit(&job, Some(500), None);
+        assert_eq!(ran.decision.verdict(), Some(Outcome::Counterexample));
+        assert_eq!(
+            ran.run.violated_names(),
+            BTreeSet::from(["Inv".to_string()])
+        );
+        let line = ran.line("Cone_P", &job.checks);
+        assert!(
+            line.starts_with("Cone_P [Inv]: counterexample (the rerun on 1 worker stopped once the native checker counted 500 states"),
+            "{line}"
         );
     }
 }
