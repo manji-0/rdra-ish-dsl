@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `fe4f154c`.
 
 This document proves, in prose, the soundness theorem of the local check
 (`proofs/lean/RdraIsh/Deep/Local.lean::check`, `LocalInit.lean::check_sound`), the check
@@ -203,7 +203,8 @@ action `a` on entity `i` (index `j`) and each slot `k` in `Act.slots a s`, the s
 `Model.succActs`, `a.other = none`, so the action's successors are, for `k ∈ a.slots s`: none
 when `a` deletes and `Model.deleteOk s i k` fails, which never happens as no entity has a key;
 for each owner choice, of which there is one, `[]`, as `i` has no keys
-(`Act.ownerChoices` is a product over the keys); the rows of `Act.post` with
+(`Act.ownerChoices` is a product over the keys for a create, and the base owners, one per
+key, otherwise); the rows of `Act.post` with
 `holds = Model.guardHolds s i k none`. Every read of a guard of `a` is at `place = param` with
 no quantifier (C1), and `Model.readHolds` then evaluates the read's body on the row it is
 given, so `Model.guardHolds s i k none x g = rowHolds x g`. The copy reader `Model.parentVal` is
@@ -288,16 +289,17 @@ list per model entity (`length_reach`).
 
 ## What the proof assumes
 
-- **The model of the step.** The theorem is about `TS.succ`, the Lean model of the explorer's
-  step (`Built.lean`), not the Rust function. That they agree is tested, not proved:
-  `deep-compile-check` replays every dumped system without a clock with `TS.succ` and requires
+- **The model of the step.** The theorem is about `TS.succ` and `TS.inits`, the Lean model of the
+  explorer's step and initial states (`Built.lean`), not the Rust functions. That they agree is
+  tested, not proved: `deep-compile-check` replays every dumped system without a clock from
+  `TS.inits` with `TS.succ` and requires
   the builder's own counts of states and of distinct labelled edges.
 - **The dump.** `ts_dump.rs` writes what the built `TransitionSystem` holds; it renames ids to
   indices and drops what the step does not read, among it sites, the reasons of guards, and the
   forms of a choice of numbers and of an addition that do not depend on the bounds
   (the `numbers` of a `types.rs::Effect::Choose` and the `offset` of an `Effect::Transition`;
   the step reads their expansions at the bounds).
-- **Domains.** The value written by a literal assignment or a choice is taken as written: the
+- **Domains.** The value written by a literal assignment, a transition or a choice is taken as written: the
   built domain's size is not checked against it. C8 compares the written values with the
   encodings of the model's, which lie in the domains by C9, so an out-of-domain value would make
   C8 fail. For an Int column this reads the built Int range as `0..β.intMax`: the check does

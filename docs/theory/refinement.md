@@ -2,7 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `fe4f154c`.
 
 This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
@@ -58,8 +58,10 @@ declares `a` a stutter.
 - (R-step) for every step `s →a t` of `L`, `f(s) →_{g a} f(t)` in `H`: a step by `b` when
   `g a = some b`, and `f(t) = f(s)` when `g a = none`.
 
-`L ⊑ʳ_{f,g} H` (`RefinesReach`) asks (R-step) only for `s ∈ Reach(L)`. A checker can only
-establish this weaker form, so every theorem below assumes it. `Refines.toReach` gives it
+`L ⊑ʳ_{f,g} H` (`RefinesReach`) asks (R-step) only for `s ∈ Reach(L)`. A search of `L` reads
+reachable states only, so it establishes only this weaker form; every result below that
+assumes a refinement, but the first half of R5, assumes only this one, and R6, P1 and O2
+conclude it. `Refines.toReach` gives it
 from the strong form.
 
 **Runs.** A run of `M` is a pair `(ρ, ℓ)` of a sequence of states `ρ : ℕ → S` and a sequence
@@ -461,7 +463,7 @@ variables and the delta's, and each of its actions is inherited from `H`, commit
 `H`, or writes only the delta (D2 to D4 and D11 of the
 [layered-lifecycles design](../design/layered-lifecycles.md#decisions)). This section proves that an
 `L` whose actions have those roles refines `H` under the projection onto `H`'s variables when
-one condition holds: on the reachable states, a commit step is enabled only where the use case
+its initial states project into `H`'s and one condition on the steps holds: on the reachable states, a commit step is enabled only where the use case
 it commits is. The roles (Definition O) are hypotheses of the theorems, and the Rust code does
 not guarantee them. D4 is a syntactic check over the nine predicates that write a column or a
 row, and a use case of `H` that `H` has no action for is a stutter of `L`, whatever it writes
@@ -545,16 +547,16 @@ every action of `L` meets Definition O, then `L ⊑ʳ_{π,g} H` if and only if `
 *Proof.* O4 gives (C) for `Reach(L)`. Conversely `Reach(L)` is closed under every action and
 holds `I_L`, so O2 applies with it. ∎
 
-So (C) on an inductive `I` is sufficient, and on `Reach(L)` it is exact: for an overlay, the
-refinement holds exactly when the commits' guards imply the guards of the use cases they
+So, for an overlay whose initial states project into `H`'s, (C) on an inductive `I` that holds
+`I_L` is sufficient, and on `Reach(L)` it is exact: the refinement holds exactly when the commits' guards imply the guards of the use cases they
 commit, on the reachable states. A checker needs one implication of guards per commit, on the
 states of an invariant it can establish.
 
 **What the condition rules out** (`RefinementOverlayExample.lean`). Let `H` have a session
 (out, signed in) and a post (draft, published), with `publish` enabled only while signed in.
-Let `L` add a request flag and the actions `send` (a stutter, enabled while signed in, that
-sets the flag) and `handle` (a commit of `publish`, enabled while the flag is set, that
-publishes). Every action meets Definition O, and the effect of `handle` is `publish`'s. The
+Let `L` add a request flag and the actions `send` (a stutter, enabled while signed in and the
+flag is clear, that sets the flag) and `handle` (a commit of `publish`, enabled while the flag
+is set, that publishes and clears the flag). Every action meets Definition O, and the effect of `handle` is `publish`'s. The
 session can end between the two steps (`signIn`, `send`, `signOut`, `handle`), so `handle` is
 enabled where `publish` is not, and `RefinementOverlayExample.lean::toctou_not_refines` shows `L` does not refine `H`: a check
 made at the send and not at the commit does not carry. With the session read again in
@@ -598,7 +600,7 @@ In the table, `L ⊑` is `L ⊑ʳ_{f,g} H`.
 | `□(p ⇒ ◇q)` under `WF_vars(Next)` | under `WF_vars(Next)` of `L` | the above, and `L` deadlocks only where `H` does | R15′ |
 | `□(p ⇒ ◇q)` under `Fair_P` | not without an argument that `f` carries `L`'s fairness to `H`'s | `L ⊑` and that argument | R13 |
 | `can_reach(g)` (D22) | **no** | | `RefinementExample.lean::lost_canReach` |
-| deadlock freedom | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves, against that `H` given a step `true → false` (by reading) |
+| deadlock freedom (no reachable state without a step to another state, as in R15; not D25's deadlock finding) | **no** in general; R1 gives it when `H` is deadlock-free and `L` deadlocks only where `H` does (not stated in Lean) | | the `L` of `RefinementExample.lean::lost_canReach`, stuck where its image moves, against that `H` given a step `true → false` (by reading) |
 
 **`can_reach` does not transfer** (`RefinementExample.lean::lost_canReach`). Let `L` have one
 state and no steps, and `H` two states `false → true`, `f` constant `false`. `L ⊑_{f,g} H`
@@ -674,11 +676,13 @@ an entity's existence its entity's existence, a column the column `.maps` names,
 between the two entities `L`'s rows are read from, with the same role. That is Definition P's
 `ι` and `π(s) = s ∘ ι` (`Pair::project`); `L`'s other variables are dropped. A column of `H`
 with no variable (one nothing reads or writes) holds its base value in every state of `H`,
-and needs no map. A variable of `H` nothing maps, two columns of different domains, a use case
-of `L` with a step and no map, and a name `H` does not have are errors before any state is
+and needs no map. Either model's lifecycle not building, a variable of `H` nothing maps or that
+two names map, a column of `L` mapped into an entity of `H` that another entity maps, two
+columns of different domains or defaults (or a column of `L` with no variable for one of `H`
+with one), a key `.optional()` on one side only, a key of `H` with no matching key of `L` or
+several, a use case of `L` with a step and no map, and a name `H` does not have are errors before any state is
 explored, and so are the constructs the projection does not cover: a `drives` proposition,
-a split use case or an event in `H`, a read of `now` in either model, a mapped entity of `L`
-outside its lifecycle (one published to other models), a split use case of `L` mapped to a
+a split use case or an event in `H`, a read of `now` in either model, a mapped entity of `L` or of `H` outside its lifecycle (one published to other models), a split use case of `L` mapped to a
 step, a step mapped to a use case of `H` that writes no state, and a `.variant` or `.invariant`
 condition that reads no entity of `L`'s lifecycle.
 
@@ -697,10 +701,12 @@ these use cases and counts their steps. The write set is P2's frame: the success
 it as it writes (claims A1 and B6).
 
 **A failure (R4).** For the first failing move of each action of `L`, `refines` prints the
-trace of `L` from an initial state to the move's source and the move, the image of that trace
-in `H` (its mapped use cases with the stutters removed, the trace of Theorem R4) and the state
-it reaches, what the move does to the image, and what the use case of `H` does from there, or
-that it is not enabled there.
+trace of `L` from an initial state to the move's source and the move. When no step of that
+trace fails, it prints the image of the trace in `H` (its mapped use cases with the stutters
+removed, the trace of Theorem R4) and the state it reaches; when one does, it names the first
+failing step, says the trace has no image in `H`, and prints the image of the move's source
+alone. Then it prints what the move does to the image, and what the use case of `H` does from
+there, or that it is not enabled there.
 
 **The transfer (R2, R3a).** After a passing check, `refines` decides `H`'s own checks and
 reports which of them hold of `L` (`core/refines.rs::Pair::transfer`; `--no-transfer` skips
@@ -781,8 +787,8 @@ run is then the run of a model without the block, its output byte for byte.
   Nothing else is the same as anything: an `after` assertion reads the rows its step binds,
   and the refinement matches a step of `L` with a step of `H` by its image, not by those rows
   (and R3a says nothing of a step of `L` that leaves the image unchanged, where D17 checks
-  `L`'s); a rule the keys add, a rule over two entities, a quantifier and a `@check` are not
-  compared yet; and a `can_reach` does not transfer.
+  `L`'s); a rule the keys or a `@unique` add, a rule over two entities, a quantifier, a `@check`
+  and a counted event's overflow rule are not compared yet; and a `can_reach` does not transfer.
 - *When the refinement decides it.* The run is a whole one (no `--entity`, `--buc`, `--without-usecase`, `--without-buc` or `--actor`), the
   block's mapping builds at `verify`'s bounds, with `H` built at the bounds `refines` builds it
   at for them (each entity at the slots of the entity of `L` it is read from), and the
@@ -807,8 +813,10 @@ run is then the run of a model without the block, its output byte for byte.
   the form `verify` decides it.
 - *What `verify` prints.* The plan says what the block decided:
   `refines: <H>: the refinement is established by the search (R6a) at these bounds; <n> of the
-  <m> checks of this model that are its checks read through the mapping hold there, ...`, or,
-  when it decides nothing, `refines: <H>: <why>, so each check of this model is checked here`.
+  <m> checks of this model that are its checks read through the mapping hold there, ...`, or, when it establishes no refinement or no check of this model is one of `H`'s read
+  through the mapping, `refines: <H>: <why>, so each check of this model is checked here` (with
+  a refinement established and none of the compared checks holding on `H`, the first form with
+  `0 of the <m>`).
   Each check it decides is printed, before `result:`, as
   `transferred: <name>: ok (by refinement: <check of H> on <H>, R2)` (or `R3`, `R4a`, `R15′`).
 - *TLC and the engine comparison.* A check left to the refinement leaves the run before its
@@ -970,10 +978,10 @@ the match holds only where the room does: the match admits no step `H` lacks the
 *Translation validation.* The lifting stands between two encodings, so its output is held
 to the native semantics (`prove/refine.rs::validate`). On the moves of a search of `L` at the run's
 bounds, up to 20,000 of them (`MOVE_CAP`; 1,000,000, `DEEP_MOVE_CAP`, in a test build of `rdra-ish-core` or under
-`RDRA_ISH_CHECK_LEMMAS=1`, which CI's `formal-verify` sets; the output says `(capped)` past it), and on every move
-from every state of `L` at those bounds (reached or not, absent rows at base) where `K` holds,
-when `L` has at most 200,000 such states with or without `K` (`refines.rs::UNIVERSE_TV`; the
-output says when they are too many to read), read by the encoding's ground evaluator: where the lifted match of a
+`RDRA_ISH_CHECK_LEMMAS=1`, which CI's `formal-verify` sets; the output says `(capped)` past it), and, once the invariant is proved inductive, on every move from every state of `L` at those
+bounds (reached or not, absent rows at base) where `K` holds, when `L` has at most 200,000 such
+states with or without `K` (`refines.rs::UNIVERSE_TV`; otherwise the output says those states
+were not read), read by the encoding's ground evaluator: where the lifted match of a
 mapped action holds, `H`'s own successor function must have the step from `π(s)` to `π(t)`;
 the lifted "image unchanged" of a stutter must agree with `π(t) = π(s)`; where `H`'s lifted
 initial facts hold on an initial state of `L`, its image must be initial in `H`. `H`'s own
@@ -988,7 +996,7 @@ search, then transfer nothing.
 
 *Without z3*, or with `--bounded`, the same conditions are checked at the bounds on every
 state of `L` that meets `I` and whose absent rows hold base values, enumerated without a search
-(`refines.rs::Pair::check_bounded`; deleted rows keep base columns and any key): that is R6
+(`refines.rs::Pair::check_bounded`; deleted rows keep base columns, and their keys and marks take any value): that is R6
 with that set at those bounds, and the output says so. When `L` has more than two million
 states with absent rows at base, meeting `I` or not (`cli/src/refines_cmd.rs::BOUNDED_CAP`), it decides nothing
 (`RefinesUndecided`).
@@ -998,7 +1006,9 @@ invariant (R6), with z3, for any number of rows at Int 0..m`, `... on its states
 bounds, without a search and without z3`, or `... by the search (R6a) at these bounds`.
 
 *For any number of rows.* With the refinement by the invariant and z3, `refines` also asks
-`prove` for `H`'s state rules, and a rule it proves (for any number of rows) is printed
+`prove` for `H`'s state rules, passing those `H`'s search breaks as refuted
+(`cli/src/refines_cmd.rs::any_rows`), so a rule the search finds holding or leaves undecided at a
+cap can be proved; a rule it proves (for any number of rows) is printed
 `transferred: <name>: holds on every reachable state of this model, read through the mapping,
 for any number of rows at Int 0..m (R2 with the refinement by the invariant and the refined
 model's proof of it)`. By Corollary R2∞ over the slot counts at the run's Int range: the
@@ -1102,7 +1112,7 @@ The dump writes the ones `H`'s search finds holding and broken (`ComponentRun::d
 and those `refines` transfers; `refines-check` decides each itself, requires the three lists to
 be Lean's (all that hold transfer when the pair refines, none otherwise), and decides each
 transferred one directly on the image of `L`'s graph. A pair whose `H` has a property outside
-the deep fragment (a comparison of two entities' columns, or a column no variable holds) is left out of the dump, as is a pair whose `L` has more than 400 states (`MOST_PAIR_STATES`), whose search of `L` or of `H` stops, or whose mapping is refused. The drawn
+the deep fragment (an entity outside the deep model, a hop no key joins, a hop whose key joins neither way, a key column in `unchanged`, a comparison of two entities' columns, a comparison of a column no variable holds, a value outside its column, or a value of another type; `core-root/semref/interp/deep.rs::prop_json`) is left out of the dump, as is a pair outside the semantic reference's subset (`RefModel::read`, `to_deep_json`), one whose variant or invariant the deep model cannot read, one whose checks `same_checks` does not compare, one whose `L` has more than 400 states (`MOST_PAIR_STATES`), one whose search of `L` or of `H` stops, and one whose mapping is refused. The drawn
 pairs include those of `gen::prop_model`, keyed models with one to four properties of random
 forms, `.present()` and `.along(B, A)` at times. No line differs. Faults planted in the lines
 are each reported: Rust accepting a variant a step does not lower; a variant Rust reads
@@ -1216,7 +1226,7 @@ to `stutter`, and `ack` (waiting to idle and placed), mapped to `place`.
   range, which needs Lemma U of z3.md held for both builds. Of the checks `verify` leaves to
   the refinement: an `after` assertion (it needs the rows a step of `L` binds to be the rows
   the matched step of `H` binds, and, for D17's steps that leave the image unchanged,
-  `ImageMoves`), the rules the keys add, quantifiers, `@check` rules and rules over two
-  entities, which `same_checks` does not compare yet; and the proof of a rule left to the
+  `ImageMoves`), the rules the keys or a `@unique` add, quantifiers, `@check` rules, counted events'
+  overflow rules and rules over two entities, which `same_checks` does not compare yet; and the proof of a rule left to the
   refinement, which Corollary R2∞ would replace when the invariant establishes the refinement
   for any number of rows and z3 proves `H`'s rule.

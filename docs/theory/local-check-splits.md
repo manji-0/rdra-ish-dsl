@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `fe4f154c`.
 
 This document proves, in prose, the soundness of the local check of split use cases
 (`LocalS.lean::checkS`): when the check accepts a model with one split use case and a built
@@ -399,7 +399,7 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 ## What the proof assumes
 
 - **The model of the step.** As for `Core₀` ([local-check.md](./local-check.md#what-the-proof-assumes)):
-  the theorem is about `TS.succ`, which `deep-compile-check` tests against the builder's run on
+  the theorem is about `TS.succ` and `TS.inits`, which `deep-compile-check` tests against the builder's run on
   every dumped system without a clock.
 - **One split use case.** The check admits a model with exactly one split use case, whose
   steps write distinct entities. A model with two split use cases, or a split use case whose groups write one entity twice,
@@ -410,7 +410,7 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
   earlier entities' built ids are not in step order, or that adds a param after them) fails the
   check, and is not passed wrongly.
 - **A created row carries no mark.** The model starts a created row without marks (D8,
-  `startRow`) before a step sets its own; the built `create` effect writes the existence var
+  `Semantics.lean::Act.post`) before a step sets its own; the built `create` effect writes the existence var
   alone (`Built.lean::TS.effStep`) and resets no run var, and a step that creates its row
   assigns that row its mark with no run guard on it (S5; `build/actions.rs`, `run_marks`). They agree because a create binds an
   absent slot and an absent row carries no mark (R1, `RunInvK`): a row with a mark has been

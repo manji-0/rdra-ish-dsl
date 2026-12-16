@@ -6,7 +6,7 @@ terms before it uses them, states its guarantees as propositions, and says for e
 whether it rests on a proof, a mechanical check, a differential test, a targeted test, a
 run-time check, or an assumption.
 
-This document describes main at `4a651f3d`.
+This document describes main at `fe4f154c`.
 
 It is the entry point: what the guarantees rest on; the residual risks; the known
 limitations; and a map of the documents. The guarantees, with their evidence and tests, are
@@ -51,8 +51,9 @@ verifies:
   libraries it rests on (logos, chumsky), are S1 to S6 of [syntax.md](./syntax.md); the front
   end's are F1 to F6 of [frontend.md](./frontend.md).
 - **Paper arguments** that are sketches, not proofs: the nested case of the reduction (A8),
-  the per-construct argument for the TLA+ printer (T1), the theorems marked `P-sketch` in the
-  [summary by evidence class](./claims.md#summary-by-evidence-class).
+  the per-construct argument for the TLA+ printer (T1), and every row whose Classes cell lists `P-sketch`
+  in the [claims inventory](./claims.md) (27 rows, counted in its
+  [summary by evidence class](./claims.md#summary-by-evidence-class)).
 - **Lean** (4.36.0, its kernel and the three standard axioms) for the Lean proofs that the
   evidence of A8, A9, A10, A11, A12, A15, A18, A20, A21, A23, A29, A31, N9, N19, N20, N21 and F5 cites, and for the deep embedding that I1's comparison reads ([proofs/lean](../../proofs/lean/README.md)).
 - **Kani** and the Rust compiler. Every build, release included, compiles with overflow
@@ -134,8 +135,8 @@ documents arrive at them from their own side.
    `core/prove/encode/step_tv.rs`, B16). That shows no formula of K false on a state those checks read,
    under their caps. At one instance per entity K is also held inductive on every state where it holds,
    reached or not, where the enumeration of `core/prove/encode/inductive_tv.rs` runs (an unreduced system of at
-   most 2^16 initial states), finishes under its cap and finds no move that escapes the encoding. Past one instance it does not show K inductive: a `proved` that is wrong only at more
-   rows than one instance, or at one instance where the enumeration did not run or finish or met an escape, still rests on z3's
+   most 2^16 initial states), finishes under its cap, and finds no move that escapes the encoding and no candidate it leaves open (`Inductive::closed`). Past one instance it does not show K inductive: a `proved` that is wrong only at more
+   rows than one instance, or at one instance where the enumeration did not run or finish, met an escape or left a candidate open, still rests on z3's
    `unsat` answers and the encoding (H1, B1, B2). A safety `ok`
    read from a complete run of a safety cone or of its value-classes rewrite, plain or reduced and not up to symmetry, of at most 2^20 states and
    2^24 moves, is: every such run of `verify` holds its stored states to a closure check that reads neither
@@ -156,7 +157,9 @@ documents arrive at them from their own side.
    fair instances with the search, so a fault in those still passes it. Up to instance
    symmetry the run holds the search on (stored state, binding) pairs to the criterion of
    Theorem A23 for the search the same way. That check also shares the permutation stored per
-   edge, whose image of the edge's successor no release run checks off a counterexample, and
+   edge, whose image of the edge's successor a build without the `shadow` feature checks only on a
+   counterexample (a `shadow` build checks every edge when the plain run completes within
+   200,000 states, `Twin::OrbitLiveness`), and
    (LiveEqui), which the run checks only on the initial states and a lasso's states. The
    causes of a wrong one that
    are known are refused or checked in every run (see

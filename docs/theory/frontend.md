@@ -3,7 +3,7 @@
 <!-- derived-from ../language-reference.md -->
 <!-- derived-from ./claims.md#f-the-front-end -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `fe4f154c`.
 
 This document states what the front end guarantees, for rows F1 to F6 of the
 [claims inventory](./claims.md#f-the-front-end). The front end is what runs between the parser
@@ -81,7 +81,7 @@ a 20-second watchdog.
 **Claim.** In an error-free model, replacing any occurrence of a declared name or column outside
 its own declaration by a name nothing declares makes `build_model` report an error or a warning.
 
-**Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), and so do `.lemma()` on a rule (`LemmaRequiresNoArguments`), `.apart()` on a write (`ApartRequiresNoArguments`) and `.optional()` on a `relate` (`OptionalRequiresNoArguments`), which the analysis reads for their presence alone (`analysis/predicate_process/mod.rs::presence_arguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`, `::lemma_with_an_argument_is_an_error`, `::apart_with_an_argument_is_an_error`, `::optional_with_an_argument_is_an_error`). The other arguments read as names are refused unless each is one: a `relate`'s `.role(...)`, `.on_delete(...)` and `.on_update(...)` take exactly one name and its `.key(...)` and `.references(...)` one or more, any other argument list being `RelateOptionArguments` (`analysis/fk.rs::relation_options`), and a `.role(...)` that picks a key takes names alone (`RoleArguments`, `analysis/constraint/mod.rs::role_arguments`); the names are then looked up as roles, actions or columns. An argument where a condition goes that is not a comparison, among a rule's conditions, in `.when(...)`, `.then(...)`, a quantifier or `.assert(...)`, is `TypeMismatch` (`analysis_diag.rs::push_not_a_condition`), and so is an expression in `belongs(..).by(...)`, so no name there is left out (`analysis/integration_tests/arguments.rs::a_relate_option_with_an_argument_it_does_not_read_is_an_error`, `::a_role_that_picks_a_key_takes_names_only`, `::a_name_where_a_condition_goes_is_an_error`, `::belongs_by_takes_media_and_strings_only`). The
+**Argument.** Every reference the front end reads goes through a lookup that reports a miss. `.global()` on a rule or a property reads no argument and refuses any (`GlobalRequiresNoArguments`), and so do `.lemma()` on a rule (`LemmaRequiresNoArguments`), `.apart()` on a write (`ApartRequiresNoArguments`) and `.optional()` on a `relate` (`OptionalRequiresNoArguments`), which the analysis reads for their presence alone (`analysis/predicate_process/mod.rs::presence_arguments`), so no name there goes unread (`analysis/integration_tests/constraint.rs::global_with_an_argument_is_an_error`, `::lemma_with_an_argument_is_an_error`, `::apart_with_an_argument_is_an_error`, `::optional_with_an_argument_is_an_error`). The other arguments read as names are refused unless each is one: a `relate`'s `.role(...)`, `.on_delete(...)` and `.on_update(...)` take exactly one name and its `.key(...)` and `.references(...)` one or more, any other argument list being `RelateOptionArguments` (`analysis/fk.rs::relation_options`), and a `.role(...)` that picks a key takes names alone (`RoleArguments`, `analysis/constraint/mod.rs::role_arguments`); the names are then looked up as roles, actions or columns. An argument where a condition goes, among a rule's conditions, in `.when(...)`, `.then(...)`, a quantifier or `.assert(...)`, that is none of the forms the slot reads (a comparison; a condition's name in a rule's `.when(...)`; a leading column and value in a one-entity invariant's `.when(...)` or `.then(...)`; a mark in a `.lemma()` rule, each resolved by a lookup that reports a miss) is `TypeMismatch` (`analysis_diag.rs::push_not_a_condition`), and so is an expression in `belongs(..).by(...)`, so no name there is left out (`analysis/integration_tests/arguments.rs::a_relate_option_with_an_argument_it_does_not_read_is_an_error`, `::a_role_that_picks_a_key_takes_names_only`, `::a_name_where_a_condition_goes_is_an_error`, `::belongs_by_takes_media_and_strings_only`). The
 claim is what the test probes; the argument is a reading of the lookups it exercises.
 
 **Evidence.** U: `lifecycle/tests/frontend.rs::an_unknown_name_in_place_of_any_reference_is_reported_shard_0`
@@ -117,7 +117,7 @@ a property that compares two Int columns of which nothing else reads one as a nu
 
 **Claim.** An error-free model with `entity X @per(P)` builds the system of the model that
 spells out its expansion ([semantics.md, "Entities per parent"](./semantics.md#per)): the
-`none "Not issued"` value and `@default(none)` on `status`, and `relate(X, P, 1:1)` after the
+`none "Not issued"` value in front of `status`'s values with `@default(none)` (or, when `X` declares no `status`, `status: Enum(none "Not issued", issued "Issued") @default(none)`), and `relate(X, P, 1:1)` after the
 declaration. In every reachable state of it each parent slot `p` has exactly one present
 `X` row that names it, the row of slot `p`.
 
@@ -147,7 +147,7 @@ that does not. An `N:1` planted by hand in place of `1:1` fails the first two an
 the tests of `analysis/integration_tests/per.rs` hold, against hand-written expectations, the
 errors of `analysis/per.rs::check` (a create or delete of the `@per` entity, a row moved to
 another parent, the same move implied by a `transitions`, `sets`, `chooses` or an invoked API;
-`check` rejects a `drives` the same way, which no test writes) and the expansion's `none` value and `1:1` key:
+`check` rejects a `drives`, and a link on another key, the same way, which no test writes) and the expansion's `none` value and `1:1` key:
 `analysis/integration_tests/per.rs::a_per_entity_is_neither_created_nor_deleted`,
 `::a_per_row_is_never_moved_to_another_parent`, `::a_per_row_is_never_moved_by_an_implied_update`
 and `::per_adds_none_to_the_declared_status_and_a_one_to_one_key`.
@@ -223,8 +223,9 @@ deep embedding, whose models name entities by index.
   move a row is read from `owner_bindings` and held by
   `analysis/integration_tests/per.rs::a_per_row_is_never_moved_by_an_implied_update`, not
   proved: the premise of `Deep.per_frame` (no step moves a row) rests on them. The Lean model
-  has no link writes, while `check` rejects a `links`, `relinks` or `unlinks` of `X` only on the
-  `@per` key; that such a write on another key leaves the `@per` key's owner alone is read from
+  has no link writes, while `check` rejects a `links`, `relinks` or `unlinks` of `X`
+  outright only on the `@per` key (on another key only in the step that creates a parent of `X`
+  or an earlier one, as `PerEntityMoved`); that such a write on another key leaves the `@per` key's owner alone is read from
   `lifecycle/build/links.rs::Builder::link_effects`.
 - **F4.** It holds for the reads that go through `lifecycle/build/preds/atoms.rs::read_slot`; a read of a variable by another
   path is not covered. A temporal property that compares a column with no variable, or two

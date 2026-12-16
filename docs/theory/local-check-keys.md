@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `fe4f154c`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₁`
 (`Local1.lean::check1`), which [lean-deep-compile.md](../design/lean-deep-compile.md) states in
@@ -67,7 +67,7 @@ unpacks them.
   its pair. As an entity has at most one key per parent (K1), distinct keys of `i` have
   distinct owner vars.
 - **K3 (initial values).** For every entity `i`: `ι(i)` has `β.slots i` slots and is
-  pre-existing iff no action creates `i`; the base values of `i` are a row of `V(i)`; and the
+  pre-existing iff no action creates `i`; the base values of `i` are a row of `rowVals`; and the
   columns are as Core₀'s C5, except that a variation column may lack a var only on a created
   entity (`initOk1`). For each key `κ_q` (`ownerStartOk`), `ω(i, q)` exists, has domain
   `inst ι(π(κ_q)) κ_q.optional`, and starts
@@ -132,10 +132,11 @@ row list for `i` with `β.slots i` rows, and each row `r` of it
 1. has no run marks and one owner per key;
 2. has a linked owner `r.ow[q]` on every mandatory key `κ_q`;
 3. has an encoding (Core₀'s `encRow`, which reads the existence and the values);
-4. holds values of `V(i)` when present, and the base values when not present;
+4. holds the values of a row of `rowVals` when present, and the base values when not present;
 5. holds the base owners `baseOw(i)` when absent.
 
-Clauses 3 and 4 are Core₀'s `Inv`. Clause 2 makes O1 apply to every owner var. Clause 5 is
+Clauses 3 and 4, and clause 1's "no run marks", come from Core₀'s `Inv`; clause 1's one owner
+per key replaces its "no owners". Clause 2 makes O1 apply to every owner var. Clause 5 is
 what a create reads of the row it fills: the owners of an optional key it leaves alone.
 I0 and I1₁ below show that `Inv1` holds on every reachable state.
 
@@ -161,8 +162,8 @@ deletes, an owner choice `os ∈ Act.ownerChoices a e s`, and a row
 
 *Proof.* As Core₀'s S1: no splits and no other row (K1), so only `Model.succActs` contributes;
 a read of a guard is at `place = param` with no quantifier, so `Model.guardHolds` is
-`rowHolds`; the copy reader is never called. What changes is that `deleteOk` and the owner
-choices are no longer trivial; they are kept as they are. ∎
+`rowHolds`; the copy reader is never called. Unlike in `Core₀`, `deleteOk` and the owner
+choices are not trivial here; they are kept as they are. ∎
 (`Local1Sound.lean::succ_core1_label`.)
 
 **Lemma S2₁ (owner choices).** For a create, `Act.ownerChoices a e s` is the list of
@@ -318,7 +319,8 @@ on a create and `ps = []` otherwise. Then `t` is a successor of `b` under `k :: 
 
 *Proof.* By B1 and B2 the successors are `set_O(Ov_s(t₀))` for `t₀` a successor of `b°` from
 `enc s` under `[k]`. By G3 such a successor's guards hold iff `b°`'s hold on `(enc s, t₀)` and
-the delete condition holds. The row of `s` at `k` lies in `V(i)`: absent at base values on a
+the delete condition holds. The row `⟨ex, vals⟩` of `s` at `k`, its existence and values without its owners, lies in
+`V(i)`: absent at base values on a
 create, and present with values in `rowVals` otherwise (`Inv1`). So Core₀'s `slot_step`
 (Core₀'s L3 with its C8 and E2, applied to `b°`, which K5 makes pass Core₀'s check) gives:
 `t₀` is such a successor iff `t₀ = enc(s.put i k r₀)` for `r₀` in
@@ -342,7 +344,7 @@ choice, with `ps = []`, otherwise). Every `ps` of the product has length `|mand(
 *Proof.* By S1₁, `t = s.put i k r` with `r` from `Act.post … os (s.row i k)`, and by R1 `r` is a
 row `r₀` of `Act.post … [] ⟨ex, vals⟩` with owners and marks fixed (`fixRow`). Rows other than
 `(i, k)` are unchanged, and `put` keeps the lengths. For the new row: Core₀'s C9 on `b°` (K5)
-gives that `r₀` has no run marks, an encoding, values in `V(i)` when present and base values
+gives that `r₀` has no run marks, an encoding, the values of a row of `rowVals` when present and base values
 otherwise. Its owners: on a create `fill(ps)` for `ps` in the product of S2₁, of length
 `|mand(i)|`, which has one entry per key (`fillOwners_length`) and links every mandatory key
 (`fill_getD_mand`); otherwise the row's own, which satisfy clauses 1 and 2 by `Inv1(s)`. Its
@@ -405,7 +407,7 @@ the values `decodeVal` reads from `t` and the owners `decOwner` reads from each 
 `Inv1` on an initial state (`inv_init1`): each entity has `β.slots i` rows of one owner per key
 and no marks; a mandatory key's start is always linked (Base `some 0`, Identity `some k`, Any
 `some p`; `starts_mand`); the values are a product of starts, each in its column's domain, so a
-row of `V(i)` (`startVals_rowVals`, using K3's base row), and they have an encoding; a row not
+row of `rowVals` (`startVals_rowVals`, using K3's base row), and they have an encoding; a row not
 present belongs to a created entity, whose values and owners are at base. ∎
 (`Local1Init.lean::inits_enc1`, `inits_inv1`.)
 

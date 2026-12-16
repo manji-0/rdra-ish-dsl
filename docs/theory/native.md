@@ -10,7 +10,7 @@ of [semantics.md](./semantics.md) (D1 to D25) without redefining it. `T` is the 
 build returns; that it is `T_β(M)` (D13) is claim [I1](./claims.md#0-the-build), not a step
 of any proof here.
 
-This document describes main at `4a651f3d`. In code citations,
+This document describes main at `fe4f154c`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`) or name the crate root (`core-root/`,
 for `crates/rdra-ish-core/src/`); a path that starts with `proofs/` is from the repository
@@ -26,8 +26,8 @@ root. Test marks, such as "(main only)" and "(release jobs)", are those of the
 The native verifier is the BFS of `explore/` together with the readers that decide checks
 on the graph it stores, and the symbolic engine of `symbolic/` with the readers that decide
 checks on its set ([Cones decided from a symbolic set](#cones-decided-from-a-symbolic-set)).
-It decides every check `verify`, `check` and `states` print except `proved`, the TLC side
-of `--with-tlc`, and a check `verify` leaves to a refinement (`transferred:`, N19), which
+It decides every check `verify`, `check` and `states` print except `proved`, a cone line
+`decided by proof` (claim B16, a z3 proof read once BFS stopped), the TLC side of `--with-tlc`, and a check `verify` leaves to a refinement (`transferred:`, N19), which
 neither engine runs. Except in that section, a run is a BFS run. Which system it explores (a cone, a reduced
 cone, a quotient by slot permutations) is theme (a); this document takes the explored
 system `T` as given and asks what the readers decide about `T`.
@@ -99,7 +99,8 @@ on an unreduced system, from D13's definition (the bindings `bindings` lists, wa
 each parameter's `candidate_slots`, `pre_guards_hold`, `successors`)
 rather than the guard plans; an initial state or a successor the run does not hold, or a state
 stored twice, is `error[ClosureFault]`, a tool error. It reads no run up to symmetry, no
-cone decided from a symbolic set, and no other run: not the rounds of `targets.rs::recheck_on`,
+cone decided from a symbolic set, and no other run: not the runs of a cone's havoc systems
+under `--havoc-split`, the rounds of `targets.rs::recheck_on`,
 a run made for a property, or the bound escalation's runs. Two further premises are not part of
 this sketch: that the built `T` is `T_β(M)` of D13 (claim I1), and that the edge list reads
 back the edges it recorded (every edge number is held in as many bits as it needs,
@@ -128,7 +129,7 @@ Both preconditions are enforced by the build. (i): a column whose domain has mor
 values is the build error `DomainTooLarge` and gets no variable (`build/vars.rs`), so no value
 past a byte exists. `types.rs::Domain::of_number` returns `None` past a byte (`u8::try_from`)
 instead of wrapping, and `Domain::of_variant` goes through `Value::at`, which panics rather
-than wrap. Without this check a nullable Int column read or written as a number at `m = 255` (257 values) or an Enum
+than wrap. Without this check a nullable Int-typed column (Int, Money, Decimal, Date, DateTime) read or written as a number at `m = 255` (257 values) or an Enum
 column with 256 values and `@null`, or with 257 or more values, would wrap a value onto
 another, often onto `Value::NULL`; the built `T` would then depart from `T_β(M)` (claim I1),
 and every engine, every replay against `T`, and the store's own checks would inherit the
@@ -173,7 +174,8 @@ past a full group. hashbrown's table, the one release builds keep (`Index::Local
 harness. Every growth of either table, in every build, holds the table it built to the
 indices it was to refile (`explore/table.rs::check_grown`, called from `Writer::insert` and
 `explore/arena.rs::grown_in_store_order`): it must hold `len` indices summing to that of `0..len`, so
-an index left out stops the run as a tool error at that growth. It is one pass over buckets the
+a growth that leaves an index out stops the run as a tool error there, unless it also files
+others twice with the same count and sum. It is one pass over buckets the
 growth has just written. A debug or `shadow` build also holds the table to its store once a run's
 last state is admitted (`Seen::check_rows`): each stored row is found, under the hash of its
 packed bytes, at its own index. A lost row is found nowhere, and a state stored twice, which is
@@ -217,7 +219,8 @@ The bounds are pinned by tests, not by Kani:
   builder's tables.
 - Edge numbers. `explore/edges.rs::tests::edge_numbers_past_u32_widen_and_read_back` (main only),
   `offsets.rs::tests::starts_past_u32_widen`, and the core tests under the `wide-edges`
-  feature (main only), which hold every edge number and start as a `u64` from the first.
+  feature, which the `check` job's `wide-edges` step runs on main only, holding every edge
+  number and start as a `u64` from the first.
 
 ## Memory accounting and the stop rule
 
@@ -261,8 +264,8 @@ contents depend on which chunks a thread expanded, so charging it would make the
 function of the thread count and the schedule, not of the admissions alone.
 
 **N15 (Stops give `not decided`).** On a stopped graph no reader prints `ok`: the run's
-result is `not decided` unless a violation was found in the part explored, and a
-counterexample found there is one of `T`.
+result is `not decided` unless a violation was found in the part explored (a proof, B16, at the memory limit, the run up to symmetry under `--symmetry always`, A18, or the value classes, A31, may still decide the cone, and its line then says
+which; a cone whose explicit run the symbolic engine's cost cap stopped is decided from the engine's set without the guard, N22, and its line reads as a complete run's), and a counterexample found there is one of `T`.
 
 *Proof sketch.* Every reader below returns `Undecided` (or `NotDecided`, or leaves the
 finding open) on a stopped graph unless it found a violation in the part explored: N5 and the
@@ -271,7 +274,8 @@ finding open) on a stopped graph unless it found a violation in the part explore
 no violation and the run is not complete, N8 by the `complete` guard of `answer_targets`, N14 by
 `Progress::NotDecided`, N9 by N10. The CLI maps that to `not decided`
 (`cli/src/verify/end.rs::End::result`: with no failure and no tool error, a capped,
-undecided or denied-unproved finding makes the result `RunResult::NotDecided`). A stopped
+undecided or denied-unproved finding, or a lemma no cone checked and the proof left unproved,
+makes the result `RunResult::NotDecided`). A stopped
 run's safety counterexamples are paths of `G`, hence traces of `T`, and its liveness
 counterexamples are those of `T` by N10. ∎ The step not derived is that every reader takes
 one of those paths, which is read from the code. The time budget (`Caps::deadline`, read
@@ -359,9 +363,11 @@ Hence `Σ_j` agrees for all `j`, and with it everything the readers below comput
 (`ConePlan`: its system, reduced as the caller asked, its caps and its checks, compared with `==`)
 equals an earlier cone's takes that cone's run when that run was complete, taken side by side and
 not decided from the symbolic engine's set; the run is a function of the plan, so the cone gets
-the run its own would be (twin `Twin::SharedCone`). The quotients
+the run its own would be (twin `Twin::SharedCone`). The safety and property cones' quotients
   are reduced one at a time in target order (`cli/src/verify/jobs.rs`), so what the quotient
-  cache holds is the same on any job count. native-bfs-parallel.md, "The memory pool",
+  cache holds there is the same on any job count; the entity pass reduces side by side, but
+  there a run's result is the one it has alone in its room in cone order, which a cache hit or
+  an entry held beside it does not change (`reduce/cache.rs`). native-bfs-parallel.md, "The memory pool",
   argues the same for that rerun. The CLI's safety and property passes
   (`cli/src/verify/bfs.rs::bfs_cones`, the `crowded` flag of `Native` in
   `cli/src/verify/native.rs`) use the other test: `cli/src/verify/bfs.rs::crowded` is
@@ -736,12 +742,14 @@ is decided once more in the actions' order before the cone is left to explicit B
 (`symbolic/decide.rs::decide`). A cone the cost guard stops runs explicitly up to `COST_CAP` states, and past them
 the engine decides it again without the guard (`targets.rs::ConePlan::run`, and for the safety
 pass and the value-classes retry `TransitionSystem::decide_past_cost_cap` and
-`classes.rs::TransitionSystem::from_set_past_cost_cap`); a run that ends within the cap is the cone's run, so the guard changes no output, only which route gives it. A cone whose graph a later pass reads (`every_check`) runs explicitly within
+`classes.rs::TransitionSystem::from_set_past_cost_cap`); a run that ends within the cap, or stops there for another reason such as the memory limit, is
+the cone's run, as it is with the engine off; so a cone the guard stops prints what explicit
+BFS prints, unless its run passes the cap. A cone whose graph a later pass reads (`every_check`) runs explicitly within
 `MOST_STATES` states; past them, where explicit BFS cannot end, the engine decides it, and
 `Shared::decide_on` decides the safety cone on that system from the set, with every check
 holding and none vacuous and the set's certificate in place of the closure check
 (`ClosureSkip::Set`). A safety cone that no entity cone shares is decided the same way past
-`MOST_STATES` (`TransitionSystem::decide_past_bfs`), and at any count once its explicit run
+`MOST_STATES` (`TransitionSystem::decide_past_bfs`), and, when the engine's cost guard stopped it, at any count once its explicit run
 passes `COST_CAP`, as its own run, which reads the vacuity of its checks and of the cones it
 covers; within `MOST_STATES` and past 1,048,576 states its line prints the closure note an
 explicit run's line prints. A safety cone that may run up to symmetry
@@ -758,9 +766,15 @@ stops at the limit with the engine off may finish with it on. A cone past `MOST_
 that the engine decides from its set is `not decided` with the engine off at any limit. A
 set-decided cone of at most 2^20 states prints no `closure not checked` note, where its
 explicit run would past 2^24 moves: the set does not count moves
-(`cli/src/verify/bfs.rs::closure_note`). These are the only outputs that differ from the
-engine-off run. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
-retry (A31) still counts its rewritten cone with the engine (`classes.rs::TransitionSystem::from_set`).
+(`cli/src/verify/bfs.rs::closure_note`). These are the only outputs of a cone the engine decides that differ from the engine-off run.
+The partition of a sub-lifecycle (A30, [cones.md](./cones.md#the-partition-read-off-the-symbolic-set))
+also takes another route with the engine off, so a cone it reduces can print another count:
+an identity partition past the cell budget ends the attempt on the explicit route but stops as
+`TooLarge` on the symbolic one, after which the split without inputs is tried when the split
+had inputs or folds
+(`reduce/mod.rs::TransitionSystem::reduced_with`), and an `S` whose explicit run stops at the memory limit reduces nothing with the engine off
+(unless `--symmetry always` runs it again up to `H`), where the engine may partition it. `RDRA_ISH_SYMBOLIC=0` leaves every decision to explicit BFS; the value-classes
+retry (A31) still counts with the engine its rewritten cone (`classes.rs::TransitionSystem::from_set`), which decides whether the retry runs, and the cone before the rewrite, whose count its line prints (`N before value classes`).
 
 **N23 (the engine's memory).** The engine's structures are charged to the cone's memory pool,
 the pool a BFS store charges (`symbolic/meter.rs`): the diagram, the memos and the scratch tables set their share from their lengths and
@@ -1034,7 +1048,10 @@ that is not one; *symmetric* a run up to slot permutations, lifted by
 `trace_along_to`): it replays the stored path on the system the run explored, then lifts it. A
 failure is a fault, a tool error that the run counts as such and prints without a trace:
 `LiftFault` for a state rule or `after` assertion, `LassoFault` for a property, `TraceFault`
-for a deadlock or `can_reach`.
+for a deadlock or `can_reach`. The exception is the `WfNext` lasso of a reduced cone, which is
+spurious, not a fault, when its lift or its replay through the step relation fails; one the
+semantic reference does not run is a fault (`ReducedVerdict::Fault`; the table's reduced
+`eventually` row).
 
 | Check | Plain | Reduced | Symmetric |
 |---|---|---|---|

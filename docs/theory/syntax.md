@@ -10,7 +10,7 @@ generators, and the language server. So a fault here is a common-mode fault in t
 [README.md, Residual risks](./README.md#residual-risks): the engines would agree on it, and no
 comparison between them would show it. The guarantees below are what stands against that.
 
-This document describes main at `4a651f3d`. Code is cited as `file.rs::symbol`, relative to
+This document describes main at `fe4f154c`. Code is cited as `file.rs::symbol`, relative to
 `crates/rdra-ish-syntax/src/` unless the path starts with `tests/` (the crate's
 `crates/rdra-ish-syntax/tests/`), `cli/` (`crates/rdra-ish-cli/`), `lsp/`
 (`crates/rdra-ish-lsp/`) or `core-root/` (`crates/rdra-ish-core/src/`). A `::name` names an
@@ -143,6 +143,13 @@ each is safe:
   not a column followed by a stray `.`.
 - `colexpr`: `arithop` before `logical`; an arithmetic expression has `+`, `-` or `*` after its
   first operand, which no comparison does.
+- `annotation`'s `@default`: `call` before `IDENT`, so `@default(uuid())` is a call; a call needs
+  `(` after its word, which a plain `@default(x)` lacks.
+- `side`: the range `INT ".." …` before `"1"`, so `1..*` is a range; a bare `1` is not
+  followed by `..`.
+- `chain`: `arg` before the bare `actor` / `system`, so `actor` followed by `::` and a name is a typed reference; a bare
+  kind word is followed by `,` or `)`, never `::`.
+
 - `formula`: the formula words are identifiers, distinct from each other, and each is followed by
   `(`.
 - `unchanged`'s own `.when(...)` is read before a property's chain, so a property `unchanged(..)`
@@ -150,7 +157,9 @@ each is safe:
   condition, never a chain call; a `.when(...)` whose argument is no logical expression is read as a chain call.
 
 Claim S4's test checks the order mechanically: a production that an earlier alternative shadowed
-would print to text that parses back to another AST.
+would print to text that parses back to another AST. Its generator writes no chain call named `when`
+after `unchanged`, so the order of that choice is held by
+`parser/tests.rs::unchanged_when_with_a_trailing_comma_is_the_same_clause` instead.
 
 ## Side conditions
 
@@ -205,7 +214,8 @@ byte of `src` outside them is whitespace (`[ \t\r\n]`). `lex` does not panic.
   end of `src`, the call returns `None`, and so does every later call. Otherwise it yields one
   item with span `p..q`, where `p < q`, and sets `p` to `q`.
 - **L2 (item).** The item is `Ok(t)` when a declaration of `token.rs` matches a non-empty prefix
-  of `src[p..]`. `q` is then the end of the longest match, and a literal wins a
+  of `src[p..]`, where the `/*` of `Comment` matches only when its callback `block_comment`
+  finds a `*/` and returns `true`. `q` is then the end of the longest match, and a literal wins a
   tie against `Ident`, the only tie there is. For the `/*` of `Comment`, `q` is where the callback `block_comment` leaves the lexer.
   The item is `Err(())` otherwise.
 - **L3 (boundaries).** Both ends of every span are char boundaries of `src`. logos checks this
@@ -287,7 +297,7 @@ An expression that would pass the limit is a syntax error at the expression, so 
 - **C1 (combinators).** Each combinator the crate uses computes what its documentation says:
   `just`, `select!`, `then`, `ignore_then`, `then_ignore`, `or`, `choice`, `or_not`, `repeated`,
   `at_least`, `separated_by`, `allow_trailing`, `delimited_by`, `map`, `map_with_span`, `to`,
-  `try_map`, `validate`, `end`, `recursive`, and the recoveries `skip_then_retry_until` and
+  `try_map`, `validate`, `end`, `recursive`, `recover_with`, and the recoveries `skip_then_retry_until` and
   `skip_until`. Each panics only at the sites listed under (a) below.
   - The span handed to `map_with_span`, `try_map` or `validate` runs from the start of the first
     token the parser consumed to the end of the last one (chumsky's `Stream::span_since`).
@@ -391,7 +401,8 @@ expression starts:
 
 At the limit no node is held back and no error is reported.
 
-The printer writes an expression of depth `d` inside at most `d - 1` nested parentheses, so its
+The printer writes an expression of depth `d` inside at most `d - 1` nested grouping
+parentheses (the parentheses of an `in (...)` list, which the limit does not count, come on top), so its
 output is within the limit whenever its input is (claim S4). ∎
 
 **Lemma 4 (the parser's recursion, c).** Before parsing, `cut_deep_parens` drops every token from
@@ -556,7 +567,9 @@ print `ok`.
 ### S4: the printer is a right inverse of the parser
 
 **Claim.** For every AST `a` that `parse` returns without an error, `parse(format_ast(a))` returns
-no error and an AST equal to `a` up to source spans and the order of `bare_values`. `format_source`
+no error and an AST whose items equal `a`'s up to source spans and the order of
+`bare_values`; its comments are not compared here (the second sentence's test compares them
+sorted). `format_source`
 is idempotent on every input it accepts.
 
 The code departs from the first sentence on two inputs, which the generator below does not
@@ -571,18 +584,18 @@ one has two.
 
 **Argument.** The printer writes each production in the form the grammar reads, with every
 operand of `and`, `or` and `not` in parentheses, every string between quotes, and each choice
-written so that the alternative the parser tries first is the one meant. An expression of depth
-`d` prints inside at most `d - 1` nested parentheses, so the printed expression is within the
+written so that the alternative the parser tries first is the one meant. An expression of depth `d` prints inside at most `d - 1` nested grouping parentheses (an
+`in (...)` list adds one pair, which the limit does not count), so the printed expression is within the
 nesting limit of S2 whenever the parsed one was. This is a reading; the evidence below checks it.
 
 **Evidence.** D: `tests/roundtrip_generated.rs::every_generated_ast_prints_to_text_that_parses_back_to_it`
 (main only) generates 3,000 programs from a seeded generator, prints each with `format_ast`, parses it, and
 compares the ASTs. The test asserts that the generator reached every production in the list it
-checks: every item kind, both declaration bodies, `@per`, the enum and named column types, every annotation (`@soft_delete`, `@history`, `@tenant` and `@version` counted as one), both
+checks: every item kind, both declaration bodies, metadata clauses, `@per`, the enum and named column types, every annotation (`@soft_delete`, `@history`, `@tenant` and `@version` counted as one), both
 column-expression forms, every operand, every comparison operator and both memberships, `not`,
 `and` and `or`, both marks, every predicate-argument form, typed, dotted and plain references,
 chain calls with bare kind words, braces of one and of several entities ending an `.along`,
-kind words used as names, and all seven temporal formulas.
+kind words used as names, a randomly drawn identifier, and all seven temporal formulas.
 Two planted faults, run by hand, are caught: the printer writing `a or b` without parentheses
 (an AST that parses back as another one) and `predicate_arg` trying a plain reference before a
 transition (a printed transition that no longer parses). `tests/fmt_samples.rs::fmt_keeps_every_sample_the_same_model_and_is_idempotent`
@@ -652,7 +665,7 @@ deprecated would parse to the same rewritten call with a warning instead of an e
 the call is written in, and `parse_with_deprecations` replaces the call with the result and adds
 the error (or, for a deprecated form, the warning).
 
-**Evidence.** U: the unit tests of `removed.rs` (`transitions_with_the_column_first_names_the_rewrite`,
+**Evidence.** U: the unit tests of `removed.rs` (among them `transitions_with_the_column_first_names_the_rewrite`,
 `sets_with_an_entity_argument_names_the_rewrite`, `a_call_in_two_removed_forms_names_both_and_the_line_that_loads`,
 `by_that_picks_a_key_names_the_role_to_write`, `a_legacy_predicate_is_kept_in_its_rewritten_form`,
 `only_a_predicate_rewrite_can_be_deprecated`). Since no form is deprecated at this commit, the

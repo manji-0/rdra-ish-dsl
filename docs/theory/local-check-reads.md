@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `4a651f3d`.
+This document describes main at `fe4f154c`.
 
 This document proves, in prose, the soundness of the local check of the fragment `Core₂ₐ`
 (`proofs/lean/RdraIsh/Deep/Local2.lean::check2`): when the check accepts a model of `Core₂ₐ` and
@@ -14,8 +14,9 @@ quantifiers that count rows linked down to a row or every row. The proof reduces
 `Core₁`: it removes those reads from both sides, shows that what remains passes what `Core₁`'s
 step lemmas read of the check, and shows that the removed reads hold on the two sides alike.
 
-Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`; a path that starts
-with `proofs/` is from the repository root. The structure follows
+Code is cited as File.lean::name, relative to `proofs/lean/RdraIsh/Deep/`. Rust paths are relative to
+`crates/rdra-ish-core/src/lifecycle/`, and a path that starts with `proofs/` is from the
+repository root. The structure follows
 [local-check.md](./local-check.md), the proof for `Core₀`. The results of `Core₁` are proved in
 [local-check-keys.md](./local-check-keys.md) and cited here by their Lean names.
 
@@ -35,10 +36,13 @@ update or a delete, the created row for a create. For a row `x` at slot `j`, wri
 
 where `N_q(j, x)` is `State.linkedCount s q j x` (`Semantics.lean::State.linkedCount`): the
 number of present rows `y` of entity `q.ent` in `s` with `q.body(y)` that are linked, which is
-`y.owners[kk] = some j` for `q.linked = down kk` and always for `q.linked = every`. `Count.ok`
+`y.owners[kk] = some j` for `q.linked = down kk` and always for `q.linked = every`
+(`State.linkedCount` also has `up kk`, which compares the reading row's owner with `y`'s slot;
+R1 leaves it out of `Core₂ₐ`). `Count.ok`
 (`Semantics.lean::Count.ok`) tests at least one (`has`), zero (`none`), or a bound
 (`atLeast n`, `atMost n`, `exactly n`). `Model.readHolds` (`Semantics.lean::Model.readHolds`)
-reads `ρ` as follows ([semantics.md, D5 and D6](./semantics.md#d5)):
+reads `ρ` at the places `Core₂ₐ` admits as follows (it also reads `other` and `.along(...)`,
+which R1 leaves out) ([semantics.md, D5 and D6](./semantics.md#d5)):
 
 - `param`: `ok_ρ(k, x₀)`;
 - `parent kk`: the owner `o = x₀.owners[kk]`; false if `o = none`; if `o = some p`, the row
@@ -49,21 +53,22 @@ reads `ρ` as follows ([semantics.md, D5 and D6](./semantics.md#d5)):
 
 Every row and every count other than `x₀` is read on the pre-state `s`.
 
-**The fragment.** `M` is in `Core₂ₐ` (`Local2.lean::Model.core2a`, unpacked as
-`Local2Sound.lean::Core2a`): no splits; every action writes one row (`other = none`); no key of
+**The fragment.** `M` is in `Core₂ₐ` (`Local2.lean::Model.core2a`; `Local2Sound.lean::Core2a` unpacks all
+but its key clauses, which reach the proof as `Core₁` of `M₂`, `Local2Rows.lean::core1_M2`): no splits; every action writes one row (`other = none`); no key of
 an entity names the entity itself, every key's parent is an entity, and an entity's keys name
 distinct parents; every read of an action's guard is at `param`, `parent`, `child` or `free`;
 a create reads a parent only on a mandatory key; no quantifier is linked up; every choice guard
 reads only `param`, with no quantifier; every copy reads a column of the step's own row; and
 no guard reads an `.along(...)` path (`Semantics.lean::Model.pathFree`).
 
-**The built guards.** The build writes each read of another row as one built guard: a read of
-the parent of an update's or a delete's row, of a child or of a row no key joins over the
-present slots of the other entity, through `TS.eval`'s `any` (`Local2.lean::isParentRead`,
-`isChildRead`, `isFreeRead`), and a create's parent read on the param that binds the parent. A
-`holds` body is one built guard (`build/preds/guards.rs::condition_guards`), with every atom of
-the body under its quantifiers, so a body that reads the step's row and another row, or two
-other rows, is one guard, not one per read.
+**The built guards.** The build writes each `holds` body as one built guard
+(`build/preds/guards.rs::condition_guards`). It puts every atom of the body inside one `any`
+per row the body reads that the action does not bind, so a body that reads the step's row and
+another row, or two other rows, is one guard, not one per read. A body that reads only one
+other row gives one of these guards: a read of the parent of an update's or a delete's row, of
+a child, or of a row no key joins, over the present slots of the other entity, through
+`TS.eval`'s `any` (`Local2.lean::isParentRead`, `isChildRead`, `isFreeRead`); or a create's
+parent read on the param that binds the parent.
 Write `ov` for an owner var, `rest` for a list of built predicates, and `[q]` for the slot the
 term `index q` names:
 
@@ -84,8 +89,7 @@ carries its quantifiers in `rest`.
 `check2 M T β = true` gives the following facts (R1–R8).
 
 - **R1 (fragment).** `M` is in `Core₂ₐ` and `T` has no clock (`Model.core2a`, `T.clock = false`).
-- **R2 (the rest, as Core₁).** Every fact `Core₁`'s step lemmas read of `check1`, for the model
-  without its reads of other rows and their quantifiers and the built actions without their
+- **R2 (the rest, as Core₁).** Every fact `Core₁`'s step lemmas read of `check1`, for the model without its reads of other rows and without the quantifiers of its reads, and the built actions without their
   other-row guards and quantifiers (`Local2Rows.lean::base_of_check2`; the next section).
 - **R3 (parent reads of an update or a delete).** For an action `a` on entity `i` that does not
   create, with built action `b`: the parent reads of `a` and the built guards of `b` of the
@@ -182,7 +186,7 @@ owner var `ov` of child entity `ι(i)` on parent `ι(π)` holding at slot `j` th
 mandatory key `v` as `v`.
 
 The invariant is `Core₁`'s `Inv₁` (`Local1Sound.lean::Inv1`): for every model entity `i` with
-built entity `ι(i)`, `s` has one row per slot of `ι(i)`, and every row has no run marks, one
+built entity `ι(i)`, `s` has a row list for `i` with one row per slot of `ι(i)`, and every row has no run marks, one
 owner per key, a mandatory owner linked, an encoding (`Local.lean::encRow` is defined), values in
 `rowVals(i)` when present, base values when not present, and base owners when absent. Neither
 `enc₁` nor `Inv₁` reads guards, so they are the same for `M` and `M₂`.
@@ -361,8 +365,9 @@ neither at `param` nor on an `.along(...)` path reads of `x₀` only its owners
 (`readHolds_owners`).
 
 *Proof.* By the definitions in [The objects](#the-objects): the link `down kk` reads the counted
-row's owners and `every` reads nothing; `parent` reads `x₀.owners`, and `child` and `free` read
-the slot `k` and rows of `s`. ∎
+row's owners and `every` reads nothing; `parent` reads `x₀.owners`, `child` reads the slot `k` and
+rows of `s`, and `free` reads rows of `s`
+only; and `other` reads only the other row it is given (`Semantics.lean::Model.readHolds`). ∎
 
 **Lemma V3 (post split).** For an action `a` of `M` on an entity `e`, a slot `k`, owners `os`,
 and any copy reader: the rows `Act.post` leaves for `a` from `s.row i k`, with `holds` the
@@ -533,7 +538,8 @@ proves no row step of its own, and every lemma of `Core₁` it calls that reads 
 ## What the proof assumes
 
 - **The model of the step.** As for `Core₀` ([local-check.md](./local-check.md#what-the-proof-assumes)):
-  the theorem is about `TS.succ` and `TS.eval`, the Lean model of the explorer's step. That a
+  the theorem is about `TS.succ`, `TS.eval` and `TS.inits`, the Lean model of the explorer's step
+  and initial states. That a
   built quantifier ranges over the slots present in the pre-state, appending the slot as the
   next binder, is that model's reading (`Built.lean::TS.eval`), tested by `deep-compile-check`,
   not proved of the Rust code.
