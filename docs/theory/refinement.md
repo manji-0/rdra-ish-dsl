@@ -58,8 +58,10 @@ declares `a` a stutter.
 - (R-step) for every step `s →a t` of `L`, `f(s) →_{g a} f(t)` in `H`: a step by `b` when
   `g a = some b`, and `f(t) = f(s)` when `g a = none`.
 
-`L ⊑ʳ_{f,g} H` (`RefinesReach`) asks (R-step) only for `s ∈ Reach(L)`. A checker can only
-establish this weaker form, so every theorem below assumes it. `Refines.toReach` gives it
+`L ⊑ʳ_{f,g} H` (`RefinesReach`) asks (R-step) only for `s ∈ Reach(L)`. A search of `L` reads
+reachable states only, so it establishes only this weaker form; every result below that
+assumes a refinement, but the first half of R5, assumes only this one, and R6, P1 and O2
+conclude it. `Refines.toReach` gives it
 from the strong form.
 
 **Runs.** A run of `M` is a pair `(ρ, ℓ)` of a sequence of states `ρ : ℕ → S` and a sequence
