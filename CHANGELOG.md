@@ -1,9 +1,34 @@
 # Changelog
 
-## Unreleased
+## v5.0.1 - 2026-12-17
+
+A patch release of soundness fixes found by auditing the theory documents against the code.
+One model shape that loaded before now fails to load: a use case or API that both creates and
+deletes one entity is `ConflictingEffects`, as it has been for any other write beside a delete
+of the same row since v5.0.0; write the two steps as two use cases. No sample, skill or corpus
+model is affected.
 
 ### Fixed
 
+- A use case or API that both `creates` and `deletes` one entity is `ConflictingEffects`,
+  sited at both lines. The build kept the create and dropped the delete without a word, so
+  the step only created.
+- A delete no longer waits on a child the same step `relinks` to the deleted parent. Every
+  child whose key the step writes is exempt from the delete guard, as semantics.md D9 says;
+  `DanglingKey_*` reports a child left naming the deleted row. The step never ran at one
+  instance before.
+- The exact cone of an entity keeps the event handlers that write a column one of its kept
+  actions reads. It left such a handler's raised mark out, fell back to the whole system with
+  `leaves a raised mark out` (a debug or `shadow` build panicked), and with slots could leave a
+  created entity uncounted.
+- Under `--entity`, the proof's Int range holds a bound only when its build defers the same
+  errors as the run. A deferred `IntLiteralOutOfBounds` made the proof report a fault and the
+  run end `tool_error` (a debug or `shadow` build panicked); it now proves over the bounds that
+  build the run's system.
+- Under `--with-tlc`, a violation that a safety cone's multi-worker TLC run printed, in a run
+  that ended, stands when the native count passes the cone limit during the one-worker rerun
+  for the shortest trace. The line read `not decided`, depending on timing; it now keeps the
+  first run's counterexample with a note that the rerun was stopped.
 - `refines` with an invariant established with z3 transfers a state rule of the refined model
   that z3 proves for any number of rows when the refined model's search stopped at a cap. It
   passed every rule that search did not find holding to the proof as refuted, an undecided one
