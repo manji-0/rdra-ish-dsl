@@ -89,8 +89,7 @@ carries its quantifiers in `rest`.
 `check2 M T β = true` gives the following facts (R1–R8).
 
 - **R1 (fragment).** `M` is in `Core₂ₐ` and `T` has no clock (`Model.core2a`, `T.clock = false`).
-- **R2 (the rest, as Core₁).** Every fact `Core₁`'s step lemmas read of `check1`, for the model
-  without its reads of other rows and their quantifiers and the built actions without their
+- **R2 (the rest, as Core₁).** Every fact `Core₁`'s step lemmas read of `check1`, for the model without its reads of other rows and without the quantifiers of its reads, and the built actions without their
   other-row guards and quantifiers (`Local2Rows.lean::base_of_check2`; the next section).
 - **R3 (parent reads of an update or a delete).** For an action `a` on entity `i` that does not
   create, with built action `b`: the parent reads of `a` and the built guards of `b` of the
@@ -187,7 +186,7 @@ owner var `ov` of child entity `ι(i)` on parent `ι(π)` holding at slot `j` th
 mandatory key `v` as `v`.
 
 The invariant is `Core₁`'s `Inv₁` (`Local1Sound.lean::Inv1`): for every model entity `i` with
-built entity `ι(i)`, `s` has one row per slot of `ι(i)`, and every row has no run marks, one
+built entity `ι(i)`, `s` has a row list for `i` with one row per slot of `ι(i)`, and every row has no run marks, one
 owner per key, a mandatory owner linked, an encoding (`Local.lean::encRow` is defined), values in
 `rowVals(i)` when present, base values when not present, and base owners when absent. Neither
 `enc₁` nor `Inv₁` reads guards, so they are the same for `M` and `M₂`.
@@ -367,7 +366,8 @@ neither at `param` nor on an `.along(...)` path reads of `x₀` only its owners
 
 *Proof.* By the definitions in [The objects](#the-objects): the link `down kk` reads the counted
 row's owners and `every` reads nothing; `parent` reads `x₀.owners`, `child` reads the slot `k` and
-rows of `s`, `free` reads rows of `s` only, and `other` reads only the other row it is given. ∎
+rows of `s`, and `free` reads rows of `s`
+only; and `other` reads only the other row it is given (`Semantics.lean::Model.readHolds`). ∎
 
 **Lemma V3 (post split).** For an action `a` of `M` on an entity `e`, a slot `k`, owners `os`,
 and any copy reader: the rows `Act.post` leaves for `a` from `s.row i k`, with `holds` the

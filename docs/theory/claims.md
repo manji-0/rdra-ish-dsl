@@ -22,12 +22,6 @@ stands in for one. Each row also says what is open about it today, if anything. 
   built system and assume I1 only where they say so. `C` is a cone `T|W` (D15), `R` the cone
   reduced by its independent sub-lifecycle, `Q` the quotient of a run by slot permutations.
   `⊨` is "the verdict is `ok`", `⊭` "the verdict is `counterexample`".
-- "The samples, the domain samples and the corpus" in the evidence means the models
-  `core/tests/reduce.rs::walked_models` walks: the 23 of `core/tests/cone.rs::SAMPLES` (ec-site,
-  personal-info, `samples/formal-verification-fail/order.rdra` and 20 of `samples/formal-verification`),
-  the four of `DOMAIN_SAMPLES` (clinic-ops, patent-ops, food-permit-ops, insurance-claim-ops) and
-  the corpus cases that build. oidc-auth, api-contract, incremental-order, microblog-oidc and the
-  other files of `samples/formal-verification` are not among them.
 - **Where** is the note and section that states the claim.
 - **Classes** lists the evidence classes of the row, the strongest first. **Evidence** says
   what each one is, or links to the section of the theme document that does. The classes:
@@ -106,6 +100,12 @@ stands in for one. Each row also says what is open about it today, if anything. 
 - **Open gap** states, in the present tense, what the row's guarantee or evidence does not
   cover today. An empty cell means none is known. This list is what has been found, not a
   bound on what exists.
+- "The samples, the domain samples and the corpus" in the evidence means the models
+  `core/tests/reduce.rs::walked_models` walks: the 23 of `core/tests/cone.rs::SAMPLES` (ec-site,
+  personal-info, `samples/formal-verification-fail/order.rdra` and 20 of `samples/formal-verification`),
+  the four of `core/tests/reduce.rs::DOMAIN_SAMPLES` (clinic-ops, patent-ops, food-permit-ops, insurance-claim-ops) and
+  the corpus cases that build. oidc-auth, api-contract, incremental-order, microblog-oidc and the
+  other files of `samples/formal-verification` are not among them.
 
 ## (0) The build
 

@@ -35,7 +35,7 @@ open gaps of each claim are in the rows of the
 "The samples, the domain samples and the corpus" in the evidence means the models
 `core/tests/reduce.rs::walked_models` walks: the 23 of `core/tests/cone.rs::SAMPLES` (ec-site,
 personal-info, `samples/formal-verification-fail/order.rdra` and 20 of `samples/formal-verification`),
-the four of `DOMAIN_SAMPLES` (clinic-ops, patent-ops, food-permit-ops, insurance-claim-ops) and
+the four of `core/tests/reduce.rs::DOMAIN_SAMPLES` (clinic-ops, patent-ops, food-permit-ops, insurance-claim-ops) and
 the corpus cases that build. oidc-auth, api-contract, incremental-order, microblog-oidc and the
 other files of `samples/formal-verification` are not among them.
 
