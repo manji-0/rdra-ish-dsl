@@ -552,9 +552,9 @@ states of an invariant it can establish.
 
 **What the condition rules out** (`RefinementOverlayExample.lean`). Let `H` have a session
 (out, signed in) and a post (draft, published), with `publish` enabled only while signed in.
-Let `L` add a request flag and the actions `send` (a stutter, enabled while signed in, that
-sets the flag) and `handle` (a commit of `publish`, enabled while the flag is set, that
-publishes). Every action meets Definition O, and the effect of `handle` is `publish`'s. The
+Let `L` add a request flag and the actions `send` (a stutter, enabled while signed in and the
+flag is clear, that sets the flag) and `handle` (a commit of `publish`, enabled while the flag
+is set, that publishes and clears the flag). Every action meets Definition O, and the effect of `handle` is `publish`'s. The
 session can end between the two steps (`signIn`, `send`, `signOut`, `handle`), so `handle` is
 enabled where `publish` is not, and `RefinementOverlayExample.lean::toctou_not_refines` shows `L` does not refine `H`: a check
 made at the send and not at the commit does not carry. With the session read again in
