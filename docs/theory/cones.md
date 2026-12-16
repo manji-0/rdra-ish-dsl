@@ -1539,8 +1539,9 @@ random-graph test below, which also holds every worklist partition it builds to 
   `X` finite and small, and A15 uses it (case 4 and `s_cycles`). That a variable
   `monotone_vars` marks monotone changes finitely often is proved over a model of its write
   graph and of `each_successor` (`proofs/lean/RdraIsh/Monotone.lean`), in two steps:
-  1. A step from a pre-state that meets `Pre` (a created row absent with its cells at base, a
-     deleted row present, values in their domains, the clock below `int_max`) moves each cell
+  1. A step from a pre-state that meets `Pre` (a created row absent with the cells written on it at base, a
+     deleted row present, each written cell in its domain, an assignment's source parameter
+     bound to a slot of its entity, the clock below `int_max`) moves each cell
      of a variable that is not cyclic along an edge of that graph, or leaves it
      (`Monotone.lean::succ_covers`): each effect contributes its own edges, as the doc of
      `reduce/split.rs::write_graphs` lists them (a create from absent to present, a delete from present to
