@@ -279,7 +279,9 @@ out it asserts the inclusion `π_W(Reach(T)) ⊆ Reach(C)` of Theorem A2, and it
 entity cone that frees no slots leaves a mark out ([Safety cones](#safety-cones)).
 `::a_cone_that_leaves_a_mark_out_keeps_the_whole_systems_verdict_and_view` runs it on a cone
 with a left-out mark, so the exactness condition is tested against a cone that has one. U:
-`core/tests/cone.rs::a_parent_existence_joins_the_cone_without_its_columns` checks (C4).
+`core/tests/cone.rs::a_parent_existence_joins_the_cone_without_its_columns` checks that a
+parent's existence joins a child's cone, through the `Parent` parameter the child's creation
+reads (C1), without the parent's columns.
 
 ---
 
