@@ -25,11 +25,13 @@ What it checks, by the form of the text (outside code fences):
   `x.rs::A::a`, `::b` is `x.rs::A::b`; `A::a`, `::b` is `A::b`; `x.rs`, `::b` is
   `x.rs::b`; `File.lean::a`, `::b` is `File.lean::b`. In a document whose convention
   says so (LIST_CONTINUES), an item of a list continues the paragraph that introduces the
-  list. A `::item` with no citation before it fails. Files
-  and definitions are read as check-lean-refs.py reads them, with the
-  abbreviations of claims.md, "How to read a row": `core/` is the core crate (its
-  `lifecycle/` directories may be left out), `core-root/` its `src/`, `cli/`, `emit/`,
-  `syntax/`, `lsp/` the other crates. Test functions a `shards!(...)` invocation names
+  list. A `::item` with no citation before it fails. Definitions are read as
+  check-lean-refs.py reads them. A file path names one file in full: from the root when it
+  starts with `crates/`, else under the root its abbreviation stands for (STRICT_ALIAS:
+  claims.md, "How to read a row": `core/` is `src/lifecycle/` of the core crate, and in
+  claims.md also its `src/`; `core-root/` its `src/`; `cli/`, `emit/`, `syntax/`, `lsp/`
+  the other crates), else under the base the document states near its top (BASE). A path
+  that only ends like a file, or leaves a directory out, resolves to nothing. Test functions a `shards!(...)` invocation names
   (`name_shard_0 = 0,`) count as definitions of the invoking file: the macro expands each
   such line to a `#[test] fn` (crates/rdra-ish-core/src/lifecycle/tests/mod.rs,
   crates/rdra-ish-syntax/tests/shard/mod.rs). Items of the standard library and of
@@ -75,16 +77,28 @@ _spec.loader.exec_module(lr)
 THEORY = "docs/theory"
 DIRECTIVES = ("constrained-by", "blocked-by", "supersedes", "derived-from")
 
-# Abbreviated roots, as claims.md's "How to read a row" defines them, tried in order.
-ALIAS = {
-    "core-root/": ["crates/rdra-ish-core/src/"],
-    "core/": ["crates/rdra-ish-core/src/lifecycle/", "crates/rdra-ish-core/src/", "crates/rdra-ish-core/"],
-    "cli/": ["crates/rdra-ish-cli/", "crates/rdra-ish-cli/src/"],
-    "emit/": ["crates/rdra-ish-emit/src/", "crates/rdra-ish-emit/"],
-    "syntax/": ["crates/rdra-ish-syntax/", "crates/rdra-ish-syntax/src/"],
-    "lsp/": ["crates/rdra-ish-lsp/", "crates/rdra-ish-lsp/src/"],
-    "lifecycle/": ["crates/rdra-ish-core/src/lifecycle/"],
-    "tests/": ["crates/rdra-ish-syntax/tests/", "crates/rdra-ish-core/src/lifecycle/tests/"],
+# A cited Rust path's abbreviation and the roots it stands for, per document ("*" for every
+# document that defines none of its own). Each document states its convention near its top;
+# claims.md "How to read a row" is the full one. `core/` is `src/lifecycle/`, and in claims.md's
+# (f) rows `src/`, so both are tried there.
+STRICT_ALIAS = {
+    "*": {
+        "core-root/": ["crates/rdra-ish-core/src/"],
+        "core/": ["crates/rdra-ish-core/src/lifecycle/"],
+        "cli/": ["crates/rdra-ish-cli/"],
+        "emit/": ["crates/rdra-ish-emit/src/"],
+        "syntax/": ["crates/rdra-ish-syntax/"],
+        "lsp/": ["crates/rdra-ish-lsp/"],
+    },
+    "claims.md": {"core/": ["crates/rdra-ish-core/src/lifecycle/", "crates/rdra-ish-core/src/"]},
+    "syntax.md": {"tests/": ["crates/rdra-ish-syntax/tests/"]},
+}
+
+# The root of a Rust path with no abbreviation, per document.
+BASE = {
+    "*": "crates/rdra-ish-core/src/lifecycle/",
+    "frontend.md": "crates/rdra-ish-core/src/",
+    "syntax.md": "crates/rdra-ish-syntax/src/",
 }
 
 # Backticked Rust paths that name the standard library or a dependency, not this project.
@@ -330,13 +344,28 @@ class TheoryChecker:
     # --- code citations ------------------------------------------------------------------
 
     def rust_files(self, spec):
-        """Indexed files a cited path names, with the abbreviations."""
-        for alias in ("core-root/",):
-            if spec.startswith(alias):
-                spec = "crates/rdra-ish-core/src/" + spec[len(alias):]
+        """Indexed files a cited path names: the path under the root its abbreviation names
+        (STRICT_ALIAS), or under the document's own base (BASE) when it has none, in full.
+        A path that only ends like an indexed file, or skips a directory, names nothing."""
+        out = []
+        for base in self.bases(spec):
+            if spec.endswith(".rs"):
+                out += [r for r in self.rust if r == base]
+            else:
+                out += [r for r in self.rust if r.startswith(base.rstrip("/") + "/")]
+        return out
+
+    def bases(self, spec):
+        """The repo-relative paths a cited Rust path can stand for in the current document."""
         if spec.startswith("crates/"):
-            return [r for r in self.rust if r == spec or r.startswith(spec.rstrip("/") + "/")] if not spec.endswith(".rs") else [r for r in self.rust if r == spec]
-        return lr.files_for(self.rust, spec)
+            return [spec]
+        for alias, roots in STRICT_ALIAS.get(self.doc, {}).items():
+            if spec.startswith(alias):
+                return [r + spec[len(alias):] for r in roots]
+        for alias, roots in STRICT_ALIAS["*"].items():
+            if spec.startswith(alias):
+                return [r + spec[len(alias):] for r in roots]
+        return [BASE.get(self.doc, BASE["*"]) + spec]
 
     @staticmethod
     def twin(rel, d):
@@ -366,11 +395,11 @@ class TheoryChecker:
         return f"no Rust definition `{'::'.join(chain)}` under crates/"
 
     def path_exists(self, tok):
-        cands = [tok]
-        for alias, bases in ALIAS.items():
-            if tok.startswith(alias):
-                cands += [b + tok[len(alias):] for b in bases]
-        cands += ["crates/rdra-ish-core/src/lifecycle/" + tok, "proofs/lean/RdraIsh/" + tok, "proofs/lean/" + tok]
+        """A cited path exists in full: from the root, under the root its abbreviation or the
+        document's base names (as `rust_files`), or, for a Lean file, under proofs/lean/."""
+        cands = [tok] + self.bases(tok)
+        if tok.endswith(".lean") or tok.startswith("RdraIsh/"):
+            cands += ["proofs/lean/RdraIsh/" + tok, "proofs/lean/" + tok]
         return any(os.path.exists(os.path.join(self.root, c)) for c in cands)
 
     def check_token(self, where, tok, ctx, tests_cell=False):
@@ -450,6 +479,7 @@ class TheoryChecker:
             # `prev`: the citations at the end of the last paragraph; `intro`: those of the
             # sentence that introduces the list being read, which each item continues.
             prev, intro, in_list = {}, {}, False
+            self.doc = doc
             for para in lr.paragraphs(self.text[doc]):
                 n, first = para[0]
                 if first.startswith("|"):
