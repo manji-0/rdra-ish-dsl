@@ -2,7 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `9c266884`.
+This document describes main at `fe4f154c`.
 
 This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then

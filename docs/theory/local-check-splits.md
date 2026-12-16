@@ -3,7 +3,7 @@
 <!-- derived-from ../design/lean-deep-compile.md -->
 <!-- derived-from ./local-check.md -->
 
-This document describes main at `9c266884`.
+This document describes main at `fe4f154c`.
 
 This document proves, in prose, the soundness of the local check of split use cases
 (`LocalS.lean::checkS`): when the check accepts a model with one split use case and a built
