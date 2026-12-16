@@ -80,7 +80,7 @@ DIRECTIVES = ("constrained-by", "blocked-by", "supersedes", "derived-from")
 # A cited Rust path's abbreviation and the roots it stands for, per document ("*" for every
 # document that defines none of its own). Each document states its convention near its top;
 # claims.md "How to read a row" is the full one. `core/` is `src/lifecycle/`, and in claims.md's
-# (f) rows `src/`, so both are tried there.
+# (f) rows (FRONT_END) `src/`.
 STRICT_ALIAS = {
     "*": {
         "core-root/": ["crates/rdra-ish-core/src/"],
@@ -90,9 +90,11 @@ STRICT_ALIAS = {
         "syntax/": ["crates/rdra-ish-syntax/"],
         "lsp/": ["crates/rdra-ish-lsp/"],
     },
-    "claims.md": {"core/": ["crates/rdra-ish-core/src/lifecycle/", "crates/rdra-ish-core/src/"]},
     "syntax.md": {"tests/": ["crates/rdra-ish-syntax/tests/"]},
 }
+
+# claims.md's (f) rows, whose `core/` is `crates/rdra-ish-core/src/`.
+FRONT_END = ("claims.md", "F", {"core/": ["crates/rdra-ish-core/src/"]})
 
 # The root of a Rust path with no abbreviation, per document.
 BASE = {
@@ -359,7 +361,10 @@ class TheoryChecker:
         """The repo-relative paths a cited Rust path can stand for in the current document."""
         if spec.startswith("crates/"):
             return [spec]
-        for alias, roots in STRICT_ALIAS.get(self.doc, {}).items():
+        own = STRICT_ALIAS.get(self.doc, {})
+        if self.doc == FRONT_END[0] and self.row.startswith(FRONT_END[1]):
+            own = FRONT_END[2]
+        for alias, roots in own.items():
             if spec.startswith(alias):
                 return [r + spec[len(alias):] for r in roots]
         for alias, roots in STRICT_ALIAS["*"].items():
@@ -479,11 +484,12 @@ class TheoryChecker:
             # `prev`: the citations at the end of the last paragraph; `intro`: those of the
             # sentence that introduces the list being read, which each item continues.
             prev, intro, in_list = {}, {}, False
-            self.doc = doc
+            self.doc, self.row = doc, ""
             for para in lr.paragraphs(self.text[doc]):
                 n, first = para[0]
                 if first.startswith("|"):
                     cells = first.strip().strip("|").split(" | ")
+                    self.row = cells[0].strip()
                     for k, cell in enumerate(cells):
                         ctx = {}
                         tests = doc == "claims.md" and k == 6 and len(cells) == 8
@@ -496,7 +502,7 @@ class TheoryChecker:
                         intro, in_list = prev, True
                 else:
                     intro, in_list = {}, False
-                ctx = {}
+                ctx, self.row = {}, ""
                 for n, line in para:
                     if LIST_ITEM.match(line):
                         # Each item is its own paragraph.
