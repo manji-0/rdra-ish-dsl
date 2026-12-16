@@ -1108,7 +1108,7 @@ The dump writes the ones `H`'s search finds holding and broken (`ComponentRun::d
 and those `refines` transfers; `refines-check` decides each itself, requires the three lists to
 be Lean's (all that hold transfer when the pair refines, none otherwise), and decides each
 transferred one directly on the image of `L`'s graph. A pair whose `H` has a property outside
-the deep fragment (a comparison of two entities' columns, a comparison of a column no variable holds, or a key column in `unchanged`; `core-root/semref/interp/deep.rs`) is left out of the dump, as is a pair whose `L` has more than 400 states (`MOST_PAIR_STATES`), whose search of `L` or of `H` stops, or whose mapping is refused. The drawn
+the deep fragment (among them a comparison of two entities' columns, a comparison of a column no variable holds, a key column in `unchanged`, a hop no key joins and a value outside its column; `core-root/semref/interp/deep.rs::prop_json`) is left out of the dump, as is a pair whose `L` has more than 400 states (`MOST_PAIR_STATES`), whose search of `L` or of `H` stops, or whose mapping is refused. The drawn
 pairs include those of `gen::prop_model`, keyed models with one to four properties of random
 forms, `.present()` and `.along(B, A)` at times. No line differs. Faults planted in the lines
 are each reported: Rust accepting a variant a step does not lower; a variant Rust reads
