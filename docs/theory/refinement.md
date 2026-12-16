@@ -2,7 +2,7 @@
 
 <!-- derived-from ./semantics.md -->
 
-This document describes main at `6ed755a0`.
+This document describes main at `9c266884`.
 
 This document states and proves, in prose, the theory behind layered models: a protocol-level model `L`
 refines a use-case-level model `H` under a refinement mapping, and what `H`'s verdicts then
@@ -1002,8 +1002,9 @@ invariant (R6), with z3, for any number of rows at Int 0..m`, `... on its states
 bounds, without a search and without z3`, or `... by the search (R6a) at these bounds`.
 
 *For any number of rows.* With the refinement by the invariant and z3, `refines` also asks
-`prove` for `H`'s state rules, passing those `H`'s search does not find holding as refuted
-(`cli/src/refines_cmd.rs`), so only a rule the search finds holding can be proved; a rule it proves (for any number of rows) is printed
+`prove` for `H`'s state rules, passing those `H`'s search breaks as refuted
+(`cli/src/refines_cmd.rs::any_rows`), so a rule the search finds holding or leaves undecided at a
+cap can be proved; a rule it proves (for any number of rows) is printed
 `transferred: <name>: holds on every reachable state of this model, read through the mapping,
 for any number of rows at Int 0..m (R2 with the refinement by the invariant and the refined
 model's proof of it)`. By Corollary R2∞ over the slot counts at the run's Int range: the

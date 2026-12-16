@@ -8,7 +8,7 @@ on a smaller system decides what `T_β(M)` (D13) would: a cone of influence, a c
 an independent sub-lifecycle, a run up to slot permutations, and a run at more instances. It
 uses the notation of [semantics.md](./semantics.md) and does not redefine it.
 
-This document describes main at `6ed755a0`. In code citations,
+This document describes main at `9c266884`. In code citations,
 paths are relative to `crates/rdra-ish-core/src/lifecycle/`
 unless they start with `cli/` (`crates/rdra-ish-cli/`), `emit/` (`crates/rdra-ish-emit/src/`),
 `core-root/` (`crates/rdra-ish-core/src/`) or `core/` (`crates/rdra-ish-core/src/lifecycle/`
@@ -120,11 +120,8 @@ and its result is a closed set contained in every closed set: the least one. ∎
 The function `closed_cone` (`keep_writers(·, false)`) is called only by the TLA+
 printer (`emit/tla/module.rs`). The same closure feeds verdicts through
 `cone.rs::TransitionSystem::exact_target_cone(target, slots)`, which runs `keep_writers(·, slots)`
-from the target's seed and then `cone` with the target's kept actions added. A writer that only
-a kept action reads (a guard's read, or with `slots` an entity a kept action creates) is not
-kept, so that cone can leave a mark out or free a slot; `vouch.rs::TransitionSystem::certified_exact`
-then decides the target on the whole system with a warning that calls it a tool bug (a debug or
-`shadow` build stops), the open gap of claim A2. With `slots = false` it decides an entity cone that leaves a mark out
+from the target's seed with the target's kept actions taking part from the start (so a writer
+that only a kept action reads is kept too), and then `cone`. With `slots = false` it decides an entity cone that leaves a mark out
 (`target_cone`, [Safety cones](#safety-cones)) and the last round of `recheck_on` when its
 caller passes `slots = false`, as `targets.rs` and `cli/src/verify/bfs.rs::recheck_cones` do.
 With `slots = true` it is the last round of
@@ -379,9 +376,8 @@ counts, as counterexample-guided refinement does (Clarke et al. 2000):
   to the kept actions every action that raises an event the trace ran without, and to the
   seed the existence of each entity the trace created past the bound, and the next
   round runs. A round that names nothing new runs the exact cone
-  (`cone.rs::TransitionSystem::exact_target_cone`: `keep_writers` to its fixed point; where that
-  cone still leaves a mark out or, with `slots`, frees a slot, `certified_exact` decides on the
-  whole system, as above). A round without a counterexample
+  (`cone.rs::TransitionSystem::exact_target_cone`: `keep_writers` to its fixed point, so no
+  mark is left out and, with `slots`, no slot is freed). A round without a counterexample
   decides the check: it holds when the run ended, and is undecided when a cap or the memory
   limit stopped it.
   The loop ends because each round keeps more actions or reads more variables, and both sets

@@ -8,7 +8,7 @@ gives the meaning of the model's rules and properties on that system, and of eve
 the tools print. The theme documents listed in the [index](./README.md) state their guarantees
 in this notation. The [claims inventory](./claims.md) refers to the definitions by number
 (D1, D2, …), and each definition has an anchor of its own (`semantics.md#d1` … `#d25`).
-This document describes main at `6ed755a0`.
+This document describes main at `9c266884`.
 
 **What the definitions rest on.** D1 to D13 and D24 define `T_β(M)` from the model's text.
 Each clause names the surface construct it gives meaning to (an entity, a column and its
@@ -325,9 +325,7 @@ write. The groups, in order, are:
 
 A direct write of an entity that an invoked API writes makes no group of its own: the entity
 is in that API's group. A direct `creates` or `deletes` there, where the build departs from D4
-and D8, an entity two APIs of one use case write, where it departs from D2, D7 and D10, and a
-use case, or an API it invokes, that both creates and deletes one entity, where `crates/rdra-ish-core/src/tx.rs::dedup_writes` keeps
-the create and drops the delete with no diagnostic, so the build departs from D7 and D8, are open gaps of claim [I1](./claims.md#0-the-build). A direct write to a published entity joins the use
+and D8, and an entity two APIs of one use case write, where it departs from D2, D7 and D10, are open gaps of claim [I1](./claims.md#0-the-build). A direct write to a published entity joins the use
 case's group when the use case has exactly one; with none or several it would be a group of its
 own, and a group of published writes alone, an API's included, is the error
 `PublishedNotInSourceTx`. A write through an API stays in that API's group.
@@ -448,10 +446,8 @@ stays in it, with `k` kept beside them (`offset`), behind the guard `Room` (`+ k
 
 <a id="d9"></a>**D9 (Delete guards).** For each `relate` whose child is `Child` and whose parent is `E`, with `.on_delete`
 unset, `restrict`, or `no_action`, a `deletes(UC, E)` is guarded by: no present child names
-the slot, apart from a child the same step deletes, unlinks, or relinks. The build departs
-from this where the step relinks the child to the parent it deletes: it exempts a relinked
-child only when the relink moves it to another row (`build/preds/entity_rules.rs::restrict_guards`),
-so that step waits on the child, an open gap of claim [I1](./claims.md#0-the-build). The lifecycle does
+the slot, apart from a child the same step deletes, unlinks, or relinks
+(`build/preds/entity_rules.rs::restrict_guards`). The lifecycle does
 not execute `cascade`, `set_null`, or `set_default`. The children of such a key stay present
 and name a deleted parent, and the key gets no `DanglingKey_*`. The SQL export does write
 `ON DELETE CASCADE`, `SET NULL`, or `SET DEFAULT`, so a database built from it removes the
