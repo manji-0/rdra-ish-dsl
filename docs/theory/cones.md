@@ -1922,8 +1922,7 @@ binding `p` to `g(p)`.
   unless the rows were present at the trigger. Test:
   `explore/symmetry/g6.rs::reads_outside_guards_meet_no_absent_owner`, on a model of shops and
   orders at 2 instances that reads the order's owner through a cross `forbidden` with
-  `.along`, an `at_most` invariant, two `after` assertions, and `leads_to`, `eventually`,
-  `can_reach`, `stable` and `precedes` with `.along`: each gated read is the same on every
+  `.along`, an `at_most` invariant, and `leads_to`, `eventually`, `can_reach`, `stable` and `precedes` with `.along`, and reads the order of `Pay` and of `Drop` in two `after` assertions: each gated read is the same on every
   reachable state of the plain run and its canonical form, the `eventually` and `leads_to`
   verdicts and the safety findings of the plain run and the run up to symmetry agree, and a
   goal given a read of an order's key by hand differs on rows never created and changes none
