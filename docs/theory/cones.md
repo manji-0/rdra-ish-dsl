@@ -1148,7 +1148,7 @@ unfolded `S_a` action drops no parameter (its table above), so its parameters ar
 The one reader of a class move's parameters by the cone action's numbering, the reason
 `cone_params` renumbers them, is the BFS's view bookkeeping, `explore/bfs.rs::Bfs::observe`:
 for each written row of the action outside `S` it compares the row's pattern before and after
-the step (`core/tests/reduce.rs::a_class_move_of_a_folded_action_binds_the_cones_params` is its test). A class move
+the step (`core/tests/reduce.rs::a_class_move_of_a_folded_action_binds_the_cones_params` runs such class moves end to end, on an invariant's cone, where no view is gathered). A class move
 writes no `T` variable, so at whatever slot a dropped parameter points, that row is present on
 both sides with the same columns or absent on both, and `observe` records nothing for it (a
 `shadow` build asserts the first case, `Twin::UnchangedRow`). In `R` slot 0 is a label on an
@@ -1419,7 +1419,8 @@ Otherwise they read the graph `of_graph` reads, the inner run or the orbit graph
 from it to `X` stays argued. An unobserved `S` has no rise table to check.
 
 - `rise_faults` checks the rise table (`RiseTable`) and `X`'s side of the stages
-  (`Lemma6Staged`). Each rise of a class's representative sets the raw inputs or flips one
+  (`Lemma6Staged`), and, for A10, `succ_covers`' conclusion on every rise edge
+  (`Hypothesis::Monotone`). Each rise of a class's representative sets the raw inputs or flips one
   bit slot, and `stages` lists it as exactly one stage, or keeps the input bytes and has none. The table holds exactly the rises of
   each class's first state, the representative, under the input bytes they end at and with
   the class they enter. That every other state of the class rises as the representative does
