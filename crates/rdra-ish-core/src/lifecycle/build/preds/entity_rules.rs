@@ -271,8 +271,7 @@ impl Builder<'_> {
 
     /// A `Restrict` guard per row the draft deletes and per key of that row's entity whose
     /// database rejects the delete (`ForeignKey::delete_rejected`): no present child names the
-    /// row, apart from the children the same step deletes or moves off the key (`unlinks`,
-    /// `relinks`). A child outside the system (a published entity) has no owner var, so no
+    /// row, apart from the children the same step deletes, unlinks, or relinks (semantics D9). A child outside the system (a published entity) has no owner var, so no
     /// guard reads it.
     pub(in crate::lifecycle::build) fn restrict_guards(&self, a: &mut ActionDraft) {
         let model = self.model;
@@ -307,11 +306,10 @@ impl Builder<'_> {
                     CmpOp::Eq,
                     Term::Index(At::Param(p)),
                 );
-                // A child the step moves to another value of the key, before the parent goes.
+                // A child whose key the step writes (`unlinks`, `relinks`), even back to the
+                // row it deletes: D9 exempts it, and `DanglingKey_*` then reports the latter.
                 let moved = a.effects.iter().filter_map(|eff| match eff {
-                    Effect::Assign {
-                        var, param, rhs, ..
-                    } if *var == owner && *rhs != Rhs::Param(p) => Some(*param),
+                    Effect::Assign { var, param, .. } if *var == owner => Some(*param),
                     _ => None,
                 });
                 let mut body: Vec<Pred> = deleted

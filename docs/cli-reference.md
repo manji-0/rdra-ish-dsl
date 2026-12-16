@@ -2262,7 +2262,8 @@ stdout line per check ([The transfer](./theory/refinement.md#the-implementation)
   this model under its `WF_vars(Next)`. When this model can stop where the refined one moves,
   the line says `on every behaviour of this model that never stops ... (R14′)` instead.
 - `not transferred: <name>: ...` when the refined model breaks it (its counterexample follows
-  on stderr), when that model's search stopped at a cap, for a liveness property without a
+  on stderr), when that model's search stopped at a cap (but for a state rule z3 proves, as
+  below), for a liveness property without a
   variant, with a variant that fails or a mapped step that leaves the image, or that the
   refined model holds only under its `.fair(...)`, and for each `can_reach` goal of the
   refined model, with the reason. Decide these with `verify` on this model.

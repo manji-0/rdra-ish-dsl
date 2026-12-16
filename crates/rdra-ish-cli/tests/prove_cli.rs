@@ -971,6 +971,63 @@ forbidden(Order, Shipment, Order.status == pending, Shipment.status == shipped).
     assert!(!stderr.contains("deferred"), "{stderr}");
 }
 
+/// An Int literal past the range in an entity `--entity` leaves out is deferred, and the
+/// action that holds it loses the effect at the run's bound. The printed range then holds only
+/// the bounds that defer the same errors: below the literal at the default 5, from it at 20.
+/// A bound that defers less is another system, not a fault of the proof.
+#[test]
+fn the_int_range_holds_only_bounds_that_defer_the_same_errors() {
+    if !tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("prove_cli_deferred_literal");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let model = dir.join("entity_literal.rdra");
+    std::fs::write(
+        &model,
+        r#"entity Door "扉" { id: Int @pk  n: Int @default(0) }
+entity Box "箱" { id: Int @pk  k: Int @default(0) }
+usecase Fit "扉設置"
+usecase Bump "数える"
+usecase Pack "箱作成"
+usecase Big "大きく"
+creates(Fit, Door)
+updates(Bump, Door)
+sets(Bump, Door.n == 1)
+creates(Pack, Box)
+updates(Big, Box)
+sets(Big, Box.k == 9)
+forbidden(Door, n > 1)
+forbidden(Box, k > 9)
+"#,
+    )
+    .unwrap();
+    let model = model.to_str().unwrap();
+    for (flags, range) in [
+        (&[][..], "every --int-range-max from 1 to 8"),
+        (
+            &["--int-range-max", "20"][..],
+            "every --int-range-max from 9 to 255",
+        ),
+    ] {
+        let mut args = vec!["--entity", "Door"];
+        args.extend_from_slice(flags);
+        args.push(model);
+        let out = verify(&args);
+        let (stdout, stderr) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        let all = format!("{flags:?}\n{stdout}{stderr}");
+        for bad in ["shadow:", "fault:", "tool_error", "tool error", "panicked"] {
+            assert!(!all.contains(bad), "{bad}: {all}");
+        }
+        assert!(all.contains("proved: Forbidden_Door_0"), "{all}");
+        assert!(all.contains(range), "{all}");
+    }
+}
+
 /// A proof holds for any Int value, so no guard of a step may read the run's Int range. A
 /// `present` write guarded by `.when(C)` lists the values it may write, `1..=max` at the run's
 /// range, and the guard that pins the write to `C` named each of them: z3 then read the write

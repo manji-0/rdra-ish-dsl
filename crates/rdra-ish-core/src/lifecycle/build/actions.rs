@@ -13,7 +13,7 @@ use crate::lifecycle::types::{
     ParamRole, Pred, Rhs, Site, Term, Value, VarKind,
 };
 use crate::lifecycle::Scope;
-use crate::model::{ApiKey, EntityKey, NodeRef, UseCaseKey};
+use crate::model::{ApiKey, EntityKey, NodeRef, RelKind, UseCaseKey};
 use crate::resolver::reachable_from_bucs;
 use crate::tx::{infer_usecase_transactions, UcWrite, WriteKind};
 
@@ -317,6 +317,7 @@ impl<'m> Builder<'m> {
         self.chosen_columns(uc, &mut a);
         self.transition_effects(uc, &mut a);
         self.writes_of_deleted_rows(uc, &a);
+        self.created_and_deleted(uc, writes);
         self.creation_choices(&mut a);
         self.owner_bindings(uc, bodies, &mut a);
         self.link_effects(uc, &mut a);
@@ -387,6 +388,42 @@ impl<'m> Builder<'m> {
                 sites,
             };
             self.diag(vec![decl.key], diag);
+        }
+    }
+
+    /// `ConflictingEffects` for each entity of the step's group that the use case, or one API
+    /// it invokes, both `creates` and `deletes`: both lines act on one parameter (D7), and each
+    /// writes its `Exists` (D8). `infer_usecase_transactions` keeps one kind per entity, so the
+    /// step holds only the create; this reads the lines of the write's origin instead. A
+    /// direct line beside an API's write of the entity is left alone (the API-versus-direct
+    /// gap of D6).
+    fn created_and_deleted(&mut self, uc: UseCaseKey, writes: &[UcWrite]) {
+        let model = self.model;
+        let line = |from: NodeRef, kind: RelKind, ek: EntityKey| {
+            (model.relations.iter().enumerate())
+                .find(|(_, r)| r.from == from && r.kind == kind && r.to == NodeRef::Entity(ek))
+        };
+        for w in writes {
+            if w.kind != WriteKind::Creates {
+                continue;
+            }
+            let from = w.via_api.map_or(NodeRef::UseCase(uc), NodeRef::Api);
+            let (Some((i, created)), Some((j, deleted))) = (
+                line(from.clone(), RelKind::Creates, w.entity),
+                line(from, RelKind::Deletes, w.entity),
+            ) else {
+                continue;
+            };
+            let e = self.ent_of[&w.entity];
+            let diag = StateDiag::ConflictingEffects {
+                usecase: model.use_cases[uc].id.clone(),
+                column: self.ts.var_name(self.ts.entities[e.index()].exists),
+                sites: vec![
+                    Site::new(ModelRef::Relation(i), &created.site),
+                    Site::new(ModelRef::Relation(j), &deleted.site),
+                ],
+            };
+            self.diag(vec![w.entity], diag);
         }
     }
 
