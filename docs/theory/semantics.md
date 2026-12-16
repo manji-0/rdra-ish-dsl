@@ -87,7 +87,7 @@ export names it in the module's header.
 Defaults are `n ≡ 1`, `m = 5` for `states` and `check`, and `n ≡ 2`, `m = 5` for `verify` and
 `export --kind tla`. A pair `(M, β)` is also ill-formed when some variable of D2 would have
 more than 256 values: a nullable Int-like column read or written as a number (D2) at `m = 255`, a nullable Enum of 256
-values, or an Enum of 257 (`DomainTooLarge`), when a child whose owner starts by Identity
+values, or an Enum or a variation of 257 (`DomainTooLarge`), when a child whose owner starts by Identity
 (D4) has another number of slots than its parent (`IdentityStartSlots`), when a state would pass its packed width (`StateTooWide`), or when an integer the model writes or compares with, a `sets` value, the integer `@default` of a column read or written as a number (D2) or a literal of a predicate, is outside `0..m` (`IntLiteralOutOfBounds`).
 
 *Implemented by* `lifecycle::types::Bounds` (`instances`, `per_entity`, `int_max`,
@@ -133,7 +133,7 @@ variation column only such lines mention is read by nothing, and has no variable
 | a column of type Bool | the column | `{false, true}`; `{⊥, false, true}` under `@null` | always |
 | a column of type Int, Money, Decimal, Date, or DateTime | the column | `[m+1]`, or `[m+1]⊥` under `@null` | it is read as a number |
 | a column of such a type under `@null`, not read as a number | the column | `{⊥, present}` | always |
-| a column of any other type under `@null` (String, Uuid, …) | the column | `{⊥, present}` | always |
+| a String column under `@null` | the column | `{⊥, present}` | always |
 | a column typed by a `variation` | the column | the variation's values | it is named |
 | `drives(UC, E.c op r, b)` on a comparison `c op r` | the proposition | `{false, true}` | some `drives` names it |
 | a `relate` of shape N:1, 1:N, or 1:1 (its child is the left entity of `N:1` and `1:1` and the right of `1:N`) | the owner of the child | `[n_Parent]`, plus `⊥` under `.optional()` | always |
@@ -294,8 +294,8 @@ does not commute with the SQL reading of a comparison. The language reference
 ([Null](../language-reference.md#null)) gives the full table: every comparison operator with
 `⊥` on the left, the right, or both, and under `not`. The lint warning
 `negated-order-admits-null` flags `not` over an ordering with a nullable operand in a
-`@check` or a `property`, the only forms that take `not`, unless the expression names that
-column's null (claim I2). A logical `@derived` column
+`@check` or a `property` (a logical `@derived` also takes `not`, but reads null three-valued,
+below), unless the expression names that column's null (claim I2). A logical `@derived` column
 is not a predicate under this definition: it reads its comparison as SQL does and is `⊥`
 while an operand is `⊥`, under `not` too. An operand that is another logical `@derived`
 column is `⊥` exactly where that column's expression is, so a chain of them reads as its
@@ -349,7 +349,10 @@ through that API, or the first step when the use case writes nothing through it,
   links reaches is the warning `UnjoinedGuardRead`.
 
 With `.along(A, B, …)`, each path entity the step does not bind is such a row, linked by each
-hop's join key. `.has` and `.none` quantify over the related rows present in the pre-state
+hop's join key, except a path entity a quantifier of the body counts and the body does not
+compare: it, and the path entities between it and the nearest earlier one the step binds or
+the body compares, are bound inside the quantifier (`core/build/preds/guards.rs`;
+[state-derivation.md, "Conditions as guards"](../state-derivation.md#actions)). `.has` and `.none` quantify over the related rows present in the pre-state
 ([state-derivation.md, "Conditions as guards"](../state-derivation.md#actions)). Without
 `.along`, a quantifier counts the rows of its entity that the join key links to each row the
 body reads or compares, where a key joins the two entities, or every present row when no key
