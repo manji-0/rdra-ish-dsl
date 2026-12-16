@@ -459,10 +459,10 @@ representative, the class successors per action of the sub-lifecycle, and the `R
 from inputs and bits to the next class. TLC therefore explores the quotient as the Rust
 code computed it. Every print reads those tables back from the module text and holds them to
 the `Reduction` [runtime] ([print-time checks](#terms)), so the printed tables are the
-`Reduction`'s; the `bits` operators and the `rise_expr` staging are not read back. Under
-`--with-tlc` the number of states TLC reaches on a reduced state-model module is held to
-BFS's [runtime] ([§2](#2-the-agreement-rules)), which a wrong bit or rise that changes the
-reachable set fails. It checks the native exploration of that quotient, not the quotient's
+`Reduction`'s; the `bits` operators and the `rise_expr` staging are not read back. Under `--with-tlc` the number of states TLC reaches on a reduced state-model module that TLC
+counts (each with a `Deadlock_` check, and one without such a check up to 1,000 states) is held
+to BFS's [runtime] ([§2](#2-the-agreement-rules)). A wrong bit or rise that changes the number
+of reachable states fails that check. It checks the native exploration of that quotient, not the quotient's
 soundness (A8). This document gives no paper argument that the printed class move (the
 `is_class_move` branch of `action`), the `Rise` lookup, and the bits denote the native
 reduced step (`core/reduce/mod.rs::TransitionSystem::moves_of_into` with a reduction). Step 3 on reduced systems therefore rests on the graph comparison
