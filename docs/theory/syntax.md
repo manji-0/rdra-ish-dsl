@@ -147,7 +147,7 @@ each is safe:
   `(` after its word, which a plain `@default(x)` lacks.
 - `side`: the range `INT ".." …` before `"1"`, so `1..*` is a range; a bare `1` is not
   followed by `..`.
-- `chain`: `arg` before the bare `actor` / `system`, so `actor::X` is a typed reference; a bare
+- `chain`: `arg` before the bare `actor` / `system`, so `actor` followed by `::` and a name is a typed reference; a bare
   kind word is followed by `,` or `)`, never `::`.
 
 - `formula`: the formula words are identifiers, distinct from each other, and each is followed by
