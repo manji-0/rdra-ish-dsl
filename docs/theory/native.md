@@ -1045,7 +1045,9 @@ that is not one; *symmetric* a run up to slot permutations, lifted by
 failure is a fault, a tool error that the run counts as such and prints without a trace:
 `LiftFault` for a state rule or `after` assertion, `LassoFault` for a property, `TraceFault`
 for a deadlock or `can_reach`. The exception is the `WfNext` lasso of a reduced cone, which is
-spurious, not a fault, when its lift or replay fails (the table's reduced `eventually` row).
+spurious, not a fault, when its lift or its replay through the step relation fails; one the
+semantic reference does not run is a fault (`ReducedVerdict::Fault`; the table's reduced
+`eventually` row).
 
 | Check | Plain | Reduced | Symmetric |
 |---|---|---|---|

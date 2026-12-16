@@ -2578,8 +2578,9 @@ for (G6) outside guards, `explore/symmetry/g6.rs::reads_outside_guards_meet_no_a
 
 <!-- derived-from ../cli-reference.md#verify -->
 
-`verify --havoc-split` decides a safety cone first on smaller systems that keep the side
-a check reads whole and reduce the rest of the cone to its writes of what that side reads. Two
+`verify --havoc-split` decides a safety cone first on smaller systems that keep whole a side
+grown from one party's entities, or from one variable a check reads, by every action that writes
+it, and reduce the rest of the cone to its writes of what that side and the check read. Two
 sides that read each other's state that is not monotone fail Lemma 5, so the reduction leaves
 such a cone whole; the havoc split needs nothing of the dropped side but (H4) and (H5) below.
 
@@ -2634,8 +2635,9 @@ step is in `K_ρ ⊆ A_K` and writes `Wr(a) ⊆ σ_ρ ⊆ W`, so it changes `π_
 and its projection violates the post-condition in `H`, as in Theorem A2. ∎
 
 The theorem needs nothing of the dropped side but (H4) and (H5). `K` closed under writers is
-what makes (H3) hold for the actions that write `K`, so that `ρ`'s own variables move only by
-exact steps; any larger `W` with the same `K` meets (H1)–(H4) too, which the refinement below
+what makes (H3) hold for the actions that write `K`, so that the variables of `K` move only by
+exact steps (a variable of `σ_ρ` outside `K` is part of the interface, and the dropped side may
+move it by a step whose guards outside `W` `H` drops); any larger `W` with the same `K` meets (H1)–(H4) too, which the refinement below
 uses. Theorem A29 is a restricted form of the free havoc (`Havoc.lean::free`), which keeps
 `K`'s actions whole and sets the interface to any values in one step: `H` lies between `C` and
 the free havoc (`Havoc.lean::havoc_le_free`, when no dropped action writes `K`).
@@ -2809,7 +2811,7 @@ reduced by its independent sub-lifecycle (`::value_classes_cone`), whose verdict
 3. every rule and `after` assertion has the same verdict on `C` and `C'`, and a counterexample
    of `C'` is a run of `C`.
 
-*Proof.* Mechanized in `proofs/lean/RdraIsh/Lump.lean`: a literal atom on a lumpable cell gives
+*Proof sketch.* Mechanized in `proofs/lean/RdraIsh/Lump.lean`: a literal atom on a lumpable cell gives
 related states the same value (`Lump.atom_congr`, `Lump.eval_congr`, under `Classes.Reads`,
 which is (R)); from related states a step of an action is matched by a step of the same action
 of the cut system and the other way, to related successors (`Lump.step_congr`, under

@@ -93,7 +93,7 @@ runs are read in two ways (`cli/src/tlc_output.rs`):
   violation counts even without its lasso), else `ok` when TLC exited successfully and
   printed its success line, else `tool_error`. The one exception is a safety cone the native
   checker counted past `TLC_CONE_STATES` (4,294,967,295, `MOST_STATES`), or one checked in
-  such a cone: it is `not decided` unless TLC printed a violation first (below).
+  such a cone: it is `not decided` unless TLC printed a violation first and, in a run that ended, read its trace back (below).
 - A whole-model run (`cli/src/verify/tlc.rs::run_whole`) that was killed at the time budget or the
   state cap gets `cli/src/tlc_output.rs::TlcRun::verdict` instead: decided when TLC had already printed its success
   line, or violations whose temporal ones all end in a lasso; otherwise `not decided`. A
