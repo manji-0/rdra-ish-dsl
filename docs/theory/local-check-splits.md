@@ -399,7 +399,7 @@ Lean's standard axioms (`proofs/lean/CheckAxioms.lean`). The lemmas map to Lean 
 ## What the proof assumes
 
 - **The model of the step.** As for `Core₀` ([local-check.md](./local-check.md#what-the-proof-assumes)):
-  the theorem is about `TS.succ`, which `deep-compile-check` tests against the builder's run on
+  the theorem is about `TS.succ` and `TS.inits`, which `deep-compile-check` tests against the builder's run on
   every dumped system without a clock.
 - **One split use case.** The check admits a model with exactly one split use case, whose
   steps write distinct entities. A model with two split use cases, or a split use case whose groups write one entity twice,

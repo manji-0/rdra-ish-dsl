@@ -535,7 +535,8 @@ proves no row step of its own, and every lemma of `Core₁` it calls that reads 
 ## What the proof assumes
 
 - **The model of the step.** As for `Core₀` ([local-check.md](./local-check.md#what-the-proof-assumes)):
-  the theorem is about `TS.succ` and `TS.eval`, the Lean model of the explorer's step. That a
+  the theorem is about `TS.succ`, `TS.eval` and `TS.inits`, the Lean model of the explorer's step
+  and initial states. That a
   built quantifier ranges over the slots present in the pre-state, appending the slot as the
   next binder, is that model's reading (`Built.lean::TS.eval`), tested by `deep-compile-check`,
   not proved of the Rust code.

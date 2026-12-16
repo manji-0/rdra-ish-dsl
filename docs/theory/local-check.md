@@ -289,9 +289,10 @@ list per model entity (`length_reach`).
 
 ## What the proof assumes
 
-- **The model of the step.** The theorem is about `TS.succ`, the Lean model of the explorer's
-  step (`Built.lean`), not the Rust function. That they agree is tested, not proved:
-  `deep-compile-check` replays every dumped system without a clock with `TS.succ` and requires
+- **The model of the step.** The theorem is about `TS.succ` and `TS.inits`, the Lean model of the
+  explorer's step and initial states (`Built.lean`), not the Rust functions. That they agree is
+  tested, not proved: `deep-compile-check` replays every dumped system without a clock from
+  `TS.inits` with `TS.succ` and requires
   the builder's own counts of states and of distinct labelled edges.
 - **The dump.** `ts_dump.rs` writes what the built `TransitionSystem` holds; it renames ids to
   indices and drops what the step does not read, among it sites, the reasons of guards, and the
