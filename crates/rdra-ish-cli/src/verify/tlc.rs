@@ -319,12 +319,27 @@ fn run_job(
             {
                 return Ok(ran);
             }
-            ("1", ran.cost)
+            ("1", Some(ran))
         }
-        _ => (workers, Cost::default()),
+        _ => (workers, None),
     };
     let mut ran = run_cfg(tlc, dir, &job.module, heap, &cfg, workers, safety, over)?;
-    ran.cost = first.then(ran.cost);
+    if let Some(mut first) = first {
+        // The native count came past the limit before the rerun printed a violation: the
+        // violation the first run printed, in a run that ended, stands.
+        let cut = (ran.decision.verdict() != Some(Outcome::Counterexample))
+            .then(over)
+            .flatten();
+        if let (Some(states), Some(Outcome::Counterexample)) = (cut, first.decision.verdict()) {
+            first.notes.push(format!(
+                "the rerun on 1 worker stopped once the native checker counted {states} states, over TLC's limit of {} for a cone",
+                cone_states_limit()
+            ));
+            first.cost = first.cost.then(ran.cost);
+            return Ok(first);
+        }
+        ran.cost = first.cost.then(ran.cost);
+    }
     match &job.kind {
         JobKind::Cone(cs) => {
             let mut reruns = 0;
@@ -1242,6 +1257,11 @@ mod fault_tests {
         assert_eq!(
             ran.run.violated_names(),
             BTreeSet::from(["Inv".to_string()])
+        );
+        let line = ran.line("Cone_P", &job.checks);
+        assert!(
+            line.starts_with("Cone_P [Inv]: counterexample (the rerun on 1 worker stopped once the native checker counted 500 states"),
+            "{line}"
         );
     }
 }
