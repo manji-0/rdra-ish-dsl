@@ -129,7 +129,7 @@ Both preconditions are enforced by the build. (i): a column whose domain has mor
 values is the build error `DomainTooLarge` and gets no variable (`build/vars.rs`), so no value
 past a byte exists. `types.rs::Domain::of_number` returns `None` past a byte (`u8::try_from`)
 instead of wrapping, and `Domain::of_variant` goes through `Value::at`, which panics rather
-than wrap. Without this check a nullable Int column read or written as a number at `m = 255` (257 values) or an Enum
+than wrap. Without this check a nullable Int-typed column (Int, Money, Decimal, Date, DateTime) read or written as a number at `m = 255` (257 values) or an Enum
 column with 256 values and `@null`, or with 257 or more values, would wrap a value onto
 another, often onto `Value::NULL`; the built `T` would then depart from `T_β(M)` (claim I1),
 and every engine, every replay against `T`, and the store's own checks would inherit the
