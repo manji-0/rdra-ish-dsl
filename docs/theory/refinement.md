@@ -735,8 +735,10 @@ model's: Theorems A1 and A2 of [cones.md](./cones.md)). Then, per check:
   says. Its `can_reach` goals are printed `not transferred`: `can_reach` never transfers
   (`RefinementExample.lean::lost_canReach`), and is decided on `L` by `verify`.
 
-A search of `H` that stops at a cap transfers nothing (a check it found broken is printed as
-broken, the others `not transferred` as undecided on the refined model; an `eventually` or
+A search of `H` that stops at a cap transfers nothing at its bounds (a check it found broken is
+printed as broken, the others `not transferred` as undecided on the refined model, but for a
+state rule `prove` proves when the invariant establishes the refinement with z3, which transfers
+for any number of rows, as *For any number of rows* below says; an `eventually` or
 `leads_to`, broken or not, is `not transferred` for a reason of its own where one comes
 first: no variant, a stopped search of `L`, a variant a step does not lower, or a mapped
 step that leaves the image unchanged), and a failed

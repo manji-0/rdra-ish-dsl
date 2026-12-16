@@ -229,6 +229,38 @@ fn the_invariant_establishes_the_refinement_without_a_complete_search() {
     );
 }
 
+/// With the refinement established by the invariant with z3, a rule of the refined model that
+/// z3 proves transfers for any number of rows (Corollary R2∞) though the refined model's search
+/// stopped at a cap: the proof does not read that search, and a rule the search left undecided
+/// is not refuted.
+#[test]
+fn a_rule_z3_proves_transfers_for_any_number_of_rows_past_a_stopped_search() {
+    if !tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let (code, stdout, stderr) = refines(
+        "samples/formal-verification/refines_order_protocol.rdra",
+        &["--max-states", "3"],
+    );
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(
+        stdout.starts_with("refinement: established by the invariant (R6), with z3, for any number of rows at Int 0..5\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|l| l.starts_with("transferred: Forbidden_Order_0: ")
+                && l.contains("for any number of rows at Int 0..5")),
+        "{stdout}"
+    );
+    // What reads the search alone stays undecided.
+    assert!(
+        stdout.contains("not transferred: AfterAssert_Confirm_0: undecided on the refined model"),
+        "{stdout}"
+    );
+}
+
 /// The names of the `transferred: <name>:` and `not transferred: <name>:` lines, in order.
 fn transfer(stdout: &str) -> (Vec<&str>, Vec<&str>) {
     let names = |prefix: &str| -> Vec<&str> {
