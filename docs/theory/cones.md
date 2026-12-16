@@ -32,6 +32,13 @@ open gaps of each claim are in the rows of the
 
 <!-- derived-from ./semantics.md#notation -->
 
+"The samples, the domain samples and the corpus" in the evidence means the models
+`core/tests/reduce.rs::walked_models` walks: the 23 of `core/tests/cone.rs::SAMPLES` (ec-site,
+personal-info, `samples/formal-verification-fail/order.rdra` and 20 of `samples/formal-verification`),
+the four of `DOMAIN_SAMPLES` (clinic-ops, patent-ops, food-permit-ops, insurance-claim-ops) and
+the corpus cases that build. oidc-auth, api-contract, incremental-order, microblog-oidc and the
+other files of `samples/formal-verification` are not among them.
+
 `T = T_β(M) = (S, I, →)` throughout, with variables `V` (D2) and actions `A` (D6). Read `T`
 as the system the build returns: the theorems here relate a cone to that system, and some
 steps use facts about the builder's output. That it is `T_β(M)` of D13 is claim
@@ -252,8 +259,12 @@ fork is taken. ∎
 3. every behavior of `C` lifts to a behavior of `T` with the same projection, and every
    behavior of `T` projects to a behavior of `C` (stutter steps allowed).
 
-So for every check whose reads are in `W` (`restrict_to` keeps exactly those), the verdict on
-`C` is the verdict on `T`.
+So for every check `restrict_to` keeps, the verdict on `C` is the verdict on `T`. It keeps a
+state rule, a temporal property or a `can_reach` whose reads are in `W`, and an `after`
+assertion whose reads are in `W` and whose checked steps are all actions of `A_W`
+(`restrict.rs::TransitionSystem::restrict_to_mapped`; with `havoc` off, as in the extended
+sub-lifecycle, which checks nothing, it also drops an `after` whose post names a dropped
+parameter).
 
 *Proof.* `⊇` of (1) and the second half of (3) are Lemma 2. For `⊆` and (2), induct on a trace
 `r₀ … r_k` of `C`: `r₀ ∈ I_C = π_W(I_T)` gives `s₀ ∈ I_T` with `π_W(s₀) = r₀`, and Lemma 3 lifts
@@ -850,7 +861,7 @@ or `restrict_to`'s bookkeeping, and it reads `X`'s own guards and initial states
 
 | Field | Fact | How the code meets it |
 |---|---|---|
-| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); every build holds each write a step makes through `Successor` to `Wr(a)`, and a debug or `shadow` build also compares each whole step on BFS's move path with it (A1); the `S` part a reduced cone's rise or class move writes is held to neither (A1's open gap). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error). M also: `scripts/check-lean-syntax.sh` dumps every system the samples, the domain samples and the corpus build and decides `WF`, `Built` and `Hyp` on each with a checker proved sound in Lean (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `::SymAct.Fits.local_of_check`), in CI's `formal-verify`; that the dump renames the built system into the Lean syntax faithfully, and that `each_successor` executes the syntax as the Lean semantics does, are read |
+| `local_` | `Local`: a guard conjunct reads only `Rd(a) ∪ Wr(a)` and depends only on what it reads; the effect leaves every variable outside `Wr(a)` as it is, and its value on `Wr(a)` depends only on `Rd(a) ∪ Wr(a)` | M: proved for the action model read off the slot syntax of Theorem A18 (`SymActModel.lean::local_`, under `Built`); Kani proves that a predicate reads only its `pred_reads` (T13); every build holds each write a step makes through `Successor` to `Wr(a)`, and a debug or `shadow` build also compares each whole step on BFS's move path with it (A1); the `S` part a reduced cone's rise or class move writes is held to neither (A1's open gap). R: every build checks that the built actions are in that syntax, `WF` and `Built` of `SymActions.lean` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`; a fault stops the build as a tool error). M also: `scripts/check-lean-syntax.sh` dumps every system the models of `core/tests/certify.rs::systems` build (the ones above and oidc-auth, api-contract and incremental-order) and decides `WF`, `Built` and `Hyp` on each with a checker proved sound in Lean (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `::SymAct.Fits.local_of_check`), in CI's `formal-verify`; that the dump renames the built system into the Lean syntax faithfully, and that `each_successor` executes the syntax as the Lean semantics does, are read |
 | `lemma5` | Lemma 5 (a)(b) | R: `split_faults`; the proof of Lemma 5 above |
 | `reads` | Lemma 5 (c), with a fold's reads those of `Fold::reads` | R: `split_faults` checks (c) with `Fold::reads` |
 | `shape` | `a`'s guard is its role conjuncts followed by its other conjuncts `og` | M: proved for the slot model (`SymActModel.lean::shape`); R: every build checks that each role binds what `Rows.cand` says (`ParamRole::binds_exists`, `build/syntax.rs`); that `candidate_slots` applies it before the guards is read |
@@ -1960,8 +1971,9 @@ the pre-state owner of a `New` row whose parent's class does not move is outside
 and step 4 covers it on paper. Two more hypotheses enter. `WF`: a term reads, and an effect
 writes, a column or an owner on a row of its own entity, and every parameter it names exists.
 That the builder's typing gives `WF` is read from the code; every build checks `WF` and
-`Built` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`), and on every system the
-samples, the domain samples and the corpus build a checker proved sound in Lean decides `WF`,
+`Built` (`build/syntax.rs::TransitionSystem::slot_syntax_faults`), and on every system
+the models of `core/tests/certify.rs::systems` build (the ones above and oidc-auth,
+api-contract and incremental-order) a checker proved sound in Lean decides `WF`,
 `Built` and `Hyp`, with the classes `Group::of` lets move
 (`proofs/lean/RdraIsh/SyntaxCheck.lean::SymAct.Fits.check_sound`, `scripts/check-lean-syntax.sh`
 in CI's `formal-verify`), on the whole system and on every cone of it a run reads, each with
