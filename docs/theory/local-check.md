@@ -299,7 +299,7 @@ list per model entity (`length_reach`).
   forms of a choice of numbers and of an addition that do not depend on the bounds
   (the `numbers` of a `types.rs::Effect::Choose` and the `offset` of an `Effect::Transition`;
   the step reads their expansions at the bounds).
-- **Domains.** The value written by a literal assignment or a choice is taken as written: the
+- **Domains.** The value written by a literal assignment, a transition or a choice is taken as written: the
   built domain's size is not checked against it. C8 compares the written values with the
   encodings of the model's, which lie in the domains by C9, so an out-of-domain value would make
   C8 fail. For an Int column this reads the built Int range as `0..β.intMax`: the check does
