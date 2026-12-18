@@ -63,7 +63,7 @@ pub(crate) enum Fallback {
     /// finding of a run a later pass reads, or every check of a run that stops once all fail,
     /// where explicit BFS stops early and prints the states it reached.
     Found(Reader),
-    /// The engine found no path to a finding's state (`witness::path_to`): a bug of the
+    /// The engine found no path to a finding's state (`witness::Search::path`): a bug of the
     /// engine.
     NoTrace,
     /// The set failed its certificate (`certify.rs`): a bug of the engine.
@@ -212,10 +212,25 @@ impl Verdicts {
     /// Whether the run, which evaluates `checks` and stops once every check fails, would stop
     /// early: the readers found every check it evaluates broken.
     fn all_broken(&self, sys: &TransitionSystem, checks: &Checks) -> bool {
-        let rules = (sys.invariants().iter()).filter(|i| checks.reads(&i.name));
-        let asserts = (sys.after_asserts().iter()).filter(|a| checks.reads(&a.name));
-        let evaluated = rules.count() + asserts.count();
-        evaluated > 0 && self.rules.len() + self.asserts.len() == evaluated
+        // Checks that share a name share one report, as explicit BFS counts them (`Violated`).
+        let mut evaluated: Vec<&str> = (sys.invariants().iter().map(|i| i.name.as_str()))
+            .chain(sys.after_asserts().iter().map(|a| a.name.as_str()))
+            .filter(|name| checks.reads(name))
+            .collect();
+        evaluated.sort_unstable();
+        evaluated.dedup();
+        !evaluated.is_empty() && self.broken_names(sys).len() == evaluated.len()
+    }
+
+    /// The distinct names of the checks the readers found broken.
+    fn broken_names<'a>(&self, sys: &'a TransitionSystem) -> Vec<&'a str> {
+        let mut names: Vec<&str> = (self.rules.iter())
+            .map(|b| sys.invariants()[b.inv].name.as_str())
+            .chain((self.asserts.iter()).map(|b| sys.after_asserts()[b.after].name.as_str()))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 }
 
@@ -496,6 +511,20 @@ fn read(
                 out.found.last_mut().expect("noted").2 = !asserts.is_empty();
                 out.asserts = asserts;
             }
+            // Checks that share a name share one report (`Checks::Named`): the first broken.
+            let mut seen: Vec<&str> = Vec::new();
+            out.rules.retain(|b| {
+                let name = sys.invariants()[b.inv].name.as_str();
+                let first = !seen.contains(&name);
+                seen.push(name);
+                first
+            });
+            out.asserts.retain(|b| {
+                let name = sys.after_asserts()[b.after].name.as_str();
+                let first = !seen.contains(&name);
+                seen.push(name);
+                first
+            });
         }
         for (i, &e) in locals.iter().enumerate() {
             if out.done(all) {

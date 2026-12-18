@@ -40,7 +40,7 @@ pub(crate) enum Stop {
     Wide,
     /// The reader found a finding, which explicit BFS reports with its trace.
     Found(Reader),
-    /// The engine found no path to a finding's state (`witness::path_to`): a bug of the
+    /// The engine found no path to a finding's state (`witness::Search::path`): a bug of the
     /// engine, on which the cone runs explicitly.
     NoTrace,
 }
