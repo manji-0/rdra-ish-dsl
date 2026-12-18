@@ -611,12 +611,25 @@ impl ComponentRun {
             })
             .collect();
         steps.extend(extra);
-        let ts = &self.system;
         let first = self.states.at(first as usize).into_state();
-        super::orbit::replays(ts, &first, &steps)?;
-        let (start, steps) = ts.lifted(&first, &steps)?;
+        self.system.path_trace(&first, &steps)
+    }
+}
+
+impl TransitionSystem {
+    /// `steps` from `first`, a path of this system from one of its initial states, in model
+    /// terms, with its last state, both lifted. The path replays through the step relation
+    /// first (agreement rule 3, claim N16 of docs/theory/claims.md); one that does not, or
+    /// whose lift fails, is the `ReplayError`, a tool bug the caller reports as a fault.
+    pub(crate) fn path_trace(
+        &self,
+        first: &State,
+        steps: &[Step],
+    ) -> Result<(Trace, State), ReplayError> {
+        super::orbit::replays(self, first, steps)?;
+        let (start, steps) = self.lifted(first, steps)?;
         Ok((
-            ts.trace_from(&start, &steps),
+            self.trace_from(&start, &steps),
             steps.last().map_or(start, |s| s.2.clone()),
         ))
     }

@@ -40,7 +40,7 @@ pub(super) fn invariants_twin(v: &View, checks: &Checks, found: bool) {
     let reference = match invariants(v, checks) {
         Ok(()) => false,
         Err(Stop::Found(_)) => true,
-        Err(Stop::Wide) => return skipped(Twin::SymbolicInvariants, Skip::OverCap),
+        Err(Stop::Wide | Stop::NoTrace) => return skipped(Twin::SymbolicInvariants, Skip::OverCap),
     };
     assert!(
         found == reference,

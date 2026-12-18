@@ -40,6 +40,9 @@ pub(crate) enum Stop {
     Wide,
     /// The reader found a finding, which explicit BFS reports with its trace.
     Found(Reader),
+    /// The engine found no path to a finding's state (`witness::path_to`): a bug of the
+    /// engine, on which the cone runs explicitly.
+    NoTrace,
 }
 
 /// The readers, in the order they read (#256's gate order).
@@ -191,28 +194,11 @@ impl<'a> View<'a> {
 
     /// The distinct rows of R on `cells`, by descending level, and the cells in that order.
     fn project(&self, cells: &[usize]) -> Result<(Vec<usize>, Vec<Vec<u8>>), Stop> {
-        let level_of = &self.r.level_of;
-        let mut cells = cells.to_vec();
-        cells.sort_by_key(|&c| Reverse(level_of[c]));
-        cells.dedup();
-        let k = cells.len();
-        let mut at = vec![None; self.r.mdd.levels()];
-        for (i, &c) in cells.iter().enumerate() {
-            at[level_of[c]] = Some(k - 1 - i);
-        }
-        let dom = (0..k)
-            .map(|l| self.r.mdd.dom(level_of[cells[k - 1 - l]]))
-            .collect();
-        let mut p = Mdd::new(dom);
-        let root = self.r.mdd.project(self.r.root, &mut p, &at);
-        if p.full || p.count(root).is_none_or(|n| n > ROW_CAP) {
-            return Err(Stop::Wide);
-        }
-        Ok((cells, p.rows(root)))
+        project_rows(&self.r.mdd, self.r.root, &self.r.level_of, cells)
     }
 
-    /// Each move of `act` from a state of R: `f(source, binding, successor)` until it returns
-    /// true. Returns whether it did. A state's moves are those of its projection onto each
+    /// Each move of `act` from a state of R: `f(cells, source, binding, successor)` until it
+    /// returns true, where the source is R's row on `cells`, filled. Returns whether it did. A state's moves are those of its projection onto each
     /// group's reads, so the moves are read group by group, and within a group by the cells
     /// they write: per group and written cells, on R's projection onto the cells the group
     /// reads, those it writes and `extra`. `f` reads `extra`, the written cells and whether the
@@ -225,7 +211,7 @@ impl<'a> View<'a> {
         &self,
         act: ActId,
         extra: &[usize],
-        mut f: impl FnMut(&StateSlice, &[u8], &StateSlice) -> bool,
+        mut f: impl FnMut(&[usize], &StateSlice, &[u8], &StateSlice) -> bool,
     ) -> Result<bool, Stop> {
         self.no_s_action(act);
         // A split action's moves here are its raw moves (`learn/split.rs`): their S cells are
@@ -261,7 +247,7 @@ impl<'a> View<'a> {
                         for (&c, &v) in written.iter().zip(values) {
                             t.0[c] = v;
                         }
-                        if f(&s, params, &t) {
+                        if f(&cells, &s, params, &t) {
                             return Ok(true);
                         }
                     }
@@ -270,6 +256,32 @@ impl<'a> View<'a> {
         }
         Ok(false)
     }
+}
+
+/// The distinct rows of the set `root` of `m`, R's diagram whose levels `level_of` gives per
+/// cell, on `cells`, by descending level, and the cells in that order. Past `ROW_CAP` rows,
+/// `Stop::Wide`.
+pub(super) fn project_rows(
+    m: &Mdd,
+    root: u32,
+    level_of: &[usize],
+    cells: &[usize],
+) -> Result<(Vec<usize>, Vec<Vec<u8>>), Stop> {
+    let mut cells = cells.to_vec();
+    cells.sort_by_key(|&c| Reverse(level_of[c]));
+    cells.dedup();
+    let k = cells.len();
+    let mut at = vec![None; m.levels()];
+    for (i, &c) in cells.iter().enumerate() {
+        at[level_of[c]] = Some(k - 1 - i);
+    }
+    let dom = (0..k).map(|l| m.dom(level_of[cells[k - 1 - l]])).collect();
+    let mut p = Mdd::new(dom);
+    let root = m.project(root, &mut p, &at);
+    if p.full || p.count(root).is_none_or(|n| n > ROW_CAP) {
+        return Err(Stop::Wide);
+    }
+    Ok((cells, p.rows(root)))
 }
 
 /// The cells of every slot of `var`.
@@ -368,6 +380,17 @@ fn some_binding(
     pred: &Pred,
     holds: bool,
 ) -> Result<bool, Stop> {
+    Ok(binding_at(v, binders, read, pred, holds)?.is_some())
+}
+
+/// `some_binding`, with where it found one: the cells read there and R's row on them.
+fn binding_at(
+    v: &View,
+    binders: &[EntId],
+    read: &[bool],
+    pred: &Pred,
+    holds: bool,
+) -> Result<Option<Seen>, Stop> {
     let ts = v.ts;
     let mut binding = vec![0u8; binders.len()];
     let mut env = Env::new(&[]);
@@ -381,7 +404,7 @@ fn some_binding(
             let present = rows().all(|((e, &slot), _)| s.is_present(ts, *e, usize::from(slot)));
             env.bound.clone_from(&binding);
             if present && ts.eval(pred, &s, &mut env) == holds {
-                return Ok(true);
+                return Ok(Some(seen(&cells, &s)));
             }
         }
         // The next binding, the last read binder first.
@@ -389,7 +412,7 @@ fn some_binding(
             .rev()
             .find(|&k| read[k] && usize::from(binding[k]) + 1 < ts.slots(binders[k]))
         else {
-            return Ok(false);
+            return Ok(None);
         };
         binding[k] += 1;
         for later in (k + 1..binding.len()).filter(|&l| read[l]) {
@@ -398,30 +421,63 @@ fn some_binding(
     }
 }
 
+/// Where a reader saw a finding: cells, and R's row on them.
+pub(super) type Seen = (Vec<usize>, Vec<u8>);
+
+fn seen(cells: &[usize], s: &StateSlice) -> Seen {
+    (cells.to_vec(), cells.iter().map(|&c| s.0[c]).collect())
+}
+
+/// A state of R that breaks `invariants()[inv]`: the cells it was read on, and its row there.
+pub(super) struct RuleBroken {
+    pub(super) inv: usize,
+    pub(super) at: Seen,
+}
+
+/// A step from a state of R that changes the state and breaks `after_asserts()[after]`: its
+/// action and binding, the cells its source was read on, and the source's row there.
+pub(super) struct AssertBroken {
+    pub(super) after: usize,
+    pub(super) act: ActId,
+    pub(super) params: Box<[u8]>,
+    pub(super) from: Seen,
+}
+
 /// Whether a state of R breaks an invariant `checks` reads: its body fails at some binding of
 /// present slots of its binders (`find_violation`), each binding read on its own
-/// (`some_binding`).
-pub(super) fn invariants(v: &View, checks: &Checks) -> Result<(), Stop> {
+/// (`some_binding`). With `every`, each rule broken, where it was seen; without, the first
+/// is `Stop::Found`.
+pub(super) fn invariants(v: &View, checks: &Checks, every: bool) -> Result<Vec<RuleBroken>, Stop> {
     let ts = v.ts;
-    for inv in ts.invariants.iter().filter(|inv| checks.reads(&inv.name)) {
+    let mut out = Vec::new();
+    for (i, inv) in ts.invariants.iter().enumerate() {
+        if !checks.reads(&inv.name) {
+            continue;
+        }
         let read = vec![true; inv.binders.len()];
-        if some_binding(v, &inv.binders, &read, &inv.body, false)? {
-            #[cfg(feature = "shadow")]
-            super::reference::invariants_twin(v, checks, true);
-            return Err(Stop::Found(Reader::Invariant));
+        if let Some(at) = binding_at(v, &inv.binders, &read, &inv.body, false)? {
+            if !every {
+                #[cfg(feature = "shadow")]
+                super::reference::invariants_twin(v, checks, true);
+                return Err(Stop::Found(Reader::Invariant));
+            }
+            out.push(RuleBroken { inv: i, at });
         }
     }
     // The twin compares a call only where the reader read a rule.
     #[cfg(feature = "shadow")]
     if (ts.invariants.iter()).any(|inv| checks.reads(&inv.name)) {
-        super::reference::invariants_twin(v, checks, false);
+        super::reference::invariants_twin(v, checks, !out.is_empty());
     }
-    Ok(())
+    Ok(out)
 }
 
-/// Whether a step of R that changes the state breaks an after-assert `checks` reads.
-pub(super) fn afters(v: &View, checks: &Checks) -> Result<(), Stop> {
+/// Whether a step of R that changes the state breaks an after-assert `checks` reads. With
+/// `every`, each assert broken, at its first step read; without, the first is
+/// `Stop::Found`.
+pub(super) fn afters(v: &View, checks: &Checks, every: bool) -> Result<Vec<AssertBroken>, Stop> {
     let ts = v.ts;
+    let mut out = Vec::new();
     for (i, a) in ts.after.iter().enumerate() {
         if !checks.reads(&a.name) {
             continue;
@@ -435,15 +491,29 @@ pub(super) fn afters(v: &View, checks: &Checks) -> Result<(), Stop> {
             for step in a.steps.iter().filter(|s| s.act == act) {
                 cells.extend(pred_cells(ts, &step.binders, &[&step.post]));
             }
-            let broken = v.each_move(act, &cells, |s, params, t| {
-                s != t && ts.after_violation(i, act, params, t).is_some()
+            let mut found = None;
+            let broken = v.each_move(act, &cells, |read, s, params, t| {
+                let broken = s != t && ts.after_violation(i, act, params, t).is_some();
+                if broken {
+                    found = Some((params.into(), seen(read, s)));
+                }
+                broken
             })?;
-            if broken {
+            if broken && !every {
                 return Err(Stop::Found(Reader::After));
+            }
+            if let Some((params, from)) = found {
+                out.push(AssertBroken {
+                    after: i,
+                    act,
+                    params,
+                    from,
+                });
+                break;
             }
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 /// `state_model_findings`' arms of `e` on R: an arm never taken is a finding.
@@ -454,7 +524,7 @@ pub(super) fn arms(v: &View, e: EntId) -> Result<Vec<ArmTaken>, Stop> {
     let taken_by = |act: ActId, moves: &dyn Fn(&StateSlice, &StateSlice) -> bool| match v.each_move(
         act,
         &cells,
-        |s, _, t| moves(s, t),
+        |_, s, _, t| moves(s, t),
     ) {
         Ok(taken) => (v.runs(act), taken),
         Err(why) => {
@@ -566,7 +636,7 @@ pub(super) fn vacuous(
         for step in &a.steps {
             let rows = pred_cells(ts, &step.binders, &[]);
             let mut moved = false;
-            let with_rows = v.each_move(step.act, &rows, |s, _, t| {
+            let with_rows = v.each_move(step.act, &rows, |_, s, _, t| {
                 moved |= s != t;
                 s != t && ts.meets(&step.binders, &Pred::True, t)
             })?;

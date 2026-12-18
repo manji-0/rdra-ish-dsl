@@ -18,30 +18,37 @@
 use std::collections::HashMap;
 
 use crate::fasthash::FastMap;
-use crate::lifecycle::findings::{Progress, ValueProgress};
-use crate::lifecycle::types::EntId;
+use crate::lifecycle::diag::StateDiag;
+use crate::lifecycle::expr::State;
+use crate::lifecycle::findings::{ExitArm, Progress, ValueProgress};
+use crate::lifecycle::narrow::id8;
+use crate::lifecycle::reduce::Step;
+use crate::lifecycle::types::{EntId, Value, VarId};
 use crate::lifecycle::TransitionSystem;
 
 use super::learn::Reached;
 use super::mdd::{Mdd, EMPTY, ONE};
 use super::meter::{table_with, Part, Slot};
-use super::read::{Reader, Stop, PRESENT};
-use super::saturate::{Rels, IDENTITY};
+use super::read::{project_rows, Reader, Stop, PRESENT};
+use super::saturate::{sources, Rels, IDENTITY};
+use super::witness::{reached_from, Search};
 
-/// The set operations of the reader, with their memos, on one diagram.
-struct Ops<'a> {
-    m: &'a mut Mdd,
+/// The set operations of the reader, with their memos, on one diagram. The traces of
+/// `witness.rs` use them too.
+pub(super) struct Ops<'a> {
+    pub(super) m: &'a mut Mdd,
     rels: &'a Rels,
     and: FastMap<(u32, u32), u32>,
     minus: FastMap<(u32, u32), u32>,
     pre: FastMap<(u32, u32), u32>,
+    post: FastMap<(u32, u32), u32>,
     select: FastMap<(u32, usize, u8), u32>,
     /// What the memos hold of the engine's meter, as `Part::Memos`.
     slot: Option<Slot>,
 }
 
 impl<'a> Ops<'a> {
-    fn new(m: &'a mut Mdd, rels: &'a Rels) -> Ops<'a> {
+    pub(super) fn new(m: &'a mut Mdd, rels: &'a Rels) -> Ops<'a> {
         let slot = m.meter().map(|meter| meter.slot(Part::Memos));
         Ops {
             m,
@@ -49,6 +56,7 @@ impl<'a> Ops<'a> {
             and: HashMap::default(),
             minus: HashMap::default(),
             pre: HashMap::default(),
+            post: HashMap::default(),
             select: HashMap::default(),
             slot,
         }
@@ -59,10 +67,12 @@ impl<'a> Ops<'a> {
     /// result is wrong, so the operations stop there, as saturation does.
     fn fits(&mut self) -> bool {
         let (a, m, p, s) = (&self.and, &self.minus, &self.pre, &self.select);
+        let q = &self.post;
         let room = |len: usize, cap: usize| len < cap;
         if room(a.len(), a.capacity())
             && room(m.len(), m.capacity())
             && room(p.len(), p.capacity())
+            && room(q.len(), q.capacity())
             && room(s.len(), s.capacity())
         {
             return !self.m.full;
@@ -70,13 +80,14 @@ impl<'a> Ops<'a> {
         let bytes = table_with::<((u32, u32), u32)>(a.len(), a.capacity(), 1)
             + table_with::<((u32, u32), u32)>(m.len(), m.capacity(), 1)
             + table_with::<((u32, u32), u32)>(p.len(), p.capacity(), 1)
+            + table_with::<((u32, u32), u32)>(q.len(), q.capacity(), 1)
             + table_with::<((u32, usize, u8), u32)>(s.len(), s.capacity(), 1);
         let fits = self.slot.as_mut().is_none_or(|s| s.set(bytes));
         self.m.full |= !fits;
         fits
     }
 
-    fn and(&mut self, a: u32, b: u32) -> u32 {
+    pub(super) fn and(&mut self, a: u32, b: u32) -> u32 {
         if a == EMPTY || b == EMPTY || self.m.full {
             return EMPTY;
         }
@@ -101,7 +112,7 @@ impl<'a> Ops<'a> {
         r
     }
 
-    fn minus(&mut self, a: u32, b: u32) -> u32 {
+    pub(super) fn minus(&mut self, a: u32, b: u32) -> u32 {
         if a == EMPTY || a == b || self.m.full {
             return EMPTY;
         }
@@ -126,7 +137,7 @@ impl<'a> Ops<'a> {
     }
 
     /// The rows of `a` whose value at `level` is `value`.
-    fn select(&mut self, a: u32, level: usize, value: u8) -> u32 {
+    pub(super) fn select(&mut self, a: u32, level: usize, value: u8) -> u32 {
         if a <= ONE || self.m.full {
             return a;
         }
@@ -156,7 +167,7 @@ impl<'a> Ops<'a> {
     }
 
     /// The rows with a step under relation node `r` into a row of `s`: `Sat::image`, backward.
-    fn pre(&mut self, s: u32, r: u32) -> u32 {
+    pub(super) fn pre(&mut self, s: u32, r: u32) -> u32 {
         if s == EMPTY || self.m.full {
             return EMPTY;
         }
@@ -194,47 +205,191 @@ impl<'a> Ops<'a> {
         }
         t
     }
+
+    /// The rows a step under relation node `r` takes a row of `s` to: `Sat::image`, without
+    /// saturating.
+    pub(super) fn post(&mut self, s: u32, r: u32) -> u32 {
+        if s == EMPTY || self.m.full {
+            return EMPTY;
+        }
+        if r == IDENTITY {
+            return s;
+        }
+        if let Some(x) = self.post.get(&(s, r)) {
+            return *x;
+        }
+        let l = self.m.level(s);
+        let d = self.m.dom(l);
+        let mut ch = vec![EMPTY; d];
+        if l > self.rels.lvl[r as usize] {
+            for (i, c) in ch.iter_mut().enumerate() {
+                let k = self.m.kid(s, i);
+                *c = self.post(k, r);
+            }
+        } else {
+            let rels = self.rels;
+            for &(x, y, below) in &rels.ents[r as usize] {
+                for from in sources(x, d) {
+                    let k = self.m.kid(s, from);
+                    let f = self.post(k, below);
+                    let to = usize::from(y);
+                    ch[to] = self.m.union(ch[to], f);
+                }
+            }
+        }
+        let t = self.m.mk(l, &ch);
+        if self.fits() {
+            self.post.insert((s, r), t);
+        }
+        t
+    }
 }
 
 /// `state_model_findings`' deadlocks of `e` on R: an instance that can get stuck is a finding.
+/// With `every`, each value's first stuck slot is a `Progress::Stuck`, with what blocks each
+/// way out over the states it stays in and a trace the engine found (`witness.rs`); without,
+/// the first is `Stop::Found`.
+#[cfg(test)]
 pub(super) fn deadlocks(
     ts: &TransitionSystem,
     r: &mut Reached,
     e: EntId,
+    every: bool,
 ) -> Result<Vec<ValueProgress>, Stop> {
+    deadlocks_at(ts, r, e, every).map(|(found, _)| found)
+}
+
+/// Where a `Progress::Stuck` of `deadlocks` is: the stuck slot and the trace's last state, not
+/// lifted.
+pub(super) type StuckAt = Option<(usize, State)>;
+
+/// `deadlocks`, with where each deadlock it traced is, by value.
+pub(super) fn deadlocks_at(
+    ts: &TransitionSystem,
+    r: &mut Reached,
+    e: EntId,
+    every: bool,
+) -> Result<(Vec<ValueProgress>, Vec<StuckAt>), Stop> {
     let open = ts.open_states(e, &ts.state_model_values(e));
+    let mut at = Vec::with_capacity(open.len());
     if open.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), at));
     }
     // The reader's sets and memos are charged to the pool, which bounds them in place of
     // `NODE_CAP` (`Mdd::cap_by_pool`).
     r.mdd.cap_by_pool();
     let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
     let exists = ts.offset(ts.entity(e).exists);
+    let search = Search::new(ts, r);
     let mut out = Vec::with_capacity(open.len());
-    for (var, value, _) in open {
+    for (var, value, exits) in open {
+        let mut progress = Progress::Leaves;
+        let mut stuck_at = None;
         for k in 0..ts.slots(e) {
             let levels = [r.level_of[exists + k], r.level_of[ts.offset(var) + k]];
-            let stuck = stuck(r, &roots, levels, value.0)?;
-            if stuck {
-                return Err(Stop::Found(Reader::Deadlock));
-            }
+            // A shortest path to a state where the slot is stuck, found on the stuck states
+            // before the diagram drops them.
+            let path = |ops: &mut Ops, whole: u32, set: u32| match every {
+                true => search.path(ts, ops, whole, set).map(Some),
+                false => Ok(None),
+            };
+            let stuck = stuck(r, &roots, levels, value.0, path);
             let mut keep = [r.root];
             r.mdd.collect(&mut keep);
             r.root = keep[0];
+            let Some(path) = stuck? else {
+                continue;
+            };
+            let Some((first, steps)) = path else {
+                return Err(Stop::Found(Reader::Deadlock));
+            };
+            let last = steps.last().map_or(&first, |s| &s.2).clone();
+            let diag = stuck_diag(ts, r, (e, var, value, k), &exits, (first, steps))?;
+            stuck_at = Some((k, last));
+            progress = Progress::Stuck {
+                at: 0,
+                diag: Box::new(diag),
+            };
+            break;
         }
         out.push(ValueProgress {
             var,
             value,
-            progress: Progress::Leaves,
+            progress,
         });
+        at.push(stuck_at);
     }
-    Ok(out)
+    Ok((out, at))
+}
+
+/// The `Deadlock` of slot `k` of `e` at `value` of `var` at the end of `path`, a path to a
+/// state of R where no path moves it: each of `exits` with what blocks it over the states that
+/// state reaches, as `state_model_findings` reads them (`TransitionSystem::exit_of`), and the
+/// path as its trace.
+/// The states are read on R's projection onto the cells the exit's action reads
+/// (`Plan::reads`) and every entity's existence, filled from `at`: what blocks a step is
+/// read off those cells alone, as the step cache keys a step by them.
+fn stuck_diag(
+    ts: &TransitionSystem,
+    r: &mut Reached,
+    (e, var, value, k): (EntId, VarId, Value, usize),
+    exits: &[ExitArm],
+    (first, steps): (State, Vec<Step>),
+) -> Result<StateDiag, Stop> {
+    let level_of = r.level_of.clone();
+    let slot = id8(k);
+    let at = steps.last().map_or(&first, |s| &s.2);
+    let read = reached_from(r, at, |m, held| {
+        let mut out = Vec::with_capacity(exits.len());
+        for x in exits {
+            let mut cells = Vec::new();
+            for &(offset, len) in ts.plans()[x.act().index()].reads.iter() {
+                cells.extend(offset..offset + len);
+            }
+            for decl in ts.entities() {
+                let at = ts.offset(decl.exists);
+                cells.extend(at..at + ts.slots_of(&ts.var(decl.exists).kind));
+            }
+            let (cells, rows) = project_rows(m, held, &level_of, &cells)?;
+            let states: Vec<(State, u8)> = (rows.iter())
+                .map(|row| {
+                    let mut s = at.clone();
+                    for (&c, &v) in cells.iter().zip(row) {
+                        s.0[c] = v;
+                    }
+                    (s, slot)
+                })
+                .collect();
+            out.push(ts.exit_of(var, x, &states));
+        }
+        Ok(out)
+    })?;
+    let mut diag = ts.deadlock_of(e, var, value, k, read);
+    // A trace that fails to replay or lift is a fault in the deadlock's place.
+    match ts.path_trace(&first, &steps) {
+        Ok((trace, _)) => {
+            *diag.trace_mut().expect("a deadlock has a trace") = trace;
+        }
+        Err(fault) => {
+            diag = StateDiag::TraceFault {
+                name: diag.name(&[]),
+                fault: crate::lifecycle::LassoFault::Replay(fault),
+            };
+        }
+    }
+    Ok(diag)
 }
 
 /// Whether a state of R holds a present slot at `levels[0]` whose column at `levels[1]` holds
-/// `value` and no path moves off it: the states of `A` outside the least `X` above.
-fn stuck(r: &mut Reached, roots: &[u32], levels: [usize; 2], value: u8) -> Result<bool, Stop> {
+/// `value` and no path moves off it: `then` of the states of `A` outside the least `X` above,
+/// read before the diagram drops them; `None` when there is none.
+fn stuck<T>(
+    r: &mut Reached,
+    roots: &[u32],
+    levels: [usize; 2],
+    value: u8,
+    then: impl FnOnce(&mut Ops, u32, u32) -> Result<T, Stop>,
+) -> Result<Option<T>, Stop> {
     let whole = r.root;
     let mut ops = Ops::new(&mut r.mdd, &r.rels);
     let present = ops.select(whole, levels[0], PRESENT);
@@ -242,7 +397,7 @@ fn stuck(r: &mut Reached, roots: &[u32], levels: [usize; 2], value: u8) -> Resul
     if a == EMPTY {
         return match ops.m.full {
             true => Err(Stop::Wide),
-            false => Ok(false),
+            false => Ok(None),
         };
     }
     let rest = ops.minus(whole, a);
@@ -267,9 +422,16 @@ fn stuck(r: &mut Reached, roots: &[u32], levels: [usize; 2], value: u8) -> Resul
             break;
         }
     }
-    let stuck = ops.minus(a, leave) != EMPTY;
+    let stuck = ops.minus(a, leave);
+    if ops.m.full {
+        return Err(Stop::Wide);
+    }
+    if stuck == EMPTY {
+        return Ok(None);
+    }
+    let got = then(&mut ops, whole, stuck);
     match ops.m.full {
         true => Err(Stop::Wide),
-        false => Ok(stuck),
+        false => got.map(Some),
     }
 }

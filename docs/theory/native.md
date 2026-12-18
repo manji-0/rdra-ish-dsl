@@ -712,9 +712,17 @@ the cells those moves write and the reader's own, each row stepped by the moves 
 onto the group's reads. Whether an action runs is whether some move of it was learned
 (`View::runs`), on the projections of `R` that the certificate's clause (3) shows were all asked. A successor differs from its source only on the cells its move
 writes, so the cells outside that projection change nothing the reader reads. The deadlock reader is a
-backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`). A finding sends the cone to explicit
-BFS (`symbolic/decide.rs::Fallback`), which prints it with its trace, so the engine prints
-only verdicts with no finding. Such a verdict needs only `Reach(C) ⊆ R`: a state rule that
+backward closure on the learned relations, constrained to `R` (`symbolic/deadlock.rs`). A
+finding no trace shows sends the cone to explicit BFS (`symbolic/decide.rs::Fallback`). A
+violated rule or assert and a deadlock the engine prints with a trace it found on `R`
+(`symbolic/witness.rs`): a path from an initial state built of moves of the move generator,
+which replays through the step relation and lifts before it prints, as an explicit run's does
+(N16), so the finding's state, or step, is reachable in `C`. A rule's or an assert's
+violation is then read on that state or step by explicit BFS's own code. A deadlock's stuck
+state `t` is reachable, and no path in `R` moves its slot; every path of `C` from `t` stays in
+`Reach(C) ⊆ R`, so none moves it in `C` either, and the exits are read over the closure of
+`t` in `R`, which is the closure of `t` in `C`. A verdict with no finding needs only
+`Reach(C) ⊆ R`: a state rule that
 holds on `R` holds on `Reach(C)`; an `after` assertion that holds on every `L` step from `R`
 holds on every step of `C` from a reachable state, which is such a step (N21); and a reachable
 state the deadlock reader finds can leave its value can, since its `L` steps are its steps in
@@ -725,7 +733,9 @@ on a set larger than `Reach(C)` a reader could miss one; the absence of a warnin
 the explicit run's, both ways, `symbolic_invariants` and `symbolic_vacuity` hold the invariant and vacuity readers' verdicts
 to one projection onto every slot of the rule's cells, and
 `cli/tests/verify_cli.rs::the_symbolic_engine_changes_nothing_verify_prints` holds the output
-with the engine on to the output with it off, byte for byte.
+with the engine on to the output with it off, byte for byte; `symbolic_traces` holds each
+traced finding to explicit BFS's (the same check, the same deadlock's exits at the trace's last
+state, and a trace no shorter than explicit BFS's).
 
 The cones the engine leaves to explicit BFS: a check no reader reads (`always`, `stable`,
 `unchanged`, `precedes`, liveness, `can_reach`), a run that gathers entity views (the entity cones of `check` and

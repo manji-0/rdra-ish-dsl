@@ -66,7 +66,7 @@ Decided 2026-12-06 (#256):
    [the fallback rules](#when-the-engine-decides-and-when-it-falls-back).
 3. **Exact mining.** Mining from the engine's sets may change the proof's lines.
 4. **Traces.** Any valid counterexample may be printed; it need not be a shortest one. The
-   change of trace is a separate PR.
+   change of trace is a separate PR. Built (stage 4): see [Stage 4: traces](#stage-4-traces).
 5. **Bounds.** Larger default bounds are decided by measuring large models with the engine.
 6. **The cost guard reads counts only** (2026-12-07). A cone the cost guard stops runs
    explicitly under a state cap, `COST_CAP`; past it the engine runs again without the guard.
@@ -427,15 +427,18 @@ after each round are the same, and only the diagram's nodes differ.
 ## When the engine decides and when it falls back
 
 The engine decides a cone only when its output is byte-identical to what a complete explicit
-run of it prints. That holds where explicit BFS cannot finish too: past `MOST_STATES` and at
-the memory limit (decision 2). In every other case it hands the cone to explicit BFS, which
-then runs as today.
+run of it prints, but for the counterexample of a finding it traced, which may be another
+valid one (decision 4, [Stage 4: traces](#stage-4-traces)). That holds where explicit BFS
+cannot finish too: past `MOST_STATES` and at the memory limit (decision 2). In every other
+case it hands the cone to explicit BFS, which then runs as today.
 
 | Case | What happens |
 |---|---|
 | The engine spends more than its interpreter-call budget (50 k calls, more on a set past 250 M states: see [the call budget](#the-call-budget)) | Explicit BFS. Most winners took 7.5 k to 17 k calls; microblog-oidc's reduced cone of 59,949 states took 44 k and tied with explicit BFS. Losers took 570 k to 605 k. |
 | The engine's work passes the cost guard (`fallback=gave_up_cost`) | Explicit BFS up to `COST_CAP` states; past them the engine again, without the guard. See [the cost cap](#the-cost-cap). |
-| A reader finds a finding | Explicit BFS, for the trace and the `held` states. Stage 3 changes this. |
+| A reader finds a violated rule, a violated assert or a deadlock | The engine prints it, with a trace it found on the set and, for a deadlock, the exits read over the states the stuck one reaches ([Stage 4: traces](#stage-4-traces)). Explicit BFS (`fallback=found_<reader>`) when a later pass reads the run (`fallback=shared` past `MOST_STATES`), or when the run stops once every check fails and every check it evaluates is broken: explicit BFS stops such a run at its first violation of the last check and prints the states it reached by then, which the set does not tell. |
+| A reader finds any other finding: a state no state holds, an action that never runs, an arm never taken, a vacuous check | Explicit BFS (`fallback=found_<reader>`). |
+| The engine finds no path to a finding's state (`fallback=no_trace`) | Explicit BFS. A bug of the engine; the `shadow` twin `symbolic_traces` holds every trace it finds. |
 | The count exceeds `--max-states` (`fallback=state_cap`) | Explicit BFS, which stops and prints `not decided`. The count is compared before it narrows, so a count past `usize` is past every cap. |
 | The count exceeds `MOST_STATES`, within `--max-states` | The engine decides it when its own structures fit the memory limit. Explicit BFS would stop at `MOST_STATES` or at the memory limit. |
 | The engine's structures would pass what the cone's memory pool holds (`fallback=gave_up_memory`) | Explicit BFS. See [the engine's own memory](#the-engines-own-memory). |
@@ -731,8 +734,52 @@ Each stage is one or more PRs, and each PR ends in a state that can be checked.
    job runs its per-twin counts with the engine off and the samples with it on.
 3. **The partition.** The S runs of the reduction and the quotient read off them, from the
    engine's set. See [Stage 3: the partition](#stage-3-the-partition).
-4. **Any valid trace.** A separate PR that prints a counterexample found by the engine. This
-   moves insurance-claim-ops' deadlock cone (48% of its BFS CPU) to the engine.
+4. **Any valid trace.** A separate PR that prints a counterexample found by the engine. Built:
+   see [Stage 4: traces](#stage-4-traces). At its `// expect` flags insurance-claim-ops'
+   deadlock cone stops at the cost guard before any reader reads it, so it stays explicit.
+
+## Stage 4: traces
+
+<!-- constrained-by #owner-decisions -->
+
+A cone whose readers find a violated rule, a violated assert or a deadlock is decided from the
+set, with a counterexample found on it (`symbolic/witness.rs`), instead of running explicitly.
+
+- **Where.** The invariant reader names the projection of R a rule fails on, and the assert
+  reader the projection of a step's source and the step's binding (`read.rs`, `RuleBroken`,
+  `AssertBroken`). The deadlock reader names the set of R's states where a slot is stuck:
+  `A \ X` of `deadlock.rs`, for the first slot of the value with one.
+- **The path.** `Search::path` grows rings backward from the target set, each the states of R
+  with a move into the ring before (`pre` on the learned relations, as the deadlock reader
+  uses it) and in no ring yet, until a ring meets the initial states. It then walks forward
+  from the least initial state in that ring, each step the first move of the move generator
+  (`TransitionSystem::moves`) into the next ring. The relations are exact on R, so such a move
+  exists; one that does not is `fallback=no_trace`, a bug of the engine.
+- **Length.** The path is a shortest one into the target set: for a deadlock, to a state
+  where that slot is stuck, which on the samples and the corpus is as long as explicit BFS's
+  trace; for a rule or an assert, to a state with the projection the reader saw, which may be
+  longer than explicit BFS's shortest counterexample (decision 4). No layered search runs
+  forward from the initial states: the rings are the only search, and they grow from the
+  finding, not from the initial states.
+- **The trace.** The path replays through the step relation and lifts as an explicit run's
+  does (`TransitionSystem::path_trace`), and a rule's last state breaks the reference's rule
+  (C20, `traced_violation`): one that does not is a `LiftFault` or `TraceFault`, never a
+  finding. A reduced cone's message describes the lifted state.
+- **A deadlock's exits.** What blocks each way out is read over the states the stuck one
+  reaches, the forward closure of it in R (`witness::reached_from`), on R's projection onto
+  the cells the exit's action reads (`Plan::reads`) and every entity's existence, filled from
+  the stuck state: what blocks a step is a function of those cells, as the step cache keys a
+  step by them. A projection past `ROW_CAP` rows is `fallback=wide`.
+- **When not.** A run a later pass reads (`fallback=shared`) reads every check as holding, so
+  a finding there still runs explicitly; so does a run that stops once every check fails when
+  every check it evaluates is broken, whose count explicit BFS prints at its stop (decision 1).
+  A finding no trace shows (a missing witness, `NeverRuns`, an arm never taken, a vacuous
+  check) runs explicitly as before.
+- **Twin.** Not a speed-up of a function with a reference, so no `reference.rs`: the `shadow`
+  twin `symbolic_traces` holds each traced violation to explicit BFS's run (the same check
+  reported, a trace no shorter than explicit BFS's, no fault), and each deadlock to the
+  `Deadlock` explicit BFS reads at the trace's last state, exits included, with a trace no
+  shorter than its own.
 
 ## Stage 3: the partition
 

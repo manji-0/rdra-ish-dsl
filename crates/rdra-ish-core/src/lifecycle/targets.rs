@@ -100,7 +100,12 @@ impl ConePlan {
                     })
                     .collect();
                 Explored {
-                    run: ComponentRun::from_set(self.system, self.checks, decided.count),
+                    run: ComponentRun::from_set(
+                        self.system,
+                        self.checks,
+                        decided.count,
+                        decided.diags,
+                    ),
                     set: Some(FromSet { reads }),
                 }
             }
@@ -187,6 +192,7 @@ impl TransitionSystem {
                     self.clone(),
                     Checks::All,
                     decided.count,
+                    decided.diags,
                 )))
             }
             Err(why) => match cost_cap(caps).filter(|_| why.cost()) {
@@ -215,6 +221,7 @@ impl TransitionSystem {
             self.clone(),
             Checks::All,
             decided.count,
+            decided.diags,
         ))
     }
 }
@@ -668,7 +675,18 @@ impl TransitionSystem {
             };
             took.push(own.filter(|_| side));
             if let Some(set) = set {
-                reads.insert(cones.len(), set.reads);
+                // The trace of a deadlock the engine found, as `read_entity` annotates one.
+                let mut read = set.reads;
+                for (_, r) in &mut read {
+                    for d in &mut r.findings.deadlocks {
+                        if let Progress::Stuck { diag, .. } = &mut d.progress {
+                            if let Some(trace) = diag.trace_mut() {
+                                self.annotate(&cone, trace);
+                            }
+                        }
+                    }
+                }
+                reads.insert(cones.len(), read);
             }
             let mut cone = ConeRun { cone, run };
             let entities: Option<Vec<EntId>> = (shared.iter())

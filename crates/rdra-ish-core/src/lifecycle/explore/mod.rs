@@ -61,6 +61,7 @@ use crate::memory::{Charge, MemoryPool};
 
 use super::diag::{Diag, StateDiag};
 use super::expr::{State, StateSlice};
+use super::trace::{ReplayError, Trace};
 use super::types::{ActId, EntId};
 use super::TransitionSystem;
 
@@ -415,16 +416,22 @@ impl ComponentRun {
     }
 
     /// A complete run of `system` evaluating `checks` that the symbolic engine decided from
-    /// its set of `count` states, with no finding (`symbolic::decide`). It keeps no state, no
-    /// edge and nothing charged to `Caps::memory`: a reader of its graph panics, as on a
-    /// released run, and `state_count` gives its count.
-    pub(crate) fn from_set(system: TransitionSystem, checks: Checks, count: usize) -> ComponentRun {
+    /// its set of `count` states (`symbolic::decide`), with `diags`, the violations it found,
+    /// each with a trace the engine found on the set. It keeps no state, no edge and nothing
+    /// charged to `Caps::memory`: a reader of its graph panics, as on a released run, and
+    /// `state_count` gives its count.
+    pub(crate) fn from_set(
+        system: TransitionSystem,
+        checks: Checks,
+        count: usize,
+        diags: Vec<Diag>,
+    ) -> ComponentRun {
         ComponentRun {
             states: States::new(system.width),
             system,
             complete: true,
             checks_failed: false,
-            diags: Vec::new(),
+            diags,
             checks,
             views: Vec::new(),
             gathered_views: false,
@@ -993,6 +1000,58 @@ fn faulted(found: &StateDiag, fault: LassoFault) -> StateDiag {
     }
 }
 
+/// What a violation breaks, as the last state or step of its trace shows it.
+pub(crate) enum Broken<'a> {
+    /// `invariants()[inv]`, in the last state.
+    Rule(usize),
+    /// `after_asserts()[after]`, by the last step, of `act` with `params`.
+    Assert {
+        after: usize,
+        act: ActId,
+        params: &'a [u8],
+    },
+}
+
+impl TransitionSystem {
+    /// `found`, a violation of `broken` that a run of this system reported, with `traced`,
+    /// the lifted trace to it and its lifted last state (`ComponentRun::trace_of`,
+    /// `path_trace`). A trace that did not replay or lift, or whose last state does not break
+    /// the reference's rule too (C20), is a `LiftFault` with no trace (claim N16 of
+    /// docs/theory/claims.md). On a reduced system the message describes the lifted state.
+    pub(crate) fn traced_violation(
+        &self,
+        found: &StateDiag,
+        broken: Broken,
+        traced: Result<(Trace, State), ReplayError>,
+    ) -> StateDiag {
+        let (trace, last) = match traced {
+            Ok(traced) => traced,
+            Err(e) => return faulted(found, LassoFault::Replay(e)),
+        };
+        if let Broken::Rule(inv) = broken {
+            if let Some(e) = self.reference_violation(inv, &last) {
+                return faulted(found, LassoFault::Replay(e));
+            }
+        }
+        let mut d = match self.reduction() {
+            Some(_) => {
+                let rebuilt = match broken {
+                    Broken::Rule(inv) => self.invariant_violation(inv, &last),
+                    Broken::Assert { after, act, params } => {
+                        self.after_violation(after, act, params, &last)
+                    }
+                };
+                lifted(rebuilt.map(|d| d.diag), found)
+            }
+            None => found.clone(),
+        };
+        if let Some(t) = d.trace_mut() {
+            *t = trace;
+        }
+        d
+    }
+}
+
 impl ComponentRun {
     /// Fills in the trace of each violation the run reported, at its index in `diags`.
     fn trace_violations(&mut self, violations: &[(usize, Reach)]) {
@@ -1000,34 +1059,21 @@ impl ComponentRun {
         for (at, reach) in violations {
             // Every stored path replays through the run's own step relation, and lifts, before
             // it prints (claim N16): one that does not is a fault of the tool, with no trace.
-            let (trace, last) = match run.trace_of(reach) {
-                Ok(found) => found,
-                Err(e) => {
-                    run.diags[*at].diag = faulted(&run.diags[*at].diag, LassoFault::Replay(e));
-                    continue;
-                }
+            let broken = match reach {
+                Reach::State { inv, .. } => Broken::Rule(*inv),
+                Reach::Step {
+                    after, act, params, ..
+                } => Broken::Assert {
+                    after: *after,
+                    act: *act,
+                    params,
+                },
             };
-            // The last state breaks the reference's rule too (C20).
-            if let Reach::State { inv, .. } = reach {
-                if let Some(e) = run.system.reference_violation(*inv, &last) {
-                    run.diags[*at].diag = faulted(&run.diags[*at].diag, LassoFault::Replay(e));
-                    continue;
-                }
-            }
-            // A reduced run holds representatives: the message describes the lifted state.
-            if run.system.reduction().is_some() {
-                let rebuilt = match reach {
-                    Reach::State { inv, .. } => run.system.invariant_violation(*inv, &last),
-                    Reach::Step {
-                        after, act, params, ..
-                    } => run.system.after_violation(*after, *act, params, &last),
-                };
-                let reduced = &run.diags[*at].diag;
-                run.diags[*at].diag = lifted(rebuilt.map(|d| d.diag), reduced);
-            }
-            if let Some(t) = run.diags[*at].diag.trace_mut() {
-                *t = trace;
-            }
+            let traced = run.trace_of(reach);
+            let d = run
+                .system
+                .traced_violation(&run.diags[*at].diag, broken, traced);
+            run.diags[*at].diag = d;
         }
     }
 }
