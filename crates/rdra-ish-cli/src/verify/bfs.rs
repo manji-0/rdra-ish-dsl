@@ -1334,7 +1334,8 @@ pub(super) fn bfs_cones(
     // run, unless it ran `to_end` and stopped at the memory limit, where the cone runs as
     // without the engine. Past the cap the engine decides the cone without the guard
     // (`TransitionSystem::decide_past_cost_cap`), with the vacuity of the checks of the cone
-    // and of the cones it covers. The engine runs under the pass's caps, also when the cone
+    // and of the cones it covers, and the violations of the checks it finds broken, each with
+    // the engine's trace, as a complete explicit run reports them. The engine runs under the pass's caps, also when the cone
     // runs again alone.
     let engine_caps = caps;
     let from_set = |at: usize, caps: Caps, to_end: bool| -> Option<Decided> {

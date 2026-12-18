@@ -100,7 +100,12 @@ impl ConePlan {
                     })
                     .collect();
                 Explored {
-                    run: ComponentRun::from_set(self.system, self.checks, decided.count),
+                    run: ComponentRun::from_set(
+                        self.system,
+                        self.checks,
+                        decided.count,
+                        decided.diags,
+                    ),
                     set: Some(FromSet { reads }),
                 }
             }
@@ -187,6 +192,7 @@ impl TransitionSystem {
                     self.clone(),
                     Checks::All,
                     decided.count,
+                    decided.diags,
                 )))
             }
             Err(why) => match cost_cap(caps).filter(|_| why.cost()) {
@@ -198,8 +204,10 @@ impl TransitionSystem {
 
     /// This system, a safety cone `decide_past_bfs` sent past the cost cap, decided from the
     /// symbolic engine's set without the cost guard, at any count within `caps`' state cap,
-    /// when every check holds and none of `targets`, ids of `whole`, is vacuous; or `None`, and
-    /// the cone runs explicitly under its own caps. The engine decides it as the cone's own run
+    /// when none of `targets`, ids of `whole`, is vacuous and not every check is broken: the
+    /// checks that are carry the engine's traces in the run's `diags`, as a complete explicit
+    /// run's would (docs/design/symbolic-engine.md, stage 4). Otherwise `None`, and the cone
+    /// runs explicitly under its own caps, which stops once every check fails. The engine decides it as the cone's own run
     /// that stops once every check fails, which no later pass reads, so it reads the vacuity of
     /// `targets` alone. The run is complete, evaluates every check, and stores no graph.
     pub fn decide_past_cost_cap(
@@ -215,6 +223,7 @@ impl TransitionSystem {
             self.clone(),
             Checks::All,
             decided.count,
+            decided.diags,
         ))
     }
 }
@@ -668,7 +677,18 @@ impl TransitionSystem {
             };
             took.push(own.filter(|_| side));
             if let Some(set) = set {
-                reads.insert(cones.len(), set.reads);
+                // The trace of a deadlock the engine found, as `read_entity` annotates one.
+                let mut read = set.reads;
+                for (_, r) in &mut read {
+                    for d in &mut r.findings.deadlocks {
+                        if let Progress::Stuck { diag, .. } = &mut d.progress {
+                            if let Some(trace) = diag.trace_mut() {
+                                self.annotate(&cone, trace);
+                            }
+                        }
+                    }
+                }
+                reads.insert(cones.len(), read);
             }
             let mut cone = ConeRun { cone, run };
             let entities: Option<Vec<EntId>> = (shared.iter())

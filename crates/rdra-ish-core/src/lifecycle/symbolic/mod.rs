@@ -29,6 +29,7 @@ mod reference;
 mod saturate;
 #[cfg(test)]
 mod tests;
+mod witness;
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};

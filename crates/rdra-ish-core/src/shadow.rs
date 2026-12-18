@@ -126,6 +126,8 @@ pub(crate) enum Twin {
     SymbolicReaders,
     SymbolicCertificate,
     SymbolicReducedReaders,
+    /// The findings the engine traced (`symbolic/witness.rs`).
+    SymbolicTraces,
     SymbolicPartition,
     SymbolicGroups,
     SymbolicCollect,
@@ -140,7 +142,7 @@ pub(crate) enum Twin {
     DraftMoves,
 }
 
-const TWINS: [(Twin, &str); 57] = [
+const TWINS: [(Twin, &str); 58] = [
     (Twin::EachEnabled, "each_enabled"),
     (Twin::EnableMask, "enable_mask"),
     (Twin::Seen, "seen"),
@@ -186,6 +188,7 @@ const TWINS: [(Twin, &str); 57] = [
     (Twin::SymbolicReaders, "symbolic_readers"),
     (Twin::SymbolicCertificate, "symbolic_certificate"),
     (Twin::SymbolicReducedReaders, "symbolic_reduced_readers"),
+    (Twin::SymbolicTraces, "symbolic_traces"),
     (Twin::SymbolicPartition, "symbolic_partition"),
     (Twin::SymbolicGroups, "symbolic_groups"),
     (Twin::SymbolicCollect, "symbolic_collect"),

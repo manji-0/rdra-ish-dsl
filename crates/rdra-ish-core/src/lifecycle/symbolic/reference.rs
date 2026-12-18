@@ -41,6 +41,7 @@ pub(super) fn invariants_twin(v: &View, checks: &Checks, found: bool) {
         Ok(()) => false,
         Err(Stop::Found(_)) => true,
         Err(Stop::Wide) => return skipped(Twin::SymbolicInvariants, Skip::OverCap),
+        Err(Stop::NoTrace) => unreachable!("the reference reads no trace"),
     };
     assert!(
         found == reference,

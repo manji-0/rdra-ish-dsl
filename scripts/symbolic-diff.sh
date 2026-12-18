@@ -3,7 +3,9 @@
 # reads them, a root with no line for `check` or `verify` running it once without flags) twice,
 # with the symbolic engine off (RDRA_ISH_SYMBOLIC=0) and on (the default), and compare the two
 # runs' stdout, stderr and exit status byte for byte. The symbolic engine decides a cone only when its output is explicit BFS's
-# (docs/design/symbolic-engine.md), so every pair must match.
+# (docs/design/symbolic-engine.md), but for the counterexample of a violated rule or assert or a
+# deadlock it traces itself (stage 4, owner decision 4): such a pair may differ in the trace and
+# the state it names, and a reader checks by hand that only those lines differ.
 # Usage: scripts/symbolic-diff.sh [--corpus] <rdra-ish binary> [root ...]
 # --corpus runs each case of crates/rdra-ish-cli/tests/engine_corpus instead, at its `// flags:`
 # line, as `verify --prove` and, unless the flags name --instance-count, at 1 and 3 instances,

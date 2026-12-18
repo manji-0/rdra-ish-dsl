@@ -114,6 +114,13 @@ pub(crate) struct ExitArm {
     site: Site,
 }
 
+impl ExitArm {
+    /// The action of this way out.
+    pub(crate) fn act(&self) -> ActId {
+        self.act
+    }
+}
+
 /// One state of a state model, with the names of the findings `state_model_findings` gives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelState {
@@ -499,23 +506,42 @@ impl TransitionSystem {
         value: Value,
         k: usize,
         exits: &[ExitArm],
-        held: &[(Unpacked, u8)],
+        held: &[(impl std::borrow::Borrow<StateSlice>, u8)],
     ) -> StateDiag {
-        let exits = exits
-            .iter()
-            .map(|x| {
-                let action = &self.actions[x.act.index()];
-                let pinned = held.iter().map(|(s, j)| (&**s, Some((x.param, *j))));
-                let scan = self.scan_guards_pinned(x.act, pinned);
-                Exit {
-                    action: action.name.clone(),
-                    origin: action.origin.clone(),
-                    to: x.to.map(|to| self.value_text(var, to)),
-                    site: x.site.clone(),
-                    why: self.blocked(x.act, scan),
-                }
-            })
-            .collect();
+        let exits = (exits.iter()).map(|x| self.exit_of(var, x, held)).collect();
+        self.deadlock_of(e, var, value, k, exits)
+    }
+
+    /// The way out `x` of a state of `var`, with what blocks it over `held`, as `deadlock`
+    /// reads it.
+    pub(crate) fn exit_of(
+        &self,
+        var: VarId,
+        x: &ExitArm,
+        held: &[(impl std::borrow::Borrow<StateSlice>, u8)],
+    ) -> Exit {
+        let action = &self.actions[x.act.index()];
+        let pinned = (held.iter()).map(|(s, j)| (s.borrow(), Some((x.param, *j))));
+        let scan = self.scan_guards_pinned(x.act, pinned);
+        Exit {
+            action: action.name.clone(),
+            origin: action.origin.clone(),
+            to: x.to.map(|to| self.value_text(var, to)),
+            site: x.site.clone(),
+            why: self.blocked(x.act, scan),
+        }
+    }
+
+    /// The `Deadlock` of slot `k` of `e` at `value` of `var`, with `exits`, each read by
+    /// `exit_of`, and an empty trace.
+    pub(crate) fn deadlock_of(
+        &self,
+        e: EntId,
+        var: VarId,
+        value: Value,
+        k: usize,
+        exits: Vec<Exit>,
+    ) -> StateDiag {
         StateDiag::Deadlock {
             entity: self.entity(e).id.clone(),
             column: self.var_name(var),

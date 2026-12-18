@@ -331,8 +331,9 @@ impl TransitionSystem {
         let checks = super::explore::Checks::All;
         let caps = caps.until_all_violated();
         match super::symbolic::decide(self, sys, caps, &checks, targets, true) {
-            Ok(d) => FromSet::Decided(d.count),
-            Err(_) => FromSet::Counted(count),
+            // A violation the engine traced is no decision of a cone where every check holds.
+            Ok(d) if d.diags.is_empty() => FromSet::Decided(d.count),
+            _ => FromSet::Counted(count),
         }
     }
 
@@ -348,7 +349,7 @@ impl TransitionSystem {
         let checks = super::explore::Checks::All;
         let caps = caps.until_all_violated();
         let decided = super::symbolic::decide(self, sys, caps, &checks, targets, false);
-        decided.ok().map(|d| d.count)
+        decided.ok().filter(|d| d.diags.is_empty()).map(|d| d.count)
     }
 
     /// The engine's count of this system, plain or reduced, within a cone's budget; `None`

@@ -718,7 +718,22 @@ fn the_readers_read_a_reduced_cone_as_explicit_bfs_does() {
                     assert_eq!(at(f), at(&explicit), "{case}");
                     assert_eq!(f.runs, explicit.runs, "{case}");
                     assert_eq!(f.arms, explicit.arms, "{case}");
-                    assert_eq!(f.deadlocks, explicit.deadlocks, "{case}");
+                    // A deadlock the engine traced: the trace and the state it names are the
+                    // engine's own (`witness.rs`).
+                    let untraced = |f: &crate::lifecycle::findings::StateModelFindings| {
+                        use crate::lifecycle::findings::Progress;
+                        let mut d = f.deadlocks.clone();
+                        for x in &mut d {
+                            if let Progress::Stuck { at, diag } = &mut x.progress {
+                                *at = 0;
+                                if let Some(t) = diag.trace_mut() {
+                                    *t = Default::default();
+                                }
+                            }
+                        }
+                        d
+                    };
+                    assert_eq!(untraced(f), untraced(&explicit), "{case}");
                     assert_eq!(d.count, run.states.len(), "{case}");
                     decided += 1;
                 }
@@ -1011,7 +1026,11 @@ fn the_invariant_reader_reads_each_binding_under_the_row_cap() {
                 true => Err(Stop::Found(Reader::Invariant)),
                 false => Ok(()),
             };
-            assert_eq!(invariants(&v, &Checks::All), want, "{name}");
+            assert_eq!(
+                invariants(&v, &Checks::All, false).map(|_| ()),
+                want,
+                "{name}"
+            );
             // Each premise is met alone, at some binding: the rule is not vacuous.
             let t = crate::lifecycle::cone::Target::Invariant(0);
             assert_eq!(
@@ -1050,14 +1069,14 @@ fn the_deadlock_reader_holds_one_pair_at_a_time() {
             }
             let mut r = reach_with(&ts, budget, Refine::Never, Order::Actions).expect(rel);
             let (held, made) = (r.mdd.held(), r.mdd.made());
-            let Ok(uncapped) = deadlocks(&ts, &mut r, e) else {
+            let Ok(uncapped) = deadlocks(&ts, &mut r, e, false) else {
                 continue;
             };
             let sets = r.mdd.made() - made;
             let mut r = reach_with(&ts, budget, Refine::Never, Order::Actions).expect(rel);
             r.mdd.set_cap(held + sets - 1);
             assert_eq!(
-                deadlocks(&ts, &mut r, e),
+                deadlocks(&ts, &mut r, e, false),
                 Ok(uncapped.clone()),
                 "{rel} {e:?}"
             );
@@ -1070,7 +1089,11 @@ fn the_deadlock_reader_holds_one_pair_at_a_time() {
                     Some(_) => Ok(uncapped.clone()),
                     None => Err(Stop::Wide),
                 };
-                assert_eq!(deadlocks(&ts, &mut r, e), want, "{rel} {e:?} {pool:?}");
+                assert_eq!(
+                    deadlocks(&ts, &mut r, e, false),
+                    want,
+                    "{rel} {e:?} {pool:?}"
+                );
             }
             read += 1;
         }
@@ -1099,13 +1122,17 @@ fn the_pool_stops_the_deadlock_reader() {
         for e in ts.entity_ids() {
             let mut r = reach(&ts, budget, Some(pool(1 << 30))).expect(rel);
             let most = r.meter().most();
-            assert!(deadlocks(&ts, &mut r, e).is_ok(), "{rel} {e:?}");
+            assert!(deadlocks(&ts, &mut r, e, false).is_ok(), "{rel} {e:?}");
             assert!(
                 r.meter().most() > most,
                 "{rel} {e:?}: the reader holds more than reach did"
             );
             let mut r = reach(&ts, budget, Some(pool(most))).expect("in a pool of its most");
-            assert_eq!(deadlocks(&ts, &mut r, e), Err(Stop::Wide), "{rel} {e:?}");
+            assert_eq!(
+                deadlocks(&ts, &mut r, e, false),
+                Err(Stop::Wide),
+                "{rel} {e:?}"
+            );
             assert!(r.meter().over(), "{rel} {e:?}");
             stopped += 1;
         }
@@ -1335,4 +1362,146 @@ fn the_loop_marks_stop_when_the_pool_refuses_their_memos() {
         stopped_for_memos > 0,
         "no run with room for the maps stopped for the memos"
     );
+}
+
+/// The violations and deadlocks the engine decides a cone with carry a trace of their own
+/// (`witness.rs`): each violation is one explicit BFS reports, not a fault, with a trace no
+/// shorter than explicit BFS's shortest; each deadlock is at a value explicit BFS finds stuck,
+/// with a trace no shorter than its own. Where the trace's last state is one explicit BFS
+/// stores, it is the state the diagnostic names.
+#[test]
+fn the_engine_traces_what_explicit_bfs_reports() {
+    use super::decide::decide;
+    use crate::lifecycle::cone::Target;
+    use crate::lifecycle::diag::StateDiag;
+    use crate::lifecycle::explore::Checks;
+    use crate::lifecycle::findings::Progress;
+
+    let caps = Caps {
+        views: false,
+        ..Caps::new(usize::MAX, 200_000)
+    };
+    let steps = |d: &StateDiag| d.trace().map(|t| t.steps.len());
+    let (mut violations, mut stuck) = (0, 0);
+    for rel in [
+        "samples/formal-verification/check_unmet.rdra",
+        "samples/formal-verification/after_assert_unmet.rdra",
+        "samples/formal-verification/min_card_unmet.rdra",
+        "samples/formal-verification/quantifier_none.rdra",
+        "samples/formal-verification/unique_double_booking.rdra",
+        "samples/formal-verification/cross_order_payment_split.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/safety_null_columns_eq.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/safety_event_overflow.rdra",
+    ] {
+        let ts = system(rel);
+        // Named checks: no later pass reads the run, so the engine traces what it finds.
+        let names = (ts.invariants().iter().map(|i| i.name.clone()))
+            .chain(ts.after_asserts().iter().map(|a| a.name.clone()))
+            .collect();
+        let checks = Checks::Named(names);
+        let targets: Vec<Target> = (0..ts.invariants().len())
+            .map(Target::Invariant)
+            .chain((0..ts.after_asserts().len()).map(Target::AfterAssert))
+            .collect();
+        let explicit = ts.clone().run_checking(caps, checks.clone());
+        assert!(explicit.complete, "{rel}");
+        let reported: Vec<&StateDiag> = (explicit.diags.iter())
+            .map(|d| &d.diag)
+            .filter(|d| d.trace().is_some())
+            .collect();
+        let decided = match decide(&ts, &ts, caps, &checks, &targets, false) {
+            Ok(d) => d,
+            Err(why) => panic!("{rel}: the engine fell back: {why:?}"),
+        };
+        assert_eq!(decided.diags.len(), reported.len(), "{rel}");
+        for d in &decided.diags {
+            let name = d.diag.name(&[]);
+            let want = (reported.iter())
+                .find(|x| x.name(&[]) == name)
+                .unwrap_or_else(|| panic!("{rel}: {name} is not explicit BFS's"));
+            assert!(
+                matches!(
+                    d.diag,
+                    StateDiag::ConstraintViolated { .. } | StateDiag::AfterAssertViolated { .. }
+                ),
+                "{rel}: {:?}",
+                d.diag
+            );
+            assert!(steps(&d.diag) >= steps(want), "{rel}: {name}");
+            violations += 1;
+        }
+    }
+    for rel in [
+        "crates/rdra-ish-cli/tests/engine_corpus/cone_reduced_loop_unreached.rdra",
+        "crates/rdra-ish-cli/tests/engine_corpus/z3_needs_run_mark.rdra",
+    ] {
+        let ts = system(rel);
+        let checks = Checks::none();
+        for e in ts.entity_ids() {
+            let explicit = ts.clone().run_checking(caps, checks.clone());
+            let want = ts.state_model_findings(e, &explicit.graph());
+            let decided = match decide(&ts, &ts, caps, &checks, &[Target::Entity(e)], false) {
+                Ok(d) => d,
+                Err(why) => panic!("{rel} {e:?}: the engine fell back: {why:?}"),
+            };
+            let got = &decided.entities[0].1.deadlocks;
+            assert_eq!(got.len(), want.deadlocks.len(), "{rel} {e:?}");
+            for (g, w) in got.iter().zip(&want.deadlocks) {
+                match (&g.progress, &w.progress) {
+                    (Progress::Leaves, Progress::Leaves) => {}
+                    (Progress::Stuck { diag, .. }, Progress::Stuck { at, .. }) => {
+                        let shortest = explicit.trace_to(*at).expect("a trace").steps.len();
+                        assert!(steps(diag) >= Some(shortest), "{rel} {e:?}");
+                        assert!(matches!(**diag, StateDiag::Deadlock { .. }), "{rel}");
+                        stuck += 1;
+                    }
+                    (g, w) => panic!("{rel} {e:?}: the engine read {g:?}, explicit BFS {w:?}"),
+                }
+            }
+        }
+    }
+    assert!(
+        violations >= 4 && stuck >= 2,
+        "{violations} violations, {stuck} deadlocks"
+    );
+}
+
+/// A run that stops once every check fails, with every check broken, still runs explicitly:
+/// explicit BFS stops at its first violation of the last check and prints the count it reached
+/// there, which the set does not tell (decision 1). The engine decides that before it searches
+/// any trace.
+#[test]
+fn every_broken_check_on_a_stopping_run_falls_back() {
+    use super::decide::{decide, Fallback};
+    use crate::lifecycle::cone::Target;
+    use crate::lifecycle::explore::Checks;
+
+    let caps = Caps {
+        views: false,
+        ..Caps::new(usize::MAX, 200_000)
+    };
+    let ts = system("samples/formal-verification/check_unmet.rdra");
+    let names = ts.invariants().iter().map(|i| i.name.clone()).collect();
+    let checks = Checks::Named(names);
+    let targets: Vec<Target> = (0..ts.invariants().len()).map(Target::Invariant).collect();
+    // The run that reads on past its violations gets the engine's traces...
+    let decided = decide(&ts, &ts, caps, &checks, &targets, false)
+        .unwrap_or_else(|why| panic!("the engine fell back: {why:?}"));
+    assert!(!decided.diags.is_empty());
+    // ...and the same run stopping once all are broken falls back on the finding. A run that
+    // stops once every check fails evaluates every check.
+    match decide(
+        &ts,
+        &ts,
+        caps.until_all_violated(),
+        &Checks::All,
+        &targets,
+        false,
+    ) {
+        Err(Fallback::Found(_)) => {}
+        other => panic!(
+            "expected a fallback on a finding, got {:?}",
+            other.map(|d| d.diags.len())
+        ),
+    }
 }

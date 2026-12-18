@@ -137,6 +137,12 @@ const CHECK_READERS: &[(&str, &str)] = &[
     // Under `shadow`, holds the symbolic readers' invariant and `after` verdicts to the
     // violations of explicit BFS's run of the same cone and checks.
     ("rdra-ish-core/src/lifecycle/symbolic/decide.rs", "twin"),
+    // Under `shadow`, holds each violation the engine traced to the one explicit BFS's run of
+    // the same cone and checks reports under its name.
+    (
+        "rdra-ish-core/src/lifecycle/symbolic/decide.rs",
+        "traced_twin",
+    ),
     // Reads the violation of the check it decides again, on a run of the check's exact cone
     // that evaluates every check (`run`).
     ("rdra-ish-core/src/lifecycle/targets.rs", "recheck_on"),
