@@ -31,7 +31,7 @@ use super::mdd::{Mdd, EMPTY, ONE};
 use super::meter::{table_with, Part, Slot};
 use super::read::{project_rows, Reader, Stop, PRESENT};
 use super::saturate::{sources, Rels, IDENTITY};
-use super::witness::{reached_from, Search};
+use super::witness::{on_set, reached_from, Search};
 
 /// The set operations of the reader, with their memos, on one diagram. The traces of
 /// `witness.rs` use them too.
@@ -281,36 +281,51 @@ pub(super) fn deadlocks_at(
     let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
     let exists = ts.offset(ts.entity(e).exists);
     let search = Search::new(ts, r);
+    let slots = ts.slots(e);
     let mut out = Vec::with_capacity(open.len());
     for (var, value, exits) in open {
+        let levels = |k: usize| [r.level_of[exists + k], r.level_of[ts.offset(var) + k]];
+        let levels: Vec<[usize; 2]> = (0..slots).map(levels).collect();
         let mut progress = Progress::Leaves;
         let mut stuck_at = None;
-        for k in 0..ts.slots(e) {
-            let levels = [r.level_of[exists + k], r.level_of[ts.offset(var) + k]];
-            // A shortest path to a state where the slot is stuck, found on the stuck states
-            // before the diagram drops them.
-            let path = |ops: &mut Ops, whole: u32, set: u32| match every {
-                true => search.path(ts, ops, whole, set).map(Some),
-                false => Ok(None),
-            };
-            let stuck = stuck(r, &roots, levels, value.0, path);
-            let mut keep = [r.root];
-            r.mdd.collect(&mut keep);
-            r.root = keep[0];
-            let Some(path) = stuck? else {
-                continue;
-            };
-            let Some((first, steps)) = path else {
-                return Err(Stop::Found(Reader::Deadlock));
-            };
-            let last = steps.last().map_or(&first, |s| &s.2).clone();
-            let diag = stuck_diag(ts, r, (e, var, value, k), &exits, (first, steps))?;
-            stuck_at = Some((k, last));
-            progress = Progress::Stuck {
-                at: 0,
-                diag: Box::new(diag),
-            };
-            break;
+        if !every {
+            // One slot's sets at a time: the diagram drops them before the next.
+            for &l in &levels {
+                if on_set(r, |ops, whole| stuck_set(ops, whole, &roots, l, value.0))? != EMPTY {
+                    return Err(Stop::Found(Reader::Deadlock));
+                }
+            }
+        } else {
+            // A shortest path to a state where some slot is stuck, the least such slot there.
+            let found = on_set(r, |ops, whole| {
+                let mut sets = Vec::with_capacity(levels.len());
+                let mut any = EMPTY;
+                for &l in &levels {
+                    let set = stuck_set(ops, whole, &roots, l, value.0)?;
+                    any = ops.m.union(any, set);
+                    sets.push(set);
+                }
+                if any == EMPTY {
+                    return Ok(None);
+                }
+                let (first, steps) = search.path(ts, ops, whole, any)?;
+                let last = steps.last().map_or(&first, |s| &s.2);
+                let row = search.row(last);
+                let k = (sets.iter())
+                    .position(|&set| ops.m.contains(set, &row))
+                    .ok_or(Stop::NoTrace)?;
+                Ok(Some((k, first, steps)))
+            })?;
+            if let Some((k, first, steps)) = found {
+                let last = steps.last().map_or(&first, |s| &s.2).clone();
+                let diag = stuck_diag(ts, r, (e, var, value, k), &exits, (first, steps))?;
+                stuck_at = Some((k, last));
+                // `at` indexes an explicit run's states, which a set has none of.
+                progress = Progress::Stuck {
+                    at: 0,
+                    diag: Box::new(diag),
+                };
+            }
         }
         out.push(ValueProgress {
             var,
@@ -339,7 +354,16 @@ fn stuck_diag(
     let level_of = r.level_of.clone();
     let slot = id8(k);
     let at = steps.last().map_or(&first, |s| &s.2);
+    // The slot is present at `value` at the trace's end and in every state it reaches there.
+    let cells = [ts.offset(ts.entity(e).exists) + k, ts.offset(var) + k];
     let read = reached_from(r, at, |m, held| {
+        let (read, kept) = project_rows(m, held, &level_of, &cells)?;
+        let want: Vec<u8> = (read.iter())
+            .map(|&c| if c == cells[0] { PRESENT } else { value.0 })
+            .collect();
+        if kept != [want] || at.0[cells[0]] != PRESENT || at.0[cells[1]] != value.0 {
+            return Err(Stop::NoTrace);
+        }
         let mut out = Vec::with_capacity(exits.len());
         for x in exits {
             let mut cells = Vec::new();
@@ -365,39 +389,28 @@ fn stuck_diag(
         Ok(out)
     })?;
     let mut diag = ts.deadlock_of(e, var, value, k, read);
-    // A trace that fails to replay or lift is a fault in the deadlock's place.
-    match ts.path_trace(&first, &steps) {
-        Ok((trace, _)) => {
-            *diag.trace_mut().expect("a deadlock has a trace") = trace;
-        }
-        Err(fault) => {
-            diag = StateDiag::TraceFault {
-                name: diag.name(&[]),
-                fault: crate::lifecycle::LassoFault::Replay(fault),
-            };
-        }
-    }
+    // A path that fails to replay or lift is the engine's, not the model's: explicit BFS
+    // runs the cone and prints its own.
+    let (trace, _) = ts.path_trace(&first, &steps).map_err(|_| Stop::NoTrace)?;
+    *diag.trace_mut().expect("a deadlock has a trace") = trace;
     Ok(diag)
 }
 
-/// Whether a state of R holds a present slot at `levels[0]` whose column at `levels[1]` holds
-/// `value` and no path moves off it: `then` of the states of `A` outside the least `X` above,
-/// read before the diagram drops them; `None` when there is none.
-fn stuck<T>(
-    r: &mut Reached,
+/// The states of R that hold a present slot at `levels[0]` whose column at `levels[1]` holds
+/// `value` and no path moves off it: the states of `A` outside the least `X` above.
+fn stuck_set(
+    ops: &mut Ops,
+    whole: u32,
     roots: &[u32],
     levels: [usize; 2],
     value: u8,
-    then: impl FnOnce(&mut Ops, u32, u32) -> Result<T, Stop>,
-) -> Result<Option<T>, Stop> {
-    let whole = r.root;
-    let mut ops = Ops::new(&mut r.mdd, &r.rels);
+) -> Result<u32, Stop> {
     let present = ops.select(whole, levels[0], PRESENT);
     let a = ops.select(present, levels[1], value);
     if a == EMPTY {
         return match ops.m.full {
             true => Err(Stop::Wide),
-            false => Ok(None),
+            false => Ok(EMPTY),
         };
     }
     let rest = ops.minus(whole, a);
@@ -423,15 +436,8 @@ fn stuck<T>(
         }
     }
     let stuck = ops.minus(a, leave);
-    if ops.m.full {
-        return Err(Stop::Wide);
-    }
-    if stuck == EMPTY {
-        return Ok(None);
-    }
-    let got = then(&mut ops, whole, stuck);
     match ops.m.full {
         true => Err(Stop::Wide),
-        false => got.map(Some),
+        false => Ok(stuck),
     }
 }

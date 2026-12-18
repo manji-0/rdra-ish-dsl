@@ -20,7 +20,7 @@
 use std::time::{Duration, Instant};
 
 use crate::lifecycle::cone::Target;
-use crate::lifecycle::diag::Diag;
+use crate::lifecycle::diag::{Diag, StateDiag};
 use crate::lifecycle::explore::{Broken, Caps, Checks, MOST_STATES};
 use crate::lifecycle::findings::{
     ActionRuns, ArmTaken, Progress, StateModelFindings, ValueWitness,
@@ -64,7 +64,8 @@ pub(crate) enum Fallback {
     /// where explicit BFS stops early and prints the states it reached.
     Found(Reader),
     /// The engine found no path to a finding's state (`witness::Search::path`): a bug of the
-    /// engine.
+    /// engine, on which a `shadow` build panics.
+    #[cfg_attr(feature = "shadow", allow(dead_code))]
     NoTrace,
     /// The set failed its certificate (`certify.rs`): a bug of the engine.
     Uncertified(Failed),
@@ -114,8 +115,9 @@ impl Fallback {
 pub(crate) struct Decided {
     /// At most `Caps::states`, and past `MOST_STATES` when the set is.
     pub(crate) count: usize,
-    /// Each violated rule, then each violated assert, in the system's order, as a run's
-    /// `diags` holds them.
+    /// Each violated rule, then each violated assert, in the system's order, the first of each
+    /// name. A reader reads them by name (`TransitionSystem::verdict`), not by their order,
+    /// which in an explicit run is the order found.
     pub(crate) diags: Vec<Diag>,
     /// Per entity target, by `whole`'s id, its findings in `findings.rs`'s order.
     pub(crate) entities: Vec<(EntId, StateModelFindings)>,
@@ -164,6 +166,7 @@ struct Verdicts {
 }
 
 impl Verdicts {
+    #[cfg(feature = "shadow")]
     fn first(&self) -> Option<Reader> {
         self.found.iter().find(|(.., f)| *f).map(|(r, ..)| *r)
     }
@@ -359,7 +362,15 @@ fn decide_in(
     // as holding.
     let all = cfg!(feature = "shadow");
     let every = !shared;
-    let verdicts = read(whole, sys, &mut reached, checks, targets, all, every);
+    let stops = caps.stop_when_all_violated;
+    let verdicts = read(
+        whole,
+        sys,
+        &mut reached,
+        checks,
+        targets,
+        (all, every, stops),
+    );
     refused(&reached)?;
     #[cfg(feature = "shadow")]
     match count <= MOST_STATES {
@@ -373,17 +384,17 @@ fn decide_in(
         return Err(Fallback::Wide);
     }
     if verdicts.lost {
+        // A certified set has a path to each of its states, and the relations are exact on it.
+        #[cfg(feature = "shadow")]
+        panic!(
+            "shadow: symbolic::witness: the engine found no trace of a finding on the cone over {:?}",
+            (sys.entities.iter()).map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        );
+        #[cfg(not(feature = "shadow"))]
         return Err(Fallback::NoTrace);
     }
     if let Some(r) = verdicts.untraced() {
         return Err(Fallback::Found(r));
-    }
-    // Explicit BFS stops such a run at its first violation of the last check that holds, and
-    // prints the states it reached by then, which the set does not tell.
-    if caps.stop_when_all_violated && verdicts.all_broken(sys, checks) {
-        return Err(Fallback::Found(
-            verdicts.first().expect("a check is broken"),
-        ));
     }
     let diags = verdicts.diags;
     let entities = (verdicts.entities.into_iter())
@@ -457,15 +468,17 @@ fn check_targets<'a>(
 
 /// Each reader's verdict, in the gate's order, stopping at the first finding unless `all`.
 /// With `every`, a violated rule or assert and a deadlock are findings with a trace
-/// (`witness.rs`), which stop no reader; a finding no trace shows still stops them.
+/// (`witness.rs`), which stop no reader; a finding no trace shows still stops them. A run that
+/// `stops` once every check fails, with every check broken, traces none: explicit BFS stops it
+/// at its first violation of the last check, and prints the states it reached by then, which
+/// the set does not tell.
 fn read(
     whole: &TransitionSystem,
     sys: &TransitionSystem,
     reached: &mut Reached,
     checks: &Checks,
     targets: &[Target],
-    all: bool,
-    every: bool,
+    (all, every, stops): (bool, bool, bool),
 ) -> Verdicts {
     let mut out = Verdicts {
         found: Vec::new(),
@@ -525,6 +538,9 @@ fn read(
                 seen.push(name);
                 first
             });
+            if stops && out.all_broken(sys, checks) {
+                out.traced = false;
+            }
         }
         for (i, &e) in locals.iter().enumerate() {
             if out.done(all) {
@@ -568,7 +584,7 @@ fn read(
         if out.done(all) {
             break;
         }
-        let got = deadlocks_at(sys, reached, e, every);
+        let got = deadlocks_at(sys, reached, e, out.traced);
         if let Some((found, at)) = out.note(Reader::Deadlock, Some(i), got) {
             let stuck = (found.iter()).any(|d| matches!(d.progress, Progress::Stuck { .. }));
             out.found.last_mut().expect("noted").2 = stuck;
@@ -597,7 +613,10 @@ fn traced(
         let found = sys.invariant_violation(b.inv, at).ok_or(Stop::NoTrace)?;
         let traced = sys.path_trace(&first, &steps);
         let diag = sys.traced_violation(&found.diag, Broken::Rule(b.inv), traced);
-        out.push(Diag { diag, ..found });
+        out.push(Diag {
+            diag: replayed(diag)?,
+            ..found
+        });
     }
     for b in asserts {
         let (cells, values) = &b.from;
@@ -619,9 +638,22 @@ fn traced(
             params: &b.params,
         };
         let diag = sys.traced_violation(&found.diag, broken, traced);
-        out.push(Diag { diag, ..found });
+        out.push(Diag {
+            diag: replayed(diag)?,
+            ..found
+        });
     }
     Ok(out)
+}
+
+/// `diag`, a violation with the trace the engine found, when the trace replayed, lifted and
+/// passed C20 (`traced_violation`); otherwise `Stop::NoTrace`: the path is the engine's, not
+/// the model's, so explicit BFS runs the cone and prints its own.
+fn replayed(diag: StateDiag) -> Result<StateDiag, Stop> {
+    match diag {
+        StateDiag::ConstraintViolated { .. } | StateDiag::AfterAssertViolated { .. } => Ok(diag),
+        _ => Err(Stop::NoTrace),
+    }
 }
 
 /// The `shadow` twin of the readers: explicit BFS on the same plan, its set and count held to
@@ -703,7 +735,7 @@ fn twin(
             if explicit { "one" } else { "none" },
         );
     }
-    if verdicts.traced && run.complete {
+    if verdicts.traced && run.complete && !verdicts.wide && !verdicts.lost {
         traced_twin(sys, &run, verdicts, &explicit);
     }
     // A cone the readers decide: each entity's findings are explicit BFS's, but for the index
@@ -786,6 +818,32 @@ fn traced_twin(
             );
         }
     }
+    // Both ways: every check explicit BFS reports broken, the engine reports.
+    let broken = |diags: &mut dyn Iterator<Item = &Diag>| {
+        let mut names: Vec<String> = diags
+            .filter(|d| {
+                matches!(
+                    d.diag,
+                    StateDiag::ConstraintViolated { .. }
+                        | StateDiag::AfterAssertViolated { .. }
+                        | StateDiag::LiftFault { .. }
+                )
+            })
+            .map(|d| d.diag.name(&[]))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    };
+    let (got, want) = (
+        broken(&mut verdicts.diags.iter()),
+        broken(&mut run.diags.iter()),
+    );
+    assert!(
+        got == want,
+        "shadow: symbolic::witness: the engine reports {got:?} broken on the cone over {:?}, explicit BFS {want:?}",
+        names(),
+    );
     for (i, (_, local, reads)) in verdicts.entities.iter().enumerate() {
         let Some(found) = &reads.deadlocks else {
             continue;
@@ -793,15 +851,19 @@ fn traced_twin(
         let open = sys.open_states(*local, &sys.state_model_values(*local));
         for ((d, at), (var, value, exits)) in found.iter().zip(&reads.stuck_at).zip(&open) {
             assert!(d.var == *var && d.value == *value);
+            let want = (explicit[i].deadlocks.iter()).find(|x| x.var == *var && x.value == *value);
             let Some((k, last)) = at else {
+                assert!(
+                    matches!(want.map(|x| &x.progress), Some(Progress::Leaves)),
+                    "shadow: symbolic::witness: the engine finds {local:?} leaves {value:?} on the cone over {:?}, explicit BFS {want:?}",
+                    names(),
+                );
                 continue;
             };
             let Progress::Stuck { diag, .. } = &d.progress else {
                 unreachable!("a traced deadlock is stuck");
             };
-            let want = (explicit[i].deadlocks.iter())
-                .find(|x| x.var == *var && x.value == *value)
-                .map(|x| &x.progress);
+            let want = want.map(|x| &x.progress);
             let Some(Progress::Stuck { at: first, .. }) = want else {
                 panic!(
                     "shadow: symbolic::witness: the engine traced a deadlock of {local:?} on the cone over {:?} that explicit BFS does not find",
@@ -814,6 +876,13 @@ fn traced_twin(
             let held: Vec<_> = (run.graph().reach_from(id32(idx)).iter())
                 .map(|&j| (run.states.at(j as usize), id8(*k)))
                 .collect();
+            let (exists, cell) = (sys.entity(*local).exists, *var);
+            assert!(
+                (held.iter()).all(|(s, _)| s.get(sys, exists, *k) == crate::lifecycle::types::Value::PRESENT
+                    && s.get(sys, cell, *k) == *value),
+                "shadow: symbolic::witness: on the cone over {:?} a path from the trace's last state moves the stuck slot {k} of {local:?}",
+                names(),
+            );
             let mut want = sys.deadlock(*local, *var, *value, *k, exits, &held);
             let mut got = (**diag).clone();
             if let (Some(t), Some(w)) = (got.trace_mut(), want.trace_mut()) {

@@ -94,7 +94,8 @@ pub(super) struct Search {
     inits: Vec<Vec<u8>>,
     roots: Vec<u32>,
     top_first: Vec<usize>,
-    width: usize,
+    /// An initial state: the cells a row does not name, as `View::states` fills them.
+    fill: Vec<u8>,
 }
 
 impl Search {
@@ -108,12 +109,17 @@ impl Search {
                 .filter(|&x| x != IDENTITY)
                 .collect(),
             top_first: r.top_first.clone(),
-            width: r.level_of.len(),
+            fill: r.fill.clone(),
         }
     }
 
+    /// The row of `s` in R's diagram, top level first.
+    pub(super) fn row(&self, s: &StateSlice) -> Vec<u8> {
+        self.top_first.iter().map(|&c| s.0[c]).collect()
+    }
+
     fn state(&self, row: &[u8]) -> State {
-        let mut s = vec![0u8; self.width];
+        let mut s = self.fill.clone();
         for (&c, &v) in self.top_first.iter().zip(row) {
             s[c] = v;
         }
@@ -165,10 +171,7 @@ impl Search {
         let mut at = first.clone();
         let mut steps: Vec<Step> = Vec::with_capacity(rings.len() - 1);
         for &next in rings.iter().rev().skip(1) {
-            let m = ts.moves(&at).find(|m| {
-                let row: Vec<u8> = self.top_first.iter().map(|&c| m.next.0[c]).collect();
-                ops.m.contains(next, &row)
-            });
+            let m = (ts.moves(&at)).find(|m| ops.m.contains(next, &self.row(&m.next)));
             let Some(m) = m else {
                 return Err(Stop::NoTrace);
             };

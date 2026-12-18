@@ -1465,3 +1465,43 @@ fn the_engine_traces_what_explicit_bfs_reports() {
         "{violations} violations, {stuck} deadlocks"
     );
 }
+
+/// A run that stops once every check fails, with every check broken, still runs explicitly:
+/// explicit BFS stops at its first violation of the last check and prints the count it reached
+/// there, which the set does not tell (decision 1). The engine decides that before it searches
+/// any trace.
+#[test]
+fn every_broken_check_on_a_stopping_run_falls_back() {
+    use super::decide::{decide, Fallback};
+    use crate::lifecycle::cone::Target;
+    use crate::lifecycle::explore::Checks;
+
+    let caps = Caps {
+        views: false,
+        ..Caps::new(usize::MAX, 200_000)
+    };
+    let ts = system("samples/formal-verification/check_unmet.rdra");
+    let names = ts.invariants().iter().map(|i| i.name.clone()).collect();
+    let checks = Checks::Named(names);
+    let targets: Vec<Target> = (0..ts.invariants().len()).map(Target::Invariant).collect();
+    // The run that reads on past its violations gets the engine's traces...
+    let decided = decide(&ts, &ts, caps, &checks, &targets, false)
+        .unwrap_or_else(|why| panic!("the engine fell back: {why:?}"));
+    assert!(!decided.diags.is_empty());
+    // ...and the same run stopping once all are broken falls back on the finding. A run that
+    // stops once every check fails evaluates every check.
+    match decide(
+        &ts,
+        &ts,
+        caps.until_all_violated(),
+        &Checks::All,
+        &targets,
+        false,
+    ) {
+        Err(Fallback::Found(_)) => {}
+        other => panic!(
+            "expected a fallback on a finding, got {:?}",
+            other.map(|d| d.diags.len())
+        ),
+    }
+}

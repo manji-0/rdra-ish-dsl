@@ -748,13 +748,16 @@ set, with a counterexample found on it (`symbolic/witness.rs`), instead of runni
 - **Where.** The invariant reader names the projection of R a rule fails on, and the assert
   reader the projection of a step's source and the step's binding (`read.rs`, `RuleBroken`,
   `AssertBroken`). The deadlock reader names the set of R's states where a slot is stuck:
-  `A \ X` of `deadlock.rs`, for the first slot of the value with one.
+  `A \ X` of `deadlock.rs`. When the run reads every check, the target is the union of every
+  slot's stuck set, and the trace's end state names the least slot stuck there; otherwise
+  each slot is read on its own and the first stuck one is reported without a trace.
 - **The path.** `Search::path` grows rings backward from the target set, each the states of R
   with a move into the ring before (`pre` on the learned relations, as the deadlock reader
   uses it) and in no ring yet, until a ring meets the initial states. It then walks forward
   from the least initial state in that ring, each step the first move of the move generator
   (`TransitionSystem::moves`) into the next ring. The relations are exact on R, so such a move
-  exists; one that does not is `fallback=no_trace`, a bug of the engine.
+  exists; one that does not is `fallback=no_trace`, a bug of the engine, and a `shadow`
+  build panics on it.
 - **Length.** The path is a shortest one into the target set: for a deadlock, to a state
   where that slot is stuck, which on the samples and the corpus is as long as explicit BFS's
   trace; for a rule or an assert, to a state with the projection the reader saw, which may be
@@ -763,21 +766,26 @@ set, with a counterexample found on it (`symbolic/witness.rs`), instead of runni
   finding, not from the initial states.
 - **The trace.** The path replays through the step relation and lifts as an explicit run's
   does (`TransitionSystem::path_trace`), and a rule's last state breaks the reference's rule
-  (C20, `traced_violation`): one that does not is a `LiftFault` or `TraceFault`, never a
-  finding. A reduced cone's message describes the lifted state.
+  (C20, `traced_violation`). A replay, a lift or a check that fails is `fallback=no_trace`,
+  so explicit BFS prints what it finds rather than a fault the engine made. A reduced cone's
+  message describes the lifted state.
 - **A deadlock's exits.** What blocks each way out is read over the states the stuck one
   reaches, the forward closure of it in R (`witness::reached_from`), on R's projection onto
   the cells the exit's action reads (`Plan::reads`) and every entity's existence, filled from
   the stuck state: what blocks a step is a function of those cells, as the step cache keys a
-  step by them. A projection past `ROW_CAP` rows is `fallback=wide`.
+  step by them. The same closure must keep the slot present at the stuck value, and so
+  must the end state; one that does not is `fallback=no_trace`. A projection past `ROW_CAP`
+  rows is `fallback=wide`.
 - **When not.** A run a later pass reads (`fallback=shared`) reads every check as holding, so
   a finding there still runs explicitly; so does a run that stops once every check fails when
   every check it evaluates is broken, whose count explicit BFS prints at its stop (decision 1).
+  The readers decide that before any trace is searched, so such a run spends nothing on one.
   A finding no trace shows (a missing witness, `NeverRuns`, an arm never taken, a vacuous
   check) runs explicitly as before.
 - **Twin.** Not a speed-up of a function with a reference, so no `reference.rs`: the `shadow`
   twin `symbolic_traces` holds each traced violation to explicit BFS's run (the same check
-  reported, a trace no shorter than explicit BFS's, no fault), and each deadlock to the
+  reported, a trace no shorter than explicit BFS's, no fault), the broken names both ways
+  (none the engine misses, none it adds), and each deadlock to the
   `Deadlock` explicit BFS reads at the trace's last state, exits included, with a trace no
   shorter than its own.
 

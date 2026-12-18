@@ -204,8 +204,10 @@ impl TransitionSystem {
 
     /// This system, a safety cone `decide_past_bfs` sent past the cost cap, decided from the
     /// symbolic engine's set without the cost guard, at any count within `caps`' state cap,
-    /// when every check holds and none of `targets`, ids of `whole`, is vacuous; or `None`, and
-    /// the cone runs explicitly under its own caps. The engine decides it as the cone's own run
+    /// when none of `targets`, ids of `whole`, is vacuous and not every check is broken: the
+    /// checks that are carry the engine's traces in the run's `diags`, as a complete explicit
+    /// run's would (docs/design/symbolic-engine.md, stage 4). Otherwise `None`, and the cone
+    /// runs explicitly under its own caps, which stops once every check fails. The engine decides it as the cone's own run
     /// that stops once every check fails, which no later pass reads, so it reads the vacuity of
     /// `targets` alone. The run is complete, evaluates every check, and stores no graph.
     pub fn decide_past_cost_cap(

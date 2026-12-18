@@ -2562,7 +2562,9 @@ fn verify_symbolic(dir: &Path, model: &Path, on: bool) -> Output {
 /// findings print what they print with it off (`RDRA_ISH_SYMBOLIC=0`), to the byte, and exit
 /// alike; off, the engine prints no line, so the opt-out leaves every cone to explicit BFS. The
 /// engine decides min_card_unmet's two entity cones from its set, with no BFS; a later pass reads
-/// counting_rules' cones and deadlock's cone has findings, so those run explicitly. The last two
+/// counting_rules' cones and deadlock's cone have findings no trace shows (or a later pass
+/// reads the run), so those run explicitly; a finding the engine traces may print another
+/// trace (docs/design/symbolic-engine.md, stage 4), which these models do not reach. The last two
 /// models have two plain cones and two reduced cones, whose class a T step and the class moves
 /// move: the engine decides the plain cones and one reduced cone; a later pass reads the other,
 /// which runs explicitly with the engine beside it.

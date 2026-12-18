@@ -7,7 +7,7 @@
 - The symbolic engine prints the counterexample of a violated rule, a violated `after`
   assertion and a deadlock it finds, with a trace it finds on its set, instead of running the
   cone again with explicit BFS (docs/design/symbolic-engine.md, stage 4). The trace is any
-  valid one, replayed and lifted as before; a deadlock's is a shortest one to that deadlock,
+  valid one, replayed and lifted as before; a deadlock's is a shortest one to a state where that value is stuck,
   and a rule's may be longer than explicit BFS's. `RDRA_ISH_SYMBOLIC=0` prints explicit BFS's.
   A run a later pass reads, and a run that stops once every check fails with every check
   broken, still run explicitly.
