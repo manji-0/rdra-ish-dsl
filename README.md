@@ -14,8 +14,8 @@ projects the model into diagrams, review tables, exports and domain code.
 | Cargo | `cargo install --locked --git https://github.com/manji-0/rdra-ish-dsl rdra-ish-cli rdra-ish-lsp` | `rdra-ish`, `rdra-ish-lsp` |
 
 Each [GitHub release](https://github.com/manji-0/rdra-ish-dsl/releases) also has `rdra-ish`
-binaries for Linux, macOS and Windows. For a Nix install of a release after v2.3.0, add
-`/<tag>` to the URL. `nix run github:manji-0/rdra-ish-dsl -- --help` runs without
+binaries for Linux (x86_64), macOS (Apple silicon) and Windows (x86_64). For a Nix install
+of a release after v2.3.0, add `/<tag>` to the URL. `nix run github:manji-0/rdra-ish-dsl -- --help` runs without
 installing. A `tlc` or `z3` already on `PATH` takes precedence over the ones Nix brings.
 
 ### Claude Code plugin

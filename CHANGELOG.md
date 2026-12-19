@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- A GitHub release no longer has an `x86_64-apple-darwin` (Intel macOS) binary; the
+  macOS binary is for Apple silicon. The PyPI package never had an Intel macOS wheel. On
+  an Intel Mac, install with Cargo or Nix, which build from source.
+
 ## v5.1.0 - 2026-12-19
 
 A minor release. The symbolic engine prints the counterexamples it finds itself, and five
