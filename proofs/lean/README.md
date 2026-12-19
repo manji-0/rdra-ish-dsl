@@ -1441,6 +1441,14 @@ imports only `LTS.lean`.
   outside its guards (`step_reads`). A quantifier ranges over the existence cells of its
   entity, which are never lumpable, so it is a finite conjunction or disjunction the model
   covers.
+- **Condition (S)**, which the model leaves out: no action an after-assert reads writes a
+  lumpable column by a choice or a literal. `Lump.bisim` keeps each step's action but not
+  whether the step changes the state, and an after-assert is read only on a step that does (a
+  self-loop is not checked). Two related states may hold different values of one class, so a
+  choice or a literal that moves a column within its class can change one system's state while
+  the matching step of the other changes nothing. With (S), a step an after-assert reads
+  leaves every lumpable column as it was and writes every other cell alike in both systems,
+  so it changes the state in one exactly when it does in the other.
 - **`Eff.Lumps`** is condition (W): the column starts at base, and every write of it is a
   `Choose` with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base (a
   `set`). A creation leaves the slot's columns at base. Any other write is a `read`, which

@@ -2031,6 +2031,9 @@ That covers every guard, rule body and premise, and after-assert post. Two value
 gives them the same truth value, and the retry keeps one value of each class a choice offers,
 the default when the choice offers it. A column a property, a `can_reach` goal, a copy, a
 comparison with another column, a `@unique` key or a guarded choice reads keeps all its values.
+So does a column that the use case of an `after` assertion chooses or sets: the assertion is
+checked only on a step that changes the state, and a write of another value of the same class
+could become a step that changes nothing.
 
 The rewritten cone is a strong bisimulation of the cone that keeps each step's use case
 (`Lump.bisim` in [the Lean proofs](../proofs/lean/README.md#value-classes-of-create-chosen-columns)):

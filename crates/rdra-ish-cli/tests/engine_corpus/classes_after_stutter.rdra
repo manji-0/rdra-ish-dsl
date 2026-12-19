@@ -1,0 +1,44 @@
+// trap: value classes on a column an after-assert's own use case chooses again.
+// A request is created on any of six channels and walks s0 -> s3; at s3 Change picks a new
+// channel while the channel is not phone. The assert after Change wants phone, and only
+// `channel != phone` and `channel == phone` read the channel, so web, mail, fax, desk and post
+// look like one class. An after-assert is read only on a step that changes the state, and
+// Change from web to mail is such a step, which breaks the assert. A rewrite that kept one
+// value per class would turn that step into a self-loop from web to web, which the assert
+// never reads, and print ok on the capped cone. Value classes leave a column alone when an
+// action an after-assert reads chooses it, so the cone stops at the cap of 100 states before
+// Change runs and stays not decided, while TLC finds the violation.
+// flags: --max-states 100
+// expect AfterAssert_Change_0: native=not_decided tlc=counterexample
+variation Channel "経路" {
+  web
+  mail
+  phone
+  fax
+  desk
+  post
+}
+
+entity Request "依頼" {
+  id: Int @pk
+  channel: Channel
+  status: Enum(s0, s1, s2, s3) @default(s0) @end(s3)
+}
+
+usecase Submit "受付"
+usecase Step1 "一次"
+usecase Step2 "二次"
+usecase Step3 "三次"
+usecase Change "変更"
+
+creates(Submit, Request)
+transitions(Step1, Request.status, s0 -> s1)
+transitions(Step2, Request.status, s1 -> s2)
+transitions(Step3, Request.status, s2 -> s3)
+chooses(Change, Request.channel)
+
+condition Ready "準備済み"
+holds(Ready, Request.status == s3, Request.channel != phone)
+applies_to(Ready, Change)
+
+after(Change).assert(Request.channel == phone)

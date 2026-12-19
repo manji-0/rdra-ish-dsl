@@ -4,7 +4,11 @@
 //! - (W) every write of it is a `Choose` without `.when` and without numbers, a literal
 //!   `Assign`, or a delete's reset, and it starts at base; and
 //! - (R) every read of it, in every guard, rule, premise, after-assert and goal of the system,
-//!   is a literal atom on one slot: `c = lit`, `c != lit` or `c in (lits)`.
+//!   is a literal atom on one slot: `c = lit`, `c != lit` or `c in (lits)`; and
+//! - (S) no action an after-assert reads writes it by a choice or an assignment. An
+//!   after-assert is read only on a step that changes the state, and such a write can move the
+//!   column within its class in one system while the matching step of the other leaves it
+//!   where it was, so the assert would miss the step.
 //!
 //! Two values of a lumpable column are equivalent when every atom on it gives them the same
 //! truth value. The rewritten system keeps, in each `Choose` of the column, one value per class
@@ -12,9 +16,11 @@
 //! lumpable columns and hold equivalent values in them is a strong bisimulation that keeps
 //! each step's action and binding, and the rewritten system is a sub-system of the original
 //! with the same initial states (`Lump.bisim` and `Lump.sub` in
-//! proofs/lean/RdraIsh/Lump.lean). So it reaches the same verdict on every rule and
-//! after-assert, its counterexamples are runs of the original, and it reaches at most the
-//! states the original reaches.
+//! proofs/lean/RdraIsh/Lump.lean). So it reaches the same verdict on every rule, its
+//! counterexamples are runs of the original, and it reaches at most the states the original
+//! reaches. The bisimulation does not keep whether a step changes the state, which an
+//! after-assert reads; (S) keeps it on every step an after-assert reads, so the asserts keep
+//! their verdict too.
 //!
 //! The rewrite changes the count a cone prints, so `verify` runs it only on a safety cone
 //! that no other route decides (decision A1), and the cone's line says so
@@ -167,6 +173,16 @@ impl TransitionSystem {
         for a in &self.after {
             for s in &a.steps {
                 reads.walk(self, &s.post);
+                // An after-assert reads only the steps that change the state (a self-loop is
+                // not checked), so it tells apart two values of a column its action writes:
+                // a choice of another value of the class, or a literal written over another
+                // value of its class, changes the original's state where the rewritten
+                // system's step may change nothing, or the other way (condition S).
+                for e in &self.actions[s.act.index()].effects {
+                    if let Effect::Choose { var, .. } | Effect::Assign { var, .. } = e {
+                        reads.opaque.insert(*var);
+                    }
+                }
             }
         }
         for p in &self.properties {

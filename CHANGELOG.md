@@ -12,6 +12,13 @@
   A run a later pass reads, and a run that stops once every check fails with every check
   broken, still run explicitly.
 
+### Fixed
+
+- `verify` no longer prints `ok` for an `after` assertion that a choice within one value class
+  breaks. The value-classes retry lumped a column that the assertion's own use case chooses or
+  sets, which turned a step that changes the column into a self-loop, and an `after`
+  assertion is not checked on a self-loop. Such a column now keeps all its values.
+
 ## v5.0.1 - 2026-12-17
 
 A patch release of soundness fixes found by auditing the theory documents against the code.

@@ -2,6 +2,7 @@
 # fails when a case file is deleted or renamed without this list, or added without it.
 cap_memory_limit
 cap_temporal_budget_zero
+classes_after_stutter
 classes_choice_lumped
 classes_copied_column
 classes_guarded_choice
