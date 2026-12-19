@@ -274,7 +274,9 @@ neither reads, so their cones cannot decide them and the whole model does. With
 **Reading a counterexample.** A violation prints in model terms, as `check` prints it: the
 rule's site, then one line per step with the use case, the instances it binds
 (`Place [Order#1, Payment#1]`), and its site, and under each step the values it changed. The
-trace is BFS's shortest path to the violation. An `eventually` or `leads_to` counterexample
+trace is BFS's shortest path to the violation, or, when the symbolic engine decided the
+cone, a valid path it found on its set, which may be longer (`RDRA_ISH_SYMBOLIC=0` prints
+BFS's). An `eventually` or `leads_to` counterexample
 is a lasso: it ends with `then loops back to step K` (steps K to the last repeat forever) or
 `then nothing changes forever`. The head names the instance and the step where the trigger
 holds and the goal never follows:

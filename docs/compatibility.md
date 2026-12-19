@@ -279,9 +279,10 @@ minor release.
 - **The agent skills' file layout.** The files under `skills/` and their names.
 - **Message wording.** The text of a human-readable message may change. Its diagnostic
   name may not.
-- **Which counterexample prints.** `verify` prints the native checker's counterexample, the
-  shortest trace or lasso its search finds. It may differ from the one TLC picks, and from
-  one release to the next.
+- **Which counterexample prints.** `verify` prints the native checker's counterexample: the
+  shortest trace or lasso explicit BFS finds, or, for a cone the symbolic engine decides, a
+  valid trace it finds on its set, which may be longer. It may differ from the one TLC picks,
+  and from one release to the next.
 - **Performance and state counts.** Run time, memory, and the number of states a run
   explores or prints.
 - **The `tlc:` lines of `verify --with-tlc`.** Their form, and the cost a cone, property, or

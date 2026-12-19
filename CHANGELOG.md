@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## v5.1.0 - 2026-12-19
+
+A minor release. The symbolic engine prints the counterexamples it finds itself, and five
+soundness fixes close routes by which `verify` ended `ok` on a model that fails. Those fixes
+change verdicts: a run that ended `ok` can now end `not decided` (a capped run that cannot
+vouch for a check) or `counterexample` (a deadlock a warning hid). A check whose new verdict
+is `not decided` exits 0 as before, and 1 under `--deny-undecided`. No model that loaded
+fails to load, and no sample, skill or corpus model changes its verdict.
 
 ### Changed
 
@@ -11,6 +18,45 @@
   and a rule's may be longer than explicit BFS's. `RDRA_ISH_SYMBOLIC=0` prints explicit BFS's.
   A run a later pass reads, and a run that stops once every check fails with every check
   broken, still run explicitly.
+
+### Fixed
+
+- A value-class retry keeps exact every column the final step of an asserted `after` action
+  writes. It lumped values that step could change, so a real change could match a self-loop
+  and the assertion was never checked: a capped `verify` ended `ok`, sometimes with a false
+  vacuity warning, on an `after` assertion that fails without the cap. Such a run now ends
+  `not decided`, in explicit BFS and in the symbolic engine.
+- A deadlock is a `deadlock at the bound` warning only when the move generator takes the
+  way out once free slots are added. A way out whose pre- or post-guards contradict each
+  other passed as blocked only by the instance bound, so a deadlock no slot clears was a
+  warning and the run ended `ok`. And when a value could be stuck both at the bound and
+  for good, the first stuck state found decided which was reported, so renaming a use case
+  could hide the error; the permanent deadlock is now reported. Plain BFS, orbit BFS and the
+  symbolic reader agree. Such a model now ends `counterexample`.
+- A value-class retry rechecks each event candidate on the original system before its result
+  is accepted. When the retry found a real violation, a candidate missing an event raiser was
+  marked `ok` in JSON; it is now `not decided` when the recheck is capped. A complete retry
+  graph no longer passes an unchecked candidate.
+- A `LiftFault` or closure fault inside a value-class retry is a `tool_error`. The cone
+  printed `tool_error` while the run ended `result: ok` and exited 0; it now ends
+  `result: tool_error` and exits 1, in text and JSON.
+- Bound escalation under `--prove` reads the verdict of the event recheck at each bound, not
+  the completion of the original cone. A second rule that held could keep that cone complete
+  while the recheck stopped at a cap, and the run printed `ok at N instances`; it now prints
+  `not decided at N instances` and stops escalating, leaving the result at the requested
+  bound as it was. A trace or lift fault at a larger bound is a `tool_error`, not a
+  counterexample.
+- A `.when` warning reads the row the move bound. `ValueNeverChosen` and `ArmNeverTaken`
+  were judged on whichever row changed, so a self-loop or a self-transition on the bound row
+  could hide the warning, and choosing the current value looked like a missed choice when
+  another entity changed in the same step. Explicit, orbit and symbolic runs now pass the
+  binding; for an imported graph with action labels alone, only bindings that reproduce the
+  edge count.
+
+### Internal
+
+- CI runs the `shadow` and `formal-verify` jobs as two-part matrices on two runners each,
+  which cuts a pull request's longest path from about 50 minutes to under 30.
 
 ## v5.0.1 - 2026-12-17
 
