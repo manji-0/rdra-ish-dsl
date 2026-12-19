@@ -23,8 +23,9 @@ use super::bfs::BfsCone;
 use super::jobs::{Job, JobKind};
 use super::json::VerifyJsonReport;
 use crate::state_findings::{Finding, Instances, TraceSource};
+use crate::tlc_output::Outcome;
 use rdra_ish_core::lifecycle::{
-    has_errors, label_prefix, Bounds, Caps, Cone, Diag, Invariant, Recheck, RunEnd, Scope,
+    has_errors, label_prefix, Bounds, Caps, Cone, ConeRun, Invariant, Recheck, RunEnd, Scope,
     StateDiag, Target, TransitionSystem,
 };
 use rdra_ish_core::{ResolvedProgram, SemanticModel};
@@ -48,8 +49,7 @@ const GROWTH: u64 = 20;
 
 /// Escalates each rule of `unproved` that its safety cone of `jobs` passed (`cones`), prints
 /// one `escalated:` line per rule, and an error per counterexample. Returns how many rules a
-/// counterexample broke, and how many an exact cone's unvouched counterexample left a tool
-/// error (`Recheck::Fault`).
+/// counterexample broke, and how many had a tool error (`Recheck::Fault`).
 pub(super) fn escalate(
     (program, model): (&ResolvedProgram, &SemanticModel),
     (ts, bounds, scope): (&TransitionSystem, &Bounds, &Scope),
@@ -105,11 +105,13 @@ pub(super) fn escalate(
                     said.push(format!("not decided at {n} instances"));
                     break;
                 }
-                // The exact cone's counterexample is not one it vouches for (claim A2): a
-                // tool error, counted with the traces that fail their own check.
                 Recheck::Fault(d) => {
                     said.push(format!("tool error at {n} instances"));
-                    eprintln!("error[TraceFault]: {}", d.diag);
+                    let code = match d.diag {
+                        StateDiag::LiftFault { .. } => "LiftFault",
+                        _ => "TraceFault",
+                    };
+                    eprintln!("error[{code}]: {}", d.diag);
                     faults += 1;
                     break;
                 }
@@ -147,61 +149,60 @@ fn decide(
         };
         return (decided, cone_instances(system, &system.target_cone(target)));
     }
-    let (decided, ended) = run_alone(system, inv, target, caps);
+    let cone_run = system.explore_check_reduced(target, caps);
+    let run = &cone_run.run;
+    debug_assert!(
+        planned_system(system, target, caps) == run.system,
+        "Clean::taken plans the system explore_check_reduced explores"
+    );
+    let ended = (run.diags.iter())
+        .all(|d| d.diag.stopped_why().is_some())
+        .then(|| (run.system.clone(), run.complete));
     clean.extend(Clean::of(ended, room, caps));
-    decided
+    verdict(system, inv, target, caps, &cone_run)
 }
 
-/// Rule `target`'s run on its cone of `system` under `caps`, and what it decides with the
-/// instances its counterexample needs; the run's own end, for `Clean::of`.
-fn run_alone(
+/// A candidate's recheck decides the bound, even when the original cone ran to the end.
+fn verdict(
     system: &TransitionSystem,
     inv: &Invariant,
     target: Target,
     caps: Caps,
-) -> ((Recheck, Instances), Option<(TransitionSystem, bool)>) {
-    // The cone of one rule stops once the rule fails (`explore_cone`); the caps stay
-    // plain, since the sub-lifecycle a reduction runs keeps its whole graph.
-    let run = system.explore_targets_reduced(&[target], caps);
-    let cone_run = run.cone_of(target);
-    let mut n = cone_instances(system, &cone_run.cone);
-    let found = run.verdicts().iter().find(|d| {
+    cone_run: &ConeRun,
+) -> (Recheck, Instances) {
+    let run = &cone_run.run;
+    let n = cone_instances(system, &cone_run.cone);
+    if let Some(fault) = run.check_fault() {
+        return (Recheck::Fault(Box::new(fault.clone())), n);
+    }
+    let found = run.diags.iter().find(|d| {
         matches!(&d.diag, StateDiag::ConstraintViolated { name, site, .. }
             if *name == inv.name && *site == inv.site)
     });
-    let complete = cone_run.run.complete;
-    debug_assert!(
-        planned_system(system, target, caps) == cone_run.run.system,
-        "Clean::taken plans the system explore_targets_reduced explores"
-    );
-    // The run's system and end, when it found no violation of any check it held: its
-    // diagnostics are the caps that stopped it, if any.
-    let ended = (cone_run.run.diags.iter())
-        .all(|d| d.diag.stopped_why().is_some())
-        .then(|| (cone_run.run.system.clone(), complete));
-    // A counterexample the cone cannot vouch for, one that runs a use case without
-    // its event or creates more instances than the cone counts, is decided again on
-    // the rule's exact cone, which counts every slot: its counterexample is a run of
-    // the system at these bounds, and `n` the instances that system has.
-    let decided = match found {
-        Some(d) if !d.diag.trace().is_none_or(|t| t.vouched(true)) => {
-            let (verdict, refined) = system.recheck_on(target, true, caps);
-            n = cone_instances(system, &refined);
-            verdict
-        }
-        Some(d) => Recheck::Violated(Box::new(d.clone())),
-        None if complete => Recheck::Holds,
-        None => Recheck::Undecided(Vec::new()),
+    let Some(mut d) = found.cloned() else {
+        return match run.complete {
+            true => (Recheck::Holds, n),
+            false => (Recheck::Undecided(Vec::new()), n),
+        };
     };
-    ((decided, n), ended)
+    let trace = d
+        .diag
+        .trace_mut()
+        .expect("a constraint violation has a trace");
+    system.annotate(&cone_run.cone, trace);
+    if trace.vouched(true) {
+        return (Recheck::Violated(Box::new(d)), n);
+    }
+    let (decided, refined) = system.recheck_on(target, true, caps);
+    (decided, cone_instances(system, &refined))
 }
 
 /// A rule's run at one bound that found no violation of any check its system held: its
-/// system, explored as `explore_targets_reduced` planned it, the room it had (`None` with no
+/// system, explored as `explore_check_reduced` planned it, the room it had (`None` with no
 /// memory limit), and whether it reached the end (#722).
 ///
 /// Another rule whose run at that bound would explore the same system in the same room ends
-/// the same way: `explore_targets_reduced` runs a check's cone with every check its system
+/// the same way: `explore_check_reduced` runs a check's cone with every check its system
 /// holds, until each has failed (`ConePlan`), so the run is a function of the system, the
 /// caps, and the room alone, not of which rule asked. It found no violation of the other
 /// rule either, so that rule holds when the run reached the end and is not decided when it
@@ -225,7 +226,7 @@ impl Clean {
     }
 
     /// The run among `clean` that rule `target`'s run of `system` in `room` would be. The
-    /// system is the one `explore_targets_reduced` plans for a check target alone: its cone,
+    /// system is the one `explore_check_reduced` plans for a check target alone: its cone,
     /// reduced by its seed under caps without views (`plan_cone`). Planning is cheap next to
     /// the run (under a millisecond on #722's model), and is only done when some run may match.
     fn taken<'a>(
@@ -243,7 +244,7 @@ impl Clean {
     }
 }
 
-/// The system `explore_targets_reduced(&[target], caps)` explores for check `target`.
+/// The system `explore_check_reduced(target, caps)` explores for check `target`.
 fn planned_system(system: &TransitionSystem, target: Target, caps: Caps) -> TransitionSystem {
     let cone = system.target_cone(target);
     system.reduced_cone(&cone, [system.target_seed(target)], caps.without_views())
@@ -273,26 +274,11 @@ fn passed_at(
     };
     let slots = cone_instances(ts, &system.cone);
     let peak = match cones[at].as_ref()? {
-        BfsCone::Ran {
-            found,
-            rechecks,
+        cone @ BfsCone::Ran {
             end: RunEnd::Complete,
             peak,
             ..
-        } => {
-            // Passed: no violation of it, or only ones its exact cone showed spurious
-            // (`recheck_cones`).
-            let held = |d: &Diag| {
-                let name = d.diag.name(&[]);
-                (rechecks.iter()).any(|(n, r)| *n == name && matches!(r, Recheck::Holds))
-            };
-            let violated = found.iter().any(|d| {
-                matches!(&d.diag, StateDiag::ConstraintViolated { name, site, .. }
-                    if *name == inv.name && *site == inv.site)
-                    && !held(d)
-            });
-            (!violated).then_some(*peak)?
-        }
+        } if cone.check_verdict(&inv.name) == Some(Outcome::Ok) => *peak,
         BfsCone::Covered(by) => match cones[*by].as_ref()? {
             cone @ BfsCone::Ran {
                 end: RunEnd::Complete,
@@ -346,10 +332,13 @@ fn same_system(
 
 #[cfg(test)]
 mod tests {
-    use super::{decide, grown, Clean};
+    use super::{decide, grown, verdict, Clean};
     use rdra_ish_core::build_model;
-    use rdra_ish_core::lifecycle::{Bounds, Caps, Recheck, Scope, Target, TransitionSystem};
+    use rdra_ish_core::lifecycle::{
+        Bounds, Caps, Diag, LassoFault, Recheck, Scope, StateDiag, Target, TransitionSystem,
+    };
     use std::num::NonZeroU8;
+    use std::sync::Arc;
 
     fn n(k: u8) -> NonZeroU8 {
         NonZeroU8::new(k).expect("not zero")
@@ -409,6 +398,79 @@ forbidden(Lamp, state == broken)
             Recheck::Fault(_) => "tool error",
         };
         format!("{decided} at {n} instances; kept {}", clean.len())
+    }
+
+    /// The second rule keeps the outer cone running to completion. Only the event
+    /// recheck has to create the two fuses that let Trip raise EvTrip.
+    #[test]
+    fn a_complete_cone_does_not_pass_a_capped_event_recheck() {
+        let ts = system(
+            r#"
+entity Light "Light" { id: Int @pk state: Enum(on, off, broken) @default(on) }
+entity Panel "Panel" { id: Int @pk tripped: Bool @default(false) }
+entity Fuse "Fuse" { id: Int @pk }
+relate(Fuse, Panel, N:1)
+usecase Install "Install"
+usecase Mount "Mount"
+usecase Add "Add"
+usecase Trip "Trip"
+usecase Kill "Kill"
+event EvTrip "EvTrip"
+creates(Install, Light)
+creates(Mount, Panel)
+creates(Add, Fuse)
+sets(Trip, Panel.tripped == true)
+raises(Trip, EvTrip)
+triggers(EvTrip, Kill)
+sets(Kill, Light.state == off)
+condition Two "Two"
+holds(Two, Panel.tripped == false).at_least(2, Fuse)
+applies_to(Two, Trip)
+forbidden(Light, state == off)
+forbidden(Light, state == broken)
+"#,
+        );
+        let caps = Caps::new(usize::MAX, 19).without_views();
+        let target = Target::Invariant(0);
+        assert!(ts.explore_check_reduced(target, caps).run.complete);
+        let mut clean = Vec::new();
+        let (decided, _) = decide(&mut clean, &ts, (&ts.invariants()[0], target), None, caps);
+        assert!(matches!(decided, Recheck::Undecided(ref why)
+            if matches!(why.as_slice(), [StateDiag::StateCapReached { cap: 19, .. }])));
+        assert!(clean.is_empty());
+        assert_eq!(
+            outcome(&ts, 0, caps.with_states(usize::MAX), &mut clean),
+            "counterexample at 2 instances; kept 0"
+        );
+    }
+
+    #[test]
+    fn a_complete_run_with_a_trace_or_lift_fault_is_a_tool_error() {
+        let ts = system(SHARED);
+        let inv = &ts.invariants()[0];
+        let target = Target::Invariant(0);
+        let caps = Caps::new(usize::MAX, usize::MAX).without_views();
+        let mut cone = ts.explore_check_reduced(target, caps);
+        assert!(cone.run.complete);
+        for diag in [
+            StateDiag::TraceFault {
+                name: inv.name.clone(),
+                fault: LassoFault::Unvouched("free trigger".into()),
+            },
+            StateDiag::LiftFault {
+                name: inv.name.clone(),
+                site: inv.site.clone(),
+                fault: LassoFault::Satisfies,
+            },
+        ] {
+            let fault = Diag {
+                entities: vec![],
+                diag,
+            };
+            Arc::get_mut(&mut cone.run).unwrap().diags = vec![fault.clone()];
+            let (decided, _) = verdict(&ts, inv, target, caps, &cone);
+            assert!(matches!(decided, Recheck::Fault(d) if *d == fault));
+        }
     }
 
     /// Two rules on one cone share its run: the second takes the first's end, ran to the end
