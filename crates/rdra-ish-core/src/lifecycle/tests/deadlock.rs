@@ -127,6 +127,7 @@ fn a_full_pool_reads_the_same_deadlocks_without_the_predecessors() {
         sample_model(DEADLOCK),
         sample_model("samples/formal-verification/unwitnessed_state.rdra"),
         model_from(RETRY),
+        model_from(BUSY),
         model_from(SEALED),
         model_from(RESEALED),
     ];
@@ -244,7 +245,7 @@ fn a_way_out_blocked_only_by_the_instance_bound_is_a_warning() {
     };
     assert_eq!(
         exits[0].why,
-        Blocked::NoInstance(vec![Need {
+        Blocked::Crowded(vec![Need {
             entity: "Payment".to_string(),
             role: ParamRole::New,
             via_api: None,
@@ -259,6 +260,125 @@ fn a_way_out_blocked_only_by_the_instance_bound_is_a_warning() {
         !found.is_empty() && found.iter().all(|d| d.severity() == Severity::Warning),
         "{found:?}"
     );
+}
+
+#[test]
+fn a_free_slot_must_enable_the_same_step_including_its_post_guards() {
+    for guard in [
+        "Order.status == paid, Payment.status == failed",
+        "Payment.status == captured",
+    ] {
+        let src = RETRY.replace("Payment.status == failed", guard);
+        let report =
+            super::super::derive_states(&model_from(&src), &Scope::ALL, Caps::for_instances(1));
+        let found = deadlocks(&report.diags);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].severity(), Severity::Error, "{guard}");
+        let StateDiag::Deadlock { exits, .. } = found[0] else {
+            unreachable!()
+        };
+        assert!(
+            matches!(&exits[0].why, Blocked::Guards(gs) if !gs.is_empty()),
+            "{exits:?}"
+        );
+    }
+}
+
+const BUSY: &str = r#"
+entity Order "Order" { id: Int @pk status: Enum(open, done) @default(open) ok: Bool @default(false) }
+entity Payment "Payment" { id: Int @pk valid: Bool @default(true) }
+relate(Payment, Order, N:1)
+usecase Busy "Busy"
+usecase Denied "Denied"
+usecase Good "Good"
+usecase Finish "Finish"
+creates(Busy, Order)
+creates(Busy, Payment)
+sets(Busy, Order.ok == true)
+creates(Denied, Order)
+creates(Good, Order)
+sets(Good, Order.ok == true)
+creates(Finish, Payment)
+transitions(Finish, Order.status, open -> done)
+condition Ready "Ready"
+holds(Ready, Order.ok == true, Payment.valid == true)
+applies_to(Ready, Finish)
+"#;
+
+fn check_open(src: &str, bounds: Bounds, severity: Severity, last: &str) {
+    use crate::lifecycle::{symbolic, Checks, Progress, StateModelFindings};
+    let ts = system_from(src, bounds);
+    let order = ent(&ts, "Order");
+    let caps = Caps::VERIFY.without_views();
+    let plain = ts.clone().run(caps);
+    let orbits = ts.clone().run_annotated_orbits(caps);
+    let set = symbolic::decide(
+        &ts,
+        &ts,
+        caps,
+        &Checks::none(),
+        &[Target::Entity(order)],
+        false,
+    )
+    .expect("the MDD reader decides this cone directly");
+    let check = |findings: &StateModelFindings, explicit: bool| {
+        let [one] = findings.deadlocks.as_slice() else {
+            panic!("{findings:?}")
+        };
+        let Progress::Stuck { at, diag } = &one.progress else {
+            panic!("{one:?}")
+        };
+        assert_eq!(diag.severity(), severity, "{diag:?}");
+        let trace = if explicit {
+            plain.trace_to(*at).unwrap()
+        } else {
+            diag.trace().unwrap().clone()
+        };
+        assert_eq!(trace.steps.last().unwrap().action, last, "{trace:?}");
+    };
+    check(&ts.state_model_findings(order, &plain.graph()), true);
+    check(&orbits.state_model_findings(order), false);
+    check(&set.entities[0].1, false);
+}
+
+#[test]
+fn an_exit_that_runs_elsewhere_is_not_a_boundary_exit_on_a_denied_row() {
+    let src = BUSY.replace("sets(Busy, Order.ok == true)", "").replace(
+        "creates(Denied, Order)",
+        "creates(Denied, Order)\nsets(Denied, Order.status == done)",
+    );
+    check_open(&src, Bounds::STATES, Severity::Error, "Busy");
+}
+
+#[test]
+fn a_boundary_deadlock_never_hides_a_permanent_one() {
+    for name in ["Busy", "ZBusy"] {
+        let src = BUSY.replace("Busy", name).replace("\"ZBusy\"", "\"Busy\"");
+        check_open(&src, Bounds::STATES, Severity::Error, "Denied");
+    }
+    let mut bounds = Bounds::VERIFY;
+    bounds
+        .per_entity
+        .insert("Payment".into(), std::num::NonZeroU8::MIN);
+    check_open(BUSY, bounds, Severity::Error, "Denied");
+}
+
+#[test]
+fn a_longer_path_to_a_permanent_deadlock_wins_over_a_shorter_warning() {
+    let src = BUSY.replace(
+        "creates(Denied, Order)",
+        "updates(Denied, Order)\nsets(Denied, Order.ok == false)",
+    );
+    check_open(&src, Bounds::STATES, Severity::Error, "Denied");
+}
+
+#[test]
+fn a_stuck_row_can_reach_a_boundary_exit_in_a_later_state() {
+    let src = BUSY.replace("sets(Busy, Order.ok == true)", "").replace(
+        "creates(Denied, Order)",
+        "updates(Denied, Order)\nsets(Denied, Order.ok == true)",
+    );
+    check_open(&src, Bounds::STATES, Severity::Warning, "Busy");
 }
 
 /// RETRY with the Payment created through an API: the bound names the API that makes

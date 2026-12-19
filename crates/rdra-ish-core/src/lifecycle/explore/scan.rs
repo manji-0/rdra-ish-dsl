@@ -1,9 +1,10 @@
 //! Scans a set of states for the guard checks that hold in none of them.
 
-use crate::lifecycle::expr::{Env, StateSlice};
-use crate::lifecycle::types::{ActId, Action, Guard, ParamRole, Value};
+use crate::lifecycle::expr::{Env, State, StateSlice};
+use crate::lifecycle::types::{ActId, Action, Guard, ParamRole, Value, VarId};
 use crate::lifecycle::TransitionSystem;
 
+use super::plan::Masks;
 use super::Scan;
 
 pub(crate) enum FailedAction<'a> {
@@ -115,8 +116,8 @@ impl TransitionSystem {
                     };
                 }
             }
-            if creates {
-                for p in self.crowded_in(action, s, pin) {
+            if creates && pin.is_none() {
+                for p in self.crowded_in(action, s) {
                     crowded[p] = true;
                 }
             }
@@ -153,26 +154,96 @@ impl TransitionSystem {
         }
     }
 
-    /// The `New` params of `action` that find no free slot in `s` while every other param
-    /// finds one and every pre-guard holds under some binding that gives them any slot; empty
-    /// when `s` has no such binding. Post-guards are not read: a creation on a taken slot has
-    /// no successor to read them on.
-    fn crowded_in(&self, action: &Action, s: &StateSlice, pin: Option<(usize, u8)>) -> Vec<usize> {
-        let free = |p: &crate::lifecycle::types::Param| {
-            let exists = self.entity(p.entity).exists;
-            (0..self.slots(p.entity)).any(|slot| s.get(self, exists, slot) == Value::ABSENT)
-        };
-        let missing: Vec<usize> = (0..action.params.len())
-            .filter(|&p| action.params[p].role == ParamRole::New && !free(&action.params[p]))
-            .collect();
+    /// One extra absent row per entity created by this action. Only the raw step runs
+    /// on this layout, never a class move or a search at the larger bound.
+    pub(crate) fn with_free_slots(&self, act: ActId) -> Option<Self> {
+        let mut new = self.actions[act.index()]
+            .params
+            .iter()
+            .filter(|p| p.role == ParamRole::New)
+            .peekable();
+        new.peek()?;
+        let mut room = self.clone();
+        room.reduction = None;
+        for p in new {
+            let decl = &mut room.entities[p.entity.index()];
+            if let Some(slots) = self.entity(p.entity).slots.checked_add(1) {
+                decl.slots = slots;
+                room.bounds.per_entity.insert(decl.id.clone(), slots);
+            }
+        }
+        room.layout();
+        Some(room)
+    }
+
+    pub(crate) fn with_absent_rows(&self, room: &Self, s: &StateSlice) -> State {
+        let mut out = room.base_state();
+        for v in self.var_ids() {
+            let len = self.slots_of(&self.var(v).kind);
+            out.0[room.offset(v)..][..len].copy_from_slice(&s.0[self.offset(v)..][..len]);
+        }
+        out
+    }
+
+    /// The missing slots of a single enabled step that takes this exit on the pinned row.
+    /// In particular the pre- and post-guards must hold together on that same step.
+    pub(crate) fn slot_exit(
+        &self,
+        room: &Self,
+        act: ActId,
+        s: &StateSlice,
+        (param, k): (usize, u8),
+        (var, to): (VarId, Option<Value>),
+    ) -> Option<Vec<usize>> {
+        let action = &self.actions[act.index()];
+        let missing = self.missing_slots(action, s);
+        if missing.is_empty() {
+            return None;
+        }
+        let state = self.with_absent_rows(room, s);
+        let mut takes = false;
+        room.each_step(
+            act,
+            &mut Masks::new(room.planned()),
+            &state,
+            &mut state.clone(),
+            None,
+            |_, binding, next| {
+                let slot = usize::from(k);
+                let present = next.is_present(room, action.params[param].entity, slot);
+                takes |= binding[param] == k
+                    && match to {
+                        Some(v) => present && next.get(room, var, slot) == v,
+                        None => !present,
+                    };
+            },
+        );
+        takes.then_some(missing)
+    }
+
+    fn missing_slots(&self, action: &Action, s: &StateSlice) -> Vec<usize> {
+        action
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                (p.role == ParamRole::New && self.candidate_slots(p, s).next().is_none())
+                    .then_some(i)
+            })
+            .collect()
+    }
+
+    /// For `NeverRuns`: the `New` params without a free slot when every other param
+    /// binds and every pre-guard holds under some binding giving them any slot.
+    /// This does not test post-guards and cannot justify a deadlock warning.
+    fn crowded_in(&self, action: &Action, s: &StateSlice) -> Vec<usize> {
+        let missing = self.missing_slots(action, s);
         if missing.is_empty() {
             return missing;
         }
-        let pinned = |params: &Vec<u8>| pin.is_none_or(|(p, k)| params[p] == k);
         let holds = self
             .bindings_for(action, s, true)
             .into_iter()
-            .filter(pinned)
             .any(|params| self.pre_guards_hold(action, s, &params));
         if holds {
             missing
