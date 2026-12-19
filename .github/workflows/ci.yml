@@ -261,16 +261,29 @@ jobs:
     needs: changes
     if: needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
-    # On main the job takes over 40 minutes: the TLC seeds (about 9), the samples with TLC (8),
-    # the cvc5 replay (4) and the domain-sample reductions (7) among its steps.
-    timeout-minutes: 60
+    # Two parts on two runners, each building the CLI (about 4 minutes): `samples`, the
+    # samples with TLC and the cvc5 replay of their queries, which needs their dump; and
+    # `models`, the domain-sample reductions, the random models and the Lean certificates.
+    # As one job it took 31 to 36 minutes on a pull request (2026-12-19) and over 40 on
+    # main: the TLC seeds (about 9), the samples with TLC (8), the cvc5 replay (4) and the
+    # domain-sample reductions (7) among its steps.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [samples, models]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The parts build different test binaries: one cache each, so neither part's
+          # save leaves out what the other part builds.
+          key: ${{ matrix.part }}
       - name: Build CLI
         run: cargo build --release -p rdra-ish-cli
       - name: The same, with TLC beside the native checker (--with-tlc)
+        if: matrix.part == 'samples'
         # Every header line runs, each must match its header. TLC runs beside the native
         # checker on the roots scripts/tlc-roots.txt lists and on every header line with
         # flags (#305); such a run must also print tlc_result: and report no
@@ -287,6 +300,7 @@ jobs:
         run: scripts/verify-samples.sh --with-tlc --tlc-roots scripts/tlc-roots.txt target/release/rdra-ish
         timeout-minutes: 20
       - name: cvc5 answers every query of the samples' proofs that z3 and it both decide as z3 does
+        if: matrix.part == 'samples'
         # docs/theory/z3.md, "A second solver in CI" (H1). cvc5 is the flake.lock nixpkgs'
         # (1.4.0, from cache.nixos.org). The step fails on a sat/unsat disagreement, a query
         # cvc5 cannot read, or fewer agreed answers than the floor, and prints the counts.
@@ -297,6 +311,7 @@ jobs:
             python3 -I scripts/smt-replay.py --self-check --min-agreed 20000 "$RUNNER_TEMP/smt-samples"
         timeout-minutes: 10
       - name: A reduced cone decides what its cone decides on the domain samples
+        if: matrix.part == 'models'
         run: |
           cargo test --release -p rdra-ish-core --lib reduced_domain_cones_decide_what_the_cones_decide
           cargo test --release -p rdra-ish-core --lib reduced_domain_cones_hold_each_fold_bit_where_its_action_runs
@@ -304,14 +319,17 @@ jobs:
           cargo test --release -p rdra-ish-core --lib case_fold_bits_hold_exactly_where_their_actions_run_past_slot_0
           cargo test --release -p rdra-ish-core --lib reduced_cones_step_as_their_cones_step
       - name: Each group rule has a witness, and the cost caps keep the verdict
+        if: matrix.part == 'models'
         # The witnesses run in the debug test step too, but for the one that enumerates up
         # to BRANCH_CAP arrangements a state, which takes minutes there. The snapshot of the
         # group rules is the witness of the rules kept without one of their own; it runs
         # here alone: about 3 s in release, a minute in debug.
         run: cargo test --release -p rdra-ish-core --lib -- symmetry::witnesses symmetry::snapshot
       - name: The reduced-unreduced comparison gets each saved output pair right
+        if: matrix.part == 'models'
         run: python3 -I scripts/reduction-diff.py selfcheck
       - name: Reduced and unreduced verify agree on random models, and TLC agrees with both
+        if: matrix.part == 'models'
         # On a pull request, the 522 seeds scripts/reduction-diff-pr-seeds.txt lists, without
         # TLC: the native reduced and unreduced runs alone take about a minute, so a PR
         # compares many more models than the 45 TLC seeds (#305). On main (scheduled
@@ -337,6 +355,7 @@ jobs:
           fi
         timeout-minutes: 20
       - name: Every reduced cone of the random models steps as its cone steps (Lemma 6)
+        if: matrix.part == 'models'
         # The 522 PR seeds, on both events: each seed's reduced cones whose unreduced cone
         # completes, checked step by step against it (core/reduce/lemma6.rs) by the ignored
         # core test the script drives; about 2 minutes locally. It counts the seeds with a reduced
@@ -347,14 +366,16 @@ jobs:
             --seeds @scripts/reduction-diff-pr-seeds.txt
         timeout-minutes: 15
       - id: elan
+        if: matrix.part == 'models'
         uses: actions/cache@v4
         with:
           path: ~/.elan
           key: elan-4.3.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('proofs/lean/lean-toolchain') }}
       - name: Install elan
-        if: steps.elan.outputs.cache-hit != 'true'
+        if: matrix.part == 'models' && steps.elan.outputs.cache-hit != 'true'
         run: curl -sSfL https://raw.githubusercontent.com/leanprover/elan/v4.3.0/elan-init.sh | sh -s -- -y --default-toolchain none
       - name: Every top-level split passes the Lean-checked Lemma 5, every flat run of X its partition check, every built system the slot syntax and the deep semantics, every refines verdict the Lean checker's
+        if: matrix.part == 'models'
         # scripts/check-lean-certificates.sh dumps each split `split_with` returns (the ignored
         # core test `dump_lemma5_certificates`, built with release as the Lemma 6 step built
         # it), builds the checker whose soundness proofs/lean/RdraIsh/Lemma5Check.lean proves,
@@ -377,6 +398,7 @@ jobs:
         run: PATH="$HOME/.elan/bin:$PATH" scripts/check-lean-certificates.sh --profile release
         timeout-minutes: 35
       - name: Reduced and unreduced verify agree on random models with params on a stub
+        if: matrix.part == 'models'
         # `--stubs` draws models whose reduction binds a param on a stub to any slot
         # (`bind_stub_params`, claims A8 and T9): a folded S action's `Triggered` param, and a
         # rise's `Parent`, `Existing` or `Triggered` param. Of the seeds above, one PR seed
@@ -453,7 +475,15 @@ jobs:
     # (each_masked against each_planned, on every call) adds about 11. #717 took about 29; the
     # step-cache twin (#709, every hit recomputed uncached) adds about 5% to a shadow verify.
     # The forced split of the symbolic engine's groups (#752) adds about 6 to the sample step.
-    timeout-minutes: 75
+    # As one job it took 38 to 54 minutes on a pull request (2026-12-19), the longest of the
+    # run, so it runs in two parts on two runners, each building the shadow CLI (about 4
+    # minutes): `twins`, the twin counts (14 to 20) and the corpus (6 to 7); and `samples`,
+    # the samples (15 to 21) and the random models with params on a stub (1).
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [twins, samples]
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: cachix/install-nix-action@v31
@@ -463,6 +493,7 @@ jobs:
         # `cargo build` resolves other features and compiled every crate a second time.
         run: cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus --no-run
       - name: Every twin compares calls
+        if: matrix.part == 'twins'
         # How many calls each twin compared and skipped on fourteen runs. `verify` of patent-ops
         # reaches every twin but `Fold::holds`, which quantifier_guard reaches, a shared run
         # of S, which `verify` of clinic-ops reaches, the two that read entity views, which no
@@ -586,6 +617,7 @@ jobs:
           assert runs[9]["hit"][0] and runs[9]["recent"][0], "the probing run probed nothing"
           EOF
       - name: Every sample against its expect header, each fast path held to its twin
+        if: matrix.part == 'samples'
         # With the symbolic engine on, as by default: each cone it finishes, plain or reduced, is held to the
         # explicit run (`symbolic_set`), each cone it decides has its readers held to the
         # explicit run's (`symbolic_readers`), and nothing printed changes. Every action is
@@ -595,6 +627,7 @@ jobs:
         run: RDRA_ISH_FORCE_SPLIT=1 scripts/verify-samples.sh target/release/rdra-ish
         timeout-minutes: 30
       - name: Random models with params on a stub, S up to H, each fast path held to its twin
+        if: matrix.part == 'samples'
         # The first 30 quick `--stubs` seeds of formal-verify, reduced against unreduced under
         # `--symmetry always` and the test-only `RDRA_ISH_FORCE_S_UP_TO_H`, so every reduction
         # runs its S up to `H` beside the `s_up_to_h` twin (claims A8, A22, T9). About 10 s;
@@ -606,6 +639,7 @@ jobs:
             --min-compared 30 --min-reduced 28 --min-stub-fold 12 --min-stub-rise 10 --min-up-to-h 28
         timeout-minutes: 10
       - name: The adversarial corpus, each fast path held to its twin
+        if: matrix.part == 'twins'
         run: RDRA_REQUIRE_TLC=1 RDRA_REQUIRE_Z3=1 cargo test --release -p rdra-ish-cli --features shadow --test engine_corpus
         timeout-minutes: 20
 
