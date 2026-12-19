@@ -132,7 +132,7 @@ that only a kept action reads is kept too), and then `cone`. With `slots = false
 (`target_cone`, [Safety cones](#safety-cones)) and the last round of `recheck_on` when its
 caller passes `slots = false`, as `targets.rs` and `cli/src/verify/bfs.rs::recheck_cones` do.
 With `slots = true` it is the last round of
-`recheck_on(…, true, …)` from `cli/src/verify/escalate.rs::run_alone` (under `::escalate`), and
+`recheck_on(…, true, …)` from `cli/src/verify/escalate.rs::verdict` (under `::escalate`), and
 `select.rs::TransitionSystem::select` takes `exact_target_cone(t, true)` to name the entities
 the targets of a scoped run read.
 
