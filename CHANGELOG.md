@@ -18,6 +18,11 @@
   breaks. The value-classes retry lumped a column that the assertion's own use case chooses or
   sets, which turned a step that changes the column into a self-loop, and an `after`
   assertion is not checked on a self-loop. Such a column now keeps all its values.
+- `verify --prove` no longer prints `escalated: ... ok at N instances` for a rule whose cone
+  at N instances found a counterexample it could not vouch for and could not decide again on
+  the exact cone (the room the escalation gives a run, a cap, a fault). The escalation read the
+  end of the cone's run, which reaches the end while another rule of the same cone holds; it
+  now decides such a violation on the exact cone and prints what that says.
 
 ## v5.0.1 - 2026-12-17
 

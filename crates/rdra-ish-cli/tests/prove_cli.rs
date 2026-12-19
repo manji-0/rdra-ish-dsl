@@ -363,6 +363,73 @@ forbidden(Order, status == retried)
     );
 }
 
+/// At 3 instances Quantifier_Customer_0's cone runs Ship without its event, so its
+/// counterexample is a candidate only, and the exact cone, which keeps the three marks Approve
+/// waits on, stops at the room the escalation gives it. The cone's run itself reaches the end,
+/// since Quantifier_Customer_1 in the same system holds and the run stops only once every check
+/// failed. The escalation printed `ok at 3 instances` from that end, and exited 0, where the
+/// whole model has a 19-step counterexample at 3 instances: a violation the cone's verdict
+/// could not decide again is not a pass.
+#[test]
+fn escalation_does_not_pass_a_rule_whose_recheck_stopped() {
+    if !tool("z3", "RDRA_REQUIRE_Z3") {
+        return;
+    }
+    let model = model_file(
+        "escalation_recheck_stopped",
+        r#"
+variation Mark "印" { m0 m1 }
+entity Customer "顧客" { id: Int @pk }
+entity Order "注文" {
+  id: Int @pk
+  status: Enum(pending, shipped) @default(pending)
+  a: Mark
+  b: Mark
+  c: Mark
+}
+usecase Join "入会"
+usecase Place "注文"
+usecase TweakA "変更A"
+usecase TweakB "変更B"
+usecase TweakC "変更C"
+usecase Approve "承認"
+usecase Ship "出荷"
+event EvApproved "承認済"
+creates(Join, Customer)
+creates(Place, Order)
+relate(Order, Customer, N:1)
+chooses(TweakA, Order.a)
+chooses(TweakB, Order.b)
+chooses(TweakC, Order.c)
+updates(Approve, Order)
+raises(Approve, EvApproved)
+triggers(EvApproved, Ship)
+transitions(Ship, Order.status, pending -> shipped)
+condition Ready "準備"
+holds(Ready, Order.a == m1, Order.b == m1, Order.c == m1)
+applies_to(Ready, Approve)
+invariant(Customer).at_most(2, Order.status == shipped)
+invariant(Customer).at_most(3, Order.status == shipped)
+"#,
+    );
+    let out = verify(&["--prove", &model]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let line = escalated_line(&stdout, "Quantifier_Customer_0");
+    assert!(!line.contains("ok at 3 instances"), "{stdout}");
+    assert!(
+        line.starts_with("escalated: Quantifier_Customer_0: not decided at 3 instances")
+            || line.starts_with("escalated: Quantifier_Customer_0: counterexample at 3 instances"),
+        "{stdout}"
+    );
+    // The whole model at 3 instances: the counterexample the escalation must not pass.
+    let out = verify(&["--no-prove", "--instance-count", "3", &model]);
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("error[Quantifier_Customer_0]"),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
 #[test]
 fn an_unreachable_cti_is_ruled_out_by_a_mined_lemma() {
     if !tool("z3", "RDRA_REQUIRE_Z3") {

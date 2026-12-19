@@ -165,10 +165,16 @@ fn run_alone(
     let run = system.explore_targets_reduced(&[target], caps);
     let cone_run = run.cone_of(target);
     let mut n = cone_instances(system, &cone_run.cone);
-    let found = run.verdicts().iter().find(|d| {
+    let violates = |d: &&Diag| {
         matches!(&d.diag, StateDiag::ConstraintViolated { name, site, .. }
             if *name == inv.name && *site == inv.site)
-    });
+    };
+    let found = run.verdicts().iter().find(violates);
+    // The run's own violation of the rule, before its cone's verdict read it. The verdict
+    // drops one it could not vouch for and could not decide again on the exact cone (a cap,
+    // the memory limit, a fault), and the run itself may still have reached the end, since it
+    // stops only once every check its system holds failed.
+    let raw = cone_run.run.diags.iter().any(|d| violates(&d));
     let complete = cone_run.run.complete;
     debug_assert!(
         planned_system(system, target, caps) == cone_run.run.system,
@@ -183,15 +189,19 @@ fn run_alone(
     // its event or creates more instances than the cone counts, is decided again on
     // the rule's exact cone, which counts every slot: its counterexample is a run of
     // the system at these bounds, and `n` the instances that system has.
+    // A violation the verdict did not keep is decided there too: the end of the run says
+    // nothing of a rule it violated.
     let decided = match found {
-        Some(d) if !d.diag.trace().is_none_or(|t| t.vouched(true)) => {
+        Some(d) if d.diag.trace().is_none_or(|t| t.vouched(true)) => {
+            Recheck::Violated(Box::new(d.clone()))
+        }
+        None if !raw && complete => Recheck::Holds,
+        None if !raw => Recheck::Undecided(Vec::new()),
+        Some(_) | None => {
             let (verdict, refined) = system.recheck_on(target, true, caps);
             n = cone_instances(system, &refined);
             verdict
         }
-        Some(d) => Recheck::Violated(Box::new(d.clone())),
-        None if complete => Recheck::Holds,
-        None => Recheck::Undecided(Vec::new()),
     };
     ((decided, n), ended)
 }
