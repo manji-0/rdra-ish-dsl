@@ -23,11 +23,14 @@
 //! only, and TLC on the module checks the cone itself, whose verdict the rewritten cone
 //! shares.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
-use super::bfs::BfsCone;
+use super::bfs::{recheck_cones, BfsCone};
 use super::jobs::{Job, JobKind};
-use rdra_ish_core::lifecycle::{Caps, ComponentRun, Diag, FromSet, RunEnd, TransitionSystem};
+use rdra_ish_core::lifecycle::{
+    Caps, ComponentRun, Diag, FromSet, Recheck, RunEnd, Target, TransitionSystem,
+};
 
 /// Each safety cone of `cones` that nothing decided before a violation, decided on its value
 /// classes where they decide it; and the vacuous checks those runs show.
@@ -36,6 +39,7 @@ pub(super) fn value_classes(
     jobs: &[Job],
     mut cones: Vec<Option<BfsCone>>,
     caps: Caps,
+    mut rechecked: BTreeMap<Target, Recheck>,
 ) -> (Vec<Option<BfsCone>>, Vec<Diag>) {
     let mut vacuous = Vec::new();
     for (at, job) in jobs.iter().enumerate() {
@@ -61,13 +65,16 @@ pub(super) fn value_classes(
             continue;
         };
         let alone = caps.alone().until_all_violated();
-        let explicit = |run: ComponentRun| {
-            let verdict = BfsCone::of(ts, me, &run);
-            verdict.verdict()?;
+        let mut explicit = |run: ComponentRun| {
+            let mut verdict = BfsCone::of(ts, me, &run);
+            let states = run.states.len();
             let found = (me.targets.iter())
                 .filter_map(|t| ts.vacuity(*t, &run))
                 .collect();
-            Some((Some(Box::new(verdict)), run.states.len(), found))
+            drop(run);
+            recheck_cones(ts, [&mut verdict], caps, &mut rechecked);
+            verdict.verdict()?;
+            Some((Some(Box::new(verdict)), states, found))
         };
         let decided = match ts.from_set(&classes.system, caps, &me.targets) {
             FromSet::Decided(states) => Some((None, states, Vec::new())),
@@ -132,5 +139,104 @@ fn stats(module: &str, what: &str, started: Instant) {
             "classes: {module}: {what} ms={:.1}",
             started.elapsed().as_secs_f64() * 1e3
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tlc_output::Outcome;
+    use crate::verify::cone_jobs;
+    use rdra_ish_core::lifecycle::{Bounds, QuotientCache, Scope};
+    use rdra_ish_emit::tla::TlaNames;
+    use std::num::NonZeroU8;
+
+    const DOC: &str = r#"
+variation Kind "Kind" { a "a" b "b" c "c" d "d" e "e" f "f" g "g" }
+entity Doc "Doc" {
+  id: Int @pk
+  status: Enum(draft, final, bad, other) @default(draft)
+  kind: Kind
+  seen: Bool @default(false)
+}
+usecase Write "Write"
+usecase Review "Review"
+usecase Finalize "Finalize"
+usecase Reject "Reject"
+event Ev "Ev"
+creates(Write, Doc)
+sets(Review, Doc.seen == true)
+raises(Review, Ev)
+triggers(Ev, Finalize)
+transitions(Finalize, Doc.status, draft -> final)
+transitions(Reject, Doc.status, draft -> bad)
+forbidden(Doc, status == final, kind in (a,b,c,d))
+"#;
+    const OTHER_CHECKS: &str = r#"
+forbidden(Doc, status == bad, kind in (a,b,c,d))
+forbidden(Doc, status == other, kind in (a,b,c,d))
+"#;
+
+    fn retry_after_seven_states(extra_checks: &str, caps: Caps) -> BfsCone {
+        let (ast, errors) = rdra_ish_syntax::parse(&format!("{DOC}{extra_checks}"));
+        assert!(errors.is_empty(), "{errors:?}");
+        let (model, diags) = rdra_ish_core::build_model(&ast);
+        assert!(diags.iter().all(|d| d.is_warning), "{diags:?}");
+        let bounds = Bounds::uniform(NonZeroU8::MIN, 5);
+        let ts = TransitionSystem::build(&model, bounds, &Scope::ALL).ts;
+        let jobs = cone_jobs(
+            &ts,
+            &TlaNames::new(&ts),
+            &ts.targets(),
+            &mut Default::default(),
+            caps,
+            &QuotientCache::new(),
+            None,
+        );
+        assert_eq!(jobs.len(), 1);
+        let JobKind::Cone(me) = &jobs[0].kind else {
+            panic!("expected one safety cone");
+        };
+        let run = me
+            .system
+            .clone()
+            .run(caps.with_states(7).until_all_violated());
+        let stopped = BfsCone::of(&ts, me, &run);
+        assert_eq!(stopped.verdict(), None);
+        let (mut cones, _) = value_classes(&ts, &jobs, vec![Some(stopped)], caps, BTreeMap::new());
+        match cones.pop().flatten() {
+            Some(cone @ BfsCone::Classes { run: Some(_), .. }) => cone,
+            _ => panic!("expected an explicit value-class retry"),
+        }
+    }
+
+    #[test]
+    fn a_vouched_violation_does_not_pass_an_event_candidate() {
+        let cone =
+            retry_after_seven_states(OTHER_CHECKS, Caps::VERIFY.with_states(7).without_views());
+        assert_eq!(cone.check_verdict("Forbidden_Doc_0"), None);
+        assert_eq!(
+            cone.check_verdict("Forbidden_Doc_1"),
+            Some(Outcome::Counterexample)
+        );
+        assert_eq!(cone.check_verdict("Forbidden_Doc_2"), Some(Outcome::Ok));
+        assert_eq!(cone.violations().count(), 1);
+        let line = cone.line("Cone_Doc", &[], &[]);
+        assert!(line.contains("before value classes"), "{line}");
+        assert!(line.contains("note: Forbidden_Doc_0:"), "{line}");
+        assert!(line.contains("event's raisers: not decided"), "{line}");
+    }
+
+    #[test]
+    fn a_lone_event_candidate_is_rechecked_before_discarding_the_retry() {
+        let cone = retry_after_seven_states("", Caps::VERIFY.without_views());
+        assert_eq!(
+            cone.check_verdict("Forbidden_Doc_0"),
+            Some(Outcome::Counterexample)
+        );
+        let d = cone.violations().next().expect("the exact counterexample");
+        let trace = d.diag.trace().unwrap();
+        assert!(trace.vouched(false));
+        assert!(trace.steps.iter().any(|s| s.action == "Review"));
     }
 }

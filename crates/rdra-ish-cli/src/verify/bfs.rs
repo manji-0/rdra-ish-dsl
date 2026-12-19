@@ -13,7 +13,7 @@ use rdra_ish_core::lifecycle::{
     CLOSURE_MOVES, CLOSURE_STATES, MOST_STATES,
 };
 use rdra_ish_core::{in_parallel, ResolvedProgram, SemanticModel};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What BFS found at the verify bounds.
 #[derive(Default)]
@@ -507,9 +507,15 @@ impl BfsCone {
         }
     }
 
-    pub(super) fn check_verdict(&self, name: &str) -> Option<Outcome> {
+    fn underlying(&self) -> &Self {
         match self {
-            Self::Classes { run: Some(run), .. } => run.check_verdict(name),
+            Self::Classes { run: Some(run), .. } => run.underlying(),
+            _ => self,
+        }
+    }
+
+    pub(super) fn check_verdict(&self, name: &str) -> Option<Outcome> {
+        match self.underlying() {
             Self::Ran {
                 found,
                 rechecks,
@@ -529,12 +535,9 @@ impl BfsCone {
                         Recheck::Fault(_) => Some(Outcome::ToolError),
                     };
                 }
-                if found.iter().any(|d| d.diag.name(&[]) == name && vouched(d)) {
-                    Some(Outcome::Counterexample)
-                } else if *end == RunEnd::Complete {
-                    Some(Outcome::Ok)
-                } else {
-                    None
+                match found.iter().find(|d| d.diag.name(&[]) == name) {
+                    Some(d) => vouched(d).then_some(Outcome::Counterexample),
+                    None => (*end == RunEnd::Complete).then_some(Outcome::Ok),
                 }
             }
             _ => self.verdict(),
@@ -708,7 +711,7 @@ impl BfsCone {
     /// reaches more than the whole system, so its counterexample may be none of the whole
     /// system's; `verdict` is what the run reports.
     pub(super) fn module_verdict(&self) -> Option<Outcome> {
-        match self {
+        match self.underlying() {
             BfsCone::Ran {
                 faults, closure, ..
             } if !faults.is_empty() || matches!(closure, Closure::Faults(_)) => {
@@ -719,12 +722,10 @@ impl BfsCone {
                 (true, RunEnd::Complete) => Some(Outcome::Ok),
                 (true, RunEnd::Capped | RunEnd::ChecksFailed) => None,
             },
-            BfsCone::Covered(_) | BfsCone::Proved { .. } | BfsCone::Havoc { .. } => {
-                Some(Outcome::Ok)
-            }
-            BfsCone::Classes { run, .. } => run
-                .as_ref()
-                .map_or(Some(Outcome::Ok), |r| r.module_verdict()),
+            BfsCone::Covered(_)
+            | BfsCone::Proved { .. }
+            | BfsCone::Havoc { .. }
+            | BfsCone::Classes { .. } => Some(Outcome::Ok),
         }
     }
 
@@ -733,28 +734,20 @@ impl BfsCone {
     /// none or its exact cone showed each one it found spurious, and `None` when the run
     /// stopped first or a violation is neither vouched for nor rechecked to hold.
     pub(super) fn verdict(&self) -> Option<Outcome> {
-        // A violation that did not lift to the cone (claim N16) is a tool error first.
-        // So is a run whose stored graph fails its closure check.
-        if let BfsCone::Ran {
-            faults, closure, ..
-        } = self
-        {
-            if !faults.is_empty() || matches!(closure, Closure::Faults(_)) {
-                return Some(Outcome::ToolError);
-            }
-        }
-        if let BfsCone::Classes { run: Some(run), .. } = self {
-            return run.verdict();
-        }
         let BfsCone::Ran {
             found,
             rechecks,
             end,
+            faults,
+            closure,
             ..
-        } = self
+        } = self.underlying()
         else {
             return self.module_verdict();
         };
+        if !faults.is_empty() || matches!(closure, Closure::Faults(_)) {
+            return Some(Outcome::ToolError);
+        }
         if self.violations().next().is_some() {
             return Some(Outcome::Counterexample);
         }
@@ -777,11 +770,7 @@ impl BfsCone {
     /// (`Trace::vouched`, slots aside: a trace past the bound is a run at a larger bound),
     /// and the counterexample of each exact cone that rechecked one it does not.
     pub(super) fn violations(&self) -> impl Iterator<Item = &Diag> {
-        let me = match self {
-            BfsCone::Classes { run: Some(run), .. } => &**run,
-            _ => self,
-        };
-        let (found, rechecks): (&[Diag], &[(String, Recheck)]) = match me {
+        let (found, rechecks): (&[Diag], &[(String, Recheck)]) = match self.underlying() {
             BfsCone::Ran {
                 found, rechecks, ..
             } => (found, rechecks),
@@ -956,49 +945,39 @@ fn vouched(d: &Diag) -> bool {
 }
 
 /// Each violation a safety cone found and cannot vouch for, decided again on its check's exact
-/// cone under `caps` (`TransitionSystem::recheck`), once per check, before anything reads the
-/// verdicts: the proof leaves out only the rules a real violation refutes. A cone that leaves
+/// cone under `caps` (`TransitionSystem::recheck`), once per check across the safety pass and
+/// its value-class retries, before either uses the verdict. A cone that leaves
 /// a raised mark out runs the handler without the event, so its counterexample may be a run
 /// the event order forbids at every bound.
-pub(super) fn recheck_cones(
+pub(super) fn recheck_cones<'a>(
     ts: &TransitionSystem,
-    jobs: &[Job],
-    cones: &mut [Option<BfsCone>],
+    cones: impl IntoIterator<Item = &'a mut BfsCone>,
     caps: Caps,
+    done: &mut BTreeMap<Target, Recheck>,
 ) {
-    let mut done: Vec<(String, Recheck)> = Vec::new();
-    for (job, cone) in jobs.iter().zip(cones) {
-        let (
-            JobKind::Cone(_),
-            Some(BfsCone::Ran {
-                found,
-                rechecks,
-                faults,
-                ..
-            }),
-        ) = (&job.kind, cone)
+    for cone in cones {
+        let BfsCone::Ran {
+            found,
+            rechecks,
+            faults,
+            ..
+        } = cone
         else {
             continue;
         };
         for d in found.iter().filter(|d| !vouched(d)) {
-            let name = d.diag.name(&[]);
-            let recheck = match done.iter().find(|(n, _)| *n == name) {
-                Some((_, r)) => r.clone(),
-                None => {
-                    let target = ts
-                        .violated_check(&d.diag)
-                        .expect("a cone's check is the whole system's");
-                    let r = ts.recheck(target, false, caps);
-                    done.push((name.clone(), r.clone()));
-                    r
-                }
-            };
+            let target = ts
+                .violated_check(&d.diag)
+                .expect("a cone's check is the whole system's");
+            let recheck = done
+                .entry(target)
+                .or_insert_with(|| ts.recheck(target, false, caps));
             // An exact cone that does not vouch for its counterexample (claim A2) makes the
             // cone a tool error, reported with the faults of its lift.
-            if let Recheck::Fault(d) = &recheck {
+            if let Recheck::Fault(d) = recheck {
                 faults.push((**d).clone());
             }
-            rechecks.push((name, recheck));
+            rechecks.push((d.diag.name(&[]), recheck.clone()));
         }
     }
 }
@@ -1495,6 +1474,7 @@ pub(super) fn report_bfs_cones(
             "{}",
             cone.line(&job.module, &job.checks, jobs)
         );
+        let cone = cone.underlying();
         if let BfsCone::Ran { faults, .. } = cone {
             // As a liveness lasso that fails its own check (`report.rs`): one `LassoFault`
             // line, counted with those.
