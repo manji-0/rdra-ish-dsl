@@ -134,6 +134,17 @@ pub fn cost_cap(caps: Caps) -> Option<usize> {
 }
 
 impl ComponentRun {
+    /// A trace or lift that failed its certificate invalidates the run, even if it
+    /// reached the end or another check has a counterexample.
+    pub fn check_fault(&self) -> Option<&Diag> {
+        self.diags.iter().find(|d| {
+            matches!(
+                d.diag,
+                StateDiag::LiftFault { .. } | StateDiag::TraceFault { .. }
+            )
+        })
+    }
+
     /// Whether this run, under a state cap of `cap` (`cost_cap`), stopped at it, so that its
     /// cone goes back to the symbolic engine without the cost guard. A run that ends within
     /// the cap, or stops for any other reason, is its cone's run. Under
@@ -474,6 +485,18 @@ impl TransitionSystem {
         self.explore_targets_reduced_in(targets, caps, &QuotientCache::new(), &[])
     }
 
+    /// A single check's reduced run before `verdict` replaces a candidate with the
+    /// diagnostics of its event recheck. Bound escalation needs the typed verdict of
+    /// `recheck_on` with both events and slots, and the cone that decided it.
+    pub fn explore_check_reduced(&self, target: Target, caps: Caps) -> ConeRun {
+        debug_assert!(self.check_name(target).is_some());
+        let groups = vec![(self.target_cone(target), vec![target])];
+        self.run_cones(groups, caps, Some(&QuotientCache::new()), &[], true)
+            .0
+            .pop()
+            .expect("one check has one cone")
+    }
+
     /// `explore_targets_reduced`, sharing quotients through `cache` with the other cones
     /// reduced in it. A cone whose system is one of `every_check` evaluates every check its
     /// system holds, whatever its targets read, so that a caller can decide on its run the
@@ -503,10 +526,7 @@ impl TransitionSystem {
         release: bool,
     ) -> TargetExploration {
         let (groups, answered) = self.group_by_cone(targets);
-        let plan = |cone: &Cone, shared: &[Target], caps: Caps| {
-            self.plan_cone(cone, shared, caps, reduce, every_check)
-        };
-        let (cones, reads) = self.run_cones(groups, caps, release, &plan);
+        let (cones, reads) = self.run_cones(groups, caps, reduce, every_check, release);
         let mut out = TargetExploration {
             cones: Vec::new(),
             targets: Vec::new(),
@@ -590,9 +610,13 @@ impl TransitionSystem {
         &self,
         groups: Groups,
         caps: Caps,
+        reduce: Option<&QuotientCache>,
+        every_check: &[&TransitionSystem],
         release: bool,
-        plan: &(impl Fn(&Cone, &[Target], Caps) -> ConePlan + Sync),
     ) -> (Vec<ConeRun>, Reads) {
+        let plan = |cone: &Cone, shared: &[Target], caps: Caps| {
+            self.plan_cone(cone, shared, caps, reduce, every_check)
+        };
         // Each cone is planned on its own system, so the cones are planned side by side.
         let planned = in_parallel(groups, jobs(), |(cone, shared)| {
             let (plan, seen) = watch(|| plan(&cone, &shared, caps));
@@ -1560,8 +1584,8 @@ pub enum Recheck {
     /// The exact cone stopped at a cap or the memory limit before a violation: the
     /// diagnostics of the stop.
     Undecided(Vec<StateDiag>),
-    /// The exact cone's counterexample is not one it vouches for (`Trace::vouched`): a tool
-    /// error for the check (a `TraceFault`), never a verdict on it.
+    /// A counterexample failed to lift or the exact cone cannot vouch for it: a tool
+    /// error (`LiftFault` or `TraceFault`), never a verdict on the check.
     Fault(Box<Diag>),
 }
 
@@ -1615,6 +1639,9 @@ impl TransitionSystem {
             };
             let system = self.reduced_cone(&cone, [target_seed.clone()], caps);
             let run = system.run(caps.until_all_violated());
+            if let Some(fault) = run.check_fault() {
+                return (Recheck::Fault(Box::new(fault.clone())), cone);
+            }
             let found = run
                 .diags
                 .iter()
@@ -1632,9 +1659,7 @@ impl TransitionSystem {
                 };
                 return (verdict, cone);
             };
-            let Some(trace) = d.diag.trace_mut() else {
-                return (Recheck::Violated(Box::new(d)), cone);
-            };
+            let trace = d.diag.trace_mut().expect("a violation has a trace");
             self.annotate(&cone, trace);
             // On the exact cone the trace must be vouched for, in every build: one that is
             // not may be no run of the whole system (claim A2).
