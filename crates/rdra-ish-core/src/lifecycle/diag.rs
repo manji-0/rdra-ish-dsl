@@ -376,8 +376,8 @@ pub enum StateDiag {
         site: Site,
     },
     /// A present instance at a state of a state model that has a way out, from which no path
-    /// moves it: no edge ever changes the column or deletes it. Reported once per state, at
-    /// the first such reachable state, with a shortest trace to it.
+    /// moves it: no edge ever changes the column or deletes it. Reported once per value, at
+    /// the first error (or first warning if there is no error), with a shortest trace to it.
     Deadlock {
         entity: String,
         column: String,
@@ -921,8 +921,7 @@ impl StateDiag {
         matches!(self.place(), Place::ItsEntity)
     }
 
-    /// A deadlock is an error, unless some way out is blocked only by the instance bound: it
-    /// needs a free slot no stuck state has. The author cannot fix that in the model.
+    /// A deadlock is an error unless a reachable step takes an exit with just extra slots.
     pub fn severity(&self) -> Severity {
         match self {
             StateDiag::Deadlock { exits, .. } if exits.iter().any(|x| x.why.only_free_slots()) => {
@@ -1051,13 +1050,10 @@ pub enum Blocked {
 }
 
 impl Blocked {
-    /// Only free slots are missing: every param it lacks is a `New` one.
+    /// For a deadlock exit, `Crowded` requires a step witness. `NoInstance` alone
+    /// says nothing about whether the guards of such a step can hold.
     pub fn only_free_slots(&self) -> bool {
-        match self {
-            Blocked::NoInstance(params) => params.iter().all(|n| n.role == ParamRole::New),
-            Blocked::Crowded(_) => true,
-            Blocked::Apart(_) | Blocked::Guards(_) | Blocked::Together => false,
-        }
+        matches!(self, Blocked::Crowded(_))
     }
 }
 
@@ -1317,9 +1313,6 @@ impl fmt::Display for StateDiag {
                 ..
             } => {
                 let bound = exits.iter().find_map(|x| match &x.why {
-                    Blocked::NoInstance(needs) if x.why.only_free_slots() => {
-                        Some((&x.action, needs))
-                    }
                     Blocked::Crowded(needs) => Some((&x.action, needs)),
                     _ => None,
                 });

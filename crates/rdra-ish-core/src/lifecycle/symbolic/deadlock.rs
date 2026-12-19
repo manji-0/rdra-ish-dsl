@@ -246,9 +246,9 @@ impl<'a> Ops<'a> {
 }
 
 /// `state_model_findings`' deadlocks of `e` on R: an instance that can get stuck is a finding.
-/// With `every`, each value's first stuck slot is a `Progress::Stuck`, with what blocks each
-/// way out over the states it stays in and a trace the engine found (`witness.rs`); without,
-/// the first is `Stop::Found`.
+/// With `every`, each value's first stuck slot at the highest severity is a `Progress::Stuck`,
+/// with what blocks each way out and a trace the engine found (`witness.rs`); without, the
+/// first is `Stop::Found`.
 #[cfg(test)]
 pub(super) fn deadlocks(
     ts: &TransitionSystem,
@@ -280,11 +280,12 @@ pub(super) fn deadlocks_at(
     r.mdd.cap_by_pool();
     let roots: Vec<u32> = r.roots.iter().copied().filter(|&x| x != IDENTITY).collect();
     let exists = ts.offset(ts.entity(e).exists);
+    let level_of = r.level_of.clone();
     let search = Search::new(ts, r);
     let slots = ts.slots(e);
     let mut out = Vec::with_capacity(open.len());
     for (var, value, exits) in open {
-        let levels = |k: usize| [r.level_of[exists + k], r.level_of[ts.offset(var) + k]];
+        let levels = |k: usize| [level_of[exists + k], level_of[ts.offset(var) + k]];
         let levels: Vec<[usize; 2]> = (0..slots).map(levels).collect();
         let mut progress = Progress::Leaves;
         let mut stuck_at = None;
@@ -296,23 +297,33 @@ pub(super) fn deadlocks_at(
                 }
             }
         } else {
-            // A shortest path to a state where some slot is stuck, the least such slot there.
             let found = on_set(r, |ops, whole| {
                 let mut sets = Vec::with_capacity(levels.len());
-                let mut any = EMPTY;
-                for &l in &levels {
+                let (mut any, mut errors) = (EMPTY, EMPTY);
+                for (k, &l) in levels.iter().enumerate() {
                     let set = stuck_set(ops, whole, &roots, l, value.0)?;
+                    let seeds = boundary_set(ts, ops, set, &level_of, &exits, var, id8(k))?;
+                    let permanent = if seeds == EMPTY {
+                        set
+                    } else {
+                        without_path_to(ops, set, &roots, seeds)?
+                    };
                     any = ops.m.union(any, set);
-                    sets.push(set);
+                    errors = ops.m.union(errors, permanent);
+                    sets.push((set, permanent));
                 }
                 if any == EMPTY {
                     return Ok(None);
                 }
-                let (first, steps) = search.path(ts, ops, whole, any)?;
+                let target = if errors != EMPTY { errors } else { any };
+                let (first, steps) = search.path(ts, ops, whole, target)?;
                 let last = steps.last().map_or(&first, |s| &s.2);
                 let row = search.row(last);
                 let k = (sets.iter())
-                    .position(|&set| ops.m.contains(set, &row))
+                    .position(|&(set, permanent)| {
+                        ops.m
+                            .contains(if errors != EMPTY { permanent } else { set }, &row)
+                    })
                     .ok_or(Stop::NoTrace)?;
                 Ok(Some((k, first, steps)))
             })?;
@@ -335,6 +346,58 @@ pub(super) fn deadlocks_at(
         at.push(stuck_at);
     }
     Ok((out, at))
+}
+
+fn exit_cells(ts: &TransitionSystem, x: &ExitArm) -> Vec<usize> {
+    let mut cells = Vec::new();
+    for &(offset, len) in ts.plans()[x.act().index()].reads.iter() {
+        cells.extend(offset..offset + len);
+    }
+    for decl in ts.entities() {
+        let at = ts.offset(decl.exists);
+        cells.extend(at..at + ts.slots_of(&ts.var(decl.exists).kind));
+    }
+    cells
+}
+
+/// Stuck states with a direct exit given extra slots. The added rows are fixed at
+/// base, so the same projection as `stuck_diag` determines whether the exit works.
+fn boundary_set(
+    ts: &TransitionSystem,
+    ops: &mut Ops,
+    stuck: u32,
+    level_of: &[usize],
+    exits: &[ExitArm],
+    var: VarId,
+    k: u8,
+) -> Result<u32, Stop> {
+    let mut seeds = EMPTY;
+    if stuck == EMPTY {
+        return Ok(seeds);
+    }
+    for x in exits {
+        let Some(boundary) = x.boundary(ts, var) else {
+            continue;
+        };
+        let (cells, rows) = project_rows(ops.m, stuck, level_of, &exit_cells(ts, x))?;
+        let mut state = ts.base_state();
+        for row in rows {
+            for (&c, &v) in cells.iter().zip(&row) {
+                state.0[c] = v;
+            }
+            if boundary(&state, k) {
+                let mut matching = stuck;
+                for (&c, &v) in cells.iter().zip(&row) {
+                    matching = ops.select(matching, level_of[c], v);
+                }
+                seeds = ops.m.union(seeds, matching);
+                if ops.m.full {
+                    return Err(Stop::Wide);
+                }
+            }
+        }
+    }
+    Ok(seeds)
 }
 
 /// The `Deadlock` of slot `k` of `e` at `value` of `var` at the end of `path`, a path to a
@@ -366,15 +429,7 @@ fn stuck_diag(
         }
         let mut out = Vec::with_capacity(exits.len());
         for x in exits {
-            let mut cells = Vec::new();
-            for &(offset, len) in ts.plans()[x.act().index()].reads.iter() {
-                cells.extend(offset..offset + len);
-            }
-            for decl in ts.entities() {
-                let at = ts.offset(decl.exists);
-                cells.extend(at..at + ts.slots_of(&ts.var(decl.exists).kind));
-            }
-            let (cells, rows) = project_rows(m, held, &level_of, &cells)?;
+            let (cells, rows) = project_rows(m, held, &level_of, &exit_cells(ts, x))?;
             let states: Vec<(State, u8)> = (rows.iter())
                 .map(|row| {
                     let mut s = at.clone();
@@ -420,6 +475,11 @@ fn stuck_set(
         let p = ops.and(a, p);
         leave = ops.m.union(leave, p);
     }
+    without_path_to(ops, a, roots, leave)
+}
+
+/// `a` minus the backward closure of `leave` within `a`.
+fn without_path_to(ops: &mut Ops, a: u32, roots: &[u32], mut leave: u32) -> Result<u32, Stop> {
     // Chaotic iteration: each relation's pre-image joins at once.
     loop {
         let before = leave;

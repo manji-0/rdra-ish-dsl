@@ -112,9 +112,27 @@ impl OrbitRun {
             let stuck = |at: usize, k: usize| {
                 present(at, k) && run.states.cell(at, cell + k) == value.0 && !leave[at * slots + k]
             };
-            let first = (0..slots)
-                .filter_map(|k| (0..n).find(|&at| stuck(at, k)).map(|at| (at, k)))
-                .min();
+            let candidates = || (0..n * slots).filter(|&i| stuck(i / slots, i % slots));
+            let first = candidates().next().map(|first| {
+                let mut seeds = Vec::new();
+                for boundary in exits.iter().filter_map(|x| x.boundary(ts, var)) {
+                    seeds.extend(
+                        candidates()
+                            .filter(|&i| boundary(&run.states.at(i / slots), id8(i % slots))),
+                    );
+                }
+                let chosen = if seeds.is_empty() {
+                    first
+                } else {
+                    let mut warning = vec![false; n * slots];
+                    for &i in &seeds {
+                        warning[i] = true;
+                    }
+                    pairs.mark_backward(&mut warning, seeds);
+                    candidates().find(|&i| !warning[i]).unwrap_or(first)
+                };
+                (chosen / slots, chosen % slots)
+            });
             let progress = match first {
                 None => Progress::Leaves,
                 Some((at, k)) => {
@@ -253,6 +271,12 @@ impl<'a> Pairs<'a> {
                 }
             }
         }
+        self.mark_backward(&mut leave, stack);
+        leave
+    }
+
+    fn mark_backward(&self, leave: &mut [bool], mut stack: Vec<usize>) {
+        let slots = self.slots;
         while let Some(at) = stack.pop() {
             let (r, i) = (at / slots, at % slots);
             let edges = self.preds_at.row(r);
@@ -265,7 +289,6 @@ impl<'a> Pairs<'a> {
                 }
             }
         }
-        leave
     }
 
     /// `(at, k)` and every pair a path from it reaches, in the order a breadth-first walk
