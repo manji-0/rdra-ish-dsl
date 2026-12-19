@@ -180,8 +180,8 @@ unbounded). The last stdout line is the verdict:
 **Exit codes.** `0` with no error; `1` on any error, including an Error-severity lifecycle
 finding.
 
-**Findings.** A violated rule or `after` assertion prints once, with a shortest
-counterexample:
+**Findings.** A violated rule or `after` assertion prints once, with a counterexample: a
+shortest one from explicit BFS, or a valid one, possibly longer, from the symbolic engine:
 
 ```
 error[MultiForbidden_Order_0]: invariant MultiForbidden_Order_0 is violated: multi-entity forbidden state is reachable across [Order, Payment]: Order.status=cancelled AND Payment.status=captured witnessed by Order(status=cancelled); Payment(status=captured)
