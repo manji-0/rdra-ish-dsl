@@ -2,9 +2,10 @@
 //! column `c` is lumpable when
 //!
 //! - (W) every write of it is a `Choose` without `.when` and without numbers, a literal
-//!   `Assign`, or a delete's reset, and it starts at base; and
+//!   `Assign`, or a delete's reset, and it starts at base;
 //! - (R) every read of it, in every guard, rule, premise, after-assert and goal of the system,
-//!   is a literal atom on one slot: `c = lit`, `c != lit` or `c in (lits)`.
+//!   is a literal atom on one slot: `c = lit`, `c != lit` or `c in (lits)`; and
+//! - (S) no step checked by an after-assert writes it.
 //!
 //! Two values of a lumpable column are equivalent when every atom on it gives them the same
 //! truth value. The rewritten system keeps, in each `Choose` of the column, one value per class
@@ -12,7 +13,8 @@
 //! lumpable columns and hold equivalent values in them is a strong bisimulation that keeps
 //! each step's action and binding, and the rewritten system is a sub-system of the original
 //! with the same initial states (`Lump.bisim` and `Lump.sub` in
-//! proofs/lean/RdraIsh/Lump.lean). So it reaches the same verdict on every rule and
+//! proofs/lean/RdraIsh/Lump.lean). By (S), matching final steps of an after-assert either
+//! both stutter or both change the state. So the rewrite reaches the same verdict on every rule and
 //! after-assert, its counterexamples are runs of the original, and it reaches at most the
 //! states the original reaches.
 //!
@@ -132,8 +134,8 @@ impl TransitionSystem {
 
     /// Every read of the system: each action's guards and what else a step of it reads
     /// (`step_reads`: a transition's source, the clock), each rule's body and premises, each
-    /// after-assert's posts, and each property and `can_reach` goal, which no lumpable column
-    /// may be read by.
+    /// after-assert's posts and test for a state change, and each property and `can_reach`
+    /// goal, which no lumpable column may be read by.
     fn class_reads(&self) -> Reads {
         let mut reads = Reads::default();
         for a in &self.actions {
@@ -167,6 +169,11 @@ impl TransitionSystem {
         for a in &self.after {
             for s in &a.steps {
                 reads.walk(self, &s.post);
+                // D17 compares the two ends on every write. Even a literal write can
+                // become a self-loop if an earlier choice loses the old value.
+                reads
+                    .opaque
+                    .extend(self.action_writes(&self.actions[s.act.index()]));
             }
         }
         for p in &self.properties {
@@ -517,6 +524,35 @@ mod tests {
                 "{case} lumps a column"
             );
         }
+    }
+
+    #[test]
+    fn an_after_assert_can_still_lump_a_column_it_only_reads() {
+        let ts = crate::lifecycle::tests::system_from(
+            r#"
+variation Color "Color" {
+  red
+  blue
+  green
+}
+entity Item "Item" { id: Int @pk color: Color label: Color }
+usecase Make "Make"
+usecase Pick "Pick"
+creates(Make, Item)
+sets(Pick, Item.color == red)
+after(Pick).assert(Item.label == green)
+"#,
+            Bounds::STATES,
+        );
+        let classes = ts.value_classes().expect("red and blue labels lump");
+        assert_eq!(classes.lumped.len(), 1);
+        assert_eq!(ts.var_name(classes.lumped[0].var), "label");
+        assert_eq!(classes.lumped[0].classes, 2);
+        let run = classes.system.run(Caps::for_instances(1));
+        assert!(run
+            .diags
+            .iter()
+            .any(|d| matches!(d.diag, StateDiag::AfterAssertViolated { .. })));
     }
 
     /// The cone of a safety run that stops once every check fails is rewritten and reduced
