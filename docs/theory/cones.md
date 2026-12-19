@@ -2810,10 +2810,11 @@ symmetry, the recheck of an unvouched counterexample and the proof did not decid
 column `c` of `C` is *lumpable* when it is a column of an enumeration, a Bool or a nullable
 marker (`Domain::Enum`, `NullableEnum`, `Bool`, `NullableBool`, `Nullable`: no Int column, key or
 existence variable; `classes.rs::TransitionSystem::freely_written`), (W) it starts at base and every write of it is a `Choose`
-with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base, and (R) every
+with no `.when` and no numbers, a literal `Assign`, or a delete's reset to base, (R) every
 read of it, in each guard, rule body and premise, and `after` post, is a literal atom on one
 slot (`c = lit`, `c != lit`, `c in (lits)`), and no property, `can_reach` goal or other read of
-a step reads it. Two values of `c` are equivalent when every atom on `c` gives them the same
+a step reads it, and (S) no final step of a use case with an `after` assertion writes it.
+Two values of `c` are equivalent when every atom on `c` gives them the same
 truth value. Let `C'` be `C` with each `Choose` of a lumpable column cut to one value per class
 it offers, base when it offers base (`classes.rs::TransitionSystem::value_classes`). `verify` runs `C'`
 reduced by its independent sub-lifecycle (`::value_classes_cone`), whose verdicts are those of
@@ -2835,10 +2836,17 @@ offered class; Lean's action reads its guard on the pre-state only, and that a g
 successor, an arm condition or a condition on a created row, is an (R) atom related successors
 satisfy alike is read from the code); hence (1)
 (`Lump.bisim`), (2) (`Lump.sub`, `Lump.reach_sub`), and, for an invariant read as (R) asks,
-(3) (`Lump.holds_iff`), which Lean states for invariants. For an `after` assertion the step is
-on paper: it reads its step's action and ends, related steps have the same action, and an
-atom of its post reads related ends alike. ∎ Read from the code: that `classes.rs` checks (W) and (R) as the Lean
-hypotheses state them (`lumpable`, `class_reads`).
+(3) (`Lump.holds_iff`), which Lean states for invariants.
+
+For an `after` assertion, (3) needs one more argument on paper. A strong bisimulation alone
+can match a state change with a self-loop, which [D17](./semantics.md#d17) does not check.
+By (S), on every cell the final step can write, the two sources agree exactly and so do the
+two successors. All other cells stay unchanged in each step. Thus one step changes the state
+iff the other does. They have the same action and binding, and (R) gives their successors the
+same postcondition value. ∎ Read from the code: `classes.rs` checks (W) and (R) as the Lean
+hypotheses state them, and `class_reads` excludes the writes of each such step from lumping
+in **all** actions (S). Even a literal assignment can become a self-loop if a choice in an
+earlier action loses the old value.
 
 *Use.* `verify` runs the retry last, only on a cone left undecided before a violation
 (`cli/src/verify/classes.rs::value_classes`), because `C'` prints its own count, not `C`'s, and

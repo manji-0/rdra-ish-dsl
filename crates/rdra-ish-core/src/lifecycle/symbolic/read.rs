@@ -23,12 +23,17 @@ use crate::lifecycle::cone::Target;
 use crate::lifecycle::diag::Diag;
 use crate::lifecycle::explore::{Checks, Ends, StoredRun};
 use crate::lifecycle::expr::{Env, State, StateSlice};
-use crate::lifecycle::findings::{ActionRuns, ArmTaken, Runs, Taken, ValueWitness, Witness};
+use crate::lifecycle::findings::{
+    ActionRuns, ArmTaken, Runs, Taken, TakesArm, ValueWitness, Witness,
+};
 use crate::lifecycle::types::{ActId, Effect, EntId, Pred, Value, VarId};
 use crate::lifecycle::{States, TransitionSystem};
 
 use super::learn::Reached;
 use super::mdd::Mdd;
+
+#[cfg(test)]
+mod guarded_arms;
 
 /// The most distinct rows a reader reads of one projection: past it the cone runs explicitly.
 pub(super) const ROW_CAP: u128 = 1 << 20;
@@ -305,10 +310,7 @@ pub(super) fn pred_cells(ts: &TransitionSystem, binders: &[EntId], preds: &[&Pre
 }
 
 /// The cells the arms of `e` read of a state and its successor (`guarded_arms_with`): every
-/// slot of `e`'s existence and of each column a transition or a choice on `e` sets. A chosen
-/// value's arm also asks whether the move wrote a column of its row, but a successor differs
-/// from its source only on the cells the move writes, which `each_move` reads anyway, so the
-/// other columns need not be read.
+/// slot of `e`'s existence and of each column a transition or a choice on `e` sets.
 fn arm_cells(ts: &TransitionSystem, e: EntId) -> Vec<usize> {
     let mut vars: Vec<VarId> = Vec::new();
     for action in &ts.actions {
@@ -521,17 +523,16 @@ pub(super) fn arms(v: &View, e: EntId) -> Result<Vec<ArmTaken>, Stop> {
     let ts = v.ts;
     let cells = arm_cells(ts, e);
     let stop = std::cell::Cell::new(None);
-    let taken_by = |act: ActId, moves: &dyn Fn(&StateSlice, &StateSlice) -> bool| match v.each_move(
-        act,
-        &cells,
-        |_, s, _, t| moves(s, t),
-    ) {
-        Ok(taken) => (v.runs(act), taken),
-        Err(why) => {
-            stop.set(Some(why));
-            (true, true)
-        }
-    };
+    let taken_by =
+        |act: ActId, takes: TakesArm<'_>| match v
+            .each_move(act, &cells, |_, s, params, t| takes(s, params, t))
+        {
+            Ok(taken) => (v.runs(act), taken),
+            Err(why) => {
+                stop.set(Some(why));
+                (true, true)
+            }
+        };
     let any_state = |held: &dyn Fn(&StateSlice) -> bool| match v.states(&cells) {
         Ok(states) => states.iter().any(|s| held(s)),
         Err(why) => {
