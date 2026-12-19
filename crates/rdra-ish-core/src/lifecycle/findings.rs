@@ -91,8 +91,8 @@ pub struct ArmTaken {
 pub enum Progress {
     /// Every present instance at it, in every reachable state, has a path that moves it.
     Leaves,
-    /// `states[at]` is the first state in discovery order with a present instance no path
-    /// moves off it: a `Deadlock`, whose trace the caller fills in from its own run.
+    /// `states[at]` is the first state at the highest severity with a present instance no
+    /// path moves off it: a `Deadlock`, whose trace the caller fills in from its own run.
     Stuck { at: u32, diag: Box<StateDiag> },
     /// A cap stopped the exploration, so a state it did not expand may still move.
     NotDecided,
@@ -114,10 +114,24 @@ pub(crate) struct ExitArm {
     site: Site,
 }
 
+type Firsts = Vec<Option<(usize, usize)>>;
+
 impl ExitArm {
     /// The action of this way out.
     pub(crate) fn act(&self) -> ActId {
         self.act
+    }
+
+    pub(crate) fn boundary<'a>(
+        &'a self,
+        ts: &'a TransitionSystem,
+        var: VarId,
+    ) -> Option<impl Fn(&StateSlice, u8) -> bool + 'a> {
+        let room = ts.with_free_slots(self.act)?;
+        Some(move |s: &StateSlice, k: u8| {
+            ts.slot_exit(&room, self.act, s, (self.param, k), (var, self.to))
+                .is_some()
+        })
     }
 }
 
@@ -368,30 +382,30 @@ impl TransitionSystem {
         // The predecessors and the columns side by side are charged to the run's pool; where
         // it has less left, the sweeps over the run's own moves find the same states with
         // neither.
-        let firsts = match (g.hold(self.backward_bytes(e, &open, g)), g.run_edges()) {
+        let (firsts, errors) = match (g.hold(self.backward_bytes(e, &open, g)), g.run_edges()) {
             (None, Some(edges)) => {
-                let firsts = self.first_stuck(e, &open, g, 1, |present, cells| {
-                    leave_sweeping(&edges, present, cells)
+                let firsts = self.first_stuck(e, &open, g, 1, |present, cells, leave| {
+                    leave_sweeping(&edges, present, cells, leave)
                 });
                 #[cfg(feature = "shadow")]
-                reference::check_first_stuck(self, e, &open, g, &g.backward(), &firsts);
+                reference::check_first_stuck(self, e, &open, g, &g.backward(), &firsts.0);
                 firsts
             }
             (_held, _) => {
                 let adjacency = g.backward();
                 let helpers = crate::parallel::Helpers::take();
                 let threads = helpers.count() + 1;
-                let firsts = self.first_stuck(e, &open, g, threads, |present, cells| {
-                    leave_cells(g, &adjacency, present, cells)
+                let firsts = self.first_stuck(e, &open, g, threads, |present, cells, leave| {
+                    leave_cells(g, &adjacency, present, cells, leave)
                 });
                 drop(helpers);
                 #[cfg(feature = "shadow")]
                 {
-                    reference::check_first_stuck(self, e, &open, g, &adjacency, &firsts);
+                    reference::check_first_stuck(self, e, &open, g, &adjacency, &firsts.0);
                     // The sweeps the pool falls back to, held to the lists on every check.
                     if let Some(edges) = g.run_edges() {
-                        let swept = self.first_stuck(e, &open, g, 1, |present, cells| {
-                            leave_sweeping(&edges, present, cells)
+                        let swept = self.first_stuck(e, &open, g, 1, |present, cells, leave| {
+                            leave_sweeping(&edges, present, cells, leave)
                         });
                         assert!(
                             swept == firsts,
@@ -405,8 +419,8 @@ impl TransitionSystem {
             }
         };
         let mut out = Vec::new();
-        for ((var, value, exits), first) in open.into_iter().zip(firsts) {
-            let progress = match first {
+        for (((var, value, exits), first), error) in open.into_iter().zip(firsts).zip(errors) {
+            let progress = match error.or(first) {
                 None => Progress::Leaves,
                 Some((at, k)) => {
                     let held = g.reach_from(id32(at));
@@ -453,11 +467,12 @@ impl TransitionSystem {
     /// Per entry `(var, value, _)` of `open`, the least `(at, k)`, by state and then slot,
     /// where slot `k` of `e` is present at `value` in `states[at]` and no path changes `var` at
     /// `k` or deletes `k` (`leave`, `can_leave` of a column and slot); `None` where every such
-    /// instance leaves. Each column and slot runs on its own, side by side on `threads`
+    /// instance leaves. The second result excludes pairs that can reach an exit with extra
+    /// slots. Each column and slot runs on its own, side by side on `threads`
     /// threads: on the largest cone of food-permit-ops this runs after the BFS on its own, on
     /// the run's critical path (#296 item 3.1 part 3). It reads the two cells of a column and
     /// slot of every state once, into a byte per state (`States::column`), not a cell of a
-    /// packed row per edge read. A `shadow` build holds the result to
+    /// packed row per edge read. A `shadow` build holds the first result to
     /// `reference::first_stuck`, the cells read per edge and per state from the packed rows.
     fn first_stuck(
         &self,
@@ -465,35 +480,59 @@ impl TransitionSystem {
         open: &[(VarId, Value, Vec<ExitArm>)],
         g: &Graph,
         threads: usize,
-        leave: impl Fn(&[u8], &[u8]) -> Vec<bool> + Sync,
-    ) -> Vec<Option<(usize, usize)>> {
+        mark: impl Fn(&[u8], &[u8], &mut [bool]) + Sync,
+    ) -> (Firsts, Firsts) {
         let pairs = self.stuck_pairs(e, open);
         let exists = self.offset(self.entity(e).exists);
         let found = crate::parallel::in_parallel(pairs.clone(), threads, |(var, k)| {
             let present = g.states.column(exists + k);
             let cells = g.states.column(self.offset(var) + k);
-            let leave = leave(&present, &cells);
-            let stuck = |at: usize, value: Value| {
-                present[at] == Value::PRESENT.0 && cells[at] == value.0 && !leave[at]
-            };
-            (open.iter())
-                .map(|&(v, value, _)| match v == var {
-                    true => (0..present.len()).find(|&at| stuck(at, value)),
-                    false => None,
-                })
-                .collect::<Vec<Option<usize>>>()
+            let mut leave = vec![false; present.len()];
+            mark(&present, &cells, &mut leave);
+            let holds =
+                |at: usize, value: Value| present[at] == Value::PRESENT.0 && cells[at] == value.0;
+            let mut first = vec![None; open.len()];
+            let mut seeded = false;
+            for (i, (v, value, exits)) in open.iter().enumerate() {
+                if *v != var {
+                    continue;
+                }
+                first[i] = (0..present.len()).find(|&at| holds(at, *value) && !leave[at]);
+                let Some(start) = first[i] else { continue };
+                for boundary in exits.iter().filter_map(|x| x.boundary(self, var)) {
+                    for (at, marked) in leave.iter_mut().enumerate().skip(start) {
+                        if !*marked && holds(at, *value) && boundary(&g.states.at(at), id8(k)) {
+                            *marked = true;
+                            seeded = true;
+                        }
+                    }
+                }
+            }
+            let mut errors = first.clone();
+            if seeded {
+                mark(&present, &cells, &mut leave);
+                for (at, &(_, value, _)) in errors.iter_mut().zip(open) {
+                    if let Some(start) = *at {
+                        *at = (start..present.len()).find(|&j| holds(j, value) && !leave[j]);
+                    }
+                }
+            }
+            (first, errors)
         });
-        let mut firsts: Vec<Option<(usize, usize)>> = vec![None; open.len()];
-        for (&(_, k), per) in pairs.iter().zip(found) {
-            for (first, at) in firsts.iter_mut().zip(per) {
-                if let Some(at) = at {
-                    if first.is_none_or(|f| (at, k) < f) {
-                        *first = Some((at, k));
+        let mut firsts: Firsts = vec![None; open.len()];
+        let mut errors = firsts.clone();
+        for (&(_, k), (any, permanent)) in pairs.iter().zip(found) {
+            for (best, per) in [(&mut firsts, any), (&mut errors, permanent)] {
+                for (first, at) in best.iter_mut().zip(per) {
+                    if let Some(at) = at {
+                        if first.is_none_or(|f| (at, k) < f) {
+                            *first = Some((at, k));
+                        }
                     }
                 }
             }
         }
-        firsts
+        (firsts, errors)
     }
 
     /// The `Deadlock` of slot `k` at `value`, each exit with what blocks it over `held`, the
@@ -521,8 +560,26 @@ impl TransitionSystem {
         held: &[(impl std::borrow::Borrow<StateSlice>, u8)],
     ) -> Exit {
         let action = &self.actions[x.act.index()];
-        let pinned = (held.iter()).map(|(s, j)| (s.borrow(), Some((x.param, *j))));
-        let scan = self.scan_guards_pinned(x.act, pinned);
+        let scan = if let Some(room) = self.with_free_slots(x.act) {
+            let missing = held.iter().find_map(|(s, j)| {
+                self.slot_exit(&room, x.act, s.borrow(), (x.param, *j), (var, x.to))
+            });
+            match missing {
+                Some(params) => Scan::Crowded(params),
+                None => room.scan_guards_pinned(
+                    x.act,
+                    held.iter().map(|(s, j)| {
+                        (
+                            self.with_absent_rows(&room, s.borrow()),
+                            Some((x.param, *j)),
+                        )
+                    }),
+                ),
+            }
+        } else {
+            let pinned = held.iter().map(|(s, j)| (s.borrow(), Some((x.param, *j))));
+            self.scan_guards_pinned(x.act, pinned)
+        };
         Exit {
             action: action.name.clone(),
             origin: action.origin.clone(),
@@ -871,9 +928,8 @@ impl TransitionSystem {
 /// least set closed under that rule. A sweep follows a path whose states ascend in discovery
 /// order at once, so a breadth-first run mostly ends in a few sweeps. It holds a byte per
 /// state besides the run, where `leave_cells` holds four per move.
-fn leave_sweeping(edges: &Edges, present: &[u8], cells: &[u8]) -> Vec<bool> {
+fn leave_sweeping(edges: &Edges, present: &[u8], cells: &[u8], leave: &mut [bool]) {
     let held = |at: usize| present[at] == Value::PRESENT.0;
-    let mut leave = vec![false; present.len()];
     loop {
         let mut marked = false;
         for from in (0..present.len()).rev() {
@@ -892,16 +948,15 @@ fn leave_sweeping(edges: &Edges, present: &[u8], cells: &[u8]) -> Vec<bool> {
             }
         }
         if !marked {
-            return leave;
+            return;
         }
     }
 }
 
 /// `can_leave` on the cells of one column and slot read into a byte per state: `present[at]`
 /// is the slot's `exists` cell in `states[at]` and `cells[at]` the column's. Which states have
-/// a path that changes the column at the slot or deletes it.
-fn leave_cells(g: &Graph, adjacency: &Adjacency, present: &[u8], cells: &[u8]) -> Vec<bool> {
-    let mut leave = vec![false; present.len()];
+/// a path that changes the column at the slot, deletes it, or reaches an existing mark.
+fn leave_cells(g: &Graph, adjacency: &Adjacency, present: &[u8], cells: &[u8], leave: &mut [bool]) {
     let mut stack = Vec::new();
     let held = |at: u32| present[at as usize] == Value::PRESENT.0;
     // `for_each` folds a run's edges a state at a time (`EdgeIter::fold`).
@@ -909,11 +964,10 @@ fn leave_cells(g: &Graph, adjacency: &Adjacency, present: &[u8], cells: &[u8]) -
         if leave[from as usize] || !held(from) {
             return;
         }
-        if !held(to) || cells[to as usize] != cells[from as usize] {
+        if !held(to) || cells[to as usize] != cells[from as usize] || leave[to as usize] {
             leave[from as usize] = true;
             stack.push(from);
         }
     });
-    adjacency.mark_backward(&mut leave, stack, held);
-    leave
+    adjacency.mark_backward(leave, stack, held);
 }
