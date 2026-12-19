@@ -23,6 +23,9 @@ type GuardedArm<'a> = (
     &'a Vec<(ConditionKey, String)>,
 );
 
+/// Whether a move (source, binding, concrete successor) takes a guarded arm.
+pub(crate) type TakesArm<'a> = &'a dyn Fn(&StateSlice, &[u8], &StateSlice) -> bool;
+
 /// What the graph says about one state of a state model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Witness {
@@ -584,11 +587,11 @@ impl TransitionSystem {
         })
     }
 
-    /// Whether each `.when` arm on a column of `e` labels an edge of `g`: some edge of its
-    /// action moves a present instance from `from` to `to`. An arm of an action that never
-    /// runs, or from a state no instance holds, is left to `NeverRuns` and the witnesses. A
-    /// `.when` value of a `chooses` is taken when some edge of its action leaves a present
-    /// instance at the value with its row written (changed, or the edge a self-loop).
+    /// Whether each `.when` arm on a column of `e` labels an edge of `g`. The arm guard
+    /// already filtered the successors: the bound row's `from` and `to` identify a transition,
+    /// and its `to` alone a choice, even when the value stays the same. An arm of an action
+    /// that never runs, or from a state no instance holds, is left to `NeverRuns` and the
+    /// witnesses.
     fn guarded_arms(&self, e: EntId, g: &Graph) -> Vec<ArmTaken> {
         self.guarded_arms_by(e, g, |_, to| g.states.at(to as usize))
     }
@@ -603,14 +606,23 @@ impl TransitionSystem {
         g: &Graph,
         successor: impl Fn(usize, u32) -> T,
     ) -> Vec<ArmTaken> {
-        let taken_by = |act: ActId, moves: &dyn Fn(&StateSlice, &StateSlice) -> bool| {
+        let taken_by = |act: ActId, takes: TakesArm<'_>| {
             let mut fired = false;
-            for (k, (a, b, by)) in g.edges().enumerate() {
+            for (k, (a, b, by, params)) in g.bound_edges().enumerate() {
                 if by != act {
                     continue;
                 }
                 fired = true;
-                if moves(&g.states.at(a as usize), &successor(k, b)) {
+                let s = g.states.at(a as usize);
+                let t = successor(k, b);
+                let taken = if params.is_empty() {
+                    // `LabelledEdges` omits bindings. Only bindings that replay this edge count.
+                    self.moves(&s)
+                        .any(|m| m.act == act && m.next == *t && takes(&s, &m.params, &t))
+                } else {
+                    takes(&s, params, &t)
+                };
+                if taken {
                     return (true, true);
                 }
             }
@@ -620,19 +632,18 @@ impl TransitionSystem {
         self.guarded_arms_with(e, g.complete, taken_by, any_state)
     }
 
-    /// `guarded_arms` on any reader of the moves and the states: `taken_by(act, moves)` says
-    /// whether some move of `act` runs, and whether `moves(source, successor)` holds of one,
+    /// `guarded_arms` on any reader of the moves and the states: `taken_by(act, takes)` says
+    /// whether some move of `act` runs, and whether `takes(source, binding, successor)` holds of one,
     /// and `any_state(held)` whether `held` holds of some state. The readers of the symbolic
     /// engine's set read both off the set (`symbolic::read`).
     pub(crate) fn guarded_arms_with(
         &self,
         e: EntId,
         complete: bool,
-        mut taken_by: impl FnMut(ActId, &dyn Fn(&StateSlice, &StateSlice) -> bool) -> (bool, bool),
+        mut taken_by: impl FnMut(ActId, TakesArm<'_>) -> (bool, bool),
         mut any_state: impl FnMut(&dyn Fn(&StateSlice) -> bool) -> bool,
     ) -> Vec<ArmTaken> {
         let mut out = Vec::new();
-        let row = &self.entity(e).columns;
         for act in self.action_ids() {
             let action = &self.actions[act.index()];
             for effect in &action.effects {
@@ -667,25 +678,18 @@ impl TransitionSystem {
                     if conds.is_empty() {
                         continue;
                     }
-                    let moves = |s: &StateSlice, t: &StateSlice| {
-                        (0..self.slots(e)).any(|k| match from {
+                    let takes = |s: &StateSlice, params: &[u8], t: &StateSlice| {
+                        let k = usize::from(params[usize::from(param)]);
+                        match from {
                             Some(from) => {
                                 s.is_present(self, e, k)
                                     && s.get(self, var, k) == from
                                     && t.get(self, var, k) == to
                             }
-                            None => {
-                                t.is_present(self, e, k)
-                                    && t.get(self, var, k) == to
-                                    && (s == t
-                                        || !s.is_present(self, e, k)
-                                        || row
-                                            .iter()
-                                            .any(|&c| s.get(self, c, k) != t.get(self, c, k)))
-                            }
-                        })
+                            None => t.is_present(self, e, k) && t.get(self, var, k) == to,
+                        }
                     };
-                    let (fired, taken) = taken_by(act, &moves);
+                    let (fired, taken) = taken_by(act, &takes);
                     let mut at_from = || {
                         let Some(from) = from else { return true };
                         any_state(&|s: &StateSlice| {
