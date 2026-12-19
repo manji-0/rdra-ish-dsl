@@ -4,11 +4,13 @@ import RdraIsh.LTS
 # Value classes of create-chosen columns (rule Q1)
 
 `lifecycle/classes.rs` rewrites a safety cone that nothing else decides: each `Choose` of a
-column that only literal atoms read keeps one value per class of values no atom tells apart.
+lumpable column keeps one value per class of values no atom tells apart.
 This file proves that the rewritten system and the original are strongly bisimilar with the
 same labels, and that the rewritten system is a sub-system of the original, so every
-invariant has the same verdict in both and every run of the rewritten system is a run of the
-original.
+invariant read as (R) asks has the same verdict in both and every run of the rewritten system
+is a run of the original. An `after` assertion also observes whether a step changes the state,
+which bisimulation alone does not preserve. For those steps Rust excludes every written column
+from lumping (A31, condition (S)); the argument is in docs/theory/cones.md, not proved here.
 
 The model. A state gives each cell `c : γ` a value `ν`. A predicate reads cells through
 literal atoms `atom c S` (`c = lit`, `c != lit`, `c in (lits)`: `S` is the set of values it

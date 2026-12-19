@@ -397,6 +397,7 @@ fn run_checks(
         (Some(dir), Some(Ok(_)), Some(Ok(tlc)), None | Some(Ok(_))) => Some((tlc, dir)),
         _ => None,
     };
+    let mut rechecked = BTreeMap::new();
     let (bfs, mut natives, explored, proof, cones_ran) = std::thread::scope(|threads| {
         let cones = start.map(|(tlc, dir)| {
             spawn_scoped(threads, || run_cones(tlc, dir, &modules, &jobs, &pool))
@@ -428,7 +429,7 @@ fn run_checks(
         let (mut safety, mut vacuous) = bfs_cones(&ts, &jobs, caps, &covers, &mut shared);
         // A violation a cone cannot vouch for is decided on its exact cone before the proof
         // reads what BFS refuted.
-        recheck_cones(&ts, &jobs, &mut safety, caps);
+        recheck_cones(&ts, safety.iter_mut().flatten(), caps, &mut rechecked);
         let safety_ran: Vec<Option<&BfsCone>> = safety.iter().map(Option::as_ref).collect();
         pool.learn(counted(&safety_ran, &shared, &[]));
         // The proof needs only the rules the safety pass refuted, so it starts here, beside
@@ -558,7 +559,8 @@ fn run_checks(
     // A cone every route above left undecided before a violation is decided on its value
     // classes when they decide it, its line saying so (`classes.rs`).
     rdra_ish_core::perf::pass("value_classes");
-    let (safety, classes_vacuous) = classes::value_classes(&ts, &jobs, natives.safety, caps);
+    let (safety, classes_vacuous) =
+        classes::value_classes(&ts, &jobs, natives.safety, caps, rechecked);
     natives.safety = safety;
     if scope.bucs.is_empty() {
         for d in classes_vacuous {
