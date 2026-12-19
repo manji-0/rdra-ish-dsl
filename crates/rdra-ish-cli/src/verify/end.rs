@@ -291,6 +291,65 @@ mod tests {
         assert_eq!(failed.result(0), RunResult::Counterexample);
     }
 
+    #[test]
+    fn value_class_faults_fail_the_run() {
+        use crate::tlc_output::Outcome;
+        use crate::verify::{cone_jobs, report_bfs_cones, BfsCone, JobKind};
+        use rdra_ish_core::lifecycle::{
+            Bounds, Caps, Diag, LassoFault, QuotientCache, Scope, StateDiag, TransitionSystem,
+        };
+        use rdra_ish_emit::tla::TlaNames;
+        use std::path::Path;
+
+        let sample = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../samples/formal-verification/check_unmet.rdra");
+        let project = rdra_ish_core::load_project(&[sample], None).unwrap();
+        let ts = TransitionSystem::build(&project.model, Bounds::VERIFY, &Scope::ALL).ts;
+        let jobs = cone_jobs(
+            &ts,
+            &TlaNames::new(&ts),
+            &ts.targets(),
+            &mut Default::default(),
+            Caps::VERIFY,
+            &QuotientCache::new(),
+            None,
+        );
+        let JobKind::Cone(me) = &jobs[0].kind else {
+            panic!("expected a safety cone");
+        };
+        let mut run = me.system.clone().run(Caps::VERIFY);
+        assert!(run.complete);
+        run.diags.clear();
+        let closure = BfsCone::of(&ts, me, &run);
+        run.diags.push(Diag {
+            entities: Vec::new(),
+            diag: StateDiag::LiftFault {
+                name: ts.invariants()[0].name.clone(),
+                site: ts.invariants()[0].site.clone(),
+                fault: LassoFault::Satisfies,
+            },
+        });
+        let lift = BfsCone::of(&ts, me, &run);
+        for (inner, expected) in [(lift, (1, 0)), (closure, (0, 1))] {
+            let cone = BfsCone::Classes {
+                run: Some(Box::new(inner)),
+                states: run.states.len(),
+                before: None,
+            };
+            assert_eq!(cone.verdict(), Some(Outcome::ToolError));
+            let mut result = end();
+            result.safety =
+                report_bfs_cones(&project.program, &project.model, &jobs, &[Some(cone)], None);
+            assert_eq!(
+                (result.safety.faults, result.safety.closure_faults),
+                expected
+            );
+            assert_eq!(result.result(0), RunResult::ToolError);
+            let line = BoundsLine::verify(Bounds::VERIFY, None);
+            assert!(result.finish(&line, &[], false).is_err());
+        }
+    }
+
     /// A lemma neither the proof nor a cone decided leaves the run `not decided`, and a
     /// failure elsewhere still comes first.
     #[test]
